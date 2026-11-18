@@ -354,4 +354,55 @@ int isCameraIndoors(lua_State* L) {
     return 1;
 }
 
+// GetCustomStationNames(): the player's own stations' names in a table from 1, or nil when the game
+// has none to give.
+int getCustomStationNames(lua_State* L) {
+    const World* world = call(L).world;
+    if (world == nullptr || !world->customStationNames()) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const std::vector<std::string> names = world->customStationNames()();
+    lua_newtable(L);
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        lua_pushstring(L, names[i].c_str());
+        lua_rawseti(L, -2, static_cast<int>(i) + 1);
+    }
+    return 1;
+}
+
+// StartSound(object, name) starts a sound event on an object, as Play Sound Event does.
+int startSound(lua_State* L) {
+    const char* name = lua_tostring(L, 2);
+    const World* world = call(L).world;
+    if (name != nullptr && world != nullptr && world->soundEvents()) {
+        world->soundEvents()({name, objectOrError(L, argShort(L, 1)).id, false});
+    }
+    return 0;
+}
+
+// GetString(table, index[, group]): the text of an entry (counted from 1) of a string table, which is
+// the game's own interface text unless the group says another. An empty string for a missing one.
+int getString(lua_State* L) {
+    constexpr std::uint32_t kInterfaceTextGroup = 0xFFFFFFFF;
+    const double index = lua_tonumber(L, 2);
+    std::string text;
+    if (call(L).code != nullptr && index >= 1 && index < 1e6) {
+        const auto table = static_cast<std::uint16_t>(argShort(L, 1));
+        const auto entry = static_cast<std::size_t>(index) - 1;
+        if (lua_gettop(L) >= 3) {
+            if (const auto found = call(L).code->string(argUnsigned(L, 3), table, entry)) {
+                text = *found;
+            }
+        }
+        if (text.empty()) {
+            if (const auto found = call(L).code->string(kInterfaceTextGroup, table, entry)) {
+                text = *found;
+            }
+        }
+    }
+    lua_pushstring(L, text.c_str());
+    return 1;
+}
+
 } // namespace ts2::sim::lua_detail

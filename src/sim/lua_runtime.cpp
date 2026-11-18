@@ -129,6 +129,9 @@ constexpr Function kFunctions[] = {
     {"GetRunningOnObjectId", getRunningOnObjectId},
     {"GetObjectName", getObjectName},
     {"GetObjectGroupID", getObjectGroupId},
+    {"GetCustomStationNames", getCustomStationNames},
+    {"StartSound", startSound},
+    {"GetString", getString},
     {"GetObjectAttribute", getObjectAttribute},
     {"SetObjectAttribute", setObjectAttribute},
     {"GetObjectSemiAttribute", getObjectSemiAttribute},
@@ -152,10 +155,10 @@ constexpr Function kFunctions[] = {
 // Functions the game registers that the engine doesn't implement yet.
 constexpr const char* kNotYetImplemented[] = {
     "SetCacheable", "SetCacheableTemps", "RunTreeWithGuid",
-    "KissingPointsUnlock", "KissingPointsNumLeft", "ObjectError", "ObjectAssert", "GetString",
+    "KissingPointsUnlock", "KissingPointsNumLeft", "ObjectError", "ObjectAssert",
     "GetStringBySelector", "SetObjectDefinitionField", "GetCatalogName", "GetCatalogDescription",
     "SetNeighborRelationship", "GetMasterSelector",
-    "OverrideTreeTable", "GetCustomStationNames", "StartSound",
+    "OverrideTreeTable",
 };
 
 // The world-facing parts of the API.

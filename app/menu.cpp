@@ -2781,6 +2781,9 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setLanguageNameTables(std::move(languageTables));
         ensureAudio();
         lotLife_->simulation().world().setSoundEvents([this](const ts2::sim::SoundEvent& event) { onSoundEvent(event); });
+        lotLife_->simulation().world().setCustomStationNames([this] {
+            return audio_ ? audio_->customStationNames() : std::vector<std::string>{};
+        });
         lotLife_->simulation().world().setSoundStopAll([this](std::int16_t object) {
             if (audio_) {
                 audio_->stopObject(object);

@@ -423,6 +423,37 @@ void clockAdvancesAndReads() {
     CHECK(ts2::sim::funds(g) == 20968);
 }
 
+// The custom station scripts' functions: the station names (nil when the game has none), a sound
+// started on an object, and a string of the game's interface text.
+void luaCustomStationFunctions() {
+    ts2::sim::World world;
+    auto& stereo = world.create(kObjectGroup, typed(0x52525252, 0));
+    MemoryCodeSource code;
+    code.addStrings(0xFFFFFFFF, 0xBB41, {"first", "Switch To .../Custom Station .../"});
+    std::vector<ts2::sim::SoundEvent> heard;
+    world.setSoundEvents([&](const ts2::sim::SoundEvent& event) { heard.push_back(event); });
+    ts2::sim::LuaRuntime runtime;
+    runtime.load({}, {compileScript("Names", "local n = GetCustomStationNames() SetScriptReturnValue(n == nil)"),
+                      compileScript("Names2", "local n = GetCustomStationNames() SetScriptReturnValue(n[1] == 'Mine' and n[2] == 'Two' and n[3] == nil)"),
+                      compileScript("Start", "StartSound(GetPrimitiveParameter(0), 'stereo_' .. 'Mine')"),
+                      compileScript("Text", "SetScriptReturnValue(GetString(-17599, 2, 12345) == 'Switch To .../Custom Station .../' and GetString(-17599, 3) == '' and GetString(-17599, 0) == '')")});
+    CHECK(runtime.problems.empty());
+    const auto run = [&](const char* name) {
+        ts2::sim::ScriptCall c;
+        c.world = &world;
+        c.code = &code;
+        c.hasParams = true;
+        c.params = {stereo.id, 0, 0};
+        const bool ended = runtime.run(name, c);
+        return ended && c.returnValue;
+    };
+    CHECK(run("Names"));
+    world.setCustomStationNames([] { return std::vector<std::string>{"Mine", "Two"}; });
+    CHECK(run("Names2") && !run("Names"));
+    CHECK(run("Start") && heard.size() == 1 && heard[0].name == "stereo_Mine" && heard[0].source == stereo.id && !heard[0].stop);
+    CHECK(run("Text"));
+}
+
 // A script stuck in an endless loop is stopped instead of freezing the game, and scripts run
 // normally afterwards.
 void luaEndlessLoopIsStopped() {
@@ -2686,6 +2717,7 @@ std::vector<Test> simulationTests() {
         {"type signatures sum the call graph", typeSignaturesSumTheCallGraph},
         {"reset objects start over", resetObjectsStartOver},
         {"saved joints pose model bones", savedJointsPoseModelBones},
+        {"Lua custom station functions", luaCustomStationFunctions},
         {"Lua endless loop is stopped", luaEndlessLoopIsStopped},
         {"Lua memory is capped", luaMemoryIsCapped},
         {"Lua error without text is reported", luaErrorWithoutTextIsReported},

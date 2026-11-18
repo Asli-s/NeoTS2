@@ -266,6 +266,11 @@ int cachedNeighborOutfitProperty(lua_State* L);
 
 // Floors, tiles, locations, weather and the camera (lua_world.cpp).
 int hasSolidFloor(lua_State* L);
+
+// Sound and strings (lua_world.cpp).
+int getCustomStationNames(lua_State* L);
+int startSound(lua_State* L);
+int getString(lua_State* L);
 int hasSolidGround(lua_State* L);
 int hasStage(lua_State* L);
 int getNumWallSections(lua_State* L);
