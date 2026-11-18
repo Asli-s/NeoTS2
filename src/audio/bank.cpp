@@ -247,8 +247,14 @@ void Bank::addSongs(std::uint32_t package, std::span<const dbpf::IndexEntry> ent
         const SampleKey own{static_cast<std::uint32_t>(0xFE000000u | songCount_++), kSongHigh};
         samples_[mapKey(own.instance, own.instanceHigh)] = Location{package, entry};
         songIds_[mapKey(own.instance, own.instanceHigh)] = entry.key.instance;
+        songsByIds_.try_emplace(mapKey(entry.key.instance, entry.key.instanceHigh), own);
         songs_[entry.key.group].push_back(own);
     }
+}
+
+std::optional<SampleKey> Bank::findSong(std::uint32_t id1, std::uint32_t id2) const {
+    const auto it = songsByIds_.find(mapKey(id1, id2));
+    return it == songsByIds_.end() ? std::nullopt : std::optional<SampleKey>(it->second);
 }
 
 std::uint32_t Bank::songId(SampleKey song) const {

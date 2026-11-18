@@ -1,5 +1,7 @@
 #include "audio/custom_stations.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 
@@ -163,6 +165,27 @@ std::string writeCustomStations(const std::vector<CustomStation>& stations) {
         out += "    </Songs>\n  </Station>\n";
     }
     return out + "</CustomStations>\n";
+}
+
+const CustomStation* findCustomStation(const std::vector<CustomStation>& stations, std::string_view name) {
+    const auto same = [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
+    for (const CustomStation& station : stations) {
+        if (std::ranges::equal(station.name, name, same)) {
+            return &station;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<SampleKey> customStationSongs(const CustomStation& station,
+                                          const std::function<std::optional<SampleKey>(std::uint32_t id1, std::uint32_t id2)>& find) {
+    std::vector<SampleKey> out;
+    for (const CustomSong& song : station.songs) {
+        if (const auto key = find(song.id1, song.id2)) {
+            out.push_back(*key);
+        }
+    }
+    return out;
 }
 
 } // namespace ts2::audio

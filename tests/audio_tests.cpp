@@ -382,6 +382,20 @@ void playlistPlaysEverySongBeforeRepeatingAndNeverTwiceInARow() {
     CHECK(Playlist({}, 1).empty());
 }
 
+void customStationsAreFoundByNameAndPlayTheirInstalledSongs() {
+    const std::vector<CustomStation> stations{{"My Mix", {{1, 2}, {3, 4}, {5, 6}}}, {"Other", {}}};
+    CHECK(findCustomStation(stations, "my mix") == &stations[0]);
+    CHECK(findCustomStation(stations, "OTHER") == &stations[1]);
+    CHECK(findCustomStation(stations, "my") == nullptr && findCustomStation({}, "x") == nullptr);
+    // Songs the install lacks are left out, and the order is the station's.
+    const auto find = [](std::uint32_t id1, std::uint32_t id2) -> std::optional<SampleKey> {
+        return id1 == 3 ? std::nullopt : std::optional<SampleKey>(SampleKey{id1 * 10, id2});
+    };
+    const auto songs = customStationSongs(stations[0], find);
+    CHECK(songs.size() == 2 && songs[0].instance == 10 && songs[0].instanceHigh == 2 && songs[1].instance == 50);
+    CHECK(customStationSongs(stations[1], find).empty());
+}
+
 void aWallSpeakerPicksTheNearestPlayingStereo() {
     const Vec3 speaker{0, 0, 0};
     CHECK(!nearestSource(speaker, {}));
@@ -722,6 +736,7 @@ std::vector<Test> audioTests() {
         {"song settings read and write their file", songSettingsReadAndWriteTheirFile},
         {"song titles are found by the hash of the default text", songTitlesAreFoundByTheHashOfTheDefaultText},
         {"a playlist plays every song before repeating", playlistPlaysEverySongBeforeRepeatingAndNeverTwiceInARow},
+        {"custom stations are found by name and play their installed songs", customStationsAreFoundByNameAndPlayTheirInstalledSongs},
         {"a wall speaker picks the nearest playing stereo", aWallSpeakerPicksTheNearestPlayingStereo},
         {"one sound pauses and fades out", oneSoundPausesAndFadesOut},
         {"SPX reads its header and rejects bad resources", spxReadsItsHeaderAndRejectsBadResources},

@@ -1,6 +1,7 @@
 #include "audio/system.hpp"
 
 #include "audio/bank.hpp"
+#include "audio/custom_stations.hpp"
 #include "audio/manager.hpp"
 #include "audio/mp3.hpp"
 #include "audio/music.hpp"
@@ -162,6 +163,7 @@ struct System::Impl {
     // The songs that are off, by station name in lowercase, read from the station's settings file when first needed.
     std::filesystem::path musicFolder;
     std::map<std::string, SongSettings> songSettings;
+    std::vector<CustomStation> customStations;
     SongSettings& settingsOf(const std::string& station);
     std::vector<SampleKey> playableSongs(std::string_view station);
     void saveSettings(const std::string& station);
@@ -463,6 +465,7 @@ std::string lowerCase(std::string_view text) {
 }
 
 constexpr std::uintmax_t kMaxSettingsBytes = 1u << 20;
+constexpr std::uintmax_t kMaxCustomStationsBytes = 4u << 20;
 
 } // namespace
 
@@ -487,6 +490,12 @@ SongSettings& System::Impl::settingsOf(const std::string& station) {
 }
 
 std::vector<SampleKey> System::Impl::playableSongs(std::string_view station) {
+    // A name no music category has is one of the player's own stations.
+    if (bank.songs(station).empty()) {
+        if (const CustomStation* own = findCustomStation(customStations, station)) {
+            return customStationSongs(*own, [&](std::uint32_t id1, std::uint32_t id2) { return bank.findSong(id1, id2); });
+        }
+    }
     const SongSettings& settings = settingsOf(lowerCase(station));
     std::vector<SampleKey> out;
     for (const SampleKey& song : bank.songs(station)) {
@@ -744,6 +753,27 @@ void System::addInstall(const std::filesystem::path& installRoot) {
 void System::setMusicFolder(const std::filesystem::path& folder) {
     impl_->musicFolder = folder;
     impl_->songSettings.clear();
+    impl_->customStations.clear();
+    std::error_code error;
+    const std::filesystem::path file = folder / "customstation.xml";
+    std::ifstream in;
+    if (std::filesystem::file_size(file, error) <= kMaxCustomStationsBytes) {
+        in.open(file, std::ios::binary);
+    }
+    if (in) {
+        const std::string xml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (auto stations = parseCustomStations(xml)) {
+            impl_->customStations = std::move(*stations);
+        }
+    }
+}
+
+std::vector<std::string> System::customStationNames() const {
+    std::vector<std::string> names;
+    for (const CustomStation& station : impl_->customStations) {
+        names.push_back(station.name);
+    }
+    return names;
 }
 
 std::vector<std::string> System::musicStations(std::string_view category) {

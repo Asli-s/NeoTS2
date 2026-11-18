@@ -3,7 +3,10 @@
 // The player's own radio stations, kept in Music/customstation.xml: a name and the songs it plays,
 // each song by its two key halves (see Bank::songId).
 
+#include "audio/track.hpp"
+
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -29,5 +32,12 @@ struct CustomStation {
 std::optional<std::vector<CustomStation>> parseCustomStations(std::string_view xml);
 // The stations as the game writes them: a station without songs is not written.
 std::string writeCustomStations(const std::vector<CustomStation>& stations);
+
+// The station with that name, in any case, or null.
+const CustomStation* findCustomStation(const std::vector<CustomStation>& stations, std::string_view name);
+// The songs of a station that `find` knows (by the two key halves), in the station's order. A song the
+// install does not have is left out, as the game's folder may hold songs of a pack that is gone.
+std::vector<SampleKey> customStationSongs(const CustomStation& station,
+                                          const std::function<std::optional<SampleKey>(std::uint32_t id1, std::uint32_t id2)>& find);
 
 } // namespace ts2::audio

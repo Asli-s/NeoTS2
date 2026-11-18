@@ -29,6 +29,9 @@ void System::startMusic(std::string_view) {}
 void System::pauseMusic(std::string_view) {}
 void System::fadeOutMusic(std::string_view, double) {}
 void System::setMusicFolder(const std::filesystem::path&) {}
+std::vector<std::string> System::customStationNames() const {
+    return {};
+}
 std::vector<std::string> System::musicStations(std::string_view) { return {}; }
 std::string System::musicTitle(std::string_view) { return {}; }
 std::vector<MusicSong> System::musicSongs(std::string_view) { return {}; }
