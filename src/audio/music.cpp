@@ -1,5 +1,6 @@
 #include "audio/music.hpp"
 
+#include <limits>
 #include <numeric>
 #include <utility>
 
@@ -34,6 +35,28 @@ SampleKey Playlist::take() {
     last_ = order_[at_++];
     started_ = true;
     return song;
+}
+
+
+std::optional<std::size_t> nearestSource(const std::optional<Vec3>& speaker, const std::vector<WallSource>& stereos) {
+    std::optional<std::size_t> best;
+    float bestDistance = 0;
+    for (std::size_t i = 0; i < stereos.size(); ++i) {
+        if (!stereos[i].playing) {
+            continue;
+        }
+        float distance = std::numeric_limits<float>::max();
+        if (speaker && stereos[i].position) {
+            const Vec3& a = *speaker;
+            const Vec3& b = *stereos[i].position;
+            distance = (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
+        }
+        if (!best || distance < bestDistance) {
+            best = i;
+            bestDistance = distance;
+        }
+    }
+    return best;
 }
 
 } // namespace ts2::audio

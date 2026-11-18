@@ -382,6 +382,21 @@ void playlistPlaysEverySongBeforeRepeatingAndNeverTwiceInARow() {
     CHECK(Playlist({}, 1).empty());
 }
 
+void aWallSpeakerPicksTheNearestPlayingStereo() {
+    const Vec3 speaker{0, 0, 0};
+    CHECK(!nearestSource(speaker, {}));
+    CHECK(!nearestSource(speaker, {{Vec3{1, 0, 0}, false}}));
+    // The nearer stereo wins, and one that isn't playing is passed over.
+    CHECK(nearestSource(speaker, {{Vec3{5, 0, 0}, true}, {Vec3{2, 0, 0}, true}, {Vec3{1, 0, 0}, false}}) == 1);
+    // A floor above counts as distance, and a tie goes to the earlier stereo.
+    CHECK(nearestSource(speaker, {{Vec3{0, 0, 3}, true}, {Vec3{2, 0, 0}, true}}) == 1);
+    CHECK(nearestSource(speaker, {{Vec3{2, 0, 0}, true}, {Vec3{0, 2, 0}, true}}) == 0);
+    // A stereo with no place is the farthest, but still chosen when it is the only one.
+    CHECK(nearestSource(speaker, {{std::nullopt, true}, {Vec3{9, 0, 0}, true}}) == 1);
+    CHECK(nearestSource(speaker, {{std::nullopt, true}}) == 0);
+    CHECK(nearestSource(std::nullopt, {{Vec3{1, 0, 0}, true}, {Vec3{2, 0, 0}, true}}) == 0);
+}
+
 void oneSoundPausesAndFadesOut() {
     const std::vector<SampleKey> samples{{1, 1}};
     const float centre = std::sqrt(0.5f);
@@ -707,6 +722,7 @@ std::vector<Test> audioTests() {
         {"song settings read and write their file", songSettingsReadAndWriteTheirFile},
         {"song titles are found by the hash of the default text", songTitlesAreFoundByTheHashOfTheDefaultText},
         {"a playlist plays every song before repeating", playlistPlaysEverySongBeforeRepeatingAndNeverTwiceInARow},
+        {"a wall speaker picks the nearest playing stereo", aWallSpeakerPicksTheNearestPlayingStereo},
         {"one sound pauses and fades out", oneSoundPausesAndFadesOut},
         {"SPX reads its header and rejects bad resources", spxReadsItsHeaderAndRejectsBadResources},
         {"MP3 decodes to PCM and rejects garbage", mp3DecodesToPcmAndRejectsGarbage},
