@@ -43,6 +43,9 @@ struct ScriptCall {
     std::int16_t* globals = nullptr;  // the simulator globals
     std::size_t globalCount = 0;
     ttab::Interaction* testedLine = nullptr;  // the line a check tree is testing, while one runs
+    // Offers a line to the pie menu (or to autonomy) from a check tree's script, with the four params
+    // the line then runs with. Empty when no check tree is offering lines.
+    std::function<void(const std::string& text, const std::array<std::int16_t, 4>& params)> offerAction;
     // Runs a tree, found by name, at once as the running object (RunTree). 1 when it ends true, 0 when
     // false or not found, -1 when the engine can't run it and the script must stop.
     std::function<int(const std::string& name, std::int16_t stackObject, std::span<const std::int16_t> args)> runTree;

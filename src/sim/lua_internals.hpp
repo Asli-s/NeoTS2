@@ -104,6 +104,7 @@ int roundFloat(lua_State* L);
 // Messages, game properties, installed packs and businesses (lua_game_state.cpp).
 int postMessage(lua_State* L);
 int invalidateSimThumbnail(lua_State* L);
+int addActionString(lua_State* L);
 int subscribeMessage(lua_State* L);
 int getProperty(lua_State* L);
 int setProperty(lua_State* L);
