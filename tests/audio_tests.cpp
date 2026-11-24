@@ -19,6 +19,8 @@
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <numbers>
 #include <span>
 #include <set>
@@ -396,6 +398,30 @@ void customStationsAreFoundByNameAndPlayTheirInstalledSongs() {
     CHECK(customStationSongs(stations[1], find).empty());
 }
 
+void aFolderOfMp3sIsAStationOfItsFiles() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "neots2-folder-songs-test";
+    fs::remove_all(root);
+    fs::create_directories(root / "Road Trip");
+    fs::create_directories(root / "Empty");
+    for (const char* name : {"b side.MP3", "A Song.mp3", "notes.txt", "clip.wav"}) {
+        std::ofstream(root / "Road Trip" / name) << "x";
+    }
+    Bank bank;
+    bank.addFolderSongs(root);
+    const auto songs = bank.songs("Road Trip");
+    // Only the mp3 files, in name order, each titled by its file name and found by the id of that title.
+    CHECK(songs.size() == 2);
+    CHECK(bank.songTitle(bank.songId(songs[0]), 0) == "A Song" && bank.songTitle(bank.songId(songs[1]), 0) == "b side");
+    const SoundKey id = soundKey("a song");
+    const auto found = bank.findSong(id.instance, id.instanceHigh);
+    CHECK(found && found->instance == songs[0].instance);
+    CHECK(bank.readSample(songs[0]).size() == 1);
+    CHECK(bank.categories().size() == 1 && bank.categories()[0].first == "Road Trip");
+    CHECK(bank.songs("Empty").empty());
+    fs::remove_all(root);
+}
+
 void aWallSpeakerPicksTheNearestPlayingStereo() {
     const Vec3 speaker{0, 0, 0};
     CHECK(!nearestSource(speaker, {}));
@@ -737,6 +763,7 @@ std::vector<Test> audioTests() {
         {"song titles are found by the hash of the default text", songTitlesAreFoundByTheHashOfTheDefaultText},
         {"a playlist plays every song before repeating", playlistPlaysEverySongBeforeRepeatingAndNeverTwiceInARow},
         {"custom stations are found by name and play their installed songs", customStationsAreFoundByNameAndPlayTheirInstalledSongs},
+        {"a folder of mp3s is a station of its files", aFolderOfMp3sIsAStationOfItsFiles},
         {"a wall speaker picks the nearest playing stereo", aWallSpeakerPicksTheNearestPlayingStereo},
         {"one sound pauses and fades out", oneSoundPausesAndFadesOut},
         {"SPX reads its header and rejects bad resources", spxReadsItsHeaderAndRejectsBadResources},

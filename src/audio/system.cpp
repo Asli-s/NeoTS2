@@ -947,6 +947,7 @@ void System::update() {
             return;
         }
         impl.loader.join();
+        impl.bank.addFolderSongs(impl.musicFolder);
         impl.manager.setTuning(impl.bank.tuning());
         impl.manager.setPerformanceLevel(impl.performanceLevel);
         impl.startDecoder();
