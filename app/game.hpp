@@ -30,6 +30,7 @@
 #include "portraits.hpp"
 
 #include "content/cameras.hpp"
+#include "sim/game_wide_save.hpp"
 #include "formats/cobject_record.hpp"
 #include "ui/animated_bitmap.hpp"
 #include "imposter_baker.hpp"
@@ -136,6 +137,8 @@ private:
         std::shared_ptr<ts2::scene::Assets> assets;
         std::size_t worker = 0;  // the house worker that built it
         bool failed = false;  // its imposter stays, and it isn't tried again
+        std::string state;  // the lighting state it was lit in
+        bool relight = false;  // built again only for its light maps (see relightNeighborHouse)
     };
 
     // A lot built in the background, then shown.
@@ -150,6 +153,8 @@ private:
         std::string lightState;
         ts2::scene::Transform place;
         std::optional<ts2::camera::Config> freeRig;  // the free camera's settings
+        // The view the lot was saved with, in the game's coordinates, when the camera came from it.
+        std::optional<ts2::savedcamera::ViewState> savedView;
         std::size_t decorations = 0;  // the scene's first instances: the neighborhood's plants and decorations
         std::size_t surroundings = 0;  // those and the skirt's instances after them
         std::shared_ptr<const SkirtSource> skirt;  // none for a lot shown without its neighborhood
@@ -272,7 +277,7 @@ private:
     void saveLotShown(std::function<void(const std::string& problem)> after);
     // Runs a save saveLotShown asked for once its box has been drawn.
     void runShownSave();
-    // Where a Sim is drawn on the lot, for its saved scene record (see TypeOwners::drawnPlace).
+    // Where a Sim or an object is drawn on the lot, for its saved scene record (see TypeOwners::drawnPlace).
     std::optional<ts2::cobject::Place> drawnSimPlace(std::int16_t sim) const;
     // A Sim's skeleton joints as last posed, each relative to its parent joint (see TypeOwners::drawnJoints).
     std::optional<std::vector<ts2::cobject::PosedJoint>> drawnSimJoints(std::int16_t sim) const;
@@ -335,6 +340,12 @@ private:
     void redrawPortrait(std::uint64_t now);
     void drawNeighborPortrait(std::uint64_t now);
     std::optional<ts2::tga::Pixels> drawSimPortrait(std::int16_t sim, std::mt19937& random);
+    // The household's family picture, drawn as the game draws it at a save. Nullopt, with the reason
+    // logged, when it can't be drawn.
+    std::optional<ts2::tga::Pixels> drawFamilyPicture();
+    // The household's FamilyThumbnails package with its picture put in, for the save. Nullopt when
+    // there is no picture or package to write.
+    std::optional<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> familyPictureFile();
     std::optional<ts2::tga::Pixels> drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots, const std::string& tone,
                                                 unsigned width, unsigned height, float turn);
     void sendLotChanges();
@@ -361,6 +372,7 @@ private:
     void buildNextNeighborHouse();
     void buildNextNeighborHouse(std::size_t worker);
     void addNeighborHouse(NeighborBuilt built);
+    void relightNeighborHouse(NeighborBuilt built);
     void fadeNeighborHouses(const std::array<float, 3>& eye);
     // Shows the surroundings built for this View Distance, building them first when there are none.
     void showMargin(int margin);
@@ -510,6 +522,8 @@ private:
     double lotRealSeconds_ = 0;
     std::future<std::unique_ptr<ts2::sim::LotSimulation>> lotSimBuilding_;  // built beside the lot's scene
     std::unique_ptr<app::LotLife> lotLife_;
+    // The game-wide inventory (the Game Tips flags), read as the game starts and written as it quits.
+    std::optional<ts2::sim::GameWideStore> gameWide_;
     std::shared_ptr<const ts2::content::Broadcasts> broadcasts_;  // read on the first lot
     std::unique_ptr<app::TvStations> tvStations_;
     std::int64_t tvClockMs_ = 0;  // the lot's speed clock when the stations last moved
@@ -581,6 +595,10 @@ private:
     struct NeighborHouse {
         std::uint32_t id = 0;
         std::size_t first = 0, count = 0;
+        ts2::scene::LotFootprint footprint;
+        std::string state;  // the lighting state its light maps are lit in
+        // Its light maps and incidence maps: their indexes in the house as built and in the lot's scene.
+        std::vector<std::pair<std::size_t, std::size_t>> lightMaps;
         std::array<float, 4> ground{};  // its lot in the neighborhood: x0, x1, y0, y1
         ts2::scene::propfade::Box box;  // in the lot's coordinates, for the Fade Distance
         float alpha = 1;
@@ -655,6 +673,15 @@ private:
     std::optional<app::Orbit> hoodOrbitBefore_;
     std::optional<std::array<float, 2>> freeMouse_;  // where the pointer moved to since the last frame
     ts2::scene::Transform lotPlace_;  // where the lot shown stands in its neighborhood
+    // The saved view the lot camera started from, and the target and yaw it became in the
+    // neighborhood. While the camera is still there a save writes the view's own values, which the
+    // move into the neighborhood and back would round.
+    struct LoadedView {
+        ts2::savedcamera::ViewState saved;
+        app::Vec3 target{};
+        float yaw = 0;
+    };
+    std::optional<LoadedView> loadedView_;
     app::NeighborhoodUi hoodUi_;
     app::Cursors cursors_{install_, data_};
     std::string openName_;

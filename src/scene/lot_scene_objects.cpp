@@ -12,6 +12,8 @@
 #include "scene/terrain_water.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <optional>
 #include <sstream>
 
@@ -24,10 +26,19 @@ bool onLot(float x, float y) {
     return x >= 0 && y >= 0 && x <= 256 && y <= 256;
 }
 
-// The turn of a saved facing: direction d faces 180 - 45d degrees (0 along -X, 6 along -Y), and
-// models face +Y.
-float facingAngle(std::int32_t direction) {
-    return kPi / 2 - static_cast<float>(direction) * kPi / 4;
+// The model an object shows when its scene record names none it can load: the row of its type's
+// model names (string table 0x85) that object data 0x00 gives, or OBJD field 0x48 when that is 0.
+// Row 0 means no model. Empty for none.
+std::string defaultModel(Assets& assets, const content::LotObject& object) {
+    constexpr std::uint32_t kModelNames = 0x85;
+    const auto* definition = object.type ? assets.objectDefinition(object.type->guid) : nullptr;
+    const auto group = object.type ? assets.objectGroup(object.type->guid) : std::nullopt;
+    if (definition == nullptr || !group) {
+        return {};
+    }
+    const auto own = static_cast<std::uint16_t>(object.state.data[0]);
+    const std::uint16_t row = own != 0 ? own : definition->field(objd::field::kDefaultModel);
+    return row != 0 ? assets.objectString(*group, kModelNames, row).value_or(std::string{}) : std::string{};
 }
 
 } // namespace
@@ -41,6 +52,8 @@ void LotSceneBuilder::placeObjects() {
         }
     }
     std::map<std::uint32_t, std::size_t> byId;
+    // A multi-tile object's other parts, which draw nothing, by id.
+    std::map<std::uint32_t, const content::LotObject*> parts;
     for (const auto& object : lot_.objects) {
         // The lot's grids and wall graphs run along (location[1], location[0]), which is the world here.
         const auto& h = object.state.header;
@@ -50,6 +63,7 @@ void LotSceneBuilder::placeObjects() {
             continue;
         }
         if (isExtraTile(assets_, object)) {
+            parts[object.id] = &object;
             log(object, "part of " + std::to_string(object.state.data[kLeadTileData]), "");
             continue;
         }
@@ -66,6 +80,11 @@ void LotSceneBuilder::placeObjects() {
             ++stats_.withoutRecord;
             log(object, ex.what(), "");
             continue;
+        }
+        // A record naming no model can't load one, so the object gets its own, as the game's load does.
+        // A stale record of a removed object, left under an id a new object took, names none.
+        if (so.model.empty()) {
+            so.model = defaultModel(assets_, object);
         }
         const std::string low = lower(so.model);
         if (so.model.empty() || low == "nullmodel" || low == "nomodel") {
@@ -92,7 +111,10 @@ void LotSceneBuilder::placeObjects() {
                                            saved != lot_.savedJoints.end() ? std::span<const cobject::SavedJoint>(saved->second)
                                                                            : std::span<const cobject::SavedJoint>{},
                                            boneModel);
-        if (mesh < 0) {
+        // A model with joints and nothing to draw still places the object, as one made during play
+        // is placed. The fight's cloud plays at the joints of such a model.
+        constexpr std::uint32_t kCres = 0xE519C933;
+        if (mesh < 0 && !assets_.byName(kCres, so.model + "_cres")) {
             ++stats_.withoutModel;
             log(object, "model not found", so.model);
             continue;
@@ -101,33 +123,47 @@ void LotSceneBuilder::placeObjects() {
         // when it is 0 and the floor under them is lower. Other objects stand on their storey's
         // floor, raised by value 3 (the pieces of a stacked chimney).
         const int level = content::gridLevel(lot_, h.value1);
-        const float floorZ = heights_.tile(level, x, y);
+        const float angle = facingAngle(object.state.data[kFacingData]);
+        const auto [floorX, floorY] = floorPoint(x, y, object.state.data[kFacingData], object.state.data[kWallPlacementData]);
+        const float floorZ = heights_.blended(level, floorX, floorY);
         float z = h.value4 >= 0 ? h.value3 : floorZ + h.value3;
         // Another piece reaching down into the ground (a chimney's base) ends its full width at the
         // floor above, so that its tapered top tucks into the piece standing there.
-        if (const auto range = heightRange(mesh); h.value4 < 0 && range[0] < -kLevelHeight) {
+        if (const auto range = mesh >= 0 ? heightRange(mesh) : std::array<float, 3>{}; h.value4 < 0 && range[0] < -kLevelHeight) {
             z = heights_.tile(level + 1, x, y) - range[2];
         }
-        // Objects with placement flag 15 (object data 0x2A, as lily pads) float: on the ground, where
-        // the water stands above the floor, they sit on its surface with no offset.
-        if ((object.state.data[kPlacementData] & 0x4000) != 0 && level == content::groundGridLevel(lot_)) {
-            if (const auto water = lot_.flatGrids.find(content::kWaterHeightGridInstance); water != lot_.flatGrids.end()) {
-                if (const auto surface = terrainwater::heightAt(water->second, x, y); surface && floorZ < *surface) {
-                    z = *surface;
-                }
-            }
+        // A floating object sits on the water's surface with no offset.
+        const auto water = lot_.flatGrids.find(content::kWaterHeightGridInstance);
+        if (const auto surface = floatingHeight(water != lot_.flatGrids.end() ? &water->second : nullptr,
+                                                static_cast<std::int16_t>(object.state.data[kPlacementData]),
+                                                level == content::groundGridLevel(lot_), x, y, floorZ)) {
+            z = *surface;
         }
-        const float angle = facingAngle(object.state.data[kFacingData]);
+        if (const auto savedZ = savedHeight(lot_, object)) {
+            z = *savedZ;
+        }
         shown_.push_back({&object, mesh, so.model, Transform::at(x, y, z, angle), angle, 0, boneModel, so.overrides, std::move(chosen)});
         byId[object.id] = shown_.size() - 1;
         log(object, "placed", so.model);
     }
     // Objects held in a container slot (object data 2: container id, 3: slot number) sit at that
-    // slot's bone in the container's model, so each is placed after its container.
+    // slot's bone in the container's model, so each is placed after its container. A multi-tile
+    // object's other part names, in its own slots, bones of the model its lead draws (a two-tile wall
+    // shelf's second tile holds slot_displayslot_3 and 2): an object it holds sits on the lead's model.
+    auto holderOf = [&](std::size_t i) -> const content::LotObject* {
+        const auto id = static_cast<std::uint32_t>(shown_[i].object->state.data[kContainerData]);
+        const auto part = parts.find(id);
+        return part != parts.end() ? part->second : nullptr;
+    };
     auto containerOf = [&](std::size_t i) -> std::optional<std::size_t> {
         const Shown& s = shown_[i];
-        const auto container = byId.find(static_cast<std::uint32_t>(s.object->state.data[kContainerData]));
-        if (s.object->state.data[kContainerData] > 0 && container != byId.end() && container->second != i) {
+        if (s.object->state.data[kContainerData] <= 0) {
+            return std::nullopt;
+        }
+        const content::LotObject* part = holderOf(i);
+        const auto id = part ? static_cast<std::uint32_t>(part->state.data[kLeadTileData]) : static_cast<std::uint32_t>(s.object->state.data[kContainerData]);
+        const auto container = byId.find(id);
+        if (container != byId.end() && container->second != i) {
             return container->second;
         }
         return std::nullopt;
@@ -136,14 +172,39 @@ void LotSceneBuilder::placeObjects() {
         Shown& s = shown_[i];
         const Shown& c = shown_[container];
         const Transform& base = c.world;
+        const content::LotObject* part = holderOf(i);
+        const content::LotObject& holder = part ? *part : *c.object;
         std::string name;
-        if (c.object->type) {
-            name = assets_.slotBone(c.object->type->guid, static_cast<std::size_t>(s.object->state.data[kSlotData]));
+        if (holder.type) {
+            name = assets_.slotBone(holder.type->guid, static_cast<std::size_t>(s.object->state.data[kSlotData]));
         }
         const Transform* bone = name.empty() ? nullptr : b_.bone(c.boneModel, name);
         const Transform slot = bone ? base * *bone : base;
-        // The saved direction is the slot's rounded to 45 degrees unless the player turned the
-        // object on it: keep whole quarter turns of difference.
+        // The scene record keeps where it sits as seen from its holder's slot, in its root joint
+        // ("<name>_objt"): a dish turned on a plate keeps its turn. Its own direction doesn't follow
+        // the plate it sits on, so it counts only for records saved without joints.
+        if (const auto saved = lot_.savedJoints.find(s.object->id); saved != lot_.savedJoints.end()) {
+            const auto root = std::find_if(saved->second.begin(), saved->second.end(),
+                                           [](const cobject::SavedJoint& j) { return j.name.ends_with("_objt"); });
+            // A broken record's turn that isn't a unit one is made one, so it can't scale the object.
+            std::array<float, 4> turn{};
+            float length = 0;
+            if (root != saved->second.end()) {
+                turn = root->rotation;
+                length = std::sqrt(turn[0] * turn[0] + turn[1] * turn[1] + turn[2] * turn[2] + turn[3] * turn[3]);
+            }
+            if (root != saved->second.end() && std::ranges::all_of(root->translation, [](float v) { return std::isfinite(v); }) &&
+                std::isfinite(length) && length > 1e-6f) {
+                for (float& v : turn) {
+                    v /= length;
+                }
+                s.world = slot * Transform::of(root->translation, turn);
+                ++stats_.inSlots;
+                return;
+            }
+        }
+        // Without one, its saved direction is the slot's rounded to 45 degrees unless the player turned
+        // the object on it: keep whole quarter turns of difference.
         const float slotYaw = std::atan2(slot.m[4], slot.m[0]);
         const float turn = std::round(std::remainder(s.yaw - slotYaw, 2 * kPi) / (kPi / 2)) * (kPi / 2);
         s.world = slot * Transform::at(0, 0, 0, turn);
@@ -167,8 +228,19 @@ void LotSceneBuilder::placeObjects() {
             placed[*it] = 2;
         }
         shown_[i].instance = b_.scene().instances.size();
-        if (auto* instance = b_.place(shown_[i].mesh, std::to_string(shown_[i].object->id) + " " + shown_[i].model, shown_[i].world,
-                                      Part::Object, content::gridLevel(lot_, shown_[i].object->state.header.value1))) {
+        const std::string name = std::to_string(shown_[i].object->id) + " " + shown_[i].model;
+        const int level = content::gridLevel(lot_, shown_[i].object->state.header.value1);
+        Instance* instance = b_.place(shown_[i].mesh, name, shown_[i].world, Part::Object, level);
+        if (instance == nullptr) {
+            // A model with nothing to draw gets an instance with no mesh, which only gives its place.
+            instance = &b_.scene().instances.emplace_back();
+            instance->mesh = -1;
+            instance->name = name;
+            instance->transform = shown_[i].world;
+            instance->part = Part::Object;
+            instance->level = level;
+        }
+        {
             instance->object = shown_[i].object->id;
             PlacedObject record{shown_[i].object->id, shown_[i].instance, Transform{}, {}};
             record.model = shown_[i].model;
@@ -176,6 +248,9 @@ void LotSceneBuilder::placeObjects() {
             record.chosen = shown_[i].chosen;
             if (const auto saved = lot_.savedJoints.find(shown_[i].object->id); saved != lot_.savedJoints.end()) {
                 record.savedJoints = saved->second;
+            }
+            if (const auto blends = lot_.savedBlends.find(shown_[i].object->id); blends != lot_.savedBlends.end()) {
+                record.savedBlends = blends->second;
             }
             if (shown_[i].object->type) {
                 for (std::size_t slot = 0; slot < kMaxShownSlots; ++slot) {
@@ -279,11 +354,11 @@ void LotSceneBuilder::placeSims() {
         const int level = content::gridLevel(lot_, h.value1);
         const Transform at = Transform::at(x, y, heights_.tile(level, x, y), angle);
         // Standing, as the game shows an idle Sim: its age's idle loop, played from its start.
-        const std::string idle = standingIdle(assets_, look.age);
+        const std::string idle = standingIdle(assets_, look.age, look.species);
         std::vector<Transform> world;
         Actor actor = buildSim(b_, rigs_, look, at, level, std::to_string(sim->id), idle, world);
         actor.object = sim->id;
-        actor.basePose = standingPose(assets_, look.age);
+        actor.basePose = standingPose(assets_, look.age, look.species);
         actor.floorHeight = floorHeight;
         for (const auto& bone : simSlotBones(assets_, file->second)) {
             actor.slotNodes.push_back(actor.rig && !bone.empty() ? actor.rig->find(bone) : -1);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(NeoTS2 VERSION 0.2.4 LANGUAGES C CXX)
+project(NeoTS2 VERSION 0.3.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -184,7 +184,7 @@ target_link_libraries(ts2diag PRIVATE project_warnings)
 # Finds the game's installs and save folders without opening any game file. The launcher uses it,
 # so it must never link the engine's other libraries.
 add_library(ts2paths src/paths/steam_files.cpp src/paths/game_folders.cpp src/paths/save_folders.cpp
-            src/paths/new_save_folder.cpp)
+            src/paths/new_save_folder.cpp src/paths/registered_packs.cpp)
 target_include_directories(ts2paths PUBLIC src)
 target_link_libraries(ts2paths PRIVATE project_warnings)
 if(WIN32)
@@ -340,6 +340,8 @@ add_library(ts2sim
     src/sim/newborn_save.cpp
     src/sim/hood_save.cpp
     src/sim/hood_save_neighbors.cpp
+    src/sim/game_wide_save.cpp
+    src/sim/family_picture.cpp
     src/sim/relationship_table.cpp
     src/sim/lot_save_types.cpp
     src/sim/look_at.cpp
@@ -356,10 +358,15 @@ add_library(ts2sim
     src/sim/lua_world.cpp
     src/sim/lua_inventory.cpp
     src/sim/rooms.cpp
+    src/sim/floor_support.cpp
+    src/sim/placement_ground.cpp
+    src/sim/placement_walls.cpp
+    src/sim/placement_roofs.cpp
     src/sim/vm.cpp
     src/sim/vm_values.cpp
     src/sim/vm_sims.cpp
     src/sim/vm_objects.cpp
+    src/sim/vm_archive_restore.cpp
     src/sim/vm_notifications.cpp
     src/sim/vm_inventory.cpp
     src/sim/vm_set_to_next.cpp
@@ -428,6 +435,7 @@ add_library(ts2scene
     src/scene/imposter_cache.cpp
     src/scene/lot_skirt.cpp
     src/scene/sky_looks.cpp
+    src/scene/curved_pool.cpp
     src/scene/pool_water.cpp
     src/scene/prop_fade.cpp
     src/scene/terrain_water.cpp
@@ -435,11 +443,13 @@ add_library(ts2scene
     src/scene/pick.cpp
     src/scene/object_lights.cpp
     src/scene/object_shadow.cpp
+    src/scene/family_picture_shadow.cpp
     src/scene/object_shadow_picture.cpp
     src/scene/outfit_properties.cpp
     src/scene/face_blend.cpp
     src/scene/newborn_face.cpp
     src/scene/newborn_face_shape.cpp
+    src/scene/overlay_fit.cpp
     src/scene/sims.cpp
     src/scene/catalog_bins.cpp
     src/scene/outfit_catalog.cpp
@@ -597,7 +607,7 @@ else()
         tests/vm_scripts_tests.cpp tests/simulation_tests.cpp tests/route_planning_tests.cpp tests/vm_walking_tests.cpp
         tests/vm_set_to_next_tests.cpp tests/vm_animation_tests.cpp tests/formats_tests.cpp
         tests/models_and_images_tests.cpp tests/scene_tests.cpp tests/assets_tests.cpp tests/lighting_tests.cpp tests/render_plan_tests.cpp tests/content_tests.cpp
-        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp app/object_materials.cpp)
+        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp app/object_materials.cpp)
     target_link_libraries(vm_tests PRIVATE ts2renderplan ts2sim ts2scene ts2paths ts2settings lua50 project_warnings)
     # Every fuzz target's entry point under its own name, so the tests replay the inputs kept in
     # fuzz/regressions/<target> through the same code the fuzzer ran.
@@ -639,6 +649,34 @@ else()
     if(NEOTS2_PLATFORM STREQUAL "sdl3" OR NEOTS2_PLATFORM STREQUAL "auto")
         if(SDL3_FOUND)
             set(platform_name sdl3)
+        endif()
+    endif()
+    # Without our Direct3D 12 patch (third_party/sdl/README.md), SDL can crash the graphics driver on large scenes.
+    # The patch marks the SDL it went into with NEOTS2_D3D12_HEAP_FIX in SDL_version.h.
+    option(NEOTS2_ALLOW_ANY_SDL3 "Build the Windows app with an SDL 3 that lacks our Direct3D 12 patch" OFF)
+    if(platform_name STREQUAL "sdl3" AND WIN32)
+        set(sdl3_patched OFF)
+        if(TARGET SDL3::Headers)
+            get_target_property(sdl3_includes SDL3::Headers INTERFACE_INCLUDE_DIRECTORIES)
+            foreach(dir IN LISTS sdl3_includes)
+                if(EXISTS "${dir}/SDL3/SDL_version.h")
+                    file(STRINGS "${dir}/SDL3/SDL_version.h" sdl3_marker REGEX "^#define NEOTS2_D3D12_HEAP_FIX 1")
+                    if(sdl3_marker)
+                        set(sdl3_patched ON)
+                    endif()
+                endif()
+            endforeach()
+        endif()
+        if(NOT sdl3_patched)
+            if(NEOTS2_ALLOW_ANY_SDL3)
+                message(WARNING "SDL ${SDL3_VERSION} in ${SDL3_DIR} lacks third_party/sdl/d3d12-descriptor-heap.patch, "
+                    "and this build can crash the graphics driver on large scenes.")
+            else()
+                message(FATAL_ERROR "SDL ${SDL3_VERSION} in ${SDL3_DIR} lacks third_party/sdl/d3d12-descriptor-heap.patch. "
+                    "Without it, NeoTS2 on Windows can crash the graphics driver on large scenes. "
+                    "See third_party/sdl/README.md to build SDL 3.4.16 with the patch, and set SDL3_DIR "
+                    "to its cmake folder. To build anyway, set -DNEOTS2_ALLOW_ANY_SDL3=ON.")
+            endif()
         endif()
     endif()
     # Auto takes SDL 1.2 on a Mac only: elsewhere SDL 1.2 is there for other reasons, and it is asked for by name.
@@ -845,7 +883,7 @@ else()
         target_link_libraries(vm_tests PRIVATE ts2ui)
         target_compile_definitions(vm_tests PRIVATE NEOTS2_TEXT_LAYOUT_TESTS)
 
-        add_executable(neots2 app/main.cpp app/menu.cpp app/game_tv.cpp app/tv_stations.cpp app/game_audio.cpp app/game_effects.cpp app/game_surroundings.cpp app/game_graphics.cpp app/neighborhood.cpp app/neighborhood_ui.cpp app/lot_life.cpp app/lot_life_clips.cpp app/lot_life_effects.cpp app/lot_life_panels.cpp app/lot_life_objects.cpp app/lot_life_sims.cpp app/pose_numbers.cpp app/object_materials.cpp app/sim_loader.cpp app/lot_light.cpp app/imposter_baker.cpp app/lot_daylight.cpp app/route_sources.cpp app/lot_ui.cpp app/game_options_panel.cpp app/graphics_options_panel.cpp app/audio_options_panel.cpp app/options_list.cpp app/list_box_rows.cpp app/live_panel.cpp app/job_panel.cpp app/memories_page.cpp app/age_meter.cpp app/queue_panel.cpp app/pie_menu_ui.cpp app/mood_meter.cpp app/aspiration_bars.cpp app/pause_frame.cpp app/baby_name_dialog.cpp app/phone_book_dialog.cpp app/type_picker_dialog.cpp app/change_appearance_dialog.cpp app/notification_stack.cpp app/dialog_fills.cpp app/description_box.cpp app/cheat_console.cpp app/needs_panel.cpp app/personality_page.cpp app/relationships_panel.cpp app/rewards_panel.cpp app/simology_panel.cpp app/interests_page.cpp app/hobbies_page.cpp app/chemistry_page.cpp app/meter_bar.cpp app/skewer.cpp app/wants_panel.cpp app/portraits.cpp app/cursors.cpp
+        add_executable(neots2 app/main.cpp app/menu.cpp app/game_tv.cpp app/tv_stations.cpp app/game_audio.cpp app/game_effects.cpp app/game_surroundings.cpp app/game_graphics.cpp app/neighborhood.cpp app/neighborhood_ui.cpp app/lot_life.cpp app/lot_life_clips.cpp app/lot_life_effects.cpp app/lot_life_panels.cpp app/lot_life_objects.cpp app/lot_life_sims.cpp app/pose_numbers.cpp app/object_materials.cpp app/sim_loader.cpp app/lot_light.cpp app/imposter_baker.cpp app/lot_daylight.cpp app/route_sources.cpp app/lot_ui.cpp app/game_options_panel.cpp app/graphics_options_panel.cpp app/audio_options_panel.cpp app/options_list.cpp app/list_box_rows.cpp app/live_panel.cpp app/pet_panel.cpp app/job_panel.cpp app/memories_page.cpp app/age_meter.cpp app/queue_panel.cpp app/pie_menu_ui.cpp app/mood_meter.cpp app/aspiration_bars.cpp app/aspiration_popup.cpp app/pause_frame.cpp app/baby_name_dialog.cpp app/phone_book_dialog.cpp app/type_picker_dialog.cpp app/change_appearance_dialog.cpp app/notification_stack.cpp app/dialog_fills.cpp app/description_box.cpp app/cheat_console.cpp app/needs_panel.cpp app/personality_page.cpp app/relationships_panel.cpp app/rewards_panel.cpp app/simology_panel.cpp app/interests_page.cpp app/hobbies_page.cpp app/chemistry_page.cpp app/meter_bar.cpp app/skewer.cpp app/wants_panel.cpp app/portraits.cpp app/family_picture_save.cpp app/cursors.cpp
                        app/diagnostics.cpp app/crash_handler.cpp app/crash_dialog.cpp app/unexpected_exit.cpp app/report_upload.cpp app/message_box.cpp app/open_renderer.cpp)
         target_link_libraries(neots2 PRIVATE ts2render ts2ui ts2sim ts2diag project_warnings)
         # Audio output needs SDL 3; the SDL 1.2 build keeps the same interface silent.

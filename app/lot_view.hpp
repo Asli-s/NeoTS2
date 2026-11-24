@@ -1,6 +1,7 @@
 #pragma once
 
 #include "diag/log.hpp"
+#include "formats/saved_camera.hpp"
 #include "orbit.hpp"
 #include "render/irenderer.hpp"
 #include "scene/lot_light_maps.hpp"
@@ -260,6 +261,9 @@ inline void appendScene(ts2::scene::Scene& out, ts2::scene::Scene add, const ts2
         out.floorHeight = std::move(add.floorHeight);
         out.groundLevel = add.groundLevel;
     }
+    if (add.objectHeight && !out.objectHeight) {
+        out.objectHeight = std::move(add.objectHeight);
+    }
     if (add.floorCorner && !out.floorCorner) {
         out.floorCorner = std::move(add.floorCorner);
     }
@@ -343,13 +347,15 @@ inline ts2::scene::Scene lotInNeighborhood(const ts2::scene::Scene& hood, ts2::s
     Scene plants = hood;
     plants.terrain.reset();
     plants.objectLighting.reset();  // the lot's lighting state lights everything in lot view
-    // The lot's own imposter objects go with its imposter. Other lots' live ponds stay, as their High
+    // The lot's own imposter objects go with its imposter, and an apartment's with its building's,
+    // whose imposter stands where the apartment is. Other lots' live ponds stay, as their High
     // imposters leave the ponds' water out. Their instances stand at the origin, so where they stand
     // isn't tested.
+    const auto ownImposter = [&](std::optional<std::uint32_t> lot) { return lot && (*lot == where.id || (where.building != 0 && *lot == where.building)); };
     std::erase_if(plants.instances, [&](const Instance& i) {
         const float x = i.transform.m[3], y = i.transform.m[7];
         const bool pond = i.name == ts2::scene::kNeighborhoodPondsName;
-        return (!pond && (x < ax0 || x > ax1 || y < ay0 || y > ay1)) || i.name == ts2::scene::kNeighborhoodPlumbobName || i.imposterLot == where.id ||
+        return (!pond && (x < ax0 || x > ax1 || y < ay0 || y > ay1)) || i.name == ts2::scene::kNeighborhoodPlumbobName || ownImposter(i.imposterLot) ||
                i.name == ts2::scene::kNeighborhoodSeaName || i.name == ts2::scene::kNeighborhoodSeaDepthName;
     });
     // They are lit as lot objects outdoors are, always in the sun: the lot's buildings shade nothing
@@ -393,10 +399,10 @@ inline ts2::scene::Scene lotInNeighborhood(const ts2::scene::Scene& hood, ts2::s
         // The neighborhood view's pool-style sea isn't drawn in lot view, where the skirt brings its own.
         t.poolStyleSea = false;
         t.seaHazesGround = poolStyleSea;
-        // Other lots' imposters within the area, not this lot's. In lot view the game stands them on
-        // their lots, without the neighborhood view's lift.
+        // Other lots' imposters within the area, not this lot's (nor an apartment's building's). In lot
+        // view the game stands them on their lots, without the neighborhood view's lift.
         std::erase_if(t.imposters, [&](const PaintedTerrain::ImposterPart& p) {
-            if (p.lot == where.id || p.vertices.size() < 3) {
+            if (ownImposter(p.lot) || p.vertices.size() < 3) {
                 return true;
             }
             const float x = p.vertices[0], y = p.vertices[1];
@@ -490,6 +496,26 @@ inline void placeCamera(Orbit& orbit, const ts2::scene::LotFootprint& where) {
     const float turn = std::atan2(where.place.m[4], where.place.m[0]);
     orbit.yaw += turn;
     orbit.yawGoal += turn;
+}
+
+// Puts the lot camera where a saved view left it, in the lot scene's own coordinates, as loading
+// the lot does in the game. The storey and wall mode come back only when neither is negative, so a
+// view left on a basement keeps the lot's starting storey. What the game does with a storey past the
+// lot's highest is not known yet, and here it keeps the starting storey too.
+inline void restoreView(Orbit& orbit, LotView& view, const ts2::savedcamera::ViewState& saved) {
+    orbit.target = {saved.target[0], saved.target[1], saved.target[2]};
+    orbit.yaw = orbit.yawGoal = saved.yaw;
+    orbit.pitchBlend = orbit.pitchBlendGoal = saved.pitchBlend;
+    orbit.zoomTo(saved.zoomingTo);
+    orbit.distanceGoal = orbit.distance;
+    if (saved.storey >= 0 && saved.wallMode >= 0) {
+        if (saved.storey <= view.top - view.ground) {
+            view.view.level = view.ground + saved.storey;
+        }
+        if (saved.wallMode <= 3) {
+            view.setWallMode(saved.wallMode);
+        }
+    }
 }
 
 } // namespace app

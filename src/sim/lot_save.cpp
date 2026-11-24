@@ -1,16 +1,22 @@
 #include "sim/lot_save.hpp"
 
+#include "formats/objd.hpp"
+#include "formats/srel.hpp"
+
 #include "sim/lot_save_detail.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/selection.hpp"
 #include "sim/simulator_ids.hpp"
 #include "sim/type_signature.hpp"
+#include "sim/want_refill.hpp"
 #include "sim/world.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -88,9 +94,9 @@ std::optional<cobject::Animation> anySimClip(const dbpf::PackageImage& package) 
     return anyAnimation;
 }
 
-// The clip handle counter goes on from the highest the lot's Sims saved, and the records save it past
-// one new serial for each Sim on the lot, the most this save gives out, as a Sim plays one Sim clip
-// at a time.
+// The clip handle counter goes on from the highest the lot's records saved, and the records save it
+// past one new serial for each Sim on the lot, the most this save gives out, as a Sim plays one Sim
+// clip at a time. The second counter stays at the highest saved.
 ClipHandles clipHandlesFrom(const dbpf::PackageImage& package, const World& world) {
     ClipHandles handles;
     for (const dbpf::StoredResource& resource : package.resources) {
@@ -101,8 +107,9 @@ ClipHandles clipHandlesFrom(const dbpf::PackageImage& package, const World& worl
         if (!record) {
             continue;
         }
-        if (record->chain == cobject::Chain::Person) {
+        if (record->chain != cobject::Chain::Object) {
             handles.last = std::max(handles.last, record->animatable.settings[0]);
+            handles.second = std::max(handles.second, record->animatable.settings[1]);
         }
         for (const cobject::Animation& a : record->animatable.animations) {
             if (a.kind == cobject::Animation::Kind::Clip) {
@@ -208,6 +215,21 @@ std::optional<std::vector<std::uint8_t>> rewrittenScene(SaveState& save, const d
                 joint.place = record.object.place;
             }
         }
+    } else if (!object->isPerson() && record.chain == cobject::Chain::Animatable) {
+        // An object a clip has posed keeps that pose, as the game saves its joints as they are drawn:
+        // a plumbob raised over a skill meter stays raised. Its own root joint stays as loaded, and
+        // one a record lacks is put first at the record's place, as every record the game writes
+        // starts with it.
+        auto& joints = record.object.joints;
+        const auto root = std::find_if(joints.begin(), joints.end(), [](const cobject::PosedJoint& j) { return j.name.ends_with("_objt"); });
+        const cobject::PosedJoint own = root != joints.end() ? *root : cobject::PosedJoint{object->definition.name + "_objt", record.object.place};
+        if (auto drawn = save.owners.drawnJoints ? save.owners.drawnJoints(object->id) : std::nullopt) {
+            drawn->insert(drawn->begin(), own);
+            joints = std::move(*drawn);
+        } else if (root == joints.end()) {
+            joints.insert(joints.begin(), own);
+        }
+        putDrawnMorphs(record.object, object->id, save.owners);
     }
     std::vector<std::uint8_t> written = cobject::writeRecord(record);
     ++save.counts.scenes;
@@ -323,12 +345,63 @@ void writeTypeTable(SaveState& save) {
     }
 }
 
+// Gives each object the save wrote a relationship record towards each object it lists (see
+// savedRelationships), as the game saves an object's relationships with it. Records no object lists
+// stay as loaded.
+void writeRelationships(SaveState& save) {
+    std::unordered_map<std::uint32_t, std::size_t> loaded;
+    for (std::size_t i = 0; i < save.package.resources.size(); ++i) {
+        const dbpf::ResourceKey& key = save.package.resources[i].key;
+        if (key.type == srel::kType && key.group == 0xFFFFFFFF && key.instanceHigh == 0) {
+            loaded.emplace(key.instance, i);
+        }
+    }
+    std::vector<std::int32_t> ids(save.done.begin(), save.done.end());
+    std::sort(ids.begin(), ids.end());
+    for (const std::int32_t id : ids) {
+        const SimObject* object = save.world.find(static_cast<std::int16_t>(id));
+        if (object == nullptr) {
+            continue;
+        }
+        for (const std::uint32_t to : savedRelationships(save.world, *object)) {
+            const std::vector<std::int16_t>* values = save.world.relationshipIfAny(object->id, static_cast<std::int16_t>(to));
+            const auto instance = static_cast<std::uint32_t>(static_cast<std::uint16_t>(object->id)) << 16 | (to & 0xFFFF);
+            const std::vector<std::uint8_t> body = srel::writeRecord({{values->begin(), values->end()}});
+            const dbpf::ResourceKey key{srel::kType, 0xFFFFFFFF, instance, 0};
+            if (const auto at = loaded.find(instance); at != loaded.end()) {
+                save.package.resources[at->second] = dbpf::storeResource(key, body);
+            } else {
+                save.package.resources.push_back(dbpf::storeResource(key, body));
+                save.package.dataOrder.push_back(save.package.resources.size() - 1);
+                loaded.emplace(instance, save.package.resources.size() - 1);
+            }
+            ++save.counts.relationships;
+        }
+    }
+}
+
 } // namespace
+
+std::vector<std::uint32_t> savedRelationships(const World& world, const SimObject& object) {
+    std::vector<std::uint32_t> ids;
+    for (const std::uint32_t to : object.relationshipTable) {
+        const std::vector<std::int16_t>* values = world.relationshipIfAny(object.id, static_cast<std::int16_t>(to));
+        if (values != nullptr && !values->empty()) {
+            ids.push_back(to);
+        }
+    }
+    return ids;
+}
 
 LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, std::span<const std::int16_t> globals,
                              std::uint32_t tickRandomState, const TypeOwners& owners, const LotCameraView* view) {
     refuseNewSims(world, owners.writtenNewSims);
-    SaveState save{package, world, owners};
+    // Records list the relationships the save writes records for.
+    TypeOwners withLists = owners;
+    if (!withLists.relationshipList) {
+        withLists.relationshipList = [&world](const SimObject& object) { return savedRelationships(world, object); };
+    }
+    SaveState save{package, world, withLists};
     save.types = typesOf(package);
     // Types of objects made since the lot loaded that its table does not hold yet go on its end.
     if (save.types) {
@@ -354,6 +427,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
     rewriteLoadedRecords(save, globals, tickRandomState, view, anyAnimation ? &*anyAnimation : nullptr);
     if (save.types) {
         addNewObjects(save);
+        writeRelationships(save);
         writeObjectMap(save);
         writeTypeTable(save);
     }
@@ -365,10 +439,13 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
                              const std::set<std::int16_t>& writtenNewSims,
                              std::function<std::optional<cobject::Place>(std::int16_t)> drawnPlace,
                              std::function<std::optional<std::vector<cobject::PosedJoint>>(std::int16_t)> drawnJoints,
-                             std::function<std::vector<xobj::Effect>(std::int16_t)> runningEffects) {
+                             std::function<std::vector<xobj::Effect>(std::int16_t)> runningEffects,
+                             std::function<std::optional<std::vector<cobject::NamedWeight>>(std::int16_t)> drawnMorphs) {
     // The game's queue reads the names as soon as a Sim is selected, even while paused, so a save
     // right after a switch sees 0x80 gone.
     markShownNames(simulation.world(), simulation.globals());
+    // Each Sim's waiting want refill runs before its wants are saved, as the game's save runs it.
+    prepareWantsForSave({simulation.world(), simulation.code(), simulation.vm(), simulation.installedPacks()});
     TypeOwners owners;
     if (const auto types = typesOf(package)) {
         for (const objt::Entry& entry : types->entries) {
@@ -384,8 +461,29 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
     owners.tunings = AutonomyTunings::from(simulation.code().tunings());
     owners.writtenNewSims = writtenNewSims;
     owners.drawnPlace = std::move(drawnPlace);
+    // The model name as the game keeps it: the one a script gave, else the row of the type's model
+    // names that object data 0x00 gives, or OBJD field 0x48 when that is 0, with "_cres" cut off.
+    owners.modelName = [&simulation](const SimObject& object) {
+        constexpr std::uint16_t kModelNames = 0x85;
+        std::string model = object.model;
+        if (model.empty()) {
+            const auto own = static_cast<std::uint16_t>(object.data[0]);
+            const std::uint16_t row = own != 0 ? own : object.definition.field(objd::field::kDefaultModel);
+            model = row != 0 ? simulation.code().string(object.group, kModelNames, row).value_or(std::string{}) : std::string{};
+        }
+        constexpr std::string_view kSuffix = "_cres";
+        if (model.size() >= kSuffix.size()) {
+            std::string tail = model.substr(model.size() - kSuffix.size());
+            std::transform(tail.begin(), tail.end(), tail.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (tail == kSuffix) {
+                model.resize(model.size() - kSuffix.size());
+            }
+        }
+        return model;
+    };
     owners.drawnJoints = std::move(drawnJoints);
     owners.runningEffects = std::move(runningEffects);
+    owners.drawnMorphs = std::move(drawnMorphs);
     // A Sim on a stage stands above its storey's floor. The platform grid counts the ground as level 0.
     owners.floorHeight = [&simulation](std::int32_t level, float x, float y) {
         return simulation.floorHeight(level, x, y) + simulation.world().standingLift(level - 1, x, y);

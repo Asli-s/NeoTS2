@@ -39,6 +39,7 @@
 #include "formats/terrain.hpp"
 
 #include <bit>
+#include <cmath>
 #include <initializer_list>
 #include <utility>
 #include <limits>
@@ -186,6 +187,47 @@ void simulatorStateReadsTheRandomState() {
     CHECK(!ts2::simi::parse(d).randomState);
 }
 
+// A simulator state record of `version` with `globals` globals (global i holding i), the ten bytes
+// and random states, the value before the parts, then `parts`.
+std::vector<std::uint8_t> simiWithParts(std::uint32_t version, int globals, std::initializer_list<std::int32_t> parts) {
+    std::vector<std::uint8_t> d(64, 0);
+    auto put = [&d](std::uint32_t v, int bytes) {
+        for (int i = 0; i < bytes; ++i) d.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    };
+    put(0x53494D49, 4);
+    put(version, 4);
+    put(0, 4);
+    for (int g = 0; g < globals; ++g) put(static_cast<std::uint32_t>(g), 2);
+    put(1, 4); put(2, 2); put(3, 4);
+    put(0xBC598883, 4); put(0x4EE46106, 4);
+    put(0, 4);
+    for (const std::int32_t p : parts) put(static_cast<std::uint32_t>(p), 4);
+    return d;
+}
+
+// A lot's value from its simulator state, as the game adds it: the Smiths' lot (version 0xD8) is worth
+// 6,800 + 33,628 + 18,588 + 30,108 x 0.8 = §83,102, their card showing that with their §5,096. Older
+// versions save fewer globals and before 0xAD no third part. Globals a version doesn't save read as 0.
+void lotValueAddsTheGamesParts() {
+    const auto smiths = ts2::simi::readLotValue(simiWithParts(0xD8, 60, {6800, 33628, 18588, 30108}));
+    CHECK(smiths && smiths->first == 6800 && smiths->second == 33628 && smiths->third == 18588 && smiths->fourth == 30108);
+    CHECK(smiths && smiths->global15 == 0x15);
+    CHECK(smiths && ts2::simi::lotValue(*smiths, false) == 83102 && ts2::simi::lotValue(*smiths, true) == 83102 - 33628);
+    // Strangetown's lot 23, version 0xAD: shown for sale at §16,188.
+    const auto shipped = ts2::simi::readLotValue(simiWithParts(0xAD, 54, {2900, 3060, 2140, 10111}));
+    CHECK(shipped && ts2::simi::lotValue(*shipped, false) == 16188);
+    const auto older = ts2::simi::readLotValue(simiWithParts(0xAC, 54, {9400, 72066, 84423}));
+    CHECK(older && older->third == 0 && older->fourth == 84423 && ts2::simi::lotValue(*older, false) == 149004);
+    CHECK(ts2::simi::readLotValue(simiWithParts(0xB1, 55, {6800, 194909, 11800, 68899})).value_or(ts2::simi::LotValue{}).fourth == 68899);
+    CHECK(!ts2::simi::readLotValue(simiWithParts(0x24, 21, {1, 2, 3})));
+    auto cut = simiWithParts(0xD8, 60, {6800, 33628, 18588, 30108});
+    cut.pop_back();
+    CHECK(!ts2::simi::readLotValue(cut));
+    CHECK(ts2::simi::savedGlobalCount(0xB1) == 55 && ts2::simi::savedGlobalCount(0xD2) == 58 && ts2::simi::savedGlobalCount(0xD4) == 60);
+    const auto state = ts2::simi::parse(simiWithParts(0xB1, 55, {6800, 194909, 11800, 68899}));
+    CHECK(state.globals.size() == 60 && state.globals[54] == 54 && state.globals[55] == 0 && state.globals[59] == 0);
+}
+
 // A lot's neighbor remap tables: only table 6 is kept, its last value for a repeated key wins.
 void neighborRemapKeepsTableSix() {
     std::vector<std::uint8_t> d;
@@ -216,8 +258,8 @@ void neighborRemapKeepsTableSix() {
     CHECK(refused);
 }
 
-// A saved object's posed joints and playing animations: the cObject joints, then the cAnimatable
-// entries after the cObject data. An empty entry is skipped, cut-off data is refused.
+// A saved object's place, posed joints and playing animations: the cObject place and joints, then the
+// cAnimatable entries after the cObject data. An empty entry is skipped, cut-off data is refused.
 void savedObjectReadsPlayingAnimations() {
     std::vector<std::uint8_t> d(64, 0);
     auto u32 = [&d](std::uint32_t v) {
@@ -233,7 +275,7 @@ void savedObjectReadsPlayingAnimations() {
     };
     u32(0x7D4F2BB8), u32(16), str("cAnimatable");
     u32(0xFA1C39F7), u32(17), str("cObject");
-    str(""), u32(0), floats(7);                               // model, mesh groups, transform
+    str(""), u32(0), f32(12.5f), f32(8.5f), f32(0.35f), floats(4);  // model, mesh groups, place
     u32(1), str("slot_chairdining_trans");                    // a joint, slid 0.373 along y
     f32(0), f32(0.373f), f32(0), f32(0), f32(0), f32(0), f32(1);
     u32(0);                                                   // blends
@@ -257,6 +299,7 @@ void savedObjectReadsPlayingAnimations() {
     const auto saved = ts2::cobject::parse(d);
     CHECK(saved.classes == std::vector<std::string>({"cAnimatable", "cObject"}));
     CHECK(saved.outerTag == 0x7D4F2BB8);
+    CHECK(saved.position && (*saved.position == std::array<float, 3>{12.5f, 8.5f, 0.35f}));
     CHECK(saved.joints.size() == 1 && saved.joints[0].name == "slot_chairdining_trans" && saved.joints[0].translation[1] == 0.373f &&
           saved.joints[0].rotation[3] == 1.0f);
     CHECK(saved.animations.size() == 1);
@@ -600,6 +643,46 @@ void interactionTableParse() {
     CHECK(in.motives.size() == 1 && in.motives[0].size() == 1 && in.motives[0][0].min == 10 &&
           in.motives[0][0].delta == -5 && in.motives[0][0].type == 3);
     CHECK(t.extraBytes == 0);
+}
+
+// A type 6 want an older game wrote keeps a 16-bit code. The game reads codes 1 to 8 as GUIDs and
+// any other, a GUID's own low half included, as 0.
+void oldWantCodesReadAsGuids() {
+    std::vector<std::uint8_t> d;
+    auto u8 = [&d](std::uint8_t v) { d.push_back(v); };
+    auto u16 = [&d](std::uint16_t v) { d.push_back(static_cast<std::uint8_t>(v)); d.push_back(static_cast<std::uint8_t>(v >> 8)); };
+    auto u32 = [&d](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) d.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    };
+    auto want = [&](std::uint16_t code) {
+        u32(8);
+        u16(27);
+        u32(0xADA6814F);
+        u8(6);
+        u16(code);
+        u16(0);
+        u32(0);
+        u32(3000);
+        u8(6);
+    };
+    u32(6);
+    u32(0);
+    u32(4);
+    u32(3);
+    want(3);
+    want(8);
+    want(0xDBC6);
+    u32(3);
+    u32(0);
+    u32(0);
+    u32(2);
+    u32(0);
+    u32(0);
+    const auto s = ts2::swaf::parse(d);
+    CHECK(s.wants.size() == 3);
+    CHECK(static_cast<std::uint32_t>(s.wants[0].argument) == 0x505FDBC6);
+    CHECK(static_cast<std::uint32_t>(s.wants[1].argument) == 0x305FDC9F);
+    CHECK(s.wants[2].argument == 0);
 }
 
 // Wants and fears, version 6 with version-10 wants: an extra want, the two lists with their
@@ -1808,6 +1891,29 @@ void lotDescriptionParse() {
     CHECK(lit.roomLightPercents.size() == 3 && lit.roomLightPercent(2) == 40 && lit.roomLightPercent(9) == 100);
     CHECK(lit.roomLightPercent(5) == 100 && lit.roomLightPercent(0) == 100);
     CHECK(ts2::nhood::parseLotDescription(make(18, 11)).roomLightPercents.empty());
+    // An apartment lot: its apartments and rents (from version 9) and, from the neighborhood's version
+    // 0x12, its tenants, each apartment's own lot, family, control room and roommate (Sentinel
+    // Apartments in Belladonna Cove). An apartment's own lot names its building first.
+    auto apartments = make(18, 11);
+    const std::size_t afterOwn = 4 + 8 + 3 + 4 + 7 + 4 + 12 + 4 + 4;  // up to the version 9 values
+    const std::uint8_t sentinel[9] = {4, 0xEA, 0x08, 0, 0, 0xB4, 0x07, 0, 0};  // 4 apartments, 2282 and 1972
+    std::copy(std::begin(sentinel), std::end(sentinel), apartments.begin() + static_cast<std::ptrdiff_t>(afterOwn));
+    const std::size_t buildingAt = apartments.size();
+    apartments.insert(apartments.end(), 13, 0);
+    for (const std::uint32_t v : {2u, 149u, 10u, 18u, 0u, 150u, 9u, 3u, 0u, 0u}) {
+        for (int i = 0; i < 4; ++i) {
+            apartments.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        }
+    }
+    const auto sentinelLot = ts2::nhood::parseLotDescription(apartments);
+    CHECK(sentinelLot.apartments == 4 && sentinelLot.highestRent == 2282 && sentinelLot.lowestRent == 1972);
+    CHECK(sentinelLot.tenants.size() == 2 && sentinelLot.tenants[0].lot == 149 && sentinelLot.tenants[0].family == 10 &&
+          sentinelLot.tenants[1].family == 9);
+    CHECK(sentinelLot.tenants[0].controlRoom == 18 && sentinelLot.tenants[1].controlRoom == 3 && sentinelLot.tenants[1].roommate == 0);
+    CHECK(sentinelLot.building == 0);
+    auto unit = apartments;
+    unit[buildingAt] = 76;
+    CHECK(ts2::nhood::parseLotDescription(unit).building == 76);
 }
 
 // The beach bands run from the beach side's edge, ends and the lot's far edges included.
@@ -3014,13 +3120,16 @@ void savedCameraViewsFollowTheCamera() {
     state.zoomingTo = 25;
     state.yaw = 190 * 3.14159265f / 180;
     state.pitchBlend = 0.4f;
+    state.storey = 1;
+    state.wallMode = 3;
     const Record filled = viewRecord(loaded, rig, state);
     const auto& view = *filled.orbit[0];
     CHECK(std::bit_cast<float>(view.target[0]) == 30.0f && std::bit_cast<float>(view.target[2]) == 2.5f);
     CHECK(std::bit_cast<float>(view.distance) == 31.5f && std::bit_cast<float>(view.pitchBlend) == 0.4f);
     // The zoom is easing to the third level, and the yaw is on the fifth orientation.
     CHECK(view.zoomStep == 2 && view.orientation == 4);
-    CHECK(view.byte1 == 1 && view.byte2 == 1 && view.value1 == 7 && view.value2 == -9);
+    // The storey and wall mode go after the target, and the flag bytes stay as read.
+    CHECK(view.byte1 == 1 && view.byte2 == 1 && view.value1 == 1 && view.value2 == 3);
     // The other slots are the views the player saved to a key, which the camera moving doesn't touch.
     CHECK(filled.orbit[2] && filled.orbit[2]->zoomStep == was.zoomStep && !filled.orbit[1]);
 
@@ -3033,6 +3142,58 @@ void savedCameraViewsFollowTheCamera() {
     // A camera with no view left leaves the record alone.
     Record empty;
     CHECK(!viewRecord(empty, rig, state).orbit[0]);
+}
+
+// A lot's saved view comes back on load: slot 0's target, distance, yaw, pitch, storey and wall
+// mode, the distance kept within the camera file's zoom levels. Saved again unmoved, the record is
+// the same bytes. The lot scene has the game's x and y swapped, both ways.
+void savedCameraViewsComeBack() {
+    using namespace ts2::savedcamera;
+    ts2::camera::Config rig;
+    rig.levels = {{70, 45, 1, 2000, 30, 40}, {40, 45, 1, 2000, 22, 45}, {8, 45, 1, 2000, 14, 50}};
+    rig.orientations = {10, 55, 100, 145, 190, 235, 280, 325};
+    constexpr float kPi = 3.14159265f;
+    Record record;
+    OrbitView view;
+    view.zoomStep = 2;
+    view.byte1 = 1;
+    view.distance = std::bit_cast<std::uint32_t>(8.0f);
+    view.orientation = 1;
+    view.byte2 = 1;
+    view.yaw = std::bit_cast<std::uint32_t>(55 * kPi / 180);
+    view.pitchBlend = std::bit_cast<std::uint32_t>(0.375f);
+    view.target = {std::bit_cast<std::uint32_t>(18.5f), std::bit_cast<std::uint32_t>(24.25f), std::bit_cast<std::uint32_t>(0.75f)};
+    view.value1 = 1;
+    view.value2 = 2;
+    record.orbit[0] = view;
+    const std::vector<std::uint8_t> bytes = writeRecord(record);
+
+    const auto loaded = readRecord(bytes);
+    const auto state = loaded ? savedView(*loaded, rig) : std::nullopt;
+    CHECK(state && state->target[0] == 18.5f && state->target[1] == 24.25f && state->target[2] == 0.75f);
+    CHECK(state && state->distance == 8.0f && state->zoomingTo == 8.0f && state->pitchBlend == 0.375f);
+    CHECK(state && state->storey == 1 && state->wallMode == 2);
+    if (state) {
+        CHECK(writeRecord(viewRecord(*loaded, rig, *state)) == bytes);
+        // In the lot scene the target's x and y trade places, and the camera sits where it did.
+        const ViewState scene = swappedAxes(*state);
+        CHECK(scene.target[0] == 24.25f && scene.target[1] == 18.5f);
+        CHECK(std::abs(std::cos(scene.yaw) - std::sin(state->yaw)) < 1e-6f && std::abs(std::sin(scene.yaw) - std::cos(state->yaw)) < 1e-6f);
+        CHECK(scene.yaw >= 0 && scene.yaw < 2 * kPi);
+        const ViewState back = swappedAxes(scene);
+        CHECK(back.target == state->target && std::abs(back.yaw - state->yaw) < 1e-6f);
+    }
+
+    // A distance past the zoom levels is brought back inside them.
+    record.orbit[0]->distance = std::bit_cast<std::uint32_t>(500.0f);
+    CHECK(savedView(record, rig)->distance == 70.0f);
+    record.orbit[0]->distance = std::bit_cast<std::uint32_t>(1.0f);
+    CHECK(savedView(record, rig)->distance == 8.0f);
+    // A value that is not a number brings nothing back, nor does an empty slot 0.
+    record.orbit[0]->yaw = std::bit_cast<std::uint32_t>(std::numeric_limits<float>::quiet_NaN());
+    CHECK(!savedView(record, rig));
+    record.orbit[0].reset();
+    CHECK(!savedView(record, rig));
 }
 
 // The object map's two records write back as the game writes them, and the reader of saves finds
@@ -3138,7 +3299,7 @@ void savedObjectsWriteBack() {
             k.person->state.entries = {{2, 0.5f, -1.0f}};
             k.person->state.runningSub = running;
             k.person->state.text = "text";
-            k.person->state.value4 = 9;
+            k.person->state.collectiblesHigh = 9;
         }
         const std::vector<std::uint8_t> bytes = write(k, kind);
         const SavedObject again = parse(bytes, kWrittenVersion, kind);
@@ -3147,7 +3308,7 @@ void savedObjectsWriteBack() {
             const PersonState& s = again.person->state;
             CHECK(again.rest.empty() && s.queue.size() == 2 && s.queue[1].name == "Eat" && s.running.number == 41);
             CHECK(s.runs.size() == 1 && s.runs[0].object == 12 && s.runs[0].depth == 3 && s.runs[0].flag);
-            CHECK(s.runningSub && s.runningSub->id == 7 && s.text == "text" && s.value4 == 9 && s.entries[0].value2 == -1.0f);
+            CHECK(s.runningSub && s.runningSub->id == 7 && s.text == "text" && s.collectiblesHigh == 9 && s.entries[0].value2 == -1.0f);
         }
         CHECK(again.tail->stack.size() == 2 && again.tail->stack[1].params.size() == 4 && again.tail->stackValue == 1);
         CHECK(again.tail->strings[1].size() == 130 && again.data[0x19] == 600 && again.header.location[1] == 30.0f);
@@ -3169,6 +3330,7 @@ std::vector<Test> formatTests() {
         {"object map records write back", objectMapRecordsWriteBack},
         {"saved camera records write back", savedCameraRecordsWriteBack},
         {"saved camera views follow the camera", savedCameraViewsFollowTheCamera},
+        {"saved camera views come back", savedCameraViewsComeBack},
         {"scene records write back", sceneRecordsWriteBack},
         {"relationship records write back", relationshipRecordsWriteBack},
         {"lot grids write back", lotGridsWriteBack},
@@ -3224,6 +3386,7 @@ std::vector<Test> formatTests() {
         {"neighbor remap keeps table 6", neighborRemapKeepsTableSix},
         {"wall layer reads coverings per side", wallLayerReadsCoveringsPerSide},
         {"wants and fears parse", wantsAndFearsParse},
+        {"old want codes read as GUIDs", oldWantCodesReadAsGuids},
         {"want slots follow the version", wantSlotsFollowTheVersion},
         {"want trees are read", wantTreesAreRead},
         {"interaction table parse", interactionTableParse},
@@ -3234,6 +3397,7 @@ std::vector<Test> formatTests() {
         {"tuning lists read named values", tuningListsReadNamedValues},
         {"saved object reads playing animations", savedObjectReadsPlayingAnimations},
         {"simulator state reads the random state", simulatorStateReadsTheRandomState},
+        {"lot value adds the game's parts", lotValueAddsTheGamesParts},
         {"wall graph point index finds the first point", wallGraphPointIndexFindsTheFirstPoint},
     };
 }

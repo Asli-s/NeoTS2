@@ -16,6 +16,8 @@
 #include "content/wants.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
+#include "formats/dbpf.hpp"
+#include "formats/object_archive.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/lua_runtime.hpp"
 #include "sim/object_footprint.hpp"
@@ -222,11 +224,29 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     if (lastNeighborhood && kLastNeighborhoodGlobal < vm_.globals.size()) {
         vm_.globals[kLastNeighborhoodGlobal] = *lastNeighborhood;
     }
+    // The want definitions come first: wants saved by an older game take numbers from them as the
+    // neighborhood loads.
+    if (const auto wants = content::wantsPackage(install)) {
+        auto defs = std::make_shared<content::WantDefinitions>(content::loadWantDefinitions(*wants));
+        if (const auto tuning = content::wantTuningPackage(install)) {
+            const std::string text = content::loadWantTuning(*tuning);
+            defs->categories = content::parseWantCategories(text);
+            defs->aspirationLevels = content::parseAspirationLevels(text);
+            if (const auto influence = content::parseInfluenceCurve(text)) {
+                defs->influenceLevels = influence->inverse();
+            }
+        }
+        world_.setWantDefinitions(std::move(defs));
+        if (const auto trees = content::wantTreesPackage(install)) {
+            world_.setWantTrees(std::make_shared<const std::vector<want_trees::Tree>>(content::loadWantTrees(*trees)));
+        }
+    }
     const auto hood = content::neighborhoodPackage(content::neighborhoodOfLot(lot));
     if (std::filesystem::exists(hood)) {
         const content::Neighborhood loaded = content::loadNeighborhood(hood);
         findHousehold(loaded, lot);
-        world_.setNeighborhood(savedNeighborhood(loaded, code_, content::neighborhoodIds(content::neighborhoodOfLot(lot).parent_path())));
+        world_.setNeighborhood(savedNeighborhood(loaded, code_, content::neighborhoodIds(content::neighborhoodOfLot(lot).parent_path()),
+                                                 world_.wantDefinitions()));
         // Global 0x28, the current neighborhood's id, is what scripts ask NeighborhoodManager about.
         constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
         if (loaded.identity && kCurrentNeighborhoodGlobal < vm_.globals.size()) {
@@ -245,21 +265,21 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         world_.weather() = loaded.weather.value_or(weather::Weather{});
         findCharacterFiles();
         world_.setHasCharacterFile([this](std::int16_t neighbor) { return characterFile(neighbor).has_value(); });
-    }
-    if (const auto wants = content::wantsPackage(install)) {
-        auto defs = std::make_shared<content::WantDefinitions>(content::loadWantDefinitions(*wants));
-        if (const auto tuning = content::wantTuningPackage(install)) {
-            const std::string text = content::loadWantTuning(*tuning);
-            defs->categories = content::parseWantCategories(text);
-            defs->aspirationLevels = content::parseAspirationLevels(text);
-            if (const auto influence = content::parseInfluenceCurve(text)) {
-                defs->influenceLevels = influence->inverse();
+        world_.setArchiveReader([hood, package = std::shared_ptr<dbpf::Package>{}](std::uint32_t id) mutable -> std::optional<std::vector<std::uint8_t>> {
+            try {
+                if (!package) {
+                    package = std::make_shared<dbpf::Package>(hood);
+                }
+                for (const auto& e : package->entries()) {
+                    if (e.key.type == archive::kType && e.key.instance == id) {
+                        return package->read(e);
+                    }
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("simulation: the neighborhood's object archives can't be read: ") + ex.what());
             }
-        }
-        world_.setWantDefinitions(std::move(defs));
-        if (const auto trees = content::wantTreesPackage(install)) {
-            world_.setWantTrees(std::make_shared<const std::vector<want_trees::Tree>>(content::loadWantTrees(*trees)));
-        }
+            return std::nullopt;
+        });
     }
     world_.setScripts(loadScripts(install, code_));
     std::unordered_set<std::int16_t> fromSave;

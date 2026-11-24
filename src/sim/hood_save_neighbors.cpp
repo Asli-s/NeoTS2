@@ -6,6 +6,7 @@
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/sdsc.hpp"
+#include "formats/swaf.hpp"
 #include "sim/world.hpp"
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 namespace ts2::sim::hoodsave {
 
@@ -181,25 +183,14 @@ bool saveNeighborCounter(dbpf::StoredResource& resource, const World& world) {
 
 namespace {
 
-std::vector<xobj::Token> savedTokens(const std::vector<std::shared_ptr<InventoryToken>>& tokens) {
-    std::vector<xobj::Token> out;
-    out.reserve(tokens.size());
-    for (const auto& t : tokens) {
-        if (t) {
-            out.push_back({t->guid, t->flags, t->value1, t->value2, t->category, t->properties});
-        }
-    }
-    return out;
-}
-
 // Puts `inventory` in at `id`, keeping the list in ascending id order.
 void putInventory(std::vector<std::pair<std::int16_t, ngbh::Inventory>>& list, std::int16_t id, const Inventory& inventory) {
     auto at = std::lower_bound(list.begin(), list.end(), id, [](const auto& entry, std::int16_t key) { return entry.first < key; });
     if (at == list.end() || at->first != id) {
         at = list.insert(at, {id, ngbh::Inventory{ngbh::kInventoryVersion, {}, {}}});
     }
-    at->second.counted = savedTokens(inventory.counted);
-    at->second.singular = savedTokens(inventory.singular);
+    at->second.counted = toSavedTokens(inventory.counted);
+    at->second.singular = toSavedTokens(inventory.singular);
 }
 
 } // namespace
@@ -213,8 +204,8 @@ int saveInventories(dbpf::StoredResource& resource, const World& world, const st
     for (const auto& [key, inventory] : world.usedInventories()) {
         const auto [kind, id] = key;
         if (kind == InventoryKind::Global) {
-            record->global.counted = savedTokens(inventory.counted);
-            record->global.singular = savedTokens(inventory.singular);
+            record->global.counted = toSavedTokens(inventory.counted);
+            record->global.singular = toSavedTokens(inventory.singular);
             ++written;
             continue;
         }
@@ -232,6 +223,78 @@ int saveInventories(dbpf::StoredResource& resource, const World& world, const st
     }
     if (written > 0) {
         resource = dbpf::storeResource(resource.key, ngbh::writeRecord(*record));
+    }
+    return written;
+}
+
+namespace {
+
+// The wants and fears of a list that fill a place, in place order.
+std::vector<swaf::Want> filledPlaces(std::vector<swaf::Want> list) {
+    std::erase_if(list, [](const swaf::Want& w) { return w.guid == 0; });
+    return list;
+}
+
+} // namespace
+
+int saveWants(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut) {
+    std::unordered_map<std::uint32_t, std::size_t> records;
+    for (std::size_t i = 0; i < hood.resources.size(); ++i) {
+        if (hood.resources[i].key.type == swaf::kType) {
+            records.emplace(hood.resources[i].key.instance, i);
+        }
+    }
+    int written = 0;
+    for (const auto& [id, history] : world.wantsState().histories) {
+        if (id <= 0 || leftOut.contains(id)) {
+            continue;
+        }
+        const auto instance = static_cast<std::uint32_t>(id);
+        const auto at = records.find(instance);
+        std::vector<std::uint8_t> old;
+        std::optional<swaf::Record> loaded;
+        // A record an older game wrote is written anew at the current version from what the Sim
+        // holds, as the game does. Its wants were brought up to date as the neighborhood loaded.
+        bool older = false;
+        if (at != records.end()) {
+            old = bodyOf(hood.resources[at->second]);
+            std::size_t leftOver = 0;
+            loaded = swaf::readRecord(old, &leftOver);
+            older = !loaded && old.size() >= 4 &&
+                    (old[0] | old[1] << 8 | old[2] << 16 | static_cast<std::uint32_t>(old[3]) << 24) < swaf::kWrittenVersion;
+            if (!loaded && !older) {
+                continue;
+            }
+        }
+        swaf::Record record;
+        const swaf::Slots slots = world.wantSlots(id);
+        const swaf::Want* lifetime = world.lifetimeWant(id);
+        record.extra = loaded ? loaded->extra : older && lifetime != nullptr ? std::optional(*lifetime) : std::nullopt;
+        record.maxWants = loaded ? loaded->maxWants : slots.wants;
+        record.maxFears = loaded ? loaded->maxFears : slots.fears;
+        // The game keeps the number of extra holds here, one fewer than the holds.
+        record.lastValue = loaded ? loaded->lastValue : older ? static_cast<std::int16_t>(slots.holds - 1) : 0;
+        record.wants = filledPlaces(world.wantsNow(id, false));
+        record.fears = filledPlaces(world.wantsNow(id, true));
+        record.historyValue = history.time;
+        record.history.assign(history.records.begin(), history.records.end());
+        std::vector<std::uint8_t> body;
+        try {
+            body = swaf::writeRecord(record);
+        } catch (const std::runtime_error&) {
+            // A want loaded from an older record lacks the numbers the game writes now.
+            continue;
+        }
+        if (!older && old.size() > body.size()) {
+            body.insert(body.end(), old.begin() + static_cast<std::ptrdiff_t>(body.size()), old.end());
+        }
+        const dbpf::ResourceKey key{swaf::kType, 0xFFFFFFFF, instance, 0};
+        if (at != records.end()) {
+            hood.resources[at->second] = dbpf::storeResource(key, body);
+        } else {
+            append(hood, key, body);
+        }
+        ++written;
     }
     return written;
 }

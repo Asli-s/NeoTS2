@@ -12,6 +12,11 @@
 #include "sim/simulator_ids.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/hood_save.hpp"
+#include "sim/hood_save_detail.hpp"
+#include "sim/lot_world.hpp"
+#include "formats/swaf.hpp"
+#include "sim/family_picture.hpp"
+#include "sim/game_wide_save.hpp"
 #include "formats/ngbh.hpp"
 #include "formats/sdsc.hpp"
 #include "formats/fami.hpp"
@@ -29,6 +34,7 @@
 #include "sim/character_models.hpp"
 #include "sim/newborn_file.hpp"
 #include "scene/assets.hpp"
+#include "scene/overlay_fit.hpp"
 #include "scene/sims.hpp"
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
@@ -122,10 +128,13 @@ void selectionPassesToTheNextSelectableSim() {
 }
 
 // Motives move by their daily rate / 720 each update. A decaying one is slowed by its modifier
-// (here 50%), a rising one is not. All stay within -100..100.
+// (here 50%), a rising one is not. All stay within -100..100. A new Sim starts as the game's do.
 void motivesDecayByTheirRates() {
     ts2::sim::World world;
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    CHECK(sim.motives[ts2::sim::motive::kEnergy] == 70.0f && sim.motives[ts2::sim::motive::kHunger] == -40.0f);
+    CHECK(sim.motivesAtDecay[ts2::sim::motive::kEnergy] == 70.0f && sim.motivesAtDecay[ts2::sim::motive::kHunger] == 0.0f);
+    sim.motives = {};
     sim.personData[0x5D] = -720;  // hunger
     sim.personData[0xDB] = 50;    // hunger slowed by half
     sim.personData[0x60] = 1440;  // energy rises
@@ -809,6 +818,51 @@ void theObjectRecordFollowsTheRunningObject() {
     CHECK(ts2::sim::objectRecord(loaded, object, none).tail->stack.at(0).codeOwner == 41);
 }
 
+// Wants an older game saved take the numbers they lack from their definitions as the neighborhood
+// loads, and a save writes their record anew at the current version, with a want the player held.
+void wantsSavedByAnOlderGameAreSavedAnew() {
+    constexpr std::uint32_t kKiss = 0x6D9ACDE0, kUnknown = 0x12345678;
+    ts2::content::WantDefinitions defs;
+    defs.byGuid[kKiss].guid = kKiss;
+    defs.byGuid[kKiss].score = 300;
+    defs.byGuid[kKiss].influence = 250;
+    const auto want = [](std::uint32_t version, std::uint32_t guid, std::vector<std::int32_t> tail) {
+        ts2::swaf::Want w;
+        w.version = version;
+        w.id = 1;
+        w.guid = guid;
+        w.tail = std::move(tail);
+        w.flags = 6;
+        return w;
+    };
+    ts2::content::Neighborhood loaded;
+    auto& saved = loaded.wants[1];
+    saved.version = 1;
+    saved.wants = {want(8, kKiss, {40, 500}), want(3, kKiss, {20}), want(8, kUnknown, {10, 100})};
+    saved.historyVersion = 2;
+    saved.historyValue = 900;
+    saved.history[kKiss] = {want(5, kKiss, {7})};
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    world.setNeighborhood(ts2::sim::savedNeighborhood(loaded, code, {}, &defs));
+    auto& wants = world.neighborWants(1);
+    // A want of version 8 lacks only its influence. One of version 3 also its points, and its time was kept at half.
+    CHECK((wants[0].tail == std::vector<std::int32_t>{40, 500, 250}));
+    CHECK((wants[1].tail == std::vector<std::int32_t>{40, 300, 250}));
+    CHECK((wants[2].tail == std::vector<std::int32_t>{10, 100, 0}));
+    wants[0].flags |= 1;  // held
+    world.wantsState().histories[1] = *world.savedWantHistory(1);
+    CHECK((world.wantsState().histories[1].records[kKiss][0].tail == std::vector<std::int32_t>{7, 300, 250}));
+
+    const std::vector<std::uint8_t> old{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0x84, 3, 0, 0, 0, 0, 0, 0};
+    ts2::dbpf::PackageImage hood;
+    hood.resources.push_back(ts2::dbpf::storeResource({ts2::swaf::kType, 0xFFFFFFFF, 1, 0}, old));
+    CHECK(ts2::sim::hoodsave::saveWants(hood, world, {}) == 1);
+    const auto record = ts2::swaf::readRecord(ts2::sim::hoodsave::bodyOf(hood.resources[0]));
+    CHECK(record && record->wants.size() == 3 && record->maxWants == 4 && record->maxFears == 3 && record->lastValue == 0);
+    CHECK(record && record->wants[0].flags == 7 && record->wants[1].flags == 6 && record->historyValue == 900);
+}
+
 // A Sim's record keeps the interaction it is running and the ones waiting in its queue, with the
 // fields the save holds that the engine does not work from left as they were read.
 void theObjectRecordKeepsASimsInteractions() {
@@ -1444,6 +1498,45 @@ void savingALotWritesTheChangedInventories() {
     CHECK(written->neighbors[2].first == 300 && written->neighbors[2].second.singular.size() == 1);
 }
 
+// The game-wide inventory record as a game that answered No to Game Tips keeps it: two "asked" flag
+// tokens (flag 1, with the Game Edition it was asked in) and no "tips on" flag 2. It reads to its
+// tokens and writes back to the same bytes, and a lot's scripts change the one inventory the store
+// shares, which goes back into the package with the other resources kept.
+void gameWideInventoryKeepsTheGameTipsFlags() {
+    const std::vector<std::uint8_t> record = {
+        0xD8, 0x00, 0x00, 0x00, 0xBE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+        0x3A, 0x63, 0xF5, 0xAE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+        0x00, 0x00, 0x01, 0x00, 0x81, 0x00, 0x3A, 0x63, 0xF5, 0xAE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0xFF, 0xFF};
+    const auto saved = ts2::ngbh::readGameWideRecord(record);
+    CHECK(saved && saved->counted.empty() && saved->singular.size() == 2);
+    CHECK(saved->singular[0].guid == 0xAEF5633A && (saved->singular[0].properties == std::vector<std::int16_t>{1, 0x81}));
+    CHECK((saved->singular[1].properties == std::vector<std::int16_t>{1, -1}));
+    CHECK(ts2::ngbh::writeGameWideRecord(*saved) == record);
+    std::vector<std::uint8_t> otherVersion = record;
+    otherVersion[0] = 0xD7;
+    CHECK(!ts2::ngbh::readGameWideRecord(otherVersion) && !ts2::ngbh::readGameWideRecord(std::span(record).first(59)));
+
+    ts2::dbpf::PackageImage image;
+    const std::vector<std::uint8_t> other(100, 7);
+    image.resources = {ts2::dbpf::storeResource({0x8CC0A14B, 0xFFFFFFFF, 0x8CC0A14B, 0}, other),
+                       ts2::dbpf::storeResource({ts2::ngbh::kGameWideType, 0xFFFFFFFF, 1, 0}, record)};
+    image.dataOrder = {0, 1};
+    const std::vector<std::uint8_t> package = ts2::dbpf::writeImage(image);
+    auto shared = std::make_shared<ts2::sim::Inventory>(*ts2::sim::gameWideFromPackage(package));
+    ts2::sim::World world;
+    world.setGameWideInventory(shared);
+    world.inventory(ts2::sim::InventoryKind::GameWide, 0)->singular.push_back(
+        std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{0xAEF5633A, 0, 0, 0, 0, {2}}));
+    CHECK(shared->singular.size() == 3 && world.usedInventories().empty());
+    const std::vector<std::uint8_t> written = ts2::sim::packageWithGameWide(package, *shared);
+    const auto back = ts2::sim::gameWideFromPackage(written);
+    CHECK(back && back->singular.size() == 3 && back->singular[2]->properties == std::vector<std::int16_t>{2});
+    const ts2::dbpf::PackageImage reread = ts2::dbpf::readImage(written);
+    CHECK(reread.resources.size() == 2 && reread.resources[0].key.type == 0x8CC0A14B &&
+          ts2::sim::lot_save_detail::bodyOf(reread.resources[0]) == other);
+}
+
 // The family living on the lot saves the lot's funds as both its funds and its last saved funds,
 // and another family keeps its own. A relationship record takes the neighbor's values as they are
 // now, grown ones included.
@@ -1496,6 +1589,27 @@ void relationshipListsTakeTheGamesTableOrder() {
     const std::vector<std::uint32_t> savedAgain{0x77, 0x79, 0xF9, 0x7E, 0x64, 0x2A, 0x34, 0x76, 0xF8, 0x36, 0x31, 0x38, 0x2B, 0x2D, 0x35, 0x7A, 0x37};
     const std::vector<std::uint32_t> table = ts2::sim::loadedRelationshipTable(saved);
     CHECK(table == savedAgain && ts2::sim::savedRelationshipList(table, saved, {}) == savedAgain);
+    std::vector<std::uint32_t> growing = ts2::sim::loadedRelationshipTable(vidcund);
+    ts2::sim::addToRelationshipTable(growing, 0x1AE);
+    CHECK(growing == withArmando);
+}
+
+// An object keeps the objects it holds relationship variables towards in the same table: the game
+// saved the baby Star (object 124) listing 282, 214 and 43. One that goes leaves the table.
+void objectRelationshipTablesTakeTheGamesOrder() {
+    ts2::sim::World world;
+    const auto make = [&](std::int16_t id) -> ts2::sim::SimObject& { return world.restore(id, kObjectGroup, typed(0x51515151, 0)); };
+    ts2::sim::SimObject& star = make(124);
+    make(43);
+    ts2::sim::SimObject& gone = make(214);
+    make(282);
+    for (const std::int16_t to : std::initializer_list<std::int16_t>{43, 214, 282}) {
+        world.relationship(star.id, to).resize(1, 0);
+    }
+    CHECK((star.relationshipTable == std::vector<std::uint32_t>{282, 214, 43}));
+    world.remove(gone);
+    world.purge();
+    CHECK((world.find(124)->relationshipTable == std::vector<std::uint32_t>{282, 43}));
 }
 
 // A relationship made during play that holds values gets a record, and its neighbor's description
@@ -1733,6 +1847,52 @@ void madeLookRecordsListEachPartOnce() {
           list[3].instance == hair.instance && list[4].group == 0xFFFFFFFF && list[4].instance == 1 && list[5].instance == body.instance);
     const auto face = ts2::propset::parse(body0(2));
     CHECK(package.resources[2].key.type == 0xEBCF3E27 && face.at("hairtone") == look.hairTone && ts2::propset::number(face, "age") == 0x10);
+
+    // Glasses: a face part of their own (instance 2) with their categories and a list naming their
+    // model, worn after the face in every face list.
+    look.overlayCategories = {0x1327};
+    ts2::dbpf::PackageImage withGlasses;
+    ts2::sim::addMadeLookRecords(withGlasses, look);
+    CHECK(withGlasses.resources.size() == 5);
+    const auto glassesBody = [&](std::size_t i) {
+        const auto& r = withGlasses.resources[i];
+        return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+    };
+    const auto agedGlasses = ts2::propset::parse(glassesBody(0));
+    CHECK(agedGlasses.at("ls1") == "2" && ts2::propset::number(agedGlasses, "le1_0") == 4 && ts2::propset::number(agedGlasses, "le1_1") == 5 &&
+          agedGlasses.at("ls4") == "2" && ts2::propset::number(agedGlasses, "le4_1") == 5 && ts2::propset::number(agedGlasses, "le2_0") == 6);
+    const auto glassesPart = ts2::propset::parse(glassesBody(3));
+    CHECK(withGlasses.resources[3].key.instance == 2 && ts2::propset::number(glassesPart, "category") == 0x1327 &&
+          ts2::propset::number(glassesPart, "parts") == 2);
+    const auto glassesList = ts2::reflist::parse(glassesBody(4));
+    CHECK(withGlasses.resources[4].key.instance == 2 && glassesList.size() == 2 &&
+          glassesList[0].instance == ts2::sim::newFaceModelKey(4, 1).instance && glassesList[1].type == 0);
+}
+
+// Glasses fitted to a face: a vertex on the mask at a base face vertex takes that vertex's place on
+// the Sim's face, one on the mask elsewhere moves by the average move of its 3 nearest face
+// vertices, and one off the mask by the average move of its nearest vertices on the mask. A mask
+// vertex counts only with alpha over half. A nearer vertex put in front of a list that isn't full
+// still drops the last one, so the vertex off the mask follows the nearer tied vertex alone.
+void meshOverlaysFollowTheFace() {
+    const std::vector<float> base{0, 0, 0, 1, 0, 0, 0, 1, 0, 10, 10, 10};
+    const std::vector<float> face{0.1f, 0, 0, 1, 0.2f, 0, 0, 1, 0.3f, 10, 10, 10};
+    const std::vector<float> rest{0, 0, 0, 0.5f, 0.5f, 0, 5, 5, 5};
+    const std::vector<float> mask{0, 0, 0, 0.5f, 0.5f, 0, 5, 5, 5};
+    const std::vector<std::uint8_t> colours{0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 100};
+    const auto fitted = ts2::scene::fitMeshOverlay(rest, mask, colours, base, face);
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1e-5f; };
+    CHECK(fitted.size() == 9 && near(fitted[0], 0.1f) && fitted[1] == 0 && fitted[2] == 0);
+    CHECK(near(fitted[3], 0.5f + 0.1f / 3) && near(fitted[4], 0.5f + 0.2f / 3) && near(fitted[5], 0.1f));
+    CHECK(near(fitted[6], 5 + 0.1f / 3) && near(fitted[7], 5 + 0.2f / 3) && near(fitted[8], 5 + 0.1f));
+    CHECK(ts2::scene::fitMeshOverlay(rest, mask, colours, base, std::vector<float>{0, 0, 0}).empty());
+    CHECK(ts2::scene::fitMeshOverlay(rest, mask, std::vector<std::uint8_t>{0}, base, face).empty());
+    // With no mask (a bracelet), or a mask with no vertex over half, every vertex is tied to the face:
+    // the far one follows its 3 nearest base face vertices, the first of them dropped on the way.
+    const auto maskless = ts2::scene::fitMeshOverlay(rest, {}, {}, base, face);
+    CHECK(maskless.size() == 9 && maskless[6] == 5 && near(maskless[7], 5 + 0.2f / 3) && near(maskless[8], 5 + 0.1f));
+    const std::vector<std::uint8_t> faint{0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0, 100};
+    CHECK(ts2::scene::fitMeshOverlay(rest, mask, faint, base, face) == maskless);
 }
 
 // A newborn's look records: its age data, and a face part and resource list for each age, the
@@ -1769,6 +1929,27 @@ void newFaceModelsNameTheSimsOwnParts() {
     CHECK(copy.links[0].group == 0xFFFFFFFF && copy.links[0].instance == mesh.instance && copy.links[0].instanceHigh == mesh.instanceHigh);
     CHECK(std::get<ts2::rcol::GeometryNode>(copy.blocks[0]).name.name == "#0x6f000001!age5_0LOD15_gmnd");
     CHECK(std::get<ts2::rcol::DataList>(copy.blocks[1]).value.name == "face" && std::get<ts2::rcol::DataList>(copy.blocks[2]).value.name == "tsNoShadow");
+    // A glasses node as the catalog ships the aviators': the game's copy lists its blocks the other
+    // way round but keeps the node's references to them as they were.
+    auto& glasses = std::get<ts2::rcol::GeometryNode>(node.blocks[0]);
+    glasses.name.name = "amAccessoryEyeglassesAviatorFrame_tslocator_gmnd";
+    node.blocks.resize(1);
+    node.blockTypes.resize(1);
+    for (const char* list : {"tsNoShadow", "tsDesignModeEnabled", "lens", "frame"}) {
+        ts2::rcol::DataList d;
+        d.header = {"cDataListExtension", 0x6A836D56, 1};
+        d.extension = {"cExtension", 0, 3};
+        d.value.type = 7;
+        d.value.name = list;
+        std::get<ts2::rcol::GeometryNode>(node.blocks[0]).graph.extensions.push_back({1, 0, static_cast<std::uint32_t>(node.blocks.size())});
+        node.blocks.push_back(d);
+        node.blockTypes.push_back(0x6A836D56);
+    }
+    const auto overlay = ts2::rcol::read(ts2::sim::newOverlayNode(ts2::rcol::write(node), 3, 1, 0x6F00128F));
+    const auto& overlayNode = std::get<ts2::rcol::GeometryNode>(overlay.blocks[0]);
+    CHECK(overlayNode.name.name == "#0x6f00128f!age3_1_gmnd" && overlay.blocks.size() == 5);
+    CHECK(std::get<ts2::rcol::DataList>(overlay.blocks[1]).value.name == "frame" && std::get<ts2::rcol::DataList>(overlay.blocks[4]).value.name == "tsNoShadow");
+    CHECK(overlayNode.graph.extensions.size() == 4 && overlayNode.graph.extensions[0].index == 1 && overlayNode.graph.extensions[3].index == 4);
     bool threw = false;
     try {
         ts2::sim::newFaceNode(ts2::sim::newFaceShape(5, 1, "m"), 5, false, 1);
@@ -1880,8 +2061,8 @@ void newFaceMaterialsCompositeTheOverlays() {
     catalog.blockTypes = {0x49596978};
     ts2::sim::FaceMaterialLook look;
     look.name = ts2::sim::faceMaterialName(0x1A, 3, 0);
-    look.eyeTexture = "uuface-eye-dkblue";
-    look.browTexture = "uuface-browbushy-black";
+    look.eye = {"uuface-eye-dkblue", 0};
+    look.brow = {"uuface-browbushy-black", 80};
     look.eyeColour = "e1";
     look.browFamily = "b1";
     look.hairTone = "h1";
@@ -1899,6 +2080,25 @@ void newFaceMaterialsCompositeTheOverlays() {
     CHECK(value("compositeBaseTextureName") == "_amface_s5_uuface_eye_dkblue_uuface_browbushy_black-diffuse");
     CHECK(value("baseTexture0") == "amface-s5" && value("cafOverlay1") == "b1," && value("cafNumOverlays") == "2" && value("numTexturesToComposite") == "3");
     CHECK(std::is_sorted(out.properties.begin(), out.properties.end()) && out.textures.size() == 2 && out.textures[1] == "amface-s5");
+
+    // A made Sim with stubble: eyebrows, eyes then the stubble in the overlay list, and the textures
+    // by layer (eyes 0, stubble 60, eyebrows 80), as in a stubbled townie's file the game wrote.
+    look.browFirst = true;
+    look.eye = {"uuface-eye-green", 0};
+    look.brow = {"uuface-browcombed-brown", 80};
+    look.facialHairFamilies = {"a739e0f6-197c-4311-8cd0-3c9b7c9ba3f5"};
+    look.facialHair = {{"uuface-stubble1-brown", 60}};
+    const auto bearded = rc::read(ts2::sim::newFaceMaterial(rc::write(catalog), 0x6F000001, look));
+    const auto& b = std::get<rc::Material>(bearded.blocks[0]);
+    const auto beardValue = [&](const char* key) {
+        const auto it = std::find_if(b.properties.begin(), b.properties.end(), [&](const auto& p) { return p.first == key; });
+        return it != b.properties.end() ? it->second : std::string("-");
+    };
+    CHECK(beardValue("compositeBaseTextureName") == "_amface_s5_uuface_eye_green_uuface_stubble1_brown_uuface_browcombed_brown-diffuse");
+    CHECK(beardValue("baseTexture1") == "uuface-eye-green" && beardValue("baseTexture2") == "uuface-stubble1-brown" &&
+          beardValue("baseTexture3") == "uuface-browcombed-brown" && beardValue("numTexturesToComposite") == "4");
+    CHECK(beardValue("cafNumOverlays") == "3" && beardValue("cafOverlay0") == "b1," && beardValue("cafOverlay1") == "e1," &&
+          beardValue("cafOverlay2") == "a739e0f6-197c-4311-8cd0-3c9b7c9ba3f5,");
 }
 
 // The eyebrows a newborn's draw picks come from the baby eyebrow overlays of its gender, tone and
@@ -2014,6 +2214,100 @@ void animationsHangFromTheSeatTheyStartedIn() {
     CHECK((anchorOf("kept") == std::array<ts2::cobject::Word, 2>{0xFFFFFFFF, 0}));
 }
 
+// A save writes the weights an object's morphs are drawn at, as the game's records keep them (an
+// eaten cake slice): a new record takes the drawn list, and a loaded one keeps its own list and takes
+// the drawn weights by name, whatever the case.
+void savesKeepMorphWeights() {
+    const auto word = [](float v) { return std::bit_cast<ts2::cobject::Word>(v); };
+    ts2::sim::TypeOwners owners;
+    owners.drawnMorphs = [&](std::int16_t id) {
+        return id == 7 ? std::optional(std::vector<ts2::cobject::NamedWeight>{{"", "", 0}, {"cakepieceblend", "piece1", word(1.0f)}})
+                       : std::nullopt;
+    };
+    ts2::cobject::ObjectPart made;
+    ts2::sim::lot_save_detail::putDrawnMorphs(made, 7, owners);
+    CHECK(made.blends.size() == 2 && made.blends[1].second == "piece1" && made.blends[1].weight == word(1.0f));
+    ts2::cobject::ObjectPart loaded;
+    loaded.blends = {{"CakePieceBlend", "Piece2", word(0.5f)}, {"CakePieceBlend", "Piece1", 0}};
+    ts2::sim::lot_save_detail::putDrawnMorphs(loaded, 7, owners);
+    CHECK(loaded.blends.size() == 2 && loaded.blends[0].weight == word(0.5f) && loaded.blends[1].weight == word(1.0f) &&
+          loaded.blends[1].first == "CakePieceBlend");
+    ts2::cobject::ObjectPart other = loaded;
+    ts2::sim::lot_save_detail::putDrawnMorphs(other, 8, owners);
+    CHECK(other.blends[1].weight == word(1.0f) && other.blends[0].weight == word(0.5f));
+}
+
+// An object made during play gets the scene record class the game gives its type: a Sim's is
+// cPerson, a plain object's comes from OBJD field 0x63 (a painting's cObject, a book's cAnimatable).
+// Its record names its model with the materials its scripts set, and a book held in a hand is saved
+// at the origin with the hand's place as its drawn one and its joints as drawn, as the game saves a
+// book being read.
+void aNewObjectGetsTheGamesSceneRecord() {
+    ts2::sim::World world;
+    auto definition = typed(0xC4F7A548);
+    definition.fields[ts2::objd::field::kSceneClass] = 1;
+    definition.name = "Book";
+    auto& book = world.create(kObjectGroup, definition);
+    auto painting = typed(0x11111111);
+    auto& still = world.create(kObjectGroup, painting);
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto other = typed(0x22222222, 6);
+    auto& none = world.create(kObjectGroup, other);
+    using ts2::sim::lot_save_detail::sceneChainOf;
+    CHECK(sceneChainOf(book) == ts2::cobject::Chain::Animatable);
+    CHECK(sceneChainOf(still) == ts2::cobject::Chain::Object);
+    CHECK(sceneChainOf(sim) == ts2::cobject::Chain::Person);
+    CHECK(!sceneChainOf(none));
+    book.materialChanges = {{"cover", "book_cover_reference"}};
+    book.data[2] = sim.id;  // in the Sim's hand
+    const auto word = [](float v) { return std::bit_cast<ts2::cobject::Word>(v); };
+    const ts2::cobject::Place hand{word(19.5f), word(25.5f), word(1.4f), 0, 0, 0, word(1.0f)};
+    ts2::sim::TypeOwners owners;
+    owners.drawnPlace = [&](std::int16_t id) { return id == book.id ? std::optional(hand) : std::nullopt; };
+    const ts2::cobject::PosedJoint open{"r_open", {0, 0, word(-0.025f), 0, 0, 0, word(1.0f)}};
+    owners.drawnJoints = [&](std::int16_t id) {
+        return id == book.id ? std::optional(std::vector<ts2::cobject::PosedJoint>{open}) : std::nullopt;
+    };
+    ts2::cobject::AnimatablePart another;
+    another.settings = {0x0001B3FE, 0x00000C19, 0x7FFFFF00, 0x7FFFFF00, 0, 0, 0};
+    const auto record = ts2::sim::lot_save_detail::newObjectSceneRecord(ts2::cobject::Chain::Animatable, "bookReference", another, book, world,
+                                                                        1000, nullptr, owners);
+    CHECK(record.chain == ts2::cobject::Chain::Animatable && record.object.model == "bookReference");
+    CHECK(record.object.materials.size() == 1 && record.object.materials[0].node == "bookReference" && record.object.materials[0].value == 0xC);
+    // The material, then the group, as the game's own records hold them ("plumbbob_corecolor100" then "core").
+    CHECK(record.object.materials[0].subsets.size() == 1 && record.object.materials[0].subsets[0].first == "book_cover_reference" &&
+          record.object.materials[0].subsets[0].second == "cover");
+    // A loaded record takes the material a script set since, over the one it was loaded with.
+    ts2::cobject::Record loaded = record;
+    loaded.object.materials[0].subsets = {{"book_cover_old", "cover"}, {"book_pages", "pages"}};
+    const auto rewritten = ts2::sim::lot_save_detail::sceneRecord(loaded, book, world, 1000, nullptr, nullptr);
+    const auto& subsets = rewritten.object.materials[0].subsets;
+    CHECK(subsets.size() == 2 && subsets[0].first == "book_pages" && subsets[0].second == "pages" &&
+          subsets[1].first == "book_cover_reference" && subsets[1].second == "cover");
+    // A group loaded with a hole keeps its mask on the material a script set since.
+    loaded.object.materials[0].subsets = {{"book_cover_old-cutout-sinkcountervalue-mask", "cover"}};
+    const auto cut = ts2::sim::lot_save_detail::sceneRecord(loaded, book, world, 1000, nullptr, nullptr);
+    CHECK(cut.object.materials[0].subsets.size() == 1 &&
+          cut.object.materials[0].subsets[0].first == "book_cover_reference-cutout-sinkcountervalue-mask");
+    CHECK(record.object.place[6] == word(1.0f) && record.object.place[0] == 0);
+    CHECK(record.animatable.scale == word(1.0f) && record.animatable.settings == another.settings);
+    CHECK(record.animatable.places && (*record.animatable.places)[7] == hand[0] && record.animatable.place == hand);
+    // Its joints hold the pose it is drawn in, below its own root at its place.
+    CHECK(record.object.joints.size() == 2 && record.object.joints[0].name == "Book_objt" && record.object.joints[0].place == record.object.place);
+    CHECK(record.object.joints[1].name == "r_open" && record.object.joints[1].place == open.place);
+    // It writes and reads back as a record of its class.
+    const auto back = ts2::cobject::readRecord(ts2::cobject::writeRecord(record));
+    CHECK(back && back->chain == ts2::cobject::Chain::Animatable && back->object.model == "bookReference");
+    // One with no drawn pose still starts its joints with its own root.
+    const auto painted = ts2::sim::lot_save_detail::newObjectSceneRecord(ts2::cobject::Chain::Object, "paintingStill", {}, still, world, 1000,
+                                                                         nullptr, ts2::sim::TypeOwners{});
+    CHECK(painted.object.joints.size() == 1 && painted.object.joints[0].name == still.definition.name + "_objt" &&
+          painted.object.joints[0].place == painted.object.place);
+    // The settings of a part the game has just made.
+    CHECK((ts2::sim::lot_save_detail::newAnimatableSettings() ==
+           std::array<ts2::cobject::Word, 7>{0, 0, 0x7FFFFF00, 0x7FFFFF00, word(0.5f), 0, 0}));
+}
+
 // An object's clip played until stopped is saved while it plays, and left out once Animate Stop has
 // stopped it, as the game's saves keep no clip that has ended. A video game console stopped by its
 // turn off came back from the save with its disc spinning.
@@ -2126,6 +2420,75 @@ void aChangedLookKeepsTheSkeleton() {
     }
     CHECK(refs.size() == 4 && index == 2 && refs[index].instance == skeleton.instance && refs[index].group == skeleton.group &&
           refs[index].instanceHigh == skeleton.instanceHigh);
+}
+
+// A Sim that aged is saved with its new age data, as the game's saves hold Sims who aged with the
+// face of their new age already in their files: the age and stretch change, the old age's model and
+// the skeleton stay at the top of the resource list, and the old age's portrait goes.
+void anAgedLookIsSavedWithItsNewAge() {
+    const ts2::dbpf::ResourceKey teenModel{0xE519C933, 0xFFFFFFFF, 0xFF2A8270, 0xA717ED03}, skeleton{0xE519C933, 0x1C0532FA, 0xFF6B8A91, 0},
+        teenFace{0xEBCF3E27, 0xFFFFFFFF, 1, 0}, adultFace{0xEBCF3E27, 0xFFFFFFFF, 2, 0}, teenHair{0xEBCF3E27, 0x2C17B74A, 0xA, 0},
+        adultHair{0xEBCF3E27, 0x2C17B74A, 0xB, 0};
+    const std::vector<ts2::propset::Property> props{{ts2::propset::kUintType, "age", 4, {}, {}},
+                                                    {ts2::propset::kFloatType, "stretch", std::bit_cast<std::uint32_t>(0.94f), {}, {}},
+                                                    {ts2::propset::kUintType, "skeletonkeyidx", 2, {}, {}},
+                                                    {ts2::propset::kUintType, "listcnt", 2, {}, {}},
+                                                    {ts2::propset::kStringType, "ls0", 0, "1", {}},
+                                                    {ts2::propset::kStringType, "lk0", 0, "65537", {}},
+                                                    {ts2::propset::kUintType, "le0_0", 3, {}, {}},
+                                                    {ts2::propset::kStringType, "ls1", 0, "1", {}},
+                                                    {ts2::propset::kStringType, "lk1", 0, "65538", {}},
+                                                    {ts2::propset::kUintType, "le1_0", 4, {}, {}}};
+    std::vector<std::uint8_t> list;
+    const auto put = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) {
+            list.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        }
+    };
+    put(0xDEADBEEF);
+    put(2);
+    put(5);
+    for (const auto& k : {teenModel, ts2::dbpf::ResourceKey{}, skeleton, teenHair, teenFace}) {
+        put(k.type);
+        put(k.group);
+        put(k.instance);
+        put(k.instanceHigh);
+    }
+    ts2::dbpf::PackageImage made;
+    made.resources = {ts2::dbpf::storeResource({0xAC598EAC, 0xFFFFFFFF, 1, 0}, ts2::propset::writeBinary(props)),
+                      ts2::dbpf::storeResource({0xAC506764, 0xFFFFFFFF, 1, 0}, list)};
+    // The teen's portrait and its shadow.
+    for (const std::uint32_t instance : {0x04u, 0x400u}) {
+        made.resources.push_back(ts2::dbpf::storeResource({0x856DDBAC, 0xFFFFFFFF, instance, 0}, std::vector<std::uint8_t>{1, 2, 3}));
+    }
+    made.dataOrder = {0, 1, 2, 3};
+    ts2::sim::OutfitLook look;
+    look.properties = {{"age", "8"}, {"stretch", "1"}};
+    look.lists[0x10001] = {adultHair};
+    look.lists[0x10002] = {adultFace};
+    const auto out = ts2::sim::rewriteOutfitLook(ts2::dbpf::writeImage(made), look);
+    ts2::dbpf::Package package{std::span<const std::uint8_t>(out)};
+    std::optional<std::vector<ts2::propset::Property>> rewritten;
+    std::vector<ts2::scenegraph::Link> refs;
+    std::size_t portraits = 0;
+    for (const auto& e : package.entries()) {
+        if (e.key.type == 0xAC598EAC) {
+            rewritten = ts2::propset::readBinary(package.read(e));
+        } else if (e.key.type == 0xAC506764) {
+            refs = ts2::reflist::parse(package.read(e));
+        }
+        portraits += e.key.type == 0x856DDBAC;
+    }
+    std::map<std::string, ts2::propset::Property> named;
+    for (const auto& p : rewritten.value_or(std::vector<ts2::propset::Property>{})) {
+        named[p.name] = p;
+    }
+    CHECK(named["age"].word == 8);
+    CHECK(named["stretch"].type == ts2::propset::kFloatType && named["stretch"].word == std::bit_cast<std::uint32_t>(1.0f));
+    CHECK(named["skeletonkeyidx"].word == 2);
+    CHECK(refs.size() == 5 && refs[0].instance == teenModel.instance && refs[0].instanceHigh == teenModel.instanceHigh &&
+          refs[2].instance == skeleton.instance && refs[3].instance == adultHair.instance && refs[4].instance == adultFace.instance);
+    CHECK(portraits == 0);
 }
 
 // A save rewrites a changed look in the age data and its resource list, as the game's did for a teen
@@ -2320,19 +2683,23 @@ void savingALotWritesANewbornFromAnotherSim() {
             CHECK(ts2::xobj::isBlank(s.interrupted) && s.interrupted.id == 0);
         }
     }
-    // Its scene record places it where it stands, with no pose or materials of the parent's.
+    // Its scene record places it where it stands, with no pose or materials of the parent's. Its
+    // joints start with its own root at that place, as every record the game writes does.
     const auto scene = std::find_if(package.resources.begin(), package.resources.end(), [&](const auto& r) {
         return r.key.type == ts2::types::kSceneObject && r.key.instance == static_cast<std::uint32_t>(newbornId);
     });
     CHECK(scene != package.resources.end());
     if (scene != package.resources.end()) {
         const auto record = ts2::cobject::readRecord(scene->compressed ? ts2::qfs::decompress(scene->bytes) : scene->bytes);
-        CHECK(record && record->chain == ts2::cobject::Chain::Person && record->object.joints.empty() && record->object.materials.empty());
+        CHECK(record && record->chain == ts2::cobject::Chain::Person && record->object.materials.empty());
         if (record) {
             CHECK(std::bit_cast<float>(record->object.place[0]) == 21.5f && std::bit_cast<float>(record->object.place[1]) == 8.0f);
+            CHECK(record->object.joints.size() == 1 && record->object.joints[0].name.ends_with("_objt") &&
+                  record->object.joints[0].place == record->object.place);
             // Its first setting is the clip handle counter, past the Sims' saved one by a serial for
-            // each of the lot's two Sims.
-            CHECK(record->animatable.place == record->object.place && record->animatable.settings[0] == 0x759 + 2);
+            // each of the lot's two Sims. The second counter stays as the lot saved it.
+            CHECK(record->animatable.place == record->object.place && record->animatable.settings[0] == 0x759 + 2 &&
+                  record->animatable.settings[1] == 0xA9);
         }
     }
     // It gets an empty routing aggregate, as every idle Sim has.
@@ -2343,6 +2710,66 @@ void savingALotWritesANewbornFromAnotherSim() {
     if (routing != package.resources.end()) {
         const auto aggregate = ts2::lotrecords::readRoutingAggregate(routing->compressed ? ts2::qfs::decompress(routing->bytes) : routing->bytes);
         CHECK(aggregate && aggregate->objects == 0 && aggregate->list.empty());
+    }
+}
+
+// Every cAnimatable and cPerson record a save writes holds the same two clip handle counters, and
+// starts its joints with the object's own root, as the game's saves do. A loaded object's record that
+// lacks the root gets it at the record's place.
+void savingALotGivesEveryAnimatableRecordTheCountersAndARoot() {
+    ts2::sim::World world;
+    const std::int32_t simId = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType)).id;
+    auto bookType = typed(0xC4F7A548);
+    bookType.name = "Book";
+    const std::int32_t bookId = world.create(kObjectGroup, bookType).id;
+    ts2::objt::ObjectTypeTable types;
+    ts2::objt::Entry simEntry;
+    simEntry.guid = 0x51515151;
+    simEntry.index = 40;
+    simEntry.kind = ts2::objt::kPersonKind;
+    ts2::objt::Entry bookEntry;
+    bookEntry.guid = 0xC4F7A548;
+    bookEntry.index = 41;
+    bookEntry.kind = 4;
+    types.entries = {simEntry, bookEntry};
+    ts2::objm::MapRecord map;
+    map.objects = {{simId, 40}, {bookId, 41}};
+    map.waits.assign(4, 0);
+    ts2::cobject::Record simScene;
+    simScene.chain = ts2::cobject::Chain::Person;
+    simScene.animatable.settings = {0x759, 0xA9, 0x7FFFFF00, 0x7FFFFF00, 0, 1, 2};
+    const auto word = [](float v) { return std::bit_cast<ts2::cobject::Word>(v); };
+    ts2::cobject::Record bookScene;
+    bookScene.chain = ts2::cobject::Chain::Animatable;
+    bookScene.object.place = {word(3.5f), word(4.5f), 0, 0, 0, 0, word(1.0f)};
+    bookScene.animatable.settings = {0x700, 0x90, 0x7FFFFF00, 0x7FFFFF00, 0, 0, 0};
+    ts2::dbpf::PackageImage package;
+    package.resources = {
+        ts2::dbpf::storeResource({ts2::types::kObjectMap, 0xFFFFFFFF, 1, 0}, ts2::objm::writeMapRecord(map)),
+        ts2::dbpf::storeResource({ts2::types::kObjectTypeTable, 0xFFFFFFFF, 0, 0}, ts2::objt::write(types)),
+        ts2::dbpf::storeResource({ts2::types::kSceneObject, 0xFFFFFFFF, static_cast<std::uint32_t>(simId), 0}, ts2::cobject::writeRecord(simScene)),
+        ts2::dbpf::storeResource({ts2::types::kSceneObject, 0xFFFFFFFF, static_cast<std::uint32_t>(bookId), 0},
+                                 ts2::cobject::writeRecord(bookScene)),
+    };
+    package.dataOrder = {0, 1, 2, 3};
+    const std::array<std::int16_t, ts2::simi::kGlobalCount> globals{};
+    ts2::sim::fillLotPackage(package, world, globals, 0, ts2::sim::TypeOwners{}, nullptr);
+    const auto sceneOf = [&](std::int32_t id) -> std::optional<ts2::cobject::Record> {
+        for (const auto& r : package.resources) {
+            if (r.key.type == ts2::types::kSceneObject && r.key.instance == static_cast<std::uint32_t>(id)) {
+                return ts2::cobject::readRecord(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
+            }
+        }
+        return std::nullopt;
+    };
+    const auto sim = sceneOf(simId);
+    const auto book = sceneOf(bookId);
+    CHECK(sim && book);
+    if (sim && book) {
+        CHECK(sim->animatable.settings[0] == 0x759 + 1 && sim->animatable.settings[1] == 0xA9);
+        CHECK(book->animatable.settings[0] == 0x759 + 1 && book->animatable.settings[1] == 0xA9);
+        CHECK(book->object.joints.size() == 1 && book->object.joints[0].name == "Book_objt" &&
+              book->object.joints[0].place == bookScene.object.place);
     }
 }
 
@@ -2652,6 +3079,75 @@ void simulatorRecordTakesTheSimulationsGlobalsAndTickState() {
 // The object map a save writes: objects that are gone drop out, objects the record already lists
 // keep their place, new ones go in front with the newest first, and the wait table holds the ticks
 // a sleeping script still waits, 0 for an id with no object. A new object carries run flag 1.
+// Households arranged for their family picture as the game arranges them at a save: Green, the
+// Smiths and the Ottomases.
+void familyPictureArrangesHouseholdsAsTheGame() {
+    using ts2::famt::TieType;
+    using Sim = ts2::sim::FamilyPictureSim;
+    std::map<std::pair<int, int>, std::vector<std::int16_t>> ties;
+    std::map<std::pair<int, int>, std::vector<std::int32_t>> relationships;
+    ts2::sim::FamilyPictureFacts facts;
+    facts.ties = [&](std::int16_t id, TieType type) {
+        const auto it = ties.find({int{id}, static_cast<int>(type)});
+        return it != ties.end() ? it->second : std::vector<std::int16_t>{};
+    };
+    facts.relationship = [&](std::int16_t from, std::int16_t to) -> std::optional<std::vector<std::int32_t>> {
+        const auto it = relationships.find({int{from}, int{to}});
+        return it != relationships.end() ? std::optional(it->second) : std::nullopt;
+    };
+    const auto marry = [&](int a, int b) {
+        ties[{a, static_cast<int>(TieType::Spouse)}] = {static_cast<std::int16_t>(b)};
+        ties[{b, static_cast<int>(TieType::Spouse)}] = {static_cast<std::int16_t>(a)};
+        relationships[{a, b}] = {80, 2, 80};  // in love: variable 1 bit 1
+        relationships[{b, a}] = {80, 2, 80};
+    };
+    const auto placeOf = [](const ts2::sim::FamilyPicture& p, std::int16_t id) {
+        const auto it = std::find_if(p.sims.begin(), p.sims.end(), [&](const auto& s) { return s.id == id; });
+        return it != p.sims.end() ? std::format("{} {}", it->slot, it->animation) : std::string("left out");
+    };
+
+    const auto green = ts2::sim::arrangeFamilyPicture({Sim{0x18, 0x7518EF1F, 0, 19, 0}, Sim{0x3E, 0x352C9AC9, 0, 19, 1}}, facts);
+    CHECK(green.unknown.empty() && green.camera == "A");
+    CHECK(placeOf(green, 0x18) == "2 a-solo-male-portraitPose-slot02_anim");
+    CHECK(placeOf(green, 0x3E) == "3 a-solo-female-portraitPose-slot03_anim");
+
+    // Pascal is an elder by age, and still Jenny's partner: only the first of a couple is aged 19 to 50.
+    marry(0x64, 0x65);
+    const auto smiths = ts2::sim::arrangeFamilyPicture(
+        {Sim{0x64, 0xAD468F3C, 0, 51, 0}, Sim{0x65, 0x4D469184, 0, 19, 1}, Sim{0x66, 0x6D469423, 0, 16, 0}, Sim{0x68, 0xAD4696BB, 0, 3, 1}}, facts);
+    CHECK(smiths.unknown.empty() && smiths.camera == "F");
+    CHECK(placeOf(smiths, 0x65) == "2 a2a-couple-simA-portraitPose-kissCheek_anim");
+    CHECK(placeOf(smiths, 0x64) == "3 a2a-couple-simB-portraitPose-kissCheek_anim");
+    CHECK(placeOf(smiths, 0x66) == "1 a-solo-male-portraitPose-slot01_anim");
+    CHECK(placeOf(smiths, 0x68) == "7 c-solo-portraitPose-handsInAir_anim");
+
+    // The elder holds the toddler, as the couple already stands together.
+    marry(0x5FA, 0x601);
+    ties[{0x603, static_cast<int>(TieType::Child)}] = {0x5FA};
+    ties[{0x5FA, static_cast<int>(TieType::Child)}] = {0x5F9, 0x5FC, 0x602};
+    const auto ottomas = ts2::sim::arrangeFamilyPicture({Sim{0x5F9, 0x37E917CC, 0, 2, 1}, Sim{0x5FA, 0x57E917CC, 0, 19, 0},
+                                                         Sim{0x5FC, 0x97E917CC, 0, 16, 0}, Sim{0x601, 0x37E917CD, 0, 19, 1},
+                                                         Sim{0x602, 0x57E917CD, 0, 3, 1}, Sim{0x603, 0x77E917CD, 0, 51, 1}},
+                                                        facts);
+    CHECK(ottomas.unknown.empty() && ottomas.camera == "F");
+    CHECK(placeOf(ottomas, 0x5FA) == "2 a2a-couple-simA-portraitPose-kissCheek_anim");
+    CHECK(placeOf(ottomas, 0x601) == "3 a2a-couple-simB-portraitPose-kissCheek_anim");
+    CHECK(placeOf(ottomas, 0x603) == "1 a2p-portraitPose-holdInArms_anim");
+    CHECK(placeOf(ottomas, 0x5F9) == "1 p2a-portraitPose-holdInArms_anim");
+    CHECK(placeOf(ottomas, 0x5FC) == "4 a-solo-male-portraitPose-slot04_anim");
+    CHECK(placeOf(ottomas, 0x602) == "7 c-solo-portraitPose-slot07_anim");
+
+    // A partner out of love stands alone and disgruntled, the other alone beside.
+    relationships[{0x65, 0x64}] = {80, 0, 80};
+    const auto sulking = ts2::sim::arrangeFamilyPicture({Sim{0x64, 0xAD468F3C, 0, 51, 0}, Sim{0x65, 0x4D469184, 0, 19, 1}}, facts);
+    CHECK(placeOf(sulking, 0x65) == "2 a-solo-portraitPoseDisgruntled-slot02_anim");
+    CHECK(placeOf(sulking, 0x64) == "3 a-solo-male-portraitPose-slot03_anim");
+
+    // Households needing a rule not known yet get no picture.
+    CHECK(!ts2::sim::arrangeFamilyPicture({Sim{1, 3, 1, 19, 0}, Sim{2, 6, 1, 19, 0}}, facts).unknown.empty());
+    CHECK(!ts2::sim::arrangeFamilyPicture({}, facts).unknown.empty());
+}
+
 void objectMapRecordFollowsTheLotsObjects() {
     ts2::objt::ObjectTypeTable types;
     for (std::uint16_t i = 0; i < 3; ++i) {
@@ -2701,6 +3197,7 @@ std::vector<Test> simulationTests() {
         {"the object map record follows the lot's objects", objectMapRecordFollowsTheLotsObjects},
         {"the object record follows the running object", theObjectRecordFollowsTheRunningObject},
         {"the object record keeps a Sim's interactions", theObjectRecordKeepsASimsInteractions},
+        {"wants saved by an older game are saved anew", wantsSavedByAnOlderGameAreSavedAnew},
         {"saving a lot keeps what it does not fill", savingALotKeepsWhatItDoesNotFill},
         {"saving a lot gives new objects a record", savingALotGivesNewObjectsARecord},
         {"saving a lot lists only new objects with a record", savingALotListsOnlyNewObjectsWithARecord},
@@ -2713,6 +3210,7 @@ std::vector<Test> simulationTests() {
         {"saving a lot writes the changed inventories", savingALotWritesTheChangedInventories},
         {"saving a lot writes the family funds and relationships", savingALotWritesTheFamilyFundsAndRelationships},
         {"relationship lists take the game's table order", relationshipListsTakeTheGamesTableOrder},
+        {"object relationship tables take the game's order", objectRelationshipTablesTakeTheGamesOrder},
         {"saving a lot adds new relationships", savingALotAddsNewRelationships},
         {"saving a lot writes a newborn's neighborhood records", savingALotWritesANewbornsNeighborhoodRecords},
         {"new character files start from their template", newCharacterFilesStartFromTheirTemplate},
@@ -2722,16 +3220,21 @@ std::vector<Test> simulationTests() {
         {"newborn look records cover every age", newbornLookRecordsCoverEveryAge},
         {"a changed look rewrites the age data and its list", aChangedLookRewritesTheAgeDataAndItsList},
         {"a changed look keeps the skeleton", aChangedLookKeepsTheSkeleton},
+        {"an aged look is saved with its new age", anAgedLookIsSavedWithItsNewAge},
         {"animations hang from the seat they started in", animationsHangFromTheSeatTheyStartedIn},
         {"a clip built from an empty entry starts as the game makes one", aClipBuiltFromAnEmptyEntryStartsAsTheGameMakesOne},
         {"a stopped looping clip is not saved", aStoppedLoopingClipIsNotSaved},
+        {"a new object gets the game's scene record", aNewObjectGetsTheGamesSceneRecord},
+        {"saves keep morph weights", savesKeepMorphWeights},
         {"newborn brow family follows the draw", newbornBrowFamilyFollowsTheDraw},
         {"newborn file needs the catalog", newbornFileNeedsTheCatalog},
         {"saving a lot writes a newborn from another Sim", savingALotWritesANewbornFromAnotherSim},
+        {"saving a lot gives every animatable record the counters and a root", savingALotGivesEveryAnimatableRecordTheCountersAndARoot},
         {"new face models name the Sim's own parts", newFaceModelsNameTheSimsOwnParts},
         {"new face models build on the skeleton", newFaceModelsBuildOnTheSkeleton},
         {"new face meshes replace the face", newFaceMeshesReplaceTheFace},
         {"new face materials composite the overlays", newFaceMaterialsCompositeTheOverlays},
+        {"mesh overlays follow the face", meshOverlaysFollowTheFace},
         {"saving a lot keeps stale types' values", savingALotKeepsStaleTypesValues},
         {"saving a lot writes the effects playing now", savingALotWritesTheEffectsPlayingNow},
         {"saving a lot writes the types' values now", savingALotWritesTheTypesValuesNow},
@@ -2765,5 +3268,7 @@ std::vector<Test> simulationTests() {
         {"Lua error without text is reported", luaErrorWithoutTextIsReported},
         {"vertex aliases follow kind", vertexAliasesFollowKind},
         {"motives are shown as whole numbers", motivesAreShownAsWholeNumbers},
+        {"family pictures arrange households as the game", familyPictureArrangesHouseholdsAsTheGame},
+        {"game-wide inventory keeps the Game Tips flags", gameWideInventoryKeepsTheGameTipsFlags},
     };
 }
