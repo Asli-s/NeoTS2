@@ -2,6 +2,7 @@
 
 #include "content/install.hpp"
 #include "diag/log.hpp"
+#include "parse_float.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -327,12 +328,9 @@ PagodaTuning pagodaTuning(const UserProps& props) {
         if (it == props.values.end()) {
             return std::nullopt;
         }
-        float v = 0;
-        const char* first = it->second.data();
-        const char* last = first + it->second.size();
-        const auto [end, error] = std::from_chars(first, last, v);
+        const auto v = parseFloat(it->second);
         constexpr float kMost = 64;
-        if (error != std::errc{} || end != last || !(std::abs(v) <= kMost)) {
+        if (!v || !(std::abs(*v) <= kMost)) {
             return std::nullopt;
         }
         return v;
