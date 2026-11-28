@@ -142,6 +142,8 @@ settings::LauncherSettings chosenSettings(const LauncherState& state) {
     out.renderer = state.renderer;
     out.smoothFollow = state.smoothFollow;
     out.smoothLotSkirts = state.smoothLotSkirts;
+    out.softSkinLight = state.softSkinLight;
+    out.smoothSims = state.smoothSims;
     out.noGameTips = state.noGameTips;
     return out;
 }
@@ -540,7 +542,7 @@ void startPlaying(LauncherState& state, bool addNeighborhoods) {
         return;
     }
     state.game = startGame(install.root, folder, addNeighborhoods, builtRenderer(state.renderer), state.smoothFollow, state.smoothLotSkirts,
-                           state.noGameTips, state.message);
+                           state.softSkinLight, state.smoothSims, state.noGameTips, state.message);
     state.folderNotes.clear();
 }
 
@@ -711,6 +713,8 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     state.renderer = builtRenderer(remembered.renderer);
     state.smoothFollow = remembered.smoothFollow;
     state.smoothLotSkirts = remembered.smoothLotSkirts;
+    state.softSkinLight = remembered.softSkinLight;
+    state.smoothSims = remembered.smoothSims;
     state.noGameTips = remembered.noGameTips;
     state.remembered = chosenSettings(state);
 }
@@ -770,9 +774,17 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("The game's camera follows in small steps. This makes it glide instead.");
     }
-    ImGui::Checkbox("Smooth lot skirts", &state.smoothLotSkirts);
+    ImGui::Checkbox("Smooth lot skirts (experimental)", &state.smoothLotSkirts);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Joins each lot to the ground around it without the game's thin seams along its edges.");
+    }
+    ImGui::Checkbox("Soft skin light (experimental)", &state.softSkinLight);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Softer, warmer light on Sims' skin, the way real skin lets light glow through it.");
+    }
+    ImGui::Checkbox("Smoother Sims (experimental)", &state.smoothSims);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Rounder, less blocky Sims.");
     }
     ImGui::Checkbox("No Game Tips", &state.noGameTips);
     if (ImGui::IsItemHovered()) {

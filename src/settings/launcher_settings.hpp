@@ -24,6 +24,12 @@ struct LauncherSettings {
     // edge between its tile corners, and the lot's paints reach its far edges. Not in the original
     // game, so off unless the player turns it on.
     bool smoothLotSkirts = false;
+    // Sims' skin lit softly: light reaches a little past where the skin turns from it, warmed as
+    // light through skin is. Not in the original game, so off unless the player turns it on.
+    bool softSkinLight = false;
+    // Sims' bodies and faces built smoother, each triangle split in four. Not in the original game,
+    // so off unless the player turns it on.
+    bool smoothSims = false;
     // The game's "Do you want Game Tips?" question is answered No. NeoTS2 can't ask it yet and
     // otherwise answers Yes.
     bool noGameTips = false;
