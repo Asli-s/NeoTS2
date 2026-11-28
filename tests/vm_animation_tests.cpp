@@ -576,8 +576,9 @@ void sameOverlaysTellTheirOwnEvents() {
 }
 
 // Animate Sim's event tree hears each SimAntics event of its clip once its time has played, in
-// order, with (event, the stack object it started with, percent played, 1, 0). The tree comes from
-// the starting tree's code owner, and my temps are put back after it.
+// order, with (event, the stack object it started with, percent played, 1, 0), then the clip's end:
+// 9997 as it starts fading out, 9998 and 9999 at its end. The tree comes from the starting tree's
+// code owner, and my temps are put back after it.
 void animateSimEventsReachTheirTree() {
     Instruction animate;
     animate.opcode = 0x006A;
@@ -620,9 +621,65 @@ void animateSimEventsReachTheirTree() {
     CHECK(sim.data[0x20] == 2);
     world.advanceClock(800);
     tell();
-    CHECK(sim.data[0x20] == 7 && sim.data[0x22] == 100 && stops == 0);
+    CHECK(sim.data[0x20] == 2 + 5 + 9997 + 9998 + 9999 && sim.data[0x22] == 100 && stops == 0);
     // The Animate Sim still ends with its clip.
     CHECK(vm.resume(sim).outcome == Outcome::True && !sim.animation);
+}
+
+// Animate Sim clips' end events as the game tells them: a clip with no fade out (byte 2 flag 0x40)
+// tells no 9997, only 9998 and 9999 at its end. A clip the next Animate Sim replaces while it fades
+// out hears -1 then, after its 9997, and still 9998 and 9999 at its own end.
+void animateSimEndEventsFollowTheFade() {
+    Instruction first;
+    first.opcode = 0x006A;
+    first.trueTarget = 1;
+    first.falseTarget = E;
+    first.operands[3] = 32;
+    first.operands[4] = 0x01;
+    first.operands[5] = 0x10;
+    first.operands[6] = 0x81;
+    Instruction second = first;
+    second.trueTarget = T;
+    second.operands[0] = 1;
+    second.operands[4] = 0;
+    second.operands[5] = 0;
+    Instruction noFade = first;
+    noFade.trueTarget = T;
+    noFade.operands[2] = 0x40;
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x81, {"a2o-book-get", "a2o-book-put"});
+    code.add(kObjectGroup, 0x1000, bhav({first, second}));
+    code.add(kObjectGroup, 0x1002, bhav({noFade}));
+    // Counts the events in my data 0x30 and shifts them through data 0x20-0x23, the latest at 0x20.
+    code.add(kObjectGroup, 0x1001, bhav({
+        expr(owner::kMyData, 0x30, op::kAdd, owner::kLiteral, 1, 1, E),
+        expr(owner::kMyData, 0x23, op::kAssign, owner::kMyData, 0x22, 2, E),
+        expr(owner::kMyData, 0x22, op::kAssign, owner::kMyData, 0x21, 3, E),
+        expr(owner::kMyData, 0x21, op::kAssign, owner::kMyData, 0x20, 4, E),
+        expr(owner::kMyData, 0x20, op::kAssign, owner::kParam, 0, T, E),
+    }, 5));
+    for (const bool replaced : {true, false}) {
+        ts2::sim::World world;
+        world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
+        world.setAnimationEvents([](const std::string&) -> const std::vector<ts2::sim::AnimationEvent>& {
+            static const std::vector<ts2::sim::AnimationEvent> none;
+            return none;
+        });
+        auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+        Vm vm(code, {}, &world);
+        const auto tell = [&] { ts2::sim::tellAnimateSimEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {}, world.clockMs()); };
+        CHECK(vm.run(sim, kObjectGroup, replaced ? 0x1000 : 0x1002).outcome == Outcome::Sleeping);
+        for (int step = 0; step < 40; ++step) {
+            world.advanceClock(33);
+            tell();
+            vm.resume(sim);
+        }
+        if (replaced) {
+            CHECK(sim.data[0x30] == 4 && sim.data[0x23] == 9997 && sim.data[0x22] == -1 && sim.data[0x21] == 9998 && sim.data[0x20] == 9999);
+        } else {
+            CHECK(sim.data[0x30] == 2 && sim.data[0x21] == 9998 && sim.data[0x20] == 9999);
+        }
+    }
 }
 
 // Animate Stop: by kind (overlays) and priority (layers 2p-2, 2p-1) at once, or fading out without
@@ -1080,6 +1137,7 @@ std::vector<Test> vmAnimationTests() {
         {"Overlays tell their clips' events", overlaysTellTheirClipsEvents},
         {"Same overlays tell their own events", sameOverlaysTellTheirOwnEvents},
         {"Animate Sim events reach their tree", animateSimEventsReachTheirTree},
+        {"Animate Sim end events follow the fade", animateSimEndEventsFollowTheFade},
         {"Animate Stop ends overlays by kind and priority", animateStopEndsOverlaysByKindAndPriority},
         {"Animate Stop by name falls back to the adult clip", animateStopByNameFallsBackToTheAdultClip},
         {"Animate Stop list 0x80 names the clip for me", animateStopSpecialListNamesTheClipForMe},

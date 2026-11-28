@@ -430,6 +430,15 @@ void clockAdvancesAndReads() {
     g[gl::kBudgetLow] = 968;
     g[gl::kBudgetHigh] = 2;
     CHECK(ts2::sim::funds(g) == 20968);
+    // Game Edition follows the installed packs, not what the lot saved: with every Ultimate
+    // Collection pack the game's lots save -1, and an older lot's 8193 is replaced as it opens.
+    // The high bits go to their own global: 3 with Mansion & Garden Stuff, the game's 18th product.
+    g[gl::kGameEdition] = 8193;
+    g[gl::kGameEditionHigh] = 0;
+    ts2::sim::setGameEdition(g, 0x3FFFF);
+    CHECK(g[gl::kGameEdition] == -1 && g[gl::kGameEditionHigh] == 3);
+    ts2::sim::setGameEdition(g, 0x1003);
+    CHECK(g[gl::kGameEdition] == 0x1003 && g[gl::kGameEditionHigh] == 0);
 }
 
 // A script stuck in an endless loop is stopped instead of freezing the game, and scripts run
@@ -684,6 +693,7 @@ void speedClockMovesAtMost200MsAnUpdate() {
 void theObjectRecordFollowsTheRunningObject() {
     ts2::sim::World world;
     ts2::sim::SimObject& object = world.create(kObjectGroup, typed(0x1000));
+    object.attributes.assign(4, 0);  // as many as its record below, as when loaded from it
     object.attributes[1] = 9;
     object.semiAttributes[0] = 3;
     object.data[0x20] = 77;
@@ -744,6 +754,14 @@ void theObjectRecordFollowsTheRunningObject() {
     // A frame whose code has no entry leaves the stack as it was read.
     ts2::sim::TypeOwners none;
     CHECK(ts2::sim::objectRecord(loaded, object, none).tail->stack.at(0).codeOwner == 41);
+
+    // A stair piece saves its staircase number and its step's height in the header, other objects
+    // keep theirs.
+    CHECK(record.header.value4 == loaded.header.value4 && record.header.value3 == loaded.header.value3);
+    object.staircase = 3;
+    object.stairHeight = 2.8125f;
+    const ts2::xobj::SavedObject step = ts2::sim::objectRecord(loaded, object, none);
+    CHECK(step.header.value4 == 3 && step.header.value3 == 2.8125f);
 }
 
 // Wants an older game saved take the numbers they lack from their definitions as the neighborhood
@@ -1038,8 +1056,9 @@ void savingALotGivesNewObjectsARecord() {
     CHECK(added.key.type == ts2::types::kSavedObject && added.key.instance == static_cast<std::uint32_t>(madeId));
     const auto body = added.compressed ? ts2::qfs::decompress(added.bytes) : added.bytes;
     const auto read = ts2::xobj::parse(body, ts2::xobj::kWrittenVersion, ts2::xobj::RecordKind::Object);
-    // It takes the shape the lot gives that type and the state of the object it is for.
-    CHECK(read.attributes.size() == 3 && read.data[0x20] == 55);
+    // It takes the state of the object it is for, its 8 attributes included (a type without a count
+    // in OBJD 0x3A has 8), whatever another record of the type kept.
+    CHECK(read.attributes.size() == 8 && read.data[0x20] == 55);
 }
 
 // A save writes the effects each object plays now in its record, in the list's second version as
@@ -1143,12 +1162,14 @@ void aNewMultiTileObjectIsSavedWithItsBlock() {
     lead.fields[ts2::objd::field::kMultiTileMasterId] = 1;
     auto part = lead;
     part.fields[ts2::objd::field::kMultiTileSubIndex] = 0x0102;  // tile (1, 2) of the model
+    part.fields[ts2::objd::field::kMultiTileLevel] = 1;           // on its second storey
     auto& leadObject = world.create(kObjectGroup, lead);
     auto& partObject = world.create(kObjectGroup, part);
     leadObject.x = 5 << 16;
     leadObject.y = 7 << 16;
     partObject.x = 4 << 16;
     partObject.y = 7 << 16;
+    partObject.level = leadObject.level + 1;
     leadObject.data[ts2::sim::kLeadTileField] = static_cast<std::int16_t>(leadObject.id);
     partObject.data[ts2::sim::kLeadTileField] = static_cast<std::int16_t>(leadObject.id);
     const std::int16_t leadId = static_cast<std::int16_t>(leadObject.id), partId = static_cast<std::int16_t>(partObject.id);
@@ -1173,9 +1194,10 @@ void aNewMultiTileObjectIsSavedWithItsBlock() {
     }
     const auto bytes = found->compressed ? ts2::qfs::decompress(found->bytes) : found->bytes;
     const auto saved = ts2::xobj::parse(bytes, ts2::xobj::kWrittenVersion, ts2::xobj::RecordKind::ObjectWithMaterial);
-    // A tile back from its lead along x, tile (1, 2) of the model, then the lead's id.
+    // A tile back from its lead along x and a storey up, tile (1, 2) of the model's second storey,
+    // then the lead's id.
     std::vector<std::uint8_t> expected;
-    for (const std::int32_t v : {-1, 0, 0, 1, 2, 0}) {
+    for (const std::int32_t v : {-1, 0, 1, 1, 2, 1}) {
         for (int i = 0; i < 4; ++i) {
             expected.push_back(static_cast<std::uint8_t>(static_cast<std::uint32_t>(v) >> (8 * i)));
         }
@@ -2045,8 +2067,8 @@ void newFaceMaterialsCompositeTheOverlays() {
     catalog.blockTypes = {0x49596978};
     ts2::sim::FaceMaterialLook look;
     look.name = ts2::sim::faceMaterialName(0x1A, 3, 0);
-    look.eye = {"uuface-eye-dkblue", 0};
-    look.brow = {"uuface-browbushy-black", 80};
+    look.eye = {"uuface-eye-dkblue", 0, "uuface_eye_dkblue"};
+    look.brow = {"uuface-browbushy-black", 80, "uuface_browbushy_black"};
     look.eyeColour = "e1";
     look.browFamily = "b1";
     look.hairTone = "h1";
@@ -2068,10 +2090,10 @@ void newFaceMaterialsCompositeTheOverlays() {
     // A made Sim with stubble: eyebrows, eyes then the stubble in the overlay list, and the textures
     // by layer (eyes 0, stubble 60, eyebrows 80), as in a stubbled townie's file the game wrote.
     look.browFirst = true;
-    look.eye = {"uuface-eye-green", 0};
-    look.brow = {"uuface-browcombed-brown", 80};
+    look.eye = {"uuface-eye-green", 0, "uuface_eye_green"};
+    look.brow = {"uuface-browcombed-brown", 80, "uuface_browcombed_brown"};
     look.facialHairFamilies = {"a739e0f6-197c-4311-8cd0-3c9b7c9ba3f5"};
-    look.facialHair = {{"uuface-stubble1-brown", 60}};
+    look.facialHair = {{"uuface-stubble1-brown", 60, "uuface_stubble1_brown"}};
     const auto bearded = rc::read(ts2::sim::newFaceMaterial(rc::write(catalog), 0x6F000001, look));
     const auto& b = std::get<rc::Material>(bearded.blocks[0]);
     const auto beardValue = [&](const char* key) {
@@ -2083,6 +2105,66 @@ void newFaceMaterialsCompositeTheOverlays() {
           beardValue("baseTexture3") == "uuface-browcombed-brown" && beardValue("numTexturesToComposite") == "4");
     CHECK(beardValue("cafNumOverlays") == "3" && beardValue("cafOverlay0") == "b1," && beardValue("cafOverlay1") == "e1," &&
           beardValue("cafOverlay2") == "a739e0f6-197c-4311-8cd0-3c9b7c9ba3f5,");
+
+    // A teen female's catalog face material is tfface_s1 with the adult female texture afface-s1.
+    // The composite takes the material's name, as in a teen girl's file the game shipped.
+    m.name.name = "tfface_s1_txmt";
+    m.description = "tfface_s1";
+    m.properties = {{"reflectivity", "0"}, {"stdMatBaseTextureName", "afface-s1"}};
+    m.textures = {"afface-s1"};
+    catalog.blocks = {m};
+    ts2::sim::FaceMaterialLook teen;
+    teen.name = ts2::sim::faceMaterialName(0x1B, 2, 1);
+    teen.eye = {"uuface-eye-green", 0, "uuface_eye_green"};
+    teen.brow = {"uuface-browcombed-black", 80, "uuface_browcombed_black"};
+    teen.age = 2;
+    teen.paramGender = 1;
+    const auto girl = rc::read(ts2::sim::newFaceMaterial(rc::write(catalog), 0x6F000001, teen));
+    const auto& g = std::get<rc::Material>(girl.blocks[0]);
+    const auto girlValue = [&](const char* key) {
+        const auto it = std::find_if(g.properties.begin(), g.properties.end(), [&](const auto& p) { return p.first == key; });
+        return it != g.properties.end() ? it->second : std::string("-");
+    };
+    CHECK(girlValue("compositeBaseTextureName") == "_tfface_s1_uuface_eye_green_uuface_browcombed_black-diffuse");
+    CHECK(girlValue("baseTexture0") == "afface-s1" && girlValue("baseTexture2") == "uuface-browcombed-black" && g.textures[1] == "afface-s1");
+}
+
+// A face material after a makeup change, as in a file the game saved: its old textures and overlays
+// replaced, the composite named after the overlays' materials (not their textures), the name's group
+// number kept, and the new name's key the one the game gave it.
+void makeupChangesRewriteTheFaceMaterial() {
+    namespace rc = ts2::rcol;
+    rc::Material m;
+    m.header = {"cMaterialDefinition", 0x49596978, 11};
+    m.name = {{"cSGResource", 0, 2}, "#0x7fa2905e!ss_customFace_0xe0d5f00_3_1_cmpm_txmt"};
+    m.description = "ss_customface_0xe0d5f00_3_1_cmpm";
+    m.type = "SimSkin";
+    m.properties = {{"baseTexture0", "afface-s1"},     {"baseTexture1", "uuface-eye-green"},  {"baseTexture2", "uuface-lip-dkpink"},
+                    {"cafNumOverlays", "2"},           {"cafOverlay0", "e1,"},                {"cafOverlay1", "l1,"},
+                    {"numTexturesToComposite", "3"},  {"paramAge", "3"},                     {"stdMatBaseTextureName", "afface-s1"}};
+    m.textures = {"afface-s1", "afface_s1_uuface_eye_green_uuface_lip_dkpink-diffuse"};
+    rc::Resource old;
+    old.blocks = {m};
+    old.blockTypes = {0x49596978};
+    ts2::sim::FaceOverlays face;
+    face.baseMaterial = "afface_s1";
+    face.layers = {{"uuface-eye-green", "uuface_eye_green"}, {"uufaceonlynewmakeup-eyeshadow-nsilver", "uuface_eyeshadownsilver"}};
+    face.families = {"e1", ts2::sim::dashedGuid("D0EC9CED43404899 9CCEDC8BBE80B45C"), ts2::sim::dashedGuid("d0ec9ced434048999ccedc8bbe80b45c")};
+    const std::string name = ts2::sim::faceMaterialName(0x5812155A, 3, 1);
+    const auto made = rc::read(ts2::sim::rewriteFaceMaterial(rc::write(old), name, face));
+    const auto& out = std::get<rc::Material>(made.blocks[0]);
+    const auto value = [&](const char* key) {
+        const auto it = std::find_if(out.properties.begin(), out.properties.end(), [&](const auto& p) { return p.first == key; });
+        return it != out.properties.end() ? it->second : std::string("-");
+    };
+    CHECK(out.name.name == "#0x7fa2905e!ss_customPart_0x5812155a_3_1_cmpm_txmt" && out.description == "ss_custompart_0x5812155a_3_1_cmpm");
+    CHECK(value("compositeBaseTextureName") == "_afface_s1_uuface_eye_green_uuface_eyeshadownsilver-diffuse");
+    CHECK(value("baseTexture2") == "uufaceonlynewmakeup-eyeshadow-nsilver" && value("numTexturesToComposite") == "3");
+    CHECK(value("cafNumOverlays") == "3" && value("cafOverlay1") == "D0EC9CED43404899 9CCEDC8BBE80B45C," &&
+          value("cafOverlay2") == "d0ec9ced-4340-4899-9cce-dc8bbe80b45c," && value("paramAge") == "3" && value("paramSpecies") == "0");
+    CHECK(std::is_sorted(out.properties.begin(), out.properties.end()) && out.textures.size() == 2 && out.textures[1] == "afface-s1");
+    const ts2::hash::ScenegraphKey key = ts2::hash::scenegraphKey(name + "_txmt");
+    CHECK(key.instance == 0xFF1AA11C && key.instanceHigh == 0x18B4E25E);
 }
 
 // The eyebrows a newborn's draw picks come from the baby eyebrow overlays of its gender, tone and
@@ -2314,6 +2396,38 @@ void aStoppedLoopingClipIsNotSaved() {
     CHECK(saved());
     console.animation->lengthMs = 3000;  // stopped 3 seconds in
     CHECK(!saved());
+}
+
+// An object's clip that its latest went over is saved before it while it still plays, as the game's
+// saves keep a plumbob's default pose before its turn. Without it, a plumbob switched to another Sim
+// while paused loaded with no pose to lower it.
+void aClipUnderTheLatestIsSavedBeforeIt() {
+    ts2::sim::World world;
+    auto& plumbob = world.create(kObjectGroup, typed(0x0F37E5AE));
+    const auto held = [](const char* name) {
+        ts2::sim::PlayingAnimation clip;
+        clip.name = name;
+        clip.startMs = 1000;
+        clip.loops = true;
+        clip.lengthMs = std::numeric_limits<float>::infinity();
+        return clip;
+    };
+    plumbob.ending = held("o-plumbob-poses-default-0");
+    plumbob.animation = held("o-plumbob-spin");
+    const auto names = [&] {
+        ts2::cobject::Record loaded;
+        loaded.animatable.animations = {ts2::cobject::Animation{}};
+        std::vector<std::string> out;
+        for (const auto& a : ts2::sim::lot_save_detail::sceneRecord(loaded, plumbob, world, 5000, nullptr).animatable.animations) {
+            if (!a.request.name.empty()) {
+                out.push_back(a.request.name);
+            }
+        }
+        return out;
+    };
+    CHECK((names() == std::vector<std::string>{"o-plumbob-poses-default-0", "o-plumbob-spin"}));
+    plumbob.ending->lengthMs = 2000;  // stopped 2 seconds in
+    CHECK((names() == std::vector<std::string>{"o-plumbob-spin"}));
 }
 
 // A clip saved where the record held only an empty entry starts as the game makes a new clip, as
@@ -2876,9 +2990,11 @@ void shippedObjectRecordsUpgrade() {
         CHECK(again.data == read.data && again.attributes == read.attributes);
         CHECK(ts2::xobj::write(again, ts2::xobj::RecordKind::Object) == written);
     }
-    // Only the shipped version is upgraded.
+    // Any older version whose whole record is read is upgraded, but not the version the game writes.
     auto other = read;
     other.version = 0xD2;
+    CHECK(ts2::xobj::upgraded(other) && ts2::xobj::upgraded(other)->version == ts2::xobj::kWrittenVersion);
+    other.version = ts2::xobj::kWrittenVersion;
     CHECK(!ts2::xobj::upgraded(other));
 
     ts2::xobj::SavedObject sim = read;
@@ -2968,6 +3084,10 @@ void savingALotKeepsWhatItDoesNotFill() {
 
     ts2::simi::Record simulator;
     simulator.globals[7] = 11;
+    // Its six blocks are version 2, as in every record the game writes.
+    for (std::size_t b = 0; b < 6; ++b) {
+        simulator.rest[20 + b * 44] = 2;
+    }
     ts2::objm::MapRecord map;
     map.objects = {{id, 40}};
     map.waits.assign(4, 0);
@@ -3173,12 +3293,27 @@ void objectMapRecordFollowsTheLotsObjects() {
     CHECK(grown.waits[static_cast<std::size_t>(goneId) - 1] == 0x0001FFFF);
 }
 
+// A staircase piece's scene record holds its step's height, as the game saves it, and any other
+// object stands on the floor.
+void staircasePieceSceneHeightIsItsStep() {
+    ts2::sim::SimObject piece;
+    piece.x = 14 << 16;
+    piece.y = 25 << 16;
+    piece.staircase = 9;
+    piece.stairHeight = 3.5625f;
+    const auto floor = [](std::int32_t, float, float) { return 3.9375f; };
+    CHECK(std::bit_cast<float>(ts2::sim::simScenePlace(piece, floor)[2]) == 3.5625f);
+    piece.staircase = -1;
+    CHECK(std::bit_cast<float>(ts2::sim::simScenePlace(piece, floor)[2]) == 3.9375f);
+}
+
 } // namespace
 
 std::vector<Test> simulationTests() {
     return {
         {"the simulator record takes the simulation's globals and tick state", simulatorRecordTakesTheSimulationsGlobalsAndTickState},
         {"the object map record follows the lot's objects", objectMapRecordFollowsTheLotsObjects},
+        {"a staircase piece's scene height is its step", staircasePieceSceneHeightIsItsStep},
         {"the object record follows the running object", theObjectRecordFollowsTheRunningObject},
         {"the object record keeps a Sim's interactions", theObjectRecordKeepsASimsInteractions},
         {"wants saved by an older game are saved anew", wantsSavedByAnOlderGameAreSavedAnew},
@@ -3209,6 +3344,7 @@ std::vector<Test> simulationTests() {
         {"animations hang from the seat they started in", animationsHangFromTheSeatTheyStartedIn},
         {"a clip built from an empty entry starts as the game makes one", aClipBuiltFromAnEmptyEntryStartsAsTheGameMakesOne},
         {"a stopped looping clip is not saved", aStoppedLoopingClipIsNotSaved},
+        {"a clip under the latest is saved before it", aClipUnderTheLatestIsSavedBeforeIt},
         {"a new object gets the game's scene record", aNewObjectGetsTheGamesSceneRecord},
         {"saves keep morph weights", savesKeepMorphWeights},
         {"newborn brow family follows the draw", newbornBrowFamilyFollowsTheDraw},
@@ -3219,6 +3355,7 @@ std::vector<Test> simulationTests() {
         {"new face models build on the skeleton", newFaceModelsBuildOnTheSkeleton},
         {"new face meshes replace the face", newFaceMeshesReplaceTheFace},
         {"new face materials composite the overlays", newFaceMaterialsCompositeTheOverlays},
+        {"makeup changes rewrite the face material", makeupChangesRewriteTheFaceMaterial},
         {"mesh overlays follow the face", meshOverlaysFollowTheFace},
         {"saving a lot keeps stale types' values", savingALotKeepsStaleTypesValues},
         {"saving a lot writes the effects playing now", savingALotWritesTheEffectsPlayingNow},

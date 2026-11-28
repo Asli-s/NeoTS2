@@ -214,6 +214,8 @@ public:
         const auto [it, added] = objectTypes_.try_emplace(type.definition.guid(), std::move(type));
         return added ? &it->second : nullptr;
     }
+    std::vector<std::uint32_t> definitionGuids;
+    std::vector<std::uint32_t> objectDefinitionGuids() override { return definitionGuids; }
     void setMultiTileMaster(std::uint32_t partGuid, std::uint32_t masterGuid) { masters_[partGuid] = masterGuid; }
     const ts2::sim::ObjectType* multiTileMaster(const ts2::sim::ObjectType& part) override {
         const auto it = masters_.find(part.definition.guid());

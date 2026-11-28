@@ -20,12 +20,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
-#include <iostream>
 #include <cstring>
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -63,6 +64,9 @@ int showObject(const std::filesystem::path& path, std::uint32_t id) {
         const auto& s = o.state;
         std::printf("object %u: %s, type %s 0x%08X\n", o.id, ts2::types::typeName(o.resourceType).c_str(),
                     o.type ? o.type->name.c_str() : "-", o.type ? o.type->guid : 0);
+        const auto& h = s.header;
+        std::printf("  header     location %g %g, values %d %d %g %d %d %g\n", h.location[0], h.location[1], h.value1, h.value2,
+                    h.value3, h.value4, h.value5, h.value6);
         printShorts("attributes", s.attributes);
         printShorts("semi", s.semiAttributes);
         printShorts("temps", s.temps);
@@ -143,10 +147,14 @@ int showFloorAllowed(const std::filesystem::path& path, const std::filesystem::p
             return ts2::sim::PartitionSupport{style->second.bearsLoad, false};
         }
         return ts2::sim::PartitionSupport{bearing.contains(type), true};
-    }, [&](std::uint32_t guid) {
-        constexpr std::size_t kBuildSubsortField = 0x4A;  // OBJD, 8 for columns
+    }, [&](std::uint32_t guid) -> std::optional<std::uint16_t> {
+        constexpr std::size_t kBuildSubsortField = 0x4A;
+        constexpr std::uint16_t kSupportType = 5;  // OBJD type of columns and the like
         const auto* type = code.objectType(guid);
-        return type != nullptr && type->definition.field(kBuildSubsortField) == 8;
+        if (type == nullptr || type->definition.field(ts2::objd::field::kType) != kSupportType) {
+            return std::nullopt;
+        }
+        return static_cast<std::uint16_t>(type->definition.field(kBuildSubsortField));
     });
     const auto floors = lot.grids.find(ts2::content::kFloorGridInstance);
     if (floors == lot.grids.end()) {
@@ -248,6 +256,28 @@ int showGraphs(const std::filesystem::path& path) {
             std::printf("  saved room %3d -> region %3d (%d of %d quarters), level %d\n", room, best->first,
                         best->second, total, info ? info->level : 0);
         }
+    }
+    return 0;
+}
+
+// Lists each wall segment of the lot's room graph: its ends, storey and the room on each side (0 is
+// the outdoors).
+int showWalls(const std::filesystem::path& path) {
+    const Lot lot = ts2::content::loadLot(path);
+    if (!lot.roomGraph) {
+        std::fprintf(stderr, "the lot has no room graph\n");
+        return 1;
+    }
+    const auto& graph = *lot.roomGraph;
+    const ts2::wallgraph::PointIndex points(graph);
+    for (const auto& w : graph.walls) {
+        const auto* a = points(w.from);
+        const auto* b = points(w.to);
+        if (a == nullptr || b == nullptr) {
+            continue;
+        }
+        std::printf("wall %d level %d (%g %g) -> (%g %g) left room %d right room %d\n", w.id, a->level, a->x, a->y, b->x, b->y,
+                    w.leftRoom, w.rightRoom);
     }
     return 0;
 }
@@ -798,6 +828,9 @@ int main(int argc, char** argv) {
                      "  lotdump <lot.package> [--install <folder>]\n"
                      "  lotdump <lot.package> --object <id>\n"
                      "  lotdump <lot.package> --graphs\n"
+                     "  lotdump <lot.package> --walls\n"
+                     "  lotdump <lot.package> --floor-allowed <install>\n"
+                     "  lotdump <lot.package> --ground-codes <data 0x2A> <data 0x52> <data 8>, with \"x y level\" lines on stdin\n"
                      "  lotdump <neighborhood-folder> --neighbors | --neighbor <id> [--install <folder>]\n"
                      "  lotdump <neighborhood-folder> --families\n"
                      "  lotdump <neighborhood-folder> --wants [id]\n"
@@ -843,6 +876,8 @@ int main(int argc, char** argv) {
                 return showGroundCodes(std::filesystem::path(argv[1]), number(argv[i + 1]), number(argv[i + 2]), number(argv[i + 3]));
             } else if (arg == "--graphs") {
                 return showGraphs(std::filesystem::path(argv[1]));
+            } else if (arg == "--walls") {
+                return showWalls(std::filesystem::path(argv[1]));
             } else {
                 std::fprintf(stderr, "unknown argument: %s\n", argv[i]);
                 return 1;

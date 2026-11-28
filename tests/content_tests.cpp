@@ -2,8 +2,10 @@
 #include "test_support.hpp"
 #include "test_resources.hpp"
 
+#include "content/catalog_sort.hpp"
 #include "content/download_index.hpp"
 #include "content/floor_edit.hpp"
+#include "content/stair_plan.hpp"
 #include "content/lot_build_save.hpp"
 #include "formats/lot_grid.hpp"
 #include "formats/qfs.hpp"
@@ -11,6 +13,7 @@
 #include "formats/walllayer.hpp"
 #include "formats/wallgraph.hpp"
 #include "formats/array3d.hpp"
+#include "content/terrain_brush.hpp"
 #include "content/terrain_edit.hpp"
 #include "content/wall_manager.hpp"
 #include "content/downloads.hpp"
@@ -73,6 +76,161 @@ void buildScriptsReadPatternsAndWallStyles() {
     CHECK(loft.mantle == "Fireplace - Loft - Mantle" && loft.chimney == "Fireplace - Loft - Chimney" && loft.top.empty());
     CHECK(loft.topFootprint == "Fireplace - Loft - Chimney Cap - Footprint" && loft.textFile == "build" && loft.textTable == 144);
     CHECK(loft.textIndex == 0 && loft.tip == 22 && b.fireplaces.at(8).textTable == 310 && b.fireplaces.at(8).textIndex == 8);
+    // Staircases by id, the first product to give an id keeping it.
+    b.addStaircases("version 1\ncatalogTextResource build 139\nbuildTipIndex 8\nmodularStairs 0\nobjectID landing     0xAC400DE1\n"
+                    "objectID placeholder 0x0C400DDD\nobjectID step        0x0C400DE0\nobjectID topStep     0xAC400DDE\n"
+                    "objectID bottomStep  0xCC7CB8C5\ncatalogTextIndex 1\nmodularStairs 22\nobjectID topStep 0x2CABE323\nnotInCatalog\n");
+    b.addStaircases("version 1\nmodularStairs 0\nobjectID topStep 0x12345678\ncatalogTextIndex 9\n");
+    const auto& wooden = b.staircases.at(0);
+    CHECK(wooden.landing == 0xAC400DE1 && wooden.placeholder == 0x0C400DDD && wooden.step == 0x0C400DE0);
+    CHECK(wooden.topStep == 0xAC400DDE && wooden.bottomStep == 0xCC7CB8C5 && wooden.textFile == "build" && wooden.textTable == 139);
+    CHECK(wooden.textIndex == 1 && wooden.tip == 8 && wooden.inCatalog && !b.staircases.at(22).inCatalog && b.staircases.size() == 2);
+    // Tool proxies by tool id, each block with its own picture, text table, index and tip.
+    b.addToolProxies("version 1\nuserToolProxy 0xaae62c5b\nthumbnailResource 0x499db772 0xe9261341\ncatalogTextResource build 128\n"
+                     "buildTipIndex 20  # must come before catalogTextIndex\ncatalogTextIndex 2\nuserToolProxy 0xec606749\n"
+                     "catalogTextResource build 146\ncatalogTextIndex 0\n");
+    const auto& level = b.toolProxies.at(0xAAE62C5B);
+    CHECK(level.thumbnailGroup == 0x499DB772 && level.thumbnailInstance == 0xE9261341 && level.textFile == "build" && level.textTable == 128);
+    CHECK(level.textIndex == 2 && level.tip == 20 && b.toolProxies.at(0xEC606749).tip == 0 && b.toolProxies.at(0xEC606749).textTable == 146);
+    // Sculpt brushes in first-seen order, a later product's brush of the same name replacing it.
+    b.addSculptBrushes("version 1\ncatalogTextResource build 128\nsculptBrush \"Raise\"\nprofileTextureID 0x6b96e0a2\n"
+                       "operationName \"Raise\"\nsculptBrushStrength 0.0002\nbuildTipIndex 19\ncatalogTextIndex 0\n"
+                       "thumbnailResource 0x499db772 0xe9261349\nsculptBrush \"Lower\"\noperationName \"Lower\"\ncatalogTextIndex 1\n");
+    b.addSculptBrushes("version 1\ncatalogTextResource build 128\nsculptBrush \"Smooth\"\noperationName \"Smooth\"\n"
+                       "sculptBrushStrength 0.00002\ncatalogTextIndex 3\nsculptBrush \"Raise\"\nprofileTextureID 0x6b96e0a2\nsculptBrushStrength 0.0002\n");
+    const auto& brushes = b.sculptBrushes;
+    using Operation = ts2::content::BuildScripts::SculptBrush::Operation;
+    CHECK(brushes.size() == 3 && brushes[0].name == "Raise" && brushes[1].operation == Operation::Lower && brushes[2].operation == Operation::Smooth);
+    CHECK(brushes[0].profile == 0x6B96E0A2 && brushes[0].strength == 0.0002f && brushes[0].textIndex == -1 && brushes[2].textTable == 128);
+
+    // Building tips carry over to the products that follow.
+    b.addPlatformCatalog("version 2\nbuildTipIndices 4 4\nfoundation 0\ncatalogTextIndices 0 1\nbuildTipIndices 5 5\ndeck 1\n"
+                         "catalogTextIndices 2 3\ndeck 2\ncatalogTextIndices 4 5\nbuildTipIndices 23 23\npool 3\ncatalogTextIndex 6\n");
+    b.addPlatformCatalog("version 2\nbuildTipIndices 29 29\nstage 4\ncatalogTextIndices 7 8\nbuildTipIndices 35\npool 5\n"
+                         "catalogTextIndex 9\nfoundation 0\ncatalogTextIndices 20 21\n");
+    const auto& kinds = b.platformCatalog;
+    CHECK(kinds.size() == 11 && kinds[0].product == 0 && kinds[1].variant == 1 && kinds[1].textIndex == 1 && kinds[1].tip == 4);
+    CHECK(kinds[5].product == 2 && kinds[5].textIndex == 5 && kinds[5].tip == 5 && kinds[7].textIndex == -1);
+    CHECK(kinds[8].kind == ts2::content::BuildScripts::Platform::Kind::Stage && kinds[9].textIndex == 8 && kinds[9].tip == 29);
+    CHECK(kinds[10].key == 10 && kinds[10].product == 5 && kinds[10].textIndex == 9 && kinds[10].tip == 35);
+    // Script fences in the order they first come, a later product's taking an id's place.
+    b.addFences("version 1\ncatalogTextResource build 143\nfence 2\nrailModel \"fencePicketRail\"\nnotInCatalog\ndefault\n"
+                "fence 7\ncatalogTextIndex 4\n");
+    b.addFences("fence 2\ncatalogTextIndex 1\n");
+    CHECK(b.fenceTextFile == "build" && b.fenceTextTable == 143 && b.fences.size() == 2);
+    CHECK(b.fences[0].id == 2 && b.fences[0].inCatalog && b.fences[0].textIndex == 1);
+    CHECK(b.fences[1].id == 7 && b.fences[1].inCatalog && b.fences[1].textIndex == 4);
+}
+
+// The build catalog's sort leaves items of one key in the order the game's does, which isn't the
+// order they came in. The expected order is the game's sort run on the same list.
+void catalogSortMatchesTheGame() {
+    std::vector<int> keys, items;
+    for (int i = 0; i < 40; ++i) {
+        keys.push_back(i * 7 % 5);
+        items.push_back(i);
+    }
+    ts2::content::catalogSort(items, [&](int i) { return keys[static_cast<std::size_t>(i)]; });
+    const std::vector<int> expected{35, 30, 25, 20, 15, 10, 0, 5, 38, 8, 33, 13, 28, 23, 18, 3, 36, 31, 1, 26,
+                                    21, 6, 11, 16, 39, 9, 34, 14, 29, 4, 24, 19, 27, 12, 32, 2, 17, 7, 37, 22};
+    CHECK(items == expected);
+    std::vector<int> few{3, 1, 2}, none;
+    ts2::content::catalogSort(few, [](int i) { return i; });
+    ts2::content::catalogSort(none, [](int i) { return i; });
+    CHECK((few == std::vector<int>{1, 2, 3}) && none.empty());
+}
+
+// A click's staircase on a flat two-storey lot builds as the game's saved staircases stand: a landing on
+// the top tile, the top step on the top storey, 15 steps down a quarter tile and 0.1875 apart, a cut-out
+// on the top storey at each tile's middle step and a landing at the foot turned back.
+// The game's brush picks image columns by summing in single precision along a row, so the large brush's
+// middle corner takes column 15, not 16, as it did in the game.
+void terrainBrushPicksPixelsAsTheGame() {
+    ts2::content::BrushImage image;
+    image.width = image.height = 32;
+    for (int y = 0; y < 32; ++y) {
+        for (int x = 0; x < 32; ++x) {
+            image.pixels.push_back(static_cast<std::uint8_t>(x));
+        }
+    }
+    std::vector<int> columns;
+    int calls = 0;
+    ts2::content::stampBrush(image, 10.0f, 20, 20, {1, 1, 60, 60}, [&](std::int32_t x, std::int32_t y, std::uint8_t pixel) {
+        ++calls;
+        if (y == 20) {
+            columns.push_back(x * 100 + pixel);
+        }
+    });
+    CHECK(calls == 100);
+    CHECK((columns == std::vector<int>{1500, 1603, 1706, 1809, 1912, 2015, 2119, 2222, 2325, 2428}));
+    // The smaller brushes: 5 corners across at radius 5.5 and one at radius 1.
+    calls = 0;
+    columns.clear();
+    ts2::content::stampBrush(image, 5.5f, 20, 20, {1, 1, 60, 60}, [&](std::int32_t x, std::int32_t y, std::uint8_t pixel) {
+        ++calls;
+        if (y == 20) {
+            columns.push_back(x * 100 + pixel);
+        }
+    });
+    CHECK(calls == 25 && (columns == std::vector<int>{1804, 1910, 2016, 2121, 2227}));
+    calls = 0;
+    ts2::content::stampBrush(image, 1.0f, 20, 20, {1, 1, 60, 60}, [&](std::int32_t, std::int32_t, std::uint8_t pixel) {
+        ++calls;
+        CHECK(pixel == 16);
+    });
+    CHECK(calls == 1);
+    // Raise and lower move one terrain step for a small strength, smooth keeps flat ground.
+    CHECK(ts2::content::raisedHeight(0.0f, 100, 0.0002f, 0.1875f) == 0.1875f);
+    CHECK(ts2::content::loweredHeight(0.375f, 255, 0.00002f, 0.1875f) == 0.1875f);
+    CHECK(!ts2::content::raisedHeight(0.0f, 0, 0.0002f, 0.1875f));
+    CHECK(!ts2::content::smoothedHeight(5, 5, 10.0f, 0.1875f, [](std::int32_t, std::int32_t) { return 0.375f; }));
+    CHECK(ts2::content::smoothedHeight(5, 5, 10.0f, 0.1875f, [](std::int32_t x, std::int32_t y) { return x == 5 && y == 5 ? 1.5f : 0.0f; }) ==
+          1.125f);
+}
+
+void staircaseBuildsAsTheGameDoes() {
+    using namespace ts2::content;
+    StairWorld w;
+    const auto inLot = [](std::int32_t x, std::int32_t y) { return x >= 0 && x < 16 && y >= 0 && y < 16; };
+    w.hasFloor = [&](const StairTile& t) { return inLot(t.x, t.y) && (t.level == 0 || !(t.x == 5 && t.y >= 6)); };
+    w.cornerHeight = [](const StairTile& c) { return c.level == 1 ? 3.0f : 0.0f; };
+    w.floorHeight = [](const StairPoint& p) { return p.level == 1 ? 3.0f : 0.0f; };
+    w.tileInLot = [&](const StairTile& t) { return inLot(t.x, t.y) && t.level >= 0 && t.level <= 1; };
+    w.cornerInLot = [](const StairTile& c) { return c.x >= 0 && c.x <= 16 && c.y >= 0 && c.y <= 16; };
+    w.cornerWet = [](std::int32_t, std::int32_t) { return false; };
+    w.stageQuarter = [](const StairTile&, std::uint8_t) { return false; };
+    w.stageTile = [](const StairTile&) { return false; };
+    w.stageCorner = [](const StairTile&) { return false; };
+    w.poolBelow = [](const StairTile&) { return false; };
+    w.pieceBlocked = [](std::uint32_t, const StairTile&, int) { return false; };
+    w.wallOn = [](float, float, float, float, std::int32_t) { return false; };
+    w.roomWalls = [] { return std::vector<StairWorld::Wall>{}; };
+    w.cornerMay = [](const StairTile&, float) { return true; };
+    w.setCorner = [](const StairTile&, float) {};
+    const StairProduct product{1, 2, 3, 4, 5, 45};
+    const StairTile top{5, 5, 1};
+    CHECK(pickStairEdge(w, top, 2, 0.5f, 0.9f) == 2);
+    std::vector<StairPiece> pieces;
+    const AddStairPiece add = [&](const StairPiece& p) {
+        pieces.push_back(p);
+        return true;
+    };
+    std::vector<StairError> errors;
+    CHECK(buildStairsDown(w, product, top, 2, true, &add, errors) && errors.empty());
+    CHECK(pieces.size() == 22);
+    CHECK(pieces.front().guid == 1 && pieces.front().at.x == 5.5f && pieces.front().at.y == 5.5f && pieces.front().at.level == 1);
+    CHECK(pieces[1].guid == 4 && pieces[1].at.y == 6.25f && pieces[1].at.level == 1 && pieces[1].height == 2.8125f && pieces[1].price == 45);
+    CHECK(pieces[2].guid == 3 && pieces[2].at.y == 6.5f && pieces[2].at.level == 0 && pieces[2].height == 2.625f && pieces[2].step);
+    CHECK(pieces[4].guid == 2 && pieces[4].at.y == 6.75f && pieces[4].at.level == 1 && pieces[4].wallFlags == 0 && !pieces[4].step);
+    CHECK(pieces[9].guid == 2 && pieces[9].wallFlags == 0x400);
+    const auto& bottom = pieces[pieces.size() - 2];
+    CHECK(bottom.guid == 5 && bottom.at.y == 10.0f && bottom.at.level == 0 && bottom.height == 0.0f);
+    CHECK(pieces.back().guid == 1 && pieces.back().at.y == 10.5f && pieces.back().facing == 4 && pieces.front().facing == 0);
+    // A wall across the run stops it.
+    w.roomWalls = [] { return std::vector<StairWorld::Wall>{{4, 8, 7, 8, 0}}; };
+    pieces.clear();
+    errors.clear();
+    CHECK(!buildStairsDown(w, product, top, 2, true, &add, errors) && !errors.empty() && errors.front().code == 0x77);
 }
 
 // Animate Sim from the adult list: a Sim reads its own age's list at the same entry, the entry's
@@ -1124,14 +1282,15 @@ void resourceIndexLeavesOutAppleDoubleSidecars() {
     std::filesystem::remove_all(root, error);
 }
 
-// A Sim whose character file carries no trees runs the trees of the template it was made from
-// (OBJD 0x46-0x47), as the game does for people, pets and NPCs. TemplatePerson stands in when that
-// template has none. Other objects without trees get none.
-void simsWithoutTreesUseTheirTemplatesTrees() {
+// A Sim runs the trees of the template it was made from (OBJD 0x46-0x47), for
+// people, pets and NPCs, even when its character file carries trees of its own. TemplatePerson
+// stands in when that template has none. A Sim whose template is missing keeps its own trees.
+// Other objects without trees get none.
+void simsRunTheirTemplatesTrees() {
     const std::filesystem::path root = std::filesystem::temp_directory_path() / ("neots2-person-trees-" + std::to_string(std::random_device{}()));
     std::filesystem::create_directories(root);
     constexpr std::uint32_t kTemplate = 0x7FEDFE16, kSim = 0x7F1A1C8E, kChair = 0x7F000123;
-    constexpr std::uint32_t kDogTemplate = 0x7F593B25, kDog = 0x7F1A1C8F, kLoneSim = 0x7F1A1C90;
+    constexpr std::uint32_t kDogTemplate = 0x7F593B25, kDog = 0x7F1A1C8F, kLoneSim = 0x7F1A1C90, kOwnSim = 0x7F1A1C91;
     constexpr std::uint32_t kTemplatePersonGuid = 0x7FD96B54, kSmallDogGuid = 0x111D8FFF;
     const auto definition = [](std::uint32_t guid, std::uint16_t type, std::uint32_t original) {
         std::vector<std::uint8_t> bytes(64 + 2 * 0x48, 0);
@@ -1157,6 +1316,9 @@ void simsWithoutTreesUseTheirTemplatesTrees() {
         writer.add({ts2::types::kObjectDefinition, kDogTemplate, 0x80, 0}, definition(kSmallDogGuid, 16, 0), false, 0);
         writer.add({ts2::types::kBehavior, kDogTemplate, 0x1002, 0}, tree, false, 0);
         writer.add({ts2::types::kObjectDefinition, kSim, 0x80, 0}, definition(0xB263764F, 2, kTemplatePersonGuid), false, 0);
+        writer.add({ts2::types::kBehavior, kSim, 0x1003, 0}, tree, false, 0);  // a copy the game doesn't run
+        writer.add({ts2::types::kObjectDefinition, kOwnSim, 0x80, 0}, definition(0x17DDADE4, 2, 0x12340001), false, 0);
+        writer.add({ts2::types::kBehavior, kOwnSim, 0x1003, 0}, tree, false, 0);
         writer.add({ts2::types::kObjectDefinition, kDog, 0x80, 0}, definition(0x17DDADE2, 2, kSmallDogGuid), false, 0);
         writer.add({ts2::types::kObjectDefinition, kLoneSim, 0x80, 0}, definition(0x17DDADE3, 2, 0x12340000), false, 0);
         writer.add({ts2::types::kObjectDefinition, kChair, 0x80, 0}, definition(0x12345678, 4, 0), false, 0);
@@ -1173,6 +1335,10 @@ void simsWithoutTreesUseTheirTemplatesTrees() {
         CHECK(code.behavior(kLoneSim, 0x1000) != nullptr);
         CHECK(code.behavior(kChair, 0x1000) == nullptr);
         CHECK(code.behavior(kSim, 0x1001) == nullptr);
+        CHECK(code.behavior(kSim, 0x1003) == nullptr);
+        CHECK(code.behavior(kSim, 0x1000) != nullptr);
+        CHECK(code.behavior(kOwnSim, 0x1003) != nullptr);
+        CHECK(code.behavior(kOwnSim, 0x1000) == nullptr);
     }
     std::error_code error;
     std::filesystem::remove_all(root, error);
@@ -1917,7 +2083,7 @@ void buildDataIsPutBackIntoTheLotPackage() {
     // A grid the lot holds at another size stays as it was.
     image.resources.push_back(dbpf::storeResource({types::kArray3D, 0xFFFFFFFF, 9, 0}, lotgrid::writeGrid(grid)));
     const auto keptGrid = image.resources.back().bytes;
-    // The stages' sides, which the lot reads on their own, stay as they were.
+    // The stages' sides, which the wall manager edits with the other layers.
     image.resources.push_back(dbpf::storeResource({types::kWallGraph, 0xFFFFFFFF, content::kStageWallGraphInstance, 0}, std::vector<std::uint8_t>(8, 7)));
 
     content::Lot lot;
@@ -1936,8 +2102,13 @@ void buildDataIsPutBackIntoTheLotPackage() {
     wallgraph::WallGraph emptyLayer;
     emptyLayer.rooms = {0};
     lot.wallLayers.emplace(0x19, emptyLayer);
-    CHECK(content::putBuildRecords(image, lot) == 5);
-    CHECK(image.resources.size() == 7 && image.resources[6].key.type == types::kWallGraph && image.resources[6].key.instance == 0x19);
+    lot.wallLayers.emplace(content::kStageWallGraphInstance, emptyLayer);
+    // Five records rewritten, the missing layer added, and with the stages' sides their coverings and
+    // pattern map, which the package lacks.
+    CHECK(content::putBuildRecords(image, lot) == 8);
+    CHECK(image.resources.size() == 9 && image.resources[6].key.type == types::kWallGraph && image.resources[6].key.instance == 0x19);
+    CHECK(image.resources[7].key.type == types::kWallLayer && image.resources[7].key.instance == content::kStageWallLayerInstance);
+    CHECK(image.resources[8].key.type == types::kPatternMap && image.resources[8].key.instance == content::kStageWallPatternMapInstance);
     const auto layer = walllayer::parse(bodyOf(image.resources[0]));
     CHECK(layer.size() == 1 && layer[0].wall == 7 && layer[0].left == 1 && layer[0].right == 0);
     const auto patterns = stringmap::parse(bodyOf(image.resources[1]));
@@ -1945,7 +2116,7 @@ void buildDataIsPutBackIntoTheLotPackage() {
     const auto floorBack = lotgrid::readGrid(bodyOf(image.resources[3]));
     CHECK(floorBack && floorBack->cells == floor.elements && floorBack->width == 2);
     CHECK(image.resources[4].bytes == keptGrid);
-    CHECK(image.resources[5].bytes == std::vector<std::uint8_t>(8, 7));
+    CHECK(bodyOf(image.resources[5]) == wallgraph::write(emptyLayer));
 }
 
 // A package being read can be moved aside, as a save moves a character file it replaces, and goes on
@@ -1965,6 +2136,56 @@ void anOpenPackageCanBeMovedAside() {
     }
     std::error_code error;
     std::filesystem::remove_all(folder, error);
+}
+
+// The neighborhoods of a folder come in reverse name order, as the game adds them. A neighborhood's
+// list starts with the first of its prefix. Its main neighborhood takes the head when it comes and
+// puts that one last, and the others follow in their order.
+void neighborhoodsAreListedInTheGamesOrder() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-hood-order-" + std::to_string(std::random_device{}()));
+    fs::create_directories(root / "N002");
+    const auto identity = [](std::string_view prefix, std::int32_t id, std::int32_t type) {
+        std::vector<std::uint8_t> bytes;
+        const auto u32 = [&](std::uint32_t v) {
+            for (int i = 0; i < 4; ++i) {
+                bytes.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+            }
+        };
+        u32(4);  // version 4: prefix, id and type
+        u32(static_cast<std::uint32_t>(prefix.size()));
+        bytes.insert(bytes.end(), prefix.begin(), prefix.end());
+        u32(static_cast<std::uint32_t>(id));
+        u32(static_cast<std::uint32_t>(type));
+        ts2::dbpf::PackageImage image;
+        image.resources.push_back(ts2::dbpf::storeResource({ts2::nhoodid::kType, 0xFFFFFFFF, 1, 0}, bytes));
+        image.dataOrder = {0};
+        return ts2::dbpf::writeImage(image);
+    };
+    const auto put = [&](const char* name, std::int32_t id, std::int32_t type) {
+        const auto bytes = identity("N002", id, type);
+        std::ofstream(root / "N002" / name, std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    put("N002_Downtown001.package", 38, 3);
+    put("N002_Neighborhood.package", 2, 1);
+    put("n002_suburb001.package", 12, 4);
+    put("N002_Suburb002.package", 13, 4);
+    put("N002_University001.package", 27, 2);
+    std::vector<std::int32_t> order;
+    const auto records = ts2::content::neighborhoodRecords(root);
+    for (const auto& r : records) {
+        order.push_back(r.id);
+    }
+    CHECK((order == std::vector<std::int32_t>{27, 13, 12, 2, 38}));
+    ts2::content::Neighborhood loaded;
+    MemoryCodeSource noCode;
+    const auto hood = ts2::sim::savedNeighborhood(loaded, noCode, records);
+    CHECK(hood->neighborhoodLists->size() == 1 &&
+          (hood->neighborhoodLists->at("N002") == std::vector<std::int32_t>{2, 13, 12, 27, 38}));
+    CHECK(hood->allNeighborhoods->size() == 5);
+    std::error_code ec;
+    fs::remove_all(root, ec);
 }
 
 // An index reads a package a save replaced again: kept resources at their new places, a dropped
@@ -2219,7 +2440,7 @@ void wallChecksRefuseLikeTheGame() {
     CHECK(!withSim.checkWall({4, 6, 5, 6, 1}, wall, refusals) && refusals.size() == 1 && refusals.front().code == 0x4B);
     hidden = 2;
     refusals.clear();
-    CHECK(withSim.checkWall({4, 6, 5, 6, 1}, wall, refusals) || refusals.front().code != 0x4B);
+    CHECK(withSim.checkWall({4, 6, 5, 6, 1}, wall, refusals) || refusals.empty() || refusals.front().code != 0x4B);
     // An object keeps walls off its tile's diagonals unless its wall flags (data 0x0D) let them, and
     // off a side whose bit is set, turned with it.
     std::uint16_t wallFlags = 0;
@@ -2334,6 +2555,61 @@ void halfWallRunsPutUpPosts() {
     const auto changes = walls.addRunPosts(kEveryCorner, 4, 1, 6, 1, 0, 2, [](float, float) { return true; });
     CHECK(changes.replaced.size() == 1 && changes.replaced[0].fence == kNoSpacing && walls.postAt(4, 1, 0)->fence == kEveryCorner);
 
+}
+
+// Fences go in the rooms' graph and the graph of every wall, with no patterns, and greenhouse fences
+// also hold up the storey above. A fence arch goes in its own graph and layer only, with a post at
+// every corner of its run, in its own style.
+void fencesAndArchesGoInTheirGraphs() {
+    using namespace ts2::content;
+    constexpr std::uint32_t kSide = 8, kFence = 0xECE5E3C5, kGreenhouse = 0x724E0F1B, kArch = 26;
+    std::map<std::uint32_t, ts2::wallgraph::WallGraph> graphs;
+    for (const std::uint32_t instance : {5u, 6u, 7u, 19u, 24u}) {
+        ts2::wallgraph::WallGraph g;
+        g.width = g.height = static_cast<std::int32_t>(kSide);
+        g.levels = 1;
+        g.rooms = {0};
+        graphs[instance] = g;
+    }
+    std::map<std::uint32_t, ts2::array3d::Array3D> grids;
+    std::vector<ts2::walllayer::Entry> coverings, arches;
+    std::map<std::uint16_t, ts2::stringmap::Entry> patterns;
+    BuildScripts scripts;
+    scripts.addFenceArches("fenceArch 26\narchPostModel \"post\"\n");
+    WallManager walls(graphs, grids, coverings, patterns, {0, 0, 0, kSide - 1, kSide - 1, 0}, scripts);
+    walls.setFences([](std::uint32_t style) -> std::optional<WallManager::Fence> {
+        if (style == kFence || style == kGreenhouse) {
+            return WallManager::Fence{false, 1, 1.0f, false, style == kGreenhouse};
+        }
+        return std::nullopt;
+    });
+    walls.setArches(&arches);
+    std::vector<ts2::fencepostlayer::Post> posts;
+    walls.setPosts(&posts);
+    const auto in = [&](std::uint32_t instance, const WallSegment& s) {
+        walls.save();
+        const auto& g = graphs.at(instance);
+        return !g.walls.empty() && std::any_of(g.walls.begin(), g.walls.end(), [&](const auto& w) {
+            const ts2::wallgraph::PointIndex points(g);
+            const auto* a = points(w.from);
+            return a != nullptr && ((a->x == s.ax && a->y == s.ay) || (a->x == s.bx && a->y == s.by));
+        });
+    };
+    const WallSegment fence{1, 1, 2, 1, 0}, greenhouse{1, 3, 2, 3, 0};
+    CHECK(walls.add(kFence, "", "", fence) && walls.add(kGreenhouse, "", "", greenhouse));
+    CHECK(in(24, fence) && in(5, fence) && !in(6, fence) && !in(7, fence) && in(6, greenhouse));
+    CHECK(coverings.size() == 2 && coverings[0].left == 0xFFFF && coverings[0].right == 0xFFFF && patterns.empty());
+    // Three arch sections in a row, then their posts.
+    for (float x = 1; x < 4; ++x) {
+        CHECK(walls.add(kArch, "", "", {x, 5, x + 1, 5, 0}));
+    }
+    CHECK(in(19, {1, 5, 2, 5, 0}) && !in(24, {1, 5, 2, 5, 0}) && walls.archOn({3, 5, 2, 5, 0}));
+    CHECK(arches.size() == 3 && arches[0].type == kArch && arches[0].left == 601 && arches[0].right == 21600);
+    CHECK(walls.addRunPosts(kArch, 1, 5, 4, 5, 0, 3, [](float, float) { return true; }).added.size() == 4);
+    CHECK(walls.postAt(2, 5, 0)->fence == kArch && walls.postStyleAt(2, 5, 0) == kArch);
+    // Taking one out takes its style with it, and the fence comes out of its graphs.
+    CHECK(walls.remove({2, 5, 3, 5, 0}) && arches.size() == 2 && !walls.archOn({2, 5, 3, 5, 0}));
+    CHECK(walls.remove(fence) && coverings.size() == 1 && !in(5, fence));
 }
 
 void floorsTakeTheirPatterns() {
@@ -2526,10 +2802,14 @@ std::vector<Test> contentTests() {
         {"Light files are read as the game reads them", lightFilesAreReadAsTheGame},
         {"objects stand on their storey when grids start below the ground", objectsStandOnTheirStoreyWhenGridsStartBelowTheGround},
         {"build scripts read patterns and wall styles", buildScriptsReadPatternsAndWallStyles},
+        {"fences and arches go in their graphs", fencesAndArchesGoInTheirGraphs},
+        {"the build catalog's sort matches the game's", catalogSortMatchesTheGame},
+        {"a staircase builds as the game does", staircaseBuildsAsTheGameDoes},
+        {"the terrain brush picks pixels as the game does", terrainBrushPicksPixelsAsTheGame},
         {"lot number comes from the package name", lotNumberComesFromThePackageName},
         {"character files leave out AppleDouble sidecars", characterFilesIgnoreAppleDoubleSidecars},
         {"a resource index leaves out AppleDouble sidecars", resourceIndexLeavesOutAppleDoubleSidecars},
-        {"Sims without trees use their template's", simsWithoutTreesUseTheirTemplatesTrees},
+        {"Sims run their template's trees", simsRunTheirTemplatesTrees},
         {"portrait image is the life stage flag", portraitImageIsTheLifeStageFlag},
         {"needs bar rows match the game", needsBarRowsMatchTheGame},
         {"mood rows match the game", moodRowsMatchTheGame},
@@ -2564,5 +2844,6 @@ std::vector<Test> contentTests() {
         {"build data is put back into the lot package", buildDataIsPutBackIntoTheLotPackage},
         {"an open package can be moved aside", anOpenPackageCanBeMovedAside},
         {"a replaced package is read again", aReplacedPackageIsReadAgain},
+        {"neighborhoods are listed in the game's order", neighborhoodsAreListedInTheGamesOrder},
     };
 }

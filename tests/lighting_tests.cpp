@@ -1195,6 +1195,8 @@ void lotLightingStateFollowsTheClock() {
     CHECK(ts2::content::stateTime("evening") == StateTime::Evening);
     CHECK(ts2::content::lotSkybox(StateTime::Night) == "skymap-generic-night-envcube");
     CHECK(ts2::content::lotSkybox(StateTime::Day) == "skymap-generic-day-highres-envcube");
+    CHECK(ts2::content::lotSkybox(StateTime::Morning) == "skymap-generic-night-envcube");
+    CHECK(ts2::content::lotSkybox(StateTime::Evening) == "skymap-generic-day-highres-envcube");
     // The environment colour lot imposters take. The game draws them at night with (0.35, 0.35, 0.7).
     const auto night = ts2::content::readLightingText("lightingState night\n   environment (0.5, 0.5, 1) 0.7\nend\nlightingState day\nend\n");
     const auto& env = night.states.at("night").environment;

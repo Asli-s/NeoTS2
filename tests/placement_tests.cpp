@@ -137,7 +137,30 @@ void wallsThroughFootprints() {
     CHECK(sides(kFence, 0x0100, 1, 1, 0) && sides(kFence, 0x0100, 1, 1, 0)->code == 8);  // a fence still blocks
     CHECK(!sides(kDivider, 0x0100, 1, 1, 0));
     CHECK(sides(kDivider, 0x0001, 1, 1, 0) && sides(kDivider, 0x0001, 1, 1, 0)->code == 7);
-    CHECK(!sides(kWall, 0x1000 | 0x0100, 1, 1, 0));  // objects on fences aren't tested yet
+    // A gate (bit 0x1000) needs a fence it takes on the side, not a wall, else code 0x89.
+    const auto gate = [&](std::uint32_t style, bool takes) {
+        ts2::content::Lot styled = lot;
+        styled.wallCoverings = {{1, style, 0, 0}};
+        return ts2::sim::PlacementWalls(styled).sides(0x1001, 1, 1, 0, 0, false, false, [&](std::uint32_t f) { return takes && f == kFence; });
+    };
+    CHECK(!gate(kFence, true));
+    CHECK(gate(kFence, false) && gate(kFence, false)->code == 0x89);
+    CHECK(gate(kWall, true) && gate(kWall, true)->code == 0x89);
+
+    // Fences allowed (stair pieces): a fence neither forbids a side nor crosses a footprint, a wall and
+    // a room divider still cross one, and a wall still forbids a side.
+    const auto fenced = [&](std::uint32_t style) {
+        ts2::content::Lot styled = lot;
+        styled.wallCoverings = {{1, style, 0, 0}, {2, style, 0, 0}};
+        return ts2::sim::PlacementWalls(styled);
+    };
+    CHECK(!fenced(kFence).sides(0x0100, 1, 1, 0, 0, false, true));
+    CHECK(fenced(kWall).sides(0x0100, 1, 1, 0, 0, false, true));
+    CHECK(!fenced(kFence).crossing(GameRect{1.2f, 1.2f, 1.8f, 2.8f}, 0, true));
+    CHECK(!fenced(kFence).crossing(GameRect{0.2f, 0.2f, 0.8f, 0.8f}, 0, true));  // a fence on the diagonal
+    CHECK(fenced(kFence).crossing(GameRect{0.2f, 0.2f, 0.8f, 0.8f}, 0));
+    CHECK(fenced(kWall).crossing(GameRect{0.2f, 0.2f, 0.8f, 0.8f}, 0, true));
+    CHECK(walls.crossing(GameRect{1.2f, 1.2f, 1.8f, 2.8f}, 0, true));  // a room divider
 }
 
 void roofsLeaveRoom() {

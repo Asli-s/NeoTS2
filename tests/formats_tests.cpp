@@ -10,6 +10,7 @@
 #include "formats/cursor.hpp"
 #include "formats/dbpf_append.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/texture_float.hpp"
 #include "formats/effects.hpp"
 #include "formats/lot_description.hpp"
 #include "formats/objm.hpp"
@@ -130,6 +131,97 @@ void wallLayerReadsCoveringsPerSide() {
 }
 
 // A package's name map: each resource's group, instance and name.
+// The game's DXT writer gives these bytes for these blocks: smooth colours with four alpha levels,
+// DXT1 with clear pixels, and alpha reaching fully clear and fully solid.
+void dxtBlocksAreWrittenAsTheGameWritesThem() {
+    using ts2::texfloat::FloatBlock;
+    const auto block = [](int kind) {
+        FloatBlock b{};
+        for (int i = 0; i < 16; ++i) {
+            const float f = static_cast<float>(i);
+            const float a = kind == 0   ? static_cast<float>(i % 4) * 0.3f + 0.05f
+                            : kind == 1 ? (i % 3 == 0 ? 0.2f : 1.0f)
+                                        : (i < 4 ? 0.0f : i >= 12 ? 1.0f : f / 16.0f);
+            b[i] = {f / 15.0f, 0.8f * (15.0f - f) / 15.0f, 0.3f + 0.02f * f, a};
+        }
+        return b;
+    };
+    using Bytes = std::vector<std::uint8_t>;
+    const Bytes colors{0xB2, 0xE0, 0xEA, 0x15, 0x55, 0xFF, 0xAA, 0x00};
+    const auto with = [&](Bytes alpha) {
+        alpha.insert(alpha.end(), colors.begin(), colors.end());
+        return alpha;
+    };
+    CHECK(ts2::texfloat::writeBlock(ts2::texfloat::kDxt1, block(0)) == (Bytes{0x8B, 0x25, 0xF1, 0xD8, 0x0F, 0xAF, 0x6F, 0x5F}));
+    CHECK(ts2::texfloat::writeBlock(ts2::texfloat::kDxt3, block(0)) == with({0x51, 0xEA, 0x51, 0xEA, 0x51, 0xEA, 0x51, 0xEA}));
+    CHECK(ts2::texfloat::writeBlock(ts2::texfloat::kDxt5, block(0)) == with({0xFF, 0x00, 0xF1, 0x10, 0x0F, 0xF1, 0x10, 0x0F}));
+    CHECK(ts2::texfloat::writeBlock(ts2::texfloat::kDxt1, block(1)) == (Bytes{0x8B, 0x25, 0xF1, 0xD8, 0xC3, 0xB8, 0x6E, 0xD7}));
+    CHECK(ts2::texfloat::writeBlock(ts2::texfloat::kDxt3, block(1)) == with({0xF3, 0x3F, 0xFF, 0xF3, 0x3F, 0xFF, 0xF3, 0x3F}));
+    CHECK(ts2::texfloat::writeBlock(ts2::texfloat::kDxt5, block(1)) == with({0x33, 0xFF, 0x48, 0x90, 0x20, 0x41, 0x82, 0x04}));
+    CHECK(ts2::texfloat::writeBlock(ts2::texfloat::kDxt1, block(2)) == (Bytes{0x8B, 0x25, 0xF1, 0xD8, 0xFF, 0xFF, 0x6A, 0x55}));
+    CHECK(ts2::texfloat::writeBlock(ts2::texfloat::kDxt3, block(2)) == with({0x00, 0x00, 0x54, 0x76, 0x88, 0xA9, 0xFF, 0xFF}));
+    CHECK(ts2::texfloat::writeBlock(ts2::texfloat::kDxt5, block(2)) == with({0x3F, 0xB0, 0xB6, 0x0D, 0x69, 0x6C, 0xF3, 0xFF}));
+    CHECK(ts2::texfloat::writeBlock(1, block(0)).empty());
+}
+
+// Reading keeps DXT1's three-colour mode in a DXT5 colour block (the first colour is the smaller):
+// index 3 is black. Colours are 5 and 6 bit fractions, the game's float bits.
+void dxtBlocksAreReadAsTheGameReadsThem() {
+    const std::vector<std::uint8_t> bytes{0x20, 0xC0, 0x24, 0x49, 0x92, 0xB6, 0x6D, 0xDB,
+                                          0x10, 0x00, 0x20, 0x80, 0xE4, 0xE4, 0x1B, 0x1B};
+    const auto pixels = ts2::texfloat::readBlock(ts2::texfloat::kDxt5, bytes);
+    const auto is = [&](int i, std::uint32_t r, std::uint32_t g, std::uint32_t b, std::uint32_t a) {
+        const auto& p = pixels[static_cast<std::size_t>(i)];
+        return std::bit_cast<std::uint32_t>(p[0]) == r && std::bit_cast<std::uint32_t>(p[1]) == g &&
+               std::bit_cast<std::uint32_t>(p[2]) == b && std::bit_cast<std::uint32_t>(p[3]) == a;
+    };
+    CHECK(is(0, 0, 0, 0x3F042108, 0x3F008081));
+    CHECK(is(1, 0x3F042108, 0x3C820821, 0, 0x3F008081));
+    CHECK(is(2, 0x3E842108, 0x3C020821, 0x3E842108, 0x3F008081));
+    CHECK(is(3, 0, 0, 0, 0x3F008081));
+    CHECK(is(15, 0, 0, 0x3F042108, 0));
+    // A whole image comes back block by block, and is written again in the same layout.
+    const auto image = ts2::texfloat::readImage(bytes, 4, 4, ts2::texfloat::kDxt5);
+    CHECK(image.size() == 64 && image[4] == pixels[1][0] && image[63] == pixels[15][3]);
+    CHECK(ts2::texfloat::writeImage(image, 4, 4, ts2::texfloat::kDxt5) ==
+          ts2::texfloat::writeBlock(ts2::texfloat::kDxt5, pixels));
+    CHECK(ts2::texfloat::readImage(std::span(bytes).first(15), 4, 4, ts2::texfloat::kDxt5).empty());
+    // A 2 x 2 image fills the rest of its block from its first two columns and rows.
+    std::vector<float> small(16, 0.0f);
+    for (int i = 0; i < 4; ++i) {
+        small[static_cast<std::size_t>(i) * 4] = static_cast<float>(i) / 3.0f;
+        small[static_cast<std::size_t>(i) * 4 + 3] = 1.0f;
+    }
+    ts2::texfloat::FloatBlock filled{};
+    for (int i = 0; i < 16; ++i) {
+        const int x = (i % 4) % 2, y = (i / 4) % 2;
+        filled[static_cast<std::size_t>(i)] = {static_cast<float>(y * 2 + x) / 3.0f, 0.0f, 0.0f, 1.0f};
+    }
+    CHECK(ts2::texfloat::writeImage(small, 2, 2, ts2::texfloat::kDxt1) == ts2::texfloat::writeBlock(ts2::texfloat::kDxt1, filled));
+}
+
+// Raw textures read each byte as a fraction of 255 (blue, green, red, alpha in the file), and store
+// each value * 255 + 0.5 rounded down, so every byte comes back as itself. 24-bit reads alpha as 1,
+// alpha only reads black.
+void rawTexturesAreReadAndStoredAsTheGameDoes() {
+    std::vector<std::uint8_t> all;
+    for (int b = 0; b < 256; ++b) {
+        all.push_back(static_cast<std::uint8_t>(b));
+    }
+    const auto pixels = ts2::texfloat::readImage(all, 8, 8, ts2::texfloat::kRaw32);
+    CHECK(pixels.size() == 256 && pixels[0] == 2.0f * std::bit_cast<float>(0x3B808081u) && pixels[3] == 3.0f * std::bit_cast<float>(0x3B808081u));
+    CHECK(ts2::texfloat::writeImage(pixels, 8, 8, ts2::texfloat::kRaw32) == all);
+    const std::vector<float> half{0.5f, 0.25f, 1.0f, 0.0f};
+    CHECK(ts2::texfloat::writeImage(half, 1, 1, ts2::texfloat::kRaw32) == (std::vector<std::uint8_t>{255, 64, 128, 0}));
+    CHECK(ts2::texfloat::writeImage(half, 1, 1, ts2::texfloat::kRaw24) == (std::vector<std::uint8_t>{255, 64, 128}));
+    CHECK(ts2::texfloat::writeImage(half, 1, 1, ts2::texfloat::kAlpha8) == std::vector<std::uint8_t>{0});
+    const auto rgb = ts2::texfloat::readImage(std::vector<std::uint8_t>{0, 0, 255}, 1, 1, ts2::texfloat::kRaw24Too);
+    CHECK(rgb.size() == 4 && rgb[0] == 1.0f && rgb[3] == 1.0f);
+    const auto alpha = ts2::texfloat::readImage(std::vector<std::uint8_t>{255}, 1, 1, ts2::texfloat::kAlpha8);
+    CHECK(alpha.size() == 4 && alpha[0] == 0.0f && alpha[3] == 1.0f);
+    CHECK(ts2::texfloat::readImage(all, 9, 8, ts2::texfloat::kRaw32).empty() && !ts2::texfloat::readsFormat(6));
+}
+
 void nameMapReadsNames() {
     std::vector<std::uint8_t> d;
     auto u32 = [&d](std::uint32_t v) {
@@ -2330,15 +2422,21 @@ void simulatorStateRecordsWriteBack() {
     put(0x44, ts2::simi::kWrittenVersion);
     put(0xCE, 0xBC598883);
     put(0xD2, 0x4EE46106);
+    for (std::size_t b = 0; b < 6; ++b) {
+        put(0xEA + b * 44, 2);  // each block's version
+    }
     const auto record = ts2::simi::readRecord(bytes);
     CHECK(record && ts2::simi::writeRecord(*record) == bytes);
+    if (!record) {
+        return;
+    }
     CHECK(record->tickRandomState == 0xBC598883 && record->otherRandomState == 0x4EE46106);
     const ts2::simi::SimulatorState state = ts2::simi::parse(bytes);
     CHECK(state.randomState == record->tickRandomState);
     CHECK(std::equal(state.globals.begin(), state.globals.end(), record->globals.begin()));
 
     auto changed = bytes;
-    put(0x44, 0xD2);  // an older version, written by the game only after its upgrade
+    put(0x44, 0xD2);  // an older version saves two globals fewer, so these bytes run over
     CHECK(!ts2::simi::readRecord(bytes));
     bytes = changed;
     CHECK(!ts2::simi::readRecord(std::span(bytes).first(ts2::simi::kRecordSize - 1)));
@@ -2347,8 +2445,9 @@ void simulatorStateRecordsWriteBack() {
 }
 
 // A simulator record of the version the game ships lots at reads as the game upgrades it: its 54
-// globals stay first, the six newer ones are 0, and each block keeps its eight values, moves to
-// version 2 and gets two newer values of 0. The game's own save of a shipped lot is laid out so.
+// globals stay first, the six newer ones are 0 but for 0x39, which the game sets to 1, and each block
+// keeps its eight values, moves to version 2 and gets two newer values of 0. The game's own save of a
+// shipped lot is laid out so. A record from before 0xAD has no third lot value part, which becomes 0.
 void shippedSimulatorRecordsUpgrade() {
     std::vector<std::uint8_t> old(ts2::simi::kShippedRecordSize, 0);
     auto put = [](std::vector<std::uint8_t>& d, std::size_t at, std::uint32_t v, int size) {
@@ -2374,7 +2473,9 @@ void shippedSimulatorRecordsUpgrade() {
     CHECK(written.size() == ts2::simi::kRecordSize);
     CHECK(written[0x44] == ts2::simi::kWrittenVersion);
     CHECK(std::equal(old.begin() + 0x4C, old.begin() + 0xB8, written.begin() + 0x4C));
-    CHECK(std::all_of(written.begin() + 0xB8, written.begin() + 0xC4, [](std::uint8_t v) { return v == 0; }));
+    CHECK(written[0xBE] == 1 && written[0xBF] == 0);  // global 0x39
+    CHECK(std::all_of(written.begin() + 0xB8, written.begin() + 0xBE, [](std::uint8_t v) { return v == 0; }));
+    CHECK(std::all_of(written.begin() + 0xC0, written.begin() + 0xC4, [](std::uint8_t v) { return v == 0; }));
     CHECK(std::equal(old.begin() + 0xB8, old.end() - 6 * 36, written.begin() + 0xC4));
     CHECK(record->tickRandomState == 0x41854B68 && record->otherRandomState == 0x5D4B3B51);
     for (std::size_t b = 0; b < 6; ++b) {
@@ -2391,6 +2492,21 @@ void shippedSimulatorRecordsUpgrade() {
     put(changed, 0xDE + 36, 3, 4);  // a block version not known
     CHECK(!ts2::simi::readRecord(changed));
     CHECK(!ts2::simi::readRecord(std::span(old).first(ts2::simi::kShippedRecordSize - 1)));
+
+    // Version 0xAC: the same globals, and the lot value's third part (12 bytes into the values) left out.
+    std::vector<std::uint8_t> older(old.begin(), old.begin() + 0xCA + 12);
+    older.insert(older.end(), old.begin() + 0xCA + 16, old.end());
+    put(older, 0x44, 0xAC, 4);
+    const auto upgraded = ts2::simi::readRecord(older);
+    CHECK(upgraded.has_value());
+    if (upgraded) {
+        const auto again = ts2::simi::writeRecord(*upgraded);
+        CHECK(std::equal(old.begin() + 0xCA, old.begin() + 0xCA + 12, again.begin() + 0xD6));
+        CHECK(again[0xD6 + 12] == 0 && again[0xD6 + 13] == 0 && again[0xD6 + 14] == 0 && again[0xD6 + 15] == 0);
+        CHECK(std::equal(old.begin() + 0xCA + 16, old.begin() + 0xDE, again.begin() + 0xD6 + 16));
+    }
+    put(older, 0x44, 0x93, 4);  // older than any lot seen
+    CHECK(!ts2::simi::readRecord(older));
 }
 
 // A lot info record of the version the game writes reads back to every byte. Texts take a 7-bit
@@ -3247,7 +3363,9 @@ void objectMapRecordsWriteBack() {
     CHECK(parsed.waitTicks.size() == 7 && parsed.waitTicks[0] == 5 && parsed.waitTicks[2] == 9);
 
     auto broken = bytes;
-    broken[68] = 0xD2;  // an older version
+    broken[68] = 0xD2;  // an older version that saves subscriptions reads the same
+    CHECK(readMapRecord(broken) && readMapRecord(broken)->version == 0xD2 && !readMapRecord(broken)->upgraded);
+    broken[68] = 0xC0;  // a version between those seen without subscriptions and those with them
     CHECK(!readMapRecord(broken));
     broken = bytes;
     broken[64] = 1;  // the first word the game writes as 0
@@ -3396,6 +3514,9 @@ std::vector<Test> formatTests() {
         {"pattern map reads names by id", patternMapReadsNamesById},
         {"pattern map reads long names", patternMapReadsLongNames},
         {"name map reads names", nameMapReadsNames},
+        {"DXT blocks are written as the game writes them", dxtBlocksAreWrittenAsTheGameWritesThem},
+        {"DXT blocks are read as the game reads them", dxtBlocksAreReadAsTheGameReadsThem},
+        {"raw textures are read and stored as the game does", rawTexturesAreReadAndStoredAsTheGameDoes},
         {"terrain resources parse", terrainResourcesParse},
         {"lot grids with variable tiles parse", lotGridsWithVariableTilesParse},
         {"object map reads waits", objectMapReadsWaits},

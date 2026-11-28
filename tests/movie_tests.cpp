@@ -276,6 +276,7 @@ void tvLinksTellScriptsHowTheMovieGoes() {
     });
     ts2::sim::SimObject tv;
     tv.id = 5;
+    tv.attributes.assign(12, 0);
     links.tune(tv, "TVScreenAnimations_screen_screenoff");
     CHECK(links.links().empty() && tv.attributes[11] == 0);
     links.tune(tv, "VGS_SSX_Attract");

@@ -1359,6 +1359,7 @@ void pairedPartsHandTheirInteractionsOn() {
         type.fields[ts2::objd::field::kInteractionTableId] = 0x80;
         type.fields[ts2::objd::field::kMultiTileMasterId] = 4;
         type.fields[ts2::objd::field::kInteractionGroup] = group;
+        type.fields[ts2::objd::field::kNumAttributes] = 12;
         return type;
     };
     ts2::ttab::InteractionTable table;
@@ -1689,7 +1690,8 @@ void queuedInteractionsShowAndCancel() {
     CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::Sleeping);
     CHECK(sim.running && sim.running->id == 1 && sim.queue.empty());
     CHECK(sim.actionIconGuid == 0x12345678 && sim.actionIconIndex == 3 && sim.actionIconObject == fridge.id);
-    CHECK(sim.actionString.empty());  // a pushed interaction has no name of its own
+    // A pushed interaction is named from its line as it is made, as the game's saves show.
+    CHECK(!sim.actionString.empty() && sim.actionString == sim.running->name);
     sim.personData[0x21] = 100;
     CHECK(ts2::sim::cancelInteraction(world, sim, 1) && sim.running->cancelled && sim.personData[0x21] == 0);
     CHECK(!ts2::sim::cancelInteraction(world, sim, 1));
@@ -2089,7 +2091,7 @@ void runFunctionalTreeCallsTheObjectsTree() {
     ts2::sim::World world;
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     auto& chair = world.create(kObjectGroup, typed(kChairGuid));
-    chair.attributes.fill(0);
+    std::ranges::fill(chair.attributes, std::int16_t{0});
     Vm vm(code, {}, &world);
     sim.thread.stackObjectId = chair.id;
     CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && chair.attributes[0] == 9);
@@ -2444,6 +2446,34 @@ void subInteractionsAreOfferedWhileTheRunningLineTakesThem() {
     CHECK(names() == Names{"Relax"});
 }
 
+// Test Sim Interacting With (0x25) is true when one of my interactions runs on the stack object. A
+// check tree run on that object doesn't count, so a Sim can be offered "Join" on a chess board it
+// isn't using, and the Sim playing on it is told apart from one looking at its pie menu.
+void testSimInteractingWithCountsOnlyInteractions() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({primitiveCall(0x0025, T, F)}));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& board = world.create(kObjectGroup, typed(kFridgeGuid));
+    auto& other = world.create(kObjectGroup, typed(kFridgeGuid));
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    Vm vm(code, {}, &world);
+    ts2::ttab::Interaction line;
+    std::vector<ts2::sim::OfferedAction> offered;
+    CHECK(vm.runCheck(sim, kObjectGroup, 0x1000, board.id, {}, line, offered).outcome == Outcome::False);
+    // A tree that isn't an interaction, running on the board, doesn't make me its user either.
+    ts2::sim::Frame called;
+    called.runningOnId = board.id;
+    sim.thread.frames.push_back(called);
+    CHECK(vm.runCheck(sim, kObjectGroup, 0x1000, board.id, {}, line, offered).outcome == Outcome::False);
+    ts2::sim::Frame playing;
+    playing.runsInteraction = true;
+    playing.runningOnId = board.id;
+    sim.thread.frames.insert(sim.thread.frames.begin(), playing);
+    CHECK(vm.runCheck(sim, kObjectGroup, 0x1000, board.id, {}, line, offered).outcome == Outcome::True);
+    CHECK(vm.runCheck(sim, kObjectGroup, 0x1000, other.id, {}, line, offered).outcome == Outcome::False);
+}
+
 // A check tree reads and changes the advertisement of the line it tests for the Sim's age group (a
 // copy: the table stays as it is). The stack object's functions and slots by temp are read too.
 void checkTreeOwnersReadTheTestedLine() {
@@ -2465,6 +2495,11 @@ void checkTreeOwnersReadTheTestedLine() {
         expr(owner::kTemp, 6, op::kAssign, ts2::sim::owner::kStackObjectSlotByTemp, 0, T, E),
     }));
     code.add(kObjectGroup, 0x1001, bhav({expr(owner::kTemp, 1, op::kAssign, ts2::sim::owner::kCheckTreeAdMin, 16, T, E)}));
+    code.add(kObjectGroup, 0x1002, bhav({
+        expr(ts2::sim::owner::kCheckTreeAdRange, 9, op::kAssign, owner::kLiteral, 40, 1, E),
+        expr(owner::kTemp, 1, op::kAssign, ts2::sim::owner::kCheckTreeAdMin, 2, 2, E),
+        expr(owner::kTemp, 3, op::kAssign, ts2::sim::owner::kCheckTreeAdRange, 9, T, E),
+    }));
     code.addFunctions(kObjectGroup, {{0x10, 0}, {0x11, 0x12}});
     ts2::sim::World world;
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
@@ -2473,9 +2508,12 @@ void checkTreeOwnersReadTheTestedLine() {
     counter.slots[1] = sim.id;
     sim.personData[0x3A] = 30;
     Vm vm(code, {}, &world);
+    const auto& t = sim.thread.temps;
+    // Before any line is tested, as in a function's check tree, they use an empty line whose values start at 0.
+    sim.thread.temps[1] = 7;
+    CHECK(vm.run(sim, kObjectGroup, 0x1002).outcome == Outcome::True && t[1] == 0 && t[3] == 40);
     std::vector<ts2::sim::OfferedAction> offered;
     CHECK(vm.runCheck(sim, kObjectGroup, 0x1000, counter.id, {}, line, offered).outcome == Outcome::True);
-    const auto& t = sim.thread.temps;
     CHECK(t[1] == 30 && t[2] == 4 && t[3] == 40 && t[4] == 1 && t[5] == 0 && t[6] == sim.id);
     CHECK(line.motives[0].size() == 3);  // the table's own line is left alone
     sim.personData[0x3A] = 10;
@@ -3123,6 +3161,7 @@ std::vector<Test> vmInteractionTests() {
         {"choices flagged to run at once skip the queue", choicesFlaggedToRunAtOnceSkipTheQueue},
         {"multi-tile parts use their master's texts", multiTilePartsUseTheirMastersTexts},
         {"sub-interactions are offered while the running line takes them", subInteractionsAreOfferedWhileTheRunningLineTakesThem},
+        {"Test Sim Interacting With counts only interactions", testSimInteractingWithCountsOnlyInteractions},
         {"check tree owners read the tested line", checkTreeOwnersReadTheTestedLine},
         {"Run Tree by Name runs the stack object's tree", runTreeByNameRunsTheStackObjectsTree},
         {"Run Tree by Name takes false when the tree is missing", runTreeByNameTakesFalseWhenTheTreeIsMissing},

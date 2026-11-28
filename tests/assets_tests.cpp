@@ -3,6 +3,10 @@
 #include "test_resources.hpp"
 
 #include "formats/dbpf.hpp"
+#include "formats/texture_float.hpp"
+#include "formats/objd.hpp"
+#include "formats/propset.hpp"
+#include "formats/str.hpp"
 #include "scene/age_data.hpp"
 #include "scene/assets.hpp"
 #include "scene/builder.hpp"
@@ -15,6 +19,7 @@
 #include "scene/lot_skirt.hpp"
 #include "scene/outfit_catalog.hpp"
 #include "scene/outfit_hair.hpp"
+#include "scene/outfit_properties.hpp"
 #include "scene/sims.hpp"
 
 #include <bit>
@@ -102,6 +107,31 @@ void assetsKeepDxtLevelsAsStored() {
         CHECK(cut && cut->blockFormat == 0 && cut->blockLevels.empty());
         const auto raw = assets.textureAsStored("square_texture");
         CHECK(raw && raw->blockFormat == 0 && raw->blockLevels.empty());
+    }
+    std::filesystem::remove_all(root);
+}
+
+// A DXT layer with no level of the composite's size is read as the game reads DXT, shrunk and
+// compressed again in its format. Its colour blocks put the smaller colour first, which the game's
+// reading takes as three colours and black (drawing would take four colours).
+void aShrunkDxtLayerIsCompressedAgain() {
+    const std::vector<std::uint8_t> block{0x20, 0xC0, 0x24, 0x49, 0x92, 0xB6, 0x6D, 0xDB,
+                                          0x10, 0x00, 0x20, 0x80, 0xE4, 0xE4, 0x1B, 0x1B};
+    std::vector<std::uint8_t> level;
+    for (int i = 0; i < 4; ++i) {
+        level.insert(level.end(), block.begin(), block.end());
+    }
+    auto resources = testres::squareModel("square");
+    resources.push_back({testres::keyOf(testres::kTxtr, "layer_txtr"), testres::blockTexture("layer_txtr", 8, 8, 8, {level})});
+    const auto root = testres::gameFolder("neots2-dxt-shrink-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        const auto shrunk = assets.texture("layer", 4, 4);
+        const auto floats = ts2::scene::triangleShrink(ts2::texfloat::readImage(level, 8, 8, ts2::texfloat::kDxt5), 8, 8, 4, 4);
+        const auto again = sg::decodeRgba(ts2::texfloat::writeImage(floats, 4, 4, ts2::texfloat::kDxt5), 4, 4, 8);
+        CHECK(shrunk && shrunk->width == 4 && shrunk->height == 4 && shrunk->rgba == again);
+        const auto drawn = assets.texture("layer");
+        CHECK(drawn && ts2::scene::triangleShrink(*drawn, 4, 4).rgba != again);
     }
     std::filesystem::remove_all(root);
 }
@@ -290,31 +320,136 @@ void characterFilesFindTheirSessionGroupNames() {
     std::filesystem::remove_all(root);
 }
 
-// A PlantSim's plant skin is laid between its bare skin and its clothes, named as the game names
-// the composite. Other Sims' clothes go straight over the skin.
-void plantSkinLiesBetweenSkinAndClothes() {
+// The answers a Sim's looks gave stay once their reader moves onto other assets, as the answers the
+// lot's load scripts got carry on into play. Here the character file changes in between, so only a
+// kept answer is still 1.
+void outfitAnswersStayOnOtherAssets() {
+    const auto root = testres::gameFolder("neots2-outfit-answers-test", {});
+    const auto file = root / "N001_User00001.package";
+    const auto writeCharacter = [&](bool bodyOptions) {
+        std::vector<ts2::propset::Property> age{{ts2::propset::kUintType, "species", 2, {}, {}}};
+        if (bodyOptions) {
+            age.push_back({ts2::propset::kUintType, "petbodyoption0", 1, {}, {}});
+        }
+        const std::vector<std::uint8_t> emptyList{0xEF, 0xBE, 0xAD, 0xDE, 2, 0, 0, 0, 0, 0, 0, 0};
+        testres::writeFile(file, testres::package({{{0xAC598EAC, 0xFFFFFFFF, 1, 0}, ts2::propset::writeBinary(age)},
+                                                   {{0xAC506764, 0xFFFFFFFF, 1, 0}, emptyList}}));
+    };
+    constexpr std::uint16_t kEveryday = 1, kOtherSpecies = 10;
+    writeCharacter(true);
+    {
+        ts2::scene::Assets loading(root);
+        ts2::scene::OutfitProperties asked(loading);
+        CHECK(asked.get(file, kEveryday, kOtherSpecies) == 1);
+        writeCharacter(false);
+        ts2::scene::Assets playing(root);
+        CHECK(ts2::scene::OutfitProperties(playing).get(file, kEveryday, kOtherSpecies) == 0);
+        ts2::scene::OutfitProperties kept = std::move(asked);
+        kept.useAssets(playing);
+        CHECK(kept.get(file, kEveryday, kOtherSpecies) == 1);
+    }
+    std::filesystem::remove_all(root);
+}
+
+// The composite a group of part `i`, override `j` got, empty for none.
+std::string groupMaterial(const std::map<std::pair<std::size_t, std::size_t>, std::string>& composites, std::size_t i, std::size_t j) {
+    const auto it = composites.find({i, j});
+    return it != composites.end() ? it->second : std::string();
+}
+
+// Clothes are drawn over the skin as the game builds them: groups by subset name, a bottom's taken
+// as the top's, each name one composite of the skin under it, a PlantSim's plant skin, then its own
+// SimSkin materials. A group with no texture leaves its layer out, so it shows the skin, and a group
+// that isn't SimSkin keeps its material.
+void clothesAreDrawnOverTheSkinByGroup() {
     std::vector<testres::Resource> resources;
     const std::vector<std::uint8_t> pixel{255, 255, 255, 255};
-    for (const std::string name : {"skin", "plant", "cloth"}) {
+    for (const std::string name : {"skin", "plant", "cloth", "pants", "glass"}) {
         resources.push_back({testres::keyOf(testres::kTxmt, name + "_txmt"),
-                             testres::material(name + "_txmt", "StandardMaterial",
+                             testres::material(name + "_txmt", name == "glass" ? "StandardMaterial" : "SimSkin",
                                                {{"stdMatBaseTextureName", name + "_tex"}, {"stdMatBaseTextureEnabled", "true"}})});
         resources.push_back({testres::keyOf(testres::kTxtr, name + "_tex_txtr"), testres::texture(name + "_tex_txtr", 1, 1, pixel)});
     }
-    const auto root = testres::gameFolder("neots2-plant-skin-test", resources);
+    resources.push_back({testres::keyOf(testres::kTxmt, "bare_txmt"), testres::material("bare_txmt", "SimSkin", {})});
+    const auto root = testres::gameFolder("neots2-clothes-composite-test", resources);
     {
+        using ts2::scene::SimPart;
         ts2::scene::Assets assets(root);
         ts2::scene::SceneBuilder builder(assets);
         ts2::scene::SimLook look;
-        look.skinBody = "skin";
-        CHECK(ts2::scene::clothesOverSkin(builder, assets, look, "cloth") == "_skin_cloth");
-        look.plantBody = "plant";
-        CHECK(ts2::scene::clothesOverSkin(builder, assets, look, "cloth") == "_skin_plant_cloth");
+        look.skinSets[ts2::scene::kBottomPart] = {{"skin", "bottom"}};
+        SimPart top, bottom;
+        top.part = ts2::scene::kTopPart;
+        top.overrides = {{"cloth", "noblend"}, {"bare", "top"}};
+        bottom.part = ts2::scene::kBottomPart;
+        bottom.overrides = {{"pants", "bottom"}, {"glass", "lens"}};
+        look.parts = {top, bottom};
+        auto composites = ts2::scene::clothesComposites(builder, assets, look);
+        CHECK(composites.size() == 3);
+        CHECK(groupMaterial(composites, 0, 0) == "_skin_cloth");
+        // The shirt's untextured group and the pants share one composite: the skin, then the pants.
+        CHECK(groupMaterial(composites, 0, 1) == "_skin_bare_pants" && groupMaterial(composites, 1, 0) == "_skin_bare_pants");
+        CHECK(groupMaterial(composites, 1, 1).empty());
+        const int material = builder.material("_skin_bare_pants");
+        CHECK(material >= 0 && builder.scene().materials[static_cast<std::size_t>(material)].image >= 0);
+        // A PlantSim's plant skin lies between the skin and the clothes.
+        look.plantBodySets = {{{"plant", ""}}};
+        composites = ts2::scene::clothesComposites(builder, assets, look);
+        CHECK(groupMaterial(composites, 0, 0) == "_skin_plant_cloth");
+        // A look without its skin sets takes its single skin material, a body its body skin.
+        ts2::scene::SimLook body;
+        body.skinBody = "skin";
+        SimPart outfit;
+        outfit.part = ts2::scene::kBodyPart;
+        outfit.overrides = {{"bare", "body"}};
+        body.parts = {outfit};
+        CHECK(groupMaterial(ts2::scene::clothesComposites(builder, assets, body), 0, 0) == "_skin_bare");
+        // A group the skin set has no material for takes the default skin set's, asked for once.
+        ts2::scene::SimLook sets;
+        sets.skinSets[ts2::scene::kBottomPart] = {{"skin", "bottom"}, {"skin", "top"}};
+        SimPart shirt;
+        shirt.part = ts2::scene::kTopPart;
+        shirt.overrides = {{"cloth", "chest"}, {"bare", "arms"}};
+        sets.parts = {shirt};
+        int asked = 0;
+        const auto fallback = [&] {
+            ++asked;
+            return std::vector<ts2::scenegraph::MaterialOverride>{{"plant", "chest"}, {"skin", "legs"}};
+        };
+        const auto withDefault = ts2::scene::clothesComposites(builder, assets, sets, fallback);
+        CHECK(groupMaterial(withDefault, 0, 0) == "_plant_cloth" && groupMaterial(withDefault, 0, 1).empty() && asked == 1);
+        // The hair's scalp still lies over the bald head and plant head.
         look.skinHair = "skin";
         look.plantHead = "plant";
         CHECK(ts2::scene::hairOverScalp(builder, assets, look, "cloth") == "_skin_plant_cloth");
     }
     std::filesystem::remove_all(root);
+}
+
+// The default skin is the first skin part the catalog lists in tone 2 (medium) for the Sim's age, a
+// young adult's asked as an adult's, among full bodies, then bottoms, then tops.
+void theDefaultSkinIsTheFirstMediumSkinPart() {
+    using namespace ts2::scene;
+    const auto part = [](std::uint32_t instance, std::uint32_t parts, std::uint32_t age, const char* tone) {
+        CatalogPart p;
+        p.key = {0xEBCF3E27, 0x2C17B74A, instance, 0};
+        p.age = age;
+        p.gender = 1;
+        p.parts = parts;
+        p.category = 0x80;
+        p.skinTone = catalogGuid(tone);
+        p.hairTone = catalogGuid("");
+        return p;
+    };
+    const char* medium = "00000002-0000-0000-0000-000000000000";
+    OutfitCatalog catalog;
+    catalog.parts = {part(1, kTopPart, kAdultAge, medium), part(2, kBottomPart, kAdultAge, "00000003-0000-0000-0000-000000000000"),
+                     part(3, kBottomPart, kAdultAge, medium), part(4, kBodyPart, kTeenAge, medium)};
+    const auto* adult = defaultSkinPart(catalog, kYoungAdultAge, 1, 1);
+    CHECK(adult && adult->key.instance == 3);
+    const auto* teen = defaultSkinPart(catalog, kTeenAge, 1, 1);
+    CHECK(teen && teen->key.instance == 4);
+    CHECK(!defaultSkinPart(catalog, kElderAge, 1, 1) && !defaultSkinPart(catalog, kAdultAge, 2, 1));
 }
 
 // A Sim wears the last of its outfit list's hairs, tops, bottoms and bodies, and every face and
@@ -531,6 +666,49 @@ void binnedPartsFollowTheGamesOrder() {
     CHECK((keys(builderParts(binned, q)) == std::vector<std::uint32_t>{5, 4, 3, 2, 1}));
 }
 
+// The cosmetics bins list face overlays, and the overlay search keeps those of the Sim's age and
+// gender, not hidden, of its hair colour or of none.
+void cosmeticsBinsListFaceOverlays() {
+    using namespace ts2::scene;
+    constexpr std::uint32_t kXmol = 0x0C1FE246, kXtol = 0x2C1FD8A1, kGzps = 0xEBCF3E27, kColl = 0x6C4F359D;
+    OutfitCatalog catalog;
+    const auto overlay = [](std::uint32_t type, std::uint32_t instance, std::map<std::string, std::string> p) {
+        return catalogPart({type, 1, instance, 0}, std::move(p));
+    };
+    catalog.faceOverlays = {overlay(kXmol, 1, {{"age", "8"}, {"gender", "2"}, {"subtype", "0"}, {"bin", "2"}, {"hairtone", "3"}}),
+                            overlay(kXmol, 2, {{"age", "8"}, {"gender", "2"}, {"subtype", "0"}, {"bin", "1"}, {"hairtone", "4"}}),
+                            overlay(kXtol, 3, {{"age", "8"}, {"gender", "3"}, {"subtype", "2"}, {"flags", "1"}}),
+                            overlay(kXtol, 4, {{"age", "8"}, {"gender", "1"}, {"subtype", "6"}})};
+    catalog.parts = {catalogPart({kGzps, 1, 5, 0}, {{"age", "8"}, {"gender", "3"}})};
+    CatalogBins bins;
+    bins.collections = {{{kColl, 7, 1, 0}, collectionKind("cosmetics"), 0, 1}};
+    const sg::Link bin{kColl, 7, 1, 0};
+    bins.packages = {{{{kXmol, 1, 1, 0}, bin, 0}, {{kXmol, 1, 2, 0}, bin, 1}, {{kXtol, 1, 3, 0}, bin, 2},
+                      {{kXtol, 1, 4, 0}, bin, 3}, {{kGzps, 1, 5, 0}, bin, 4}}};
+    CHECK(collectionKind("cosmetics") == kCosmeticsKind);
+    // Older binary indexes write their object's and bin's keys out instead of naming them by index.
+    const auto old = binaryIndexEntry({{"objectrestypeid", "740284577"}, {"objectgroupid", "739751754"}, {"objectid", "3"},
+                                       {"binrestypeid", "1817130397"}, {"bingroupid", "7"}, {"binid", "1"}, {"sortindex", "-2"}},
+                                      {});
+    CHECK(old && old->object.type == kXtol && old->object.instance == 3 && old->bin.type == kColl && old->bin.group == 7 && old->sortIndex == -2);
+    CHECK(old && !old->icon);
+    const auto indexed = binaryIndexEntry({{"objectidx", "1"}, {"binidx", "0"}, {"iconidx", "2"}}, {bin, {kXmol, 1, 2, 0}, {0x856DDBAC, 0x499DB772, 9, 0}});
+    CHECK(indexed && indexed->object.instance == 2 && indexed->bin.instance == 1 && indexed->icon && indexed->icon->instance == 9);
+    CHECK(!binaryIndexEntry({{"objectidx", "2"}, {"binidx", "0"}}, {bin}));
+    const auto binned = binnedParts(bins, catalog, kCosmeticsKind);
+    CHECK(binned.size() == 4 && binned[0]->bin == 2 && binned[3]->subtype == 6);
+    OverlayQuery q;
+    q.age = 8;
+    q.gender = 2;
+    q.hairTone = "3";
+    const auto found = builderOverlays(binned, q);
+    CHECK(found.size() == 1 && found[0]->key.instance == 1);
+    q.gender = 1;
+    q.hairTone.reset();
+    const auto female = builderOverlays(binned, q);
+    CHECK(female.size() == 1 && female[0]->key.instance == 4);
+}
+
 // A teen ages as the game ages one: its hair becomes the adult hair of its family, its own adult
 // face is put on, the bare skin outfit and new clothes come from the catalog, and an outfit the
 // new age has nothing for keeps the old lists.
@@ -569,6 +747,23 @@ void teensAgeIntoAdults() {
     const auto elder = ageUp(*adult, 0x10, own, catalog, random);
     CHECK(elder && elder->properties.at("haircolor") == "00000005-0000-0000-0000-000000000000" &&
           elder->lists.at(0x10001).front().instance == 5);
+}
+
+// The working copy drops a body list beside a top or bottom (Johnny Smith's bath outfit) and keeps a
+// body worn alone.
+void workingCopiesDropABodyBesideSeparates() {
+    using namespace ts2::scene;
+    const sg::Link top{0xEBCF3E27, 0x2C17B74A, 1, 0}, bottom{0xEBCF3E27, 0x2C17B74A, 2, 0}, body{0xEBCF3E27, 0x2C17B74A, 3, 0};
+    AgeData data;
+    data.lists[0x800004] = {top};
+    data.lists[0x800008] = {bottom};
+    data.lists[0x800010] = {bottom};
+    data.lists[0x10008] = {body};
+    data.lists[0x80008] = {body};
+    data.lists[0x80004] = {};
+    const AgeData copy = workingCopy(data);
+    CHECK(!copy.lists.contains(0x800008) && copy.lists.contains(0x800004) && copy.lists.contains(0x800010));
+    CHECK(copy.lists.contains(0x10008) && copy.lists.contains(0x80008));
 }
 
 // A bus driver made by Make New Character: a skin of its own, hair and eyebrows of the drawn hair
@@ -1311,6 +1506,52 @@ void specularTurnsOnAsTheGames() {
 
 // The ground around a lot meets the lot's own ground along the lot's edges, also on a lot placed
 // turned, and keeps the neighborhood's heights elsewhere.
+// Every container slot of an object type is kept, in its SLOT order, with the bone its entry names
+// in "Model - Bones": a chess board holds a piece on each of its 64 squares. Other slot kinds are
+// left out of the numbering.
+void everyContainerSlotIsKept() {
+    constexpr std::uint32_t kGroup = 0x7F1E93ED, kGuid = 0x12345678, kSlotsInstance = 0x80;
+    constexpr std::size_t kSquares = 64;
+    std::vector<std::uint8_t> definition(64 + 2 * 0x6C, 0);
+    const auto set = [&](std::size_t field, std::uint16_t v) {
+        definition[64 + 2 * field] = static_cast<std::uint8_t>(v);
+        definition[64 + 2 * field + 1] = static_cast<std::uint8_t>(v >> 8);
+    };
+    set(ts2::objd::field::kGuid1, static_cast<std::uint16_t>(kGuid));
+    set(ts2::objd::field::kGuid2, static_cast<std::uint16_t>(kGuid >> 16));
+    set(ts2::objd::field::kSlotsId, kSlotsInstance);
+    std::vector<std::uint8_t> slots(64, 0);
+    const auto put = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) slots.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    };
+    for (const std::uint32_t v : {ts2::types::kSlots, 0x47u, 0u, static_cast<std::uint32_t>(kSquares + 1)}) {
+        put(v);
+    }
+    ts2::str::Record bones;
+    for (std::size_t i = 0; i <= kSquares; ++i) {
+        std::vector<std::uint8_t> entry(78, 0);
+        entry[0] = i == 3 ? 3 : 0;  // one routing slot among them
+        const auto bone = static_cast<std::uint32_t>(i);
+        for (int b = 0; b < 4; ++b) entry[70 + b] = static_cast<std::uint8_t>(bone >> (8 * b));
+        slots.insert(slots.end(), entry.begin(), entry.end());
+        bones.entries.push_back({1, "slot_" + std::to_string(i), ""});
+    }
+    const auto root = testres::gameFolder("neots2-container-slots", {});
+    testres::writeFile(root / "base" / "TSData" / "Res" / "Objects" / "objects.package",
+                       testres::package({{{ts2::types::kObjectDefinition, kGroup, 0x80, 0}, definition},
+                                         {{ts2::types::kSlots, kGroup, kSlotsInstance, 0}, slots},
+                                         {{ts2::types::kStringTable, kGroup, 0x90, 0}, ts2::str::writeRecord(bones)}}));
+    {
+        ts2::scene::Assets assets(root);
+        CHECK(assets.containerSlotCount(kGuid) == kSquares);
+        CHECK(assets.slotBone(kGuid, 2) == "slot_2" && assets.slotBone(kGuid, 3) == "slot_4");
+        CHECK(assets.slotBone(kGuid, kSquares - 1) == "slot_64");
+        CHECK(assets.slotBone(kGuid, kSquares).empty());
+        CHECK(assets.containerSlotCount(kGuid + 1) == 0);
+    }
+    std::filesystem::remove_all(root);
+}
+
 void lotSkirtMeetsTheLotsEdges() {
     using namespace ts2::scene;
     PaintedTerrain terrain;
@@ -1369,6 +1610,8 @@ std::vector<Test> assetTests() {
         {"hand-made resources read back", handMadeResourcesReadBack},
         {"assets find resources by name", assetsFindResourcesByName},
         {"assets keep a DXT texture's levels as stored", assetsKeepDxtLevelsAsStored},
+        {"the default skin is the first medium skin part", theDefaultSkinIsTheFirstMediumSkinPart},
+        {"a shrunk DXT layer is compressed again", aShrunkDxtLayerIsCompressedAgain},
         {"a wall mask stays its own texture", aWallMaskStaysItsOwnTexture},
         {"terrain keeps its detail texture", terrainKeepsItsDetailTexture},
         {"a model is found at its key", aModelIsFoundAtItsKey},
@@ -1376,7 +1619,8 @@ std::vector<Test> assetTests() {
         {"a null group is built with a script material", aNullGroupIsBuiltWithAScriptMaterial},
         {"a hair part draws its strands as SimHair", aHairPartDrawsItsStrandsAsSimHair},
         {"character files find their session group names", characterFilesFindTheirSessionGroupNames},
-        {"plant skin lies between skin and clothes", plantSkinLiesBetweenSkinAndClothes},
+        {"outfit answers stay on other assets", outfitAnswersStayOnOtherAssets},
+        {"clothes are drawn over the skin by group", clothesAreDrawnOverTheSkinByGroup},
         {"sims wear the last hair, top, bottom and body", simsWearTheLastHairTopBottomAndBody},
         {"catalog queries match as the game's", catalogQueriesMatchAsTheGames},
         {"outfits wear their version of a picked hair", outfitsWearTheirVersionOfAPickedHair},
@@ -1384,7 +1628,9 @@ std::vector<Test> assetTests() {
         {"part products come from their copies", partProductsComeFromTheirCopies},
         {"game sort leaves ties as the game", gameSortLeavesTiesAsTheGame},
         {"binned parts follow the game's order", binnedPartsFollowTheGamesOrder},
+        {"cosmetics bins list face overlays", cosmeticsBinsListFaceOverlays},
         {"teens age into adults", teensAgeIntoAdults},
+        {"working copies drop a body beside separates", workingCopiesDropABodyBesideSeparates},
         {"made Sims wear their uniform", madeSimsWearTheirUniform},
         {"made Sims take their outfit's hair", madeSimsTakeTheirOutfitsHair},
         {"outfits are picked and put on", outfitsArePickedAndPutOn},
@@ -1404,5 +1650,6 @@ std::vector<Test> assetTests() {
         {"env cube reflection turns on as the game's", envCubeReflectionTurnsOnAsTheGames},
         {"specular turns on as the game's", specularTurnsOnAsTheGames},
         {"lot skirt meets the lot's edges", lotSkirtMeetsTheLotsEdges},
+        {"every container slot is kept", everyContainerSlotIsKept},
     };
 }

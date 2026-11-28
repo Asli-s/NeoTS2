@@ -25,6 +25,9 @@
 #include "scene/instance_merge.hpp"
 #include "scene/imposter_bake.hpp"
 #include "scene/imposter_cache.hpp"
+#include "scene/sim_subdivide.hpp"
+#include "scene/lit_ground.hpp"
+#include "scene/rig.hpp"
 
 #include <cmath>
 #include <filesystem>
@@ -1699,6 +1702,26 @@ void heightsPastTheSavedStoreys() {
     CHECK(heights.corner(1, 0, 0) == 3.75f && heights.corner(2, 0, 0) == 6.75f && heights.corner(3, 0, 0) == 9.75f);
 }
 
+// A Sim walking over a slope rises smoothly with it: the surface height blends a tile's corners by
+// where it stands, as the game's does, instead of taking the tile's average. Past the saved corners
+// it keeps the height of those still there.
+void aSimRisesSmoothlyOverASlope() {
+    auto grid = std::make_shared<ts2::array3d::Array3D>();
+    grid->width = grid->height = 2;
+    grid->levels = 1;
+    grid->elementSize = 4;
+    // Corners (x, y): (0, 0) and (0, 1) at 0, (1, 0) and (1, 1) at 1. Elements go x, then y.
+    for (const float h : {0.0f, 0.0f, 1.0f, 1.0f}) {
+        std::uint8_t bytes[4];
+        std::memcpy(bytes, &h, 4);
+        grid->elements.insert(grid->elements.end(), bytes, bytes + 4);
+    }
+    const ts2::scene::Heights heights(grid);
+    CHECK(std::abs(heights.surface(0, 0.25f, 0.5f) - 0.25f) < 1e-6f && std::abs(heights.surface(0, 0.75f, 0.5f) - 0.75f) < 1e-6f);
+    CHECK(heights.surface(0, 0.0f, 0.0f) == 0.0f && heights.surface(0, 1.0f, 1.0f) == 1.0f);
+    CHECK(std::abs(heights.surface(0, 0.5f, 1.5f) - 0.5f) < 1e-6f);
+}
+
 // Transforms: a quarter turn about z takes +x to +y, then the translation applies.
 void sceneTransformsTurnAndMove() {
     using ts2::scene::Transform;
@@ -3106,6 +3129,33 @@ void backwardClipsPlayFromTheirEnd() {
     }
 }
 
+// A clip that has only just started poses the joints it alone moves in full, as the game's fade in
+// starts at a weight that counts: a plumbob switched to another Sim while paused drops at once
+// instead of keeping the raised pose it was last posed in.
+void aClipJustStartedPosesItsJointsInFull() {
+    auto rig = std::make_shared<ts2::scene::Rig>();
+    rig->nodes.push_back({"root", -1, {0, 0, 0}, {0, 0, 0, 1}});
+    auto clip = std::make_shared<ts2::anim::Animation>();
+    clip->duration = 1000;
+    ts2::anim::Channel move;
+    move.name = "root";
+    move.flags = static_cast<std::uint32_t>(ts2::anim::ChannelKind::Translation) << 22 | 0x8000;
+    move.components.resize(3);
+    move.components[0].keys = move.components[1].keys = move.components[2].keys = {{0, 0, 0, 0}};
+    clip->channels.push_back(move);
+    ts2::scene::Scene scene;
+    auto& actor = scene.objectActors.emplace_back();
+    actor.object = 1;
+    actor.rig = rig;
+    auto& c = actor.clips.emplace_back();
+    c.animation = std::make_shared<const ts2::scene::RigAnimation>(ts2::scene::bindAnimation(*rig, clip));
+    c.start = 2;
+    ts2::scene::ScenePose pose;
+    pose.held[1] = {ts2::scene::HeldJoint{{0, 0, 0.68f}, {0, 0, 0, 1}}};  // raised as last posed
+    ts2::scene::poseActors(scene, 2, pose);
+    CHECK(pose.objectNodes.contains(1) && std::abs(pose.objectNodes.at(1)[0].m[11]) < 1e-5f);
+}
+
 void roomSamplesAreGatheredAsTheGame() {
     using namespace ts2::scene;
     // The game's name hashes and thumbnail average.
@@ -3515,20 +3565,327 @@ void compositeMaskedLayersBlendAsTheGame() {
     CHECK(half.rgba[0] == 101 && half.rgba[3] == 255);
 }
 
+// For soft skin light, the alpha keeps how much of the skin under clothes still shows: each layer
+// over it takes off as much as it covers of the colour.
+// Smoothing splits each triangle in four, keeps a flat surface flat and its border where it was,
+// and gives new vertices the middle of their edge's texture coordinates and merged joint weights.
+void smoothingKeepsFlatSurfacesAndBorders() {
+    ts2::scene::Primitive p;
+    // Two triangles making a square in the ground plane, facing up.
+    p.positions = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0};
+    p.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    p.uvs = {0, 0, 1, 0, 1, 1, 0, 1};
+    p.joints = {1, 255, 255, 255, 2, 255, 255, 255, 2, 255, 255, 255, 1, 255, 255, 255};
+    p.weights = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+    p.indices = {0, 1, 2, 0, 2, 3};
+    ts2::scene::smoothSubdivide(p);
+    CHECK(p.indices.size() == 24 && p.positions.size() == 9 * 3);
+    bool flat = true, border = true;
+    for (std::size_t i = 0; i < p.positions.size() / 3; ++i) {
+        flat = flat && p.positions[i * 3 + 2] == 0 && p.normals[i * 3 + 2] > 0.999f;
+    }
+    // The corners lie on the border and stay put.
+    for (std::size_t i = 0; i < 4; ++i) {
+        border = border && p.positions[i * 3] == (i == 1 || i == 2 ? 1 : 0) && p.positions[i * 3 + 1] == (i >= 2 ? 1 : 0);
+    }
+    CHECK(flat && border);
+    // The middle of the first edge (corner 0 to corner 1) is the first new vertex.
+    CHECK(p.positions[12] == 0.5f && p.positions[13] == 0 && p.uvs[8] == 0.5f && p.uvs[9] == 0);
+    CHECK(p.joints[16] != 255 && p.joints[17] != 255 && p.weights[16] == 0.5f && p.weights[17] == 0.5f);
+
+    // A morph lifting the whole square lifts every vertex of the smoothed one as far, and one lifting
+    // a corner only lifts the new vertices beside it.
+    using P = ts2::scene::Primitive;
+    ts2::scene::Primitive m;
+    m.positions = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0};
+    m.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    m.indices = {0, 1, 2, 0, 2, 3};
+    m.morphs.assign(4 * P::kMorphStreams, P::kNoMorph);
+    m.positionDeltas.assign(4 * P::kMorphStreams * 3, 0.0f);
+    m.normalDeltas.assign(4 * P::kMorphStreams * 3, 0.0f);
+    for (std::size_t v = 0; v < 4; ++v) {
+        m.morphs[v * P::kMorphStreams] = 0;
+        m.positionDeltas[v * P::kMorphStreams * 3 + 2] = 0.5f;
+    }
+    m.morphs[2 * P::kMorphStreams + 1] = 1;
+    m.positionDeltas[(2 * P::kMorphStreams + 1) * 3 + 2] = 0.25f;
+    ts2::scene::smoothSubdivide(m);
+    const std::size_t vertices = m.positions.size() / 3;
+    bool lifted = m.morphs.size() == vertices * P::kMorphStreams, corner = true;
+    for (std::size_t v = 0; v < vertices; ++v) {
+        float whole = 0, one = 0;
+        for (std::size_t s = 0; s < P::kMorphStreams; ++s) {
+            const std::size_t slot = v * P::kMorphStreams + s;
+            (m.morphs[slot] == 0 ? whole : m.morphs[slot] == 1 ? one : whole) += m.morphs[slot] == P::kNoMorph ? 0.0f : m.positionDeltas[slot * 3 + 2];
+        }
+        lifted = lifted && std::fabs(whole - 0.5f) < 1e-5f;
+        // Corner 2 is (1, 1): only vertices within half a side of it move with it.
+        const bool near = std::fabs(m.positions[v * 3] - 1) < 0.6f && std::fabs(m.positions[v * 3 + 1] - 1) < 0.6f;
+        corner = corner && (near ? one > 0 : one == 0);
+    }
+    CHECK(lifted && corner);
+}
+
+// A hard edge the mesh splits along, its normals far apart, stays straight.
+// Two tiles of ground lit evenly, half of it bright and half dark, and a storey above with floor on
+// the first tile only.
+void litGroundHoldsTheLightSentUp() {
+    using namespace ts2::scene;
+    Scene scene;
+    for (int level = 0; level < 2; ++level) {
+        Image image;
+        image.width = 16;
+        image.height = 8;
+        image.rgba.assign(16 * 8 * 4, 255);
+        for (std::size_t y = 0; y < 8; ++y) {
+            for (std::size_t x = 0; x < 16; ++x) {
+                const std::uint8_t v = x < 8 ? 255 : 51;  // light 2 and 0.4
+                for (std::size_t k = 0; k < 3; ++k) {
+                    image.rgba[(y * 16 + x) * 4 + k] = v;
+                }
+            }
+        }
+        scene.images.push_back(image);
+    }
+    scene.lightMaps = LightMaps{};
+    scene.lightMaps->floors = {0, 1};
+    litground::Inputs in;
+    in.floorColor = [](int level, int x, int, int) -> std::optional<litground::Color> {
+        if (level == 1 && x > 0) {
+            return std::nullopt;
+        }
+        return litground::Color{0.5f, 0.25f, 0.1f};
+    };
+    in.corner = [](int level, int, int) { return 3.0f * static_cast<float>(level); };
+    const LitGround lit = litground::build(scene, in);
+    CHECK(lit.width == 4 && lit.height == 2 && lit.levels == 2 && lit.texels.size() == 16 && lit.rest.size() == 16);
+    // Indoors (nothing said to be outdoors) none of it is the sun's.
+    CHECK(lit.texels[0][0] == 0.0f && lit.texels[0][1] == 0.0f);
+    const auto& first = lit.rest[0];
+    const auto& last = lit.rest[3];
+    // The ground's colour times its light, blurred toward the dark tile but still brighter.
+    CHECK(first[0] > last[0] && first[0] < 1.0f && last[0] > 0.2f);
+    CHECK(std::fabs(first[1] / first[0] - 0.5f) < 1e-3f && std::fabs(first[2] / first[0] - 0.2f) < 1e-3f);
+    CHECK(lit.texels[0][3] == 0.0f);
+    // Upstairs: floor at its height over the first tile, none past it.
+    CHECK(lit.texels[8][3] == 3.0f && lit.texels[9][3] == 3.0f);
+    CHECK(lit.texels[10][3] == LitGround::kNone && lit.texels[11][3] == LitGround::kNone);
+    // Its first tile takes no light from the tile without floor.
+    CHECK(std::fabs(lit.rest[9][0] - 0.5f * 2.0f) < 1e-3f);
+    // Outdoors in full sun (an alpha of 255), the sun's part is its light on flat ground.
+    in.outdoors = [](int, int, int, int) { return true; };
+    in.sunOnFlat = {1.2f, 1.2f, 1.2f};
+    const LitGround sunny = litground::build(scene, in);
+    CHECK(std::fabs(sunny.texels[9][0] - 0.5f * 1.2f) < 1e-3f && std::fabs(sunny.rest[9][0] - 0.5f * 0.8f) < 1e-3f);
+    // A wall along x from (1, 1) to (2, 1) on the ground storey (grid level 1), with its left face (looking
+    // toward -y) red and lit by 1 and its right face's covering unknown.
+    Image atlas;
+    atlas.width = 16;
+    atlas.height = 24;
+    atlas.rgba.assign(16 * 24 * 4, 128);
+    scene.lightMaps->walls = static_cast<int>(scene.images.size());
+    scene.images.push_back(atlas);
+    scene.lightMaps->wallRects[{0, 1, 1, 2, 1}] = {0, 0, 8, 24};
+    scene.lightMaps->wallRects[{0, 2, 1, 1, 1}] = {8, 0, 16, 24};
+    auto walls = std::make_shared<LotWalls>();
+    ThickWall wall{};
+    wall.q = {1, 1, 2, 1, 0, 3, 0, 3};
+    wall.level = 1;
+    wall.leftCovering = "red";
+    walls->walls.push_back(wall);
+    scene.lotWalls = walls;
+    in.groundGridLevel = 1;
+    in.wallColor = [](const std::string& material) -> std::optional<litground::Color> {
+        return material == "red" ? std::optional<litground::Color>(litground::Color{1, 0, 0}) : std::nullopt;
+    };
+    const LitGround walled = litground::build(scene, in);
+    // Three edges across by two along, twice (along x, then along y), for each of the two storeys.
+    CHECK(walled.walls.size() == 3 * 2 * 2 * 2 * LitGround::kWallTexels);
+    const std::size_t at = (1 * 3 + 1) * LitGround::kWallTexels;
+    CHECK(walled.walls[at][0] == 0.0f && walled.walls[at][1] == 3.0f && walled.walls[at][2] == 1.0f);
+    CHECK(std::fabs(walled.walls[at + 2][0] - 128 * 2 / 255.0f) < 1e-3f && walled.walls[at + 2][1] == 0.0f);
+    CHECK(walled.walls[at + 1][0] == 0.0f && walled.walls[0][2] == 0.0f);
+    // A red object's triangle lying flat a storey up over the first tile, in white ambient light: the
+    // grid's cell there sends more red than the floor's average light up, and the same down where no
+    // surface faces, and is as solid as the part of the triangle in it.
+    {
+        Scene objects = scene;
+        Material red;
+        red.color = {1, 0, 0, 1};
+        objects.materials.push_back(red);
+        Mesh mesh;
+        Primitive tri;
+        tri.material = 0;
+        // A second, small one set into the wall along y = 1 (whose cells reach a quarter tile each way).
+        tri.positions = {0.1f, 0.1f, 1.0f, 0.9f, 0.1f, 1.0f, 0.1f, 0.9f, 1.0f, 1.1f, 0.8f, 1.2f, 1.4f, 0.8f, 1.2f, 1.1f, 0.95f, 1.2f};
+        tri.indices = {0, 1, 2, 3, 4, 5};
+        mesh.primitives.push_back(tri);
+        objects.meshes.push_back(mesh);
+        Instance thing;
+        thing.mesh = 0;
+        thing.part = Part::Object;
+        objects.instances.push_back(thing);
+        ObjectLighting white;
+        white.ambient = {1, 1, 1};
+        objects.objectLighting = white;
+        LitGround withObjects = walled;
+        litground::addObjects(withObjects, objects, Transform{});
+        CHECK(withObjects.grid != nullptr);
+        const auto& g = *withObjects.grid;
+        CHECK(g.nx == 4 && g.ny == 2 && g.levels > 1 && g.origin[2] == -0.5f);
+        // The cell from z 1 to 1.5 (the fourth up), toward +z then -z.
+        const std::size_t cell = (static_cast<std::size_t>(3) * 2 * 4) * 6;
+        CHECK(g.cells.size() > cell + 5);
+        // The triangle crosses four cells, 0.16 square tiles of it in this one of 0.25.
+        const std::uint32_t solid = g.cells[cell + 4] >> 24;
+        CHECK((g.cells[cell + 4] & 255) > 128 && ((g.cells[cell + 4] >> 8) & 255) < 128 && solid > 120 && solid < 210);
+        CHECK(g.cells[cell + 5] == g.cells[cell + 4]);
+        // The wall's cell there stays the wall's: solid, sending nothing.
+        const std::size_t inWall = ((static_cast<std::size_t>(3) * 2 + 1) * 4 + 2) * 6 + 4;
+        CHECK(g.cells.size() > inWall && g.cells[inWall] == 0xFF808080u);
+        // The floor is solid under itself and sends nothing (128 in each colour).
+        CHECK((g.cells[4] & 0xFFFFFF) == 0x808080 && (g.cells[4] >> 24) == 255);
+    }
+    // A Sim's mesh with sixteen vertices on its one joint, around (1, 1, 1) a tenth of a tile away,
+    // white in white ambient light over no floor: one ball there, sending white each way (1, packed as
+    // 128 + 255 / 4).
+    {
+        Scene sims;
+        sims.litGround = std::make_shared<LitGround>();
+        Mesh body;
+        body.skin.push_back({});
+        Primitive skin;
+        for (int i = 0; i < 16; ++i) {
+            const float a = static_cast<float>(i) * 0.3926991f;
+            skin.positions.insert(skin.positions.end(), {1 + 0.1f * std::cos(a), 1 + 0.1f * std::sin(a), 1});
+            skin.joints.insert(skin.joints.end(), {0, 0, 0, 0});
+            skin.weights.insert(skin.weights.end(), {1, 0, 0, 0});
+        }
+        body.primitives.push_back(skin);
+        sims.meshes.push_back(body);
+        Instance sim;
+        sim.mesh = 0;
+        sim.part = Part::Object;
+        sim.lightGroup = LightGroup::Sims;
+        sims.instances.push_back(sim);
+        ObjectLighting white;
+        white.ambient = {1, 1, 1};
+        sims.objectLighting = white;
+        ScenePose pose;
+        pose.joints.push_back({0, {Transform{}}});
+        pose.places.push_back({0, Transform{}});
+        std::vector<std::array<float, 4>> balls;
+        litground::simBalls(sims, pose, balls);
+        CHECK(balls.size() == 3);
+        if (balls.size() == 3) {
+            CHECK(std::fabs(balls[0][0] - 1) < 1e-4f && std::fabs(balls[0][1] - 1) < 1e-4f && std::fabs(balls[0][2] - 1) < 1e-4f);
+            CHECK(std::fabs(balls[0][3] - 0.1f) < 1e-3f);
+            std::uint32_t up = 0;
+            std::memcpy(&up, &balls[2][0], sizeof(up));
+            CHECK(up == (191u | (191u << 8) | (191u << 16)));
+        }
+    }
+    // Two rooms side by side on the ground storey, red on the first tile and blue on the second: the
+    // floor beside their wall keeps only its own room's colour, in its light and in its average (the
+    // colour paled as the room's light pales it, so red's has as much green as blue).
+    {
+        litground::Inputs rooms;
+        rooms.corner = [](int, int, int) { return 0.0f; };
+        rooms.floorColor = [](int, int x, int, int) -> std::optional<litground::Color> {
+            return x < 1 ? litground::Color{1, 0, 0} : litground::Color{0, 0, 1};
+        };
+        rooms.outdoors = [](int, int, int, int) { return false; };
+        rooms.room = [](int, int x, int, int) { return x < 1 ? 1 : 2; };
+        const LitGround split = litground::build(scene, rooms);
+        // The last texel of the red room, beside the wall.
+        const std::size_t red = 1, blue = 2;
+        CHECK(split.rest[red][2] == 0.0f && split.rest[red][0] > 0.0f && std::fabs(split.average[red][1] - split.average[red][2]) < 1e-5f);
+        CHECK(split.rest[blue][0] == 0.0f && split.rest[blue][2] > 0.0f && std::fabs(split.average[blue][0] - split.average[blue][1]) < 1e-5f);
+    }
+    // Nothing without light maps.
+    CHECK(litground::build(Scene{}, in).levels == 0);
+}
+
+void smoothingKeepsHardEdgesSharp() {
+    ts2::scene::Primitive p;
+    // Two faces of a box meeting at a right angle along x, each with its own copy of the shared edge.
+    p.positions = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, -1};
+    p.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, -1, 0, 0, -1, 0, 0, -1, 0};
+    p.indices = {0, 1, 2, 3, 5, 4};
+    ts2::scene::smoothSubdivide(p);
+    // Every new vertex on the shared edge lies on it, at its middle.
+    bool straight = false;
+    for (std::size_t i = 6; i < p.positions.size() / 3; ++i) {
+        if (p.positions[i * 3] == 0.5f && p.positions[i * 3 + 1] == 0 && p.positions[i * 3 + 2] == 0) {
+            straight = true;
+        }
+    }
+    CHECK(straight && p.indices.size() == 24);
+    // Without normals there is nothing to smooth by.
+    ts2::scene::Primitive bare;
+    bare.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    bare.indices = {0, 1, 2};
+    ts2::scene::smoothSubdivide(bare);
+    CHECK(bare.indices.size() == 3);
+}
+
+// The alien skin is the fifth of the game's skin colours, in any letter case.
+void theAlienSkinIsTheFifthSkinColour() {
+    CHECK(ts2::scene::alienSkin("6baf064a-85ad-4e37-8d81-a987e9f8da46"));
+    CHECK(ts2::scene::alienSkin("6BAF064A-85AD-4E37-8D81-A987E9F8DA46"));
+    CHECK(!ts2::scene::alienSkin("00000001-0000-0000-0000-000000000000") && !ts2::scene::alienSkin(""));
+}
+
+void compositeAlphaKeepsHowMuchSkinShows() {
+    using namespace ts2::scene::textureblend;
+    ts2::scene::Image skin{3, 1, {200, 100, 0, 255, 200, 100, 0, 255, 200, 100, 0, 255}};
+    const ts2::scene::Image shirt{3, 1, {0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 128}};
+    coverAlpha(skin, shirt, nullptr, 255);
+    CHECK(skin.rgba[3] == 0 && skin.rgba[7] == 255 && skin.rgba[11] == 127);
+    // Through a mask, by the mask's green and the amount, and an all-zero layer pixel covers nothing.
+    ts2::scene::Image masked{2, 1, {0, 0, 0, 255, 0, 0, 0, 255}};
+    const ts2::scene::Image mask{2, 1, {0, 255, 0, 0, 0, 255, 0, 0}};
+    coverAlpha(masked, ts2::scene::Image{2, 1, {9, 9, 9, 255, 0, 0, 0, 0}}, &mask, 255);
+    CHECK(masked.rgba[3] == 0 && masked.rgba[7] == 255);
+}
+
 void compositeLayersUseTheMipLevelOfTheirSize() {
-    using ts2::scene::mipLevelOfSize;
-    CHECK(mipLevelOfSize(256, 256, 9, 256, 256) == std::size_t{0});
-    CHECK(mipLevelOfSize(1024, 1024, 11, 256, 256) == std::size_t{2});
-    CHECK(mipLevelOfSize(512, 256, 10, 128, 64) == std::size_t{2});
-    // Width and height are halved together, so a level must match both.
-    CHECK(!mipLevelOfSize(512, 256, 10, 256, 256));
-    // Never stretched up, and no deeper than the levels there are.
-    CHECK(!mipLevelOfSize(256, 256, 9, 512, 512));
-    CHECK(!mipLevelOfSize(1024, 1024, 2, 256, 256));
-    // Only powers of two are halved, and any size matches itself.
-    CHECK(!mipLevelOfSize(300, 300, 9, 150, 150));
-    CHECK(mipLevelOfSize(300, 200, 1, 300, 200) == std::size_t{0});
-    CHECK(!mipLevelOfSize(0, 0, 0, 0, 0));
+    using ts2::scene::compositeLayerLevel;
+    using Sizes = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+    const auto levels = [](std::uint32_t w, std::uint32_t h, std::size_t count) {
+        Sizes out;
+        for (std::size_t i = 0; i < count; ++i, w = std::max(1u, w / 2), h = std::max(1u, h / 2)) {
+            out.emplace_back(w, h);
+        }
+        return out;
+    };
+    CHECK(compositeLayerLevel(levels(256, 256, 9), 256, 256) == std::size_t{0});
+    CHECK(compositeLayerLevel(levels(1024, 1024, 11), 256, 256) == std::size_t{2});
+    CHECK(compositeLayerLevel(levels(512, 256, 10), 128, 64) == std::size_t{2});
+    // A texture without the level is shrunk from the nearest one: a skin stored at 1024 alone gives
+    // a 512 layer, and a 1024 with two levels gives 256 from its 512.
+    CHECK(compositeLayerLevel(levels(1024, 1024, 1), 512, 512) == std::size_t{0});
+    CHECK(compositeLayerLevel(levels(1024, 1024, 2), 256, 256) == std::size_t{1});
+    // Width and height are halved together, so the sides must reach the wanted ones together.
+    CHECK(!compositeLayerLevel(levels(512, 256, 10), 256, 256));
+    // Never stretched up.
+    CHECK(!compositeLayerLevel(levels(256, 256, 9), 512, 512));
+    // Only powers of two are shrunk, any size matches itself, and nothing comes of no levels.
+    CHECK(!compositeLayerLevel(Sizes{{300, 300}}, 150, 150));
+    CHECK(compositeLayerLevel(Sizes{{300, 200}}, 300, 200) == std::size_t{0});
+    CHECK(!compositeLayerLevel(Sizes{}, 0, 0));
+    // Shrinking is the game's triangle filter: halving takes 1/16, 7/16, 7/16, 1/16 of four pixels
+    // along each side, and 1/2 of the outer one at an edge.
+    const auto taps = ts2::scene::triangleTaps(8, 4);
+    CHECK(taps.size() == 8 && taps[0].size() == 1 && taps[0][0].index == 0 && taps[0][0].share == 0.5f);
+    CHECK(taps[1].size() == 2 && taps[1][0].share == 0.4375f && taps[1][1].index == 1 && taps[1][1].share == 0.0625f);
+    CHECK(taps[7].size() == 1 && taps[7][0].index == 3 && taps[7][0].share == 0.5f);
+    const auto quarter = ts2::scene::triangleTaps(16, 4);
+    CHECK(quarter[3].size() == 2 && quarter[3][0].share == 0.21875f && quarter[3][1].share == 0.03125f && quarter[5][0].share == 0.25f);
+    // A white pixel among black ones in a 4 x 1 row halves into 7/16 and 1/16 of white.
+    const ts2::scene::Image row{4, 1, {0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255}};
+    const auto halved = ts2::scene::triangleShrink(row, 2, 1);
+    CHECK(halved.width == 2 && halved.height == 1 && halved.rgba[0] == 112 && halved.rgba[4] == 16 && halved.rgba[3] == 255);
 }
 
 } // namespace
@@ -4035,6 +4392,11 @@ std::vector<Test> sceneTests() {
     return {
         {"composite layers use the mip level of their size", compositeLayersUseTheMipLevelOfTheirSize},
         {"composite masked layers blend as the game", compositeMaskedLayersBlendAsTheGame},
+        {"composite alpha keeps how much skin shows", compositeAlphaKeepsHowMuchSkinShows},
+        {"the alien skin is the fifth skin colour", theAlienSkinIsTheFifthSkinColour},
+        {"smoothing keeps flat surfaces and borders", smoothingKeepsFlatSurfacesAndBorders},
+        {"smoothing keeps hard edges sharp", smoothingKeepsHardEdgesSharp},
+        {"lit ground holds the light sent up", litGroundHoldsTheLightSentUp},
         {"composite layers blend as the game", compositeLayersBlendAsTheGame},
         {"Stretched rig scales joint translations", stretchedRigScalesJointTranslations},
         {"Worn parts adjust joints", partsAdjustJoints},
@@ -4052,6 +4414,7 @@ std::vector<Test> sceneTests() {
         {"Looks are replaced, stopped and end at the cone", looksAreReplacedStoppedAndEndAtTheCone},
         {"A lot object's actor poses every joint from its own rig", objectActorsPoseEveryJointFromTheirRig},
         {"Backward clips play from their end", backwardClipsPlayFromTheirEnd},
+        {"A clip just started poses its joints in full", aClipJustStartedPosesItsJointsInFull},
         {"Carried Sims hang at the carrier's slot bone", carriedSimsHangAtTheCarriersSlotBone},
         {"Objects hang from their container's posed slot bone", objectsHangFromTheirContainersPosedSlotBone},
         {"Sims without clips keep their own eyes", simsWithoutClipsKeepTheirOwnEyes},
@@ -4079,6 +4442,7 @@ std::vector<Test> sceneTests() {
         {"floor turns lay the sun whole", floorTurnsLayTheSunWhole},
         {"attic walls reach the roof's underside", atticWallsReachTheRoofsUnderside},
         {"heights past the saved storeys", heightsPastTheSavedStoreys},
+        {"a Sim rises smoothly over a slope", aSimRisesSmoothlyOverASlope},
         {"held particles are replaced when they die", heldParticlesAreReplacedWhenTheyDie},
         {"bursts come each cycle, aged by how late they are", burstsComeEachCycleAgedByHowLateTheyAre},
         {"flowing particles follow the rate over a cycle", flowingParticlesFollowTheRateOverACycle},

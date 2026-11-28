@@ -477,9 +477,23 @@ void assign32CopiesTwoWords() {
     code.add(kObjectGroup, 0x1002, bhav({
         expr(owner::kMyData, 0, op::kAssign32, owner::kTemp, 0, T, E),
     }));
+    code.add(kObjectGroup, 0x1003, bhav({
+        expr(owner::kStackObjectAttribute, 126, op::kAssign32, owner::kTemp, 2, T, E),
+    }));
+    code.add(kObjectGroup, 0x1004, bhav({
+        expr(owner::kStackObjectAttribute, 127, op::kAssign32, owner::kTemp, 2, T, E),
+    }));
+    code.add(kObjectGroup, 0x1005, bhav({
+        expr(owner::kMyAttribute, 0, op::kAssign32, owner::kTemp, 2, T, E),
+    }));
+    code.add(kObjectGroup, 0x1006, bhav({
+        expr(owner::kMyAttribute, 7, op::kAssign32, owner::kTemp, 2, T, E),
+    }));
     ts2::sim::World world;
     auto& me = world.create(kObjectGroup, definition("Me", 0));
-    auto& fridge = world.create(kObjectGroup, typed(kFridgeGuid));
+    auto fridgeType = typed(kFridgeGuid);
+    fridgeType.fields[ts2::objd::field::kNumAttributes] = 128;
+    auto& fridge = world.create(kObjectGroup, fridgeType);
     me.thread.stackObjectId = fridge.id;
     Vm vm(code, {}, &world);
     CHECK(vm.run(me, 0x1000).outcome == Outcome::True);
@@ -491,6 +505,16 @@ void assign32CopiesTwoWords() {
     CHECK(vm.run(me, 0x1001).outcome == Outcome::Error);
     CHECK(me.thread.temps[7] == 0);
     CHECK(vm.run(me, 0x1002).outcome == Outcome::Unsupported);
+
+    // Attributes, the stack object's and my own, are arrays too, so the last one has no second word.
+    CHECK(vm.run(me, 0x1003).outcome == Outcome::True);
+    CHECK(fridge.attributes[126] == me.thread.temps[2] && fridge.attributes[127] == me.thread.temps[3]);
+    CHECK(vm.run(me, 0x1004).outcome == Outcome::Error);
+    CHECK(vm.run(me, 0x1005).outcome == Outcome::True);
+    CHECK(me.attributes[0] == me.thread.temps[2] && me.attributes[1] == me.thread.temps[3]);
+    // A new object has its type's attribute count (OBJD 0x3A), at least 8.
+    CHECK(fridge.attributes.size() == 128 && me.attributes.size() == 8);
+    CHECK(vm.run(me, 0x1006).outcome == Outcome::Error);
 }
 
 void stackObjectTempsAreThatObjectsTemps() {
