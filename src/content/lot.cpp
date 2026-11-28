@@ -53,14 +53,15 @@ WorldBounds parseWorldBounds(std::span<const std::uint8_t> data) {
 
 // Lots the game shipped and never saved lack the wall layers later packs added. The game saves each
 // as the lot's wall graph header with no points, room 0 alone and no walls, until walls go in, so
-// the wall manager gets those to fill and a save to write. The stages' sides are read on their own.
-void addMissingWallLayers(Lot& lot) {
+// the wall manager gets those to fill and a save to write. The stages' sides are one of them. A layer
+// the file has but that couldn't be read is left out, so a save keeps the file's copy.
+void addMissingWallLayers(Lot& lot, const std::vector<std::uint32_t>& unreadable) {
     const auto source = lot.wallLayers.find(kWallGraphInstance);
     if (source == lot.wallLayers.end()) {
         return;
     }
     for (const std::uint32_t instance : kWallLayerInstances) {
-        if (instance == kStageWallGraphInstance || lot.wallLayers.contains(instance)) {
+        if (lot.wallLayers.contains(instance) || std::ranges::find(unreadable, instance) != unreadable.end()) {
             continue;
         }
         wallgraph::WallGraph empty = source->second;
@@ -154,6 +155,9 @@ void refreshRoomWalls(Lot& lot) {
     if (const auto walls = lot.wallLayers.find(kWallGraphInstance); walls != lot.wallLayers.end()) {
         lot.wallCoverings = coveringsOfRoomWalls(*lot.roomGraph, walls->second, lot.savedWallCoverings);
     }
+    if (const auto stage = lot.wallLayers.find(kStageWallGraphInstance); stage != lot.wallLayers.end()) {
+        lot.stageWalls = stage->second;
+    }
 }
 
 std::vector<CurvedPoolCorner> curvedPoolCorners(std::span<const std::uint8_t> data) {
@@ -202,6 +206,7 @@ Lot loadLot(const std::filesystem::path& path) {
     dbpf::Package package{path};
     Lot lot;
     std::optional<wallgraph::WallGraph> wallGraph;
+    std::vector<std::uint32_t> unreadableLayers;
     bool haveTypes = false;
     bool haveMap = false;
     std::map<std::uint32_t, std::vector<const dbpf::IndexEntry*>> records;
@@ -238,8 +243,16 @@ Lot loadLot(const std::filesystem::path& path) {
         } else if (e.key.type == types::kWallGraph && e.key.instance == kStageWallGraphInstance) {
             try {
                 lot.stageWalls = wallgraph::parse(package.read(e));
+                // The wall manager edits it with the other layers.
+                lot.wallLayers.insert_or_assign(e.key.instance, *lot.stageWalls);
             } catch (const std::exception& ex) {
                 lot.problems.push_back({e.key.instance, std::string("stage wall graph: ") + ex.what()});
+            }
+        } else if (e.key.type == types::kWallLayer && e.key.instance == kArchWallLayerInstance) {
+            try {
+                lot.archCoverings = walllayer::parse(package.read(e));
+            } catch (const std::exception& ex) {
+                lot.problems.push_back({e.key.instance, std::string("arch wall layer: ") + ex.what()});
             }
         } else if (e.key.type == types::kWallLayer && e.key.instance == kStageWallLayerInstance) {
             try {
@@ -262,6 +275,7 @@ Lot loadLot(const std::filesystem::path& path) {
             try {
                 lot.wallLayers.insert_or_assign(e.key.instance, wallgraph::parse(package.read(e)));
             } catch (const std::exception& ex) {
+                unreadableLayers.push_back(e.key.instance);
                 lot.problems.push_back({e.key.instance, std::string("wall graph: ") + ex.what()});
             }
         } else if (e.key.type == types::kSceneObject) {
@@ -378,7 +392,7 @@ Lot loadLot(const std::filesystem::path& path) {
         }
     }
     lot.savedWallCoverings = lot.wallCoverings;
-    addMissingWallLayers(lot);
+    addMissingWallLayers(lot, unreadableLayers);
     if (lot.roomGraph && wallGraph) {
         lot.wallCoverings = coveringsOfRoomWalls(*lot.roomGraph, *wallGraph, lot.wallCoverings);
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "formats/slot.hpp"
+#include "sim/code_source.hpp"
 #include "sim/world.hpp"
 
 #include <cstdint>
@@ -55,6 +56,28 @@ void moveContents(World& world, const SimObject& container, int depth = 0);
 // Takes an object out of the slot it is in, if any: the container's slot is emptied when it holds
 // the object, and the object's data 2 and 3 become 0 and -1. Its place stays.
 void takeOutOfSlot(World& world, SimObject& object);
+
+// Whether the game's locked-tile test refuses `object` at `target`: a tile the lot's locked-tile
+// grid marks (the street and sidewalk) refuses it, and one it doesn't mark refuses an object with
+// bit 0x400 of its data 0x28, which needs such a tile. Each part of a multi-tile object is tested at
+// its own spot by its own bit. Bit 0x40 of the object's data 0x2A lets it anywhere. Not done yet:
+// objects tested by their footprint's corners instead (OBJD field 0x4E and others). The refusal's
+// placement code is 2 at a marked tile and 0, with no message, for an object that needs one.
+[[nodiscard]] std::optional<std::int16_t> lockedTileRefusal(const World& world, const SimObject& object, const SnapTarget& target);
+
+// Puts `object` into container slot `slot` of `container`, checked by the caller: out of its old
+// slot and the world's tiles, at the container's place and level, facing the slot's way (the
+// container's facing turned as the slot's bone is, to the nearest compass direction). A stair part's
+// slots face up or down the stair this way.
+void putInSlot(World& world, CodeSource& code, SimObject& object, SimObject& container, std::int16_t slot);
+
+// Why the game's slot test refuses `object` in container slot `slot` of `container`, none when it
+// takes it: 0x11 a multi-tile object, 0x0E no such slot, 0x0C another object holds the slot or the
+// object holds the container, 0x0F container data 0x1C below the object's data 0x1B, 0x25 a slot
+// kind the object's allowed heights (object data 4) don't include. The container's OBJf entry 0x34,
+// which may refuse it too, is left to the caller.
+[[nodiscard]] std::optional<std::int16_t> containerSlotRefusal(const World& world, const ObjectType* containerType, const SimObject& object,
+                                                               const SimObject& container, std::int16_t slot);
 
 // Removes what the slots of each removed object hold, and what theirs hold, as the game's delete
 // does. A Sim in the slot of an NPC template or a family-tree-only Sim (OBJD types 0x10 and 0x11)

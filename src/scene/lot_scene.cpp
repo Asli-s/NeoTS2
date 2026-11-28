@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -117,6 +118,24 @@ float Heights::blended(int level, float x, float y) const {
     return (at(fx, fy) * (1 - u) + at(fx + 1, fy) * u) * (1 - v) + (at(fx, fy + 1) * (1 - u) + at(fx + 1, fy + 1) * u) * v;
 }
 
+float Heights::surface(int level, float x, float y) const {
+    const float fx = std::floor(x), fy = std::floor(y);
+    const float u = x - fx, v = y - fy;
+    float sum = 0, weights = 0;
+    for (const int dx : {0, 1}) {
+        for (const int dy : {0, 1}) {
+            bool found = false;
+            const float h = at(level, static_cast<int>(fx) + dx, static_cast<int>(fy) + dy, found);
+            const float w = (dx != 0 ? u : 1 - u) * (dy != 0 ? v : 1 - v);
+            if (found && w > 0) {
+                sum += h * w;
+                weights += w;
+            }
+        }
+    }
+    return weights > 0 ? sum / weights : tile(level, x, y);
+}
+
 float Heights::tile(int level, float x, float y) const {
     float sum = 0;
     int n = 0;
@@ -184,7 +203,7 @@ void setLotHeights(Scene& scene, const content::Lot& lot) {
     // Where something the simulation moves stands: the floor of its storey (1 = ground), kept past the lot.
     const auto kept = std::make_shared<const Heights>(heights.grid() ? std::make_shared<const array3d::Array3D>(*heights.grid()) : nullptr);
     const int groundLevel = content::gridLevel(lot, 1);
-    scene.floorHeight = [kept, groundLevel](int storey, float x, float y) { return kept->tile(storey - 1 + groundLevel, x, y); };
+    scene.floorHeight = [kept, groundLevel](int storey, float x, float y) { return kept->surface(storey - 1 + groundLevel, x, y); };
     const auto waterGrid = lot.flatGrids.find(content::kWaterHeightGridInstance);
     const auto water = waterGrid != lot.flatGrids.end() ? std::make_shared<const terrain::Array2D>(waterGrid->second) : nullptr;
     scene.objectHeight = [kept, water, groundLevel](int storey, float x, float y, std::int32_t direction, std::int16_t wallPlacement,
@@ -225,6 +244,7 @@ LotSceneStats LotSceneBuilder::build() {
     }
     collectWalls();
     placeFencePosts();
+    placeArches();
     setLotHeights(b_.scene(), lot_);
     placeObjects();
     placeSims();
@@ -323,6 +343,7 @@ void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps
     part.emplace("walls: draw");
     drawWalls();
     placeFencePosts();
+    placeArches();
     part.reset();
     auto kept = std::make_shared<LotWalls>();
     kept->walls = walls_;
@@ -350,25 +371,30 @@ void LotSceneBuilder::collectWalls() {
     auto onLot = [](const wallgraph::Point* p) { return p->x >= -1 && p->x <= 257 && p->y >= -1 && p->y <= 257; };
     // A door or window leaves out the rail of a fence in its edge, so a gate stands in an open gap.
     // The fence itself stays, for routing too.
-    std::set<EdgeKey> doorways;
-    for (const auto& o : lot_.objects) {
-        const auto* definition = o.type ? assets_.objectDefinition(o.type->guid) : nullptr;
-        if (definition == nullptr) {
-            continue;
+    // Each doorway edge and the objects standing in it.
+    std::map<EdgeKey, std::vector<std::uint32_t>> doorways;
+    if (doorways_ != nullptr) {
+        for (const auto& d : *doorways_) {
+            doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].push_back(d.object);
         }
-        const auto& h = o.state.header;
-        // Off the lot, or not a number in a broken file.
-        if (!(h.location[0] >= 0 && h.location[0] <= 256 && h.location[1] >= 0 && h.location[1] <= 256)) {
-            continue;
-        }
-        const Transform at = Transform::at(h.location[1], h.location[0], 0, facingAngle(o.state.data[kFacingData]));
-        const int level = content::gridLevel(lot_, h.value1);
-        for (const auto& middle : doorwayEdges(definition->field(objd::field::kType), o.state.data[kWallPlacementData])) {
-            float p[3] = {middle[0], middle[1], 0};
-            at.apply(p, true);
-            doorways.insert(edgeKey(p[0], p[1], p[0], p[1], level));
+    } else {
+        for (const auto& o : lot_.objects) {
+            const auto* definition = o.type ? assets_.objectDefinition(o.type->guid) : nullptr;
+            if (definition == nullptr) {
+                continue;
+            }
+            const auto& h = o.state.header;
+            const std::int16_t lead = o.state.data[kLeadTileData];
+            const auto object = static_cast<std::uint32_t>(lead > 0 ? lead : o.id);
+            for (const auto& d : doorwaysOf(lot_, definition->field(objd::field::kType), o.state.data[kWallPlacementData], h.location[1],
+                                            h.location[0], h.value1, o.state.data[kFacingData], object)) {
+                doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].push_back(d.object);
+            }
         }
     }
+    // How many rails each object leaves out end at each corner.
+    std::map<std::tuple<std::uint32_t, int, float, float>, int> railEnds;
+    hiddenPosts_.clear();
     const wallgraph::PointIndex pointById(rooms);
     for (const auto& w : rooms.walls) {
         const auto* a = pointById(w.from);
@@ -388,7 +414,17 @@ void LotSceneBuilder::collectWalls() {
             const float dx = b->x - a->x, dy = b->y - a->y;
             const std::string& model = dx != 0 && dy != 0 ? fence->diagonalRail : fence->rail;
             // Half walls keep theirs.
-            const bool inDoorway = !fence->halfWall && doorways.contains(edgeKey(a->x, a->y, b->x, b->y, level));
+            const auto doorway = fence->halfWall ? doorways.end() : doorways.find(edgeKey(a->x, a->y, b->x, b->y, level));
+            const bool inDoorway = doorway != doorways.end();
+            if (inDoorway) {
+                for (const std::uint32_t object : doorway->second) {
+                    for (const auto* p : {a, b}) {
+                        if (++railEnds[{object, level, p->x, p->y}] == 2) {
+                            hiddenPosts_.insert({level, p->x, p->y});
+                        }
+                    }
+                }
+            }
             if (const int mesh = model.empty() || inDoorway ? -1 : b_.model(model, {}); mesh >= 0) {
                 // On a slope the game shears the rail rather than tilting it, so the pickets stay upright.
                 // Each vertex rises by the slope times its distance along the rail.
@@ -441,6 +477,13 @@ void LotSceneBuilder::collectWalls() {
                 t.q.top1 -= kFloorThickness;
             }
         }
+        // The game draws every wall a hundredth lower than its floors, so a wall top under an upper
+        // floor's edge stays just under whatever stands on that floor, a staircase's top step too.
+        constexpr float kWallDrop = 0.01f;
+        t.q.bottom0 -= kWallDrop;
+        t.q.bottom1 -= kWallDrop;
+        t.q.top0 -= kWallDrop;
+        t.q.top1 -= kWallDrop;
         // Each side shows its own covering. A side whose covering has no material (the inside
         // of a foundation) is not drawn.
         auto side = [&](std::uint16_t id) {
@@ -525,18 +568,77 @@ void LotSceneBuilder::collectStageSides() {
 
 void LotSceneBuilder::placeFencePosts() {
     for (const auto& post : lot_.fencePosts) {
+        // A post of a fence arch's style is the arch's own post, upright and never lifted on a stage.
         const auto* fence = assets_.fence(post.fence);
-        if (fence == nullptr || fence->post.empty()) {
+        const auto* arch = fence == nullptr ? assets_.buildScripts().arch(post.fence) : nullptr;
+        const std::string& model = fence != nullptr ? fence->post : arch != nullptr ? arch->post : std::string();
+        if (model.empty() || (fence != nullptr && hiddenPosts_.contains({content::gridIndex(lot_, post.level), post.x, post.y}))) {
             continue;
         }
-        if (const int mesh = b_.model(fence->post, {}); mesh >= 0) {
+        if (const int mesh = b_.model(model, {}); mesh >= 0) {
             const int level = content::gridIndex(lot_, post.level);
-            if (auto* placed = b_.place(mesh, "post " + fence->post, Transform::at(post.x, post.y, heights_.corner(level, post.x, post.y), 0),
+            if (auto* placed = b_.place(mesh, "post " + model, Transform::at(post.x, post.y, heights_.corner(level, post.x, post.y), 0),
                                         Part::Object, level)) {
                 placed->sunTest = SunTest::AboveBox;
                 wallParts_.push_back(b_.scene().instances.size() - 1);
             }
             ++stats_.fencePosts;
+        }
+    }
+}
+
+// Fence arches stand in their own wall graph (19), each section's style in wall layer 0x12. A section
+// from a to b shows the arch's middle at a, turned along the section. A run of arches in one line has
+// its west end at its first corner and its east end at its last: an end is left out where the next
+// section along the same line is an arch too.
+void LotSceneBuilder::placeArches() {
+    const auto graph = lot_.wallLayers.find(content::kArchWallGraphInstance);
+    if (graph == lot_.wallLayers.end() || lot_.archCoverings.empty()) {
+        return;
+    }
+    std::map<std::int32_t, std::uint32_t> styles;
+    for (const auto& c : lot_.archCoverings) {
+        styles[static_cast<std::int32_t>(c.wall)] = c.type;
+    }
+    const wallgraph::PointIndex pointById(graph->second);
+    // Points off the lot (or not numbers, in a broken file) make no arch.
+    const auto onLot = [](const wallgraph::Point* p) { return p != nullptr && p->x >= -1 && p->x <= 257 && p->y >= -1 && p->y <= 257; };
+    std::set<std::tuple<std::int32_t, float, float, float, float>> sections;
+    for (const auto& w : graph->second.walls) {
+        const auto* a = pointById(w.from);
+        const auto* b = pointById(w.to);
+        if (onLot(a) && onLot(b) && styles.contains(w.id)) {
+            sections.insert({a->level, a->x, a->y, b->x, b->y});
+            sections.insert({a->level, b->x, b->y, a->x, a->y});
+        }
+    }
+    const auto place = [&](const std::string& model, float x, float y, float angle, int level) {
+        const int mesh = model.empty() ? -1 : b_.model(model, {});
+        if (mesh < 0) {
+            return;
+        }
+        if (auto* placed = b_.place(mesh, "arch " + model, Transform::at(x, y, heights_.corner(level, x, y), angle), Part::Object, level)) {
+            placed->sunTest = SunTest::AboveBox;
+            wallParts_.push_back(b_.scene().instances.size() - 1);
+        }
+        ++stats_.archPieces;
+    };
+    for (const auto& w : graph->second.walls) {
+        const auto* a = pointById(w.from);
+        const auto* b = pointById(w.to);
+        const auto style = styles.find(w.id);
+        const auto* arch = style != styles.end() ? assets_.buildScripts().arch(style->second) : nullptr;
+        if (!onLot(a) || !onLot(b) || arch == nullptr) {
+            continue;
+        }
+        const int level = content::gridIndex(lot_, a->level);
+        const float dx = b->x - a->x, dy = b->y - a->y, angle = std::atan2(dy, dx);
+        place(arch->center, a->x, a->y, angle, level);
+        if (!sections.contains({a->level, a->x - dx, a->y - dy, a->x, a->y})) {
+            place(arch->west, a->x, a->y, angle, level);
+        }
+        if (!sections.contains({a->level, b->x, b->y, b->x + dx, b->y + dy})) {
+            place(arch->east, b->x, b->y, angle, level);
         }
     }
 }
@@ -782,8 +884,27 @@ LotSceneStats addLot(SceneBuilder& builder, const std::filesystem::path& lot, bo
     return addLot(builder, content::loadLot(lot), lot, logObjects);
 }
 
-void rebuildLotWalls(SceneBuilder& builder, const content::Lot& lot, const LotWalls& before, const LightMaps& maps) {
-    lotscene::LotSceneBuilder(builder, lot, {}, false).rebuildWalls(before, maps);
+std::vector<Doorway> doorwaysOf(const content::Lot& lot, int type, std::int16_t wallPlacement, float x, float y, std::int32_t storey,
+                                std::int32_t direction, std::uint32_t object) {
+    std::vector<Doorway> out;
+    // Off the lot, or not a number in a broken file.
+    if (!(x >= 0 && x <= 256 && y >= 0 && y <= 256)) {
+        return out;
+    }
+    const Transform at = Transform::at(x, y, 0, lotscene::facingAngle(direction));
+    for (const auto& middle : doorwayEdges(type, wallPlacement)) {
+        float p[3] = {middle[0], middle[1], 0};
+        at.apply(p, true);
+        out.push_back({p[0], p[1], content::gridLevel(lot, storey), object});
+    }
+    return out;
+}
+
+void rebuildLotWalls(SceneBuilder& builder, const content::Lot& lot, const LotWalls& before, const LightMaps& maps,
+                     const std::vector<Doorway>* doorways) {
+    lotscene::LotSceneBuilder walls(builder, lot, {}, false);
+    walls.setDoorways(doorways);
+    walls.rebuildWalls(before, maps);
 }
 
 void rebuildLotFloors(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, const std::set<std::int32_t>& levels) {

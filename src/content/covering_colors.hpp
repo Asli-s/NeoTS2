@@ -50,9 +50,16 @@ public:
     // A fence or half wall's cached catalog picture (filed under its GUID), no larger than
     // `maxSide`. Nullopt when none is cached.
     [[nodiscard]] std::optional<tga::Pixels> fencePicture(std::uint32_t guid, std::uint32_t maxSide);
+    // The same for a fence arch, filed under its id in fencearches.txt.
+    [[nodiscard]] std::optional<tga::Pixels> fenceArchPicture(std::uint32_t id, std::uint32_t maxSide);
     // A fireplace's cached catalog picture (filed under its id in fireplaces.txt), no larger than
     // `maxSide`. Nullopt when none is cached.
     [[nodiscard]] std::optional<tga::Pixels> fireplacePicture(std::int32_t id, std::uint32_t maxSide);
+    // The same for a staircase, filed under its id in modularstairs.txt.
+    [[nodiscard]] std::optional<tga::Pixels> staircasePicture(std::int32_t id, std::uint32_t maxSide);
+    // The same for a kind of deck, foundation, pool or stage, filed under its platform catalog key
+    // (see BuildScripts::PlatformEntry).
+    [[nodiscard]] std::optional<tga::Pixels> platformPicture(std::int32_t key, std::uint32_t maxSide);
 
     // Adds a covering picture the game would draw (see coveringThumbnail) to the cache file, as the
     // game files the ones it draws. False when the file is missing or can't be written.

@@ -121,6 +121,8 @@ void BuyHand::release(LotLife& lot) {
     stashed_ = false;
     lastTile_.reset();
     point_.reset();
+    inWorld_ = false;
+    lot.handForgetSlot();
 }
 
 void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
@@ -199,8 +201,43 @@ void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
             facing = fit->facing;
         }
     }
-    setBad(lot, lot.handPlaceRefusal(carried_, *spot));
-    lot.handMove(carried_, bad_ && point_ ? lot.handSpotAt(point_->point, point_->storey, facing, false) : *spot);
+    place(lot, *spot, point_ ? lot.handSpotAt(point_->point, point_->storey, facing, false) : *spot);
+}
+
+// The game runs this for every test: Pickup as the object leaves its spot, User Placement before the
+// test and after the put for an object that asks for it (see handUserPlacementWhileCarried), and the
+// put's own Placement and User Placement. A refused spot runs Placement and Pickup once more.
+void BuyHand::place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::HandSpot& shown) {
+    if (inWorld_) {
+        lot.handLeave(carried_, false);
+        inWorld_ = false;
+    }
+    // A container slot on the tile comes before the floor.
+    if (const auto slot = lot.handSlotAt(carried_, spot)) {
+        lot.handPut(carried_, *slot);
+        inWorld_ = true;
+        setBad(lot, std::nullopt);
+        return;
+    }
+    const bool whileCarried = lot.handUserPlacementWhileCarried(carried_);
+    if (whileCarried) {
+        lot.handUserPlacement(carried_);
+    }
+    auto refusal = lot.handPlaceRefusal(carried_, spot);
+    if (!refusal) {
+        lot.handPut(carried_, spot);
+        inWorld_ = true;
+        if (whileCarried) {
+            lot.handUserPlacement(carried_);
+            refusal = lot.handPlaceRefusal(carried_, spot);
+        }
+    }
+    if (refusal) {
+        lot.handLeave(carried_, true);
+        inWorld_ = false;
+        lot.handMove(carried_, shown);
+    }
+    setBad(lot, refusal);
 }
 
 // A new object of the catalog item for the hand, at `at`, or off the lot until the mouse moves over
@@ -214,11 +251,13 @@ void BuyHand::takeNew(LotLife& lot, std::optional<LotLife::HandSpot> at) {
     }
     carried_ = *made;
     buying_ = guid;
+    lot.handUserPickup(carried_);
     lot.handRecolour(carried_, colours_);
+    // It stands at no spot until its first test.
+    lot.handSettle(carried_);
     if (at) {
-        lot.handMove(carried_, *at);
         lastTile_ = std::array<int, 3>{static_cast<int>(std::floor(at->x)), static_cast<int>(std::floor(at->y)), at->storey};
-        setBad(lot, lot.handPlaceRefusal(carried_, *at));
+        place(lot, *at, *at);
     } else {
         setBad(lot, std::nullopt);
     }
@@ -269,6 +308,8 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
         return refusal->code != 0 ? Paid{Paid::What::Refused, 0, refusal->code, refusal->at} : Paid{};
     }
     carried_ = lot.handLead(object);
+    lot.handUserPickup(carried_);
+    inWorld_ = true;
     from_ = lot.handSpotOf(carried_);
     lastTile_.reset();
     setBad(lot, std::nullopt);
@@ -288,6 +329,7 @@ void BuyHand::recolour(LotLife& lot, std::vector<ts2::content::RecolourChoice> c
     }
     colours_ = std::move(colours);
     const auto at = lot.handSpotOf(carried_);
+    lot.handUserDelete(carried_);
     lot.handDrop(carried_);
     takeNew(lot, at);
 }
@@ -299,9 +341,17 @@ void BuyHand::cancel(LotLife& lot) {
     }
     unswap(lot);
     if (buying_ != 0) {
+        // The hand lets the item go, then the delete takes it from its spot, each running Placement
+        // and Pickup.
+        lot.handLeave(carried_, true);
+        lot.handLeave(carried_, true);
+        lot.handUserDelete(carried_);
         lot.handDrop(carried_);
     } else if (from_) {
-        lot.handMove(carried_, *from_);
+        if (inWorld_) {
+            lot.handLeave(carried_, false);
+        }
+        lot.handPut(carried_, *from_);
     }
     release(lot);
 }
@@ -310,6 +360,7 @@ void BuyHand::stash(LotLife& lot, bool down) {
     if (down && !stashed_ && carried_ != 0 && buying_ != 0 && lot.isDoorOrWindow(buying_)) {
         const std::uint32_t guid = buying_;
         const auto at = lot.handSpotOf(carried_);
+        lot.handUserDelete(carried_);
         lot.handDrop(carried_);
         release(lot);
         buying_ = guid;
@@ -339,15 +390,27 @@ std::optional<std::int32_t> BuyHand::sell(LotLife& lot) {
     }
     unswap(lot);
     const auto to = lot.handSpotOf(carried_);
+    lot.handUserDelete(carried_);
     const auto sold = lot.handSell(carried_);
     if (!sold) {
         return std::nullopt;
     }
+    changedLot_ = true;
     if (from_ && to) {
         record({Change::Kind::Sale, carried_, *from_, *to, *sold});
     }
     release(lot);
     return sold;
+}
+
+// The object leaves its spot and its tiles and then its User Delete runs, as before the game
+// deletes an object.
+void BuyHand::deleteOffTiles(LotLife& lot, std::uint32_t object) {
+    lot.handLeave(object, true);
+    if (const auto at = lot.handSpotOf(object)) {
+        lot.handMove(object, LotLife::HandSpot{-1, -1, at->storey, at->facing});
+    }
+    lot.handUserDelete(object);
 }
 
 std::optional<std::int32_t> BuyHand::smash(LotLife& lot, std::uint32_t object) {
@@ -356,9 +419,19 @@ std::optional<std::int32_t> BuyHand::smash(LotLife& lot, std::uint32_t object) {
     }
     const std::uint32_t lead = lot.handLead(object);
     const auto at = lot.handSpotOf(lead);
+    // The game's sledgehammer takes the object into its hand and deletes it from there: User
+    // Pickup runs, the object leaves its tiles, then User Delete runs. A connecting column's
+    // neighbours find it gone and let it go.
+    if (at) {
+        lot.handUserPickup(lead);
+        deleteOffTiles(lot, lead);
+    }
     const auto sold = at ? lot.handSell(lead) : std::nullopt;
     if (sold) {
         record({Change::Kind::Sale, lead, *at, *at, *sold});
+    } else if (at) {
+        lot.handMove(lead, *at);
+        lot.handUserPlacement(lead);
     }
     return sold;
 }
@@ -374,41 +447,38 @@ void BuyHand::recordRecolour(std::uint32_t object, std::vector<ts2::content::Rec
     record(change);
 }
 
-void BuyHand::recordWalls(std::uint32_t id, std::int32_t cost) {
+void BuyHand::recordWalls(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Walls, id, cost); }
+void BuyHand::recordFloors(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Floors, id, cost); }
+void BuyHand::recordPlatform(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Platform, id, cost); }
+void BuyHand::recordPaint(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Paint, id, cost); }
+void BuyHand::recordStairs(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Stairs, id, cost); }
+void BuyHand::recordTerrain(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Terrain, id, cost); }
+
+void BuyHand::recordById(Change::Kind kind, std::uint32_t id, std::int32_t cost) {
     Change change;
-    change.kind = Change::Kind::Walls;
+    change.kind = kind;
     change.object = id;
     change.money = cost;
     record(change);
 }
 
-void BuyHand::recordFloors(std::uint32_t id, std::int32_t cost) {
-    Change change;
-    change.kind = Change::Kind::Floors;
-    change.object = id;
-    change.money = cost;
-    record(change);
-}
-
-void BuyHand::recordPlatform(std::uint32_t id, std::int32_t cost) {
-    Change change;
-    change.kind = Change::Kind::Platform;
-    change.object = id;
-    change.money = cost;
-    record(change);
-}
-
-void BuyHand::recordPaint(std::uint32_t id, std::int32_t cost) {
-    Change change;
-    change.kind = Change::Kind::Paint;
-    change.object = id;
-    change.money = cost;
-    record(change);
+const std::function<void(std::uint32_t, bool)>& BuyHand::toggleOf(Change::Kind kind) const {
+    static const std::function<void(std::uint32_t, bool)> kNone;
+    switch (kind) {
+    case Change::Kind::Walls: return walls_;
+    case Change::Kind::Floors: return floors_;
+    case Change::Kind::Platform: return platforms_;
+    case Change::Kind::Paint: return paint_;
+    case Change::Kind::Stairs: return stairs_;
+    case Change::Kind::Terrain: return terrain_;
+    default: return kNone;
+    }
 }
 
 void BuyHand::record(const Change& change) {
     undo_.push_back(change);
     redo_.clear();
+    changedLot_ = true;
 }
 
 bool BuyHand::undo(LotLife& lot) {
@@ -422,38 +492,31 @@ bool BuyHand::undo(LotLife& lot) {
     switch (change.kind) {
     case Change::Kind::Move: lot.handMove(change.object, change.from); break;
     case Change::Kind::Sale:
+        // The game settles the object as it comes back, then puts it at its spot, so connecting
+        // columns join their neighbours again.
         done = lot.handRestore(change.object, -change.money);
         if (done) {
-            lot.handMove(change.object, change.from);
+            lot.handSettle(change.object);
+            lot.handPut(change.object, change.from);
         }
         break;
-    case Change::Kind::Purchase: done = lot.handKeep(change.object, change.money); break;
+    case Change::Kind::Purchase:
+        deleteOffTiles(lot, change.object);
+        done = lot.handKeep(change.object, change.money);
+        break;
     case Change::Kind::Swap: done = lot.handKeep(change.object, 0) && lot.handRestore(change.replaced, 0); break;
     case Change::Kind::Recolour:
         lot.handRecolour(change.object, change.before);
         lot.handPay(-change.money);
         break;
     case Change::Kind::Walls:
-        if (walls_) {
-            walls_(change.object, false);
-        }
-        lot.handPay(-change.money);
-        break;
     case Change::Kind::Floors:
-        if (floors_) {
-            floors_(change.object, false);
-        }
-        lot.handPay(-change.money);
-        break;
     case Change::Kind::Platform:
-        if (platforms_) {
-            platforms_(change.object, false);
-        }
-        lot.handPay(-change.money);
-        break;
     case Change::Kind::Paint:
-        if (paint_) {
-            paint_(change.object, false);
+    case Change::Kind::Stairs:
+    case Change::Kind::Terrain:
+        if (const auto& toggle = toggleOf(change.kind)) {
+            toggle(change.object, false);
         }
         lot.handPay(-change.money);
         break;
@@ -480,36 +543,31 @@ bool BuyHand::redo(LotLife& lot) {
     switch (change.kind) {
     case Change::Kind::Move: lot.handMove(change.object, change.to); break;
     case Change::Kind::Sale:
+        // The game takes the object off its tiles and runs its User Delete before taking it away again.
         lot.handMove(change.object, change.to);
+        deleteOffTiles(lot, change.object);
         done = lot.handSell(change.object).has_value();
         break;
-    case Change::Kind::Purchase: done = lot.handRestore(change.object, -change.money); break;
+    case Change::Kind::Purchase:
+        done = lot.handRestore(change.object, -change.money);
+        if (done) {
+            lot.handSettle(change.object);
+            lot.handPut(change.object, change.to);
+        }
+        break;
     case Change::Kind::Swap: done = lot.handKeep(change.replaced, 0) && lot.handRestore(change.object, 0); break;
     case Change::Kind::Recolour:
         lot.handRecolour(change.object, change.after);
         lot.handPay(change.money);
         break;
     case Change::Kind::Walls:
-        if (walls_) {
-            walls_(change.object, true);
-        }
-        lot.handPay(change.money);
-        break;
     case Change::Kind::Floors:
-        if (floors_) {
-            floors_(change.object, true);
-        }
-        lot.handPay(change.money);
-        break;
     case Change::Kind::Platform:
-        if (platforms_) {
-            platforms_(change.object, true);
-        }
-        lot.handPay(change.money);
-        break;
     case Change::Kind::Paint:
-        if (paint_) {
-            paint_(change.object, true);
+    case Change::Kind::Stairs:
+    case Change::Kind::Terrain:
+        if (const auto& toggle = toggleOf(change.kind)) {
+            toggle(change.object, true);
         }
         lot.handPay(change.money);
         break;
@@ -547,14 +605,12 @@ void BuyHand::moved(LotLife& lot, const FloorPoint& at) {
         retest(lot, facing, true);
         return;
     }
+    // Connecting columns join their neighbours as they are carried, in the put's User Placement.
     if (newTile) {
         lastTile_ = tile;
-        setBad(lot, lot.handPlaceRefusal(carried_, spot));
-    }
-    if (bad_) {
+        place(lot, spot, lot.handSpotAt(at.point, at.storey, facing, false));
+    } else if (bad_) {
         lot.handMove(carried_, lot.handSpotAt(at.point, at.storey, facing, false));
-    } else if (newTile) {
-        lot.handMove(carried_, spot);
     }
 }
 

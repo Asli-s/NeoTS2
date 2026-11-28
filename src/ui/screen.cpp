@@ -31,16 +31,26 @@ constexpr float kRadioFrames = 8;
 // Part of an image (u0..u1 of an iw x ih image) drawn over a window in nine pieces: corners kept,
 // edges and middle stretched. The corners are `margin` pixels square, or a third of the part when
 // `margin` is 0. They are always drawn whole, overlapping in a window narrower or shorter than two of
-// them, and the edges and middle between them only where there is room.
+// them, and the edges and middle between them only where there is room. Inside a buffered window
+// (`buffered`) the overlap shows once, as the last corner drawn over the first, so a see-through
+// picture doesn't come out darker where its corners meet.
 void pushThirds(std::vector<Quad>& out, int texture, float x0, float y0, float x1, float y1, float u0, float u1, float iw, float ih,
-                int margin = 0) {
+                int margin = 0, bool buffered = false) {
     const float cw = margin > 0 ? std::min(static_cast<float>(margin), (u1 - u0) * iw / 2) : std::floor((u1 - u0) * iw / 3);
     const float ch = margin > 0 ? std::min(static_cast<float>(margin), ih / 2) : std::floor(ih / 3);
-    const float xs[4] = {x0, x0 + cw, x1 - cw, x1}, ys[4] = {y0, y0 + ch, y1 - ch, y1};
-    const float us[4] = {u0, u0 + cw / iw, u1 - cw / iw, u1}, vs[4] = {0, ch / ih, 1 - ch / ih, 1};
+    float xs[4] = {x0, x0 + cw, x1 - cw, x1}, ys[4] = {y0, y0 + ch, y1 - ch, y1};
+    float us[4] = {u0, u0 + cw / iw, u1 - cw / iw, u1}, vs[4] = {0, ch / ih, 1 - ch / ih, 1};
+    if (buffered && xs[1] > xs[2]) {
+        xs[1] = std::max(xs[2], x0);
+        us[1] = us[0] + (xs[1] - x0) / iw;
+    }
+    if (buffered && ys[1] > ys[2]) {
+        ys[1] = std::max(ys[2], y0);
+        vs[1] = vs[0] + (ys[1] - y0) / ih;
+    }
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) {
-            if ((r == 1 && ys[1] >= ys[2]) || (c == 1 && xs[1] >= xs[2])) {
+            if ((r == 1 && ys[1] >= ys[2]) || (c == 1 && xs[1] >= xs[2]) || xs[c + 1] <= xs[c] || ys[r + 1] <= ys[r]) {
                 continue;
             }
             Quad q{xs[c], ys[r], xs[c + 1], ys[r + 1], us[c], vs[r], us[c + 1], vs[r + 1], texture};
@@ -174,6 +184,8 @@ int Screen::add(const ui::Window& source, int parent) {
         w.seeThrough = source.flag("winflag_pbuff") && (source.flag("winflag_pbufftrans") || source.flag("winflag_premulalpha"));
     }
     w.buffered = source.flag("winflag_pbuff");
+    w.inBuffer = w.buffered ||
+                 (parent >= 0 && static_cast<std::size_t>(parent) < windows_.size() && windows_[static_cast<std::size_t>(parent)].inBuffer);
     w.keyed = source.flag("winflag_pbufftrans") ||
               (parent >= 0 && static_cast<std::size_t>(parent) < windows_.size() && windows_[static_cast<std::size_t>(parent)].keyed);
     const auto image = source.list("image");
@@ -752,6 +764,12 @@ void Screen::setImageMargin(int window, int margin) {
     w.edgeMargin = std::max(0, margin);
 }
 
+void Screen::setCovers(int window, bool covers) {
+    if (window >= 0 && static_cast<std::size_t>(window) < windows_.size()) {
+        windows_[static_cast<std::size_t>(window)].covers = covers;
+    }
+}
+
 void Screen::setTiled(int window, bool tiled) {
     if (window >= 0 && static_cast<std::size_t>(window) < windows_.size()) {
         windows_[static_cast<std::size_t>(window)].tiled = tiled;
@@ -917,6 +935,15 @@ std::vector<std::string> Screen::childTexts(int window) const {
         }
     }
     return out;
+}
+
+int Screen::constantOf(const std::vector<std::string>& lines, std::string_view name, int fallback) {
+    for (const auto& line : lines) {
+        if (line.size() > name.size() && line.compare(0, name.size(), name) == 0 && line[name.size()] == '=') {
+            return std::atoi(line.c_str() + name.size() + 1);
+        }
+    }
+    return fallback;
 }
 
 int Screen::x(int window) const {
@@ -1451,15 +1478,19 @@ std::optional<int> Screen::mouse(int x, int y, bool down, double seconds) {
     return clicked;
 }
 
-void Screen::emit(int index, std::vector<Quad>& out) const {
+void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) const {
     const Window& w = windows_[static_cast<std::size_t>(index)];
     if (!w.visible) {
         return;
     }
     const std::size_t start = out.size();
+    const std::size_t buffer = w.buffered ? start : bufferStart;
     const auto at = origin(index);
     const float x0 = static_cast<float>(at[0]), y0 = static_cast<float>(at[1]);
     const float x1 = x0 + static_cast<float>(w.w), y1 = y0 + static_cast<float>(w.h);
+    if (w.covers && buffer != kNoBuffer) {
+        cutOut(out, buffer, x0, y0, x1, y1);
+    }
     if (w.image >= 0 && w.paint) {
         const std::size_t first = out.size();
         const auto& img = textures_[static_cast<std::size_t>(w.image)];
@@ -1486,7 +1517,7 @@ void Screen::emit(int index, std::vector<Quad>& out) const {
             // nor a check box or radio button.
             const float fw = iw / 4;
             if ((!w.autosize || w.showCaption) && !w.checkBox && static_cast<float>(w.w) != fw) {
-                pushThirds(out, w.image, x0, y0, x1, y1, u0, u1, iw, ih);
+                pushThirds(out, w.image, x0, y0, x1, y1, u0, u1, iw, ih, 0, w.inBuffer);
             } else {
                 // Otherwise the frame is drawn at its own size from the button's top left, cut to the
                 // button, so a button taller than its picture doesn't stretch it.
@@ -1496,7 +1527,7 @@ void Screen::emit(int index, std::vector<Quad>& out) const {
         } else if (w.tiled && img.width != 0 && img.height != 0) {
             pushTiles(out, w.image, x0, y0, x1, y1, iw, ih);
         } else if (w.edge) {
-            pushThirds(out, w.image, x0, y0, x1, y1, 0, 1, iw, ih, w.edgeMargin);
+            pushThirds(out, w.image, x0, y0, x1, y1, 0, 1, iw, ih, w.edgeMargin, w.inBuffer);
         } else if (w.part[2] > w.part[0] && w.part[3] > w.part[1]) {
             out.push_back({x0, y0, x1, y1, static_cast<float>(w.part[0]) / iw, static_cast<float>(w.part[1]) / ih,
                            static_cast<float>(w.part[2]) / iw, static_cast<float>(w.part[3]) / ih, w.image});
@@ -1627,11 +1658,43 @@ void Screen::emit(int index, std::vector<Quad>& out) const {
         out.push_back({x0 + gx, y0 + gy, x0 + gx + 1, y1 - gy, 0, 0, 1, 1, white_, w.caretColor});
     }
     for (const int c : w.children) {
-        emit(c, out);
+        emit(c, out, buffer);
     }
     if (w.buffered) {
         clip(out, start, x0, y0, x1, y1);
     }
+}
+
+// Takes a rectangle out of the quads from `start` on: each quad it overlaps is replaced by the parts
+// of it above, below, left and right of the rectangle, their pictures cut with them.
+void Screen::cutOut(std::vector<Quad>& quads, std::size_t start, float x0, float y0, float x1, float y1) {
+    const std::size_t end = quads.size();
+    std::vector<Quad> kept;
+    for (std::size_t i = start; i < end; ++i) {
+        const Quad q = quads[i];
+        if (q.x1 <= x0 || q.x0 >= x1 || q.y1 <= y0 || q.y0 >= y1 || q.x1 <= q.x0 || q.y1 <= q.y0) {
+            kept.push_back(q);
+            continue;
+        }
+        const float du = (q.u1 - q.u0) / (q.x1 - q.x0), dv = (q.v1 - q.v0) / (q.y1 - q.y0);
+        const auto part = [&](float l, float t, float r, float b) {
+            if (r <= l || b <= t) {
+                return;
+            }
+            Quad p = q;
+            p.x0 = l, p.y0 = t, p.x1 = r, p.y1 = b;
+            p.u0 = q.u0 + (l - q.x0) * du, p.u1 = q.u0 + (r - q.x0) * du;
+            p.v0 = q.v0 + (t - q.y0) * dv, p.v1 = q.v0 + (b - q.y0) * dv;
+            kept.push_back(p);
+        };
+        const float top = std::max(q.y0, y0), bottom = std::min(q.y1, y1);
+        part(q.x0, q.y0, q.x1, top);
+        part(q.x0, bottom, q.x1, q.y1);
+        part(q.x0, top, std::max(q.x0, x0), bottom);
+        part(std::min(q.x1, x1), top, q.x1, bottom);
+    }
+    quads.resize(start);
+    quads.insert(quads.end(), kept.begin(), kept.end());
 }
 
 // Cuts the quads from `start` on to a rectangle, their pictures with them, and drops those outside it.

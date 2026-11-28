@@ -4,7 +4,10 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 namespace ts2::sim {
@@ -25,20 +28,23 @@ public:
 
     // Whether a wall crosses `rect` on `level` (0 = ground).
     [[nodiscard]] bool crossed(const GameRect& rect, std::int32_t level) const { return crossing(rect, level).has_value(); }
-    // The middle of the first wall crossing `rect`, where the game's message points.
-    [[nodiscard]] std::optional<std::array<float, 2>> crossing(const GameRect& rect, std::int32_t level) const;
+    // The middle of the first wall crossing `rect`, where the game's message points. With
+    // `fencesAllowed`, a segment with only a fence or half wall on it doesn't count.
+    [[nodiscard]] std::optional<std::array<float, 2>> crossing(const GameRect& rect, std::int32_t level, bool fencesAllowed = false) const;
 
     // The placement rule for an object's sides (object data 0x0D). Bits 0x01 to 0x40 need a wall,
     // 0x100 to 0x800 forbid one, and a diagonal forbids one unless 0x20 or 0x80 allows it. A wall or
     // fence on a forbidden side is code 8. A needed wall missing, or only a fence or half wall, is code
-    // 7, 0x3B on a tile with a diagonal wall, or 1 for `standsInFor` objects. Objects with bit 0x1000
-    // (they stand on fences) aren't tested yet.
+    // 7, 0x3B on a tile with a diagonal wall, or 1 for `standsInFor` objects. An object with bit 0x1000
+    // (a gate) needs a fence or half wall instead, one `standsOn` takes by its GUID, and a needed one
+    // missing is code 0x89. With `fencesAllowed`, only a wall on a forbidden side refuses.
     struct SideRefusal {
         std::int16_t code = 0;
         std::array<float, 2> at{};
     };
     [[nodiscard]] std::optional<SideRefusal> sides(std::uint16_t sides, std::int32_t x, std::int32_t y, std::int32_t level,
-                                                   std::int16_t direction, bool standsInFor) const;
+                                                   std::int16_t direction, bool standsInFor, bool fencesAllowed = false,
+                                                   const std::function<bool(std::uint32_t fence)>& standsOn = {}) const;
 
     // The tile edges of the sides that need a wall, each as (x0, y0, x1, y1).
     [[nodiscard]] static std::vector<std::array<std::int32_t, 4>> neededEdges(std::uint16_t sides, std::int32_t x, std::int32_t y,
@@ -53,6 +59,8 @@ private:
     // 8 the one from (x, y + 1) to (x + 1, y). The same for the segments with a wall or fence on them
     // (room dividers have none), and for those with a wall rather than a fence or half wall.
     std::vector<std::uint8_t> bits_, built_, solid_;
+    // The fence or half wall on each edge that has one, by level, tile and edge bit as above.
+    std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::uint8_t>, std::uint32_t> fences_;
 };
 
 } // namespace ts2::sim

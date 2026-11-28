@@ -24,6 +24,10 @@ constexpr std::uint32_t kBackButton = 0x10;
 // The Build Tools button lies over the left of each back button, and goes back to the categories too.
 constexpr std::uint32_t kBuildToolsButton = 0x000000A6;
 constexpr std::uint32_t kHalfWalls = 0x0000B130;
+constexpr std::uint32_t kFences = 0x0000BA50;
+// Terrain's brush size buttons and the strip that holds them.
+constexpr std::uint32_t kBrushSizePanel = 0x0000B750;
+constexpr std::array<std::uint32_t, 3> kBrushSizes{0xB751, 0xB752, 0xB753};
 constexpr std::uint32_t kCatalog = 0xAD502BBF;
 // The auto roof and roof angle option panels, shown only with their tools.
 constexpr std::uint32_t kToolOptions[] = {0x000000AC, 0x000000AD};
@@ -34,7 +38,7 @@ constexpr std::uint32_t kToolOptions[] = {0x000000AC, 0x000000AD};
 struct Filter {
     std::uint16_t type, subsort;
 };
-enum class Kind { Objects, Walls, Floors, Tools, HalfWalls, Fireplaces };
+enum class Kind { Objects, Walls, Floors, Tools, HalfWalls, Fences, Fireplaces, Staircases, Platforms, Elevation };
 struct CatalogButton {
     std::uint32_t button;  // 0: the category itself, which has no buttons but lists on opening
     std::size_t category;
@@ -47,6 +51,8 @@ constexpr CatalogButton kCatalogButtons[] = {
     // Walls & Rooms lists the wall tool's own catalog entries (see setTools), 1/2 Walls the half walls.
     {BuildPanel::kWallsAndRoomsButton, 0, {}, 0, Kind::Tools},
     {kHalfWalls, 0, {}, 0, Kind::HalfWalls},
+    // Foundations & Decks has no buttons of its own and lists the platform tool's kinds (see setPlatforms).
+    {0, 1, {}, 0, Kind::Platforms},
     // Flooring: stone, brick, wood, carpet, tile, linoleum, poured, other and all.
     {0xB420, 3, {}, 0, Kind::Floors, "stone"},
     {0xB430, 3, {}, 0, Kind::Floors, "brick"},
@@ -76,18 +82,23 @@ constexpr CatalogButton kCatalogButtons[] = {
     {0xB350, 2, {{{8, 0x10}}}, 1},
     {0xB370, 2, {{{8, 0x100}}}, 1},
     {0xB360, 2, {{{8, 0x01}, {8, 0x02}, {8, 0x04}, {8, 0x10}, {8, 0x100}}}, 5},
-    // Stairs.
+    // Stairs: the stair objects and the catalog scripts' staircases (see setStaircases).
     {0xB630, 5, {{{1, 0x20}}}, 1},
+    {0xB640, 5, {}, 0, Kind::Staircases},
+    // Terrain: Elevation lists the terrain tools (see setElevation).
+    {0xB720, 6, {}, 0, Kind::Elevation},
     // Garden center: trees, shrubs, flowers and all.
     {0xB820, 7, {{{4, 0x01}}}, 1},
     {0xB830, 7, {{{4, 0x02}}}, 1},
     {0xB840, 7, {{{4, 0x04}}}, 1},
     {0xB850, 7, {{{4, 0}}}, 1},
-    // Miscellaneous: columns, fireplaces, pools, gates, multi-story columns, connecting arches,
-    // elevators. Fireplaces list the catalog scripts' fireplaces (see setFireplaces).
+    // Miscellaneous: columns, fireplaces, pools, fences, gates, multi-story columns, connecting arches,
+    // elevators. Fireplaces list the catalog scripts' fireplaces (see setFireplaces), and Fences the
+    // fences (see setFences).
     {0xBA20, 9, {{{1, 0x08}}}, 1},
     {0xBA30, 9, {}, 0, Kind::Fireplaces},
     {0xBA40, 9, {{{1, 0x40}}}, 1},
+    {kFences, 9, {}, 0, Kind::Fences},
     {0xBA60, 9, {{{8, 0x08}}}, 1},
     {0xBA70, 9, {{{1, 0x100}}}, 1},
     {0xBA80, 9, {{{1, 0x200}}}, 1},
@@ -192,6 +203,18 @@ void BuildPanel::showCovering(std::uint32_t guid, bool wall) {
     grid_.showItem(guid);
 }
 
+void BuildPanel::showFence(std::uint32_t guid) {
+    if (screen_ == nullptr || root_ < 0) {
+        return;
+    }
+    category_ = kMiscCategory;
+    chosen_[kMiscCategory] = kFences;
+    grid_.closeDescription();
+    layout();
+    grid_.showItem(guid);
+    wallPicked_ = true;
+}
+
 bool BuildPanel::showItem(std::uint32_t guid) {
     if (screen_ == nullptr || root_ < 0) {
         return false;
@@ -199,6 +222,14 @@ bool BuildPanel::showItem(std::uint32_t guid) {
     if (std::find(fireplaces_.begin(), fireplaces_.end(), guid) != fireplaces_.end()) {
         category_ = kMiscCategory;
         chosen_[kMiscCategory] = kFireplacesButton;
+        grid_.closeDescription();
+        layout();
+        grid_.showItem(guid);
+        return true;
+    }
+    if (std::find(staircases_.begin(), staircases_.end(), guid) != staircases_.end()) {
+        category_ = kStairsCategory;
+        chosen_[kStairsCategory] = kStaircasesButton;
         grid_.closeDescription();
         layout();
         grid_.showItem(guid);
@@ -251,12 +282,18 @@ bool BuildPanel::clicked(int window) {
     for (std::size_t i = 0; i < kCategoryButtons.size(); ++i) {
         if (id == kCategoryButtons[i] && parent == categories_) {
             category_ = static_cast<int>(i);
-            // The wall tool's category starts the wall tool at once.
-            wallPicked_ = category_ == kWallCategory;
+            // The wall tool's category starts the wall tool at once, as Miscellaneous does on Fences.
+            wallPicked_ = category_ == kWallCategory || fencesOpen();
             layout();
             grid_.pickFirst();
             return true;
         }
+    }
+    // Terrain's brush sizes, small to large.
+    if (id >= kBrushSizes[0] && id <= kBrushSizes[2] && s.id(parent) == kBrushSizePanel) {
+        brushSizePicked_ = static_cast<int>(id - kBrushSizes[0]);
+        setBrushSize(*brushSizePicked_);
+        return true;
     }
     if (category_ >= 0 && parent == subPanels_[static_cast<std::size_t>(category_)]) {
         const auto category = static_cast<std::size_t>(category_);
@@ -266,7 +303,7 @@ bool BuildPanel::clicked(int window) {
             category_ = -1;
         } else if (picked) {
             chosen_[category] = id;
-            wallPicked_ = id == kWallsAndRoomsButton || id == kHalfWalls;
+            wallPicked_ = id == kWallsAndRoomsButton || id == kHalfWalls || id == kFences;
         }
         layout();
         // Opening a category or sub-category puts its catalog's first item in the hand.
@@ -277,6 +314,17 @@ bool BuildPanel::clicked(int window) {
     return true;
 }
 
+void BuildPanel::setBrushSize(int size) {
+    if (screen_ == nullptr || root_ < 0) {
+        return;
+    }
+    auto& s = *screen_;
+    const int panel = s.find(root_, kBrushSizePanel);
+    for (std::size_t i = 0; i < kBrushSizes.size(); ++i) {
+        s.setChecked(s.find(panel, kBrushSizes[i]), static_cast<int>(i) == size);
+    }
+}
+
 void BuildPanel::setHalfWalls(std::vector<std::uint32_t> guids) {
     halfWalls_ = std::move(guids);
     if (screen_ != nullptr && root_ >= 0) {
@@ -284,8 +332,52 @@ void BuildPanel::setHalfWalls(std::vector<std::uint32_t> guids) {
     }
 }
 
+void BuildPanel::setFences(std::vector<std::uint32_t> guids) {
+    fences_ = std::move(guids);
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
+bool BuildPanel::fencesOpen() const {
+    if (category_ != kMiscCategory) {
+        return false;
+    }
+    const auto* listing = findButton(kMiscCategory, chosen_[kMiscCategory]);
+    return listing != nullptr && listing->kind == Kind::Fences;
+}
+
 void BuildPanel::setFireplaces(std::vector<std::uint32_t> mantles) {
     fireplaces_ = std::move(mantles);
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
+bool BuildPanel::staircaseListOpen() const {
+    if (category_ != kStairsCategory) {
+        return false;
+    }
+    const auto* listing = findButton(kStairsCategory, chosen_[kStairsCategory]);
+    return listing != nullptr && listing->kind == Kind::Staircases;
+}
+
+void BuildPanel::setStaircases(std::vector<std::uint32_t> topSteps) {
+    staircases_ = std::move(topSteps);
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
+void BuildPanel::setPlatforms(std::vector<std::uint32_t> platforms) {
+    platforms_ = std::move(platforms);
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
+void BuildPanel::setElevation(std::vector<std::uint32_t> tools) {
+    elevation_ = std::move(tools);
     if (screen_ != nullptr && root_ >= 0) {
         layout();
     }
@@ -299,8 +391,9 @@ void BuildPanel::setTools(std::vector<std::uint32_t> tools) {
 }
 
 void BuildPanel::setWallTool(bool on) {
-    if (screen_ != nullptr && category_ == kWallCategory) {
-        screen_->setChecked(screen_->find(subPanels_[kWallCategory], chosen_[kWallCategory]), on);
+    if (screen_ != nullptr && (category_ == kWallCategory || fencesOpen())) {
+        const auto category = static_cast<std::size_t>(category_);
+        screen_->setChecked(screen_->find(subPanels_[category], chosen_[category]), on);
     }
 }
 
@@ -329,6 +422,9 @@ void BuildPanel::layout() {
         if (category_ == kWallCategory) {
             s.setEnabled(s.find(panel, kHalfWalls), !halfWalls_.empty());
         }
+        if (category_ == kMiscCategory) {
+            s.setEnabled(s.find(panel, kFences), !fences_.empty());
+        }
         for (const auto& b : kCatalogButtons) {
             if (b.category == category && b.button != 0) {
                 s.setChecked(s.find(panel, b.button), listing == &b);
@@ -336,17 +432,30 @@ void BuildPanel::layout() {
         }
     }
     std::vector<std::uint32_t> listed;
-    listing_ = listing == nullptr || listing->kind == Kind::Objects || listing->kind == Kind::Fireplaces ? Listing::Objects
+    const bool objects = listing == nullptr || listing->kind == Kind::Objects || listing->kind == Kind::Fireplaces ||
+                         listing->kind == Kind::Staircases;
+    listing_ = objects                                              ? Listing::Objects
                : listing->kind == Kind::Walls                       ? Listing::Walls
                : listing->kind == Kind::Tools                       ? Listing::Tools
                : listing->kind == Kind::HalfWalls                   ? Listing::HalfWalls
+               : listing->kind == Kind::Fences                      ? Listing::Fences
+               : listing->kind == Kind::Platforms                   ? Listing::Platforms
+               : listing->kind == Kind::Elevation                   ? Listing::Elevation
                                                                     : Listing::Floors;
     if (listing != nullptr && listing->kind == Kind::Tools) {
         listed = tools_;
     } else if (listing != nullptr && listing->kind == Kind::HalfWalls) {
         listed = halfWalls_;
+    } else if (listing != nullptr && listing->kind == Kind::Fences) {
+        listed = fences_;
+    } else if (listing != nullptr && listing->kind == Kind::Platforms) {
+        listed = platforms_;
+    } else if (listing != nullptr && listing->kind == Kind::Elevation) {
+        listed = elevation_;
     } else if (listing != nullptr && listing->kind == Kind::Fireplaces) {
         listed = fireplaces_;
+    } else if (listing != nullptr && listing->kind == Kind::Staircases) {
+        listed = staircases_;
     } else if (listing != nullptr && listing->kind != Kind::Objects) {
         for (const auto& c : coverings_) {
             if (c.wall == (listing->kind == Kind::Walls) && (listing->subsort == nullptr || c.subsort == listing->subsort)) {
@@ -381,7 +490,7 @@ void BuildPanel::layout() {
     const int catalog = grid_.window();
     s.move(catalog, right, s.y(catalog));
     s.setVisible(catalog, catalogShown);
-    grid_.setItems(std::move(listed));
+    grid_.setItems(std::move(listed), listing == nullptr ? 0 : static_cast<std::uint64_t>(listing->category) << 32 | listing->button);
     if (catalogShown) {
         grid_.fit();
     }

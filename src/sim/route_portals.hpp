@@ -26,6 +26,9 @@ struct StairPortal {
     };
     End from, to;
     bool twoWay = false;      // false: only from `from` to `to`
+    // Which ways the slots name each other in: a slot at `from` naming its partner at `to`
+    // (forward), and back. The game keeps a pair for each, its room graph links by them.
+    bool forward = false, backward = false;
     std::int16_t owner = 0;   // the stair's lead part
 };
 

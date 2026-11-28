@@ -7,6 +7,7 @@
 #include <cctype>
 #include <charconv>
 #include <climits>
+#include <cmath>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -318,6 +319,31 @@ UserProps readPropsFile(const std::filesystem::path& file) {
         return {};
     }
     return parseUserProps(text);
+}
+
+PagodaTuning pagodaTuning(const UserProps& props) {
+    auto number = [&](const char* key) -> std::optional<float> {
+        const auto it = props.values.find(key);
+        if (it == props.values.end()) {
+            return std::nullopt;
+        }
+        float v = 0;
+        const char* first = it->second.data();
+        const char* last = first + it->second.size();
+        const auto [end, error] = std::from_chars(first, last, v);
+        constexpr float kMost = 64;
+        if (error != std::errc{} || end != last || !(std::abs(v) <= kMost)) {
+            return std::nullopt;
+        }
+        return v;
+    };
+    PagodaTuning t;
+    t.slopeControlY = number("pagodaSlopeControlY").value_or(t.slopeControlY);
+    t.eaveX = number("pagodaEaveX");
+    t.eaveY = number("pagodaEaveY");
+    t.diagonalEaveX = number("diagonalPagodaEaveX");
+    t.diagonalEaveY = number("diagonalPagodaEaveY");
+    return t;
 }
 
 UserProps readNeoProps(const std::filesystem::path& userFolder) {

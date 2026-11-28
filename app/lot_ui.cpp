@@ -1,6 +1,7 @@
 #include "lot_ui.hpp"
 
 #include "content/build_scripts.hpp"
+#include "content/catalog_sort.hpp"
 #include "content/ui_meters.hpp"
 #include "content/ui_queue.hpp"
 #include "content/ui_text.hpp"
@@ -144,6 +145,11 @@ int chemistryLevel(const LotLife::Relationship& r) {
 
 // The covering catalog's buttons show pictures this many pixels on a side.
 constexpr std::uint32_t kCoveringPictureSide = 40;
+// The catalogs' description popup shows its picture this many pixels on a side.
+constexpr std::uint32_t kDescriptionPictureSide = 117;
+// The game's building tips (Build text table 0x91). A catalog entry's tip, counted from 1, ends its
+// description.
+constexpr std::uint32_t kBuildingTips = 0x91;
 
 // A picture in a window as the thumbnail service puts it: at its own size centred when it fits,
 // else scaled to the window.
@@ -1060,7 +1066,6 @@ std::optional<LotUi::PictureToDraw> LotUi::pictureToDraw() {
 }
 
 void LotUi::setDrawnPicture(const PictureToDraw& asked, std::optional<ts2::tga::Pixels> picture) {
-    constexpr std::uint32_t kDescriptionPictureSide = 117;
     if (asked.preview) {
         if (picture && previewGrid_ != nullptr) {
             previewPicture_ = fitted(*picture, kDescriptionPictureSide, kDescriptionPictureSide);
@@ -1077,6 +1082,8 @@ void LotUi::setDrawnPicture(const PictureToDraw& asked, std::optional<ts2::tga::
         drawnPictures_[asked.guid] = std::move(picture);
         std::erase_if(objectPictures_, [&](const auto& entry) { return std::get<0>(entry.first) == asked.guid; });
         drawnNow_.insert(asked.guid);
+        // The held object's panel, filled while its picture waited to be drawn, is filled again.
+        heldFilled_ = 0;
         return;
     }
     if (picture && colourThumbnails_) {
@@ -1300,6 +1307,10 @@ void LotUi::showCatalogs(LotLife& life) {
         fireplacesLoaded_ = true;
         loadFireplaces(code);
     }
+    if (mode_ == Mode::Build && !staircasesLoaded_ && !products_.empty()) {
+        staircasesLoaded_ = true;
+        loadStaircases(code);
+    }
     if (mode_ == Mode::Build && !wallToolsLoaded_ && !buildPanel_.hasTools() && !products_.empty()) {
         wallToolsLoaded_ = true;
         loadWallTools();
@@ -1345,28 +1356,106 @@ void LotUi::showCatalogs(LotLife& life) {
     if (mode_ == Mode::Build && !halfWallsLoaded_ && !install_.empty()) {
         halfWallsLoaded_ = true;
         halfWalls_ = ts2::content::loadHalfWalls(products_);
-        std::vector<std::uint32_t> guids;
-        for (const auto& h : halfWalls_) {
-            guids.push_back(h.guid);
+        // The script fences' prices are in their catalog texts, string 3N, none without a text index.
+        const auto scripts = ts2::content::loadBuildScripts(products_);
+        const auto texts = scripts.fenceTextFile.empty() ? std::vector<std::string>{}
+                                                         : screen_.data().texts(ts2::hash::groupId(scripts.fenceTextFile), scripts.fenceTextTable);
+        std::vector<ts2::content::CatalogFence> scriptFences;
+        for (const auto& f : scripts.fences) {
+            ts2::content::CatalogFence fence;
+            fence.guid = f.id;
+            fence.listed = f.inCatalog;
+            const auto at = static_cast<std::size_t>(f.textIndex) * 3;
+            if (f.textIndex >= 0 && at + 2 < texts.size()) {
+                fence.price = static_cast<int>(std::strtol(texts[at].c_str(), nullptr, 10));
+                fence.name = texts[at + 1];
+                fence.description = texts[at + 2];
+            }
+            scriptFences.push_back(std::move(fence));
         }
-        buildPanel_.setHalfWalls(std::move(guids));
+        fences_ = ts2::content::loadFences(products_, std::move(scriptFences));
+        // The fence arches come after the fences, sorted the same way when there are more than two.
+        const auto archTexts = scripts.archTextFile.empty() ? std::vector<std::string>{}
+                                                            : screen_.data().texts(ts2::hash::groupId(scripts.archTextFile), scripts.archTextTable);
+        std::vector<ts2::content::CatalogFence> arches;
+        for (const auto& a : scripts.arches) {
+            if (!a.inCatalog) {
+                continue;
+            }
+            ts2::content::CatalogFence arch;
+            arch.guid = a.id;
+            const auto at = static_cast<std::size_t>(a.textIndex) * 3;
+            if (a.textIndex >= 0 && at + 2 < archTexts.size()) {
+                arch.price = static_cast<int>(std::strtol(archTexts[at].c_str(), nullptr, 10));
+                arch.name = archTexts[at + 1];
+                arch.description = archTexts[at + 2];
+            }
+            archIds_.insert(a.id);
+            arches.push_back(std::move(arch));
+        }
+        if (arches.size() > 2) {
+            ts2::content::catalogSort(arches, [](const ts2::content::CatalogFence& f) { return f.price; });
+        }
+        fences_.insert(fences_.end(), arches.begin(), arches.end());
+        const auto guids = [](const auto& list) {
+            std::vector<std::uint32_t> out;
+            for (const auto& f : list) {
+                out.push_back(f.guid);
+            }
+            return out;
+        };
+        buildPanel_.setHalfWalls(guids(halfWalls_));
+        buildPanel_.setFences(guids(fences_));
+        // Their catalog pictures are read in the background, as the coverings' are.
+        std::vector<std::pair<std::uint32_t, bool>> wanted;
+        for (const auto* list : {&halfWalls_, &fences_}) {
+            for (const auto& f : *list) {
+                wanted.emplace_back(f.guid, archIds_.contains(f.guid));
+            }
+        }
+        fencesAhead_ = std::async(std::launch::async, [file = coveringThumbnailsFile_, wanted = std::move(wanted)] {
+            constexpr std::uint32_t kMaxPictureSide = 512;
+            std::map<std::uint32_t, ts2::tga::Pixels> out;
+            ts2::content::CoveringColors cache{file};
+            for (const auto& [guid, arch] : wanted) {
+                if (const auto image = arch ? cache.fenceArchPicture(guid, kMaxPictureSide) : cache.fencePicture(guid, kMaxPictureSide)) {
+                    out.emplace(guid, fitted(*image, kCoveringPictureSide, kCoveringPictureSide));
+                }
+            }
+            return out;
+        });
+    }
+    if (fenceEyedropped_ != 0 && mode_ == Mode::Build && halfWallsLoaded_) {
+        fenceChosen_ = fenceEyedropped_;
+        buildPanel_.showFence(fenceEyedropped_);
+        fenceEyedropped_ = 0;
+    } else if (fenceEyedropped_ != 0 && mode_ != Mode::Build) {
+        fenceEyedropped_ = 0;
     }
     if (eyedropShown_ != 0 && !buyOrBuild()) {
         eyedropShown_ = 0;
     } else if (eyedropShown_ != 0 && (mode_ == Mode::Buy ? buyPanel_.hasCatalog() : buildPanel_.hasCatalog())) {
         if (mode_ == Mode::Buy) {
             buyPanel_.showItem(eyedropShown_);
-        } else {
-            buildPanel_.showItem(eyedropShown_);
+        } else if (buildPanel_.showItem(eyedropShown_) && eyedropStaircase_) {
+            // The stairs tool takes the eyedropped staircase once its list is open.
+            staircasePicked_ = true;
         }
         eyedropShown_ = 0;
+        eyedropStaircase_ = false;
     }
     if (mode_ == Mode::Buy) {
         showCatalog(life, buyPanel_.grid());
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Tools) {
         showWallToolCatalog(buildPanel_.grid());
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::HalfWalls) {
-        showHalfWallCatalog(buildPanel_.grid());
+        showFenceCatalog(buildPanel_.grid(), halfWalls_, halfWallChosen_);
+    } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Fences) {
+        showFenceCatalog(buildPanel_.grid(), fences_, fenceChosen_);
+    } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Platforms) {
+        showPlatformCatalog(buildPanel_.grid());
+    } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Elevation) {
+        showElevationCatalog(buildPanel_.grid());
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Objects) {
         showCatalog(life, buildPanel_.grid());
     } else if (mode_ == Mode::Build) {
@@ -1381,9 +1470,7 @@ void LotUi::showCatalogs(LotLife& life) {
 }
 
 void LotUi::loadWallTools() {
-    // The game's building tips (Build text table 0x91): a clone's tip, counted from 1, ends its description.
-    constexpr std::uint32_t kBuildingTips = 0x91;
-    constexpr std::uint32_t kPictureSide = 40, kDescriptionPictureSide = 117;
+    constexpr std::uint32_t kPictureSide = 40;
     const auto scripts = ts2::content::loadBuildScripts(products_);
     auto& data = screen_.data();
     if (!scripts.platformTextFile.empty()) {
@@ -1394,7 +1481,9 @@ void LotUi::loadWallTools() {
                 platformPrices_[product] = static_cast<std::int32_t>(std::strtol(texts[at].c_str(), nullptr, 10));
             }
         }
+        loadPlatformKinds(scripts);
     }
+    loadElevationTools(scripts);
     if (scripts.wallTextFile.empty()) {
         return;
     }
@@ -1429,10 +1518,170 @@ void LotUi::loadWallTools() {
     buildPanel_.setTools(std::move(ids));
 }
 
+void LotUi::loadPlatformKinds(const ts2::content::BuildScripts& scripts) {
+    constexpr std::uint32_t kPictureSide = 40, kMaxPictureSide = 512;
+    using Kind = ts2::content::BuildScripts::Platform::Kind;
+    auto& data = screen_.data();
+    const std::uint32_t group = ts2::hash::groupId(scripts.platformTextFile);
+    const auto texts = data.texts(group, scripts.platformTextTable);
+    const auto tips = data.texts(group, kBuildingTips);
+    ts2::content::CoveringColors pictures{coveringThumbnailsFile_};
+    // The game lists no pools here. The square kinds come first and the diagonal ones after, as the
+    // game's catalog shows them, each in key order.
+    platformKinds_.clear();
+    for (const int variant : {0, 1}) {
+        for (const auto& kind : scripts.platformCatalog) {
+            const auto at = static_cast<std::size_t>(kind.textIndex) * 3;
+            if (kind.variant != variant || kind.kind == Kind::Pool || kind.textIndex < 0 || at + 2 >= texts.size()) {
+                continue;
+            }
+            ScriptedItemText text{texts[at + 1], texts[at + 2], static_cast<std::int32_t>(std::strtol(texts[at].c_str(), nullptr, 10))};
+            if (kind.tip > 0 && static_cast<std::size_t>(kind.tip) <= tips.size()) {
+                text.description += "\n\n" + tips[static_cast<std::size_t>(kind.tip) - 1];
+            }
+            if (const auto image = pictures.platformPicture(kind.key, kMaxPictureSide)) {
+                text.picture = fitted(*image, kPictureSide, kPictureSide);
+                text.bigPicture = fitted(*image, kDescriptionPictureSide, kDescriptionPictureSide);
+            }
+            platformKinds_.emplace_back(kind, std::move(text));
+        }
+    }
+    std::vector<std::uint32_t> ids;
+    for (std::size_t i = 0; i < platformKinds_.size(); ++i) {
+        ids.push_back(static_cast<std::uint32_t>(i + 1));
+    }
+    buildPanel_.setPlatforms(std::move(ids));
+}
+
+void LotUi::loadElevationTools(const ts2::content::BuildScripts& scripts) {
+    constexpr std::uint32_t kPictureSide = 40;
+    constexpr std::uint32_t kLevelTool = 0xAAE62C5B;
+    auto& data = screen_.data();
+    // An entry's price, name and description from its catalog text, its tip and its picture.
+    const auto textOf = [&](const std::string& file, std::uint32_t table, int index, int tip, std::uint32_t group,
+                            std::uint32_t instance) -> std::optional<ScriptedItemText> {
+        const std::uint32_t textGroup = ts2::hash::groupId(file);
+        const auto texts = data.texts(textGroup, table);
+        const auto at = static_cast<std::size_t>(index) * 3;
+        if (index < 0 || at + 2 >= texts.size()) {
+            return std::nullopt;
+        }
+        ScriptedItemText text{texts[at + 1], texts[at + 2], static_cast<std::int32_t>(std::strtol(texts[at].c_str(), nullptr, 10))};
+        const auto tips = data.texts(textGroup, kBuildingTips);
+        if (tip > 0 && static_cast<std::size_t>(tip) <= tips.size()) {
+            text.description += "\n\n" + tips[static_cast<std::size_t>(tip) - 1];
+        }
+        if (const auto image = data.image(group, instance)) {
+            text.picture = fitted(*image, kPictureSide, kPictureSide);
+            text.bigPicture = fitted(*image, kDescriptionPictureSide, kDescriptionPictureSide);
+        }
+        return text;
+    };
+    // Every brush is kept for the Shift swap of raise and lower, listed or not. The listed tools go by
+    // their catalog text index.
+    sculptBrushes_.clear();
+    std::vector<std::pair<int, ElevationTool>> listed;
+    for (const auto& brush : scripts.sculptBrushes) {
+        auto text = textOf(brush.textFile, brush.textTable, brush.textIndex, brush.tip, brush.thumbnailGroup, brush.thumbnailInstance);
+        sculptBrushes_.push_back({brush, text ? text->price : 0});
+        if (brush.inCatalog && text) {
+            listed.push_back({brush.textIndex, {sculptBrushes_.size() - 1, std::move(*text)}});
+        }
+    }
+    if (const auto found = scripts.toolProxies.find(kLevelTool); found != scripts.toolProxies.end()) {
+        const auto& proxy = found->second;
+        if (auto text = textOf(proxy.textFile, proxy.textTable, proxy.textIndex, proxy.tip, proxy.thumbnailGroup, proxy.thumbnailInstance)) {
+            listed.push_back({proxy.textIndex, {std::nullopt, std::move(*text)}});
+        }
+    }
+    std::stable_sort(listed.begin(), listed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    elevationTools_.clear();
+    std::vector<std::uint32_t> ids;
+    for (auto& entry : listed) {
+        elevationTools_.push_back(std::move(entry.second));
+        ids.push_back(static_cast<std::uint32_t>(elevationTools_.size()));
+    }
+    elevationChosen_ = 0;
+    buildPanel_.setElevation(std::move(ids));
+}
+
+void LotUi::showElevationCatalog(CatalogGrid& grid) {
+    const auto valid = [&](std::uint32_t id) { return id >= 1 && id <= elevationTools_.size(); };
+    // The tool picked on opening the catalog, or clicked, starts it.
+    if (const auto first = grid.takeFirstPicked(); first && valid(*first)) {
+        elevationChosen_ = *first - 1;
+        elevationPicked_ = true;
+    }
+    if (const auto chosen = grid.takeChosen(); chosen && valid(*chosen)) {
+        elevationChosen_ = *chosen - 1;
+        elevationPicked_ = true;
+        const auto& e = elevationTools_[elevationChosen_].text;
+        grid.showDescription({e.name, fundsText(e.price), e.description, "", e.bigPicture ? &*e.bigPicture : nullptr});
+    }
+    grid.choose(static_cast<std::uint32_t>(elevationChosen_ + 1));
+    grid.showPictures([&](std::uint32_t id) -> const ts2::tga::Pixels* {
+        return valid(id) && elevationTools_[id - 1].text.picture ? &*elevationTools_[id - 1].text.picture : nullptr;
+    });
+}
+
+std::optional<LotUi::ElevationChoice> LotUi::elevationChoice() const {
+    if (elevationChosen_ >= elevationTools_.size()) {
+        return std::nullopt;
+    }
+    const auto& tool = elevationTools_[elevationChosen_];
+    if (!tool.brush) {
+        return ElevationChoice{std::nullopt, tool.text.price};
+    }
+    return sculptBrushes_[*tool.brush];
+}
+
+std::optional<LotUi::ElevationChoice> LotUi::sculptBrush(ts2::content::BuildScripts::SculptBrush::Operation operation) const {
+    for (const auto& brush : sculptBrushes_) {
+        if (brush.brush && brush.brush->operation == operation) {
+            return brush;
+        }
+    }
+    return std::nullopt;
+}
+
+std::int32_t LotUi::levelPrice() const {
+    for (const auto& tool : elevationTools_) {
+        if (!tool.brush) {
+            return tool.text.price;
+        }
+    }
+    return 0;
+}
+
+std::optional<LotUi::PlatformChoice> LotUi::platformChoice() const {
+    if (platformChosen_ >= platformKinds_.size()) {
+        return std::nullopt;
+    }
+    const auto& [kind, text] = platformKinds_[platformChosen_];
+    return PlatformChoice{kind, text.price};
+}
+
+void LotUi::showPlatformCatalog(CatalogGrid& grid) {
+    const auto valid = [&](std::uint32_t id) { return id >= 1 && id <= platformKinds_.size(); };
+    // A kind picked on opening the category, or clicked, starts the platform tool with it.
+    if (const auto first = grid.takeFirstPicked(); first && valid(*first)) {
+        platformChosen_ = *first - 1;
+        platformPicked_ = true;
+    }
+    if (const auto chosen = grid.takeChosen(); chosen && valid(*chosen)) {
+        platformChosen_ = *chosen - 1;
+        platformPicked_ = true;
+        const auto& e = platformKinds_[platformChosen_].second;
+        grid.showDescription({e.name, fundsText(e.price), e.description, "", e.bigPicture ? &*e.bigPicture : nullptr});
+    }
+    grid.choose(static_cast<std::uint32_t>(platformChosen_ + 1));
+    grid.showPictures([&](std::uint32_t id) -> const ts2::tga::Pixels* {
+        return valid(id) && platformKinds_[id - 1].second.picture ? &*platformKinds_[id - 1].second.picture : nullptr;
+    });
+}
+
 void LotUi::loadFireplaces(ts2::sim::CodeSource& code) {
-    // The game's building tips (Build text table 0x91), as loadWallTools.
-    constexpr std::uint32_t kBuildingTips = 0x91;
-    constexpr std::uint32_t kPictureSide = 40, kDescriptionPictureSide = 117, kMaxPictureSide = 512;
+    constexpr std::uint32_t kPictureSide = 40, kMaxPictureSide = 512;
     const auto scripts = ts2::content::loadBuildScripts(products_);
     std::map<std::string, std::int32_t> wanted;  // lowercase mantle name: fireplace id
     for (const auto& [id, fireplace] : scripts.fireplaces) {
@@ -1464,7 +1713,7 @@ void LotUi::loadFireplaces(ts2::sim::CodeSource& code) {
         // The catalog lists and charges the mantle's own price (OBJD 0x12). The text's price differs
         // for some (the Shoddy Fireplace's text says 417, its mantle 100), and the game's red cells
         // and order follow the mantle's.
-        FireplaceText text{texts[at + 1], texts[at + 2], code.objectType(guid)->definition.field(ts2::objd::field::kPrice)};
+        ScriptedItemText text{texts[at + 1], texts[at + 2], code.objectType(guid)->definition.field(ts2::objd::field::kPrice)};
         // The game's own picture of the whole fireplace, cached as it draws one. The mantle's
         // picture stands in when none is cached, as drawing one isn't done yet.
         if (const auto image = pictures.fireplacePicture(id, kMaxPictureSide)) {
@@ -1476,7 +1725,7 @@ void LotUi::loadFireplaces(ts2::sim::CodeSource& code) {
             text.description += "\n\n" + tips[static_cast<std::size_t>(fireplace.tip) - 1];
         }
         priced.emplace_back(text.price, guid);
-        fireplaces_[guid] = std::move(text);
+        scriptedItems_[guid] = std::move(text);
     }
     // Cheapest first, as the game lists. Fireplaces of the same price may come in another order than the game's.
     std::stable_sort(priced.begin(), priced.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -1487,10 +1736,63 @@ void LotUi::loadFireplaces(ts2::sim::CodeSource& code) {
     buildPanel_.setFireplaces(std::move(listed));
 }
 
+std::optional<std::int32_t> LotUi::staircasePrice(std::int32_t id) const {
+    for (const auto& [guid, staircase] : staircases_) {
+        if (staircase == id) {
+            const auto text = scriptedItems_.find(guid);
+            return text != scriptedItems_.end() ? std::optional<std::int32_t>(text->second.price) : std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+void LotUi::loadStaircases(ts2::sim::CodeSource& code) {
+    constexpr std::uint32_t kPictureSide = 40, kMaxPictureSide = 512;
+    const auto scripts = ts2::content::loadBuildScripts(products_);
+    auto& data = screen_.data();
+    ts2::content::CoveringColors pictures{coveringThumbnailsFile_};
+    std::vector<std::pair<std::int32_t, std::uint32_t>> priced;
+    for (const auto& [id, staircase] : scripts.staircases) {
+        if (!staircase.inCatalog || code.objectType(staircase.topStep) == nullptr) {
+            continue;
+        }
+        const std::uint32_t group = ts2::hash::groupId(staircase.textFile);
+        const auto texts = data.texts(group, staircase.textTable);
+        const auto at = static_cast<std::size_t>(staircase.textIndex) * 3;
+        if (staircase.textIndex < 0 || at + 2 >= texts.size()) {
+            continue;
+        }
+        ScriptedItemText text{texts[at + 1], texts[at + 2], static_cast<std::int32_t>(std::strtol(texts[at].c_str(), nullptr, 10))};
+        if (const auto image = pictures.staircasePicture(id, kMaxPictureSide)) {
+            text.picture = fitted(*image, kPictureSide, kPictureSide);
+            text.bigPicture = fitted(*image, kDescriptionPictureSide, kDescriptionPictureSide);
+        }
+        const auto tips = data.texts(group, kBuildingTips);
+        if (staircase.tip > 0 && static_cast<std::size_t>(staircase.tip) <= tips.size()) {
+            text.description += "\n\n" + tips[static_cast<std::size_t>(staircase.tip) - 1];
+        }
+        priced.emplace_back(text.price, staircase.topStep);
+        staircases_[staircase.topStep] = id;
+        scriptedItems_[staircase.topStep] = std::move(text);
+    }
+    // Cheapest first, as the game lists, and of one price the higher id first.
+    std::stable_sort(priced.begin(), priced.end(), [&](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first < b.first : staircases_.at(a.second) > staircases_.at(b.second);
+    });
+    std::vector<std::uint32_t> listed;
+    for (const auto& [price, guid] : priced) {
+        listed.push_back(guid);
+    }
+    buildPanel_.setStaircases(std::move(listed));
+}
+
 std::optional<LotUi::WallToolChoice> LotUi::wallToolChoice() const {
-    if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::HalfWalls) {
-        const auto it = std::find_if(halfWalls_.begin(), halfWalls_.end(), [&](const auto& h) { return h.guid == halfWallChosen_; });
-        if (it == halfWalls_.end()) {
+    const bool halfWalls = buildPanel_.listing() == BuildPanel::Listing::HalfWalls;
+    if (mode_ == Mode::Build && (halfWalls || buildPanel_.listing() == BuildPanel::Listing::Fences)) {
+        const auto& list = halfWalls ? halfWalls_ : fences_;
+        const std::uint32_t chosen = halfWalls ? halfWallChosen_ : fenceChosen_;
+        const auto it = std::find_if(list.begin(), list.end(), [&](const auto& h) { return h.guid == chosen; });
+        if (it == list.end()) {
             return std::nullopt;
         }
         return WallToolChoice{it->guid, 0, it->price};
@@ -1507,9 +1809,11 @@ std::int32_t LotUi::platformPrice(std::int32_t product) const {
 }
 
 std::int32_t LotUi::wallStylePrice(std::uint32_t style) const {
-    for (const auto& h : halfWalls_) {
-        if (h.guid == style) {
-            return h.price;
+    for (const auto* list : {&halfWalls_, &fences_}) {
+        for (const auto& h : *list) {
+            if (h.guid == style) {
+                return h.price;
+            }
         }
     }
     for (const auto& e : wallTools_) {
@@ -1537,7 +1841,7 @@ void LotUi::showWallToolCatalog(CatalogGrid& grid) {
 }
 
 void LotUi::showCoveringCatalog(CatalogGrid& grid, bool walls) {
-    constexpr std::uint32_t kPictureSide = kCoveringPictureSide, kDescriptionPictureSide = 117;
+    constexpr std::uint32_t kPictureSide = kCoveringPictureSide;
     constexpr int kPicturesPerFrame = 4;
     if (coveringsAhead_.valid() && coveringsAhead_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         for (auto& [guid, picture] : coveringsAhead_.get()) {
@@ -1552,7 +1856,7 @@ void LotUi::showCoveringCatalog(CatalogGrid& grid, bool walls) {
     if (const auto chosen = grid.takeChosen()) {
         const auto it = std::find_if(coverings_.begin(), coverings_.end(), [&](const auto& c) { return c.guid == *chosen; });
         if (it != coverings_.end()) {
-            grid.showDescription({it->name, fundsText(it->cost), it->description, "", coveringPicture(it->guid, walls, kDescriptionPictureSide)});
+            grid.showDescription({it->name, fundsText(it->cost), it->description, "", coveringPicture(it->guid, walls, kDescriptionPictureSide), {}, true});
             (walls ? wallCoveringChosen_ : floorChosen_) = it->guid;
             (walls ? wallCoveringPicked_ : floorPicked_) = true;
         }
@@ -1589,67 +1893,87 @@ const ts2::tga::Pixels* LotUi::coveringPicture(std::uint32_t guid, bool wall, st
     return it->second ? &*it->second : nullptr;
 }
 
-void LotUi::showHalfWallCatalog(CatalogGrid& grid) {
-    constexpr std::uint32_t kPictureSide = 40, kDescriptionPictureSide = 117;
-    constexpr int kPicturesPerFrame = 4;
-    if (const auto first = grid.takeFirstPicked()) {
-        halfWallChosen_ = *first;
+void LotUi::showFenceCatalog(CatalogGrid& grid, const std::vector<ts2::content::CatalogFence>& fences, std::uint32_t& chosen) {
+    constexpr std::uint32_t kPictureSide = kCoveringPictureSide;
+    // Until the background read is done, the shown cells' pictures are read within a frame's time.
+    constexpr auto kShownBudget = std::chrono::milliseconds(12);
+    if (fencesAhead_.valid() && fencesAhead_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        for (auto& [guid, picture] : fencesAhead_.get()) {
+            fenceImages_.try_emplace({guid, kPictureSide}, std::move(picture));
+        }
     }
-    if (const auto chosen = grid.takeChosen()) {
-        const auto it = std::find_if(halfWalls_.begin(), halfWalls_.end(), [&](const auto& h) { return h.guid == *chosen; });
-        if (it != halfWalls_.end()) {
-            halfWallChosen_ = it->guid;
+    if (const auto first = grid.takeFirstPicked()) {
+        chosen = *first;
+    }
+    if (const auto clicked = grid.takeChosen()) {
+        const auto it = std::find_if(fences.begin(), fences.end(), [&](const auto& h) { return h.guid == *clicked; });
+        if (it != fences.end()) {
+            chosen = it->guid;
             wallToolClicked_ = true;
-            grid.showDescription({it->name, fundsText(it->price), it->description, "", halfWallPicture(it->guid, kDescriptionPictureSide)});
+            grid.showDescription({it->name, fundsText(it->price), it->description, "", fencePicture(it->guid, kDescriptionPictureSide)});
         }
     }
     // Until one is picked the first is chosen.
-    if (halfWallChosen_ == 0 && !halfWalls_.empty()) {
-        halfWallChosen_ = halfWalls_.front().guid;
+    if (chosen == 0 && !fences.empty()) {
+        chosen = fences.front().guid;
     }
-    grid.choose(halfWallChosen_);
-    int budget = kPicturesPerFrame;
+    grid.choose(chosen);
+    const auto start = std::chrono::steady_clock::now();
     grid.showPictures([&](std::uint32_t guid) -> const ts2::tga::Pixels* {
-        if (!halfWallImages_.contains({guid, kPictureSide}) && budget-- <= 0) {
+        if (!fenceImages_.contains({guid, kPictureSide}) && std::chrono::steady_clock::now() - start > kShownBudget) {
             return nullptr;
         }
-        return halfWallPicture(guid, kPictureSide);
+        return fencePicture(guid, kPictureSide);
     });
 }
 
-const ts2::tga::Pixels* LotUi::halfWallPicture(std::uint32_t guid, std::uint32_t side) {
+const ts2::tga::Pixels* LotUi::fencePicture(std::uint32_t guid, std::uint32_t side) {
     constexpr std::uint32_t kMaxPictureSide = 512;
-    auto it = halfWallImages_.find({guid, side});
-    if (it == halfWallImages_.end()) {
+    auto it = fenceImages_.find({guid, side});
+    if (it == fenceImages_.end()) {
         if (!coveringPictures_) {
             coveringPictures_.emplace(coveringThumbnailsFile_);
         }
         std::optional<ts2::tga::Pixels> picture;
-        if (const auto image = coveringPictures_->fencePicture(guid, kMaxPictureSide)) {
+        const auto image = archIds_.contains(guid) ? coveringPictures_->fenceArchPicture(guid, kMaxPictureSide)
+                                                   : coveringPictures_->fencePicture(guid, kMaxPictureSide);
+        if (image) {
             picture = fitted(*image, side, side);
         }
-        it = halfWallImages_.emplace(std::pair{guid, side}, std::move(picture)).first;
+        it = fenceImages_.emplace(std::pair{guid, side}, std::move(picture)).first;
     }
     return it->second ? &*it->second : nullptr;
 }
 
 void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
-    constexpr std::uint32_t kPictureSide = 40, kDescriptionPictureSide = 117;
+    constexpr std::uint32_t kPictureSide = 40;
     // The shown cells' pictures are read within one frame where they can be, then time left reads ahead
     // so other pages open ready.
     constexpr auto kShownBudget = std::chrono::milliseconds(12), kAheadBudget = std::chrono::milliseconds(2);
     auto& code = life.simulation().code();
     // An item picked on opening a Build mode category goes into the hand without its description.
     if (const auto first = grid.takeFirstPicked()) {
-        bought_ = *first;
-        boughtFrom_ = &grid;
+        // The first staircase of the Stairs list picks the stairs tool, as a click on it does.
+        if (const auto staircase = staircases_.find(*first); staircase != staircases_.end()) {
+            staircaseChosen_ = staircase->second;
+            staircasePicked_ = true;
+        } else {
+            bought_ = *first;
+            boughtFrom_ = &grid;
+        }
     }
     // A clicked item's description: its catalog name and text (catalog strings 0 and 1) and price.
     if (const auto chosen = grid.takeChosen()) {
-        // Build mode's catalog buys its doors, windows and other objects as Buy mode's does.
-        bought_ = *chosen;
-        boughtFrom_ = &grid;
-        if (const auto fireplace = fireplaces_.find(*chosen); fireplace != fireplaces_.end() && code.objectType(*chosen) != nullptr) {
+        // Build mode's catalog buys its doors, windows and other objects as Buy mode's does. A
+        // staircase is built by its own tool.
+        if (const auto staircase = staircases_.find(*chosen); staircase != staircases_.end()) {
+            staircaseChosen_ = staircase->second;
+            staircasePicked_ = true;
+        } else {
+            bought_ = *chosen;
+            boughtFrom_ = &grid;
+        }
+        if (const auto fireplace = scriptedItems_.find(*chosen); fireplace != scriptedItems_.end() && code.objectType(*chosen) != nullptr) {
             // A fireplace shows the texts of its catalog script, not its mantle's own.
             const auto& text = fireplace->second;
             described_[&grid] = *chosen;
@@ -1661,7 +1985,7 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
             described_[&grid] = *chosen;
             grid.showDescription({code.catalogString(type->group, set, 0).value_or(""), fundsText(type->definition.field(ts2::objd::field::kPrice)),
                                   code.catalogString(type->group, set, 1).value_or(""), catalogRatings(type->definition),
-                                  objectPicture(life, *chosen, kDescriptionPictureSide), colourStrips(life, *chosen, &grid == boughtFrom_)});
+                                  objectPicture(life, *chosen, kDescriptionPictureSide), colourStrips(life, *chosen, &grid == boughtFrom_), true});
         }
     }
     // With two strips, the description picture shows the colours picked in both.
@@ -1701,7 +2025,7 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
         }
     }
     // A drawn picture of the item described takes the place of the one it opened with.
-    if (const auto shown = described_.find(&grid); shown != described_.end() && drawnNow_.contains(shown->second) && !fireplaces_.contains(shown->second)) {
+    if (const auto shown = described_.find(&grid); shown != described_.end() && drawnNow_.contains(shown->second) && !scriptedItems_.contains(shown->second)) {
         grid.showDescriptionPicture(objectPicture(life, shown->second, kDescriptionPictureSide));
     }
     for (const std::uint32_t guid : drawnNow_) {
@@ -1710,7 +2034,7 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
     const auto start = std::chrono::steady_clock::now();
     const auto read = [&](std::uint32_t guid) { return objectPictures_.contains({guid, kPictureSide << 16 | kPictureSide, 0}); };
     grid.showPictures([&](std::uint32_t guid) -> const ts2::tga::Pixels* {
-        if (const auto fireplace = fireplaces_.find(guid); fireplace != fireplaces_.end() && fireplace->second.picture) {
+        if (const auto fireplace = scriptedItems_.find(guid); fireplace != scriptedItems_.end() && fireplace->second.picture) {
             return &*fireplace->second.picture;
         }
         if (!read(guid) && std::chrono::steady_clock::now() - start > kShownBudget) {
@@ -1864,11 +2188,38 @@ void LotUi::eyedropCovering(const ts2::content::Covering& covering) {
 
 void LotUi::eyedropItem(std::uint32_t guid, bool build) {
     // Fireplaces have no build type but are listed in Build mode.
-    const Mode mode = build || fireplaces_.contains(guid) ? Mode::Build : Mode::Buy;
+    const Mode mode = build || scriptedItems_.contains(guid) ? Mode::Build : Mode::Buy;
     if (mode_ != mode) {
         setMode(mode);
     }
     eyedropShown_ = guid;
+}
+
+void LotUi::eyedropFence(std::uint32_t guid) {
+    if (mode_ != Mode::Build) {
+        setMode(Mode::Build);
+    }
+    fenceEyedropped_ = guid;
+}
+
+std::string LotUi::fenceName(std::uint32_t guid) const {
+    for (const auto* list : {&fences_, &halfWalls_}) {
+        for (const auto& f : *list) {
+            if (f.guid == guid) {
+                return f.name;
+            }
+        }
+    }
+    return {};
+}
+
+void LotUi::eyedropStaircase(std::int32_t id, std::uint32_t topStep) {
+    if (mode_ != Mode::Build) {
+        setMode(Mode::Build);
+    }
+    staircaseChosen_ = id;
+    eyedropShown_ = topStep;
+    eyedropStaircase_ = true;
 }
 
 const ts2::content::Covering* LotUi::covering(const std::string& pattern, ts2::content::CoveringKind kind) const {
@@ -1906,7 +2257,7 @@ std::vector<ts2::content::RecolourChoice> LotUi::boughtColours() {
 std::vector<CatalogGrid::Strip> LotUi::colourStrips(LotLife& life, std::uint32_t guid, bool forBuying) {
     constexpr std::uint16_t kModelNames = 0x85;
     constexpr std::size_t kModelIndexLow = 0x48, kModelIndexHigh = 0x49;
-    constexpr std::uint32_t kSwatchSide = 44, kDescriptionPictureSide = 117;
+    constexpr std::uint32_t kSwatchSide = 44;
     auto& code = life.simulation().code();
     const auto* type = code.objectType(guid);
     if (type == nullptr) {
@@ -2160,6 +2511,9 @@ std::vector<RelationshipsPanel::Person> LotUi::panelRelationships(LotLife& life,
         // before them are not done yet), then by lifetime.
         p.sortGroup = r.onLot ? 0 : 1;
         p.picture = targetPicture(relationshipPictures_, life, r.neighbor);
+        if (const auto name = life.neighborName(r.neighbor)) {
+            p.name = app::fullName(name->first, name->last);
+        }
         out.push_back(std::move(p));
     }
     return out;

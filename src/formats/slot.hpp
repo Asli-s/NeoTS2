@@ -31,9 +31,9 @@ struct Entry {
     std::int32_t facing = -2;      // 0-7 a direction, while -1, -2 (default) and -3 are special
     float step = 1.0f;
 
-    // Container slots only, meanings unknown.
-    std::int32_t containerValue = 0;  // 0, 10 or 100
-    std::int32_t containerKind = 0;   // 3 to 13
+    // Container slots only.
+    std::int32_t containerValue = 0;  // 0, 10 or 100, meaning unknown
+    std::int32_t containerKind = 0;   // the slot's height kind, 0 to 13 (see containerKindHeights)
 
     std::uint32_t objectFlags = 0;  // 0x20000 or 0
     // The entry of the type's "Model - Bones" string table naming where the slot sits in its model,
@@ -56,5 +56,14 @@ struct Slots {
 };
 
 Slots parse(std::span<const std::uint8_t> data);
+
+// What the game makes of a container slot as it loads it: kind 0 becomes 1 on the floor (z 0) and 5
+// above it, and kinds 1 to 4 and 8 sit at their kind's height (1 at 0, 2 at 2.5, 3 and 8 at 4.15, 4
+// at 5.15 tiles).
+void settleContainerSlot(Entry& entry);
+
+// The allowed-height bits (object data 4) a container slot of `kind` takes: bit kind - 1, every bit
+// for kind 13, none for kind 0 or a kind past 32.
+std::uint32_t containerKindHeights(std::int32_t kind);
 
 } // namespace ts2::slot

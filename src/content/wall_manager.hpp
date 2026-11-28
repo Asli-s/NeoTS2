@@ -148,9 +148,10 @@ public:
                 const WallBounds& bounds, const BuildScripts& scripts);
     ~WallManager();
 
-    // `style` is a wall style or a half wall's GUID, and the patterns are names, empty for none. False
-    // with no lot tile on either side, or for fences, arches, stage sides and invisible light blockers,
-    // which are not done yet.
+    // `style` is a wall style, a fence or half wall's GUID or a fence arch's id, and the patterns are
+    // names, empty for none. A fence takes no patterns and an arch stands in its own graph (19) with
+    // its own layer (see setArches). False with no lot tile on either side, or for stage sides and
+    // invisible light blockers, which are not done yet.
     bool add(std::uint32_t style, const std::string& left, const std::string& right, const WallSegment& segment);
     // Either way round.
     bool has(const WallSegment& segment) const;
@@ -166,6 +167,9 @@ public:
     bool archOn(const WallSegment& segment) const;
     // Whether a wall that divides rooms (wall graph 5) stands on the segment, either way round.
     bool dividesOn(const WallSegment& segment) const;
+    // Whether a half wall stands on the segment, either way round: in the plain half walls' graph (25),
+    // or in the graph (31) of those with both ends beside a stage.
+    bool halfWallOn(const WallSegment& segment, bool besideStage) const;
     std::vector<WallSegment> archesAt(float x, float y, std::int32_t level) const;
     // The section the way round it was added, its style and its pattern names, enough to undo taking it out.
     struct Kept {
@@ -180,6 +184,20 @@ public:
     bool setSidePattern(const WallSegment& segment, const std::string& name);
     // Either way round. False when there is none.
     bool remove(const WallSegment& segment);
+    // The fence arches' layer (wall layer 0x12, by the ids of wall graph 19), which arches need first.
+    void setArches(std::vector<walllayer::Entry>* coverings) { archCoverings_ = coverings; }
+    // A stage's sides (wall style 301) stand in their own graph (28) and in the rooms' (5), with their
+    // own coverings and pattern map, which this needs first. Adding one with patterns for its two sides
+    // is false with a side off the lot or one already there. Taking one out has no checks, keeps the
+    // rooms' section where a drawn wall or half wall still stands on it, and returns its patterns as
+    // `left` and `right` were given.
+    void setStageSides(std::vector<walllayer::Entry>* coverings, std::map<std::uint16_t, stringmap::Entry>* patterns) {
+        stageCoverings_ = coverings;
+        stagePatterns_ = patterns;
+    }
+    bool stageSideOn(const WallSegment& segment) const;
+    bool addStageSide(const WallSegment& segment, const std::string& left, const std::string& right);
+    std::optional<Kept> removeStageSide(const WallSegment& segment);
     // Writes the layers back to the saved graphs.
     void save();
     // postSpacing (posttilespacing) puts a post at every so many corners along a run, 0 for none between
@@ -189,6 +207,7 @@ public:
         int postSpacing = 0;
         float height = 0;  // the tallest fence at a corner gives its post
         bool bearsLoad = false;  // XFNC bearsload, which also keeps the ground under it level
+        bool greenhouse = false;  // XFNC isgreenhouse: the only fences that hold up the storey above
     };
     // Nullopt for a style that is not a fence or half wall.
     void setFences(std::function<std::optional<Fence>(std::uint32_t style)> fenceOf) { fenceOf_ = std::move(fenceOf); }
@@ -204,9 +223,9 @@ public:
     struct PostChanges {
         std::vector<fencepostlayer::Post> added, replaced;
     };
-    // Posts for a run of `count` fence sections from (ax, ay) to (bx, by): at its ends, at corners that
-    // need one and at every post spacing'th corner. Only corners `built` accepts get one, and a post
-    // already there is refreshed.
+    // Posts for a run of `count` fence or arch sections from (ax, ay) to (bx, by): at its ends, at
+    // corners that need one and at every post spacing'th corner, every corner for an arch. Only corners
+    // `built` accepts get one, and a post already there is refreshed.
     PostChanges addRunPosts(std::uint32_t style, float ax, float ay, float bx, float by, std::int32_t level, int count,
                             const std::function<bool(float x, float y)>& built);
     // A fence corner's post changes to postStyleAt when that is another fence's. Returns the post as it
@@ -216,19 +235,27 @@ public:
     bool addPost(const fencepostlayer::Post& post);
     bool removePost(float x, float y, std::int32_t level);
     std::optional<fencepostlayer::Post> postAt(float x, float y, std::int32_t level) const;
-    // The first of the tallest fences round the corner. None with no fence, or with an arch, whose post
-    // is not known yet.
+    // With an arch at the corner, the first arch's style. Else the first of the tallest fences round the
+    // corner, none with no fence.
     std::optional<std::uint32_t> postStyleAt(float x, float y, std::int32_t level) const;
 
 private:
     struct Layers;
     std::uint32_t styleOf(const WallSegment& segment) const;
+    // Which layers a section of `style` goes in, as a wall style's settings: none for a style this
+    // can't add or take out.
+    std::optional<WallStyle> layersOf(std::uint32_t style) const;
+    bool addArch(std::uint32_t style, const WallSegment& segment);
+    bool removeArch(const WallSegment& segment);
     std::int32_t roomByPoint(const WallSegment& segment, int kind) const;
     bool cornerOnStage(float x, float y, std::int32_t level) const;
     std::size_t halfWallLayer(const WallSegment& segment) const;
     void addPattern(const std::string& name);
     std::uint16_t patternId(const std::string& name) const;
     void releasePattern(std::uint16_t id);
+    static void addPatternTo(std::map<std::uint16_t, stringmap::Entry>& patterns, const std::string& name);
+    static std::uint16_t patternIdIn(const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::string& name);
+    static void releasePatternIn(std::map<std::uint16_t, stringmap::Entry>& patterns, std::uint16_t id);
 
     std::map<std::uint32_t, wallgraph::WallGraph>& graphs_;
     std::vector<walllayer::Entry>& coverings_;
@@ -240,6 +267,9 @@ private:
     std::int32_t firstLevel_ = 0;
     std::function<std::optional<Fence>(std::uint32_t)> fenceOf_;
     std::vector<fencepostlayer::Post>* posts_ = nullptr;
+    std::vector<walllayer::Entry>* stageCoverings_ = nullptr;  // wall layer 0x1D, by the ids of wall graph 28
+    std::vector<walllayer::Entry>* archCoverings_ = nullptr;   // wall layer 0x12, by the ids of wall graph 19
+    std::map<std::uint16_t, stringmap::Entry>* stagePatterns_ = nullptr;  // pattern map 0x1E
 };
 
 } // namespace ts2::content

@@ -48,15 +48,22 @@ std::optional<std::vector<std::uint8_t>> buildRecord(const dbpf::StoredResource&
             return wallgraph::write(graph->second);
         }
         // One the wall manager keeps but the lot couldn't read: the others would no longer match it.
-        // The stages' sides are read on their own and not edited yet, so they stay as loaded.
-        if (key.instance != kStageWallGraphInstance &&
-            std::ranges::find(kWallLayerInstances, key.instance) != std::end(kWallLayerInstances)) {
+        if (std::ranges::find(kWallLayerInstances, key.instance) != std::end(kWallLayerInstances)) {
             throw std::runtime_error("wall graph " + std::to_string(key.instance) + " wasn't read");
         }
         return std::nullopt;
     }
     if (key.type == types::kWallLayer && key.instance == kWallCoveringLayerInstance) {
         return walllayer::write(lot.savedWallCoverings);
+    }
+    if (key.type == types::kWallLayer && key.instance == kStageWallLayerInstance) {
+        return walllayer::write(lot.stageWallCoverings);
+    }
+    if (key.type == types::kWallLayer && key.instance == kArchWallLayerInstance) {
+        return walllayer::write(lot.archCoverings);
+    }
+    if (key.type == types::kPatternMap && key.instance == kStageWallPatternMapInstance) {
+        return stringmap::write(lot.stageWallPatterns);
     }
     if (key.type == types::kPatternMap && key.instance == kWallPatternMapInstance) {
         return stringmap::write(lot.wallPatterns);
@@ -92,13 +99,34 @@ int putBuildRecords(dbpf::PackageImage& package, const Lot& lot) {
         diag::warning(std::string("save: the lot's build data is kept as it was loaded: ") + ex.what());
         return 0;
     }
-    // Wall graphs the lot holds that the package doesn't (the layers a shipped lot lacks) go after the others.
-    std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> added;
+    // Wall graphs the lot holds that the package doesn't (the layers a shipped lot lacks) go after the
+    // others, and with the stages' sides their coverings and pattern map, and with the arches theirs,
+    // which every lot the game saves has.
+    std::vector<std::pair<dbpf::ResourceKey, std::vector<std::uint8_t>>> added;
+    const auto missing = [&](const dbpf::ResourceKey& key) {
+        return std::ranges::none_of(package.resources, [&](const dbpf::StoredResource& r) { return r.key == key; });
+    };
     try {
         for (const auto& [instance, graph] : lot.wallLayers) {
             const dbpf::ResourceKey key{types::kWallGraph, kLocalGroup, instance, 0};
-            if (std::ranges::none_of(package.resources, [&](const dbpf::StoredResource& r) { return r.key == key; })) {
-                added.emplace_back(instance, wallgraph::write(graph));
+            if (missing(key)) {
+                added.emplace_back(key, wallgraph::write(graph));
+            }
+        }
+        if (lot.wallLayers.contains(kArchWallGraphInstance)) {
+            const dbpf::ResourceKey arches{types::kWallLayer, kLocalGroup, kArchWallLayerInstance, 0};
+            if (missing(arches)) {
+                added.emplace_back(arches, walllayer::write(lot.archCoverings));
+            }
+        }
+        if (lot.wallLayers.contains(kStageWallGraphInstance)) {
+            const dbpf::ResourceKey coverings{types::kWallLayer, kLocalGroup, kStageWallLayerInstance, 0};
+            const dbpf::ResourceKey patterns{types::kPatternMap, kLocalGroup, kStageWallPatternMapInstance, 0};
+            if (missing(coverings)) {
+                added.emplace_back(coverings, walllayer::write(lot.stageWallCoverings));
+            }
+            if (missing(patterns)) {
+                added.emplace_back(patterns, stringmap::write(lot.stageWallPatterns));
             }
         }
     } catch (const std::exception& ex) {
@@ -108,8 +136,8 @@ int putBuildRecords(dbpf::PackageImage& package, const Lot& lot) {
     for (auto& [i, stored] : written) {
         package.resources[i] = std::move(stored);
     }
-    for (const auto& [instance, record] : added) {
-        package.resources.push_back(dbpf::storeResource({types::kWallGraph, kLocalGroup, instance, 0}, record));
+    for (const auto& [key, record] : added) {
+        package.resources.push_back(dbpf::storeResource(key, record));
         package.dataOrder.push_back(package.resources.size() - 1);
     }
     return static_cast<int>(written.size() + added.size());

@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ts2::ui {
@@ -88,6 +89,9 @@ public:
     void setImageMargin(int window, int margin);
     // The window's image repeats across it from its top left, as a script's "blttype=tiled" asks.
     void setTiled(int window, bool tiled);
+    // Inside a buffered window, the window takes the place of what was drawn under it before it,
+    // instead of blending over it.
+    void setCovers(int window, bool covers);
     // Multiplies the window's image by a colour (its alpha fades it).
     void setImageColor(int window, const std::array<float, 4>& color);
     // Textures added or changed since the last call (a window's own picture or text keeps its
@@ -134,6 +138,8 @@ public:
     void setPressHandler(std::function<void(int window)> handler) { onPress_ = std::move(handler); }
     // The texts of a window's children (a script's table of constants, written as captions).
     std::vector<std::string> childTexts(int window) const;
+    // The whole number a table of constants (childTexts) gives `name` ("kName=value"), else `fallback`.
+    static int constantOf(const std::vector<std::string>& lines, std::string_view name, int fallback);
     int width(int window) const;
     int height(int window) const;
     // The size of the window's image (0 x 0 for none).
@@ -214,6 +220,8 @@ private:
         bool keyed = false;
         // Drawn through a buffer its own size (winflag_pbuff), so nothing in it shows outside its area.
         bool buffered = false;
+        bool inBuffer = false;  // it or a window it is in is buffered
+        bool covers = false;    // see setCovers
         bool toggle = false;             // a toggle button (style=toggle): pressed frame only while checked
         bool autosize = false;           // a button sized to its caption (autosize)
         bool checkBox = false;           // a check box or radio button (style=checkbox, radiobtn or radiocheck)
@@ -314,7 +322,10 @@ private:
     bool inside(int window, int root) const;
     // Whether button `window` is `other` or in its group.
     bool sameButton(int window, int other) const;
-    void emit(int window, std::vector<Quad>& out) const;
+    static constexpr std::size_t kNoBuffer = static_cast<std::size_t>(-1);
+    // `bufferStart` is where the quads of the buffered window it is in begin, kNoBuffer outside one.
+    void emit(int window, std::vector<Quad>& out, std::size_t bufferStart = kNoBuffer) const;
+    static void cutOut(std::vector<Quad>& quads, std::size_t start, float x0, float y0, float x1, float y1);
     static void clip(std::vector<Quad>& quads, std::size_t start, float x0, float y0, float x1, float y1);
 
     content::UiData& data_;

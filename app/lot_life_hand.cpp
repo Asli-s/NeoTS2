@@ -3,6 +3,7 @@
 #include "lot_life.hpp"
 
 #include "formats/objd.hpp"
+#include "scene/lot_parts.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/snap.hpp"
 
@@ -14,11 +15,7 @@ namespace app {
 
 namespace {
 
-constexpr std::size_t kDirectionField = 1, kContainerField = 2;
-
-} // namespace
-
-namespace {
+constexpr std::size_t kDirectionField = 1, kContainerField = 2, kSlotField = 3;
 
 // Whether `o` is in use: its use count (object data 0x3E) is above 0, or bit 0x20 of its data 8 is set.
 bool inUse(const ts2::sim::SimObject& o) {
@@ -54,8 +51,16 @@ std::optional<LotLife::HandRefusal> LotLife::handRefusal(std::uint32_t object) {
     constexpr int kCantMove = 0x26, kInUse = 0x27, kSimInSlots = 0x39, kSlotsInUse = 0x3A;
     const std::uint32_t lead = handLead(object);
     const auto* o = lotObject(lead);
-    if (o == nullptr || o->removed || o->isPerson() || o->x == ts2::sim::kOffLot || o->data[kContainerField] > 0) {
+    if (o == nullptr || o->removed || o->isPerson() || o->x == ts2::sim::kOffLot) {
         return HandRefusal{};
+    }
+    // What sits in another object's slot can be lifted from there. Whether one a Sim holds can is not
+    // known yet, so it can't.
+    if (o->data[kContainerField] > 0) {
+        const auto* container = sim_->world().find(o->data[kContainerField]);
+        if (container == nullptr || container->isPerson()) {
+            return HandRefusal{};
+        }
     }
     if (o->definition.isMultiTileMaster()) {
         return HandRefusal{};
@@ -154,7 +159,6 @@ std::optional<std::array<float, 3>> LotLife::handScenePoint(std::uint32_t object
 }
 
 void LotLife::setHandRefused(std::uint32_t object) {
-    handRefused_ = object;
     handRefusedParts_.clear();
     if (object != 0) {
         for (const std::int16_t id : handGroup(object)) {
@@ -168,7 +172,12 @@ std::optional<LotLife::HandSpot> LotLife::handSpotOf(std::uint32_t object) {
     if (o == nullptr || o->x == ts2::sim::kOffLot) {
         return std::nullopt;
     }
-    return HandSpot{static_cast<float>(o->x) / 65536.0f, static_cast<float>(o->y) / 65536.0f, o->level, o->data[kDirectionField]};
+    HandSpot spot{static_cast<float>(o->x) / 65536.0f, static_cast<float>(o->y) / 65536.0f, o->level, o->data[kDirectionField]};
+    if (o->data[kContainerField] > 0) {
+        spot.container = o->data[kContainerField];
+        spot.slot = o->data[kSlotField];
+    }
+    return spot;
 }
 
 // The game snaps the hand to the middle of the tile under the cursor.
@@ -180,12 +189,19 @@ LotLife::HandSpot LotLife::handSpotAt(const std::array<float, 3>& scenePoint, in
     return {std::floor(x) + 0.5f, std::floor(y) + 0.5f, storey, facing};
 }
 
-std::optional<ts2::sim::LotSimulation::PlaceRefusal> LotLife::handPlaceRefusal(std::uint32_t object, const HandSpot& spot) {
+std::optional<ts2::sim::LotSimulation::PlaceRefusal> LotLife::handPlaceRefusal(std::uint32_t object, const HandSpot& spot, bool fencesAllowed) {
     const auto* o = lotObject(object);
     if (o == nullptr) {
         return ts2::sim::LotSimulation::PlaceRefusal{0, spot.x, spot.y, spot.storey};
     }
-    return sim_->groupRefusal(*o, spot.x, spot.y, spot.storey, spot.facing);
+    // The game's hand tests the lot's locked tiles before the placement test.
+    constexpr float kFixed = 65536.0f;
+    const ts2::sim::SnapTarget at{static_cast<std::int32_t>(std::lround(spot.x * kFixed)), static_cast<std::int32_t>(std::lround(spot.y * kFixed)),
+                                  spot.storey, spot.facing};
+    if (const auto code = ts2::sim::lockedTileRefusal(sim_->world(), *o, at)) {
+        return ts2::sim::LotSimulation::PlaceRefusal{*code, spot.x, spot.y, spot.storey};
+    }
+    return sim_->groupRefusal(*o, spot.x, spot.y, spot.storey, spot.facing, fencesAllowed);
 }
 
 std::uint32_t LotLife::handPutDownSound(std::uint32_t object) {
@@ -219,10 +235,177 @@ void LotLife::handMove(std::uint32_t object, const HandSpot& spot) {
     if (o == nullptr) {
         return;
     }
+    auto& world = sim_->world();
+    if (spot.container > 0) {
+        if (auto* container = world.find(spot.container)) {
+            ts2::sim::putInSlot(world, sim_->code(), *o, *container, spot.slot);
+        }
+        return;
+    }
+    ts2::sim::takeOutOfSlot(world, *o);
     constexpr float kFixed = 65536.0f;
-    ts2::sim::snapTo(sim_->world(), *o,
+    ts2::sim::snapTo(world, *o,
                      ts2::sim::SnapTarget{static_cast<std::int32_t>(std::lround(spot.x * kFixed)), static_cast<std::int32_t>(std::lround(spot.y * kFixed)),
                                           spot.storey, spot.facing, false, false});
+}
+
+void LotLife::handUserPlacement(std::uint32_t object) {
+    constexpr std::uint16_t kUserPlacement = 11;  // OBJf entry
+    if (lotObject(object) != nullptr) {
+        sim_->runObjectFunction(static_cast<std::int16_t>(handLead(object)), kUserPlacement);
+    }
+}
+
+void LotLife::handPlacement(std::uint32_t object) {
+    if (handGroup(object).size() == 1) {
+        sim_->runPlacement(static_cast<std::int16_t>(object));
+    }
+}
+
+void LotLife::handPickup(std::uint32_t object) {
+    constexpr std::uint16_t kPickup = 10;  // OBJf entry
+    if (handGroup(object).size() == 1) {
+        sim_->runObjectFunction(static_cast<std::int16_t>(object), kPickup);
+    }
+}
+
+// An object leaving a slot leaves it, and its container runs Placement after.
+void LotLife::handLeave(std::uint32_t object, bool turned) {
+    if (turned) {
+        handPlacement(object);
+    }
+    handPickup(object);
+    auto* o = lotObject(object);
+    const std::int16_t container = o != nullptr ? o->data[kContainerField] : 0;
+    if (container > 0) {
+        ts2::sim::takeOutOfSlot(sim_->world(), *o);
+        sim_->runPlacement(container);
+    }
+}
+
+// Into a slot, the container runs Placement after the object.
+void LotLife::handPut(std::uint32_t object, const HandSpot& spot) {
+    handLeave(object, true);
+    handMove(object, spot);
+    handPlacement(object);
+    if (spot.container > 0) {
+        sim_->runPlacement(spot.container);
+    }
+    if (handGroup(object).size() == 1) {
+        handUserPlacement(object);
+    }
+}
+
+std::optional<LotLife::HandSpot> LotLife::handSlotAt(std::uint32_t object, const HandSpot& spot) {
+    constexpr std::size_t kHeightsField = 4, kSlotFlagsField = 0x62;
+    constexpr std::int16_t kSlotRedirection = 0x04;
+    constexpr std::size_t kSlotPartField = 0x1F;  // OBJD field
+    const auto* held = lotObject(object);
+    const auto forget = [&] {
+        handSlotMemory_ = {};
+        return std::nullopt;
+    };
+    if (held == nullptr) {
+        return forget();
+    }
+    auto& world = sim_->world();
+    const auto group = handGroup(object);
+    const ts2::sim::Tile tile{static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::floor(spot.x)), 0, 255)),
+                              static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::floor(spot.y)), 0, 255)),
+                              static_cast<std::uint8_t>(std::clamp(spot.storey, 0, 255))};
+    const auto mask = static_cast<std::uint16_t>(held->data[kHeightsField]);
+    for (const std::int16_t id : world.idsIncludingRemoved([&](const ts2::sim::SimObject& o) {
+             return !o.removed && !o.isPerson() && o.tile == tile && std::find(group.begin(), group.end(), o.id) == group.end();
+         })) {
+        const auto* on = world.find(id);
+        if (on == nullptr) {
+            continue;
+        }
+        // The slot search starts from the redirection's first slot.
+        std::uint32_t start = 0;
+        if ((on->data[kSlotFlagsField] & kSlotRedirection) != 0) {
+            if (const auto to = sim_->slotRedirection(on->id, held->id, handSlotMemory_.slot, handSlotMemory_.container)) {
+                if (const auto* r = world.find(to->object)) {
+                    on = r;
+                }
+                start = static_cast<std::uint32_t>(static_cast<std::int32_t>(to->first));
+            }
+        }
+        // A multi-tile part may hand its slots to another part of its object.
+        const ts2::sim::SimObject* container = on;
+        if (const auto part = static_cast<std::int16_t>(on->definition.field(kSlotPartField)); part > 0) {
+            for (const std::int16_t other : handGroup(static_cast<std::uint32_t>(on->id))) {
+                const auto* p = world.find(other);
+                if (p != nullptr && static_cast<std::int16_t>(p->definition.field(kSlotPartField)) == -part) {
+                    container = p;
+                    break;
+                }
+            }
+        }
+        const auto* type = sim_->code().objectType(container->definition.guid());
+        const std::size_t count = type != nullptr ? std::min(container->slots.size(), type->containerSlotEntries.size()) : 0;
+        if (count == 0) {
+            continue;
+        }
+        const auto fits = [&](std::size_t i) {
+            const std::int16_t in = container->slots[i];
+            return (ts2::slot::containerKindHeights(type->containerSlotEntries[i].containerKind) & mask) != 0 && (in == 0 || in == held->id);
+        };
+        // The first fitting slot, then from there on past the start, as the game's search goes: past
+        // the start nothing fitting after it finds none.
+        std::size_t i = 0;
+        while (i < count && !fits(i)) {
+            ++i;
+        }
+        const std::size_t from = start % count;
+        std::size_t at = i;
+        if (from > 0) {
+            at = i % count + from;
+            while (at < from + count && !fits(at % count)) {
+                ++at;
+            }
+        }
+        if (at >= from + count) {
+            continue;
+        }
+        // The slot found is the one tested, and a refusal sends the hand to the floor.
+        const auto slot = static_cast<std::int16_t>(at % count);
+        if (!sim_->takesInSlot(held->id, container->id, slot)) {
+            return forget();
+        }
+        handSlotMemory_ = {slot, container->id};
+        return HandSpot{static_cast<float>(container->x) / 65536.0f, static_cast<float>(container->y) / 65536.0f, container->level,
+                        container->data[kDirectionField], container->id, slot};
+    }
+    return forget();
+}
+
+void LotLife::handSettle(std::uint32_t object) {
+    handPlacement(object);
+    if (handGroup(object).size() == 1) {
+        handUserPlacement(object);
+    }
+}
+
+bool LotLife::handUserPlacementWhileCarried(std::uint32_t object) {
+    constexpr std::size_t kFlags2Field = 0x28;
+    constexpr std::int16_t kCarriedUserPlacement = 0x200;
+    const auto* lead = lotObject(handLead(object));
+    return lead != nullptr && (lead->data[kFlags2Field] & kCarriedUserPlacement) != 0;
+}
+
+void LotLife::handUserPickup(std::uint32_t object) {
+    constexpr std::uint16_t kUserPickup = 12;  // OBJf entry
+    for (const std::int16_t piece : handGroup(handLead(object))) {
+        sim_->runObjectFunction(piece, kUserPickup);
+    }
+}
+
+void LotLife::handUserDelete(std::uint32_t object) {
+    constexpr std::uint16_t kUserDelete = 50;  // OBJf entry
+    for (const std::int16_t piece : handGroup(handLead(object))) {
+        sim_->runObjectFunction(piece, kUserDelete);
+    }
 }
 
 // An object sells for its value: object data 0x29, or data 0x69 while bit 0x01 of data 0x6A is set,
@@ -314,6 +497,48 @@ bool LotLife::handRestore(std::uint32_t object, std::int32_t fundsChange) {
     handKeptWith_.erase(kept);
     ts2::sim::setFunds(sim_->globals(), std::int64_t{funds()} + fundsChange);
     return true;
+}
+
+void LotLife::stretchPosts(ts2::scene::Scene& scene) {
+    // A post waits until its object is drawn.
+    std::vector<std::uint32_t> waiting;
+    for (const std::uint32_t object : std::exchange(postsToStretch_, {})) {
+        const auto* o = sim_->world().find(static_cast<std::int16_t>(object));
+        const auto placed = std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(), [&](const auto& p) { return p.object == object; });
+        if (o == nullptr || o->removed || !o->tile) {
+            continue;
+        }
+        if (placed == scene.placedObjects.end() || !scene.floorHeight) {
+            waiting.push_back(object);
+            continue;
+        }
+        const auto rig = placed->model.empty() ? nullptr : objectMaterials_.objectRig(placed->model, {});
+        const int node = rig ? rig->find("post_trans") : -1;
+        if (node < 0) {
+            continue;
+        }
+        // The post's top goes to the storey above's floor at the object's spot, blended inside its
+        // tile, and 0.15 lower for an object of category 8 (object data 0x3B). The simulation's x and
+        // y are the lot frame's y and x.
+        constexpr double kUnit = 65536;
+        constexpr std::int16_t kCategoryLower = 8;
+        constexpr float kLower = 0.15f;
+        const auto lx = static_cast<float>(o->y / kUnit), ly = static_cast<float>(o->x / kUnit);
+        const int storey = o->tile->level;
+        const float top = scene.floorHeight(storey + 1, lx, ly) - scene.floorHeight(storey, lx, ly) - (o->data[0x3B] == kCategoryLower ? kLower : 0.0f);
+        const auto& rest = rig->nodes[static_cast<std::size_t>(node)];
+        placed->savedJoints = {{"post_trans", {rest.translation[0], rest.translation[1], top}, rest.rotation}};
+        const int mesh = objectMaterials_.posedModel(placed->model, placed->overrides, placed->savedJoints, scene);
+        if (placed->instance >= scene.instances.size()) {
+            continue;
+        }
+        auto& instance = scene.instances[placed->instance];
+        if (mesh >= 0 && instance.mesh != mesh) {
+            instance.mesh = mesh;
+            changedInstances_.push_back(placed->instance);
+        }
+    }
+    postsToStretch_ = std::move(waiting);
 }
 
 std::optional<std::uint32_t> LotLife::handCreate(std::uint32_t guid) {
@@ -616,6 +841,104 @@ std::vector<ts2::content::RecolourChoice> LotLife::eyedropColours(std::uint32_t 
     return out;
 }
 
+std::optional<std::uint32_t> LotLife::addStairPiece(const StairPiece& piece) {
+    constexpr std::size_t kWallFlagsField = 0x0D, kValueField = 0x29;
+    const auto id = handCreate(piece.guid);
+    auto* object = id ? lotObject(*id) : nullptr;
+    if (object == nullptr) {
+        return std::nullopt;
+    }
+    // The game sets the flags before the piece's init script, which may add its own (a placeholder
+    // adds 0x400), so they are added to what init left.
+    if (piece.wallFlags) {
+        object->data[kWallFlagsField] = static_cast<std::int16_t>(object->data[kWallFlagsField] | *piece.wallFlags);
+    }
+    object->data[kValueField] = piece.price;
+    const HandSpot spot{piece.x, piece.y, piece.storey, piece.direction};
+    // BUGFIX: the original lets a fence or porch railing refuse a stair piece, so no staircase goes
+    // where a railing meets its run. Shipped lots have staircases in such spots, and they work. Here
+    // only walls refuse.
+    if (!handFits(*id, spot, true)) {
+        handDrop(*id);
+        return std::nullopt;
+    }
+    handMove(*id, spot);
+    for (const std::int16_t part : handGroup(*id)) {
+        if (auto* p = sim_->world().find(part)) {
+            p->stairHeight = piece.height;
+        }
+    }
+    return id;
+}
+
+bool LotLife::stairPieceBlocked(std::uint32_t guid, float x, float y, int storey, std::int16_t direction) {
+    auto& kept = stairTesters_[guid];
+    if (kept == 0 || lotObject(kept) == nullptr) {
+        const auto id = handCreate(guid);
+        if (!id) {
+            return false;
+        }
+        kept = *id;
+    }
+    const auto& inTheWay = sim_->world().objectInTheWay();
+    const auto* object = lotObject(kept);
+    return inTheWay && object != nullptr && inTheWay(*object, x, y, storey, direction);
+}
+
+void LotLife::dropStairTesters() {
+    for (const auto& [guid, id] : stairTesters_) {
+        if (lotObject(id) != nullptr) {
+            handDrop(id);
+        }
+    }
+    stairTesters_.clear();
+}
+
+void LotLife::finishStaircase(std::span<const std::uint32_t> pieces, std::span<const std::uint32_t> steps) {
+    // Each step knows the one above and below it (-1 at the ends) in object data and in attributes 0
+    // and 1, which the walking scripts follow.
+    constexpr std::size_t kNextDownField = 0x50, kNextUpField = 0x51, kUpAttribute = 0, kDownAttribute = 1;
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const std::int16_t up = i > 0 ? static_cast<std::int16_t>(steps[i - 1]) : -1;
+        const std::int16_t down = i + 1 < steps.size() ? static_cast<std::int16_t>(steps[i + 1]) : -1;
+        for (const std::int16_t part : handGroup(steps[i])) {
+            if (auto* p = sim_->world().find(part)) {
+                p->data[kNextUpField] = up;
+                p->data[kNextDownField] = down;
+                if (p->attributes.size() <= kDownAttribute) {
+                    p->attributes.resize(kDownAttribute + 1, 0);
+                }
+                p->attributes[kUpAttribute] = up;
+                p->attributes[kDownAttribute] = down;
+            }
+        }
+    }
+    // The staircase takes the first number the lot's staircase list has no entry for, and its entry
+    // lists the steps, then the other pieces in the order they were added.
+    auto& staircases = sim_->world().staircases;
+    std::int32_t number = 0;
+    while (staircases.contains(number)) {
+        ++number;
+    }
+    std::vector<std::int16_t> listed;
+    for (const std::uint32_t s : steps) {
+        listed.push_back(static_cast<std::int16_t>(s));
+    }
+    for (const std::uint32_t m : pieces) {
+        if (std::find(steps.begin(), steps.end(), m) == steps.end()) {
+            listed.push_back(static_cast<std::int16_t>(m));
+        }
+    }
+    staircases[number] = std::move(listed);
+    for (const std::uint32_t m : pieces) {
+        for (const std::int16_t part : handGroup(m)) {
+            if (auto* p = sim_->world().find(part)) {
+                p->staircase = number;
+            }
+        }
+    }
+}
+
 void LotLife::handDrop(std::uint32_t object) {
     for (const std::int16_t id : handGroup(object)) {
         if (auto* o = sim_->world().find(id)) {
@@ -701,6 +1024,324 @@ void LotLife::handFinishSales() {
     }
     handSold_.clear();
     handKeptWith_.clear();
+}
+
+namespace {
+
+float determinant(const ts2::scene::Transform& t) {
+    const auto& m = t.m;
+    return m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+}
+
+} // namespace
+
+// The platform tool's preview is a box in the game's material DeckFoundationPreviewPlaceable or
+// DeckFoundationPreviewNotPlaceable on its layer 9991: unlit, half see-through yellow-green or red,
+// writing depth, then the edges of its triangles in black. Each is a cube one unit across, stretched
+// to the box, made as the game makes it, so the same diagonal shows on its top.
+void LotLife::placeToolBox(ts2::scene::Scene& scene) {
+    if (!toolBoxesMade_) {
+        toolBoxesMade_ = true;
+        constexpr int kPreviewLayer = 9991;
+        constexpr std::array<std::array<float, 4>, 2> kColours{{{0.5f, 0.5f, 0.0f, 0.5f}, {1.0f, 0.0f, 0.0f, 0.5f}}};
+        constexpr std::array<const char*, 2> kNames{"DeckFoundationPreviewPlaceable", "DeckFoundationPreviewNotPlaceable"};
+        // Corner bit 1 is the far x, bit 2 the far y and bit 4 the top, in the lot's object axes. Each
+        // face's corners go counter-clockwise seen from outside, and a face is cut from its first
+        // corner to its third.
+        constexpr std::uint32_t kFaces[6][4] = {{1, 3, 7, 5}, {2, 0, 4, 6}, {3, 2, 6, 7}, {0, 1, 5, 4}, {4, 5, 7, 6}, {2, 3, 1, 0}};
+        // The object axes' x and y are the lot frame's y and x, which turns the box inside out unless
+        // the lot frame does too.
+        const bool keep = determinant(lotFrame_) < 0;
+        ts2::scene::Primitive cube;
+        for (const auto& face : kFaces) {
+            const auto first = static_cast<std::uint32_t>(cube.positions.size() / 3);
+            const auto corner = [](std::uint32_t c) {
+                return std::array<float, 3>{static_cast<float>(c & 1), static_cast<float>((c >> 1) & 1), static_cast<float>((c >> 2) & 1)};
+            };
+            const auto a = corner(face[0]), b = corner(face[1]), d = corner(face[3]);
+            const std::array<float, 3> u{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v{d[0] - a[0], d[1] - a[1], d[2] - a[2]};
+            const std::array<float, 3> normal{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+            for (const std::uint32_t c : face) {
+                const auto p = corner(c);
+                // Stored in the lot frame's order, the object axes' y first.
+                cube.positions.insert(cube.positions.end(), {p[1], p[0], p[2]});
+                cube.normals.insert(cube.normals.end(), {normal[1], normal[0], normal[2]});
+                cube.uvs.insert(cube.uvs.end(), {0.0f, 0.0f});
+            }
+            if (keep) {
+                cube.indices.insert(cube.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+            } else {
+                cube.indices.insert(cube.indices.end(), {first, first + 2, first + 1, first, first + 3, first + 2});
+            }
+        }
+        // In the game the lines on the box's sides lose the depth test to the sides themselves, so
+        // only their outer edges show, while the top's lines show whole and the bottom's not at all.
+        // Here the top's lines lie just in front of it and the others just behind their faces.
+        const auto edgesMaterial = [&](bool behind) {
+            ts2::scene::Material edges;
+            edges.name = behind ? "DeckFoundationPreviewHiddenEdges" : "DeckFoundationPreviewTopEdges";
+            edges.color = {0.0f, 0.0f, 0.0f, 1.0f};
+            edges.alpha = ts2::scene::AlphaMode::Blend;
+            edges.unlit = true;
+            edges.wireframe = true;
+            edges.wireframeBehind = behind;
+            edges.layer = kPreviewLayer;
+            scene.materials.push_back(std::move(edges));
+            return static_cast<int>(scene.materials.size()) - 1;
+        };
+        // Six indices a face, the top fifth.
+        constexpr std::ptrdiff_t kTopFirst = 4 * 6, kTopEnd = 5 * 6;
+        ts2::scene::Primitive top = cube, others = cube;
+        top.indices.assign(cube.indices.begin() + kTopFirst, cube.indices.begin() + kTopEnd);
+        top.material = edgesMaterial(false);
+        top.alphaSort = 1;
+        others.indices.assign(cube.indices.begin(), cube.indices.begin() + kTopFirst);
+        others.indices.insert(others.indices.end(), cube.indices.begin() + kTopEnd, cube.indices.end());
+        others.material = edgesMaterial(true);
+        others.alphaSort = 1;
+        for (std::size_t i = 0; i < 2; ++i) {
+            ts2::scene::Material material;
+            material.name = kNames[i];
+            material.color = kColours[i];
+            material.alpha = ts2::scene::AlphaMode::Blend;
+            material.unlit = true;
+            material.blendWritesDepth = true;
+            material.layer = kPreviewLayer;
+            scene.materials.push_back(std::move(material));
+            ts2::scene::Mesh mesh;
+            mesh.name = kNames[i];
+            // The box first, then its edges over it.
+            auto& fill = mesh.primitives.emplace_back(cube);
+            fill.material = static_cast<int>(scene.materials.size()) - 1;
+            fill.alphaSort = 0;
+            mesh.primitives.push_back(top);
+            mesh.primitives.push_back(others);
+            // The mouse goes through it.
+            mesh.pickRead = true;
+            scene.meshes.push_back(std::move(mesh));
+            ts2::scene::Instance instance;
+            instance.mesh = static_cast<int>(scene.meshes.size()) - 1;
+            instance.name = kNames[i];
+            instance.part = ts2::scene::Part::Object;
+            instance.transform.m.fill(0.0f);
+            toolBoxInstances_[i] = scene.instances.size();
+            scene.instances.push_back(std::move(instance));
+            // The renderer learns of a new instance only through the changed list, even while it is hidden,
+            // or every instance made after it is lost.
+            changedInstances_.push_back(toolBoxInstances_[i]);
+        }
+    }
+    for (std::size_t i = 0; i < 2; ++i) {
+        ts2::scene::Transform place;
+        place.m.fill(0.0f);
+        if (toolBox_ && toolBox_->placeable == (i == 0)) {
+            // The mesh is in the lot frame's order already, the object axes' y first. Its corner bits 1
+            // and 2 run along the base's two sides.
+            const auto& b = *toolBox_;
+            ts2::scene::Transform box;
+            box.m = {b.by, b.ay, 0, b.y0, b.bx, b.ax, 0, b.x0, 0, 0, b.z1 - b.z0, b.z0};
+            place = lotFrame_ * box;
+        }
+        auto& instance = scene.instances[toolBoxInstances_[i]];
+        if (instance.transform.m != place.m) {
+            instance.transform = place;
+            instance.level = scene.groundLevel + (toolBox_ ? toolBox_->storey : 1) - 1;
+            changedInstances_.push_back(toolBoxInstances_[i]);
+        }
+    }
+}
+
+// The tiles the platform tool lights, in the game's SolidColorMaterial: unlit green or red, over the
+// ground or floor they lie on. A tile with a floor is shaped as a floor tile is drawn, and one of bare
+// ground as the ground is drawn there, each a little above the floor's height so it shows over both.
+void LotLife::placeToolTiles(ts2::scene::Scene& scene) {
+    constexpr std::array<std::array<float, 4>, 2> kColours{{{0.0f, 1.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}}};
+    constexpr std::array<const char*, 2> kNames{"tileShaderMayLevel_0", "tileShaderMayNotLevel_0"};
+    if (toolTileMeshes_[0] < 0) {
+        for (std::size_t k = 0; k < 2; ++k) {
+            ts2::scene::Material material;
+            material.name = kNames[k];
+            material.color = kColours[k];
+            material.alpha = ts2::scene::AlphaMode::Blend;
+            material.unlit = true;
+            material.overSurface = true;
+            scene.materials.push_back(std::move(material));
+            ts2::scene::Primitive triangle;
+            triangle.material = static_cast<int>(scene.materials.size()) - 1;
+            triangle.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+            triangle.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+            triangle.uvs = {0, 0, 0, 0, 0, 0};
+            triangle.indices = {0, 1, 2};
+            ts2::scene::Mesh mesh;
+            mesh.name = kNames[k];
+            mesh.primitives.push_back(std::move(triangle));
+            mesh.pickRead = true;
+            scene.meshes.push_back(std::move(mesh));
+            toolTileMeshes_[k] = static_cast<int>(scene.meshes.size()) - 1;
+            ts2::scene::Instance instance;
+            instance.mesh = toolTileMeshes_[k];
+            instance.name = kNames[k];
+            instance.part = ts2::scene::Part::Object;
+            instance.transform.m.fill(0.0f);
+            toolTileInstances_[k] = scene.instances.size();
+            scene.instances.push_back(std::move(instance));
+            changedInstances_.push_back(toolTileInstances_[k]);
+        }
+    }
+    if (!toolTilesChanged_) {
+        return;
+    }
+    toolTilesChanged_ = false;
+    // The ground as drawn: its points, `steps` to a tile, in the lot frame.
+    const std::vector<float>* ground = nullptr;
+    std::uint32_t steps = 0, columns = 0, rows = 0;
+    if (const auto& g = scene.lotGround; g && !g->meshes.empty() && g->meshes.front() >= 0 &&
+                                         static_cast<std::size_t>(g->meshes.front()) < scene.meshes.size() && g->steps > 0) {
+        const auto& primitives = scene.meshes[static_cast<std::size_t>(g->meshes.front())].primitives;
+        if (!primitives.empty() && primitives.front().positions.size() >= static_cast<std::size_t>(g->columns) * g->rows * 3) {
+            ground = &primitives.front().positions;
+            steps = g->steps;
+            columns = g->columns;
+            rows = g->rows;
+        }
+    }
+    // The lot frame turned inside out turns the triangles' faces too.
+    const bool mirrored = determinant(lotFrame_) < 0;
+    // Green and red.
+    std::array<ts2::scene::Primitive, 2> lit;
+    ts2::scene::Primitive* into = &lit[0];
+    const auto triangle = [&](std::array<float, 3> a, std::array<float, 3> b, std::array<float, 3> c) {
+        auto& tiles = *into;
+        // Its face is the one seen from above.
+        const bool upward = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0;
+        if (upward == mirrored) {
+            std::swap(b, c);
+        }
+        const auto first = static_cast<std::uint32_t>(tiles.positions.size() / 3);
+        for (const auto& p : {a, b, c}) {
+            tiles.positions.insert(tiles.positions.end(), p.begin(), p.end());
+            tiles.normals.insert(tiles.normals.end(), {0.0f, 0.0f, 1.0f});
+            tiles.uvs.insert(tiles.uvs.end(), {0.0f, 0.0f});
+        }
+        tiles.indices.insert(tiles.indices.end(), {first, first + 1, first + 2});
+    };
+    // A floor tile: four triangles, each from one edge to the tile's centre, which stands at its
+    // corners' average height. The corners round its edge, by ToolTile's corner order, which takes the
+    // quarters in their order.
+    constexpr std::array<int, 4> kRound{0, 1, 3, 2};
+    // The quarter of a tile a point (u, v) inside it lies in, by the floor grid's order.
+    const auto quarterAt = [](float u, float v) {
+        if (u < v) {
+            return u + v < 1 ? 0 : 1;
+        }
+        return u + v > 1 ? 2 : 3;
+    };
+    for (const auto& tile : toolTiles_) {
+        into = &lit[toolTilesPlaceable_ && !tile.refused ? 0 : 1];
+        // The lot frame's x and y are the object axes' y and x.
+        const float lx = tile.y, ly = tile.x;
+        const auto i0 = static_cast<std::int64_t>(lx) * steps, j0 = static_cast<std::int64_t>(ly) * steps;
+        if (tile.bareGround && ground && lx >= 0 && ly >= 0 && i0 + steps < columns && j0 + steps < rows) {
+            const auto point = [&](std::int64_t i, std::int64_t j) {
+                const auto at = (static_cast<std::size_t>(i) * rows + static_cast<std::size_t>(j)) * 3;
+                return std::array<float, 3>{(*ground)[at], (*ground)[at + 1], (*ground)[at + 2] + ts2::scene::kFloorLift};
+            };
+            // Each cell as the ground's: two triangles meeting on its rising diagonal. Lighting only some
+            // quarters, a cell is cut into four from the middle of that diagonal, which keeps every piece
+            // on the ground, and each piece goes with the quarter its middle lies in.
+            const bool whole = tile.quarters == 0x0F;
+            for (std::int64_t i = i0; i < i0 + steps; ++i) {
+                for (std::int64_t j = j0; j < j0 + steps; ++j) {
+                    if (whole) {
+                        triangle(point(i, j), point(i + 1, j), point(i + 1, j + 1));
+                        triangle(point(i, j), point(i + 1, j + 1), point(i, j + 1));
+                        continue;
+                    }
+                    const auto a = point(i, j), b = point(i + 1, j), c = point(i + 1, j + 1), d = point(i, j + 1);
+                    const std::array<float, 3> mid{(a[0] + c[0]) / 2, (a[1] + c[1]) / 2, (a[2] + c[2]) / 2};
+                    const float cu = (static_cast<float>(i - i0) + 0.5f) / static_cast<float>(steps);
+                    const float cv = (static_cast<float>(j - j0) + 0.5f) / static_cast<float>(steps);
+                    const float edge = 1.0f / (3.0f * static_cast<float>(steps));
+                    // Each piece's middle: the cell's middle moved a third of the way to its edge.
+                    const std::array<std::array<float, 2>, 4> towards{{{0, -1}, {1, 0}, {0, 1}, {-1, 0}}};
+                    const std::array<std::array<std::array<float, 3>, 2>, 4> sides{{{a, b}, {b, c}, {c, d}, {d, a}}};
+                    for (std::size_t k = 0; k < 4; ++k) {
+                        const int q = quarterAt(cu + towards[k][0] * edge, cv + towards[k][1] * edge);
+                        if ((tile.quarters >> q & 1) != 0) {
+                            triangle(sides[k][0], sides[k][1], mid);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        const auto corner = [&](int at) {
+            return std::array<float, 3>{lx + static_cast<float>(at >> 1), ly + static_cast<float>(at & 1),
+                                        tile.heights[static_cast<std::size_t>(at)] + ts2::scene::kFloorLift};
+        };
+        const float centre = (tile.heights[0] + tile.heights[1] + tile.heights[2] + tile.heights[3]) / 4 + ts2::scene::kFloorLift;
+        for (std::size_t q = 0; q < kRound.size(); ++q) {
+            if ((tile.quarters >> q & 1) != 0) {
+                triangle(corner(kRound[q]), corner(kRound[(q + 1) % kRound.size()]), {lx + 0.5f, ly + 0.5f, centre});
+            }
+        }
+    }
+    for (std::size_t k = 0; k < 2; ++k) {
+        const auto& tiles = lit[k];
+        const bool shown = !tiles.indices.empty();
+        auto& instance = scene.instances[toolTileInstances_[k]];
+        if (shown) {
+            auto& primitive = scene.meshes[static_cast<std::size_t>(toolTileMeshes_[k])].primitives.front();
+            const int material = primitive.material;
+            primitive = tiles;
+            primitive.material = material;
+            changedMeshes_.push_back(static_cast<std::size_t>(toolTileMeshes_[k]));
+        }
+        ts2::scene::Transform place;
+        place.m.fill(0.0f);
+        if (shown) {
+            place = lotFrame_;
+        }
+        instance.transform = place;
+        instance.level = scene.groundLevel + toolTilesStorey_ - 1;
+        changedInstances_.push_back(toolTileInstances_[k]);
+    }
+}
+
+void LotLife::placeToolMarkers(ts2::scene::Scene& scene) {
+    std::map<std::string, std::size_t> used;
+    for (const auto& marker : toolMarkers_) {
+        auto& pool = toolMarkerInstances_[marker.model];
+        const std::size_t n = used[marker.model]++;
+        if (n >= pool.size()) {
+            ts2::scene::Instance instance;
+            instance.mesh = objectMaterials_.model(marker.model, {}, scene);
+            instance.name = marker.model;
+            instance.part = ts2::scene::Part::Object;
+            instance.transform.m.fill(0.0f);
+            pool.push_back(scene.instances.size());
+            scene.instances.push_back(std::move(instance));
+        }
+        // The lot's x and y are the position's y and x.
+        const float z = (scene.floorHeight ? scene.floorHeight(marker.storey, marker.y, marker.x) : 0.0f) + marker.lift;
+        const auto place = lotFrame_ * ts2::scene::Transform::at(marker.y, marker.x, z, ts2::sim::compassHeading(marker.direction));
+        auto& instance = scene.instances[pool[n]];
+        if (instance.transform.m != place.m) {
+            instance.transform = place;
+            instance.level = scene.groundLevel + marker.storey - 1;
+            changedInstances_.push_back(pool[n]);
+        }
+    }
+    // Markers no longer asked for are put out of sight.
+    for (auto& [model, pool] : toolMarkerInstances_) {
+        for (std::size_t n = used[model]; n < pool.size(); ++n) {
+            auto& instance = scene.instances[pool[n]];
+            if (std::any_of(instance.transform.m.begin(), instance.transform.m.end(), [](float v) { return v != 0.0f; })) {
+                instance.transform.m.fill(0.0f);
+                changedInstances_.push_back(pool[n]);
+            }
+        }
+    }
 }
 
 // A marker stands where each part of the held object does, turned as it is, and markers are drawn

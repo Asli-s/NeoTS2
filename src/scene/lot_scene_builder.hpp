@@ -44,8 +44,6 @@ struct Shown {
 constexpr std::size_t kFacingData = 1, kContainerData = 2, kSlotData = 3, kFlagsData = 8, kWallPlacementData = 0x0D, kLeadTileData = 0x13,
                       kPlacementData = 0x2A;
 
-// The container slots kept for each object, for placing what scripts put into them.
-constexpr std::size_t kMaxShownSlots = 16;
 // The pool's edge (wall style 0x1D) lets light through by walls.txt but the game treats it as stopping it.
 constexpr std::uint32_t kPoolEdgeStyle = 0x1D;
 
@@ -83,14 +81,20 @@ public:
     LotSceneStats build();
     // See rebuildLotWalls. New wall faces get grey light-map rows past the last of `maps`.
     void rebuildWalls(const LotWalls& before, const LightMaps& maps);
+    // The doorways the fences leave gaps in, instead of the saved doors' and windows' (see rebuildLotWalls).
+    void setDoorways(const std::vector<Doorway>* doorways) { doorways_ = doorways; }
     // See rebuildLotFloors.
     void rebuildFloors(const LightMaps& maps, const std::set<std::int32_t>& levels);
 
 private:
+    const std::vector<Doorway>* doorways_ = nullptr;
+    // Fence posts left out between two rails one door or gate leaves out, by level and lot corner.
+    std::set<std::tuple<int, float, float>> hiddenPosts_;
     // Walls, fences and light maps (lot_scene.cpp).
     void collectWalls();
     void collectStageSides();
     void placeFencePosts();
+    void placeArches();
     LightMaps& lightMaps();
     int addIncidence(const Image& lightMap);
     void makeFloorLightMaps();

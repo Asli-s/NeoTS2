@@ -76,6 +76,30 @@ struct BuildScripts {
     // The wall layer types of fence arches (fencearches.txt), which the game keeps out of its layer
     // of walls and fences.
     std::set<std::uint32_t> fenceArches;
+    // Each fence arch's models, in the order the arches first appear: the middle of a section, the
+    // ends hung on the east and west sides of a post, and the post. Its catalog text index (-1 for
+    // none) and whether the catalog may list it, its texts in archTextFile's table archTextTable.
+    struct FenceArch {
+        std::uint32_t id = 0;
+        std::string center, east, west, post;
+        int textIndex = -1;
+        bool inCatalog = true;
+    };
+    std::vector<FenceArch> arches;
+    std::string archTextFile;
+    std::uint32_t archTextTable = 0;
+    const FenceArch* arch(std::uint32_t id) const;
+    // The fences of fences.txt, in the order they first appear: each one's id, its catalog text index
+    // (-1 for none) and whether the Fences catalog may list it (no notInCatalog). Their texts are in
+    // fenceTextFile's table fenceTextTable, a price at string 3N as for walls.
+    struct ScriptFence {
+        std::uint32_t id = 0;
+        int textIndex = -1;
+        bool inCatalog = true;
+    };
+    std::vector<ScriptFence> fences;
+    std::string fenceTextFile;
+    std::uint32_t fenceTextTable = 0;
     // The floor pattern on top of each deck, foundation, pool and stage product (deckfoundations.txt),
     // by the product's id, which the lot's platform region grid holds under it. Lowercase.
     std::map<std::int32_t, std::string> platformFloors;
@@ -86,7 +110,11 @@ struct BuildScripts {
         Kind kind = Kind::Foundation;
         std::uint32_t wallStyle = 0;
         int textIndex = -1;
-        bool laysSupports = false;  // supportLayout with -floodfill, -edgefill or -corners
+        // supportLayout as bits: 1 -floodfill, 2 -edgefill, 4 -corners. A deck with any stands on
+        // support columns, supportObject on the ground storey and supportObjectUpperLevel above it.
+        static constexpr std::uint8_t kFloodFill = 1, kEdgeFill = 2, kCorners = 4;
+        std::uint8_t supportLayout = 0;
+        std::uint32_t supportObject = 0, supportObjectUpper = 0;
     };
     std::map<std::int32_t, Platform> platforms;
     std::string platformTextFile;
@@ -105,6 +133,62 @@ struct BuildScripts {
     };
     // By the fireplace's id.
     std::map<std::int32_t, Fireplace> fireplaces;
+    // A staircase from modularstairs.txt: the selector GUIDs of its pieces, and its catalog text and
+    // building tip as a fireplace's. A staircase marked notInCatalog isn't listed.
+    struct Staircase {
+        std::uint32_t landing = 0, placeholder = 0, step = 0, topStep = 0, bottomStep = 0;
+        std::string textFile;
+        std::uint32_t textTable = 0;
+        int textIndex = -1;
+        int tip = 0;
+        bool inCatalog = true;
+    };
+    // By the staircase's id. The first product to give an id keeps it, as the game's catalog does.
+    std::map<std::int32_t, Staircase> staircases;
+    // One kind of a deck, foundation, pool or stage product in the platform tool's catalog: variant 0
+    // the square kind, 1 the diagonal one. Its key, which the game's cached catalog picture is filed
+    // under, counts the kinds in load order. Its catalog text index N has its price at string 3N of
+    // the platform text table, its name at 3N + 1 and its description at 3N + 2 (-1 for none), and
+    // its building tip (counted from 1, 0 for none) ends the description.
+    struct PlatformEntry {
+        std::int32_t key = 0, product = 0;
+        Platform::Kind kind = Platform::Kind::Foundation;
+        int variant = 0;
+        int textIndex = -1;
+        int tip = 0;
+    };
+    // By key. A product gets its kinds where its id first appears, and product 5 (a pool) has only
+    // the square kind.
+    std::vector<PlatformEntry> platformCatalog;
+    // A Build mode tool listed in a catalog, from userToolProxies.txt: its catalog picture, and its
+    // catalog text and building tip as a fireplace's. The level terrain tool is 0xAAE62C5B.
+    struct ToolProxy {
+        std::uint32_t thumbnailGroup = 0, thumbnailInstance = 0;
+        std::string textFile;
+        std::uint32_t textTable = 0;
+        int textIndex = -1;
+        int tip = 0;
+    };
+    // By the tool's id. A later product's entry replaces an earlier one.
+    std::map<std::uint32_t, ToolProxy> toolProxies;
+    // A terrain sculpt brush from terrainSculptBrushes.txt: what it does at each corner, its profile
+    // image (IMG resource instance), how much each pixel of it moves a corner, and its catalog picture,
+    // text and tip as a tool proxy's.
+    struct SculptBrush {
+        enum class Operation { Raise, Lower, Smooth };
+        std::string name;
+        Operation operation = Operation::Raise;
+        std::uint32_t profile = 0;
+        float strength = 0;
+        std::uint32_t thumbnailGroup = 0, thumbnailInstance = 0;
+        std::string textFile;
+        std::uint32_t textTable = 0;
+        int textIndex = -1;
+        int tip = 0;
+        bool inCatalog = true;
+    };
+    // In the order the brushes first appear. A later product's brush of the same name replaces it.
+    std::vector<SculptBrush> sculptBrushes;
 
     // Whether a wall segment of this wall layer type is a full room wall: a drawn wall style spanning
     // floor to floor. Fences (types that are GUIDs) and unknown styles are not.
@@ -118,8 +202,14 @@ struct BuildScripts {
     void addWallStyles(std::string_view text);
     void addRoofPatterns(std::string_view text);
     void addFenceArches(std::string_view text);
+    void addFences(std::string_view text);
     void addPlatforms(std::string_view text);
     void addFireplaces(std::string_view text);
+    void addStaircases(std::string_view text);
+    // Adds one product's deckfoundations.txt kinds to platformCatalog.
+    void addPlatformCatalog(std::string_view text);
+    void addToolProxies(std::string_view text);
+    void addSculptBrushes(std::string_view text);
 };
 
 // The scripts of every product, in load order.
@@ -128,6 +218,9 @@ BuildScripts loadBuildScripts(const std::vector<Product>& products);
 // The GUIDs of the build catalog's greenhouse walls: the fences (XFNC resources in each product's
 // Catalog/Patterns packages) whose isgreenhouse is set. A fence that can't be read is left out.
 std::set<std::uint32_t> loadGreenhouseFences(const std::vector<Product>& products);
+// The GUIDs of the catalog's fences a Sim may walk over (XFNC maywalkover). They are the only
+// room walls that don't block walking.
+std::set<std::uint32_t> loadWalkOverFences(const std::vector<Product>& products);
 // The GUIDs of the build catalog's fences whose property `property` (isgreenhouse, bearsload) is set.
 std::set<std::uint32_t> loadFencesWith(const std::vector<Product>& products, const std::string& property);
 

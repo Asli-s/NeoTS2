@@ -230,7 +230,8 @@ void BuyPanel::layout() {
     const int catalog = grid_.window();
     s.move(catalog, right, s.y(catalog));
     s.setVisible(catalog, catalogShown);
-    grid_.setItems(std::move(listed));
+    grid_.setItems(std::move(listed), static_cast<std::uint64_t>(static_cast<std::uint32_t>(function_)) << 32 |
+                                          static_cast<std::uint32_t>(category >= 0 ? subsorts_[static_cast<std::size_t>(category)] : 0));
     if (catalogShown) {
         grid_.fit();
     }

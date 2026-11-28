@@ -10,8 +10,6 @@
 
 #include <algorithm>
 #include <optional>
-#include <tuple>
-#include <limits>
 #include <cmath>
 #include <format>
 #include <utility>
@@ -22,6 +20,35 @@ void Game::floorsChanged() {
     gridSupport_.reset();
     redrawFloors();
     lotShapeChanged();
+}
+
+void Game::supportChanged() {
+    floorSupport_.reset();
+    gridSupport_.reset();
+    redrawFloors();
+}
+
+std::vector<ts2::sim::FloorSupport::ColumnTile> Game::liveColumns() {
+    return lotLife_ && lotContent_ ? app::columnTiles(*lotContent_, *assets_.get(), lotLife_->simulation().world(), heldPieces()) : std::vector<ts2::sim::FloorSupport::ColumnTile>{};
+}
+
+app::HeldTest Game::heldPieces() {
+    const std::uint32_t carried = buyHand_.carried();
+    if (carried == 0 || !lotLife_) {
+        return {};
+    }
+    // Every piece of a multi-tile object in the hand, as all of them move with it.
+    const std::uint32_t lead = lotLife_->handLead(carried);
+    return [this, carried, lead](std::int16_t object) {
+        const auto id = static_cast<std::uint32_t>(object);
+        return id == carried || lotLife_->handLead(id) == lead;
+    };
+}
+
+void Game::checkColumns() {
+    if (lotUi_.mode() == app::LotUi::Mode::Build && liveColumns() != supportColumns_) {
+        supportChanged();
+    }
 }
 
 std::vector<std::uint64_t> Game::twistedFloors() const {
@@ -72,7 +99,8 @@ void Game::redrawFloors(const std::set<std::int32_t>& levels) {
     built.walls.clear();
     built.lotWalls.reset();
     if (!gridSupport_) {
-        gridSupport_.emplace(app::floorSupport(*lotContent_, *assets_.get()));
+        gridSupport_.emplace(app::floorSupport(*lotContent_, *assets_.get(), lotLife_ ? &lotLife_->simulation().world() : nullptr, heldPieces()));
+        supportColumns_ = liveColumns();
     }
     floorBuilder_->setFloorAllowed([this](int level, int x, int y) { return gridSupport_->allowed(level, x, y); });
     ts2::scene::rebuildLotFloors(*floorBuilder_, *lotContent_, *lot_.lightMaps, levels);
@@ -227,7 +255,7 @@ void Game::updateFloorTool(std::span<const std::uint8_t>, const std::optional<st
             return was != floorPlanWas_.end() ? !was->pattern.empty() : !ts2::content::floorPatternAt(*lotContent_, s.level, s.x, s.y, s.quarter).empty();
         };
         if (!floorSupport_) {
-            floorSupport_.emplace(app::floorSupport(*lotContent_, *assets_.get()));
+            floorSupport_.emplace(app::floorSupport(*lotContent_, *assets_.get(), lotLife_ ? &lotLife_->simulation().world() : nullptr, heldPieces()));
         }
         if (floorStart_) {
             // A drag stays on the storey it started on.
@@ -291,7 +319,7 @@ void Game::updateFloorTool(std::span<const std::uint8_t>, const std::optional<st
     const bool wasShown = !floorPlanWas_.empty();
     floorPlanWas_.clear();
     if (!floorSupport_) {
-        floorSupport_.emplace(app::floorSupport(*lotContent_, *assets_.get()));
+        floorSupport_.emplace(app::floorSupport(*lotContent_, *assets_.get(), lotLife_ ? &lotLife_->simulation().world() : nullptr, heldPieces()));
     }
     const auto& support = *floorSupport_;
     const auto allowed = [&](std::int32_t level, std::int32_t x, std::int32_t y) {

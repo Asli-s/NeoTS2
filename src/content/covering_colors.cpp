@@ -19,6 +19,12 @@ constexpr std::uint32_t kWallThumbnail = 0x8C31125E;
 constexpr std::uint32_t kFenceThumbnail = 0xCC30CDF8;
 // A fireplace's picture, the whole fireplace from mantle to chimney top, filed under its id.
 constexpr std::uint32_t kFireplaceThumbnail = 0xCC48C51F;
+// A staircase's picture, filed under its id in modularstairs.txt.
+constexpr std::uint32_t kStaircaseThumbnail = 0xCC44B5EC;
+// A deck, foundation, pool or stage kind's picture, filed under its platform catalog key.
+constexpr std::uint32_t kPlatformThumbnail = 0x2C43CBD4;
+// A fence arch's picture, filed under its id in fencearches.txt.
+constexpr std::uint32_t kFenceArchThumbnail = 0x2C30E040;
 
 std::array<std::uint32_t, 256> table(std::uint32_t polynomial, int width) {
     std::array<std::uint32_t, 256> t{};
@@ -126,7 +132,8 @@ CoveringColors::CoveringColors(const std::filesystem::path& thumbnails) : file_(
         const auto& entries = package_.emplace(thumbnails).entries();
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& k = entries[i].key;
-            if (k.type == kFloorThumbnail || k.type == kWallThumbnail || k.type == kFenceThumbnail || k.type == kFireplaceThumbnail) {
+            if (k.type == kFloorThumbnail || k.type == kWallThumbnail || k.type == kFenceThumbnail || k.type == kFireplaceThumbnail ||
+                k.type == kStaircaseThumbnail || k.type == kPlatformThumbnail || k.type == kFenceArchThumbnail) {
                 index_.emplace(std::pair{k.type, (static_cast<std::uint64_t>(k.instanceHigh) << 32) | k.instance}, i);
             }
         }
@@ -173,8 +180,20 @@ std::optional<tga::Pixels> CoveringColors::fencePicture(std::uint32_t guid, std:
     return cached(kFenceThumbnail, guid, maxSide);
 }
 
+std::optional<tga::Pixels> CoveringColors::fenceArchPicture(std::uint32_t id, std::uint32_t maxSide) {
+    return cached(kFenceArchThumbnail, id, maxSide);
+}
+
 std::optional<tga::Pixels> CoveringColors::fireplacePicture(std::int32_t id, std::uint32_t maxSide) {
     return cached(kFireplaceThumbnail, static_cast<std::uint32_t>(id), maxSide);
+}
+
+std::optional<tga::Pixels> CoveringColors::staircasePicture(std::int32_t id, std::uint32_t maxSide) {
+    return cached(kStaircaseThumbnail, static_cast<std::uint32_t>(id), maxSide);
+}
+
+std::optional<tga::Pixels> CoveringColors::platformPicture(std::int32_t key, std::uint32_t maxSide) {
+    return cached(kPlatformThumbnail, static_cast<std::uint32_t>(key), maxSide);
 }
 
 std::optional<tga::Pixels> CoveringColors::cached(std::uint32_t type, std::uint64_t instance, std::uint32_t maxSide) {

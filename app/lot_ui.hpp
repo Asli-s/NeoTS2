@@ -66,8 +66,9 @@ public:
         products_ = std::move(products);
         coveringPictures_.reset();
         coveringsAhead_ = {};
+        fencesAhead_ = {};
         coveringImages_.clear();
-        halfWallImages_.clear();
+        fenceImages_.clear();
         coveringThumbnailsFile_ = userFolder / "Thumbnails" / "BuildModeThumbnails.package";
     }
     // The base texture of a floor (`wall` false) or wall covering's material by its catalog GUID, for
@@ -184,12 +185,12 @@ public:
         }
         buying_ = buying;
     }
-    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint };
+    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Platform, Level, Sculpt };
     // The tool in use, whose button shows pressed.
     void setTool(Tool tool) { tool_ = tool; }
-    // Build mode's wall tool category: whether it is open, and whether the wall tool was just picked
-    // there (once a call).
-    bool wallCategoryOpen() const { return mode_ == Mode::Build && buildPanel_.wallCategoryOpen(); }
+    // Build mode's wall tool category, or Miscellaneous on Fences: whether it is open, and whether the
+    // wall tool was just picked there (once a call).
+    bool wallCategoryOpen() const { return mode_ == Mode::Build && (buildPanel_.wallCategoryOpen() || buildPanel_.fencesOpen()); }
     bool takeWallPicked() { return buildPanel_.takeWallPicked(); }
     // Build mode's Flooring category: whether it is open, the floor clicked in its catalog (once a
     // call), which picks the floor tool, and that floor's pattern name and catalog price.
@@ -204,6 +205,43 @@ public:
     bool wallCoveringCategoryOpen() const { return mode_ == Mode::Build && buildPanel_.wallCoveringCategoryOpen(); }
     bool takeWallCoveringPicked() { return std::exchange(wallCoveringPicked_, false); }
     std::optional<FloorChoice> wallCoveringChoice() const;
+    // The Stairs category's staircase list: the staircase clicked (once a call) and the id of the
+    // one chosen, none when none is.
+    bool takeStaircasePicked() { return std::exchange(staircasePicked_, false); }
+    bool staircaseListOpen() const { return mode_ == Mode::Build && buildPanel_.staircaseListOpen(); }
+    // A staircase's price for each step, from its catalog text.
+    std::optional<std::int32_t> staircasePrice(std::int32_t id) const;
+    std::optional<std::int32_t> staircaseChoice() const {
+        return staircaseChosen_ >= 0 ? std::optional<std::int32_t>(staircaseChosen_) : std::nullopt;
+    }
+    // Build mode's Foundations & Decks category: whether it is open, the kind picked in it (once a
+    // call), which picks the platform tool, and the kind chosen with its catalog price. Null when the
+    // category lists nothing.
+    bool platformCategoryOpen() const { return mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Platforms; }
+    bool takePlatformPicked() { return std::exchange(platformPicked_, false); }
+    struct PlatformChoice {
+        ts2::content::BuildScripts::PlatformEntry kind;
+        std::int32_t price = 0;
+    };
+    std::optional<PlatformChoice> platformChoice() const;
+    // Build mode's Elevation catalog: whether it is open, and a tool picked in it (once a call), which
+    // picks the level terrain tool or the sculpt brush tool.
+    bool elevationOpen() const { return mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Elevation; }
+    bool takeElevationPicked() { return std::exchange(elevationPicked_, false); }
+    // The tool chosen in Elevation: a sculpt brush, or none for the level terrain tool, with its catalog
+    // price. The level tool's price is paid per terrain step a corner moves, a brush's per world unit.
+    struct ElevationChoice {
+        std::optional<ts2::content::BuildScripts::SculptBrush> brush;
+        std::int32_t price = 0;
+    };
+    std::optional<ElevationChoice> elevationChoice() const;
+    // The first sculpt brush with `operation`, listed or not, as the Shift swap of raise and lower takes it.
+    std::optional<ElevationChoice> sculptBrush(ts2::content::BuildScripts::SculptBrush::Operation operation) const;
+    std::int32_t levelPrice() const;
+    // Terrain's brush size buttons: the size clicked (0 to 2, once a call), and the size shown pressed.
+    std::optional<int> takeBrushSize() { return buildPanel_.takeBrushSize(); }
+    void setBrushSize(int size) { buildPanel_.setBrushSize(size); }
+    const std::vector<ts2::content::Product>& products() const { return products_; }
     std::optional<int> wallCoveringPrice(const std::string& pattern) const;
     // A floor pattern's catalog price, by the name the lot's pattern map holds it under (the covering's
     // GUID in hex, or its file name without "floor_"). None for a pattern the catalog doesn't have.
@@ -218,6 +256,14 @@ public:
     // The eyedropper's pick of an object: Build mode for a Build catalog item, else Buy mode, opens
     // on the item's category and page once its catalog is read.
     void eyedropItem(std::uint32_t guid, bool build);
+    // The eyedropper's pick of a staircase piece: Build mode opens on the staircase `id` (listed
+    // under its top step `topStep`) and the stairs tool takes it.
+    void eyedropStaircase(std::int32_t id, std::uint32_t topStep);
+    // The eyedropper's pick of a fence or fence arch by its GUID or id: Build mode opens on it in
+    // Fences once the fences are read, and the wall tool takes it.
+    void eyedropFence(std::uint32_t guid);
+    // A fence's or fence arch's catalog name, empty for one not listed.
+    std::string fenceName(std::uint32_t guid) const;
     // A wall tool entry of the catalog (Wall Tool, Room Tool and so on): its wall style, its clone
     // (the tool's sub-mode) and what each wall segment costs.
     struct WallToolChoice {
@@ -226,11 +272,11 @@ public:
         std::int32_t price = 0;
     };
     // The wall tool entry chosen in the catalog, the first one until another is clicked. With 1/2
-    // Walls shown, the half wall chosen there: its GUID as the style, drawn as walls are. Empty before
-    // the catalog is read.
+    // Walls or Fences shown, the half wall or fence chosen there: its GUID as the style, drawn as walls
+    // are. Empty before the catalog is read.
     std::optional<WallToolChoice> wallToolChoice() const;
-    // What a wall section of `style` (a wall style or a half wall's GUID) costs in the catalog, 0 for
-    // a style it doesn't list.
+    // What a wall section of `style` (a wall style or a fence or half wall's GUID) costs in the
+    // catalog, 0 for a style it doesn't list.
     std::int32_t wallStylePrice(std::uint32_t style) const;
     // A foundation, deck, pool or stage product's catalog price per tile, 0 when it has none.
     std::int32_t platformPrice(std::int32_t product) const;
@@ -347,19 +393,31 @@ private:
     void showCatalog(LotLife& life, CatalogGrid& grid);
     // The same for a catalog of wall or floor coverings.
     void showCoveringCatalog(CatalogGrid& grid, bool walls);
-    void showHalfWallCatalog(CatalogGrid& grid);
-    // A half wall's cached catalog picture at this size, null when none is cached.
-    const ts2::tga::Pixels* halfWallPicture(std::uint32_t guid, std::uint32_t side);
+    // The 1/2 Walls or Fences catalog: `fences` listed, `chosen` the GUID of the one chosen.
+    void showFenceCatalog(CatalogGrid& grid, const std::vector<ts2::content::CatalogFence>& fences, std::uint32_t& chosen);
+    // A fence or half wall's cached catalog picture at this size, null when none is cached.
+    const ts2::tga::Pixels* fencePicture(std::uint32_t guid, std::uint32_t side);
     // The wall tool's entries, read from the catalog scripts and the build texts the first time.
     void loadWallTools();
+    // The fireplaces of the catalog scripts: each one's mantle by its object name, with the name
+    // and description of its catalog texts and its cached picture, listed cheapest first.
+    void loadFireplaces(ts2::sim::CodeSource& code);
+    // The staircases of the catalog scripts, each listed by its top step's GUID with its catalog
+    // texts and cached picture.
+    void loadStaircases(ts2::sim::CodeSource& code);
     void showWallToolCatalog(CatalogGrid& grid);
+    // The platform tool's kinds that Foundations & Decks lists, with their catalog texts and cached
+    // pictures, read with the wall tool's entries.
+    void loadPlatformKinds(const ts2::content::BuildScripts& scripts);
+    void showPlatformCatalog(CatalogGrid& grid);
+    // The terrain tools Elevation lists, the sculpt brushes and the level terrain tool in the order of
+    // their catalog text, with their texts and pictures.
+    void loadElevationTools(const ts2::content::BuildScripts& scripts);
+    void showElevationCatalog(CatalogGrid& grid);
     // A covering's catalog picture `side` pixels square, made once. Null when none is cached.
     const ts2::tga::Pixels* coveringPicture(std::uint32_t guid, bool wall, std::uint32_t side);
     // An item's ratings as the Buy catalog's description shows them, a line each.
     std::string catalogRatings(const ts2::objd::ObjectDefinition& definition);
-    // The fireplaces of the catalog scripts: each one's mantle by its object name, with the name
-    // and description of its catalog texts and its cached picture, listed cheapest first.
-    void loadFireplaces(ts2::sim::CodeSource& code);
     // The selected Sim's memories as the memories page shows them.
     std::vector<MemoriesPage::Memory> panelMemories(LotLife& life, std::int16_t sim);
     // The selected Sim's relationships as the relationships panel lists them.
@@ -495,17 +553,24 @@ private:
     std::map<std::pair<bool, std::uint32_t>, std::size_t> coveringByGuid_;
     std::map<std::pair<bool, std::string>, std::size_t> coveringByFile_;
     std::uint32_t eyedropShown_ = 0;  // the item eyedropItem opens the panel on, 0 once shown
-    std::vector<ts2::content::HalfWall> halfWalls_;
-    bool halfWallsLoaded_ = false;
+    bool eyedropStaircase_ = false;   // eyedropShown_ is a staircase, which the stairs tool takes once shown
+    std::vector<ts2::content::CatalogFence> halfWalls_, fences_;
+    bool halfWallsLoaded_ = false;  // with the fences
     bool wallToolsLoaded_ = false;
     bool coveringsLoaded_ = false;
     std::uint32_t halfWallChosen_ = 0;  // the GUID of the half wall chosen, 0 before one is
-    std::map<std::pair<std::uint32_t, std::uint32_t>, std::optional<ts2::tga::Pixels>> halfWallImages_;
+    std::uint32_t fenceChosen_ = 0;     // the same for fences
+    std::uint32_t fenceEyedropped_ = 0; // see eyedropFence, 0 once shown
+    std::set<std::uint32_t> archIds_;   // the fence arches among fences_, listed by their ids
+    // Fence and half wall pictures by GUID and size.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::optional<ts2::tga::Pixels>> fenceImages_;
     std::optional<ts2::content::CoveringColors> coveringPictures_;
     std::function<std::optional<ts2::tga::Pixels>(std::uint32_t, bool)> coveringTextures_;
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::optional<ts2::tga::Pixels>> coveringImages_;
     // The coverings' cached catalog pictures at button size, read on another thread as Build mode opens.
     std::future<std::map<std::uint32_t, ts2::tga::Pixels>> coveringsAhead_;
+    // The fences', half walls' and arches' catalog pictures, read in the background once listed.
+    std::future<std::map<std::uint32_t, ts2::tga::Pixels>> fencesAhead_;
     // The wall tool's catalog entries (see loadWallTools), listed under their index + 1, and the one chosen.
     struct WallToolEntry {
         WallToolChoice choice;
@@ -513,21 +578,40 @@ private:
         std::optional<ts2::tga::Pixels> picture, bigPicture;
     };
     std::vector<WallToolEntry> wallTools_;
+    // The fireplaces' catalog texts by mantle GUID and the staircases' by top step GUID (see
+    // loadFireplaces and loadStaircases).
+    struct ScriptedItemText {
+        std::string name, description;
+        std::int32_t price = 0;
+        std::optional<ts2::tga::Pixels> picture, bigPicture;  // cached pictures at button and description size
+    };
+    std::map<std::uint32_t, ScriptedItemText> scriptedItems_;
+    bool fireplacesLoaded_ = false;
+    std::map<std::uint32_t, std::int32_t> staircases_;  // staircase id by top step GUID
+    bool staircasesLoaded_ = false;
+    std::int32_t staircaseChosen_ = -1;
+    bool staircasePicked_ = false;
     std::map<std::int32_t, std::int32_t> platformPrices_;  // by product, see platformPrice
+    // Foundations & Decks' kinds by platform catalog key, listed under their index + 1, and the one chosen.
+    std::vector<std::pair<ts2::content::BuildScripts::PlatformEntry, ScriptedItemText>> platformKinds_;
+    std::size_t platformChosen_ = 0;
+    bool platformPicked_ = false;  // see takePlatformPicked
+    // Elevation's tools, listed under their index + 1: a sculpt brush (its index in sculptBrushes_) or the
+    // level terrain tool.
+    struct ElevationTool {
+        std::optional<std::size_t> brush;
+        ScriptedItemText text;
+    };
+    std::vector<ElevationTool> elevationTools_;
+    std::vector<ElevationChoice> sculptBrushes_;
+    std::size_t elevationChosen_ = 0;
+    bool elevationPicked_ = false;  // see takeElevationPicked
     std::size_t wallToolChosen_ = 0;
     bool wallToolClicked_ = false;
     bool floorPicked_ = false;           // see takeFloorPicked
     std::uint32_t floorChosen_ = 0;      // the floor's GUID, see floorChoice
     bool wallCoveringPicked_ = false;    // see takeWallCoveringPicked
     std::uint32_t wallCoveringChosen_ = 0;  // the wall covering's GUID, see wallCoveringChoice
-    // The fireplaces' catalog texts by mantle GUID (see loadFireplaces).
-    struct FireplaceText {
-        std::string name, description;
-        std::int32_t price = 0;
-        std::optional<ts2::tga::Pixels> picture, bigPicture;  // cached pictures at button and description size
-    };
-    std::map<std::uint32_t, FireplaceText> fireplaces_;
-    bool fireplacesLoaded_ = false;
     std::optional<ts2::content::ObjectThumbnails> objectThumbnails_;  // opened when first needed
     // The game's cache of colour choice pictures (Thumbnails/DesignModeThumbnails.package), opened when
     // first needed, and the pictures made from it.

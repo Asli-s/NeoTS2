@@ -29,18 +29,26 @@ std::vector<Covering> loadCoverings(const std::vector<Product>& products);
 // The name a covering's cached catalog picture is filed under: its GUID as 8 lower-case hex digits.
 std::string coveringPictureName(std::uint32_t guid);
 
-// A half wall as the 1/2 Walls catalog lists it: a fence property set (XFNC resource 0x2CB230B8 in
-// each product's Catalog/Patterns packages) with ishalfwall set. Its name, description and price
+// A fence or half wall as the Fences and 1/2 Walls catalogs list it: a fence property set (XFNC
+// resource 0x2CB230B8 in each product's Catalog/Patterns packages). Its name, description and price
 // are strings 0, 1 and 2 of the string table the set names (stringsetgroupid, stringsetid).
-struct HalfWall {
-    std::uint32_t guid = 0;
+struct CatalogFence {
+    std::uint32_t guid = 0;  // a script fence's id
     std::string name, description;
     int price = 0;
+    bool listed = true;  // whether the catalog shows it
 };
 
-// The half walls the catalog shows, in its order: the newest product's first, and within a
-// package in the order their property sets' data lies in the file. Anything that can't be read is
-// left out.
-std::vector<HalfWall> loadHalfWalls(const std::vector<Product>& products);
+// The half walls the catalog shows (the sets with ishalfwall), in its order: the newest product's
+// first, and within a package in the order their property sets' data lies in the file. Anything
+// that can't be read is left out.
+std::vector<CatalogFence> loadHalfWalls(const std::vector<Product>& products);
+
+// The fences the Fences catalog shows, cheapest first. The game sorts `scriptFences` (fences.txt's)
+// and then the sets without ishalfwall, the newest product's first as it numbers them and within a
+// package in the order their data lies in the file, and leaves out those not listed: greenhouse
+// fences (isgreenhouse) and script fences marked notInCatalog. A set whose GUID came already is
+// passed over. The fence arches the catalog lists after the fences aren't in this list.
+std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::vector<CatalogFence> scriptFences);
 
 } // namespace ts2::content

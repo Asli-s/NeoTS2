@@ -105,6 +105,17 @@ auto coveringOf(Entries& coverings, std::int32_t id) {
     return std::find_if(coverings.begin(), coverings.end(), [&](const walllayer::Entry& e) { return static_cast<std::int32_t>(e.wall) == id; });
 }
 
+// Puts the entry in wall id order, over one with the same wall.
+void putCovering(std::vector<walllayer::Entry>& coverings, const walllayer::Entry& entry) {
+    const auto at = std::lower_bound(coverings.begin(), coverings.end(), entry.wall,
+                                     [](const walllayer::Entry& c, std::uint32_t w) { return c.wall < w; });
+    if (at != coverings.end() && at->wall == entry.wall) {
+        *at = entry;
+    } else {
+        coverings.insert(at, entry);
+    }
+}
+
 // The next id from a saved counter, which wraps past the largest as the game's does.
 std::int32_t nextId(std::int32_t& counter) {
     const std::int32_t id = counter;
@@ -169,15 +180,11 @@ RoomGrid::RoomGrid(array3d::Array3D& grid, std::int32_t firstLevel, const WallBo
     : grid_(grid), firstLevel_(firstLevel), bounds_(bounds) {}
 
 std::uint16_t* RoomGrid::cell(std::int32_t level, std::int32_t x, std::int32_t y) {
-    const std::int32_t index = level - firstLevel_;
-    if (grid_.elementSize != 8 || !grid_.contains(index, x, y)) {
+    if (grid_.elementSize != 8) {
         return nullptr;
     }
-    const std::size_t at = ((static_cast<std::size_t>(index) * grid_.width + static_cast<std::size_t>(x)) * grid_.height + static_cast<std::size_t>(y)) * 8;
-    if (at + 8 > grid_.elements.size()) {
-        return nullptr;
-    }
-    return reinterpret_cast<std::uint16_t*>(grid_.elements.data() + at);
+    const auto e = grid_.at(level - firstLevel_, x, y);
+    return e.empty() ? nullptr : reinterpret_cast<std::uint16_t*>(e.data());
 }
 
 std::uint16_t RoomGrid::roomAt(const TileQuarter& q) const {
@@ -779,8 +786,60 @@ std::uint32_t WallManager::styleOf(const WallSegment& segment) const {
             return c->type;
         }
     }
+    if (const auto& arches = layers_->layers[kArches]; arches && archCoverings_ != nullptr) {
+        const std::int32_t id = arches->idOf(segment);
+        if (const auto c = coveringOf(*archCoverings_, id); id >= 0 && c != archCoverings_->end()) {
+            return c->type;
+        }
+    }
     const auto& stage = layers_->layers[kStageSides];
     return stage && stage->contains(segment) ? kStageWallStyle : 0;
+}
+
+// A half wall divides rooms but neither holds up the storey above nor stops light. A fence divides
+// rooms too, holds up the storey above only when it is a greenhouse fence and is never drawn as a
+// wall. Fences and half walls go in no span graph.
+std::optional<WallStyle> WallManager::layersOf(std::uint32_t style) const {
+    if (const auto f = fence(style)) {
+        WallStyle d;
+        d.rendered = d.blocksLight = false;
+        d.bearsLoad = !f->halfWall && f->greenhouse;
+        return d;
+    }
+    const auto found = scripts_.wallStyles.find(style);
+    if (found == scripts_.wallStyles.end() || style == kInvisibleWallStyle || style == kStageWallStyle ||
+        found->second.kind != WallStyle::Kind::Plain) {
+        return std::nullopt;
+    }
+    return found->second;
+}
+
+// The game's every saved arch has these two numbers where a wall's sides name patterns, as an arch has
+// no sides to paint.
+constexpr std::uint16_t kArchLeft = 601, kArchRight = 21600;
+
+bool WallManager::addArch(std::uint32_t style, const WallSegment& segment) {
+    auto& arches = layers_->layers[kArches];
+    if (!arches || archCoverings_ == nullptr || arches->contains(segment)) {
+        return false;
+    }
+    arches->add(segment, nullptr, [](const WallSegment&) { return 0; });
+    putCovering(*archCoverings_, {static_cast<std::uint32_t>(arches->idOf(segment)), style, kArchLeft, kArchRight});
+    return true;
+}
+
+bool WallManager::removeArch(const WallSegment& segment) {
+    auto& arches = layers_->layers[kArches];
+    if (!arches || !arches->contains(segment)) {
+        return false;
+    }
+    if (archCoverings_ != nullptr) {
+        if (const auto c = coveringOf(*archCoverings_, arches->idOf(segment)); c != archCoverings_->end()) {
+            archCoverings_->erase(c);
+        }
+    }
+    arches->remove(segment, nullptr, [](const WallSegment&) { return 0; });
+    return true;
 }
 
 // Read at the middle of the left quarter. Next to an attic wall, light passes only where the
@@ -888,16 +947,19 @@ WallManager::PostChanges WallManager::addRunPosts(std::uint32_t style, float ax,
                                                   const std::function<bool(float, float)>& built) {
     PostChanges changes;
     const auto fence = fenceOf_ ? fenceOf_(style) : std::nullopt;
-    if (!fence || posts_ == nullptr || count <= 0) {
+    const bool arch = scripts_.fenceArches.contains(style);
+    if ((!fence && !arch) || posts_ == nullptr || count <= 0) {
         return changes;
     }
+    // An arch has a post at every corner.
+    const int spacing = arch ? 1 : fence->postSpacing;
     const float stepX = (bx - ax) / static_cast<float>(count), stepY = (by - ay) / static_cast<float>(count);
     float x = ax, y = ay;
     for (int i = 0; i <= count; ++i, x += stepX, y += stepY) {
         if (!built(x, y)) {
             continue;
         }
-        const bool post = i == 0 || i == count || needsPost(x, y, level) || (fence->postSpacing > 0 && i % fence->postSpacing == 0);
+        const bool post = i == 0 || i == count || needsPost(x, y, level) || (spacing > 0 && i % spacing == 0);
         if (!post) {
             continue;
         }
@@ -954,8 +1016,8 @@ std::optional<fencepostlayer::Post> WallManager::postAt(float x, float y, std::i
 
 std::optional<std::uint32_t> WallManager::postStyleAt(float x, float y, std::int32_t level) const {
     const auto& arches = layers_->layers[kArches];
-    if (arches && !arches->segmentsAt(x, y, level).empty()) {
-        return std::nullopt;
+    if (const auto at = arches ? arches->segmentsAt(x, y, level) : std::vector<WallSegment>{}; !at.empty()) {
+        return styleOf(at.front());
     }
     std::optional<std::uint32_t> style;
     float tallest = -1;
@@ -981,25 +1043,25 @@ std::size_t WallManager::halfWallLayer(const WallSegment& segment) const {
     return stage ? kStageHalfWalls : kHalfWalls;
 }
 
-void WallManager::addPattern(const std::string& name) {
+void WallManager::addPatternTo(std::map<std::uint16_t, stringmap::Entry>& patterns, const std::string& name) {
     if (name.empty()) {
         return;
     }
-    for (auto& [id, p] : patterns_) {
+    for (auto& [id, p] : patterns) {
         if (p.name == name) {
             ++p.uses;
             return;
         }
     }
     std::uint16_t id = 0;
-    while (patterns_.contains(id)) {
+    while (patterns.contains(id)) {
         ++id;
     }
-    patterns_[id] = {name, 1};
+    patterns[id] = {name, 1};
 }
 
-std::uint16_t WallManager::patternId(const std::string& name) const {
-    for (const auto& [id, p] : patterns_) {
+std::uint16_t WallManager::patternIdIn(const std::map<std::uint16_t, stringmap::Entry>& patterns, const std::string& name) {
+    for (const auto& [id, p] : patterns) {
         if (!name.empty() && p.name == name) {
             return id;
         }
@@ -1007,30 +1069,103 @@ std::uint16_t WallManager::patternId(const std::string& name) const {
     return 0xFFFF;
 }
 
-void WallManager::releasePattern(std::uint16_t id) {
-    const auto it = patterns_.find(id);
-    if (it == patterns_.end()) {
+void WallManager::releasePatternIn(std::map<std::uint16_t, stringmap::Entry>& patterns, std::uint16_t id) {
+    const auto it = patterns.find(id);
+    if (it == patterns.end()) {
         return;
     }
     if (it->second.uses <= 1) {
-        patterns_.erase(it);
+        patterns.erase(it);
     } else {
         --it->second.uses;
     }
 }
 
-bool WallManager::add(std::uint32_t style, const std::string& left, const std::string& right, const WallSegment& segment) {
-    const bool halfWall = isHalfWall(style);
-    const auto found = scripts_.wallStyles.find(style);
-    if (!halfWall && (found == scripts_.wallStyles.end() || style == kInvisibleWallStyle || style == kStageWallStyle ||
-                      found->second.kind != WallStyle::Kind::Plain)) {
+void WallManager::addPattern(const std::string& name) {
+    addPatternTo(patterns_, name);
+}
+
+std::uint16_t WallManager::patternId(const std::string& name) const {
+    return patternIdIn(patterns_, name);
+}
+
+void WallManager::releasePattern(std::uint16_t id) {
+    releasePatternIn(patterns_, id);
+}
+
+bool WallManager::stageSideOn(const WallSegment& segment) const {
+    const auto& stage = layers_->layers[kStageSides];
+    return stage && stage->contains(segment);
+}
+
+bool WallManager::addStageSide(const WallSegment& segment, const std::string& left, const std::string& right) {
+    auto& L = layers_->layers;
+    if (!L[kStageSides] || stageCoverings_ == nullptr || stagePatterns_ == nullptr || L[kStageSides]->contains(segment)) {
         return false;
     }
-    // A half wall divides rooms but neither holds up the storey above nor stops light.
-    WallStyle d = halfWall ? WallStyle{} : found->second;
-    if (halfWall) {
-        d.bearsLoad = d.blocksLight = d.rendered = false;
+    const auto onLot = [&](const TileQuarter& t) {
+        return bounds_.minX <= t.x && t.x <= bounds_.maxX && bounds_.minY <= t.y && t.y <= bounds_.maxY && bounds_.minLevel <= t.level &&
+               t.level <= bounds_.maxLevel;
+    };
+    if (!onLot(leftQuarter(segment)) || !onLot(leftQuarter(segment.reversed()))) {
+        return false;
     }
+    L[kStageSides]->add(segment, nullptr, [](const WallSegment&) { return 0; });
+    // A stage side divides rooms as a wall does.
+    if (L[kPlacementBlocking] && !L[kPlacementBlocking]->contains(segment)) {
+        constexpr int kRoomsGrid = 2;
+        RoomGrid* grid = layers_->grids[kRoomsGrid] ? &*layers_->grids[kRoomsGrid] : nullptr;
+        L[kPlacementBlocking]->add(segment, grid, [&](const WallSegment& s) { return roomByPoint(s, kRoomsGrid); });
+    }
+    addPatternTo(*stagePatterns_, left);
+    addPatternTo(*stagePatterns_, right);
+    putCovering(*stageCoverings_, {static_cast<std::uint32_t>(L[kStageSides]->idOf(segment)), kStageWallStyle, patternIdIn(*stagePatterns_, left),
+                                   patternIdIn(*stagePatterns_, right)});
+    return true;
+}
+
+std::optional<WallManager::Kept> WallManager::removeStageSide(const WallSegment& segment) {
+    auto& L = layers_->layers;
+    const auto stored = L[kStageSides] ? L[kStageSides]->storedOf(segment) : std::nullopt;
+    if (!stored) {
+        return std::nullopt;
+    }
+    Kept kept{*stored, kStageWallStyle, {}, {}};
+    if (stageCoverings_ != nullptr && stagePatterns_ != nullptr) {
+        const std::int32_t id = L[kStageSides]->idOf(*stored);
+        if (const auto c = coveringOf(*stageCoverings_, id); c != stageCoverings_->end()) {
+            const auto name = [&](std::uint16_t pattern) {
+                const auto p = stagePatterns_->find(pattern);
+                return p != stagePatterns_->end() ? p->second.name : std::string();
+            };
+            // The patterns as the caller's way round names its sides.
+            const bool same = runsAsStored(segment, *stored);
+            kept.left = name(same ? c->left : c->right);
+            kept.right = name(same ? c->right : c->left);
+            releasePatternIn(*stagePatterns_, c->left);
+            releasePatternIn(*stagePatterns_, c->right);
+            stageCoverings_->erase(c);
+        }
+    }
+    L[kStageSides]->remove(segment, nullptr, [](const WallSegment&) { return 0; });
+    // The rooms keep the section while a drawn wall or a half wall stands on it.
+    const auto inLayer = [&](LayerIndex i) { return L[i] && L[i]->contains(segment); };
+    if (inLayer(kPlacementBlocking) && !inLayer(kSpanFloorToFloor) && !inLayer(kSpanFloorToRoof) && !inLayer(kHalfWalls) && !inLayer(kStageHalfWalls)) {
+        constexpr int kRoomsGrid = 2;
+        RoomGrid* grid = layers_->grids[kRoomsGrid] ? &*layers_->grids[kRoomsGrid] : nullptr;
+        L[kPlacementBlocking]->remove(segment, grid, [&](const WallSegment& s) { return roomByPoint(s, kRoomsGrid); });
+    }
+    return kept;
+}
+
+bool WallManager::add(std::uint32_t style, const std::string& left, const std::string& right, const WallSegment& segment) {
+    const bool halfWall = isHalfWall(style);
+    const bool arch = scripts_.fenceArches.contains(style);
+    const auto layers = layersOf(style);
+    if (!layers && !arch) {
+        return false;
+    }
+    const bool fenceKind = fence(style).has_value() && !halfWall;
     const auto onLot = [&](const TileQuarter& t) {
         return bounds_.minX <= t.x && t.x <= bounds_.maxX && bounds_.minY <= t.y && t.y <= bounds_.maxY && bounds_.minLevel <= t.level &&
                t.level <= bounds_.maxLevel;
@@ -1039,9 +1174,14 @@ bool WallManager::add(std::uint32_t style, const std::string& left, const std::s
         return false;
     }
     // A section already standing would go into the graphs twice.
-    if (has(segment)) {
+    if (has(segment) || archOn(segment)) {
         return false;
     }
+    // An arch goes in its own graph and none of the others.
+    if (arch) {
+        return addArch(style, segment);
+    }
+    const WallStyle& d = *layers;
     auto& L = layers_->layers;
     const auto put = [&](LayerIndex i, bool unlessThere) {
         if (!L[i] || (unlessThere && L[i]->contains(segment))) {
@@ -1080,16 +1220,13 @@ bool WallManager::add(std::uint32_t style, const std::string& left, const std::s
         return true;
     }
     const std::int32_t id = L[kAllWalls]->idOf(segment);
-    addPattern(left);
-    addPattern(right);
-    walllayer::Entry entry{static_cast<std::uint32_t>(id), style, patternId(left), patternId(right)};
-    const auto at = std::lower_bound(coverings_.begin(), coverings_.end(), entry.wall,
-                                     [](const walllayer::Entry& c, std::uint32_t w) { return c.wall < w; });
-    if (at != coverings_.end() && at->wall == entry.wall) {
-        *at = entry;
-    } else {
-        coverings_.insert(at, entry);
+    // A fence's sides name no pattern.
+    constexpr std::uint16_t kNoPattern = 0xFFFF;
+    if (!fenceKind) {
+        addPattern(left);
+        addPattern(right);
     }
+    putCovering(coverings_, {static_cast<std::uint32_t>(id), style, fenceKind ? kNoPattern : patternId(left), fenceKind ? kNoPattern : patternId(right)});
     return true;
 }
 
@@ -1105,6 +1242,11 @@ std::vector<WallManager::WallAt> WallManager::wallsAt(float x, float y, std::int
 
 bool WallManager::dividesOn(const WallSegment& segment) const {
     const auto& layer = layers_->layers[kPlacementBlocking];
+    return layer && layer->contains(segment);
+}
+
+bool WallManager::halfWallOn(const WallSegment& segment, bool besideStage) const {
+    const auto& layer = layers_->layers[besideStage ? kStageHalfWalls : kHalfWalls];
     return layer && layer->contains(segment);
 }
 
@@ -1129,7 +1271,9 @@ std::optional<WallManager::Kept> WallManager::keptOn(const WallSegment& segment)
     const auto& all = layers_->layers[kAllWalls];
     const auto stored = all ? all->storedOf(segment) : std::nullopt;
     if (!stored) {
-        return std::nullopt;
+        const auto& arches = layers_->layers[kArches];
+        const auto arch = arches ? arches->storedOf(segment) : std::nullopt;
+        return arch ? std::optional<Kept>(Kept{*arch, styleOf(*arch), {}, {}}) : std::nullopt;
     }
     Kept kept{*stored, styleOf(*stored), {}, {}};
     const std::int32_t id = all->idOf(*stored);
@@ -1178,22 +1322,22 @@ bool WallManager::has(const WallSegment& segment) const {
 bool WallManager::remove(const WallSegment& segment) {
     auto& L = layers_->layers;
     if (!L[kAllWalls] || !L[kAllWalls]->contains(segment)) {
-        return false;
+        return removeArch(segment);
     }
     const std::uint32_t style = styleOf(segment);
     const bool halfWall = isHalfWall(style);
-    const auto found = scripts_.wallStyles.find(style);
-    if (!halfWall && (found == scripts_.wallStyles.end() || found->second.kind != WallStyle::Kind::Plain)) {
-        return false;  // fences and the other kinds are not done yet
+    const auto layers = layersOf(style);
+    if (!layers) {
+        return false;  // stage sides and invisible light blockers are not done yet
     }
-    WallStyle d = halfWall ? WallStyle{} : found->second;
-    if (halfWall) {
-        d.bearsLoad = d.blocksLight = d.rendered = false;
-    }
+    const WallStyle& d = *layers;
+    const bool fenceKind = fence(style).has_value() && !halfWall;
     const std::int32_t id = L[kAllWalls]->idOf(segment);
     if (const auto c = coveringOf(coverings_, id); c != coverings_.end()) {
-        releasePattern(c->left);
-        releasePattern(c->right);
+        if (!fenceKind) {
+            releasePattern(c->left);
+            releasePattern(c->right);
+        }
         coverings_.erase(c);
     }
     const auto take = [&](LayerIndex i) {

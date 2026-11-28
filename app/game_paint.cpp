@@ -71,7 +71,7 @@ bool Game::planPaint(const ts2::sim::WallPiece& side, const std::string& pattern
 
 std::optional<ts2::sim::WallPiece> Game::wallFaceAt(const std::array<float, 3>& ray) {
     const auto& eye = orbit_.camera().eye;
-    // The ray passes through objects and Sims to the walls, as the game's does.
+    // The ray passes through objects and Sims to the walls.
     const auto hit = lotPicker_.pickAmong(lot_, lotVisible_, eye, ray, [](const ts2::scene::Instance& i) {
         return i.part == ts2::scene::Part::Wall && !i.walls.empty();
     });

@@ -1,5 +1,7 @@
 #include "content/covering_catalog.hpp"
 
+#include "content/catalog_sort.hpp"
+
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/propset.hpp"
@@ -11,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -41,24 +44,28 @@ std::string text(const std::map<std::string, std::string>& p, const char* key) {
     return it != p.end() ? it->second : std::string{};
 }
 
+// The Catalog/Patterns packages beside an objects package, sorted by name.
+std::vector<std::filesystem::path> packagesBeside(const std::filesystem::path& objects) {
+    const auto folder = objects.parent_path().parent_path() / "Catalog" / "Patterns";
+    std::error_code ec;
+    std::vector<std::filesystem::path> packages;
+    for (std::filesystem::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
+        if (it->path().extension() == ".package") {
+            packages.push_back(it->path());
+        }
+    }
+    std::sort(packages.begin(), packages.end());
+    return packages;
+}
+
 // Each product's Catalog/Patterns packages, a folder at a time in load order, each sorted by name.
 std::vector<std::vector<std::filesystem::path>> patternPackages(const std::vector<Product>& products) {
     std::vector<std::vector<std::filesystem::path>> out;
     std::set<std::filesystem::path> seen;
     for (const auto& objects : objectLoadOrder(products)) {
-        const auto folder = objects.parent_path().parent_path() / "Catalog" / "Patterns";
-        if (!seen.insert(folder).second) {
-            continue;
+        if (seen.insert(objects.parent_path().parent_path() / "Catalog" / "Patterns").second) {
+            out.push_back(packagesBeside(objects));
         }
-        std::error_code ec;
-        std::vector<std::filesystem::path> packages;
-        for (std::filesystem::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-            if (it->path().extension() == ".package") {
-                packages.push_back(it->path());
-            }
-        }
-        std::sort(packages.begin(), packages.end());
-        out.push_back(std::move(packages));
     }
     return out;
 }
@@ -127,15 +134,21 @@ std::vector<Covering> loadCoverings(const std::vector<Product>& products) {
     return out;
 }
 
-std::vector<HalfWall> loadHalfWalls(const std::vector<Product>& products) {
+namespace {
+
+// The fence property sets `wanted` takes from the pattern packages of each folder in `folders`, and
+// within a package in the order their data lies in the file. With `unique`, a GUID listed already
+// is passed over. `listed` tells which of them the catalog shows.
+std::vector<CatalogFence> loadFenceSets(const std::vector<std::vector<std::filesystem::path>>& folders,
+                                        bool (*wanted)(const std::map<std::string, std::string>&), bool unique,
+                                        bool (*listed)(const std::map<std::string, std::string>&)) {
     constexpr std::uint32_t kFenceProperties = 0x2CB230B8;
-    // The game ships 43 half walls. Far more is a broken install, and the rest are left out.
-    constexpr std::size_t kMostHalfWalls = 10000;
-    const auto folders = patternPackages(products);
-    std::vector<HalfWall> out;
-    // The newest product's half walls come first.
-    for (auto folder = folders.rbegin(); folder != folders.rend(); ++folder) {
-        for (const auto& path : *folder) {
+    // The game ships 191 fence sets. Far more is a broken install, and the rest are left out.
+    constexpr std::size_t kMostFences = 10000;
+    std::vector<CatalogFence> out;
+    std::set<std::uint32_t> seen;
+    for (const auto& folder : folders) {
+        for (const auto& path : folder) {
             try {
                 dbpf::Package package{path};
                 std::vector<const dbpf::IndexEntry*> sets;
@@ -149,7 +162,7 @@ std::vector<HalfWall> loadHalfWalls(const std::vector<Product>& products) {
                 }
                 std::stable_sort(sets.begin(), sets.end(), [](const auto* a, const auto* b) { return a->offset < b->offset; });
                 for (const auto* e : sets) {
-                    if (out.size() >= kMostHalfWalls) {
+                    if (out.size() >= kMostFences) {
                         break;
                     }
                     const auto found = properties(package, *e);
@@ -158,11 +171,12 @@ std::vector<HalfWall> loadHalfWalls(const std::vector<Product>& products) {
                     }
                     const auto& p = *found;
                     const long long guid = number(p, "guid", -1);
-                    if (number(p, "ishalfwall", 0) == 0 || guid < 0 || guid > 0xFFFFFFFFll) {
+                    if (!wanted(p) || guid < 0 || guid > 0xFFFFFFFFll || (unique && !seen.insert(static_cast<std::uint32_t>(guid)).second)) {
                         continue;
                     }
-                    HalfWall wall;
+                    CatalogFence wall;
                     wall.guid = static_cast<std::uint32_t>(guid);
+                    wall.listed = listed(p);
                     const long long group = number(p, "stringsetgroupid", -1), instance = number(p, "stringsetid", -1);
                     const auto s = group >= 0 && group <= 0xFFFFFFFFll && instance >= 0 && instance <= 0xFFFFFFFFll
                                        ? tables.find({static_cast<std::uint32_t>(group), static_cast<std::uint32_t>(instance)})
@@ -183,11 +197,48 @@ std::vector<HalfWall> loadHalfWalls(const std::vector<Product>& products) {
                     out.push_back(std::move(wall));
                 }
             } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("build catalog: a half wall package that can't be read is left out: ") + ex.what());
+                diag::warnOnce(std::string("build catalog: a fence package that can't be read is left out: ") + ex.what());
             }
         }
     }
     return out;
+}
+
+bool always(const std::map<std::string, std::string>&) {
+    return true;
+}
+
+} // namespace
+
+std::vector<CatalogFence> loadHalfWalls(const std::vector<Product>& products) {
+    auto folders = patternPackages(products);
+    std::reverse(folders.begin(), folders.end());
+    return loadFenceSets(folders, [](const std::map<std::string, std::string>& p) { return number(p, "ishalfwall", 0) != 0; }, false, always);
+}
+
+std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::vector<CatalogFence> scriptFences) {
+    // The products as the game numbers them, the newest first. Each product's patterns lie beside its
+    // objects.
+    std::vector<std::vector<std::filesystem::path>> folders;
+    std::set<std::filesystem::path> seen;
+    const auto ordered = inGameOrder(products);
+    for (auto product = ordered.rbegin(); product != ordered.rend(); ++product) {
+        for (const auto* paths : {&product->objectPackages, &product->objectBundles}) {
+            for (const auto& objects : *paths) {
+                if (seen.insert(objects.parent_path().parent_path() / "Catalog" / "Patterns").second) {
+                    folders.push_back(packagesBeside(objects));
+                }
+            }
+        }
+    }
+    auto sets = loadFenceSets(
+        folders, [](const std::map<std::string, std::string>& p) { return number(p, "ishalfwall", 0) == 0; }, true,
+        [](const std::map<std::string, std::string>& p) { return number(p, "isgreenhouse", 0) == 0; });
+    std::vector<CatalogFence> all = std::move(scriptFences);
+    all.insert(all.end(), std::make_move_iterator(sets.begin()), std::make_move_iterator(sets.end()));
+    catalogSort(all, [](const CatalogFence& f) { return f.price; });
+    std::erase_if(all, [](const CatalogFence& f) { return !f.listed; });
+    return all;
 }
 
 std::string coveringPictureName(std::uint32_t guid) {

@@ -32,22 +32,25 @@ constexpr int kCellSide = 44;
 // up and down in it.
 constexpr int kCellStep = 48;
 
-// The description popup a clicked cell opens. Its bottom sits on the catalog's hidden anchor and it
-// is centred over the cells. Top down it holds the name with the price after it, the description,
-// the ratings and the strip of colour choices, the button beside the strip centred on it, and its
-// background ends 2 pixels into the bottom strip, which closes it.
+// The description popup a clicked cell opens. Its bottom sits a pixel below the top of the catalog's
+// hidden anchor and its bottom strip meets the cells (see placeDescription). Top down it holds the
+// name with the price after it, the description, the ratings and the strip of colour choices, the
+// button beside the strip centred on it, and its background ends 2 pixels into the bottom strip,
+// which closes it.
 constexpr std::uint32_t kPopup = 0x49063003, kPopupAnchor[] = {0x1007, 0x2007};
 constexpr std::uint32_t kPopupBackground = 0x0001, kPopupBottom = 0x0002, kPopupName = 0x3000, kPopupText = 0x4000,
                         kPopupRatings = 0x5000, kPopupChoices = 0x9000, kPopupMoreChoices = 0xA000, kPopupButton = 0x7000,
                         kPopupPictureImage = 0x8001, kPopupShortBar = 0x1000, kPopupLongBar = 0x2000;
 constexpr std::uint32_t kPopupHidden[] = {0x6000, 0x7122A8B5, 0x8003, kPopupMoreChoices, kPopupLongBar};
 constexpr std::uint32_t kPopupPicture = 0x8000;
+// A hidden child of the bottom strip whose x is how far the strip reaches past the catalog on each side.
+constexpr std::uint32_t kBottomOverhangMark = 0x0001;
 // The colour choice strips, seven a page. The divider over the second is as wide as the longer
 // strip's cells less 4 pixels.
 constexpr std::uint32_t kStrips[] = {kPopupChoices, kPopupMoreChoices};
 constexpr std::uint32_t kStripDivider = 0x2323;
 constexpr int kSwatchStep = 50, kSwatchesShown = 7, kDividerShort = 4;
-constexpr int kNameTop = 17, kChoicesGap = 5, kBottomGap = 16, kBackgroundOverlap = 2, kBottomLeft = 19, kBottomWidth = 622;
+constexpr int kNameTop = 17, kChoicesGap = 5, kButtonGap = 5, kBottomGap = 16, kBackgroundOverlap = 2;
 // The name and its price are one line, three spaces apart.
 constexpr const char* kPriceGap = "   ";
 
@@ -62,6 +65,15 @@ void CatalogGrid::attach(ts2::ui::Screen& screen, int catalog) {
     auto& s = screen;
     popup_ = s.load(kScripts, kPopup, 0, 0);
     s.setVisible(popup_, false);
+    popupLeastHeight_ = s.height(popup_);
+    const int button = s.find(popup_, kPopupButton);
+    buttonMargin_ = popupLeastHeight_ - (s.y(button) + s.height(button));
+    const int bottom = s.find(popup_, kPopupBottom);
+    bottomMargin_ = s.width(popup_) - (s.x(bottom) + s.width(bottom));
+    bottomOverhang_ = s.x(s.find(bottom, kBottomOverhangMark));
+    // The strip hides the background's bottom border where they overlap, so the popup opens into it
+    // with no line between them.
+    s.setCovers(bottom, true);
     for (const std::uint32_t id : kPopupHidden) {
         s.setVisible(s.find(popup_, id), false);
     }
@@ -106,8 +118,10 @@ void CatalogGrid::setJoined(bool joined) {
     screen_->setVisible(screen_->find(halves_[0], kJoinedLeft), joined);
 }
 
-void CatalogGrid::setItems(std::vector<std::uint32_t> items) {
+void CatalogGrid::setItems(std::vector<std::uint32_t> items, std::uint64_t list) {
     items_ = std::move(items);
+    list_ = list;
+    expanded_ = expandedLists_.contains(list);
     page_ = 0;
     closeDescription();
     if (screen_ != nullptr && catalog_ >= 0) {
@@ -198,6 +212,11 @@ bool CatalogGrid::clicked(int window) {
         showPage();
     } else if (id == kExpand || id == kCollapse) {
         expanded_ = id == kExpand;
+        if (expanded_) {
+            expandedLists_.insert(list_);
+        } else {
+            expandedLists_.erase(list_);
+        }
         fit();
     }
     return true;
@@ -311,6 +330,7 @@ void CatalogGrid::showDescription(const Description& description) {
     }
     auto& s = *screen_;
     stripCount_ = std::min<std::size_t>(description.strips.size(), 2);
+    folderButton_ = description.folderButton;
     for (std::size_t k = 0; k < 2; ++k) {
         strips_[k].set(k < stripCount_ ? &description.strips[k] : nullptr);
     }
@@ -480,22 +500,40 @@ void CatalogGrid::placeDescription() {
     s.move(text, s.x(text), s.y(name) + s.height(name));
     s.move(ratings, s.x(ratings), s.y(text) + s.height(text));
     // Without ratings, the strips sit under the description, the second 5 pixels under the first.
+    // Strips take no room when there are none.
     const int above = s.visible(ratings) ? ratings : text;
+    const bool strips = stripCount_ > 0;
+    s.setVisible(choices, strips);
     s.move(choices, s.x(choices), s.y(above) + s.height(above) + kChoicesGap);
     const int more = s.find(popup_, kPopupMoreChoices);
     const bool two = s.visible(more);
     s.move(more, s.x(more), s.y(choices) + s.height(choices) + kChoicesGap);
-    const int last = two ? more : choices;
-    // The button and the bar beside the strips sit centred on them, the long bar beside two.
-    const int choicesMiddle = (s.y(choices) + s.y(last) + s.height(last)) / 2;
-    s.setVisible(s.find(popup_, kPopupShortBar), !two);
-    s.setVisible(s.find(popup_, kPopupLongBar), two);
-    for (const std::uint32_t id : {kPopupButton, kPopupShortBar, kPopupLongBar}) {
-        const int w = s.find(popup_, id);
-        s.move(w, s.x(w), choicesMiddle - s.height(w) / 2);
+    const int last = !strips ? above : two ? more : choices;
+    // The popup is never shorter than in its script.
+    int height = std::max(s.y(last) + s.height(last) + kBottomGap + s.height(bottom), popupLeastHeight_);
+    // The folder button and the bar beside the strips sit centred on them, the long bar beside two.
+    // Without strips the button sits low on the right with no bar, at least 5 pixels under the
+    // description, which makes the popup taller when it must.
+    const int button = s.find(popup_, kPopupButton);
+    s.setVisible(button, folderButton_);
+    s.setVisible(s.find(popup_, kPopupShortBar), folderButton_ && strips && !two);
+    s.setVisible(s.find(popup_, kPopupLongBar), folderButton_ && two);
+    if (strips) {
+        const int choicesMiddle = (s.y(choices) + s.y(last) + s.height(last)) / 2;
+        for (const std::uint32_t id : {kPopupButton, kPopupShortBar, kPopupLongBar}) {
+            const int w = s.find(popup_, id);
+            s.move(w, s.x(w), choicesMiddle - s.height(w) / 2);
+        }
+    } else if (folderButton_) {
+        int y = height - buttonMargin_ - s.height(button);
+        const int gap = y - (s.y(text) + s.height(text));
+        if (gap < kButtonGap) {
+            height += kButtonGap - gap;
+            y += kButtonGap - gap;
+        }
+        s.move(button, s.x(button), y);
     }
-    s.move(bottom, kBottomLeft, s.y(last) + s.height(last) + kBottomGap);
-    s.resize(bottom, kBottomWidth, s.height(bottom));
+    s.move(bottom, s.x(bottom), height - s.height(bottom));
     const int background = s.find(popup_, kPopupBackground);
     s.resize(background, s.width(background), s.y(bottom) + kBackgroundOverlap);
     // The picture's frame sits centred up and down on the background, a pixel low.
@@ -504,10 +542,38 @@ void CatalogGrid::placeDescription() {
     s.resize(popup_, s.width(popup_), s.y(bottom) + s.height(bottom));
     const int h = expanded_ ? 1 : 0;
     const int area = geometry_[h].area, anchor = s.find(halves_[h], kPopupAnchor[h]);
-    if (area >= 0 && anchor >= 0) {
-        const int x = s.position(area)[0] + (s.width(area) - s.width(popup_)) / 2;
-        s.move(popup_, x, s.position(anchor)[1] + s.height(anchor) - s.height(popup_));
+    if (halves_[h] < 0 || area < 0 || anchor < 0) {
+        return;
     }
+    // The bottom strip joins the popup to the catalog's cells. It reaches past them by the overhang on
+    // each side and keeps its margin from the popup's right end, so a narrow catalog has the popup
+    // end just past it. Cells too wide for that have the strip as wide as the popup allows and the
+    // popup centred on them.
+    const int catalogX = s.position(area)[0], catalogWidth = s.width(area);
+    const int width = s.width(popup_), room = width - 2 * bottomMargin_;
+    int left = catalogX, stripX = 0, stripWidth = 0;
+    if (room - 2 * bottomOverhang_ < catalogWidth) {
+        left += (2 * bottomOverhang_ - room + catalogWidth) / 2;
+        stripX = bottomMargin_;
+        stripWidth = room;
+    } else {
+        stripWidth = catalogWidth + 2 * bottomOverhang_;
+        stripX = width - bottomMargin_ - stripWidth;
+    }
+    int x = left - bottomOverhang_ - stripX;
+    // The popup stays on the screen, its strip moved back so it still meets the catalog.
+    int shift = 0;
+    if (x < 0) {
+        shift = -x;
+    }
+    if (x + width > s.size()[0]) {
+        shift = s.size()[0] - (x + width);
+    }
+    x += shift;
+    s.move(bottom, stripX - shift, s.y(bottom));
+    s.resize(bottom, stripWidth, s.height(bottom));
+    // Its bottom sits a pixel below the top of the catalog's hidden anchor.
+    s.move(popup_, x, s.position(anchor)[1] + 1 - s.height(popup_));
 }
 
 } // namespace app

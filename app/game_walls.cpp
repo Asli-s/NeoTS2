@@ -29,32 +29,28 @@ bool isHalfWall(const ts2::scene::Assets& assets, std::uint32_t style) {
     return fence != nullptr && fence->halfWall;
 }
 
-// A style's kind and rules for the wall checks. Fences and half walls never stand in pond water,
-// greenhouse fences never go diagonally, half walls and fences that bear load stand level, and fences
-// Sims may walk over don't block walking.
-ts2::content::WallRules wallRules(const ts2::scene::Assets& assets, const ts2::content::BuildScripts& scripts, std::uint32_t style) {
-    using Kind = ts2::content::WallRules::Kind;
+// Which markers a wall style's sections get: a wall's, a half wall's, a fence's (fences and fence
+// arches), or a greenhouse fence's, which builds with the glass wall marker and takes down with the
+// fence's.
+enum class MarkerKind { Wall, HalfWall, Fence, Greenhouse };
+
+MarkerKind markerKind(const ts2::scene::Assets& assets, std::uint32_t style) {
     if (const auto* fence = assets.fence(style)) {
-        return fence->halfWall ? ts2::content::WallRules{Kind::HalfWall, true, false, true}
-                               : ts2::content::WallRules{Kind::Fence, !fence->greenhouse, false, fence->bearsLoad, true, !fence->mayWalkOver};
+        return fence->halfWall ? MarkerKind::HalfWall : fence->greenhouse ? MarkerKind::Greenhouse : MarkerKind::Fence;
     }
-    if (scripts.fenceArches.count(style) != 0) {
-        return {Kind::FenceArch, false, false, true};
-    }
-    constexpr std::uint32_t kWall300 = 300, kWall301 = 301;
-    const Kind kind = style == kWall300 ? Kind::Wall300 : style == kWall301 ? Kind::Wall301 : Kind::Wall;
-    const auto found = scripts.wallStyles.find(style);
-    return found == scripts.wallStyles.end() ? ts2::content::WallRules{kind} : ts2::content::WallRules{kind, found->second.mayPlaceDiagonally, found->second.submersible, found->second.flatBottom,
-                                                                                          found->second.supportUnderneath, found->second.blocksLocomotion};
+    return assets.buildScripts().fenceArches.contains(style) ? MarkerKind::Fence : MarkerKind::Wall;
 }
 
-// The marker effect at the corner under the mouse, by mode and by whether the style is a half wall's,
-// while the button is up and while it is held.
-const char* markerName(WallTool::Mode mode, bool halfWall, bool active) {
+// The marker effect at the corner under the mouse, by mode and by the style's markers, while the
+// button is up and while it is held.
+const char* markerName(WallTool::Mode mode, MarkerKind kind, bool active) {
     switch (mode) {
     case WallTool::Mode::Demolish:
-        if (halfWall) {
-            return active ? "halfwalldrawdemolishactive" : "halfwalldrawdemolish";
+        switch (kind) {
+        case MarkerKind::HalfWall: return active ? "halfwalldrawdemolishactive" : "halfwalldrawdemolish";
+        case MarkerKind::Fence:
+        case MarkerKind::Greenhouse: return active ? "fencedrawdemolishactive" : "fencedrawdemolish";
+        case MarkerKind::Wall: break;
         }
         return active ? "walldrawdemolishactive" : "walldrawdemolish";
     case WallTool::Mode::Room:
@@ -62,8 +58,11 @@ const char* markerName(WallTool::Mode mode, bool halfWall, bool active) {
     case WallTool::Mode::OctagonRoom: return active ? "roomdrawcreateactive" : "roomdrawcreate";
     case WallTool::Mode::Wall: break;
     }
-    if (halfWall) {
-        return active ? "halfwalldrawcreateactive" : "halfwalldrawcreate";
+    switch (kind) {
+    case MarkerKind::HalfWall: return active ? "halfwalldrawcreateactive" : "halfwalldrawcreate";
+    case MarkerKind::Fence: return active ? "fencedrawcreateactive" : "fencedrawcreate";
+    case MarkerKind::Greenhouse: return active ? "glasswalldrawcreateactive" : "glasswalldrawcreate";
+    case MarkerKind::Wall: break;
     }
     return active ? "walldrawcreateactive" : "walldrawcreate";
 }
@@ -87,6 +86,25 @@ ts2::scene::EmitterPlace placeAt(const std::array<float, 3>& point) {
 }
 
 } // namespace
+
+// A style's kind and rules for the wall checks. Fences and half walls never stand in pond water,
+// greenhouse fences never go diagonally, half walls and fences that bear load stand level, and fences
+// Sims may walk over don't block walking.
+ts2::content::WallRules Game::wallRules(const ts2::scene::Assets& assets, const ts2::content::BuildScripts& scripts, std::uint32_t style) {
+    using Kind = ts2::content::WallRules::Kind;
+    if (const auto* fence = assets.fence(style)) {
+        return fence->halfWall ? ts2::content::WallRules{Kind::HalfWall, true, false, true}
+                               : ts2::content::WallRules{Kind::Fence, !fence->greenhouse, false, fence->bearsLoad, true, !fence->mayWalkOver};
+    }
+    if (scripts.fenceArches.count(style) != 0) {
+        return {Kind::FenceArch, false, false, true};
+    }
+    constexpr std::uint32_t kWall300 = 300, kWall301 = 301;
+    const Kind kind = style == kWall300 ? Kind::Wall300 : style == kWall301 ? Kind::Wall301 : Kind::Wall;
+    const auto found = scripts.wallStyles.find(style);
+    return found == scripts.wallStyles.end() ? ts2::content::WallRules{kind} : ts2::content::WallRules{kind, found->second.mayPlaceDiagonally, found->second.submersible, found->second.flatBottom,
+                                                                                          found->second.supportUnderneath, found->second.blocksLocomotion};
+}
 
 void Game::showWallMarker(const std::string& name) {
     if (!lotEffectPlayer_ || name == wallMarkerName_) {
@@ -134,8 +152,8 @@ void Game::updateWallTool(std::span<const std::uint8_t> shown, const std::option
     if (!wallCorner_) {
         return;
     }
-    const bool halfWall = choice && isHalfWall(*assets_.get(), choice->style);
-    showWallMarker(markerName(wallMode_, halfWall, wallStart_.has_value()));
+    const MarkerKind kind = choice ? markerKind(*assets_.get(), choice->style) : MarkerKind::Wall;
+    showWallMarker(markerName(wallMode_, kind, wallStart_.has_value()));
     if (wallMarker_) {
         wallMarker_->place(placeAt(lotLife_->scenePointAt(static_cast<float>(wallCorner_->x), static_cast<float>(wallCorner_->y), wallCorner_->storey, lot_)));
     }
@@ -236,9 +254,11 @@ void Game::startWallManager() {
         if (fence == nullptr) {
             return std::nullopt;
         }
-        return ts2::content::WallManager::Fence{fence->halfWall, fence->postSpacing, fenceHeight(style, *fence), fence->bearsLoad};
+        return ts2::content::WallManager::Fence{fence->halfWall, fence->postSpacing, fenceHeight(style, *fence), fence->bearsLoad, fence->greenhouse};
     });
     wallManager_->setPosts(&lot.fencePosts);
+    wallManager_->setStageSides(&lot.stageWallCoverings, &lot.stageWallPatterns);
+    wallManager_->setArches(&lot.archCoverings);
     // Posts a plan put up or took down on an earlier lot are not this lot's.
     wallPlanPosts_.clear();
     wallDemolishPosts_.clear();
@@ -305,8 +325,8 @@ void Game::showPlannedWalls(const WallTool::Plan& plan) {
         const ts2::content::TerrainCorner start{wallStart_->y, wallStart_->x, wallStart_->storey - 1};
         const float h = edit.height(start);
         // The plan goes in run by run: each straight run of sections, as each side of a room, then for
-        // a fence or half wall the run's posts.
-        const bool fenceKind = assets_.get()->fence(style) != nullptr;
+        // a fence, half wall or arch the run's posts.
+        const bool fenceKind = assets_.get()->fence(style) != nullptr || scripts.fenceArches.contains(style);
         const auto rules = wallRules(*assets_.get(), scripts, style);
         std::size_t runStart = 0;
         for (std::size_t i = 0; i < wanted.size() && wallPlanOk_; ++i) {
@@ -592,15 +612,17 @@ void Game::showDemolishPlan(const std::vector<WallTool::Section>& sections) {
             }
         }
     }
-    // Then each corner of the line, both ends too: a fence or half wall's post no longer needed comes
-    // down, and a corner that needs a post and has none gets the post of its tallest fence.
+    // Then each corner of the line, both ends too: a fence, half wall or arch's post no longer needed
+    // comes down, and a corner that needs a post and has none gets the post of its tallest fence.
     if (wallDemolishOk_ && !wanted.empty()) {
         std::vector<std::array<float, 2>> corners{{wanted.front().ax, wanted.front().ay}};
         for (const auto& s : wanted) {
             corners.push_back({s.bx, s.by});
         }
         const std::int32_t level = wanted.front().level;
-        const auto fence = [this](std::uint32_t style) { return assets_.get()->fence(style) != nullptr; };
+        const auto fence = [this](std::uint32_t style) {
+            return assets_.get()->fence(style) != nullptr || assets_.get()->buildScripts().fenceArches.contains(style);
+        };
         for (const auto& [x, y] : corners) {
             const auto post = wallManager_->postAt(x, y, level);
             const bool need = wallManager_->needsPost(x, y, level);
@@ -749,6 +771,7 @@ bool Game::keepDemolished() {
     wallRefund_ = 0;
     lotLife_->handPay(-refund);
     buyHand_.recordWalls(id, -refund);
+    supportChanged();
     lotShapeChanged();
     if (refund > 0) {
         moneyText_.show(screen_, -refund, lotMouseUi_[0], lotMouseUi_[1]);
@@ -760,9 +783,7 @@ bool Game::keepDemolished() {
 }
 
 void Game::smashWall(const ts2::scene::WallInfo& wall, const std::array<float, 2>& at) {
-    // A foundation's or deck's side takes out that piece of the platform in the game, which is not
-    // done yet.
-    if (!lotLife_ || !lotContent_ || !wall.cuttable) {
+    if (!lotLife_ || !lotContent_) {
         return;
     }
     // The wall's ends are in the scene, so they go into the lot's frame like the mouse. The game takes
@@ -783,6 +804,39 @@ void Game::smashWall(const ts2::scene::WallInfo& wall, const std::array<float, 2
                                      static_cast<int>(std::lround(a[1] + sy * static_cast<float>(i))), storey};
     };
     const app::WallTool::Section section{corner(step), corner(step + 1)};
+    // A foundation's or deck's side takes out the platform's tile beside it instead.
+    startWallManager();
+    if (smashPlatformSide(segmentOf(section))) {
+        return;
+    }
+    smashSection(section, at);
+}
+
+void Game::lightRail(std::optional<std::size_t> instance) {
+    if (instance == railShown_) {
+        return;
+    }
+    const auto set = [&](std::size_t i, bool on) {
+        if (i >= lot_.instances.size()) {
+            return;
+        }
+        auto& rail = lot_.instances[i];
+        rail.shapeColor = on ? std::optional<std::array<float, 4>>(std::array<float, 4>{0.5f, 0.5f, 0.5f, 0.9f}) : std::nullopt;
+        rail.refusedLook = on;
+        renderer_.setShapeColor(i, rail.shapeColor);
+        renderer_.setRefusedLook(i, on);
+    };
+    if (railShown_) {
+        set(*railShown_, false);
+    }
+    if (instance) {
+        set(*instance, true);
+    }
+    railShown_ = instance;
+}
+
+void Game::smashSection(const app::WallTool::Section& section, const std::array<float, 2>& at) {
+    startWallManager();
     const auto mode = wallPlanMode_;
     wallPlanMode_ = app::WallTool::Mode::Demolish;
     wallStart_ = section[0];
@@ -799,8 +853,17 @@ void Game::smashBuilt(const ts2::scene::Picker::Hit& hit, const std::array<float
     if (!lotLife_ || hit.instance >= lot_.instances.size()) {
         return;
     }
+    // A stair piece takes its whole staircase with it.
+    if (hit.object != 0 && deleteStaircase(hit.object, false)) {
+        return;
+    }
     const auto& instance = lot_.instances[hit.instance];
     const auto at = lotLife_->routePoint(point);
+    // A fence or arch is taken out a section at a time, as walls are.
+    if (const auto fence = fenceAt(hit, point)) {
+        smashSection(fence->section, at);
+        return;
+    }
     if (instance.part == ts2::scene::Part::Wall && !instance.walls.empty()) {
         const auto w = static_cast<std::size_t>(instance.walls.front());
         if (w < lot_.walls.size()) {
@@ -809,6 +872,65 @@ void Game::smashBuilt(const ts2::scene::Picker::Hit& hit, const std::array<float
     } else if (instance.part == ts2::scene::Part::Floor) {
         smashFloor(instance.level, at);
     }
+}
+
+// Fence rails and arch pieces are drawn as objects of their own, named after their models. The section
+// is the nearest fence or arch section to the point on the piece's storey, half a tile away at most.
+std::optional<Game::FencePick> Game::fenceAt(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point) {
+    if (!lotLife_ || !lotContent_ || hit.object != 0 || hit.instance >= lot_.instances.size()) {
+        return std::nullopt;
+    }
+    const auto& instance = lot_.instances[hit.instance];
+    if (!instance.name.starts_with("rail ") && !instance.name.starts_with("arch ")) {
+        return std::nullopt;
+    }
+    const auto at = lotLife_->routePoint(point);
+    const auto& assets = *assets_.get();
+    std::optional<FencePick> best;
+    float nearest = 0.5f;
+    // The wall graph's x and y are the route's y and x.
+    const auto consider = [&](const ts2::wallgraph::WallGraph& graph, const std::vector<ts2::walllayer::Entry>& coverings, bool arches) {
+        std::map<std::uint32_t, std::uint32_t> styles;
+        for (const auto& c : coverings) {
+            styles[c.wall] = c.type;
+        }
+        const ts2::wallgraph::PointIndex points(graph);
+        for (const auto& w : graph.walls) {
+            const auto style = styles.find(static_cast<std::uint32_t>(w.id));
+            const auto* a = points(w.from);
+            const auto* b = points(w.to);
+            if (style == styles.end() || a == nullptr || b == nullptr || ts2::content::gridIndex(*lotContent_, a->level) != instance.level) {
+                continue;
+            }
+            const auto* fence = assets.fence(style->second);
+            if (arches ? !assets.buildScripts().fenceArches.contains(style->second) : fence == nullptr || fence->halfWall) {
+                continue;
+            }
+            const float ax = a->y, ay = a->x, bx = b->y, by = b->x;
+            const float dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
+            if (length <= 0) {
+                continue;
+            }
+            const float t = std::clamp(((at[0] - ax) * dx + (at[1] - ay) * dy) / length, 0.0f, 1.0f);
+            const float ex = ax + dx * t - at[0], ey = ay + dy * t - at[1];
+            const float distance = std::sqrt(ex * ex + ey * ey);
+            if (distance > nearest) {
+                continue;
+            }
+            nearest = distance;
+            const int storey = a->level + 1;
+            best = FencePick{{app::WallTool::Corner{static_cast<int>(std::lround(ax)), static_cast<int>(std::lround(ay)), storey},
+                              app::WallTool::Corner{static_cast<int>(std::lround(bx)), static_cast<int>(std::lround(by)), storey}},
+                             style->second};
+        }
+    };
+    if (lotContent_->roomGraph) {
+        consider(*lotContent_->roomGraph, lotContent_->wallCoverings, false);
+    }
+    if (const auto arches = lotContent_->wallLayers.find(ts2::content::kArchWallGraphInstance); arches != lotContent_->wallLayers.end()) {
+        consider(arches->second, lotContent_->archCoverings, true);
+    }
+    return best;
 }
 
 const ts2::content::Covering* Game::eyedropCovering(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point) {
@@ -1033,6 +1155,7 @@ void Game::placeWalls() {
     wallPlanWanted_.clear();
     lotLife_->handPay(cost);
     buyHand_.recordWalls(id, cost);
+    supportChanged();
     lotShapeChanged();
     if (cost > 0) {
         moneyText_.show(screen_, cost, lotMouseUi_[0], lotMouseUi_[1]);
@@ -1117,6 +1240,7 @@ void Game::toggleBuiltWalls(std::uint32_t id, bool in) {
     if (!built.ground.empty()) {
         groundChanged();
     }
+    supportChanged();
     lotShapeChanged();
 }
 
@@ -1223,6 +1347,31 @@ void Game::recutWalls() {
         instance.walls = std::move(tied);
         changed = true;
     }
+    // A door or gate standing in a fence leaves out its rail there, the hand's too where it can stand.
+    std::vector<ts2::scene::Doorway> doorways;
+    lotLife_->simulation().world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
+        constexpr std::size_t kFacingField = 1, kWallPlacementField = 0x0D;
+        const bool refused = buyHand_.carrying() && buyHand_.badSpot() && static_cast<std::uint32_t>(o.id) == buyHand_.carried();
+        if (o.removed || !o.tile || refused) {
+            return false;
+        }
+        constexpr float kFixed = 65536.0f;
+        constexpr std::size_t kLeadField = 0x13;
+        const auto group = static_cast<std::uint32_t>(o.data[kLeadField] > 0 ? o.data[kLeadField] : o.id);
+        for (const auto& d : ts2::scene::doorwaysOf(*lotContent_, o.definition.field(ts2::objd::field::kType), o.data[kWallPlacementField],
+                                                    static_cast<float>(o.y) / kFixed, static_cast<float>(o.x) / kFixed, o.level,
+                                                    o.data[kFacingField], group)) {
+            doorways.push_back(d);
+        }
+        return false;
+    });
+    const auto same = [](const ts2::scene::Doorway& a, const ts2::scene::Doorway& b) {
+        return a.x == b.x && a.y == b.y && a.level == b.level && a.object == b.object;
+    };
+    if (!liveDoorways_ || !std::equal(doorways.begin(), doorways.end(), liveDoorways_->begin(), liveDoorways_->end(), same)) {
+        liveDoorways_ = std::move(doorways);
+        changed = true;
+    }
     if (changed) {
         lot_.lotWalls = std::move(copy);
         redrawLotWalls();
@@ -1237,6 +1386,8 @@ void Game::redrawLotWalls() {
         wallBuilder_ = std::make_unique<ts2::scene::SceneBuilder>(*assets_.get());
     }
     auto& built = wallBuilder_->scene();
+    // The rails drawn again are drawn unlit, and the one under the mouse is lit again next frame.
+    railShown_.reset();
     // The last time's meshes went into the lot's scene, the fences' rail models among them.
     built.meshes.clear();
     wallBuilder_->forgetModels();
@@ -1249,7 +1400,7 @@ void Game::redrawLotWalls() {
         app::forgetCutsOfObjectsAway(lot_, [this](std::size_t i) { return instanceStands(i); });
         auto before = *lot_.lotWalls;
         before.gone = app::goneWithObjectsStanding(before, [this](std::size_t i) { return instanceStands(i); });
-        ts2::scene::rebuildLotWalls(*wallBuilder_, *lotContent_, before, *lot_.lightMaps);
+        ts2::scene::rebuildLotWalls(*wallBuilder_, *lotContent_, before, *lot_.lightMaps, liveDoorways_ ? &*liveDoorways_ : nullptr);
     }
     std::optional<ts2::diag::Timer> put("walls: put in the scene");
     auto up = app::putRebuiltWalls(lot_, built, wallBuilder_->imageKeys(), sharedImages_, [this](std::size_t i) { return instanceStands(i); });

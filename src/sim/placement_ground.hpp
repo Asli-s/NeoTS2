@@ -17,6 +17,7 @@ struct PlacedFlags {
     std::uint16_t placement = 0;
     std::uint16_t flags3 = 0;
     int type = 0;  // OBJD field 9, the object type
+    bool postTrans = false;  // its model has a node named "post_trans", as a deck's support column does
 };
 
 // Whether an object that stands in for a floor (object data 0x62 bit 0) is on tile (x, y) of `level`,

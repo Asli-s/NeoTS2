@@ -92,7 +92,7 @@ WallTool::Plan WallTool::room(const Corner& start, float x, float y) {
     return plan;
 }
 
-WallTool::Plan WallTool::diagonalRoom(const Corner& start, float x, float y) {
+WallTool::Corner WallTool::diagonalEnd(const Corner& start, float x, float y) {
     // The quarter of its tile the mouse is in names the edge.
     const int tileX = static_cast<int>(std::floor(x)), tileY = static_cast<int>(std::floor(y));
     const float fx = x - static_cast<float>(tileX), fy = y - static_cast<float>(tileY);
@@ -107,12 +107,16 @@ WallTool::Plan WallTool::diagonalRoom(const Corner& start, float x, float y) {
     // Diagonals keep x + y even or odd, so the end is the edge's corner that matches the start.
     const auto odd = [](int a, int b) { return ((a + b) % 2 + 2) % 2; };
     const auto& end = odd(edge[0][0], edge[0][1]) == odd(start.x, start.y) ? edge[0] : edge[1];
-    const int dx = end[0] - start.x, dy = end[1] - start.y;
+    return {end[0], end[1], start.storey};
+}
+
+WallTool::Plan WallTool::diagonalRoom(const Corner& start, float x, float y) {
+    const Corner far = diagonalEnd(start, x, y);
+    const int dx = far.x - start.x, dy = far.y - start.y;
     if (std::abs(dx) == std::abs(dy)) {
         return line(start, x, y);
     }
     // The other two corners are where diagonals from the start and the end meet.
-    const Corner far{end[0], end[1], start.storey};
     const Corner p{(start.x - start.y + far.x + far.y) / 2, (start.y - start.x + far.x + far.y) / 2, start.storey};
     const Corner q{(start.x + far.x + start.y - far.y) / 2, (start.y + far.y + start.x - far.x) / 2, start.storey};
     return {far, loop({start, p, far, q}), true, Plan::Shape::Diamond};

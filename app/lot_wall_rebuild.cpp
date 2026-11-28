@@ -38,7 +38,7 @@ bool sameDrawing(const Mesh& had, const Mesh& made, const std::vector<int>& mate
         const auto& a = had.primitives[k];
         const auto& b = made.primitives[k];
         const int material = b.material >= 0 && static_cast<std::size_t>(b.material) < materialAt.size() ? materialAt[static_cast<std::size_t>(b.material)] : -1;
-        if (a.material != material || a.group != b.group || a.alphaSort != b.alphaSort || a.positions != b.positions ||
+        if (a.material != material || a.group != b.group || a.alphaSort != b.alphaSort || a.groupIndex != b.groupIndex || a.positions != b.positions ||
             a.normals != b.normals || a.uvs != b.uvs || a.alphas != b.alphas || a.tangents != b.tangents || a.colors != b.colors ||
             a.lightUvs != b.lightUvs || a.indices != b.indices || !a.joints.empty() || !b.joints.empty()) {
             return false;
@@ -85,7 +85,7 @@ std::vector<int> takeMaterials(Scene& lot, const Scene& rebuilt, const std::vect
         for (int& ripple : m.ripples) {
             ripple = image(ripple);
         }
-        m.envCube = -1;  // walls and floors have no environment cube
+        m.envCube = -1;  // Walls and floors have no environment cube.
         materialAt[i] = static_cast<int>(lot.materials.size());
         byName.emplace(m.name, materialAt[i]);
         lot.materials.push_back(std::move(m));
@@ -270,7 +270,7 @@ WallUploads putRebuiltWalls(Scene& lot, Scene& rebuilt, const std::vector<std::s
             // A part drawn just as before keeps its mesh, which isn't uploaded again.
             const int had = lot.instances[at].mesh;
             const auto known = meshOf.find(madeMesh);
-            if (had >= 0 && static_cast<std::size_t>(had) < lot.meshes.size() && madeMesh >= 0 && static_cast<std::size_t>(madeMesh) < rebuilt.meshes.size() &&
+            if (had >= 0 && static_cast<std::size_t>(had) < lot.meshes.size() &&
                 (known != meshOf.end() ? known->second == had
                                        : sameDrawing(lot.meshes[static_cast<std::size_t>(had)], rebuilt.meshes[static_cast<std::size_t>(madeMesh)], materialAt))) {
                 meshOf.emplace(madeMesh, had);

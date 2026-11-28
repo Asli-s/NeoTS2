@@ -23,7 +23,8 @@ std::optional<float> groundHit(const ts2::scene::Scene& scene, const ts2::conten
 // Buy mode's hand. A click lifts an object, which then follows the mouse from tile centre to tile
 // centre. "," and "." or a drag turn it, and the next click or letting go puts it down. Over a
 // refused spot it follows the mouse unsnapped, drawn red. A catalog item comes in as a new object
-// and is bought as it is put down. Not done yet: slots and wall objects.
+// and is bought as it is put down, and the hand puts it into a container slot on the tile before
+// the floor. Not done yet: wall objects.
 class BuyHand {
 public:
     struct FloorPoint {
@@ -112,10 +113,19 @@ public:
     // Notes wall sides painted for `cost`, undone and redone as walls are.
     void recordPaint(std::uint32_t id, std::int32_t cost);
     void setPaint(std::function<void(std::uint32_t id, bool in)> paint) { paint_ = std::move(paint); }
+    // Notes a staircase built for `cost`, undone and redone as walls are.
+    void recordStairs(std::uint32_t id, std::int32_t cost);
+    void setStairs(std::function<void(std::uint32_t id, bool in)> stairs) { stairs_ = std::move(stairs); }
+    // Notes ground levelled by the level terrain tool for `cost`, undone and redone as walls are.
+    void recordTerrain(std::uint32_t id, std::int32_t cost);
+    void setTerrain(std::function<void(std::uint32_t id, bool in)> terrain) { terrain_ = std::move(terrain); }
     bool canUndo() const { return !undo_.empty(); }
     bool canRedo() const { return !redo_.empty(); }
     // Leaving Buy mode ends the history, and what was sold is deleted for good.
     void clearHistory(LotLife& lot);
+    // Whether a change was recorded since the lot loaded or was saved, undone or not.
+    bool changedLot() const { return changedLot_; }
+    void lotSaved() { changedLot_ = false; }
     // Whether the hand works for Build mode, where every catalog item it buys gives it another.
     void setInBuild(bool build) { inBuild_ = build; }
     // Ctrl `down` while the hand holds a door or window from the catalog puts it away, and letting go
@@ -125,7 +135,7 @@ public:
 
 private:
     struct Change {
-        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Paint, Swap } kind = Kind::Move;
+        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Paint, Stairs, Terrain, Swap } kind = Kind::Move;
         std::uint32_t object = 0;  // for walls, floors, platforms and paint, the id they were recorded with
         LotLife::HandSpot from, to;
         std::int32_t money = 0;  // what a sale brought, or what the change cost
@@ -133,11 +143,20 @@ private:
         std::uint32_t replaced = 0;  // a swap's lifted object, put aside for its other version
     };
     void setBad(LotLife& lot, std::optional<ts2::sim::LotSimulation::PlaceRefusal> refusal);
+    // Takes `object` off its tiles and runs its User Delete, as the game does before deleting it.
+    static void deleteOffTiles(LotLife& lot, std::uint32_t object);
     // Tests the held object facing `facing` at the tile under the mouse and moves it there, snapped
     // when it fits. With `turnToWalls`, an object hung on walls first turns to the first facing that
     // fits from `facing` on, as it does when carried onto a new tile and after each turn.
     void retest(LotLife& lot, std::int16_t facing, bool turnToWalls = false);
+    // The game's test of a spot for the held object: it leaves the spot it stood at, then is put at
+    // `spot` when that fits, or else stands out of the world, drawn at `shown`.
+    void place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::HandSpot& shown);
     void record(const Change& change);
+    // Notes a change recorded by id (walls, floors, platforms, paint, stairs, terrain) for `cost`.
+    void recordById(Change::Kind kind, std::uint32_t id, std::int32_t cost);
+    // The callback that takes such a change out (false) or puts it back (true). Empty for other kinds.
+    const std::function<void(std::uint32_t, bool)>& toggleOf(Change::Kind kind) const;
     void release(LotLife& lot);
     void takeNew(LotLife& lot, std::optional<LotLife::HandSpot> at);
     // Brings back the lifted object put aside for its other version and drops the new one.
@@ -152,8 +171,10 @@ private:
     std::optional<std::array<int, 3>> lastTile_;  // the tile the mouse was last over, with its storey
     std::optional<FloorPoint> point_;  // where the mouse last was
     bool bad_ = false;
+    bool inWorld_ = false;  // whether the held object stands at a spot, as after a put that fit
     bool inBuild_ = false;
     bool stashed_ = false;
+    bool changedLot_ = false;
     std::optional<LotLife::HandSpot> stashedAt_;  // where the copy put away stood
     std::optional<ts2::sim::LotSimulation::PlaceRefusal> refusal_;  // why the spot held over is refused
     std::vector<Change> undo_, redo_;
@@ -161,6 +182,8 @@ private:
     std::function<void(std::uint32_t, bool)> floors_;
     std::function<void(std::uint32_t, bool)> platforms_;
     std::function<void(std::uint32_t, bool)> paint_;
+    std::function<void(std::uint32_t, bool)> stairs_;
+    std::function<void(std::uint32_t, bool)> terrain_;
 };
 
 } // namespace app

@@ -151,9 +151,16 @@ public:
 
     // A game material (by name) whose texture is drawn over other textures (`under`, bottom first),
     // as one image: a Sim's clothing over its skin. Known afterwards as `name`.
-    // Textures in `over` are drawn over it, bottom first.
+    // Textures in `over` are drawn over it, bottom first. The first `skinLayers` of `under` are the
+    // Sim's skin: an opaque material then keeps in its texture's alpha how much skin shows (see
+    // Material::skin).
     int layeredMaterial(const std::string& name, const std::string& material, const std::vector<std::string>& under,
-                        const std::vector<std::string>& over = {});
+                        const std::vector<std::string>& over = {}, std::size_t skinLayers = 0);
+    // A game material (by name) drawn with `textures` laid one over another (bottom first) instead
+    // of its own texture, which it may lack. Known afterwards as `name`. The first `skinLayers` are
+    // the Sim's skin, as for layeredMaterial. -1 when the material is missing.
+    int compositeMaterial(const std::string& name, const std::string& material, const std::vector<std::string>& textures,
+                          std::size_t skinLayers);
 
     // A plain colored material.
     int colorMaterial(const std::string& name, const std::array<float, 3>& color, bool doubleSided = false);
@@ -284,8 +291,9 @@ private:
         std::uint8_t amount = 255;
     };
     // The same with masks: a masked layer covers by its mask's green channel and its amount. A layer
-    // whose mask is missing is left out.
-    int layeredImage(const std::vector<ImageLayer>& layers);
+    // whose mask is missing is left out. With `skinLayers`, the alpha is how much of those first
+    // layers still shows, 255 where nothing covers them.
+    int layeredImage(const std::vector<ImageLayer>& layers, std::size_t skinLayers = 0);
     // A wall covering's material with `maskTexture` as its wall mask (see maskedMaterial). -1 when
     // either is missing.
     int cutMaterial(const std::string& name, const std::string& covering, const std::string& maskTexture, bool mirrored);

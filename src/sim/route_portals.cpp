@@ -142,11 +142,17 @@ void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::ve
         p.from = eb->end.slot == 0 && ea->end.slot != 0 ? eb->end : ea->end;
         p.to = eb->end.slot == 0 && ea->end.slot != 0 ? ea->end : eb->end;
         p.twoWay = ea->end.slot != 0 && eb->end.slot != 0;
-        const bool again = std::any_of(out.begin(), out.end(), [&](const StairPortal& q) {
+        const bool named = p.from.part == ea->end.part && p.from.slot == ea->end.slot;
+        p.forward = named;
+        p.backward = !named;
+        const auto again = std::find_if(out.begin(), out.end(), [&](const StairPortal& q) {
             return q.owner == p.owner && q.from.part == p.from.part && q.from.slot == p.from.slot && q.to.part == p.to.part &&
                    q.to.slot == p.to.slot;
         });
-        if (!again) {
+        if (again != out.end()) {
+            again->forward = again->forward || p.forward;
+            again->backward = again->backward || p.backward;
+        } else {
             out.push_back(p);
         }
     }

@@ -371,7 +371,6 @@ void LotSceneBuilder::drawTerrain() {
     b_.scene().lotGround = std::move(drawnGround);
 }
 
-
 // The Buy and Build grid of each storey above the ground: the game lays it on that storey's quarters
 // without a floor where a floor may go (see SceneBuilder::floorAllowed). Each storey gets it twice, in
 // white for when a higher storey is looked at and in the brighter active look for its own.
@@ -402,7 +401,7 @@ void LotSceneBuilder::drawUpperGrids() {
                 std::array<float, 4> h{};
                 float center = 0;
                 for (std::size_t c = 0; c < 4; ++c) {
-                    h[c] = heights_.corner(level, corners[c][0], corners[c][1]) + 0.004f;
+                    h[c] = heights_.corner(level, corners[c][0], corners[c][1]) + kFloorLift;
                     center += h[c] / 4;
                 }
                 for (std::size_t q = 0; q < 4; ++q) {
@@ -499,7 +498,7 @@ void LotSceneBuilder::drawFloors() {
                 std::array<float, 4> h{};
                 float center = 0;
                 for (std::size_t c = 0; c < 4; ++c) {
-                    h[c] = heights_.corner(level, corners[c][0], corners[c][1]) + 0.004f;
+                    h[c] = heights_.corner(level, corners[c][0], corners[c][1]) + kFloorLift;
                     center += h[c] / 4;
                 }
                 for (std::size_t q = 0; q < 4; ++q) {

@@ -227,11 +227,12 @@ std::optional<std::int16_t> PlacementGround::code(const PlacedFlags& object, flo
     if (!(f3 & kBeachNear) && beach(beachSide, x, y, level, kNearBand)) {
         return std::int16_t{0xA1};
     }
-    // Data 0x52 bit 0x20 lets an object stand under a low ceiling. Objects of type 5 and 10 don't need
-    // the storey above to be floored.
+    // Data 0x52 bit 0x20 lets an object stand under a low ceiling, and so does a model with a node named
+    // "post_trans", which a deck's support column has. Objects of type 5 and 10 don't need the storey
+    // above to be floored.
     constexpr std::uint16_t kUnderLowCeiling = 0x20;
     constexpr int kType5 = 5, kType10 = 10;
-    if (!(f3 & kUnderLowCeiling) && lowCeiling(tile, object.type != kType5 && object.type != kType10)) {
+    if (!(f3 & kUnderLowCeiling) && !object.postTrans && lowCeiling(tile, object.type != kType5 && object.type != kType10)) {
         return std::int16_t{0x2F};
     }
     return std::nullopt;

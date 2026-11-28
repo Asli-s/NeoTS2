@@ -2,6 +2,7 @@
 
 #include "ui/screen.hpp"
 
+#include <array>
 #include <cstdint>
 #include <string>
 

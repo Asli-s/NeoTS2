@@ -4,7 +4,6 @@
 #include "ui/screen.hpp"
 
 #include <cstddef>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>

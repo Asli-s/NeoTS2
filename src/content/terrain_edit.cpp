@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <set>
+#include <span>
 
 namespace ts2::content {
 
@@ -307,12 +307,17 @@ bool TerrainEdit::objectsBad(const TerrainCorner& c, float h, std::vector<Terrai
     return bad;
 }
 
+// Bit 6 makes the storeys above and below test whether their floors stay held up (bit 3).
+std::uint32_t TerrainEdit::gapFlags(std::uint32_t flags) {
+    return (flags & 0x40) != 0 ? flags | 8 : flags;
+}
+
 bool TerrainEdit::upBad(const TerrainCorner& c, float h, std::uint32_t flags, std::vector<TerrainRefusal>* refusals) const {
     if (c.level >= bounds_.maxLevel) {
         return false;
     }
     const TerrainCorner up{c.x, c.y, c.level + 1};
-    if (height(up) > h + kGap + 0.25f * kScale || check(up, h + kGap, flags & ~0x20u, nullptr)) {
+    if (height(up) > h + kGap + 0.25f * kScale || check(up, h + kGap, gapFlags(flags) & ~0x20u, nullptr)) {
         return false;
     }
     refuse(refusals, 0x6A, static_cast<float>(up.x), static_cast<float>(up.y), up.level);
@@ -324,7 +329,7 @@ bool TerrainEdit::downBad(const TerrainCorner& c, float h, std::uint32_t flags, 
         return false;
     }
     const TerrainCorner down{c.x, c.y, c.level - 1};
-    if (height(down) < h - kGap - 0.25f * kScale || check(down, h - kGap, flags & ~0x10u, nullptr)) {
+    if (height(down) < h - kGap - 0.25f * kScale || check(down, h - kGap, gapFlags(flags) & ~0x10u, nullptr)) {
         return false;
     }
     refuse(refusals, 0x6B, static_cast<float>(down.x), static_cast<float>(down.y), down.level);
@@ -425,6 +430,25 @@ void TerrainEdit::platformRemoved(const TerrainCorner& c) {
     if (check(c, target, flags, nullptr)) {
         setHeight(c, target);
     }
+}
+
+void TerrainEdit::platformAdded(const TerrainCorner& c, float h) {
+    if (!cornerInLot(c) || c.x <= bounds_.minX || c.x > bounds_.maxX || c.y <= bounds_.minY || c.y > bounds_.maxY) {
+        return;
+    }
+    if (h == height(c) || !check(c, h, kWallFlags, nullptr)) {
+        return;
+    }
+    const TerrainCorner below{c.x, c.y, c.level - 1};
+    if (cornerInLot(below) && height(below) > h - kGap) {
+        const float terrainBefore = height({c.x, c.y, 0});
+        write(below, h - kGap);
+        push(below, h - kGap);
+        if (below.level == 0) {
+            reflood(below, terrainBefore);
+        }
+    }
+    setHeight(c, h);
 }
 
 // Pool water on the storey below, in the quarters touching the corner.
@@ -631,7 +655,7 @@ void TerrainEdit::push(const TerrainCorner& c, float h) {
 
 // Sets a corner. The basement corner under the ground follows, and the storeys above move by as much
 // where the check allows.
-void TerrainEdit::setHeight(const TerrainCorner& c, float h) {
+void TerrainEdit::setHeight(const TerrainCorner& c, float h, bool floorsHeldAbove) {
     const float old = height(c);
     if (old == h) {
         return;
@@ -652,12 +676,30 @@ void TerrainEdit::setHeight(const TerrainCorner& c, float h) {
         }
         const TerrainCorner up{c.x, c.y, l};
         const float v = saved[static_cast<std::size_t>(l - c.level - 1)] + delta;
-        if (!check(up, v, kWallFlags, nullptr)) {
+        if (!check(up, v, floorsHeldAbove ? kWallFlags ^ 8 : kWallFlags, nullptr)) {
             break;
         }
         write(up, v);
         push(up, v);
     }
+}
+
+void TerrainEdit::putGround(const TerrainCorner& c, float h) {
+    if (height(c) == h) {
+        return;
+    }
+    const float before = height(c);
+    write(c, h);
+    reflood(c, before);
+}
+
+void TerrainEdit::putCorner(const TerrainCorner& c, float h, bool floorsHeldAbove) {
+    if (height(c) == h) {
+        return;
+    }
+    const float before = height({c.x, c.y, 0});
+    setHeight(c, h, floorsHeldAbove);
+    reflood({c.x, c.y, 0}, before);
 }
 
 // Works pond water out again after a ground corner moved. Wet corners join their pond, whose water

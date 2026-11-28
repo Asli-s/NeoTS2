@@ -5,6 +5,7 @@
 #include "placement_errors.hpp"
 #include "sim/clock.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -295,6 +296,10 @@ std::uint32_t Game::buyToolCursor() const {
     case Tool::Wall: break;  // the wall tool shows its marker at the corner, with the arrow
     case Tool::Floor: break;  // the game's floor tool cursor is not known yet
     case Tool::WallPaint: break;  // nor the wall paint tool's
+    case Tool::Stairs: break;     // nor the stairs tool's
+    case Tool::Platform: break;   // nor the platform tool's
+    case Tool::Level: break;      // nor the level terrain tool's
+    case Tool::Sculpt: break;     // the brushes name terrain_dig_cursor, which is not drawn yet
     }
     return app::Cursors::kArrow;
 }
@@ -374,6 +379,9 @@ void Game::toggleLotCamera(LotCamera camera) {
 
 void Game::useBuyTool(std::uint32_t object) {
     using Tool = app::LotUi::Tool;
+    if (lotLife_ && object != 0 && buyTool_ == Tool::Eyedropper && eyedropStaircase(object)) {
+        return;
+    }
     if (!lotLife_ || object == 0 || !lotLife_->toolTakes(object, buyTool_ == Tool::Sledgehammer)) {
         return;
     }
@@ -395,6 +403,38 @@ void Game::useBuyTool(std::uint32_t object) {
     } else if (buyTool_ == Tool::Sledgehammer) {
         smashObject(object);
     }
+}
+
+// The eyedropper on a staircase piece (OBJD type 11 or 12) hands the stairs tool the piece's catalog
+// item, which is the top step's for the top step. A step or bottom step names its staircase through
+// the staircase lists that hold it. When several do, which one the game picks is not known yet, and
+// the first listed is taken.
+bool Game::eyedropStaircase(std::uint32_t object) {
+    using Tool = app::LotUi::Tool;
+    constexpr int kStairTypes[] = {11, 12};
+    const auto* piece = lotLife_->simulation().world().find(static_cast<std::int16_t>(object));
+    if (piece == nullptr ||
+        std::find(std::begin(kStairTypes), std::end(kStairTypes), piece->definition.field(ts2::objd::field::kType)) == std::end(kStairTypes)) {
+        return false;
+    }
+    const auto guid = lotLife_->eyedropGuid(object);
+    if (!guid) {
+        return false;
+    }
+    const auto& staircases = assets_.get()->buildScripts().staircases;
+    const auto named = [&](const auto& s) { return s.inCatalog && s.topStep == *guid; };
+    const auto holds = [&](const auto& s) { return s.inCatalog && (s.step == *guid || s.bottomStep == *guid); };
+    auto found = std::find_if(staircases.begin(), staircases.end(), [&](const auto& e) { return named(e.second); });
+    if (found == staircases.end()) {
+        found = std::find_if(staircases.begin(), staircases.end(), [&](const auto& e) { return holds(e.second); });
+    }
+    if (found == staircases.end()) {
+        return false;
+    }
+    lotUi_.eyedropStaircase(found->first, found->second.topStep);
+    buyTool_ = Tool::Hand;
+    lotLife_->setDesignHovered(0);
+    return true;
 }
 
 void Game::smashObject(std::uint32_t object) {

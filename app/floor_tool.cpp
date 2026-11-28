@@ -1,6 +1,7 @@
 #include "floor_tool.hpp"
 
 #include "scene/lot_parts.hpp"
+#include "sim/world.hpp"
 
 #include <algorithm>
 #include <array>
@@ -51,11 +52,41 @@ FloorSpot floorSpotAt(float x, float y, std::int32_t level) {
     return s;
 }
 
-ts2::sim::FloorSupport floorSupport(const ts2::content::Lot& lot, ts2::scene::Assets& assets) {
+namespace {
+
+std::optional<std::uint16_t> supportSubsort(ts2::scene::Assets& assets, std::uint32_t guid) {
     constexpr std::size_t kBuildSubsortField = 0x4A;
-    constexpr std::uint16_t kColumns = 8;
+    constexpr std::uint16_t kSupportType = 5;
+    const auto* definition = assets.objectDefinition(guid);
+    if (definition == nullptr || definition->field(ts2::objd::field::kType) != kSupportType) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint16_t>(definition->field(kBuildSubsortField));
+}
+
+} // namespace
+
+std::vector<ts2::sim::FloorSupport::ColumnTile> columnTiles(const ts2::content::Lot& lot, ts2::scene::Assets& assets, const ts2::sim::World& world,
+                                                            const HeldTest& held) {
+    std::vector<ts2::sim::FloorSupport::ColumnTile> columns;
+    for (const auto id : world.idsIncludingRemoved([](const ts2::sim::SimObject& o) { return !o.removed && o.tile; })) {
+        if (held && held(id)) {
+            continue;
+        }
+        const auto* o = world.find(id);
+        constexpr std::int32_t kTile = 65536;  // Positions are in 1/65536 of a tile.
+        const auto subsort = o != nullptr ? supportSubsort(assets, o->definition.guid()) : std::nullopt;
+        if (subsort && ts2::sim::FloorSupport::holdsUp(*subsort, o->x % kTile == 0 && o->y % kTile == 0)) {
+            // A tile's x and y are the saved location's, which run along the lot's y, then x.
+            columns.push_back({ts2::content::gridLevel(lot, o->level), o->tile->y, o->tile->x});
+        }
+    }
+    return columns;
+}
+
+ts2::sim::FloorSupport floorSupport(const ts2::content::Lot& lot, ts2::scene::Assets& assets, const ts2::sim::World* world, const HeldTest& held) {
     const auto& scripts = assets.buildScripts();
-    return ts2::sim::FloorSupport(
+    ts2::sim::FloorSupport support(
         lot,
         [&](std::uint32_t type) -> std::optional<ts2::sim::PartitionSupport> {
             if (const auto style = scripts.wallStyles.find(type); style != scripts.wallStyles.end()) {
@@ -66,10 +97,11 @@ ts2::sim::FloorSupport floorSupport(const ts2::content::Lot& lot, ts2::scene::As
             }
             return std::nullopt;
         },
-        [&](std::uint32_t guid) {
-            const auto* definition = assets.objectDefinition(guid);
-            return definition != nullptr && definition->field(kBuildSubsortField) == kColumns;
-        });
+        [&](std::uint32_t guid) { return supportSubsort(assets, guid); });
+    if (world != nullptr) {
+        support.setColumns(columnTiles(lot, assets, *world, held));
+    }
+    return support;
 }
 
 bool floorSurfaceAt(const ts2::content::Lot& lot, const FloorSpot& s) {

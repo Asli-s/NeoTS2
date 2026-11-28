@@ -49,6 +49,7 @@ PlacementWalls::PlacementWalls(const content::Lot& lot) {
         styles[c.wall] = c.type;
     }
     std::uint8_t built = 0, solid = 0;
+    std::uint32_t fence = 0;
     const auto mark = [&](std::int32_t level, std::int32_t x, std::int32_t y, std::uint8_t bit) {
         const std::int32_t l = level - firstLevel_, tx = x - minX_, ty = y - minY_;
         if (l >= 0 && l < levels_ && tx >= 0 && tx < width_ && ty >= 0 && ty < height_) {
@@ -56,6 +57,9 @@ PlacementWalls::PlacementWalls(const content::Lot& lot) {
             bits_[i] |= bit;
             built_[i] |= bit & built;
             solid_[i] |= bit & solid;
+            if (fence != 0) {
+                fences_[{level, x, y, bit}] = fence;
+            }
         }
     };
     const wallgraph::PointIndex points(g);
@@ -71,6 +75,7 @@ PlacementWalls::PlacementWalls(const content::Lot& lot) {
         const auto style = styles.find(w.id);
         built = style != styles.end() ? 0xFF : 0;
         solid = style != styles.end() && style->second <= kLastWallStyle ? 0xFF : 0;
+        fence = style != styles.end() && style->second > kLastWallStyle ? style->second : 0;
         const auto x0 = static_cast<std::int32_t>(std::lround(std::min(a->x, b->x)));
         const auto y0 = static_cast<std::int32_t>(std::lround(std::min(a->y, b->y)));
         const auto dx = static_cast<std::int32_t>(std::lround(std::abs(b->x - a->x)));
@@ -102,16 +107,17 @@ std::uint8_t PlacementWalls::at(const std::vector<std::uint8_t>& grid, std::int3
 }
 
 std::optional<PlacementWalls::SideRefusal> PlacementWalls::sides(std::uint16_t sides, std::int32_t x, std::int32_t y, std::int32_t level,
-                                                                 std::int16_t direction, bool standsInFor) const {
+                                                                 std::int16_t direction, bool standsInFor, bool fencesAllowed,
+                                                                 const std::function<bool(std::uint32_t)>& standsOn) const {
     constexpr std::uint16_t kOnFences = 0x1000;
-    if (sides == 0 || (sides & kOnFences) != 0) {
+    if (sides == 0) {
         return std::nullopt;
     }
+    const bool onFences = (sides & kOnFences) != 0;
     const int turn = (direction / 2) * 2;
     const std::uint8_t diagonals = static_cast<std::uint8_t>(at(built_, level, x, y) & (kRising | kFalling));
     for (std::size_t i = 0; i < std::size(kSides); ++i) {
         const Side& s = kSides[i];
-        // Two corner steps per quarter turn.
         const int c = (turn + s.from + 6) & 7, d = (turn + s.to + 6) & 7;
         const int cx = kCornerX[c], cy = kCornerY[c], dx = kCornerX[d], dy = kCornerY[d];
         std::int32_t tx = x, ty = y;
@@ -129,21 +135,24 @@ std::optional<PlacementWalls::SideRefusal> PlacementWalls::sides(std::uint16_t s
         }
         const bool built = (at(built_, level, tx, ty) & bit) != 0;
         const bool wall = (at(solid_, level, tx, ty) & bit) != 0;
+        // A gate's side holds what it stands on only with a fence there that it takes.
+        const auto fence = fences_.find({level, tx, ty, bit});
+        const bool holds = onFences ? built && !wall && fence != fences_.end() && standsOn && standsOn(fence->second) : wall;
         const std::array<float, 2> middle{static_cast<float>(x) + 0.5f * static_cast<float>(cx + dx),
                                           static_cast<float>(y) + 0.5f * static_cast<float>(cy + dy)};
         const bool forbidden = i < 4 ? (sides & s.forbids) != 0 : (sides & s.forbids) == 0;
-        if (forbidden && built) {
+        if (forbidden && (fencesAllowed ? wall : built)) {
             return SideRefusal{8, middle};
         }
-        if ((sides & s.needs) != 0 && !wall) {
-            constexpr std::int16_t kAgainstWall = 7, kDiagonalWall = 0x3B, kStandsIn = 1;
-            return SideRefusal{standsInFor ? kStandsIn : diagonals != 0 ? kDiagonalWall : kAgainstWall, middle};
+        if ((sides & s.needs) != 0 && !holds) {
+            constexpr std::int16_t kAgainstWall = 7, kDiagonalWall = 0x3B, kStandsIn = 1, kOnFence = 0x89;
+            return SideRefusal{standsInFor ? kStandsIn : onFences ? kOnFence : diagonals != 0 ? kDiagonalWall : kAgainstWall, middle};
         }
     }
     return std::nullopt;
 }
 
-std::optional<std::array<float, 2>> PlacementWalls::crossing(const GameRect& r, std::int32_t level) const {
+std::optional<std::array<float, 2>> PlacementWalls::crossing(const GameRect& r, std::int32_t level, bool fencesAllowed) const {
     constexpr float kShrink = 0.001f, kHalf = 0.5f;
     if (bits_.empty() || !(r.x0 < r.x1) || !(r.y0 < r.y1) || level < firstLevel_ || level > firstLevel_ + levels_ - 1) {
         return std::nullopt;
@@ -178,7 +187,11 @@ std::optional<std::array<float, 2>> PlacementWalls::crossing(const GameRect& r, 
             if (x == tx1 && y == ty0 && hiLowX && loHighY) {
                 mask ^= kRising;
             }
-            if (const std::uint8_t hit = bits(level, x, y) & mask; hit != 0) {
+            std::uint8_t here = bits(level, x, y);
+            if (fencesAllowed) {
+                here &= static_cast<std::uint8_t>(~(at(built_, level, x, y) & ~at(solid_, level, x, y)));
+            }
+            if (const std::uint8_t hit = here & mask; hit != 0) {
                 const auto fx = static_cast<float>(x), fy = static_cast<float>(y);
                 return (hit & kLowX) != 0   ? std::array<float, 2>{fx, fy + kHalf}
                        : (hit & kLowY) != 0 ? std::array<float, 2>{fx + kHalf, fy}

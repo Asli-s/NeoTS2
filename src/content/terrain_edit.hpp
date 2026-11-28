@@ -117,16 +117,30 @@ public:
     bool checkWall(const WallSegment& section, const WallRules& rules, std::vector<TerrainRefusal>& refusals) const;
     // The check's flags for the wall and floor tools' levelling.
     static constexpr std::uint32_t kWallFlags = 0x2BB7;
+    // The flags for the terrain tools: the wall flags plus bit 6.
+    static constexpr std::uint32_t kTerrainToolFlags = 0x2BF7;
     // After a foundation, deck or stage tile is taken out: puts `corner` (on the storey that was the
     // platform's top) a storey above the corner under it, where the check allows. The check also
     // refuses corners of tiles that still hold a floor up, when the corner is above the ground storey
     // or a platform is near it one storey down.
     void platformRemoved(const TerrainCorner& corner);
+    // When a foundation, deck or stage is built: puts `corner` (on the storey that is the platform's
+    // top) at the top's height `h`, where the check allows. The corner under it is first lowered to a
+    // gap (four terrain steps) below `h` when it is higher.
+    void platformAdded(const TerrainCorner& corner, float h);
+    // Puts a corner the check allowed at `h`, as the levelling does: the storeys above move with it and
+    // pond water follows the ground. With `floorsHeldAbove`, as the level terrain tool asks, a storey
+    // above only moves where its floors also stay held up.
+    void putCorner(const TerrainCorner& corner, float h, bool floorsHeldAbove = false);
+    // Puts a ground corner at `h` by itself, as the terrain brushes do: nothing above or below it moves,
+    // and pond water follows the ground.
+    void putGround(const TerrainCorner& corner, float h);
 
 private:
     bool flattenCorner(const TerrainCorner& corner, float h, std::uint32_t style, std::vector<TerrainRefusal>& refusals);
     bool flattenOne(const TerrainCorner& corner, float h, std::vector<TerrainRefusal>& refusals);
-    void setHeight(const TerrainCorner& corner, float h);
+    void setHeight(const TerrainCorner& corner, float h, bool floorsHeldAbove = false);
+    static std::uint32_t gapFlags(std::uint32_t flags);
     void write(const TerrainCorner& corner, float h);
     void push(const TerrainCorner& corner, float h);
     void reflood(const TerrainCorner& corner, float terrainBefore);

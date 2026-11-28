@@ -4,6 +4,7 @@
 #include "ui/screen.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,8 +16,9 @@ namespace app {
 // the top level, and the catalog of the button chosen. Object catalogs list the items whose build
 // type (OBJD 0x45) and build subsort (OBJD 0x4A) have the button's bits. Wall and floor catalogs
 // list the coverings of the button's subsort. The wall tool lists its own entries, and 1/2 Walls the
-// half walls, and Fireplaces the mantles of the catalog scripts' fireplaces. Roofs, terrain, fences
-// and the other tools aren't listed yet.
+// half walls, Fences the fences, and Fireplaces the mantles of the catalog scripts' fireplaces.
+// Foundations & Decks lists the platform tool's kinds. Roofs, terrain and the other tools aren't
+// listed yet.
 class BuildPanel {
 public:
     // The wall tool category's Walls & Rooms button, which picks the wall tool.
@@ -33,8 +35,8 @@ public:
         std::string subsort;
     };
     // What the catalog shown lists: objects, wall coverings, floor coverings, the wall tool's own
-    // entries or half walls.
-    enum class Listing { Objects, Walls, Floors, Tools, HalfWalls };
+    // entries, half walls, fences, the platform tool's kinds or the terrain tools of Elevation.
+    enum class Listing { Objects, Walls, Floors, Tools, HalfWalls, Fences, Platforms, Elevation };
 
     // `root` is the loaded panel script's root window.
     void attach(ts2::ui::Screen& screen, int root);
@@ -49,9 +51,20 @@ public:
     bool hasTools() const { return !tools_.empty(); }
     // The half walls' GUIDs, in the order 1/2 Walls lists them.
     void setHalfWalls(std::vector<std::uint32_t> guids);
+    // The fences' GUIDs, in the order Fences lists them.
+    void setFences(std::vector<std::uint32_t> guids);
+    // Whether Miscellaneous shows Fences, which uses the wall tool.
+    bool fencesOpen() const;
     // The fireplaces' mantle GUIDs, in the order Fireplaces lists them.
     void setFireplaces(std::vector<std::uint32_t> mantles);
     bool hasFireplaces() const { return !fireplaces_.empty(); }
+    // The staircases' top step GUIDs, in the order the Stairs category's staircase list shows them.
+    void setStaircases(std::vector<std::uint32_t> topSteps);
+    // The platform tool's kinds, by the ids the grid shows them under (never 0), in the order
+    // Foundations & Decks lists them.
+    void setPlatforms(std::vector<std::uint32_t> platforms);
+    // The terrain tools Elevation lists, by the ids the grid shows them under (never 0), in order.
+    void setElevation(std::vector<std::uint32_t> tools);
     Listing listing() const { return listing_; }
     // Shows the panel as Build mode opens.
     void open();
@@ -61,26 +74,36 @@ public:
     // Opens the category and sub-category listing object `guid` (the first button whose build type
     // and subsort bits it has), on its page with its cell pressed. False for an item not listed.
     bool showItem(std::uint32_t guid);
+    // Opens Miscellaneous on Fences with fence or arch `guid` pressed, and picks the wall tool, as the
+    // eyedropper's pick of a fence does.
+    void showFence(std::uint32_t guid);
     // Handles a click on one of the panel's own windows. Returns whether it was one.
     bool clicked(int window);
     CatalogGrid& grid() { return grid_; }
     bool wallCategoryOpen() const { return category_ == kWallCategory; }
     bool floorCategoryOpen() const { return category_ == kFloorCategory; }
     bool wallCoveringCategoryOpen() const { return category_ == kWallCoveringCategory; }
-    // Whether opening the wall tool's category, or clicking Walls & Rooms or 1/2 Walls, picked the wall
-    // tool since the last call.
+    bool staircaseListOpen() const;
+    // Whether opening the wall tool's category, or clicking Walls & Rooms, 1/2 Walls or Fences, picked
+    // the wall tool since the last call.
     bool takeWallPicked() { return std::exchange(wallPicked_, false); }
-    // Shows the button of the catalog shown (Walls & Rooms or 1/2 Walls) pressed while the wall tool is
-    // in use.
+    // The terrain brush size a click on Terrain's small, medium or large button picked (0 to 2), once.
+    std::optional<int> takeBrushSize() { return std::exchange(brushSizePicked_, std::nullopt); }
+    // Shows brush size `size` pressed.
+    void setBrushSize(int size);
+    // Shows the button of the catalog shown (Walls & Rooms, 1/2 Walls or Fences) pressed while the wall
+    // tool is in use.
     void setWallTool(bool on);
 
 private:
     static constexpr int kWallCategory = 0;
     static constexpr int kFloorCategory = 3;
     static constexpr int kWallCoveringCategory = 4;
-
     static constexpr int kMiscCategory = 9;
     static constexpr std::uint32_t kFireplacesButton = 0x0000BA30;
+    static constexpr int kStairsCategory = 5;
+    static constexpr std::uint32_t kStaircasesButton = 0x0000B640;
+
     void layout();
 
     ts2::ui::Screen* screen_ = nullptr;
@@ -94,9 +117,14 @@ private:
     std::vector<CoveringEntry> coverings_;
     std::vector<std::uint32_t> tools_;  // see setTools
     std::vector<std::uint32_t> halfWalls_;
-    Listing listing_ = Listing::Objects;
+    std::vector<std::uint32_t> fences_;
     std::vector<std::uint32_t> fireplaces_;
+    std::vector<std::uint32_t> staircases_;
+    std::vector<std::uint32_t> platforms_;  // see setPlatforms
+    std::vector<std::uint32_t> elevation_;  // see setElevation
+    Listing listing_ = Listing::Objects;
     bool wallPicked_ = false;  // see takeWallPicked
+    std::optional<int> brushSizePicked_;  // see takeBrushSize
     CatalogGrid grid_;
 };
 

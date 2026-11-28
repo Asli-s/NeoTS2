@@ -92,6 +92,8 @@ struct Lot {
     // coverings (wall layer 0x1D, by that graph's wall ids) and wall patterns (pattern map 0x1E).
     std::optional<wallgraph::WallGraph> stageWalls;
     std::vector<walllayer::Entry> stageWallCoverings;
+    // The fence arches' styles (wall layer 0x12, by the ids of the arches' wall graph 19).
+    std::vector<walllayer::Entry> archCoverings;
     std::map<std::uint16_t, stringmap::Entry> stageWallPatterns;
     // Fence posts (fence rails are wall segments whose wall layer type is the fence's GUID).
     std::vector<fencepostlayer::Post> fencePosts;
@@ -147,6 +149,7 @@ constexpr std::uint32_t kFloorPatternMapInstance = 0xE;
 constexpr std::uint32_t kWallPatternMapInstance = 0xD;
 constexpr std::uint32_t kWallCoveringLayerInstance = 4;
 constexpr std::uint32_t kStageWallGraphInstance = 0x1C, kStageWallLayerInstance = 0x1D, kStageWallPatternMapInstance = 0x1E;
+constexpr std::uint32_t kArchWallGraphInstance = 19, kArchWallLayerInstance = 0x12;
 // Corner heights per level, as floats, from the lot's lowest level up (one more corner than tiles
 // along each side). On most lots grid level 0 is the terrain.
 constexpr std::uint32_t kFloorHeightGridInstance = 1;

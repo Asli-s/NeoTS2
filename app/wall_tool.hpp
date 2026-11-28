@@ -46,6 +46,9 @@ public:
     // A diamond room to the corner of the mouse's tile edge that a diagonal from `start` can reach.
     // Corners on one diagonal make it a line instead.
     static Plan diagonalRoom(const Corner& start, float x, float y);
+    // That corner: of the tile edge nearest the mouse in its tile, the end whose x + y is even or odd
+    // as the start's is.
+    static Corner diagonalEnd(const Corner& start, float x, float y);
     // Diagonal sides are a third of `size`, rounded down. `turn` is in eighths (0, 2, 4 or 6).
     static Plan octagonRoom(const Corner& centre, int size, int turn);
     // The size shown beside the mouse, such as "4 x 0". Diagonal lines and diamond rooms count diagonal

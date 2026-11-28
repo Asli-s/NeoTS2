@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,13 +30,18 @@ public:
         std::string name, price, text, ratings;
         const ts2::tga::Pixels* picture = nullptr;
         std::vector<Strip> strips;  // at most two
+        // Only objects, floors and walls show the folder button and the bar beside it. The wall tool's
+        // entries, fences, fireplaces, staircases and platforms show neither.
+        bool folderButton = false;
     };
 
     // `catalog` is the catalog's window in the panel's script.
     void attach(ts2::ui::Screen& screen, int catalog);
     int window() const { return catalog_; }
-    // The items listed, in order. A new list starts on its first page.
-    void setItems(std::vector<std::uint32_t> items);
+    // The items listed, in order. A new list starts on its first page. `list` names the category
+    // they come from: each category opens collapsed until it is expanded, and then opens expanded
+    // until it is collapsed again.
+    void setItems(std::vector<std::uint32_t> items, std::uint64_t list);
     const std::vector<std::uint32_t>& items() const { return items_; }
     // Handles a click on the catalog's windows (cells, page and expand buttons). Returns whether it was one.
     bool clicked(int window);
@@ -84,6 +90,8 @@ public:
 
 private:
     void showPage();
+    // Turns to the page the scroll bar shows.
+    void followBar();
     void placeDescription();
     void showStrips();
     bool clickedPopup(int window);
@@ -110,14 +118,22 @@ private:
     };
     std::vector<Shown> shown_;
     bool expanded_ = false;
+    std::uint64_t list_ = 0;
+    std::set<std::uint64_t> expandedLists_;
     int page_ = 0;
     // Each half's scroll bar, whose value is the page shown.
     GameScrollBar bars_[2];
-    void followBar();
     std::vector<std::uint32_t> items_;
     int popup_ = -1;  // the description popup (UI script 0x49063003)
     SwatchStrip strips_[2];
     std::size_t stripCount_ = 0;  // the strips the description shown has
+    bool folderButton_ = false;   // see Description::folderButton
+    // The popup's height in its script, the least it is shown at, and the space under the folder
+    // button when no strips are shown, both read as the popup loads.
+    int popupLeastHeight_ = 0, buttonMargin_ = 0;
+    // The bottom strip's margin from the popup's right end and how far it reaches past the catalog
+    // on each side, read from the popup's script.
+    int bottomMargin_ = 0, bottomOverhang_ = 0;
     bool colourPicked_ = false;
     bool previewPicked_ = false;
     std::optional<std::uint32_t> chosen_, chosenNow_, firstPicked_;
