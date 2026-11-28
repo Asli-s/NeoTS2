@@ -134,9 +134,8 @@ struct LotCameraView {
 bool canSaveLot(const dbpf::PackageImage& package);
 
 // Gives `owners` an entry for each type of an object on the running lot that the lot's type table
-// does not hold yet, numbered after the table's last, as the game adds them when it saves. Only
-// types whose objects get a record are added: Sims only when their character files are written
-// (writtenNewSims).
+// does not hold yet, numbered after the table's last, as the game adds them when it saves. A Sim's
+// type is added only when its character file is written (writtenNewSims).
 void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, TypeOwners& owners);
 
 // What a save put into a lot's package, for the log and the tests.
@@ -167,7 +166,8 @@ struct LotSaveCounts {
 cobject::Place standingScenePlace(const SimObject& sim, float floorHeight);
 
 // Where a Sim is in its scene record: at the origin while it is in an object's slot, whose bone
-// carries it, else where it stands (standingScenePlace) at the floor height `floorHeight` gives.
+// carries it, else where it stands (standingScenePlace) at the floor height `floorHeight` gives. A
+// staircase piece stands at its step's height instead.
 cobject::Place simScenePlace(const SimObject& sim, const std::function<float(std::int32_t, float, float)>& floorHeight);
 
 // Puts into `package` the records NeoTS2 can build from the running lot: the simulator's state, the

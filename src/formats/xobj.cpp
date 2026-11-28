@@ -474,7 +474,7 @@ SavedObject parse(std::span<const std::uint8_t> data, std::uint32_t version, Rec
 }
 
 std::optional<SavedObject> upgraded(SavedObject object) {
-    if (object.version != kShippedVersion || !object.tail) {
+    if (object.version >= kWrittenVersion || object.version < kFirstDecodedTailVersion || !object.tail) {
         return std::nullopt;
     }
     object.version = kWrittenVersion;

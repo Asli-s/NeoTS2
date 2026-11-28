@@ -176,6 +176,10 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
             if (holder != scene.actors.end()) {
                 const auto at = static_cast<std::size_t>(holderSlot);
                 holder->held.push_back({placed.instance, at < holder->slotNodes.size() ? holder->slotNodes[at] : -1, offset});
+                // What a Sim holds takes the lights of the room the Sim stands in, as the Sim does.
+                if (const auto* sim = sim_->world().find(static_cast<std::int16_t>(holder->object))) {
+                    relight(scene, placed.instance, holder->lotFrame.rigidInverse() * holder->place, sim->level - 1);
+                }
                 continue;
             }
             const auto container = std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(),
@@ -189,12 +193,17 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
             } else {
                 continue;
             }
-        } else if (now.x == ts2::sim::kOffLot || now.y == ts2::sim::kOffLot || !scene.floorHeight) {
+        } else if (now.x == ts2::sim::kOffLot || now.y == ts2::sim::kOffLot) {
+            // Out of the world (Find Location For mode 1): not drawn, as the game shows nothing of the
+            // trash a Sim takes out of the hand as it changes into a trash bag.
+            place.m.fill(0.0f);
+        } else if (!scene.floorHeight) {
             continue;
         } else {
             const float x = static_cast<float>(now.y) / 65536.0f;  // the lot's x and y are the position's y and x
             const float y = static_cast<float>(now.x) / 65536.0f;
-            const float z = scene.objectHeight ? scene.objectHeight(now.level, x, y, now.direction, object->data[kWallPlacementField], object->data[kPlacementField])
+            const float z = object->staircase >= 0 ? object->stairHeight
+                            : scene.objectHeight ? scene.objectHeight(now.level, x, y, now.direction, object->data[kWallPlacementField], object->data[kPlacementField])
                                                : scene.floorHeight(now.level, x, y);
             place = placed.lotFrame * ts2::scene::Transform::at(x, y, z, ts2::sim::compassHeading(now.direction));
         }
@@ -650,6 +659,12 @@ void LotLife::relightAll(ts2::scene::Scene& scene) {
                 relight(scene, skinned.instance, inLot, scene.instances[skinned.instance].level - scene.groundLevel);
             }
         }
+        const int storey = actor.skinned.empty() || actor.skinned[0].instance >= scene.instances.size()
+                               ? 0
+                               : scene.instances[actor.skinned[0].instance].level - scene.groundLevel;
+        for (const auto& held : actor.held) {
+            relight(scene, held.instance, inLot, storey);
+        }
     }
     std::sort(relit_.begin(), relit_.end());
     relit_.erase(std::unique(relit_.begin(), relit_.end()), relit_.end());
@@ -709,7 +724,6 @@ void LotLife::relight(ts2::scene::Scene& scene, std::size_t index, const ts2::sc
 void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
     // A lot that keeps creating objects can't grow the scene past this.
     constexpr std::size_t kMaxCreated = 4096;
-    constexpr std::size_t kMaxSlots = 16;  // as the lot scene reads them
     auto& world = sim_->world();
     // What is drawn for `id` is taken out: a created object's instance goes to the next one created,
     // a lot object's draws nothing from now on.
@@ -917,7 +931,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         placed.chosen = kept;
         masks.insert(masks.end(), built.begin(), built.end());
         placed.overrides = std::move(masks);
-        for (std::size_t slot = 0; slot < kMaxSlots && !model.empty(); ++slot) {
+        for (std::size_t slot = 0; slot < assets_.containerSlotCount(o.definition.guid()) && !model.empty(); ++slot) {
             const std::string bone = assets_.slotBone(o.definition.guid(), slot);
             const ts2::scene::Transform* at = bone.empty() ? nullptr : objectMaterials_.bone(model, bone);
             placed.slots.push_back(at ? std::optional<ts2::scene::Transform>(*at) : std::nullopt);

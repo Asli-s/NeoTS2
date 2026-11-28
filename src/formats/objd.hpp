@@ -18,6 +18,7 @@ constexpr std::size_t kInteractionGroup = 0x08;  // signed, pairs multi-tile par
 constexpr std::size_t kType = 0x09;
 constexpr std::size_t kMultiTileMasterId = 0x0A;
 constexpr std::size_t kMultiTileSubIndex = 0x0B;  // 0xFFFF for the master, (x << 8) | y for parts
+constexpr std::size_t kMultiTileLevel = 0x38;     // a part's storey in its multi-tile model, from 0
 constexpr std::size_t kGuid1 = 0x0E;
 constexpr std::size_t kGuid2 = 0x0F;
 constexpr std::size_t kPrice = 0x12;

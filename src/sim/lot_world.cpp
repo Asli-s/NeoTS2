@@ -305,12 +305,13 @@ void restoreSimClip(const content::Lot& lot, std::uint32_t id, SimObject& object
     }
 }
 
-// The Animate Object clip an object was playing when the lot was saved ("obj"), carrying on from where
-// it got to. Animate Object never waits, so no script starts it again. The game keeps each clip it
-// starts in the list, in the order started, and the engine keeps the latest, as a later Animate Object
-// takes over the object: the plumbob's turn, started after its default pose. Shipped saves only hold
-// clips played once or until stopped. A clip saved with more plays is left out, as its length isn't
-// known while the lot loads. So is a rate outside what the speed byte can give.
+// The Animate Object clips an object was playing when the lot was saved ("obj"), carrying on from where
+// they got to. Animate Object never waits, so no script starts them again. The game keeps each clip it
+// starts in the list, in the order started. The engine keeps the latest, as a later Animate Object
+// takes over the object, and the one before it plays on under it: the plumbob's turn, started after
+// its default pose. Shipped saves only hold clips played once or until stopped. A clip saved with more
+// plays is left out, as its length isn't known while the lot loads. So is a rate outside what the speed
+// byte can give.
 void restoreObjectClip(const content::Lot& lot, std::uint32_t id, SimObject& object, const World& world) {
     const double nowMs = world.clockMs();
     const auto saved = lot.savedAnimations.find(id);
@@ -342,8 +343,20 @@ void restoreObjectClip(const content::Lot& lot, std::uint32_t id, SimObject& obj
             play.category = world.animationCarries() && world.animationCarries()(a.name) ? cat::kCarry : cat::kNormal;
         }
         play.lengthMs = std::numeric_limits<float>::infinity();
+        // The latest is found first, then the one it went over. That one is kept only when played
+        // until stopped, as a clip played once would have no end here. It fades as Animate Object's
+        // clips do, so it plays on under the latest.
+        if (object.animation) {
+            if (play.loops) {
+                const AnimateFades fades = animateFades(play.lengthMs, play.blendsIn, play.blendsOut);
+                play.fades = true;
+                play.fadeInMs = fades.inMs;
+                play.fadeOutMs = fades.outMs;
+                object.ending = std::move(play);
+            }
+            return;
+        }
         object.animation = std::move(play);
-        return;
     }
 }
 
@@ -375,9 +388,7 @@ World::PlatformRegion platformRegions(const content::Lot& lot) {
 
 std::vector<std::string> applySavedState(SimObject& object, const xobj::SavedObject& state, CodeSource& code, const ObjectType& type) {
     std::vector<std::string> problems;
-    if (!copyInto(object.attributes, state.attributes)) {
-        problems.push_back("more saved attributes than the engine keeps");
-    }
+    object.attributes = state.attributes;
     if (!copyInto(object.semiAttributes, state.semiAttributes)) {
         problems.push_back("more saved semi-attributes than the engine keeps");
     }
@@ -470,6 +481,10 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
             report.problems.push_back({saved.id, "position out of range"});
         }
         object.level = state.header.value1;
+        if (state.header.value4 >= 0) {
+            object.staircase = state.header.value4;
+            object.stairHeight = state.header.value3;
+        }
         if (const auto& h = state.header;
             h.location[0] >= 0 && h.location[0] < 256 && h.location[1] >= 0 && h.location[1] < 256) {
             object.tile = Tile{static_cast<std::uint8_t>(h.location[0]), static_cast<std::uint8_t>(h.location[1]),
@@ -487,13 +502,19 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         restoreSimClip(lot, saved.id, object);
         restoreObjectClip(lot, saved.id, object, world);
         // An object or Sim whose type changed since the save (a patch, expansion or mod) will start over.
+        // Its attributes first take the type's count, keeping the values that still fit. The game leaves
+        // added ones unset, and they start at 0 here.
         if (saved.type && typeChangedSinceSave(code, *type, *saved.type)) {
+            object.attributes.resize(attributeCount(object.definition), 0);
             report.changedType.push_back(object.id);
         }
         ++report.objects;
         report.threads += object.thread.isRunning();
     }
     world.orderList(lot.objectMap.order);
+    for (const auto& [number, ids] : lot.objectGroups.objectsByKey) {
+        world.staircases[static_cast<std::int32_t>(number)] = {ids.begin(), ids.end()};
+    }
     // An interaction on an object saved after its Sim gets the object's code group now that every
     // object is back.
     for (const std::int16_t id : persons) {
@@ -621,17 +642,38 @@ void dropNeighbor(SavedNeighborhood& hood, std::int16_t id) {
 } // namespace
 
 std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighborhood& hood, CodeSource& code,
-                                                          std::map<std::int32_t, nhoodid::NeighborhoodId> all,
+                                                          std::vector<nhoodid::NeighborhoodId> all,
                                                           const content::WantDefinitions* wantDefs) {
     auto saved = std::make_shared<SavedNeighborhood>();
+    std::map<std::int32_t, nhoodid::NeighborhoodId> byId;
+    for (const auto& record : all) {
+        byId.try_emplace(record.id, record);
+    }
     if (hood.identity) {
         saved->id = hood.identity->id;
-        all.try_emplace(hood.identity->id, *hood.identity);
+        if (byId.try_emplace(hood.identity->id, *hood.identity).second) {
+            all.push_back(*hood.identity);
+        }
     }
     if (hood.nextNeighborId && *hood.nextNeighborId >= 1 && *hood.nextNeighborId <= INT16_MAX) {
         saved->nextNeighborId = static_cast<std::int16_t>(*hood.nextNeighborId);
     }
-    saved->allNeighborhoods = std::make_shared<const std::map<std::int32_t, nhoodid::NeighborhoodId>>(std::move(all));
+    constexpr std::int32_t kMainType = 1;
+    std::map<std::string, std::vector<std::int32_t>> lists;
+    for (const auto& record : all) {
+        auto [it, first] = lists.try_emplace(record.prefix);
+        std::vector<std::int32_t>& list = it->second;
+        if (first) {
+            list.push_back(record.id);
+        } else if (record.type == kMainType) {
+            list.push_back(list.front());
+            list.front() = record.id;
+        } else {
+            list.push_back(record.id);
+        }
+    }
+    saved->allNeighborhoods = std::make_shared<const std::map<std::int32_t, nhoodid::NeighborhoodId>>(std::move(byId));
+    saved->neighborhoodLists = std::make_shared<const std::map<std::string, std::vector<std::int32_t>>>(std::move(lists));
     saved->neighborIds = hood.neighborIds;
     saved->lotIds = hood.lotIds;
     saved->lotTypes = hood.lotTypes;
@@ -640,10 +682,17 @@ std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighb
     saved->apartments = hood.apartments;
     saved->lotRoomLights = hood.lotRoomLights;
     saved->lotNeighborhoods = hood.lotNeighborhoods;
+    for (const auto& [id, shape] : hood.lotShapes) {
+        const bool turned = ((static_cast<unsigned>(shape.facing) - shape.ownFacing) & 1) != 0;
+        const std::uint32_t w = turned ? shape.depth : shape.width, d = turned ? shape.width : shape.depth;
+        saved->lotRects[id] = {static_cast<std::int32_t>(shape.x), static_cast<std::int32_t>(shape.y), static_cast<std::int32_t>(shape.x + w),
+                               static_cast<std::int32_t>(shape.y + d)};
+    }
     for (const auto& [instance, family] : hood.families) {
         saved->familyLots[instance] = family.lot;
         saved->familyCurrentLots[instance] = family.currentLot;
         saved->familyVacationLots[instance] = family.vacationLot;
+        saved->familyFunds[instance] = family.funds;
         saved->familySavedFunds[instance] = family.funds2;
         saved->familyFlags[instance] = family.flags;
         saved->familyRanks[instance] = family.value4;

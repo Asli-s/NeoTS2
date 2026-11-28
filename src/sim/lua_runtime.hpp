@@ -1,6 +1,7 @@
 #pragma once
 
 #include "formats/luascript.hpp"
+#include "sim/snap.hpp"
 
 #include <array>
 #include <cstddef>
@@ -8,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <variant>
@@ -52,6 +54,11 @@ struct ScriptCall {
     std::function<std::int16_t(std::uint32_t archive, std::span<const std::int16_t> params)> restoreArchive;
     // Makes a new object of a type out of the world, Init and Main run, and gives its id (0 for none).
     std::function<std::int16_t(std::uint32_t guid)> createObject;
+    // The rooms the Sim with this id can reach from its own room (see Execution::accessibleRooms).
+    std::function<std::set<std::int16_t>(std::int16_t sim)> accessibleRooms;
+    // Puts the object at `target` and turns it to `facing` as the game's own moves do, with the object
+    // functions they run (see Execution::putAtSpot and turnTo).
+    std::function<void(std::int16_t object, const SnapTarget& target, std::int16_t facing)> putAndTurn;
 
     // Set by SetScriptReturnValue. A script that never calls it is true (PercentCalculate, which
     // every "Percentage" tree runs, is one).

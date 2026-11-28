@@ -27,6 +27,7 @@ SimObject& World::create(std::uint32_t group, objd::ObjectDefinition definition,
     object->arrayIterators.resize(object->arrays.size(), 0);
     object->slots.resize(containerSlots, 0);
     object->data[kSlotCountField] = static_cast<std::int16_t>(std::min<std::size_t>(containerSlots, INT16_MAX));
+    object->attributes.assign(attributeCount(object->definition), 0);
     // A new Sim starts with Energy at 70 and Hunger at -40, and Energy at 70 in the motives of its
     // last decay step, until its scripts and its first decay set them.
     if (object->isPerson()) {
@@ -56,6 +57,7 @@ SimObject& World::restore(std::int16_t id, std::uint32_t group, objd::ObjectDefi
     object->definition = std::move(definition);
     object->arrays.resize(object->definition.field(kObjectArrayCountField));
     object->arrayIterators.resize(object->arrays.size(), 0);
+    object->attributes.assign(attributeCount(object->definition), 0);
 
     SimObject& ref = *object;
     objects_.emplace(id, std::move(object));

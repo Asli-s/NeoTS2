@@ -1,5 +1,6 @@
 #include "sim/vm_execution.hpp"
 #include "sim/linked_interactions.hpp"
+#include "sim/pie_menu.hpp"
 
 namespace ts2::sim::vm_detail {
 
@@ -215,7 +216,9 @@ std::optional<Execution::NamedCall> Execution::foundAction(const bhav::Instructi
     found.iconObject = me().foundIcon.object;
     found.iconGuid = me().foundIcon.guid;
     found.iconIndex = me().foundIcon.index;
-    found.name = me().foundName;
+    // A line a check tree offered keeps the name it was offered with, any other the line's text, as a
+    // pushed interaction does.
+    found.name = me().foundName.empty() ? interactionName(code_, *object, static_cast<std::uint16_t>(id)) : me().foundName;
     found.args = me().foundParams;
     call.interaction = found;
     return call;
@@ -244,7 +247,7 @@ bool Execution::findBestObject(const bhav::Instruction& in, Frame& f) {
                                     // (a counter's prep types in temp 2), so check trees run on them.
                                     const RunResult r = runOnMe(candidate.group, tree, candidate.id, thread_.temps);
                                     if (r.outcome != Outcome::True && r.outcome != Outcome::False) {
-                                        throw Stop{r.outcome, "function check tree: " + r.reason, r.detail};
+                                        throw Stop{r.outcome, "function check tree " + hex(tree, 4) + " of object " + std::to_string(candidate.id) + ": " + r.reason, r.detail};
                                     }
                                     return r.outcome == Outcome::True;
                                 }};
@@ -737,6 +740,9 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     queued.lineFlags = entry.flags;
     queued.attenuationCode = entry.attenuationCode;
     queued.lineAttenuation = entry.attenuation;
+    // The game names an interaction from its line's text as it makes it. Showing the name later only
+    // takes flag 0x80 off, so a save holds the name whether the queue showed it or not.
+    queued.name = interactionName(code_, *object, static_cast<std::uint16_t>(index));
 
     // Tested the way autonomy tests it: on a copy of the menu line. The test also starts the Sim's
     // test data at 0 and gives the interaction its testedFlags.

@@ -49,8 +49,12 @@ World::PlatformRegion platformRegions(const content::Lot& lot);
 // a neighborhood it drops every neighbor whose Sim isn't a person (OBJD type 2) or a family-tree-only
 // Sim (type 0x11), its type unknown included, with its relationships both ways and its family ties.
 // Wants saved by an older game take the numbers they lack from `wantDefs`, as the game's load does.
+// `all` are the Neighborhoods folder's identities in the order the game adds them
+// (content::neighborhoodRecords). The first of each prefix starts its list. A later main
+// neighborhood (type 1) takes the head and puts the one it replaces at the end, and any other is
+// added at the end.
 std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighborhood& hood, CodeSource& code,
-                                                          std::map<std::int32_t, nhoodid::NeighborhoodId> all = {},
+                                                          std::vector<nhoodid::NeighborhoodId> all = {},
                                                           const content::WantDefinitions* wantDefs = nullptr);
 
 } // namespace ts2::sim

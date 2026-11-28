@@ -39,18 +39,31 @@
 
 namespace app {
 
-// A lot's simulation, or null (saying why) when it can't be built.
-std::unique_ptr<ts2::sim::LotSimulation> loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
-                                                        std::optional<std::uint32_t> seed = std::nullopt,
-                                                        std::optional<std::int16_t> lastNeighborhood = std::nullopt);
+// What the lot's load scripts asked about the Sims' looks (CachedNeighbor:getOutfitProperty). The
+// loading thread answers with an asset reader of its own, opened only once a script asks.
+struct LoadLooks {
+    std::unique_ptr<ts2::scene::Assets> assets;
+    std::unique_ptr<ts2::scene::OutfitProperties> outfits;
+};
+
+// A lot's simulation as loaded, and the looks its load scripts asked about. LotLife keeps those
+// answers, as the game keeps each Sim's answers once given.
+struct LoadedSimulation {
+    std::unique_ptr<ts2::sim::LotSimulation> sim;  // null when it can't be built
+    std::shared_ptr<LoadLooks> looks;
+};
+
+// A lot's simulation. Its sim is null (saying why) when it can't be built.
+LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
+                                std::optional<std::uint32_t> seed = std::nullopt,
+                                std::optional<std::int16_t> lastNeighborhood = std::nullopt);
 
 // A lot's Sims driven by their own scripts: the lot's simulation, run in step with real time, and
 // each Sim's actor playing the animation its scripts started last (its idle loop until then).
 class LotLife {
 public:
     // Builds the lot's route world from `routeModels` (read ahead with the lot, or read now when null).
-    LotLife(std::unique_ptr<ts2::sim::LotSimulation> sim, ts2::scene::Assets& assets,
-            std::shared_ptr<const RouteModelTable> routeModels = nullptr);
+    LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets, std::shared_ptr<const RouteModelTable> routeModels = nullptr);
 
     // Builds the Sims scripts wait for (Generic Sims Call 0x1D) in the background, one at a time, with
     // an asset reader of its own for `install`. Without it they are ready at once and each new Sim is
@@ -237,6 +250,8 @@ public:
         float x = 0, y = 0;
         int storey = 1;
         std::int16_t facing = 0;
+        std::int16_t container = 0;  // the object whose container slot `slot` it is in, 0 on the floor
+        std::int16_t slot = -1;
     };
     // Why the hand can't lift an object: the game's placement error code (0x26 it can't be moved,
     // 0x27 a part of it is in use, 0x39 a Sim is in its slots, 0x3A something in its slots is in use)
@@ -261,9 +276,12 @@ public:
     // The centre of the tile under a scene point (or the point itself, unless `snap`), on `storey`,
     // with `facing`.
     HandSpot handSpotAt(const std::array<float, 3>& scenePoint, int storey, std::int16_t facing, bool snap = true) const;
-    // Why `object` fails the game's placement test at `spot`, with all its parts, if it does.
-    std::optional<ts2::sim::LotSimulation::PlaceRefusal> handPlaceRefusal(std::uint32_t object, const HandSpot& spot);
-    bool handFits(std::uint32_t object, const HandSpot& spot) { return !handPlaceRefusal(object, spot); }
+    // Why `object` fails the game's placement test at `spot`, with all its parts, if it does. With
+    // `fencesAllowed`, fences and half walls don't count in its wall rules.
+    std::optional<ts2::sim::LotSimulation::PlaceRefusal> handPlaceRefusal(std::uint32_t object, const HandSpot& spot, bool fencesAllowed = false);
+    bool handFits(std::uint32_t object, const HandSpot& spot, bool fencesAllowed = false) {
+        return !handPlaceRefusal(object, spot, fencesAllowed);
+    }
     // Whether the hand turns `object` to fit against walls: any of bits 0x5F of its data 0x0D is set,
     // and its category (data 0x3B) isn't 0x7D.
     bool handTurnsToWalls(std::uint32_t object);
@@ -278,6 +296,43 @@ public:
     std::array<float, 2> routePoint(const std::array<float, 3>& scenePoint) const;
     // Moves `object` to `spot`, with what sits in its slots.
     void handMove(std::uint32_t object, const HandSpot& spot);
+    // Runs the User Placement function (OBJf entry 11) of `object`, or of its lead for a part of a
+    // multi-tile object. Connecting columns join their neighbours there.
+    void handUserPlacement(std::uint32_t object);
+    // Runs the User Pickup function (OBJf entry 12), as the hand takes `object` up or a new catalog
+    // item comes into it, and the User Delete function (OBJf entry 50) before it is deleted. Each
+    // runs in every piece of a multi-tile object. Connecting columns let their neighbours go there.
+    void handUserPickup(std::uint32_t object);
+    void handUserDelete(std::uint32_t object);
+    // Runs the Placement function (OBJf entry 9), and Room Changed after it when its portals' rooms
+    // changed (see LotSimulation::runPlacement), as `object` comes to a spot or is turned, and the
+    // Pickup function (OBJf entry 10) as it leaves one. Only a single-tile object runs them here.
+    // What a multi-tile object runs is not known yet.
+    void handPlacement(std::uint32_t object);
+    void handPickup(std::uint32_t object);
+    // The game's way of taking `object` from its spot: Pickup, after Placement when it is `turned` to
+    // its facing again first, as every put and a refused spot do.
+    void handLeave(std::uint32_t object, bool turned);
+    // The game's way of putting `object` at `spot`: it leaves where it was, comes to the spot and runs
+    // Placement, then User Placement when it is a single-tile object.
+    void handPut(std::uint32_t object, const HandSpot& spot);
+    // Placement, then User Placement for a single-tile object, as the hand takes a new catalog item
+    // and as an undone sale brings its object back.
+    void handSettle(std::uint32_t object);
+    // The container slot the hand puts `object` into on the tile of `spot`, as the game's carry tests
+    // it before the floor: the first object on that tile with a container slot of a kind the object's
+    // allowed heights (object data 4) include, free or holding it, that the slot test then takes (see
+    // LotSimulation::takesInSlot). An object with bit 0x04 of its data 0x62 (a counter, a store
+    // display) first runs its Slot Redirection, which may send the hand to another object's slots
+    // and say which slot to start from. A multi-tile part with OBJD field 0x1F above 0 offers the
+    // slots of the part whose field 0x1F is its negative. The slot and container last found go to the
+    // next Slot Redirection. Not done yet: the game's test of the slot's point against the world.
+    std::optional<HandSpot> handSlotAt(std::uint32_t object, const HandSpot& spot);
+    // Forgets the slot and container last found, as a new object comes into the hand.
+    void handForgetSlot() { handSlotMemory_ = {}; }
+    // Whether the hand also runs `object`'s User Placement before testing a spot and again after
+    // putting it there: bit 0x200 of object data 0x28 on it, or on its lead.
+    bool handUserPlacementWhileCarried(std::uint32_t object);
     // What the held object's panel tells of `object`: its catalog item's GUID (a multi-tile object's
     // master) and what selling it brings.
     struct HandSale {
@@ -303,6 +358,77 @@ public:
     // starts a new object. A multi-tile master makes all its parts and gives their lead. None for a type
     // that isn't known.
     std::optional<std::uint32_t> handCreate(std::uint32_t guid);
+    // Stretches a placed object's post, the joint "post_trans" a deck's support column has, up to the
+    // floor of the storey above, as the game does when it puts the object down, from the next update.
+    // Nothing for a model without one.
+    void stretchPost(std::uint32_t object) { postsToStretch_.push_back(object); }
+    // A piece of a staircase the stairs tool builds: the catalog item (a multi-tile master makes all its
+    // parts), where it stands with its direction (object data 1), the height its step stands at, the
+    // price it is worth (object data 0x29), whether it is a step of the run, and object data 0x0D when
+    // the tool sets it.
+    struct StairPiece {
+        std::uint32_t guid = 0;
+        float x = 0, y = 0;
+        int storey = 1;
+        std::int16_t direction = 0;
+        float height = 0;
+        std::int16_t price = 0;
+        bool step = false;
+        std::optional<std::int16_t> wallFlags;
+    };
+    // Makes a staircase piece and puts it where it fits, as the game's stairs tool adds each one. None,
+    // with nothing made, when it can't be made or doesn't fit there.
+    std::optional<std::uint32_t> addStairPiece(const StairPiece& piece);
+    // Whether another object stands in the way of a piece of type `guid` at (x, y) on `storey`, by the
+    // part of the placement test that compares it with what is round it. Each type is tested with one
+    // object kept off the lot until dropStairTesters.
+    bool stairPieceBlocked(std::uint32_t guid, float x, float y, int storey, std::int16_t direction);
+    void dropStairTesters();
+    // Models a Build tool shows on the lot (the stairs tool's target icons and preview), each by its
+    // model name at a point of a storey's floor (in the lot's object axes), raised by `lift` and turned
+    // as an object of that direction (object data 1) would be. Shown from the next frame.
+    struct ToolMarker {
+        std::string model;
+        float x = 0, y = 0;
+        int storey = 1;
+        float lift = 0;
+        std::int16_t direction = 0;
+    };
+    void setToolMarkers(std::vector<ToolMarker> markers) { toolMarkers_ = std::move(markers); }
+    // The see-through box the platform tool shows while dragging, in the lot's object axes: its base
+    // from corner (x0, y0) along sides (ax, ay) and (bx, by), a rectangle or a diamond, standing from
+    // height z0 to z1 in the lot's frame. In the game's colour for a box that can go (`placeable`) or
+    // can't. Shown from the next frame.
+    struct ToolBox {
+        float x0 = 0, y0 = 0, ax = 1, ay = 0, bx = 0, by = 1, z0 = 0, z1 = 0;
+        int storey = 1;  // the storey it stands on, for the views that hide storeys
+        bool placeable = true;
+    };
+    void setToolBox(std::optional<ToolBox> box) { toolBox_ = box; }
+    // A tile the platform tool lights in the game's tile shader tileShaderMayLevel (green) or
+    // tileShaderMayNotLevel (red): at (x, y) in the lot's object axes, its corners' heights in the
+    // lot's frame at (x, y), (x + 1, y), (x, y + 1) and (x + 1, y + 1).
+    // A tile of bare ground follows the ground as it is drawn instead. Only the quarters in `quarters`
+    // are lit, as bits in the floor grid's quarter order.
+    struct ToolTile {
+        float x = 0, y = 0;
+        std::array<float, 4> heights{};
+        bool bareGround = false;
+        std::uint8_t quarters = 0x0F;
+        bool refused = false;  // red even when the rest are green, as the level terrain tool shows a tile it can't level
+    };
+    // The tiles lit, on `storey`, green, or all red when not `placeable`. Shown from the next frame.
+    void setToolTiles(std::vector<ToolTile> tiles, int storey, bool placeable) {
+        toolTiles_ = std::move(tiles);
+        toolTilesStorey_ = storey;
+        toolTilesPlaceable_ = placeable;
+        toolTilesChanged_ = true;
+    }
+    // Finishes a staircase as the game applies one: the steps linked down the run in order (object data
+    // 0x51 and attribute 0 the step above, 0x50 and attribute 1 the one below, -1 at the ends, on every
+    // part), then every piece given the first number the lot's staircase list has no entry for, and
+    // that entry added.
+    void finishStaircase(std::span<const std::uint32_t> pieces, std::span<const std::uint32_t> steps);
     // The first recolour `object` or another of its parts has, with the object group that files its picture.
     std::optional<std::pair<ts2::sim::ChosenRecolour, std::uint32_t>> handRecolourOf(std::uint32_t object);
     // Gives `object` and its other parts colour choices, each replacing any colour its subset had. The
@@ -400,6 +526,9 @@ public:
     // The lot instances the last update added or replaced for objects scripts created or removed, in
     // order, for the renderer (see Renderer::setInstance). Their meshes and materials are in the scene.
     const std::vector<std::size_t>& changedInstances() const { return changedInstances_; }
+    // The scene's meshes whose shapes changed this frame, to be uploaded again (their instances are
+    // among changedInstances).
+    const std::vector<std::size_t>& changedMeshes() const { return changedMeshes_; }
     // The lot instances the last update lit anew because they moved into other light or shade (see
     // Renderer::setLights).
     const std::vector<std::size_t>& relitInstances() const { return relit_; }
@@ -420,11 +549,29 @@ public:
         ts2::scene::AgeData data;
         ts2::scene::HairSlots slots;
         std::filesystem::path characterFile;
+        std::int16_t neighbor = 0;
     };
     AppearanceHairs appearanceHairs(std::int16_t simId);
     // The hairs offered a Sim like `sim` in hair colour `tone` instead. With `onlyTone`, hairs of no
     // colour of their own are left out.
     std::vector<ts2::scenegraph::Link> appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone);
+    // Which of the appearance editor's tabs a Sim like `sim` is offered, in the dialog's tab order
+    // (app::ChangeAppearanceDialog::Tab): a face overlay tab when the cosmetics bins hold an overlay
+    // of its kinds for the Sim.
+    std::array<bool, 8> appearanceTabs(const AppearanceHairs& sim);
+    // A face overlay row's choices (a family each, in the order shown) for a Sim like `sim` with hair
+    // colour `hairTone`: the Sim builder's overlay search kept to overlays of `subtypes`, and of `bins`
+    // when it names any, one choice per family where it first comes.
+    struct AppearanceOverlay {
+        std::string family;            // the family's GUID, as the catalog keeps it
+        std::uint32_t product = 0xFFFF;  // its first overlay's product
+        std::optional<ts2::scenegraph::Link> icon;  // its first overlay's catalog icon, a UI image
+    };
+    std::vector<AppearanceOverlay> appearanceOverlays(const AppearanceHairs& sim, const std::string& hairTone,
+                                                      const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins);
+    // The overlay families the Sim's everyday face wears (the face picked since the lot was saved, else
+    // its character file's), as the catalog keeps GUIDs.
+    std::vector<std::string> appearanceWornOverlays(const AppearanceHairs& sim);
     // A hair's own colour (a hair tone GUID), empty when it has none or isn't in the catalog.
     std::string hairTone(const ts2::scenegraph::Link& hair);
     // The version of `hair` a Sim like `sim` wears in outfit `category` with hair colour `tone` (see
@@ -434,9 +581,22 @@ public:
     // The appearance editor's OK on the hair page: the Sim takes the hair colour and its outfits the
     // slots' hairs (see ts2::scene::wearHairs), and it wears its outfit again at once.
     void wearAppearanceHairs(std::int16_t simId, const ts2::scene::HairSlots& slots, const std::string& tone);
-    // The character files whose Sims aged or had their looks changed in the appearance editor this
-    // run, with each Sim's look as it is now, for a save to write.
-    std::vector<std::pair<std::filesystem::path, ts2::sim::OutfitLook>> changedLooks();
+    // The appearance editor's OK after a makeup pick: the Sim's face is built anew from overlay
+    // `families` (the face's list as picked), and it wears its outfit again at once.
+    void wearAppearanceFace(std::int16_t simId, const std::vector<std::string>& families);
+    // A Sim that aged or had its look changed in the appearance editor this run: its character file,
+    // its look as it is now and, after a makeup change, its face as picked and its GUID (which a
+    // new face material's name counts on from), for a save to write.
+    struct ChangedLook {
+        std::int16_t neighbor = 0;
+        std::filesystem::path file;
+        ts2::sim::OutfitLook look;
+        std::optional<ts2::sim::FaceOverlays> face;
+        std::uint32_t guid = 0;
+    };
+    std::vector<ChangedLook> changedLooks();
+    // A save wrote the Sim's picked face into its character file, which now draws it.
+    void faceSaved(std::int16_t neighbor) { pickedFaces_.erase(neighbor); }
     // Puts the Sim a hair's picture is drawn on (see hairPictureLook) into `scene`, standing at the
     // origin in its picture pose, out of the lot's actors. Its instances are new or reused ones that
     // drew nothing. Nullopt when it can't be built. Take it out again with removePictureSim.
@@ -459,6 +619,7 @@ public:
     // Sim view pose, out of the lot's actors. Nullopt when it can't be built. Take it out again with
     // removePictureSim.
     std::optional<ts2::scene::Actor> addSimViewSim(ts2::scene::Scene& scene, const AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
+                                                   const std::vector<std::string>& faceFamilies,
                                                    const std::string& tone);
     // A copy of the Sim `simId` in its everyday outfit, standing at the origin out of the lot's
     // actors, while it wears another outfit (its pajamas, a towel), as the game's portraits always
@@ -558,6 +719,8 @@ private:
     bool clipEffectsStarted_ = false;
     ts2::scene::OutfitProperties outfits_;
     ObjectMaterials objectMaterials_;
+    std::vector<std::uint32_t> postsToStretch_;
+    void stretchPosts(ts2::scene::Scene& scene);
     std::unique_ptr<ts2::scene::SceneRays> rays_;
     const ts2::scene::ScenePose* pose_ = nullptr;  // the Sims as last posed
     // The states each Sim's looks took as it was last posed, told at the next update.
@@ -669,6 +832,20 @@ private:
     std::shared_future<ts2::scene::OutfitCatalog> outfitCatalog_;  // the same, for aging Sims' new outfits and made Sims' looks
     std::shared_future<ts2::scene::CatalogBins> catalogBins_;      // the catalog bins, for the parts the game offers
     std::optional<std::vector<const ts2::scene::CatalogPart*>> clothing_;  // the clothing bins' parts in the game's order, made when first asked
+    std::optional<std::vector<const ts2::scene::CatalogPart*>> cosmetics_;  // the cosmetics bins' overlays, made when first asked
+    std::map<const ts2::scene::CatalogPart*, ts2::scenegraph::Link> cosmeticIcons_;  // their binary indexes' icons
+    // A Sim's face as the appearance editor left it, by neighbor: its face material and the overlay
+    // families drawn over its skin.
+    struct PickedFace {
+        std::string material;
+        std::vector<std::string> families;
+    };
+    std::map<std::int16_t, PickedFace> pickedFaces_;
+    // Draws `look`'s face anew from `families` over the skin of face material `material`.
+    void wearFace(ts2::scene::SimLook& look, const std::string& material, const std::vector<std::string>& families);
+    void wearPickedFace(std::int16_t neighbor, ts2::scene::SimLook& look);
+    std::optional<ts2::sim::FaceOverlays> savedFace(const ts2::scene::AgeData& data, const std::vector<std::string>& families);
+    const std::vector<const ts2::scene::CatalogPart*>& cosmetics();
     std::map<std::int16_t, ts2::scene::MadeLook> madeLooks_;      // by neighbor (see madeLook)
     // The age data of Sims that aged on this lot or had an outfit written into it, by neighbor id. Their
     // character files don't hold it yet.
@@ -686,7 +863,6 @@ private:
     std::vector<std::size_t> changedInstances_;
     std::vector<std::size_t> relit_;
     std::vector<std::size_t> shapeColored_;
-    std::uint32_t handRefused_ = 0;  // see setHandRefused
     std::set<std::uint32_t> handRefusedParts_;  // the refused object and its other parts
     std::uint32_t designHovered_ = 0;           // see setDesignHovered
     struct KeptColours {
@@ -699,12 +875,35 @@ private:
     std::vector<KeptColours> designKept_;  // see designKeep
     // `object` and, for a part of a multi-tile object, its other parts.
     std::vector<std::int16_t> handGroup(std::uint32_t object);
+    struct HandSlotMemory {
+        std::int16_t slot = -1;
+        std::int16_t container = -1;
+    };
+    HandSlotMemory handSlotMemory_;  // see handSlotAt
+    std::map<std::uint32_t, std::uint32_t> stairTesters_;  // see stairPieceBlocked
     std::set<std::int16_t> handSold_;  // sold objects Buy mode's undo could still bring back
     std::map<std::int16_t, std::vector<std::int16_t>> handKeptWith_;  // what each put aside object took with it
     std::uint32_t handMarked_ = 0;   // see setHandMarker
     bool handMarkerGood_ = true;
     std::array<std::vector<std::size_t>, 2> handMarkers_;  // the good and bad marker instances made so far
     void placeHandMarker(ts2::scene::Scene& scene);
+    void placeToolMarkers(ts2::scene::Scene& scene);
+    std::vector<ToolMarker> toolMarkers_;
+    std::map<std::string, std::vector<std::size_t>> toolMarkerInstances_;  // by model, see placeToolMarkers
+    std::optional<ToolBox> toolBox_;
+    std::array<std::size_t, 2> toolBoxInstances_{};  // the placeable and not placeable boxes, once made
+    bool toolBoxesMade_ = false;
+    void placeToolBox(ts2::scene::Scene& scene);
+    std::vector<ToolTile> toolTiles_;
+    int toolTilesStorey_ = 1;
+    bool toolTilesPlaceable_ = true;
+    // One mesh of all the tiles in green and one in red, each with its instance, made again when the
+    // tiles change.
+    std::array<std::size_t, 2> toolTileInstances_{};
+    std::array<int, 2> toolTileMeshes_{-1, -1};
+    bool toolTilesChanged_ = false;
+    void placeToolTiles(ts2::scene::Scene& scene);
+    std::vector<std::size_t> changedMeshes_;
 };
 
 } // namespace app

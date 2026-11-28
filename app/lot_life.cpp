@@ -217,6 +217,16 @@ void setSimStorey(ts2::scene::Scene& scene, const ts2::scene::Actor& actor, int 
     }
 }
 
+// A Sim's looks are in its character file, or for a Sim without one in its object's group.
+std::optional<std::int16_t> outfitProperty(ts2::sim::LotSimulation& sim, ts2::scene::OutfitProperties& outfits,
+                                           std::int16_t neighbor, std::uint16_t category, std::uint16_t property) {
+    if (const auto file = sim.characterFile(neighbor)) {
+        return outfits.get(*file, category, property);
+    }
+    const auto group = sim.characterGroup(neighbor);
+    return group ? std::optional<std::int16_t>(outfits.get(*group, category, property)) : std::nullopt;
+}
+
 } // namespace
 
 void LotLife::OwnAnimations::noteStarts(const ts2::sim::SimObject& object, const ts2::scene::Transform& place, bool walks,
@@ -249,20 +259,30 @@ void LotLife::OwnAnimations::noteStarts(const ts2::sim::SimObject& object, const
     }
 }
 
-std::unique_ptr<ts2::sim::LotSimulation> loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
-                                                        std::optional<std::uint32_t> seed,
-                                                        std::optional<std::int16_t> lastNeighborhood) {
+LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
+                                std::optional<std::uint32_t> seed, std::optional<std::int16_t> lastNeighborhood) {
+    LoadedSimulation loaded;
+    loaded.looks = std::make_shared<LoadLooks>();
+    const auto lookup = [install, looks = loaded.looks](ts2::sim::LotSimulation& sim) {
+        sim.world().setOutfitProperty([install, looks, &sim](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) {
+            if (!looks->outfits) {
+                looks->assets = std::make_unique<ts2::scene::Assets>(install);
+                looks->outfits = std::make_unique<ts2::scene::OutfitProperties>(*looks->assets);
+            }
+            return outfitProperty(sim, *looks->outfits, neighbor, category, property);
+        });
+    };
     try {
-        return std::make_unique<ts2::sim::LotSimulation>(install, lot, nullptr, seed, lastNeighborhood);
+        loaded.sim = std::make_unique<ts2::sim::LotSimulation>(install, lot, nullptr, seed, lastNeighborhood, lookup);
     } catch (const std::exception& ex) {
         ts2::diag::error(std::string("the lot's Sims won't come to life: ") + ex.what());
-        return nullptr;
     }
+    return loaded;
 }
 
-LotLife::LotLife(std::unique_ptr<ts2::sim::LotSimulation> sim, ts2::scene::Assets& assets,
+LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
                  std::shared_ptr<const RouteModelTable> routeModels)
-    : assets_(assets), sim_(std::move(sim)), animations_(assets), outfits_(assets), objectMaterials_(assets) {
+    : assets_(assets), sim_(std::move(loaded.sim)), animations_(assets), outfits_(assets), objectMaterials_(assets) {
     sim_->setRouteSources(routeSources(assets, std::move(routeModels)));
     // A birth then finds the baby outfits read and doesn't stop the game to read them.
     babyCatalog_ = std::async(std::launch::async, [packages = assets.skinPackages()] { return ts2::scene::readBabyCatalog(packages); }).share();
@@ -304,12 +324,12 @@ LotLife::LotLife(std::unique_ptr<ts2::sim::LotSimulation> sim, ts2::scene::Asset
         return animationEvents_.emplace(name, std::move(events)).first->second;
     });
     sim_->world().setAnimationTurns([this](const std::string& name, float ms) { return animations_.rootTurn(name, ms); });
-    sim_->world().setOutfitProperty([this](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) -> std::optional<std::int16_t> {
-        if (const auto file = sim_->characterFile(neighbor)) {
-            return outfits_.get(*file, category, property);
-        }
-        const auto group = sim_->characterGroup(neighbor);
-        return group ? std::optional<std::int16_t>(outfits_.get(*group, category, property)) : std::nullopt;
+    if (loaded.looks && loaded.looks->outfits) {
+        outfits_ = std::move(*loaded.looks->outfits);
+        outfits_.useAssets(assets);
+    }
+    sim_->world().setOutfitProperty([this](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) {
+        return outfitProperty(*sim_, outfits_, neighbor, category, property);
     });
     sim_->world().setOutfitBuild([this](const ts2::sim::SimObject& sim, const ts2::sim::World::OutfitBuildRequest& request) {
         return buildOutfit(sim, request);
@@ -368,6 +388,9 @@ void LotLife::traceIn(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pos
         }
         return routePoint(*cameraEye_);
     });
+    // Where each object is as the lot loaded, so one a script moves in the loading ticks is drawn where
+    // it went: the plumbob takes the selected Sim's head while the lot opens paused.
+    placeObjects(scene);
 }
 
 std::array<float, 2> LotLife::routePoint(const std::array<float, 3>& scenePoint) const {
@@ -576,6 +599,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     using ts2::sim::Speed;
     moved_.clear();
     changedInstances_.clear();
+    changedMeshes_.clear();
     relit_.clear();
     shapeColored_.clear();
     if (paused()) {
@@ -629,6 +653,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     }
     addCreatedObjects(scene);
     placeObjects(scene);
+    stretchPosts(scene);
     hideModels(scene);
     heldInstances(scene, heldNow_);
     followClips(scene);
@@ -637,6 +662,9 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     shadeHeld(scene);
     shapeColors(scene);
     placeHandMarker(scene);
+    placeToolMarkers(scene);
+    placeToolBox(scene);
+    placeToolTiles(scene);
     for (auto* list : {&changedInstances_, &relit_}) {
         std::sort(list->begin(), list->end());
         list->erase(std::unique(list->begin(), list->end()), list->end());
@@ -858,6 +886,9 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
         const auto inLot = actor.lotFrame.rigidInverse() * actor.place;
         for (const auto& skinned : actor.skinned) {
             relight(scene, skinned.instance, inLot, object.level - 1);
+        }
+        for (const auto& held : actor.held) {
+            relight(scene, held.instance, inLot, object.level - 1);
         }
     }
 }

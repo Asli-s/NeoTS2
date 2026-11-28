@@ -135,7 +135,8 @@ bool addLot(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& 
             hood.apartments[id].push_back({t.lot, t.family, t.controlRoom, t.roommate});
         }
         hood.lotShapes[id] = {description.width, description.depth,
-                              (description.flags & kBeachLot) != 0 ? std::optional<std::uint8_t>(description.ownFacing) : std::nullopt};
+                              (description.flags & kBeachLot) != 0 ? std::optional<std::uint8_t>(description.ownFacing) : std::nullopt,
+                              description.x, description.y, description.facing, description.ownFacing};
         return true;
     } catch (const std::exception& ex) {
         hood.problems.push_back("lot " + std::to_string(e.key.instance) + ": " + ex.what());
@@ -335,30 +336,52 @@ std::vector<NeighborhoodEntry> listNeighborhoods(const fs::path& neighborhoods) 
     return out;
 }
 
-std::map<std::int32_t, nhoodid::NeighborhoodId> neighborhoodIds(const fs::path& neighborhoods) {
+namespace {
+
+// The entries of a folder in the order Windows lists them on NTFS: by name, letters compared as capitals.
+std::vector<fs::directory_entry> listedInNameOrder(const fs::path& folder) {
+    std::vector<fs::directory_entry> entries;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(folder, ec)) {
+        entries.push_back(entry);
+    }
+    const auto capitals = [](const fs::directory_entry& e) {
+        std::string name = e.path().filename().string();
+        for (char& c : name) {
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        return name;
+    };
+    std::sort(entries.begin(), entries.end(), [&](const auto& a, const auto& b) { return capitals(a) < capitals(b); });
+    return entries;
+}
+
+} // namespace
+
+std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const fs::path& neighborhoods) {
     // A limit on packages opened, so a cluttered folder can't stall a lot's loading.
     constexpr std::size_t kMaxPackages = 1024;
-    std::map<std::int32_t, nhoodid::NeighborhoodId> out;
+    std::vector<nhoodid::NeighborhoodId> found;
     std::error_code ec;
     std::size_t opened = 0;
     try {
-        for (const auto& folder : fs::directory_iterator(neighborhoods, ec)) {
+        for (const auto& folder : listedInNameOrder(neighborhoods)) {
             if (!folder.is_directory(ec)) {
                 continue;
             }
-            for (const auto& item : fs::directory_iterator(folder.path(), ec)) {
+            for (const auto& item : listedInNameOrder(folder.path())) {
                 if (item.path().extension() != ".package" || !item.is_regular_file(ec)) {
                     continue;
                 }
                 if (++opened > kMaxPackages) {
-                    return out;
+                    std::reverse(found.begin(), found.end());
+                    return found;
                 }
                 try {
                     dbpf::Package p{item.path()};
                     for (const auto& e : p.entries()) {
                         if (e.key.type == nhoodid::kType) {
-                            auto record = nhoodid::parse(p.read(e));
-                            out.try_emplace(record.id, std::move(record));
+                            found.push_back(nhoodid::parse(p.read(e)));
                             break;
                         }
                     }
@@ -368,6 +391,15 @@ std::map<std::int32_t, nhoodid::NeighborhoodId> neighborhoodIds(const fs::path& 
             }
         }
     } catch (const std::exception&) {  // a folder that can't be listed: what was found so far
+    }
+    std::reverse(found.begin(), found.end());
+    return found;
+}
+
+std::map<std::int32_t, nhoodid::NeighborhoodId> neighborhoodIds(const fs::path& neighborhoods) {
+    std::map<std::int32_t, nhoodid::NeighborhoodId> out;
+    for (auto& record : neighborhoodRecords(neighborhoods)) {
+        out.try_emplace(record.id, std::move(record));
     }
     return out;
 }

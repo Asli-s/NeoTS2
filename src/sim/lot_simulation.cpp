@@ -19,6 +19,7 @@
 #include "formats/dbpf.hpp"
 #include "formats/object_archive.hpp"
 #include "formats/resource_types.hpp"
+#include "paths/names.hpp"
 #include "sim/lua_runtime.hpp"
 #include "sim/object_footprint.hpp"
 #include "sim/object_reset.hpp"
@@ -26,6 +27,7 @@
 #include "sim/pie_menu.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/route_destinations.hpp"
+#include "sim/room_access.hpp"
 #include "sim/route_goals.hpp"
 #include "sim/route_portals.hpp"
 #include "sim/selection.hpp"
@@ -87,12 +89,39 @@ std::shared_ptr<LuaRuntime> loadScripts(const std::filesystem::path& install, Co
 
 } // namespace
 
+std::function<bool(std::size_t)> definitionPackages(const content::ResourceIndex& index, const std::filesystem::path& install) {
+    const auto inInstall = [&](const std::filesystem::path& path) {
+        const auto relative = path.lexically_relative(install);
+        return !relative.empty() && *relative.begin() != "..";
+    };
+    std::vector<bool> listed(index.packageCount(), false);
+    std::optional<std::size_t> newestSnapshot;
+    for (std::size_t i = 0; i < listed.size(); ++i) {
+        const std::filesystem::path& path = index.packagePath(i);
+        if (inInstall(path)) {
+            if (paths::foldedName(path.filename()) == "objects.package") {
+                newestSnapshot = i;
+            } else {
+                listed[i] = true;
+            }
+        } else if (path.parent_path().filename() != "Characters") {
+            listed[i] = true;
+        }
+    }
+    if (newestSnapshot) {
+        listed[*newestSnapshot] = true;
+    }
+    return [listed = std::move(listed)](std::size_t package) { return package < listed.size() && listed[package]; };
+}
+
 LotSimulation::LotSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                              std::function<void(const StepInfo&)> onLoadStep, std::optional<std::uint32_t> seed,
-                             std::optional<std::int16_t> lastNeighborhood)
+                             std::optional<std::int16_t> lastNeighborhood,
+                             const std::function<void(LotSimulation&)>& beforeLoad)
     : index_(loadCode(install, lot)), code_(index_), vm_(code_, {kMaxStepsPerRun, 64}, &world_),
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     vm_.onInteractionStart = [this](const SimObject& sim, const QueuedInteraction& started) { logInteractionStart(sim, started); };
+    code_.setDefinitionPackages(definitionPackages(index_, install));
     // Read in the background from the start, so that a birth doesn't stop the game to read it.
     const auto catalog = std::async(std::launch::async, [install] {
                              try {
@@ -138,6 +167,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     // A lot saved without a random state starts from the clock, as the game seeds its generator.
     vm_.rng.seed(saved.randomState ? *saved.randomState : seed ? *seed : clockSeed());
     updateTimeOfDay(vm_.globals);
+    setGameEdition(vm_.globals, installedPacks_);
     constexpr std::size_t kLastNeighborhoodGlobal = 0x2B;
     if (lastNeighborhood && kLastNeighborhoodGlobal < vm_.globals.size()) {
         vm_.globals[kLastNeighborhoodGlobal] = *lastNeighborhood;
@@ -163,7 +193,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     if (std::filesystem::exists(hood)) {
         const content::Neighborhood loaded = content::loadNeighborhood(hood);
         findHousehold(loaded, lot);
-        world_.setNeighborhood(savedNeighborhood(loaded, code_, content::neighborhoodIds(content::neighborhoodOfLot(lot).parent_path()),
+        world_.setNeighborhood(savedNeighborhood(loaded, code_, content::neighborhoodRecords(content::neighborhoodOfLot(lot).parent_path()),
                                                  world_.wantDefinitions()));
         // Global 0x28, the current neighborhood's id, is what scripts ask NeighborhoodManager about.
         constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
@@ -205,6 +235,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         fromSave.insert(o.id);
         return false;
     });
+    if (beforeLoad) {
+        beforeLoad(*this);
+    }
     vm_.onStep = std::move(onLoadStep);
     startObjects();
     vm_.onStep = nullptr;
@@ -268,6 +301,14 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
             }
         }
         world_.setWallOutline(std::make_shared<const WallOutline>(pieces), content::loadGreenhouseFences(products_));
+        const std::set<std::uint32_t> walkOver = content::loadWalkOverFences(products_);
+        std::vector<WallPiece> joining;
+        for (const WallPiece& piece : pieces) {
+            if (walkOver.contains(piece.type)) {
+                joining.push_back(piece);
+            }
+        }
+        world_.setRoomJoiningWalls(std::move(joining));
     }
     if (const auto graph = lot.layerGraphs.find(content::kLayerGraphInstances[1]); graph != lot.layerGraphs.end()) {
         world_.setWeatherRegions(RoomMap(graph->second));
@@ -301,6 +342,22 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
         });
     }
     world_.setPlatformRegion(platformRegions(lot));
+    if (const auto heights = lot.grids.find(content::kFloorHeightGridInstance);
+        heights != lot.grids.end() && heights->second.elementSize == sizeof(float) && lot.worldBounds) {
+        const int ground = content::groundGridLevel(lot);
+        const auto& b = *lot.worldBounds;
+        world_.setTerrainHeight([grid = std::make_shared<const array3d::Array3D>(heights->second), ground, b](int x, int y) -> std::optional<float> {
+            // The game clamps the corner to the lot's corners, from its first tile to one past its last.
+            x = std::clamp(x, b.minX, b.maxX + 1);
+            y = std::clamp(y, b.minY, b.maxY + 1);
+            if (!grid->contains(ground, x, y)) {
+                return std::nullopt;
+            }
+            return grid->f32(ground, x, y, 0);
+        });
+    } else {
+        world_.setTerrainHeight({});
+    }
     placementGround_.emplace(lot);
     placementWalls_.emplace(lot);
     placementRoofs_.emplace(lot);
@@ -432,7 +489,7 @@ bool LotSimulation::objectFits(const SimObject& placed, float x, float y, std::i
 // The message for a part off the lot and for parts half on a stage points at `placed`'s spot. Where
 // the game points them is not known yet.
 std::optional<LotSimulation::PlaceRefusal> LotSimulation::groupRefusal(const SimObject& placed, float x, float y, std::int32_t level,
-                                                                       std::int16_t direction) {
+                                                                       std::int16_t direction, bool fencesAllowed) {
     constexpr std::size_t kPlacementFlagsField = 0x2A;
     constexpr std::uint16_t kOnFenceTop = 0x2000;
     constexpr int kWindowType = 9, kUncountedMasterType = 5;
@@ -443,7 +500,7 @@ std::optional<LotSimulation::PlaceRefusal> LotSimulation::groupRefusal(const Sim
         return std::nullopt;
     }
     if (type->definition.field(objd::field::kMultiTileMasterId) == 0) {
-        return oneTileRefusal(placed, *type, x, y, level, direction);
+        return oneTileRefusal(placed, *type, x, y, level, direction, fencesAllowed);
     }
     struct Spot {
         const SimObject* part;
@@ -477,7 +534,7 @@ std::optional<LotSimulation::PlaceRefusal> LotSimulation::groupRefusal(const Sim
         if (own == nullptr) {
             return PlaceRefusal{0, spot.x, spot.y, spot.level};
         }
-        if (auto refused = oneTileRefusal(*spot.part, *own, spot.x, spot.y, spot.level, spot.facing)) {
+        if (auto refused = oneTileRefusal(*spot.part, *own, spot.x, spot.y, spot.level, spot.facing, fencesAllowed)) {
             return refused;
         }
         const bool counted = masterCounts && own->definition.field(objd::field::kType) != kWindowType &&
@@ -500,7 +557,7 @@ std::optional<LotSimulation::PlaceRefusal> LotSimulation::groupRefusal(const Sim
 // Each rule's code: the ground rules give theirs, a low roof 0x2F, a wall 8, an object 0xC and a spot
 // the object may not stand on 0x19. The inside and outside rule's codes are not known yet.
 std::optional<LotSimulation::PlaceRefusal> LotSimulation::oneTileRefusal(const SimObject& placed, const ObjectType& type, float x, float y,
-                                                                         std::int32_t level, std::int16_t direction) {
+                                                                         std::int32_t level, std::int16_t direction, bool fencesAllowed) {
     constexpr std::int16_t kCeilingTooLow = 0x2F, kWall = 8, kNotThisSpot = 0x19;
     const auto at = [&](std::int16_t code) { return PlaceRefusal{code, x, y, level}; };
     constexpr std::size_t kFlagsField = 8, kHeightsField = 4, kRoomPlacementField = 0x1E, kPlacementFlagsField = 0x2A, kFlags3Field = 0x52;
@@ -510,8 +567,12 @@ std::optional<LotSimulation::PlaceRefusal> LotSimulation::oneTileRefusal(const S
         return std::nullopt;
     }
     const auto& d = placed.data;
-    const PlacedFlags flags{static_cast<std::uint16_t>(d[kFlagsField]), static_cast<std::uint16_t>(d[kPlacementFlagsField]),
-                            static_cast<std::uint16_t>(d[kFlags3Field]), type.definition.field(objd::field::kType)};
+    PlacedFlags flags{static_cast<std::uint16_t>(d[kFlagsField]), static_cast<std::uint16_t>(d[kPlacementFlagsField]),
+                      static_cast<std::uint16_t>(d[kFlags3Field]), type.definition.field(objd::field::kType)};
+    if (postTrans_) {
+        const std::string model = modelOf(placed);
+        flags.postTrans = !model.empty() && postTrans_(model);
+    }
     // The ground rules count tiles on the game's axes (a position's y first) and storeys from 0.
     const auto standIn = [&](std::int32_t storey, std::int32_t gameX, std::int32_t gameY) {
         return world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
@@ -538,12 +599,22 @@ std::optional<LotSimulation::PlaceRefusal> LotSimulation::oneTileRefusal(const S
         const ObjectType* master = code_.multiTileMaster(type);
         const bool standsIn = master != nullptr && master->definition.field(kStandsInField) == 1 && master->definition.field(kStandsInKindField) == 0x40;
         const auto mirrored = static_cast<std::int16_t>((2 - direction) & 7);
+        // A gate stands on a fence or half wall taller than 0.35, a greenhouse one when its build type
+        // (OBJD 0x45, a multi-tile object's master's) is the garden's, else any other.
+        constexpr float kGateFenceHeight = 0.35f;
+        constexpr int kGardenBuildType = 4;
+        const bool garden = (master != nullptr ? *master : type).definition.field(kStandsInField) == kGardenBuildType;
+        const auto standsOn = [&](std::uint32_t fence) {
+            const auto kind = fenceKinds_ ? fenceKinds_(fence) : std::nullopt;
+            return kind && kind->height > kGateFenceHeight && kind->greenhouse == garden;
+        };
         if (const auto side = placementWalls_->sides(static_cast<std::uint16_t>(d[kWallSidesField]), static_cast<std::int32_t>(std::floor(y)),
-                                                     static_cast<std::int32_t>(std::floor(x)), level - 1, mirrored, standsIn)) {
+                                                     static_cast<std::int32_t>(std::floor(x)), level - 1, mirrored, standsIn, fencesAllowed,
+                                                     standsOn)) {
             return PlaceRefusal{side->code, side->at[1], side->at[0], level};
         }
     }
-    if (const auto wall = wallInTheWay(placed, type, x, y, level, direction)) {
+    if (const auto wall = wallInTheWay(placed, type, x, y, level, direction, fencesAllowed)) {
         return PlaceRefusal{kWall, (*wall)[1], (*wall)[0], level};
     }
     if (const std::int16_t placement = d[kRoomPlacementField]; placement == 1 || placement == 2) {
@@ -580,7 +651,7 @@ std::string LotSimulation::modelOf(const SimObject& object) {
 // game's axes (see PlacementWalls), unless data 0x2A has bit 0x400 or 0x2000. Objects with OBJD 0x4E
 // set, and doors with data 0x0D bits 0x50, are tested by their footprint's bounding box.
 std::optional<std::array<float, 2>> LotSimulation::wallInTheWay(const SimObject& placed, const ObjectType& type, float x, float y,
-                                                                std::int32_t level, std::int16_t direction) {
+                                                                std::int32_t level, std::int16_t direction, bool fencesAllowed) {
     constexpr std::size_t kPlacementFlagsField = 0x2A, kWallFlagsField = 0x0D;
     constexpr std::uint16_t kThroughWalls = 0x400, kOnFenceTop = 0x2000, kDoorWallFlags = 0x50;
     constexpr int kDoorType = 8;
@@ -606,10 +677,10 @@ std::optional<std::array<float, 2>> LotSimulation::wallInTheWay(const SimObject&
             box = any ? RouteRect{std::min(box.x0, r.x0), std::min(box.y0, r.y0), std::max(box.x1, r.x1), std::max(box.y1, r.y1)} : r;
             any = true;
         }
-        return any ? placementWalls_->crossing(game(box), level - 1) : std::nullopt;
+        return any ? placementWalls_->crossing(game(box), level - 1, fencesAllowed) : std::nullopt;
     }
     for (const RouteRect& r : rects) {
-        if (auto wall = placementWalls_->crossing(game(r), level - 1)) {
+        if (auto wall = placementWalls_->crossing(game(r), level - 1, fencesAllowed)) {
             return wall;
         }
     }
@@ -1312,16 +1383,7 @@ void LotSimulation::startObjects() {
     // Runs object function `entry` of object `id`, if it still exists and has one. A function whose
     // tree doesn't exist is skipped without an error, as the game does (the Genie controller's Load
     // names one no pack ships).
-    auto runFunction = [&](std::int16_t id, std::uint16_t entry) {
-        SimObject* me = world_.find(id);
-        const ObjectType* type = me ? code_.objectType(me->definition.guid()) : nullptr;
-        const auto* functions = type ? code_.objectFunctions(*type) : nullptr;
-        if (functions == nullptr || entry >= functions->size() || (*functions)[entry].action == 0 ||
-            !vm_.hasTree(type->group, (*functions)[entry].action)) {
-            return;
-        }
-        note(vm_.runOnce(*me, type->group, (*functions)[entry].action), id);
-    };
+    auto runFunction = [&](std::int16_t id, std::uint16_t entry) { runObjectFunction(id, entry); };
     // Init and Reset after a reset, then the two placement fields Init may not set.
     auto finishReset = [&](std::int16_t id) {
         runFunction(id, kInit);
@@ -1356,6 +1418,99 @@ void LotSimulation::startObjects() {
         finishReset(id);
     }
     purgeRemoved();
+}
+
+void LotSimulation::runPlacement(std::int16_t id) {
+    constexpr std::uint16_t kPlacement = 9, kRoomChanged = 7;  // OBJf entries
+    runObjectFunction(id, kPlacement);
+    SimObject* me = world_.find(id);
+    const auto rooms = me != nullptr ? portalRoomsChanged(world_, code_, *me) : std::nullopt;
+    const ObjectType* type = rooms ? code_.objectType(me->definition.guid()) : nullptr;
+    const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
+    if (functions == nullptr || kRoomChanged >= functions->size() || (*functions)[kRoomChanged].action == 0 ||
+        !vm_.hasTree(type->group, (*functions)[kRoomChanged].action)) {
+        return;
+    }
+    const std::int16_t args[] = {(*rooms)[0], (*rooms)[1], 0, 0};
+    note(vm_.runEvent(*me, type->group, (*functions)[kRoomChanged].action, id, args, true), id);
+}
+
+std::optional<LotSimulation::SlotRedirect> LotSimulation::slotRedirection(std::int16_t object, std::int16_t held, std::int16_t lastSlot,
+                                                                          std::int16_t lastContainer) {
+    SimObject* me = world_.find(object);
+    const ObjectType* type = me != nullptr ? code_.objectType(me->definition.guid()) : nullptr;
+    if (type == nullptr) {
+        return std::nullopt;
+    }
+    std::optional<std::uint16_t> tree;
+    for (const std::uint32_t group : {type->group, code_.semiGlobalGroup(type->group), kGlobalGroup}) {
+        if ((tree = code_.behaviorByName(group, "Slot Redirection"))) {
+            break;
+        }
+    }
+    if (!tree) {
+        return std::nullopt;
+    }
+    const std::int16_t args[] = {held, lastSlot, lastContainer};
+    const RunResult r = vm_.runEvent(*me, type->group, *tree, object, args);
+    note(r, object);
+    if (r.outcome != Outcome::True) {
+        return std::nullopt;
+    }
+    const auto& temps = me->thread.temps;
+    return SlotRedirect{temps[0], temps[1], temps[2]};
+}
+
+bool LotSimulation::takesInSlot(std::int16_t object, std::int16_t container, std::int16_t slot) {
+    constexpr std::uint16_t kSlotTest = 0x34;  // OBJf entry
+    SimObject* held = world_.find(object);
+    SimObject* holder = world_.find(container);
+    const ObjectType* type = holder != nullptr ? code_.objectType(holder->definition.guid()) : nullptr;
+    if (held == nullptr || holder == nullptr) {
+        return false;
+    }
+    // First the locked-tile test at the slot's point: the slot's offset, or its bone, turned with the
+    // container's facing (see lockedTileRefusal).
+    if (type != nullptr && slot >= 0 && static_cast<std::size_t>(slot) < type->containerSlotEntries.size()) {
+        const slot::Entry& entry = type->containerSlotEntries[static_cast<std::size_t>(slot)];
+        std::optional<ModelBone> bone;
+        if (isBoneSlot(entry) && world_.modelBones()) {
+            if (const auto names = slotBoneNames(code_, *type, entry.bone)) {
+                bone = modelJoint(world_, *holder, slotJointNames(*names).front());
+            }
+        }
+        const SnapTarget point = routingSlotTarget(*holder, entry, bone).value_or(SnapTarget{holder->x, holder->y, holder->level, std::nullopt});
+        if (lockedTileRefusal(world_, *held, point)) {
+            return false;
+        }
+    }
+    if (containerSlotRefusal(world_, type, *held, *holder, slot)) {
+        return false;
+    }
+    const std::int32_t kind = type->containerSlotEntries[static_cast<std::size_t>(slot)].containerKind;
+    if (kind >= 5 && kind <= 7) {
+        return false;
+    }
+    const auto* functions = code_.objectFunctions(*type);
+    if (functions == nullptr || kSlotTest >= functions->size() || (*functions)[kSlotTest].action == 0 ||
+        !vm_.hasTree(type->group, (*functions)[kSlotTest].action)) {
+        return true;
+    }
+    const std::int16_t args[] = {slot, 0, 0, 0};
+    const RunResult r = vm_.runEvent(*holder, type->group, (*functions)[kSlotTest].action, object, args);
+    note(r, container);
+    return r.outcome != Outcome::True;
+}
+
+void LotSimulation::runObjectFunction(std::int16_t id, std::uint16_t entry) {
+    SimObject* me = world_.find(id);
+    const ObjectType* type = me ? code_.objectType(me->definition.guid()) : nullptr;
+    const auto* functions = type ? code_.objectFunctions(*type) : nullptr;
+    if (functions == nullptr || entry >= functions->size() || (*functions)[entry].action == 0 ||
+        !vm_.hasTree(type->group, (*functions)[entry].action)) {
+        return;
+    }
+    note(vm_.runOnce(*me, type->group, (*functions)[entry].action), id);
 }
 
 // The Sim reset, then the Sim's Cleanup function run there and then. The running interaction drops
@@ -1488,7 +1643,44 @@ void LotSimulation::stepObject(std::int16_t id) {
 
 // Frees removed objects. What the lot saved for each of them is dropped first: a new object can be
 // given the id and is made fresh.
+// As the game deletes a removed object for good, the object runs Placement (OBJf 9) and Pickup
+// (OBJf 10) once more, as when it was taken from its spot. Then the delete resets it: object data
+// 0x19 and 0x3E become 0, and it runs its Cleanup (OBJf 3), or Placement and Pickup again when it
+// has none. Objects the lot keeps until it unloads and multi-tile parts run none of these. When the
+// game's reset passes over an object it is deleting is not known yet.
 void LotSimulation::purgeRemoved() {
+    constexpr std::uint16_t kCleanup = 3, kPlacement = 9, kPickup = 10;  // OBJf entries
+    const auto run = [&](std::int16_t id, std::uint16_t entry) {
+        SimObject* o = world_.findIncludingRemoved(id);
+        const ObjectType* type = o != nullptr && o->removed && !o->keptUntilUnload && o->definition.field(objd::field::kMultiTileMasterId) == 0
+                                     ? code_.objectType(o->definition.guid())
+                                     : nullptr;
+        const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
+        if (functions == nullptr || entry >= functions->size() || (*functions)[entry].action == 0 || !vm_.hasTree(type->group, (*functions)[entry].action)) {
+            return false;
+        }
+        // The object is still there while its delete runs these, so its trees can name it.
+        o->removed = false;
+        note(vm_.runOnce(*o, type->group, (*functions)[entry].action), id);
+        o->removed = true;
+        return true;
+    };
+    for (const std::int16_t id : world_.removedIds()) {
+        run(id, kPlacement);
+        run(id, kPickup);
+        SimObject* o = world_.findIncludingRemoved(id);
+        if (o == nullptr || !o->removed || o->keptUntilUnload || o->definition.field(objd::field::kMultiTileMasterId) != 0) {
+            continue;
+        }
+        constexpr std::size_t kResetFields[] = {0x19, 0x3E};
+        for (const std::size_t field : kResetFields) {
+            o->data[field] = 0;
+        }
+        if (!run(id, kCleanup)) {
+            run(id, kPlacement);
+            run(id, kPickup);
+        }
+    }
     for (const std::int16_t id : world_.removedIds()) {
         const auto key = static_cast<std::uint32_t>(id);
         objectModels_.erase(key);

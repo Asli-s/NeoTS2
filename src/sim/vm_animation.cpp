@@ -109,7 +109,7 @@ std::optional<std::string> Execution::socialAnimation(const Frame& f, const SimO
 // end as it fades, under whatever the script starts next. The animation is entry [entry]
 // of my age's string list for [list] (see content::ageAnimationList), else of [list] itself.
 // List 0x80 names the clip as Animate Overlay does (specialAnimationName), list 0x83 by the social prefixes.
-// The clip's SimAntics events run the event tree in bytes 4-5 (see tellAnimateSimEvents).
+// The clip's SimAntics events and its end run the event tree in bytes 4-5 (see tellAnimateSimEvents).
 // Byte 2 flag 0x80 turns its fade in off, 0x40 its fade out (see animateFades).
 std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f) {
     SimObject& sim = me();
@@ -183,6 +183,10 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
     play.eventTree = a.eventTree;
     play.eventCodeOwner = f.codeOwner;
     play.eventStackObject = stackObject();
+    // Its tree also hears the clip's end, as the game tells it: a pizza slice's "Event - Get" lays
+    // the carry on at 9997, when the get clip starts fading out.
+    play.tellsEnd = true;
+    play.skipsBlendingOut = (in.operands[2] & 0x40) != 0;
     if (a.ikOwner != 0 || a.ikData != 0) {
         play.ikTarget = read(a.ikOwner, a.ikData, f);
     }
@@ -205,6 +209,10 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
                 ++play.eventsTold;
             }
         }
+    }
+    // The clip still fading out under it hears it was replaced, as the game tells it (-1).
+    if (sim.ending && sim.ending->tellsEnd && sim.ending->endEventsTold < 2 && !sim.ending->finished(now) && !sim.ending->replacedAtMs) {
+        sim.ending->replacedAtMs = now;
     }
     sim.animation = std::move(play);
     return std::nullopt;
@@ -718,6 +726,8 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     play.name = *clip;
     play.startMs = now;
     play.lengthMs = *length;
+    // A reach with the left hand plays its clip mirrored, as its grasp and carry stages are.
+    play.flipped = hand != 0;
     play.layer = kReachLayer;
     play.fades = true;
     play.fadeInMs = play.fadeOutMs = std::min(kReachFadeMs, *length / 2);
@@ -851,7 +861,8 @@ std::string Execution::childClip(const SimObject& sim, const std::string& clip) 
 // The overlays Reach/Put lays over its reach clip (`length` ms, event at `event` ms), from the
 // object's STR# 0x81 entry bytes 11-12 pick: "grasp,carry". A grab fades the grasp in towards the
 // event, then crossfades it into the carry pose, which stays until Animate Stop or a put. A put plays
-// the grasp around the event and fades out that hand's carry poses. The second hand is mirrored.
+// the grasp around the event and fades out that hand's carry poses, and the grasp's hand target holds
+// the object level until the grasp fades. The second hand is mirrored.
 // Not yet: the grasp's "-iktransjig" clip, whose timing hangs on a value not known yet.
 void Execution::playReachStages(SimObject& sim, const SimObject& object, bool grab, bool flipped, std::uint16_t entry, float length,
                      float event, double now) {
@@ -881,8 +892,12 @@ void Execution::playReachStages(SimObject& sim, const SimObject& object, bool gr
     const std::string first = text->substr(0, comma);
     const std::string second = comma == std::string::npos ? std::string() : text->substr(comma + 1);
     const auto& lengths = world().animationLengths();
+    // The game hands every stage the reach's target. Here the grasps take it, so the hand holds to
+    // the object grabbed or to where the held one goes (a plate stays level as it is set down). A
+    // carry's target, which the game keeps beside the Sim, is not ported yet.
+    const auto reachObject = sim.animation ? sim.animation->ikObject : std::nullopt;
     const auto lay = [&](const std::string& entryText, std::uint8_t category, std::uint8_t priority, float startMs, float inMs,
-                         float outMs, std::optional<float> envelopeMs) {
+                         float outMs, std::optional<float> envelopeMs, bool onTarget) {
         const std::string name = childClip(sim, content::animationName(entryText));
         if (name.empty() || (lengths && !lengths(name))) {
             return;  // the game skips a stage whose clip is missing
@@ -898,6 +913,9 @@ void Execution::playReachStages(SimObject& sim, const SimObject& object, bool gr
         overlay.blendInMs = std::max(0.0f, inMs);
         overlay.blendOutMs = std::max(0.0f, outMs);
         overlay.blendsOut = envelopeMs.has_value();
+        if (onTarget) {
+            overlay.ikObject = reachObject;
+        }
         layOverlay(sim, std::move(overlay));
     };
     const std::uint8_t graspCategory = content::animationCategory(first);
@@ -908,11 +926,11 @@ void Execution::playReachStages(SimObject& sim, const SimObject& object, bool gr
         const float envelope = length - start - (carries ? kBlendMs : 0.0f);
         const float out = in + kBlendMs + 50.0f > envelope ? envelope - in - 25.0f : kBlendMs;
         if (envelope > 0) {
-            lay(first, graspCategory, 1, start, in, out, envelope);
+            lay(first, graspCategory, 1, start, in, out, envelope, true);
         }
         if (carries) {
             const std::uint8_t tagged = content::animationCategory(second);
-            lay(second, tagged == cat::kNoCategory ? cat::kCarry : tagged, 2, length - 2 * kBlendMs, kBlendMs, 0, std::nullopt);
+            lay(second, tagged == cat::kNoCategory ? cat::kCarry : tagged, 2, length - 2 * kBlendMs, kBlendMs, 0, std::nullopt, false);
         }
     } else {
         // The grasp from the start until a while after the event.
@@ -922,7 +940,7 @@ void Execution::playReachStages(SimObject& sim, const SimObject& object, bool gr
             in = out = envelope / 2;
         }
         if (envelope > 0) {
-            lay(first, graspCategory, 1, 0, in, out, envelope);
+            lay(first, graspCategory, 1, 0, in, out, envelope, true);
         }
     }
 }
@@ -961,14 +979,15 @@ bool Execution::reachTransfer(SimObject& sim, const Reaching& reach) {
         if (const auto& fits = world().objectFits(); fits && !fits(*object, x, y, sim.level, spot.facing)) {
             return false;
         }
-        takeOutOfSlot(*object);
+        // The game turns the object while it is still in hand, running its Placement, then puts it
+        // at the spot (see putAtSpot).
         object->data[kDirectionField] = spot.facing;
-        object->x = static_cast<std::int32_t>(std::lround(x * 65536.0f));
-        object->y = static_cast<std::int32_t>(std::lround(y * 65536.0f));
-        object->level = sim.level;
-        object->tile = Tile{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(sim.level)};
-        world().updateRoom(*object);
-        world().markFootprintChanged(object->id);
+        object->heading.reset();
+        if (object->definition.field(objd::field::kMultiTileMasterId) == 0) {
+            runPlacement(*object);
+        }
+        putAtSpot(*object, SnapTarget{static_cast<std::int32_t>(std::lround(x * 65536.0f)), static_cast<std::int32_t>(std::lround(y * 65536.0f)),
+                                      sim.level, std::nullopt});
         return true;
     }
     SimObject* container = reach.mode == Reaching::Mode::Grab ? &sim : world().find(reach.container);
@@ -979,7 +998,7 @@ bool Execution::reachTransfer(SimObject& sim, const Reaching& reach) {
     if (held != 0 && held != object->id) {
         return false;
     }
-    putInSlot(*object, *container, reach.slot);
+    putIntoSlot(*object, *container, reach.slot);
     return true;
 }
 

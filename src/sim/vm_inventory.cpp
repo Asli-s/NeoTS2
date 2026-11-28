@@ -253,16 +253,35 @@ bool Execution::singularTokens(Inventory& inventory, std::uint8_t op, std::uint3
         return true;
     }
     case 16:
-    case 19: {  // put the stack object away: a visible token of its type with its archive's id
+    case 19: {  // put the stack object away: a token of its type with the flags value and its archive's id
         const SimObject* object = world().find(stackObject());
         if (object == nullptr || tokens.size() > 0x7FFE) {
             return false;
         }
         InventoryToken t;
         t.guid = object->definition.guid();
-        t.flags = 1;
+        t.flags = flagsValue;
         t.value2 = world().nextArchiveId();
         tokens.push_back(std::make_shared<InventoryToken>(std::move(t)));
+        return true;
+    }
+    case 17: {  // take the object of the token at the index out: it becomes the stack object
+        const std::int16_t i = index();
+        if (at(i) == nullptr) {
+            return false;
+        }
+        // Held, as the Load functions may remove the token.
+        const std::shared_ptr<InventoryToken> held = tokens[static_cast<std::size_t>(i)];
+        // A token naming an object archive gets the archived objects back, their Load function given
+        // 1, the inventory's kind and owner and the index, as Inventory:createObjectFromToken does.
+        // Which of the inventory's two values comes second is not known yet. Without an archive it
+        // is a new object of the token's type. The token stays.
+        const std::array<std::int16_t, 4> params{1, static_cast<std::int16_t>(kind), id, i};
+        const std::int16_t made = held->value2 != 0 ? restoreArchive(held->value2, params) : createOutOfWorld(held->guid);
+        if (made == 0 || world().find(made) == nullptr) {
+            return false;
+        }
+        stackObject() = made;
         return true;
     }
     default:

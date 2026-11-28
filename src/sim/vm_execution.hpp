@@ -30,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace ts2::sim::vm_detail {
@@ -45,7 +46,6 @@ void giveValue(SimObject& created);
 // the lead, and the lead's current value (data 0x29) is the master's price. Not started yet. Empty
 // when the master has no parts.
 std::vector<SimObject*> makeParts(World& world, CodeSource& code, const ObjectType& master, std::span<const std::int16_t> globals);
-
 
 constexpr std::uint16_t kSleepOpcode = 0x0000;
 constexpr std::uint16_t kGenericSimsCallOpcode = 0x0001;
@@ -195,7 +195,9 @@ constexpr std::uint16_t kRoomOutside = 1;
 constexpr std::uint16_t kRoomLevel = 2;
 constexpr std::uint16_t kRoomArea = 3;
 constexpr std::uint16_t kRoomPool = 4;
+constexpr std::uint16_t kRoomWindows = 5;
 constexpr std::uint16_t kRoomGreenhouse = 6;
+constexpr std::int16_t kWindowCategory = 22;  // object data 0x3B
 constexpr std::uint16_t kRoomLayer1 = 7;
 constexpr std::uint8_t kRunInMyStack = 0x00;
 constexpr std::uint8_t kRunInStackObjectsStack = 0x01;
@@ -338,6 +340,19 @@ constexpr std::uint8_t kRemoveFamilyTieGenericCall = 0x17;
 // Generic Sims Call 0x15 "Add Child to Family Relationship Array": the neighbor in temp 0 becomes the
 // child of the neighbor in temp 1 (World::setFamilyTie). Always true.
 constexpr std::uint8_t kAddChildGenericCall = 0x15;
+// Generic Sims Call 0x19 "Set Selected Sim" gives control (global 3) to the Sim in temp 0 (see
+// setSelectedSim). Always true.
+constexpr std::uint8_t kSetSelectedSimGenericCall = 0x19;
+// Generic Sims Call 0x22: temp 2 becomes the distance in neighborhood tiles between the lots in temps
+// 0 and 1 (see lotDistance). Always true.
+constexpr std::uint8_t kLotDistanceGenericCall = 0x22;
+// Generic Sims Call 0x3E reads or sets the funds of the family in temp 0, scaled by the percent in
+// temp 4 (see familyFunds). Always true.
+constexpr std::uint8_t kFamilyFundsGenericCall = 0x3E;
+
+// A neighbor's first and last name: its character's catalog strings, lines 0 and 2, or the names
+// given while playing. None for an unknown neighbor.
+std::optional<std::array<std::string, 2>> neighborNames(const World& world, CodeSource& code, std::int16_t id);
 
 // The first interaction waiting in the Sim's main queue, or null. The game keeps sub-interactions
 // (nested) in a queue of their own.
@@ -703,6 +718,9 @@ public:
     bool genericSimsCall(const bhav::Instruction& in);
     bool addToFamily();
     bool removeFromFamily();
+    bool setSelectedSim();
+    bool lotDistance();
+    bool familyFunds();
     bool unlinkCharacter();
     bool fitsWithFootprint();
     bool outfitsInformation();
@@ -765,6 +783,8 @@ public:
     bool createObject(const bhav::Instruction& in, Frame& f);
     bool createParts(const ObjectType& master, std::uint8_t placement, std::uint8_t flags);
     std::int16_t restoreArchive(std::uint32_t archiveId, std::span<const std::int16_t> params);
+    // The rooms `sim` can reach from its own room (see reachableRooms), the portals' check trees run on it.
+    std::set<std::int16_t> accessibleRooms(SimObject& sim);
     std::int16_t createOutOfWorld(std::uint32_t guid);
     void stampBirth(SimObject& created) const;
     void passToMain(SimObject& created, std::uint8_t flags);
@@ -847,6 +867,22 @@ public:
     // Out of its container's slot and off the lot.
     void takeOutOfWorld(SimObject& object);
     void putInSlot(SimObject& object, SimObject& container, std::int16_t slot);
+    // The game's own ways of moving an object, with the object functions they run. A multi-tile
+    // object's parts run none of them here, as in the game. What runs as such an object moves is not
+    // known yet.
+    //   leaveSpot   Placement (OBJf 9) first when `turned`, then Pickup (OBJf 10). An object in a
+    //               slot leaves it, and its container then runs Placement.
+    //   putAtSpot   leaves its spot turned, moves to `target` and runs Placement.
+    //   putIntoSlot leaves its spot turned, goes into the slot and runs Placement, then its container
+    //               runs Placement.
+    //   turnTo      takes `facing` and runs Placement.
+    // Each Placement may be followed by Room Changed (see runPlacement).
+    void runObjectFunction(SimObject& object, std::uint16_t entry, std::int16_t stackObject = 0, std::span<const std::int16_t> args = {});
+    void runPlacement(SimObject& object);
+    void leaveSpot(SimObject& object, bool turned);
+    void putAtSpot(SimObject& object, const SnapTarget& target);
+    void putIntoSlot(SimObject& object, SimObject& container, std::int16_t slot);
+    void turnTo(SimObject& object, std::int16_t facing);
 
     // Animate Sim, Animate Overlay, Animate Stop and Reach/Put (vm_animation.cpp).
     std::optional<std::string> animationEntry(const Frame& f, std::uint16_t list, std::uint16_t entry, bool orMissing = false,

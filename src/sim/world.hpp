@@ -48,7 +48,6 @@ namespace ts2::sim {
 
 // Sizes cover the highest index the game's scripts use. The engine's real limits are unknown.
 constexpr std::size_t kTempCount = 8;
-constexpr std::size_t kAttributeCount = 128;
 constexpr std::size_t kSemiAttributeCount = 64;
 constexpr std::size_t kObjectDataCount = 128;
 constexpr std::size_t kPersonDataCount = 256;
@@ -273,6 +272,13 @@ struct ChosenRecolour {
     std::string material;
 };
 
+// How many attributes the game gives a new object of a type: the definition's count (OBJD 0x3A), at
+// least 8.
+inline std::size_t attributeCount(const objd::ObjectDefinition& definition) {
+    constexpr std::size_t kLeast = 8;
+    return std::max<std::size_t>(definition.field(objd::field::kNumAttributes), kLeast);
+}
+
 struct SimObject {
     std::int16_t id = 0;
     // When it came onto the lot, counted from 1 over created and loaded objects alike. The game
@@ -297,7 +303,9 @@ struct SimObject {
     std::string model;
     std::uint32_t group = 0;
     objd::ObjectDefinition definition;
-    std::array<std::int16_t, kAttributeCount> attributes{};
+    // As many as the type's definition gives a new object (attributeCount), or as many as the save
+    // kept for a loaded one. A loaded object whose type changed since the save takes its type's count.
+    std::vector<std::int16_t> attributes;
     std::array<std::int16_t, kSemiAttributeCount> semiAttributes{};
     std::array<std::int16_t, kObjectDataCount> data{};
     // Only Sims use most of it: it takes no memory on an object until something writes it (see LazyArray).
@@ -390,6 +398,10 @@ struct SimObject {
     std::int32_t x = kOffLot;
     std::int32_t y = kOffLot;
     std::int32_t level = 1;  // 1 = ground
+    // A stair piece's staircase number (saved as its record's header value 4), -1 for other objects,
+    // and the height its step stands at (header value 3), which needn't be its storey's floor.
+    std::int32_t staircase = -1;
+    float stairHeight = 0;
     ThreadState thread;
     // The outfit Change Outfit last put on a Sim, for the scene to draw: a category (in the scripts'
     // numbering, as person data 0x08 "Current Outfit" keeps it) and, when given, the GUID of the
@@ -498,6 +510,9 @@ struct SimObject {
     bool removed = false;
     // Removed for scripts but kept on the lot until it unloads (see World::keepUntilUnload).
     bool keptUntilUnload = false;
+    // The two rooms its portals joined when it last checked (see portalRoomsChanged), -1 before.
+    // Not saved, as in the game.
+    std::array<std::int16_t, 2> portalRooms{-1, -1};
 
     bool isPerson() const { return definition.field(objd::field::kType) == kPersonType; }
 };
@@ -596,9 +611,13 @@ struct SavedNeighborhood {
     std::map<std::int32_t, std::vector<std::array<std::uint32_t, 4>>> apartments;
     std::map<std::int32_t, std::map<std::int16_t, std::int16_t>> lotRoomLights;  // each lot's saved room light percents
     std::map<std::int32_t, std::int32_t> lotNeighborhoods;  // and the id of the neighborhood placing it
+    // And the tiles it covers in that neighborhood: its corner and its corner plus its size, end
+    // exclusive. The size is turned when it is placed a quarter turn from how it was built.
+    std::map<std::int32_t, std::array<std::int32_t, 4>> lotRects;
     std::map<std::uint32_t, std::int32_t> familyLots;  // each family's home lot (FAMI instance -> lot, 0 for none)
     std::map<std::uint32_t, std::int32_t> familyCurrentLots;   // and the two other lots its FAMI saves
     std::map<std::uint32_t, std::int32_t> familyVacationLots;
+    std::map<std::uint32_t, std::int32_t> familyFunds;       // and its funds (FAMI)
     std::map<std::uint32_t, std::int32_t> familySavedFunds;  // and its funds when its lot was last saved (FAMI)
     std::map<std::uint32_t, std::uint32_t> familyFlags;  // each family's saved flags (FAMI)
     // Each family's FAMI value4, which orders the game's families (highest first). Its meaning is not known yet.
@@ -617,6 +636,9 @@ struct SavedNeighborhood {
     std::optional<std::int16_t> nextNeighborId;             // where new neighbor ids start, as saved
     // Every neighborhood of the Neighborhoods folder by id, as NeighborhoodManager lists them.
     std::shared_ptr<const std::map<std::int32_t, nhoodid::NeighborhoodId>> allNeighborhoods;
+    // By prefix, the ids of a main neighborhood and its sub-neighborhoods as the game keeps them
+    // (see savedNeighborhood): the main one first, then the others.
+    std::shared_ptr<const std::map<std::string, std::vector<std::int32_t>>> neighborhoodLists;
 };
 
 class World {
@@ -716,6 +738,9 @@ public:
     }
     const WallOutline* wallOutline() const { return wallOutline_.get(); }
     const std::set<std::uint32_t>& greenhouseFences() const { return greenhouseFences_; }
+    // The lot's fences a Sim may walk over, which join the rooms on their two sides (see roomGraph).
+    void setRoomJoiningWalls(std::vector<WallPiece> walls) { roomJoiningWalls_ = std::move(walls); }
+    const std::vector<WallPiece>& roomJoiningWalls() const { return roomJoiningWalls_; }
     // Object data 0x1D holds the room the object stands in. Scripts compare it right after a move,
     // so every move sets it again. A spot outside the room map leaves it as it was. What is in the object's
     // slots, and in theirs, comes along to its place, level and room.
@@ -743,6 +768,11 @@ public:
     using PlatformRegion = std::function<std::optional<std::int32_t>(int level, int x, int y, int quarter)>;
     void setPlatformRegion(PlatformRegion f) { platformRegion_ = std::move(f); }
     const PlatformRegion& platformRegion() const { return platformRegion_; }
+    // The ground's height at tile corner (x, y), along the grid as scripts count tiles, from the lot's
+    // corner height grid. A corner past the lot's edge takes the nearest edge corner's height.
+    using TerrainHeight = std::function<std::optional<float>(int x, int y)>;
+    void setTerrainHeight(TerrainHeight f) { terrainHeight_ = std::move(f); }
+    const TerrainHeight& terrainHeight() const { return terrainHeight_; }
     // Which of a tile's four triangles (split along both diagonals) holds the point (fx, fy) inside it,
     // each from 0 to 1, as the floor and platform grids number their quarters.
     static int pointQuarter(double fx, double fy);
@@ -828,6 +858,20 @@ public:
         }
         const auto it = hood_->lotNeighborhoods.find(id);
         return it != hood_->lotNeighborhoods.end() ? std::optional(it->second) : std::nullopt;
+    }
+    // The tiles a lot covers in the neighborhood (see SavedNeighborhood::lotRects). The game keeps
+    // these only for the lots placed by the neighborhood package that places the lot being played,
+    // so other lots give nothing.
+    std::optional<std::array<std::int32_t, 4>> neighborhoodLotRect(std::int32_t id) const {
+        if (!hood_) {
+            return std::nullopt;
+        }
+        const auto it = hood_->lotRects.find(id);
+        const std::optional<std::int32_t> open = lotNumber_ ? placedLotNeighborhood(*lotNumber_) : hood_->id;
+        if (it == hood_->lotRects.end() || !open || placedLotNeighborhood(id) != open) {
+            return std::nullopt;
+        }
+        return it->second;
     }
     // How many placed lots are community lots (type 1), 0 without a neighborhood.
     std::int16_t communityLotCount() const {
@@ -921,6 +965,14 @@ public:
     std::optional<std::int32_t> neighborhoodId() const { return hood_ ? hood_->id : std::nullopt; }
     const std::map<std::int32_t, nhoodid::NeighborhoodId>* allNeighborhoods() const {
         return hood_ ? hood_->allNeighborhoods.get() : nullptr;
+    }
+    // The ids of the neighborhoods with that prefix, the main one first, or null when none has it.
+    const std::vector<std::int32_t>* neighborhoodList(const std::string& prefix) const {
+        if (!hood_ || !hood_->neighborhoodLists) {
+            return nullptr;
+        }
+        const auto it = hood_->neighborhoodLists->find(prefix);
+        return it != hood_->neighborhoodLists->end() ? &it->second : nullptr;
     }
     // This lot's type (see content::Neighborhood::lotTypes). 0 when the neighborhood doesn't place it.
     std::uint8_t lotType() const { return lotType_; }
@@ -1130,6 +1182,25 @@ public:
         const auto it = hood_->familySavedFunds.find(family);
         return it != hood_->familySavedFunds.end() ? it->second : 0;
     }
+    // A family's funds: what a script set this run, else its FAMI's. Nothing for a family the
+    // neighborhood doesn't have. The household playing the lot keeps its funds in the Budget globals,
+    // which these don't follow.
+    std::optional<std::int32_t> familyFunds(std::uint32_t family) const {
+        if (const auto set = familyFundsSet(family)) {
+            return set;
+        }
+        if (!hasFamily(family)) {
+            return std::nullopt;
+        }
+        const auto it = hood_->familyFunds.find(family);
+        return it != hood_->familyFunds.end() ? it->second : 0;
+    }
+    void setFamilyFunds(std::uint32_t family, std::int32_t funds) { familyFunds_[family] = funds; }
+    // The funds a script gave a family this run, if any.
+    std::optional<std::int32_t> familyFundsSet(std::uint32_t family) const {
+        const auto it = familyFunds_.find(family);
+        return it != familyFunds_.end() ? std::optional(it->second) : std::nullopt;
+    }
     // A lot save gives the family living there these funds as its last saved funds.
     void setFamilyLastSavedFunds(std::uint32_t family, std::int32_t funds) { savedFunds_[family] = funds; }
     // The GUIDs of a family's Sims in its FAMI's order, empty for an unknown family.
@@ -1174,8 +1245,9 @@ public:
 
     // One of the neighborhood's inventories (the id picks the lot, family or neighbor): the saved
     // one until changed. A family or neighbor without one gets a new empty inventory, as in the
-    // game. A lot without one has none (null). The game-wide inventory is the one given to
-    // setGameWideInventory, else an empty one of this world's own.
+    // game. So does lot 0 and a lot placed by the neighborhood or one of its sub-neighborhoods. Any
+    // other lot has none (null). The game-wide inventory is the one given to setGameWideInventory,
+    // else an empty one of this world's own.
     Inventory* inventory(InventoryKind kind, std::int32_t id) {
         if (kind == InventoryKind::GameWide && gameWide_) {
             return gameWide_.get();
@@ -1197,7 +1269,7 @@ public:
         case InventoryKind::Neighbor: saved = record ? find(record->neighbors) : nullptr; break;
         case InventoryKind::GameWide: break;
         }
-        if (saved == nullptr && kind == InventoryKind::Lot) {
+        if (saved == nullptr && kind == InventoryKind::Lot && id != 0 && !(hood_ && hood_->lotNeighborhoods.contains(id))) {
             return nullptr;
         }
         return &inventories_.emplace(key, saved ? toInventory(*saved) : Inventory{}).first->second;
@@ -1776,6 +1848,11 @@ public:
         }
         return nullptr;
     }
+    // The lot's staircases (ObjM instance 2): each staircase number with its pieces' object ids, the
+    // steps from the top down, then the top landing, the placeholders and the foot landing. A new
+    // staircase takes the first number with no entry, and deleting one goes through its list. The
+    // game's saves keep entries whose objects are gone, so loaded entries stay as they are.
+    std::map<std::int32_t, std::vector<std::int16_t>> staircases;
     // Puts the objects into the list in the order of `ids`, as the lot's saved object list (ObjM
     // instance 1) holds them. The game appends each object to its list in that order as the lot
     // loads. An id with no object is passed over.
@@ -1821,6 +1898,7 @@ private:
     RoomMap rooms_;
     std::shared_ptr<const WallOutline> wallOutline_;
     std::set<std::uint32_t> greenhouseFences_;
+    std::vector<WallPiece> roomJoiningWalls_;
     std::shared_ptr<const SavedNeighborhood> hood_;
     std::shared_ptr<SavedNeighborhood> ownHood_;  // hood_ once something was added to it
     SavedNeighborhood& ownNeighborhood();
@@ -1909,6 +1987,7 @@ private:
     FloorPattern floorPattern_;
     LockedTile lockedTile_;
     PlatformRegion platformRegion_;
+    TerrainHeight terrainHeight_;
     std::optional<NeighborRemap> neighborRemap_;
     std::uint32_t guidCount_ = 0;
     bool neighborRemapUnread_ = false;
@@ -1927,6 +2006,7 @@ private:
     LocoClips locoClips_;
     std::optional<WalkSetLines> petWalkLines_;
     std::map<std::uint32_t, std::int32_t> savedFunds_;  // last saved funds a save this run set
+    std::map<std::uint32_t, std::int32_t> familyFunds_;  // funds a script set this run
     SimScale simScale_;
     AnimationEventTime animationEventTime_;
     AnimationEvents animationEvents_;

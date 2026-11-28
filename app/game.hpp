@@ -20,6 +20,7 @@
 #include "buy_hand.hpp"
 #include "money_text.hpp"
 #include "cost_labels.hpp"
+#include "platform_area.hpp"
 #include "wall_tool.hpp"
 #include "floor_tool.hpp"
 #include "lot_life.hpp"
@@ -35,6 +36,8 @@
 #include "portraits.hpp"
 
 #include "content/cameras.hpp"
+#include "content/stair_plan.hpp"
+#include "content/terrain_brush.hpp"
 #include "content/terrain_edit.hpp"
 #include "content/wall_manager.hpp"
 #include "sim/game_wide_save.hpp"
@@ -56,6 +59,7 @@
 #include "formats/reia.hpp"
 #include "scene/assets.hpp"
 #include "scene/builder.hpp"
+#include "scene/lot_scene.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/pick.hpp"
 #include "scene/prop_fade.hpp"
@@ -222,9 +226,9 @@ private:
     // A box or menu over the neighborhood that takes the mouse and keys: lots can't be clicked and
     // the camera only drifts behind it.
     bool neighborhoodCovered() const { return chooserOpen() || quitBox_.isOpen(); }
-    // Whether the lot has something to save: as in the game, once time has run unpaused since the
-    // lot loaded. The game's other reasons are not known yet.
-    bool lotChanged() const { return lotRan_; }
+    // Whether the lot has something to save since it loaded or was saved: time has run unpaused, or
+    // Buy or Build mode changed it (bought, moved, sold or built, even when undone since).
+    bool lotChanged() const { return lotRan_ || buyHand_.changedLot(); }
     void openQuitBox(bool askSave = false, bool leaving = false);
     // Shows the baby naming dialog when the lot's scripts ask for names, and closes it when answered.
     void updateBabyNames();
@@ -370,6 +374,9 @@ private:
     // A left button let go over `object` on the lot with the eyedropper or the sledgehammer: the
     // eyedropper hands the hand a copy of it to buy, in its colours, and the sledgehammer sells it.
     void useBuyTool(std::uint32_t object);
+    // The eyedropper let go over a staircase piece: Build mode's stairs tool takes its staircase.
+    // False when `object` isn't one, or its staircase isn't in the catalog.
+    bool eyedropStaircase(std::uint32_t object);
     // Sells `object` with undo as the sledgehammer does, refused while a Sim is in its slots.
     void smashObject(std::uint32_t object);
     // The sledgehammer in Build mode on a wall or floor at `point`, as the wall and floor tools take
@@ -377,6 +384,20 @@ private:
     // and stages are not done yet.
     void smashBuilt(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point);
     void smashWall(const ts2::scene::WallInfo& wall, const std::array<float, 2>& at);
+    // The fence or fence arch section whose rail or arch piece the pick hit at `point`, and its style
+    // (a fence's GUID or an arch's id). None over anything else.
+    struct FencePick {
+        app::WallTool::Section section;
+        std::uint32_t style = 0;
+    };
+    std::optional<FencePick> fenceAt(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point);
+    // Draws fence rail `instance` in the grey refused look the tools light objects with, and the rail lit
+    // before as it was, none to light none.
+    void lightRail(std::optional<std::size_t> instance);
+    std::optional<std::size_t> railLit_;    // the rail the eyedropper or sledgehammer would take
+    std::optional<std::size_t> railShown_;  // the rail drawn lit now
+    // Takes out one section as the sledgehammer does a wall's, with the wall tool's demolish.
+    void smashSection(const app::WallTool::Section& section, const std::array<float, 2>& at);
     // `level` is the floor grid's, `at` the route's x and y.
     void smashFloor(std::int32_t level, const std::array<float, 2>& at);
     // The tile the sledgehammer lights over a wall or floor hit at `point`: the wall's tile or the
@@ -391,8 +412,18 @@ private:
     // (game_platforms.cpp): the game's platform tool takes that tile out. False when no foundation or
     // deck holds the tile up, for the plain floor smash.
     bool smashPlatform(std::int32_t level, std::int32_t x, std::int32_t y);
+    // The sledgehammer on a foundation's or deck's side: the platform's tile beside it goes. False for
+    // any other wall.
+    bool smashPlatformSide(const ts2::content::WallSegment& segment);
     // Undo puts the platform tile back (`in` false) and redo takes it out again.
     void togglePlatform(std::uint32_t id, bool in);
+    // The platform tool builds `product` on `area` of storey `storey` (0 the ground), its top levelled
+    // to `top` (game_platforms.cpp). `cost` is what the tool showed.
+    void buildPlatform(std::int32_t product, const PlatformArea& area, int storey, float top, std::int32_t cost);
+    // Its demolish takes every foundation and deck off an area, or with `stage` the stages on that
+    // storey, and the sledgehammer takes one tile with it. When the wall checks keep a side nothing
+    // changes and their placement error comes back.
+    std::optional<int> demolishPlatform(const PlatformArea& area, int storey, bool stage = false);
     // A texture by name as an image of the lot's scene, loaded once, -1 when missing.
     int selectionImage(const std::string& texture);
     std::map<std::string, int> selectionImages_;
@@ -444,8 +475,9 @@ private:
     // The household's FamilyThumbnails package with its picture put in, for the save. Nullopt when
     // there is no picture or package to write.
     std::optional<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> familyPictureFile();
-    std::optional<ts2::tga::Pixels> drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots, const std::string& tone,
-                                                unsigned width, unsigned height, float turn);
+    std::optional<ts2::tga::Pixels> drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
+                                                const std::vector<std::string>& faceFamilies, const std::string& tone, unsigned width,
+                                                unsigned height, float turn);
     void sendLotChanges();
     // TV stations: the lot's are set up as it starts, and play each frame (game_tv.cpp).
     void startTvStations();
@@ -524,6 +556,7 @@ private:
     // The picture the options ask for.
     bool takePicture();
     void clickPanels();
+    void leftClickPanel(int x, int y);
 
     ts2::content::UiData& data_;
     ts2::render::IRenderer& renderer_;
@@ -618,7 +651,7 @@ private:
     std::uint64_t lotShown_ = 0;
     // Real seconds the lot has run unpaused: the pool water's clock, as the game's.
     double lotRealSeconds_ = 0;
-    std::future<std::unique_ptr<ts2::sim::LotSimulation>> lotSimBuilding_;  // built beside the lot's scene
+    std::future<LoadedSimulation> lotSimBuilding_;  // built beside the lot's scene
     std::unique_ptr<app::LotLife> lotLife_;
     // The game-wide inventory (the Game Tips flags), read as the game starts and written as it quits.
     std::optional<ts2::sim::GameWideStore> gameWide_;
@@ -632,6 +665,7 @@ private:
     ts2::scene::EffectTerrain hoodEffectTerrain_;                  // the ground and water they meet
     std::map<std::string, int> hoodEffectImages_;  // their textures by name: index into the neighborhood's images
     std::unique_ptr<ts2::scene::ObjectEffects> lotEffects_;
+    std::shared_ptr<ts2::scene::PlayingEffect> lotSkyEffect_;  // the sun, moon and stars over the lot
     std::map<std::string, int> effectImages_;  // the scene's image of each effect texture, negative for none
     // Pictures waiting for a Sim's portrait, and a want's badge to go on it.
     struct EffectPortrait {
@@ -643,6 +677,7 @@ private:
     std::vector<ts2::scene::ParticleVertex> effectVertices_;
     std::vector<ts2::render::ParticleBatch> effectBatches_;
     void startLotEffects();
+    void startLotSky();
     void updateLotEffects(float realSeconds);
     void startHoodEffects();
     void updateHoodEffectState();
@@ -669,13 +704,12 @@ private:
     std::vector<std::uint8_t> lotVisible_;  // the lot's instances shown this frame, for RayTrace
     // The ground, neighbors' lots and decorations around the lot for each View Distance built while
     // it is open (in tiles): the scene's instances [first, first + count), the first `decorations` of
-    // them the neighborhood's, and the imposters and boundary that go with them. Only the one for
+    // them the neighborhood's, and the imposters that go with them. Only the one for
     // `margin_` shows. The game builds them anew on each change. Keeping them keeps the lot's own
     // instances where the Sims' code knows them.
     struct Surroundings {
         std::size_t first = 0, count = 0, decorations = 0;
         std::vector<ts2::scene::PaintedTerrain::ImposterPart> imposters;
-        std::optional<ts2::scene::Scene::BoundaryClip> clip;
         bool seaHazesGround = false;  // see PaintedTerrain::seaHazesGround
         // The boxes of the neighborhood's props in the lot's coordinates, for the Fade Distance.
         // Worked out when first needed.
@@ -799,6 +833,8 @@ private:
     // Why the game won't take out the wall on a section, as placement error codes: a Sim beside it,
     // or an object hung on it that is in use. The objects it would take with it go in `hung`.
     std::vector<int> demolishRefusals(const ts2::content::WallSegment& section, std::vector<std::uint32_t>& hung);
+    // A style's kind and rules for the wall checks.
+    static ts2::content::WallRules wallRules(const ts2::scene::Assets& assets, const ts2::content::BuildScripts& scripts, std::uint32_t style);
     // Sells an object hung on a wall that comes out, put aside so an undo can bring it back. Gives what
     // it sold for, none when it couldn't be put aside.
     std::optional<std::int32_t> sellWithWall(std::uint32_t object);
@@ -809,18 +845,29 @@ private:
     // Takes out the walls standing on a demolish plan's sections, in place of the ones taken out before.
     void showDemolishPlan(const std::vector<app::WallTool::Section>& sections);
     std::vector<BuiltWalls> wallsBuilt_;
-    // A platform tile the sledgehammer took out, to be put back and taken out again.
+    // A platform tile the sledgehammer took out, or a box the platform tool built, to be undone and
+    // done again.
     struct SmashedPlatform {
         struct Region {
-            std::int32_t level = 0, x = 0, y = 0, quarter = 0, before = -1;
+            std::int32_t level = 0, x = 0, y = 0, quarter = 0, before = -1, after = -1;
         };
         std::vector<Region> regions;
         std::vector<ts2::content::FloorQuarter> floorsBefore, floorsAfter;
         std::vector<PlacedWall> wallsRemoved, wallsAdded;
-        std::vector<std::pair<std::uint32_t, std::int32_t>> sold;  // objects hung on the walls taken out
+        std::vector<PlacedWall> stageSidesRemoved, stageSidesAdded;
+        // Objects hung on the walls taken out, and deck columns taken down, with what each sold for.
+        std::vector<std::pair<std::uint32_t, std::int32_t>> sold;
+        std::vector<std::uint32_t> columns;  // the deck columns put up
         ts2::content::TerrainChanges heights;
     };
     std::vector<SmashedPlatform> platformsSmashed_;
+    // The first deck support column (an object of OBJD type 5) on floor tile (x, y) of `storey` (0 the
+    // ground storey), if any.
+    std::optional<std::uint32_t> columnOn(std::int32_t x, std::int32_t y, std::int32_t storey);
+    // After an area of grid level `level` with outline `edges` was taken out of a deck: each deck
+    // beside it laid out with corner columns has its columns taken down along its outline and put up
+    // again on its corners.
+    void relayColumns(const std::vector<ts2::content::WallSegment>& edges, std::int32_t level, SmashedPlatform& smashed);
     // The walls the tool plans in `mode` from the drag's start to the mouse.
     app::WallTool::Plan wallPlan(app::WallTool::Mode mode) const;
     // Puts the walls of a plan in place of the ones planned before, and draws the lot's walls again.
@@ -866,6 +913,15 @@ private:
     // Only draws the floors again (see floorsChanged), for the floor tool's plan as it changes. Only
     // the grid levels in `levels` when it isn't empty.
     void redrawFloors(const std::set<std::int32_t>& levels = {});
+    // Draws the storeys' grids again after walls or columns changed what holds floors up.
+    void supportChanged();
+    // The columns standing on the lot now, by grid level and tile.
+    std::vector<ts2::sim::FloorSupport::ColumnTile> liveColumns();
+    // Tells the pieces of the object in the hand, which hold no floor up.
+    app::HeldTest heldPieces();
+    // In Build mode, draws the grids again when a column was placed, moved or taken away.
+    void checkColumns();
+    std::vector<ts2::sim::FloorSupport::ColumnTile> supportColumns_;  // the columns the grids were drawn for
     // Build mode's floor tool (game_floors.cpp): the quarters under the mouse, or those a drag from
     // where the button went down covers, shown laid (or taken up with Ctrl) with their price and size
     // until the button comes up, which pays for them.
@@ -924,6 +980,121 @@ private:
     void stopPaintTool();
     // Undo puts back the coverings painted over with `id` (`in` false) and redo paints them again.
     void togglePaint(std::uint32_t id, bool in);
+    // Build mode's stairs tool (game_stairs.cpp): the lot as its planner asks about it, levelling corners
+    // through `edit`, the point under the mouse, and a click building a staircase down from there.
+    ts2::content::StairWorld stairWorld(ts2::content::TerrainEdit& edit);
+    void updateStairsTool(const std::optional<std::array<float, 3>>& ray);
+    void stairsButton(bool down);
+    std::optional<std::array<float, 2>> stairsMouse_;  // the mouse in the window, while it is over the lot
+    std::optional<ts2::content::StairPoint> stairsHover_, stairsPress_;
+    bool stairsHeld_ = false;
+    bool stairsLevelled_ = false;  // a staircase moved ground corners, which the save writes
+    std::optional<ts2::content::StairProduct> stairProduct();
+    void previewStairs(const ts2::content::StairPoint& point);
+    void hideStairsPreview();
+    bool stairsMouseMoved_ = false;  // the mouse moved, or the tool was picked, since the last frame
+    std::chrono::steady_clock::time_point stairsMovedAt_;
+    bool stairsPreviewDue_ = false;
+    std::optional<ts2::content::StairTile> stairsEndTile_;  // the last preview's, for its sound
+    app::CostLabels stairsLabels_;
+    // Build mode's platform tool (game_platform_tool.cpp), which draws foundations and decks: the tile
+    // corner under the mouse, a press starting a box there, the box the drag makes with its price, and
+    // the box built on release. With Ctrl held at the press the box takes platforms out instead.
+    void updatePlatformTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
+    void platformButton(bool down);
+    void stopPlatformTool();
+    void showPlatformMarker(const std::string& name);
+    // Works out whether the box from the press to the corner under the mouse can go, and its price.
+    void planPlatform();
+    std::optional<std::array<float, 2>> platformMouse_;  // the mouse in the window, while it is over the lot
+    struct PlatformCorner {
+        std::int32_t x = 0, y = 0;  // in the lot's object axes
+        int level = 0;              // 0 the ground storey
+        bool operator==(const PlatformCorner&) const = default;
+    };
+    std::optional<PlatformCorner> platformCorner_, platformStart_;
+    bool platformDemolish_ = false;  // the tool's mode, which only changes while no drag is under way
+    float platformTarget_ = 0;  // the height the box's top is levelled to
+    std::optional<PlatformCorner> platformPlanned_;  // the corner the plan shown was made for
+    std::optional<app::PlatformArea> platformArea_;  // what the plan shown covers, none when it has no area
+    bool platformPlaceable_ = false;
+    std::int32_t platformCost_ = 0;
+    std::string platformSize_;  // the drag's size, as "2 x 3"
+    bool platformTipShown_ = false;
+    std::shared_ptr<ts2::scene::PlayingEffect> platformMarker_;
+    std::string platformMarkerName_;
+    app::CostLabels platformLabels_;
+    // Build mode's level terrain tool (game_level_tool.cpp): the tile under the mouse lit, a press
+    // starting a box there with its anchor corner, the box the drag makes lit tile by tile with its
+    // price, and the box levelled to the anchor's height on release.
+    void updateLevelTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
+    void levelButton(bool down);
+    void stopLevelTool();
+    ts2::content::TerrainEdit levelEdit(ts2::content::TerrainChanges& changes);
+    ts2::content::TerrainCorner levelCorner(std::int32_t x, std::int32_t y, int level) const;
+    // Lights the tiles from `from` to `to`, with `checked` red where a corner can't go to the target.
+    void lightLevelTiles(const PlatformCorner& from, const PlatformCorner& to, bool checked);
+    void placeLevelAnchor(const std::array<float, 2>& at);
+    std::int32_t levelCost(const PlatformCorner& from, const PlatformCorner& to);
+    void applyLevel(const PlatformCorner& from, const PlatformCorner& to, std::int32_t cost);
+    // Undo puts the levelled corners back (`in` false) and redo levels them again.
+    void toggleLevelled(std::uint32_t id, bool in);
+    void terrainLevelled();
+    std::optional<std::array<float, 2>> levelScreenMouse_;  // the mouse in the window, while it is over the lot
+    std::optional<std::array<float, 2>> levelMouse_;        // the mouse in route x and y
+    // Tiles in the lot's object axes, on a storey (0 the ground): under the mouse, where the drag
+    // started and the box's far end.
+    std::optional<PlatformCorner> levelHover_, levelStart_, levelEnd_;
+    float levelTarget_ = 0;  // the anchor corner's height, which the box levels to
+    std::int32_t levelCost_ = 0;
+    std::string levelSize_;
+    std::shared_ptr<ts2::scene::PlayingEffect> levelAnchor_, levelMarker_;
+    app::CostLabels levelLabels_;
+    std::vector<ts2::content::TerrainChanges> levelled_;  // each stroke's corners, by the id the history holds
+    // Build mode's sculpt brush tool (game_sculpt_tool.cpp): Elevation's raise, lower and smooth brushes.
+    // While the button is held the brush works on the ground round the mouse every tenth of a second,
+    // and the stroke is paid and kept in the history on release. Shift swaps raise and lower.
+    void updateSculptTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
+    void sculptButton(bool down);
+    void stopSculptTool();
+    void sculptDab();
+    // Shows placement error `code` at a point in the terrain grid's x and y.
+    void sculptTip(int code, const std::array<float, 2>& at);
+    std::optional<std::array<float, 2>> sculptScreenMouse_;  // the mouse in the window, while it is over the lot
+    std::optional<std::array<float, 2>> sculptPoint_;        // the mouse in the terrain grid's x and y
+    int sculptStorey_ = 1;
+    bool sculptPicked_ = false;   // a tool was just picked in Elevation, which sets the brush size back to small
+    bool sculptHeld_ = false;
+    bool sculptNothing_ = false;  // the last dab changed nothing
+    bool sculptTipShown_ = false;
+    int sculptSize_ = 0;          // small, medium or large
+    std::optional<ts2::content::BuildScripts::SculptBrush> sculptBrush_;  // the brush at work, after the Shift swap
+    std::uint64_t sculptNextDab_ = 0;
+    double sculptUnits_ = 0;  // the world units the stroke has moved corners by
+    std::int32_t sculptCost_ = 0;
+    ts2::content::TerrainChanges sculptChanges_;
+    std::map<std::uint32_t, std::optional<ts2::content::BrushImage>> sculptProfiles_;  // by IMG instance, once read
+    std::shared_ptr<ts2::scene::PlayingEffect> sculptMarker_;
+    std::string sculptMarkerName_;
+    std::uint32_t sculptSound_ = 0;
+    // The staircases built, for undo: their pieces and the ground corners they levelled.
+    struct BuiltStairs {
+        std::vector<std::uint32_t> pieces;
+        ts2::content::TerrainChanges levelled;
+        bool removed = false;  // the change took the staircase away
+        std::int32_t number = -1;  // its number and entry in the lot's staircase list, which undo puts back or takes away
+        std::vector<std::int16_t> listed;
+    };
+    // The staircase-list record of the staircase number `number`, or an empty one when it has none.
+    BuiltStairs listedStairs(std::int32_t number);
+    // Takes away the whole staircase `object` is a piece of, giving back what its steps are worth, as the
+    // stairs tool's Ctrl click and Build mode's sledgehammer do. False when it isn't a stair piece.
+    bool deleteStaircase(std::uint32_t object, bool stairsTool);
+    std::optional<std::int32_t> stairsPressedNumber_;  // the staircase a Ctrl press of the stairs tool was on
+    std::uint32_t stairsPressedObject_ = 0;
+    std::optional<std::array<float, 3>> stairsRay_;  // the mouse's last ray over the lot
+    std::vector<BuiltStairs> stairsBuilt_;
+    void toggleStairs(std::uint32_t id, bool in);
     struct PaintedSide {
         ts2::content::WallSegment side;  // the painted side is the one leftQuarter names
         std::string before, after;
@@ -959,6 +1130,9 @@ private:
         std::vector<int> walls;
     };
     std::map<std::uint32_t, Cuts> cutsOf_;
+    // The doorways of the doors and gates standing in the simulation, where fences leave out their
+    // rails, none before the walls were first cut.
+    std::optional<std::vector<ts2::scene::Doorway>> liveDoorways_;
     app::CostLabels wallLabels_;
     std::array<int, 2> lotMouseUi_{};  // where the mouse last was over the lot, in UI pixels
     // Buy mode's drag turn: where the button went down while the hand held an object, the cursor of
@@ -978,7 +1152,6 @@ private:
     app::LotUi::Tool buyTool_ = app::LotUi::Tool::Hand;  // Buy mode's tool in use
     std::uint32_t designPressed_ = 0;  // the object the Design tool's press was on
     std::uint32_t designObject_ = 0;   // the object the Design tool's dialog is for
-    // What a change with the Design tool costs.
     static constexpr std::int32_t kDesignCost = 15;
     std::uint32_t hovered_ = 0;
     bool hoveredSim_ = false;  // the game never highlights a Sim
@@ -1071,6 +1244,9 @@ private:
     bool windowShown_ = false;  // the window, made hidden, is shown after the first frame
     // A picture's clicks are made once, then the lot plays on for --run seconds.
     bool uiClicked_ = false;
+    std::size_t timedClicksDone_ = 0;  // how many of MenuOptions::timedClicks were made
+    std::size_t timedMouseDone_ = 0;   // the same for MenuOptions::timedMouse
+    bool scriptedMouse_ = false;       // the event being handled is one of those
     bool groundClicked_ = false;
     bool menuChoiceMade_ = false;  // the --choose menu choice is made
     bool lotHovered_ = false;

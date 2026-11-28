@@ -37,8 +37,10 @@ bool Execution::removeObject(const bhav::Instruction& in) {
     }
     const bool meWasRemoved = me_->removed;
     // The object leaves its container's slot and the world at once, so a Sim can take the next thing
-    // into the hand it emptied. What the game does here for multi-tile objects is not known yet.
+    // into the hand it emptied, running Placement and Pickup as it goes (see leaveSpot). What the game
+    // does here for multi-tile objects is not known yet.
     if (object->definition.field(objd::field::kMultiTileMasterId) == 0) {
+        leaveSpot(*object, true);
         takeOutOfWorld(*object);
     }
     world().remove(*object);
@@ -959,20 +961,15 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
         world().remove(created);
         return false;
     }
-    if (container != nullptr) {
-        putInSlot(created, *container, static_cast<std::int16_t>(slot));  // a byte, checked against the slots
-    } else if (spot) {
-        created.x = spot->x;
-        created.y = spot->y;
-        created.level = spot->level;
-        created.tile = spot->tile;
-        if (spot->facing) {
-            created.data[kDirectionField] = *spot->facing;
-        }
-        world().updateRoom(created);
-    }
+    // The new object runs Init and the first run of its Main, and is then put where it goes, with the
+    // Placement and Pickup that runs (see putIntoSlot and putAtSpot).
     if (startCreated) {
         startCreated(created, *type);
+    }
+    if (container != nullptr) {
+        putIntoSlot(created, *container, static_cast<std::int16_t>(slot));  // a byte, checked against the slots
+    } else if (spot) {
+        putAtSpot(created, SnapTarget{spot->x, spot->y, spot->level, spot->facing});
     }
     giveValue(created);
     passToMain(created, flags);
@@ -1139,6 +1136,30 @@ bool Execution::luaScript(const bhav::Instruction& in, Frame& f) {
         } catch (const Stop& stop) {
             treeStop = stop;
             return 0;
+        }
+    };
+    call.putAndTurn = [this, &treeStop](std::int16_t id, const SnapTarget& target, std::int16_t facing) {
+        SimObject* object = world().find(id);
+        if (object == nullptr) {
+            return;
+        }
+        try {
+            putAtSpot(*object, target);
+            turnTo(*object, facing);
+        } catch (const Stop& stop) {
+            treeStop = stop;
+        }
+    };
+    call.accessibleRooms = [this, &treeStop](std::int16_t id) -> std::set<std::int16_t> {
+        SimObject* sim = world().find(id);
+        if (sim == nullptr) {
+            return {};
+        }
+        try {
+            return accessibleRooms(*sim);
+        } catch (const Stop& stop) {
+            treeStop = stop;
+            return {};
         }
     };
     const auto table = static_cast<std::uint16_t>(o[0] | o[1] << 8);

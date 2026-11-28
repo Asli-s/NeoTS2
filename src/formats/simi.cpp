@@ -107,50 +107,63 @@ void putU32(std::vector<std::uint8_t>& out, std::uint32_t value) {
 } // namespace
 
 std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
-    if (data.size() != kRecordSize && data.size() != kShippedRecordSize) {
-        return std::nullopt;
-    }
-    BinaryReader r(data);
-    Record record;
-    const auto name = r.bytes(record.name.size());
-    std::copy(name.begin(), name.end(), record.name.begin());
-    if (r.u32() != kMagic) {
-        return std::nullopt;
-    }
-    const std::uint32_t version = r.u32();
-    const bool shipped = version == kShippedVersion && data.size() == kShippedRecordSize;
-    if ((!shipped && (version != kWrittenVersion || data.size() != kRecordSize)) || r.u32() != 0) {
-        return std::nullopt;
-    }
-    const std::size_t saved = shipped ? kShippedGlobalCount : kGlobalCount;
-    for (std::size_t i = 0; i < saved; ++i) {
-        record.globals[i] = r.i16();
-    }
-    const auto before = r.bytes(record.beforeRandomStates.size());
-    std::copy(before.begin(), before.end(), record.beforeRandomStates.begin());
-    record.tickRandomState = r.u32();
-    record.otherRandomState = r.u32();
-    if (!shipped) {
-        const auto rest = r.bytes(record.rest.size());
-        std::copy(rest.begin(), rest.end(), record.rest.begin());
-        return record;
-    }
-    // The shipped version's blocks are version 1: the version and eight values. The game keeps
-    // them, writes the block as version 2 and its two newer values as 0.
-    constexpr std::size_t kValues = 20, kBlocks = 6, kOldBlock = 36, kNewBlock = 44;
-    const auto values = r.bytes(kValues);
-    std::copy(values.begin(), values.end(), record.rest.begin());
-    for (std::size_t b = 0; b < kBlocks; ++b) {
-        const auto block = r.bytes(kOldBlock);
-        if (block[0] != 1 || block[1] != 0 || block[2] != 0 || block[3] != 0) {
+    try {
+        BinaryReader r(data);
+        Record record;
+        const auto name = r.bytes(record.name.size());
+        std::copy(name.begin(), name.end(), record.name.begin());
+        if (r.u32() != kMagic) {
             return std::nullopt;
         }
-        auto* out = record.rest.data() + kValues + b * kNewBlock;
-        std::copy(block.begin(), block.end(), out);
-        out[0] = 2;
-        out[1] = 0;
+        const std::uint32_t version = r.u32();
+        if (version < kOldestReadVersion || version > kWrittenVersion || r.u32() != 0) {
+            return std::nullopt;
+        }
+        const std::size_t saved = savedGlobalCount(version);
+        for (std::size_t i = 0; i < saved; ++i) {
+            record.globals[i] = r.i16();
+        }
+        constexpr std::uint32_t kSetsFlagGlobal = 0xCB;
+        constexpr std::size_t kFlagGlobal = 0x39;
+        if (version < kSetsFlagGlobal) {
+            record.globals[kFlagGlobal] = 1;
+        }
+        const auto before = r.bytes(record.beforeRandomStates.size());
+        std::copy(before.begin(), before.end(), record.beforeRandomStates.begin());
+        record.tickRandomState = r.u32();
+        record.otherRandomState = r.u32();
+        // A value and the lot value's four parts. Before 0xAD the third part is not saved.
+        constexpr std::uint32_t kWithThirdPart = 0xAD;
+        constexpr std::size_t kValues = 20, kPart = 4, kThirdPartAt = 12, kBlocks = 6, kOldBlock = 36, kNewBlock = 44;
+        if (version < kWithThirdPart) {
+            const auto first = r.bytes(kThirdPartAt);
+            const auto last = r.bytes(kPart);
+            std::copy(first.begin(), first.end(), record.rest.begin());
+            std::copy(last.begin(), last.end(), record.rest.begin() + kThirdPartAt + kPart);
+        } else {
+            const auto values = r.bytes(kValues);
+            std::copy(values.begin(), values.end(), record.rest.begin());
+        }
+        // Each block keeps its own version: 1 holds the version and eight values, 2 two more. The
+        // game writes every one as version 2, the two newer values 0.
+        for (std::size_t b = 0; b < kBlocks; ++b) {
+            auto* out = record.rest.data() + kValues + b * kNewBlock;
+            const std::uint32_t blockVersion = r.u32();
+            if (blockVersion != 1 && blockVersion != 2) {
+                return std::nullopt;
+            }
+            const auto body = r.bytes((blockVersion == 1 ? kOldBlock : kNewBlock) - 4);
+            out[0] = 2;
+            std::copy(body.begin(), body.end(), out + 4);
+        }
+        // The version 2 blocks fill the record's rest, so nothing may follow them.
+        if (r.remaining() != 0) {
+            return std::nullopt;
+        }
+        return record;
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
     }
-    return record;
 }
 
 std::vector<std::uint8_t> writeRecord(const Record& record) {

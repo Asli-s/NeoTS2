@@ -93,7 +93,8 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
         clip.playedAt = at;
     };
     // Where an animation's IK object stands in the world (the lot's x and y are the position's y and x).
-    const auto objectPlace = [&](const ts2::sim::PlayingAnimation& a) -> std::optional<ts2::scene::Transform> {
+    // Each clip turns the targets by its own root turn.
+    const auto objectPlace = [&](const auto& a) -> std::optional<ts2::scene::Transform> {
         if (!a.ikObject || !actor.floorHeight) {
             return std::nullopt;
         }
@@ -221,6 +222,7 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
             clip->weight = overlay.weight;
             clip->layer = kOverlayLayers[std::min<std::size_t>(overlay.priority, 4)];
             clip->ikActor = static_cast<std::uint32_t>(std::max<std::int16_t>(overlay.ikTarget, 0));
+            clip->objectPlace = objectPlace(overlay);
             clip->repeats = overlay.plays != 1;
             clip->fadeIn = overlay.blendsIn;
             clip->fadeOut = overlay.blendsOut;

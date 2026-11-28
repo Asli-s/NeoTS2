@@ -49,7 +49,8 @@ struct HoodSaveCounts {
 // description of each Sim on the lot (see savedDescriptionPersonData, starting from the neighbor's
 // working copy), and lot `lotId`'s description, whose lot info block becomes the one `lot`, the
 // lot's saved package, now holds. The family living on the lot gets the funds the Budget globals in
-// `globals` hold, as both its funds and its last saved funds. Each relationship record takes the
+// `globals` hold, as both its funds and its last saved funds, and another family keeps funds a
+// script gave it (World::familyFundsSet). Each relationship record takes the
 // values the neighbor's working copy holds now, and a relationship made since that holds values
 // gets a new record. The description of a neighbor whose relationships changed is saved again too,
 // with its list in the game's table order (see relationship_table.hpp). A Sim made this run gets a

@@ -12,7 +12,9 @@
 #include "sim/world.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -180,6 +182,17 @@ std::unordered_map<std::uint16_t, std::size_t> recordOfEachType(const dbpf::Pack
     return templates;
 }
 
+// Whether `now` stands elsewhere than `was` along the ground, or faces another way. Heights are left
+// out, as an object's record can hold a height its floor doesn't give.
+bool placeMoved(const cobject::Place& was, const cobject::Place& now) {
+    const auto f = [](cobject::Word w) { return std::bit_cast<float>(w); };
+    constexpr float kNear = 1e-3f;
+    const bool moved = !(std::abs(f(was[0]) - f(now[0])) <= kNear && std::abs(f(was[1]) - f(now[1])) <= kNear);
+    // A rotation and its negative are the same turn.
+    const float dot = f(was[3]) * f(now[3]) + f(was[4]) * f(now[4]) + f(was[5]) * f(now[5]) + f(was[6]) * f(now[6]);
+    return moved || !(std::abs(dot) >= 1 - kNear);
+}
+
 // The scene record of an object the lot was loaded with, as it is playing now. Empty for an
 // object that is gone or a record that does not read.
 std::optional<std::vector<std::uint8_t>> rewrittenScene(SaveState& save, const dbpf::StoredResource& resource,
@@ -188,9 +201,27 @@ std::optional<std::vector<std::uint8_t>> rewrittenScene(SaveState& save, const d
     if (object == nullptr) {
         return std::nullopt;
     }
-    const auto loaded = cobject::readRecord(bodyOf(resource));
+    auto loaded = cobject::readRecord(bodyOf(resource));
     if (!loaded) {
         return std::nullopt;
+    }
+    // An object whose script changed its graphic since the record was written shows the new model,
+    // which a load draws. Its model node keeps the materials it had.
+    if (!object->isPerson() && !object->model.empty() && save.owners.modelName) {
+        const std::string model = save.owners.modelName(*object);
+        const auto same = [](std::string_view a, std::string_view b) {
+            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+                       return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+                   });
+        };
+        if (!model.empty() && !same(model, loaded->object.model)) {
+            for (cobject::NodeMaterials& node : loaded->object.materials) {
+                if (same(node.node, loaded->object.model)) {
+                    node.node = model;
+                }
+            }
+            loaded->object.model = model;
+        }
     }
     cobject::Record record = sceneRecord(*loaded, *object, save.world, save.world.clockMs(), anyAnimation, &save.clipHandles);
     // A Sim's place is where it is now: where it stands, or the origin while it hangs in a slot, as
@@ -231,6 +262,29 @@ std::optional<std::vector<std::uint8_t>> rewrittenScene(SaveState& save, const d
         }
         putDrawnMorphs(record.object, object->id, save.owners);
     }
+    // An object on the lot moved or turned since its record was written stands where it is now, as a
+    // new one's record has it, and a load draws it there. One that hasn't keeps its record's place,
+    // and so do objects off the lot or in a slot, whose place the game writes is not known yet.
+    constexpr std::size_t kContainerField = 2;
+    if (!object->isPerson() && object->tile && object->data[kContainerField] <= 0) {
+        const cobject::Place now = simScenePlace(*object, save.owners.floorHeight);
+        if (placeMoved(record.object.place, now) || (record.chain == cobject::Chain::Animatable && placeMoved(record.animatable.place, now))) {
+            const cobject::Place was = record.object.place;
+            record.object.place = now;
+            for (cobject::PosedJoint& joint : record.object.joints) {
+                if (joint.name.ends_with("_objt") && joint.place == was) {
+                    joint.place = now;
+                }
+            }
+            // An animatable record keeps the place twice more, as a new object's record does.
+            if (record.chain == cobject::Chain::Animatable) {
+                if (const auto places = simPlacePair(*object, now, save.owners)) {
+                    record.animatable.places = places;
+                    std::copy(places->begin() + 7, places->end(), record.animatable.place.begin());
+                }
+            }
+        }
+    }
     std::vector<std::uint8_t> written = cobject::writeRecord(record);
     ++save.counts.scenes;
     return written;
@@ -267,7 +321,7 @@ std::optional<std::vector<std::uint8_t>> rewrittenObject(SaveState& save, const 
         return written;
     } catch (const std::exception& ex) {
         if (save.upgrading) {
-            throw std::runtime_error(std::string("an object of a lot the game has never saved could not be "
+            throw std::runtime_error(std::string("an object of a lot saved by an older game could not be "
                                                  "written at the version the game writes now: ") +
                                      ex.what());
         }
@@ -324,6 +378,25 @@ void writeObjectMap(SaveState& save) {
             checkListedRecords(save.package, map, *save.types, save.typeByObject, save.upgrading);
             resource = dbpf::storeResource(resource.key, objm::writeMapRecord(map));
             ++save.counts.objectMap;
+        } else {
+            ++save.counts.keptAsLoaded;
+        }
+    }
+}
+
+// Writes the lot's staircase list (ObjM instance 2) as the world holds it now, in number order as
+// the game's saves have it. A lot without one keeps none.
+void writeStaircaseList(SaveState& save) {
+    for (dbpf::StoredResource& resource : save.package.resources) {
+        if (resource.key.type != types::kObjectMap || resource.key.instance != 2) {
+            continue;
+        }
+        if (auto record = objm::readGroupsRecord(bodyOf(resource))) {
+            record->groups.clear();
+            for (const auto& [number, ids] : save.world.staircases) {
+                record->groups.emplace_back(number, std::vector<std::uint16_t>(ids.begin(), ids.end()));
+            }
+            resource = dbpf::storeResource(resource.key, objm::writeGroupsRecord(*record));
         } else {
             ++save.counts.keptAsLoaded;
         }
@@ -409,10 +482,10 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
         save.counts.typesAdded = static_cast<int>(owners.newTypes.size());
     }
     const auto loadedMap = mapOf(package);
-    // A lot the game has never saved holds its objects at the shipped version, and every one still
+    // A lot last saved by an older game holds its objects at the map's version, and every one still
     // listed must be written at the version the map is written at, or the game misreads it.
-    save.upgrading = loadedMap && loadedMap->upgraded;
-    save.version = save.upgrading ? xobj::kShippedVersion : xobj::kWrittenVersion;
+    save.upgrading = loadedMap && loadedMap->version != objm::kWrittenVersion;
+    save.version = save.upgrading ? loadedMap->version : xobj::kWrittenVersion;
     save.typeByObject = loadedTypeByObject(loadedMap);
     const std::optional<cobject::Animation> anyAnimation = anySimClip(package);
     save.anyAnimation = anyAnimation ? &*anyAnimation : nullptr;
@@ -429,6 +502,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
         addNewObjects(save);
         writeRelationships(save);
         writeObjectMap(save);
+        writeStaircaseList(save);
         writeTypeTable(save);
     }
     save.counts.lastLinkId = save.counters.lastLinkId;

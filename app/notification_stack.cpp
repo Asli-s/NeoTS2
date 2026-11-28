@@ -25,12 +25,7 @@ constexpr int kWidthStep = 5;  // the text box widens this much at a time until 
 constexpr int kPictureSide = 64, kSmallPictureSide = 40;
 
 int constantOf(const std::vector<std::string>& lines, std::string_view name, int fallback) {
-    for (const auto& line : lines) {
-        if (line.size() > name.size() && line.compare(0, name.size(), name) == 0 && line[name.size()] == '=') {
-            return std::atoi(line.c_str() + name.size() + 1);
-        }
-    }
-    return fallback;
+    return ts2::ui::Screen::constantOf(lines, name, fallback);
 }
 
 // A move that overshoots by 10 pixels, comes back 15 and settles 5 on, in 300, 100 and 100 ms.

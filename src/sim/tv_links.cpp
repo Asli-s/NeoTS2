@@ -23,7 +23,9 @@ void TvLinks::leave(SimObject& tv) {
     if (it == links_.end()) {
         return;
     }
-    tv.attributes[kMovieAttribute] = it->second.dontRestart ? -1 : 2;
+    if (tv.attributes.size() > kMovieAttribute) {
+        tv.attributes[kMovieAttribute] = it->second.dontRestart ? -1 : 2;
+    }
     links_.erase(it);
     ++version_;
 }
@@ -40,7 +42,9 @@ void TvLinks::tune(SimObject& tv, std::string_view station) {
     }
     // The game writes the station's play state here, which is 1 while a games station plays its
     // movie. For a TV station only its being neither 0 nor 2 is read.
-    tv.attributes[kMovieAttribute] = 1;
+    if (tv.attributes.size() > kMovieAttribute) {
+        tv.attributes[kMovieAttribute] = 1;
+    }
     links_[tv.id] = {name, found->dontRestart};
     ++version_;
 }

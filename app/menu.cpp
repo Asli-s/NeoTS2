@@ -1144,10 +1144,22 @@ void Game::updateChangeAppearance() {
         source.outfitHair = [this, shared](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {
             return lotLife_->outfitHair(*shared, hair, category, tone, customTones);
         };
-        source.simView = [this, shared](const ts2::scene::HairSlots& slots, const std::string& tone, unsigned width, unsigned height, float turn) {
-            return drawSimView(*shared, slots, tone, width, height, turn);
+        source.simView = [this, shared](const ts2::scene::HairSlots& slots, const std::vector<std::string>& faceFamilies, const std::string& tone,
+                                        unsigned width, unsigned height, float turn) {
+            return drawSimView(*shared, slots, faceFamilies, tone, width, height, turn);
         };
+        // The worn makeup comes first, as the Sim view drawn with the hairs shows it.
+        changeAppearance_.setOverlays(
+            [this, shared](const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins) {
+                std::vector<app::ChangeAppearanceDialog::OverlayChoice> choices;
+                for (const auto& o : lotLife_->appearanceOverlays(*shared, changeAppearance_.hairTone(), subtypes, bins)) {
+                    choices.push_back({o.family, o.product, o.icon});
+                }
+                return choices;
+            },
+            lotLife_->appearanceWornOverlays(offered));
         changeAppearance_.setHairs(screen_, offered.tone, offered.slots, std::move(source));
+        changeAppearance_.setTabs(screen_, lotLife_->appearanceTabs(offered));
         endCameraDrag();  // the dialog takes the mouse, as the quit box does
         pausedBeforeChangeAppearance_ = lotLife_->paused();
         lotLife_->setPaused(true);
@@ -1231,12 +1243,13 @@ std::optional<ts2::tga::Pixels> Game::drawPicture(const std::optional<LotLife::O
     return ts2::content::unpremultiplied(ts2::tga::Pixels{image->width, image->height, std::move(image->rgba)});
 }
 
-std::optional<ts2::tga::Pixels> Game::drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots, const std::string& tone,
-                                                  unsigned width, unsigned height, float turn) {
+std::optional<ts2::tga::Pixels> Game::drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
+                                                  const std::vector<std::string>& faceFamilies, const std::string& tone, unsigned width,
+                                                  unsigned height, float turn) {
     if (!lotLife_) {
         return std::nullopt;
     }
-    const auto actor = lotLife_->addSimViewSim(lot_, sim, slots, tone);
+    const auto actor = lotLife_->addSimViewSim(lot_, sim, slots, faceFamilies, tone);
     if (!actor) {
         return std::nullopt;
     }
@@ -1265,6 +1278,9 @@ void Game::answerChangeAppearance(bool ok) {
         if (const auto* asked = world.changeAppearanceAsked();
             ok && asked != nullptr && changeAppearance_.isOpen() && changeAppearanceSim_ == asked->asker) {
             lotLife_->wearAppearanceHairs(asked->asker, changeAppearance_.hairSlots(), changeAppearance_.hairTone());
+            if (changeAppearance_.faceChanged()) {
+                lotLife_->wearAppearanceFace(asked->asker, changeAppearance_.faceFamilies());
+            }
             portraitRedraw_ = asked->asker;
         }
         world.answerChangeAppearance(ok);
@@ -1652,7 +1668,7 @@ std::string Game::saveLot() {
                 [this](std::int16_t object) { return lotLife_->drawnMorphs(lot_, lotPose_, object); });
         // Walls, floors and coverings built and painted in Build mode. A lot nothing was built on keeps
         // its build data byte for byte as loaded.
-        const bool built = !wallsBuilt_.empty() || !floorsLaid_.empty() || !paintsDone_.empty() || !platformsSmashed_.empty();
+        const bool built = !wallsBuilt_.empty() || !floorsLaid_.empty() || !paintsDone_.empty() || !platformsSmashed_.empty() || !levelled_.empty() || stairsLevelled_;
         const int buildRecords = built && lotContent_ ? ts2::content::putBuildRecords(package, *lotContent_) : 0;
         ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(hoodBytes);
         const ts2::sim::HoodSaveCounts hoodCounts = ts2::sim::fillNeighborhoodPackage(
@@ -1672,20 +1688,35 @@ std::string Game::saveLot() {
         const auto looks = lotLife_->changedLooks();
         // A look that can't be written yet is left out alone, the rest of the save going ahead.
         std::vector<std::filesystem::path> rewritten;
-        for (const auto& [path, look] : looks) {
-            const std::vector<std::uint8_t> character = readFile(path);
+        std::vector<std::int16_t> facesSaved;
+        std::optional<std::set<std::uint64_t>> takenMaterials;  // read once, when a face is saved
+        for (const auto& changed : looks) {
+            const std::vector<std::uint8_t> character = readFile(changed.file);
             if (character.empty()) {
                 return "a character file could not be read";
             }
             std::vector<std::uint8_t> bytes;
             try {
-                bytes = ts2::sim::rewriteOutfitLook(character, look);
+                bytes = ts2::sim::rewriteOutfitLook(character, changed.look);
             } catch (const std::exception& ex) {
                 ts2::diag::warning("save: a Sim's changed look is left out: " + std::string(ex.what()));
                 continue;
             }
-            writer.add(path, std::move(bytes), ts2::content::SaveTarget::Replace);
-            rewritten.push_back(path);
+            // A makeup change has the game build the Sim's face anew. A face that can't be is left
+            // as saved, the rest of the look still written.
+            if (changed.face) {
+                if (!takenMaterials) {
+                    takenMaterials = ts2::sim::characterMaterials(changed.file.parent_path());
+                }
+                try {
+                    bytes = ts2::sim::rebuildFace(bytes, *changed.face, changed.guid, *takenMaterials);
+                    facesSaved.push_back(changed.neighbor);
+                } catch (const std::exception& ex) {
+                    ts2::diag::warning("save: a Sim's new face is left out: " + std::string(ex.what()));
+                }
+            }
+            writer.add(changed.file, std::move(bytes), ts2::content::SaveTarget::Replace);
+            rewritten.push_back(changed.file);
         }
         writer.commit();
         if (hoodCounts.savedFunds) {
@@ -1703,12 +1734,16 @@ std::string Game::saveLot() {
                 ts2::diag::warning("save: a rewritten character file could not be read again: " + std::string(ex.what()));
             }
         }
+        for (const std::int16_t neighbor : facesSaved) {
+            lotLife_->faceSaved(neighbor);
+        }
         ts2::diag::info(std::format("saved the lot: {} objects, {} of them new, {} left out, {} build records, {} Sim descriptions, {} new character "
-                                    "files, {} looks",
+                                    "files, {} looks, {} faces",
                                     counts.objects, counts.objectsAdded, counts.objectsUnnamed, buildRecords, hoodCounts.descriptions,
-                                    made.files.size(), rewritten.size()));
+                                    made.files.size(), rewritten.size(), facesSaved.size()));
         // Nothing has happened since, so leaving the lot has nothing to ask about.
         lotRan_ = false;
+        buyHand_.lotSaved();
         return {};
     } catch (const std::exception& ex) {
         return ex.what();
@@ -1811,19 +1846,7 @@ void Game::enterLot(std::uint32_t id) {
                 groundLevel = ts2::content::groundGridLevel(lot);
             }
             // Where floors may go upstairs, for the storeys' Buy and Build grids.
-            const auto& scripts = assets.get()->buildScripts();
-            const ts2::sim::FloorSupport support(lot, [&](std::uint32_t type) -> std::optional<ts2::sim::PartitionSupport> {
-                if (const auto style = scripts.wallStyles.find(type); style != scripts.wallStyles.end()) {
-                    return ts2::sim::PartitionSupport{style->second.bearsLoad, false};
-                }
-                if (const auto* fence = assets.get()->fence(type)) {
-                    return ts2::sim::PartitionSupport{fence->bearsLoad, true};
-                }
-                return std::nullopt;
-            }, [&](std::uint32_t guid) {
-                const auto* definition = assets.get()->objectDefinition(guid);
-                return definition != nullptr && definition->field(0x4A) == 8;
-            });
+            const auto support = app::floorSupport(lot, *assets.get());
             builder.setFloorAllowed([&support](int level, int x, int y) { return support.allowed(level, x, y); });
             ts2::scene::addLot(builder, lot, file);
             builder.setFloorAllowed({});
@@ -1923,11 +1946,16 @@ void Game::showLot(LotBuilt& built) {
     floorStart_.reset();
     floorHover_.reset();
     floorSupport_.reset();
+    gridSupport_.reset();
+    supportColumns_.clear();
     floorBlocked_.clear();
     wallPlanned_.clear();
     wallPlanWanted_.clear();
     wallsBuilt_.clear();
     platformsSmashed_.clear();
+    levelled_.clear();
+    stairsLevelled_ = false;
+    stairsBuilt_.clear();
     wallPlanGround_ = {};
     wallPlanOk_ = true;
     wallDemolished_.clear();
@@ -1936,11 +1964,14 @@ void Game::showLot(LotBuilt& built) {
     wallDemolishOk_ = true;
     wallRefund_ = 0;
     cutsOf_.clear();
+    liveDoorways_.reset();
     postTransModels_.clear();
     buyHand_.setWalls([this](std::uint32_t id, bool in) { toggleBuiltWalls(id, in); });
     buyHand_.setFloors([this](std::uint32_t id, bool in) { toggleFloors(id, in); });
     buyHand_.setPlatforms([this](std::uint32_t id, bool in) { togglePlatform(id, in); });
+    buyHand_.setTerrain([this](std::uint32_t id, bool in) { toggleLevelled(id, in); });
     buyHand_.setPaint([this](std::uint32_t id, bool in) { togglePaint(id, in); });
+    buyHand_.setStairs([this](std::uint32_t id, bool in) { toggleStairs(id, in); });
     {
         // Imposters around the lot take the lighting state's environment colour.
         const auto* state = ts2::content::findState(assets_.get()->lighting(), built.lightState);
@@ -1958,7 +1989,6 @@ void Game::showLot(LotBuilt& built) {
         if (lot_.terrain) {
             first.imposters = lot_.terrain->imposters;
         }
-        first.clip = lot_.clip;
     }
     applyLotViewOptions();
     hoodOrbit_ = orbit_;
@@ -2190,7 +2220,6 @@ app::LotUi::Action Game::lotKey(const pf::Event& e) {
     case pf::Key::Pad2: return Action::High;
     case pf::Key::Num3:
     case pf::Key::Pad3: return Action::Ultra;
-    // F1, F2 and F3 set Live, Buy and Build mode as the puck's buttons do.
     case pf::Key::F1: return lotUi_.modeKey(app::LotUi::Mode::Live);
     case pf::Key::F2: return lotUi_.modeKey(app::LotUi::Mode::Buy);
     case pf::Key::F3: return lotUi_.modeKey(app::LotUi::Mode::Build);
@@ -2812,6 +2841,71 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
             return;
         }
     }
+    // Build mode's stairs tool takes the left button on the lot in the same way.
+    if (lotLife_ && buyTool_ == app::LotUi::Tool::Stairs && lotUi_.mode() == app::LotUi::Mode::Build) {
+        if (!screen_.over(ix, iy) || stairsHeld_) {
+            stairsMouse_ = std::array<float, 2>{x, y};
+            stairsMouseMoved_ = stairsMouseMoved_ || e.type == pf::Event::Type::MouseMotion;
+        } else {
+            stairsMouse_.reset();
+        }
+        if (leftDown && !screen_.over(ix, iy)) {
+            stairsButton(true);
+            return;
+        }
+        if (e.type == pf::Event::Type::MouseUp && e.button == pf::MouseButton::Left && stairsHeld_) {
+            stairsButton(false);
+            return;
+        }
+    }
+    // Build mode's platform tool takes the left button on the lot in the same way.
+    if (lotLife_ && buyTool_ == app::LotUi::Tool::Platform && lotUi_.mode() == app::LotUi::Mode::Build) {
+        if (!screen_.over(ix, iy) || platformStart_) {
+            platformMouse_ = std::array<float, 2>{x, y};
+        } else {
+            platformMouse_.reset();
+        }
+        if (leftDown && !screen_.over(ix, iy)) {
+            platformButton(true);
+            return;
+        }
+        if (e.type == pf::Event::Type::MouseUp && e.button == pf::MouseButton::Left && platformStart_) {
+            platformButton(false);
+            return;
+        }
+    }
+    // Build mode's sculpt brush tool takes the left button on the lot in the same way.
+    if (lotLife_ && buyTool_ == app::LotUi::Tool::Sculpt && lotUi_.mode() == app::LotUi::Mode::Build) {
+        if (!screen_.over(ix, iy) || sculptHeld_) {
+            sculptScreenMouse_ = std::array<float, 2>{x, y};
+        } else {
+            sculptScreenMouse_.reset();
+        }
+        if (leftDown && !screen_.over(ix, iy)) {
+            sculptButton(true);
+            return;
+        }
+        if (e.type == pf::Event::Type::MouseUp && e.button == pf::MouseButton::Left && sculptHeld_) {
+            sculptButton(false);
+            return;
+        }
+    }
+    // Build mode's level terrain tool takes the left button on the lot in the same way.
+    if (lotLife_ && buyTool_ == app::LotUi::Tool::Level && lotUi_.mode() == app::LotUi::Mode::Build) {
+        if (!screen_.over(ix, iy) || levelStart_) {
+            levelScreenMouse_ = std::array<float, 2>{x, y};
+        } else {
+            levelScreenMouse_.reset();
+        }
+        if (leftDown && !screen_.over(ix, iy)) {
+            levelButton(true);
+            return;
+        }
+        if (e.type == pf::Event::Type::MouseUp && e.button == pf::MouseButton::Left && levelStart_) {
+            levelButton(false);
+            return;
+        }
+    }
     // Build mode's floor tool takes the left button on the lot in the same way.
     if (lotLife_ && buyTool_ == app::LotUi::Tool::Floor && lotUi_.mode() == app::LotUi::Mode::Build) {
         if (!screen_.over(ix, iy) || floorStart_) {
@@ -2870,9 +2964,17 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
                                                                           eye[2] + ray[2] * hit->distance}
                                                    : std::array<float, 3>{};
             const auto* covering = hit && buyTool_ == app::LotUi::Tool::Eyedropper ? eyedropCovering(*hit, point) : nullptr;
-            if (hit && hit->object == 0 && buyTool_ == app::LotUi::Tool::Sledgehammer && lotUi_.mode() == app::LotUi::Mode::Build) {
+            const auto* hitObject = hit && hit->object != 0 && lotLife_ ? lotLife_->simulation().world().find(static_cast<std::int16_t>(hit->object)) : nullptr;
+            const bool stairPiece = hitObject != nullptr && hitObject->staircase >= 0;
+            if (hit && (hit->object == 0 || stairPiece) && buyTool_ == app::LotUi::Tool::Sledgehammer && lotUi_.mode() == app::LotUi::Mode::Build) {
                 smashBuilt(*hit, point);
                 smashLit_.reset();
+            } else if (const auto fence = hit && buyTool_ == app::LotUi::Tool::Eyedropper ? fenceAt(*hit, point) : std::nullopt) {
+                // The eyedropper's pick of a fence or arch opens Build mode's Fences on it, with the wall tool.
+                showEyedropTip({}, point);
+                smashLit_.reset();
+                lotLife_->setDesignHovered(0);
+                lotUi_.eyedropFence(fence->style);
             } else if (covering != nullptr) {
                 // The eyedropper's pick of a floor tile or wall opens Build mode on that covering.
                 showEyedropTip({}, point);
@@ -3063,6 +3165,7 @@ void Game::updateLot(std::uint64_t now) {
                           buyTool_ == app::LotUi::Tool::Eyedropper;
     if (!handMode || !lighting || buyHand_.carrying() || buyHand_.stashed() || freeCam_) {
         smashLit_.reset();
+        railLit_.reset();
     }
     if (!handMode) {
         buyHovered_ = 0;
@@ -3095,16 +3198,24 @@ void Game::updateLot(std::uint64_t now) {
                     buyGrabScreen_ = {base[0] - grabbed[0], base[1] - grabbed[1]};
                 }
             }
-        } else if (buyTool_ == app::LotUi::Tool::Wall || buyTool_ == app::LotUi::Tool::Floor || buyTool_ == app::LotUi::Tool::WallPaint) {
+        } else if (buyTool_ == app::LotUi::Tool::Wall || buyTool_ == app::LotUi::Tool::Floor || buyTool_ == app::LotUi::Tool::WallPaint ||
+                   buyTool_ == app::LotUi::Tool::Stairs || buyTool_ == app::LotUi::Tool::Platform || buyTool_ == app::LotUi::Tool::Level ||
+                   buyTool_ == app::LotUi::Tool::Sculpt) {
             lotLife_->setDesignHovered(0);
         } else if (buyTool_ != app::LotUi::Tool::Hand) {
             // The Design tool, the eyedropper and the sledgehammer light the object under the mouse
             // they would take.
             const auto hit = lotPicker_.pick(lot_, shown, eye, ray, &lotPose_);
             const std::uint32_t object = hit ? hit->object : 0;
+            // A staircase piece (OBJD type 11 or 12) is left to the stairs tool by the plain test, but
+            // the eyedropper and sledgehammer still light it, as they take its staircase.
+            constexpr int kStairTypes[] = {11, 12};
+            const auto* piece = object != 0 ? lotLife_->simulation().world().find(static_cast<std::int16_t>(object)) : nullptr;
+            const bool stairPiece = piece != nullptr && buyTool_ != app::LotUi::Tool::Design &&
+                                    std::find(std::begin(kStairTypes), std::end(kStairTypes), piece->definition.field(ts2::objd::field::kType)) != std::end(kStairTypes);
             const bool takes = object != 0 && (buyTool_ == app::LotUi::Tool::Design
                                                    ? lotLife_->designable(object)
-                                                   : lotLife_->toolTakes(object, buyTool_ == app::LotUi::Tool::Sledgehammer));
+                                                   : stairPiece || lotLife_->toolTakes(object, buyTool_ == app::LotUi::Tool::Sledgehammer));
             lotLife_->setDesignHovered(takes ? object : 0);
             smashLit_.reset();
             const std::array<float, 3> point = hit ? std::array<float, 3>{eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance,
@@ -3113,12 +3224,23 @@ void Game::updateLot(std::uint64_t now) {
             if (hit && object == 0 && buyTool_ == app::LotUi::Tool::Sledgehammer && lotUi_.mode() == app::LotUi::Mode::Build) {
                 smashLit_ = smashHighlight(*hit, point);
             }
+            // Both tools light a fence's rail they would take as they light an object, an arch's pieces not.
+            railLit_.reset();
+            if (hit && object == 0 && lighting) {
+                if (const auto fence = fenceAt(*hit, point); fence && !assets_.get()->buildScripts().fenceArches.contains(fence->style)) {
+                    railLit_ = hit->instance;
+                }
+            }
             // The eyedropper lights a floor tile it would take, and names the floor or object in a tip.
             std::string tip;
             if (buyTool_ == app::LotUi::Tool::Eyedropper && hit) {
-                if (takes) {
+                if (stairPiece) {
+                    tip = lotLife_->objectName(piece->definition.guid());
+                } else if (takes) {
                     const auto guid = lotLife_->eyedropGuid(object);
                     tip = guid ? lotLife_->objectName(*guid) : std::string{};
+                } else if (const auto fence = fenceAt(*hit, point)) {
+                    tip = lotUi_.fenceName(fence->style);
                 } else if (const auto* covering = eyedropCovering(*hit, point)) {
                     smashLit_ = smashHighlight(*hit, point);
                     tip = covering->name;
@@ -3133,6 +3255,7 @@ void Game::updateLot(std::uint64_t now) {
         showEyedropTip({}, {});
     }
     renderer_.setTileHighlight(smashLit_);
+    lightRail(railLit_);
     // Build mode's wall tool: its corner and marker under the mouse, and the drag's price and size.
     std::optional<std::array<float, 3>> wallRay;
     if (wallMouse_ && buyTool_ == app::LotUi::Tool::Wall) {
@@ -3149,6 +3272,26 @@ void Game::updateLot(std::uint64_t now) {
         paintRay = screenRay(orbit_.camera(), width_, height_, (*paintMouse_)[0], (*paintMouse_)[1]);
     }
     updatePaintTool(paintRay);
+    std::optional<std::array<float, 3>> stairsRay;
+    if (stairsMouse_ && buyTool_ == app::LotUi::Tool::Stairs) {
+        stairsRay = screenRay(orbit_.camera(), width_, height_, (*stairsMouse_)[0], (*stairsMouse_)[1]);
+    }
+    updateStairsTool(stairsRay);
+    std::optional<std::array<float, 3>> platformRay;
+    if (platformMouse_ && buyTool_ == app::LotUi::Tool::Platform) {
+        platformRay = screenRay(orbit_.camera(), width_, height_, (*platformMouse_)[0], (*platformMouse_)[1]);
+    }
+    updatePlatformTool(shown, platformRay);
+    std::optional<std::array<float, 3>> levelRay;
+    if (levelScreenMouse_ && buyTool_ == app::LotUi::Tool::Level) {
+        levelRay = screenRay(orbit_.camera(), width_, height_, (*levelScreenMouse_)[0], (*levelScreenMouse_)[1]);
+    }
+    updateLevelTool(shown, levelRay);
+    std::optional<std::array<float, 3>> sculptRay;
+    if (sculptScreenMouse_ && buyTool_ == app::LotUi::Tool::Sculpt) {
+        sculptRay = screenRay(orbit_.camera(), width_, height_, (*sculptScreenMouse_)[0], (*sculptScreenMouse_)[1]);
+    }
+    updateSculptTool(shown, sculptRay);
     // Outside live mode (options, Buy and Build) nothing on the lot is hovered or clicked and the
     // cursor is the arrow. Only the camera moves.
     if (!lotUi_.liveMode()) {
@@ -3254,8 +3397,12 @@ void Game::updateLot(std::uint64_t now) {
         // A door or window the hand holds over a wall cuts it already, and its cut goes once let go of.
         const bool carrying = buyHand_.carrying();
         const bool letGo = std::exchange(carriedLastFrame_, carrying) && !carrying;
-        if (std::exchange(recutPending_, false) || carrying || letGo) {
+        const bool objectsChanged = std::exchange(recutPending_, false);
+        if (objectsChanged || carrying || letGo) {
             recutWalls();
+        }
+        if (objectsChanged) {
+            checkColumns();
         }
         lotRan_ = lotRan_ || !lotLife_->paused();
         if (lotDaylight_) {
@@ -3295,6 +3442,27 @@ void Game::updateLot(std::uint64_t now) {
         if (lotUi_.takeWallCoveringPicked()) {
             pickBuyTool(app::LotUi::Tool::WallPaint);
         } else if (buyTool_ == app::LotUi::Tool::WallPaint && !lotUi_.wallCoveringCategoryOpen()) {
+            buyTool_ = app::LotUi::Tool::Hand;
+        }
+        // A staircase clicked in the Stairs category's list picks the stairs tool in the same way.
+        if (lotUi_.takeStaircasePicked()) {
+            pickBuyTool(app::LotUi::Tool::Stairs);
+            stairsMouseMoved_ = true;
+        } else if (buyTool_ == app::LotUi::Tool::Stairs && !lotUi_.staircaseListOpen()) {
+            buyTool_ = app::LotUi::Tool::Hand;
+        }
+        // A kind picked in the Foundations & Decks category picks the platform tool in the same way.
+        if (lotUi_.takePlatformPicked()) {
+            pickBuyTool(app::LotUi::Tool::Platform);
+        } else if (buyTool_ == app::LotUi::Tool::Platform && !lotUi_.platformCategoryOpen()) {
+            buyTool_ = app::LotUi::Tool::Hand;
+        }
+        // A tool picked in Elevation picks the level terrain tool or the sculpt brush tool in the same way.
+        if (lotUi_.takeElevationPicked()) {
+            const auto choice = lotUi_.elevationChoice();
+            pickBuyTool(choice && choice->brush ? app::LotUi::Tool::Sculpt : app::LotUi::Tool::Level);
+            sculptPicked_ = true;
+        } else if ((buyTool_ == app::LotUi::Tool::Level || buyTool_ == app::LotUi::Tool::Sculpt) && !lotUi_.elevationOpen()) {
             buyTool_ = app::LotUi::Tool::Hand;
         }
         lotUi_.setTool(buyTool_);
@@ -3348,9 +3516,9 @@ void Game::updateLot(std::uint64_t now) {
 
 // The Sims come to life once their simulation is built.
 void Game::startLotLife() {
-    if (auto sim = finished(lotSimBuilding_, "lot's simulation"); sim && *sim) {
+    if (auto loaded = finished(lotSimBuilding_, "lot's simulation"); loaded && loaded->sim) {
         stepTaken_ = true;
-        lotLife_ = std::make_unique<app::LotLife>(std::move(*sim), *assets_.get(), lotRouteModels_);
+        lotLife_ = std::make_unique<app::LotLife>(std::move(*loaded), *assets_.get(), lotRouteModels_);
         lotLife_->loadSimsInBackground(install_);
         // As the game's simulator starts, Free Will takes the lot's own saved choice.
         lotUi_.setFreeWill(lotLife_->simulation().globals()[ts2::sim::global::kFreeWill] != 0);
@@ -3360,6 +3528,14 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksChangeAppearance(true);
         lotLife_->simulation().world().setAsksMessages(true);
         lotLife_->simulation().setTextTables([this](std::uint32_t group, std::uint16_t instance) { return data_.texts(group, instance); });
+        lotLife_->simulation().setPostTransTest([this](const std::string& model) { return modelHasPostTrans(model); });
+        lotLife_->simulation().setFenceKinds([this](std::uint32_t style) -> std::optional<ts2::sim::LotSimulation::FenceKind> {
+            const auto* fence = assets_.get()->fence(style);
+            if (fence == nullptr) {
+                return std::nullopt;
+            }
+            return ts2::sim::LotSimulation::FenceKind{fenceHeight(style, *fence), fence->greenhouse};
+        });
         lotLife_->simulation().world().setDeclinesGameTips(options_.noGameTips);
         lotLife_->simulation().world().setGameWideInventory(gameWide_->inventory());
         lotLife_->simulation().world().setBabyFirstNames(data_.text(kLiveText, kBabyBoyText), data_.text(kLiveText, kBabyGirlText));
@@ -3392,7 +3568,11 @@ void Game::startLotLife() {
             lotLife_->simulation().tick();
         }
         lotLife_->setPaused(!options_.unpaused);
+        if (options_.speed) {
+            lotLife_->setSpeed(*options_.speed);
+        }
         lotRan_ = false;
+        buyHand_.lotSaved();
         ts2::diag::step(std::format("the lot's simulation is ready after {:.1f} s", secondsSince(lotLoadStarted_)));
     }
 }
@@ -3503,6 +3683,9 @@ void Game::sendLotChanges() {
     if (!lotLife_->changedInstances().empty()) {
         renderer_.addMaterials(lot_);
         renderer_.addMeshes(lot_);
+        if (!lotLife_->changedMeshes().empty()) {
+            renderer_.replaceMeshes(lot_, lotLife_->changedMeshes());
+        }
         for (const std::size_t instance : lotLife_->changedInstances()) {
             renderer_.setInstance(lot_, instance);
             // The scene keeps where a Sim or what it holds was loaded. It stays where this frame posed it.
@@ -4111,6 +4294,11 @@ void Game::mouseEvent(const pf::Event& e) {
     }
     float x = 0, y = 0;
     pf::mousePosition(x, y);
+    // A scripted event (MenuOptions::timedMouse) is where it says.
+    if (scriptedMouse_) {
+        x = e.x;
+        y = e.y;
+    }
     if (e.type == pf::Event::Type::MouseDown && e.button == pf::MouseButton::Left) {
         down_ = true;
         downX_ = x;
@@ -4354,7 +4542,28 @@ bool Game::takePicture() {
         if (!runStarted_) {
             runStarted_ = ts2::platform::ticksNs();
         }
-        if (secondsSince(*runStarted_) < options_.runSeconds) {
+        const double ran = secondsSince(*runStarted_);
+        while (inLot_ && timedClicksDone_ < options_.timedClicks.size() && options_.timedClicks[timedClicksDone_][0] <= ran) {
+            const auto& click = options_.timedClicks[timedClicksDone_++];
+            const auto [cx, cy] = toUi(static_cast<float>(click[1]), static_cast<float>(click[2]));
+            leftClickPanel(cx, cy);
+        }
+        while (inLot_ && timedMouseDone_ < options_.timedMouse.size() && options_.timedMouse[timedMouseDone_][0] <= ran) {
+            const auto& m = options_.timedMouse[timedMouseDone_++];
+            pf::Event e;
+            const int kind = static_cast<int>(m[1]);
+            e.type = kind == 0 ? pf::Event::Type::MouseDown : kind == 2 ? pf::Event::Type::MouseUp : pf::Event::Type::MouseMotion;
+            e.button = pf::MouseButton::Left;
+            e.x = static_cast<float>(m[2]);
+            e.y = static_cast<float>(m[3]);
+            if (kind == 1 && (mouseHeld_ & (1u << static_cast<unsigned>(pf::MouseButton::Left))) != 0) {
+                e.buttons = static_cast<std::uint8_t>(1u << static_cast<unsigned>(pf::MouseButton::Left));
+            }
+            scriptedMouse_ = true;
+            handleEvent(e);
+            scriptedMouse_ = false;
+        }
+        if (ran < options_.runSeconds) {
             return false;
         }
     }
@@ -4412,20 +4621,7 @@ void Game::clickPanels() {
                 lotAction(lotUi_.rightClicked(*button, *lotLife_, false));
             }
         } else {
-            screen_.mouse(cx, cy, true, 0);
-            if (const auto clicked = screen_.mouse(cx, cy, false, 0)) {
-                if (quitBox_.isOpen()) {
-                    windowClicked(*clicked);
-                } else if (chooserOpen()) {
-                            menuClicked(*clicked, screen_.id(*clicked));
-                } else {
-                            lotAction(lotUi_.clicked(*clicked));
-                }
-            }
-            if (lotLife_) {
-                lotUi_.mouseButton(cx, cy, true, *lotLife_);
-                lotUi_.mouseButton(cx, cy, false, *lotLife_);
-            }
+            leftClickPanel(cx, cy);
         }
         // The picture is taken before the next frame would bring the puck up to date.
         lotUi_.showStoreyLimits(lotView_.canGoUp(), lotView_.canGoDown());
@@ -4433,6 +4629,30 @@ void Game::clickPanels() {
         if (lotLife_) {
             lotUi_.showLife(*lotLife_);
         }
+    }
+}
+
+// A left click on the lot's panels at a point of the UI.
+void Game::leftClickPanel(int cx, int cy) {
+    screen_.mouse(cx, cy, true, 0);
+    if (const auto clicked = screen_.mouse(cx, cy, false, 0)) {
+        if (changeAppearance_.isOpen()) {
+            if (const auto ok = changeAppearance_.clicked(screen_, *clicked)) {
+                answerChangeAppearance(*ok);
+            }
+            return;
+        }
+        if (quitBox_.isOpen()) {
+            windowClicked(*clicked);
+        } else if (chooserOpen()) {
+            menuClicked(*clicked, screen_.id(*clicked));
+        } else {
+            lotAction(lotUi_.clicked(*clicked));
+        }
+    }
+    if (lotLife_) {
+        lotUi_.mouseButton(cx, cy, true, *lotLife_);
+        lotUi_.mouseButton(cx, cy, false, *lotLife_);
     }
 }
 

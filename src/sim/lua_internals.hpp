@@ -158,6 +158,7 @@ int objectManagerGetPersonIdFromGuid(lua_State* L);
 int objectManagerGetPersonIds(lua_State* L);
 int objectManagerGetObjectIds(lua_State* L);
 int objectManagerGetNeighborIds(lua_State* L);
+int objectManagerGetObjectDefinitionGuids(lua_State* L);
 bool isFamilyTreeOnly(const ScriptCall& c, std::int16_t id);
 
 template <typename... Args>
@@ -212,6 +213,8 @@ int getObjectSemiAttribute(lua_State* L);
 int setObjectSemiAttribute(lua_State* L);
 int getObjectIdInSlot(lua_State* L);
 int getObjectDefinitionField(lua_State* L);
+int getString(lua_State* L);
+int getStringBySelector(lua_State* L);
 int newObjectDefinition(lua_State* L);
 int objectDefinitionField(lua_State* L);
 int getPersonMotive(lua_State* L);
@@ -222,6 +225,8 @@ int runTreeWithGuid(lua_State* L);
 int getNeighborPersonData(lua_State* L);
 int setNeighborPersonData(lua_State* L);
 int getNeighborRelationship(lua_State* L);
+int cachedPersonIsAccessibleRoom(lua_State* L);
+int setNeighborRelationship(lua_State* L);
 int getNeighborData(lua_State* L);
 int setSimulatorGlobal(lua_State* L);
 int getNumObjectArrays(lua_State* L);
@@ -278,6 +283,7 @@ int cachedNeighborGetData(lua_State* L);
 int cachedNeighborSetData(lua_State* L);
 int cachedNeighborGuid(lua_State* L);
 int cachedNeighborOutfitProperty(lua_State* L);
+int cachedNeighborFullName(lua_State* L);
 
 // Floors, tiles, locations, weather and the camera (lua_world.cpp).
 int hasSolidFloor(lua_State* L);
@@ -300,6 +306,7 @@ int isBeachLocation(lua_State* L);
 int getObjectsOnTile(lua_State* L);
 int getObjectTile(lua_State* L);
 int getObjectLocation(lua_State* L);
+int getTerrainElevationForObject(lua_State* L);
 int isOutsideForWeather(lua_State* L);
 int getLoadBearingRoomAtLocation(lua_State* L);
 int getRoomAtLocation(lua_State* L);
@@ -311,6 +318,7 @@ int neighborhoodManagerCountOfType(lua_State* L);
 int neighborhoodManagerType(lua_State* L);
 int neighborhoodManagerCurrentType(lua_State* L);
 int neighborhoodManagerSeasonOfQuadrant(lua_State* L);
+int neighborhoodManagerIds(lua_State* L);
 
 template <weather::Weather::Value V>
 int getWeather(lua_State* L) {

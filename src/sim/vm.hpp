@@ -202,7 +202,8 @@ public:
 
     // Runs an event tree for `me` as the game does, on top of whatever `me` is running: until it
     // ends, with `stackObject` as its stack object and sharing `me`'s temps. With `keepTemps` my
-    // temps are put back as they were before it.
+    // temps are put back as they were before it. It counts its own steps from 0 against the step
+    // limit, and the run it interrupts gets its own count back after.
     RunResult runEvent(SimObject& me, std::uint32_t codeOwner, std::uint16_t tree, std::int16_t stackObject,
                        std::span<const std::int16_t> args, bool keepTemps = false);
 
@@ -275,7 +276,9 @@ private:
     std::vector<OfferedAction>* offered_ = nullptr;  // while a candidate's check tree runs
     InteractionIcon* candidateIcon_ = nullptr;       // that candidate's queue icon
     // A copy of the interaction line last tested. Like the game, it is kept after the check tree ends.
-    std::optional<ttab::Interaction> testedLine_;
+    // It starts as an empty line, so a check tree run with no interaction tested, like a function's
+    // check tree in Find Best Object for Function, reads and writes advertisements that start at 0.
+    std::optional<ttab::Interaction> testedLine_{std::in_place};
     // The thread and the object of each run in progress.
     std::vector<std::pair<const ThreadState*, const SimObject*>> running_;
     std::optional<AutonomyTunings> autonomyTunings_;  // read from the game's tunings on first use

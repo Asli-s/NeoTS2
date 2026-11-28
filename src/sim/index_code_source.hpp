@@ -27,6 +27,10 @@ public:
     std::vector<const ObjectType*> multiTileParts(const ObjectType& master) override;
     const ObjectType* addMadeObjectType(ObjectType type) override;
     const std::vector<std::uint32_t>& objectTypeGuids() override;
+    // Only the definitions read from packages `listed` accepts (by package number in the index) are
+    // in objectDefinitionGuids. Without it every type is.
+    void setDefinitionPackages(std::function<bool(std::size_t package)> listed) { definitionPackages_ = std::move(listed); }
+    std::vector<std::uint32_t> objectDefinitionGuids() override;
     const std::map<std::string, std::string>* ageData(std::uint32_t group) override;
     std::optional<std::vector<std::uint8_t>> characterResource(std::uint32_t type, std::uint32_t group) override;
     std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> groupResources(std::uint32_t type, std::uint32_t group) override;
@@ -64,6 +68,8 @@ private:
     std::unordered_map<std::uint32_t, std::uint32_t> semiGlobals_;
     std::unordered_map<std::uint32_t, ObjectType> objectTypes_;
     std::vector<std::uint32_t> objectTypeGuids_;
+    std::vector<std::pair<std::uint32_t, std::size_t>> definitionSources_;  // each definition read: GUID, package
+    std::function<bool(std::size_t)> definitionPackages_;
     // Multi-tile masters by (group << 16 | multi-tile id): their GUIDs.
     std::unordered_map<std::uint64_t, std::uint32_t> multiTileMasters_;
     // Their parts' GUIDs by the same key, in the order they were read.
@@ -74,8 +80,10 @@ private:
     // Groups of Sims' own types, each with the GUID of the template it was made from (OBJD 0x46-0x47).
     std::unordered_map<std::uint32_t, std::uint32_t> simGroups_;
     // The group a type's own trees, constants and object functions are read from: its own, or for a
-    // Sim whose character file carries no trees, the template it was made from, as the game does.
-    // A pet uses its species template. TemplatePerson stands in when that template has no trees.
+    // Sim the template it was made from, as the game does. The trees a character file carries are
+    // copies the game doesn't run, even when they are older than the template's. A pet uses its
+    // species template. TemplatePerson stands in when that template has no trees. A Sim whose
+    // template is missing keeps its own trees if it has any.
     std::uint32_t privateCodeGroup(std::uint32_t group);
     const std::vector<std::string>& strings(std::uint32_t type, std::uint32_t group, std::uint16_t instance,
                                            bool descriptions = false);

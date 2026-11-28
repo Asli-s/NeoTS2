@@ -111,10 +111,18 @@ struct PlayingAnimation {
     // A clip restored from a save: the world's time it was loaded at. The game doesn't tell its events
     // from before then again.
     std::optional<double> restoredAtMs;
-    // An Animate Object clip also tells its tree when it starts fading out (kBlendingOutEvent), then
-    // kBlendedOutEvent and kEndEvent at its end, as an overlay does. Cars drive on from their end event.
+    // An Animate Sim or Animate Object clip also tells its tree when it starts fading out
+    // (kBlendingOutEvent), then kBlendedOutEvent and kEndEvent at its end, as an overlay does. Cars
+    // drive on from their end event.
     bool tellsEnd = false;
     int endEventsTold = 0;  // 0 none, 1 the fade out, 2 all (a clip Animate Stop ends tells none)
+    // An Animate Sim clip with no fade out tells no kBlendingOutEvent, only the two at its end.
+    // Whether an Animate Object clip with none does the same is not known yet.
+    bool skipsBlendingOut = false;
+    // When the next Animate Sim started while this clip still played out its fade: its tree hears
+    // kKilledEvent then, and its end events still at its own end.
+    std::optional<double> replacedAtMs;
+    bool replacedTold = false;
 
     // Set for an Animate Sim clip: it fades in over fadeInMs from its start and out over its last
     // fadeOutMs (see animateFades), on its own whatever plays after it. It holds its full weight
@@ -176,11 +184,13 @@ struct PlayingOverlay {
     // How long it fades in at its start and out before its end, when not kOverlayBlendMs.
     std::optional<float> blendInMs, blendOutMs;
     std::int16_t ikTarget = 0;  // as PlayingAnimation::ikTarget
+    // A Reach/Put grasp's: the reach's IK object, so the hand holds to where the object is or goes.
+    std::optional<PlayingAnimation::IkObject> ikObject;
     std::optional<AnimationAnchor> savedAnchor;  // as PlayingAnimation::savedAnchor
     // Tells two overlays with the same clip and start apart while their events are told.
     std::uint32_t serial = 0;
 };
-constexpr std::int16_t kBlendingOutEvent = 9997, kBlendedOutEvent = 9998, kEndEvent = 9999;
+constexpr std::int16_t kBlendingOutEvent = 9997, kBlendedOutEvent = 9998, kEndEvent = 9999, kKilledEvent = -1;
 // How long an overlay fades in and out when its own fades aren't set (see PlayingOverlay::blendInMs).
 constexpr float kOverlayBlendMs = kAnimateFadeMs;
 

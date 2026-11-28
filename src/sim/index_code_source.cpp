@@ -51,9 +51,6 @@ IndexCodeSource::IndexCodeSource(content::ResourceIndex& index) : index_(index) 
 }
 
 std::uint32_t IndexCodeSource::privateCodeGroup(std::uint32_t group) {
-    if (groupsWithTrees_.contains(group)) {
-        return group;
-    }
     objectType(0);  // finds the Sims' groups the first time
     const auto sim = simGroups_.find(group);
     if (sim == simGroups_.end()) {
@@ -62,6 +59,9 @@ std::uint32_t IndexCodeSource::privateCodeGroup(std::uint32_t group) {
     const ObjectType* original = sim->second != 0 ? objectType(sim->second) : nullptr;
     if (original != nullptr && groupsWithTrees_.contains(original->group)) {
         return original->group;
+    }
+    if (original == nullptr && groupsWithTrees_.contains(group)) {
+        return group;
     }
     const ObjectType* templatePerson = objectType(kTemplatePersonGuid);
     return templatePerson != nullptr ? templatePerson->group : group;
@@ -149,6 +149,18 @@ const std::vector<std::uint32_t>& IndexCodeSource::objectTypeGuids() {
     return objectTypeGuids_;
 }
 
+std::vector<std::uint32_t> IndexCodeSource::objectDefinitionGuids() {
+    objectType(0);  // reads the object types the first time
+    std::vector<std::uint32_t> guids;
+    std::unordered_set<std::uint32_t> seen;
+    for (const auto& [guid, package] : definitionSources_) {
+        if ((!definitionPackages_ || definitionPackages_(package)) && seen.insert(guid).second) {
+            guids.push_back(guid);
+        }
+    }
+    return guids;
+}
+
 const ObjectType* IndexCodeSource::addMadeObjectType(ObjectType type) {
     objectType(0);  // the saved types first, so a made one never hides one of them
     const auto [it, added] = objectTypes_.try_emplace(type.definition.guid(), std::move(type));
@@ -165,6 +177,7 @@ const ObjectType* IndexCodeSource::objectType(std::uint32_t guid) {
             try {
                 objd::ObjectDefinition definition = objd::parse(index_.read(r));
                 const std::uint32_t id = definition.guid();
+                definitionSources_.emplace_back(id, r.package);
                 std::size_t containerSlots = 0;
                 std::vector<slot::Entry> routingSlots;
                 std::vector<slot::Entry> containerEntries;
@@ -180,6 +193,7 @@ const ObjectType* IndexCodeSource::objectType(std::uint32_t guid) {
                                     routingSlots.push_back(entry);
                                 } else if (entry.type == slot::kContainerSlot) {
                                     containerEntries.push_back(entry);
+                                    slot::settleContainerSlot(containerEntries.back());
                                 } else if (entry.type == slot::kTargetSlot) {
                                     targetSlots.push_back(entry);
                                 }

@@ -299,6 +299,7 @@ RunResult Vm::runEvent(SimObject& me, std::uint32_t codeOwner, std::uint16_t tre
     event.temps = me.thread.temps;
     event.stackObjectId = stackObject;
     event.codeGroup = codeOwner;
+    const OwnStepCount own(stepsUsed_);
     RunResult r = execute(event, codeOwner, &me, &tree, args);
     if (!keepTemps) {
         me.thread.temps = event.temps;
@@ -1215,7 +1216,7 @@ RunResult Vm::execute(ThreadState& thread, std::uint32_t objectGroup, SimObject*
         result.instance = frames.back().instance;
         result.pc = frames.back().pc;
     }
-    if (result.outcome == Outcome::DepthLimit) {
+    if (result.outcome == Outcome::DepthLimit || result.outcome == Outcome::StepLimit) {
         result.calls = callChain(frames);
     }
     if (result.outcome != Outcome::Sleeping) {

@@ -197,6 +197,10 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 rewrite = true;
                 counts.family = true;
                 counts.savedFunds = std::pair{resource.key.instance, family.funds};
+            } else if (const auto scriptFunds = world.familyFundsSet(resource.key.instance); scriptFunds && *scriptFunds != family.funds) {
+                // Another family keeps the funds a script gave it, and its last saved funds stay.
+                family.funds = *scriptFunds;
+                rewrite = true;
             }
             // A Sim born or made into the family joins its members, after those it had.
             std::vector<std::uint32_t> members;

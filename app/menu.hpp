@@ -2,6 +2,7 @@
 
 #include "paths/save_folders.hpp"
 #include "render/make_renderer.hpp"
+#include "sim/clock.hpp"
 
 #include <array>
 #include <cstdint>
@@ -27,6 +28,11 @@ struct MenuOptions {
     // Points of the lot's panels clicked before its picture: x, y and the kind (0 left click, 1 right
     // click, 2 the mouse resting there).
     std::vector<std::array<int, 3>> uiClicks;
+    // Left clicks on the lot's panels while it runs: seconds into the run, x and y, in time order.
+    std::vector<std::array<double, 3>> timedClicks;
+    // Mouse events on the lot while it runs, as the window gets them: seconds into the run, the kind
+    // (0 left button down, 1 a move, 2 left button up), x and y, in time order.
+    std::vector<std::array<double, 4>> timedMouse;
     std::optional<std::array<float, 3>> view;  // the picture's camera: yaw, pitch (radians), distance
     // A point of the lot clicked before its picture (x, y) and the menu choice made (-1: left open).
     std::optional<std::array<int, 3>> groundClick;
@@ -35,6 +41,7 @@ struct MenuOptions {
     std::optional<std::array<int, 2>> choose;
     double runSeconds = 0;       // the lot plays on this long after the clicks before its picture
     bool unpaused = false;       // the lot starts with time running (the game opens lots paused)
+    std::optional<ts2::sim::Speed> speed;  // the lot's game speed once it runs, Normal when not given
     bool noGameTips = false;     // the Game Tips question is answered No (see World::setDeclinesGameTips)
     bool smoothFollow = false;   // the camera glides after a followed Sim (see Orbit::smoothFollow)
     // Realistic ponds and sea whatever the Graphics options keep (see
@@ -42,6 +49,7 @@ struct MenuOptions {
     bool poolStylePonds = false;
     bool poolStyleSea = false;
     bool smoothLotSkirts = false; // lots joined to the ground around them without seams (see SceneBuilder::setSmoothLotSkirts)
+    bool softSkinLight = false;   // Sims' skin lit softly (see IRenderer::setSoftSkinLight)
     // The UI drawn this much larger, in percent: one of content::kUiScales. The game has 100 only.
     // A window too small for it gets less, so the whole UI still fits.
     int uiScale = 100;

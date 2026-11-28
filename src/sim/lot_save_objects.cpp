@@ -40,12 +40,6 @@ void copyAsMany(std::vector<std::int16_t>& out, const std::array<T, N>& values) 
     }
 }
 
-// How many attributes the game gives an object of a type: the definition's count, at least 8.
-std::size_t attributeCount(const objd::ObjectDefinition& definition) {
-    constexpr std::size_t kLeast = 8;
-    return std::max<std::size_t>(definition.field(objd::field::kNumAttributes), kLeast);
-}
-
 // How many semi-global attributes the game gives an object of a type, which its type table entry
 // keeps as its fifth value.
 std::size_t semiAttributeCount(const objt::Entry& entry) {
@@ -70,22 +64,12 @@ xobj::SavedObject freshRecord(const objt::Entry& entry, const objd::ObjectDefini
 }
 
 // The block a multi-tile object's record ends with, from where it stands now: its tile offset from
-// its lead (x, y, then levels, as three i32), its tile in the model from OBJD field 0x0B (x as a signed
-// byte, y unsigned, then a level, as three i32) and the lead's id (i16). None without a lead, or when
-// the object's parts stand on more than one level, as a part's level in the model is not known yet.
+// its lead (x, y, then storeys, as three i32), its tile in the model from OBJD field 0x0B (x as a
+// signed byte, y unsigned) and its storey there from OBJD field 0x38 (three i32), then the lead's id
+// (i16). None without a lead.
 std::optional<std::vector<std::uint8_t>> multiTileBlock(const World& world, const SimObject& object) {
     const SimObject* lead = world.find(object.data[kLeadTileField]);
     if (lead == nullptr) {
-        return std::nullopt;
-    }
-    bool oneLevel = true;
-    world.nextAfter(0, [&](const SimObject& other) {
-        if (other.data[kLeadTileField] == lead->id && other.level != lead->level) {
-            oneLevel = false;
-        }
-        return !oneLevel;
-    });
-    if (!oneLevel) {
         return std::nullopt;
     }
     constexpr double kTile = 65536.0;
@@ -93,10 +77,10 @@ std::optional<std::vector<std::uint8_t>> multiTileBlock(const World& world, cons
     const std::array<std::int32_t, 6> values{
         static_cast<std::int32_t>(std::lround((static_cast<double>(object.x) - lead->x) / kTile)),
         static_cast<std::int32_t>(std::lround((static_cast<double>(object.y) - lead->y) / kTile)),
-        0,
+        object.level - lead->level,
         static_cast<std::int8_t>(sub >> 8),
         sub & 0xFF,
-        0};
+        object.definition.field(objd::field::kMultiTileLevel)};
     std::vector<std::uint8_t> block;
     const auto put = [&](std::uint32_t v, int bytes) {
         for (int i = 0; i < bytes; ++i) {
@@ -338,12 +322,16 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
                                SaveCounters* counters) {
     xobj::SavedObject record = loaded;
     bool stackFromState = false;
-    copyAsMany(record.attributes, object.attributes);
+    record.attributes = object.attributes;
     copyAsMany(record.semiAttributes, object.semiAttributes);
     std::copy_n(object.data.begin(), std::min(object.data.size(), record.data.size()), record.data.begin());
     record.temps = object.thread.temps;
     record.header.location = {static_cast<float>(object.x) / 65536.0f, static_cast<float>(object.y) / 65536.0f};
     record.header.value1 = object.level;
+    if (object.staircase >= 0) {
+        record.header.value3 = object.stairHeight;
+        record.header.value4 = object.staircase;
+    }
     const auto& source = object.tokenSource;
     record.tokenSource = {source.kind,     source.id,       source.counted, source.index,
                           source.guidLow,  source.guidHigh, source.flags,   source.propertyCount};

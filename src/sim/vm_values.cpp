@@ -64,10 +64,22 @@ std::int16_t Execution::read(std::uint8_t owner, std::uint16_t data, Frame& f) {
 }
 
 // Room fields: 0 ambient light, 1 outside, 2 level, 3 area (counted in quarter tiles), 4 pool,
-// 5 windows, 6 greenhouse. Fields 1 and 7 are the room's region in room layers 0 and 1 (0 = outdoors).
+// 5 windows (how many are in the room), 6 greenhouse. Fields 1 and 7 are the room's region in room layers 0 and 1 (0 = outdoors).
 std::int16_t Execution::roomField(std::int16_t roomId, std::uint16_t field) {
     // Room -1 (an object in no room) has no region in any layer, so it is never outside. The game
     // keeps no tiles for it either, so its level and area are 0 and it is not a pool.
+    if (field == kRoomWindows) {
+        // The lot's objects of category 22 (object data 0x3B) whose room (object data 0x1D) is this one,
+        // deleted ones left out. Any room id is asked, -1 and rooms the lot doesn't have too.
+        std::int16_t count = 0;
+        for (const SimObject* o = world().nextAfter(0, [](const SimObject&) { return true; }); o != nullptr;
+             o = world().nextAfter(o->id, [](const SimObject&) { return true; })) {
+            if (o->data[kCategoryField] == kWindowCategory && o->data[kRoomDataField] == roomId) {
+                ++count;
+            }
+        }
+        return count;
+    }
     if (roomId == -1 && (field == kRoomOutside || field == kRoomLayer1 || field == kRoomLevel || field == kRoomArea ||
                          field == kRoomPool)) {
         return 0;
@@ -339,6 +351,8 @@ void Execution::write(std::uint8_t owner, std::uint16_t data, Frame& f, std::int
 // to work with Assign 32bit Value.
 static bool hasNextWord(std::uint8_t owner) {
     switch (owner) {
+    case owner::kMyAttribute:
+    case owner::kStackObjectAttribute:
     case owner::kStackObjectSemiAttribute:
     case owner::kTemp:
     case owner::kParam:

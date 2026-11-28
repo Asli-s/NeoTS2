@@ -84,6 +84,9 @@ public:
         static const std::vector<std::uint32_t> none;
         return none;
     }
+    // The GUIDs of the object definitions the game keeps in its list of definitions, once each, in
+    // the order they were read. Scripts walk them with ObjectManager:getObjectDefinitionGUIDs.
+    virtual std::vector<std::uint32_t> objectDefinitionGuids() { return objectTypeGuids(); }
     // The properties of a Sim's age data (AGED, instance 1) in its character group, if any.
     virtual const std::map<std::string, std::string>* ageData(std::uint32_t) { return nullptr; }
     // Another resource of that type (instance 1) in a Sim's character group (an NPC's face shape), if any.

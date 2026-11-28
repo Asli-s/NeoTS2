@@ -35,6 +35,12 @@
 
 namespace ts2::sim {
 
+// The packages of the index whose object definitions the game keeps in its list of definitions:
+// the newest objects.package snapshot (the last one loaded), the stuff packs' and the catalog
+// bundles. Definitions only in older snapshots, and the neighborhood's characters, are not among
+// them. Downloads are counted in. Whether the game counts them is not known yet.
+std::function<bool(std::size_t)> definitionPackages(const content::ResourceIndex& index, const std::filesystem::path& install);
+
 // A saved lot brought to life: the game's object code, scripts and want definitions, and the lot's
 // objects with their saved script stacks, run a tick at a time.
 class LotSimulation {
@@ -48,9 +54,12 @@ public:
     // seeds its random draws from it, so runs repeat. A lot's saved random state still comes first.
     // `lastNeighborhood` is the id of the neighborhood shown before the current one (-1 when there was
     // none), which the game gives the lot as global 0x2B. Without it the lot keeps its saved value.
+    // `beforeLoad` runs just before the objects' load scripts, to give the world the lookups they may
+    // ask, such as the Sims' looks.
     LotSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                   std::function<void(const StepInfo&)> onLoadStep = {}, std::optional<std::uint32_t> seed = std::nullopt,
-                  std::optional<std::int16_t> lastNeighborhood = std::nullopt);
+                  std::optional<std::int16_t> lastNeighborhood = std::nullopt,
+                  const std::function<void(LotSimulation&)>& beforeLoad = {});
 
     // Runs one tick: sleeping scripts wait out their ticks and the others run until they sleep, end
     // or stop. Then the Sim clock moves on. The world's clock (animation time) moves on a normal tick.
@@ -81,6 +90,15 @@ public:
     // The objects the lot made as it loaded, its controllers among them, as opposed to those the
     // save held or play made since.
     const std::unordered_set<std::int16_t>& madeAsLoaded() const { return madeAsLoaded_; }
+    // Whether a model's node tree has a node named "post_trans", for the placement test.
+    void setPostTransTest(std::function<bool(const std::string& model)> test) { postTrans_ = std::move(test); }
+    // A fence or half wall by its GUID: its height (the top of its post, or of its rail without one)
+    // and whether it is a greenhouse fence. None for any other style. Gates need it.
+    struct FenceKind {
+        float height = 0;
+        bool greenhouse = false;
+    };
+    void setFenceKinds(std::function<std::optional<FenceKind>(std::uint32_t style)> kinds) { fenceKinds_ = std::move(kinds); }
     // See IndexCodeSource::setTextTables.
     void setTextTables(std::function<std::vector<std::string>(std::uint32_t group, std::uint16_t instance)> lookup) {
         code_.setTextTables(std::move(lookup));
@@ -160,13 +178,36 @@ public:
     // partSpots) as an object of one tile, and the parts must all stand on a stage or none of them.
     // Windows and the parts of a master of object type 5 never count as on a stage. Neither do parts
     // that stand on a fence or half wall (data 0x2A bit 0x2000), whose stage test is not known yet.
-    std::optional<PlaceRefusal> groupRefusal(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction);
+    // With fencesAllowed, fences and half walls don't count in the wall rules (see PlacementWalls).
+    std::optional<PlaceRefusal> groupRefusal(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction,
+                                             bool fencesAllowed = false);
     bool groupFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
         return !groupRefusal(placed, x, y, level, direction);
     }
     // An object's footprint rectangles where it stands, on the simulation's axes, a part of a multi-tile
     // object taking its lead's model. Empty for an object of an unknown type.
     std::vector<RouteRect> standingFootprint(const SimObject& object);
+    // Runs object function `entry` (an OBJf entry) of object `id` there and then, to its end within the
+    // usual step limit. Nothing happens when the object is gone or the function or its tree is missing.
+    void runObjectFunction(std::int16_t id, std::uint16_t entry);
+    // Placement (OBJf 9), then Room Changed (OBJf 7) when the rooms the object's portals join changed,
+    // with the object as its stack object and the two rooms as its params (see portalRoomsChanged).
+    void runPlacement(std::int16_t id);
+    // Whether the hand's slot test takes `object` in container slot `slot` of `container`: the game's
+    // slot test (see containerSlotRefusal), then the container's OBJf entry 0x34, run with `object` as
+    // its stack object and the slot as its first param, which refuses it by returning true. Slot
+    // kinds 5 to 7 are always refused.
+    bool takesInSlot(std::int16_t object, std::int16_t container, std::int16_t slot);
+    // Where `object`'s tree named "Slot Redirection" (its own, its semi-global's or a global one)
+    // sends what the hand holds: run on `object`, with it as the stack object and params `held`,
+    // `lastSlot` and `lastContainer`, it ends true and leaves in temps 0 to 2 the object whose slots
+    // to use and the first and last slot to start from. None when it ends false or there is no tree.
+    struct SlotRedirect {
+        std::int16_t object = 0;
+        std::int16_t first = 0;
+        std::int16_t last = 0;
+    };
+    std::optional<SlotRedirect> slotRedirection(std::int16_t object, std::int16_t held, std::int16_t lastSlot, std::int16_t lastContainer);
 
 private:
     content::ResourceIndex index_;
@@ -188,6 +229,8 @@ private:
     mutable std::vector<std::int16_t> familyHousehold_;  // the family's Sims on the lot, as household() last found them
     std::unique_ptr<const content::Lot> lot_;  // kept until the route world is built
     std::function<float(std::int32_t, float, float)> floorHeight_;
+    std::function<bool(const std::string&)> postTrans_;
+    std::function<std::optional<FenceKind>(std::uint32_t)> fenceKinds_;
     std::vector<content::Product> products_;
     content::BuildScripts buildScripts_;
     void takeLotShape(const content::Lot& lot);
@@ -235,14 +278,14 @@ private:
                                                         std::span<const std::optional<ModelBone>> joints);
     bool objectFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction);
     std::optional<PlaceRefusal> oneTileRefusal(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
-                                               std::int16_t direction);
+                                               std::int16_t direction, bool fencesAllowed = false);
     std::int16_t stepBlocker(const SimObject& sim, float x, float y, std::int32_t level);
     std::optional<std::int16_t> placeTest(const SimObject& sim, float x, float y, std::int32_t level, const RouteIntersects& intersects);
     std::optional<std::int16_t> objectInTheWay(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
                                                std::int16_t direction);
     std::optional<std::int16_t> sameTileRefusal(const SimObject& placed, const SimObject& other, float x, float y, std::int16_t direction);
     std::optional<std::array<float, 2>> wallInTheWay(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
-                                                     std::int16_t direction);
+                                                     std::int16_t direction, bool fencesAllowed = false);
     // Whether the object at an id is still the one the lot saved there (ids are given to new objects).
     bool isSaved(const SimObject& object) const;
     // An object's model: the one the lot saved for it, or for an object made since, the one it was made
