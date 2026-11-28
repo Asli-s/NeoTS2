@@ -307,7 +307,7 @@ void Game::updateFloorTool(std::span<const std::uint8_t>, const std::optional<st
         const std::string size = quarterTiles_ ? std::string("1 x 1")
                                  : room        ? roomSize
                                                : std::format("{} x {}", std::abs(floorHover_->x - from.x) + 1, std::abs(floorHover_->y - from.y) + 1);
-        wallLabels_.show(screen_, cost, lotLife_->funds() < cost, size, lotMouseUi_[0], lotMouseUi_[1]);
+        wallLabels_.show(screen_, cost, !lotLife_->canPay(cost), size, lotMouseUi_[0], lotMouseUi_[1]);
     };
     if (key == floorPlanKey_) {
         showLabels();
@@ -391,7 +391,7 @@ void Game::floorButton(bool down) {
     if (floorPlan_.empty()) {
         return;
     }
-    if (cost > lotLife_->funds()) {
+    if (!lotLife_->canPay(cost)) {
         showFloorPlan({});
         floorPlanWas_.clear();
         if (audio_) {
@@ -436,7 +436,7 @@ void Game::floorButton(bool down) {
 }
 
 void Game::keepFloorPlan(std::int32_t cost, const char* sound) {
-    // A lot with no household and no Sim selected builds free, though the funds are still tested.
+    // A lot with no family and no Sim selected builds free.
     const std::int32_t charged = buildFree() ? 0 : cost;
     buyHand_.recordFloors(static_cast<std::uint32_t>(floorsLaid_.size() - 1), charged);
     lotLife_->handPay(charged);

@@ -192,7 +192,7 @@ void Game::updateWallTool(std::span<const std::uint8_t> shown, const std::option
     showPlannedWalls(plan);
     const std::int32_t cost = (choice ? choice->price : 0) * static_cast<std::int32_t>(wallPlanned_.size());
     // An octagonal room shows no size.
-    wallLabels_.show(screen_, cost, lotLife_->funds() < cost,
+    wallLabels_.show(screen_, cost, !lotLife_->canPay(cost),
                      wallMode_ == Mode::OctagonRoom ? std::string() : app::WallTool::sizeText(*wallStart_, plan), lotMouseUi_[0], lotMouseUi_[1]);
 }
 
@@ -1122,7 +1122,7 @@ void Game::placeWalls() {
         showPlannedWalls({});
         return;
     }
-    if (planned > 0 && planned > lotLife_->funds()) {
+    if (!lotLife_->canPay(planned)) {
         constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // string id, leakcheck: ok
         constexpr int kCantAfford = 0x16;  // placement error code
         const std::string text = app::placementErrorText(
@@ -1245,7 +1245,7 @@ void Game::toggleBuiltWalls(std::uint32_t id, bool in) {
 }
 
 bool Game::buildFree() {
-    return lotLife_ && lotLife_->household().empty() && lotLife_->selected() <= 0;
+    return lotLife_ && lotLife_->freeBuild();
 }
 
 void Game::takeOutPlannedWalls() {

@@ -162,7 +162,7 @@ void Game::updateLevelTool(std::span<const std::uint8_t> shown, const std::optio
     const app::WallTool::Corner from{std::min(levelStart_->x, tile.x), std::min(levelStart_->y, tile.y)};
     const app::WallTool::Corner to{std::max(levelStart_->x, tile.x) + 1, std::max(levelStart_->y, tile.y) + 1};
     levelSize_ = app::WallTool::sizeText(from, app::WallTool::Plan{.end = to});
-    levelLabels_.show(screen_, levelCost_, lotLife_->funds() < levelCost_, levelSize_, lotMouseUi_[0], lotMouseUi_[1]);
+    levelLabels_.show(screen_, levelCost_, !lotLife_->canPay(levelCost_), levelSize_, lotMouseUi_[0], lotMouseUi_[1]);
 }
 
 void Game::levelButton(bool down) {
@@ -204,7 +204,7 @@ void Game::levelButton(bool down) {
     const PlatformCorner start = *levelStart_;
     const PlatformCorner end = levelHover_.value_or(start);
     const std::int32_t cost = levelCost(start, end);
-    if (lotLife_->funds() < cost) {
+    if (!lotLife_->canPay(cost)) {
         constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // string id, leakcheck: ok
         constexpr int kCantAfford = 0x16;
         const std::string text = app::placementErrorText(

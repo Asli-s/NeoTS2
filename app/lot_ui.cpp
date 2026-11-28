@@ -37,6 +37,7 @@ constexpr std::uint32_t kPuck = 0x4905F85B, kLivePanel = 0x49060005, kOptionsMen
 constexpr std::uint32_t kPetPanel = 0xFEED2000;
 // The puck's windows.
 constexpr std::uint32_t kLiveMode = 0x37D97B25, kBuyMode = 0x67D97B2A, kBuildMode = 0x77D97B28, kOptions = 0x67D97B2F, kFunds = 0x00003000;
+constexpr std::uint32_t kAlbum = 0x27D97B2D;
 constexpr std::uint32_t kBuyPanel = 0x49060004, kBuildPanel = 0x49060003, kHeldPanel = 0x49060007;
 constexpr std::uint32_t kFloorUp = 0x00002001, kFloorDown = 0x00002000, kToggleCeiling = 0x00007000;
 // The camera buttons: rotate left and right, zoom in and out.
@@ -527,6 +528,10 @@ void LotUi::setMode(Mode mode) {
     screen_.setChecked(liveButton, live && hasMembers_);
 }
 
+void LotUi::setFamily(bool family) {
+    screen_.setEnabled(child(screen_, puck_, kAlbum), family);
+}
+
 // The Sims' live panel shows its background with the pets' branch while the skewer has one.
 void LotUi::showPetsBackground(bool pets) {
     screen_.setVisible(screen_.find(live_, kPetsBackground), pets);
@@ -702,7 +707,7 @@ LotUi::Action LotUi::clicked(int window) {
     if (gameOptions_.clicked(window)) {
         return gameOptions_.takeChanged() ? Action::GameOptionChanged : Action::None;
     }
-    if (id == kLiveMode && screen_.parent(window) == puck_ && !liveMode()) {
+    if (id == kLiveMode && screen_.parent(window) == puck_ && !liveMode() && hasMembers_) {
         setMode(Mode::Live);
         return Action::BackToLiveMode;
     }

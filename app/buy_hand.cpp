@@ -277,7 +277,7 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
         const std::uint32_t sound = lot.handPutDownSound(carried_);
         if (buying_ != 0) {
             const std::int32_t cost = lot.handPrice(carried_);
-            if (cost > 0 && cost > lot.funds()) {
+            if (!lot.canPay(cost)) {
                 return {Paid::What::CantAfford, cost};
             }
             record({Change::Kind::Purchase, carried_, *to, *to, cost});

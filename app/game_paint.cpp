@@ -206,7 +206,7 @@ void Game::updatePaintTool(const std::optional<std::array<float, 3>>& ray) {
     if (paintPlan_.empty()) {
         wallLabels_.hide(screen_);
     } else {
-        wallLabels_.show(screen_, paintPlanCost_, lotLife_->funds() < paintPlanCost_, std::format("{}", paintPlan_.size()), lotMouseUi_[0],
+        wallLabels_.show(screen_, paintPlanCost_, !lotLife_->canPay(paintPlanCost_), std::format("{}", paintPlan_.size()), lotMouseUi_[0],
                          lotMouseUi_[1]);
     }
 }
@@ -221,7 +221,7 @@ void Game::paintButton(bool down) {
         return;
     }
     const std::int32_t cost = paintPlanCost_;
-    if (cost > 0 && cost > lotLife_->funds()) {
+    if (!lotLife_->canPay(cost)) {
         for (auto it = paintPlan_.rbegin(); it != paintPlan_.rend(); ++it) {
             wallManager_->setSidePattern(it->side, it->before);
         }
@@ -233,7 +233,7 @@ void Game::paintButton(bool down) {
         }
         return;
     }
-    // The plan shown stays painted. A lot with no household and no Sim selected builds free.
+    // The plan shown stays painted. A lot with no family and no Sim selected builds free.
     const std::int32_t charged = buildFree() ? 0 : cost;
     paintsDone_.push_back(std::exchange(paintPlan_, {}));
     paintPlanCost_ = 0;

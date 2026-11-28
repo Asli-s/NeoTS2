@@ -268,7 +268,7 @@ private:
     // "Saving Lot" box.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               changeAppearance_.isOpen() || messageBox_.isOpen() || savingPopup_.isOpen() ||
+               changeAppearance_.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen();
     }
     // Typing goes on in the naming dialog after the cheat window closes over it.
@@ -280,6 +280,8 @@ private:
     void closeQuitBox();
     void closeChooser();
     void lotClicked(float x, float y);
+    // The message a click on a lot for sale shows while no bin is open.
+    void showForSaleMessage();
     void showLotCard(std::uint32_t lot);
     // Where a lot's centre is on screen, in UI units, at its height less 2 as the game projects it.
     std::optional<std::array<int, 2>> lotCentreOnUi(std::uint32_t lot) const;
@@ -625,6 +627,7 @@ private:
     bool mouseShift_ = false;  // Shift held at the last mouse move or press
     app::DialogBox errorBox_;  // the game's "Object Error" dialog
     app::DialogBox messageBox_;  // the game's message box that scripts ask with (Dialog types 0, 1, 2 and 4)
+    app::DialogBox hoodMessage_;  // a message over the neighborhood, with OK
     std::optional<bool> pausedBeforeErrorBox_;  // the game stops while it is open
     std::optional<bool> pausedBeforeBabyNames_;  // the game pauses while it is open
     std::optional<bool> pausedBeforePhoneBook_;  // and while the Personal Phonebook is open
@@ -899,7 +902,7 @@ private:
     bool keepDemolished();
     // A release that kept its plan puffs dust at the drag's start and says so.
     void finishRelease();
-    // Whether Build mode builds without charging: on a lot with no household and no Sim selected.
+    // Whether Build mode builds without charging: on a lot with no family and no Sim selected.
     bool buildFree();
     // Undo takes out the walls built with `id` (`in` false) and redo puts them back.
     void toggleBuiltWalls(std::uint32_t id, bool in);

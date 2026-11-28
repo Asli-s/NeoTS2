@@ -349,10 +349,10 @@ public:
     // lot. Returns what it sold for, none when the game wouldn't let it be deleted.
     std::optional<std::int32_t> handSell(std::uint32_t object);
     // Puts `object` aside as a sale does, so Buy mode's undo can bring it back, and adds
-    // `fundsChange` to the funds. False when it isn't on the lot.
+    // `fundsChange` to the funds (nothing in free build). False when it isn't on the lot.
     bool handKeep(std::uint32_t object, std::int32_t fundsChange);
-    // Brings back an object handKeep() put aside and adds `fundsChange` to the funds. False once the
-    // object is gone for good.
+    // Brings back an object handKeep() put aside and adds `fundsChange` as handKeep() does. False
+    // once the object is gone for good.
     bool handRestore(std::uint32_t object, std::int32_t fundsChange);
     // A new object of type `guid` for Buy mode's hand, made out of the world and started as the game
     // starts a new object. A multi-tile master makes all its parts and gives their lead. None for a type
@@ -463,14 +463,21 @@ public:
     // What buying an object of `object`'s type costs: its OBJD price, or its master's for a part of a
     // multi-tile object.
     std::int32_t handPrice(std::uint32_t object);
-    // Whether the household can afford catalog item `guid`: its price is nothing or within the funds.
+    // Whether the household can afford catalog item `guid` (see canPay).
     bool handAffords(std::uint32_t guid);
     // Whether the hand takes another of catalog item `guid` once one is bought (see the rule there).
     bool handRepeats(std::uint32_t object, std::uint32_t guid, bool always);
     // Whether `object` or another of its parts is a fireplace's mantle or hearth by its own code.
     bool handIsFireplace(std::uint32_t object);
-    // Takes a purchase's `cost` from the funds.
-    void handPay(std::int32_t cost) { ts2::sim::setFunds(sim_->globals(), std::int64_t{funds()} - cost); }
+    // Takes a purchase's `cost` from the funds, or nothing in free build.
+    void handPay(std::int32_t cost) { changeFunds(-std::int64_t{cost}); }
+    // Whether a family lives on the lot: a family has it as its home lot.
+    bool hasFamily() const { return sim_->world().lotHousehold().has_value(); }
+    // Free build: on a lot with no family and no selected Sim, Buy and Build mode cost nothing and
+    // give nothing back, and the funds never change.
+    bool freeBuild() { return !hasFamily() && selected() == 0; }
+    // Whether Buy or Build mode can pay `cost`: it is nothing, within the funds, or free build.
+    bool canPay(std::int64_t cost) { return cost <= 0 || freeBuild() || cost <= funds(); }
     // The facing (object data 1) of `object`, on the lot or not.
     std::int16_t handFacing(std::uint32_t object);
     // A step of (dx, dy) in the simulation's x and y as a direction in the scene.
@@ -641,6 +648,12 @@ public:
     std::optional<ts2::scene::FamilyPictureStage> familyPictureStage(const std::string& camera);
 
 private:
+    // Adds `change` to the funds, unless in free build.
+    void changeFunds(std::int64_t change) {
+        if (!freeBuild()) {
+            ts2::sim::setFunds(sim_->globals(), std::int64_t{funds()} + change);
+        }
+    }
     // The clock's time the actors are posed at, in milliseconds (see seconds).
     double drawnMs() const { return sim_->world().clockMs() + leadMs_; }
     // The lot object of a scene object id, null for none.

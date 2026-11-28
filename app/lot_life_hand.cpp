@@ -477,7 +477,7 @@ bool LotLife::handKeep(std::uint32_t object, std::int32_t fundsChange) {
         }
     }
     handKeptWith_[o->id] = std::move(kept);
-    ts2::sim::setFunds(sim_->globals(), std::int64_t{funds()} + fundsChange);
+    changeFunds(fundsChange);
     return true;
 }
 
@@ -495,7 +495,7 @@ bool LotLife::handRestore(std::uint32_t object, std::int32_t fundsChange) {
         }
     }
     handKeptWith_.erase(kept);
-    ts2::sim::setFunds(sim_->globals(), std::int64_t{funds()} + fundsChange);
+    changeFunds(fundsChange);
     return true;
 }
 
@@ -966,7 +966,7 @@ std::int16_t LotLife::handFacing(std::uint32_t object) {
 bool LotLife::handAffords(std::uint32_t guid) {
     const auto* type = sim_->code().objectType(guid);
     const std::int32_t price = type != nullptr ? type->definition.field(ts2::objd::field::kPrice) : 0;
-    return price <= 0 || price <= funds();
+    return canPay(price);
 }
 
 // The game moves and copies a fireplace with a tool of its own, picked when the object's

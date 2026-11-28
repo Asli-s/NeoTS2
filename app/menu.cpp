@@ -811,7 +811,9 @@ void Game::showNeighborhood(Built built) {
     } else if (options_.cardX >= 0) {
         const auto id = lotAt(orbit_.camera(), width_, height_, static_cast<float>(options_.cardX), static_cast<float>(options_.cardY),
                               hood_.stats.lotFootprints);
-        if (hoodUi_.clickable(id)) {
+        if (hoodUi_.forSale(id) && !hoodUi_.binOpen()) {
+            showForSaleMessage();
+        } else if (hoodUi_.clickable(id)) {
             showLotCard(id);
         }
     }
@@ -1440,8 +1442,8 @@ void Game::closeQuitBox() {
 }
 
 // A click on a lot starts a short wait: a second click within it enters a lot a household lives
-// on, otherwise the lot's card opens when it ends. A click on no lot that can be clicked closes the
-// card.
+// on or a lot for sale, otherwise the lot's card opens when it ends. A click on no lot that can be
+// clicked closes the card. With no bin open a lot for sale shows a message instead.
 void Game::lotClicked(float x, float y) {
     const auto id = lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints);
     if (!hoodUi_.clickable(id)) {
@@ -1449,9 +1451,15 @@ void Game::lotClicked(float x, float y) {
         hoodUi_.hideCard();
         return;
     }
+    if (hoodUi_.forSale(id) && !hoodUi_.binOpen()) {
+        clickedLot_ = 0;
+        showForSaleMessage();
+        return;
+    }
     const std::uint64_t now = ts2::platform::ticksNs();
     const auto& lived = hoodUi_.occupiedLots();
-    if (clickedLot_ == id && now - clickedAt_ <= kDoubleClickNs && std::find(lived.begin(), lived.end(), id) != lived.end()) {
+    if (clickedLot_ == id && now - clickedAt_ <= kDoubleClickNs &&
+        (hoodUi_.forSale(id) || std::find(lived.begin(), lived.end(), id) != lived.end())) {
         clickedLot_ = 0;
         hoodUi_.hideCard();
         enterLot(id);
@@ -1459,6 +1467,17 @@ void Game::lotClicked(float x, float y) {
     }
     clickedLot_ = id;
     clickedAt_ = now;
+}
+
+void Game::showForSaleMessage() {
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001;  // a string id, leakcheck: ok
+    // "To play this lot, select a family and move them in..." (Neighborhood text 0x82, string 0x0E).
+    constexpr std::uint32_t kForSaleText = 0x0082000E;  // a string id, leakcheck: ok
+    constexpr std::uint32_t kForSaleIcon = 0xA9601494, kOkButton = 2;
+    endCameraDrag();
+    const auto picture = data_.image(kImages, kForSaleIcon);
+    hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, data_.text(kNeighborhoodText, kForSaleText), {{kOkButton, data_.text(kUiText, kOkText)}},
+                      picture ? &*picture : nullptr);
 }
 
 // The tag of the lot under the mouse (not under the panels), placed by where the camera shows the
@@ -2937,7 +2956,7 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
             // An object that can't be recoloured, or one the household can't pay to recolour, says
             // so in a balloon pointing where the mouse's ray hit it. A press on nothing keeps the
             // last one.
-            designPressed_ = object != 0 && lotLife_->funds() >= kDesignCost ? object : 0;
+            designPressed_ = object != 0 && lotLife_->canPay(kDesignCost) ? object : 0;
             if (hit && designPressed_ == 0) {
                 constexpr std::uint32_t kUiText = 0x7FA7DC7C, kNotDesignable = 0x008D0010, kNoFunds = 0x008D000F;  // string ids, leakcheck: ok
                 const auto& eye = orbit_.camera().eye;
@@ -3571,6 +3590,11 @@ void Game::startLotLife() {
         if (options_.speed) {
             lotLife_->setSpeed(*options_.speed);
         }
+        // With no Sim selected, a lot for sale among them, the lot starts in Buy mode.
+        if (lotLife_->selected() == 0 && lotUi_.liveMode()) {
+            lotAction(lotUi_.modeKey(app::LotUi::Mode::Buy));
+        }
+        lotUi_.setFamily(lotLife_->hasFamily());
         lotRan_ = false;
         buyHand_.lotSaved();
         ts2::diag::step(std::format("the lot's simulation is ready after {:.1f} s", secondsSince(lotLoadStarted_)));
@@ -4308,7 +4332,7 @@ void Game::mouseEvent(const pf::Event& e) {
         // A click (not a drag) on the neighborhood enters the lot under it.
         // Not while a lot (or the last one's Sims) is still loading.
         const auto [ux, uy] = toUi(x, y);
-        if (inNeighborhood_ && !neighborhoodCovered() && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
+        if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
             !screen_.over(ux, uy)) {
             lotClicked(x, y);
         }
@@ -4333,6 +4357,10 @@ void Game::mouseEvent(const pf::Event& e) {
 }
 
 void Game::windowClicked(int window) {
+    if (hoodMessage_.clicked(screen_, window)) {
+        hoodMessage_.close(screen_);
+        return;
+    }
     if (const auto button = errorBox_.clicked(screen_, window)) {
         answerObjectError(*button);
         return;

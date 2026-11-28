@@ -184,7 +184,7 @@ void Game::sculptDab() {
         // whose added cost the household can't pay stops the dab.
         const double units = sculptUnits_ + std::fabs(static_cast<double>(*target) - h);
         const std::int32_t cost = buildFree() ? 0 : static_cast<std::int32_t>(std::ceil(units * lotUi_.elevationChoice()->price));
-        if (cost > sculptCost_ && cost - sculptCost_ > lotLife_->funds()) {
+        if (!lotLife_->canPay(std::int64_t{cost} - sculptCost_)) {
             affordable = false;
             return;
         }

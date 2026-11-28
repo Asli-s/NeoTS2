@@ -186,7 +186,7 @@ void Game::updatePlatformTool(std::span<const std::uint8_t> shown, const std::op
     if (platformPlanned_ != platformCorner_) {
         planPlatform();
     }
-    platformLabels_.show(screen_, platformCost_, lotLife_->funds() < platformCost_, platformSize_, lotMouseUi_[0], lotMouseUi_[1]);
+    platformLabels_.show(screen_, platformCost_, !lotLife_->canPay(platformCost_), platformSize_, lotMouseUi_[0], lotMouseUi_[1]);
 }
 
 void Game::planPlatform() {
@@ -566,7 +566,7 @@ void Game::platformButton(bool down) {
     }
     const auto choice = lotUi_.platformChoice();
     const PlatformCorner start = *platformStart_;
-    const bool affordable = lotLife_->funds() >= platformCost_;
+    const bool affordable = lotLife_->canPay(platformCost_);
     const bool planOk = choice && platformPlaceable_ && affordable;
     if (planOk && platformArea_) {
         // The tool's demolish says nothing when the wall checks keep a side.

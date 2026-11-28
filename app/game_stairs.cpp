@@ -282,7 +282,7 @@ void Game::previewStairs(const ts2::content::StairPoint& p) {
     const float d = std::max(std::abs(bottom->x - (static_cast<float>(tile.x) + 0.5f)), std::abs(bottom->y - (static_cast<float>(tile.y) + 0.5f)));
     const int steps = (static_cast<int>(std::nearbyint((d - 0.5f) * 4.0f)) + 3) / 4 * 4;
     const std::int32_t cost = product->stepPrice * steps;
-    stairsLabels_.show(screen_, cost, lotLife_->funds() < cost, std::string(), lotMouseUi_[0], lotMouseUi_[1]);
+    stairsLabels_.show(screen_, cost, !lotLife_->canPay(cost), std::string(), lotMouseUi_[0], lotMouseUi_[1]);
 }
 
 void Game::stairsButton(bool down) {
@@ -359,7 +359,7 @@ void Game::stairsButton(bool down) {
     // steps, which a click on the top tile makes nothing.
     const float d = std::max(std::abs(p.x - (static_cast<float>(tile.x) + 0.5f)), std::abs(p.y - (static_cast<float>(tile.y) + 0.5f)));
     const int shownSteps = (static_cast<int>(std::nearbyint((d - 0.5f) * 4.0f)) + 3) / 4 * 4;
-    const bool affords = lotLife_->funds() >= product.stepPrice * shownSteps;
+    const bool affords = lotLife_->canPay(std::int64_t{product.stepPrice} * shownSteps);
     std::vector<ts2::content::StairError> errors;
     const bool built = affords && ts2::content::buildStairsDown(world, product, tile, edge, true, &add, errors);
     lotLife_->dropStairTesters();
@@ -384,7 +384,7 @@ void Game::stairsButton(bool down) {
         return;
     }
     lotLife_->finishStaircase(made, steps);
-    // A lot with no household and no Sim selected builds free, though the funds are still tested.
+    // A lot with no family and no Sim selected builds free.
     const std::int32_t charged = buildFree() ? 0 : cost;
     lotLife_->handPay(charged);
     if (!levelled.empty()) {

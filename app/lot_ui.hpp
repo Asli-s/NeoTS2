@@ -175,6 +175,8 @@ public:
     // Buy and Build mode share the hand, the tools, the views and the undo history.
     bool buyOrBuild() const { return mode_ == Mode::Buy || mode_ == Mode::Build; }
     void setMode(Mode mode);
+    // Whether a family lives on the lot. Without one the puck's album is greyed.
+    void setFamily(bool family);
     // The object Buy or Build mode's hand holds (0 for none). While it holds one, the held object's
     // panel takes the mode panel's place.
     void setHeld(std::uint32_t object) { heldObject_ = object; }
