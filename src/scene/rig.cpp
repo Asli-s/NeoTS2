@@ -538,10 +538,15 @@ void clipsAt(const Actor& actor, double seconds, std::vector<LayeredClip>& clips
              const BoneFinder& boneOf, const std::vector<HeldJoint>* frozen = nullptr) {
     clips.clear();
     playing.clear();
+    // A fade in starts at this weight, as the game's saved fade curves do. It is enough to count, so a
+    // clip just started poses the joints no other clip moves in full: a plumbob switched to another
+    // Sim while paused takes its default pose at once.
+    constexpr double kFadeInStartWeight = 0.001;
     const auto faded = [&](const Actor::Clip& clip) {
         double weight = clip.weight;
         if (clip.fadeIn && clip.fadeInSeconds > 0) {
-            weight *= std::clamp((seconds - clip.start) / clip.fadeInSeconds, 0.0, 1.0);
+            const double share = std::clamp((seconds - clip.start) / clip.fadeInSeconds, 0.0, 1.0);
+            weight *= kFadeInStartWeight + (1 - kFadeInStartWeight) * share;
         }
         if (clip.fadeOut && clip.end > clip.start) {
             weight *= clip.fadeOutSeconds > 0 ? std::clamp((clip.end - seconds) / clip.fadeOutSeconds, 0.0, 1.0) : (seconds < clip.end ? 1.0 : 0.0);

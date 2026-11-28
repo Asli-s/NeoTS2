@@ -40,6 +40,7 @@ struct GpuPrimitive {
     std::size_t source = 0;    // its index among the scene mesh's primitives
     bool shadowGroup = false;  // one of the model's ground or wall shadow groups (see scene::objectshadow)
     int alphaSort = -1;  // see scene::Primitive::alphaSort
+    int groupIndex = -1;  // see scene::Primitive::groupIndex
     // The box around its vertices in model space. Skinned primitives move out of it, so they are
     // never culled.
     std::array<float, 3> low{}, high{};
@@ -72,11 +73,15 @@ struct MeshData {
 // corners run counterclockwise seen from. None when they have no area or don't lie flat.
 std::optional<std::array<float, 4>> flatPlane(const scene::Primitive& p);
 
+// How sharply the surface bends at each vertex, in turns of the normal per metre: the mean over its
+// edges of how far the normals at their ends differ over the edge's length. Thin parts (ears, noses,
+// fingers) bend most. Empty when the primitive has no normals. Soft skin light uses it.
+std::vector<float> vertexCurvature(const scene::Primitive& p);
+
+// Appends a mesh's primitives to `data`, the set of mesh buffers numbered `buffers`.
 // Writes vertex `i` of a primitive as the GPU takes it (kVertexFloats floats at `v`), as packMesh does
 // for a primitive that isn't a skinned Sim surface.
 void packVertex(const scene::Primitive& p, std::size_t i, float* v);
-
-// Appends a mesh's primitives to `data`, the set of mesh buffers numbered `buffers`.
 GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> materials, std::uint32_t buffers, MeshData& data);
 
 } // namespace ts2::render

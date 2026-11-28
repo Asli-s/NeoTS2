@@ -29,6 +29,8 @@ constexpr std::uint32_t kFollowsCamera = VisualEffect::kViewRelative | VisualEff
 
 constexpr std::array<float, 9> kNoTurn{1, 0, 0, 0, 1, 0, 0, 0, 1};
 
+constexpr std::uint8_t kSkyboxScreen = 5;  // a screen block's mode 5, the skybox
+
 std::array<float, 9> product(const std::array<float, 9>& a, const std::array<float, 9>& b) {
     std::array<float, 9> out{};
     for (std::size_t r = 0; r < 3; ++r) {
@@ -644,6 +646,10 @@ void EffectPlayer::makePart(PlayingEffect& effect, const Component& c, bool forc
         } else {
             part.setModelMessages(effect.messageAlpha_, effect.messageColour_);
         }
+    } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Screen) && c.index >= 0 && static_cast<std::size_t>(c.index) < file_.screens.size() &&
+               file_.screens[static_cast<std::size_t>(c.index)].mode == kSkyboxScreen) {
+        // The renderer draws the sky box behind the lot and the neighborhood itself.
+        return;
     } else {
         diag::warnOnce("effects: a part of block type " + std::to_string(c.type) + " isn't played yet (" + effect.name_ + ")");
         return;

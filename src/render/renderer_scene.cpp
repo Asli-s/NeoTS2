@@ -291,7 +291,7 @@ void SdlGpuRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<
         }
     }
     const auto fits = [&](std::uint32_t s) {
-        if (s >= gpu_->meshBuffers.size() || usedElsewhere[s] || !data.skin.empty() || !data.morphs.empty()) {
+        if (s >= gpu_->meshBuffers.size() || usedElsewhere[s]) {
             return false;
         }
         const auto& b = gpu_->meshBuffers[s];
@@ -347,7 +347,7 @@ void SdlGpuRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<
                 throw sdlError("GPU upload buffer");
             }
             const SDL_GPUBufferRegion to{buffer, 0, size};
-            // Cycled, so frames still drawing keep the old contents.
+            // A refilled buffer is cycled, so frames still drawing keep its old contents.
             SDL_UploadToGPUBuffer(pass.copy(), &from, &to, refill);
         };
         fill(buffers.vertices, buffers.vertexCapacity, SDL_GPU_BUFFERUSAGE_VERTEX, data.vertices.data(), vertexBytes);

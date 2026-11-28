@@ -49,7 +49,7 @@ void GlRenderer::SceneGpu::release(Graveyard& graveyard) {
     give(terrainGradient);
     give(ripples);
     give(skyCube);
-    for (GLuint* id : {&waterVertices, &waterIndices, &terrainVertices, &terrainIndices, &roadVertices, &roadIndices, &imposterVertices, &imposterIndices, &curtainVertices, &curtainIndices}) {
+    for (GLuint* id : {&waterVertices, &waterIndices, &terrainVertices, &terrainIndices, &roadVertices, &roadIndices, &imposterVertices, &imposterIndices}) {
         if (*id != 0) {
             graveyard.buffers.push_back(*id);
             *id = 0;
@@ -240,7 +240,6 @@ std::unique_ptr<GlRenderer::Staged> GlRenderer::stage(const scene::Scene& scene,
     if (scene.terrain && scene.terrain->paints() > 0 && !scene.terrain->textures.empty()) {
         s->terrain = scene.terrain;
     }
-    s->clip = scene.clip;
     return s;
 }
 
@@ -265,11 +264,6 @@ void GlRenderer::uploadStaged(SceneGpu& gpu, Staged& staged) {
     gpu.blackCube = uploadCube(std::vector<scene::Image>(6, scene::Image{1, 1, {0, 0, 0, 255}, {}}));
     if (staged.terrain) {
         uploadTerrain(gpu, *staged.terrain);
-    }
-    if (staged.clip) {
-        const IndexedMesh curtain = boundaryCurtain(*staged.clip);
-        gpu.curtainVertices = uploadBuffer(GL_ARRAY_BUFFER, curtain.vertices.data(), curtain.vertices.size() * sizeof(float));
-        gpu.curtainIndices = uploadBuffer(GL_ELEMENT_ARRAY_BUFFER, curtain.indices.data(), curtain.indices.size() * sizeof(std::uint32_t));
     }
 }
 

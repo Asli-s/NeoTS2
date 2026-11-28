@@ -6,6 +6,7 @@
 #include "diag/log.hpp"
 #include "scene/sky_looks.hpp"
 #include "formats/dbpf.hpp"
+#include "formats/texture_float.hpp"
 #include "formats/hash.hpp"
 #include "formats/namemap.hpp"
 #include "formats/objd.hpp"
@@ -19,6 +20,7 @@
 #include "scene/outfit_catalog.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <cctype>
 #include <cstdlib>
@@ -66,6 +68,9 @@ Assets::Assets(const fs::path& install) : scripts_(content::loadBuildScripts(con
     skinCatalogProducts_ = scene::skinCatalogProducts(products);
     catalogBins_ = catalogBinPackages(products);
     lighting_ = content::readLighting(products);
+    if (const auto props = content::newestDataFile(products, "Res/Config/globalProps.xml")) {
+        pagodaTuning_ = content::pagodaTuning(content::readPropsFile(*props));
+    }
     if (const auto ini = content::newestDataFile(products, "Sys/Terrain.ini")) {
         // The shipped file is a few kilobytes. A larger one is not read.
         constexpr std::streamsize kMostIniBytes = 1 << 20;
@@ -400,6 +405,13 @@ std::optional<Image> Assets::textureAsStored(const std::string& name) {
     return image;
 }
 
+const OutfitCatalog& Assets::outfitCatalog() {
+    std::call_once(outfitCatalogOnce_, [this] {
+        outfitCatalog_ = std::make_shared<const OutfitCatalog>(readOutfitCatalog(skinCatalog_, skinCatalogProducts_));
+    });
+    return *outfitCatalog_;
+}
+
 std::optional<std::pair<std::uint32_t, std::uint32_t>> Assets::textureSize(const std::string& name) {
     const auto t = TextureLevels::read(*this, name);
     if (!t) {
@@ -408,22 +420,133 @@ std::optional<std::pair<std::uint32_t, std::uint32_t>> Assets::textureSize(const
     return std::pair{t->width(0), t->height(0)};
 }
 
-std::optional<std::size_t> mipLevelOfSize(std::uint32_t width, std::uint32_t height, std::size_t count,
-                                          std::uint32_t wantedWidth, std::uint32_t wantedHeight) {
-    if ((width != wantedWidth || height != wantedHeight) && (!powerOfTwo(width) || !powerOfTwo(height))) {
+std::optional<std::size_t> compositeLayerLevel(std::span<const std::pair<std::uint32_t, std::uint32_t>> levels,
+                                              std::uint32_t wantedWidth, std::uint32_t wantedHeight) {
+    if (levels.empty()) {
         return std::nullopt;
     }
-    for (std::size_t level = 0; level < count; ++level) {
-        if (width == wantedWidth && height == wantedHeight) {
-            return level;
+    const std::uint64_t wanted = std::uint64_t{wantedWidth} * wantedHeight;
+    const auto distance = [&](const std::pair<std::uint32_t, std::uint32_t>& size) {
+        const std::uint64_t area = std::uint64_t{size.first} * size.second;
+        return area > wanted ? area - wanted : wanted - area;
+    };
+    std::size_t best = 0;
+    for (std::size_t level = 1; level < levels.size(); ++level) {
+        if (distance(levels[level]) < distance(levels[best])) {
+            best = level;
         }
+    }
+    auto [width, height] = levels[best];
+    if (width == wantedWidth && height == wantedHeight) {
+        return best;
+    }
+    if (!powerOfTwo(width) || !powerOfTwo(height)) {
+        return std::nullopt;
+    }
+    while (width != wantedWidth || height != wantedHeight) {
         if (width == 1 && height == 1) {
-            break;
+            return std::nullopt;
         }
         width = (width + 1) / 2;
         height = (height + 1) / 2;
     }
-    return std::nullopt;
+    return best;
+}
+
+std::vector<std::vector<FilterTap>> triangleTaps(std::uint32_t from, std::uint32_t to) {
+    std::vector<std::vector<FilterTap>> taps(from);
+    if (from == 0 || to == 0) {
+        return taps;
+    }
+    constexpr float kSmallest = 9.999999747378752e-06f;  // shares at or below this are dropped
+    // The game keeps doubles between steps and stores floats, as here.
+    const float target = static_cast<float>(to), source = static_cast<float>(from);
+    const double ratio = double{target} / source;
+    const float scale = static_cast<float>(ratio);
+    const float half = static_cast<float>(0.5 / ratio);
+    for (std::uint32_t i = 0; i < from; ++i) {
+        float share = 0;
+        std::uint32_t current = 0;
+        // Each half of the source pixel adds to the target pixels it overlaps, rising across its
+        // first half and falling across its second, kept inside the target at its edges.
+        for (std::uint32_t part = 0; part < 2; ++part) {
+            const float at = static_cast<float>(part + i) - 0.5f;
+            const double begin = double{at} * scale;
+            const float start = begin < 0.0 ? 0.0f : static_cast<float>(begin);
+            const float end = std::min(static_cast<float>(scale + begin), target);
+            auto k = static_cast<std::int64_t>(std::floor(start));
+            for (float x = static_cast<float>(k); x < end; x = static_cast<float>(k)) {
+                float top = 1.0f + x;
+                const auto index = static_cast<std::uint32_t>(k < 0 ? k + to : k >= to ? k - to : k);
+                if (index != current) {
+                    if (share > kSmallest) {
+                        taps[i].push_back({current, share});
+                    }
+                    share = 0;
+                    current = index;
+                }
+                x = std::max(x, start);
+                top = std::min(top, end);
+                double rise = at < 0.0f ? 1.0 : double{at} + 1.0 < source ? (double{top} + x) * half - at : 0.0;
+                if (part != 0) {
+                    rise = 1.0 - rise;
+                }
+                ++k;
+                share = static_cast<float>((double{top} - x) * rise + share);
+            }
+        }
+        if (share > kSmallest) {
+            taps[i].push_back({current, share});
+        }
+    }
+    return taps;
+}
+
+std::vector<float> triangleShrink(std::span<const float> rgba, std::uint32_t fromWidth, std::uint32_t fromHeight,
+                                  std::uint32_t width, std::uint32_t height) {
+    if (width == 0 || height == 0 || width > fromWidth || height > fromHeight ||
+        rgba.size() < std::size_t{fromWidth} * fromHeight * 4) {
+        return {};
+    }
+    const auto across = triangleTaps(fromWidth, width), down = triangleTaps(fromHeight, height);
+    std::vector<float> sums(std::size_t{width} * height * 4, 0.0f);
+    for (std::uint32_t y = 0; y < fromHeight; ++y) {
+        for (std::uint32_t x = 0; x < fromWidth; ++x) {
+            const float* pixel = &rgba[(std::size_t{y} * fromWidth + x) * 4];
+            for (const FilterTap& row : down[y]) {
+                for (const FilterTap& column : across[x]) {
+                    const double weight = double{column.share} * row.share;
+                    float* sum = &sums[(std::size_t{row.index} * width + column.index) * 4];
+                    for (int c = 0; c < 4; ++c) {
+                        sum[c] = static_cast<float>(weight * pixel[c] + sum[c]);
+                    }
+                }
+            }
+        }
+    }
+    for (float& sum : sums) {
+        sum = std::clamp(sum, 0.0f, 1.0f);
+    }
+    return sums;
+}
+
+Image triangleShrink(const Image& image, std::uint32_t width, std::uint32_t height) {
+    if (image.rgba.size() < std::size_t{image.width} * image.height * 4) {
+        return image;
+    }
+    std::vector<float> rgba(std::size_t{image.width} * image.height * 4);
+    for (std::size_t i = 0; i < rgba.size(); ++i) {
+        rgba[i] = image.rgba[i] / 255.0f;
+    }
+    const auto sums = triangleShrink(rgba, image.width, image.height, width, height);
+    if (sums.empty()) {
+        return image;
+    }
+    Image out{width, height, std::vector<std::uint8_t>(sums.size())};
+    for (std::size_t i = 0; i < sums.size(); ++i) {
+        out.rgba[i] = static_cast<std::uint8_t>(std::lround(sums[i] * 255.0f));
+    }
+    return out;
 }
 
 std::optional<Image> Assets::texture(const std::string& name, std::uint32_t width, std::uint32_t height) {
@@ -431,8 +554,35 @@ std::optional<Image> Assets::texture(const std::string& name, std::uint32_t widt
     if (!t) {
         return std::nullopt;
     }
-    const auto level = mipLevelOfSize(t->width(0), t->height(0), t->count(), width, height);
-    return level ? t->decode(*level) : std::nullopt;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> levels;
+    for (std::size_t level = 0; level < t->count(); ++level) {
+        levels.emplace_back(t->width(level), t->height(level));
+    }
+    const auto level = compositeLayerLevel(levels, width, height);
+    if (!level) {
+        return std::nullopt;
+    }
+    const std::uint32_t fromWidth = t->width(*level), fromHeight = t->height(*level);
+    const std::uint32_t format = t->format();
+    if ((fromWidth == width && fromHeight == height) || !texfloat::readsFormat(format)) {
+        auto image = t->decode(*level);
+        if (image && (image->width != width || image->height != height)) {
+            image = triangleShrink(*image, width, height);
+        }
+        return image;
+    }
+    // The game reads the layer in floats, shrinks it and stores it again in its own format.
+    const auto shrunk = triangleShrink(texfloat::readImage(t->levelBytes(*level), fromWidth, fromHeight, format),
+                                       fromWidth, fromHeight, width, height);
+    if (shrunk.empty()) {
+        return std::nullopt;
+    }
+    try {
+        return Image{width, height, sg::decodeRgba(texfloat::writeImage(shrunk, width, height, format), width, height, format)};
+    } catch (const std::exception& ex) {
+        warnings.push_back("texture " + name + ": " + ex.what());
+        return std::nullopt;
+    }
 }
 
 std::optional<Image> Assets::normalMap(const std::string& name) {

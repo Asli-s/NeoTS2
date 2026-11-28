@@ -2,6 +2,7 @@
 #pragma once
 
 #include "render/math.hpp"
+#include "scene/lit_ground.hpp"
 #include "scene/object_shadow.hpp"
 #include "scene/particle_quads.hpp"
 
@@ -64,6 +65,10 @@ struct Shadows {
     int groundLevel = 0;                  // the level of the lot's terrain
     // The lot objects' shadows from the sun. Their pictures are drawn again only when this changes.
     std::shared_ptr<const scene::objectshadow::Layout> objects;
+    // The lot's lit ground for bounce light (not in the original game), sent again only when this changes.
+    std::shared_ptr<const scene::LitGround> litGround;
+    // The balls the Sims send bounce light from (see scene::litground::simBalls).
+    std::vector<std::array<float, 4>> simBalls;
 };
 
 } // namespace ts2::render

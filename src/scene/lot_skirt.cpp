@@ -579,16 +579,9 @@ int addSkirtGround(SceneBuilder& builder, const SkirtGround& g) {
             });
         }
     }
-    // The boundary curtain (the game's lotSkirtBoundaryClip): from 200 below the lowest corner of the
-    // skirt to 200 above the lot.
-    float lowest = std::numeric_limits<float>::max();
-    const SkirtArea& area = g.area;
-    for (const auto& [cx, cy] : {std::pair{area.x0, area.y0}, std::pair{area.x1, area.y0}, std::pair{area.x1, area.y1}, std::pair{area.x0, area.y1}}) {
-        lowest = std::min(lowest, g.corner(cx, cy)[2]);
-    }
-    builder.scene().clip = Scene::BoundaryClip{static_cast<float>(area.x0) * tile, static_cast<float>(area.y0) * tile,
-                                               static_cast<float>(area.x1) * tile, static_cast<float>(area.y1) * tile,
-                                               lowest - 200, g.lot.z + 200};
+    // BUGFIX: the game also stands walls on the skirt's edges (lotSkirtBoundaryClip), from 200 below
+    // its lowest corner to 200 above the lot, drawn into depth only. They hide the sky effects' sun,
+    // moon and most stars behind them, so they are left out.
 
     // As low as the lot's own ground, which meets it at the lot's edges.
     if (auto* i = builder.place(builder.addMesh("lot skirt", std::move(ground)), "lot skirt", Transform::at(0, 0, -kGroundDrop, 0), Part::Skirt)) {
@@ -671,11 +664,16 @@ void addSkirtSand(SceneBuilder& builder, const SkirtGround& g) {
 
 // Not in the original game: with smooth lot skirts the lot's own ground, its canvas and paints,
 // carries on over the skirt beside it and fades out 4 from the lot's edge, so the change from
-// one to the other is soft. Each paint is as strong as at the nearest point of the lot's edge,
-// taken one point in, as the lot's saved strength maps hold 0 along their last row and column.
-// `material` is the skirt ground's, whose lighting the blend keeps.
+// one to the other is soft. Each paint is as strong as on average around the nearest point of the
+// lot's edge, along the edge over as far each way as the distance out, so it meets the lot's own
+// paint at the edge and a patch there spreads and fades instead of being drawn out in streaks. The
+// lot's saved strength maps hold 0 along their last row and column, which are left out. `material`
+// is the skirt ground's, whose lighting the blend keeps.
 void addLotGroundBlend(SceneBuilder& builder, const SkirtGround& g, const LotGroundLook& look, int material) {
     constexpr float kBlend = 4, kRepeat = 20, kShade = 0.9f, kLift = 0.01f;
+    // Paints fade out over 2 tiles, sooner than the canvas, so a patch at the edge doesn't spread far
+    // over ground the lot doesn't hold.
+    constexpr float kPaintBlend = 2;
     constexpr int kDetailRepeats = 5;
     // Lit as the skirt's own ground is, with the lot's texture.
     auto blended = [&](int m, int layer) {
@@ -700,13 +698,48 @@ void addLotGroundBlend(SceneBuilder& builder, const SkirtGround& g, const LotGro
         layers.push_back(blended(builder.terrainMaterial(look.paints[n].first, kDetailRepeats, kShade, true), kSkirtLayer + 5 + static_cast<int>(n)));
     }
     const float lotX = static_cast<float>(g.lotHeights->grid()->width - 1), lotY = static_cast<float>(g.lotHeights->grid()->height - 1);
-    auto strength = [&](const ts2::terrain::Array2D& map, float lx, float ly) {
+    // Each paint map's sums: sums[(j + 1) * (w + 1) + i + 1] adds the strengths of the points
+    // before column i + 1 and row j + 1, the last row and column left out.
+    struct Sums {
+        std::int32_t w = 0, h = 0;
+        std::vector<double> sums;
+    };
+    std::vector<Sums> sums(look.paints.size());
+    for (std::size_t n = 0; n < look.paints.size(); ++n) {
+        const auto& map = look.paints[n].second;
         if (map.width < 2 || map.height < 2) {
+            continue;
+        }
+        Sums& s = sums[n];
+        s.w = static_cast<std::int32_t>(map.width) - 1;
+        s.h = static_cast<std::int32_t>(map.height) - 1;
+        s.sums.assign(static_cast<std::size_t>(s.w + 1) * static_cast<std::size_t>(s.h + 1), 0.0);
+        for (std::int32_t j = 0; j < s.h; ++j) {
+            double row = 0;
+            for (std::int32_t i = 0; i < s.w; ++i) {
+                row += map.byte(i, j) / 255.0;
+                const auto at = static_cast<std::size_t>(j + 1) * static_cast<std::size_t>(s.w + 1) + static_cast<std::size_t>(i + 1);
+                s.sums[at] = s.sums[at - static_cast<std::size_t>(s.w + 1)] + row;
+            }
+        }
+    }
+    // A paint's average strength along the lot's edge, over `reach` tiles each way from the edge's
+    // point nearest (lx, ly). Past a corner, the corner's strength.
+    auto strength = [&](const Sums& s, float lx, float ly, float reach) {
+        if (s.sums.empty()) {
             return 0.0f;
         }
-        const auto i = std::clamp(static_cast<std::int32_t>(std::lround(std::clamp(lx, 0.0f, lotX) * 4)), 0, static_cast<std::int32_t>(map.width) - 2);
-        const auto j = std::clamp(static_cast<std::int32_t>(std::lround(std::clamp(ly, 0.0f, lotY) * 4)), 0, static_cast<std::int32_t>(map.height) - 2);
-        return static_cast<float>(map.byte(i, j)) / 255;
+        const float cx = std::clamp(lx, 0.0f, lotX) * 4, cy = std::clamp(ly, 0.0f, lotY) * 4;
+        const float rx = lx == std::clamp(lx, 0.0f, lotX) ? reach * 4 : 0.0f, ry = ly == std::clamp(ly, 0.0f, lotY) ? reach * 4 : 0.0f;
+        const auto i0 = std::clamp(static_cast<std::int32_t>(std::lround(cx - rx)), 0, s.w - 1);
+        const auto i1 = std::clamp(static_cast<std::int32_t>(std::lround(cx + rx)), 0, s.w - 1);
+        const auto j0 = std::clamp(static_cast<std::int32_t>(std::lround(cy - ry)), 0, s.h - 1);
+        const auto j1 = std::clamp(static_cast<std::int32_t>(std::lround(cy + ry)), 0, s.h - 1);
+        const auto at = [&](std::int32_t i, std::int32_t j) {
+            return s.sums[static_cast<std::size_t>(j) * static_cast<std::size_t>(s.w + 1) + static_cast<std::size_t>(i)];
+        };
+        const double total = at(i1 + 1, j1 + 1) - at(i0, j1 + 1) - at(i1 + 1, j0) + at(i0, j0);
+        return static_cast<float>(total / (static_cast<double>(i1 - i0 + 1) * static_cast<double>(j1 - j0 + 1)));
     };
     const LotFootprint& lot = g.lot;
     const float tile = g.tile;
@@ -739,7 +772,8 @@ void addLotGroundBlend(SceneBuilder& builder, const SkirtGround& g, const LotGro
                             float l[3] = {wx, wy, 0};
                             g.toLot.apply(l, true);
                             const float fadeOut = std::clamp(1 - d / kBlend, 0.0f, 1.0f) * g.fade(x, y);
-                            const float alpha = k == 0 ? fadeOut : strength(look.paints[k - 1].second, l[0], l[1]) * fadeOut;
+                            const float paintFade = std::clamp(1 - d / kPaintBlend, 0.0f, 1.0f) * g.fade(x, y);
+                            const float alpha = k == 0 ? fadeOut : strength(sums[k - 1], l[0], l[1], d) * paintFade;
                             quad = quad || alpha > 0;
                             p.positions.insert(p.positions.end(), {wx, wy, g.tileGround(x, y, wx, wy) + kLift});
                             p.normals.insert(p.normals.end(), {0, 0, 1});

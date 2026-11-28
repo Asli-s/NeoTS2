@@ -70,6 +70,10 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     if (!base_) {
         return;
     }
+    takeObjectBounce(scene);
+    if (objectBounceAgain_) {
+        startObjectBounce(scene);
+    }
     if (fade_ < 1) {
         fade_ = fadeSeconds_ > 0 ? std::min(1.0, fade_ + seconds / fadeSeconds_) : 1.0;
         scene.objectLighting = fade_ < 1 ? between(from_, to_, static_cast<float>(fade_)) : to_;
@@ -169,12 +173,54 @@ void LotDaylight::settle(ts2::scene::Scene& scene, ts2::render::IRenderer& rende
             ts2::diag::error(std::format("lot light: lighting the lot again failed: {}", ex.what()));
         }
     }
+    if (objectBounce_.valid()) {
+        objectBounce_.wait();
+        takeObjectBounce(scene);
+    }
     if (fade_ < 1) {
         fade_ = 1;
         scene.objectLighting = to_;
         renderer.setObjectLighting(scene.objectLighting);
         renderer.setLightMapFade(1);
         renderer.setImposterLight(environment_);
+    }
+}
+
+void LotDaylight::startObjectBounce(const ts2::scene::Scene& scene) {
+    namespace litground = ts2::scene::litground;
+    if (!litground::on() || !scene.litGround) {
+        return;
+    }
+    if (objectBounce_.valid()) {
+        objectBounceAgain_ = true;
+        return;
+    }
+    objectBounceAgain_ = false;
+    const auto gathering = std::chrono::steady_clock::now();
+    auto objects = std::make_shared<const litground::ObjectSamples>(litground::gatherObjects(scene, place_.rigidInverse()));
+    const double gathered = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gathering).count();
+    objectBounce_ = std::async(std::launch::async, [lit = scene.litGround, objects, gathered] {
+        const auto start = std::chrono::steady_clock::now();
+        auto grid = litground::fillGrid(*lit, *objects);
+        ts2::diag::info(std::format("lot light: objects' bounce light gathered in {:.1f} ms, filled in {:.1f} ms beside the game", gathered,
+                                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()));
+        return grid;
+    });
+}
+
+void LotDaylight::takeObjectBounce(ts2::scene::Scene& scene) {
+    if (!objectBounce_.valid() || objectBounce_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return;
+    }
+    try {
+        auto grid = objectBounce_.get();
+        if (scene.litGround) {
+            auto lit = std::make_shared<ts2::scene::LitGround>(*scene.litGround);
+            lit->grid = std::move(grid);
+            scene.litGround = std::move(lit);
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::error(std::format("lot light: filling the objects' bounce light failed: {}", ex.what()));
     }
 }
 
@@ -208,6 +254,7 @@ void LotDaylight::put(LotLight& light, ts2::scene::Scene& scene, ts2::render::IR
         renderer.setLights(scene, instance);
     }
     life.relightAll(scene);
+    startObjectBounce(scene);
     // A fade still running ends where it was going, so the lights don't add up.
     from_ = fade_ < 1 ? to_ : scene.objectLighting.value_or(ts2::scene::ObjectLighting{});
     to_ = outdoorLotLight(light, place_);

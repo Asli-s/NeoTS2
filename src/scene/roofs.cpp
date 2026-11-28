@@ -52,6 +52,9 @@ float RoofShape::height(float x, float y) const {
     if (grid) {
         return grid->surface(x, y);
     }
+    if (diagonal) {
+        return diagonal->surface(x, y);
+    }
     float z = 1e9f;
     for (const auto& p : planes) {
         z = std::min(z, eave + slope * ((x - p[0]) * p[2] + (y - p[1]) * p[3]));
@@ -60,6 +63,9 @@ float RoofShape::height(float x, float y) const {
 }
 
 std::vector<float> RoofShape::bends(const std::array<float, 2>& p, const std::array<float, 2>& q) const {
+    if (diagonal) {
+        return diagonal->bends(p, q);
+    }
     std::vector<float> ts{0, 1};
     if (grid) {
         // A grid roof's surface bends where the way crosses its grid lines.

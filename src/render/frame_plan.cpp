@@ -398,19 +398,29 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
                                 alpha == scene::AlphaMode::Brighten ||
                                 (instance.shapeColor.has_value() && (!m || m->takesShapeColor));
             const float sortDepth = blends && p.hasBox ? nearestDepth(clip, p.low, p.high, f.nearZ) : clip.m[15];
+            // Turned to blend mode, a material is drawn on its blended layer, 17 above its opaque one,
+            // as the game's material scripts number it. So a fading object sorts by depth among the
+            // other blended surfaces instead of before them all.
+            const bool ownBlend = alpha == scene::AlphaMode::Blend || alpha == scene::AlphaMode::Add || alpha == scene::AlphaMode::Sum ||
+                                  alpha == scene::AlphaMode::Brighten;
+            constexpr int kBlendedLayerStep = 17;
+            const int layer = (m ? m->layer : 0) + (blends && !ownBlend ? kBlendedLayerStep : 0);
             (blends ? blended : alpha == scene::AlphaMode::Layer ? layers : opaque)
-                .push_back({&p, &instance, m, m ? m->layer : 0, sortDepth, p.source < instance.sun.size() ? instance.sun[p.source] : 1.0f});
+                .push_back({&p, &instance, m, layer, sortDepth, p.source < instance.sun.size() ? instance.sun[p.source] : 1.0f});
         }
         // The game draws an object's blended surfaces of one layer by their groups' sort numbers, the
-        // lowest first, and those with the same number from the farthest. A Sim's hair needs this, as
-        // its strands write depth. Their depths are handed out again, the farthest to the first, so
-        // they keep that order among other objects' surfaces.
+        // lowest first, and those with the same number from the farthest, and those as far by their
+        // groups, the last first. A Sim's hair needs this, as its strands write depth. Their depths are
+        // handed out again, the farthest to the first, so they keep that order among other objects' surfaces.
         const auto own = blended.begin() + static_cast<std::ptrdiff_t>(firstBlended);
         std::stable_sort(own, blended.end(), [](const Draw& a, const Draw& b) {
             if (a.layer != b.layer) {
                 return a.layer < b.layer;
             }
-            return a.primitive->alphaSort != b.primitive->alphaSort ? a.primitive->alphaSort < b.primitive->alphaSort : a.depth > b.depth;
+            if (a.primitive->alphaSort != b.primitive->alphaSort) {
+                return a.primitive->alphaSort < b.primitive->alphaSort;
+            }
+            return a.depth != b.depth ? a.depth > b.depth : a.primitive->groupIndex > b.primitive->groupIndex;
         });
         for (auto run = own; run != blended.end();) {
             const auto end = std::find_if(run, blended.end(), [&](const Draw& d) { return d.layer != run->layer; });
@@ -574,6 +584,19 @@ void FramePlan::setLights(const RendererState& s, DrawUniforms& u, const Draw& d
     }
 }
 
+bool FramePlan::writesDepthFirst(const Draw& d) {
+    const scene::Material* m = d.material;
+    if (!d.instance->shapeColor || (m != nullptr && !m->takesShapeColor)) {
+        return false;
+    }
+    if (d.instance->refusedLook || m == nullptr) {
+        return true;
+    }
+    const bool blendMode = m->alpha == scene::AlphaMode::Opaque || m->alpha == scene::AlphaMode::Blend;
+    const auto named = [&](const char* word) { return m->name.find(word) != std::string::npos; };
+    return blendMode && !named("book") && !named("teddybear") && !named("bed");
+}
+
 std::size_t FramePlan::endOfLayer(std::span<const Draw> blended, std::size_t from, int layer) {
     while (from < blended.size() && blended[from].layer <= layer) {
         ++from;
@@ -681,6 +704,9 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     fu.pixelLightCount = static_cast<float>(vu.frame.pixelLights[0]);
     fu.normalMapped = normalMap >= 0 ? 1.0f : 0.0f;
     fu.simLighting = m && m->simLighting && lighting && d.instance->part == scene::Part::Object && vu.frame.thumbnail[3] <= 0 ? 1.0f : 0.0f;
+    fu.skinLight[0] = s.softSkinLight_ && fu.simLighting > 0.5f && m->skin != scene::SkinCover::None ? 1.0f : 0.0f;
+    fu.skinLight[1] = m && m->skin == scene::SkinCover::ByAlpha ? 1.0f : 0.0f;
+    fu.skinLight[2] = d.instance->alienSkin ? 1.0f : 0.0f;
     for (int k = 0; k < static_cast<int>(vu.frame.pixelLights[0]); ++k) {
         const auto& lightColor = vu.frame.lightColors[static_cast<int>(vu.frame.pixelLights[k + 1])];
         std::copy(lightColor, lightColor + 4, fu.pixelLightColors[k]);

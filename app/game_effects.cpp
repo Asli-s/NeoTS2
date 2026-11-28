@@ -136,6 +136,7 @@ void Game::startLotEffects() {
     lotEffectsSeconds_ = lotLife_->seconds();
     updateLotEffectConditions();
     lotEffectPlayer_->update(0, 0);  // takes the state at once, so the first effects are built for it
+    startLotSky();
     auto& world = lotLife_->simulation().world();
     world.setEffectCommands([this](const ts2::sim::EffectCommand& c) { doEffectCommand(c); });
     // The effects objects were playing when the lot was saved start again, hard, at their bones, as
@@ -150,6 +151,25 @@ void Game::startLotEffects() {
         }
         object->savedEffects.clear();
     }
+}
+
+// The game plays the effect "lotfx" as a lot opens, at the lot's corner and turned with the lot. Its
+// day group (state bit 0 set, by day and in the evening) shows the sun with its two coronas, and its
+// night group (at night and in the morning) the moon, the stars and a comet. Its weather parts wait
+// for weather bits this engine doesn't set yet. In the game the lot skirt's boundary walls hide most
+// of it, which this engine leaves out (see addSkirtGround).
+void Game::startLotSky() {
+    constexpr std::string_view kLotSky = "lotfx";
+    lotSkyEffect_ = lotEffectPlayer_->create(kLotSky);
+    if (!lotSkyEffect_) {
+        return;
+    }
+    const auto& m = lotPlace_.m;
+    ts2::scene::EmitterPlace place;
+    place.rotation = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
+    place.position = {m[3], m[7], m[11]};
+    lotSkyEffect_->place(place);
+    lotSkyEffect_->start(false);
 }
 
 void Game::doEffectCommand(const ts2::sim::EffectCommand& c) {
@@ -249,6 +269,7 @@ void Game::stopLotEffects() {
     effectBatches_.clear();
     renderer_.showParticles(effectVertices_, effectBatches_);
     lotEffects_.reset();
+    lotSkyEffect_.reset();
     lotEffectPlayer_.reset();
     effectImages_.clear();
 }

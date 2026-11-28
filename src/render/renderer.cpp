@@ -95,7 +95,7 @@ void SdlGpuRenderer::destroy() {
     if (particleBuffer_) {
         SDL_ReleaseGPUBuffer(device_, particleBuffer_);
     }
-    for (const StreamUpload* stream : {&jointUpload_, &spriteUpload_, &particleUpload_}) {
+    for (const StreamUpload* stream : {&jointUpload_, &spriteUpload_, &particleUpload_, &simBallUpload_}) {
         if (stream->buffer) {
             SDL_ReleaseGPUTransferBuffer(device_, stream->buffer);
         }
@@ -141,6 +141,11 @@ void SdlGpuRenderer::destroy() {
     }
     if (jointBuffer_) {
         SDL_ReleaseGPUBuffer(device_, jointBuffer_);
+    }
+    for (auto* b : {gridBuffer_, simBallBuffer_, litGroundBuffer_}) {
+        if (b) {
+            SDL_ReleaseGPUBuffer(device_, b);
+        }
     }
     if (noMorphs_) {
         SDL_ReleaseGPUBuffer(device_, noMorphs_);

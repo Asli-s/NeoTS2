@@ -100,6 +100,29 @@ void GlRenderer::setState(const State& want) {
             gl_.Disable(GL_CULL_FACE);
         }
     }
+    if (unknown || have.lines != want.lines) {
+        gl_.PolygonMode(GL_FRONT_AND_BACK, want.lines ? GL_LINE : GL_FILL);
+    }
+    if (unknown || have.nearer != want.nearer || have.behind != want.behind || have.lines != want.lines) {
+        // Depth runs from 1 at the near plane to 0 at the far one, so nearer is a positive offset. The
+        // values are the other renderer's kLinesSlope, kOverSurfaceBias, kBehindSlope and kBehindBias.
+        if (want.nearer) {
+            gl_.PolygonOffset(want.lines ? 1.0f : 0.0f, 2.0f);
+        } else if (want.behind) {
+            gl_.PolygonOffset(-1.0f, -2.0f);
+        }
+        const bool offset = want.nearer || want.behind;
+        if (offset && !want.lines) {
+            gl_.Enable(GL_POLYGON_OFFSET_FILL);
+        } else {
+            gl_.Disable(GL_POLYGON_OFFSET_FILL);
+        }
+        if (offset && want.lines) {
+            gl_.Enable(GL_POLYGON_OFFSET_LINE);
+        } else {
+            gl_.Disable(GL_POLYGON_OFFSET_LINE);
+        }
+    }
     if (unknown || have.depthTest != want.depthTest) {
         if (want.depthTest) {
             gl_.Enable(GL_DEPTH_TEST);
@@ -264,8 +287,14 @@ void GlRenderer::drawList(const FrameView& f, std::span<const Draw> list, int bl
                       : m->alpha == scene::AlphaMode::Sum ? 6
                       : m->alpha == scene::AlphaMode::Brighten ? 8
                                                           : blend;
-        state.cull = !(m && m->doubleSided);
-        state.depthWrite = blend == 0 || (m && m->blendedHair);
+        state.cull = !(m && (m->doubleSided || m->wireframe));
+        state.lines = m && m->wireframe;
+        state.behind = state.lines && m->wireframeBehind;
+        if (state.lines) {
+            state.blend = 0;
+        }
+        state.nearer = (blend != 0 && m && m->overSurface) || (state.lines && !state.behind);
+        state.depthWrite = !state.lines && (blend == 0 || state.nearer || (m && (m->blendedHair || m->blendWritesDepth)));
         setState(state);
         const DrawUniforms u = FramePlan::uniformsFor(*this, *this, f, d, blend);
         gl_.Uniform4fv(scene_.vertex, static_cast<GLsizei>(sizeof(VertexUniforms) / 16), reinterpret_cast<const GLfloat*>(&u.vertex.frame));
@@ -296,9 +325,8 @@ void GlRenderer::drawList(const FrameView& f, std::span<const Draw> list, int bl
             gl_.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers.indices);
             elementBuffer_ = buffers.indices;
         }
-        // A refused object's shape-coloured surfaces first write their depth alone, as the game draws
-        // them, so the added colour lands only on the nearest of them.
-        if (state.blend == 2 && d.instance->refusedLook && (!m || m->takesShapeColor)) {
+        // Shape-coloured surfaces may first write their depth alone (see FramePlan::writesDepthFirst).
+        if (blend == 1 && FramePlan::writesDepthFirst(d)) {
             State depth = state;
             depth.blend = 0;
             depth.depthWrite = true;
@@ -430,13 +458,10 @@ bool GlRenderer::render(unsigned width, unsigned height, const Camera& camera) {
     gl_.FrontFace(GL_CCW);
     gl_.CullFace(GL_BACK);
 
-    // The sky and the boundary curtain, the terrain, roads and imposters. A portrait shows its
+    // The sky, the terrain, roads and imposters. A portrait shows its
     // instances alone, over a transparent background.
     if (extras && gpu_->skybox.id != 0) {
         drawSky(f, gpu_->skybox, 1);
-    }
-    if (extras && gpu_->curtainVertices != 0) {
-        drawBoundary(f);
     }
     std::vector<Draw> opaque, layers, blended;
     FramePlan::collectDraws(*this, *this, f, opaque, layers, blended);

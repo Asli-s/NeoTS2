@@ -53,6 +53,11 @@ public:
 
 private:
     void put(LotLight& light, ts2::scene::Scene& scene, ts2::render::IRenderer& renderer, LotLife& life);
+    // Bounce light (not in the original game): starts filling the objects' grid beside the game
+    // from the objects as they are lit now, or once the one being filled is done.
+    void startObjectBounce(const ts2::scene::Scene& scene);
+    // Puts a grid that is done into the scene's lit ground.
+    void takeObjectBounce(ts2::scene::Scene& scene);
 
     std::shared_ptr<LotLightBase> base_;
     std::string state_;  // the state the lot is lit with, or being lit with
@@ -76,6 +81,8 @@ private:
     // The light maps the running fade goes from, by image, kept so that a fade begun while it runs
     // starts from the light seen then.
     std::map<int, ts2::scene::Image> fadeFrom_;
+    std::future<std::shared_ptr<const ts2::scene::LitGround::Grid>> objectBounce_;
+    bool objectBounceAgain_ = false;  // the objects were lit again while their grid was filled
 };
 
 } // namespace app

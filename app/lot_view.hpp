@@ -355,7 +355,6 @@ inline ts2::scene::Scene lotInNeighborhood(const ts2::scene::Scene& hood, ts2::s
     Scene out;
     out.terrain = hood.terrain;
     out.skybox = std::move(lot.skybox);
-    out.clip = skirt.clip;
     const float tile = out.terrain ? out.terrain->tileSize : 10.0f;
     const float ax0 = static_cast<float>(area.x0) * tile, ay0 = static_cast<float>(area.y0) * tile;
     const float ax1 = static_cast<float>(area.x1) * tile, ay1 = static_cast<float>(area.y1) * tile;
@@ -450,6 +449,10 @@ inline ts2::render::Shadows simShadows(const ts2::scene::Scene& scene, const ts2
     out.shade = scene.shadowLook->shade;
     out.groundLevel = scene.groundLevel;
     out.objects = scene.objectShadows;
+    out.litGround = scene.litGround;
+    if (ts2::scene::litground::on()) {
+        ts2::scene::litground::simBalls(scene, pose, out.simBalls);
+    }
     for (const auto& [index, nodes] : pose.nodes) {
         if (index >= scene.actors.size()) {
             continue;

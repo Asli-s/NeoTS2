@@ -36,8 +36,8 @@ std::string lotLightingState(const Lighting& lighting, int timeOfDay, const Ligh
 enum class StateTime { Morning, Day, Evening, Night };
 StateTime stateTime(const std::string& state);
 
-// The skybox texture behind a lot (the lot sky effects' plain-weather skyboxes). Seasons and weather
-// pick other day skies, and the morning and evening skies are not known yet (they are the day's).
+// The skybox texture behind a lot (the lot sky effects' plain-weather skyboxes). The morning has the
+// night's sky and the evening the day's. Seasons and weather pick other day skies.
 std::string lotSkybox(StateTime time);
 
 } // namespace ts2::content

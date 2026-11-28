@@ -2,6 +2,7 @@
 
 #include "content/build_scripts.hpp"
 #include "content/lighting.hpp"
+#include "content/user_props.hpp"
 #include "scene/terrain_water.hpp"
 #include "content/resource_index.hpp"
 #include "formats/objd.hpp"
@@ -13,18 +14,42 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
+#include <span>
 #include <vector>
 
 namespace ts2::scene {
 
-// Which mip level (0 = the largest, `width` x `height`, of `count`) has exactly the size `wanted`:
-// the largest halved, rounding up, until it fits, as the game picks a layer for a composite. Only
-// sizes in powers of two are halved. Empty when no level has that size.
-[[nodiscard]] std::optional<std::size_t> mipLevelOfSize(std::uint32_t width, std::uint32_t height, std::size_t count,
-                                          std::uint32_t wantedWidth, std::uint32_t wantedHeight);
+struct OutfitCatalog;
+
+// The mip level (of `levels`, each one's width and height, 0 the largest) the game takes a composite
+// layer of size `wanted` from: the one whose area is nearest, the first of equals. When it isn't
+// that size it is shrunk to it, which needs both its sides to reach the wanted ones by halving
+// together (rounding up), so only powers of two shrink. Empty when the level can't give that size.
+[[nodiscard]] std::optional<std::size_t> compositeLayerLevel(std::span<const std::pair<std::uint32_t, std::uint32_t>> levels,
+                                                            std::uint32_t wantedWidth, std::uint32_t wantedHeight);
+// One target pixel a source pixel adds to when an image is shrunk, and how much of it.
+struct FilterTap {
+    std::uint32_t index = 0;
+    float share = 0;
+};
+// The game's triangle filter along one side, shrinking `from` pixels to `to` with the edges
+// mirrored: for each source pixel the target pixels it adds to, in order. Halving gives each target
+// pixel 1/16, 7/16, 7/16 and 1/16 of four source pixels, and 1/2 of the outer one at an edge.
+[[nodiscard]] std::vector<std::vector<FilterTap>> triangleTaps(std::uint32_t from, std::uint32_t to);
+// Red, green, blue and alpha floats (0 to 1, rows from the top) shrunk to `width` x `height` with
+// those taps on both sides, as the game shrinks a composite layer. Each value is the weighted sum
+// kept between 0 and 1. Empty when asked to grow or when the pixels don't fill the image.
+[[nodiscard]] std::vector<float> triangleShrink(std::span<const float> rgba, std::uint32_t fromWidth,
+                                                std::uint32_t fromHeight, std::uint32_t width, std::uint32_t height);
+// The same for an 8-bit image, rounded back to 8 bits, and unchanged when asked to grow. Layers of
+// the formats texfloat reads go through texfloat::readImage and texfloat::writeImage instead. How
+// the game reads and stores the others (bump heights, 16-bit) is not known yet.
+[[nodiscard]] Image triangleShrink(const Image& image, std::uint32_t width, std::uint32_t height);
 
 // The game's 3D and build-catalog assets of an installation, all products loaded in order:
 // models, materials and textures (Sims3D), object definitions (for slots), the build catalog
@@ -84,6 +109,9 @@ public:
     const std::vector<std::filesystem::path>& skinCatalog() const { return skinCatalog_; }
     // Each of those packages' product number (see skinCatalogProducts).
     const std::vector<std::uint32_t>& skinCatalogProducts() const { return skinCatalogProducts_; }
+    // The skin catalog read from those packages (see readOutfitCatalog) on first use, which takes a
+    // while. Safe to call from any thread.
+    const OutfitCatalog& outfitCatalog();
     // The packages of the catalog bins (see catalogBinPackages).
     const std::vector<std::filesystem::path>& catalogBins() const { return catalogBins_; }
 
@@ -94,8 +122,9 @@ public:
     [[nodiscard]] std::optional<Image> textureAsStored(const std::string& name);
     // The size of a texture's largest mip level that is there. Empty when it is missing or unreadable.
     [[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> textureSize(const std::string& name);
-    // A texture's own mip level of exactly this size, decoded: the largest level halved (rounding
-    // up) until it fits, as the game picks it. Empty when no level has that size.
+    // A texture at exactly this size for a composite, as the game takes a layer: the level
+    // compositeLayerLevel picks, decoded and shrunk to the size when it is larger. Empty when no
+    // level can give that size.
     [[nodiscard]] std::optional<Image> texture(const std::string& name, std::uint32_t width, std::uint32_t height);
     // The normal map the game makes of a bump map (see bumpNormals), with each mip level made from
     // the file's level of that size. A texture of another format is decoded as it is. Empty when it
@@ -109,6 +138,8 @@ public:
 
     // The game's lighting settings (Lights/Lighting.txt of every product).
     const content::Lighting& lighting() const { return lighting_; }
+    // The install's pagoda roof settings (globalProps.xml).
+    const content::PagodaTuning& pagodaTuning() const { return pagodaTuning_; }
     // How see-through the water in a lot's ponds is by its depth (the newest product's
     // Sys/Terrain.ini). Empty when no product has a readable one.
     const terrainwater::AlphaCurve& waterAlphaCurve() const { return waterAlphaCurve_; }
@@ -121,6 +152,8 @@ public:
 
     // The model bone container slot `slot` of the object type `guid` sits at. Empty for none.
     std::string slotBone(std::uint32_t guid, std::size_t slot);
+    // How many container slots the object type `guid` has (a chess board has one per square).
+    std::size_t containerSlotCount(std::uint32_t guid) { return slotBones(guid).size(); }
 
     // Entry `entry` (US English) of string table `table` in the objects' code group `group`. Nullopt
     // when there is none.
@@ -185,6 +218,8 @@ private:
     std::vector<std::filesystem::path> skinFolders_;
     std::vector<std::filesystem::path> skinCatalog_;
     std::vector<std::uint32_t> skinCatalogProducts_;
+    std::once_flag outfitCatalogOnce_;
+    std::shared_ptr<const OutfitCatalog> outfitCatalog_;
     std::vector<std::filesystem::path> catalogBins_;
     bool skinsRead_ = false;
     void readSkins();
@@ -196,6 +231,7 @@ private:
     void addDownloads();
     content::BuildScripts scripts_;
     content::Lighting lighting_;
+    content::PagodaTuning pagodaTuning_;
     terrainwater::AlphaCurve waterAlphaCurve_;
     std::map<std::uint32_t, std::string> patternsByGuid_;
     std::map<std::uint32_t, Fence> fences_;

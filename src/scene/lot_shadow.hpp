@@ -1,8 +1,11 @@
 #pragma once
 
+#include "content/user_props.hpp"
+
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -12,12 +15,14 @@ struct Lot;
 }
 namespace ts2::scene {
 struct Scene;
+struct ShadowRoof;
 }
 
 namespace ts2::scene::lotshadow {
 
 // The sun's shadow over a lot, as the game works it out for its light maps: a height map of eight
-// samples a tile (the topmost floor over each spot, the tops of its walls), swept away from the sun.
+// samples a tile (the topmost floor over each spot, the tops of its walls and its roofs), swept away
+// from the sun.
 // The light maps then dim the sun wherever the shadow passes above a surface.
 
 constexpr int kSamplesPerTile = 8;
@@ -41,6 +46,10 @@ struct Inputs {
     // level always counts.
     std::function<bool(int x, int y, int level, int quarter)> floorAt;
     std::vector<Wall> walls;
+    // The lot's roofs level by level, by id within a level: grid, diagonal and pagoda roofs, as the
+    // other kinds cast no shadow yet. roofShift is how far `around` moved the lot's tiles.
+    std::shared_ptr<const std::vector<ShadowRoof>> roofs;
+    float roofShift = 0;
     // The ground's height at a point when it is drawn other than between its saved corners (smooth
     // lot skirts round its sea bed, not in the original game), so it casts and takes the sun's
     // shadow where it is drawn. Empty otherwise.
@@ -57,8 +66,9 @@ struct Grid {
 
 // A lot's floors, corner heights and walls. A covering for which `fenceHeight` gives a height is a
 // fence or railing standing that high above its floor. The inputs read from `lot`, which must
-// outlive them.
-Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>(std::uint32_t covering)>& fenceHeight);
+// outlive them. pagodas: the install's pagoda roof settings.
+Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>(std::uint32_t covering)>& fenceHeight,
+              const content::PagodaTuning& pagodas = {});
 
 // The height of a level's floor at a point: between its four corners (levels outside the lot's are
 // a storey (3) below its lowest or above its highest).

@@ -11,7 +11,8 @@
 
 namespace ts2::scene::lotshadow {
 
-Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>(std::uint32_t covering)>& fenceHeight) {
+Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>(std::uint32_t covering)>& fenceHeight,
+              const content::PagodaTuning& pagodas) {
     Inputs in;
     const auto floors = lot.grids.find(content::kFloorGridInstance);
     if (floors == lot.grids.end() || floors->second.elementSize != 8) {
@@ -38,6 +39,28 @@ Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>
         }
         in.walls.push_back(sw);
     }
+    // Each roof stands on its saved level's floor at its first corner (a diagonal roof at that corner's
+    // whole tile). They go in the game's order, so a higher roof covers a lower one.
+    auto shadowRoofs = std::make_shared<std::vector<ShadowRoof>>();
+    const Heights heights(lot);
+    std::vector<const roofs::Roof*> byId;
+    for (const auto& roof : lot.roofs) {
+        if (sensibleRoof(roof)) {
+            byId.push_back(&roof);
+        }
+    }
+    std::stable_sort(byId.begin(), byId.end(), [](const roofs::Roof* a, const roofs::Roof* b) {
+        return a->level0 != b->level0 ? a->level0 < b->level0 : a->id < b->id;
+    });
+    for (const roofs::Roof* roof : byId) {
+        const int level = content::gridIndex(lot, roof->level0);
+        if (auto grid = RoofGrid::of(*roof, heights.corner(level, roof->x0, roof->y0), &pagodas)) {
+            shadowRoofs->push_back({std::move(grid), std::nullopt});
+        } else if (auto diagonal = DiagonalRoof::of(*roof, heights.corner(level, std::trunc(roof->x0), std::trunc(roof->y0)), pagodas)) {
+            shadowRoofs->push_back({std::nullopt, std::move(diagonal)});
+        }
+    }
+    in.roofs = std::move(shadowRoofs);
     return in;
 }
 

@@ -79,8 +79,6 @@ PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2:
 // The outdoor lights on objects in that state, placed by `place`.
 ts2::scene::ObjectLighting outdoorLotLight(const LotLight& light, const ts2::scene::Transform& place);
 const std::string& lotLightState(const LotLight& light);
-// The scene's light-map images, as putLotLight puts them in.
-std::vector<int> lotLightMapImages(const ts2::scene::Scene& scene);
 // The state's environment colour (see content::Lighting::State::environment).
 const std::array<float, 3>& lotLightEnvironment(const LotLight& light);
 

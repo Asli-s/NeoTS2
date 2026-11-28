@@ -34,7 +34,7 @@ COMBINED Texture2D<float4> causticsTexture : register(t12, space2);   // the poo
 COMBINED SamplerState causticsSampler : register(s12, space2);
 COMBINED Texture2D<float4> poolShadowTexture : register(t13, space2); // the pools' shadow map, depth along the sun
 COMBINED SamplerState poolShadowSampler : register(s13, space2);
-COMBINED Texture2D<float> occlusionTexture : register(t14, space2);   // how open each pixel of the view is
+COMBINED Texture2D<float4> occlusionTexture : register(t14, space2);  // x: how open each pixel of the view is, yzw: the objects' bounce light there
 COMBINED SamplerState occlusionSampler : register(s14, space2);
 COMBINED Texture2D<float4> objectFloorsTexture : register(t15, space2); // the lot's outdoor floor quarters, a channel each
 COMBINED SamplerState objectFloorsSampler : register(s15, space2);
@@ -68,6 +68,7 @@ cbuffer Material : register(b0, space3) {
     float4 terrainTexture;  // x: 1 for terrain (the texture's alpha plays no part), y: 1 with a detail texture, z: how many times it repeats over the texture
     float4 underwaterShade; // x: 1 when darkened below the water by the underwater gradient, y: 1 when hazed under a pool-style sea, z: 1 for the ground lot view hazes
     float4 skirtLamps[3];   // a lot skirt's lamp light from the light map: the rows giving its coordinates, then x the gain (0: none)
+    float4 skinLight;       // x: 1 to light it as skin lit softly, y: 1 when the texture's alpha is how much of it is skin, z: 1 for an alien's
     float4 highlight;       // x: 1 for a highlighted floor tile, 2 for a wall tile (0: none), y: its grey
     float4 highlightToTile[2];  // the scene to the tile's u and v, 0 to 1 across it
 };
@@ -82,7 +83,7 @@ cbuffer Shadows : register(b1, space3) {
     row_major float4x4 poolShadow;         // world to the pool shadow map's texture coordinates and depth
     row_major float4x4 toLot;              // world to the lot
     float4 poolSun;                        // toward the sun
-    float4 ambientOcclusion;               // x: 1 when these surfaces are multiplied by it (not in the original game)
+    float4 ambientOcclusion;               // x: 1 when these surfaces are multiplied by it, y: 1 when only their bounce light is, z: 1 when it holds the objects' bounce light (not in the original game)
     float4 neighborGround[32];             // the lots of neighbors drawn as real houses: x0, x1, y0, y1 (kMaxNeighborGrounds of them)
     float4 neighborGrounds;                // x: how many
     float4 underwater;                     // x: the water's height, y: the depth the gradient spans, z: its rows (0: none), w: how a pool-style sea hazes (see seaHazeMode)
@@ -91,11 +92,19 @@ cbuffer Shadows : register(b1, space3) {
     float4 objectFloors;                   // the mask's tiles along x and y, its first level and its levels (0: none)
     float4 seaLevel;                       // x: the pool-style sea's surface, which its haze is deepened from, yz: its depth map's points (0 for none), w: how bright its haze is
     float4 seaDepthArea;                   // the depth map's area: x0, y0, x1, y1
+    float4 litGroundToLot[3];              // the scene's frame to the lot's, for the lit ground
+    float4 litGround[4];                   // the lit ground's texels along x and y, its levels (0: none) and its strength, then x: the ground's level, y: 1 with walls, then the objects' grid's origin and cell, and its cells along x, y, z and its levels
 };
 
 // The sea's depth smoothed around the lot in lot view: two values a point (see
 // scene::PaintedTerrain::seaDepthMap).
 StructuredBuffer<float2> seaDepthMap : register(t16, space2);
+
+// Not in the original game: the light the lot's ground and floors send back up (see scene::LitGround),
+// by level, then y, then x. rgb: the sun's light, a: the floor's height (below -1000 where there is
+// none). Then the same again for the rest of the light (a: the texel's room), their average (see
+// scene::LitGround::average), then the walls (see scene::LitGround::walls).
+StructuredBuffer<float4> litGroundMap : register(t17, space2);
 
 // The depth the pool-style sea's haze takes at `world` (x), and the depth it comes in over (y): the
 // water's own depth there, in both views, so lot view's skirt and the neighborhood's ground around it
@@ -135,10 +144,11 @@ float3 underwaterAt(float z) {
 #endif
 
 #ifndef GL2
-// Whether a floor's point is on an outdoor quarter of its tile, the only floor the objects' pictures
-// fall on. True off the mask (no rooms known, or a level or tile it doesn't hold).
-bool outdoorFloorAt(float3 world) {
-    const int level = (int)round(shadowReceiver.y - objectFloors.z);
+// Whether a floor's point on `storey` (as Sims' shadows count levels) is on an outdoor quarter of its
+// tile, the only floor the objects' pictures fall on. True off the mask (no rooms known, or a level or
+// tile it doesn't hold).
+bool outdoorFloorAt(float3 world, float storey) {
+    const int level = (int)round(storey - objectFloors.z);
     if (objectFloors.w < 0.5 || level < 0 || level >= (int)objectFloors.w) {
         return true;
     }
@@ -154,15 +164,15 @@ bool outdoorFloorAt(float3 world) {
     return objectFloorsTexture.Load(int3(tile.x, tile.y + level * (int)objectFloors.y, 0))[quarter] > 0.5;
 }
 
-// Whether a lot object on the receiver's storey lays its picture from the sun over this point: its
-// picture holds more than 100/255 there, and on a floor the point is outdoors. The grid over the
+// Whether a lot object on `storey` lays its picture from the sun over this point: its picture holds
+// more than 100/255 there, and with `onFloor` the point is on an outdoor quarter. The grid over the
 // lot's tiles names the objects to look at.
-bool objectShadowAt(float3 world) {
+bool objectShadowAt(float3 world, float storey, bool onFloor) {
     const int2 tile = int2(floor(world.xy - objectGrid.xy));
     if (tile.x < 0 || tile.y < 0 || tile.x >= (int)objectGrid.z || tile.y >= (int)objectGrid.w) {
         return false;
     }
-    if (shadowReceiver.w > 0.5 && !outdoorFloorAt(world)) {
+    if (onFloor && !outdoorFloorAt(world, storey)) {
         return false;
     }
     [unroll] for (int half = 0; half < 2; ++half) {
@@ -174,7 +184,7 @@ bool objectShadowAt(float3 world) {
             }
             const float4 picture = objectPlaces.Load(int3(3, place, 0));  // xy: tile corner, z: share, w: level
             const float4 rect = objectPlaces.Load(int3(4, place, 0));
-            if (abs(picture.w - shadowReceiver.y) > 0.5 || world.x < rect.x || world.x > rect.y || world.y < rect.z || world.y > rect.w) {
+            if (abs(picture.w - storey) > 0.5 || world.x < rect.x || world.x > rect.y || world.y < rect.z || world.y > rect.w) {
                 continue;
             }
             const float4 w = float4(world, 1);
@@ -227,7 +237,7 @@ float3 simShadow(float3 world, float sun) {
             outdoors = true;
         }
     }
-    if (outdoors || objectShadowAt(world)) {
+    if (outdoors || objectShadowAt(world, shadowReceiver.y, shadowReceiver.w > 0.5)) {
         return indoors * lerp(float3(1, 1, 1), shadowShade.rgb, shadowReceiver.z > 0.5 ? sun : 1);
     }
     return indoors;
@@ -235,6 +245,190 @@ float3 simShadow(float3 world, float sun) {
     return float3(1, 1, 1);
 #endif
 }
+
+#ifndef GL2
+// The scene's point at a point in the lit ground's lot frame.
+float3 fromLot(float3 lot) {
+    const float3 d = lot - float3(litGroundToLot[0].w, litGroundToLot[1].w, litGroundToLot[2].w);
+    return litGroundToLot[0].xyz * d.x + litGroundToLot[1].xyz * d.y + litGroundToLot[2].xyz * d.z;
+}
+
+// Whether a Sim's or lot object's shadow from the sun falls on an outdoor floor point on `storey` (as
+// their shadows count levels): a caster's blurred picture holds more than 100/255 there.
+bool sunShadowAt(float3 world, float storey) {
+    const int count = (int)shadowShade.w;
+    [loop] for (int i = 0; i < count; ++i) {
+        if (shadowCasters[i].w > 0.5 || abs(shadowCasters[i].z - storey) > 0.5) {
+            continue;
+        }
+        const float4 p = mul(shadowCameras[i], float4(world, 1));
+        if (abs(p.x) > 1 || abs(p.y) > 1) {
+            continue;
+        }
+        const float2 inTile = clamp(float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5), 0.5 / 128, 1 - 0.5 / 128);
+        if (shadowTexture.SampleLevel(shadowSampler, shadowCasters[i].xy + inTile * 0.25, 0).a > 100.0 / 255) {
+            return true;
+        }
+    }
+    return objectShadowAt(world, storey, true);
+}
+
+// Not in the original game: bounce light, the light the lot's ground and floors send back up onto a
+// surface at `world` facing `normal`. It reaches what faces down toward the floor under it, from the
+// spot of floor it faces, and fades out by kBounceReach tiles above the floor.
+static const float kLitPerTile = 2;  // scene::LitGround::kPerTile
+static const float kBounceReach = 1.5;
+// How much of the light that isn't the sun's is sent back, so sunlit ground stands out from shade
+// (scene::LitGround::kRestSent).
+static const float kRestSent = 0.5;
+static const int kMostLitLevels = 8;  // storeys looked through, more than any lot has
+// How much of a wall's light it sends, as for the light on floors that isn't the sun's.
+static const float kWallSent = 0.2;
+static const int kWallTexels = 3;  // scene::LitGround::kWallTexels
+
+// The light the nearest walls on `level` send to a point (in the lot's frame) facing `n`, looking
+// kBounceReach tiles along x and y each way. Each is taken by how much of what the point faces the
+// wall's plane is, and fades out with distance. `blocked` gets how far the nearest wall is each way
+// (+x, -x, +y, -y), far where there is none.
+float3 wallBounce(float3 lot, float3 n, int level, int width, int height, out float4 blocked) {
+    blocked = float4(100, 100, 100, 100);
+    if (litGround[1].y < 0.5) {
+        return float3(0, 0, 0);
+    }
+    const int across = width / (int)kLitPerTile + 1, along = height / (int)kLitPerTile + 1;
+    const int perLevel = across * along * 2;
+    const int wallsAt = 3 * (int)litGround[0].z * width * height;
+    float3 sum = float3(0, 0, 0);
+    [unroll] for (int d = 0; d < 4; ++d) {
+        const bool onX = d < 2;
+        const float dir = (d & 1) ? -1 : 1;
+        const float toward = 0.5 + 0.5 * (onX ? n.x : n.y) * dir;
+        const float at = onX ? lot.x : lot.y;
+        const int first = dir > 0 ? (int)floor(at) + 1 : (int)floor(at);
+        // The two rows of tiles nearest the point across the way it looks, blended by how near it
+        // is to each, so the light doesn't step at the tiles' edges.
+        const float across0 = (onX ? lot.y : lot.x) - 0.5;
+        const int row0 = (int)floor(across0);
+        const float blend = across0 - row0;
+        [unroll] for (int r = 0; r < 2; ++r) {
+            const int row = row0 + r;
+            const float share = r == 0 ? 1 - blend : blend;
+            [unroll] for (int k = 0; k < 2; ++k) {
+                // A wall across x stands along y, at x = edge from (edge, row) to (edge, row + 1).
+                const int edge = first + (int)dir * k;
+                const float far = (edge - at) * dir;
+                const int x = onX ? edge : row, y = onX ? row : edge;
+                if (far > kBounceReach || x < 0 || y < 0 || x >= across || y >= along) {
+                    break;
+                }
+                const int i = ((level * perLevel + (onX ? perLevel / 2 : 0)) + y * across + x) * kWallTexels;
+                const float4 wall = litGroundMap[wallsAt + i];
+                // Not above its top, so wall tops don't take their own sides' light.
+                if (wall.z > 0.5 && lot.z > wall.x - 0.05 && lot.z < wall.y - 0.05) {
+                    // The face looking back toward the point.
+                    sum += litGroundMap[wallsAt + i + (dir > 0 ? 2 : 1)].rgb * toward * (1 - smoothstep(0, kBounceReach, far)) * share;
+                    // Only the point's own row of tiles stops the floor's light being read past the wall.
+                    if (row == (int)floor(onX ? lot.y : lot.x)) {
+                        blocked[d] = far;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return sum * kWallSent;
+}
+
+float3 floorAndWallBounce(float3 world, float3 normal, float2 pixel) {
+    const int levels = min((int)litGround[0].z, kMostLitLevels);
+    if (levels <= 0) {
+        return float3(0, 0, 0);
+    }
+    const float4 w = float4(world, 1);
+    const float3 lot = float3(dot(litGroundToLot[0], w), dot(litGroundToLot[1], w), dot(litGroundToLot[2], w));
+    const float3 n = normalize(float3(dot(litGroundToLot[0].xyz, normal), dot(litGroundToLot[1].xyz, normal), dot(litGroundToLot[2].xyz, normal)));
+    // How much of what it faces is the floor below, as for an endless floor.
+    const float facing = saturate(0.5 - 0.5 * n.z);
+    const int width = (int)litGround[0].x, height = (int)litGround[0].y;
+    const int2 under = int2(floor(lot.xy * kLitPerTile));
+    if (under.x < 0 || under.y < 0 || under.x >= width || under.y >= height) {
+        return float3(0, 0, 0);
+    }
+    // The highest floor at or below the point.
+    int level = -1;
+    float above = 0;
+    for (int l = levels - 1; l >= 0; --l) {
+        const float floorAt = litGroundMap[(l * height + under.y) * width + under.x].w;
+        if (floorAt > -1000 && floorAt <= lot.z + 0.05) {
+            level = l;
+            above = max(lot.z - floorAt, 0);
+            break;
+        }
+    }
+    if (level < 0) {
+        return float3(0, 0, 0);
+    }
+    float4 blocked;
+    const float3 walls = wallBounce(lot, n, level, width, height, blocked);
+    // Corners and contacts get less of it, as they see less of the floor and walls. Not on Sims, as
+    // ambient occlusion isn't (see main).
+    const float open = ambientOcclusion.y > 0.5 && simLighting < 0.5 ? occlusionTexture.Load(int3(pixel, 0)).x : 1;
+    const float close = 1 - smoothstep(0, kBounceReach, above);
+    if (facing * close <= 0) {
+        return walls * open * litGround[0].w;
+    }
+    // The spot of floor it faces, out along its facing as far as it stands above it but short of a
+    // wall, read between the four texels around it. Texels without floor count for nothing.
+    // At least a little way out, so a surface standing on a wall's line reads its own side's floor.
+    float2 reach = n.xy * clamp(above, 0.15, 1.0);
+    reach.x = clamp(reach.x, -blocked.y + 0.1, blocked.x - 0.1);
+    reach.y = clamp(reach.y, -blocked.w + 0.1, blocked.z - 0.1);
+    const float2 spot = lot.xy + reach;
+    const float2 at = spot * kLitPerTile - 0.5;
+    const int restAt = levels * width * height;
+    const int2 corner = int2(floor(at));
+    const float2 f = at - corner;
+    // The sun's part is taken away where Sims' and objects' shadows lie, tested at four points around
+    // the spot so it fades across a shadow's edge.
+    const float floorHeight = litGroundMap[(level * height + under.y) * width + under.x].w;
+    float sunLeft = 0;
+    [unroll] for (int s = 0; s < 4; ++s) {
+        const float2 p = spot + float2(s == 0 ? -0.35 : s == 1 ? 0.35 : 0, s == 2 ? -0.35 : s == 3 ? 0.35 : 0);
+        sunLeft += sunShadowAt(fromLot(float3(p, floorHeight)), litGround[1].x + level) ? 0 : 0.25;
+    }
+    // Only the floor of the spot's own room, so floor across a wall plays no part.
+    const int2 near = clamp(int2(floor(spot * kLitPerTile)), int2(0, 0), int2(width - 1, height - 1));
+    const float room = litGroundMap[restAt + (level * height + near.y) * width + near.x].a;
+    float3 sum = float3(0, 0, 0);
+    float weight = 0;
+    [unroll] for (int k = 0; k < 4; ++k) {
+        const int2 c = clamp(corner + int2(k & 1, k >> 1), int2(0, 0), int2(width - 1, height - 1));
+        const float4 texel = litGroundMap[(level * height + c.y) * width + c.x];
+        const float share = ((k & 1) ? f.x : 1 - f.x) * ((k >> 1) ? f.y : 1 - f.y);
+        if (texel.w > -1000 && abs(litGroundMap[restAt + (level * height + c.y) * width + c.x].a - room) < 0.5) {
+            // In a room, only how much it differs from the floors around it (see scene::LitGround::average).
+            const float4 average = litGroundMap[2 * restAt + (level * height + c.y) * width + c.x];
+            sum += (texel.rgb * sunLeft + litGroundMap[restAt + (level * height + c.y) * width + c.x].rgb * kRestSent - average.rgb * average.a) * share;
+            weight += share;
+        }
+    }
+    const float3 ground = weight > 1e-4 ? sum / weight * facing * close : float3(0, 0, 0);
+    return (ground + walls) * open * litGround[0].w;
+}
+
+// Bounce light at a point facing `normal`: the floors', walls' and objects' together.
+float3 groundBounce(float3 world, float3 normal, float2 pixel) {
+    float3 bounce = floorAndWallBounce(world, normal, pixel);
+    // The objects' part, traced for the view's pixels at a quarter of its size (bounce.frag).
+    if (ambientOcclusion.z > 0.5) {
+        const float4 view = occlusionTexture.Load(int3(pixel, 0));
+        const float open = ambientOcclusion.y > 0.5 && simLighting < 0.5 ? view.x : 1;
+        bounce += view.yzw * open * litGround[0].w;
+    }
+    return bounce;
+}
+
+#endif
 
 struct Input {
     float4 position : SV_Position;
@@ -251,6 +445,9 @@ struct Input {
     float3 reflection : TEXCOORD10;
     float3 specular : TEXCOORD11;
     float3 skirtSun : TEXCOORD12;
+#ifndef GL2
+    float4 skinWrap : TEXCOORD13;
+#endif
     bool front : SV_IsFrontFace;
 };
 
@@ -270,6 +467,40 @@ float3 normalMappedLight(Input input) {
 }
 
 #ifndef GL2
+// Not in the original game: how far past where the surface turns from a light its light reaches on
+// skin lit softly (the same as in object_light.hlsli), and the colour that extra light takes, warmed
+// as light that went through skin.
+static const float kSkinWrap = 0.5;
+static const float3 kSkinTint = float3(1.0, 0.45, 0.3);
+// An alien's, blue for the blue blood of the game's lore.
+static const float3 kAlienSkinTint = float3(0.25, 0.5, 1.0);
+// The most soft skin light adds, as a share of the light already there, so skin in shade keeps its
+// colour instead of turning red.
+static const float kSkinMostAdded = 0.35;
+
+// As skinBand in object_light.hlsli.
+float skinBand(float facing) {
+    const float t = 1 - saturate(facing * 2);
+    return t * t;
+}
+
+// The light the lights lit per pixel add to normalMappedLight's on skin lit softly, each wrapped
+// kSkinWrap further round. A light's vector is as long as how much of it gets there.
+float3 skinWrapPixelLight(Input input) {
+    const float3 n = normalMapped > 0.5 ? normalize(normalTexture.Sample(normalSampler, input.uv).xyz * 2 - 1) : float3(0, 0, 1);
+    const float3 vectors[3] = {input.lightVector0, input.lightVector1, input.lightVector2};
+    float3 sum = float3(0, 0, 0);
+    [unroll] for (int i = 0; i < 3; ++i) {
+        if (i < pixelLightCount - 0.5) {
+            const float d = dot(n, vectors[i]);
+            const float reach = length(vectors[i]);
+            const float band = skinBand(reach > 1e-4 ? d / reach : 0);
+            sum += (saturate((d + kSkinWrap * reach) / (1 + kSkinWrap)) - saturate(d)) * band * pixelLightColors[i].rgb;
+        }
+    }
+    return sum;
+}
+
 // How much of the sun reaches a point of a pool's floor or wall past what the pool shadow map holds,
 // 0 to 1: sixteen texels around it, each counted with the game's weight when its depth lies beyond
 // the point's (less `bias`).
@@ -340,6 +571,11 @@ float4 shade(Input input) {
         }
     }
     float4 texel = hasTexture > 0.5 ? baseTexture.Sample(baseSampler, input.uv) : float4(1, 1, 1, 1);
+    // Clothes composited over a Sim's skin keep in their alpha how much skin shows, and nothing else.
+    const float skin = skinLight.y > 0.5 ? texel.a : 1;
+    if (skinLight.y > 0.5) {
+        texel.a = 1;
+    }
     // As the game's lot terrain: the detail over the texture by the detail's alpha.
     if (terrainTexture.x > 0.5) {
         if (terrainTexture.y > 0.5) {
@@ -402,7 +638,13 @@ float4 shade(Input input) {
         if (lightMap.z > 0.5) {
             return float4(base * saturate(lit * lightMap.x) * shadow, albedo.a);
         }
-        return float4(saturate(base * lit * lightMap.x * bump) * shadow, albedo.a);
+        float3 wallLit = saturate(base * lit * lightMap.x * bump) * shadow;
+#ifndef GL2
+        // Bounce light is added past the light map's limit, so walls in full light show it too. It
+        // takes light away beside darker things, never past none.
+        wallLit = max(wallLit + base * groundBounce(input.world, input.front ? input.normal : -input.normal, input.position.xy), 0);
+#endif
+        return float4(wallLit, albedo.a);
     }
     if (unlit > 0.5) {
         return albedo;
@@ -417,7 +659,22 @@ float4 shade(Input input) {
         // alone, then the texture (the diffuse stands in for a missing one).
         if (simLighting > 0.5) {
             const float3 base = (hasTexture > 0.5 ? texel.rgb : color.rgb) * input.color;
-            return float4(base * (input.light.rgb * color.rgb * 0.8 + pixel * 0.8), albedo.a);
+            float3 lit = input.light.rgb * color.rgb * 0.8 + pixel * 0.8;
+#ifndef GL2
+            if (skinLight.x > 0.5) {
+                const float3 wrapped = input.skinWrap.rgb * color.rgb + (pixelLightCount > 0.5 ? skinWrapPixelLight(input) : float3(0, 0, 0));
+                const float3 tint = skinLight.z > 0.5 ? kAlienSkinTint : kSkinTint;
+                const float3 wanted = skin * input.skinWrap.w * tint * wrapped * 0.8;
+                const float3 most = lit * kSkinMostAdded;
+                // Eased toward its limits instead of cut off at them, since a cut draws a line across
+                // the face where it starts. It fades out as skin nears full light, so bright skin keeps
+                // its colour instead of turning orange.
+                const float3 added = wanted * most / max(wanted + most, 1e-4);
+                lit += added * (1 - smoothstep(0.6, 1.0, lit));
+            }
+            lit = max(lit + groundBounce(input.world, input.front ? input.normal : -input.normal, input.position.xy), 0);
+#endif
+            return float4(base * lit, albedo.a);
         }
         float3 light = input.light.rgb + pixel;
 #ifndef GL2
@@ -433,6 +690,7 @@ float4 shade(Input input) {
             }
             light = saturate(light - (1 - map.a) * input.skirtSun + map.rgb * skirtLamps[2].x);
         }
+        light = max(light + groundBounce(input.world, input.front ? input.normal : -input.normal, input.position.xy), 0);
 #endif
         return float4(albedo.rgb * light, albedo.a);
     }
@@ -491,7 +749,7 @@ float4 main(Input input) : SV_Target {
     // Not on Sims, who still darken what is around them. Their low-poly arms sit so close to their bodies
     // that those sides would read as fully enclosed, and turn black and speckled.
     if (ambientOcclusion.x > 0.5 && simLighting < 0.5) {
-        lit.rgb *= occlusionTexture.Load(int3(input.position.xy, 0));
+        lit.rgb *= occlusionTexture.Load(int3(input.position.xy, 0)).x;
     }
 #endif
     if (emissive.w > 0.5) {

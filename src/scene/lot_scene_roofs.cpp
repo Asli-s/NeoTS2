@@ -4,8 +4,62 @@
 #include "diag/log.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace ts2::scene::lotscene {
+
+namespace {
+
+// How pagodas (16 to 18) cover and meet other roofs is not known yet, so they are built apart.
+bool isPagoda(const RoofGrid& g) { return g.type >= 16 && g.type <= 18; }
+
+// A diagonal roof's shape for the walls: its surface, slab depth and the edges of its saved diamond
+// that are closed like a grid roof's gable ends.
+RoofShape diagonalShape(float eave, DiagonalRoof roof) {
+    RoofShape s;
+    s.eave = eave;
+    s.slope = 2 * roof.scale;
+    s.thickness = roof.z(0, 0, 0) - roof.z(0, 0, 2);
+    const auto& c = roof.walls;
+    auto line = [&](std::size_t a, std::size_t b) {
+        const float mx = (c[a][0] + c[b][0]) / 2, my = (c[a][1] + c[b][1]) / 2;
+        const float cx = (c[0][0] + c[2][0]) / 2, cy = (c[1][1] + c[3][1]) / 2;
+        s.gables.push_back({c[a], c[b], {mx - cx, my - cy}});
+    };
+    // Lines across the grid's i steps (at i = 0 and at its end) and across its j steps.
+    auto acrossI = [&] { line(1, 0); line(2, 3); };
+    auto acrossJ = [&] { line(1, 2); line(0, 3); };
+    switch (roof.shape()) {
+    case 10:
+    case 11:
+        // A gable closes the ends of its ridge.
+        roof.lengthwise ? acrossI() : acrossJ();
+        break;
+    case 13:
+        // A single slope closes its high side and the two sides along its fall.
+        if (roof.lengthwise) {
+            acrossI();
+            roof.upLeft ? line(0, 3) : line(1, 2);
+        } else {
+            acrossJ();
+            roof.upRight ? line(2, 3) : line(1, 0);
+        }
+        break;
+    case 14:
+        // A hipped shed closes its high side.
+        if (roof.nx < roof.ny) {
+            roof.upRight ? line(2, 3) : line(1, 0);
+        } else {
+            roof.upLeft ? line(0, 3) : line(1, 2);
+        }
+        break;
+    default: break;  // a hip slopes on every side
+    }
+    s.diagonal = std::move(roof);
+    return s;
+}
+
+}  // namespace
 
 // Roofs are shaped before the walls, as attic walls follow the slopes of the gable ends they close.
 void LotSceneBuilder::shapeRoofs() {
@@ -53,8 +107,14 @@ void LotSceneBuilder::shapeRoofs() {
         round.top = look.atlas >= 0 ? look.atlas : look.top;
         const auto* g = heights_.grid();
         const float lotWidth = g ? static_cast<float>(g->width - 1) : 1e9f, lotHeight = g ? static_cast<float>(g->height - 1) : 1e9f;
-        if (auto grid = RoofGrid::of(roof, eave)) {
+        if (auto grid = RoofGrid::of(roof, eave, &assets_.pagodaTuning())) {
             r.shape = gridShape(roof, eave, std::move(*grid));
+        } else if (auto diagonal = DiagonalRoof::of(roof, heights_.corner(eaveLevel, std::trunc(roof.x0), std::trunc(roof.y0)), assets_.pagodaTuning())) {
+            // A diagonal roof stands on the floor at its first corner's whole tile.
+            RoofLook diagonalLook = look;
+            diagonalLook.top = look.atlas >= 0 ? look.atlas : look.top;
+            addDiagonalRoof(r.surfaces, *diagonal, diagonalLook);
+            r.shape = diagonalShape(eave, std::move(*diagonal));
         } else if (addRoundRoof(r.surfaces, roof, eave, round, lotWidth, lotHeight)) {
             r.shape.eave = eave;
         } else if (roof.type == kGreenhouseRoof) {
@@ -96,7 +156,7 @@ void LotSceneBuilder::shapeRoofs() {
         };
         std::vector<const RoofGrid*> others;
         for (const auto* g : grids) {
-            if (g != &own && overlaps(*g) && roofWithinReach(own.level, g->level, lowestLevel)) {
+            if (g != &own && !isPagoda(*g) && !isPagoda(own) && overlaps(*g) && roofWithinReach(own.level, g->level, lowestLevel)) {
                 others.push_back(g);
             }
         }

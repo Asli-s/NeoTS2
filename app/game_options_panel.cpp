@@ -54,6 +54,9 @@ constexpr int kImposterRowTop = 18, kImposterRowStep = 16, kImposterRowWidth = 1
 const std::string kRealHousesKey = "lotRealHouses";
 const std::string kFadeDistanceKey = "neighborhoodPropFadeDistance";
 const std::string kHighImpostersKey = "lotHighImposters";
+// The View Distance's saved setting. Its last, 3, is Extra Large (36 tiles of ground around the lot).
+const std::string kViewDistanceKey = "optionLotSkirtSizeIncrease";
+const std::string kExtraLargeSetting = "3";
 
 const std::string kNotWorking = "Not working in NeoTS2 yet. The choice is saved, but changes nothing.";
 const std::string kButtonNotWorking = "Not working in NeoTS2 yet.";
@@ -149,7 +152,8 @@ void GameOptionsPanel::addImposterGroup() {
     }
     screen_.setTip(screen_.find(imposterGroup_, kHighRow), "Every lot's imposter is drawn again from the lot, four times sharper, while the neighborhood is open. "
                                                            "The pictures are kept in the NeoTS2Cache folder.");
-    screen_.setTip(screen_.find(imposterGroup_, kRealHousesRow), "The nearest neighbors around a lot are real houses instead of flat imposters, and nothing fades. It takes much more memory.");
+    screen_.setTip(screen_.find(imposterGroup_, kRealHousesRow), "The nearest neighbors around a lot are real houses instead of flat imposters, and nothing fades. "
+                                                                 "It takes much more memory. Only with the Extra Large View Distance.");
 }
 
 void GameOptionsPanel::chooseImposters(LotImposters kind) {
@@ -163,6 +167,15 @@ void GameOptionsPanel::chooseImposters(LotImposters kind) {
                                                   {kHighImpostersKey, flag(kind == LotImposters::High)}})) {
         ts2::diag::warnOnce("game options: Lot Imposters could not be saved");
     }
+}
+
+bool GameOptionsPanel::realHousesAllowed() const {
+    const auto it = saved_.find(kViewDistanceKey);
+    return it != saved_.end() && it->second == kExtraLargeSetting;
+}
+
+GameOptionsPanel::LotImposters GameOptionsPanel::shownImposters() const {
+    return imposters_ == LotImposters::RealHouses && !realHousesAllowed() ? LotImposters::High : imposters_;
 }
 
 void GameOptionsPanel::showFreeWill() {
@@ -216,7 +229,7 @@ void GameOptionsPanel::showChoices() {
             }
         }
         // Real houses are drawn whole, so the Fade Distance is off and greyed while they are chosen.
-        const bool greyed = g.control.key == kFadeDistanceKey && imposters_ == LotImposters::RealHouses;
+        const bool greyed = g.control.key == kFadeDistanceKey && shownImposters() == LotImposters::RealHouses;
         for (std::size_t button = 1; button <= g.control.values.size(); ++button) {
             const int w = screen_.find(g.window, static_cast<std::uint32_t>(button));
             screen_.setChecked(w, chosen == button);
@@ -224,9 +237,12 @@ void GameOptionsPanel::showChoices() {
         }
     }
     if (panel_ >= 0 && imposterGroup_ >= 0) {
-        screen_.setChecked(screen_.find(imposterGroup_, kOriginalRow), imposters_ == LotImposters::Original);
-        screen_.setChecked(screen_.find(imposterGroup_, kHighRow), imposters_ == LotImposters::High);
-        screen_.setChecked(screen_.find(imposterGroup_, kRealHousesRow), imposters_ == LotImposters::RealHouses);
+        const LotImposters shown = shownImposters();
+        screen_.setChecked(screen_.find(imposterGroup_, kOriginalRow), shown == LotImposters::Original);
+        screen_.setChecked(screen_.find(imposterGroup_, kHighRow), shown == LotImposters::High);
+        const int realHouses = screen_.find(imposterGroup_, kRealHousesRow);
+        screen_.setChecked(realHouses, shown == LotImposters::RealHouses);
+        screen_.setEnabled(realHouses, realHousesAllowed());
     }
 }
 
@@ -241,7 +257,7 @@ bool GameOptionsPanel::clicked(int window) {
     }
     if (imposterGroup_ >= 0 && screen_.parent(window) == imposterGroup_) {
         const std::uint32_t row = screen_.id(window);
-        if (row == kOriginalRow || row == kHighRow || row == kRealHousesRow) {
+        if (row == kOriginalRow || row == kHighRow || (row == kRealHousesRow && realHousesAllowed())) {
             chooseImposters(row == kRealHousesRow ? LotImposters::RealHouses : row == kHighRow ? LotImposters::High : LotImposters::Original);
             showChoices();
         }
@@ -310,8 +326,8 @@ GameOptionsPanel::LotView GameOptionsPanel::lotView() const {
     }
     out.neighbors = prop("EnableLotImpostersInLot", "enableLotImpostersInLot").value_or("true") != "false";
     out.decorations = prop("EnableNeighborhoodOccupantsInLot", "enableNeighborhoodOccupantsInLot").value_or("true") != "false";
-    out.realHouses = imposters_ == LotImposters::RealHouses && out.neighbors;
-    out.highImposters = imposters_ == LotImposters::High;
+    out.realHouses = shownImposters() == LotImposters::RealHouses && out.neighbors;
+    out.highImposters = shownImposters() == LotImposters::High;
     // Saved as the distance itself. Without one, the game starts from 50.
     for (const auto* values : {&saved_, &defaults_}) {
         if (const auto it = values->find("neighborhoodPropFadeDistance"); it != values->end()) {

@@ -69,6 +69,10 @@ private:
     void addImposterGroup();
     enum class LotImposters : std::uint8_t { Original, High, RealHouses };
     void chooseImposters(LotImposters kind);
+    // Real houses only go with the View Distance's Extra Large. Below it a saved Real Houses shows
+    // and draws as High, and comes back with Extra Large.
+    bool realHousesAllowed() const;
+    LotImposters shownImposters() const;
 
     ts2::ui::Screen& screen_;
     OptionsMenu& menu_;

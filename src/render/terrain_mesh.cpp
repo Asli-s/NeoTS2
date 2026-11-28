@@ -97,17 +97,4 @@ ImposterMesh imposterParts(const scene::PaintedTerrain& t) {
     return m;
 }
 
-IndexedMesh boundaryCurtain(const scene::Scene::BoundaryClip& b) {
-    IndexedMesh m;
-    const float corners[4][2] = {{b.x0, b.y0}, {b.x1, b.y0}, {b.x1, b.y1}, {b.x0, b.y1}};
-    for (int i = 0; i < 4; ++i) {
-        const auto& p = corners[i];
-        const auto& q = corners[(i + 1) % 4];
-        const auto base = static_cast<std::uint32_t>(m.vertices.size() / kCurtainFloats);
-        m.vertices.insert(m.vertices.end(), {p[0], p[1], b.bottom, q[0], q[1], b.bottom, q[0], q[1], b.top, p[0], p[1], b.top});
-        m.indices.insert(m.indices.end(), {base, base + 3, base + 2, base, base + 2, base + 1});
-    }
-    return m;
-}
-
 } // namespace ts2::render

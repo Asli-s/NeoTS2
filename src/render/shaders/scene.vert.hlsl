@@ -38,6 +38,9 @@ Output main(Input input) {
     output.color = input.color;
     output.light = gameLight(output.normal, world.xyz);
     output.skirtSun = skirtSunLight(output.normal, world.xyz);
+#ifndef GL2
+    output.skinWrap = float4(0, 0, 0, 0);
+#endif
     output.reflection = reflectedView(output.normal, world.xyz);
     output.specular = gameSpecular(output.normal, output.reflection, output.light.w);
     output.lightUv = input.lightUv;

@@ -273,7 +273,7 @@ public:
     // uploaded with it. Nothing happens without an uploaded sky or when the faces are not six squares
     // of one size.
     virtual void setNeighborhoodSky(const std::vector<scene::Image>& faces) = 0;
-    // Uploads the scene's lot imposters and boundary curtain again, in place of the uploaded ones:
+    // Uploads the scene's lot imposters again, in place of the uploaded ones:
     // lot view's surroundings at another View Distance.
     virtual void setSurroundings(const scene::Scene& scene) = 0;
     // Imposter textures uploaded ahead (see prepareImposterTextures).
@@ -361,6 +361,9 @@ public:
     // Whether floors and walls are bump-mapped too (the game's floorAndWallNormalMapping, on at its
     // High Lighting Quality). It also needs bump mapping. On by default.
     virtual void setFloorAndWallNormalMapping(bool on) = 0;
+    // Not in the original game: Sims' skin lit softly, its light reaching a little past where the
+    // surface turns from the light, warmed as light through skin is. Off by default.
+    virtual void setSoftSkinLight(bool on) = 0;
     // The Sims' projected shadows drawn from the next frame on (the game's, with its Shadows option
     // at High). None by default.
     virtual void setShadows(Shadows shadows) = 0;

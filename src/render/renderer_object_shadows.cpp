@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace ts2::render {
@@ -45,6 +46,133 @@ void SdlGpuRenderer::updateObjectShadows(const Frame& f) {
     if (objectLayout_) {
         drawObjectPictures(f, *objectLayout_);
     }
+}
+
+namespace {
+
+// A new storage buffer in `buffer` (the old one released) holding `size` bytes of `data`, made a
+// whole number of four-float rows as the shaders read it. Whether it was made and filled.
+bool uploadStorage(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, SDL_GPUBuffer*& buffer, const void* data, Uint32 size) {
+    if (buffer) {
+        SDL_ReleaseGPUBuffer(device, buffer);
+    }
+    SDL_GPUBufferCreateInfo info{};
+    info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    info.size = (size + 15) / 16 * 16;
+    buffer = SDL_CreateGPUBuffer(device, &info);
+    if (buffer == nullptr) {
+        return false;
+    }
+    UploadPass pass(device, cmd);
+    const SDL_GPUTransferBufferLocation at = pass.stage(data, size);
+    if (at.transfer_buffer == nullptr) {
+        pass.end();
+        return false;
+    }
+    SDL_GPUBufferRegion to{};
+    to.buffer = buffer;
+    to.size = size;
+    SDL_UploadToGPUBuffer(pass.copy(), &at, &to, false);
+    pass.end();
+    return true;
+}
+
+} // namespace
+
+// The lot's lit ground sent to its buffer when it changed, and the objects' grid to its own when
+// that did. Off (no levels) until they are there.
+void SdlGpuRenderer::updateLitGround(const Frame& f) {
+    if (shadows_.litGround != litGroundSent_) {
+        std::fill(litGroundArea_.begin(), litGroundArea_.begin() + 20, 0.0f);
+        litGroundSent_ = shadows_.litGround;
+        const auto& lit = litGroundSent_;
+        const std::size_t wallTexels = lit ? static_cast<std::size_t>(lit->width / scene::LitGround::kPerTile + 1) *
+                                                 static_cast<std::size_t>(lit->height / scene::LitGround::kPerTile + 1) * 2 *
+                                                 static_cast<std::size_t>(std::max(lit->levels, 0)) * scene::LitGround::kWallTexels
+                                           : 0;
+        if (lit && lit->levels > 0 && !lit->texels.empty() && lit->rest.size() == lit->texels.size() && lit->average.size() == lit->texels.size() &&
+            lit->texels.size() == static_cast<std::size_t>(lit->width) * static_cast<std::size_t>(lit->height) * static_cast<std::size_t>(lit->levels) &&
+            (lit->walls.empty() || lit->walls.size() == wallTexels)) {
+            // The sun's part, the rest, their average, then the walls.
+            std::vector<std::array<float, 4>> all(lit->texels);
+            all.insert(all.end(), lit->rest.begin(), lit->rest.end());
+            all.insert(all.end(), lit->average.begin(), lit->average.end());
+            all.insert(all.end(), lit->walls.begin(), lit->walls.end());
+            if (uploadStorage(device_, f.cmd, litGroundBuffer_, all.data(), static_cast<Uint32>(all.size() * sizeof(all[0])))) {
+                std::copy(lit->toLot.begin(), lit->toLot.end(), litGroundArea_.begin());
+                litGroundArea_[12] = static_cast<float>(lit->width);
+                litGroundArea_[13] = static_cast<float>(lit->height);
+                litGroundArea_[14] = static_cast<float>(lit->levels);
+                litGroundArea_[15] = lit->strength;
+                litGroundArea_[16] = static_cast<float>(shadows_.groundLevel);
+                litGroundArea_[17] = lit->walls.empty() ? 0.0f : 1.0f;
+            }
+        }
+    }
+    const auto grid = litGroundSent_ && litGroundArea_[14] > 0 ? litGroundSent_->grid : nullptr;
+    if (grid == gridSent_) {
+        return;
+    }
+    std::fill(litGroundArea_.begin() + 20, litGroundArea_.end(), 0.0f);
+    gridSent_ = grid;
+    if (!grid) {
+        return;
+    }
+    // The grid, when its levels hold the values they should.
+    const auto& g = *grid;
+    std::size_t values = 0;
+    for (int level = 0, nx = g.nx, ny = g.ny, nz = g.nz; level < g.levels; ++level, nx = (nx + 1) / 2, ny = (ny + 1) / 2, nz = (nz + 1) / 2) {
+        values += static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny) * static_cast<std::size_t>(nz) * 6;
+    }
+    if (g.levels <= 0 || g.nx <= 0 || g.ny <= 0 || g.nz <= 0 || g.cells.size() != values ||
+        !uploadStorage(device_, f.cmd, gridBuffer_, g.cells.data(), static_cast<Uint32>(values * sizeof(std::uint32_t)))) {
+        return;
+    }
+    litGroundArea_[20] = g.origin[0];
+    litGroundArea_[21] = g.origin[1];
+    litGroundArea_[22] = g.origin[2];
+    litGroundArea_[23] = g.cell;
+    litGroundArea_[24] = static_cast<float>(g.nx);
+    litGroundArea_[25] = static_cast<float>(g.ny);
+    litGroundArea_[26] = static_cast<float>(g.nz);
+    litGroundArea_[27] = static_cast<float>(g.levels);
+}
+
+void SdlGpuRenderer::updateSimBalls(const Frame& f) {
+    // The buffer holds the most balls simBalls gives, three rows each.
+    constexpr std::size_t kMostRows = 512 * 3;
+    const auto& balls = shadows_.simBalls;
+    if (balls == simBallsSent_) {
+        return;
+    }
+    simBallsSent_ = balls;
+    simBallCount_ = 0;
+    const std::size_t rows = std::min(balls.size() / 3 * 3, kMostRows);
+    if (rows == 0) {
+        return;
+    }
+    if (simBallBuffer_ == nullptr) {
+        SDL_GPUBufferCreateInfo info{};
+        info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+        info.size = static_cast<Uint32>(kMostRows * sizeof(balls[0]));
+        simBallBuffer_ = SDL_CreateGPUBuffer(device_, &info);
+        if (simBallBuffer_ == nullptr) {
+            return;
+        }
+    }
+    const auto bytes = static_cast<Uint32>(rows * sizeof(balls[0]));
+    void* mapped = mapStream(device_, simBallUpload_, bytes);
+    if (mapped == nullptr) {
+        return;
+    }
+    std::memcpy(mapped, balls.data(), bytes);
+    SDL_UnmapGPUTransferBuffer(device_, simBallUpload_.buffer);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(f.cmd);
+    SDL_GPUTransferBufferLocation from{simBallUpload_.buffer, 0};
+    SDL_GPUBufferRegion to{simBallBuffer_, 0, bytes};
+    SDL_UploadToGPUBuffer(copy, &from, &to, true);
+    SDL_EndGPUCopyPass(copy);
+    simBallCount_ = static_cast<int>(rows / 3);
 }
 
 // Each picture: the model drawn flat into the scratch picture, then blurred into its tile.

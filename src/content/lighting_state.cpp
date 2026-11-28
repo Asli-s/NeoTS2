@@ -72,7 +72,8 @@ StateTime stateTime(const std::string& state) {
 }
 
 std::string lotSkybox(StateTime time) {
-    return time == StateTime::Night ? "skymap-generic-night-envcube" : "skymap-generic-day-highres-envcube";
+    // The morning plays the sky effects' night group, as the night does.
+    return time == StateTime::Night || time == StateTime::Morning ? "skymap-generic-night-envcube" : "skymap-generic-day-highres-envcube";
 }
 
 std::string lotLightingState(const Lighting& lighting, int timeOfDay, const LightingConditions& c) {

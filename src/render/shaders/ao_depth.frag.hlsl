@@ -53,7 +53,7 @@ struct Input {
     float3 specular : TEXCOORD11;
 };
 
-// The drawn normal, as ao_solid.frag gives it.
+// The drawn normal, as ao_solid.frag gives it, its alpha two thirds on a Sim (see bounce.frag).
 float4 main(Input input) : SV_Target {
     const float2 uv = input.uv * uvTile.xy + uvTile.zw;
     if (wallMask.x > 0.5 && maskTexture.Sample(maskSampler, float2(wallMask.y > 0.5 ? 1 - uv.x : uv.x, uv.y)).a < 0.5) {
@@ -66,5 +66,5 @@ float4 main(Input input) : SV_Target {
         }
     }
     const float length2 = dot(input.normal, input.normal);
-    return length2 > 1e-12 ? float4(input.normal * rsqrt(length2) * 0.5 + 0.5, 1) : float4(0, 0, 0, 0);
+    return length2 > 1e-12 ? float4(input.normal * rsqrt(length2) * 0.5 + 0.5, simLighting > 0.5 ? 2.0 / 3 : 1) : float4(0, 0, 0, 0);
 }

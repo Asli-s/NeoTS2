@@ -575,12 +575,16 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     // The shadows' data stays with the command buffer for every scene draw after it.
     if (f.extras) {
         updateObjectShadows(f);
+        updateLitGround(f);
+        updateSimBalls(f);
     }
     ShadowUniforms shadows = FramePlan::shadowUniforms(*this, f.extras ? drawShadows(f) : 0);
     if (f.extras) {
         std::copy(objectGridArea_.begin(), objectGridArea_.end(), shadows.objectGrid);
         std::copy(objectFloorsArea_.begin(), objectFloorsArea_.begin() + 12, &shadows.objectFloorsToLot[0][0]);
         std::copy(objectFloorsArea_.begin() + 12, objectFloorsArea_.end(), shadows.objectFloors);
+        std::copy(litGroundArea_.begin(), litGroundArea_.begin() + 12, &shadows.litGroundToLot[0][0]);
+        std::copy(litGroundArea_.begin() + 12, litGroundArea_.end(), &shadows.litGround[0][0]);
     }
     if (gpu_ && gpu_->terrainVertices) {
         std::copy(gpu_->underwater.begin(), gpu_->underwater.end(), shadows.underwater);
@@ -671,6 +675,11 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
         drawMirrorImages(f, {opaque, layers});
     }
 
+    // Bounce light is darkened in corners even with the Ambient Occlusion option off.
+    if (f.extras && bounceOcclusion_ != (occlusionStrength_ <= 0 && shadows_.litGround != nullptr)) {
+        bounceOcclusion_ = !bounceOcclusion_;
+        syncOcclusionPipelines();
+    }
     const bool occluded = f.extras && occlusionReady(width, height);
     // The opaque surfaces' uniforms are made once for both passes when occlusion draws them too.
     thread_local std::vector<DrawUniforms> opaqueUniforms;
@@ -683,6 +692,10 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
         }
         drawOcclusion(f, opaque, opaqueUniforms);
         occlusionBound_ = occlusion_.blurred;
+        if (drawObjectBounce(f)) {
+            occlusionBound_ = occlusion_.bounceView;
+            shadows.ambientOcclusion[2] = 1;
+        }
         // With one sample the main view starts from occlusion's depth. That needs every opaque surface
         // to leave the same pixels there as in the main view, which the water surfaces drawn their own
         // way and the ground cut away under neighbors' real houses don't.
@@ -690,7 +703,7 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
                     std::none_of(opaque.begin(), opaque.end(), [](const Draw& d) {
                         return d.material && (d.material->pondWater || d.material->poolSurface || d.material->skirtSea);
                     });
-        shadows.ambientOcclusion[0] = 1;
+        shadows.ambientOcclusion[occlusionStrength_ > 0 ? 0 : 1] = 1;
         SDL_PushGPUFragmentUniformData(cmd, 1, &shadows, sizeof(shadows));
     }
 
@@ -716,9 +729,6 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     if (f.extras && sky != nullptr && camera.orthographic[1] <= camera.orthographic[0]) {
         drawSky(f, f.pass, sky, skyCamera(f, 1));
     }
-    if (f.extras && gpu_->clipVertices != nullptr) {
-        drawBoundary(f);
-    }
 
     drawList(f, opaque, 0, opaqueUniforms, overDepth);
     if (f.extras && gpu_->terrainVertices) {
@@ -733,7 +743,7 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     drawList(f, layers, 1);
     // What is blended over the surfaces wasn't in the occlusion's depth pass.
     if (occluded) {
-        shadows.ambientOcclusion[0] = 0;
+        shadows.ambientOcclusion[0] = shadows.ambientOcclusion[1] = shadows.ambientOcclusion[2] = 0;
         SDL_PushGPUFragmentUniformData(cmd, 1, &shadows, sizeof(shadows));
     }
     if (f.water && !hoodSea) {
@@ -1155,17 +1165,6 @@ void SdlGpuRenderer::drawSky(const Frame& f, SDL_GPURenderPass* on, SDL_GPUTextu
     SDL_DrawGPUPrimitives(on, 3, 1, 0, 0);
 }
 
-// The boundary curtain, into depth only: nothing beyond it shows from inside.
-void SdlGpuRenderer::drawBoundary(const Frame& f) {
-    SDL_BindGPUGraphicsPipeline(f.pass, drawing_->clip);
-    SDL_PushGPUVertexUniformData(f.cmd, 0, f.viewProjection.m.data(), 16 * sizeof(float));
-    SDL_GPUBufferBinding vertices{gpu_->clipVertices, 0};
-    SDL_BindGPUVertexBuffers(f.pass, 0, &vertices, 1);
-    SDL_GPUBufferBinding indices{gpu_->clipIndices, 0};
-    SDL_BindGPUIndexBuffer(f.pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-    SDL_DrawGPUIndexedPrimitives(f.pass, 24, 1, 0, 0, 0);
-}
-
 void SdlGpuRenderer::drawTerrain(const Frame& f, SDL_GPURenderPass* on, const Mat4& viewProjection, bool reflected) {
     SDL_BindGPUGraphicsPipeline(on, drawing_->terrain);
     SDL_PushGPUVertexUniformData(f.cmd, 0, viewProjection.m.data(), 16 * sizeof(float));
@@ -1247,13 +1246,15 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
             continue;
         }
         const bool skinned = d.primitive->skinned;
-        const int kind = overDepth                             ? kOpaqueOverDepth
+        const int kind = m && m->wireframe                     ? (m->wireframeBehind ? kWireframeBehind : kWireframe)
+                         : m && m->overSurface && blend          ? kOverSurface
+                         : overDepth                             ? kOpaqueOverDepth
                          : d.instance->refusedLook && blend      ? 2
                          : !blend || !m                          ? blend
                          : m->alpha == scene::AlphaMode::Add ? 2
                          : m->alpha == scene::AlphaMode::Sum ? 3
                          : m->alpha == scene::AlphaMode::Brighten ? kBrighten
-                         : m->blendedHair                    ? 4
+                         : m->blendedHair || m->blendWritesDepth ? 4
                                                              : blend;
         const auto& set = f.depthClip ? (skinned ? clippedSkinnedPipelines_ : clippedPipelines_) : (skinned ? drawing_->skinnedScene : drawing_->scene);
         SDL_GPUGraphicsPipeline* pipeline = set[m && m->doubleSided ? 1 : 0][kind];
@@ -1299,9 +1300,9 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
         };
         if (!std::equal(samplers.begin(), samplers.end(), boundSamplers.begin(), same)) {
             SDL_BindGPUFragmentSamplers(f.pass, 0, samplers.data(), static_cast<Uint32>(samplers.size()));
-            // The sea's depth map, or a stand-in the shader leaves unread.
-            SDL_GPUBuffer* const seaDepth = gpu_ && gpu_->seaDepth ? gpu_->seaDepth : noMorphs_;
-            SDL_BindGPUFragmentStorageBuffers(f.pass, 0, &seaDepth, 1);
+            // The sea's depth map and the lot's lit ground, or stand-ins the shader leaves unread.
+            SDL_GPUBuffer* const storage[2] = {gpu_ && gpu_->seaDepth ? gpu_->seaDepth : noMorphs_, litGroundBuffer_ ? litGroundBuffer_ : noMorphs_};
+            SDL_BindGPUFragmentStorageBuffers(f.pass, 0, storage, 2);
             boundSamplers = samplers;
         }
         // A skinned primitive's two vertex streams start where its own part of each buffer does. The
@@ -1316,9 +1317,8 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
             const SDL_GPUBufferBinding vertices{buffers.vertices, 0};
             SDL_BindGPUVertexBuffers(f.pass, 0, &vertices, 1);
         }
-        // A refused object's shape-coloured surfaces first write their depth alone, as the game draws
-        // them, so the added colour lands only on the nearest of them.
-        if (kind == 2 && d.instance->refusedLook && (!m || m->takesShapeColor)) {
+        // Shape-coloured surfaces may first write their depth alone (see FramePlan::writesDepthFirst).
+        if (blend == 1 && FramePlan::writesDepthFirst(d)) {
             SDL_BindGPUGraphicsPipeline(f.pass, set[m && m->doubleSided ? 1 : 0][kDepthOnly]);
             SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, skinned ? 0 : static_cast<Sint32>(p.firstVertex), 0);
             SDL_BindGPUGraphicsPipeline(f.pass, pipeline);

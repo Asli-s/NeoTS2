@@ -60,6 +60,7 @@ public:
     void setLotTime(double seconds) override { lotTime_ = seconds; }
     void setBumpMapping(bool on) override { bumpMapping_ = on; }
     void setFloorAndWallNormalMapping(bool on) override { floorAndWallNormalMapping_ = on; }
+    void setSoftSkinLight(bool on) override { softSkinLight_ = on; }
     void setShadows(Shadows shadows) override {
         shadows_ = std::move(shadows);
         if (!shadowOptions_.sims) {
@@ -145,6 +146,7 @@ protected:
     double lotTime_ = 0;
     bool bumpMapping_ = true;
     bool floorAndWallNormalMapping_ = true;
+    bool softSkinLight_ = false;
     std::uint32_t highlightObject_ = 0;
     float highlightAmbient_ = 0;
     std::optional<TileHighlight> tileHighlight_;
