@@ -2,9 +2,12 @@
 
 #include "formats/dbpf.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "sim/character_models.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -79,5 +82,18 @@ struct OutfitLook {
 // as the game's saves keep it. Throws std::runtime_error when the file has no age data or it
 // can't be read.
 std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> characterFile, const OutfitLook& look);
+
+// A character file with the Sim's face built anew for `face`, as the game's save writes it after a
+// makeup change. Every part property set, model, shape, geometry node, material, texture, resource
+// list and portrait goes, except the age data, the parts of the Sim's age and what they lead to.
+// Meshes stay. The face's material gets a new name (faceMaterialName, counted on from `counter` past
+// `takenMaterials`, keys as instance high << 32 | instance) and is rewritten (rewriteFaceMaterial),
+// and its shape draws it. Throws std::runtime_error when the file can't be read, holds records whose
+// rebuild is not known yet, or keeps its age's parts past its first ones, as moving them isn't known.
+std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFile, const FaceOverlays& face, std::uint32_t counter,
+                                      const std::set<std::uint64_t>& takenMaterials);
+
+// The keys of the materials in a folder's character files, in their own group.
+std::set<std::uint64_t> characterMaterials(const std::filesystem::path& folder);
 
 } // namespace ts2::sim

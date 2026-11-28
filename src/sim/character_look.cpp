@@ -1,15 +1,21 @@
 #include "sim/character_look.hpp"
 
+#include "diag/log.hpp"
 #include "formats/hash.hpp"
 #include "formats/propset.hpp"
+#include "formats/rcol.hpp"
 #include "formats/reference_list.hpp"
+#include "formats/scenegraph.hpp"
 #include "parse_float.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cctype>
+#include <cstdlib>
 #include <optional>
+#include <unordered_map>
+#include <unordered_set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -93,6 +99,39 @@ namespace {
 bool isListProperty(const std::string& name) {
     return name.size() > 2 && (name.starts_with("ls") || name.starts_with("lk") || name.starts_with("le")) &&
            std::isdigit(static_cast<unsigned char>(name[2]));
+}
+
+// Takes the resources `drop` names out of a package image, the compression directory keeping its
+// place among the entries and the data that stay.
+template <typename Drop>
+void removeResources(dbpf::PackageImage& package, const Drop& drop) {
+    std::vector<std::size_t> renumber(package.resources.size());
+    std::vector<dbpf::StoredResource> remaining;
+    std::size_t indexPosition = package.directoryIndexPosition;
+    for (std::size_t i = 0; i < package.resources.size(); ++i) {
+        const bool dropped = drop(package.resources[i].key);
+        renumber[i] = dropped ? SIZE_MAX : remaining.size();
+        if (!dropped) {
+            remaining.push_back(std::move(package.resources[i]));
+        } else if (i < package.directoryIndexPosition) {
+            --indexPosition;
+        }
+    }
+    package.resources = std::move(remaining);
+    package.directoryIndexPosition = indexPosition;
+    std::vector<std::size_t> order;
+    std::size_t dataPosition = package.directoryDataPosition;
+    for (std::size_t at = 0; at < package.dataOrder.size(); ++at) {
+        const std::size_t i = package.dataOrder[at];
+        if (i < renumber.size() && renumber[i] != SIZE_MAX) {
+            order.push_back(renumber[i]);
+        } else if (at < package.directoryDataPosition) {
+            --dataPosition;
+        }
+    }
+    package.dataOrder = std::move(order);
+    package.directoryDataPosition = dataPosition;
+    std::erase_if(package.directoryOrder, drop);
 }
 
 // std::find over 16-byte keys stops newer Visual Studio libraries from compiling, so keys are
@@ -224,34 +263,207 @@ std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> charac
     const auto stale = [&](const dbpf::ResourceKey& key) {
         return age != 0 && key.type == kPortraitType && key.group == kOwnGroup && key.instanceHigh == 0 && (key.instance == age || key.instance == age << 8);
     };
-    // The compression directory keeps its place among the entries and the data that stay.
-    std::vector<std::size_t> renumber(package.resources.size());
-    std::vector<dbpf::StoredResource> remaining;
-    std::size_t indexPosition = package.directoryIndexPosition;
-    for (std::size_t i = 0; i < package.resources.size(); ++i) {
-        renumber[i] = stale(package.resources[i].key) ? SIZE_MAX : remaining.size();
-        if (!stale(package.resources[i].key)) {
-            remaining.push_back(std::move(package.resources[i]));
-        } else if (i < package.directoryIndexPosition) {
-            --indexPosition;
-        }
-    }
-    package.resources = std::move(remaining);
-    package.directoryIndexPosition = indexPosition;
-    std::vector<std::size_t> order;
-    std::size_t dataPosition = package.directoryDataPosition;
-    for (std::size_t at = 0; at < package.dataOrder.size(); ++at) {
-        const std::size_t i = package.dataOrder[at];
-        if (i < renumber.size() && renumber[i] != SIZE_MAX) {
-            order.push_back(renumber[i]);
-        } else if (at < package.directoryDataPosition) {
-            --dataPosition;
-        }
-    }
-    package.dataOrder = std::move(order);
-    package.directoryDataPosition = dataPosition;
-    std::erase_if(package.directoryOrder, stale);
+    removeResources(package, stale);
     return dbpf::writeImage(package);
+}
+
+namespace {
+
+// The record types the game deletes from a Sim's character file when it builds its face anew: part
+// property sets, age data, models, shapes, geometry nodes, materials, textures, resource lists,
+// portraits and two kinds not known yet. Meshes (GMDC) are not among them and stay.
+constexpr std::uint32_t kShapeType = 0xFC6EB1F7, kNodeType = 0x7BA3838C, kMaterialType = 0x49596978, kTextureType = 0x1C4A276C,
+                        kPortraitType = 0x856DDBAC, kUnknownA = 0xFC700D40, kUnknownB = 0x65245517;
+constexpr std::array<std::uint32_t, 11> kRebuiltTypes{kPartType, kAgeDataType, kModelType, kUnknownA, kNodeType, kShapeType,
+                                                     kUnknownB, kMaterialType, kTextureType, kResourceListType, kPortraitType};
+
+using KeySet = std::unordered_set<dbpf::ResourceKey, dbpf::ResourceKeyHash>;
+
+// The key of a name in the file's own group, its "#0x<group>!" left out.
+dbpf::ResourceKey ownKey(std::uint32_t type, std::string_view name) {
+    if (name.starts_with('#')) {
+        if (const std::size_t bang = name.find('!'); bang != std::string_view::npos) {
+            name.remove_prefix(bang + 1);
+        }
+    }
+    const hash::ScenegraphKey key = hash::scenegraphKey(name);
+    return {type, kOwnGroup, key.instance, key.instanceHigh};
+}
+
+std::string lowered(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+} // namespace
+
+std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFile, const FaceOverlays& face, std::uint32_t counter,
+                                      const std::set<std::uint64_t>& takenMaterials) {
+    constexpr dbpf::ResourceKey kAgeData{kAgeDataType, kOwnGroup, 1, 0};
+    dbpf::PackageImage package = dbpf::readImage(characterFile);
+    dbpf::Package reader(characterFile);
+    std::unordered_map<dbpf::ResourceKey, std::vector<std::uint8_t>, dbpf::ResourceKeyHash> bodies;
+    for (const auto& entry : reader.entries()) {
+        if (entry.key.type == kUnknownA || entry.key.type == kUnknownB) {
+            throw std::runtime_error("the character file holds records whose rebuild is not known yet");
+        }
+        if (std::find(kRebuiltTypes.begin(), kRebuiltTypes.end(), entry.key.type) != kRebuiltTypes.end()) {
+            bodies[entry.key] = reader.read(entry);
+        }
+    }
+    const auto body = [&](const dbpf::ResourceKey& key) -> const std::vector<std::uint8_t>* {
+        const auto it = bodies.find(key);
+        return it != bodies.end() ? &it->second : nullptr;
+    };
+    const auto* aged = body(kAgeData);
+    if (aged == nullptr) {
+        throw std::runtime_error("the character file has no age data");
+    }
+    const std::uint32_t age = propset::number(propset::parse(*aged), "age");
+    // The parts of the Sim's age stay (its face and the mesh overlays it wears). The game writes them
+    // again from the first instance on, so parts that aren't already first would move, which isn't
+    // done yet.
+    std::vector<std::uint32_t> kept;
+    for (const auto& [key, bytes] : bodies) {
+        if (key.type == kPartType && key.group == kOwnGroup && propset::number(propset::parse(bytes), "age") == age) {
+            kept.push_back(key.instance);
+        }
+    }
+    std::sort(kept.begin(), kept.end());
+    if (kept.empty()) {
+        throw std::runtime_error("the character file has no face part of the Sim's age");
+    }
+    for (std::size_t i = 0; i < kept.size(); ++i) {
+        if (kept[i] != i + 1) {
+            throw std::runtime_error("the character file's face parts of the Sim's age aren't its first ones");
+        }
+    }
+    // What the kept parts lead to stays too: their resource lists' models, the models' shapes, the
+    // shapes' geometry nodes and materials, and the materials' textures the file holds.
+    KeySet keep{kAgeData};
+    std::optional<dbpf::ResourceKey> faceShape;
+    std::string faceMaterial;
+    for (const std::uint32_t instance : kept) {
+        keep.insert({kPartType, kOwnGroup, instance, 0});
+        const dbpf::ResourceKey listKey{kResourceListType, kOwnGroup, instance, 0};
+        keep.insert(listKey);
+        const auto* list = body(listKey);
+        for (const auto& model : list ? reflist::parse(*list) : std::vector<scenegraph::Link>{}) {
+            const dbpf::ResourceKey modelKey{model.type, model.group, model.instance, model.instanceHigh};
+            const auto* modelBody = model.type == kModelType ? body(modelKey) : nullptr;
+            if (modelBody == nullptr) {
+                continue;
+            }
+            keep.insert(modelKey);
+            for (const auto& link : scenegraph::parseContainer(*modelBody).links) {
+                const dbpf::ResourceKey shapeKey{link.type, link.group, link.instance, link.instanceHigh};
+                const auto* shapeBody = link.type == kShapeType ? body(shapeKey) : nullptr;
+                if (shapeBody == nullptr) {
+                    continue;
+                }
+                keep.insert(shapeKey);
+                const scenegraph::Shape shape = scenegraph::parseShape(*shapeBody);
+                for (const auto& node : shape.geometryNodes) {
+                    if (!node.empty()) {
+                        keep.insert(ownKey(kNodeType, node));
+                    }
+                }
+                for (const auto& part : shape.parts) {
+                    const dbpf::ResourceKey materialKey = ownKey(kMaterialType, part.material + "_txmt");
+                    const auto* materialBody = body(materialKey);
+                    if (materialBody == nullptr) {
+                        continue;
+                    }
+                    keep.insert(materialKey);
+                    for (const auto& texture : scenegraph::parseMaterial(*materialBody).textures) {
+                        if (const dbpf::ResourceKey textureKey = ownKey(kTextureType, texture + "_txtr"); body(textureKey) != nullptr) {
+                            keep.insert(textureKey);
+                        }
+                    }
+                    if (instance == kept.front() && part.group == "face" && faceMaterial.empty()) {
+                        faceShape = shapeKey;
+                        faceMaterial = part.material;
+                    }
+                }
+            }
+        }
+    }
+    if (!faceShape) {
+        throw std::runtime_error("the character file's face has no face material");
+    }
+    const dbpf::ResourceKey oldMaterialKey = ownKey(kMaterialType, faceMaterial + "_txmt");
+    const scenegraph::Material oldMaterial = scenegraph::parseMaterial(*body(oldMaterialKey));
+    const auto param = [&](const char* name) {
+        const auto it = oldMaterial.properties.find(name);
+        return it != oldMaterial.properties.end() ? static_cast<std::uint32_t>(std::strtoul(it->second.c_str(), nullptr, 10)) : 0u;
+    };
+    // The game counts its material names on past those already taken.
+    std::string name;
+    dbpf::ResourceKey materialKey;
+    constexpr int kMaxSkips = 1 << 20;  // so a folder holding every name can't hold the save up
+    for (int skips = 0;; ++skips, ++counter) {
+        if (skips == kMaxSkips) {
+            throw std::runtime_error("no free face material name");
+        }
+        name = faceMaterialName(counter, static_cast<int>(param("paramAge")), param("paramGender"));
+        materialKey = ownKey(kMaterialType, name + "_txmt");
+        if (!takenMaterials.contains(static_cast<std::uint64_t>(materialKey.instanceHigh) << 32 | materialKey.instance) &&
+            body(materialKey) == nullptr) {
+            break;
+        }
+    }
+    const std::vector<std::uint8_t> material = rewriteFaceMaterial(*body(oldMaterialKey), name, face);
+    // The face shape draws the new material.
+    rcol::Resource shape = rcol::read(*body(*faceShape));
+    for (auto& block : shape.blocks) {
+        if (auto* s = std::get_if<rcol::Shape>(&block)) {
+            for (auto& part : s->parts) {
+                if (lowered(part.material) == lowered(faceMaterial)) {
+                    part.material = lowered(name);
+                }
+            }
+        }
+    }
+    const std::vector<std::uint8_t> shapeBytes = rcol::write(shape);
+    for (auto& resource : package.resources) {
+        if (resource.key == oldMaterialKey) {
+            resource = dbpf::storeResource(materialKey, material);
+        } else if (resource.key == *faceShape) {
+            resource = dbpf::storeResource(*faceShape, shapeBytes);
+        }
+    }
+    for (auto& key : package.directoryOrder) {
+        if (key == oldMaterialKey) {
+            key = materialKey;
+        }
+    }
+    keep.erase(oldMaterialKey);
+    keep.insert(materialKey);
+    removeResources(package, [&](const dbpf::ResourceKey& key) {
+        return std::find(kRebuiltTypes.begin(), kRebuiltTypes.end(), key.type) != kRebuiltTypes.end() && !keep.contains(key);
+    });
+    return dbpf::writeImage(package);
+}
+
+std::set<std::uint64_t> characterMaterials(const std::filesystem::path& folder) {
+    std::set<std::uint64_t> out;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() != ".package") {
+            continue;
+        }
+        try {
+            dbpf::Package package{it->path()};
+            for (const auto& e : package.entries()) {
+                if (e.key.type == kMaterialType && e.key.group == kOwnGroup) {
+                    out.insert(static_cast<std::uint64_t>(e.key.instanceHigh) << 32 | e.key.instance);
+                }
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("face materials: a character file that can't be read is passed over: ") + ex.what());
+        }
+    }
+    return out;
 }
 
 dbpf::ResourceKey newFaceModelKey(int age, int part) {

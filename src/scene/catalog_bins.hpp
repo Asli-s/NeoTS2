@@ -6,6 +6,9 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -16,8 +19,9 @@ namespace ts2::scene {
 // binary index files under a collection of the kind it asks for, so a part property set no bin lists
 // is never offered, in Create-A-Sim or at a mirror.
 
-// A collection's kinds by its "type" text: clothing 0x80 and specialoutfit 0x20000 hold outfit parts.
-inline constexpr std::uint32_t kClothingKind = 0x80, kSpecialOutfitKind = 0x20000;
+// A collection's kinds by its "type" text: clothing 0x80 and specialoutfit 0x20000 hold outfit parts,
+// and cosmetics 0x10 holds face overlays (makeup, glasses, eyebrows and facial hair).
+inline constexpr std::uint32_t kCosmeticsKind = 0x10, kClothingKind = 0x80, kSpecialOutfitKind = 0x20000;
 
 struct CatalogCollection {
     scenegraph::Link key;
@@ -30,6 +34,9 @@ struct CatalogCollection {
 struct CatalogBinEntry {
     scenegraph::Link object, bin;
     std::int32_t sortIndex = 0;
+    // The picture the catalog shows for the object, such as a makeup's swatch (a UI image), when it
+    // names one.
+    std::optional<scenegraph::Link> icon;
 };
 
 // The bins as read, each package's binary indexes in that package's own order.
@@ -43,8 +50,14 @@ std::uint32_t collectionKind(std::string_view type);
 // Every product's Catalog/Bins packages, in the game's product order.
 std::vector<std::filesystem::path> catalogBinPackages(const std::vector<content::Product>& products);
 
-// Reads the bins from those packages. Entries whose reference list can't name their object or bin
-// are left out. It can run on any thread.
+// A binary index's entry from its fields and reference list, or nullopt when they don't name its
+// object and bin.
+std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std::string>& properties,
+                                                const std::vector<scenegraph::Link>& links);
+
+// Reads the bins from those packages, then from the save folder's Downloads (addDownloads), where
+// custom content keeps the binary indexes that file its parts. Entries whose reference list can't
+// name their object or bin are left out. It can run on any thread.
 CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages);
 
 // The collections in the game's order: its eight built-in ones (0x0FFEFEFE:0x0FFE0001..0x0FFE0080,
@@ -53,11 +66,19 @@ CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages);
 // and the first one read is kept.
 std::vector<CatalogCollection> rankedCollections(const CatalogBins& bins);
 
-// The catalog's parts that collections of `kind` list, as the game's Sim builder orders them: by
+// The catalog's parts that collections of `kind` list (face overlays for cosmetics, part property
+// sets for the other kinds), as the game's Sim builder orders them: by
 // product, newest first (0 first, 0xFFFF last), then by the place of their collection, then by sort
 // index (largest first for product 0). A part listed twice keeps the first collection's entry. Parts
 // that tie on all three keep the bins' order, as the game's order for them is not known yet.
 std::vector<const CatalogPart*> binnedParts(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind);
+
+// The same parts, each with the icon of the binary index that lists it.
+struct BinnedPart {
+    const CatalogPart* part = nullptr;
+    std::optional<scenegraph::Link> icon;
+};
+std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind);
 
 // What the Sim builder's part search asks of a binned part. Age, gender, species and parts are
 // flags and a part needs a bit in common with each (a part's species 0 is human). A part with no
@@ -71,5 +92,15 @@ struct BuilderQuery {
 };
 
 std::vector<const CatalogPart*> builderParts(const std::vector<const CatalogPart*>& binned, const BuilderQuery& query);
+
+// What the Sim builder's face overlay search asks of a cosmetics part. Age and gender need a bit in
+// common. A part with flag 0x1 is left out. A hair tone given asks for overlays of that tone or of
+// none, so eyebrows and beards follow the Sim's hair colour.
+struct OverlayQuery {
+    std::uint32_t age = 0, gender = 0, species = 1;
+    std::optional<std::string> hairTone;
+};
+
+std::vector<const CatalogPart*> builderOverlays(const std::vector<const CatalogPart*>& binned, const OverlayQuery& query);
 
 } // namespace ts2::scene

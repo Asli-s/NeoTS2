@@ -66,21 +66,11 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
     if (actor.rig) {
         poseRig(*actor.rig, actor.animation.get(), 0, world);
     }
-    // A top and a bottom worn together share one texture: the skin, the top, then the bottom.
-    auto firstMaterial = [&](std::uint32_t kind) {
-        for (const auto& part : look.parts) {
-            if (part.part == kind && !part.overrides.empty()) {
-                return part.overrides.front().material;
-            }
-        }
-        return std::string();
-    };
     Assets& assets = builder.assets();
-    const std::string top = firstMaterial(kTopPart), bottom = firstMaterial(kBottomPart);
-    const std::string separates =
-        !top.empty() && !bottom.empty() ? separatesOverSkin(builder, assets, look, top, bottom) : std::string();
-    for (const auto& part : look.parts) {
-        // Clothes are drawn over the Sim's skin (its uncovered arms, hands, neck).
+    // Clothes are drawn over the Sim's skin (its uncovered arms, hands, neck).
+    const auto composites = clothesComposites(builder, assets, look);
+    for (std::size_t index = 0; index < look.parts.size(); ++index) {
+        const SimPart& part = look.parts[index];
         auto overrides = part.overrides;
         if (part.part == kHairPart) {
             // A hair's scalp is drawn over the Sim's bald head (its strands' alpha layers are not).
@@ -93,14 +83,10 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
             for (auto& o : overrides) {
                 o.material = faceWithOverlays(builder, look, o.material);
             }
-        } else if (part.part == kBodyPart) {
-            for (auto& o : overrides) {
-                o.material = clothesOverSkin(builder, assets, look, o.material);
-            }
-        } else if (!separates.empty() && (part.part == kTopPart || part.part == kBottomPart)) {
-            for (auto& o : overrides) {
-                if (o.material == top || o.material == bottom) {
-                    o.material = separates;
+        } else {
+            for (std::size_t j = 0; j < overrides.size(); ++j) {
+                if (const auto it = composites.find({index, j}); it != composites.end()) {
+                    overrides[j].material = it->second;
                 }
             }
         }
@@ -114,6 +100,7 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
             // A Sim moves, and where it stands isn't tested against the buildings' shadow as it does yet.
             placed->sunTest = SunTest::Never;
             placed->lightGroup = LightGroup::Sims;
+            placed->alienSkin = alienSkin(look.skinTone);
         }
         if (placed && actor.rig && !builder.scene().meshes[static_cast<std::size_t>(mesh)].skin.empty()) {
             actor.skinned.push_back({instance, skinNodes(builder.scene().meshes[static_cast<std::size_t>(mesh)], *actor.rig)});

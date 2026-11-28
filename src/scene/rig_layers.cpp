@@ -45,11 +45,6 @@ struct Contribution {
 
 float ownWeight(const Contribution& part) { return part.weight * part.share; }
 
-// Higher layers first, and the newest clip first within a layer.
-bool coversEarlier(int layer, double start, int otherLayer, double otherStart) {
-    return layer != otherLayer ? layer > otherLayer : start > otherStart;
-}
-
 // The factor on the weights of a layer's clips weighing `sum` in all, with `left` of the joint not
 // taken by the layers above: what is left, shared by the clips' own weights when they take it all.
 float layerScale(float sum, float left) { return sum >= 1 ? left / sum : left; }
@@ -223,10 +218,7 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
     thread_local std::vector<float> shares;
     thread_local std::vector<bool> limbJoint;
     thread_local std::vector<std::optional<RootMove>> rootMoves;
-    thread_local std::vector<const LayeredClip*> withLimbs, ordered, moving;
     thread_local std::vector<LimbSource> sources;
-    thread_local std::vector<std::vector<float>> weights;
-    thread_local std::vector<const std::vector<int>*> seen;
     local.assign(rig.nodes.size(), Transform{});
     headTurns.clear();
     headAddedTurns.clear();
@@ -424,105 +416,16 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
         // The root keeps the drawn turn, so only the place counts.
         return Transform::of({drawn.m[3] - ownWorld.m[3], drawn.m[7] - ownWorld.m[7], drawn.m[11] - ownWorld.m[11]}, {0, 0, 0, 1});
     };
-    // The clips with limbs, each weighted as the mixing above weighs a joint they all move.
-    // Clips whose limbs only add offsets take no share of the layers. They come in by their own weight.
-    // A clip fading out by its body only still reaches with its limbs, so the arms of a Sim getting
-    // into bed don't drop to rest as one clip hands over to the next.
-    withLimbs.clear();
+    // The clips with limbs, each with its fade and layer: the solve mixes their targets as the game
+    // does, and the joint mix above has already weighed the solve against every clip's turns.
     sources.clear();
     for (const auto& clip : clips) {
-        if (!clip.animation || !clip.animation->animation || clip.animation->limbs.empty() || (holding && clip.layer < 0)) {
+        if (!clip.animation || !clip.animation->animation || clip.animation->limbs.empty() || (holding && clip.layer < 0) || frozen(clip) ||
+            !(clip.weight > kLeastWeight)) {
             continue;
         }
-        const auto& a = *clip.animation->animation;
-        const auto& limbs = clip.animation->limbs;
-        if (std::all_of(limbs.begin(), limbs.end(), [&](const LimbChain& l) { return isAdditive(a, l); })) {
-            sources.push_back({&a, &limbs, clip.ms, 0, clip.weight, clip.turn, {}, clip.objectFrame, rootMove(clip), clip.objectBone});
-        } else {
-            withLimbs.push_back(&clip);
-        }
-    }
-    std::sort(withLimbs.begin(), withLimbs.end(),
-              [](const LayeredClip* a, const LayeredClip* b) { return coversEarlier(a->layer, a->start, b->layer, b->start); });
-    // Each limb is weighed on its own, as the mixing weighs its joints: the clips that move any of its
-    // joints cover one another by layer, whether they reach with it or only turn its joints (an
-    // arm-only overlay leaves the legs to the walk under it, and a walk's swinging arms cover the
-    // standing pose's reach below).
-    weights.resize(withLimbs.size());
-    for (std::size_t c = 0; c < withLimbs.size(); ++c) {
-        weights[c].assign(withLimbs[c]->animation->limbs.size(), 0.0f);
-    }
-    ordered.clear();
-    for (const auto& clip : clips) {
-        if (usable(clip)) {
-            ordered.push_back(&clip);
-        }
-    }
-    std::sort(ordered.begin(), ordered.end(),
-              [](const LayeredClip* a, const LayeredClip* b) { return coversEarlier(a->layer, a->start, b->layer, b->start); });
-    const auto limbOf = [&](const LayeredClip& clip, const std::vector<int>& joints) -> int {
-        if (frozen(clip)) {
-            return -1;
-        }
-        const auto& limbs = clip.animation->limbs;
-        for (std::size_t k = 0; k < limbs.size(); ++k) {
-            if (limbs[k].joints == joints && !isAdditive(*clip.animation->animation, limbs[k])) {
-                return static_cast<int>(k);
-            }
-        }
-        return -1;
-    };
-    const auto turnsJoints = [&](const LayeredClip& clip, const std::vector<int>& joints) {
-        if (frozen(clip)) {
-            return true;
-        }
-        const auto& channels = clip.animation->animation->channels;
-        const auto moves = [&](const std::vector<int>& by, int j) {
-            const int c = static_cast<std::size_t>(j) < by.size() ? by[static_cast<std::size_t>(j)] : -1;
-            return c >= 0 && !channels[static_cast<std::size_t>(c)].additive();
-        };
-        return std::any_of(joints.begin(), joints.end(), [&](int j) { return moves(clip.animation->rotation, j) || moves(clip.animation->translation, j); });
-    };
-    seen.clear();
-    for (const auto* first : withLimbs) {
-        for (const auto& l : first->animation->limbs) {
-            if (std::any_of(seen.begin(), seen.end(), [&](const std::vector<int>* s) { return *s == l.joints; })) {
-                continue;
-            }
-            seen.push_back(&l.joints);
-            moving.clear();
-            for (const auto* clip : ordered) {
-                if (limbOf(*clip, l.joints) >= 0 || turnsJoints(*clip, l.joints)) {
-                    moving.push_back(clip);
-                }
-            }
-            float left = 1;
-            for (std::size_t i = 0; i < moving.size() && left > 0;) {
-                const int layer = moving[i]->layer;
-                float layerWeight = 0;
-                std::size_t end = i;
-                for (; end < moving.size() && moving[end]->layer == layer; ++end) {
-                    layerWeight += moving[end]->weight;
-                }
-                const float scale = layerScale(layerWeight, left);
-                for (; i < end; ++i) {
-                    const LayeredClip& clip = *moving[i];
-                    if (const int k = limbOf(clip, l.joints); k >= 0) {
-                        const auto c = static_cast<std::size_t>(std::find(withLimbs.begin(), withLimbs.end(), &clip) - withLimbs.begin());
-                        if (c < withLimbs.size()) {
-                            weights[c][static_cast<std::size_t>(k)] = scale * clip.weight;
-                        }
-                    }
-                }
-                left *= 1 - std::min(layerWeight, 1.0f);
-            }
-        }
-    }
-    for (std::size_t c = 0; c < withLimbs.size(); ++c) {
-        if (std::any_of(weights[c].begin(), weights[c].end(), [](float w) { return w > kLeastWeight; })) {
-            const LayeredClip& clip = *withLimbs[c];
-            sources.push_back({clip.animation->animation.get(), &clip.animation->limbs, clip.ms, 0, clip.weight, clip.turn, weights[c], clip.objectFrame, rootMove(clip), clip.objectBone});
-        }
+        sources.push_back({clip.animation->animation.get(), &clip.animation->limbs, clip.ms, clip.weight, clip.turn, clip.layer, clip.start,
+                           clip.objectFrame, rootMove(clip), clip.objectBone});
     }
     if (!sources.empty()) {
         solveLimbs(rig, sources, local, world, &shares);

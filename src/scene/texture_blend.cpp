@@ -48,4 +48,18 @@ void drawThroughMask(Image& under, const Image& layer, const Image& mask, std::u
     }
 }
 
+void coverAlpha(Image& under, const Image& layer, const Image* mask, std::uint8_t amount) {
+    if (under.width != layer.width || under.height != layer.height || under.rgba.size() != layer.rgba.size() ||
+        (mask && mask->rgba.size() != under.rgba.size())) {
+        return;
+    }
+    for (std::size_t i = 0; i + 3 < under.rgba.size(); i += 4) {
+        if (mask && (layer.rgba[i] | layer.rgba[i + 1] | layer.rgba[i + 2] | layer.rgba[i + 3]) == 0) {
+            continue;
+        }
+        const int w = mask ? maskWeight(mask->rgba[i + 1], amount) : weight(layer.rgba[i + 3]);
+        under.rgba[i + 3] = blend(under.rgba[i + 3], 0, w);
+    }
+}
+
 } // namespace ts2::scene::textureblend

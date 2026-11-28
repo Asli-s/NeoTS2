@@ -152,11 +152,33 @@ std::vector<std::string> overlayFamilies(Assets& assets, const std::string& mate
 
 } // namespace
 
+std::string facePartMaterial(Assets& assets, const sg::Link& facePart) {
+    if (facePart.type != kPartProperties) {
+        return {};
+    }
+    const auto bytes = assets.skinResource(facePart);
+    const auto links = assets.skinResource({reflist::kType, facePart.group, facePart.instance, facePart.instanceHigh});
+    if (!bytes || !links) {
+        return {};
+    }
+    try {
+        return faceMaterial(assets, propset::parse(*bytes), reflist::parse(*links));
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("outfits: a face part that can't be read names no material: ") + ex.what());
+        return {};
+    }
+}
+
+std::vector<std::string> faceOverlayFamilies(Assets& assets, const sg::Link& facePart) {
+    const std::string material = facePartMaterial(assets, facePart);
+    return material.empty() ? std::vector<std::string>{} : overlayFamilies(assets, material);
+}
+
 const std::vector<OutfitProperties::Overlay>* OutfitProperties::overlays(const std::string& family) {
     if (!catalogRead_) {
         catalogRead_ = true;
         for (const std::uint32_t type : {kSkinTone, kMakeup}) {
-            assets_.forEachSkinResource(type, [&](const std::vector<std::uint8_t>& bytes) {
+            assets_->forEachSkinResource(type, [&](const std::vector<std::uint8_t>& bytes) {
                 try {
                     const auto p = propset::parse(bytes);
                     if (const auto it = p.find("family"); it != p.end()) {
@@ -173,22 +195,22 @@ const std::vector<OutfitProperties::Overlay>* OutfitProperties::overlays(const s
 }
 
 std::int16_t OutfitProperties::get(const std::filesystem::path& characterFile, std::uint16_t category, std::uint16_t property) {
-    const Assets::CharacterInUse inUse(assets_, characterFile);
+    const Assets::CharacterInUse inUse(*assets_, characterFile);
     return answerFor(characterFile.string(), category, property);
 }
 
 std::int16_t OutfitProperties::get(std::uint32_t objectGroup, std::uint16_t category, std::uint16_t property) {
-    const Assets::CharacterInUse inUse(assets_, objectGroup);
+    const Assets::CharacterInUse inUse(*assets_, objectGroup);
     return answerFor("group " + std::to_string(objectGroup), category, property);
 }
 
 bool OutfitProperties::hasOutfit(const std::filesystem::path& characterFile, std::uint32_t category) {
-    const Assets::CharacterInUse inUse(assets_, characterFile);
+    const Assets::CharacterInUse inUse(*assets_, characterFile);
     return hasOutfitInUse(category);
 }
 
 bool OutfitProperties::hasOutfit(std::uint32_t objectGroup, std::uint32_t category) {
-    const Assets::CharacterInUse inUse(assets_, objectGroup);
+    const Assets::CharacterInUse inUse(*assets_, objectGroup);
     return hasOutfitInUse(category);
 }
 
@@ -198,8 +220,8 @@ bool OutfitProperties::hasOutfit(std::uint32_t objectGroup, std::uint32_t catego
 bool OutfitProperties::hasOutfitInUse(std::uint32_t category) {
     constexpr std::uint32_t kTopPart = 4, kBodyPart = 8, kBottomPart = 0x10;
     AgeData age;
-    const auto agedBytes = assets_.byKey({kAgeData, kLocalGroup, 1, 0});
-    const auto refBytes = assets_.byKey({reflist::kType, kLocalGroup, 1, 0});
+    const auto agedBytes = assets_->byKey({kAgeData, kLocalGroup, 1, 0});
+    const auto refBytes = assets_->byKey({reflist::kType, kLocalGroup, 1, 0});
     if (!agedBytes || !refBytes) {
         return false;
     }
@@ -213,7 +235,7 @@ bool OutfitProperties::hasOutfitInUse(std::uint32_t category) {
     const auto complete = [&](std::uint32_t piece) {
         const auto entries = listEntries(age, category << 16 | piece, false);
         return !entries.empty() && std::all_of(entries.begin(), entries.end(), [&](std::uint32_t e) {
-            return part(assets_, age, e).has_value();
+            return part(*assets_, age, e).has_value();
         });
     };
     return complete(kBodyPart) || (complete(kTopPart) && complete(kBottomPart));
@@ -232,8 +254,8 @@ std::int16_t OutfitProperties::answerFor(const std::string& sim, std::uint16_t c
         return 0;
     }
     AgeData age;
-    const auto agedBytes = assets_.byKey({kAgeData, kLocalGroup, 1, 0});
-    const auto refBytes = assets_.byKey({reflist::kType, kLocalGroup, 1, 0});
+    const auto agedBytes = assets_->byKey({kAgeData, kLocalGroup, 1, 0});
+    const auto refBytes = assets_->byKey({reflist::kType, kLocalGroup, 1, 0});
     try {
         if (agedBytes && refBytes) {
             age.properties = propset::parse(*agedBytes);
@@ -251,7 +273,7 @@ std::int16_t OutfitProperties::answerFor(const std::string& sim, std::uint16_t c
         if (entries.empty()) {
             entries = listEntries(age, static_cast<std::uint32_t>(category) << 16 | kHairPart, false);
         }
-        if (const auto p = entries.empty() ? std::nullopt : part(assets_, age, entries.back())) {
+        if (const auto p = entries.empty() ? std::nullopt : part(*assets_, age, entries.back())) {
             answer = (number(p->first, "flags") & 0x02) != 0 ? 1 : 0;
         }
     } else if (property == kOtherSpeciesProperty) {
@@ -267,8 +289,8 @@ std::int16_t OutfitProperties::answerFor(const std::string& sim, std::uint16_t c
         }
         std::string material;
         for (const std::uint32_t entry : listEntries(age, kEverydayCategory << 16 | kFacePart, false)) {
-            if (const auto p = part(assets_, age, entry)) {
-                if (auto m = faceMaterial(assets_, p->first, p->second); !m.empty()) {
+            if (const auto p = part(*assets_, age, entry)) {
+                if (auto m = faceMaterial(*assets_, p->first, p->second); !m.empty()) {
                     material = std::move(m);
                 }
             }
@@ -278,7 +300,7 @@ std::int16_t OutfitProperties::answerFor(const std::string& sim, std::uint16_t c
             answers[static_cast<std::uint32_t>(category) << 16 | p] = 1;
             found = found || p == property;
         };
-        for (const auto& family : material.empty() ? std::vector<std::string>{} : overlayFamilies(assets_, material)) {
+        for (const auto& family : material.empty() ? std::vector<std::string>{} : overlayFamilies(*assets_, material)) {
             const auto* items = overlays(family);
             for (std::size_t i = 0; items != nullptr && i < items->size() && !found; ++i) {
                 const Overlay& o = (*items)[i];

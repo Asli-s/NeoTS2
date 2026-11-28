@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <tuple>
 
 namespace app {
 
@@ -14,9 +15,18 @@ namespace {
 constexpr std::uint32_t kScripts = 0xA99D8A11, kScript = 0x8C159280, kHairItem = 0x8C159283;
 constexpr std::uint32_t kOk = 0xA000, kCancel = 0xA001;
 constexpr std::uint32_t kHairGrid = 0x8CB8C2B9, kNextPage = 0xACB8C2CF, kPreviousPage = 0x8CB8C2C3;
-// The script's kHairGridNumColumns and kHairGridNumPerPage, and its item size.
-constexpr std::size_t kColumns = 2, kPerPage = 8;
 constexpr int kItemSize = 75;
+// A grid's columns and choices a page, as the script's constants give them (kHairGridNumColumns and
+// kHairGridNumPerPage beside the hair grid, kOverlayGridNumColumns and kOverlayGridNumPerPage in each
+// overlay row's constants table), so a mod's wider layout shows more. Capped so a broken script
+// can't load an unbounded page of items.
+constexpr int kMaxPerPage = 64;
+std::pair<std::size_t, std::size_t> gridSize(const std::vector<std::string>& constants, const char* columnsName, const char* perPageName,
+                                             int columns, int perPage) {
+    const int page = std::clamp(ts2::ui::Screen::constantOf(constants, perPageName, perPage), 1, kMaxPerPage);
+    const int across = std::clamp(ts2::ui::Screen::constantOf(constants, columnsName, columns), 1, page);
+    return {static_cast<std::size_t>(across), static_cast<std::size_t>(page)};
+}
 // The colour swatches and their hair tones (Black, Brown, Blond, Red), then the custom colour's.
 constexpr std::pair<std::uint32_t, const char*> kSwatches[] = {{0x8800, "00000001-0000-0000-0000-000000000000"},
                                                              {0x8801, "00000002-0000-0000-0000-000000000000"},
@@ -36,6 +46,28 @@ constexpr std::uint32_t kItemPictures[] = {0x6};
 constexpr std::uint32_t kItemShape = 0xCF090965;  // the rounded square
 constexpr std::uint32_t kItemButton = 0x5;
 constexpr std::uint32_t kSimView = 0xACB91188;
+// The makeup page's rows (blush, eyeliner, eye shadow, lipstick) with the overlay subtypes and bins
+// their constants tables name. The stock script lists 4 choices a page in one row, the none button first.
+struct MakeupRow {
+    std::uint32_t component;
+    std::vector<std::uint32_t> subtypes, bins;
+};
+const MakeupRow kMakeupRows[] = {{0x6CA52068, {6}, {}}, {0xAD474C78, {7}, {6}}, {0x6CA52069, {7}, {7}}, {0x6CA52067, {2}, {}}};
+constexpr std::size_t kOverlayColumns = 4, kOverlaysPerPage = 4;
+constexpr std::uint32_t kConstantsTable = 0xACA52919;
+constexpr int kOverlayItemSize = 50;
+constexpr std::uint32_t kOverlayGrid = 0x4011, kOverlayPrevious = 0x4008, kOverlayNext = 0x4009, kOverlayBar = 0xEC8D06FF;
+constexpr std::uint32_t kOverlayIcon = 0xADA5FB3D, kOverlayItem = 0xCB980E93;
+// In an overlay choice's item: the none button's slash picture, the button that shows the mark and
+// the picture window with its background's rounded square.
+constexpr std::uint32_t kNoneSlash = 0x3, kOverlayButton = 0x5, kOverlayPicture = 0x6, kOverlayShape = 0xCB002255;
+constexpr std::uint32_t kUiImageType = 0x856DDBAC;
+constexpr std::uint32_t kBarTrack = 0xCF091020, kBarThumb = 0xCF091010;
+
+// Each tab's button and the page it opens, in Tab order.
+constexpr std::pair<std::uint32_t, std::uint32_t> kTabs[ChangeAppearanceDialog::kTabCount] = {
+    {0x4CEDF125, 0x2CEDF326}, {0x4CEDF132, 0x2CEDF329}, {0x4CEDF126, 0x2CEDF327}, {0x4CEDF128, 0x2CEDF328},
+    {0x4CEDF127, 0x2CEDF328}, {0x4CEDF130, 0xAD4F1B1C}, {0x4CEDF131, 0xAD4F1B1C}, {0x4CEDF129, 0xAD4F1B1C}};
 
 bool sameHair(const ts2::scenegraph::Link& a, const ts2::scenegraph::Link& b) {
     return a.type == b.type && a.group == b.group && a.instance == b.instance && a.instanceHigh == b.instanceHigh;
@@ -55,6 +87,21 @@ bool ChangeAppearanceDialog::open(ts2::ui::Screen& screen, int width, int height
     screen.raise(root_);
     cutSwatches(screen);
     screen.setModal(root_);
+    for (std::size_t i = 0; i < makeupRows_.size(); ++i) {
+        auto& row = makeupRows_[i];
+        row = {};
+        row.component = kMakeupRows[i].component;
+        row.subtypes = kMakeupRows[i].subtypes;
+        row.bins = kMakeupRows[i].bins;
+        const int component = screen.find(root_, row.component);
+        row.bar.attach(screen, component >= 0 ? screen.find(component, kOverlayBar) : -1, kImages, kBarTrack, kBarThumb, true);
+        std::tie(row.columns, row.perPage) =
+            gridSize(screen.childTexts(component >= 0 ? screen.find(component, kConstantsTable) : -1), "kOverlayGridNumColumns",
+                     "kOverlayGridNumPerPage", static_cast<int>(kOverlayColumns), static_cast<int>(kOverlaysPerPage));
+    }
+    std::tie(hairColumns_, hairPerPage_) =
+        gridSize(screen.childTexts(screen.parent(screen.find(root_, kHairGrid))), "kHairGridNumColumns", "kHairGridNumPerPage", 2, 8);
+    showTab(screen, Tab::Hair);
     showHairPage(screen);
     return true;
 }
@@ -79,6 +126,170 @@ void ChangeAppearanceDialog::close(ts2::ui::Screen& screen) {
     items_.clear();
     pictures_.clear();
     first_ = 0;
+    tab_ = Tab::Hair;
+    overlaysOf_ = {};
+    worn_.clear();
+    faceChanged_ = false;
+    swatches_.clear();
+    for (auto& row : makeupRows_) {
+        row = {};
+    }
+}
+
+void ChangeAppearanceDialog::setOverlays(OverlaysOf overlaysOf, std::vector<std::string> worn) {
+    overlaysOf_ = std::move(overlaysOf);
+    worn_ = std::move(worn);
+}
+
+// The hair tab is always offered.
+void ChangeAppearanceDialog::setTabs(ts2::ui::Screen& screen, const std::array<bool, kTabCount>& offered) {
+    if (root_ < 0) {
+        return;
+    }
+    for (std::size_t i = 0; i < kTabCount; ++i) {
+        if (const int button = screen.find(root_, kTabs[i].first); button >= 0) {
+            screen.setEnabled(button, i == static_cast<std::size_t>(Tab::Hair) || offered[i]);
+        }
+    }
+    showTab(screen, Tab::Hair);
+}
+
+// Only the open tab's page shows, and its button shows pressed.
+void ChangeAppearanceDialog::showTab(ts2::ui::Screen& screen, Tab tab) {
+    tab_ = tab;
+    const std::uint32_t page = kTabs[static_cast<std::size_t>(tab)].second;
+    for (const auto& [button, tabPage] : kTabs) {
+        if (const int w = screen.find(root_, button); w >= 0) {
+            screen.setChecked(w, button == kTabs[static_cast<std::size_t>(tab)].first);
+        }
+        if (const int w = screen.find(root_, tabPage); w >= 0) {
+            screen.setVisible(w, tabPage == page);
+        }
+    }
+    // Opening the makeup tab fills each row, its list made the first time.
+    if (tab == Tab::Makeup) {
+        for (auto& row : makeupRows_) {
+            fillOverlayRow(screen, row);
+        }
+    }
+}
+
+// The list is the Sim builder's overlays of the row's kinds, one choice per family, after the none
+// button. A list of the none button alone is left empty.
+void ChangeAppearanceDialog::fillOverlayRow(ts2::ui::Screen& screen, OverlayRow& row) {
+    if (!row.built) {
+        row.built = true;
+        row.first = 0;
+        row.choices.clear();
+        if (row.none) {
+            row.choices.push_back({});
+        }
+        if (overlaysOf_) {
+            const auto found = overlaysOf_(row.subtypes, row.bins);
+            row.choices.insert(row.choices.end(), found.begin(), found.end());
+        }
+        if (row.none && row.choices.size() == 1) {
+            row.choices.clear();
+        }
+    }
+    showOverlayRow(screen, row);
+}
+
+// A page of the row's choices left to right. The next arrow shows while choices follow the page and
+// the back arrow on every page but the first, and the bar only when there is more than one page.
+// A choice is marked when the Sim wears its family, the none button when it wears none of the row's.
+void ChangeAppearanceDialog::showOverlayRow(ts2::ui::Screen& screen, OverlayRow& row) {
+    for (const int item : row.items) {
+        screen.remove(item);
+    }
+    row.items.clear();
+    const int component = screen.find(root_, row.component);
+    if (component < 0) {
+        return;
+    }
+    const auto wears = [&](const std::string& family) { return std::find(worn_.begin(), worn_.end(), family) != worn_.end(); };
+    const bool wornAny =
+        std::any_of(row.choices.begin(), row.choices.end(), [&](const OverlayChoice& c) { return !c.family.empty() && wears(c.family); });
+    if (const int grid = screen.find(component, kOverlayGrid); grid >= 0) {
+        const std::size_t last = std::min(row.choices.size(), row.first + row.perPage);
+        for (std::size_t i = row.first; i < last; ++i) {
+            const std::size_t at = i - row.first;
+            const int item = screen.load(kScripts, kOverlayItem, static_cast<int>(at % row.columns) * kOverlayItemSize,
+                                         static_cast<int>(at / row.columns) * kOverlayItemSize, grid);
+            if (item < 0) {
+                continue;
+            }
+            row.items.push_back(item);
+            const auto& choice = row.choices[i];
+            if (const int slash = screen.find(item, kNoneSlash); slash >= 0) {
+                screen.setVisible(slash, choice.family.empty());
+            }
+            if (const int button = screen.find(item, kOverlayButton); button >= 0) {
+                screen.setChecked(button, choice.family.empty() ? !wornAny : wears(choice.family));
+            }
+            // A choice shows its catalog icon scaled to the swatch with the game's
+            // thumbnail scaler and cut to the background's rounded square.
+            if (!choice.family.empty() && choice.icon && choice.icon->type == kUiImageType) {
+                auto [kept, made] = swatches_.try_emplace(choice.family);
+                if (made) {
+                    const auto shape = screen.data().image(kImages, kOverlayShape);
+                    const auto icon = screen.data().image(choice.icon->group, choice.icon->instance);
+                    if (shape && icon) {
+                        kept->second = ts2::content::masked(ts2::content::cubicScaled(*icon, shape->width, shape->height), *shape);
+                    }
+                }
+                const int picture = screen.find(item, kOverlayPicture);
+                if (picture >= 0 && kept->second) {
+                    screen.setImage(picture, *kept->second);
+                }
+            }
+        }
+    }
+    if (const int next = screen.find(component, kOverlayNext); next >= 0) {
+        screen.setVisible(next, row.choices.size() > row.first + row.perPage);
+    }
+    if (const int previous = screen.find(component, kOverlayPrevious); previous >= 0) {
+        screen.setVisible(previous, row.first != 0);
+    }
+    if (const int icon = screen.find(component, kOverlayIcon); icon >= 0) {
+        screen.setEnabled(icon, !row.choices.empty());
+    }
+    const int pages = static_cast<int>((row.choices.size() + row.perPage - 1) / row.perPage);
+    row.bar.set(screen, pages, 1, static_cast<int>(row.first / row.perPage));
+}
+
+// A row wears one of its choices at most: a choice takes the place of the row's
+// worn one in the face's list (or goes last when the row wears none), clicking the one worn takes
+// it off, and the none button takes the row's off. The Sim view shows the face anew.
+void ChangeAppearanceDialog::pickOverlay(ts2::ui::Screen& screen, OverlayRow& row, const OverlayChoice& choice) {
+    const auto inRow = [&](const std::string& family) {
+        return std::any_of(row.choices.begin(), row.choices.end(), [&](const OverlayChoice& c) { return !c.family.empty() && c.family == family; });
+    };
+    const bool wasWorn = !choice.family.empty() && std::find(worn_.begin(), worn_.end(), choice.family) != worn_.end();
+    const auto slot = std::find_if(worn_.begin(), worn_.end(), inRow);
+    if (!choice.family.empty() && !wasWorn && slot != worn_.end()) {
+        *slot = choice.family;
+        std::erase_if(worn_, [&](const std::string& family) { return family != choice.family && inRow(family); });
+    } else {
+        std::erase_if(worn_, inRow);
+        if (!choice.family.empty() && !wasWorn) {
+            worn_.push_back(choice.family);
+        }
+    }
+    faceChanged_ = true;
+    showOverlayRow(screen, row);
+    showSimView(screen);
+}
+
+ChangeAppearanceDialog::OverlayRow* ChangeAppearanceDialog::overlayRowOf(const ts2::ui::Screen& screen, int window) {
+    for (int w = window; w >= 0; w = screen.parent(w)) {
+        for (auto& row : makeupRows_) {
+            if (screen.id(w) == row.component) {
+                return &row;
+            }
+        }
+    }
+    return nullptr;
 }
 
 // The custom swatch can be pressed only when there are custom hairs. The Sim's colour picks its
@@ -111,8 +322,8 @@ void ChangeAppearanceDialog::showSimView(ts2::ui::Screen& screen) {
         return;
     }
     turned_ = false;
-    if (auto picture = source_.simView(slots_, workingTone_, static_cast<unsigned>(screen.width(view)), static_cast<unsigned>(screen.height(view)),
-                                       turn_)) {
+    if (auto picture = source_.simView(slots_, worn_, workingTone_, static_cast<unsigned>(screen.width(view)),
+                                       static_cast<unsigned>(screen.height(view)), turn_)) {
         screen.setImage(view, std::move(*picture));
     }
 }
@@ -241,11 +452,11 @@ void ChangeAppearanceDialog::showHairPage(ts2::ui::Screen& screen) {
     items_.clear();
     const int grid = screen.find(root_, kHairGrid);
     if (grid >= 0) {
-        const std::size_t last = std::min(hairs_.size(), first_ + kPerPage);
+        const std::size_t last = std::min(hairs_.size(), first_ + hairPerPage_);
         for (std::size_t i = first_; i < last; ++i) {
             const std::size_t at = i - first_;
-            const int item = screen.load(kScripts, kHairItem, static_cast<int>(at % kColumns) * kItemSize,
-                                         static_cast<int>(at / kColumns) * kItemSize, grid);
+            const int item = screen.load(kScripts, kHairItem, static_cast<int>(at % hairColumns_) * kItemSize,
+                                         static_cast<int>(at / hairColumns_) * kItemSize, grid);
             if (item < 0) {
                 continue;
             }
@@ -270,7 +481,7 @@ void ChangeAppearanceDialog::showHairPage(ts2::ui::Screen& screen) {
     }
     markChosen(screen);
     if (const int next = screen.find(root_, kNextPage); next >= 0) {
-        screen.setVisible(next, hairs_.size() > first_ + kPerPage);
+        screen.setVisible(next, hairs_.size() > first_ + hairPerPage_);
     }
     if (const int previous = screen.find(root_, kPreviousPage); previous >= 0) {
         screen.setVisible(previous, first_ != 0);
@@ -339,11 +550,38 @@ std::optional<bool> ChangeAppearanceDialog::clicked(ts2::ui::Screen& screen, int
     if (id == kCancel) {
         return false;
     }
-    if (id == kNextPage && hairs_.size() > first_ + kPerPage) {
-        first_ += kPerPage;
+    if (id == kOverlayNext || id == kOverlayPrevious) {
+        if (auto* row = overlayRowOf(screen, window)) {
+            if (id == kOverlayNext && row->choices.size() > row->first + row->perPage) {
+                row->first += row->perPage;
+            } else if (id == kOverlayPrevious) {
+                row->first = row->first > row->perPage ? row->first - row->perPage : 0;
+            }
+            showOverlayRow(screen, *row);
+            return std::nullopt;
+        }
+    }
+    if (id == kOverlayButton) {
+        if (auto* row = overlayRowOf(screen, window)) {
+            const auto at = std::find(row->items.begin(), row->items.end(), screen.parent(window));
+            const std::size_t i = row->first + static_cast<std::size_t>(at - row->items.begin());
+            if (at != row->items.end() && i < row->choices.size()) {
+                pickOverlay(screen, *row, row->choices[i]);
+            }
+            return std::nullopt;
+        }
+    }
+    for (std::size_t i = 0; i < kTabCount; ++i) {
+        if (id == kTabs[i].first) {
+            showTab(screen, static_cast<Tab>(i));
+            return std::nullopt;
+        }
+    }
+    if (id == kNextPage && hairs_.size() > first_ + hairPerPage_) {
+        first_ += hairPerPage_;
         showHairPage(screen);
     } else if (id == kPreviousPage) {
-        first_ = first_ > kPerPage ? first_ - kPerPage : 0;
+        first_ = first_ > hairPerPage_ ? first_ - hairPerPage_ : 0;
         showHairPage(screen);
     } else if (id == kItemButton) {
         const auto at = std::find(items_.begin(), items_.end(), screen.parent(window));

@@ -25,6 +25,12 @@ struct AgeData {
 // into. The standard lists are read ("listcntStd", or the older "listcnt").
 AgeData readAgeData(const std::map<std::string, std::string>& file, const std::vector<scenegraph::Link>& references);
 
+// The lists a Sim is dressed from: the game's working copy of its age data, made as the Sim loads. The
+// copy drops an outfit's body list when the outfit also has a top or bottom list: the lists go in body
+// first, and a top or bottom put in erases the body. Pascal's and Johnny Smith's shipped bath outfits
+// list all three.
+AgeData workingCopy(AgeData data);
+
 // The part property sets in a character file (the Sim's own faces and parts), in the file's order.
 std::vector<CatalogPart> characterParts(const std::filesystem::path& characterFile);
 

@@ -47,10 +47,12 @@ std::vector<std::uint8_t> newFaceMesh(std::span<const std::uint8_t> catalogMesh,
 // counts with time for the counter, one more for each age's material in turn.
 std::string faceMaterialName(std::uint32_t counter, int age, std::uint32_t paramGender);
 
-// An overlay's texture and its drawing order, lowest first.
+// An overlay's texture, its drawing order (lowest first) and its material's name without "_txmt",
+// which names it in the composite.
 struct FaceTexture {
     std::string texture;
     std::uint32_t layer = 0;
+    std::string material;
 };
 
 // What a new Sim's face material at one age shows: its name (faceMaterialName), the textures of its
@@ -75,9 +77,33 @@ struct FaceMaterialLook {
 // A face material (TXMT) "<name>_txmt" in `group`: a copy of the catalog base face material
 // `catalogMaterial` that the game composites with the eye, eyebrow and facial hair overlays (SimSkin). Its
 // properties gain the composite's textures, overlays, tones, age, gender and species, kept in key
-// order, and its textures are the composite and the base texture. Throws std::runtime_error when
-// the catalog material isn't one material.
+// order, and its textures are the composite and the base texture. The composite is named after the
+// catalog material and the overlays' materials, not their textures: a teen female's face material
+// is tfface_s1 while its texture is afface-s1. Throws std::runtime_error when the catalog material
+// isn't one material or an overlay has a texture but no material name.
 std::vector<std::uint8_t> newFaceMaterial(std::span<const std::uint8_t> catalogMaterial, std::uint32_t group, const FaceMaterialLook& look);
+
+// A catalog GUID as bare hex digits (as the catalog keeps it) written as the files write GUIDs,
+// "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx". Anything else is kept as it is.
+std::string dashedGuid(const std::string& guid);
+
+// A Sim's face as the appearance editor leaves it: the name of the catalog skin's face material its
+// skin comes from, the overlay textures over it bottom first (each with its material's name, without
+// "_txmt"), and the overlay families its list names, in order.
+struct FaceOverlays {
+    struct Layer {
+        std::string texture, material;
+    };
+    std::string baseMaterial;
+    std::vector<Layer> layers;
+    std::vector<std::string> families;
+};
+
+// A Sim's face material (TXMT) drawn anew with `face`, as the game writes it after a makeup change:
+// named `name` (faceMaterialName) in the group the old name carries, its composited textures and
+// overlay list replaced, and its composite named "_<base material>_<overlay material>...-diffuse".
+// Its other properties stay, in key order. Throws std::runtime_error when it isn't one material.
+std::vector<std::uint8_t> rewriteFaceMaterial(std::span<const std::uint8_t> material, const std::string& name, const FaceOverlays& face);
 
 // A mesh's morphs as a model's shape reference names them, "group::name", without the empty one.
 std::vector<std::string> meshMorphs(std::span<const std::uint8_t> mesh);

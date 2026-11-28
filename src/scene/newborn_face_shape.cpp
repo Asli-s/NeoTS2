@@ -926,27 +926,28 @@ std::optional<std::vector<std::uint8_t>> partMaterial(Assets& assets, const sg::
     return index < links.size() ? assets.byKey(links[index]) : std::nullopt;
 }
 
-std::string baseTextureOf(const std::optional<std::vector<std::uint8_t>>& material) {
+// An overlay's base texture and material name from its material, both empty when it has none or
+// it can't be read.
+FaceOverlayTexture overlayOf(const std::optional<std::vector<std::uint8_t>>& material, std::uint32_t layer) {
     if (!material) {
-        return {};
+        return {{}, layer, {}};
     }
     try {
-        return textOf(sg::parseMaterial(*material).properties, "stdMatBaseTextureName");
+        const sg::Material m = sg::parseMaterial(*material);
+        std::string name = m.name;
+        if (name.ends_with("_txmt")) {
+            name.resize(name.size() - 5);
+        }
+        return {textOf(m.properties, "stdMatBaseTextureName"), layer, std::move(name)};
     } catch (const std::exception& ex) {
         diag::warnOnce(std::string("newborn face material: a material that can't be read is left out: ") + ex.what());
-        return {};
+        return {{}, layer, {}};
     }
 }
 
 } // namespace
 
-std::optional<FaceMaterialParts> newbornFaceMaterialParts(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone,
-                                                          const std::string& eyeColour, const std::string& hairTone, const std::string& browFamily,
-                                                          std::span<const std::string> otherFamilies) {
-    FaceMaterialParts out;
-    out.others.resize(otherFamilies.size());
-    std::vector<bool> found(otherFamilies.size(), false);
-    // The base face part's own material, picked as its mesh is.
+std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone) {
     const auto parts = faceParts(assets);
     const FacePart* pick = nullptr;
     for (const auto& part : parts) {
@@ -961,11 +962,20 @@ std::optional<FaceMaterialParts> newbornFaceMaterialParts(Assets& assets, std::u
             break;
         }
     }
-    const auto material = pick != nullptr ? partMaterial(assets, pick->key, pick->properties, "override0resourcekeyidx") : std::nullopt;
+    return pick != nullptr ? partMaterial(assets, pick->key, pick->properties, "override0resourcekeyidx") : std::nullopt;
+}
+
+std::optional<FaceMaterialParts> newbornFaceMaterialParts(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone,
+                                                          const std::string& eyeColour, const std::string& hairTone, const std::string& browFamily,
+                                                          std::span<const std::string> otherFamilies) {
+    FaceMaterialParts out;
+    out.others.resize(otherFamilies.size());
+    std::vector<bool> found(otherFamilies.size(), false);
+    auto material = baseFaceMaterial(assets, ageFlag, genderFlag, skinTone);
     if (!material) {
         return std::nullopt;
     }
-    out.catalogMaterial = *material;
+    out.catalogMaterial = std::move(*material);
     // The first eye overlay of the eye colour and eyebrow overlay of the brow family and hair tone
     // for the age, gender and skin tone, in catalog order.
     assets.forEachSkinResource(kTextureOverlay, [&](const sg::Link& key, const std::vector<std::uint8_t>& bytes) {
@@ -977,7 +987,7 @@ std::optional<FaceMaterialParts> newbornFaceMaterialParts(Assets& assets, std::u
             }
             const auto subtype = number(p, "subtype");
             const bool hairFits = noGuid(textOf(p, "hairtone")) || sameGuid(textOf(p, "hairtone"), hairTone);
-            const auto texture = [&] { return FaceOverlayTexture{baseTextureOf(partMaterial(assets, key, p)), static_cast<std::uint32_t>(number(p, "layer"))}; };
+            const auto texture = [&] { return overlayOf(partMaterial(assets, key, p), static_cast<std::uint32_t>(number(p, "layer"))); };
             if (subtype == kEyeOverlay && out.eye.texture.empty() && sameGuid(textOf(p, "family"), eyeColour)) {
                 out.eye = texture();
             } else if (subtype == kEyebrowOverlay && out.brow.texture.empty() && sameGuid(textOf(p, "family"), browFamily) && hairFits) {

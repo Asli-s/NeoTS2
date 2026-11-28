@@ -239,6 +239,7 @@ void RelationshipsPanel::showThumbnail(Thumbnail& t, const Person& p, std::int16
                                                       : *p.picture);
     }
     s.setChecked(window(kFrame), false);
+    s.setTip(window(kFrame), p.name);
 
     // A Sim's thumbnail shows the people icons. A pet's (or a pet's own list) shows the pet icons.
     const bool petMode = p.pet || species != 0;

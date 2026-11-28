@@ -25,4 +25,8 @@ int maskWeight(std::uint8_t maskGreen, std::uint8_t amount);
 // must be the same size. `under` keeps its own alpha.
 void drawThroughMask(Image& under, const Image& layer, const Image& mask, std::uint8_t amount);
 
+// Not in the original game: takes off `under`'s alpha as much as drawOver (no `mask`) or
+// drawThroughMask covers it, so the alpha keeps how much of what lay under still shows.
+void coverAlpha(Image& under, const Image& layer, const Image* mask, std::uint8_t amount);
+
 } // namespace ts2::scene::textureblend
