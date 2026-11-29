@@ -121,7 +121,13 @@ struct RunResult {
     std::uint16_t pc = 0;
     // For a depth stop, the trees on the stack from the bottom up, for the log.
     std::string calls;
+    // For a run that stopped with frames left, the objects those frames had in use (see
+    // Frame::inUseList), the top one first: the reset that follows resets them too.
+    std::vector<std::int16_t> inUse;
 };
+
+// The error text when a tree run at once waits or fails, the game's error 0x451.
+inline constexpr const char* kCheckTreeBlocked = "Check tree primitive blocked completion.";
 
 struct Limits {
     // A run stops on reaching this many primitives, or maxRaisedSteps while global 0x33 "Object

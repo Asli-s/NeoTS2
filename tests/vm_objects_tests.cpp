@@ -1831,6 +1831,7 @@ void useCountFollowsInteractionFrames() {
     auto& chat = world.create(kLampGroup, typed(kLampGuid));
     ts2::sim::Frame interaction;
     interaction.runsInteraction = true;
+    interaction.inUseList = true;
     interaction.runningOnId = chat.id;
     ts2::sim::Frame other;
     other.runningOnId = chat.id;
@@ -1880,6 +1881,7 @@ void simsForgetADeletedObject() {
     sim.personData[0x9D] = 0;
     ts2::sim::Frame running;
     running.runsInteraction = true;
+    running.inUseList = true;
     running.runningOnId = gone;
     sim.thread.frames.push_back(running);
     CHECK(ts2::sim::forgetObject(sim, gone) && sim.queue.size() == 1);
@@ -1989,6 +1991,24 @@ void createObjectStartsItsMainAndPassesTemp0() {
     CHECK(lamp->thread.frames.front().pc == 1);  // waiting in its Sleep
     CHECK(lamp->thread.frames.front().params[0] == 1019);
     CHECK(lamp->data[0x40] == 0);
+}
+
+// A new object's Init runs to its end at once. An Init that waits is the object's own error (the
+// game's 0x451), which the object shows or is reset for on its next turn, as a car's Pet Cars
+// emitter's endless Init is. Its Main still starts.
+void createObjectWithAWaitingInitFails() {
+    MemoryCodeSource code;
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    code.addFunctions(kLampGroup, {{0, 0x1000}, {0, 0x1001}});
+    code.add(kLampGroup, 0x1000, bhav({expr(owner::kParam, 0, op::kAssign, owner::kLiteral, 5, 1, E), sleepFor(0, T)}, 1));
+    code.add(kLampGroup, 0x1001, bhav({expr(owner::kParam, 0, op::kAssign, owner::kLiteral, 5, 1, E), sleepFor(0, T)}, 1));
+    code.add(kObjectGroup, 0x1000, bhav({createObject(kLampGuid, 0x06, 0, T, F)}));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    const ts2::sim::SimObject* lamp = world.find(sim.thread.stackObjectId);
+    CHECK(lamp != nullptr && lamp->failedRun && !lamp->thread.frames.empty());
 }
 
 // A new object's Init and Main count their own steps, so making objects with long ones doesn't stop
@@ -4138,6 +4158,7 @@ std::vector<Test> vmObjectTests() {
         {"Reach/Put measures the height through containers", reachPutMeasuresTheHeightThroughContainers},
         {"Reach/Put with the left hand plays mirrored", reachPutWithTheLeftHandPlaysMirrored},
         {"Create Object starts its Main and passes temp 0", createObjectStartsItsMainAndPassesTemp0},
+        {"Create Object with a waiting Init fails", createObjectWithAWaitingInitFails},
         {"created objects count their own steps", createdObjectsCountTheirOwnSteps},
         {"Create Object out of the world is in no room", createObjectOutOfWorldIsInNoRoom},
         {"Create Object passes my id and stack object", createObjectPassesMyIdAndStackObject},

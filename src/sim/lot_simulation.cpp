@@ -1637,7 +1637,7 @@ void LotSimulation::stepObject(std::int16_t id) {
         return;
     }
     if (type != nullptr) {
-        resetAfterFailure(*failed, *type);
+        resetAfterFailure(*failed, *type, r.inUse);
     }
 }
 
@@ -1756,28 +1756,82 @@ void LotSimulation::answerObjectError(ErrorAnswer answer) {
         world_.remove(*object);
     } else if (answer == ErrorAnswer::Reset) {
         if (const ObjectType* type = code_.objectType(object->definition.guid())) {
-            resetAfterFailure(*object, *type);
+            resetAfterFailure(*object, *type, error.run.inUse);
         }
     }
 }
 
-void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type) {
+void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse) {
     constexpr std::uint16_t kInit = 0, kCleanup = 3;  // OBJf entries
+    if (object.isPerson()) {
+        // A Sim already being reset is left alone, as the game guards its reset against itself.
+        if (resettingSims_.contains(object.id)) {
+            return;
+        }
+        resettingSims_.insert(object.id);
+        // The objects whose interactions the Sim runs, the last one first.
+        std::vector<std::int16_t> used(inUse.begin(), inUse.end());
+        for (auto f = object.thread.frames.rbegin(); f != object.thread.frames.rend(); ++f) {
+            if (f->inUseList && f->runningOnId != object.id && std::ranges::find(used, f->runningOnId) == used.end()) {
+                used.push_back(f->runningOnId);
+            }
+        }
+        world_.releaseUses(object.thread.frames);
+        object.thread.frames.clear();
+        object.runDepths.clear();
+        // Each of them is reset as the Sim lets go of it: every other Sim forgets it, then it gets the
+        // reset an error gives it. A broken object a Sim was using shows its own error this way.
+        for (const std::int16_t id : used) {
+            SimObject* usedObject = world_.find(id);
+            const ObjectType* usedType = usedObject != nullptr ? code_.objectType(usedObject->definition.guid()) : nullptr;
+            if (usedType == nullptr) {
+                continue;
+            }
+            std::vector<std::int16_t> sims;
+            world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+                if (o.isPerson() && o.id != id) {
+                    sims.push_back(o.id);
+                }
+                return false;
+            });
+            for (const std::int16_t simId : sims) {
+                if (SimObject* sim = world_.find(simId)) {
+                    forget(*sim, id);
+                }
+            }
+            if (SimObject* again = world_.find(id); again != nullptr && !again->removed) {
+                resetAfterFailure(*again, *usedType);
+            }
+        }
+        if (SimObject* me = world_.find(object.id)) {
+            restartSim(*me, type);
+        }
+        resettingSims_.erase(object.id);
+        return;
+    }
     world_.releaseUses(object.thread.frames);
     object.thread.frames.clear();
     object.runDepths.clear();
-    if (object.isPerson()) {
-        restartSim(object, type);
-        return;
-    }
     ++resets_;
     const std::int16_t id = object.id;
     const auto* functions = code_.objectFunctions(type);
     auto tree = [&](std::uint16_t entry) -> std::uint16_t {
         return functions != nullptr && entry < functions->size() ? (*functions)[entry].action : 0;
     };
+    // Cleanup and Init run to their end at once. One that waits is the object's own error, as the
+    // game's error 0x451 is, so it is reset again or asks next.
+    auto runAtOnce = [&](std::uint16_t entryTree) {
+        const RunResult r = vm_.runOnce(object, type.group, entryTree);
+        if (r.outcome == Outcome::Sleeping) {
+            if (SimObject* me = world_.find(id); me != nullptr && !me->removed && !me->failedRun) {
+                me->failedRun = kCheckTreeBlocked;
+            }
+            return;
+        }
+        note(r, id);
+    };
     if (const std::uint16_t cleanup = tree(kCleanup); cleanup != 0) {
-        note(vm_.runOnce(object, type.group, cleanup), id);
+        runAtOnce(cleanup);
         if (SimObject* me = world_.find(id); me != nullptr && !me->removed) {
             restartMain(*me, type, code_);
         }
@@ -1785,7 +1839,7 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type)
     }
     resetObject(object, type, code_);
     if (const std::uint16_t init = tree(kInit); init != 0) {
-        note(vm_.runOnce(object, type.group, init), id);
+        runAtOnce(init);
     }
     if (SimObject* me = world_.find(id); me != nullptr && !me->removed) {
         finishSingleTileReset(*me, type);

@@ -971,10 +971,11 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
     } else if (spot) {
         // The spot gets the object placement test first. An object that doesn't fit there is deleted
         // and Create Object is false, as the Pet Cars emitter a car makes under itself is.
-        const auto& fits = world().objectFits();
+        const auto& placementTest = world().objectFits();
         constexpr float kFixed = 65536.0f;
-        if (fits && !fits(created, static_cast<float>(spot->x) / kFixed, static_cast<float>(spot->y) / kFixed, spot->level,
-                          spot->facing.value_or(created.data[kDirectionField]))) {
+        if (placementTest && !placementTest(created, static_cast<float>(spot->x) / kFixed,
+                                            static_cast<float>(spot->y) / kFixed, spot->level,
+                                            spot->facing.value_or(created.data[kDirectionField]))) {
             world().remove(created);
             return false;
         }
@@ -1226,7 +1227,7 @@ int Execution::scriptRunTree(const std::string& name, std::int16_t stackObject, 
     case Outcome::MissingCode:
         throw Stop{r.outcome, "RunTree " + name + ": " + r.reason, r.detail};
     default:
-        self.failedRun = (r.outcome == Outcome::Sleeping ? "a tree run on it waited" : r.reason + " " + r.detail) + " in " +
+        self.failedRun = (r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.reason + " " + r.detail) + " in " +
                          hex(r.group, 8) + " " + hex(r.instance, 4) + " at " + std::to_string(r.pc);
         return 0;
     }

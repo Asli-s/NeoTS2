@@ -110,6 +110,10 @@ struct Frame {
     bool runsInteraction = false;
     // Which one (its QueuedInteraction::id).
     std::uint32_t interactionId = 0;
+    // The frame is in its Sim's list of objects in use: pushing it raised the use count (object data
+    // 0x3E) of the object it runs on, and taking it off lowers it. Interactions and the trees Run
+    // Functional Tree pushes are.
+    bool inUseList = false;
 };
 
 struct ThreadState {
@@ -680,9 +684,10 @@ public:
     void purge();
     // The removed objects purge() has yet to free, by id.
     std::vector<std::int16_t> removedIds() const;
-    // An object's use count (object data 0x3E) is how many Sims run one of its interactions: one
-    // more when such a frame goes on a Sim's stack, one less when it comes off, by returning or by a
-    // reset. Frames read from a save were counted in the saved data and are not marked.
+    // An object's use count (object data 0x3E) is how many Sims have it in their list of objects in
+    // use (see Frame::inUseList): one more when such a frame goes on a Sim's stack, one less when it
+    // comes off, by returning or by a reset. Frames read from a save were counted in the saved data
+    // and are not marked.
     void countUse(const Frame& interaction);
     void releaseUse(const Frame& frame);
     void releaseUses(const std::vector<Frame>& frames);

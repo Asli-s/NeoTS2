@@ -932,6 +932,40 @@ void runTreeByNameRunsTheStackObjectsTree() {
     CHECK(s.sim->thread.temps[0] == 1000);
 }
 
+// Run on the stack object (mode 1), a tree still runs on an object removed this tick, as a Sim's
+// cleanup boosts its mood from an object in its slot it has just removed.
+void runTreeByNameRunsOnAStackObjectRemovedThisTick() {
+    NamedTreeSetup s;
+    Instruction call = runTreeByName(0, 0x10, 0x01, T, F);
+    call.operands[6] = owner::kLiteral;
+    call.operands[7] = 3;
+    s.code.add(kSimGroup, 0x1000, named("Caller", {call}));
+    s.world.remove(*s.fridge);
+    Vm vm(s.code, {}, &s.world);
+    CHECK(vm.run(*s.sim, 0x1000).outcome == Outcome::True);
+    CHECK(s.fridge->attributes[0] == 13);
+}
+
+// A tree a Sim pushes by name (modes 2 and 3) runs on its stack object and puts that object in the
+// Sim's use list: its use count (object data 0x3E) is one more while the tree runs.
+void runTreeByNamePushPutsTheObjectInUse() {
+    for (const std::uint8_t mode : {std::uint8_t{0x02}, std::uint8_t{0x03}}) {
+        NamedTreeSetup s;
+        s.code.addStrings(kSimGroup, 0x12F, {"Restock", "Missing Tree", "Count"});
+        s.code.add(kObjectGroup, 0x1006, named("Count", {
+            expr(owner::kStackObjectAttribute, 0, op::kAssign, owner::kStackObjectData, 0x3E, T, E),
+        }));
+        s.code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+        s.code.add(kSimGroup, 0x1000, named("Caller", {runTreeByName(2, 0x00, mode, T, F)}));
+        s.sim->thread.temps[0] = static_cast<std::int16_t>(kFridgeGuid & 0xFFFF);
+        s.sim->thread.temps[1] = static_cast<std::int16_t>(kFridgeGuid >> 16);
+        s.fridge->data[0x3E] = 0;
+        Vm vm(s.code, {}, &s.world);
+        CHECK(vm.run(*s.sim, 0x1000).outcome == Outcome::True);
+        CHECK(s.fridge->attributes[0] == 1 && s.fridge->data[0x3E] == 0);
+    }
+}
+
 void runTreeByNameTakesFalseWhenTheTreeIsMissing() {
     NamedTreeSetup s;
     s.code.add(kSimGroup, 0x1000, named("Caller", {runTreeByName(1, 0x00, 0x00, T, F)}));
@@ -2066,6 +2100,32 @@ void findBestObjectPicksTheBestRatedNearest() {
     CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False);
 }
 
+// A tree a Sim runs with Run Functional Tree puts the object in the Sim's use list, as an
+// interaction does: its use count (object data 0x3E) is one more while the tree runs, and the frame
+// runs on the object. The count goes back when the tree returns.
+void runFunctionalTreePutsTheObjectInUse() {
+    Instruction run;
+    run.opcode = 0x0014;
+    run.trueTarget = T;
+    run.falseTarget = F;
+    run.operands[0] = 8;  // sit
+    std::vector<ts2::objf::Function> functions(0x1B);
+    functions[0x1A].action = 0x1001;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({run}));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kStackObjectAttribute, 0, op::kAssign, owner::kStackObjectData, 0x3E, T, E)}));
+    code.addObjectType(kObjectGroup, typed(kChairGuid));
+    code.addFunctions(kObjectGroup, functions);
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    chair.data[0x3E] = 0;
+    Vm vm(code, {}, &world);
+    sim.thread.stackObjectId = chair.id;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+    CHECK(chair.attributes[0] == 1 && chair.data[0x3E] == 0);
+}
+
 // Run Functional Tree: calls the stack object's action tree for the function (its OBJf entry), with
 // the object as stack object and its group's code. It is false when it has none.
 void runFunctionalTreeCallsTheObjectsTree() {
@@ -2468,6 +2528,7 @@ void testSimInteractingWithCountsOnlyInteractions() {
     CHECK(vm.runCheck(sim, kObjectGroup, 0x1000, board.id, {}, line, offered).outcome == Outcome::False);
     ts2::sim::Frame playing;
     playing.runsInteraction = true;
+    playing.inUseList = true;
     playing.runningOnId = board.id;
     sim.thread.frames.insert(sim.thread.frames.begin(), playing);
     CHECK(vm.runCheck(sim, kObjectGroup, 0x1000, board.id, {}, line, offered).outcome == Outcome::True);
@@ -3153,6 +3214,7 @@ std::vector<Test> vmInteractionTests() {
         {"Message runs the receiver's handler on me", messageRunsTheReceiversHandlerOnMe},
         {"Find Best Object picks the best rated nearest", findBestObjectPicksTheBestRatedNearest},
         {"Run Functional Tree calls the object's tree", runFunctionalTreeCallsTheObjectsTree},
+        {"Run Functional Tree puts the object in use", runFunctionalTreePutsTheObjectInUse},
         {"Add/Change the Action String sets text and icon", actionStringSetsTextAndIcon},
         {"pie menu offers what checks allow", pieMenuOffersWhatChecksAllow},
         {"cheat window runs the game's commands", cheatWindowRunsTheGamesCommands},
@@ -3164,6 +3226,8 @@ std::vector<Test> vmInteractionTests() {
         {"Test Sim Interacting With counts only interactions", testSimInteractingWithCountsOnlyInteractions},
         {"check tree owners read the tested line", checkTreeOwnersReadTheTestedLine},
         {"Run Tree by Name runs the stack object's tree", runTreeByNameRunsTheStackObjectsTree},
+        {"Run Tree by Name runs on a stack object removed this tick", runTreeByNameRunsOnAStackObjectRemovedThisTick},
+        {"Run Tree by Name pushes put the object in use", runTreeByNamePushPutsTheObjectInUse},
         {"Run Tree by Name takes false when the tree is missing", runTreeByNameTakesFalseWhenTheTreeIsMissing},
         {"Run Tree by Name can pass the caller's params", runTreeByNameCanPassTheCallersParams},
         {"Notify out of Idle ends a Sleep counted in param 0", notifyOutOfIdleEndsASleepCountedInParamZero},

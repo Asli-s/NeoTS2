@@ -224,6 +224,8 @@ private:
     std::size_t ticks_ = 0;
     std::map<std::string, Stop> stops_;
     std::size_t resets_ = 0;
+    // Sims whose reset is running, so resetting what they use can't start their reset again.
+    std::unordered_set<std::int16_t> resettingSims_;
     std::deque<ObjectError> objectErrors_;
     std::vector<std::int16_t> household_;
     mutable std::vector<std::int16_t> familyHousehold_;  // the family's Sims on the lot, as household() last found them
@@ -261,7 +263,8 @@ private:
 
     void startObjects();
     void restartSim(SimObject& sim, const ObjectType& type);
-    void resetAfterFailure(SimObject& object, const ObjectType& type);
+    // `inUse`: what the stopped run's frames had in use (see RunResult::inUse), when they are gone.
+    void resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse = {});
     // Holds the error for the dialog when testingCheatsEnabled is on, and is false otherwise.
     bool holdForDialog(const SimObject& object, const RunResult& r);
     void forgetRemoved();

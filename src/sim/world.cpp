@@ -305,7 +305,7 @@ void World::countUse(const Frame& interaction) {
 
 void World::releaseUse(const Frame& frame) {
     constexpr std::size_t kUseCountField = 0x3E;
-    if (!frame.runsInteraction) {
+    if (!frame.inUseList) {
         return;
     }
     if (SimObject* object = findIncludingRemoved(frame.runningOnId)) {

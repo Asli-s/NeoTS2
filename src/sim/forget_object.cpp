@@ -16,7 +16,7 @@ bool forgetObject(SimObject& sim, std::int16_t removed) {
     sim.data[kLockoutField] = 0;
     sim.data[kUseCountField] = 0;
     const bool runsOnIt = std::any_of(sim.thread.frames.begin(), sim.thread.frames.end(),
-                                      [&](const Frame& f) { return f.runsInteraction && f.runningOnId == removed; });
+                                      [&](const Frame& f) { return f.inUseList && f.runningOnId == removed; });
     if (runsOnIt || sim.personData[kCurrentInteractionObject] == removed || sim.personData[kSubQueueInteractionObject] == removed) {
         return true;
     }

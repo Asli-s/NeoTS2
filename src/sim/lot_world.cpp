@@ -206,6 +206,7 @@ std::optional<std::string> restoreStack(const content::Lot& lot, const content::
             f.callerContinuesTrue = true;
         }
         f.runsInteraction = startedBelow != 0;
+        f.inUseList = f.runsInteraction;
         startedBelow = 0;
         const auto& at = bhav->instructions[f.pc];
         if (s.value3 == 1 && at.opcode == vm_detail::kIdleForInputOpcode) {

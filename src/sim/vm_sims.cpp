@@ -1111,7 +1111,7 @@ bool Execution::testSimInteractingWith() {
     // My own interactions, also when a check tree asks on a thread of its own.
     const std::int16_t target = stackObject();
     const auto& frames = me().thread.frames;
-    return std::any_of(frames.begin(), frames.end(), [target](const Frame& frame) { return frame.runsInteraction && frame.runningOnId == target; });
+    return std::any_of(frames.begin(), frames.end(), [target](const Frame& frame) { return frame.inUseList && frame.runningOnId == target; });
 }
 
 // Follow Sim does nothing in this game build: false for Sims, unsupported for other objects.
