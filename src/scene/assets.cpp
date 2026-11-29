@@ -88,6 +88,12 @@ Assets::Assets(const fs::path& install) : scripts_(content::loadBuildScripts(con
         }
     }
     std::set<fs::path> catalogFolders;
+    // First, so that the few resources they share with the object packages stay those packages'.
+    for (const auto& overrides : content::overridePackages(products)) {
+        if (objects_.addPackage(overrides)) {
+            overridePackages_.insert(objects_.packageCount() - 1);
+        }
+    }
     for (const auto& objects : content::objectLoadOrder(products)) {
         objects_.addPackage(objects);
         const fs::path res = objects.parent_path().parent_path();
@@ -652,8 +658,13 @@ void Assets::readObjectTypes() {
         return;
     }
     objectTypesRead_ = true;
+    std::vector<const content::ResourceIndex::Resource*> overrides;
     for (const auto& r : objects_.resources()) {
         if (r.entry.key.type != types::kObjectDefinition) {
+            continue;
+        }
+        if (overridePackages_.contains(r.package)) {
+            overrides.push_back(&r);
             continue;
         }
         try {
@@ -662,6 +673,17 @@ void Assets::readObjectTypes() {
             objectTypes_[guid] = {r.entry.key.group, std::move(d)};
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("objects: an object definition that can't be read is left out: ") + ex.what());
+        }
+    }
+    // An override replaces the definition of its GUID, as in the simulation (IndexCodeSource).
+    for (const auto* r : overrides) {
+        try {
+            auto d = objd::parse(objects_.read(*r));
+            if (const auto it = objectTypes_.find(d.guid()); it != objectTypes_.end()) {
+                it->second = {r->entry.key.group, std::move(d)};
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("objects: an override object definition that can't be read is left out: ") + ex.what());
         }
     }
 }

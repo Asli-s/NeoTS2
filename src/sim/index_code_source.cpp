@@ -167,51 +167,65 @@ const ObjectType* IndexCodeSource::addMadeObjectType(ObjectType type) {
     return added ? &it->second : nullptr;
 }
 
+ObjectType IndexCodeSource::readType(const content::ResourceIndex::Resource& r, objd::ObjectDefinition definition, const ObjectType* replacing) {
+    const std::uint32_t id = definition.guid();
+    std::size_t containerSlots = 0;
+    std::vector<slot::Entry> routingSlots;
+    std::vector<slot::Entry> containerEntries;
+    std::vector<slot::Entry> targetSlots;
+    const auto slotsId = definition.field(objd::field::kSlotsId);
+    if (slotsId != 0) {
+        if (const auto* s = index_.find({types::kSlots, r.entry.key.group, slotsId, 0})) {
+            try {
+                const slot::Slots slots = slot::parse(index_.read(*s));
+                containerSlots = slots.containerCount();
+                for (const auto& entry : slots.entries) {
+                    if (entry.type == slot::kRoutingSlot) {
+                        routingSlots.push_back(entry);
+                    } else if (entry.type == slot::kContainerSlot) {
+                        containerEntries.push_back(entry);
+                        slot::settleContainerSlot(containerEntries.back());
+                    } else if (entry.type == slot::kTargetSlot) {
+                        targetSlots.push_back(entry);
+                    }
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("objects: slots that can't be read are left out: ") + ex.what());
+            }
+        }
+    }
+    if (const std::uint16_t oldId = replacing ? replacing->definition.field(objd::field::kMultiTileMasterId) : 0; oldId != 0) {
+        if (const auto old = multiTilePartGuids_.find(static_cast<std::uint64_t>(replacing->group) << 16 | oldId); old != multiTilePartGuids_.end()) {
+            std::erase(old->second, id);
+        }
+    }
+    const std::uint16_t multiTileId = definition.field(objd::field::kMultiTileMasterId);
+    if (multiTileId != 0 && definition.field(objd::field::kMultiTileSubIndex) == 0xFFFF) {
+        multiTileMasters_.try_emplace(static_cast<std::uint64_t>(r.entry.key.group) << 16 | multiTileId, id);
+    } else if (multiTileId != 0 && (replacing != nullptr || !objectTypes_.contains(id))) {
+        multiTilePartGuids_[static_cast<std::uint64_t>(r.entry.key.group) << 16 | multiTileId].push_back(id);
+    }
+    return ObjectType{r.entry.key.group, std::move(definition), static_cast<std::uint16_t>(r.entry.key.instance),
+                      containerSlots, std::move(routingSlots), std::move(containerEntries), std::move(targetSlots)};
+}
+
 const ObjectType* IndexCodeSource::objectType(std::uint32_t guid) {
     if (!objectTypesLoaded_) {
         objectTypesLoaded_ = true;
+        std::vector<const content::ResourceIndex::Resource*> overrides;
         for (const auto& r : index_.resources()) {
             if (r.entry.key.type != types::kObjectDefinition) {
+                continue;
+            }
+            if (overridePackages_ && overridePackages_(r.package)) {
+                overrides.push_back(&r);
                 continue;
             }
             try {
                 objd::ObjectDefinition definition = objd::parse(index_.read(r));
                 const std::uint32_t id = definition.guid();
                 definitionSources_.emplace_back(id, r.package);
-                std::size_t containerSlots = 0;
-                std::vector<slot::Entry> routingSlots;
-                std::vector<slot::Entry> containerEntries;
-                std::vector<slot::Entry> targetSlots;
-                const auto slotsId = definition.field(objd::field::kSlotsId);
-                if (slotsId != 0) {
-                    if (const auto* s = index_.find({types::kSlots, r.entry.key.group, slotsId, 0})) {
-                        try {
-                            const slot::Slots slots = slot::parse(index_.read(*s));
-                            containerSlots = slots.containerCount();
-                            for (const auto& entry : slots.entries) {
-                                if (entry.type == slot::kRoutingSlot) {
-                                    routingSlots.push_back(entry);
-                                } else if (entry.type == slot::kContainerSlot) {
-                                    containerEntries.push_back(entry);
-                                    slot::settleContainerSlot(containerEntries.back());
-                                } else if (entry.type == slot::kTargetSlot) {
-                                    targetSlots.push_back(entry);
-                                }
-                            }
-                        } catch (const std::exception& ex) {
-                            diag::warnOnce(std::string("objects: slots that can't be read are left out: ") + ex.what());
-                        }
-                    }
-                }
-                const std::uint16_t multiTileId = definition.field(objd::field::kMultiTileMasterId);
-                if (multiTileId != 0 && definition.field(objd::field::kMultiTileSubIndex) == 0xFFFF) {
-                    multiTileMasters_.try_emplace(static_cast<std::uint64_t>(r.entry.key.group) << 16 | multiTileId, id);
-                } else if (multiTileId != 0 && !objectTypes_.contains(id)) {
-                    multiTilePartGuids_[static_cast<std::uint64_t>(r.entry.key.group) << 16 | multiTileId].push_back(id);
-                }
-                ObjectType type{r.entry.key.group, std::move(definition), static_cast<std::uint16_t>(r.entry.key.instance),
-                                containerSlots, std::move(routingSlots), std::move(containerEntries),
-                                std::move(targetSlots)};
+                ObjectType type = readType(r, std::move(definition), nullptr);
                 if (type.definition.field(objd::field::kType) == kPersonType) {
                     constexpr std::size_t kOriginalGuidLow = 0x46, kOriginalGuidHigh = 0x47;
                     simGroups_.try_emplace(r.entry.key.group,
@@ -223,6 +237,17 @@ const ObjectType* IndexCodeSource::objectType(std::uint32_t guid) {
                 }
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("objects: an object definition that can't be read is left out: ") + ex.what());
+            }
+        }
+        for (const auto* r : overrides) {
+            try {
+                objd::ObjectDefinition definition = objd::parse(index_.read(*r));
+                const auto replaced = objectTypes_.find(definition.guid());
+                if (replaced != objectTypes_.end()) {
+                    replaced->second = readType(*r, std::move(definition), &replaced->second);
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("objects: an override object definition that can't be read is left out: ") + ex.what());
             }
         }
     }

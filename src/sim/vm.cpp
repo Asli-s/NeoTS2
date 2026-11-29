@@ -478,7 +478,7 @@ void Vm::tellSimsObjectGoes(std::int16_t object) {
     }
 }
 
-SimObject* Vm::create(std::uint32_t guid) {
+SimObject* Vm::create(std::uint32_t guid, bool inNoRoom) {
     const ObjectType* type = code_.objectType(guid);
     if (type == nullptr || world_ == nullptr) {
         return nullptr;
@@ -486,6 +486,9 @@ SimObject* Vm::create(std::uint32_t guid) {
     SimObject& created = world_->create(type->group, type->definition, containerSlotsOf(code_, *type));
     created.data[kTargetSlotCountField] = targetSlotCount(*type);
     created.data[kSemiAttributeCountField] = semiAttributeCount(code_, *type);
+    if (inNoRoom) {
+        created.data[kRoomDataField] = -1;
+    }
     vm_detail::stampBirth(created, globals);
     startCreated(created, *type);
     vm_detail::giveValue(created);

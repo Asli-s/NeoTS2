@@ -2,6 +2,7 @@
 #include "formats/dbpf_writer.hpp"
 #include "formats/qfs.hpp"
 #include "sim/forget_object.hpp"
+#include "sim/global_objects.hpp"
 #include "sim/hood_save.hpp"
 #include "sim/object_model.hpp"
 #include "sim/object_reset.hpp"
@@ -1125,6 +1126,38 @@ void madeSimsHaveTheirOriginalPersonsSlots() {
     CHECK(made != nullptr && made->slots.size() == 23 && made->data[ts2::sim::kSlotCountField] == 23);
     const ts2::sim::SimObject* fridge = vm.create(kFridgeGuid);
     CHECK(fridge != nullptr && fridge->slots.size() == 2);
+}
+
+// As a lot loads it gets one object of each global type (OBJD type 7 with bit 1 of field 0x2A) out
+// of the world: a missing one is made, and only the first of two in the object list is kept. Other
+// types, and global types without the bit, are left alone.
+void lotLoadMakesOneOfEachGlobalObject() {
+    constexpr std::uint32_t kMissing = 0x0A0A0A0A, kTwice = 0x0B0B0B0B, kWithoutBit = 0x0C0C0C0C, kPlain = 0x0D0D0D0D;
+    constexpr std::size_t kMadeOnLoadField = 0x2A, kRoomField = 0x1D;
+    MemoryCodeSource code;
+    for (const std::uint32_t guid : {kMissing, kTwice, kWithoutBit, kPlain}) {
+        auto definition = typed(guid, guid == kPlain ? 4 : 7);
+        definition.fields[kMadeOnLoadField] = guid == kWithoutBit ? 2 : 1;
+        code.addObjectType(kObjectGroup, definition);
+        code.definitionGuids.push_back(guid);
+    }
+    ts2::sim::World world;
+    auto& first = world.create(kObjectGroup, typed(kTwice, 7));
+    auto& second = world.create(kObjectGroup, typed(kTwice, 7));
+    world.orderList({static_cast<std::uint32_t>(first.id), static_cast<std::uint32_t>(second.id)});  // as saved
+    Vm vm(code, {}, &world);
+    ts2::sim::makeGlobalObjects(world, code, vm);
+    std::vector<std::uint32_t> kinds;
+    const ts2::sim::SimObject* made = nullptr;
+    world.nextAfter(0, [&](const ts2::sim::SimObject& o) {
+        kinds.push_back(o.definition.guid());
+        if (o.definition.guid() == kMissing) {
+            made = &o;
+        }
+        return false;
+    });
+    CHECK(kinds.size() == 2 && world.find(first.id) == &first && world.find(second.id) == nullptr);
+    CHECK(made != nullptr && made->data[kRoomField] == -1);
 }
 
 // A Sim made during play is a visitor (person data 0x20 = 1) unless it belongs to the lot's
@@ -4130,6 +4163,7 @@ std::vector<Test> vmObjectTests() {
         {"Get Distance To measures in tiles", getDistanceToMeasuresInTiles},
         {"Test Object Type compares the original GUID", testObjectTypeComparesTheOriginalGuid},
         {"made Sims have their original person's slots", madeSimsHaveTheirOriginalPersonsSlots},
+        {"lot load makes one of each global object", lotLoadMakesOneOfEachGlobalObject},
         {"made Sims are visitors unless household", madeSimsAreVisitorsUnlessHousehold},
         {"Change Outfit dresses from the working copy", changeOutfitDressesFromTheWorkingCopy},
         {"slot owners read the held object", slotOwnersReadTheHeldObject},

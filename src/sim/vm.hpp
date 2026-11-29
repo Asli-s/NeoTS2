@@ -200,8 +200,9 @@ public:
 
     // Makes a new object of type `guid` out of the world, stamped with its birth and worth its price,
     // and starts it as Create New Object Instance does (its Init runs and its Main runs until it first
-    // waits). Null when the type is unknown.
-    SimObject* create(std::uint32_t guid);
+    // waits). Null when the type is unknown. `inNoRoom` puts it in room -1 (object data 0x1D) before
+    // its Init, as an object kept out of the world is.
+    SimObject* create(std::uint32_t guid, bool inNoRoom = false);
     // Makes the parts of the multi-tile object of master `guid` out of the world and starts them as
     // Create New Object Instance does. The lead, or null when the type is unknown or has no parts.
     SimObject* createMultiTile(std::uint32_t guid);

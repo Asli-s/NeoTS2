@@ -31,6 +31,10 @@ public:
     // in objectDefinitionGuids. Without it every type is.
     void setDefinitionPackages(std::function<bool(std::size_t package)> listed) { definitionPackages_ = std::move(listed); }
     std::vector<std::uint32_t> objectDefinitionGuids() override;
+    // The object definitions of packages `overrides` accepts replace, once all others are read, the
+    // definition of the same GUID, with the code of their own group, as the game's Overrides folder
+    // does. One whose GUID no other package defines is left out.
+    void setOverridePackages(std::function<bool(std::size_t package)> overrides) { overridePackages_ = std::move(overrides); }
     const std::map<std::string, std::string>* ageData(std::uint32_t group) override;
     std::optional<std::vector<std::uint8_t>> characterResource(std::uint32_t type, std::uint32_t group) override;
     std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> groupResources(std::uint32_t type, std::uint32_t group) override;
@@ -70,6 +74,10 @@ private:
     std::vector<std::uint32_t> objectTypeGuids_;
     std::vector<std::pair<std::uint32_t, std::size_t>> definitionSources_;  // each definition read: GUID, package
     std::function<bool(std::size_t)> definitionPackages_;
+    std::function<bool(std::size_t)> overridePackages_;
+    // The type of the definition `r` holds, with its slots, and its place among the multi-tile
+    // masters and parts. `replacing` is the type it replaces, whose part entry it takes over.
+    ObjectType readType(const content::ResourceIndex::Resource& r, objd::ObjectDefinition definition, const ObjectType* replacing);
     // Multi-tile masters by (group << 16 | multi-tile id): their GUIDs.
     std::unordered_map<std::uint64_t, std::uint32_t> multiTileMasters_;
     // Their parts' GUIDs by the same key, in the order they were read.

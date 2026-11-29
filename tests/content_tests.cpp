@@ -1282,6 +1282,60 @@ void resourceIndexLeavesOutAppleDoubleSidecars() {
     std::filesystem::remove_all(root, error);
 }
 
+// An object definition in an override package replaces the definition of the same GUID, read
+// before or after it, so the type runs the code of the override's group. A multi-tile master and its
+// parts move with it. An override whose GUID nothing else defines is left out.
+void overridesReplaceDefinitionsOfTheirGuid() {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / ("neots2-overrides-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(root);
+    constexpr std::uint32_t kOld = 0x7F000001, kNew = 0x7F000002;
+    constexpr std::uint32_t kPhone = 0x4C7C5B50, kMaster = 0x13BB746A, kPart = 0xF3BB7466, kUnknown = 0x12121212;
+    const auto definition = [](std::uint32_t guid, std::uint16_t type, std::uint16_t multiTile, std::uint16_t subIndex) {
+        std::vector<std::uint8_t> bytes(64 + 2 * 0x48, 0);
+        const auto set = [&](std::size_t field, std::uint16_t v) {
+            bytes[64 + 2 * field] = static_cast<std::uint8_t>(v);
+            bytes[64 + 2 * field + 1] = static_cast<std::uint8_t>(v >> 8);
+        };
+        set(ts2::objd::field::kType, type);
+        set(ts2::objd::field::kGuid1, static_cast<std::uint16_t>(guid));
+        set(ts2::objd::field::kGuid2, static_cast<std::uint16_t>(guid >> 16));
+        set(ts2::objd::field::kMultiTileMasterId, multiTile);
+        set(ts2::objd::field::kMultiTileSubIndex, subIndex);
+        set(0x3F, multiTile != 0 && subIndex == 0 ? 1 : 0);  // the lead part
+        return bytes;
+    };
+    const auto write = [&](const char* name, std::uint32_t group, std::uint16_t phoneType, bool unknown) {
+        std::ofstream out(root / name, std::ios::binary);
+        ts2::dbpf::PackageWriter writer(out);
+        writer.add({ts2::types::kObjectDefinition, group, 0x41A7, 0}, definition(kPhone, phoneType, 0, 0), false, 0);
+        writer.add({ts2::types::kObjectDefinition, group, 0x41A8, 0}, definition(kMaster, 4, 1, 0xFFFF), false, 0);
+        writer.add({ts2::types::kObjectDefinition, group, 0x41A9, 0}, definition(kPart, 4, 1, 0), false, 0);
+        if (unknown) {
+            writer.add({ts2::types::kObjectDefinition, group, 0x41AA, 0}, definition(kUnknown, 4, 0, 0), false, 0);
+        }
+        writer.finish(0);
+    };
+    write("overrides.package", kNew, 4, true);
+    write("objects.package", kOld, 7, false);
+    {
+        ts2::content::ResourceIndex index;
+        CHECK(index.addPackage(root / "overrides.package"));
+        CHECK(index.addPackage(root / "objects.package"));
+        ts2::sim::IndexCodeSource code(index);
+        code.setOverridePackages([](std::size_t package) { return package == 0; });
+        const auto* phone = code.objectType(kPhone);
+        CHECK(phone != nullptr && phone->group == kNew && phone->definition.field(ts2::objd::field::kType) == 4);
+        CHECK(code.objectType(kUnknown) == nullptr);
+        const auto* master = code.objectType(kMaster);
+        const auto parts = master != nullptr ? code.multiTileParts(*master) : std::vector<const ts2::sim::ObjectType*>{};
+        CHECK(master != nullptr && master->group == kNew && parts.size() == 1 && parts[0] == code.objectType(kPart));
+        CHECK(parts.size() == 1 && parts[0]->group == kNew && code.multiTileMaster(*parts[0]) == master);
+        CHECK(std::ranges::count(code.objectDefinitionGuids(), kPhone) == 1);
+    }
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+}
+
 // A Sim runs the trees of the template it was made from (OBJD 0x46-0x47), for
 // people, pets and NPCs, even when its character file carries trees of its own. TemplatePerson
 // stands in when that template has none. A Sim whose template is missing keeps its own trees.
@@ -2810,6 +2864,7 @@ std::vector<Test> contentTests() {
         {"character files leave out AppleDouble sidecars", characterFilesIgnoreAppleDoubleSidecars},
         {"a resource index leaves out AppleDouble sidecars", resourceIndexLeavesOutAppleDoubleSidecars},
         {"Sims run their template's trees", simsRunTheirTemplatesTrees},
+        {"overrides replace definitions of their GUID", overridesReplaceDefinitionsOfTheirGuid},
         {"portrait image is the life stage flag", portraitImageIsTheLifeStageFlag},
         {"needs bar rows match the game", needsBarRowsMatchTheGame},
         {"mood rows match the game", moodRowsMatchTheGame},

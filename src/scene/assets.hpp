@@ -20,6 +20,7 @@
 #include <set>
 #include <string>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace ts2::scene {
@@ -247,6 +248,7 @@ private:
     const std::vector<std::string>& slotBones(std::uint32_t guid);
     void readObjectTypes();
     bool objectTypesRead_ = false;
+    std::unordered_set<std::size_t> overridePackages_;  // of objects_, from Res/Overrides
 };
 
 std::string lower(std::string s);

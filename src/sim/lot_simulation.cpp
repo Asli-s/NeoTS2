@@ -2,6 +2,7 @@
 
 #include "content/downloads.hpp"
 #include "sim/forget_object.hpp"
+#include "sim/global_objects.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/object_model.hpp"
 
@@ -67,7 +68,12 @@ constexpr std::size_t kMaxLoggedStarts = 5000;  // a long play session's worth. 
 // The install's object packages, the save folder's Downloads and the lot's neighborhood's character files.
 content::ResourceIndex loadCode(const std::filesystem::path& install, const std::filesystem::path& lot) {
     content::ResourceIndex index;
-    for (const auto& path : content::objectLoadOrder(content::findProducts(install))) {
+    const auto products = content::findProducts(install);
+    // First, so that the few resources they share with the object packages stay those packages'.
+    for (const auto& path : content::overridePackages(products)) {
+        index.addPackage(path);
+    }
+    for (const auto& path : content::objectLoadOrder(products)) {
         index.addPackage(path);
     }
     content::addDownloads(index);
@@ -88,6 +94,17 @@ std::shared_ptr<LuaRuntime> loadScripts(const std::filesystem::path& install, Co
 }
 
 } // namespace
+
+std::function<bool(std::size_t)> overridePackagesOf(const content::ResourceIndex& index, const std::filesystem::path& install) {
+    std::vector<bool> listed(index.packageCount(), false);
+    for (std::size_t i = 0; i < listed.size(); ++i) {
+        const std::filesystem::path& path = index.packagePath(i);
+        const auto relative = path.lexically_relative(install);
+        listed[i] = !relative.empty() && *relative.begin() != ".." && paths::foldedName(path.parent_path().filename()) == "overrides" &&
+                    paths::foldedName(path.parent_path().parent_path().filename()) == "res";
+    }
+    return [listed = std::move(listed)](std::size_t package) { return package < listed.size() && listed[package]; };
+}
 
 std::function<bool(std::size_t)> definitionPackages(const content::ResourceIndex& index, const std::filesystem::path& install) {
     const auto inInstall = [&](const std::filesystem::path& path) {
@@ -122,6 +139,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     vm_.onInteractionStart = [this](const SimObject& sim, const QueuedInteraction& started) { logInteractionStart(sim, started); };
     code_.setDefinitionPackages(definitionPackages(index_, install));
+    code_.setOverridePackages(overridePackagesOf(index_, install));
     // Read in the background from the start, so that a birth doesn't stop the game to read it.
     const auto catalog = std::async(std::launch::async, [install] {
                              try {
@@ -239,6 +257,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         beforeLoad(*this);
     }
     vm_.onStep = std::move(onLoadStep);
+    makeGlobalObjects(world_, code_, vm_);
     startObjects();
     vm_.onStep = nullptr;
     world_.nextAfter(0, [&](const SimObject& o) {
