@@ -1126,9 +1126,13 @@ public:
     std::int16_t nextNeighborId() const { return nextNeighborId_; }
     // Every neighbor's family ties, null without a neighborhood.
     const std::map<std::int16_t, std::vector<famt::Tie>>* allFamilyTies() const { return hood_ ? &hood_->familyTies : nullptr; }
-    // The 29-bit count under a new GUID made during play. The game counts time for it, the engine
-    // counts the GUIDs it made from 1, so a run repeats.
-    std::uint32_t nextGuidCount() { return ++guidCount_ & 0x1FFFFFFF; }
+    // The 29-bit count under a new GUID made during play: the seconds since 1997-02-02 00:00 local
+    // time, wrapping at 2^29. Each count is at least one past the last. The game waits for the next
+    // second to get that, and the engine moves the count on instead.
+    std::uint32_t nextGuidCount();
+    // The seconds since 1997-02-02 00:00 local time, for tests that need a fixed clock.
+    using GuidClock = std::function<std::int64_t()>;
+    void setGuidClock(GuidClock clock) { guidClock_ = std::move(clock); }
     // Adds a family with no home lot unless the neighborhood has it. It lasts for this run only.
     void addFamily(std::uint32_t family);
     // Adds a Sim's GUID to the end of a family's members unless it is there. It lasts for this run only.
@@ -1989,7 +1993,8 @@ private:
     PlatformRegion platformRegion_;
     TerrainHeight terrainHeight_;
     std::optional<NeighborRemap> neighborRemap_;
-    std::uint32_t guidCount_ = 0;
+    std::optional<std::int64_t> lastGuidCount_;
+    GuidClock guidClock_;
     bool neighborRemapUnread_ = false;
     AnimationTurns animationTurns_;
     OutfitProperty outfitProperty_;

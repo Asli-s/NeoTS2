@@ -969,6 +969,15 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
     if (container != nullptr) {
         putIntoSlot(created, *container, static_cast<std::int16_t>(slot));  // a byte, checked against the slots
     } else if (spot) {
+        // The spot gets the object placement test first. An object that doesn't fit there is deleted
+        // and Create Object is false, as the Pet Cars emitter a car makes under itself is.
+        const auto& fits = world().objectFits();
+        constexpr float kFixed = 65536.0f;
+        if (fits && !fits(created, static_cast<float>(spot->x) / kFixed, static_cast<float>(spot->y) / kFixed, spot->level,
+                          spot->facing.value_or(created.data[kDirectionField]))) {
+            world().remove(created);
+            return false;
+        }
         putAtSpot(created, SnapTarget{spot->x, spot->y, spot->level, spot->facing});
     }
     giveValue(created);

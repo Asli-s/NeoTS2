@@ -2720,10 +2720,12 @@ void savingALotWritesANewbornFromAnotherSim() {
     parentType.guid = 0x51515151;
     parentType.index = 40;
     parentType.kind = ts2::objt::kPersonKind;
+    parentType.unknown[8] = 2;  // saved under fewer packs: two semi-global attributes
     types.entries.push_back(parentType);
     ts2::xobj::SavedObject parent;
     parent.version = ts2::xobj::kWrittenVersion;
     parent.attributes.assign(8, 0);
+    parent.semiAttributes.assign(2, 5);
     parent.tail.emplace();
     parent.tail->relationshipVersion = 3;
     parent.tail->value1 = 1761673217;
@@ -2762,7 +2764,9 @@ void savingALotWritesANewbornFromAnotherSim() {
     babyType.index = 41;
     babyType.kind = ts2::objt::kPersonKind;
     babyType.name = "Star";
+    babyType.unknown[8] = 4;  // the installed packs give a Sim four
     owners.newTypes.push_back(babyType);
+    newborn.semiAttributes[3] = 9;
     owners.writtenNewSims = {*babyId};
     const std::array<std::int16_t, ts2::simi::kGlobalCount> globals{};
     const ts2::sim::LotSaveCounts counts = ts2::sim::fillLotPackage(package, world, globals, 0, owners, nullptr);
@@ -2775,6 +2779,7 @@ void savingALotWritesANewbornFromAnotherSim() {
         const auto record = ts2::xobj::parse(made->compressed ? ts2::qfs::decompress(made->bytes) : made->bytes, ts2::xobj::kWrittenVersion,
                                              ts2::xobj::RecordKind::Person);
         CHECK(record.person && record.tail && record.tail->value1 == 0);
+        CHECK((record.semiAttributes == std::vector<std::int16_t>{0, 0, 0, 9}));
         if (record.person) {
             const auto& s = record.person->state;
             CHECK(s.text.empty() && s.pickedIconObject == 0 && s.entries.empty() && s.queue.empty());

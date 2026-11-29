@@ -154,8 +154,8 @@ std::optional<cobject::AnimatablePart> anotherObjectAnimatable(const SaveState& 
     return found;
 }
 
-// The record of a Sim of another type with the counts a Sim of `entry`'s type gets. Empty when the
-// lot has none.
+// The record of a Sim of another type with the attribute count a Sim of `entry`'s type gets, and its
+// semi-global attributes as many as `entry` gives. Empty when the lot has none.
 std::optional<xobj::SavedObject> anotherSimRecord(SaveState& save, const SimObject& object, const objt::Entry& entry) {
     std::vector<std::pair<std::uint16_t, std::size_t>> sims;
     for (const auto& [index, at] : save.templates) {
@@ -167,8 +167,10 @@ std::optional<xobj::SavedObject> anotherSimRecord(SaveState& save, const SimObje
     for (const auto& [index, at] : sims) {
         try {
             xobj::SavedObject record = readSaved(save.package.resources[at], save.version, xobj::RecordKind::Person);
-            if (record.person && record.attributes.size() == attributeCount(object.definition) &&
-                record.semiAttributes.size() == semiAttributeCount(entry)) {
+            if (record.person && record.attributes.size() == attributeCount(object.definition)) {
+                // A Sim saved under fewer packs keeps fewer semi-global attributes. The new Sim gets
+                // the count its own type entry gives, as the game writes it.
+                record.semiAttributes.resize(semiAttributeCount(entry), 0);
                 return record;
             }
         } catch (const std::exception&) {

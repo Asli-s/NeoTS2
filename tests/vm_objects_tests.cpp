@@ -433,6 +433,8 @@ void makeNewCharacterAddsANeighbor() {
     w.world.setNameTables({{0x96, {"Ted"}}, {0x97, {"Ann", "Brittany"}}, {0x98, {"Smith"}}, {0xCC, {"Wendland"}}});
     // The human tables in other languages too: a German list for the surnames alone.
     w.world.setLanguageNameTables({{0x96, {{"Ted"}}}, {0x97, {{"Ann", "Brittany"}}}, {0x98, {{"Smith"}}}, {0xCC, {{"Wendland"}, {}, {}, {"Scheuer"}}}});
+    // 2026-10-16 13:28:30, past one wrap of the 29-bit count.
+    w.world.setGuidClock([] { return std::int64_t{0x37DE4D7E}; });
     Vm vm(code, {}, &w.world);
     auto make1 = [&](std::int16_t age, std::int16_t gender, std::int16_t species) {
         code.add(kObjectGroup, 0x1001, bhav({
@@ -462,6 +464,8 @@ void makeNewCharacterAddsANeighbor() {
     const auto* person = code.objectType(w.world.neighbor(9)->guid);
     const auto* dog = code.objectType(made->guid);
     CHECK(person != nullptr && dog != nullptr && person != dog);
+    // Its low 29 bits are the clock's count, and the second Sim's, made in the same second, one past it.
+    CHECK((w.world.neighbor(9)->guid & 0x1FFFFFFF) == 0x17DE4D7E && (made->guid & 0x1FFFFFFF) == 0x17DE4D7F);
     CHECK(person->definition.field(0x09) == 2 && person->definition.guid() == w.world.neighbor(9)->guid);
     CHECK(person->definition.field(0x1D) == person->definition.field(0x0E) && person->definition.field(0x1E) == person->definition.field(0x0F));
     CHECK((static_cast<std::uint32_t>(person->definition.field(0x47)) << 16 | person->definition.field(0x46)) == kTemplatePerson);
@@ -1744,6 +1748,30 @@ void createObjectGoesUnderneathMe() {
     const ts2::sim::SimObject* made = world.find(sim.thread.stackObjectId);
     CHECK(made != nullptr && made->x == sim.x && made->y == sim.y && made->level == 2 && made->data[2] == 0);
     CHECK(made->tile && made->tile->x == 4 && made->tile->y == 6 && made->tile->level == 2);
+}
+
+// A new object the placement test refuses at its spot is deleted, and Create Object is false, as a
+// car's Pet Cars emitter is under the car. The test sees the spot in tiles.
+void createObjectAtASpotThatDoesNotFitIsDeleted() {
+    MemoryCodeSource code;
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.x = 4 << 16 | 0x8000;
+    sim.y = 6 << 16 | 0x8000;
+    sim.level = 1;
+    float testedX = 0, testedY = 0;
+    world.setObjectFits([&](const ts2::sim::SimObject&, float x, float y, std::int32_t, std::int16_t) {
+        testedX = x;
+        testedY = y;
+        return false;
+    });
+    code.add(kObjectGroup, 0x1000, bhav({createObject(kLampGuid, 0x05, 0, T, F)}));
+    Vm vm(code, {}, &world);
+    const std::size_t before = world.size();
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False);
+    world.purge();
+    CHECK(world.size() == before && testedX == 4.5f && testedY == 6.5f);
 }
 
 // Placements 4 and 0xA put the new object in slot byte 9 of the stack object or of the object in
@@ -4101,6 +4129,7 @@ std::vector<Test> vmObjectTests() {
         {"Create Object goes in my hand", createObjectGoesInMyHand},
         {"Create Object goes in another object's slot", createObjectGoesInAnotherObjectsSlot},
         {"Create Object goes underneath me", createObjectGoesUnderneathMe},
+        {"Create Object at a spot that does not fit is deleted", createObjectAtASpotThatDoesNotFitIsDeleted},
         {"removed objects leave their slot", removedObjectsLeaveTheirSlot},
         {"use count follows interaction frames", useCountFollowsInteractionFrames},
         {"Sims forget a deleted object", simsForgetADeletedObject},
