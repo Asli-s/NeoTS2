@@ -161,6 +161,16 @@ std::vector<std::uint32_t> IndexCodeSource::objectDefinitionGuids() {
     return guids;
 }
 
+bool IndexCodeSource::setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value) {
+    objectType(0);  // reads the object types the first time
+    const auto it = objectTypes_.find(guid);
+    if (it == objectTypes_.end()) {
+        return false;
+    }
+    it->second.definition.setScriptField(field, value);
+    return true;
+}
+
 const ObjectType* IndexCodeSource::addMadeObjectType(ObjectType type) {
     objectType(0);  // the saved types first, so a made one never hides one of them
     const auto [it, added] = objectTypes_.try_emplace(type.definition.guid(), std::move(type));

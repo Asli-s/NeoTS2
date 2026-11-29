@@ -26,6 +26,7 @@ public:
     const ObjectType* multiTileMaster(const ObjectType& part) override;
     std::vector<const ObjectType*> multiTileParts(const ObjectType& master) override;
     const ObjectType* addMadeObjectType(ObjectType type) override;
+    bool setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value) override;
     const std::vector<std::uint32_t>& objectTypeGuids() override;
     // Only the definitions read from packages `listed` accepts (by package number in the index) are
     // in objectDefinitionGuids. Without it every type is.

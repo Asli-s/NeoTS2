@@ -213,6 +213,7 @@ int getObjectSemiAttribute(lua_State* L);
 int setObjectSemiAttribute(lua_State* L);
 int getObjectIdInSlot(lua_State* L);
 int getObjectDefinitionField(lua_State* L);
+int setObjectDefinitionField(lua_State* L);
 int getString(lua_State* L);
 int getStringBySelector(lua_State* L);
 int newObjectDefinition(lua_State* L);

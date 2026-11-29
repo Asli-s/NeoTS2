@@ -73,6 +73,9 @@ public:
     // Adds the type of an object made during play (a new character's Sim), found by its GUID from
     // then on. Null when this source can't hold one.
     virtual const ObjectType* addMadeObjectType(ObjectType) { return nullptr; }
+    // Sets a field of the definition of the type with this GUID, numbered as scripts number them
+    // (see objd::ObjectDefinition::setScriptField). False when no type has the GUID.
+    virtual bool setDefinitionField(std::uint32_t, std::size_t, std::uint32_t) { return false; }
     // The master of a multi-tile object's part: the type in the same group with the same multi-tile
     // id whose sub-index (OBJD field 0x0B) is 0xFFFF. Null for other types or when it is missing.
     virtual const ObjectType* multiTileMaster(const ObjectType&) { return nullptr; }

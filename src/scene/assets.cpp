@@ -764,6 +764,14 @@ std::vector<std::string> Assets::objectStrings(std::uint32_t group, std::uint32_
     return values;
 }
 
+void Assets::setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value) {
+    readObjectTypes();
+    if (const auto type = objectTypes_.find(guid); type != objectTypes_.end()) {
+        type->second.definition.setScriptField(field, value);
+        slotBones_.erase(guid);  // read again, as the field may be its slots' id
+    }
+}
+
 std::optional<std::uint32_t> Assets::objectGroup(std::uint32_t guid) {
     readObjectTypes();
     const auto type = objectTypes_.find(guid);

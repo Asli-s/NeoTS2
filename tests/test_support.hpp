@@ -210,6 +210,10 @@ public:
         const auto it = objectTypes_.find(guid);
         return it != objectTypes_.end() ? &it->second : nullptr;
     }
+    bool setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value) override {
+        const auto it = objectTypes_.find(guid);
+        return it != objectTypes_.end() && (it->second.definition.setScriptField(field, value), true);
+    }
     const ts2::sim::ObjectType* addMadeObjectType(ts2::sim::ObjectType type) override {
         const auto [it, added] = objectTypes_.try_emplace(type.definition.guid(), std::move(type));
         return added ? &it->second : nullptr;

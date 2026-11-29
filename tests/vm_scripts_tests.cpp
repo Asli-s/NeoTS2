@@ -416,6 +416,8 @@ void objectScriptsReadAndWriteValues() {
         SetPersonMotive(GetRunningObjectId(), 2, 42.9)
         SetTemp(3, GetPersonMotive(GetRunningObjectId(), 2))
         SetTemp(4, GetObjectDefinitionField(FridgeGuid, 0))
+        SetObjectDefinitionField(FridgeGuid, 18, 250)  -- the price, for the type and its objects
+        SetObjectDefinitionField(FridgeGuid, 150, 1)   -- no such field: nothing, and no error
         SetNeighborPersonData(8, 3, GetNeighborPersonData(8, 3) + 1)
         SetTemp(6, GetNeighborData(8, 0) * 10 + GetNeighborData(8, 2))
         SetTemp(7, GetNeighborData(8, -1) + 5)  -- a negative field has no value, not an error
@@ -430,14 +432,15 @@ void objectScriptsReadAndWriteValues() {
            compileScript("BadArray", "GetObjectArrayCopy(GetStackObjectId(), 1)"),
            compileScript("Running", "SetTemp(0, GetRunningObjectId() * 10 + GetRunningOnObjectId())"),
            compileScript("BadNeighborData", "GetNeighborData(8, 11)"),
-           compileScript("BadMessage", "nMessaging.PostMessage(3, \"a\", \"b\")")});
+           compileScript("BadMessage", "nMessaging.PostMessage(3, \"a\", \"b\")"),
+           compileScript("BadDefinition", "SetObjectDefinitionField(5, 0, 1)")});
     CHECK(runtime->problems.empty());
 
     MemoryCodeSource code;
     auto fridgeType = typed(kFridgeGuid);
     fridgeType.name = "Fridge";
     code.addObjectType(kObjectGroup, fridgeType);
-    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Values", "BadAttribute", "BadMotive", "BadArray", "Running", "BadNeighborData", "BadMessage"});
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Values", "BadAttribute", "BadMotive", "BadArray", "Running", "BadNeighborData", "BadMessage", "BadDefinition"});
     Instruction in;
     in.opcode = 0x007E;
     in.operands[4] = 0x01;
@@ -445,7 +448,7 @@ void objectScriptsReadAndWriteValues() {
     in.falseTarget = F;
     in.operands[0] = 0x30;
     in.operands[1] = 0x01;
-    for (std::uint8_t i = 1; i <= 7; ++i) {
+    for (std::uint8_t i = 1; i <= 8; ++i) {
         in.operands[2] = i;
         code.add(kObjectGroup, static_cast<std::uint16_t>(0x0FFF + i), bhav({in}));
     }
@@ -479,7 +482,11 @@ void objectScriptsReadAndWriteValues() {
     CHECK(fridge.attributes[3] == 15 && fridge.semiAttributes[1] == 9);
     CHECK((*world.neighborPersonData(8))[3] == 7);
     CHECK(vm.globals[5] == 77);
-    for (const std::uint16_t tree : std::array<std::uint16_t, 5>{0x1001, 0x1002, 0x1003, 0x1005, 0x1006}) {
+    CHECK(code.objectType(kFridgeGuid)->definition.field(18) == 250 && fridge.definition.field(18) == 250);
+    // Both changes are kept, in order, for other copies of the definitions to follow.
+    const auto& changes = world.definitionFieldChanges();
+    CHECK(changes.size() == 2 && changes[0].guid == kFridgeGuid && changes[0].field == 18 && changes[0].value == 250);
+    for (const std::uint16_t tree : std::array<std::uint16_t, 6>{0x1001, 0x1002, 0x1003, 0x1005, 0x1006, 0x1007}) {
         CHECK(scriptRaisesError(world, [&] { return vm.run(sim, kObjectGroup, tree); }));
     }
     // The fridge running its own code runs on itself.

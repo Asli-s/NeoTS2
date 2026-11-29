@@ -140,6 +140,7 @@ constexpr Function kFunctions[] = {
     {"SetObjectSemiAttribute", setObjectSemiAttribute},
     {"GetObjectIdInSlot", getObjectIdInSlot},
     {"GetObjectDefinitionField", getObjectDefinitionField},
+    {"SetObjectDefinitionField", setObjectDefinitionField},
     {"GetString", getString},
     {"GetStringBySelector", getStringBySelector},
     {"GetPersonMotive", getPersonMotive},
@@ -161,7 +162,7 @@ constexpr Function kFunctions[] = {
 // Functions the game registers that the engine doesn't implement yet.
 constexpr const char* kNotYetImplemented[] = {
     "KissingPointsUnlock", "KissingPointsNumLeft", "ObjectError", "ObjectAssert",
-    "SetObjectDefinitionField", "GetCatalogName", "GetCatalogDescription",
+    "GetCatalogName", "GetCatalogDescription",
     "GetMasterSelector",
     "OverrideTreeTable", "GetCustomStationNames", "StartSound",
 };

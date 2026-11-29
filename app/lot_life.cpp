@@ -283,6 +283,7 @@ LoadedSimulation loadSimulation(const std::filesystem::path& install, const std:
 LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
                  std::shared_ptr<const RouteModelTable> routeModels)
     : assets_(assets), sim_(std::move(loaded.sim)), animations_(assets), outfits_(assets), objectMaterials_(assets) {
+    followDefinitionChanges();  // those the lot's loading made
     sim_->setRouteSources(routeSources(assets, std::move(routeModels)));
     // A birth then finds the baby outfits read and doesn't stop the game to read them.
     babyCatalog_ = std::async(std::launch::async, [packages = assets.skinPackages()] { return ts2::scene::readBabyCatalog(packages); }).share();
@@ -594,6 +595,14 @@ void LotLife::lookHeads(ts2::scene::Scene& scene, double nowMs) {
     }
 }
 
+void LotLife::followDefinitionChanges() {
+    const auto& changes = sim_->world().definitionFieldChanges();
+    for (; definitionChangesFollowed_ < changes.size(); ++definitionChangesFollowed_) {
+        const auto& change = changes[definitionChangesFollowed_];
+        assets_.setDefinitionField(change.guid, change.field, change.value);
+    }
+}
+
 void LotLife::update(double ms, ts2::scene::Scene& scene) {
     using ts2::sim::LotSimulation;
     using ts2::sim::Speed;
@@ -626,6 +635,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
         frameTicksMs_ = taken();
         watchMs_ += frameTicksMs_;
     }
+    followDefinitionChanges();
     // Drawn at the speed clock's time, as the game plays clips by that clock. Ticks often run several
     // behind it, so capping the lead at a tick would stall the drawing and make walks stutter. Never
     // behind the last tick, as clips here are timed from the tick that started them.

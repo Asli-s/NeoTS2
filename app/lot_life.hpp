@@ -716,6 +716,10 @@ private:
     // Marks a Sim's parts for the renderer. A Sim drawn during play keeps them to free when it goes:
     // `drawnNow` for one drawn this frame, else they replace those it had.
     void keepSimParts(std::int16_t id, const ts2::scene::Actor& actor, bool drawnNow);
+    // Gives the assets' object definitions the fields scripts set since last time, those of the lot's
+    // loading first.
+    void followDefinitionChanges();
+    std::size_t definitionChangesFollowed_ = 0;
     ts2::scene::Assets& assets_;
     std::map<std::string, std::vector<ts2::scene::Assets::DesignSubset>> designSubsetsByModel_;  // by lowercase model
     std::unique_ptr<ts2::sim::LotSimulation> sim_;

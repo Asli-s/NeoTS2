@@ -1690,6 +1690,15 @@ public:
     using SimScale = std::function<float(std::int16_t object)>;
     void setSimScale(SimScale scale) { simScale_ = std::move(scale); }
     const SimScale& simScale() const { return simScale_; }
+    // The object definition fields scripts set (SetObjectDefinitionField), in order, so that other
+    // copies of the definitions, such as the renderer's, can follow them.
+    struct DefinitionFieldChange {
+        std::uint32_t guid = 0;
+        std::size_t field = 0;
+        std::uint32_t value = 0;
+    };
+    void noteDefinitionFieldChange(const DefinitionFieldChange& change) { definitionChanges_.push_back(change); }
+    const std::vector<DefinitionFieldChange>& definitionFieldChanges() const { return definitionChanges_; }
     // A neighbor's outfit property that comes from its looks (makeup, facial hair, hair flags, see
     // scene::OutfitProperties). Without it, scripts that ask stop as unsupported.
     using OutfitProperty = std::function<std::optional<std::int16_t>(std::int16_t neighbor, std::uint16_t category, std::uint16_t property)>;
@@ -2018,6 +2027,7 @@ private:
     std::map<std::uint32_t, std::int32_t> savedFunds_;  // last saved funds a save this run set
     std::map<std::uint32_t, std::int32_t> familyFunds_;  // funds a script set this run
     SimScale simScale_;
+    std::vector<DefinitionFieldChange> definitionChanges_;
     AnimationEventTime animationEventTime_;
     AnimationEvents animationEvents_;
     AnimationSound animationSound_;

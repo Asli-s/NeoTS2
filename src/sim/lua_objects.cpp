@@ -174,6 +174,30 @@ int getObjectDefinitionField(lua_State* L) {
     return pushDefinitionField(L, argUnsigned(L, 1), argInt(L, 2));
 }
 
+// SetObjectDefinitionField(guid, field, value): sets a field of an object type's definition, numbered
+// as GetObjectDefinitionField numbers them, for every object of that type. An unknown GUID is error
+// 0x7A. A field number the definition doesn't have changes nothing and is no error. It gives nothing
+// back. PatchDownloads sets the size and sale flags of holiday and gift objects this way.
+int setObjectDefinitionField(lua_State* L) {
+    ScriptCall& c = call(L);
+    const std::uint32_t guid = argUnsigned(L, 1);
+    const int field = argInt(L, 2);
+    const std::uint32_t value = argUnsigned(L, 3);
+    if (c.code == nullptr || !c.code->setDefinitionField(guid, field >= 0 ? static_cast<std::size_t>(field) : SIZE_MAX, value)) {
+        return gameError(L, kErrorBadGuid);
+    }
+    if (c.world != nullptr && field >= 0) {
+        c.world->nextAfter(0, [&](SimObject& o) {
+            if (o.definition.guid() == guid) {
+                o.definition.setScriptField(static_cast<std::size_t>(field), value);
+            }
+            return false;
+        });
+        c.world->noteDefinitionFieldChange({guid, static_cast<std::size_t>(field), value});
+    }
+    return 0;
+}
+
 namespace {
 
 // Line `index` (from 1) of string table (STR#) `instance` in `group`, or an empty string when the

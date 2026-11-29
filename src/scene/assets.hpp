@@ -163,6 +163,9 @@ public:
     [[nodiscard]] std::vector<std::string> objectStrings(std::uint32_t group, std::uint32_t table);
     // The code group the object type `guid` is defined in. Nullopt when no objects package has it.
     [[nodiscard]] std::optional<std::uint32_t> objectGroup(std::uint32_t guid);
+    // Sets a field of the definition of type `guid` as a script does (SetObjectDefinitionField).
+    // Nothing happens when no objects package has the type.
+    void setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value);
 
     // The material a lot's floor or wall pattern name shows: a built-in pattern from the catalog
     // scripts, or a catalog pattern by its GUID in hex.
