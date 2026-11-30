@@ -3298,6 +3298,35 @@ void objectMapRecordFollowsTheLotsObjects() {
     CHECK(grown.waits[static_cast<std::size_t>(goneId) - 1] == 0x0001FFFF);
 }
 
+// What sits in the slots of an object the save leaves out is left out with it, down through what
+// those hold, so that a load finds nothing in the slots of a missing id. A Sim whose type the lot's
+// table can't name is left out with the head holder in its slot and the ball the holder holds.
+void objectMapRecordLeavesOutContentsOfLeftOutObjects() {
+    ts2::objt::ObjectTypeTable types;
+    for (std::uint16_t i = 0; i < 2; ++i) {
+        ts2::objt::Entry entry;
+        entry.guid = 0x1000u + i;
+        entry.index = static_cast<std::uint16_t>(40 + i);
+        types.entries.push_back(entry);
+    }
+    ts2::sim::World world;
+    ts2::sim::SimObject& chair = world.create(kObjectGroup, typed(0x1000));
+    ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(0x2222, ts2::sim::kPersonType));  // no type entry
+    ts2::sim::SimObject& holder = world.create(kObjectGroup, typed(0x1001));
+    ts2::sim::SimObject& ball = world.create(kObjectGroup, typed(0x1001));
+    ts2::sim::SimObject& plate = world.create(kObjectGroup, typed(0x1001));
+    holder.data[2] = sim.id;
+    ball.data[2] = holder.id;
+    plate.data[2] = chair.id;  // in a saved object's slot: kept
+    ts2::objm::MapRecord loaded;
+    loaded.objects = {{holder.id, 41}, {chair.id, 40}};
+    loaded.waits.assign(8, 0);
+    const ts2::objm::MapRecord saved = ts2::sim::objectMapRecord(loaded, types, world);
+    CHECK((saved.objects == std::vector<std::pair<std::int32_t, std::int32_t>>{{plate.id, 41}, {chair.id, 40}}));
+    CHECK(saved.waits[static_cast<std::size_t>(holder.id) - 1] == 0 && saved.waits[static_cast<std::size_t>(ball.id) - 1] == 0);
+    CHECK(saved.waitsWithObject == 2);
+}
+
 // A staircase piece's scene record holds its step's height, as the game saves it, and any other
 // object stands on the floor.
 void staircasePieceSceneHeightIsItsStep() {
@@ -3318,6 +3347,7 @@ std::vector<Test> simulationTests() {
     return {
         {"the simulator record takes the simulation's globals and tick state", simulatorRecordTakesTheSimulationsGlobalsAndTickState},
         {"the object map record follows the lot's objects", objectMapRecordFollowsTheLotsObjects},
+        {"object map leaves out what left-out objects hold", objectMapRecordLeavesOutContentsOfLeftOutObjects},
         {"a staircase piece's scene height is its step", staircasePieceSceneHeightIsItsStep},
         {"the object record follows the running object", theObjectRecordFollowsTheRunningObject},
         {"the object record keeps a Sim's interactions", theObjectRecordKeepsASimsInteractions},

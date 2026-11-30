@@ -23,6 +23,31 @@ const SimObject* continuingObject(const World& world, const objt::ObjectTypeTabl
     return object != nullptr && entry != nullptr && object->definition.guid() == entry->guid ? object : nullptr;
 }
 
+namespace {
+
+// Takes out of `saved` every object in a slot of an object the save leaves out, and so on down
+// what those hold. A load would otherwise find them in the slots of a missing id, or of whatever
+// object takes that id next. The game saves every object of its list, so it never leaves a
+// container out.
+void dropContentsOfLeftOut(const World& world, std::unordered_set<std::int32_t>& saved) {
+    constexpr std::size_t kContainerField = 2;
+    for (bool dropped = true; dropped;) {
+        dropped = false;
+        for (auto it = saved.begin(); it != saved.end();) {
+            const SimObject* object = world.find(static_cast<std::int16_t>(*it));
+            const std::int16_t container = object != nullptr ? object->data[kContainerField] : 0;
+            if (container > 0 && world.find(container) != nullptr && !saved.contains(container)) {
+                it = saved.erase(it);
+                dropped = true;
+            } else {
+                ++it;
+            }
+        }
+    }
+}
+
+} // namespace
+
 objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::ObjectTypeTable& types, const World& world,
                                 const std::unordered_set<std::int32_t>* recorded) {
     objm::MapRecord record = loaded;
@@ -35,7 +60,23 @@ objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::Objec
         }
     }
     // An object the record doesn't list yet is one made since the lot was saved. The game puts each
-    // new object at the front of its list as it is made, so the newest stands first.
+    // new object at the front of its list as it is made, so the newest stands first. One whose type
+    // the lot's table does not hold, or that got no record, is left out.
+    std::unordered_set<std::int32_t> saved(listed.begin(), listed.end());
+    std::unordered_map<std::int32_t, std::int32_t> newTypes;
+    world.nextAfter(0, [&](const SimObject& object) {
+        const auto id = static_cast<std::int32_t>(object.id);
+        if (!listed.contains(id)) {
+            const auto type = typeIndexOf(types, object);
+            if (type && (recorded == nullptr || recorded->contains(id))) {
+                newTypes.emplace(id, *type);
+                saved.insert(id);
+            }
+        }
+        return false;
+    });
+    dropContentsOfLeftOut(world, saved);
+    std::erase_if(kept, [&](const auto& entry) { return !saved.contains(entry.first); });
     std::vector<std::pair<std::int32_t, std::int32_t>> added;
     // The wait table runs by object id from 1. Each entry keeps in its low half the ticks the
     // object's script still sleeps, and in its high half the object's run flags: 1 its script runs,
@@ -45,14 +86,13 @@ objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::Objec
     std::int32_t waitsWithObject = 0;
     world.nextAfter(0, [&](const SimObject& object) {
         const auto id = static_cast<std::int32_t>(object.id);
+        // An object left out of the save is not listed, so like an id with no object it has no
+        // entry in the wait table.
+        if (!saved.contains(id)) {
+            return false;
+        }
         if (!listed.contains(id)) {
-            const auto type = typeIndexOf(types, object);
-            // An object whose type the lot's table does not hold is not listed or saved, so like an
-            // id with no object it has no entry in the wait table.
-            if (!type || (recorded != nullptr && !recorded->contains(id))) {
-                return false;
-            }
-            added.emplace_back(id, *type);
+            added.emplace_back(id, newTypes.at(id));
         }
         // Every listed object has an entry, so the table grows to the highest id. Ids are 16-bit
         // and positive, which bounds it.
@@ -91,10 +131,6 @@ objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::Objec
     // one left out of the save would leave a message naming an id with no object. The order the
     // game lists them in is not known yet.
     if (loaded.upgraded) {
-        std::unordered_set<std::int32_t> saved;
-        for (const auto& [id, type] : record.objects) {
-            saved.insert(id);
-        }
         record.subscriptions.clear();
         for (const auto& [message, subscribers] : world.messageSubscriptions().all()) {
             objm::Subscription out;
