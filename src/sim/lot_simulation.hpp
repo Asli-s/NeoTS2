@@ -71,7 +71,8 @@ public:
     // Neither clock moves.
     void pausedPass();
     // Tells overlays' event trees of what has happened by `nowMs` on the animation clock (a little past
-    // the last tick while animations play on between ticks).
+    // the last tick while animations play on between ticks). Overlays that have ended stay until the
+    // next tick ends them.
     void tellAnimationEvents(double nowMs);
     // Tells a Sim's look trees of the states its looks took (see tellLookStates), and puts its look
     // into its person data.

@@ -157,7 +157,8 @@ AnimateFades animateFades(float lengthMs, bool fadesIn, bool fadesOut);
 //   byte 10    weight, in hundredths (outside 0-100: whole)
 //   byte 11    priority 0-4 (low, medium, high, highest, under everything)
 //   byte 15    flags: 0x01 flipped if temp 3 (in place of byte 2's flag), 0x08 the IK object is the
-//              one temp 6 names
+//              one temp 6 names, 0x10 start where my last Animate Sim clip ends, 0x20 where that
+//              one began fading out (each when within 140 ms of now)
 struct PlayingOverlay {
     std::string name;
     double startMs = 0;   // on the world's clock

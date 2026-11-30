@@ -310,7 +310,11 @@ bool Execution::animateOverlay(const bhav::Instruction& in, Frame& f) {
     overlay.blendsIn = (o[2] & 0x80) == 0;
     overlay.blendsOut = (o[2] & 0x40) == 0;
     overlay.name = *name;
-    overlay.startMs = world().eventClockMs();
+    // Byte 15 bit 0x10 starts it where my last Animate Sim clip ends and bit 0x20 where that one began
+    // fading out, as Animate Object's start bits do: a baby's powder clip on the changing table starts
+    // with the changer's next one, so the baby never shows the pose under it in between.
+    constexpr std::uint8_t kStartAtEnd = 0x10, kStartAtHandOver = 0x20;
+    overlay.startMs = keptStart(sim, (o[15] & kStartAtEnd) != 0, (o[15] & kStartAtHandOver) != 0, world().clockMs(), world().eventClockMs());
     overlay.speed = static_cast<float>(speed) / 32.0f;
     overlay.flipped = (o[15] & 0x01) ? thread_.temps[3] != 0 : (o[2] & 0x01) != 0;
     overlay.category = entryCategory(overlay.name, category);

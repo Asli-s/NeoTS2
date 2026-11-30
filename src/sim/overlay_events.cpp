@@ -28,7 +28,7 @@ void skipRestoredEvents(std::optional<double>& restoredAtMs, std::size_t& told, 
 }
 } // namespace
 
-void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::function<void(const RunResult&)>& onStop, double now) {
+void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::function<void(const RunResult&)>& onStop, double now, bool ends) {
     SimObject* object = world.find(id);
     if (object == nullptr) {
         return;
@@ -74,7 +74,7 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
         }
         const double played = now - found->startMs;
         if (found->stopped) {
-            if (played >= found->lengthMs) {
+            if (ends && played >= found->lengthMs) {
                 object->overlays.erase(object->overlays.begin() + (found - object->overlays.data()));
             }
             continue;
@@ -119,7 +119,7 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
         if (found == nullptr) {
             continue;
         }
-        if (played >= length) {
+        if (ends && played >= length) {
             const PlayingOverlay ended = *found;
             object->overlays.erase(object->overlays.begin() + (found - object->overlays.data()));
             tell(ended, kBlendedOutEvent, 100, ended.startMs + length);

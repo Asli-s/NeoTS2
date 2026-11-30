@@ -1982,7 +1982,7 @@ void LotSimulation::tellAnimationEvents(double nowMs) {
         return false;
     });
     for (const std::int16_t id : ids) {
-        tellOverlayEvents(world_, vm_, id, [&](const RunResult& r) { note(r, id); }, nowMs);
+        tellOverlayEvents(world_, vm_, id, [&](const RunResult& r) { note(r, id); }, nowMs, false);
         tellAnimateSimEvents(world_, vm_, id, [&](const RunResult& r) { note(r, id); }, nowMs);
     }
 }
