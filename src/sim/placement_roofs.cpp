@@ -49,7 +49,11 @@ bool PlacementRoofs::tooLow(float x, float y, std::int32_t level) const {
     if (level < 0) {
         return false;
     }
-    const bool covered = std::ranges::any_of(roofs_, [&](const Roof& r) { return r.grid && r.grid->inGrid(x, y); });
+    // Only roofs saved on the spot's storey or the one below can cover it, so a roof storeys higher
+    // up doesn't make the rooms under it count as under a roof.
+    const bool covered = std::ranges::any_of(roofs_, [&](const Roof& r) {
+        return (r.level == level || r.level == level - 1) && r.grid && r.grid->inGrid(x, y);
+    });
     if (!covered) {
         return false;
     }

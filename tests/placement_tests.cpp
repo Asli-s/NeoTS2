@@ -183,6 +183,36 @@ void roofsLeaveRoom() {
     CHECK(!low.tooLow(2.0f, 2.0f, -1));
 }
 
+// A roof covers a spot only from the spot's storey or the one below. Under a tower roof saved three
+// storeys up, a ground floor below 0 is not under a roof.
+void roofsHighUpLeaveTheGroundFree() {
+    ts2::content::Lot lot = flatLot();
+    lot.worldBounds = ts2::content::WorldBounds{0, 0, 0, 3, 3, 4};
+    Array3D heights = makeGrid(5, 5, 4, 4);
+    for (std::uint32_t level = 0; level < 4; ++level) {
+        for (std::uint32_t x = 0; x < 5; ++x) {
+            for (std::uint32_t y = 0; y < 5; ++y) {
+                setHeight(heights, level, x, y, 3.0f * static_cast<float>(level) - 0.375f);
+            }
+        }
+    }
+    lot.grids[ts2::content::kFloorHeightGridInstance] = heights;
+    ts2::roofs::Roof roof;
+    roof.id = 1;
+    roof.x0 = 1;
+    roof.y0 = 1;
+    roof.x1 = 3;
+    roof.y1 = 3;
+    roof.level0 = 3;
+    roof.type = 3;
+    roof.slope = 0.5f;
+    lot.roofs = {roof};
+    const ts2::sim::PlacementRoofs tower(lot);
+    CHECK(!tower.tooLow(2.0f, 2.0f, 0));
+    CHECK(!tower.tooLow(2.0f, 2.0f, 1));
+    CHECK(tower.tooLow(2.0f, 1.2f, 3));  // under the roof's own low eave
+}
+
 void floorsNeedSupport() {
     ts2::content::Lot lot;
     lot.worldBounds = ts2::content::WorldBounds{0, 0, 0, 5, 5, 1};
@@ -223,6 +253,7 @@ std::vector<Test> placementTests() {
         {"placement ground rules run in order", groundRulesRunInOrder},
         {"placement walls through footprints", wallsThroughFootprints},
         {"placement roofs leave room", roofsLeaveRoom},
+        {"placement roofs high up leave the ground free", roofsHighUpLeaveTheGroundFree},
         {"floors need support from below", floorsNeedSupport},
     };
 }
