@@ -1285,18 +1285,11 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
         }
         return route;
     }
-    // A bone slot's spot faces as its bone turns, whatever the slot's flag bit 12 says (that flag is
-    // only Snap's): a Sim at a fridge ends its walk facing it.
-    for (const auto& joint : joints) {
-        if (!joint) {
-            continue;
-        }
-        const auto target = routingSlotTarget(owner, slot, joint);
-        if (target && std::fabs(static_cast<float>(target->x) / 65536.0f - reached.x) < 1e-3f &&
-            std::fabs(static_cast<float>(target->y) / 65536.0f - reached.y) < 1e-3f) {
-            route.facing = isBoneSlot(slot) ? std::optional<std::int16_t>(boneSlotFacing(owner, *joint)) : target->facing;
-            break;
-        }
+    // A bone slot's spot faces as the bone it was made from turns, whatever the slot's flag bit 12
+    // says (that flag is only Snap's): a Sim at a fridge ends its walk facing it. The spot is where the
+    // object stands as its container holds it, so a sink in a counter's slot is matched by its joint.
+    if (isBoneSlot(slot) && reached.token >= 0 && static_cast<std::size_t>(reached.token) < joints.size() && joints[static_cast<std::size_t>(reached.token)]) {
+        route.facing = boneSlotFacing(base, *joints[static_cast<std::size_t>(reached.token)]);
     }
     return route;
 }
