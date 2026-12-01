@@ -585,6 +585,7 @@ void clipsAt(const Actor& actor, double seconds, std::vector<LayeredClip>& clips
         if (clip.playedAt) {
             clips.back().placeMove = actor.place.rigidInverse() * *clip.playedAt;
         }
+        clips.back().keptOnly = clip.keptOnly;
         if (clip.ikActor != 0) {
             clips.back().objectBone = [&actor, &boneOf, object = clip.ikActor](std::uint32_t bone) -> std::optional<Transform> {
                 const auto at = boneOf(object, bone);

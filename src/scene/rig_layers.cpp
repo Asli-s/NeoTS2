@@ -231,7 +231,7 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
     // The joints some clip's limb reaches with, which mix with its solve.
     limbJoint.assign(rig.nodes.size(), false);
     for (const auto& clip : clips) {
-        if (usable(clip) && !frozen(clip)) {
+        if (usable(clip) && !frozen(clip) && !clip.keptOnly) {
             for (const auto& limb : clip.animation->limbs) {
                 if (!isAdditive(*clip.animation->animation, limb)) {
                     for (const int j : limb.joints) {
@@ -252,10 +252,18 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
         translations.clear();
         addedRotations.clear();
         addedTranslations.clear();
-        for (const auto& clip : clips) {
-            const auto& rootMove = rootMoves[static_cast<std::size_t>(&clip - clips.data())];
+        // The clips that only keep a pose come last, after what the others move is known.
+        std::size_t moved[4] = {};
+        for (std::size_t n = 0; n < 2 * clips.size(); ++n) {
+            const bool keptPass = n >= clips.size();
+            if (n == clips.size()) {
+                moved[0] = translations.size(), moved[1] = rotations.size();
+                moved[2] = addedTranslations.size(), moved[3] = addedRotations.size();
+            }
+            const auto& clip = clips[n % clips.size()];
+            const auto& rootMove = rootMoves[n % clips.size()];
             const RootMove* move = root && rootMove ? &*rootMove : nullptr;
-            if (!usable(clip) || (root && clip.bodyOnly)) {
+            if (clip.keptOnly != keptPass || !usable(clip) || (root && clip.bodyOnly)) {
                 continue;
             }
             if (frozen(clip)) {
@@ -338,6 +346,14 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
                 rotations.push_back({clip.layer, clip.start, clip.weight, {0, 0, 0, 1}, 1, false, floor});
             }
         }
+        if (moved[0] > 0) {
+            translations.resize(moved[0]);
+        }
+        if (moved[1] > 0) {
+            rotations.resize(moved[1]);
+        }
+        addedTranslations.resize(moved[2]);
+        addedRotations.resize(moved[3]);
         const auto& node = rig.nodes[i];
         std::array<float, 3> t = holding ? (*held)[i].translation : node.translation;
         std::array<float, 4> q = holding ? (*held)[i].rotation : node.rotation;
@@ -420,7 +436,7 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
     // does, and the joint mix above has already weighed the solve against every clip's turns.
     sources.clear();
     for (const auto& clip : clips) {
-        if (!clip.animation || !clip.animation->animation || clip.animation->limbs.empty() || (holding && clip.layer < 0) || frozen(clip) ||
+        if (!clip.animation || !clip.animation->animation || clip.animation->limbs.empty() || clip.keptOnly || (holding && clip.layer < 0) || frozen(clip) ||
             !(clip.weight > kLeastWeight)) {
             continue;
         }

@@ -579,6 +579,27 @@ void limbIkReachesChannelTargets() {
         CHECK(std::fabs(world[0].m[11] - 1) < 1e-4f && std::fabs(world[1].m[11] - 1.5f) < 1e-4f);
     }
 
+    // A finished clip's kept pose moves only the joints no other clip moves: a lowering seat fading out
+    // stays down, and the lid it leaves alone keeps the kept place.
+    {
+        Rig rig;
+        rig.nodes.push_back({"seat", -1, {0, 0, 0}, {0, 0, 0, 1}});
+        rig.nodes.push_back({"lid", -1, {0, 0, 0}, {0, 0, 0, 1}});
+        auto raise = std::make_shared<Animation>();
+        raise->duration = 1000;
+        raise->channels.push_back(channel("seat", ts2::anim::ChannelKind::Translation, {0, 0, 1}));
+        raise->channels.push_back(channel("lid", ts2::anim::ChannelKind::Translation, {0, 0, 2}));
+        auto lower = std::make_shared<Animation>();
+        lower->duration = 1000;
+        lower->channels.push_back(channel("seat", ts2::anim::ChannelKind::Translation, {0, 0, 0}));
+        const auto raised = ts2::scene::bindAnimation(rig, raise), lowering = ts2::scene::bindAnimation(rig, lower);
+        ts2::scene::LayeredClip kept{&raised, 0, 1, 0, 0};
+        kept.keptOnly = true;
+        std::vector<ts2::scene::Transform> world;
+        ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{kept, {&lowering, 0, 0.1f, 0, 1}}, world);
+        CHECK(std::fabs(world[0].m[11]) < 1e-4f && std::fabs(world[1].m[11] - 2) < 1e-4f);
+    }
+
     // A clip fading out by its body only keeps reaching where it did in the world. Under one that turns
     // the root its target stays put (a chat's listen clips handing over keep the feet still). When the
     // Sim was placed anew as the latest started (getting into bed handing over to lying there, a

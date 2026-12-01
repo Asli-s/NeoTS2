@@ -491,11 +491,15 @@ void LotLife::animateObjects(ts2::scene::Scene& scene) {
                 kept.atMs = clipMs(*replaced, kept.animation->animation->duration, replaced->startMs + replaced->lengthMs);
             }
         }
+        // The replaced clip is gone in the game, so it keeps only the joints no clip moves now. Mixed in
+        // with the latest, a toilet seat lowered after being raised stopped halfway, or rose again
+        // as the lowering faded out.
         if (replacedDone && !rootMoves) {
             if (auto bound = animations_.bound(actor->rig, replaced->name, replaced->flipped); bound && bound->animation) {
                 auto& held = actor->clips.emplace_back();
                 held.animation = std::move(bound);
                 held.layer = own->layer;
+                held.keptOnly = true;
                 held.start = replaced->startMs / 1000.0;
                 held.end = held.start;
                 held.fadeIn = held.fadeOut = false;

@@ -587,6 +587,7 @@ struct Actor {
         // In place of `animation`: the pose the actor was in as the clip started, held still. A Sim
         // has one at most.
         bool frozen = false;
+        bool keptOnly = false;  // see LayeredClip::keptOnly
     };
     std::vector<Clip> clips;
     std::string basePose;  // the pose it starts in, under its first clips (see standingPose), empty for none

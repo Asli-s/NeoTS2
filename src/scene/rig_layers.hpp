@@ -42,6 +42,9 @@ struct LayeredClip {
     // In place of `animation`: a pose to hold, one per rig node (a Sim's pose as it was at some moment,
     // see Actor::Clip::frozen). It moves every joint and has no limbs of its own.
     const std::vector<HeldJoint>* pose = nullptr;
+    // Moves only a joint place or turn no other clip moves, at full, as a pose a finished clip left
+    // that the game keeps until a clip moves the joint. Its added channels and limbs don't count.
+    bool keptOnly = false;
 };
 
 // Poses a rig from several animations as the game mixes them, joint by joint: the highest layer moving a
