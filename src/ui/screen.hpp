@@ -98,6 +98,10 @@ public:
     void setCovers(int window, bool covers);
     // Multiplies the window's image by a colour (its alpha fades it).
     void setImageColor(int window, const std::array<float, 4>& color);
+    // Draws the window and everything in it at `opacity` (0 to 1), as a window with fade effects
+    // fades. Each piece is faded on its own, so overlapping pieces show through each other while
+    // partly faded.
+    void setOpacity(int window, float opacity);
     // Textures added or changed since the last call (a window's own picture or text keeps its
     // texture when it changes).
     std::vector<int> takeChangedTextures();
@@ -208,6 +212,7 @@ private:
         std::array<int, 4> imageRect{};  // part of the image shown (imagerect), when set
         std::array<int, 4> part{};       // part of the image stretched over the window (setImagePart), when set
         std::array<float, 4> imageColor{1, 1, 1, 1};
+        float opacity = 1;
         bool edge = false;               // the image is stretched around its border (edgeimage)
         bool tiled = false;              // the image repeats across the window from its top left (see setTiled)
         int edgeMargin = 0;              // the corners' size in pixels when set, a third of the image otherwise

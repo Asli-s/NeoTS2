@@ -3875,7 +3875,7 @@ void Game::run() {
         if (screen_.visible(preview_)) {
             description_.tick(screen_, ts2::platform::ticksNs() / 1'000'000);
         }
-        if (auto* bio = hoodUi_.cardBio()) {
+        if (auto* bio = hoodUi_.textBox()) {
             bio->tick(screen_, ts2::platform::ticksNs() / 1'000'000);
         }
         // The glow behind the lot card reaches to the lot wherever the camera moves.
@@ -4136,9 +4136,9 @@ void Game::handleEvent(const pf::Event& e) {
             return;
         }
     }
-    // The lot card's household bio is a text box too, with its scroll bar. A changed bio isn't kept
-    // yet, as saving it is not ported.
-    if (auto* bio = inNeighborhood_ && !quitBox_.isOpen() ? hoodUi_.cardBio() : nullptr) {
+    // The lot card's household bio and the lot description popup's text are text boxes too, with
+    // their scroll bars. What is typed isn't kept yet, as saving it is not ported.
+    if (auto* bio = inNeighborhood_ && !quitBox_.isOpen() ? hoodUi_.textBox() : nullptr) {
         float mx = 0, my = 0;
         pf::mousePosition(mx, my);
         const auto [ux, uy] = toUi(mx, my);

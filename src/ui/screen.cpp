@@ -783,6 +783,12 @@ void Screen::setImage(int window, tga::Pixels pixels) {
     w.edgeMargin = 0;
 }
 
+void Screen::setOpacity(int window, float opacity) {
+    if (window >= 0 && static_cast<std::size_t>(window) < windows_.size()) {
+        windows_[static_cast<std::size_t>(window)].opacity = std::clamp(opacity, 0.0f, 1.0f);
+    }
+}
+
 void Screen::setImageMargin(int window, int margin) {
     if (window < 0 || static_cast<std::size_t>(window) >= windows_.size()) {
         return;
@@ -1690,6 +1696,11 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
     }
     if (w.buffered) {
         clip(out, start, x0, y0, x1, y1);
+    }
+    if (w.opacity < 1) {
+        for (std::size_t i = start; i < out.size(); ++i) {
+            out[i].color[3] *= w.opacity;
+        }
     }
 }
 

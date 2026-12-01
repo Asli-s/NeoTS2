@@ -56,7 +56,8 @@ public:
     };
     // An item a bin's strip shows: its picture and, for a lot, what its tile and description show.
     struct BinItem {
-        ts2::tga::Pixels picture;
+        ts2::tga::Pixels picture;   // in a strip, cut to the tile's shape
+        ts2::tga::Pixels full;      // in a strip, the picture as read, for the description popup
         std::uint16_t product = 0;  // the pack it came with, numbered in the game's product order
         bool family = false;        // a lot that comes with its household
         std::int32_t funds = 0;     // that household's funds
@@ -66,6 +67,9 @@ public:
         std::uint32_t flags = 0;             // the lot info record's flags
         std::optional<std::int32_t> value;   // the lot's value, from the simulator state in its package
         std::string name, description;
+        // A lot that comes with its household: the household's name and bio (entries 0 and 1 of the
+        // string list whose instance is the family's id).
+        std::string familyName, familyBio;
     };
     // What the bins show from a neighborhood's files and the user folder's lot catalog. Reading it
     // takes a while, so it is read with the neighborhood, off the main thread.
@@ -126,6 +130,9 @@ public:
     std::uint32_t lotToEnter() const;
     // The household bio box of the card on screen, or null when no household card shows.
     DescriptionBox* cardBio() { return cardLot_ != 0 && bioShown_ ? &bio_ : nullptr; }
+    // The text box that takes the mouse and keyboard now: the lot card's bio, else the description
+    // or bio of the lot description popup shown.
+    DescriptionBox* textBox() { return cardBio() ? cardBio() : popupShown_ && popupBoxShown_ ? &popupBox_ : nullptr; }
 
     // Shows the tag of the lot under the mouse (0: none) over the lot's centre, at (x, y) on screen.
     void showTag(std::uint32_t lot, int x, int y);
@@ -157,6 +164,7 @@ private:
         std::array<RowShape, 2> shapes;
         bool expanded = false;
         int page = 0;
+        int columns = 0;  // the tiles a row holds on the page shown
         std::vector<int> tiles;             // the tiles placed in it
         std::vector<BinItem> items;         // pictures already cut to the tile's shape
         bool lots = false;                  // its items are lots, with pack logos and names
@@ -178,6 +186,12 @@ private:
     bool stripClicked(Strip& strip, int window);
     // Turns the strip to the page its scroll bar shows.
     void followBar(Strip& strip);
+    // The lot description popup a lot tile's click opens (see NeighborhoodUi.cpp).
+    bool popupClicked(int window);
+    void fillPopup(const BinItem& item);
+    void placePopup(const Strip& strip);
+    void showPopup(bool show);
+    void tickPopup(std::uint64_t ms);
     // Puts a glow picture in its window at (x, y) on screen, or hides the window for an empty one.
     void showGlow(int window, ts2::tga::Pixels picture, int x, int y);
     // Fills the Apartment Info layout for an apartment lot's card.
@@ -213,6 +227,18 @@ private:
     std::uint32_t tagLot_ = 0;
     int puck_ = -1;
     Strip familyStrip_, lotStrip_, specialtyStrip_;
+    // The lot description popup: its window and pointer, the strip and item it is for, the tile a
+    // click is waiting on, and its fade.
+    int popup_ = -1, popupPointer_ = -1;
+    const Strip* popupStrip_ = nullptr;
+    const Strip* pendingStrip_ = nullptr;
+    int pendingTile_ = -1;
+    std::size_t pendingItem_ = 0;
+    std::uint64_t pendingSince_ = 0;
+    bool popupShown_ = false;
+    float popupOpacity_ = 0;
+    std::uint64_t fadeTick_ = 0;
+    int mouseX_ = -1, mouseY_ = -1;
     std::vector<BinItem> catalog_;  // every catalog lot, pictures cut to the tile's shape
     LotView lotView_ = LotView::Lots;
     LotFilter lotFilter_ = LotFilter::All;
@@ -221,6 +247,8 @@ private:
     std::map<std::uint32_t, LotCard> cards_;
     std::uint32_t cardLot_ = 0;
     DescriptionBox bio_;
+    DescriptionBox popupBox_;  // the lot description popup's description or household bio
+    bool popupBoxShown_ = false;
     bool bioShown_ = false;
     int apartmentRow_ = 0;  // the apartment card's chosen row, 0 for none
 };
