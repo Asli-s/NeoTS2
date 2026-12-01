@@ -16,8 +16,9 @@ struct NeighborhoodObjectType {
     std::string sort;
 };
 
-// The neighborhood object catalog (TSData/Res/Catalog/CANHObjects of every product) by guid, later
-// products overriding earlier ones.
+// The neighborhood object catalog by guid: TSData/Res/Catalog/CANHObjects of every product, then the
+// entries in the chosen Downloads (addDownloads). Later products override earlier ones and Downloads
+// override them all.
 std::map<std::uint32_t, NeighborhoodObjectType> neighborhoodObjectTypes(const std::vector<Product>& products);
 
 } // namespace ts2::content

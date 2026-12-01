@@ -171,6 +171,18 @@ std::optional<std::vector<std::uint8_t>> Assets::byName(std::uint32_t type, cons
     return byKey({type, *localGroup_, key.instance, key.instanceHigh});
 }
 
+std::optional<std::vector<std::uint8_t>> Assets::textureByName(const std::string& name) {
+    if (auto found = byName(kTxtr, name + "_txtr")) {
+        return found;
+    }
+    // Only a name with its group written in ("#0x...!" or "##0x...!") is looked up again.
+    const std::size_t bang = name.find('!');
+    if (!(name.starts_with("#0x") || name.starts_with("##0x")) || bang == std::string::npos) {
+        return std::nullopt;
+    }
+    return byName(kTxtr, name.substr(bang + 1) + "_txtr");
+}
+
 void Assets::useCharacterFile(const fs::path& file) {
     characterGroup_.reset();
     if (file.empty()) {
@@ -286,7 +298,7 @@ class TextureLevels {
 public:
     static std::optional<TextureLevels> read(Assets& assets, const std::string& name) {
         try {
-            const auto data = assets.byName(kTxtr, name + "_txtr");
+            const auto data = assets.textureByName(name);
             if (!data) {
                 assets.warnings.push_back("texture " + name + " not found");
                 return std::nullopt;
@@ -630,7 +642,7 @@ std::optional<Image> Assets::normalMap(const std::string& name) {
 std::vector<Image> Assets::textureFaces(const std::string& name) {
     std::vector<Image> out;
     try {
-        const auto data = byName(kTxtr, name + "_txtr");
+        const auto data = textureByName(name);
         if (!data) {
             warnings.push_back("texture " + name + " not found");
             return out;

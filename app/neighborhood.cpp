@@ -309,6 +309,9 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
         throw std::runtime_error("the neighborhood light map image was not found");
     }
     NeighborhoodTimes looks{std::move(*day), neighborhoodTime(lighting, products, "neighborhoodnight", light), savedAtNight(folder)};
+    if (looks.night && looks.night->objects) {
+        looks.night->objects->night = true;
+    }
     if (looks.atNight && !looks.night) {
         ts2::diag::warnOnce("neighborhood: the lighting has no usable neighborhoodnight state, it shows by day");
     }

@@ -431,6 +431,10 @@ struct FramePlan {
     static std::array<std::array<float, 4>, 25> outdoorBlurWeights();
 
 private:
+    // Whether the lighting drawn now is the neighborhood's night lighting.
+    static bool atNight(const RendererState& state);
+    // Whether a material shown only by day or only at night shows in the lighting drawn now.
+    static bool shownNow(const RendererState& state, const scene::Material& m);
     static void setLights(const RendererState& state, DrawUniforms& u, const Draw& d, const scene::ObjectLighting& l, bool skirt, bool roof,
                           bool bumped);
     static void setMaterial(const RendererState& state, const ResourceQuery& resources, DrawUniforms& u, const FrameView& f, const Draw& d,

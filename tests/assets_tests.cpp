@@ -136,6 +136,66 @@ void aShrunkDxtLayerIsCompressedAgain() {
     std::filesystem::remove_all(root);
 }
 
+// A custom neighborhood bridge: its NeighborhoodBuildingMaterial and NeighborhoodGlowMaterial show by
+// day or at night by their
+// showOnDay and takes the texture its texMaterial names, found through its own texture list in its
+// group. Its deck names a road texture under its own group that only a replacement in the game's
+// group 0x1C0532FA holds, and the game finds it there.
+void neighborhoodBuildingMaterialsShowByDayOrNight() {
+    const std::vector<std::uint8_t> pixels{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    auto resources = testres::squareModel("plain");
+    auto night = testres::keyOf(testres::kTxtr, "bridge-night_txtr");
+    night.group = 0x1C050000;
+    resources.push_back({night, testres::texture("bridge-night_txtr", 2, 2, pixels)});
+    resources.push_back({testres::keyOf(testres::kTxtr, "road_txtr"), testres::texture("road_txtr", 2, 2, pixels)});
+    resources.push_back({testres::keyOf(testres::kTxmt, "structure_night_txmt"),
+                         testres::material("structure_night_txmt", "NeighborhoodBuildingMaterial",
+                                           {{"stdMatBaseTextureName", "##0x1C050000!bridge-night_txtr"},
+                                            {"texMaterial", "bridge-night"},
+                                            {"showOnDay", "false"}},
+                                           {"##0x1C050000!bridge-night"})});
+    resources.push_back({testres::keyOf(testres::kTxmt, "structure_day_txmt"),
+                         testres::material("structure_day_txmt", "NeighborhoodBuildingMaterial",
+                                           {{"texMaterial", "bridge-night"}, {"showOnDay", "true"}})});
+    resources.push_back({testres::keyOf(testres::kTxmt, "glow_txmt"),
+                         testres::material("glow_txmt", "NeighborhoodGlowMaterial",
+                                           {{"texMaterial", "bridge-night"}, {"showOnDay", "false"}, {"stdMatAlphaBlendMode", "additive"}},
+                                           {"##0x1C050000!bridge-night"})});
+    resources.push_back({testres::keyOf(testres::kTxmt, "windows_glow_txmt"),
+                         testres::material("windows_glow_txmt", "NeighborhoodGlowMaterial",
+                                           {{"texMaterial", "bridge-night"}, {"showOnDay", "false"}, {"stdMatAlphaBlendMode", "none"}},
+                                           {"##0x1C050000!bridge-night"})});
+    resources.push_back({testres::keyOf(testres::kTxmt, "deck_txmt"),
+                         testres::material("deck_txmt", "StandardMaterial",
+                                           {{"stdMatBaseTextureName", "##0x1C050000!road"}, {"stdMatBaseTextureEnabled", "true"}})});
+    const auto root = testres::gameFolder("neots2-hood-building-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        using Shown = ts2::scene::Material::Shown;
+        const auto& materials = builder.scene().materials;
+        const int atNight = builder.material("structure_night");
+        CHECK(atNight >= 0 && materials[static_cast<std::size_t>(atNight)].shown == Shown::AtNight &&
+              materials[static_cast<std::size_t>(atNight)].bareAtNight && materials[static_cast<std::size_t>(atNight)].image >= 0);
+        // Without its group in its texture list, the plain name finds nothing in the game's group.
+        const int byDay = builder.material("structure_day");
+        CHECK(byDay >= 0 && materials[static_cast<std::size_t>(byDay)].shown == Shown::ByDay && materials[static_cast<std::size_t>(byDay)].image < 0);
+        // Custom glows take the same rule, kept additive as their files ask. One whose file asks for
+        // no blending is still cut by its texture's alpha.
+        const int glow = builder.material("glow");
+        CHECK(glow >= 0 && materials[static_cast<std::size_t>(glow)].shown == Shown::AtNight &&
+              materials[static_cast<std::size_t>(glow)].alpha == ts2::scene::AlphaMode::Add && materials[static_cast<std::size_t>(glow)].image >= 0);
+        const int windows = builder.material("windows_glow");
+        CHECK(windows >= 0 && materials[static_cast<std::size_t>(windows)].alpha == ts2::scene::AlphaMode::Blend);
+        const int deck = builder.material("deck");
+        CHECK(deck >= 0 && materials[static_cast<std::size_t>(deck)].shown == Shown::Always && materials[static_cast<std::size_t>(deck)].image >= 0);
+        CHECK(assets.textureByName("##0x1C050000!road").has_value());
+        CHECK(!assets.textureByName("##0x1C050000!nothing").has_value());
+        CHECK(!assets.textureByName("bridge-night").has_value());
+    }
+    std::filesystem::remove_all(root);
+}
+
 // A custom mesh is often kept in another group than its bare name leads to. A part's reference list
 // gives its key, and that finds it.
 void aModelIsFoundAtItsKey() {
@@ -1615,6 +1675,7 @@ std::vector<Test> assetTests() {
         {"a wall mask stays its own texture", aWallMaskStaysItsOwnTexture},
         {"terrain keeps its detail texture", terrainKeepsItsDetailTexture},
         {"a model is found at its key", aModelIsFoundAtItsKey},
+        {"neighborhood building materials show by day or night", neighborhoodBuildingMaterialsShowByDayOrNight},
         {"a part set draws a group its shape leaves out", aPartSetDrawsAGroupItsShapeLeavesOut},
         {"a null group is built with a script material", aNullGroupIsBuiltWithAScriptMaterial},
         {"a hair part draws its strands as SimHair", aHairPartDrawsItsStrandsAsSimHair},

@@ -534,6 +534,48 @@ int SceneBuilder::material(const std::string& name, bool hair) {
         out.takesShapeColor = false;
         return addMaterial(key, std::move(out));
     }
+    // A neighborhood building, as the "Shaders for neighborhood" script draws it: shown only by day
+    // or only at night by its showOnDay, with the texture its texMaterial names. By day it is lit with
+    // an ambient and diffuse of 0.8, at night it is its bare texture. Custom content's
+    // NeighborhoodGlowMaterial, which no game script defines, carries the same showOnDay and
+    // texMaterial, and the game shows it the same way (MO-14).
+    if (m.type == "NeighborhoodBuildingMaterial" || m.type == "NeighborhoodGlowMaterial") {
+        const std::string day = lower(property(m, "showOnDay"));
+        out.shown = day == "true" || day == "1"    ? Material::Shown::ByDay
+                    : day == "false" || day == "0" ? Material::Shown::AtNight
+                                                   : Material::Shown::Always;
+        out.bareAtNight = true;
+        out.color = {0.8f, 0.8f, 0.8f, 1};
+        std::string texture = property(m, "texMaterial");
+        if (texture.empty()) {
+            texture = property(m, "stdMatBaseTextureName");
+        } else if (texture.starts_with('!')) {
+            // A leading '!' names the game's group, as the game's name reader takes it.
+            texture.erase(0, 1);
+        }
+        // Custom buildings name it without its group, which the material's own texture list keeps.
+        for (const auto& listed : m.textures) {
+            const auto bang = listed.find('!');
+            if (listed.starts_with('#') && bang != std::string::npos && lower(listed.substr(bang + 1)) == lower(texture)) {
+                texture = listed;
+                break;
+            }
+        }
+        if (!texture.empty()) {
+            out.image = image(texture);
+            baseTextures_[key] = texture;
+        }
+        // The script sets no alpha state of its own. Custom night materials shape their light pools
+        // by alpha and ask to be blended, so the material's own alpha settings are kept.
+        readAlpha(m, out);
+        // A glow is cut by its texture's alpha even when its file asks for no blending. Some custom
+        // glows keep areas at alpha 0 that the game never shows.
+        if (m.type == "NeighborhoodGlowMaterial" && out.alpha == AlphaMode::Opaque) {
+            out.alpha = AlphaMode::Blend;
+        }
+        readLayer(m, out);
+        return addMaterial(key, std::move(out));
+    }
     const auto c = diffuse(m);
     out.color = {c[0], c[1], c[2], 1};
     if (const std::string texture = property(m, "stdMatBaseTextureName");

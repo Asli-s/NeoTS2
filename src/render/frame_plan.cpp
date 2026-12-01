@@ -392,6 +392,9 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
             const scene::Material* m = material >= 0 && static_cast<std::size_t>(material) < s.materials_.size()
                                            ? &s.materials_[static_cast<std::size_t>(material)]
                                            : nullptr;
+            if (m && !shownNow(s, *m)) {
+                continue;
+            }
             const auto alpha = m ? m->alpha : scene::AlphaMode::Opaque;
             // A shape colour draws the materials that take it blended, as the game turns standard materials to blend mode.
             const bool blends = alpha == scene::AlphaMode::Blend || alpha == scene::AlphaMode::Add || alpha == scene::AlphaMode::Sum ||
@@ -615,6 +618,11 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     const scene::Material* m = d.material;
     const auto c = m ? m->color : std::array<float, 4>{0.8f, 0.8f, 0.8f, 1};
     std::copy(c.begin(), c.end(), fu.color);
+    // At night a neighborhood building's material is its texture alone, times a shape colour.
+    const bool bare = m && m->bareAtNight && atNight(s);
+    if (bare) {
+        fu.color[0] = fu.color[1] = fu.color[2] = 1;
+    }
     if (lighting && m && m->takesTextureLight) {
         for (std::size_t i = 0; i < 3; ++i) {
             fu.color[i] *= lighting->textureLight[i];
@@ -655,6 +663,9 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
                      : blend                               ? 0.01f
                                                            : 0.0f;
     fu.unlit = m && m->unlit ? 1.0f : 0.0f;
+    if (bare) {
+        fu.unlit = 1;
+    }
     fu.alphaReplicate = m && m->alphaReplicate && fu.hasTexture > 0 ? 1.0f : 0.0f;
     // A lot's floors and walls: lit by their light map alone.
     TextureRef lightMap{TextureRef::Kind::White, 0};
@@ -791,6 +802,14 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
                    {cube, SamplerKind::Clamped},
                    {mask, SamplerKind::Clamped},
                    {detail, highlighted ? SamplerKind::Clamped : SamplerKind::Repeat}}};
+}
+
+bool FramePlan::atNight(const RendererState& s) {
+    return s.objectLighting_ && s.objectLighting_->night;
+}
+
+bool FramePlan::shownNow(const RendererState& s, const scene::Material& m) {
+    return m.shown == scene::Material::Shown::Always || (m.shown == scene::Material::Shown::AtNight) == atNight(s);
 }
 
 std::vector<std::vector<Draw>> FramePlan::shadowCasters(const RendererState& s, const ResourceQuery& q) {
@@ -1003,6 +1022,9 @@ void FramePlan::poolCasters(const RendererState& s, const ResourceQuery& q, cons
             const scene::Material* m = material >= 0 && static_cast<std::size_t>(material) < s.materials_.size()
                                            ? &s.materials_[static_cast<std::size_t>(material)]
                                            : nullptr;
+            if (m && !shownNow(s, *m)) {
+                continue;
+            }
             // Of floors and walls only the pool's own, and nothing see-through.
             if ((!object && (!m || m->caustics == 0)) || (m && (m->alpha == scene::AlphaMode::Blend || m->alpha == scene::AlphaMode::Add ||
                                                                  m->alpha == scene::AlphaMode::Sum || m->poolSurface))) {

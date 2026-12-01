@@ -130,6 +130,11 @@ struct Material {
     int tiles = 0;
     float tileSpeed = 0;
     bool unlit = false;  // shown as its color and texture, without light
+    // A neighborhood building's material (NeighborhoodBuildingMaterial) shows only by day or only at
+    // night, by its showOnDay, and at night as its bare texture without light.
+    enum class Shown { Always, ByDay, AtNight };
+    Shown shown = Shown::Always;
+    bool bareAtNight = false;
     // Unlit and textured, without texture animation or glow: times its light set's texture light
     // (ObjectLighting::textureLight), as the game's standard material draws it.
     bool takesTextureLight = false;
@@ -684,6 +689,8 @@ struct ObjectLighting {
     std::array<float, 3> textureLight{1, 1, 1};
     // When set, the flat colour mirror glass shows in place of its own (object catalog pictures).
     std::optional<std::array<float, 3>> glassColor;
+    // Lit by the neighborhood's night lighting state, which picks the materials shown at night.
+    bool night = false;
     bool operator==(const ObjectLighting&) const = default;
 };
 

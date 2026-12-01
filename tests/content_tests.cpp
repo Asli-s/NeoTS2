@@ -17,6 +17,7 @@
 #include "content/terrain_edit.hpp"
 #include "content/wall_manager.hpp"
 #include "content/downloads.hpp"
+#include "content/nhood_catalog.hpp"
 #include "content/resource_index.hpp"
 #include "content/save_folder.hpp"
 #include "content/save_writer.hpp"
@@ -24,6 +25,7 @@
 #include "content/user_props.hpp"
 #include "content/ui_queue.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/propset.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/index_code_source.hpp"
 #include "parse_float.hpp"
@@ -712,6 +714,38 @@ void downloadsLoadInTheGamesOrder() {
     }
 
     ts2::content::useDownloads({});
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
+// A custom neighborhood decoration in Downloads keeps its catalog entry in its own package, in
+// group 0xFFFFFFFF, and the game places it by that entry's guid. Its model name has a group in it.
+void downloadsAddNeighborhoodDecorations() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-hood-decor-test-" + std::to_string(std::random_device{}()));
+    fs::create_directories(root / "Downloads" / "Hood");
+    auto entry = [](std::uint32_t guid, const char* model) {
+        return ts2::propset::writeBinary({{ts2::propset::kStringType, "type", 0, "canh", {}},
+                                          {ts2::propset::kUintType, "guid", guid, {}, {}},
+                                          {ts2::propset::kStringType, "modelname", 0, model, {}},
+                                          {ts2::propset::kStringType, "sort", 0, "landmark", {}}});
+    };
+    auto write = [&](const char* name, std::uint32_t guid, const char* model) {
+        const auto bytes = testres::package({{{0x6D619378, 0xFFFFFFFF, 0x4FB4782F, 0}, entry(guid, model)}});
+        std::ofstream(root / "Downloads" / "Hood" / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    // Two packages with the same key, as real ones have, each keep their own entry.
+    write("dutch.package", 0x7AC2A2D1, "##0x1C050000!dutch01-neighborhoodbuildingres1");
+    write("duarn.package", 0x2DB0CF51, "##0x1C050000!duarn01-neighborhoodbuildingres1");
+
+    ts2::content::useDownloads(ts2::content::downloadPackages(root));
+    const auto types = ts2::content::neighborhoodObjectTypes({});
+    const auto dutch = types.find(0x7AC2A2D1);
+    CHECK(dutch != types.end() && dutch->second.model == "##0x1C050000!dutch01-neighborhoodbuildingres1" && dutch->second.sort == "landmark");
+    CHECK(types.contains(0x2DB0CF51));
+
+    ts2::content::useDownloads({});
+    CHECK(ts2::content::neighborhoodObjectTypes({}).empty());
     std::error_code ignored;
     fs::remove_all(root, ignored);
 }
@@ -2851,6 +2885,7 @@ std::vector<Test> contentTests() {
         {"Installed packs are found", installedPacksAreFound},
         {"Catalog bundles win over object packages", catalogBundlesWinOverObjectPackages},
         {"Downloads load in the game's order", downloadsLoadInTheGamesOrder},
+        {"Downloads add neighborhood decorations", downloadsAddNeighborhoodDecorations},
         {"Shared packages act like added ones", sharedPackagesActLikeAddedOnes},
         {"Objects' daylight matches the game", objectDaylightMatchesTheGame},
         {"Light files are read as the game reads them", lightFilesAreReadAsTheGame},

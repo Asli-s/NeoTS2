@@ -65,6 +65,10 @@ public:
     // the file (group 0xFFFFFFFF).
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> byName(std::uint32_t type, const std::string& name);
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> byKey(const scenegraph::Link& link);
+    // A texture (TXTR) by name, without its "_txtr". As the game does, one its own group lacks is
+    // looked up again in the game's group 0x1C0532FA, so custom content may name a texture a
+    // replacement holds there under its own group.
+    [[nodiscard]] std::optional<std::vector<std::uint8_t>> textureByName(const std::string& name);
 
     // Makes a Sim's character file (Neighborhoods/<hood>/Characters/*.package) the one in use. Its
     // resources are indexed under the file's own group on first use. An empty path stops using one.
