@@ -126,6 +126,9 @@ public:
     // Draws one frame. Returns false when the window can't be drawn to right now (minimized, or no
     // depth buffer).
     [[nodiscard]] virtual bool draw(const Camera& camera) = 0;
+    // Whether the graphics device stopped taking work: many submits in a row failed. Nothing more is
+    // drawn then, as each failed submit also leaks its command buffer.
+    [[nodiscard]] virtual bool deviceLost() const { return false; }
 
     // Draws one frame off-screen and saves it as a PNG.
     [[nodiscard]] virtual bool drawToFile(const Camera& camera, unsigned width, unsigned height, const std::filesystem::path& path) = 0;

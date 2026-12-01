@@ -4052,7 +4052,13 @@ void Game::run() {
                 ts2::platform::showFirstWindow();
                 windowShown_ = true;
             }
-            if (!drawn) {
+            if (renderer_.deviceLost()) {
+                app::showMessage(app::MessageKind::Error,
+                                 "The graphics card stopped responding, so NeoTS2 has to close. Updating your graphics "
+                                 "driver may help. See the log file for details.",
+                                 pf::mouseFocus());
+                running_ = false;
+            } else if (!drawn) {
                 ts2::platform::delayMs(16);
             }
         }

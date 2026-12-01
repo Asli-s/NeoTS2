@@ -210,9 +210,12 @@ void SdlGpuRenderer::benchmark(const Camera& camera, unsigned width, unsigned he
             SDL_CancelGPUCommandBuffer(cmd);
             break;
         }
-        if (SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
-            SDL_WaitForGPUFences(device_, true, &fence, 1);
+        if (SDL_GPUFence* fence = submitWithFence(cmd)) {
+            const bool done = waitForFence(device_, fence);
             SDL_ReleaseGPUFence(device_, fence);
+            if (!done) {
+                break;
+            }
         }
     }
     diag::setTimings(wasOn);
@@ -221,6 +224,36 @@ void SdlGpuRenderer::benchmark(const Camera& camera, unsigned width, unsigned he
 
 void SdlGpuRenderer::release() {
     gpu_->release(device_);
+}
+
+void SdlGpuRenderer::noteFrame(bool worked) {
+    // A device that has gone away fails every frame from then on. A run of failures this long, about
+    // half a second of frames, is taken as that, while a single failure is a lost frame.
+    constexpr int kMostFailedFrames = 30;
+    if (worked) {
+        failedFrames_ = 0;
+        return;
+    }
+    if (++failedFrames_ >= kMostFailedFrames && !deviceLost_) {
+        deviceLost_ = true;
+        diag::error(std::format("renderer: the graphics device stopped taking work after {} failed frames in a row: {}", failedFrames_, SDL_GetError()));
+    }
+}
+
+bool SdlGpuRenderer::submit(SDL_GPUCommandBuffer* cmd) const {
+    if (SDL_SubmitGPUCommandBuffer(cmd)) {
+        return true;
+    }
+    diag::warnOnce(std::string("renderer: commands couldn't be submitted: ") + SDL_GetError());
+    return false;
+}
+
+SDL_GPUFence* SdlGpuRenderer::submitWithFence(SDL_GPUCommandBuffer* cmd) const {
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (fence == nullptr) {
+        diag::warnOnce(std::string("renderer: commands couldn't be submitted: ") + SDL_GetError());
+    }
+    return fence;
 }
 
 } // namespace ts2::render

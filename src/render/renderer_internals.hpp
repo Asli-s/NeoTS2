@@ -81,6 +81,21 @@ inline std::runtime_error sdlError(const char* what) {
     return std::runtime_error(std::string(what) + ": " + SDL_GetError());
 }
 
+// Waits for a fence by asking it, not with SDL's wait, which holds the device's submit lock while it
+// waits and so holds up every other submit, the frames' too. True once the fence is done, false when
+// it isn't within `seconds`, as from a GPU that stopped answering.
+inline bool waitForFence(SDL_GPUDevice* device, SDL_GPUFence* fence, double seconds = 10.0) {
+    constexpr Uint64 kPollNs = 100'000;
+    const Uint64 until = SDL_GetTicksNS() + static_cast<Uint64>(seconds * 1e9);
+    while (!SDL_QueryGPUFence(device, fence)) {
+        if (SDL_GetTicksNS() > until) {
+            return false;
+        }
+        SDL_DelayNS(kPollNs);
+    }
+    return true;
+}
+
 // The resource SDL made. Throws when it couldn't (out of video memory) rather than uploading into null.
 template <class T>
 T* made(T* resource, const char* what) {

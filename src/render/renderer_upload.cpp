@@ -313,7 +313,7 @@ IRenderer::Prepared SdlGpuRenderer::swap(Prepared prepared) {
     if (uploadFence_) {
         SDL_ReleaseGPUFence(device_, uploadFence_);
     }
-    uploadFence_ = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    uploadFence_ = submitWithFence(cmd);
     return prepared;
 }
 
@@ -463,8 +463,11 @@ void SdlGpuRenderer::SceneGpu::upload(SDL_GPUDevice* device, const scene::Scene&
     if (fence == nullptr) {
         throw sdlError("GPU upload");
     }
-    SDL_WaitForGPUFences(device, true, &fence, 1);
+    const bool done = waitForFence(device, fence);
     SDL_ReleaseGPUFence(device, fence);
+    if (!done) {
+        throw std::runtime_error("GPU upload: the copies didn't finish");
+    }
 }
 
 // The scene's images, and a white texture for surfaces without one.
@@ -695,7 +698,9 @@ IRenderer::ImposterTextures SdlGpuRenderer::prepareImposterTextures(const scene:
         ahead->textures.push_back(SceneGpu::uploadImposterTexture(c, image));
     }
     pass.end();
-    SDL_SubmitGPUCommandBuffer(cmd);
+    if (!submit(cmd)) {
+        return {};  // its copies never ran, so addImposters uploads the textures itself
+    }
     return ahead;
 }
 
@@ -730,7 +735,7 @@ void SdlGpuRenderer::addImposters(const scene::Scene& scene, ImposterTextures ah
     SceneGpu::Copy c{device_, pass, withMips};
     g.uploadImposters(c, *scene.terrain);
     pass.end();
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
 }
 
 void SdlGpuRenderer::setSurroundings(const scene::Scene& scene) {
@@ -769,7 +774,7 @@ void SdlGpuRenderer::setSurroundings(const scene::Scene& scene) {
         g.uploadImposters(c, *scene.terrain);
     }
     pass.end();
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
 }
 
 void SdlGpuRenderer::setSeaLight(float light) {
@@ -785,7 +790,8 @@ void SdlGpuRenderer::setTerrainLightMap(const scene::Image& lightMap) {
     }
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
     if (cmd == nullptr) {
-        throw sdlError("GPU command buffer");
+        diag::warnOnce(std::string("renderer: a picture update was skipped: ") + SDL_GetError());
+        return;  // the old picture stays until the next update
     }
     SDL_GPUTexture* fresh = nullptr;
     {
@@ -796,7 +802,7 @@ void SdlGpuRenderer::setTerrainLightMap(const scene::Image& lightMap) {
                         [&](Uint32) { return lightMap.rgba.data(); });
         pass.end();
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
     // SDL frees a released texture once the frames drawing with it are done.
     SDL_ReleaseGPUTexture(device_, std::exchange(gpu_->terrainLight, fresh));
 }
@@ -810,7 +816,8 @@ void SdlGpuRenderer::setNeighborhoodSky(const std::vector<scene::Image>& faces) 
     }
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
     if (cmd == nullptr) {
-        throw sdlError("GPU command buffer");
+        diag::warnOnce(std::string("renderer: a picture update was skipped: ") + SDL_GetError());
+        return;  // the old picture stays until the next update
     }
     SDL_GPUTexture* fresh = nullptr;
     {
@@ -821,7 +828,7 @@ void SdlGpuRenderer::setNeighborhoodSky(const std::vector<scene::Image>& faces) 
         pass.end();
     }
     SDL_GenerateMipmapsForGPUTexture(cmd, fresh);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
     SDL_ReleaseGPUTexture(device_, std::exchange(gpu_->skyCube, fresh));
 }
 

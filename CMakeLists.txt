@@ -672,10 +672,12 @@ else()
         endif()
     endif()
     # Without our Direct3D 12 patch (third_party/sdl/README.md), SDL can crash the graphics driver on large scenes.
-    # The patch marks the SDL it went into with NEOTS2_D3D12_HEAP_FIX in SDL_version.h.
+    # The patch marks the SDL it went into with NEOTS2_D3D12_HEAP_FIX in SDL_version.h, and its newer version also with
+    # NEOTS2_D3D12_SUBMIT_UNLOCK (without it, a failed submit freezes the app).
     option(NEOTS2_ALLOW_ANY_SDL3 "Build the Windows app with an SDL 3 that lacks our Direct3D 12 patch" OFF)
     if(platform_name STREQUAL "sdl3" AND WIN32)
         set(sdl3_patched OFF)
+        set(sdl3_unlocks OFF)
         if(TARGET SDL3::Headers)
             get_target_property(sdl3_includes SDL3::Headers INTERFACE_INCLUDE_DIRECTORIES)
             foreach(dir IN LISTS sdl3_includes)
@@ -683,6 +685,10 @@ else()
                     file(STRINGS "${dir}/SDL3/SDL_version.h" sdl3_marker REGEX "^#define NEOTS2_D3D12_HEAP_FIX 1")
                     if(sdl3_marker)
                         set(sdl3_patched ON)
+                    endif()
+                    file(STRINGS "${dir}/SDL3/SDL_version.h" sdl3_unlock_marker REGEX "^#define NEOTS2_D3D12_SUBMIT_UNLOCK 1")
+                    if(sdl3_unlock_marker)
+                        set(sdl3_unlocks ON)
                     endif()
                 endif()
             endforeach()
@@ -697,6 +703,9 @@ else()
                     "See third_party/sdl/README.md to build SDL 3.4.16 with the patch, and set SDL3_DIR "
                     "to its cmake folder. To build anyway, set -DNEOTS2_ALLOW_ANY_SDL3=ON.")
             endif()
+        elseif(NOT sdl3_unlocks)
+            message(WARNING "SDL ${SDL3_VERSION} in ${SDL3_DIR} has an older third_party/sdl/d3d12-descriptor-heap.patch. "
+                "This build can freeze after a graphics error. Build SDL again with the current patch.")
         endif()
     endif()
     # Auto takes SDL 1.2 on a Mac only: elsewhere SDL 1.2 is there for other reasons, and it is asked for by name.

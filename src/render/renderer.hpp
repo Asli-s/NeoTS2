@@ -60,6 +60,7 @@ public:
     [[nodiscard]] bool uploaded() override;
     void setSprites(const std::vector<std::pair<int, const scene::Image*>>& images) override;
     [[nodiscard]] bool draw(const Camera& camera) override;
+    [[nodiscard]] bool deviceLost() const override { return deviceLost_; }
     [[nodiscard]] bool drawToFile(const Camera& camera, unsigned width, unsigned height, const std::filesystem::path& path) override;
     [[nodiscard]] std::optional<scene::Image> drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
                                                                    std::optional<scene::ObjectLighting> lighting) override;
@@ -245,6 +246,16 @@ public:
     void setKeepFrames(bool on) override;
     [[nodiscard]] bool showAgain() override;
 private:
+    // Submits a command buffer, logging SDL's reason when it fails. False (null for the fence version)
+    // when it failed. Safe from the worker threads that prepare uploads.
+    bool submit(SDL_GPUCommandBuffer* cmd) const;
+    SDL_GPUFence* submitWithFence(SDL_GPUCommandBuffer* cmd) const;
+    // Counts the window frames that failed in a row, to their swapchain or their submit, and takes a
+    // long run of them as a lost device (see deviceLost). Only the main thread's frames count, so
+    // uploads that still work can't hide frames that keep failing.
+    void noteFrame(bool worked);
+    int failedFrames_ = 0;
+    bool deviceLost_ = false;
     SDL_GPUDevice* device_ = nullptr;
     // A depth buffer, remade only when the size drawn at changes: one for the window (and shots),
     // one for portraits, so drawing a portrait doesn't remake the window's.

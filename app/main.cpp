@@ -824,6 +824,9 @@ int main(int argc, char** argv) {
                 app::animateActors(scene, life ? life->seconds() : static_cast<double>(now - started) / 1e9, renderer, pose);
                 renderer.setTime(static_cast<float>(static_cast<double>(now) / 1e9));
                 if (!renderer.draw(orbit.camera())) {
+                    if (renderer.deviceLost()) {
+                        running = false;
+                    }
                     ts2::platform::delayMs(16);
                 }
             }

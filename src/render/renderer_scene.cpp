@@ -96,7 +96,7 @@ void SdlGpuRenderer::setSprites(const std::vector<std::pair<int, const scene::Im
         SDL_UploadToGPUTexture(pass.copy(), &from, &to, true);
     }
     pass.end();
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
 }
 
 void SdlGpuRenderer::addMaterials(const scene::Scene& scene) {
@@ -129,7 +129,7 @@ void SdlGpuRenderer::addMaterials(const scene::Scene& scene) {
     for (auto* t : withMips) {
         SDL_GenerateMipmapsForGPUTexture(cmd, t);
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
     if (scene.materials.size() > materials_.size()) {
         materials_.insert(materials_.end(), scene.materials.begin() + static_cast<std::ptrdiff_t>(materials_.size()), scene.materials.end());
     }
@@ -168,7 +168,7 @@ void SdlGpuRenderer::addMeshes(const scene::Scene& scene) {
                                           static_cast<Uint32>(data.morphs.size() * sizeof(float)));
         }
         pass.end();
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submit(cmd);
     }
     gpu_->meshes.insert(gpu_->meshes.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
 }
@@ -241,7 +241,7 @@ void SdlGpuRenderer::updateMeshVertices(const scene::Scene& scene, std::size_t m
                 SDL_UploadToGPUBuffer(copy, &from, &to, false);
             }
             SDL_EndGPUCopyPass(copy);
-            SDL_SubmitGPUCommandBuffer(cmd);
+            submit(cmd);
         }
     }
     SDL_ReleaseGPUTransferBuffer(device_, transfer);
@@ -353,7 +353,7 @@ void SdlGpuRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<
         fill(buffers.vertices, buffers.vertexCapacity, SDL_GPU_BUFFERUSAGE_VERTEX, data.vertices.data(), vertexBytes);
         fill(buffers.indices, buffers.indexCapacity, SDL_GPU_BUFFERUSAGE_INDEX, data.indices.data(), indexBytes);
         pass.end();
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submit(cmd);
     }
     for (std::size_t k = 0; k < replaced.size(); ++k) {
         gpu_->meshes[replaced[k]] = std::move(packed[k]);
@@ -434,7 +434,9 @@ IRenderer::Addition SdlGpuRenderer::prepareAddition(const scene::Scene& add, con
         }
     }
     pass.end();
-    SDL_SubmitGPUCommandBuffer(cmd);
+    if (!submit(cmd)) {
+        return {};  // its copies never ran, so addPrepared uploads the addition again
+    }
     return a;
 }
 
@@ -498,7 +500,7 @@ void SdlGpuRenderer::addPrepared(const scene::Scene& scene, Addition addition) {
             for (auto* t : a->withMips) {
                 SDL_GenerateMipmapsForGPUTexture(cmd, t);
             }
-            SDL_SubmitGPUCommandBuffer(cmd);
+            submit(cmd);
         }
         a->withMips.clear();
     }
@@ -546,7 +548,7 @@ void SdlGpuRenderer::setImages(const scene::Scene& scene, const std::vector<int>
             gpu_->fadingFrom.erase(i);
         }
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
 }
 
 void SdlGpuRenderer::setImagePixels(int index, const scene::Image& image) {
@@ -595,7 +597,8 @@ void SdlGpuRenderer::setImagePixels(int index, const scene::Image& image) {
     SDL_UnmapGPUTransferBuffer(device_, s.transfer);
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
     if (cmd == nullptr) {
-        throw sdlError("GPU command buffer");
+        diag::warnOnce(std::string("renderer: a picture update was skipped: ") + SDL_GetError());
+        return;  // the old picture stays until the next update
     }
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTextureTransferInfo from{};
@@ -609,7 +612,7 @@ void SdlGpuRenderer::setImagePixels(int index, const scene::Image& image) {
     to.d = 1;
     SDL_UploadToGPUTexture(copy, &from, &to, true);
     SDL_EndGPUCopyPass(copy);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
 }
 
 void SdlGpuRenderer::setLightMapFadeFrom(const std::map<int, scene::Image>& images) {
@@ -618,7 +621,8 @@ void SdlGpuRenderer::setLightMapFadeFrom(const std::map<int, scene::Image>& imag
     }
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
     if (cmd == nullptr) {
-        throw sdlError("GPU command buffer");
+        diag::warnOnce(std::string("renderer: a picture update was skipped: ") + SDL_GetError());
+        return;  // the old picture stays until the next update
     }
     std::vector<SDL_GPUTexture*> withMips, made;
     std::vector<int> madeFor;
@@ -641,7 +645,7 @@ void SdlGpuRenderer::setLightMapFadeFrom(const std::map<int, scene::Image>& imag
             SDL_ReleaseGPUTexture(device_, old);
         }
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
 }
 
 void SdlGpuRenderer::setLightMapFade(float fade) {
@@ -659,7 +663,8 @@ void SdlGpuRenderer::setLightMapFade(float fade) {
 void SdlGpuRenderer::setSkybox(const std::vector<scene::Image>& faces) {
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
     if (cmd == nullptr) {
-        throw sdlError("GPU command buffer");
+        diag::warnOnce(std::string("renderer: a picture update was skipped: ") + SDL_GetError());
+        return;  // the old picture stays until the next update
     }
     SDL_GPUTexture* fresh = nullptr;
     {
@@ -667,7 +672,7 @@ void SdlGpuRenderer::setSkybox(const std::vector<scene::Image>& faces) {
         fresh = uploadCube(device_, pass, faces);
         pass.end();
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
     if (gpu_->skybox != nullptr) {
         SDL_ReleaseGPUTexture(device_, gpu_->skybox);
     }

@@ -82,14 +82,26 @@ void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
 
 bool SdlGpuRenderer::draw(const Camera& camera) {
     keptShown_ = false;
+    if (deviceLost_) {
+        return false;
+    }
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
     if (cmd == nullptr) {
+        noteFrame(false);
         return false;
     }
     SDL_GPUTexture* target = nullptr;
     Uint32 width = 0, height = 0;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &target, &width, &height) || target == nullptr) {
-        SDL_SubmitGPUCommandBuffer(cmd);
+    // A swapchain that can't be had is a failed frame. One that gives no texture (a minimized window)
+    // is not.
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &target, &width, &height)) {
+        diag::warnOnce(std::string("renderer: the window's picture couldn't be had: ") + SDL_GetError());
+        SDL_CancelGPUCommandBuffer(cmd);
+        noteFrame(false);
+        return false;
+    }
+    if (target == nullptr) {
+        submit(cmd);
         return false;
     }
     SDL_GPUTexture* kept = keepFrames_ ? keptTarget(width, height) : nullptr;
@@ -98,7 +110,7 @@ bool SdlGpuRenderer::draw(const Camera& camera) {
     if (keptShown_) {
         showKept(cmd, target);
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    noteFrame(submit(cmd));
     return drawn;
 }
 
@@ -112,12 +124,19 @@ bool SdlGpuRenderer::showAgain() {
     }
     SDL_GPUTexture* target = nullptr;
     Uint32 width = 0, height = 0;
-    const bool shown = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &target, &width, &height) && target != nullptr &&
-                       width == kept_.width && height == kept_.height;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &target, &width, &height)) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        noteFrame(false);
+        return false;
+    }
+    const bool shown = target != nullptr && width == kept_.width && height == kept_.height;
     if (shown) {
         showKept(cmd, target);
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    const bool submitted = submit(cmd);
+    if (target != nullptr) {
+        noteFrame(submitted);
+    }
     return shown;
 }
 
@@ -192,14 +211,21 @@ std::optional<scene::Image> SdlGpuRenderer::drawInstancesToImage(const Camera& c
 }
 
 SdlGpuRenderer::GpuPictures::~GpuPictures() {
-    // The GPU is done with a buffer once the fence is, so one let go earlier waits for it here.
+    // The GPU is done with a buffer once the fence is, so one let go earlier waits for it here. Buffers
+    // the GPU may still be writing (no fence, or one that never came) are released instead of kept for
+    // the next pictures: SDL frees them once the GPU is done.
+    const bool done = fence != nullptr && waitForFence(device, fence);
     if (fence != nullptr) {
-        SDL_WaitForGPUFences(device, true, &fence, 1);
         SDL_ReleaseGPUFence(device, fence);
     }
     for (auto& t : targets) {
-        if (t.transfer != nullptr) {
+        if (t.transfer == nullptr) {
+            continue;
+        }
+        if (done) {
             pool->giveBack(t.side, t.transfer);
+        } else {
+            SDL_ReleaseGPUTransferBuffer(device, t.transfer);
         }
     }
 }
@@ -271,7 +297,7 @@ bool SdlGpuRenderer::makePreparedLevels(Prepared& prepared, std::size_t textures
         SDL_GenerateMipmapsForGPUTexture(cmd, p->withMips[p->withMips.size() - 1 - i]);
     }
     p->withMips.resize(p->withMips.size() - count);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
     return p->withMips.empty();
 }
 
@@ -388,11 +414,9 @@ IRenderer::Pictures SdlGpuRenderer::startPreparedImages(Prepared& prepared, cons
         SDL_CancelGPUCommandBuffer(cmd);
         throw;
     }
-    pictures->fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    pictures->fence = submitWithFence(cmd);
     if (pictures->fence == nullptr) {
-        // Its buffers go back for the next pictures only once the GPU is done with them.
-        SDL_WaitForGPUIdle(device_);
-        return {};
+        return {};  // its buffers are released, not kept, as no fence tells when the GPU is done with them
     }
     return pictures;
 }
@@ -475,14 +499,19 @@ bool SdlGpuRenderer::drawOffscreen(const Camera& camera, unsigned width, unsigne
     to.rows_per_layer = height;
     SDL_DownloadFromGPUTexture(copy, &from, &to);
     SDL_EndGPUCopyPass(copy);
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    SDL_GPUFence* fence = submitWithFence(cmd);
     if (fence == nullptr) {
         SDL_ReleaseGPUTransferBuffer(device_, transfer);
         SDL_ReleaseGPUTexture(device_, target);
         return false;
     }
-    SDL_WaitForGPUFences(device_, true, &fence, 1);
+    const bool done = waitForFence(device_, fence);
     SDL_ReleaseGPUFence(device_, fence);
+    if (!done) {
+        SDL_ReleaseGPUTransferBuffer(device_, transfer);
+        SDL_ReleaseGPUTexture(device_, target);
+        return false;
+    }
 
     const auto* pixels = static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(device_, transfer, false));
     if (pixels != nullptr) {
