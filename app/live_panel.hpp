@@ -3,9 +3,12 @@
 #include "age_meter.hpp"
 #include "aspiration_popup.hpp"
 #include "job_panel.hpp"
+#include "lta_popup.hpp"
 #include "aspiration_bars.hpp"
 #include "mood_meter.hpp"
+#include "mood_popup.hpp"
 #include "needs_panel.hpp"
+#include "popup_fade.hpp"
 #include "relationships_panel.hpp"
 #include "rewards_panel.hpp"
 #include "simology_panel.hpp"
@@ -85,11 +88,29 @@ public:
     void setRelationships(std::vector<RelationshipsPanel::Person> people, std::int16_t species) {
         relationships_.show(std::move(people), species);
     }
-    // Moves the Aspiration Meter popup on. `make` gives its content when it is about to show.
-    void updateAspirationPopup(const std::function<AspirationPopup::Content()>& make) { aspirationPopup_.update(make); }
+    // Moves the Aspiration Meter and Mood Meter popups on. `make` gives the Aspiration Meter's
+    // content when it is about to show.
+    void updatePopups(const std::function<AspirationPopup::Content()>& make) {
+        aspirationPopup_.update(make);
+        moodPopup_.update();
+    }
+    // Moves the Lifetime Aspiration Meter popup on. `make` gives its content when it is about to show.
+    void updateLtaPopup(const std::function<LtaPopup::Content()>& make) { ltaPopup_.update(make); }
+    // Moves the popups' fades on. Call it every frame.
+    void tickPopups() {
+        aspirationPopup_.tick();
+        moodPopup_.tick();
+        ltaPopup_.tick();
+        wants_.tickPopup();
+        simology_.tickPopup();
+        wantsTileFade_.tick();
+        frontCapOpenFade_.tick();
+    }
     // The mouse is at (x, y): a want's or memory's popup closes when it leaves the wants or memories.
     void mouseMoved(int x, int y) {
         aspirationPopup_.mouseAt(x, y);
+        moodPopup_.mouseAt(x, y);
+        ltaPopup_.mouseAt(x, y);
         if (wantsOpen_) {
             wants_.mouseAt(x, y);
         } else {
@@ -118,10 +139,15 @@ private:
     bool wantsOpen_ = true;
     Sub sub_ = Sub::Needs;
     int thermometerShown_ = -1;  // the thermometer picture shown, -1 until set
+    // The wants' background tile and the open front cap. Their script turns fade effects on, so they
+    // fade in and out as the wants open and close.
+    PopupFade wantsTileFade_, frontCapOpenFade_;
     NeedsPanel needs_;
     MoodMeter mood_;
     AspirationBars aspirationBars_;
     AspirationPopup aspirationPopup_;
+    MoodPopup moodPopup_;
+    LtaPopup ltaPopup_;
     AgeMeter age_;
     WantsPanel wants_;
     SimologyPanel simology_;

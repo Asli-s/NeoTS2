@@ -1,6 +1,7 @@
 #pragma once
 
 #include "formats/tga.hpp"
+#include "popup_fade.hpp"
 #include "ui/screen.hpp"
 
 #include <array>
@@ -41,6 +42,8 @@ public:
     // The mouse is at (x, y): the popup closes once it leaves the thumbnails (the memory stays
     // highlighted).
     void mouseAt(int x, int y);
+    // Moves the popup's fade on. Call it every frame.
+    void tickPopup() { popupFade_.tick(); }
 
 private:
     struct Thumbnail {
@@ -62,6 +65,7 @@ private:
     std::vector<Memory> memories_;
     std::vector<Thumbnail> collapsed_, expandedThumbs_;
     int popup_ = -1;
+    PopupFade popupFade_;
     std::optional<std::size_t> selected_;  // the clicked memory
     bool popupOpen_ = false;
 };

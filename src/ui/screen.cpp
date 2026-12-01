@@ -603,7 +603,7 @@ void Screen::remove(int window) {
     }
     std::vector<int>& siblings = w.parent >= 0 ? windows_[static_cast<std::size_t>(w.parent)].children : roots_;
     siblings.erase(std::remove(siblings.begin(), siblings.end(), window), siblings.end());
-    for (int* held : {&pressed_, &modal_, &hover_, &tipPopup_}) {
+    for (int* held : {&pressed_, &modal_, &hover_, &tipPopup_, &fadingTip_.window}) {
         if (*held == window) {
             *held = -1;
         }
@@ -1336,10 +1336,50 @@ int Screen::loadTipPopup(const TipText& tip) {
     return popup;
 }
 
+namespace {
+
+// A tip's popup shows 0.4 s after the mouse came to its window. The game turns fade effects on for
+// it, so it fades in and out over 0.5 s each way at an even pace, as other popups do.
+constexpr double kTipPopupDelay = 0.4, kTipPopupFade = 0.5;
+
+float tipPopupOpacity(double seconds, double since) {
+    return static_cast<float>(std::clamp((seconds - since - kTipPopupDelay) / kTipPopupFade, 0.0, 1.0));
+}
+
+float fadingOpacity(double seconds, double since, float from) {
+    return std::max(0.0f, from - static_cast<float>((seconds - since) / kTipPopupFade));
+}
+
+void fadeQuads(std::vector<Quad>& out, std::size_t start, float opacity) {
+    for (std::size_t i = start; i < out.size(); ++i) {
+        out[i].color[3] *= opacity;
+    }
+}
+
+} // namespace
+
+void Screen::fadeOutTipPopup(double seconds) {
+    if (fadingTip_.window >= 0) {
+        remove(fadingTip_.window);
+    }
+    const float from = tipPopupOpacity(seconds, tipPopupSince_);
+    if (from > 0) {
+        fadingTip_ = {tipPopup_, seconds, from};
+    } else {
+        remove(tipPopup_);
+    }
+    tipPopup_ = -1;
+}
+
 void Screen::showTip(int window) {
     if (tipPopup_ >= 0) {
-        remove(tipPopup_);
-        tipPopup_ = -1;
+        // The same window's tip drawn again takes the old popup's place at once.
+        if (window == tipPopupOwner_) {
+            remove(tipPopup_);
+            tipPopup_ = -1;
+        } else {
+            fadeOutTipPopup(hoverSince_);
+        }
     }
     if (window < 0) {
         return;
@@ -1348,6 +1388,8 @@ void Screen::showTip(int window) {
     const TipText tip = splitTip(windows_[static_cast<std::size_t>(window)].tip);
     if (tip.mode == TipText::Mode::Popup) {
         tipPopup_ = loadTipPopup(tip);
+        tipPopupOwner_ = window;
+        tipPopupSince_ = hoverSince_;
     }
     if (tipPopup_ < 0) {
         drawTip(windows_[static_cast<std::size_t>(window)]);
@@ -1478,6 +1520,9 @@ bool Screen::held(int window) const {
 }
 
 std::optional<int> Screen::mouse(int x, int y, bool down, double seconds) {
+    if (fadingTip_.window >= 0 && fadingOpacity(seconds, fadingTip_.since, fadingTip_.from) == 0) {
+        remove(fadingTip_.window);
+    }
     const int over = buttonAt(x, y).value_or(-1);
     // Any window can carry a tip (the queue's icons do, and a household thumbnail's portrait under
     // its button). A button with a tip under the mouse comes first. A button without one passes the
@@ -1813,10 +1858,21 @@ std::vector<Quad> Screen::quads(double seconds) const {
 
 void Screen::quads(double seconds, std::vector<Quad>& out) const {
     out.clear();
-    // A tip's popup shows 0.4 s after the mouse came to its window and stays while the mouse does.
-    constexpr double kPopupDelay = 0.4;
+    // A tip's popup stays while the mouse is on its window.
     for (const int r : roots_) {
-        if (r != tipPopup_ || (hover_ >= 0 && seconds - hoverSince_ >= kPopupDelay)) {
+        const std::size_t start = out.size();
+        if (r == tipPopup_) {
+            const float opacity = hover_ >= 0 ? tipPopupOpacity(seconds, tipPopupSince_) : 0.0f;
+            if (opacity > 0) {
+                emit(r, out);
+                fadeQuads(out, start, opacity);
+            }
+        } else if (r == fadingTip_.window) {
+            if (const float opacity = fadingOpacity(seconds, fadingTip_.since, fadingTip_.from); opacity > 0) {
+                emit(r, out);
+                fadeQuads(out, start, opacity);
+            }
+        } else {
             emit(r, out);
         }
     }

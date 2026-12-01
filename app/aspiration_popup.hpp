@@ -1,8 +1,8 @@
 #pragma once
 
+#include "hover_popup.hpp"
 #include "ui/screen.hpp"
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -33,27 +33,19 @@ public:
     // `panel` is the live panel's root window, which holds the meter's button and the popup's anchor.
     void attach(ts2::ui::Screen& screen, int panel);
     // The mouse is at (x, y) in screen pixels.
-    void mouseAt(int x, int y);
+    void mouseAt(int x, int y) { popup_.mouseAt(x, y); }
     // Moves the popup on: `make` gives its content when the popup is about to show.
     void update(const std::function<Content()>& make);
-    void hide();
+    void hide() { popup_.hide(); }
+    // Moves the popup's fade on. Call it every frame.
+    void tick() { popup_.tick(); }
 
 private:
-    void fill(const Content& content);
-    bool overButton(int x, int y) const;
+    // Lays out the content in the loaded popup and returns the bottom of its last part.
+    int fill(int popup, const Content& content);
 
     ts2::ui::Screen* screen_ = nullptr;
-    int panel_ = -1, button_ = -1, popup_ = -1;
-    // From the script: the pointer's height, how far the background reaches into it, its distance
-    // from the popup's right edge, its margin beside the anchor, and the popup's room under the tip.
-    struct Measures {
-        int pointerHeight = 0, overlap = 0, right = 0, side = 0, bottom = 0;
-    } measures_;
-    bool over_ = false, filled_ = false;
-    int mouseX_ = 0, mouseY_ = 0;
-    std::chrono::steady_clock::time_point since_;
-    // How far the wants pop-out raised the wants tile as the mouse came, none when it was closed.
-    std::optional<int> popoutRaise_;
+    HoverPopup popup_;
 };
 
 } // namespace app

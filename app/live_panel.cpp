@@ -65,6 +65,8 @@ void LivePanel::attach(ts2::ui::Screen& screen, int panel) {
     }
     aspirationBars_.attach(screen, panel);
     aspirationPopup_.attach(screen, panel);
+    moodPopup_.attach(screen, panel, MoodPopup::kSimScript);
+    ltaPopup_.attach(screen, panel);
     age_.attach(screen, panel);
     relationshipsContent_ = screen.load(kScripts, kRelationshipsScript, 0, 0, screen.find(panel, kSubHolder));
     jobContent_ = screen.load(kScripts, kJobScript, 0, 0, screen.find(panel, kSubHolder));
@@ -76,6 +78,8 @@ void LivePanel::attach(ts2::ui::Screen& screen, int panel) {
     relationships_.attach(screen, relationshipsContent_);
     screen.setVisible(screen.find(panel, kAspirations), true);
     screen.setVisible(screen.find(panel, kWantsPopout), false);
+    wantsTileFade_.attach(screen, screen.find(panel, kWantsTile));
+    frontCapOpenFade_.attach(screen, screen.find(panel, kFrontCapOpen));
     // Only family Sims are selectable so far.
     for (const std::uint32_t column : {kButtonsClosed, kButtonsOpen}) {
         const int c = screen.find(panel, column);
@@ -154,11 +158,12 @@ void LivePanel::layout() {
     // Each holder is as big as what it holds.
     s.resize(s.find(panel_, kWantsHolder), s.width(wantsContent_), s.height(wantsContent_));
     // The tile is the wants' background, from the closed front cap's place to the open one.
-    show(kWantsTile, wantsOpen_);
+    wantsTileFade_.show(wantsOpen_);
     place(kWantsTile, kClosedFrontX, kFrameY);
     s.resize(s.find(panel_, kWantsTile), kOpenFrontX - kClosedFrontX, s.height(s.find(panel_, kWantsTile)));
     show(kFrontCapClosed, !wantsOpen_);
-    show(kFrontCapOpen, wantsOpen_);
+    frontCapOpenFade_.show(wantsOpen_);
+    moodPopup_.setWantsOpen(wantsOpen_);
     place(wantsOpen_ ? kFrontCapOpen : kFrontCapClosed, front, kFrameY);
     for (const auto [closed, open] : {std::pair{kButtonsClosed, kButtonsOpen}, std::pair{kMoodClosed, kMoodOpen}}) {
         show(closed, !wantsOpen_);

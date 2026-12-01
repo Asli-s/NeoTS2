@@ -112,7 +112,7 @@ void WantsPanel::show(const std::vector<Want>& wants, const std::vector<Want>& f
             }
             if (found == nullptr) {
                 hidePopup();
-            } else if (popup_ >= 0 && screen_->visible(popup_)) {
+            } else if (popupFade_.shown()) {
                 showPopup(*found);
             } else {
                 popupWant_ = *found;
@@ -187,22 +187,20 @@ bool WantsPanel::clicked(int window) {
 }
 
 void WantsPanel::mouseAt(int x, int y) {
-    if (screen_ == nullptr || popup_ < 0 || !screen_->visible(popup_) || shown_ < 0) {
+    if (screen_ == nullptr || !popupFade_.shown() || shown_ < 0) {
         return;
     }
     const int area = screen_->find(layouts_[static_cast<std::size_t>(shown_)].group, kPopupHoverArea);
     const auto at = screenPlace(area);
     const bool inside = area >= 0 && x >= at[0] && y >= at[1] && x < at[0] + screen_->width(area) && y < at[1] + screen_->height(area);
     if (!inside) {
-        screen_->setVisible(popup_, false);
+        popupFade_.show(false);
     }
 }
 
 void WantsPanel::hidePopup() {
     popupWant_.reset();
-    if (screen_ != nullptr && popup_ >= 0) {
-        screen_->setVisible(popup_, false);
-    }
+    popupFade_.show(false);
     highlight();
 }
 
@@ -243,6 +241,7 @@ void WantsPanel::showPopup(const Want& want) {
             s.setWrapped(s.find(popup_, id), true);
         }
         s.setVisible(s.find(popup_, kPopupHorribleBackground), false);
+        popupFade_.attach(s, popup_);
     }
     popupWant_ = want;
     auto part = [&](std::uint32_t id) { return s.find(popup_, id); };
@@ -301,7 +300,7 @@ void WantsPanel::showPopup(const Want& want) {
     s.move(pointer, pointerX, height - kPointerHeight);
     s.resize(pointer, pointerWidth, kPointerHeight);
     s.move(popup_, anchorX + (s.width(anchor) - pointerWidth) / 2 - pointerX, anchorY - height);
-    s.setVisible(popup_, true);
+    popupFade_.show(true);
     highlight();
 }
 

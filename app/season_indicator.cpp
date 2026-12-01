@@ -3,6 +3,7 @@
 #include "content/ui_text.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <string>
 
 namespace app {
@@ -96,8 +97,8 @@ void SeasonIndicator::showProgress(const State& state) {
     }
     int percent = 0;
     if (state.daysAdded != -1) {
-        const int gone = state.seasonLength - state.daysLeft;
-        const int total = state.seasonLength + state.daysAdded;
+        const std::int64_t gone = std::int64_t{state.seasonLength} - state.daysLeft;
+        const std::int64_t total = std::int64_t{state.seasonLength} + state.daysAdded;
         if (gone < 0 || total < 1 || gone > total) {
             return;
         }
@@ -130,7 +131,7 @@ void SeasonIndicator::showTips(const State& state) {
         std::string text;
         if (season != kNoSeason) {
             const auto s = static_cast<std::size_t>(season);
-            const int left = state.daysLeft + state.daysAdded;
+            const std::int64_t left = std::int64_t{state.daysLeft} + state.daysAdded;
             auto line = [&](std::uint32_t n) { return screen_->data().text(kUiText, kSeasonText << 16 | n); };
             if (state.daysAdded == -1) {
                 text = line(kNeverEnds[s]);

@@ -12,6 +12,7 @@
 #include "lot_life.hpp"
 #include "notification_stack.hpp"
 #include "pause_frame.hpp"
+#include "popup_fade.hpp"
 
 #include "queue_panel.hpp"
 #include "skewer.hpp"
@@ -329,6 +330,7 @@ public:
     // done. The game puts the last name first in some languages.
     std::string fullName(LotLife& life, std::int16_t sim) const;
     AspirationPopup::Content aspirationPopupContent(LotLife& life, std::int16_t sim);
+    LtaPopup::Content ltaPopupContent(LotLife& life, std::int16_t sim);
     // Shows the lot's life: the clock, speed and funds, the selected Sim (its aspiration and needs)
     // and every household Sim's mood.
     void showLife(LotLife& life);
@@ -467,6 +469,7 @@ private:
     int version_ = -1;  // the version text, -1 when it isn't shown
     int loaded_ = 0;  // parts of the panels loaded (see load), 2 when all are
     int funds_ = -1, wallMenu_ = -1, clock_ = -1;
+    PopupFade wallMenuFade_;
     // The pause, normal, high and ultra speed buttons, set each frame.
     std::array<int, 4> speedButtons_{-1, -1, -1, -1};
     // The pets' live panel has its own clock and speed buttons.

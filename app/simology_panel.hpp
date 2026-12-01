@@ -38,6 +38,7 @@ public:
             memories_.mouseAt(x, y);
         }
     }
+    void tickPopup() { memories_.tickPopup(); }
 
     // Shows a Sim: its life stage (person data 0x3A), person data and the hobbies whose Secret Lot
     // it has found.

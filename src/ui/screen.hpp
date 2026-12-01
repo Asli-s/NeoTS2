@@ -366,6 +366,17 @@ private:
     void layWorldTip();
     double hoverSince_ = 0;
     int tipPopup_ = -1;  // the hovered window's tip popup, while one is loaded
+    int tipPopupOwner_ = -1;    // the window whose tip the popup shows
+    double tipPopupSince_ = 0;  // when the mouse came to that window
+    // A tip popup fading out after the mouse left its window: from the opacity it had then, at
+    // `since`, down to nothing.
+    struct {
+        int window = -1;
+        double since = 0;
+        float from = 0;
+    } fadingTip_;
+    // Hides the tip popup, fading it out from where its own fade has reached at `seconds`.
+    void fadeOutTipPopup(double seconds);
     int white_ = -1;          // a white texture for plain colors
     std::vector<int> changed_;
     std::vector<int> freeWindows_, freeTextures_;  // slots of removed windows and their pictures, for reuse

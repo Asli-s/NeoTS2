@@ -190,7 +190,7 @@ std::array<int, 2> MemoriesPage::placeInPage(int window) const {
 }
 
 void MemoriesPage::mouseAt(int x, int y) {
-    if (screen_ == nullptr || popup_ < 0 || !screen_->visible(popup_)) {
+    if (screen_ == nullptr || !popupFade_.shown()) {
         return;
     }
     // The popup's hover area is the block of the open half's thumbnails (322 x 52 collapsed).
@@ -202,7 +202,7 @@ void MemoriesPage::mouseAt(int x, int y) {
     const int right = last[0] + screen_->width(thumbs.back().window), bottom = last[1] + screen_->height(thumbs.back().window);
     if (x < first[0] || y < first[1] || x >= right || y >= bottom) {
         popupOpen_ = false;
-        screen_->setVisible(popup_, false);
+        popupFade_.show(false);
     }
 }
 
@@ -218,7 +218,7 @@ std::array<int, 2> MemoriesPage::screenPlace(int window) const {
 void MemoriesPage::showPopup() {
     auto& s = *screen_;
     if (!selected_ || !popupOpen_ || *selected_ >= memories_.size()) {
-        s.setVisible(popup_, false);
+        popupFade_.show(false);
         return;
     }
     if (popup_ < 0) {
@@ -227,6 +227,7 @@ void MemoriesPage::showPopup() {
             return;
         }
         s.setWrapped(s.find(popup_, kPopupDescription), true);
+        popupFade_.attach(s, popup_);
     }
     const Memory& m = memories_[*selected_];
     auto part = [&](std::uint32_t id) { return s.find(popup_, id); };
@@ -268,7 +269,7 @@ void MemoriesPage::showPopup() {
     const int pointer = part(kPopupPointer);
     s.move(pointer, (width - barWidth) / 2, height - kPointerGap);
     s.resize(pointer, barWidth, s.height(pointer));
-    s.setVisible(popup_, true);
+    popupFade_.show(true);
 }
 
 } // namespace app

@@ -46,7 +46,7 @@ constexpr std::uint32_t kCameraButtons[] = {0x00001001, 0x00001000, 0x00001002, 
 constexpr std::uint32_t kWallButtons = 0x00001100;
 constexpr int kWallModes = 4;
 // The wall menu: buttons 1 to 4 pick walls down, cutaway, walls up and roofs. It closes once the
-// mouse leaves its hidden area window.
+// mouse leaves its hidden area window. Its script turns fade effects on, so it fades in and out.
 constexpr std::uint32_t kWallMenu = 0x00004000, kWallMenuArea = 0x00000005;
 // Advanced Neighborhood Options: a panel at (0, 40) with a button that opens and closes a strip of
 // neighborhood buttons ending in the neighborhood's name. The name takes the first of its three
@@ -284,7 +284,7 @@ void LotUi::load() {
             cameraButtons_[i] = child(screen_, puck_, kCameraButtons[i]);
         }
         wallMenu_ = child(screen_, puck_, kWallMenu);
-        screen_.setVisible(wallMenu_, false);
+        wallMenuFade_.attach(screen_, wallMenu_);
         optionsMenu_.setMenu(options_);
         gameOptions_.load(GameOptionsPanel::Place::Lot);
         graphicsOptions_.load(GraphicsOptionsPanel::Place::Lot);
@@ -546,29 +546,30 @@ void LotUi::showLivePanel(bool show) {
 }
 
 void LotUi::openWallMenu() {
-    if (wallMenu_ < 0 || screen_.visible(wallMenu_)) {
+    if (wallMenu_ < 0 || wallMenuFade_.shown()) {
         return;
     }
     for (int mode = 0; mode < kWallModes; ++mode) {
         screen_.setChecked(child(screen_, wallMenu_, static_cast<std::uint32_t>(mode + 1)), mode == wallMode_);
     }
-    screen_.setVisible(wallMenu_, true);
+    wallMenuFade_.show(true);
     screen_.setModal(wallMenu_);
 }
 
 void LotUi::closeWallMenu() {
-    if (wallMenu_ >= 0 && screen_.visible(wallMenu_)) {
-        screen_.setVisible(wallMenu_, false);
+    if (wallMenu_ >= 0 && wallMenuFade_.shown()) {
+        wallMenuFade_.show(false);
         screen_.setModal(-1);
     }
 }
 
 void LotUi::mouseMoved(int x, int y) {
     panel_.mouseMoved(x, y);
+    petPanel_.mouseMoved(x, y);
     buyPanel_.grid().mouseAt(x, y);
     buildPanel_.grid().mouseAt(x, y);
     queue_.mouseAt(x, y);
-    if (wallMenu_ < 0 || !screen_.visible(wallMenu_)) {
+    if (wallMenu_ < 0 || !wallMenuFade_.shown()) {
         return;
     }
     const int area = child(screen_, wallMenu_, kWallMenuArea);
@@ -2646,6 +2647,64 @@ AspirationPopup::Content LotUi::aspirationPopupContent(LotLife& life, std::int16
     return content;
 }
 
+// The Lifetime Aspiration Meter popup's texts. The level is the last of UI text table 0x2C1's
+// thresholds (its first line, numbers split at commas) that lifetime happiness (person data 0xD8,
+// taken unsigned as the game does) reaches. Its name and description are the table's lines after
+// them. Benefit points are person data 0xD9 less 0xDA. The secondary aspiration is value 0 of the
+// aspiration token, named from Live text table 0x91. For Grow Up the game shows Romance's
+// description.
+LtaPopup::Content LotUi::ltaPopupContent(LotLife& life, std::int16_t sim) {
+    constexpr std::uint32_t kLtaText = 0x2C1, kPopupText = 0xBB41;
+    constexpr std::uint32_t kLiveText = 0x7F96C284, kAspirationText = 0x91;
+    constexpr std::uint32_t kLevelLine = 0x19, kPointsLine = 0x16, kSecondaryLine = 0x18, kNoSecondary = 0x2E, kNoSecondaryText = 0x2F;
+    constexpr std::size_t kHappiness = 0xD8, kPointsEarned = 0xD9, kPointsSpent = 0xDA;
+    struct Secondary {
+        std::int16_t flag;
+        std::uint32_t name, description;
+    };
+    constexpr Secondary kSecondaries[] = {{0x20, 0xC, 4},  {1, 0xD, 6},       {2, 9, 1},        {4, 0xB, 3},
+                                          {0x10, 10, 2},   {0x40, 0xE, 6},    {0x80, 0x28, 0x2A}, {0x100, 0x29, 0x2B}};
+    auto text = [&](std::uint32_t group, std::uint32_t table, std::uint32_t n) { return screen_.data().text(group, table << 16 | n); };
+    const auto data = life.personData(sim);
+    const auto value = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : 0; };
+    LtaPopup::Content content;
+    content.freeTime = (life.simulation().installedPacks() & kFreeTime) != 0;
+
+    const std::string thresholds = text(kUiText, kLtaText, 1);
+    const auto happiness = static_cast<std::uint32_t>(static_cast<std::int32_t>(value(kHappiness)));
+    std::uint32_t level = 0, index = 0;
+    for (std::size_t at = 0; at <= thresholds.size(); ++index) {
+        const std::size_t comma = std::min(thresholds.find(',', at), thresholds.size());
+        if (comma == at) {
+            break;  // an empty field ends the list
+        }
+        const auto threshold = static_cast<std::uint32_t>(std::strtoul(thresholds.substr(at, comma - at).c_str(), nullptr, 0));
+        if (happiness < threshold) {
+            break;
+        }
+        level = index;
+        at = comma + 1;
+    }
+    content.level = ts2::content::formatted(text(kUiText, kPopupText, kLevelLine), {text(kUiText, kLtaText, level * 2 + 2)});
+    content.description = text(kUiText, kLtaText, level * 2 + 3);
+    content.points = ts2::content::formatted(text(kUiText, kPopupText, kPointsLine),
+                                             {std::to_string(value(kPointsEarned) - value(kPointsSpent))});
+
+    const std::int16_t secondary = life.inventoryValue(sim, kAspirationToken).value_or(-1);
+    if (secondary < 0) {
+        content.secondary = text(kUiText, kPopupText, kNoSecondary);
+        content.secondaryDescription = text(kUiText, kPopupText, kNoSecondaryText);
+    } else {
+        for (const Secondary& s : kSecondaries) {
+            if (s.flag == secondary) {
+                content.secondary = ts2::content::formatted(text(kUiText, kPopupText, kSecondaryLine), {text(kLiveText, kAspirationText, s.name)});
+                content.secondaryDescription = text(kLiveText, kAspirationText, s.description);
+            }
+        }
+    }
+    return content;
+}
+
 std::string LotUi::fullName(LotLife& life, std::int16_t sim) const {
     constexpr std::uint32_t kLiveText = 0x7F96C284, kTitles = 0x336;
     const LotLife::SimName parts = life.simName(sim);
@@ -2723,6 +2782,7 @@ void LotUi::showLife(LotLife& life) {
     skewer_.select(sim);
     buyPanel_.grid().tick();
     buildPanel_.grid().tick();
+    wallMenuFade_.tick();
     showCatalogs(life);
     showHeld(life);
     showBuyTools();
@@ -2769,7 +2829,10 @@ void LotUi::showLife(LotLife& life) {
         showTracked(tracked_);
     }
     // The Aspiration Meter popup moves on under a pet's panel too, which hides it.
-    panel_.updateAspirationPopup([&] { return aspirationPopupContent(life, sim); });
+    panel_.updatePopups([&] { return aspirationPopupContent(life, sim); });
+    panel_.updateLtaPopup([&] { return ltaPopupContent(life, sim); });
+    panel_.tickPopups();
+    petPanel_.tick();
     if (petShown_) {
         showPetPanel(life, sim);
     } else {
@@ -2929,6 +2992,14 @@ void LotUi::showQueue(LotLife& life, std::int16_t sim) {
 }
 
 void LotUi::mouseButton(int x, int y, bool down, LotLife& life) {
+    // With the wall menu open, a press outside it only closes the menu, as the game's does.
+    if (down && wallMenu_ >= 0 && wallMenuFade_.shown()) {
+        const int x0 = left(wallMenu_), y0 = top(wallMenu_);
+        if (x < x0 || y < y0 || x >= x0 + screen_.width(wallMenu_) || y >= y0 + screen_.height(wallMenu_)) {
+            closeWallMenu();
+            return;
+        }
+    }
     buyPanel_.grid().mouseButton(x, y, down);
     buildPanel_.grid().mouseButton(x, y, down);
     const auto at = queue_.itemAt(x, y);
