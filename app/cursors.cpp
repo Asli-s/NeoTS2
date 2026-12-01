@@ -31,6 +31,7 @@ constexpr std::pair<std::uint32_t, const char*> kNames[] = {
     {Cursors::kEyedropper, "eyedropperTool"},
     {Cursors::kSledgehammer, "Sledgehammer"},
     {Cursors::kDelete, "simsdelete"},
+    {Cursors::kBulldoze, "bulldoze"},
     {Cursors::kRotateNorthWest, "simsrotatenw"},
     {Cursors::kRotateNorthEast, "simsrotatene"},
     {Cursors::kRotateSouthWest, "simsrotatesw"},

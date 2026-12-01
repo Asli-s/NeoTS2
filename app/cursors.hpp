@@ -36,6 +36,8 @@ public:
     static constexpr std::uint32_t kEyedropper = 0x38, kSledgehammer = 0x3C;
     // Over a door or window Ctrl would delete while the hand holds one from the catalog.
     static constexpr std::uint32_t kDelete = 0x15;
+    // The neighborhood's Bulldoze tool, the same over anything.
+    static constexpr std::uint32_t kBulldoze = 0x31;
     // The drag turn's cursors, by the quarter dragged toward (BuyHand::DragTurn).
     static constexpr std::uint32_t kRotateNorthWest = 0x1C, kRotateNorthEast = 0x1D, kRotateSouthWest = 0x1E, kRotateSouthEast = 0x1F;
 

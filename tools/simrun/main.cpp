@@ -38,6 +38,7 @@
 #include "sim/character_models.hpp"
 #include "sim/newborn_file.hpp"
 #include "sim/newborn_save.hpp"
+#include "sim/lot_bulldoze.hpp"
 #include "scene/sims.hpp"
 #include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
@@ -3294,6 +3295,53 @@ int checkNewCharacter(ResourceIndex& index, const char* gameFile) {
     return differ == 0 ? 0 : 1;
 }
 
+// Bulldozes `lot` out of a neighborhood package and compares every resource with the package the
+// game left after bulldozing it. The saved camera is left out, as the view moves while playing, and
+// so is the compression directory, which only lists how the rest are stored.
+int checkBulldoze(const char* before, const char* after, std::int16_t lot) {
+    const auto readFile = [](const char* path) {
+        std::ifstream in(std::filesystem::path(path), std::ios::binary);
+        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(readFile(before));
+    if (const std::string problem = ts2::sim::removePlacedLot(hood, lot); !problem.empty()) {
+        std::fprintf(stderr, "lot %d could not be taken out: %s\n", lot, problem.c_str());
+        return 1;
+    }
+    const auto ours = ts2::dbpf::writeImage(hood);
+    ts2::dbpf::Package made{std::span<const std::uint8_t>(ours)};
+    ts2::dbpf::Package game{std::filesystem::path(after)};
+    constexpr std::uint32_t kSavedCamera = 0xEC44BDDC, kDirectory = 0xE86B1EEF;
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::vector<std::uint8_t>> theirs;
+    for (const auto& e : game.entries()) {
+        if (e.key.type != kSavedCamera && e.key.type != kDirectory) {
+            theirs[{e.key.type, e.key.group, e.key.instance}] = game.read(e);
+        }
+    }
+    int same = 0, differ = 0;
+    for (const auto& e : made.entries()) {
+        if (e.key.type == kSavedCamera || e.key.type == kDirectory) {
+            continue;
+        }
+        const auto it = theirs.find({e.key.type, e.key.group, e.key.instance});
+        if (it == theirs.end() || it->second != made.read(e)) {
+            std::printf("differs: %08X %08X %08X\n", e.key.type, e.key.group, e.key.instance);
+            ++differ;
+        } else {
+            ++same;
+        }
+        if (it != theirs.end()) {
+            theirs.erase(it);
+        }
+    }
+    for (const auto& [key, bytes] : theirs) {
+        std::printf("only in the game's: %08X %08X %08X\n", std::get<0>(key), std::get<1>(key), std::get<2>(key));
+        ++differ;
+    }
+    std::printf("lot %d bulldozed: %d resources the same, %d differ\n", lot, same, differ);
+    return differ == 0 ? 0 : 1;
+}
+
 // Makes a newborn's look records from the genes and gender a game-born baby's age data names and the
 // catalog parts the engine picks for them, and compares each with the game's.
 int checkBabyLook(const char* install, const char* gameFile) {
@@ -4897,6 +4945,10 @@ int main(int argc, char** argv) {
         }
         if (mode == "--check-baby-look" && argc >= 4) {
             return checkBabyLook(argv[1], argv[3]);
+        }
+        if (mode == "--check-bulldoze" && argc >= 6) {
+            // simrun <install> --check-bulldoze <neighborhood package before> <the game's after> <lot id>
+            return checkBulldoze(argv[3], argv[4], static_cast<std::int16_t>(std::stoi(argv[5], nullptr, 0)));
         }
         if (mode == "--check-new-character" && argc >= 4) {
             return checkNewCharacter(index, argv[3]);

@@ -1989,6 +1989,69 @@ void saveWriterReplacesItsTargets() {
     CHECK(!saves::workFilesLeft(f.saves));
 }
 
+// A save can delete a package (a bulldozed lot's) along with the packages it replaces. Failing at
+// any move puts the deleted package back, and so does the next start after a crash part way.
+void saveWriterDeletesAPackage() {
+    {
+        saves::Folder f;
+        {
+            const ts2::paths::SaveFolderLock lock(f.saves);
+            ts2::content::SaveWriter writer(lock);
+            writer.add(f.sim, f.newSim, ts2::content::SaveTarget::Replace);
+            writer.remove(f.lot);
+            writer.commit();
+        }
+        CHECK(!fs::exists(f.lot));
+        CHECK(saves::bytesOf(f.sim) == f.newSim);
+        CHECK(!saves::workFilesLeft(f.saves));
+    }
+    for (int failAt = 1; failAt <= 3; ++failAt) {
+        saves::Folder f;
+        bool failed = false;
+        {
+            const ts2::paths::SaveFolderLock lock(f.saves);
+            ts2::content::SaveWriter writer(lock);
+            writer.add(f.sim, f.newSim, ts2::content::SaveTarget::Replace);
+            writer.remove(f.lot);
+            writer.failAtMoveForTests(failAt);
+            try {
+                writer.commit();
+            } catch (const ts2::content::SaveError&) {
+                failed = true;
+            }
+        }
+        CHECK(failed);
+        CHECK(saves::bytesOf(f.lot) == f.oldLot && saves::bytesOf(f.sim) == f.oldSim);
+        CHECK(!saves::workFilesLeft(f.saves));
+    }
+    {  // stopped after the lot was moved aside, before the journal was marked done
+        saves::Folder f;
+        fs::rename(f.lot, ts2::content::oldPackagePath(f.lot));
+        saves::put(ts2::content::saveJournalPath(f.saves), "NeoTS2 save journal 1\ndelete N001/Lots/N001_Lot1.package\nend\n");
+        const ts2::paths::SaveFolderLock lock(f.saves);
+        const auto r = ts2::content::recoverInterruptedSave(lock);
+        CHECK(r.problem.empty() && r.restored == 1);
+        CHECK(saves::bytesOf(f.lot) == f.oldLot && !saves::workFilesLeft(f.saves));
+    }
+    {  // a missing package, or one given to add, is refused
+        saves::Folder f;
+        const ts2::paths::SaveFolderLock lock(f.saves);
+        ts2::content::SaveWriter writer(lock);
+        int refused = 0;
+        try {
+            writer.remove(f.saves / "Neighborhoods/N001/Lots/N001_Lot2.package");
+        } catch (const ts2::content::SaveError&) {
+            ++refused;
+        }
+        try {
+            writer.add(f.lot, f.newLot, ts2::content::SaveTarget::Delete);
+        } catch (const ts2::content::SaveError&) {
+            ++refused;
+        }
+        CHECK(refused == 2);
+    }
+}
+
 // A package another program holds open can't be moved aside on Windows. The save is undone and says
 // why, so the player can close that program, often the game itself.
 void saveWriterSaysWhenAnotherProgramHoldsAPackage() {
@@ -2874,6 +2937,7 @@ std::vector<Test> contentTests() {
         {"save writer replaces its targets", saveWriterReplacesItsTargets},
         {"save writer refuses wrong targets", saveWriterRefusesWrongTargets},
         {"save writer says when another program holds a package", saveWriterSaysWhenAnotherProgramHoldsAPackage},
+        {"save writer deletes a package", saveWriterDeletesAPackage},
         {"save writer undoes a failed save", saveWriterUndoesAFailedSave},
         {"interrupted saves are undone", interruptedSavesAreUndone},
         {"Animate Sim uses its age's list", animateSimUsesItsAgesList},

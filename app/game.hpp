@@ -282,6 +282,20 @@ private:
     void lotClicked(float x, float y);
     // The message a click on a lot for sale shows while no bin is open.
     void showForSaleMessage();
+    // The Bulldoze tool's click on a lot: the game's message why it can't be bulldozed, or its
+    // question whether to bulldoze it.
+    void bulldozeClicked(std::uint32_t lot);
+    // The question answered: Yes bulldozes the lot behind the "Bulldozing Lot" box.
+    void answerBulldoze(bool yes);
+    // Bulldozes the lot the question was answered Yes for, once the box has been drawn.
+    void runShownBulldoze();
+    // Shows the Bulldoze tool's highlight over `lot` (0 for none).
+    void highlightLot(std::uint32_t lot);
+    // Which of the neighborhood's instances show now. Hidden are the lot highlights not shown, effect
+    // models no effect takes and a bulldozed lot's imposter objects.
+    std::vector<std::uint8_t> hoodShown();
+    // Shows the neighborhood's instances as hoodShown says.
+    void showHoodInstances();
     void showLotCard(std::uint32_t lot);
     // Where a lot's centre is on screen, in UI units, at its height less 2 as the game projects it.
     std::optional<std::array<int, 2>> lotCentreOnUi(std::uint32_t lot) const;
@@ -628,6 +642,12 @@ private:
     app::DialogBox errorBox_;  // the game's "Object Error" dialog
     app::DialogBox messageBox_;  // the game's message box that scripts ask with (Dialog types 0, 1, 2 and 4)
     app::DialogBox hoodMessage_;  // a message over the neighborhood, with OK
+    app::DialogBox bulldozeAsk_;  // the Bulldoze tool's "Are you sure you want to bulldoze the lot" box
+    app::SavingPopup bulldozingPopup_{app::SavingPopup::kBulldozingLot};  // shown while a lot is bulldozed
+    std::uint32_t bulldozeLot_ = 0;  // the lot the open box or the shown bulldoze is for
+    int bulldozeFrames_ = 0;  // frames until the shown bulldoze runs, 0 for none
+    std::uint32_t bulldozedLot_ = 0;  // a lot bulldozed whose neighborhood is being read again without it
+    std::uint32_t highlightedLot_ = 0;  // the lot the Bulldoze tool shows its highlight over, 0 for none
     std::optional<bool> pausedBeforeErrorBox_;  // the game stops while it is open
     std::optional<bool> pausedBeforeBabyNames_;  // the game pauses while it is open
     std::optional<bool> pausedBeforePhoneBook_;  // and while the Personal Phonebook is open

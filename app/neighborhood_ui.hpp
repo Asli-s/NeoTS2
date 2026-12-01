@@ -83,6 +83,12 @@ public:
 
     // Shows the panels for a neighborhood (its folder in Neighborhoods and its name).
     void open(const std::filesystem::path& folder, const std::string& name, Content content);
+    // The placed lots read again (after one was bulldozed): their cards and which are lived in. The
+    // bins and what they show stay as they are.
+    void takePlacedLots(Content content) {
+        occupied_ = std::move(content.occupied);
+        cards_ = std::move(content.cards);
+    }
     void close();
 
     enum class Bin { None, Families, Lots };
@@ -106,6 +112,11 @@ public:
     enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, DayNight };
     // A button released: what the player asked for.
     Action clicked(int window);
+    // The lots bin's tool the mouse works as in the neighborhood. Only Bulldoze is ported.
+    enum class Tool { None, Bulldoze };
+    Tool tool() const { return tool_; }
+    // Picks the tool, pressing its button in the lots bin and letting go of the others.
+    void setTool(Tool tool);
     // The puck's camera button held down. They turn and zoom while held, as the lot puck's do.
     enum class CameraButton { None, RotateLeft, RotateRight, ZoomIn, ZoomOut };
     CameraButton heldCameraButton() const;
@@ -140,6 +151,11 @@ public:
     int root() const { return panel_; }
     // The lots a household lives on: those that can be played.
     const std::vector<std::uint32_t>& occupiedLots() const { return occupied_; }
+    // A placed lot's card, nullptr for a lot the neighborhood has none of.
+    const LotCard* card(std::uint32_t lot) const {
+        const auto it = cards_.find(lot);
+        return it == cards_.end() ? nullptr : &it->second;
+    }
     // The left button went down (or up) at screen (x, y). True when a bin's scroll bar took it.
     bool mouseButton(int x, int y, bool down);
     // Every mouse move. True while a bin's scroll bar holds the mouse.
@@ -243,6 +259,7 @@ private:
     LotView lotView_ = LotView::Lots;
     LotFilter lotFilter_ = LotFilter::All;
     Bin bin_ = Bin::None;
+    Tool tool_ = Tool::None;
     std::vector<std::uint32_t> occupied_;
     std::map<std::uint32_t, LotCard> cards_;
     std::uint32_t cardLot_ = 0;

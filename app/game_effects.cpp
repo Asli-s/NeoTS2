@@ -93,14 +93,15 @@ void Game::updateHoodEffects(float realSeconds) {
     placeEffectModels();
 }
 
-// The decorations' effects' models where they are now. Instances no model takes are hidden.
+// The decorations' effects' models where they are now. Instances no model takes are hidden, and so
+// are the lot highlights not shown.
 void Game::placeEffectModels() {
     const auto& models = hood_.stats.effectModels;
     if (models.empty()) {
         return;
     }
     models.place(hoodEffectPlayer_.get(), effectModelPlaces_);
-    std::vector<std::uint8_t> shown(hood_.scene.instances.size(), 1);
+    std::vector<std::uint8_t> shown = hoodShown();
     for (const auto& p : effectModelPlaces_) {
         if (p.instance >= shown.size()) {
             continue;
@@ -112,6 +113,43 @@ void Game::placeEffectModels() {
         }
     }
     renderer_.show(std::move(shown));
+}
+
+std::vector<std::uint8_t> Game::hoodShown() {
+    std::vector<std::uint8_t> shown(hood_.scene.instances.size(), 1);
+    for (const auto& lot : hood_.stats.lotFootprints) {
+        if (lot.highlight >= 0 && static_cast<std::size_t>(lot.highlight) < shown.size()) {
+            shown[static_cast<std::size_t>(lot.highlight)] = highlightedLot_ != 0 && lot.id == highlightedLot_ ? 1 : 0;
+        }
+    }
+    // A bulldozed lot's imposter objects go with its imposter.
+    if (bulldozedLot_ != 0) {
+        for (std::size_t i = 0; i < shown.size() && i < hood_.scene.instances.size(); ++i) {
+            if (hood_.scene.instances[i].imposterLot == bulldozedLot_) {
+                shown[i] = 0;
+            }
+        }
+    }
+    return shown;
+}
+
+void Game::showHoodInstances() {
+    if (!inNeighborhood_) {
+        return;
+    }
+    if (hood_.stats.effectModels.empty()) {
+        renderer_.show(hoodShown());
+    } else {
+        placeEffectModels();
+    }
+}
+
+void Game::highlightLot(std::uint32_t lot) {
+    if (lot == highlightedLot_) {
+        return;
+    }
+    highlightedLot_ = lot;
+    showHoodInstances();
 }
 
 ts2::scene::ObjectEffects::PlaceOf Game::effectPlaces() {

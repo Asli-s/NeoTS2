@@ -16,8 +16,9 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-// What a save does to its target file: replace the package there, or make a new one.
-enum class SaveTarget { Replace, Create };
+// What a save does to its target file: replace the package there, make a new one, or delete the one
+// there (a bulldozed lot's package).
+enum class SaveTarget { Replace, Create, Delete };
 
 // Writes the packages of one save into a save folder, so that either every one of them is replaced
 // or none is. It never writes outside the folder's Neighborhoods, only to .package files, and only
@@ -38,6 +39,10 @@ public:
     // package fails its check.
     void add(const std::filesystem::path& target, std::vector<std::uint8_t> bytes, SaveTarget kind);
 
+    // Adds an existing package the save deletes. It is moved aside with the other targets, so an
+    // undone save puts it back. Throws SaveError as add does.
+    void remove(const std::filesystem::path& target);
+
     // Writes the save. Throws SaveError when it can't, with every target as it was before.
     void commit();
 
@@ -51,6 +56,8 @@ private:
         SaveTarget kind = SaveTarget::Replace;
     };
 
+    // The target as the save names it, once it passes add's checks for `kind`.
+    std::filesystem::path checkedTarget(const std::filesystem::path& target, SaveTarget kind) const;
     void move(const std::filesystem::path& from, const std::filesystem::path& to);
     void undo(std::size_t count);
 

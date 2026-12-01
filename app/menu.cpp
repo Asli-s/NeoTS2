@@ -70,6 +70,7 @@
 #include "formats/dbpf_writer.hpp"
 #include "sim/floor_support.hpp"
 #include "sim/hood_save.hpp"
+#include "sim/lot_bulldoze.hpp"
 #include "sim/lot_save.hpp"
 #include "content/lot_build_save.hpp"
 
@@ -757,6 +758,8 @@ void Game::showNeighborhood(Built built) {
                                 secondsSince(hoodLoadStarted_)));
     renderer_.upload(std::move(hood_.gpu));
     renderer_.setImposterLight(hood_.times.now().imposters);
+    highlightedLot_ = 0;
+    renderer_.show(hoodShown());
     startHoodEffects();
     hoodShownAt_ = ts2::platform::ticksNs();
     orbit_ = hood_.camera;
@@ -1480,6 +1483,121 @@ void Game::showForSaleMessage() {
                       picture ? &*picture : nullptr);
 }
 
+namespace {
+
+// `text` with its first "%s" replaced by `value`.
+std::string withValue(std::string text, const std::string& value) {
+    if (const auto at = text.find("%s"); at != std::string::npos) {
+        text.replace(at, 2, value);
+    }
+    return text;
+}
+
+// The Bulldoze tool's texts (Neighborhood text 0x83 and 0xDF, numbered from 1 as the game asks for
+// them) and its picture, a bulldozer.
+constexpr std::uint32_t kBulldozeAskText = 0x0083001B;    // "Are you sure you want to bulldoze the lot: %s?", leakcheck: ok
+constexpr std::uint32_t kBulldozeFamilyText = 0x0083001E; // "You must first move the %s family from this lot...", leakcheck: ok
+constexpr std::uint32_t kBulldozeTenantsText = 0x00DF0007; // "You must remove all tenants from this lot...", leakcheck: ok
+constexpr std::uint32_t kBulldozeIcon = 0xCCC30315;
+// The question's buttons, by the ids the game gives them.
+constexpr std::uint32_t kYesButton = 0x5301814C, kNoButton = 0x53018149;
+
+} // namespace
+
+// As the game's Bulldoze tool: a lot a household lives on, or an apartment building with tenants,
+// can't be bulldozed and says why. Any other lot asks first. The game also refuses a lot a household
+// is visiting. That check is not ported yet.
+void Game::bulldozeClicked(std::uint32_t lot) {
+    const auto where = std::find_if(hood_.stats.lotFootprints.begin(), hood_.stats.lotFootprints.end(),
+                                    [&](const ts2::scene::LotFootprint& f) { return f.id == lot; });
+    if (lot == 0 || where == hood_.stats.lotFootprints.end()) {
+        return;
+    }
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kOkButton = 2;
+    endCameraDrag();
+    const auto picture = data_.image(kImages, kBulldozeIcon);
+    const auto* card = hoodUi_.card(lot);
+    const auto& lived = hoodUi_.occupiedLots();
+    if (std::find(lived.begin(), lived.end(), lot) != lived.end()) {
+        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, withValue(data_.text(kNeighborhoodText, kBulldozeFamilyText), card ? card->name : std::string{}),
+                          {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
+        return;
+    }
+    if (where->apartments && !where->apartments->empty()) {
+        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, data_.text(kNeighborhoodText, kBulldozeTenantsText), {{kOkButton, data_.text(kUiText, kOkText)}},
+                          picture ? &*picture : nullptr);
+        return;
+    }
+    bulldozeLot_ = lot;
+    bulldozeAsk_.open(screen_, uiWidth_, uiHeight_, {}, withValue(data_.text(kNeighborhoodText, kBulldozeAskText), card ? card->address : std::string{}),
+                      {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}}, picture ? &*picture : nullptr);
+}
+
+void Game::answerBulldoze(bool yes) {
+    bulldozeAsk_.close(screen_);
+    if (!yes) {
+        bulldozeLot_ = 0;
+        return;
+    }
+    bulldozingPopup_.open(screen_, uiWidth_, uiHeight_);
+    // Answered while handling a frame's events: that frame draws the box and the next one bulldozes.
+    bulldozeFrames_ = 2;
+}
+
+void Game::runShownBulldoze() {
+    if (bulldozeFrames_ == 0 || --bulldozeFrames_ > 0) {
+        return;
+    }
+    const std::uint32_t lot = bulldozeLot_;
+    bulldozeLot_ = 0;
+    std::string problem;
+    try {
+        if (options_.lock == nullptr) {
+            throw std::runtime_error("the save folder is not held by this game");
+        }
+        const auto readFile = [](const std::filesystem::path& path) {
+            std::ifstream in(path, std::ios::binary);
+            return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        const auto hoodFile = openFolder_ / (openFolder_.filename().u8string() + u8"_Neighborhood.package");
+        const std::vector<std::uint8_t> hoodBytes = readFile(hoodFile);
+        if (hoodBytes.empty()) {
+            throw std::runtime_error("the neighborhood's package could not be read");
+        }
+        ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(hoodBytes);
+        if (const std::string why = ts2::sim::removePlacedLot(hood, static_cast<std::int16_t>(lot)); !why.empty()) {
+            throw std::runtime_error(why);
+        }
+        ts2::content::SaveWriter writer(*options_.lock);
+        writer.add(hoodFile, ts2::dbpf::writeImage(hood), ts2::content::SaveTarget::Replace);
+        const auto lotFile = openFolder_ / "Lots" /
+                             (openFolder_.filename().u8string() + u8"_Lot" + std::u8string(reinterpret_cast<const char8_t*>(std::to_string(lot).c_str())) + u8".package");
+        if (std::filesystem::exists(lotFile)) {
+            writer.remove(lotFile);
+        }
+        writer.commit();
+        ts2::diag::info(std::format("bulldozed lot {}", lot));
+    } catch (const std::exception& ex) {
+        problem = ex.what();
+    }
+    if (!problem.empty()) {
+        bulldozingPopup_.close(screen_);
+        ts2::diag::error("the lot could not be bulldozed: " + problem);
+        return;
+    }
+    hoodUi_.hideCard();
+    // As in the game, the lot is gone while the box still shows, its highlight left on the ground.
+    // The box goes once the neighborhood is read again without it (its scene, bins and cards).
+    bulldozedLot_ = lot;
+    renderer_.setImpostersLeftOut({lot});
+    showHoodInstances();
+    refreshNeighborhood();
+    if (!hoodRefreshing_.valid()) {
+        bulldozingPopup_.close(screen_);
+    }
+}
+
 // The tag of the lot under the mouse (not under the panels), placed by where the camera shows the
 // lot's centre, 2 below its ground.
 // The neighborhood's plumbobs as they are now, their sprites facing the camera.
@@ -1511,9 +1629,23 @@ void Game::showLotTag() {
         y = static_cast<float>(options_.hoverY);
     }
     std::uint32_t lot = 0;
-    if (const auto [ux, uy] = toUi(x, y); !down_ && !screen_.over(ux, uy)) {
+    const auto [ux, uy] = toUi(x, y);
+    const bool overPanels = screen_.over(ux, uy);
+    if (!down_ && !overPanels) {
         lot = lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints);
     }
+    // The Bulldoze tool shows its cursor over the whole neighborhood and its highlight over the lot
+    // under the mouse, and no tags.
+    if (hoodUi_.tool() == app::NeighborhoodUi::Tool::Bulldoze) {
+        hoodCursor_ = overPanels ? app::Cursors::kArrow : app::Cursors::kBulldoze;
+        if (!dragFrom_ && !turnFrom_) {
+            cursors_.show(hoodCursor_);
+        }
+        highlightLot(lot);
+        hoodUi_.showTag(0, 0, 0);
+        return;
+    }
+    highlightLot(0);
     const auto where = std::find_if(hood_.stats.lotFootprints.begin(), hood_.stats.lotFootprints.end(),
                                     [&](const ts2::scene::LotFootprint& f) { return f.id == lot; });
     // A lot under the mouse shows the cursor of something that can be used. A camera drag or turn
@@ -2107,6 +2239,8 @@ void Game::leaveLot() {
     unfadeImposters();
     // Freeing all of the lot at once took a fifth of a second.
     lotLeft_ = renderer_.swap(std::move(hood_.gpu));
+    highlightedLot_ = 0;
+    renderer_.show(hoodShown());
     stopLotEffects();
     lotFreeing_ = std::async(std::launch::async, [scene = std::move(lot_), life = std::move(lotLife_), daylight = std::move(lotDaylight_), houseAssets = std::move(houseAssets),
                                                  houseAssetsOpening = std::move(houseAssetsOpening), tv = std::move(tvStations_)]() mutable {
@@ -2180,7 +2314,22 @@ void Game::refreshNeighborhood() {
 void Game::showRefreshedNeighborhood(Built built) {
     // Built for a neighborhood that is no longer the one shown, or while a lot opened: not wanted.
     if (!inNeighborhood_ || hoodRefreshFolder_ != openFolder_) {
+        bulldozedLot_ = 0;
+        renderer_.setImpostersLeftOut({});
+        bulldozingPopup_.close(screen_);
         return;
+    }
+    // A bulldozed lot still in it was read before the bulldoze (a build already under way): it is
+    // read again, and this one is not shown.
+    if (bulldozedLot_ != 0 && std::any_of(built.stats.lotFootprints.begin(), built.stats.lotFootprints.end(),
+                                          [&](const ts2::scene::LotFootprint& f) { return f.id == bulldozedLot_; })) {
+        refreshNeighborhood();
+        return;
+    }
+    if (bulldozedLot_ != 0) {
+        bulldozedLot_ = 0;
+        renderer_.setImpostersLeftOut({});
+        bulldozingPopup_.close(screen_);
     }
     hoodEffectPlayer_.reset();
     freeImposterBaker();
@@ -2190,17 +2339,20 @@ void Game::showRefreshedNeighborhood(Built built) {
     hood_.plumbobs = std::move(built.plumbobs);
     hood_.times = std::move(built.times);
     hood_.effects = std::move(built.effects);
+    hoodUi_.takePlacedLots(std::move(built.panel));
     hoodSea_ = built.realisticSea;
     hoodPonds_ = built.realisticPonds;
     renderer_.upload(std::move(built.gpu));
     renderer_.setImposterLight(hood_.times.now().imposters);
+    highlightedLot_ = 0;
+    renderer_.show(hoodShown());
     // The time of day it was shown at.
     if (hood_.times.atNight != atNight) {
         toggleNight();
     }
     startHoodEffects();
     startImposterBaker(hoodHighImposters());
-    ts2::diag::info("neighborhood: built again for the new Water");
+    ts2::diag::info("neighborhood: built again");
     if (hoodWaterStale()) {
         refreshNeighborhood();
     }
@@ -3779,6 +3931,7 @@ void Game::run() {
             handleEvent(e);
         }
         runShownSave();
+        runShownBulldoze();
         // While the window is minimized the game stops, its simulation and drawing alike, and only
         // waits for the system, unless the player turned Sim While Minimized on.
         if (running_ && pf::firstWindowMinimized() && !lotUi_.gameOptions().flag("simInBackground", false)) {
@@ -4242,6 +4395,19 @@ void Game::handleEvent(const pf::Event& e) {
         if (e.key == pf::Key::Escape && !e.repeat && !e.shift && !e.ctrl && !e.alt && mouseHeld_ == 0) {
             closeQuitBox();
         }
+    } else if (e.type == pf::Event::Type::KeyDown && inNeighborhood_ && bulldozeAsk_.isOpen()) {
+        // Enter answers Yes and Escape No, the first and last buttons, as in the game's message box.
+        if ((e.key == pf::Key::Return || e.key == pf::Key::Escape) && !e.repeat && !e.shift && !e.ctrl && !e.alt && mouseHeld_ == 0) {
+            answerBulldoze(e.key == pf::Key::Return);
+        }
+    } else if (e.type == pf::Event::Type::KeyDown && inNeighborhood_ && hoodMessage_.isOpen()) {
+        if ((e.key == pf::Key::Return || e.key == pf::Key::Escape) && !e.repeat && !e.shift && !e.ctrl && !e.alt && mouseHeld_ == 0) {
+            hoodMessage_.close(screen_);
+        }
+    } else if (e.type == pf::Event::Type::KeyDown && inNeighborhood_ && e.key == pf::Key::Escape && !e.repeat &&
+               hoodUi_.tool() != app::NeighborhoodUi::Tool::None && !bulldozingPopup_.isOpen()) {
+        // The game's Cancel puts the mouse back to no tool. Whether Escape gives Cancel there is not known yet.
+        hoodUi_.setTool(app::NeighborhoodUi::Tool::None);
     } else if (e.type == pf::Event::Type::KeyDown && inLot_ && messageBox_.isOpen() && lotLife_ &&
                (e.key == pf::Key::Return || e.key == pf::Key::Escape) && !e.repeat) {
         // Enter presses the first button and Escape the last, as in the game's message box.
@@ -4348,9 +4514,14 @@ void Game::mouseEvent(const pf::Event& e) {
         // A click (not a drag) on the neighborhood enters the lot under it.
         // Not while a lot (or the last one's Sims) is still loading.
         const auto [ux, uy] = toUi(x, y);
-        if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
+        if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !bulldozeAsk_.isOpen() && !bulldozingPopup_.isOpen() &&
+            !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
             !screen_.over(ux, uy)) {
-            lotClicked(x, y);
+            if (hoodUi_.tool() == app::NeighborhoodUi::Tool::Bulldoze) {
+                bulldozeClicked(lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints));
+            } else {
+                lotClicked(x, y);
+            }
         }
     }
     if (inLot_ && freeCam_) {
@@ -4375,6 +4546,10 @@ void Game::mouseEvent(const pf::Event& e) {
 void Game::windowClicked(int window) {
     if (hoodMessage_.clicked(screen_, window)) {
         hoodMessage_.close(screen_);
+        return;
+    }
+    if (const auto button = bulldozeAsk_.clicked(screen_, window)) {
+        answerBulldoze(*button == kYesButton);
         return;
     }
     if (const auto button = errorBox_.clicked(screen_, window)) {
@@ -4530,6 +4705,8 @@ bool Game::takePicture() {
             }
         }
         showSprites(static_cast<double>(ts2::platform::ticksNs()) / 1e9, true);
+        // The next frame shows what the clicks changed in the neighborhood (a tool's highlight).
+        return false;
     }
     // A neighborhood being built again (a new Water) is waited for.
     if (hoodRefreshing_.valid()) {
@@ -4587,12 +4764,12 @@ bool Game::takePicture() {
             runStarted_ = ts2::platform::ticksNs();
         }
         const double ran = secondsSince(*runStarted_);
-        while (inLot_ && timedClicksDone_ < options_.timedClicks.size() && options_.timedClicks[timedClicksDone_][0] <= ran) {
+        while ((inLot_ || inNeighborhood_) && timedClicksDone_ < options_.timedClicks.size() && options_.timedClicks[timedClicksDone_][0] <= ran) {
             const auto& click = options_.timedClicks[timedClicksDone_++];
             const auto [cx, cy] = toUi(static_cast<float>(click[1]), static_cast<float>(click[2]));
             leftClickPanel(cx, cy);
         }
-        while (inLot_ && timedMouseDone_ < options_.timedMouse.size() && options_.timedMouse[timedMouseDone_][0] <= ran) {
+        while ((inLot_ || inNeighborhood_) && timedMouseDone_ < options_.timedMouse.size() && options_.timedMouse[timedMouseDone_][0] <= ran) {
             const auto& m = options_.timedMouse[timedMouseDone_++];
             pf::Event e;
             const int kind = static_cast<int>(m[1]);
@@ -4686,7 +4863,7 @@ void Game::leftClickPanel(int cx, int cy) {
             }
             return;
         }
-        if (quitBox_.isOpen()) {
+        if (quitBox_.isOpen() || inNeighborhood_) {
             windowClicked(*clicked);
         } else if (chooserOpen()) {
             menuClicked(*clicked, screen_.id(*clicked));

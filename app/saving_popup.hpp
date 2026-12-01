@@ -7,14 +7,18 @@
 namespace app {
 
 // The game's "Saving Lot" box (UI script 0x49065010): its caption and a house picture, in the middle
-// of the screen, over everything and taking the mouse while a lot saves.
+// of the screen, over everything and taking the mouse while a lot saves. Other boxes the game shows
+// while it works are built the same way from their own scripts, such as "Bulldozing Lot" (0x49001055).
 class SavingPopup {
 public:
+    static constexpr std::uint32_t kSavingLot = 0x49065010, kBulldozingLot = 0x49001055;
+    explicit SavingPopup(std::uint32_t script = kSavingLot) : script_(script) {}
+
     // Shows the box in the middle of a `width` x `height` screen. Closing it makes the window that
     // was modal before modal again.
     void open(ts2::ui::Screen& screen, int width, int height) {
         close(screen);
-        root_ = screen.load(kScripts, kScript, 0, 0);
+        root_ = screen.load(kScripts, script_, 0, 0);
         if (root_ < 0) {
             return;
         }
@@ -36,7 +40,8 @@ public:
     bool isOpen() const { return root_ >= 0; }
 
 private:
-    static constexpr std::uint32_t kScripts = 0xA99D8A11, kScript = 0x49065010;
+    static constexpr std::uint32_t kScripts = 0xA99D8A11;
+    std::uint32_t script_;
     int root_ = -1;
     int modalBefore_ = -1;
 };

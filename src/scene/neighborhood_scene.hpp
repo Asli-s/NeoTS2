@@ -33,6 +33,8 @@ struct LotFootprint {
     // Where the game starts the effect shown over the lot (its plumbob): the middle of its tiles
     // less the row along each road side, 2 above the top of the lot's box.
     std::array<float, 3> effectAnchor{};
+    // The instance of its highlight, hidden until the Bulldoze tool shows it. -1 for none.
+    int highlight = -1;
 };
 
 // A decoration from the catalog's effects section: it shows the visual effects its model names

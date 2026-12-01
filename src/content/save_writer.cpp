@@ -206,7 +206,7 @@ std::string journalText(const fs::path& neighborhoods, const std::vector<Journal
     text += '\n';
     for (const JournalEntry& entry : entries) {
         const std::u8string relative = entry.target.lexically_relative(neighborhoods).generic_u8string();
-        text += entry.kind == SaveTarget::Replace ? "replace " : "create ";
+        text += entry.kind == SaveTarget::Replace ? "replace " : entry.kind == SaveTarget::Create ? "create " : "delete ";
         text.append(reinterpret_cast<const char*>(relative.data()), relative.size());
         text += '\n';
     }
@@ -264,6 +264,9 @@ JournalState readJournal(const fs::path& journal, const fs::path& neighborhoods,
         } else if (line->starts_with("create ")) {
             entry.kind = SaveTarget::Create;
             rest = line->substr(7);
+        } else if (line->starts_with("delete ")) {
+            entry.kind = SaveTarget::Delete;
+            rest = line->substr(7);
         } else {
             return JournalState::Broken;
         }
@@ -303,7 +306,15 @@ bool restoreTarget(const JournalEntry& entry, int& restored, int& cleaned) {
     const fs::path fresh = newPackagePath(entry.target);
     const fs::path old = oldPackagePath(entry.target);
     bool ok = true;
-    if (entry.kind == SaveTarget::Replace) {
+    if (entry.kind == SaveTarget::Delete) {
+        // A deleted package was only moved aside, and nothing new took its place.
+        if (present(old)) {
+            if (present(entry.target) || !moveNoReplace(old, entry.target)) {
+                return false;
+            }
+            ++restored;
+        }
+    } else if (entry.kind == SaveTarget::Replace) {
         if (present(old)) {
             // The old package was moved aside, so the file at the target, if any, is the new one.
             if (present(entry.target) && !removeFile(entry.target)) {
@@ -418,7 +429,24 @@ SaveRecovery recoverInterruptedSave(const paths::SaveFolderLock& lock) {
 
 SaveWriter::SaveWriter(const paths::SaveFolderLock& lock) : lock_(lock), neighborhoods_(lock.folder() / "Neighborhoods") {}
 
+void SaveWriter::remove(const fs::path& target) {
+    items_.push_back({checkedTarget(target, SaveTarget::Delete), {}, SaveTarget::Delete});
+}
+
 void SaveWriter::add(const fs::path& target, std::vector<std::uint8_t> bytes, SaveTarget kind) {
+    if (kind == SaveTarget::Delete) {
+        throw SaveError("a package to delete goes in by remove");
+    }
+    const fs::path named = checkedTarget(target, kind);
+    try {
+        dbpf::verifyImage(bytes, dbpf::readImage(bytes));
+    } catch (const std::exception& e) {
+        throw SaveError(paths::utf8Text(named.filename()) + " failed its check: " + e.what());
+    }
+    items_.push_back({named, std::move(bytes), kind});
+}
+
+fs::path SaveWriter::checkedTarget(const fs::path& target, SaveTarget kind) const {
     if (!lock_.held()) {
         throw SaveError("NeoTS2 does not hold the save folder");
     }
@@ -432,9 +460,9 @@ void SaveWriter::add(const fs::path& target, std::vector<std::uint8_t> bytes, Sa
         !paths::isWithin(named.parent_path(), neighborhoods_)) {
         throw SaveError(shown + " is not inside the save folder's Neighborhoods");
     }
-    if (kind == SaveTarget::Replace) {
+    if (kind != SaveTarget::Create) {
         if (!isPlainFile(named) || !startsAsPackage(named)) {
-            throw SaveError(shown + " is not an existing package to replace");
+            throw SaveError(shown + (kind == SaveTarget::Replace ? " is not an existing package to replace" : " is not an existing package to delete"));
         }
     } else if (present(named)) {
         throw SaveError(shown + " already exists");
@@ -445,12 +473,7 @@ void SaveWriter::add(const fs::path& target, std::vector<std::uint8_t> bytes, Sa
             throw SaveError(shown + " is in this save twice");
         }
     }
-    try {
-        dbpf::verifyImage(bytes, dbpf::readImage(bytes));
-    } catch (const std::exception& e) {
-        throw SaveError(shown + " failed its check: " + e.what());
-    }
-    items_.push_back({named, std::move(bytes), kind});
+    return named;
 }
 
 void SaveWriter::move(const fs::path& from, const fs::path& to) {
@@ -500,7 +523,7 @@ void SaveWriter::commit() {
     const fs::path journal = saveJournalPath(lock_.folder());
     for (const Item& item : items_) {
         const bool there = present(item.target);
-        if ((item.kind == SaveTarget::Replace) != there || present(newPackagePath(item.target)) || present(oldPackagePath(item.target))) {
+        if ((item.kind != SaveTarget::Create) != there || present(newPackagePath(item.target)) || present(oldPackagePath(item.target))) {
             throw SaveError(paths::utf8Text(item.target.filename()) + " changed since the save began");
         }
     }
@@ -509,6 +532,10 @@ void SaveWriter::commit() {
     std::size_t written = 0;
     try {
         for (const Item& item : items_) {
+            if (item.kind == SaveTarget::Delete) {
+                ++written;
+                continue;
+            }
             const fs::path fresh = newPackagePath(item.target);
             writeNewFile(fresh, item.bytes);
             ++written;
@@ -535,14 +562,20 @@ void SaveWriter::commit() {
     try {
         for (const Item& item : items_) {
             ++swapped;
-            if (item.kind == SaveTarget::Replace) {
+            if (item.kind != SaveTarget::Create) {
                 move(item.target, oldPackagePath(item.target));
             }
-            move(newPackagePath(item.target), item.target);
+            if (item.kind != SaveTarget::Delete) {
+                move(newPackagePath(item.target), item.target);
+            }
             syncFolder(item.target.parent_path());
         }
         for (const Item& item : items_) {
-            if (readWhole(item.target) != item.bytes) {
+            if (item.kind == SaveTarget::Delete) {
+                if (present(item.target)) {
+                    throw SaveError(paths::utf8Text(item.target.filename()) + " is still there after the swap");
+                }
+            } else if (readWhole(item.target) != item.bytes) {
                 throw SaveError(paths::utf8Text(item.target.filename()) + " reads back differently after the swap");
             }
         }
@@ -563,7 +596,7 @@ void SaveWriter::commit() {
     }
     syncFolder(journal.parent_path());
     for (const Item& item : items_) {
-        if (item.kind == SaveTarget::Replace && !removeFile(oldPackagePath(item.target))) {
+        if (item.kind != SaveTarget::Create && !removeFile(oldPackagePath(item.target))) {
             diag::warning("save: an old package could not be removed: " + paths::utf8Text(oldPackagePath(item.target).filename()));
         }
     }

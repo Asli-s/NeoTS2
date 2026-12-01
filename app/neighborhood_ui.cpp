@@ -69,6 +69,8 @@ constexpr std::uint32_t kFamilyStripHolder = 0x0000000b, kTallStrip = 0x00002000
 constexpr std::uint32_t kLotsBackground = 0x0000c200, kEmptyLotsBackground = 0x0000d200, kLotsView = 0x0000c000,
                         kEmptyLotsView = 0x0000d000, kEmptyLotsSizes = 0x1111d000, kSpecialtyView = 0x0000f000,
                         kLotsButton = 0x0000c100, kEmptyLotsButton = 0x0000d100, kAllLots = 0x0000c600;
+// The lots bin's tool buttons: Move or Rotate Lot, Bulldoze and Move House (only Bulldoze is ported).
+constexpr std::uint32_t kMoveLotTool = 0x0000a000, kBulldozeTool = 0x0000b000, kMoveHouseTool = 0x0000e000;
 // The other tabs and their backgrounds, the Empty Lots view's lot size panels (regular and beach) and
 // its two kind buttons, the lot size buttons, the Lots & Houses filters, and each view's strip holder.
 constexpr std::uint32_t kSpecialtyButton = 0x0000f100, kSpecialtyBackground = 0x0000f200, kRegularSizes = 0x0000d400,
@@ -1067,6 +1069,10 @@ void NeighborhoodUi::showBin(Bin bin) {
     }
     screen_.setVisible(families_, bin == Bin::Families);
     screen_.setVisible(lots_, bin == Bin::Lots);
+    // The lots bin's tool goes with the bin (what the game does then is not known yet).
+    if (bin != Bin::Lots) {
+        setTool(Tool::None);
+    }
     for (const int c : childrenWithId(screen_, puck_, kPuckFamilies)) {
         screen_.setChecked(c, bin == Bin::Families);
     }
@@ -1493,12 +1499,12 @@ void NeighborhoodUi::openStrip(Strip& strip, int holder, std::vector<BinItem> it
     strip.rows = {screen_.find(holder, kStripRow), screen_.find(holder, kTallStrip)};
     // Each picture is scaled to the tile picture window's shape and cut to it once, so the corners
     // stay inside the tile's frame.
-    const auto shape = data_.image(kTileShapeGroup, kTileShape);
-    if (shape && shape->width > 0) {
+    const auto tileShape = data_.image(kTileShapeGroup, kTileShape);
+    if (tileShape && tileShape->width > 0) {
         for (auto& item : items) {
             if (item.picture.width > 0) {
                 item.full = std::move(item.picture);
-                item.picture = ts2::content::masked(ts2::content::scaled(item.full, shape->width, shape->height), *shape);
+                item.picture = ts2::content::masked(ts2::content::scaled(item.full, tileShape->width, tileShape->height), *tileShape);
             }
         }
     }
@@ -1930,6 +1936,10 @@ void NeighborhoodUi::showLotView(LotView view) {
     };
     check(kEmptyLotsButton, empty);
     check(kLotsButton, lots);
+    // The empty lot views put the mouse back to no tool, as the game's do.
+    if (empty) {
+        setTool(Tool::None);
+    }
     check(kSpecialtyButton, specialty);
     // Each view's background, the first of its versions.
     const auto show = [&](std::uint32_t id, bool on) {
@@ -1981,6 +1991,18 @@ void NeighborhoodUi::filterLots(LotFilter filter) {
     layoutStrip(lotStrip_);
 }
 
+void NeighborhoodUi::setTool(Tool tool) {
+    tool_ = tool;
+    if (lots_ < 0) {
+        return;
+    }
+    for (const auto [id, on] : {std::pair{kMoveLotTool, false}, std::pair{kBulldozeTool, tool == Tool::Bulldoze}, std::pair{kMoveHouseTool, false}}) {
+        for (const int c : childrenWithId(screen_, lots_, id)) {
+            screen_.setChecked(c, on);
+        }
+    }
+}
+
 bool NeighborhoodUi::lotBinClicked(int window) {
     bool inBin = false;
     for (int w = window; w >= 0 && !inBin; w = screen_.parent(w)) {
@@ -1990,6 +2012,8 @@ bool NeighborhoodUi::lotBinClicked(int window) {
         return false;
     }
     switch (screen_.id(window)) {
+    // A pressed tool's button stays pressed when clicked again, as in the game.
+    case kBulldozeTool: setTool(Tool::Bulldoze); return true;
     case kLotsButton: showLotView(LotView::Lots); return true;
     case kEmptyLotsButton:
     case kRegularLotsButton: showLotView(LotView::EmptyLots); return true;
