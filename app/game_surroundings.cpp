@@ -466,7 +466,9 @@ void Game::buildNextNeighborHouse(std::size_t w) {
     const ts2::render::IRenderer* uploader = renderer_.capabilities().threadedPrepare && !relight ? &renderer_ : nullptr;
     worker.building = std::async(std::launch::async, [install = install_, assets = worker.assets, file, id, w, shared = sharedImages_, uploader,
                                                    poolStylePonds = realisticPonds_, hood = skirtSource_ && skirtSource_->hood && skirtSource_->hood->terrain ? &*skirtSource_->hood->terrain : nullptr, place = next->place,
-                                                   taken = tilesTakenFrom(*next), state, relight]() mutable {
+                                                   taken = tilesTakenFrom(*next), state, relight,
+                                                   // Keeps the terrain `hood` points into while a lot left meanwhile frees its own.
+                                                   keepHood = skirtSource_]() mutable {
         NeighborBuilt built;
         built.id = id;
         built.worker = w;

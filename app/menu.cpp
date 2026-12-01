@@ -2213,17 +2213,16 @@ void Game::leaveLot() {
     endCameraDrag();
     moneyText_.hide(screen_);
     inLot_ = false;
-    if (surroundingsBuilding_.valid()) {
-        surroundingsBuilding_.wait();
-        surroundingsBuilding_ = {};
-    }
+    // Builds still running finish on the freeing thread below, so leaving doesn't wait for slow reads.
+    std::future<SurroundingsBuilt> surroundingsBuilding = std::move(surroundingsBuilding_);
+    surroundingsBuilding_ = {};
     neighborsToBuild_.clear();
     std::vector<std::shared_ptr<ts2::scene::Assets>> houseAssets;
     std::vector<std::future<std::shared_ptr<ts2::scene::Assets>>> houseAssetsOpening;
+    std::vector<std::future<NeighborBuilt>> housesBuilding;
     for (HouseWorker& worker : houseWorkers_) {
         if (worker.building.valid()) {
-            worker.building.wait();
-            worker.building = {};
+            housesBuilding.push_back(std::move(worker.building));
         }
         houseAssets.push_back(std::move(worker.assets));
         houseAssetsOpening.push_back(std::move(worker.opening));
@@ -2243,7 +2242,15 @@ void Game::leaveLot() {
     renderer_.show(hoodShown());
     stopLotEffects();
     lotFreeing_ = std::async(std::launch::async, [scene = std::move(lot_), life = std::move(lotLife_), daylight = std::move(lotDaylight_), houseAssets = std::move(houseAssets),
-                                                 houseAssetsOpening = std::move(houseAssetsOpening), tv = std::move(tvStations_)]() mutable {
+                                                 houseAssetsOpening = std::move(houseAssetsOpening), tv = std::move(tvStations_),
+                                                 surroundingsBuilding = std::move(surroundingsBuilding), housesBuilding = std::move(housesBuilding)]() mutable {
+        if (surroundingsBuilding.valid()) {
+            surroundingsBuilding.wait();
+        }
+        for (auto& house : housesBuilding) {
+            house.wait();
+        }
+        housesBuilding.clear();
         daylight.reset();
         scene = {};
         // The TV stations go after the lot, whose materials still point at them.
