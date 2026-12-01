@@ -40,4 +40,9 @@ int gameNumber(const Product& product);
 // no product has one.
 [[nodiscard]] std::optional<std::filesystem::path> newestDataFile(const std::vector<Product>& products, const std::filesystem::path& relative);
 
+// The packages of the newest product's TSData/Res/Overrides folder, by name. Each pack ships the
+// whole folder again, so older packs' copies are left out. Their object definitions replace the
+// definitions of the same GUID (see IndexCodeSource::setOverridePackages).
+[[nodiscard]] std::vector<std::filesystem::path> overridePackages(const std::vector<Product>& products);
+
 } // namespace ts2::content

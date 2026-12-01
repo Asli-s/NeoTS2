@@ -50,9 +50,11 @@ public:
     void benchmark(const Camera& camera, unsigned width, unsigned height, int frames) override;
     void addMaterials(const scene::Scene& scene) override;
     void addMeshes(const scene::Scene& scene) override;
+    void replaceMeshes(const scene::Scene& scene, const std::vector<std::size_t>& indexes) override;
     void setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade = false) override;
     void setImagePixels(int index, const scene::Image& image) override;
     void setLightMapFade(float fade) override;
+    void setLightMapFadeFrom(const std::map<int, scene::Image>& images) override;
     void setSkybox(const std::vector<scene::Image>& faces) override;
     void setTerrainLightMap(const scene::Image& lightMap) override;
     void setNeighborhoodSky(const std::vector<scene::Image>& faces) override;
@@ -124,8 +126,6 @@ private:
         GLuint imposterVertices = 0, imposterIndices = 0;
         std::vector<Texture> imposterTextures;
         std::vector<ImposterMesh::Part> imposterDraws;
-        // A lot skirt's boundary curtain.
-        GLuint curtainVertices = 0, curtainIndices = 0;
         // The neighborhood water's sheet, its ripples and the sky it reflects.
         GLuint waterVertices = 0, waterIndices = 0;
         unsigned waterIndexCount = 0;
@@ -147,7 +147,6 @@ private:
         std::vector<scene::Image> skybox;
         std::vector<std::vector<scene::Image>> envCubes;
         std::optional<scene::PaintedTerrain> terrain;
-        std::optional<scene::Scene::BoundaryClip> clip;
     };
     // A scene prepared: staged until swap uploads it, then on the GPU.
     struct GpuPrepared final : PreparedBase {
@@ -205,7 +204,6 @@ private:
     void drawSprites(unsigned width, unsigned height);
     void bindTexture(unsigned unit, Texture& texture, GLint wrap, bool nearest = false);
     void drawSky(const FrameView& f, const Texture& cube, float up);
-    void drawBoundary(const FrameView& f);
     void drawTerrain(const FrameView& f, const Mat4& viewProjection, bool reflected);
     void drawWater(const FrameView& f, unsigned width, unsigned height);
     // The water's reflection: the sky and the terrain above the water, mirrored in it.
@@ -219,6 +217,9 @@ private:
     struct State {
         int blend = 0;  // 0 none, 1 over, 2 add, 3 imposter light (multiply), 4 premultiplied over, 5 sum, 6 colour added
         bool cull = false;
+        bool lines = false;   // the triangles' edges alone
+        bool nearer = false;  // depth nudged nearer, to show over the surface under it
+        bool behind = false;  // lines nudged behind the faces they outline
         bool depthTest = true;
         bool depthWrite = true;
         GLenum depthFunc = GL_GEQUAL;
@@ -257,7 +258,7 @@ private:
     std::shared_ptr<Graveyard> graveyard_ = std::make_shared<Graveyard>();
     std::string vendor_, renderer_, version_;
 
-    Program scene_, ui_, particle_, terrain_, road_, imposter_, sky_, clip_, water_;
+    Program scene_, ui_, particle_, terrain_, road_, imposter_, sky_, water_;
     GLuint skyVertices_ = 0;  // the corners of the sky's triangle
     GLuint streamVertices_ = 0;  // a posed skinned primitive's vertices
     GLuint spriteVertices_ = 0;

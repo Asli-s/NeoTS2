@@ -331,6 +331,42 @@ std::vector<fs::path> objectLoadOrder(const std::vector<Product>& products) {
     return order;
 }
 
+std::vector<fs::path> overridePackages(const std::vector<Product>& products) {
+    std::optional<fs::path> folder;
+    int order = -1;
+    for (const auto& product : products) {
+        for (const auto& objects : product.objectPackages) {
+            fs::path data = objects.parent_path();
+            while (data.has_relative_path() && lower(utf8(data.filename())) != "tsdata") {
+                data = data.parent_path();
+            }
+            if (lower(utf8(data.filename())) != "tsdata") {
+                continue;
+            }
+            std::error_code error;
+            const fs::path overrides = data / "Res" / "Overrides";
+            if (product.releaseOrder > order && fs::is_directory(overrides, error)) {
+                folder = overrides;
+                order = product.releaseOrder;
+            }
+        }
+    }
+    std::vector<fs::path> packages;
+    if (!folder) {
+        return packages;
+    }
+    // The game ships one package there. A folder with far more isn't the game's, and opening them all would stall the load.
+    constexpr std::size_t kMostPackages = 64;
+    std::error_code error;
+    for (const auto& item : fs::directory_iterator(*folder, fs::directory_options::skip_permission_denied, error)) {
+        if (item.is_regular_file(error) && lower(utf8(item.path().extension())) == ".package" && packages.size() < kMostPackages) {
+            packages.push_back(item.path());
+        }
+    }
+    std::sort(packages.begin(), packages.end(), [](const fs::path& a, const fs::path& b) { return lower(utf8(a.filename())) < lower(utf8(b.filename())); });
+    return packages;
+}
+
 std::optional<fs::path> newestDataFile(const std::vector<Product>& products, const fs::path& relative) {
     std::optional<fs::path> found;
     int order = -1;

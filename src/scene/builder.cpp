@@ -1,6 +1,7 @@
 #include "scene/builder.hpp"
 
 #include "diag/log.hpp"
+#include "scene/sim_subdivide.hpp"
 #include "scene/texture_blend.hpp"
 
 #include <algorithm>
@@ -320,7 +321,20 @@ int SceneBuilder::skinnedModel(const std::string& name, const std::vector<sg::Ma
     if (const auto it = models_.find(key); it != models_.end()) {
         return it->second;
     }
-    return models_[key] = buildModel(name, overrides, nullptr, true, nullptr, {}, edit, at, hair);
+    const int mesh = models_[key] = buildModel(name, overrides, nullptr, true, nullptr, {}, edit, at, hair);
+    // Not in the original game: the Smoother Sims option smooths Sims' opaque surfaces, once as the
+    // mesh is made, since Sims wearing the same part share it. Hair and see-through parts keep theirs.
+    if (smoothSims() && !hair && mesh >= 0) {
+        for (auto& p : scene_.meshes[static_cast<std::size_t>(mesh)].primitives) {
+            const Material* m = p.material >= 0 && static_cast<std::size_t>(p.material) < scene_.materials.size()
+                                    ? &scene_.materials[static_cast<std::size_t>(p.material)]
+                                    : nullptr;
+            if (m && m->simLighting && m->alpha == AlphaMode::Opaque) {
+                smoothSubdivide(p);
+            }
+        }
+    }
+    return mesh;
 }
 
 const Transform* SceneBuilder::bone(const std::string& model, const std::string& node) const {
@@ -604,6 +618,10 @@ void SceneBuilder::readMaps(const sg::Material& m, bool deprecated, Material& ou
                                                              "plesiosaur_skin_material"};
     out.partlyUnderwater = std::find(std::begin(kPartlyUnderwater), std::end(kPartlyUnderwater), lower(out.name)) != std::end(kPartlyUnderwater);
     out.eyes = m.type == "SimSkin" && enabled(m, "eyeGizmoEnable");
+    // A face is all skin. Outfits can be SimSkin too, but they lie over the skin (see layeredMaterial).
+    if (out.eyes) {
+        out.skin = SkinCover::Whole;
+    }
     if ((m.type == "SimStandardMaterial" || m.type == "SimHair") && enabled(m, "stdMatNormalMapTextureEnabled") && !out.unlit) {
         out.normalMap = bumpMap();
     }
@@ -700,6 +718,8 @@ std::string SceneBuilder::poolWallMaterial(const std::string& name) {
     }
     Material m = scene_.materials[static_cast<std::size_t>(base)];
     m.caustics = 2;
+    // Its own name, so a wall rebuild matching materials by name doesn't take the plain one.
+    m.name = key;
     addMaterial(key, std::move(m));
     return key;
 }
@@ -884,8 +904,70 @@ int SceneBuilder::terrainMaterial(const std::string& texture, int repeats, float
         m.detailRepeats = static_cast<float>(repeats);
     }
     m.alpha = paint ? AlphaMode::Layer : AlphaMode::Opaque;
+    m.alphaReference = 10.0f / 255;  // the game draws a paint where its strength is above 10
     const std::string low = lower(texture);
     m.terrainCanvas = !paint || (low.find("lottexture") != std::string::npos && low.find("beach") == std::string::npos && low.find("cliff") == std::string::npos);
+    return addMaterial(key, std::move(m));
+}
+
+int SceneBuilder::groundGridMaterial() {
+    const std::string key = "floor-grid ground grid";
+    if (const auto it = materials_.find(key); it != materials_.end()) {
+        return it->second;
+    }
+    const int base = image("floor-grid");
+    if (base < 0) {
+        return -1;
+    }
+    Material m;
+    m.name = "floorGridBlack";
+    m.color = {0, 0, 0, 0.775f};  // the script's floorGridAlpha
+    m.image = base;
+    m.unlit = true;
+    m.alpha = AlphaMode::Layer;
+    m.alphaReference = 0.5f / 255;  // anything not fully clear, as the game's alpha test
+    return addMaterial(key, std::move(m));
+}
+
+int SceneBuilder::poolGridMaterial() {
+    const std::string key = "floor-grid pool grid";
+    if (const auto it = materials_.find(key); it != materials_.end()) {
+        return it->second;
+    }
+    const int base = image("floor-grid");
+    if (base < 0) {
+        return -1;
+    }
+    // Drawn after the pool water, which is on layer 5 (poolWaterLayer).
+    constexpr int kAfterPoolWater = 7;
+    Material m;
+    m.name = "floorGridBlack";
+    m.color = {0, 0, 0, 0.775f};  // the script's floorGridAlpha
+    m.image = base;
+    m.unlit = true;
+    m.alpha = AlphaMode::Blend;
+    m.layer = kAfterPoolWater;
+    return addMaterial(key, std::move(m));
+}
+
+int SceneBuilder::upperGridMaterial(bool active) {
+    const std::string texture = active ? "floor-grid-active" : "floor-grid";
+    const std::string key = texture + " upper grid";
+    if (const auto it = materials_.find(key); it != materials_.end()) {
+        return it->second;
+    }
+    const int base = image(texture);
+    if (base < 0) {
+        return -1;
+    }
+    Material m;
+    m.name = active ? "floorGridWhiteActiveLevel" : "floorGridWhite";
+    m.image = base;
+    m.unlit = true;
+    // The textures are black, so the game's colour, one minus the texture times its alpha, is the alpha.
+    m.alphaReplicate = true;
+    m.alpha = AlphaMode::Brighten;
+    m.alphaReference = 51.0f / 255;
     return addMaterial(key, std::move(m));
 }
 
@@ -1025,13 +1107,16 @@ int SceneBuilder::layeredImage(const std::vector<std::string>& textures) {
     return layeredImage(layers);
 }
 
-int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers) {
+int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_t skinLayers) {
     std::string key = "layers";
     for (const auto& l : layers) {
         key += "|" + lower(l.texture);
         if (!l.mask.empty()) {
             key += "~" + lower(l.mask) + "@" + std::to_string(l.amount);
         }
+    }
+    if (skinLayers > 0) {
+        key += "#skin" + std::to_string(skinLayers);
     }
     if (const auto it = images_.find(key); it != images_.end()) {
         return it->second;
@@ -1046,29 +1131,38 @@ int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers) {
         }
     }
     std::optional<Image> out;
-    for (const auto& l : layers) {
+    for (std::size_t n = 0; n < layers.size(); ++n) {
+        const auto& l = layers[n];
+        const bool skin = n < skinLayers;
         const auto layer = width > 0 && height > 0 ? assets_.texture(l.texture, width, height) : std::nullopt;
         if (!layer) {
             continue;
         }
         if (!out) {
             out = *layer;
+            const std::uint8_t shows = skinLayers == 0 || skin ? 255 : 0;
             for (std::size_t i = 3; i < out->rgba.size(); i += 4) {
-                out->rgba[i] = 255;
+                out->rgba[i] = shows;
             }
             continue;
         }
         if (l.mask.empty()) {
             textureblend::drawOver(*out, *layer);
+            if (skinLayers > 0 && !skin) {
+                textureblend::coverAlpha(*out, *layer, nullptr, 255);
+            }
         } else if (const auto mask = assets_.texture(l.mask, width, height)) {
             textureblend::drawThroughMask(*out, *layer, *mask, l.amount);
+            if (skinLayers > 0 && !skin) {
+                textureblend::coverAlpha(*out, *layer, &*mask, l.amount);
+            }
         }
     }
     return images_[key] = out ? addImage(std::move(*out)) : -1;
 }
 
 int SceneBuilder::layeredMaterial(const std::string& name, const std::string& material, const std::vector<std::string>& under,
-                                  const std::vector<std::string>& over) {
+                                  const std::vector<std::string>& over, std::size_t skinLayers) {
     const std::string key = lower(name);
     if (const auto it = materials_.find(key); it != materials_.end()) {
         return it->second;
@@ -1080,11 +1174,47 @@ int SceneBuilder::layeredMaterial(const std::string& name, const std::string& ma
     Material m = scene_.materials[static_cast<std::size_t>(base)];
     m.name = name;
     if (const auto texture = baseTextures_.find(lower(material)); texture != baseTextures_.end()) {
-        std::vector<std::string> layers = under;
-        layers.push_back(texture->second);
-        layers.insert(layers.end(), over.begin(), over.end());
-        if (const int composite = layeredImage(layers); composite >= 0) {
+        std::vector<ImageLayer> layers;
+        for (const auto& t : under) {
+            layers.push_back({t, {}, 255});
+        }
+        layers.push_back({texture->second, {}, 255});
+        for (const auto& t : over) {
+            layers.push_back({t, {}, 255});
+        }
+        // A face keeps its whole skin, and a see-through material needs its alpha for itself.
+        const bool skinMask = skinLayers > 0 && m.skin != SkinCover::Whole && m.alpha == AlphaMode::Opaque;
+        if (const int composite = layeredImage(layers, skinMask ? std::min(skinLayers, under.size()) : 0); composite >= 0) {
             m.image = composite;
+            if (skinMask) {
+                m.skin = SkinCover::ByAlpha;
+            }
+        }
+    }
+    return addMaterial(key, std::move(m));
+}
+
+int SceneBuilder::compositeMaterial(const std::string& name, const std::string& material, const std::vector<std::string>& textures,
+                                    std::size_t skinLayers) {
+    const std::string key = lower(name);
+    if (const auto it = materials_.find(key); it != materials_.end()) {
+        return it->second;
+    }
+    const int base = this->material(material);
+    if (base < 0) {
+        return -1;
+    }
+    Material m = scene_.materials[static_cast<std::size_t>(base)];
+    m.name = name;
+    std::vector<ImageLayer> layers;
+    for (const auto& t : textures) {
+        layers.push_back({t, {}, 255});
+    }
+    const bool skinMask = skinLayers > 0 && m.skin != SkinCover::Whole && m.alpha == AlphaMode::Opaque;
+    if (const int composite = layeredImage(layers, skinMask ? std::min(skinLayers, textures.size()) : 0); composite >= 0) {
+        m.image = composite;
+        if (skinMask) {
+            m.skin = SkinCover::ByAlpha;
         }
     }
     return addMaterial(key, std::move(m));
@@ -1231,14 +1361,14 @@ bool followSavedJoints(const sg::Mesh& mesh, const sg::ElementLink& link, const 
 void morphData(const sg::Mesh& mesh, const sg::ElementLink& link, std::vector<MorphName>& morphs, Primitive& p) {
     const std::size_t vertices = p.positions.size() / 3;
     const sg::Element* indices = mesh.find(link, sg::kMorphIndices);
-    if (indices == nullptr || indices->data.size() < vertices * Primitive::kMorphStreams) {
+    if (indices == nullptr || indices->data.size() < vertices * Primitive::kFileMorphStreams) {
         return;
     }
-    std::array<const sg::Element*, Primitive::kMorphStreams> positions{}, normals{};
+    std::array<const sg::Element*, Primitive::kFileMorphStreams> positions{}, normals{};
     bool any = false;
     for (const std::uint16_t i : link.elements) {
         const sg::Element* e = i < mesh.elements.size() ? &mesh.elements[i] : nullptr;
-        if (e == nullptr || e->stream >= Primitive::kMorphStreams || e->blockFormat != 2 || e->data.size() < vertices * 3 * sizeof(float)) {
+        if (e == nullptr || e->stream >= Primitive::kFileMorphStreams || e->blockFormat != 2 || e->data.size() < vertices * 3 * sizeof(float)) {
             continue;
         }
         if (e->identity == sg::kPositionDeltas) {
@@ -1279,9 +1409,9 @@ void morphData(const sg::Mesh& mesh, const sg::ElementLink& link, std::vector<Mo
     p.normalDeltas.assign(vertices * Primitive::kMorphStreams * 3, 0.0f);
     p.morphs.assign(vertices * Primitive::kMorphStreams, Primitive::kNoMorph);
     for (std::size_t v = 0; v < vertices; ++v) {
-        for (std::size_t k = 0; k < Primitive::kMorphStreams; ++k) {
+        for (std::size_t k = 0; k < Primitive::kFileMorphStreams; ++k) {
             const std::size_t at = v * Primitive::kMorphStreams + k;
-            const std::uint8_t pair = indices->data[at];
+            const std::uint8_t pair = indices->data[v * Primitive::kFileMorphStreams + k];
             if (positions[k] == nullptr || pair >= slots.size() || slots[pair] == Primitive::kNoMorph) {
                 continue;
             }
@@ -1389,6 +1519,49 @@ bool skinToNode(const std::string& node, const Transform& fromNode, std::vector<
 }
 
 } // namespace
+
+std::optional<std::pair<std::array<float, 3>, std::array<float, 3>>> SceneBuilder::modelBox(const std::string& name) {
+    const auto model = readModelShapes(name, nullptr, name, nullptr);
+    if (!model) {
+        return std::nullopt;
+    }
+    constexpr float kHuge = std::numeric_limits<float>::max();
+    std::array<float, 3> low{kHuge, kHuge, kHuge}, high{-kHuge, -kHuge, -kHuge};
+    for (const auto& placed : model->shapes) {
+        const sg::Shape& shape = placed.shape;
+        std::uint32_t detail = UINT32_MAX;
+        for (std::size_t i = 0; i < shape.geometryNodes.size(); ++i) {
+            detail = std::min(detail, i < shape.detailLevels.size() ? shape.detailLevels[i] : 0u);
+        }
+        for (std::size_t item = 0; item < shape.geometryNodes.size(); ++item) {
+            if ((item < shape.detailLevels.size() ? shape.detailLevels[item] : 0u) != detail) {
+                continue;
+            }
+            const auto data = readShapeMesh(shape, item, name, nullptr);
+            if (!data) {
+                continue;
+            }
+            for (const auto& group : data->groups) {
+                if (group.link >= data->links.size()) {
+                    continue;
+                }
+                const auto positions = sg::vertexFloats(*data, data->links[group.link], sg::kPositions);
+                for (std::size_t v = 0; v + 2 < positions.size(); v += 3) {
+                    float p[3] = {positions[v], positions[v + 1], positions[v + 2]};
+                    placed.place.apply(p, true);
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        low[k] = std::min(low[k], p[k]);
+                        high[k] = std::max(high[k], p[k]);
+                    }
+                }
+            }
+        }
+    }
+    if (low[0] > high[0]) {
+        return std::nullopt;
+    }
+    return std::pair{low, high};
+}
 
 int SceneBuilder::buildModel(const std::string& name, const std::vector<sg::MaterialOverride>& overrides, const Pose* pose,
                              bool skinned, const Pose* places, const std::string& boneKey, const MeshEdit* edit,
@@ -1690,6 +1863,7 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
     Primitive p;
     p.group = lowGroup;
     p.alphaSort = static_cast<std::int32_t>(group.opacity);
+    p.groupIndex = static_cast<int>(&group - data.groups.data());
     p.positions = sg::vertexFloats(data, link, sg::kPositions);
     const std::size_t vertices = p.positions.size() / 3;
     const auto highest = *std::max_element(group.indices.begin(), group.indices.end());

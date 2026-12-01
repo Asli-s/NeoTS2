@@ -2,7 +2,8 @@
 // opaque surfaces are drawn into a depth texture of their own, as the main view's may be multisampled and
 // can't be read, with their normals beside it. How open each pixel is comes from those, and the main
 // view's opaque surfaces and layers are multiplied by it as they are drawn, so glass, water and
-// particles aren't darkened.
+// particles aren't darkened. With the option off, bounce light still uses it to darken only
+// itself, in corners and contacts.
 
 #include "render/renderer.hpp"
 #include "render/renderer_internals.hpp"
@@ -24,6 +25,20 @@ namespace {
 
 // How far around a point counts, in tiles.
 constexpr float kRadius = 0.6f;
+// The objects' bounce light is traced for one pixel of each 4 by 4 of the view's.
+constexpr unsigned kBounceScale = 4;
+
+// What bounce.frag is given, field for field.
+struct BounceUniforms {
+    float clipToWorld[16];
+    float eye[4];
+    float size[4];
+    float litGround[28];  // the scene shader's litGroundToLot, then its litGround
+    float sims[4];        // x: the Sims' balls in their buffer
+};
+static_assert(sizeof(BounceUniforms) % 16 == 0);
+// How dark corners make bounce light with the Ambient Occlusion option off, the option's middle step.
+constexpr float kBounceStrength = 1.4f;
 
 // What ao.frag is given, field for field.
 struct OcclusionUniforms {
@@ -49,12 +64,14 @@ void SdlGpuRenderer::releaseOcclusion() {
             }
         }
     }
-    for (auto* p : {occlusion_.occlusionPipeline, occlusion_.blurPipeline, occlusion_.upsamplePipeline, occlusion_.halfDepthPipeline}) {
+    for (auto* p : {occlusion_.occlusionPipeline, occlusion_.blurPipeline, occlusion_.upsamplePipeline, occlusion_.halfDepthPipeline, occlusion_.bouncePipeline,
+                    occlusion_.bounceUpPipeline}) {
         if (p) {
             SDL_ReleaseGPUGraphicsPipeline(device_, p);
         }
     }
-    for (auto* t : {occlusion_.depth, occlusion_.normals, occlusion_.halfDepth, occlusion_.raw, occlusion_.soft, occlusion_.blurred}) {
+    for (auto* t : {occlusion_.depth, occlusion_.normals, occlusion_.halfDepth, occlusion_.raw, occlusion_.soft, occlusion_.blurred, occlusion_.bounceLow,
+                    occlusion_.bounceView}) {
         if (t) {
             SDL_ReleaseGPUTexture(device_, t);
         }
@@ -64,7 +81,11 @@ void SdlGpuRenderer::releaseOcclusion() {
 
 void SdlGpuRenderer::setAmbientOcclusion(float strength) {
     occlusionStrength_ = strength;
-    const bool on = strength > 0;
+    syncOcclusionPipelines();
+}
+
+void SdlGpuRenderer::syncOcclusionPipelines() {
+    const bool on = occlusionStrength_ > 0 || bounceOcclusion_;
     if (on == (occlusion_.occlusionPipeline != nullptr)) {
         return;
     }
@@ -90,7 +111,8 @@ bool SdlGpuRenderer::occlusionReady(unsigned width, unsigned height) {
     const bool halfMissing = occlusionHalf_ && (occlusion_.halfDepth == nullptr || occlusion_.soft == nullptr);
     if (occlusion_.depth == nullptr || occlusion_.normals == nullptr || occlusion_.raw == nullptr || halfMissing || occlusion_.blurred == nullptr || occlusion_.width != width ||
         occlusion_.height != height || occlusion_.half != occlusionHalf_) {
-        for (auto** t : {&occlusion_.depth, &occlusion_.normals, &occlusion_.halfDepth, &occlusion_.raw, &occlusion_.soft, &occlusion_.blurred}) {
+        for (auto** t : {&occlusion_.depth, &occlusion_.normals, &occlusion_.halfDepth, &occlusion_.raw, &occlusion_.soft, &occlusion_.blurred, &occlusion_.bounceLow,
+                         &occlusion_.bounceView}) {
             if (*t) {
                 SDL_ReleaseGPUTexture(device_, *t);
                 *t = nullptr;
@@ -117,6 +139,15 @@ bool SdlGpuRenderer::occlusionReady(unsigned width, unsigned height) {
         occlusion_.soft = occlusionHalf_ ? SDL_CreateGPUTexture(device_, &info) : nullptr;
         info.format = kHalfDepthFormat;
         occlusion_.halfDepth = occlusionHalf_ ? SDL_CreateGPUTexture(device_, &info) : nullptr;
+        // The objects' bounce light: a quarter of the view's size, then the view's. Without them it is
+        // left out and the rest still works.
+        info.format = kBounceFormat;
+        info.width = (width + kBounceScale - 1) / kBounceScale;
+        info.height = (height + kBounceScale - 1) / kBounceScale;
+        occlusion_.bounceLow = SDL_CreateGPUTexture(device_, &info);
+        info.width = width;
+        info.height = height;
+        occlusion_.bounceView = SDL_CreateGPUTexture(device_, &info);
         occlusion_.width = width;
         occlusion_.height = height;
         occlusion_.half = occlusionHalf_;
@@ -161,7 +192,8 @@ void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque,
         const bool skinned = d.primitive->skinned;
         const DrawUniforms& u = uniforms[i];
         // The same tests as ao_depth.frag's: a surface that can't leave a hole skips the texture reads.
-        const bool holes = u.fragment.wallMask[0] > 0.5f || u.fragment.alphaCutoff > 0;
+        // Sims take it too, as it marks them for bounce light.
+        const bool holes = u.fragment.wallMask[0] > 0.5f || u.fragment.alphaCutoff > 0 || u.fragment.simLighting > 0.5f;
         SDL_GPUGraphicsPipeline* pipeline = (holes ? occlusion_.depthPipelines : occlusion_.solidPipelines)[skinned ? 1 : 0][d.material && d.material->doubleSided ? 1 : 0];
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
@@ -207,7 +239,7 @@ void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque,
     u.size[2] = static_cast<float>(occlusion_.width);
     u.size[3] = static_cast<float>(occlusion_.height);
     u.radius = kRadius;
-    u.strength = occlusionStrength_;
+    u.strength = occlusionStrength_ > 0 ? occlusionStrength_ : kBounceStrength;
     // At half size the blur reads the depths the occlusion worked on.
     SDL_GPUTexture* depthRead = occlusion_.half ? occlusion_.halfDepth : occlusion_.depth;
     if (occlusion_.half) {
@@ -255,6 +287,53 @@ void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque,
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
     }
+}
+
+bool SdlGpuRenderer::drawObjectBounce(const Frame& f) {
+    // Only with a lit ground and the objects' grid (litGroundArea_[27], its levels).
+    if (occlusion_.bouncePipeline == nullptr || occlusion_.bounceUpPipeline == nullptr || occlusion_.bounceLow == nullptr || occlusion_.bounceView == nullptr ||
+        gridBuffer_ == nullptr || litGroundArea_[27] <= 0) {
+        return false;
+    }
+    BounceUniforms u{};
+    const Mat4 toWorld = f.viewProjection.inverse();
+    std::copy(toWorld.m.begin(), toWorld.m.end(), u.clipToWorld);
+    u.eye[0] = f.camera->eye[0];
+    u.eye[1] = f.camera->eye[1];
+    u.eye[2] = f.camera->eye[2];
+    u.size[0] = static_cast<float>((occlusion_.width + kBounceScale - 1) / kBounceScale);
+    u.size[1] = static_cast<float>((occlusion_.height + kBounceScale - 1) / kBounceScale);
+    u.size[2] = static_cast<float>(occlusion_.width);
+    u.size[3] = static_cast<float>(occlusion_.height);
+    std::copy(litGroundArea_.begin(), litGroundArea_.end(), u.litGround);
+    u.sims[0] = simBallBuffer_ ? static_cast<float>(simBallCount_) : 0.0f;
+
+    SDL_GPUColorTargetInfo low{};
+    low.texture = occlusion_.bounceLow;
+    low.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    low.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(f.cmd, &low, 1, nullptr);
+    SDL_BindGPUGraphicsPipeline(pass, occlusion_.bouncePipeline);
+    SDL_PushGPUFragmentUniformData(f.cmd, 0, &u, sizeof(u));
+    const SDL_GPUTextureSamplerBinding depthAndNormals[2] = {{occlusion_.depth, shadowPoint_}, {occlusion_.normals, shadowPoint_}};
+    SDL_BindGPUFragmentSamplers(pass, 0, depthAndNormals, 2);
+    SDL_GPUBuffer* const storage[3] = {gridBuffer_, simBallBuffer_ ? simBallBuffer_ : gridBuffer_, litGroundBuffer_ ? litGroundBuffer_ : gridBuffer_};
+    SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 3);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+
+    SDL_GPUColorTargetInfo view{};
+    view.texture = occlusion_.bounceView;
+    view.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    view.store_op = SDL_GPU_STOREOP_STORE;
+    pass = SDL_BeginGPURenderPass(f.cmd, &view, 1, nullptr);
+    SDL_BindGPUGraphicsPipeline(pass, occlusion_.bounceUpPipeline);
+    const SDL_GPUTextureSamplerBinding from[4] = {
+        {occlusion_.bounceLow, shadowPoint_}, {occlusion_.depth, shadowPoint_}, {occlusion_.blurred, shadowPoint_}, {occlusion_.normals, shadowPoint_}};
+    SDL_BindGPUFragmentSamplers(pass, 0, from, 4);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+    return true;
 }
 
 } // namespace ts2::render

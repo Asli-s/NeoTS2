@@ -36,7 +36,7 @@ struct Input {
     LOCATION(3) float alpha : TEXCOORD3;
     LOCATION(4) uint4 joint : TEXCOORD4;   // 255: none
     LOCATION(5) float4 weight : TEXCOORD5;
-    LOCATION(6) float2 lightUv : TEXCOORD6;  // unused: skinned surfaces have no light map
+    LOCATION(6) float2 lightUv : TEXCOORD6;  // no light map here: x is a Sim surface's curvature (see render::vertexCurvature)
     LOCATION(7) float3 color : TEXCOORD7;
     LOCATION(8) float3 tangent : TEXCOORD8;
     LOCATION(9) uint morphVertex : TEXCOORD9;  // its first row in morphs, 0xFFFFFFFF: none
@@ -59,13 +59,14 @@ float3x4 jointMatrix(uint j) {
 
 Output main(Input input) {
     if (input.morphVertex != 0xFFFFFFFF && morphBase != 0xFFFFFFFF) {
-        const uint row = input.morphVertex * 8;
-        [unroll] for (int s = 0; s < 4; ++s) {
+        // Eight streams (scene::Primitive::kMorphStreams), their position deltas, then their normal deltas.
+        const uint row = input.morphVertex * 16;
+        [unroll] for (int s = 0; s < 8; ++s) {
             const float4 move = morphs[row + s];
             const uint morph = (uint)move.w;
             const float weight = joints[morphBase + morph / 4][morph % 4];
             input.position += weight * move.xyz;
-            input.normal += weight * morphs[row + 4 + s].xyz;
+            input.normal += weight * morphs[row + 8 + s].xyz;
         }
     }
     float3 position = 0, normal = 0, tangent = 0;
@@ -87,6 +88,9 @@ Output main(Input input) {
     output.color = input.color;
     output.light = gameLight(output.normal, world.xyz);
     output.skirtSun = float3(0, 0, 0);
+#ifndef GL2
+    output.skinWrap = float4(skinWrapLight(output.normal, world.xyz), skinShare(input.lightUv.x));
+#endif
     output.reflection = reflectedView(output.normal, world.xyz);
     output.specular = gameSpecular(output.normal, output.reflection, output.light.w);
     output.lightUv = float2(0, 0);

@@ -32,9 +32,11 @@ public:
     void benchmark(const Camera&, unsigned, unsigned, int) override {}
     void addMaterials(const scene::Scene&) override {}
     void addMeshes(const scene::Scene&) override {}
+    void replaceMeshes(const scene::Scene&, const std::vector<std::size_t>&) override {}
     void setImages(const scene::Scene&, const std::vector<int>&, bool) override {}
     void setImagePixels(int, const scene::Image&) override {}
     void setLightMapFade(float) override {}
+    void setLightMapFadeFrom(const std::map<int, scene::Image>&) override {}
     void setSkybox(const std::vector<scene::Image>&) override {}
     void setTerrainLightMap(const scene::Image&) override {}
     void setNeighborhoodSky(const std::vector<scene::Image>&) override {}
@@ -446,6 +448,38 @@ void shapeColourOnlyChangesTheMaterialsThatTakeIt() {
     }
 }
 
+// A fading object's opaque material draws on its blended layer, 17 above its opaque one, and first
+// writes its depth alone. An alpha-tested material, an adding one or one named for a bed doesn't.
+void aFadingObjectSortsAndWritesDepthAsTheGames() {
+    scene::Scene s;
+    scene::Material standard, tested, adding, bed;
+    standard.layer = 18;
+    tested.alpha = scene::AlphaMode::Mask;
+    adding.alpha = scene::AlphaMode::Add;
+    adding.layer = 17;
+    bed.name = "bedmattress";
+    s.materials = {standard, tested, adding, bed};
+    scene::Mesh mesh = quad(0);
+    for (int m = 1; m < 4; ++m) {
+        mesh.primitives.push_back(quad(m).primitives[0]);
+    }
+    s.meshes = {mesh};
+    s.instances = {at(0, 0, 0, 0)};
+    StateOnly r;
+    r.load(s);
+    r.setShapeColor(0, std::array<float, 4>{1, 1, 1, 1});
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(blended.size() == 4);
+    for (const Draw& d : blended) {
+        const scene::Material& m = *d.material;
+        CHECK(d.layer == (m.alpha == scene::AlphaMode::Add ? 17 : m.layer + 17));
+        CHECK(FramePlan::writesDepthFirst(d) == (m.alpha == scene::AlphaMode::Opaque && m.name.empty()));
+    }
+}
+
 // A candle flame's texture holds 4 frames side by side, shown 10 a second on the lot's clock, left to
 // right and over again, as the game steps it. Its colour is added whatever its alpha, so nothing of
 // it is cut away.
@@ -530,6 +564,32 @@ void blendedGroupsDrawByTheirSortNumbers() {
     CHECK((order == std::vector<int>{-1, 1, 2, 3, 4}));
 }
 
+// Blended groups with the same sort number and the same box draw the later group first, as the game
+// draws a skill meter's liquid (group 1) before its shell (group 0), whatever order they were built in.
+void tiedBlendedGroupsDrawTheLaterGroupFirst() {
+    scene::Scene s;
+    scene::Material glass;
+    glass.alpha = scene::AlphaMode::Blend;
+    s.materials = {glass};
+    scene::Mesh m = quad(0);
+    const scene::Primitive first = m.primitives[0];
+    m.primitives.clear();
+    for (const int group : {0, 1}) {
+        scene::Primitive p = first;
+        p.groupIndex = group;
+        m.primitives.push_back(p);
+    }
+    s.meshes = {m};
+    s.instances = {at(0, 0, 0, 0)};
+    StateOnly r;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(blended.size() == 2 && blended[0].primitive->groupIndex == 1 && blended[1].primitive->groupIndex == 0);
+}
+
 // Opaque surfaces sharing a material draw together, so textures are bound less often. Roofs come
 // first in the order placed, and a lower layer stays before a higher one.
 void opaqueDrawsGroupByMaterial() {
@@ -574,6 +634,32 @@ void packedMeshesAreLaidOutInTheSharedBuffers() {
     CHECK(first.anyCullable && first.low[0] == -1 && first.high[2] == 1);
 }
 
+// A vertex's curvature is the mean over its edges of how far the normals at their ends differ over
+// the edge's length.
+void vertexCurvatureIsTheNormalsTurnPerLength() {
+    using namespace ts2::render;
+    ts2::scene::Primitive p;
+    p.positions = {0, 0, 0, 0.1f, 0, 0, 0, 0.1f, 0};
+    p.normals = {0, 0, 1, 1, 0, 0, 0, 0, 2};
+    p.indices = {0, 1, 2};
+    const auto c = vertexCurvature(p);
+    const auto near = [](float a, double b) { return std::abs(a - b) < 1e-3; };
+    CHECK(c.size() == 3 && near(c[0], std::sqrt(2.0) / 0.2) && near(c[1], (std::sqrt(2.0) / 0.1 + 10) / 2) && near(c[2], 5));
+    // A flat surface doesn't bend, and without normals there is nothing to measure.
+    p.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+    const auto flat = vertexCurvature(p);
+    CHECK(flat.size() == 3 && flat[0] == 0 && flat[1] == 0 && flat[2] == 0);
+    p.normals.clear();
+    CHECK(vertexCurvature(p).empty());
+    // Two triangles split along a texture seam: both copies of a seam vertex get the same curvature.
+    ts2::scene::Primitive seam;
+    seam.positions = {0, 0, 0, 0.1f, 0, 0, 0, 0.1f, 0, 0.1f, 0, 0, 0, 0.1f, 0, 0.1f, 0.1f, 0};
+    seam.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0};
+    seam.indices = {0, 1, 2, 3, 5, 4};
+    const auto split = vertexCurvature(seam);
+    CHECK(split.size() == 6 && split[1] == split[3] && split[2] == split[4] && split[1] > 0);
+}
+
 } // namespace
 
 std::vector<Test> renderPlanTests() {
@@ -581,6 +667,7 @@ std::vector<Test> renderPlanTests() {
         {"Boxes are tested against the view", boxesAgainstTheView},
         {"An imposter part's box holds its positions", imposterPartBoxes},
         {"A pool mirrors the view in its plane", aPoolMirrorsTheViewInItsPlane},
+        {"A vertex's curvature is how far the normals turn per length", vertexCurvatureIsTheNormalsTurnPerLength},
         {"A pool's mirror image is drawn only where read", aPoolMirrorIsDrawnOnlyWhereRead},
         {"A mirror's glass keeps its plane", aMirrorGlassKeepsItsPlane},
         {"A mirror reflects the view in its plane", aMirrorReflectsTheViewInItsPlane},
@@ -593,10 +680,12 @@ std::vector<Test> renderPlanTests() {
         {"Texture references follow what is uploaded", textureReferencesFollowWhatIsUploaded},
         {"The texture light scales only the materials that take it", textureLightScalesOnlyTheMaterialsThatTakeIt},
         {"A shape colour only changes the materials that take it", shapeColourOnlyChangesTheMaterialsThatTakeIt},
+        {"A fading object sorts and writes depth as the game's", aFadingObjectSortsAndWritesDepthAsTheGames},
         {"Tiled textures step through their frames", tiledTexturesStepThroughTheirFrames},
         {"Blended hair drops low alpha", blendedHairDropsLowAlpha},
         {"Opaque draws group by material", opaqueDrawsGroupByMaterial},
         {"Blended groups draw by their sort numbers", blendedGroupsDrawByTheirSortNumbers},
+        {"Tied blended groups draw the later group first", tiedBlendedGroupsDrawTheLaterGroupFirst},
         {"Packed meshes share their buffers", packedMeshesAreLaidOutInTheSharedBuffers},
     };
 }

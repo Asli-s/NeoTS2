@@ -86,10 +86,12 @@ std::vector<FaceGrip> newbornFaceGrips(Assets& assets, const faceshape::FaceShap
 std::vector<FaceGrip> madeFaceGrips(Assets& assets, const std::vector<CatalogPart>& faceTemplates, const std::string& family,
                                     const std::string& skinTone, int age, std::uint32_t genderFlag, const std::string& skeletonName);
 
-// An overlay's base texture and its drawing order, lowest first.
+// An overlay's base texture, its drawing order (lowest first) and its material's name without
+// "_txmt".
 struct FaceOverlayTexture {
     std::string texture;
     std::uint32_t layer = 0;
+    std::string material;
 };
 
 // What a new Sim's face material at one age is made from: the catalog base face part's material
@@ -103,6 +105,10 @@ struct FaceMaterialParts {
     FaceOverlayTexture eye, brow;
     std::vector<FaceOverlayTexture> others;
 };
+
+// The material of the catalog's skin face part a face is built on, picked as baseFaceNode picks the
+// part. None when the catalog has none.
+std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone);
 
 // None when the catalog has no base face part or material for the age, gender and tone.
 std::optional<FaceMaterialParts> newbornFaceMaterialParts(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone,

@@ -18,6 +18,9 @@ struct Output {
     float3 reflection : TEXCOORD10;  // the view reflected about the normal, in the world
     float3 specular : TEXCOORD11;
     float3 skirtSun : TEXCOORD12;  // a lot skirt's light from the sun (see skirtSunLight)
+#ifndef GL2
+    float4 skinWrap : TEXCOORD13;  // the vertex lights' extra light on skin (see skinWrapLight), w: how much (see skinShare)
+#endif
 };
 
 // The direction toward the camera from `world` reflected about the normal, per vertex as the
@@ -78,6 +81,46 @@ float4 gameLight(float3 normal, float3 world) {
     }
     return float4(sum, 1);
 }
+
+#ifndef GL2
+// Not in the original game: how far past where the surface turns from a light its light reaches on
+// skin lit softly, as a share of the way round.
+static const float kSkinWrap = 0.5;
+
+// How much of soft skin light a vertex takes by how sharply the surface bends there (`curvature`,
+// in turns of the normal per metre): thin, curved parts such as ears, noses and fingers all of it,
+// broad thick ones such as cheeks a little.
+float skinShare(float curvature) {
+    return lerp(0.2, 1, smoothstep(12, 80, curvature));
+}
+
+// How much of the wrapped light shows where the surface faces a light by `facing` (the cosine): all
+// of it where the surface turns from the light, none from halfway lit on, as light through skin
+// shows only near the shadow's edge. The same as in scene.frag.
+float skinBand(float facing) {
+    const float t = 1 - saturate(facing * 2);
+    return t * t;
+}
+
+// The light the vertex lights add to gameLight's on skin lit softly: each light wrapped kSkinWrap
+// further round the surface, less what gameLight already has of it, near the shadow's edge.
+float3 skinWrapLight(float3 normal, float3 world) {
+    if (ambient.w < 0.5 || ambient.w > 1.5 || thumbnail.w > 0) {
+        return float3(0, 0, 0);
+    }
+    const float3 n = normalize(normal);
+    float3 sum = float3(0, 0, 0);
+    [unroll] for (int i = 0; i < 8; ++i) {
+        if (!perPixel(i)) {
+            float reach;
+            const float3 l = towardLight(i, world, reach);
+            const float d = dot(n, l);
+            sum += (saturate((d + kSkinWrap) / (1 + kSkinWrap)) - saturate(d)) * skinBand(d) * max(0, reach) * lightColors[i].rgb;
+        }
+    }
+    return sum;
+}
+#endif
 
 // The share of a lot skirt's light (gameLight) the sun gives it, which the buildings' shadow takes
 // away where it falls past the lot. thumbnail.w holds a bit for each light that is a sun. None for

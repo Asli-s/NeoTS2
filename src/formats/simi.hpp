@@ -52,6 +52,9 @@ constexpr std::uint32_t kShippedVersion = 0xAD;
 constexpr std::size_t kShippedRecordSize = 438;
 constexpr std::size_t kShippedGlobalCount = 54;
 
+// The oldest version readRecord upgrades.
+constexpr std::uint32_t kOldestReadVersion = 0x94;
+
 // The whole record of the version the game writes, every byte kept, to be written back. Fields
 // whose meaning is not known yet are kept as their bytes.
 struct Record {
@@ -64,10 +67,12 @@ struct Record {
     std::array<std::uint8_t, 284> rest{};
 };
 
-// Reads a record of the version the game writes, or of the shipped version upgraded to it as the
-// game upgrades one: the six globals the shipped version lacks are 0 until the simulator sets them,
-// and each block moves to version 2 with its two newer values 0. Empty for any other version, a wrong
-// magic or size, or a reserved word that is not 0 (the game always writes 0 there).
+// Reads a record of the version the game writes, or of an older one (from kOldestReadVersion)
+// upgraded to it as the game upgrades one: the globals an older version lacks are 0 until the
+// simulator sets them, except global 0x39, which the game sets to 1 for a record older than 0xCB.
+// Before 0xAD the lot value has no third part, which becomes 0. Each block of version 1 moves to
+// version 2 with its two newer values 0. Empty for another version, a wrong magic, bytes cut short or
+// left over, or a reserved word that is not 0 (the game always writes 0 there).
 std::optional<Record> readRecord(std::span<const std::uint8_t> data);
 
 // Writes the record as the game writes it, kRecordSize bytes.

@@ -955,6 +955,22 @@ AgeData readAgeData(const std::map<std::string, std::string>& file, const std::v
     return data;
 }
 
+AgeData workingCopy(AgeData data) {
+    const auto filled = [&](std::uint32_t key) {
+        const auto it = data.lists.find(key);
+        return it != data.lists.end() && !it->second.empty();
+    };
+    for (auto it = data.lists.begin(); it != data.lists.end();) {
+        const std::uint32_t category = it->first & 0xFFFF0000u;
+        if ((it->first & 0xFFFF) == kBody && (filled(category | kTop) || filled(category | kBottom))) {
+            it = data.lists.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return data;
+}
+
 std::vector<CatalogPart> characterParts(const std::filesystem::path& characterFile) {
     constexpr std::uint32_t kPartProperties = 0xEBCF3E27;
     content::ResourceIndex file;

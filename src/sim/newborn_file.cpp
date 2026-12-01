@@ -144,7 +144,7 @@ void addAge(dbpf::PackageImage& package, scene::Assets& assets, const AgeFace& l
     if (!catalog) {
         missing("base face material", age);
     }
-    const auto copy = [](const scene::FaceOverlayTexture& t) { return FaceTexture{t.texture, t.layer}; };
+    const auto copy = [](const scene::FaceOverlayTexture& t) { return FaceTexture{t.texture, t.layer, t.material}; };
     material.eye = copy(catalog->eye);
     material.brow = copy(catalog->brow);
     for (const auto& t : catalog->others) {
@@ -188,15 +188,6 @@ void addAge(dbpf::PackageImage& package, scene::Assets& assets, const AgeFace& l
         add(package, kShapeType, stem + "0_shpe", newOverlayShape(age, part, look.group, subsets));
         add(package, kModelType, stem + "_cres", newFaceModel(*skeleton, age, look.group, {}, meshMorphs(pieces->mesh), part));
     }
-}
-
-// A catalog GUID as bare hex digits (as the catalog keeps it) written as the files write GUIDs,
-// "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx". Anything else is kept as it is.
-std::string dashedGuid(const std::string& guid) {
-    if (guid.size() != 32 || !std::all_of(guid.begin(), guid.end(), [](unsigned char c) { return std::isxdigit(c) != 0; })) {
-        return guid;
-    }
-    return lower(guid.substr(0, 8) + "-" + guid.substr(8, 4) + "-" + guid.substr(12, 4) + "-" + guid.substr(16, 4) + "-" + guid.substr(20));
 }
 
 // A made Sim's age number in its face records' names (7 young adult) for an age flag.

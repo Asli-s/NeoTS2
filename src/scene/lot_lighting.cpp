@@ -321,7 +321,7 @@ Result compute(const Inputs& in, const Settings& s) {
     }
     r.lowest = -std::clamp(content::groundGridLevel(lot), 0, levels);
 
-    // The floor light grids and the wall faces, rooms as the grids see them.
+    // The floor light grids, rooms as the grids see them, and the wall faces.
     const auto walls = wallruns::wallsOf(lot, in.blocksLight);
     for (int level = r.lowest; level < r.lowest + levels; ++level) {
         auto li = lightgrid::fromLot(lot, level, walls);
@@ -330,7 +330,11 @@ Result compute(const Inputs& in, const Settings& s) {
         }
         r.floors.push_back(lightgrid::build(li));
     }
-    r.layout = wallruns::build(walls, [&](int level, float x, float y) { return gridRoom(r, level, x, y); }, wallruns::floorSolidOf(lot));
+    // A wall face takes the room of the region in front of it, floor or not, as the game reads the
+    // room map there. So a face over a stairwell's opening is in the room round the opening, not
+    // outdoors.
+    const auto faceRoom = [&](int level, float x, float y) { return in.roomAt ? in.roomAt(level, x, y) : gridRoom(r, level, x, y); };
+    r.layout = wallruns::build(walls, faceRoom, wallruns::floorSolidOf(lot));
     r.walls.runs = r.layout.runs;
     r.complete = r.layout.complete;
 

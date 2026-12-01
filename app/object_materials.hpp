@@ -37,6 +37,9 @@ public:
     int model(const std::string& name, ts2::scene::Scene& scene);
     // The same with the given materials on its groups, as a lot object keeps its own through a new model.
     int model(const std::string& name, const std::vector<ts2::scenegraph::MaterialOverride>& overrides, ts2::scene::Scene& scene);
+    // The same with some of its joints moved from rest, as a saved object keeps them.
+    int posedModel(const std::string& name, const std::vector<ts2::scenegraph::MaterialOverride>& overrides,
+                   const std::vector<ts2::cobject::SavedJoint>& joints, ts2::scene::Scene& scene);
     // The scene mesh of a lot object's model with the materials the lot put on it, skinned to the
     // model's joints. -1 when it has nothing to draw or follows no joint.
     int skinnedModel(const std::string& name, const std::vector<ts2::scenegraph::MaterialOverride>& overrides, ts2::scene::Scene& scene);
@@ -56,6 +59,8 @@ public:
         }
         return found->second;
     }
+    // The box a model's shapes take, as the game measures it (see SceneBuilder::modelBox).
+    std::optional<std::pair<std::array<float, 3>, std::array<float, 3>>> modelBox(const std::string& name) { return builder_.modelBox(name); }
     // Where a named node of a model sits in it, once model() has added it. Null for none.
     const ts2::scene::Transform* bone(const std::string& model, const std::string& node) const { return builder_.bone(model, node); }
 

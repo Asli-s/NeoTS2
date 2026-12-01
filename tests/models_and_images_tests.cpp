@@ -691,10 +691,12 @@ void limbIkReachesChannelTargets() {
         CHECK(std::fabs(world[3].m[11] - 0.1f) < 1e-4f && std::fabs(world[6].m[11] + 0.1f) < 1e-4f);
 
         // A clip that only turns the arm's joints (a walk's swinging arms) covers a reach with the arm
-        // below it (the standing pose's): the arm keeps the turns.
+        // below it (the standing pose's) joint by joint: the arm keeps the turns.
         auto swing = std::make_shared<Animation>();
         swing->duration = 1000;
         swing->channels.push_back(channel("arm0", ts2::anim::ChannelKind::Rotation, {30, 0, 0}));
+        swing->channels.push_back(channel("arm1", ts2::anim::ChannelKind::Rotation, {10, 0, 0}));
+        swing->channels.push_back(channel("arm2", ts2::anim::ChannelKind::Rotation, {5, 0, 0}));
         const auto swinging = ts2::scene::bindAnimation(rig, swing);
         const auto stand = clipReaching("arm0", "arm2", "handctr", -0.1f);
         std::vector<ts2::scene::Transform> alone;
@@ -702,6 +704,24 @@ void limbIkReachesChannelTargets() {
         ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{{&stand, 0, 1, -1, 0}, {&swinging, 0, 1, 0, 1}}, world);
         CHECK(std::fabs(world[6].m[3] - alone[6].m[3]) < 1e-4f && std::fabs(world[6].m[7] - alone[6].m[7]) < 1e-4f &&
               std::fabs(world[6].m[11] - alone[6].m[11]) < 1e-4f);
+
+        // A grasp on a higher layer that only holds the hand's turn (no position, no pole) leaves where
+        // the hand reaches to the put below it: the hand lands on the put's target.
+        auto hold = std::make_shared<Animation>();
+        hold->duration = 1000;
+        hold->channels.push_back(channel("handturn", ts2::anim::ChannelKind::Rotation, {0, 0, 0}));
+        ts2::anim::IkChain held;
+        held.strategy = ts2::anim::kLimbStrategy;
+        held.begin = h("arm0");
+        held.end = h("arm2");
+        ts2::anim::IkTarget turnOnly;
+        turnOnly.node = h("handturn");
+        held.targets.push_back(turnOnly);
+        hold->chains.push_back(held);
+        const auto grasp = ts2::scene::bindAnimation(rig, hold);
+        const auto put = clipReaching("arm0", "arm2", "handctr", -0.1f);
+        ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{{&put, 0, 1, 2, 0}, {&grasp, 0, 1, 3, 1}}, world);
+        CHECK(std::fabs(world[6].m[3] - 0.2f) < 1e-4f && std::fabs(world[6].m[7] - 1.3f) < 1e-4f && std::fabs(world[6].m[11] + 0.1f) < 1e-4f);
     }
 }
 

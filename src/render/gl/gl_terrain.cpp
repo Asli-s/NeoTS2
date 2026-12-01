@@ -1,4 +1,4 @@
-// The neighborhood: its terrain, roads and lot imposters, the sky behind a lot, and a lot's boundary curtain.
+// The neighborhood: its terrain, roads and lot imposters, and the sky behind a lot.
 #include "diag/log.hpp"
 #include "render/frame_plan.hpp"
 #include "render/gl/gl_renderer.hpp"
@@ -165,7 +165,7 @@ void GlRenderer::setSurroundings(const scene::Scene& scene) {
     }
     gpu.imposterTextures.clear();
     gpu.imposterDraws.clear();
-    for (GLuint* b : {&gpu.imposterVertices, &gpu.imposterIndices, &gpu.curtainVertices, &gpu.curtainIndices}) {
+    for (GLuint* b : {&gpu.imposterVertices, &gpu.imposterIndices}) {
         releaseBuffer(*b);
     }
     forgetBindings();
@@ -182,29 +182,6 @@ void GlRenderer::setSurroundings(const scene::Scene& scene) {
         gpu.imposterIndices = uploadBuffer(GL_ELEMENT_ARRAY_BUFFER, parts.mesh.indices.data(), parts.mesh.indices.size() * sizeof(std::uint32_t));
         gpu.imposterDraws = parts.draws;
     }
-    if (scene.clip) {
-        const IndexedMesh curtain = boundaryCurtain(*scene.clip);
-        gpu.curtainVertices = uploadBuffer(GL_ARRAY_BUFFER, curtain.vertices.data(), curtain.vertices.size() * sizeof(float));
-        gpu.curtainIndices = uploadBuffer(GL_ELEMENT_ARRAY_BUFFER, curtain.indices.data(), curtain.indices.size() * sizeof(std::uint32_t));
-    }
-}
-
-// The boundary curtain, into depth only: nothing beyond it shows from inside.
-void GlRenderer::drawBoundary(const FrameView& f) {
-    useProgram(clip_);
-    State state;
-    state.cull = true;
-    state.depthFunc = GL_GREATER;
-    state.colorWrite = false;
-    setState(state);
-    gl_.Uniform4fv(clip_.vertex, 4, f.viewProjection.m.data());
-    gl_.BindBuffer(GL_ARRAY_BUFFER, gpu_->curtainVertices);
-    gl_.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, gpu_->curtainIndices);
-    arrayBuffer_ = gpu_->curtainVertices;
-    elementBuffer_ = gpu_->curtainIndices;
-    setAttributes(1u << 0);
-    attributes(0, 3, 3 * sizeof(float), 0);
-    gl_.DrawElements(GL_TRIANGLES, 24, GL_UNSIGNED_INT, nullptr);
 }
 
 // The terrain, one pass for each paint texture a cell shows, the passes added up.

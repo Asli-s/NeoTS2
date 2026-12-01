@@ -52,17 +52,17 @@ struct LimbChain {
 // moves the limb on the other side and reaches for its targets reflected (see RigAnimation).
 std::vector<LimbChain> bindLimbs(const Rig& rig, const anim::Animation& animation, bool mirrored = false);
 
-// An animation whose limbs reach for its targets, at `ms`, showing with `weight` (as the layers mix
-// it). Limbs with additive targets add to the others by `clipWeight`, the clip's own weight.
+// An animation whose limbs reach for its targets, at `ms`, playing with `clipWeight` (its fades) on
+// `layer`, started at `start` (later ones cover earlier ones on a layer). Limbs with additive targets
+// add to the others by `clipWeight`.
 struct LimbSource {
     const anim::Animation* animation = nullptr;
     const std::vector<LimbChain>* limbs = nullptr;
     float ms = 0;
-    float weight = 1;
     float clipWeight = 1;
     float turn = 0;  // radians the clip's targets are turned by (see LayeredClip::turn)
-    // Per limb (as `limbs`), the weight it shows with instead of `weight`, empty: `weight` for all.
-    std::vector<float> limbWeights;
+    int layer = 0;
+    double start = 0;
     // Where the clip's IK object stands in the rig's space. Its targets on that object are placed
     // from there. None: they are in the skeleton's own space.
     std::optional<Transform> objectFrame;
@@ -106,15 +106,15 @@ float weighLimbJoint(std::span<const LimbJointLayer> layers, std::span<float> sc
 float solvedShare(float ikWeight, float turns);
 
 // Turns each limb's joints so its end reaches its target with the target's orientation, bending toward
-// its pole. `local` and `world` are the rig's pose, updated in place. A limb reaches for the average of
-// its targets in all animations, weighted by how much each shows, as the game feeds them into one chain.
+// its pole. `local` and `world` are the rig's pose, updated in place. A limb's target positions, poles
+// and orientations each mix apart, over the clips that have one, layer by layer as the game mixes them.
 // `shares` gives per rig node the solved turn's share (solvedShare) over `local`'s, null for all of it.
 void solveLimbs(const Rig& rig, std::span<const LimbSource> sources, std::vector<Transform>& local, std::vector<Transform>& world,
                 const std::vector<float>* shares = nullptr);
 
 inline void solveLimbs(const Rig& rig, const anim::Animation& animation, const std::vector<LimbChain>& limbs, float ms,
                        std::vector<Transform>& local, std::vector<Transform>& world, const std::vector<float>* shares = nullptr) {
-    const LimbSource one{&animation, &limbs, ms, 1, 1};
+    const LimbSource one{&animation, &limbs, ms};
     solveLimbs(rig, std::span<const LimbSource>(&one, 1), local, world, shares);
 }
 

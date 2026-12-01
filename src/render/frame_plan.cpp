@@ -395,21 +395,32 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
             const auto alpha = m ? m->alpha : scene::AlphaMode::Opaque;
             // A shape colour draws the materials that take it blended, as the game turns standard materials to blend mode.
             const bool blends = alpha == scene::AlphaMode::Blend || alpha == scene::AlphaMode::Add || alpha == scene::AlphaMode::Sum ||
+                                alpha == scene::AlphaMode::Brighten ||
                                 (instance.shapeColor.has_value() && (!m || m->takesShapeColor));
             const float sortDepth = blends && p.hasBox ? nearestDepth(clip, p.low, p.high, f.nearZ) : clip.m[15];
+            // Turned to blend mode, a material is drawn on its blended layer, 17 above its opaque one,
+            // as the game's material scripts number it. So a fading object sorts by depth among the
+            // other blended surfaces instead of before them all.
+            const bool ownBlend = alpha == scene::AlphaMode::Blend || alpha == scene::AlphaMode::Add || alpha == scene::AlphaMode::Sum ||
+                                  alpha == scene::AlphaMode::Brighten;
+            constexpr int kBlendedLayerStep = 17;
+            const int layer = (m ? m->layer : 0) + (blends && !ownBlend ? kBlendedLayerStep : 0);
             (blends ? blended : alpha == scene::AlphaMode::Layer ? layers : opaque)
-                .push_back({&p, &instance, m, m ? m->layer : 0, sortDepth, p.source < instance.sun.size() ? instance.sun[p.source] : 1.0f});
+                .push_back({&p, &instance, m, layer, sortDepth, p.source < instance.sun.size() ? instance.sun[p.source] : 1.0f});
         }
         // The game draws an object's blended surfaces of one layer by their groups' sort numbers, the
-        // lowest first, and those with the same number from the farthest. A Sim's hair needs this, as
-        // its strands write depth. Their depths are handed out again, the farthest to the first, so
-        // they keep that order among other objects' surfaces.
+        // lowest first, and those with the same number from the farthest, and those as far by their
+        // groups, the last first. A Sim's hair needs this, as its strands write depth. Their depths are
+        // handed out again, the farthest to the first, so they keep that order among other objects' surfaces.
         const auto own = blended.begin() + static_cast<std::ptrdiff_t>(firstBlended);
         std::stable_sort(own, blended.end(), [](const Draw& a, const Draw& b) {
             if (a.layer != b.layer) {
                 return a.layer < b.layer;
             }
-            return a.primitive->alphaSort != b.primitive->alphaSort ? a.primitive->alphaSort < b.primitive->alphaSort : a.depth > b.depth;
+            if (a.primitive->alphaSort != b.primitive->alphaSort) {
+                return a.primitive->alphaSort < b.primitive->alphaSort;
+            }
+            return a.depth != b.depth ? a.depth > b.depth : a.primitive->groupIndex > b.primitive->groupIndex;
         });
         for (auto run = own; run != blended.end();) {
             const auto end = std::find_if(run, blended.end(), [&](const Draw& d) { return d.layer != run->layer; });
@@ -513,6 +524,13 @@ void FramePlan::setLights(const RendererState& s, DrawUniforms& u, const Draw& d
             vu.frame.ambient[k] += s.highlightAmbient_;
         }
     }
+    // A refused object's shape-coloured surfaces get full white ambient. The rest, such as its ground
+    // shadow, draw as they are.
+    if (d.instance->refusedLook && (!d.material || d.material->takesShapeColor)) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            vu.frame.ambient[k] += 1.0f;
+        }
+    }
     vu.frame.ambient[3] = skirt ? 3.0f : 1.0f;
     if (skirt) {
         std::copy(d.instance->skirtScale.begin(), d.instance->skirtScale.end(), vu.frame.thumbnail);
@@ -566,6 +584,19 @@ void FramePlan::setLights(const RendererState& s, DrawUniforms& u, const Draw& d
     }
 }
 
+bool FramePlan::writesDepthFirst(const Draw& d) {
+    const scene::Material* m = d.material;
+    if (!d.instance->shapeColor || (m != nullptr && !m->takesShapeColor)) {
+        return false;
+    }
+    if (d.instance->refusedLook || m == nullptr) {
+        return true;
+    }
+    const bool blendMode = m->alpha == scene::AlphaMode::Opaque || m->alpha == scene::AlphaMode::Blend;
+    const auto named = [&](const char* word) { return m->name.find(word) != std::string::npos; };
+    return blendMode && !named("book") && !named("teddybear") && !named("bed");
+}
+
 std::size_t FramePlan::endOfLayer(std::span<const Draw> blended, std::size_t from, int layer) {
     while (from < blended.size() && blended[from].layer <= layer) {
         ++from;
@@ -588,6 +619,9 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
         for (std::size_t i = 0; i < 3; ++i) {
             fu.color[i] *= lighting->textureLight[i];
         }
+    }
+    if (lighting && m && m->mirror && lighting->glassColor) {
+        std::copy(lighting->glassColor->begin(), lighting->glassColor->end(), fu.color);
     }
     if (d.instance->part == scene::Part::Skirt) {
         fu.neighborLight[3] = 2;
@@ -613,9 +647,10 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     }
     fu.alphaCutoff = !m                                     ? 0.0f
                      : m->alpha == scene::AlphaMode::Mask  ? m->alphaReference
-                     : m->alpha == scene::AlphaMode::Layer ? 10.0f / 255  // as the game's terrain paint
+                     : m->alpha == scene::AlphaMode::Layer ? m->alphaReference
                      : m->alpha == scene::AlphaMode::Add   ? 1.0f / 255   // as the game's particles
                      : m->alpha == scene::AlphaMode::Sum   ? 0.0f         // its alpha plays no part
+                     : m->alpha == scene::AlphaMode::Brighten ? m->alphaReference
                      : m->blendedHair                      ? 60.5f / 255  // the game keeps alpha above 60
                      : blend                               ? 0.01f
                                                            : 0.0f;
@@ -669,6 +704,9 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     fu.pixelLightCount = static_cast<float>(vu.frame.pixelLights[0]);
     fu.normalMapped = normalMap >= 0 ? 1.0f : 0.0f;
     fu.simLighting = m && m->simLighting && lighting && d.instance->part == scene::Part::Object && vu.frame.thumbnail[3] <= 0 ? 1.0f : 0.0f;
+    fu.skinLight[0] = s.softSkinLight_ && fu.simLighting > 0.5f && m->skin != scene::SkinCover::None ? 1.0f : 0.0f;
+    fu.skinLight[1] = m && m->skin == scene::SkinCover::ByAlpha ? 1.0f : 0.0f;
+    fu.skinLight[2] = d.instance->alienSkin ? 1.0f : 0.0f;
     for (int k = 0; k < static_cast<int>(vu.frame.pixelLights[0]); ++k) {
         const auto& lightColor = vu.frame.lightColors[static_cast<int>(vu.frame.pixelLights[k + 1])];
         std::copy(lightColor, lightColor + 4, fu.pixelLightColors[k]);
@@ -722,7 +760,22 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     fu.underwaterShade[2] =
         d.instance && (d.instance->part == scene::Part::Skirt || d.instance->skirtSand != 0 || d.instance->name == "terrain") ? 1.0f : 0.0f;
     TextureRef detail{TextureRef::Kind::White, 0};
-    if (m && m->terrain) {
+    // A highlighted tile takes its selection texture where terrain takes its detail texture.
+    bool highlighted = false;
+    if (const auto& h = s.tileHighlight_; h && d.instance && h->image >= 0 && q.hasImage(h->image)) {
+        const bool floor = h->kind == TileHighlight::Kind::Floor && d.instance->part == scene::Part::Floor && d.instance->level == h->level &&
+                           d.instance->underside == scene::Underside::None;
+        const bool wall = h->kind == TileHighlight::Kind::Wall && static_cast<std::size_t>(d.instance - s.instances_.data()) == h->instance;
+        if (floor || wall) {
+            highlighted = true;
+            detail = {TextureRef::Kind::Image, h->image};
+            fu.highlight[0] = floor ? 1.0f : 2.0f;
+            fu.highlight[1] = h->grey;
+            std::copy(h->toTile.begin(), h->toTile.begin() + 4, fu.highlightToTile[0]);
+            std::copy(h->toTile.begin() + 4, h->toTile.end(), fu.highlightToTile[1]);
+        }
+    }
+    if (m && m->terrain && !highlighted) {
         fu.terrainTexture[0] = 1;
         if (m->detail >= 0 && q.hasImage(m->detail)) {
             detail = {TextureRef::Kind::Image, m->detail};
@@ -737,7 +790,7 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
                    {lightMapFrom ? *lightMapFrom : lightMap, SamplerKind::Clamped},
                    {cube, SamplerKind::Clamped},
                    {mask, SamplerKind::Clamped},
-                   {detail, SamplerKind::Repeat}}};
+                   {detail, highlighted ? SamplerKind::Clamped : SamplerKind::Repeat}}};
 }
 
 std::vector<std::vector<Draw>> FramePlan::shadowCasters(const RendererState& s, const ResourceQuery& q) {

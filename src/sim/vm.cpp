@@ -37,9 +37,9 @@ std::optional<Execution::NamedCall> Execution::namedTree(const bhav::Instruction
             throw Stop{Outcome::Error, "you sent me a crappy GUID, please fix it", hex(guid, 8)};
         }
         treeGroup = type->group;
-        frameStackObject = world().find(stackObject()) != nullptr ? stackObject() : me().id;
+        frameStackObject = world().findIncludingRemoved(stackObject()) != nullptr ? stackObject() : me().id;
     } else {
-        treeGroup = stack().group;
+        treeGroup = stackData().group;
     }
     // The names: the global table, the code owner's semi-global one (flag 0x02) or the code owner's own.
     const std::uint32_t tableGroup = (flags & 0x01) ? kGlobalGroup
@@ -82,8 +82,8 @@ std::optional<Execution::NamedCall> Execution::namedTree(const bhav::Instruction
     } else {
         // Without either flag the called tree's params are the temps of the object it runs on, my
         // running temps when that is me.
-        const bool onOther = mode == kRunInStackObjectsStack && &stack() != &me();
-        const auto& temps = onOther ? stack().thread.temps : thread_.temps;
+        const bool onOther = mode == kRunInStackObjectsStack && &stackData() != &me();
+        const auto& temps = onOther ? stackData().thread.temps : thread_.temps;
         call.args.assign(temps.begin(), temps.end());
     }
     if (mode == kRunInMyStack || mode == kRunInStackObjectsStack) {
@@ -299,6 +299,7 @@ RunResult Vm::runEvent(SimObject& me, std::uint32_t codeOwner, std::uint16_t tre
     event.temps = me.thread.temps;
     event.stackObjectId = stackObject;
     event.codeGroup = codeOwner;
+    const OwnStepCount own(stepsUsed_);
     RunResult r = execute(event, codeOwner, &me, &tree, args);
     if (!keepTemps) {
         me.thread.temps = event.temps;
@@ -374,7 +375,13 @@ void Vm::startCreated(SimObject& created, const ObjectType& type) {
         const auto* functions = code_.objectFunctions(type);
         if (functions != nullptr && kInit < functions->size() && (*functions)[kInit].action != 0) {
             const OwnStepCount own(stepsUsed_);
-            note(runOnce(created, type.group, (*functions)[kInit].action));
+            // Init runs to its end at once. One that waits is the new object's own error (the game's
+            // 0x451), which it shows or is reset for on its next turn.
+            const RunResult init = runOnce(created, type.group, (*functions)[kInit].action);
+            if (init.outcome == Outcome::Sleeping && !created.failedRun) {
+                created.failedRun = kCheckTreeBlocked;
+            }
+            note(init);
         }
         finishSingleTileReset(created, type);
     }
@@ -471,7 +478,7 @@ void Vm::tellSimsObjectGoes(std::int16_t object) {
     }
 }
 
-SimObject* Vm::create(std::uint32_t guid) {
+SimObject* Vm::create(std::uint32_t guid, bool inNoRoom) {
     const ObjectType* type = code_.objectType(guid);
     if (type == nullptr || world_ == nullptr) {
         return nullptr;
@@ -479,8 +486,26 @@ SimObject* Vm::create(std::uint32_t guid) {
     SimObject& created = world_->create(type->group, type->definition, containerSlotsOf(code_, *type));
     created.data[kTargetSlotCountField] = targetSlotCount(*type);
     created.data[kSemiAttributeCountField] = semiAttributeCount(code_, *type);
+    if (inNoRoom) {
+        created.data[kRoomDataField] = -1;
+    }
+    vm_detail::stampBirth(created, globals);
     startCreated(created, *type);
+    vm_detail::giveValue(created);
     return &created;
+}
+
+SimObject* Vm::createMultiTile(std::uint32_t guid) {
+    const ObjectType* master = code_.objectType(guid);
+    if (master == nullptr || world_ == nullptr) {
+        return nullptr;
+    }
+    const std::vector<SimObject*> parts = vm_detail::makeParts(*world_, code_, *master, globals);
+    if (parts.empty()) {
+        return nullptr;
+    }
+    startCreatedParts(parts);
+    return parts.front();
 }
 
 RunResult Vm::checkFromTree(SimObject& who, std::uint32_t codeOwner, std::uint16_t tree, std::int16_t stackObject,
@@ -723,10 +748,10 @@ bool Vm::RunState::followBranch(bool branch) {
         const bool returned = target == bhav::kTargetTrue || frames_.back().callerContinuesTrue;
         const bool callerReruns = frames_.back().callerReruns;
         const bool callerIdlesAgain = frames_.back().callerIdlesAgain;
+        if (frames_.back().inUseList && vm_.world_ != nullptr) {
+            vm_.world_->releaseUse(frames_.back());
+        }
         if (frames_.back().runsInteraction && me_ != nullptr) {
-            if (vm_.world_ != nullptr) {
-                vm_.world_->releaseUse(frames_.back());
-            }
             const std::uint32_t ended = frames_.back().interactionId;
             if (me_->runningSub && me_->runningSub->id == ended) {
                 // The running pair names the interaction again.
@@ -792,11 +817,12 @@ bool Vm::RunState::followBranch(bool branch) {
 // the stack object on its temps with itself as stack object (mode 1), and its result is the
 // instruction's. A tree that waits, or fails, leaves the object it ran as to be reset (game error
 // 0x451 for waiting) and is false here. What the engine can't run yet stops the caller as before.
+// A stack object removed this tick still runs it, as the game finds objects waiting to be deleted.
 bool Vm::RunState::runAtOnce(const Execution::NamedCall& call) {
     SimObject* target = me_;
     ThreadState* owner = &thread_;
     if (call.onStackObject) {
-        target = vm_.world_ ? vm_.world_->find(*call.stackObject) : nullptr;
+        target = vm_.world_ ? vm_.world_->findIncludingRemoved(*call.stackObject) : nullptr;
         if (target == nullptr) {
             throw Stop{Outcome::Error, "stack object does not exist", std::to_string(*call.stackObject)};
         }
@@ -842,7 +868,7 @@ bool Vm::RunState::runAtOnce(const Execution::NamedCall& call) {
     case Outcome::MissingCode:
         throw Stop{r.outcome, r.reason, r.detail};
     default:
-        target->failedRun = r.outcome == Outcome::Sleeping ? "a tree run on it waited" : r.reason;
+        target->failedRun = r.outcome == Outcome::Sleeping ? kCheckTreeBlocked : r.reason;
         return false;
     }
 }
@@ -967,6 +993,13 @@ Vm::RunState::Next Vm::RunState::runTreeByName(const bhav::Instruction& in, Fram
     if (call->stackObject) {
         frames_.back().stackObjectId = *call->stackObject;
     }
+    // The pushed tree runs on its stack object: the object it was taken from, or for a type's tree
+    // the stack object or me. A Sim then has that object in use, as for an interaction.
+    frames_.back().runningOnId = frames_.back().stackObjectId;
+    if (me_ != nullptr && me_->isPerson() && vm_.world_ != nullptr) {
+        frames_.back().inUseList = true;
+        vm_.world_->countUse(frames_.back());
+    }
     return Next::Continue;
 }
 
@@ -981,6 +1014,7 @@ Vm::RunState::Next Vm::RunState::gosubFoundAction(const bhav::Instruction& in) {
     frames_.back().stackObjectId = *call->stackObject;
     frames_.back().runningOnId = *call->runningOn;
     frames_.back().runsInteraction = true;
+    frames_.back().inUseList = true;
     vm_.world_->countUse(frames_.back());
     noteCurrentInteraction(*me_, me_->data[kTreeTableEntryField], *call->stackObject);
     notePriority(*me_, &*call->interaction);
@@ -1001,6 +1035,13 @@ Vm::RunState::Next Vm::RunState::runFunctionalTree(const bhav::Instruction& in, 
     pushCall(*call);
     noteRunStarted();
     frames_.back().stackObjectId = *call->stackObject;
+    // The tree runs on the object it belongs to. A Sim then has that object in use, as for an
+    // interaction.
+    frames_.back().runningOnId = *call->stackObject;
+    if (me_ != nullptr && me_->isPerson() && vm_.world_ != nullptr) {
+        frames_.back().inUseList = true;
+        vm_.world_->countUse(frames_.back());
+    }
     return Next::Continue;
 }
 
@@ -1043,6 +1084,7 @@ Vm::RunState::Next Vm::RunState::idleForInput(const bhav::Instruction& in, Frame
         }
         frames_.back().interactionId = started.id;
         frames_.back().runsInteraction = true;
+        frames_.back().inUseList = true;
         vm_.world_->countUse(frames_.back());
     }
     if (idle.sub) {
@@ -1200,10 +1242,15 @@ RunResult Vm::execute(ThreadState& thread, std::uint32_t objectGroup, SimObject*
         result.instance = frames.back().instance;
         result.pc = frames.back().pc;
     }
-    if (result.outcome == Outcome::DepthLimit) {
+    if (result.outcome == Outcome::DepthLimit || result.outcome == Outcome::StepLimit) {
         result.calls = callChain(frames);
     }
     if (result.outcome != Outcome::Sleeping) {
+        for (auto f = frames.rbegin(); f != frames.rend(); ++f) {
+            if (f->inUseList && std::ranges::find(result.inUse, f->runningOnId) == result.inUse.end()) {
+                result.inUse.push_back(f->runningOnId);
+            }
+        }
         if (world_ != nullptr) {
             world_->releaseUses(frames);
         }

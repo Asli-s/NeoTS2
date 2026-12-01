@@ -1,5 +1,13 @@
 // Lua scripts and what they reach: inventory, data tables, the object manager.
 #include "test_support.hpp"
+#include "content/resource_index.hpp"
+#include "formats/dbpf_writer.hpp"
+#include "sim/index_code_source.hpp"
+#include "sim/lot_simulation.hpp"
+#include "sim/room_access.hpp"
+
+#include <fstream>
+#include <random>
 
 namespace {
 
@@ -72,7 +80,8 @@ void scriptsMultiplyTheTestedAdvertisements() {
     line.motives[0].resize(8, {10, 30, 0});
     Vm vm(code, {}, &world);
     std::vector<ts2::sim::OfferedAction> offered;
-    CHECK(scriptRaisesError(world, [&] { return vm.run(sim, kObjectGroup, 0x1000); }));
+    // Before any line is tested it works on an empty line, which has no values to multiply.
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
     CHECK(vm.runCheck(sim, kObjectGroup, 0x1000, fridge.id, {}, line, offered).outcome == Outcome::True);
     CHECK(vm.testedLine() && vm.testedLine()->motives[0][7].min == 20 && vm.testedLine()->motives[0][6].min == 10);
     CHECK(line.motives[0][7].min == 10);
@@ -407,6 +416,8 @@ void objectScriptsReadAndWriteValues() {
         SetPersonMotive(GetRunningObjectId(), 2, 42.9)
         SetTemp(3, GetPersonMotive(GetRunningObjectId(), 2))
         SetTemp(4, GetObjectDefinitionField(FridgeGuid, 0))
+        SetObjectDefinitionField(FridgeGuid, 18, 250)  -- the price, for the type and its objects
+        SetObjectDefinitionField(FridgeGuid, 150, 1)   -- no such field: nothing, and no error
         SetNeighborPersonData(8, 3, GetNeighborPersonData(8, 3) + 1)
         SetTemp(6, GetNeighborData(8, 0) * 10 + GetNeighborData(8, 2))
         SetTemp(7, GetNeighborData(8, -1) + 5)  -- a negative field has no value, not an error
@@ -421,14 +432,15 @@ void objectScriptsReadAndWriteValues() {
            compileScript("BadArray", "GetObjectArrayCopy(GetStackObjectId(), 1)"),
            compileScript("Running", "SetTemp(0, GetRunningObjectId() * 10 + GetRunningOnObjectId())"),
            compileScript("BadNeighborData", "GetNeighborData(8, 11)"),
-           compileScript("BadMessage", "nMessaging.PostMessage(3, \"a\", \"b\")")});
+           compileScript("BadMessage", "nMessaging.PostMessage(3, \"a\", \"b\")"),
+           compileScript("BadDefinition", "SetObjectDefinitionField(5, 0, 1)")});
     CHECK(runtime->problems.empty());
 
     MemoryCodeSource code;
     auto fridgeType = typed(kFridgeGuid);
     fridgeType.name = "Fridge";
     code.addObjectType(kObjectGroup, fridgeType);
-    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Values", "BadAttribute", "BadMotive", "BadArray", "Running", "BadNeighborData", "BadMessage"});
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Values", "BadAttribute", "BadMotive", "BadArray", "Running", "BadNeighborData", "BadMessage", "BadDefinition"});
     Instruction in;
     in.opcode = 0x007E;
     in.operands[4] = 0x01;
@@ -436,7 +448,7 @@ void objectScriptsReadAndWriteValues() {
     in.falseTarget = F;
     in.operands[0] = 0x30;
     in.operands[1] = 0x01;
-    for (std::uint8_t i = 1; i <= 7; ++i) {
+    for (std::uint8_t i = 1; i <= 8; ++i) {
         in.operands[2] = i;
         code.add(kObjectGroup, static_cast<std::uint16_t>(0x0FFF + i), bhav({in}));
     }
@@ -470,7 +482,11 @@ void objectScriptsReadAndWriteValues() {
     CHECK(fridge.attributes[3] == 15 && fridge.semiAttributes[1] == 9);
     CHECK((*world.neighborPersonData(8))[3] == 7);
     CHECK(vm.globals[5] == 77);
-    for (const std::uint16_t tree : std::array<std::uint16_t, 5>{0x1001, 0x1002, 0x1003, 0x1005, 0x1006}) {
+    CHECK(code.objectType(kFridgeGuid)->definition.field(18) == 250 && fridge.definition.field(18) == 250);
+    // Both changes are kept, in order, for other copies of the definitions to follow.
+    const auto& changes = world.definitionFieldChanges();
+    CHECK(changes.size() == 2 && changes[0].guid == kFridgeGuid && changes[0].field == 18 && changes[0].value == 250);
+    for (const std::uint16_t tree : std::array<std::uint16_t, 6>{0x1001, 0x1002, 0x1003, 0x1005, 0x1006, 0x1007}) {
         CHECK(scriptRaisesError(world, [&] { return vm.run(sim, kObjectGroup, tree); }));
     }
     // The fridge running its own code runs on itself.
@@ -573,11 +589,14 @@ std::vector<Instruction> chained(std::vector<Instruction> instructions) {
     return instructions;
 }
 
-// Manage Inventory 0x10 puts the stack object away: a visible token of its type with a new archive
-// id each time. No stack object is false.
+// Manage Inventory 0x10 puts the stack object away: a token of its type with the operand's flags
+// value and a new archive id each time. No stack object is false. A token put away with flags 0,
+// as the lot transition's vehicle token is, is found again by a search for flags 0.
 void manageInventoryPutsTheStackObjectAway() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({manageInventory(0x13, 0x10, 0x0C, 0, 0, 0, 0)}));
+    code.add(kObjectGroup, 0x1001, bhav(chained({manageInventory(0x03, 0x10, 0x0C, 0, 0, 0, 0),
+                                                 manageInventory(0x03, 0x03, 0x0C, owner::kTemp, 0, 0, 0)})));
     auto record = std::make_shared<ts2::ngbh::Neighborhood>();
     record->neighbors[8];
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
@@ -594,6 +613,40 @@ void manageInventoryPutsTheStackObjectAway() {
     const auto& tokens = world.inventory(ts2::sim::InventoryKind::Neighbor, 8)->singular;
     CHECK(tokens.size() == 2 && tokens[0]->guid == kFridgeGuid && tokens[0]->flags == 1);
     CHECK(tokens[0]->value2 != 0 && tokens[1]->value2 != tokens[0]->value2);
+
+    sim.thread.temps[0] = 0;
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True);
+    CHECK(tokens.size() == 3 && tokens[2]->flags == 0 && sim.thread.temps[0] == 3);
+}
+
+// Manage Inventory 0x11 takes the object of the token at the index out and makes it the stack
+// object: a token without an object archive gives a new object of its type. A type that isn't
+// known and an index past the tokens are false.
+void manageInventoryTakesAnObjectOut() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({manageInventory(0x13, 0x11, 0x0C, owner::kTemp, 0, 0, 0)}));
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    auto record = std::make_shared<ts2::ngbh::Neighborhood>();
+    record->neighbors[8];
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->record = record;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    auto& sim = world.create(kSimGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& tokens = world.inventory(ts2::sim::InventoryKind::Neighbor, 8)->singular;
+    tokens.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{kFridgeGuid, 1, 0, 0, 0, {}}));
+    tokens.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{0x0BADBEEF, 1, 0, 0, 0, {}}));
+    Vm vm(code, {}, &world);
+    const std::size_t before = world.size();
+    sim.thread.temps[0] = 1;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+    CHECK(world.size() == before + 1 && tokens.size() == 2);
+    const auto* made = world.find(sim.thread.stackObjectId);
+    CHECK(made != nullptr && made->definition.guid() == kFridgeGuid);
+    sim.thread.temps[0] = 2;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False);
+    sim.thread.temps[0] = 3;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False);
 }
 
 // Manage Inventory works on the saved inventories: singular tokens by GUID (0: the stack object's)
@@ -621,7 +674,8 @@ void manageInventoryChangesTokens() {
         manageInventory(kNeighborCounted, 6, 5, owner::kTemp, 4, owner::kTemp, 3),
         manageInventory(kNeighborCounted, 9, 5, owner::kTemp, 5, owner::kTemp, 6),
     })));
-    // a missing token is false. A neighbor without an inventory gets an empty one, a lot without one has none
+    // A missing token is false. A neighbor without an inventory gets an empty one, and so does a lot
+    // the neighborhood places. Any other lot has none.
     Instruction missing = manageInventory(kNeighborVisible, 4, 0x0C, owner::kLiteral, 9, owner::kLiteral, 1);
     Instruction otherNeighbor = manageInventory(kNeighborVisible, 10, 0x0C, 0, 0, owner::kTemp, 2);
     otherNeighbor.operands[2] = 9;
@@ -630,6 +684,9 @@ void manageInventoryChangesTokens() {
     Instruction otherLot = otherNeighbor;
     otherLot.operands[0] = 0x11;  // lot inventory
     code.add(kObjectGroup, 0x1005, bhav({otherLot}));
+    Instruction placedLot = otherLot;
+    placedLot.operands[2] = 12;
+    code.add(kObjectGroup, 0x1006, bhav({placedLot}));
     // finding again from the last position goes on past it
     code.add(kObjectGroup, 0x1004, bhav({manageInventory(kNeighborVisible, 3, 0x0C, owner::kTemp, 0, 0, 0)}));
 
@@ -639,6 +696,7 @@ void manageInventoryChangesTokens() {
     record->neighbors[8].singular = {saved};
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
     hood->record = record;
+    hood->lotNeighborhoods = {{12, 1}};
     ts2::sim::World world;
     world.setNeighborhood(hood);
     auto& sim = world.create(kSimGroup, typed(0x51515151, ts2::sim::kPersonType));
@@ -662,6 +720,9 @@ void manageInventoryChangesTokens() {
     CHECK(vm.run(sim, kObjectGroup, 0x1003).outcome == Outcome::True && t[2] == 0);
     CHECK(world.inventory(ts2::sim::InventoryKind::Neighbor, 9) != nullptr);
     CHECK(vm.run(sim, kObjectGroup, 0x1005).outcome == Outcome::Error);
+    sim.thread.temps[2] = 7;
+    CHECK(vm.run(sim, kObjectGroup, 0x1006).outcome == Outcome::True && t[2] == 0);
+    CHECK(world.inventory(ts2::sim::InventoryKind::Lot, 12) != nullptr);
     sim.thread.temps[0] = 2;
     CHECK(vm.run(sim, kObjectGroup, 0x1004).outcome == Outcome::False);
 }
@@ -894,8 +955,8 @@ void neighborhoodLoadDropsNeighborsWithoutASim() {
 }
 
 // NeighborhoodManager answers from the Neighborhoods folder's neighborhoods: validity, type names,
-// the current neighborhood's type, the season of a quadrant (-1 for an unknown neighborhood) and
-// how many of the current neighborhood's sub-neighborhoods have a type.
+// the current neighborhood's type, the season of a quadrant (-1 for an unknown neighborhood), how
+// many of the current neighborhood's sub-neighborhoods have a type, and the ids of them all.
 void neighborhoodManagerReadsNeighborhoods() {
     auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
     runtime->load({}, {compileScript("Hoods", R"(
@@ -911,7 +972,11 @@ void neighborhoodManagerReadsNeighborhoods() {
         SetScriptReturnValue(nm:isValidNeighborhood(2) and not nm:isValidNeighborhood(99) and
             nm:getNeighborhoodType(27) == "university" and nm:getNeighborhoodType(99) == "unknown" and
             nm:getCurrentNeighborhoodType() == "primary")
-    )"), compileScript("BadQuadrant", "NeighborhoodManager.new():getSeasonOfQuadrant(2, 4)")});
+    )"), compileScript("BadQuadrant", "NeighborhoodManager.new():getSeasonOfQuadrant(2, 4)"),
+          compileScript("Ids", R"(
+        local ids = NeighborhoodManager.new():getNeighborhoodIds()
+        SetScriptReturnValue(table.getn(ids) == 4 and ids[1] == 2 and ids[2] == 12 and ids[3] == 13 and ids[4] == 27)
+    )")});
     CHECK(runtime->problems.empty());
     ts2::content::Neighborhood loaded;
     loaded.identity = ts2::nhoodid::NeighborhoodId{};
@@ -935,7 +1000,7 @@ void neighborhoodManagerReadsNeighborhoods() {
     elsewhere.prefix = "N001";
     ts2::sim::World world;
     MemoryCodeSource noCode;
-    world.setNeighborhood(ts2::sim::savedNeighborhood(loaded, noCode, {{27, university}, {12, suburb}, {13, otherSuburb}, {9, elsewhere}}));
+    world.setNeighborhood(ts2::sim::savedNeighborhood(loaded, noCode, {university, suburb, otherSuburb, elsewhere}));
     std::array<std::int16_t, 8> temps{};
     ts2::sim::ScriptCall call;
     call.world = &world;
@@ -947,6 +1012,11 @@ void neighborhoodManagerReadsNeighborhoods() {
     ts2::sim::ScriptCall bad;
     bad.world = &world;
     CHECK(!runtime->run("BadQuadrant", bad) && !bad.unsupported.empty());
+    // The ids: the main neighborhood first (here added after the others, so it takes the head and
+    // the first sub-neighborhood goes last), then the rest of its prefix in their order.
+    ts2::sim::ScriptCall ids;
+    ids.world = &world;
+    CHECK(runtime->run("Ids", ids) && ids.returnValue);
 }
 
 // A module replacing the globals' metatable can't make the runtime's own lookups raise errors
@@ -1320,6 +1390,161 @@ void cachedNeighborScriptsReadTheNeighbor() {
     CHECK(object.thread.temps[0] == 77 && object.thread.temps[1] == 0);
     CHECK(object.thread.temps[2] == 471 && object.thread.temps[3] == 10);
     CHECK((*world.neighborPersonData(8))[5] == 77);
+}
+
+// CachedNeighbor:getFullName gives the first name, a space and the surname, or the one of them a
+// neighbor has. A surname taken while playing replaces the character's. A neighbor whose character
+// is missing has an empty name.
+void cachedNeighborFullNameJoinsTheNames() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Names", R"(
+        local ok = CachedNeighbor.new(8):getFullName() == "Mors Ravenwood"
+        ok = ok and CachedNeighbor.new(9):getFullName() == "Rex"
+        ok = ok and CachedNeighbor.new(10):getFullName() == "Bella Goth"
+        ok = ok and CachedNeighbor.new(11):getFullName() == ""
+        SetScriptReturnValue(ok)
+    )")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Names"});
+    const std::array<std::pair<std::uint32_t, std::vector<std::string>>, 3> characters{{
+        {0x7F000208, {"Mors", "", "Ravenwood"}}, {0x7F000209, {"Rex", "", ""}}, {0x7F00020A, {"Bella", "", "Pleasant"}}}};
+    for (std::uint32_t i = 0; i < characters.size(); ++i) {
+        code.addObjectType(characters[i].first, typed(0x0D000008 + i, ts2::sim::kPersonType));
+        code.addCatalogStrings(characters[i].first, 0, characters[i].second);
+    }
+    code.add(kObjectGroup, 0x1000, bhav({luaScriptCall(1)}));
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {8, 9, 10, 11};
+    for (const std::int16_t id : {std::int16_t{8}, std::int16_t{9}, std::int16_t{10}, std::int16_t{11}}) {
+        hood->neighbors[id].guid = 0x0D000000u + static_cast<std::uint32_t>(id);
+        hood->neighbors[id].personData.assign(231, 0);
+    }
+    world.setNeighborhood(hood);
+    world.setNeighborSurname(10, "Goth");
+    auto& object = world.create(kObjectGroup, typed(kFridgeGuid));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::True);
+}
+
+// GetString and GetStringBySelector read a line (from 1) of a string table in a group, named
+// directly or by an object type's GUID. A missing line is an empty string. An unknown GUID stops
+// the script.
+void getStringReadsAStringTableLine() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Strings", R"(
+        local guid = 2448406415
+        local ok = GetStringBySelector(512, 2, guid) == "%s's Cauldron"
+        ok = ok and GetStringBySelector(512, 0, guid) == "" and GetStringBySelector(512, 3, guid) == ""
+        ok = ok and GetString(512, 1, 2130707712) == "%s's Broom"
+        SetScriptReturnValue(ok)
+    )"), compileScript("BadGuid", "GetStringBySelector(512, 1, 7)")});
+    CHECK(runtime->problems.empty());
+    constexpr std::uint32_t kWitchGroup = 0x7F000500;
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Strings", "BadGuid"});
+    code.addObjectType(kWitchGroup, typed(0x91EFB78F));
+    code.addStrings(kWitchGroup, 0x200, {"%s's Broom", "%s's Cauldron"});
+    code.add(kObjectGroup, 0x1000, bhav({luaScriptCall(1)}));
+    code.add(kObjectGroup, 0x1001, bhav({luaScriptCall(2)}));
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    auto& object = world.create(kObjectGroup, typed(kFridgeGuid));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::True);
+    CHECK(vm.run(object, 0x1001).outcome != Outcome::True);
+}
+
+// ObjectManager:getObjectDefinitionGUIDs gives the list of definitions as a table from 1, each GUID
+// an unsigned number.
+void objectDefinitionGuidsAreATableFromOne() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Definitions", R"(
+        local t = ObjectManager.new():getObjectDefinitionGUIDs()
+        SetScriptReturnValue(table.getn(t) == 2 and t[1] == 2448406415 and t[2] == 305419896)
+    )")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Definitions"});
+    code.definitionGuids = {0x91EFB78F, 0x12345678};
+    code.add(kObjectGroup, 0x1000, bhav({luaScriptCall(1)}));
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    auto& object = world.create(kObjectGroup, typed(kFridgeGuid));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::True);
+}
+
+// The game's list of definitions holds only those of some packages (the newest snapshot, stuff packs,
+// bundles). A type read only from another package is still a type but isn't in the list.
+void definitionListKeepsTheListedPackages() {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / ("neots2-definition-list-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(root);
+    const auto definition = [](std::uint32_t guid) {
+        std::vector<std::uint8_t> bytes(64 + 2 * 0x48, 0);
+        const auto set = [&](std::size_t field, std::uint16_t v) {
+            bytes[64 + 2 * field] = static_cast<std::uint8_t>(v);
+            bytes[64 + 2 * field + 1] = static_cast<std::uint8_t>(v >> 8);
+        };
+        set(ts2::objd::field::kType, 4);
+        set(ts2::objd::field::kGuid1, static_cast<std::uint16_t>(guid));
+        set(ts2::objd::field::kGuid2, static_cast<std::uint16_t>(guid >> 16));
+        return bytes;
+    };
+    const auto write = [&](const char* name, std::uint32_t group, std::vector<std::uint32_t> guids) {
+        std::ofstream out(root / name, std::ios::binary);
+        ts2::dbpf::PackageWriter writer(out);
+        for (const std::uint32_t guid : guids) {
+            writer.add({ts2::types::kObjectDefinition, group++, 0x80, 0}, definition(guid), false, 0);
+        }
+        writer.finish(0);
+    };
+    write("older.package", 0x7F000300, {0x11111111, 0x22222222});
+    write("newer.package", 0x7F000400, {0x33333333, 0x22222222});
+    {
+        ts2::content::ResourceIndex index;
+        CHECK(index.addPackage(root / "older.package") && index.addPackage(root / "newer.package"));
+        ts2::sim::IndexCodeSource code(index);
+        CHECK(code.objectDefinitionGuids().size() == 3);
+        code.setDefinitionPackages([](std::size_t package) { return package == 1; });
+        const auto listed = code.objectDefinitionGuids();
+        CHECK(listed.size() == 2 && std::ranges::find(listed, 0x11111111u) == listed.end());
+        CHECK(std::ranges::find(listed, 0x22222222u) != listed.end() && std::ranges::find(listed, 0x33333333u) != listed.end());
+        CHECK(code.objectType(0x11111111) != nullptr);
+    }
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+}
+
+// The definition list keeps the install's newest objects.package and its other packages, and
+// Downloads outside a Characters folder. A Downloads name with no form in the system code page
+// must not stop the lot from loading.
+void definitionPackagesTakeAnyFileName() {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / ("neots2-definition-packages-" + std::to_string(std::random_device{}()));
+    const std::filesystem::path install = root / "install";
+    const std::filesystem::path downloads = root / "Downloads";
+    std::filesystem::create_directories(install / "old");
+    std::filesystem::create_directories(install / "new");
+    std::filesystem::create_directories(downloads);
+    std::filesystem::create_directories(root / "Characters");
+    const std::filesystem::path files[] = {
+        install / "old" / "Objects.package", install / "new" / "objects.package", install / "new" / "bundle.package",
+        downloads / std::filesystem::path(u8"\u4E2D\u6587.package"), root / "Characters" / "N001_User00001.package"};
+    ts2::content::ResourceIndex index;
+    for (const auto& file : files) {
+        {
+            std::ofstream out(file, std::ios::binary);
+            ts2::dbpf::PackageWriter writer(out);
+            writer.finish(0);
+        }
+        CHECK(index.addPackage(file));
+    }
+    const auto listed = ts2::sim::definitionPackages(index, install);
+    CHECK(!listed(0) && listed(1) && listed(2) && listed(3) && !listed(4));
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
 }
 
 // Neighborhood:isApartmentDoor is false off apartment lots. On one (type 8 or 9) it is true for an
@@ -1732,6 +1957,146 @@ void neighborRelationshipsReadAsSaved() {
     CHECK(!runtime->run("Missing", missing) && missing.errorCode == 0x37);
 }
 
+// SetNeighborRelationship sets a variable as a 16-bit number, adding missing ones as 0 first. A
+// negative index sets nothing, and a missing neighbor is error 0x37.
+void neighborRelationshipsAreSet() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Set", R"(
+        SetNeighborRelationship(1, 9, 1, 70000)
+        SetNeighborRelationship(9, 1, 2, -3)
+        SetNeighborRelationship(9, 1, -1, 5)
+        SetScriptReturnValue(true)
+    )"), compileScript("Missing", "SetNeighborRelationship(1, 77, 0, 1)")});
+    CHECK(runtime->problems.empty());
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {1, 9};
+    hood->relationships[{std::int16_t{1}, std::int16_t{9}}] = {10, 20, 30};
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    std::array<std::int16_t, 8> temps{};
+    ts2::sim::ScriptCall call;
+    call.world = &world;
+    call.temps = &temps;
+    CHECK(runtime->run("Set", call));
+    CHECK((world.neighborRelationship(1, 9) == std::vector<std::int32_t>{10, 4464, 30}));
+    CHECK((world.neighborRelationship(9, 1) == std::vector<std::int32_t>{0, 0, -3}));
+    ts2::sim::ScriptCall missing;
+    missing.world = &world;
+    CHECK(!runtime->run("Missing", missing) && missing.errorCode == 0x37);
+}
+
+// The room graph joins the rooms on the two sides of a wall a Sim may walk over (a walk-over fence)
+// both ways. A room the room map lacks reaches nothing, and the start is always reached.
+void roomGraphJoinsRoomsOverWalkOverFences() {
+    const auto g = squareRoom(false);
+    ts2::sim::World world;
+    world.setRooms(ts2::sim::RoomMap(g));
+    MemoryCodeSource code;
+    const auto none = [](const ts2::sim::RoomLink&) { return false; };
+    const auto walled = ts2::sim::roomGraph(world, code, {});
+    CHECK((ts2::sim::reachableRooms(walled, world, 5, none) == std::set<std::int16_t>{5}));
+    const std::vector<ts2::sim::WallPiece> fence{{g.points[0], g.points[1], 0x12345678}};
+    const auto fenced = ts2::sim::roomGraph(world, code, fence);
+    CHECK((ts2::sim::reachableRooms(fenced, world, 5, none) == std::set<std::int16_t>{0, 5}));
+    CHECK((ts2::sim::reachableRooms(fenced, world, 0, none) == std::set<std::int16_t>{0, 5}));
+    CHECK(ts2::sim::reachableRooms(fenced, world, 9, none).empty());
+    CHECK(ts2::sim::reachableRooms(fenced, world, -1, none).empty());
+}
+
+// A portal is open without its check when bits 0x04 and 0x08 of its owner's object data 0x16 are
+// clear. Otherwise the check decides. Ways go one way unless the graph has them both ways.
+void reachableRoomsOpenPortalsByTheirFlags() {
+    ts2::sim::World world;
+    auto& open = world.create(kObjectGroup, definition("Open door", 0));
+    auto& checked = world.create(kObjectGroup, definition("Checked door", 0));
+    auto& shut = world.create(kObjectGroup, definition("Shut door", 0));
+    checked.data[0x16] = 0x04;
+    shut.data[0x16] = 0x08;
+    ts2::sim::RoomGraph graph;
+    for (const std::int32_t room : {1, 2, 3, 4, 5}) {
+        graph.links[room];
+    }
+    graph.links[1].push_back({1, 2, 0, {}, {}});
+    graph.links[2].push_back({2, 3, open.id, {}, {}});
+    graph.links[3].push_back({3, 4, checked.id, {}, {}});
+    graph.links[4].push_back({4, 5, shut.id, {}, {}});
+    std::vector<std::int16_t> asked;
+    const auto check = [&](const ts2::sim::RoomLink& link) {
+        asked.push_back(link.owner);
+        return link.owner == checked.id;
+    };
+    CHECK((ts2::sim::reachableRooms(graph, world, 1, check) == std::set<std::int16_t>{1, 2, 3, 4}));
+    CHECK((asked == std::vector<std::int16_t>{checked.id, shut.id}));
+    CHECK((ts2::sim::reachableRooms(graph, world, 3, check) == std::set<std::int16_t>{3, 4}));
+}
+
+// A portal links the rooms at its ends in each way one of its slots names the other. A multi-tile
+// stair named one way links only that way, a modular stair's top part (OBJD type 12) both ways.
+void roomGraphLinksPortalsAsTheirSlotsNameThem() {
+    constexpr std::uint32_t kStairGuid = 0x5717A125, kModularGuid = 0x5717A126;
+    MemoryCodeSource code;
+    auto stair = typed(kStairGuid, 10);
+    stair.fields[ts2::objd::field::kMultiTileMasterId] = 7;
+    auto modular = typed(kModularGuid, 12);
+    modular.fields[ts2::objd::field::kMultiTileMasterId] = 8;
+    code.addObjectType(kObjectGroup, stair);
+    code.addObjectType(kObjectGroup, modular);
+    ts2::sim::World world;
+    world.setRooms(ts2::sim::RoomMap(squareRoom(false)));
+    auto& lead = world.create(kObjectGroup, stair);
+    auto& top = world.create(kObjectGroup, modular);
+    lead.data[0x1D] = 5;
+    top.data[0x1D] = 5;
+    const auto portal = [](std::int16_t owner, bool forward, bool backward) {
+        ts2::sim::StairPortal p;
+        p.owner = owner;
+        p.from = {2.0f, 2.0f, 1, owner, 0, std::nullopt};  // inside the square, room 5
+        p.to = {5.5f, 5.5f, 1, owner, 1, std::nullopt};    // the yard, room 0
+        p.forward = forward;
+        p.backward = backward;
+        return p;
+    };
+    const auto none = [](const ts2::sim::RoomLink&) { return false; };
+    const auto reach = [&](const std::vector<ts2::sim::StairPortal>& portals, std::int32_t from) {
+        return ts2::sim::reachableRooms(ts2::sim::roomGraph(world, code, {}, portals), world, from, none);
+    };
+    CHECK((reach({portal(lead.id, true, false)}, 5) == std::set<std::int16_t>{0, 5}));
+    CHECK((reach({portal(lead.id, true, false)}, 0) == std::set<std::int16_t>{0}));
+    CHECK((reach({portal(lead.id, true, true)}, 0) == std::set<std::int16_t>{0, 5}));
+    CHECK((reach({portal(top.id, true, false)}, 0) == std::set<std::int16_t>{0, 5}));
+    lead.data[0x1D] = -1;  // an owner in no room gives no ways
+    CHECK((reach({portal(lead.id, true, true)}, 5) == std::set<std::int16_t>{5}));
+}
+
+// CachedPerson:isAccessibleRoom(room): whether the Sim reaches the room from its own.
+void cachedPersonsReachRooms() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Rooms", R"(
+        local p = CachedPerson.new(GetStackObjectId())
+        SetTemp(0, p:isAccessibleRoom(0) and 1 or 0)
+        SetTemp(1, p:isAccessibleRoom(5) and 1 or 0)
+        SetTemp(2, p:isAccessibleRoom(7) and 1 or 0)
+        SetScriptReturnValue(true)
+    )")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Rooms"});
+    code.add(kObjectGroup, 0x1000, bhav({luaScriptCall(1)}));
+    const auto g = squareRoom(false);
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    world.setRooms(ts2::sim::RoomMap(g));
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.data[0x1D] = 5;
+    sim.thread.stackObjectId = sim.id;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+    CHECK(sim.thread.temps[0] == 0 && sim.thread.temps[1] == 1 && sim.thread.temps[2] == 0);
+    world.setRoomJoiningWalls({{g.points[0], g.points[1], 0x12345678}});
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+    CHECK(sim.thread.temps[0] == 1 && sim.thread.temps[1] == 1 && sim.thread.temps[2] == 0);
+}
+
 // Neighborhood:getLotOwner gives the owner its description names. getWitchLotType is 0 off lots of
 // type 10. A lot the neighborhood doesn't place is error 0x9B for both.
 void neighborhoodReadsLotOwners() {
@@ -1959,7 +2324,13 @@ void objectManagerScriptsFindObjects() {
 std::vector<Test> vmScriptTests() {
     return {
         {"Manage Inventory puts the stack object away", manageInventoryPutsTheStackObjectAway},
+        {"Manage Inventory takes an object out", manageInventoryTakesAnObjectOut},
         {"CachedNeighbor scripts read the neighbor", cachedNeighborScriptsReadTheNeighbor},
+        {"CachedNeighbor full name joins the names", cachedNeighborFullNameJoinsTheNames},
+        {"object definition GUIDs are a table from one", objectDefinitionGuidsAreATableFromOne},
+        {"GetString reads a string table line", getStringReadsAStringTableLine},
+        {"definition list keeps the listed packages", definitionListKeepsTheListedPackages},
+        {"definition packages take any file name", definitionPackagesTakeAnyFileName},
         {"CachedPerson sees queued interactions that advertise a motive", queuedInteractionAdvertisingIsSeen},
         {"CachedPerson reads a queued interaction's object", queuedInteractionObjectIsRead},
         {"nWorld.HasSolidFloor reads the floor quarter", hasSolidFloorReadsTheFloorQuarter},
@@ -1982,6 +2353,11 @@ std::vector<Test> vmScriptTests() {
         {"Neighborhood reads lot owners", neighborhoodReadsLotOwners},
         {"neighborhood lists the lots of all its neighborhoods", neighborhoodListsLotsOfAllNeighborhoods},
         {"neighbor relationships read as saved", neighborRelationshipsReadAsSaved},
+        {"neighbor relationships are set", neighborRelationshipsAreSet},
+        {"the room graph joins rooms over walk-over fences", roomGraphJoinsRoomsOverWalkOverFences},
+        {"reachable rooms open portals by their flags", reachableRoomsOpenPortalsByTheirFlags},
+        {"cached persons reach rooms", cachedPersonsReachRooms},
+        {"the room graph links portals as their slots name them", roomGraphLinksPortalsAsTheirSlotsNameThem},
         {"Lua script primitive runs scripts", luaScriptPrimitiveRunsScripts},
         {"ObjectManager scripts find objects", objectManagerScriptsFindObjects},
         {"data table scripts keep values", dataTableScriptsKeepValues},

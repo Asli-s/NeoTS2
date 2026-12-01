@@ -5,7 +5,12 @@
 
 #include "formats/propset.hpp"
 
+#include <array>
+#include <bit>
+#include <cmath>
 #include <limits>
+#include <optional>
+#include <utility>
 
 namespace ts2::sim::vm_detail {
 
@@ -160,6 +165,15 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     }
     if (call == kUnlinkCharacterGenericCall) {
         return unlinkCharacter();
+    }
+    if (call == kSetSelectedSimGenericCall) {
+        return setSelectedSim();
+    }
+    if (call == kLotDistanceGenericCall) {
+        return lotDistance();
+    }
+    if (call == kFamilyFundsGenericCall) {
+        return familyFunds();
     }
     if (call == kSetSkinGenericCall && (!me().isPerson() || thread_.temps[0] == 0)) {
         return me().isPerson();
@@ -335,6 +349,104 @@ bool Execution::removeFromFamily() {
         }
     }
     selected = next != nullptr ? next->id : 0;
+    return true;
+}
+
+// "Set Selected Sim": control passes to the Sim whose object id is in temp 0, or to none when temp 0
+// is 0. The game leaves the selection as it was when that Sim can't be selected or control passes
+// over it. A missing object is error 10 and an object that isn't a person error 0x1C.
+bool Execution::setSelectedSim() {
+    std::int16_t& selected = globals_[global::kSelectedPerson];
+    const std::int16_t id = thread_.temps[0];
+    if (id == 0) {
+        selected = 0;
+        return true;
+    }
+    const SimObject* sim = world().find(id);
+    if (sim == nullptr) {
+        throw Stop{Outcome::Error, "reference to tree parameter when no parameter exists", std::to_string(id)};
+    }
+    if (!sim->isPerson()) {
+        throw Stop{Outcome::Error, "object referred to must be a person", std::to_string(id)};
+    }
+    if (isSelectable(*sim) && !passedOver(*sim)) {
+        selected = id;
+    }
+    return true;
+}
+
+// The distance between the centres of the lots in temps 0 and 1, in whole neighborhood tiles (cut
+// down), into temp 2. A centre is the middle of the lot's tiles, halved in whole tiles. 0x7FFF when
+// the neighborhood doesn't place both lots (see World::neighborhoodLotRect).
+bool Execution::lotDistance() {
+    const auto a = world().neighborhoodLotRect(thread_.temps[0]);
+    const auto b = world().neighborhoodLotRect(thread_.temps[1]);
+    std::int16_t result = 0x7FFF;
+    if (a && b) {
+        const auto centre = [](const std::array<std::int32_t, 4>& r) {
+            return std::pair{(r[0] + r[2]) / 2, (r[1] + r[3]) / 2};
+        };
+        const auto [ax, ay] = centre(*a);
+        const auto [bx, by] = centre(*b);
+        // Worked out in 32 bits as the game does. A broken file's far-off lots can wrap the sum below
+        // 0, which gives the game 0.
+        const auto dx = static_cast<std::uint32_t>(ax) - static_cast<std::uint32_t>(bx);
+        const auto dy = static_cast<std::uint32_t>(ay) - static_cast<std::uint32_t>(by);
+        const auto squared = static_cast<std::int32_t>(dx * dx + dy * dy);
+        result = squared < 0 ? 0 : static_cast<std::int16_t>(static_cast<std::int32_t>(std::sqrt(static_cast<double>(squared))));
+    }
+    thread_.temps[2] = result;
+    return true;
+}
+
+namespace {
+
+// value x percent / 100, rounded to the nearest whole number as the game does it: in single
+// precision, through 1.5 x 2^23.
+std::int32_t scaledFunds(std::int32_t value, std::int16_t percent) {
+    const auto scaled = static_cast<float>(static_cast<double>(value) * static_cast<double>(static_cast<float>(percent)) * static_cast<double>(0.01f));
+    const auto shifted = static_cast<float>(static_cast<double>(scaled) + 12582912.0);
+    return std::bit_cast<std::int32_t>(shifted) - 0x4B400000;
+}
+
+} // namespace
+
+// The funds of the family in temp 0 (-2 for the one with the lowest id from 1 to 0x7CFF), scaled by
+// the percent in temp 4. Temp 1 = 0 reads them into temps 2 and 3 (ten thousands, then the rest).
+// Otherwise temps 2 and 3 give the funds to set. The household playing the lot keeps its funds in the
+// Budget globals, which are set without a limit. A missing family is error 0x9A.
+bool Execution::familyFunds() {
+    std::optional<std::uint32_t> family;
+    const std::int16_t id = thread_.temps[0];
+    if (id == -2) {
+        constexpr std::uint32_t kHighestFamily = 0x7CFF;
+        for (std::uint32_t f = 1; f <= kHighestFamily && !family; ++f) {
+            if (world().hasFamily(f)) {
+                family = f;
+            }
+        }
+    } else if (id >= 0 && world().hasFamily(static_cast<std::uint32_t>(id))) {
+        family = static_cast<std::uint32_t>(id);
+    }
+    if (!family) {
+        throw Stop{Outcome::Error, "Object Error running script!", std::to_string(id)};
+    }
+    const bool household = world().lotHousehold() == family && globals_.size() > global::kBudgetHigh;
+    const std::int16_t percent = thread_.temps[4];
+    if (thread_.temps[1] == 0) {
+        const std::int32_t funds = household ? sim::funds(globals_) : world().familyFunds(*family).value_or(0);
+        const std::int32_t scaled = scaledFunds(funds, percent);
+        thread_.temps[2] = static_cast<std::int16_t>(scaled / 10000);
+        thread_.temps[3] = static_cast<std::int16_t>(scaled % 10000);
+        return true;
+    }
+    const std::int32_t given = static_cast<std::int32_t>(thread_.temps[2]) * 10000 + thread_.temps[3];
+    const std::int32_t scaled = scaledFunds(given, percent);
+    if (household) {
+        globals_[global::kBudgetHigh] = static_cast<std::int16_t>(scaled / 10000);
+        globals_[global::kBudgetLow] = static_cast<std::int16_t>(scaled % 10000);
+    }
+    world().setFamilyFunds(*family, scaled);
     return true;
 }
 
@@ -906,8 +1018,9 @@ bool Execution::changeOutfit(const bhav::Instruction& in, Frame& f) {
 // Age makes me operand 0's life stage at once and is true: 0 adult, 1 child, 2 toddler, 3 teen,
 // 4 elder, 0x0D baby, 0x0E young adult (19 years with person data 0xAF), others nothing. Person data
 // 0x3A gets the stage's years and 0x77-0x78 (outfit source GUID) is cleared. What my slots hold goes
-// back into the same slots on the new body, built from the new age's data.
-// Not done yet: the new walk and run sets, the slot moves' scripts, a pet's routing size (PR-62).
+// back into the same slots on the new body, built from the new age's data: each leaves its slot and
+// is put back as the game's object moves do (see leaveSpot and putIntoSlot).
+// Not done yet: the new walk and run sets, a pet's routing size (PR-62).
 bool Execution::age(const bhav::Instruction& in) {
     constexpr std::size_t kOutfitSourceLow = 0x77, kOutfitSourceHigh = 0x78;
     if (!me().isPerson()) {
@@ -936,7 +1049,7 @@ bool Execution::age(const bhav::Instruction& in) {
     for (std::size_t i = 0; i < sim.slots.size(); ++i) {
         if (SimObject* object = sim.slots[i] != 0 ? world().find(sim.slots[i]) : nullptr) {
             held.emplace_back(static_cast<std::int16_t>(i), object->id);
-            takeOutOfSlot(*object);
+            leaveSpot(*object, false);
         }
     }
     // The new age's data becomes the Sim's own at once, so a Change Outfit right after reads it.
@@ -956,7 +1069,7 @@ bool Execution::age(const bhav::Instruction& in) {
     ageYears = years;
     for (const auto& [slot, id] : held) {
         if (SimObject* object = world().find(id); object != nullptr && static_cast<std::size_t>(slot) < sim.slots.size()) {
-            putInSlot(*object, sim, slot);
+            putIntoSlot(*object, sim, slot);
         }
     }
     return true;
@@ -988,14 +1101,17 @@ bool Execution::findWorstMotives(const bhav::Instruction& in) {
     return true;
 }
 
-// True when a tree on my stack runs on the stack object, i.e. I'm in an interaction with it.
+// True when one of my interactions runs on the stack object: it is among the objects I use, the
+// ones whose use count (object data 0x3E) my interactions raised. Other trees on my stack don't
+// count, so a pie menu test run on an object doesn't make me its user ("Join" on a chess board).
 bool Execution::testSimInteractingWith() {
     if (!me().isPerson()) {
         throw Stop{Outcome::Error, "primitive not supported for this type of object", hex(kTestSimInteractingWithOpcode, 4)};
     }
+    // My own interactions, also when a check tree asks on a thread of its own.
     const std::int16_t target = stackObject();
-    return std::any_of(thread_.frames.begin(), thread_.frames.end(),
-                       [target](const Frame& frame) { return frame.runningOnId == target; });
+    const auto& frames = me().thread.frames;
+    return std::any_of(frames.begin(), frames.end(), [target](const Frame& frame) { return frame.inUseList && frame.runningOnId == target; });
 }
 
 // Follow Sim does nothing in this game build: false for Sims, unsupported for other objects.

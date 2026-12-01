@@ -26,6 +26,7 @@ NeoTS2 is in early development and is not yet a complete engine. Currently worki
 - Neighborhoods with terrain, water, lighting, effects and lot imposters
 - Lots with walls, floors, roofs and objects, in day and night lighting
 - Live mode camera, panels, needs and wants
+- Buy and Build mode (terrain paint, water, garages and awnings are still missing)
 - Sims on their lots (behavior is still early and buggy)
 - Custom content from the Downloads folder
 - Saving the lot and the neighborhood (back up your saves first)

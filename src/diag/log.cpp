@@ -2,10 +2,19 @@
 
 #include "diag/user.hpp"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cstdio>
 #include <ctime>
 #include <format>
@@ -37,6 +46,31 @@ const char* name(Level level) {
     case Level::Step: return "step";
     }
     return "?";
+}
+
+// Prints a line of UTF-8 text to the standard output or error. A Windows console shows bytes in its
+// own code page, so a line going to one is handed over as UTF-16 for names like "Lúrëien" to show
+// right. Output sent to a file or a pipe stays UTF-8.
+void printLine(bool toError, const std::string& line) {
+    std::FILE* stream = toError ? stderr : stdout;
+#ifdef _WIN32
+    const HANDLE console = GetStdHandle(toError ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
+    DWORD mode = 0;
+    if (console != INVALID_HANDLE_VALUE && console != nullptr && GetConsoleMode(console, &mode) && line.size() < INT_MAX - 1) {
+        const std::string text = line + "\n";
+        const int size = static_cast<int>(text.size());
+        const int wide = MultiByteToWideChar(CP_UTF8, 0, text.data(), size, nullptr, 0);
+        if (wide > 0) {
+            std::wstring converted(static_cast<std::size_t>(wide), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, text.data(), size, converted.data(), wide);
+            std::fflush(stream);
+            DWORD done = 0;
+            WriteConsoleW(console, converted.data(), static_cast<DWORD>(converted.size()), &done, nullptr);
+            return;
+        }
+    }
+#endif
+    std::fprintf(stream, "%s\n", line.c_str());
 }
 
 std::tm localTime(std::time_t t) {
@@ -116,7 +150,7 @@ void hideUser(User who) {
 void write(Level level, std::string_view text) {
     std::lock_guard lock(mutex);
     const std::string line = withoutUser(timeOfDay() + " " + name(level) + ": " + std::string(text), user);
-    std::fprintf(level == Level::Error || level == Level::Warning ? stderr : stdout, "%s\n", line.c_str());
+    printLine(level == Level::Error || level == Level::Warning, line);
     if (out && fileBytes + line.size() + 1 > maxFileBytes) {
         out << "(the log is full; later lines are only kept for crash reports)\n";
         out.close();

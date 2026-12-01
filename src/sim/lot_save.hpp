@@ -34,13 +34,14 @@ simi::Record simulatorRecord(const simi::Record& loaded, LotSimulation& simulati
 
 // The lot's object map (ObjM instance 1) as the game saves it from a running lot: every object with
 // its entry in the lot's object type table, and the ticks each one's script still sleeps. Objects
-// keep the place the loaded record gave them, objects that are gone drop out, and objects the record
-// doesn't list yet go in front, the newest first. An object whose type the table doesn't hold is
-// left out, as the lot has no way to name it, and so is a new object not in `recorded` when that is
-// given, as the game would read whatever record its id holds. The wait table is built again from
-// the objects listed. The scripts waiting for a message are kept from `loaded`, unless it was read
-// at the shipped version, which saves none, and then those of the objects listed are written. The
-// rest of the record, such as what keeps build and buy mode closed, is kept from `loaded`.
+// keep the place the loaded record gave them, objects that are gone drop out, and objects the
+// record doesn't list yet go in front, the newest first. An object whose type the table doesn't
+// hold is left out, as the lot has no way to name it, and so is a new object not in `recorded` when
+// that is given, as the game would read whatever record its id holds. What sits in the slots of an
+// object left out is left out with it. The wait table is built again from the objects listed. The
+// scripts waiting for a message are kept from `loaded`, unless it was read at the shipped version,
+// which saves none, and then those of the objects listed are written. The rest of the record, such
+// as what keeps build and buy mode closed, is kept from `loaded`.
 objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::ObjectTypeTable& types, const World& world,
                                 const std::unordered_set<std::int32_t>* recorded = nullptr);
 objm::MapRecord objectMapRecord(const objm::MapRecord& loaded, const objt::ObjectTypeTable& types, LotSimulation& simulation);
@@ -134,9 +135,8 @@ struct LotCameraView {
 bool canSaveLot(const dbpf::PackageImage& package);
 
 // Gives `owners` an entry for each type of an object on the running lot that the lot's type table
-// does not hold yet, numbered after the table's last, as the game adds them when it saves. Only
-// types whose objects get a record are added: not multi-tile types, whose objects are saved with a
-// material block (XMTO), and Sims only when their character files are written (writtenNewSims).
+// does not hold yet, numbered after the table's last, as the game adds them when it saves. A Sim's
+// type is added only when its character file is written (writtenNewSims).
 void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, TypeOwners& owners);
 
 // What a save put into a lot's package, for the log and the tests.
@@ -167,7 +167,8 @@ struct LotSaveCounts {
 cobject::Place standingScenePlace(const SimObject& sim, float floorHeight);
 
 // Where a Sim is in its scene record: at the origin while it is in an object's slot, whose bone
-// carries it, else where it stands (standingScenePlace) at the floor height `floorHeight` gives.
+// carries it, else where it stands (standingScenePlace) at the floor height `floorHeight` gives. A
+// staircase piece stands at its step's height instead.
 cobject::Place simScenePlace(const SimObject& sim, const std::function<float(std::int32_t, float, float)>& floorHeight);
 
 // Puts into `package` the records NeoTS2 can build from the running lot: the simulator's state, the

@@ -51,8 +51,11 @@ FloorSupport::FloorSupport(const content::Lot& lot, const PartitionLookup& parti
         for (const auto& o : lot.objects) {
             const auto& h = o.state.header;
             // Off the lot, or not a number in a broken file.
-            if (!o.type || !(h.location[0] >= 0 && h.location[0] < kMaxSide && h.location[1] >= 0 && h.location[1] < kMaxSide) ||
-                !columns(o.type->guid)) {
+            if (!o.type || !(h.location[0] >= 0 && h.location[0] < kMaxSide && h.location[1] >= 0 && h.location[1] < kMaxSide)) {
+                continue;
+            }
+            const auto subsort = columns(o.type->guid);
+            if (!subsort || !holdsUp(*subsort, h.location[0] == std::floor(h.location[0]) && h.location[1] == std::floor(h.location[1]))) {
                 continue;
             }
             // Saved locations run along the lot's y, then x.
@@ -199,6 +202,15 @@ bool FloorSupport::floored(std::int32_t gridLevel, std::int32_t x, std::int32_t 
     const auto floors = lot_.grids.find(content::kFloorGridInstance);
     return floors != lot_.grids.end() && floors->second.contains(gridLevel, x, y) &&
            floors->second.i16(gridLevel, x, y, storedQuarter(quarter)) != 0;
+}
+
+void FloorSupport::setColumns(const std::vector<ColumnTile>& columns) {
+    std::fill(columns_.begin(), columns_.end(), std::uint8_t{0});
+    for (const auto& c : columns) {
+        if (c.level >= 0 && c.level < levels_ && c.x >= 0 && c.x < width_ && c.y >= 0 && c.y < height_) {
+            columns_[(static_cast<std::size_t>(c.level) * width_ + c.x) * height_ + c.y] = 1;
+        }
+    }
 }
 
 bool FloorSupport::allowed(std::int32_t gridLevel, std::int32_t x, std::int32_t y) const {

@@ -246,6 +246,22 @@ void launcherSettingsRoundTrip() {
     noTips.noGameTips = true;
     const auto keptTips = parseLauncherSettings(formatLauncherSettings(noTips));
     CHECK(keptTips && keptTips->noGameTips);
+    // Soft skin light is off unless the file turns it on, and is kept when saved.
+    CHECK(drawn && !drawn->softSkinLight);
+    LauncherSettings softSkin;
+    softSkin.softSkinLight = true;
+    const auto keptSkin = parseLauncherSettings(formatLauncherSettings(softSkin));
+    CHECK(keptSkin && keptSkin->softSkinLight && !keptSkin->smoothLotSkirts);
+    // So are Smoother Sims.
+    CHECK(drawn && !drawn->smoothSims);
+    LauncherSettings smoother;
+    smoother.smoothSims = true;
+    const auto keptSmoother = parseLauncherSettings(formatLauncherSettings(smoother));
+    CHECK(keptSmoother && keptSmoother->smoothSims && !keptSmoother->softSkinLight);
+    // Bounce light isn't a launcher option, so an older file's line for it is skipped.
+    const auto oldBounce = parseLauncherSettings("NeoTS2 launcher settings 1\nbounce-light=on\nsmooth-sims=on\n");
+    CHECK(oldBounce && oldBounce->smoothSims);
+    CHECK(oldBounce && formatLauncherSettings(*oldBounce).find("bounce") == std::string::npos);
     // Pond and sea water are chosen in the game now, so an older file's lines for them are skipped.
     const auto oldWater = parseLauncherSettings("NeoTS2 launcher settings 1\npool-style-ponds=on\npool-style-sea=on\nsmooth-follow=on\n");
     CHECK(oldWater && oldWater->smoothFollow);

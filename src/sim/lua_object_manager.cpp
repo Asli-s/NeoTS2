@@ -217,6 +217,23 @@ bool isFamilyTreeOnly(const ScriptCall& c, std::int16_t id) {
 // getNeighborIds([species mask]): the neighborhood's neighbor ids as an array, in the order the
 // game lists them. Family-tree-only neighbors are left out. A number argument is a mask of species (person data 0xBA, bit 1 << species).
 // Anything else, or 0, takes every species.
+// ObjectManager:getObjectDefinitionGUIDs(): a table from 1 of every object definition's GUID (an
+// unsigned number) in the game's list of definitions (CodeSource::objectDefinitionGuids). The game's
+// order is not the order its files hold them in, and isn't known yet.
+int objectManagerGetObjectDefinitionGuids(lua_State* L) {
+    ScriptCall& c = call(L);
+    lua_newtable(L);
+    if (c.code != nullptr) {
+        lua_Number i = 0;
+        for (const std::uint32_t guid : c.code->objectDefinitionGuids()) {
+            lua_pushnumber(L, ++i);
+            lua_pushnumber(L, static_cast<lua_Number>(guid));
+            lua_settable(L, -3);
+        }
+    }
+    return 1;
+}
+
 int objectManagerGetNeighborIds(lua_State* L) {
     ScriptCall& c = call(L);
     std::int32_t mask = 0;

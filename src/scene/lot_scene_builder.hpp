@@ -19,6 +19,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -43,8 +44,6 @@ struct Shown {
 constexpr std::size_t kFacingData = 1, kContainerData = 2, kSlotData = 3, kFlagsData = 8, kWallPlacementData = 0x0D, kLeadTileData = 0x13,
                       kPlacementData = 0x2A;
 
-// The container slots kept for each object, for placing what scripts put into them.
-constexpr std::size_t kMaxShownSlots = 16;
 // The pool's edge (wall style 0x1D) lets light through by walls.txt but the game treats it as stopping it.
 constexpr std::uint32_t kPoolEdgeStyle = 0x1D;
 
@@ -80,12 +79,22 @@ public:
         : b_(builder), assets_(builder.assets()), lot_(lot), path_(path), heights_(lot), log_(log) {}
 
     LotSceneStats build();
+    // See rebuildLotWalls. New wall faces get grey light-map rows past the last of `maps`.
+    void rebuildWalls(const LotWalls& before, const LightMaps& maps);
+    // The doorways the fences leave gaps in, instead of the saved doors' and windows' (see rebuildLotWalls).
+    void setDoorways(const std::vector<Doorway>* doorways) { doorways_ = doorways; }
+    // See rebuildLotFloors.
+    void rebuildFloors(const LightMaps& maps, const std::set<std::int32_t>& levels);
 
 private:
+    const std::vector<Doorway>* doorways_ = nullptr;
+    // Fence posts left out between two rails one door or gate leaves out, by level and lot corner.
+    std::set<std::tuple<int, float, float>> hiddenPosts_;
     // Walls, fences and light maps (lot_scene.cpp).
     void collectWalls();
     void collectStageSides();
     void placeFencePosts();
+    void placeArches();
     LightMaps& lightMaps();
     int addIncidence(const Image& lightMap);
     void makeFloorLightMaps();
@@ -94,6 +103,7 @@ private:
     // Ties an object the game treats as a window to the walls it is placed against (see hidesWithWalls).
     void tieToWalls(const Shown& o);
     void drawWalls();
+    void keepWalls();
 
     // Objects and Sims (lot_scene_objects.cpp).
     void placeObjects();
@@ -107,10 +117,12 @@ private:
     // The terrain and the floors (lot_scene_floors.cpp).
     void drawTerrain();
     void drawFloors();
+    void drawUpperGrids();
 
     // Pool and pond water (lot_scene_water.cpp).
     std::array<float, 6> poolBox(const std::vector<poolwater::Quarter>& quarters, int ground);
     void drawPoolWater();
+    void drawPoolGrid(const std::vector<poolwater::Quarter>& quarters);
     void drawCurvedPoolCorners();
     void drawPondWater();
     void drawPondsAsPools(const terrain::Array2D& water, const std::function<float(int, int)>& terrain, int ground);
@@ -132,6 +144,10 @@ private:
     std::vector<ThickWall> walls_;
     int wallBase_ = 0;  // index of walls_[0] in the scene's walls
     std::map<EdgeKey, std::size_t> wallAt_;  // walls_ by their middle
+    std::vector<std::size_t> wallParts_;     // the instances of the walls, their hubs and the fences' rails and posts
+    bool rebuilding_ = false;                // drawing walls or floors again into a loaded lot
+    std::set<std::int32_t> onlyLevels_;      // the grid levels rebuildFloors draws, all when empty
+    bool drawsLevel(std::int32_t level) const { return onlyLevels_.empty() || onlyLevels_.contains(level); }
     struct ShapedRoof {
         Surfaces surfaces;
         RoofShape shape;

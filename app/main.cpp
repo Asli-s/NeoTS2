@@ -9,6 +9,9 @@
 //          [--pool-style-ponds (lots' ponds drawn like pools, not in the original game)]
 //          [--pool-style-sea (the sea with a depth colour and caustics, not in the original game)]
 //          [--smooth-lot-skirts (lots joined to the ground around them without seams, not in the original game)]
+//          [--soft-skin-light (Sims' skin lit softly and warmly where light falls off, not in the original game)]
+//          [--smooth-sims (Sims' bodies and faces built smoother, not in the original game)]
+//          [--bounce-light (light bounced up from the ground and floors, not in the original game)]
 //          [--ui-scale 100|125|150|175|200 (the UI drawn larger, in percent, not in the original game)]
 //   neots2 <install folder> --play-sound <name> [<name> ...]   play tracks and exit
 //   neots2 <install folder> <lot.package> [--shot <out.png> [yaw pitch distance]]
@@ -54,6 +57,8 @@
 #include "scene/builder.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/neighborhood_scene.hpp"
+#include "scene/sim_subdivide.hpp"
+#include "scene/lit_ground.hpp"
 #include "scene/view.hpp"
 #include "sim/clock.hpp"
 
@@ -208,7 +213,8 @@ std::string checkInstallFiles(const std::filesystem::path& install) {
             list += std::format("{}{} ({})", list.empty() ? "" : ", ", product.code == "?" ? "unknown, left out" : product.name,
                                 ts2::paths::utf8Text(folder.parent_path().lexically_relative(install)));
         }
-        ts2::diag::info(std::format("{} products in {}: {}", products.size(), ts2::paths::utf8Text(install), list));
+        ts2::diag::info(std::format("{} products in {}: {} (installed mask 0x{:X})", products.size(), ts2::paths::utf8Text(install), list,
+                                    ts2::content::installedPacksMask(products)));
         if (ts2::paths::checkInstall(install).downloading) {
             ts2::diag::warning("some of the install's files are still downloading (_DiP_Staged), so their packs are missing");
             warning = "Some of the game's files are still downloading. Let the download finish, then start NeoTS2 again.";
@@ -311,6 +317,8 @@ bool parseOptions(int argc, char** argv, Options& o) {
             o.lightState = argv[++i];
         } else if (arg == "--pool-style-ponds") {
             o.poolStylePonds = true;
+        } else if (arg == "--bounce-light") {
+            ts2::scene::litground::setOn(true);
         } else if (arg == "--bumps" && i + 1 < argc && std::string_view(argv[i + 1]) == "off") {
             o.bumpMapping = false;
             ++i;
@@ -402,6 +410,12 @@ int main(int argc, char** argv) {
             } else if (arg == "--ground-click" && i + 3 < argc) {
                 menu.groundClick = std::array<int, 3>{std::stoi(argv[i + 1]), std::stoi(argv[i + 2]), std::stoi(argv[i + 3])};
                 i += 3;
+            } else if (arg == "--ui-click-at" && i + 3 < argc) {
+                menu.timedClicks.push_back({std::stod(argv[i + 1]), std::stod(argv[i + 2]), std::stod(argv[i + 3])});
+                i += 3;
+            } else if (arg == "--mouse-at" && i + 4 < argc) {
+                menu.timedMouse.push_back({std::stod(argv[i + 1]), std::stod(argv[i + 2]), std::stod(argv[i + 3]), std::stod(argv[i + 4])});
+                i += 4;
             } else if (arg == "--ui-hover" && i + 2 < argc) {
                 menu.uiClicks.push_back({std::stoi(argv[i + 1]), std::stoi(argv[i + 2]), 2});
                 i += 2;
@@ -424,6 +438,9 @@ int main(int argc, char** argv) {
                 menu.saveLot = true;
             } else if (arg == "--unpaused") {
                 menu.unpaused = true;
+            } else if (arg == "--speed" && i + 1 < argc) {
+                const std::string_view speed = argv[++i];
+                menu.speed = speed == "ultra" ? ts2::sim::Speed::Ultra : speed == "high" ? ts2::sim::Speed::High : ts2::sim::Speed::Normal;
             } else if (arg == "--no-game-tips") {
                 menu.noGameTips = true;
             } else if (arg == "--smooth-follow") {
@@ -434,6 +451,12 @@ int main(int argc, char** argv) {
                 menu.poolStyleSea = true;
             } else if (arg == "--smooth-lot-skirts") {
                 menu.smoothLotSkirts = true;
+            } else if (arg == "--soft-skin-light") {
+                menu.softSkinLight = true;
+            } else if (arg == "--smooth-sims") {
+                ts2::scene::setSmoothSims(true);
+            } else if (arg == "--bounce-light") {
+                ts2::scene::litground::setOn(true);
             } else if (arg == "--timings") {
                 menu.timings = true;
             } else if (arg == "--play-sound" && i + 1 < argc) {
@@ -540,7 +563,7 @@ int main(int argc, char** argv) {
     if (!parsed) {
         std::fprintf(stderr, "Usage: neots2 <install folder> <lot.package> [--shot <out.png> [yaw pitch distance]]\n"
                              "              [--walls up|cutaway|down] [--level n] [--target x y z] [--roofs off] [--bench frames]\n"
-                             "              [--light-state <name>]\n");
+                             "              [--light-state <name>] [--bounce-light]\n");
         return 1;
     }
     const bool shot = options.shot != nullptr;
@@ -580,13 +603,13 @@ int main(int argc, char** argv) {
             lightBase = app::lightLot(assets, builder.scene(), lot, utf8Path(argv[2]), lightState);
             ts2::diag::info(std::format("{} objects, {} walls, {} roofs, {} terrain paints", stats.objects, stats.walls, stats.roofs,
                                         stats.terrainPaints));
-            if (auto sim = app::loadSimulation(utf8Path(argv[1]), utf8Path(argv[2]), options.seed)) {
+            if (auto loaded = app::loadSimulation(utf8Path(argv[1]), utf8Path(argv[2]), options.seed); loaded.sim) {
                 if (options.hour >= 0) {
-                    sim->globals()[ts2::sim::global::kHour] = static_cast<std::int16_t>(options.hour);
-                    sim->globals()[ts2::sim::global::kMinute] = static_cast<std::int16_t>(options.minute);
-                    ts2::sim::updateTimeOfDay(sim->globals());
+                    loaded.sim->globals()[ts2::sim::global::kHour] = static_cast<std::int16_t>(options.hour);
+                    loaded.sim->globals()[ts2::sim::global::kMinute] = static_cast<std::int16_t>(options.minute);
+                    ts2::sim::updateTimeOfDay(loaded.sim->globals());
                 }
-                life = std::make_unique<app::LotLife>(std::move(sim), assets);
+                life = std::make_unique<app::LotLife>(std::move(loaded), assets);
             }
         }
         auto& scene = builder.scene();

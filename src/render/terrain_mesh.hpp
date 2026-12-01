@@ -1,5 +1,5 @@
-// The geometry of a neighborhood's terrain, water, roads and lot imposters, and of a lot's boundary
-// curtain, laid out for the GPU. Every renderer draws the same vertices; none of it needs a graphics API.
+// The geometry of a neighborhood's terrain, water, roads and lot imposters, laid out for the GPU.
+// Every renderer draws the same vertices, and none of it needs a graphics API.
 #pragma once
 
 #include "scene/scene.hpp"
@@ -19,7 +19,6 @@ constexpr unsigned kTerrainFloats = 8;   // position, normal, grid position
 constexpr unsigned kWaterFloats = 5;     // position, tile coordinates
 constexpr unsigned kRoadFloats = 6;      // position, texture coordinates, which road texture
 constexpr unsigned kImposterFloats = 7;  // position, texture coordinates, the second set's
-constexpr unsigned kCurtainFloats = 3;   // position
 
 // A vertex per tile corner, and two triangles per tile (but those hidden under a lot's own ground).
 IndexedMesh terrainGrid(const scene::PaintedTerrain& t);
@@ -53,8 +52,5 @@ struct ImposterMesh {
     std::vector<Part> draws;
 };
 ImposterMesh imposterParts(const scene::PaintedTerrain& t);
-
-// A lot skirt's boundary curtain: a wall on each edge, facing inwards.
-IndexedMesh boundaryCurtain(const scene::Scene::BoundaryClip& clip);
 
 } // namespace ts2::render

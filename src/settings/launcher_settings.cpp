@@ -87,6 +87,14 @@ std::optional<LauncherSettings> parseLauncherSettings(std::string_view text) {
             settings.smoothLotSkirts = line.substr(equals + 1) == "on";
             continue;
         }
+        if (key == "soft-skin-light") {
+            settings.softSkinLight = line.substr(equals + 1) == "on";
+            continue;
+        }
+        if (key == "smooth-sims") {
+            settings.smoothSims = line.substr(equals + 1) == "on";
+            continue;
+        }
         if (key == "no-game-tips") {
             settings.noGameTips = line.substr(equals + 1) == "on";
             continue;
@@ -142,6 +150,12 @@ std::string formatLauncherSettings(const LauncherSettings& settings) {
     }
     if (settings.smoothLotSkirts) {
         out += "smooth-lot-skirts=on\n";
+    }
+    if (settings.softSkinLight) {
+        out += "soft-skin-light=on\n";
+    }
+    if (settings.smoothSims) {
+        out += "smooth-sims=on\n";
     }
     if (settings.noGameTips) {
         out += "no-game-tips=on\n";

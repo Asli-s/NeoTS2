@@ -18,6 +18,7 @@ struct CatalogPart {
     scenegraph::Link key;
     std::uint32_t age = 0, gender = 0, species = 1, parts = 0, flags = 0, category = 0, fitness = 0;
     std::uint32_t subtype = 0, layer = 0;  // a face overlay's kind (1 eyebrows, 3 eyes...) and drawing order
+    std::uint32_t bin = 0;  // a face overlay's place within its kind, such as eyeliner (6) or eye shadow (7)
     // The product the game files the part under (1 the base game, then each pack's number plus one),
     // which orders Create-A-Sim's lists newest first. 0xFFFF when not known.
     std::uint32_t product = 0xFFFF;
@@ -51,7 +52,7 @@ std::uint32_t partCategories(const std::map<std::string, std::string>& propertie
 // Reads a part property set's fields as the catalog keeps them.
 CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string, std::string>& properties);
 
-// The catalog's part with this key, or null.
+// The catalog's part or face overlay with this key, or null.
 const CatalogPart* findPart(const OutfitCatalog& catalog, const scenegraph::Link& key);
 
 // The game's other catalog query, which tests only the fields it is given. Species, age and gender

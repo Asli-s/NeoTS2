@@ -68,6 +68,9 @@ struct FragmentUniforms {
     float terrainTexture[4];  // x: 1 for terrain, y: 1 with a detail texture, z: its repeats (see scene::Material::terrain)
     float underwaterShade[4];  // x: 1 when darkened below the water (see scene::Material::partlyUnderwater), y: 1 when hazed under a pool-style sea, z: 1 for the ground lot view hazes
     float skirtLamps[3][4];    // a lot skirt's lamp light from the light map: its coordinates' rows, then x the gain (see scene::Instance::skirtLampMap)
+    float skinLight[4];        // x: 1 to light it as skin (see IRenderer::setSoftSkinLight), y: 1 when its texture's alpha is how much is skin, z: 1 for an alien's
+    float highlight[4];        // x: 1 for a highlighted floor tile, 2 for a wall tile (0: none), y: its grey (see TileHighlight)
+    float highlightToTile[2][4];  // the scene to the tile's u and v, 0 to 1 across it
 };
 
 // The shaders' constant buffers pack in 16-byte rows, so these must match them field for field.
@@ -76,7 +79,8 @@ static_assert(offsetof(SkinnedUniforms, jointBase) == 720 && sizeof(SkinnedUnifo
 static_assert(sizeof(FragmentUniforms) % 16 == 0 && offsetof(FragmentUniforms, lightMap) == 48 &&
               offsetof(FragmentUniforms, envCube) == 128 && offsetof(FragmentUniforms, emissive) == 192 &&
               offsetof(FragmentUniforms, uvTile) == 208 && offsetof(FragmentUniforms, shadowReceiver) == 224 &&
-              offsetof(FragmentUniforms, caustics) == 240);
+              offsetof(FragmentUniforms, caustics) == 240 && offsetof(FragmentUniforms, highlight) % 16 == 0 &&
+              offsetof(FragmentUniforms, highlightToTile) == offsetof(FragmentUniforms, highlight) + 16);
 
 // The Sims' shadow pictures share one atlas, a square of tiles each simshadows::kResolution texels
 // wide.
@@ -102,7 +106,7 @@ struct ShadowUniforms {
     float poolShadow[16];
     float toLot[16];
     float poolSun[4];
-    float ambientOcclusion[4];  // x: 1 when the surfaces drawn are multiplied by it
+    float ambientOcclusion[4];  // x: 1 when the surfaces drawn are multiplied by it, y: 1 when only their bounce light is
     // The lots of the neighbors drawn as real houses (x0, x1, y0, y1 in the world), which the ground around
     // the lot leaves out, and how many there are (the first number).
     float neighborGround[kMaxNeighborGrounds][4];
@@ -119,6 +123,13 @@ struct ShadowUniforms {
     float objectFloors[4];
     float seaLevel[4];      // x: the pool-style sea's surface, which its haze is deepened from, yz: its depth map's points (0 for none), w: how bright its haze is (see scene::PaintedTerrain::seaLight)
     float seaDepthArea[4];  // the depth map's area: x0, y0, x1, y1 (see scene::PaintedTerrain::seaDepthMap)
+    // The lot's lit ground for bounce light (see scene::LitGround): the scene's frame to the lot's
+    // (three rows), then its texels along x and y, its levels (0: none) and its strength, then the
+    // level of the lot's ground as Sims' and objects' shadows count levels and 1 where it holds walls,
+    // then the objects' grid's origin and cell size, and its cells along x, y and z and its levels (0:
+    // none).
+    float litGroundToLot[3][4];
+    float litGround[4][4];
 };
 static_assert(sizeof(ShadowUniforms) % 16 == 0 && offsetof(ShadowUniforms, shade) == 1280 && offsetof(ShadowUniforms, objectGrid) == 1296 &&
               offsetof(ShadowUniforms, poolShadow) == 1312 && offsetof(ShadowUniforms, poolSun) == 1440);
@@ -380,6 +391,11 @@ struct FramePlan {
     // and in the game's order: by layer, and blended surfaces of a layer from the farthest to the nearest.
     static void collectDraws(const RendererState& state, const ResourceQuery& resources, const FrameView& f, std::vector<Draw>& opaque,
                              std::vector<Draw>& layers, std::vector<Draw>& blended);
+    // Whether a shape-coloured surface (a fading object, or one Buy mode's hand refuses) first writes
+    // its depth alone, so its colour lands only on the nearest of its surfaces. The game's standard
+    // material adds that pass for a fading object unless the material is alpha-tested or adds its
+    // colour, or its name holds "book", "teddybear" or "bed". A refused object always has it.
+    static bool writesDepthFirst(const Draw& d);
     // Where the surfaces of layers up to `layer` end in `blended`, searching from `from`.
     static std::size_t endOfLayer(std::span<const Draw> blended, std::size_t from, int layer);
     // The least alpha a particle's pixel is drawn with: more for the kind that writes depth.

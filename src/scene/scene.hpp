@@ -3,6 +3,7 @@
 #include "formats/cobject.hpp"
 #include "formats/scenegraph.hpp"
 #include "scene/object_shadow.hpp"
+#include "scene/lit_ground.hpp"
 
 #include <array>
 #include <map>
@@ -37,6 +38,8 @@ struct Transform {
 // How far a lot's ground (and the ground around it in lot view) is drawn below its true height, so
 // that floors lying on it are drawn over it.
 constexpr float kGroundDrop = 0.01f;
+// How far a lot's floor tiles are drawn above their corners' heights.
+constexpr float kFloorLift = 0.004f;
 
 // A decoded image, 8-bit RGBA, rows from the top.
 struct Image {
@@ -58,8 +61,12 @@ constexpr std::uint32_t kDxt1 = 4, kDxt3 = 5, kDxt5 = 8;
 // Layer: blended onto the opaque surface it lies on (same vertices), right after opaque surfaces in
 // the order placed, as terrain paint is. Add: adds the colour times its alpha, as the game's additive
 // particles (stdPMAdditive). Sum: adds the colour whatever its alpha (stdMatAlphaBlendMode
-// addNoSrcAlphaScale, candle flames).
-enum class AlphaMode { Opaque, Mask, Blend, Layer, Add, Sum };
+// addNoSrcAlphaScale, candle flames). Brighten: adds the colour to what is there times the colour's
+// alpha, where alpha is at least alphaReference (the upper storeys' Buy and Build grid).
+enum class AlphaMode { Opaque, Mask, Blend, Layer, Add, Sum, Brighten };
+
+// How much of a surface is a Sim's bare skin (see Material::skin).
+enum class SkinCover { None, Whole, ByAlpha };
 
 // How a surface looks: a color, optionally times an image, and how its alpha is used.
 // The grey a mirror's glass shows with the Reflections option off, and the darker grey it shows in
@@ -73,7 +80,7 @@ struct Material {
     std::array<float, 4> color{1, 1, 1, 1};
     int image = -1;  // index into Scene::images, -1 for none
     AlphaMode alpha = AlphaMode::Opaque;
-    float alphaReference = 0.5f;  // Mask: drawn where alpha is at least this
+    float alphaReference = 0.5f;  // Mask, Layer and Brighten: drawn where alpha is at least this
     // A wall's door or window mask, or a counter top's hole for a sink (index into Scene::images, -1
     // for none), as the game takes it: drawn only where its alpha is at least half, read clamped at
     // the surface's texture coordinates, with u running the other way when `maskMirrored`. On a wall
@@ -102,6 +109,17 @@ struct Material {
     // A Sim's hair in blend mode: blended, but it writes depth and drops alpha of 60 out of 255 and
     // below, as the game's hair state does. Strands drawn first hide the ones behind them.
     bool blendedHair = false;
+    // Blended, yet it writes depth, as the Build mode previews do (enableDepthWrite true).
+    bool blendWritesDepth = false;
+    // Drawn as the edges of its triangles, from both sides, testing depth without writing it (the
+    // game's fillmode wireframe).
+    bool wireframe = false;
+    // With wireframe: the lines lie a little behind the faces they outline, so they show only past
+    // those faces' outer edges.
+    bool wireframeBehind = false;
+    // Blended, writing depth a little nearer than it lies, so it shows over the ground or floor it is
+    // laid on (the game's depthOffset). Used with AlphaMode::Blend.
+    bool overSurface = false;
     // Takes the colour and alpha of the particle drawing it, as the game's particle model material
     // does (a neighborhood plumbob). Other materials keep their own when an effect draws them.
     bool takesParticleColour = false;
@@ -136,6 +154,10 @@ struct Material {
     // meshes with tangents the first lights per pixel (through the normal map, or straight out
     // without one), each times 0.8 but not the diffuse.
     bool simLighting = false;
+    // Not in the original game: how much of it is a Sim's bare skin, for the soft skin light option.
+    // ByAlpha: as much as its texture's alpha says (clothes composited over the skin, see
+    // SceneBuilder::layeredImage), and that alpha plays no other part.
+    SkinCover skin = SkinCover::None;
     // A face's skin (SimSkin with eyeGizmoEnable): clips move its eyes by shifting their texture
     // coordinates (see Primitive::eyeUvs).
     bool eyes = false;
@@ -197,6 +219,10 @@ struct Primitive {
     // The mesh group's number that orders an object's blended surfaces of one layer, the lowest
     // drawn first. A hair's outer strands have the highest.
     int alphaSort = -1;
+    // Its group's place among its model's mesh groups. Of an object's blended surfaces that tie on
+    // alphaSort and depth, the game draws the later group first: a skill meter's liquid before its
+    // shell. -1 for surfaces not made from a mesh group.
+    int groupIndex = -1;
     std::vector<float> positions, normals, uvs, alphas;
     std::vector<float> tangents;  // x, y, z per vertex, for normal maps, empty for none
     std::vector<float> colors;  // rgb per vertex, multiplying the material's (white when empty)
@@ -205,7 +231,7 @@ struct Primitive {
     std::vector<std::uint32_t> indices;
     std::vector<std::uint8_t> joints;
     std::vector<float> weights;
-    // Its morphs, empty for none: per vertex four streams, each a position delta and a normal delta
+    // Its morphs, empty for none: per vertex kMorphStreams streams, each a position delta and a normal delta
     // (x, y, z, zero where the stream moves nothing) and the morph the stream takes (an index into
     // Mesh::morphs, kNoMorph for none). A vertex moves by each delta times its morph's weight.
     std::vector<float> positionDeltas, normalDeltas;
@@ -214,7 +240,10 @@ struct Primitive {
     // eyes' vertices, v how far each is stretched, below 1 on the right eye, above on the left.
     std::vector<float> eyeUvs;
     static constexpr std::uint8_t kNoMorph = 255;
-    static constexpr std::size_t kMorphStreams = 4;
+    // A mesh file gives a vertex four morphs at most. Smoothing (see smoothSubdivide) can leave a
+    // vertex moved by more, so a primitive holds eight.
+    static constexpr std::size_t kFileMorphStreams = 4;
+    static constexpr std::size_t kMorphStreams = 8;
     // Where the node of the model it belongs to sits in the model.
     std::array<float, 3> origin{0, 0, 0};
     // A mirror glass's plane (a, b, c, d) in the model, as its mirror's camera stores it. Unset when
@@ -255,7 +284,9 @@ struct Mesh {
 
 // What a placed mesh is, for choosing what a view shows.
 // Skirt: the ground around a lot, lit by the lot's lights as the game's fixed-function skirt pass.
-enum class Part : std::uint8_t { Other, Object, Floor, Roof, Wall, WallHub, Skirt };
+// Grid: the ground storey's tile grid in Buy and Build modes. UpperGrid and ActiveGrid: a storey above
+// the ground's grid, as it shows below the storey looked at and on it.
+enum class Part : std::uint8_t { Other, Object, Floor, Roof, Wall, WallHub, Skirt, Grid, UpperGrid, ActiveGrid };
 
 // A mesh placed in the world.
 // Where a lot object is tested against the buildings' sun shadow: the centre of its box, each of its
@@ -334,6 +365,8 @@ struct Instance {
     // Lot objects: where the buildings' shadow is tested for them, and how much of the sun's light
     // reaches each of their mesh's primitives (0..1, all of it when empty).
     SunTest sunTest = SunTest::BoxCentre;
+    // Not in the original game: a Sim with the alien skin tone, whose soft skin light is blue.
+    bool alienSkin = false;
     std::vector<float> sun;
     // Walls that let light through (deck skirts) and floors' edges: lit by the outdoor lights and the sun the
     // buildings' shadow leaves, as lot objects outdoors are, instead of a light map.
@@ -353,6 +386,11 @@ struct Instance {
     // the lot does). Its materials then draw blended, without reflections, their colour and alpha
     // times this.
     std::optional<std::array<float, 4>> shapeColor;
+    // Drawn as Buy mode's hand draws an object where it can't stand: full white ambient light added
+    // to its own (the game's WhiteAmbient draw style). Its shape-coloured surfaces write their depth
+    // first, then are added to what is behind them, so only the nearest of them show. The Design
+    // tool's hovered object is drawn the same way in grey.
+    bool refusedLook = false;
     // A neighbor's house drawn for real around the lot, lit as the played lot is (its light maps lit
     // again when the lot's lighting state changes).
     bool neighborHouse = false;
@@ -643,6 +681,8 @@ struct ObjectLighting {
     // "environmentCube" light): in a room its average light, outdoors the lighting state's
     // environment colour.
     std::array<float, 3> textureLight{1, 1, 1};
+    // When set, the flat colour mirror glass shows in place of its own (object catalog pictures).
+    std::optional<std::array<float, 3>> glassColor;
     bool operator==(const ObjectLighting&) const = default;
 };
 
@@ -693,6 +733,8 @@ struct LightMaps {
 enum class LightGroup : std::uint8_t;
 using ThingLights = std::function<std::vector<ObjectLighting>(const Mesh& mesh, const Transform& inLot, int storey, LightGroup group)>;
 struct Scene;
+struct LotWalls;
+struct LotGround;
 using ThingSun = std::function<std::vector<float>(const Scene& scene, const Instance& inLot)>;
 
 // Everything needed to draw a scene, independent of any graphics API.
@@ -708,17 +750,15 @@ struct Scene {
     std::vector<Mesh> meshes;
     std::vector<Instance> instances;
     std::vector<WallInfo> walls;
+    // A lot's walls as its builder drew them (see LotWalls), none for other scenes.
+    std::shared_ptr<const LotWalls> lotWalls;
+    // A lot's ground as its builder drew it (see LotGround), none for other scenes.
+    std::shared_ptr<const LotGround> lotGround;
     std::optional<PaintedTerrain> terrain;
     // A lot's sky: the six faces of its skybox cube map (z up), drawn behind everything.
     std::vector<Image> skybox;
     // Materials' environment cube maps (Material::envCube): six faces each, z up as the sky's.
     std::vector<std::vector<Image>> envCubes;
-    // Around a lot in lot view: four walls standing on the edges of the ground shown around it, from
-    // `bottom` to `top`, that hide what lies beyond them when seen from inside (drawn into depth only).
-    struct BoundaryClip {
-        float x0 = 0, y0 = 0, x1 = 0, y1 = 0, bottom = 0, top = 0;
-    };
-    std::optional<BoundaryClip> clip;
     std::vector<Actor> actors;
     // Lot objects drawn skinned to their own model's joints once their clips move several of them (a
     // bed's covers, a fridge's doors). They keep each joint's last pose.
@@ -770,6 +810,8 @@ struct Scene {
     std::optional<ShadowLook> shadowLook;
     // The lot objects' shadows from the sun, rebuilt whenever the sun moves (see objectshadow).
     std::shared_ptr<const objectshadow::Layout> objectShadows;
+    // A lot's lit ground for bounce light (not in the original game), none when it is off.
+    std::shared_ptr<const LitGround> litGround;
 };
 
 } // namespace ts2::scene

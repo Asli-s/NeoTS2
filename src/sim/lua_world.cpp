@@ -174,7 +174,12 @@ int moveObjectToLocation(lua_State* L) {
     }
     World& world = *call(L).world;
     const bool fits = !placementCode(world, o, *location, true);
-    if (fits) {
+    // The game puts the object at the spot, then turns it, each running its Placement.
+    if (fits && call(L).putAndTurn) {
+        SnapTarget at = *location;
+        at.facing.reset();
+        call(L).putAndTurn(o.id, at, location->facing.value_or(o.data[1]));
+    } else if (fits) {
         snapTo(world, o, *location);
     }
     lua_pushboolean(L, fits);
@@ -258,6 +263,19 @@ int getObjectLocation(lua_State* L) {
     lua_pushnumber(L, static_cast<float>(o.x) / 65536.0f);
     lua_pushnumber(L, static_cast<float>(o.level - 1));
     return 3;
+}
+
+// nWorld.GetTerrainElevationForObject(id): the ground's height at the corner of the tile the object
+// stands on (its location's x and y cut to whole tiles), whatever its level. 0 without the lot's
+// heights.
+int getTerrainElevationForObject(lua_State* L) {
+    const ScriptCall& c = call(L);
+    const SimObject& o = objectOrError(L, argShort(L, 1));
+    constexpr float kTile = 65536.0f;  // positions are in 1/65536 tiles
+    const auto x = static_cast<int>(static_cast<float>(o.y) / kTile), y = static_cast<int>(static_cast<float>(o.x) / kTile);
+    const auto height = c.world && c.world->terrainHeight() ? c.world->terrainHeight()(x, y) : std::nullopt;
+    lua_pushnumber(L, height.value_or(0.0f));
+    return 1;
 }
 
 // nWorld.IsOutsideForWeather(x, y, level): whether rain and snow reach a point (x and y as
@@ -395,6 +413,25 @@ int neighborhoodManagerSeasonOfQuadrant(lua_State* L) {
     return 1;
 }
 
+// NeighborhoodManager:getNeighborhoodIds(): a table from 1 of the ids of the neighborhood the lot is
+// in and its sub-neighborhoods, the main one first, then the others in the game's order. Empty when
+// the lot's neighborhood isn't known.
+int neighborhoodManagerIds(lua_State* L) {
+    const ScriptCall& c = call(L);
+    lua_newtable(L);
+    const auto* current = currentNeighborhood(c);
+    const auto* ids = current != nullptr ? c.world->neighborhoodList(current->prefix) : nullptr;
+    if (ids == nullptr) {
+        return 1;
+    }
+    for (std::size_t i = 0; i < ids->size(); ++i) {
+        lua_pushnumber(L, static_cast<lua_Number>(i + 1));
+        lua_pushnumber(L, (*ids)[i]);
+        lua_rawset(L, -3);
+    }
+    return 1;
+}
+
 int isCameraIndoors(lua_State* L) {
     lua_pushboolean(L, 0);
     return 1;
@@ -425,30 +462,6 @@ int startSound(lua_State* L) {
         world->soundEvents()({name, objectOrError(L, argShort(L, 1)).id, false});
     }
     return 0;
-}
-
-// GetString(table, index[, group]): the text of an entry (counted from 1) of a string table, which is
-// the game's own interface text unless the group says another. An empty string for a missing one.
-int getString(lua_State* L) {
-    constexpr std::uint32_t kInterfaceTextGroup = 0xFFFFFFFF;
-    const double index = lua_tonumber(L, 2);
-    std::string text;
-    if (call(L).code != nullptr && index >= 1 && index < 1e6) {
-        const auto table = static_cast<std::uint16_t>(argShort(L, 1));
-        const auto entry = static_cast<std::size_t>(index) - 1;
-        if (lua_gettop(L) >= 3) {
-            if (const auto found = call(L).code->string(argUnsigned(L, 3), table, entry)) {
-                text = *found;
-            }
-        }
-        if (text.empty()) {
-            if (const auto found = call(L).code->string(kInterfaceTextGroup, table, entry)) {
-                text = *found;
-            }
-        }
-    }
-    lua_pushstring(L, text.c_str());
-    return 1;
 }
 
 } // namespace ts2::sim::lua_detail

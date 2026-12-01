@@ -315,16 +315,19 @@ std::vector<std::uint8_t> newFaceMaterial(std::span<const std::uint8_t> catalogM
         listed(t);
     }
     std::stable_sort(layers.begin(), layers.end(), [](const FaceTexture* a, const FaceTexture* b) { return a->layer < b->layer; });
-    std::vector<std::string> composite{base};
-    for (const FaceTexture* t : layers) {
-        composite.push_back(t->texture);
+    std::string baseMaterial = material->name.name;
+    if (baseMaterial.ends_with("_txmt")) {
+        baseMaterial.resize(baseMaterial.size() - 5);
     }
-    std::string compositeName;
-    for (std::size_t i = 0; i < composite.size(); ++i) {
-        properties["baseTexture" + std::to_string(i)] = composite[i];
-        compositeName += "_" + composite[i];
+    properties["baseTexture0"] = base;
+    std::string compositeName = "_" + baseMaterial;
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        if (layers[i]->material.empty()) {
+            throw std::runtime_error("a face overlay without its material's name");
+        }
+        properties["baseTexture" + std::to_string(i + 1)] = layers[i]->texture;
+        compositeName += "_" + layers[i]->material;
     }
-    std::replace(compositeName.begin(), compositeName.end(), '-', '_');
     compositeName += "-diffuse";
     // The overlays are the eye colour, the eyebrow family and the facial hair, each a list of one GUID.
     std::vector<std::string> overlays;
@@ -349,7 +352,7 @@ std::vector<std::uint8_t> newFaceMaterial(std::span<const std::uint8_t> catalogM
     properties["cafSkinTone"] = look.skinTone;
     properties["compositeBaseTextureName"] = compositeName;
     properties["eyeGizmoEnable"] = "true";
-    properties["numTexturesToComposite"] = std::to_string(composite.size());
+    properties["numTexturesToComposite"] = std::to_string(layers.size() + 1);
     properties["paramAge"] = std::to_string(look.age);
     properties["paramGender"] = std::to_string(look.paramGender);
     properties["paramSpecies"] = "0";
@@ -359,6 +362,58 @@ std::vector<std::uint8_t> newFaceMaterial(std::span<const std::uint8_t> catalogM
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     material->description = lower;
     material->name.name = ownGroupName(group, look.name + "_txmt");
+    material->textures = {compositeName, base};
+    return rcol::write(resource);
+}
+
+std::string dashedGuid(const std::string& guid) {
+    if (guid.size() != 32 || !std::all_of(guid.begin(), guid.end(), [](unsigned char c) { return std::isxdigit(c) != 0; })) {
+        return guid;
+    }
+    std::string out = guid.substr(0, 8) + "-" + guid.substr(8, 4) + "-" + guid.substr(12, 4) + "-" + guid.substr(16, 4) + "-" + guid.substr(20);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+std::vector<std::uint8_t> rewriteFaceMaterial(std::span<const std::uint8_t> bytes, const std::string& name, const FaceOverlays& face) {
+    rcol::Resource resource = rcol::read(bytes);
+    auto* material = resource.blocks.size() == 1 ? std::get_if<rcol::Material>(&resource.blocks[0]) : nullptr;
+    if (material == nullptr) {
+        throw std::runtime_error("a face material that isn't one material");
+    }
+    const auto numbered = [](const std::string& key, std::string_view prefix) {
+        return key.size() > prefix.size() && key.starts_with(prefix) &&
+               std::all_of(key.begin() + static_cast<std::ptrdiff_t>(prefix.size()), key.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+    };
+    std::map<std::string, std::string> properties;
+    for (const auto& [key, value] : material->properties) {
+        if (!numbered(key, "baseTexture") && !numbered(key, "cafOverlay")) {
+            properties[key] = value;
+        }
+    }
+    const std::string base = properties["stdMatBaseTextureName"];
+    std::string compositeName = "_" + face.baseMaterial;
+    properties["baseTexture0"] = base;
+    for (std::size_t i = 0; i < face.layers.size(); ++i) {
+        properties["baseTexture" + std::to_string(i + 1)] = face.layers[i].texture;
+        compositeName += "_" + face.layers[i].material;
+    }
+    compositeName += "-diffuse";
+    properties["cafNumOverlays"] = std::to_string(face.families.size());
+    for (std::size_t i = 0; i < face.families.size(); ++i) {
+        properties["cafOverlay" + std::to_string(i)] = face.families[i] + ",";
+    }
+    properties["compositeBaseTextureName"] = compositeName;
+    properties["numTexturesToComposite"] = std::to_string(face.layers.size() + 1);
+    properties["paramSpecies"] = "0";
+    material->properties.assign(properties.begin(), properties.end());
+    // The name keeps the group number the old one carries ("#0x<group>!").
+    const std::string& old = material->name.name;
+    const std::size_t bang = old.starts_with('#') ? old.find('!') : std::string::npos;
+    material->name.name = (bang != std::string::npos ? old.substr(0, bang + 1) : std::string()) + name + "_txmt";
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    material->description = lower;
     material->textures = {compositeName, base};
     return rcol::write(resource);
 }

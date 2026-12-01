@@ -29,6 +29,7 @@ public:
         bool skip = false;               // never listed
         int sortGroup = 0;               // listed first when lower (before lifetime)
         std::string sortName, sortName2;  // then by these
+        std::string name;                 // the portrait's tip, the first name and surname
         const ts2::tga::Pixels* picture = nullptr;
 
         bool operator==(const Person&) const = default;

@@ -86,10 +86,13 @@ struct Neighborhood {
     // Each lot's saved room light percents, by room (see nhood::LotDescription::roomLightPercents).
     std::map<std::int32_t, std::map<std::int16_t, std::int16_t>> lotRoomLights;
     // Each placed lot's size in neighborhood tiles (ten of its own tiles each) and, on a beach lot
-    // (description flag 0x80), its beach's side.
+    // (description flag 0x80), its beach's side. Also its corner in neighborhood tiles, the quarter
+    // turn it is placed at and the one it was built facing.
     struct LotShape {
         std::uint32_t width = 0, depth = 0;
         std::optional<std::uint8_t> beachSide;
+        std::uint32_t x = 0, y = 0;
+        std::uint8_t facing = 0, ownFacing = 0;
     };
     std::map<std::int32_t, LotShape> lotShapes;
     // The households (FAMI), by instance.
@@ -121,7 +124,11 @@ struct Neighborhood {
 Neighborhood loadNeighborhood(const std::filesystem::path& neighborhoodPackage);
 
 // The identity of every neighborhood and sub-neighborhood in a Neighborhoods folder (the
-// packages directly in each neighborhood's folder), by id. The first of two with one id is kept.
+// packages directly in each neighborhood's folder) in the order the game adds them as it starts.
+// It reads the folders in name order and takes each newly found package before the ones found
+// earlier, so the records come out in reverse name order.
+std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const std::filesystem::path& neighborhoods);
+// The same by id. The first of two with one id is kept.
 std::map<std::int32_t, nhoodid::NeighborhoodId> neighborhoodIds(const std::filesystem::path& neighborhoods);
 
 } // namespace ts2::content

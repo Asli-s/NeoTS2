@@ -25,12 +25,35 @@ inline float seaHazeMode(const scene::PaintedTerrain& t) {
 
 // How open each pixel is, for ambient occlusion.
 constexpr SDL_GPUTextureFormat kOcclusionFormat = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+// The objects' bounce light, traced and brought up to the view's size (see bounce.frag).
+constexpr SDL_GPUTextureFormat kBounceFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 constexpr SDL_GPUTextureFormat kHalfDepthFormat = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 // Ambient occlusion's normals: each direction as 0.5 + 0.5 x its axis.
 constexpr SDL_GPUTextureFormat kOcclusionNormalFormat = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
 // The scene pipelines' kind for opaque surfaces drawn over ambient occlusion's depth: they test it
 // without writing it, so the card shades only what shows.
 constexpr int kOpaqueOverDepth = 5;
+// The scene pipelines' kind that adds a colour to what is there times the colour's alpha
+// (AlphaMode::Brighten).
+constexpr int kBrighten = 6;
+// The scene pipelines' kind that writes depth and no colour: the pass the refused look draws first, so
+// only an object's nearest surfaces take its added colour.
+constexpr int kDepthOnly = 7;
+// The scene pipelines' kind that draws the edges of the triangles, from both sides, testing depth
+// without writing it (Material::wireframe). The lines are nudged nearer by kOverSurfaceBias steps and
+// kLinesSlope times the face's slope, so they show whole over the faces they outline.
+constexpr int kWireframe = 8;
+// The scene pipelines' kind that blends over and writes depth a little nearer than it lies, so it
+// shows over the surface under it (Material::overSurface).
+constexpr int kOverSurface = 9;
+// That nudge, in the smallest steps the depth can take there. A slope-scaled nudge would lift it
+// over things standing on it, seen from a low camera.
+constexpr float kOverSurfaceBias = 2.0f;
+// The scene pipelines' kind that draws wireframe a little behind the faces it outlines
+// (Material::wireframeBehind), nudged by kBehindBias steps and kBehindSlope times the face's slope.
+constexpr int kWireframeBehind = 10;
+constexpr float kBehindBias = -2.0f, kBehindSlope = -1.0f;
+constexpr float kLinesSlope = 1.0f;
 constexpr std::uint32_t kSpriteFloats = 8;  // position, texture coordinates, color
 
 // Windows draws with Direct3D 12 and DXIL shaders, macOS with Metal and MSL shaders, other systems
@@ -198,7 +221,7 @@ struct SdlGpuRenderer::Frame : FrameView {
     SDL_GPUCommandBuffer* cmd = nullptr;
     SDL_GPURenderPass* pass = nullptr;  // the frame's main pass, once begun
     unsigned width = 0, height = 0;
-    // The sky, the boundary curtain, the terrain, roads and imposters. A portrait shows its instances
+    // The sky, the terrain, roads and imposters. A portrait shows its instances
     // alone, over a transparent background.
     bool extras = false;
     bool water = false;  // the neighborhood's water and its reflection

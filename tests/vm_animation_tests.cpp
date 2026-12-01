@@ -329,6 +329,25 @@ void animateOverlayPlaysOnTheObjectItNames() {
     CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::Error);
 }
 
+// A pass between ticks leaves an overlay that has ended where it is, and the next tick ends it: the
+// game ends an overlay in the frame its script goes on, so the overlay after it starts in that frame.
+void onlyATickEndsAnOverlay() {
+    ts2::sim::World world;
+    MemoryCodeSource code;
+    Vm vm(code, {}, &world);
+    auto& baby = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::PlayingOverlay feeding;
+    feeding.name = "b2a-babybottle-feedee-loop1";
+    feeding.startMs = world.clockMs();
+    feeding.lengthMs = 2900;
+    baby.overlays.push_back(feeding);
+    const double past = world.clockMs() + 2910;
+    ts2::sim::tellOverlayEvents(world, vm, baby.id, [](const ts2::sim::RunResult&) {}, past, false);
+    CHECK(baby.overlays.size() == 1);
+    ts2::sim::tellOverlayEvents(world, vm, baby.id, [](const ts2::sim::RunResult&) {}, past);
+    CHECK(baby.overlays.empty());
+}
+
 // Look At starts a head look at the object it names and notes it in person data 0x29 to 0x2C at once.
 // STOP before the head took it cancels it. A speed of 0 is an error.
 void lookAtStartsAndStopsAHeadLook() {
@@ -576,8 +595,9 @@ void sameOverlaysTellTheirOwnEvents() {
 }
 
 // Animate Sim's event tree hears each SimAntics event of its clip once its time has played, in
-// order, with (event, the stack object it started with, percent played, 1, 0). The tree comes from
-// the starting tree's code owner, and my temps are put back after it.
+// order, with (event, the stack object it started with, percent played, 1, 0), then the clip's end:
+// 9997 as it starts fading out, 9998 and 9999 at its end. The tree comes from the starting tree's
+// code owner, and my temps are put back after it.
 void animateSimEventsReachTheirTree() {
     Instruction animate;
     animate.opcode = 0x006A;
@@ -620,9 +640,65 @@ void animateSimEventsReachTheirTree() {
     CHECK(sim.data[0x20] == 2);
     world.advanceClock(800);
     tell();
-    CHECK(sim.data[0x20] == 7 && sim.data[0x22] == 100 && stops == 0);
+    CHECK(sim.data[0x20] == 2 + 5 + 9997 + 9998 + 9999 && sim.data[0x22] == 100 && stops == 0);
     // The Animate Sim still ends with its clip.
     CHECK(vm.resume(sim).outcome == Outcome::True && !sim.animation);
+}
+
+// Animate Sim clips' end events as the game tells them: a clip with no fade out (byte 2 flag 0x40)
+// tells no 9997, only 9998 and 9999 at its end. A clip the next Animate Sim replaces while it fades
+// out hears -1 then, after its 9997, and still 9998 and 9999 at its own end.
+void animateSimEndEventsFollowTheFade() {
+    Instruction first;
+    first.opcode = 0x006A;
+    first.trueTarget = 1;
+    first.falseTarget = E;
+    first.operands[3] = 32;
+    first.operands[4] = 0x01;
+    first.operands[5] = 0x10;
+    first.operands[6] = 0x81;
+    Instruction second = first;
+    second.trueTarget = T;
+    second.operands[0] = 1;
+    second.operands[4] = 0;
+    second.operands[5] = 0;
+    Instruction noFade = first;
+    noFade.trueTarget = T;
+    noFade.operands[2] = 0x40;
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x81, {"a2o-book-get", "a2o-book-put"});
+    code.add(kObjectGroup, 0x1000, bhav({first, second}));
+    code.add(kObjectGroup, 0x1002, bhav({noFade}));
+    // Counts the events in my data 0x30 and shifts them through data 0x20-0x23, the latest at 0x20.
+    code.add(kObjectGroup, 0x1001, bhav({
+        expr(owner::kMyData, 0x30, op::kAdd, owner::kLiteral, 1, 1, E),
+        expr(owner::kMyData, 0x23, op::kAssign, owner::kMyData, 0x22, 2, E),
+        expr(owner::kMyData, 0x22, op::kAssign, owner::kMyData, 0x21, 3, E),
+        expr(owner::kMyData, 0x21, op::kAssign, owner::kMyData, 0x20, 4, E),
+        expr(owner::kMyData, 0x20, op::kAssign, owner::kParam, 0, T, E),
+    }, 5));
+    for (const bool replaced : {true, false}) {
+        ts2::sim::World world;
+        world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
+        world.setAnimationEvents([](const std::string&) -> const std::vector<ts2::sim::AnimationEvent>& {
+            static const std::vector<ts2::sim::AnimationEvent> none;
+            return none;
+        });
+        auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+        Vm vm(code, {}, &world);
+        const auto tell = [&] { ts2::sim::tellAnimateSimEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {}, world.clockMs()); };
+        CHECK(vm.run(sim, kObjectGroup, replaced ? 0x1000 : 0x1002).outcome == Outcome::Sleeping);
+        for (int step = 0; step < 40; ++step) {
+            world.advanceClock(33);
+            tell();
+            vm.resume(sim);
+        }
+        if (replaced) {
+            CHECK(sim.data[0x30] == 4 && sim.data[0x23] == 9997 && sim.data[0x22] == -1 && sim.data[0x21] == 9998 && sim.data[0x20] == 9999);
+        } else {
+            CHECK(sim.data[0x30] == 2 && sim.data[0x21] == 9998 && sim.data[0x20] == 9999);
+        }
+    }
 }
 
 // Animate Stop: by kind (overlays) and priority (layers 2p-2, 2p-1) at once, or fading out without
@@ -837,6 +913,42 @@ void animateObjectAtAKeptTimePlays() {
         book.animation.reset();
         CHECK(vm.run(book, kObjectGroup, tree).outcome == Outcome::True && book.animation->startMs == now);
     }
+}
+
+// Animate Overlay byte 15 flags 0x10 and 0x20 start the overlay where the running object's last
+// Animate Sim clip ends or began fading out, within 140 ms of now, as Animate Object's start bits do.
+// A changing table's powder loops lay the baby's clip with byte 15 0x10.
+void animateOverlayAtAKeptTimeStarts() {
+    auto overlay = [](std::uint8_t flags) {
+        Instruction in;
+        in.opcode = 0x006B;
+        in.trueTarget = T;
+        in.falseTarget = E;
+        const std::uint8_t bytes[] = {0x00, 0x00, 0x00, 0x20, 0x00, 0x00, owner::kMyData, 0x0B, 0x00, 0x86, 0xFF, 0x00, 0x00, 0x00, 0x00, flags};
+        std::copy(std::begin(bytes), std::end(bytes), in.operands.begin());
+        return in;
+    };
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x86, {"o-table-powder"});
+    code.add(kObjectGroup, 0x1000, bhav({overlay(0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({overlay(0x10)}));
+    code.add(kObjectGroup, 0x1002, bhav({overlay(0x20)}));
+    code.add(kObjectGroup, 0x1003, bhav({overlay(0x30)}));
+    ts2::sim::World world;
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
+    auto& table = world.create(kObjectGroup, definition("Table", 0));
+    Vm vm(code, {}, &world);
+    const double now = world.clockMs();
+    table.keptTimes = ts2::sim::SimObject::KeptTimes{now + 100, now - 133};
+    const std::pair<std::uint16_t, double> starts[] = {
+        {std::uint16_t{0x1000}, now}, {std::uint16_t{0x1001}, now + 100}, {std::uint16_t{0x1002}, now - 133}, {std::uint16_t{0x1003}, now - 133}};
+    for (const auto& [tree, at] : starts) {
+        table.overlays.clear();
+        CHECK(vm.run(table, kObjectGroup, tree).outcome == Outcome::True && table.overlays.size() == 1 && table.overlays.front().startMs == at);
+    }
+    table.keptTimes = ts2::sim::SimObject::KeptTimes{now + 150, now - 150};
+    table.overlays.clear();
+    CHECK(vm.run(table, kObjectGroup, 0x1001).outcome == Outcome::True && table.overlays.front().startMs == now);
 }
 
 // A clip Animate Object goes over plays on under the new one. One that has already ended, as a
@@ -1069,6 +1181,7 @@ std::vector<Test> vmAnimationTests() {
     return {
         {"Animate Overlay list 0x80 uses the global age lists", animateOverlaySpecialListUsesTheGlobalAgeLists},
         {"Animate Overlay plays on the object it names", animateOverlayPlaysOnTheObjectItNames},
+        {"only a tick ends an overlay", onlyATickEndsAnOverlay},
         {"Animate Overlay flips from temp 3", animateOverlayFlipsFromTemp3},
         {"Look At starts and stops a head look", lookAtStartsAndStopsAHeadLook},
         {"Animate Overlay object list uses the age list", animateOverlayObjectListUsesTheAgeList},
@@ -1080,6 +1193,7 @@ std::vector<Test> vmAnimationTests() {
         {"Overlays tell their clips' events", overlaysTellTheirClipsEvents},
         {"Same overlays tell their own events", sameOverlaysTellTheirOwnEvents},
         {"Animate Sim events reach their tree", animateSimEventsReachTheirTree},
+        {"Animate Sim end events follow the fade", animateSimEndEventsFollowTheFade},
         {"Animate Stop ends overlays by kind and priority", animateStopEndsOverlaysByKindAndPriority},
         {"Animate Stop by name falls back to the adult clip", animateStopByNameFallsBackToTheAdultClip},
         {"Animate Stop list 0x80 names the clip for me", animateStopSpecialListNamesTheClipForMe},
@@ -1089,6 +1203,7 @@ std::vector<Test> vmAnimationTests() {
         {"Animate Object plays once, a count from temp 1, or until stopped", animateObjectPlaysUntilStopped},
         {"Animate Object keeps an earlier clip still playing", animateObjectKeepsAnEarlierClipStillPlaying},
         {"Animate Object at a kept time plays", animateObjectAtAKeptTimePlays},
+        {"Animate Overlay starts at a kept time", animateOverlayAtAKeptTimeStarts},
         {"Animate Sim follows on as the clip before ends", animateSimFollowsOnAsTheClipBeforeEnds},
         {"Animate Object events reach their tree", animateObjectEventsReachTheirTree},
         {"Animate Object reads the Sim's list", animateObjectReadsTheSimsList},

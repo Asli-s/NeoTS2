@@ -28,7 +28,7 @@ struct ObjectMap {
 // entry's second value is not known yet.
 ObjectMap parse(std::span<const std::uint8_t> data);
 
-// ObjM instance 2: lists of object ids, each under a number. What the lists are is not known yet.
+// ObjM instance 2: the lot's staircases, each number with the object ids of its pieces.
 struct ObjectGroups {
     std::uint32_t version = 0;
     std::map<std::uint32_t, std::vector<std::uint16_t>> objectsByKey;
@@ -62,17 +62,20 @@ struct MapRecord {
     std::vector<std::int32_t> buildBuyBlockers;  // objects keeping build and buy mode closed, as listed
     std::string text;  // from the simulator, empty in every save seen
     std::vector<Subscription> subscriptions;
-    // Read at the shipped version, which saves no subscriptions, so the list is empty however many
-    // the lot's scripts made since it loaded.
+    // The version it was read at. The objects' records of the lot are at the same version.
+    std::uint32_t version = 0;
+    // Read at a version that saves no subscriptions, so the list is empty however many the lot's
+    // scripts made since it loaded.
     bool upgraded = false;
 };
 
 // The version of the lots the game ships, which a lot keeps until the game first saves it.
 constexpr std::uint32_t kShippedVersion = 0xAD;
 
-// Reads instance 1 of the version the game writes, or of the shipped version, which ends before
-// the subscriptions. Empty for another version, a first word that is not 0, a field the game
-// writes as 0 that is not, or bytes cut short or left over.
+// Reads instance 1 of the version the game writes or an older one (from 0x94). Versions up to 0xBE
+// end before the subscriptions, and from 0xC5 they hold them. The versions in between are not
+// known yet, so those are refused. Empty for another version, a first word that is not 0, a field
+// the game writes as 0 that is not, or bytes cut short or left over.
 std::optional<MapRecord> readMapRecord(std::span<const std::uint8_t> data);
 std::vector<std::uint8_t> writeMapRecord(const MapRecord& record);
 

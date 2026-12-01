@@ -8,6 +8,7 @@
 #include "formats/dbpf.hpp"
 #include "formats/lot_description.hpp"
 #include "lot_view.hpp"
+#include "scene/lit_ground.hpp"
 #include "scene/lot_light_maps.hpp"
 #include "scene/lot_light_objects.hpp"
 #include "scene/lot_scene.hpp"
@@ -63,11 +64,18 @@ struct LotLightBase {
     std::set<std::uint32_t> clearWalls;  // wall styles that let light through (see makeBase)
     // The lot's description in its neighborhood, for each room's saved light percent.
     ts2::nhood::LotDescription description;
-    std::unique_ptr<ts2::content::CoveringColors> colors;
+    std::shared_ptr<ts2::content::CoveringColors> colors;
     ts2::scene::lotshadow::Inputs shadowIn;  // reads `lot`
     // Whether each ground tile is bare terrain, and the ground's normals: asked for every texel, so
     // worked out once.
     std::vector<std::uint8_t> bareTiles;
+    // With bounce light on: the ground's colour, overall and per tile (rows of groundWidth), each
+    // floor covering's by name and each wall covering's by its material.
+    std::optional<std::array<float, 3>> groundColor;
+    std::vector<std::array<float, 3>> groundColors;
+    int groundWidth = 0;
+    std::map<std::string, std::array<float, 3>> floorTextureColors;
+    std::map<std::string, std::array<float, 3>> wallTextureColors;
     ts2::scene::lotlightmaps::GroundNormals groundNormals;
     // The lot scene's light maps before any light was put in them (fill keeps what it does not reach).
     ts2::scene::Scene maps;
@@ -87,6 +95,7 @@ struct LotLight {
     std::shared_ptr<const ts2::scene::lotshadow::Grid> shadow;
     ts2::scene::lotshadow::Grid shadowAround;  // the same past the lot's edge, for the lot skirt
     ts2::scene::Scene maps;  // the base's light maps with this light in them
+    std::shared_ptr<const ts2::scene::LitGround> litGround;  // with bounce light on
     bool done = false;
 };
 
@@ -176,15 +185,58 @@ void workOut(LotLight& l, ts2::scene::Scene& target) {
     };
     sunlight.terrainNormal = [&base](float x, float y) { return base.groundNormals.at(x, y); };
     lotlightmaps::fill(target, l.light, l.settings, l.shadow->width > 0 ? &sunlight : nullptr);
+    // Bounce light (not in the original game): the light the ground and floors send back up.
+    if (litground::on()) {
+        const auto bounceStart = std::chrono::steady_clock::now();
+        litground::Inputs b;
+        // The shader sends half of the light that isn't the sun's, so ground in full sun, about half of it
+        // the sun's, would send three quarters of its light. This gives it all back.
+        b.strength = 1.3f;
+        b.corner = [&shadowIn](int level, int x, int y) { return shadowIn.corner(x, y, level); };
+        b.groundGridLevel = ground;
+        b.roomSaturation = l.settings.samples.saturation;
+        b.wallColor = [&base](const std::string& material) {
+            const auto color = base.wallTextureColors.find(material);
+            return std::optional<litground::Color>(color != base.wallTextureColors.end() ? color->second : litground::Color{0.5f, 0.5f, 0.5f});
+        };
+        b.outdoors = [&](int level, int x, int y, int quarter) { return in.quarterRoom(level, x, y, quarter) == 0; };
+        b.room = [&](int level, int x, int y, int quarter) { return static_cast<int>(in.quarterRoom(level, x, y, quarter)); };
+        // Full sun on flat ground: the outdoor light with the sun less the same without it.
+        const auto withSun = lightmaptexels::outdoorAdd(l.settings.outdoor, {0, 0, 1}, 1);
+        const auto without = lightmaptexels::outdoorAdd(l.settings.outdoor, {0, 0, 1}, 0);
+        b.sunOnFlat = {(withSun.r - without.r) * 2 / 255.0f, (withSun.g - without.g) * 2 / 255.0f, (withSun.b - without.b) * 2 / 255.0f};
+        b.floorColor = [&](int level, int x, int y, int quarter) -> std::optional<litground::Color> {
+            // Bare ground outdoors on the ground storey takes the terrain's colour.
+            const auto groundAt = [&]() -> std::optional<litground::Color> {
+                if (level != 0 || !base.groundColor || in.quarterRoom(level, x, y, quarter) != 0) return std::nullopt;
+                if (base.groundWidth > 0 && x >= 0 && y >= 0 && x < base.groundWidth &&
+                    static_cast<std::size_t>(y) * static_cast<std::size_t>(base.groundWidth) + static_cast<std::size_t>(x) < base.groundColors.size()) {
+                    return base.groundColors[static_cast<std::size_t>(y) * static_cast<std::size_t>(base.groundWidth) + static_cast<std::size_t>(x)];
+                }
+                return base.groundColor;
+            };
+            if (floorGrid == lot.grids.end() || !floorGrid->second.contains(level + ground, x, y)) return groundAt();
+            const auto pattern = static_cast<std::uint16_t>(floorGrid->second.i16(level + ground, x, y, static_cast<std::size_t>(quarter)));
+            const auto name = lot.floorPatterns.find(pattern);
+            if (pattern == 0 || name == lot.floorPatterns.end()) return groundAt();
+            if (const auto texture = base.floorTextureColors.find(name->second.name); texture != base.floorTextureColors.end()) return texture->second;
+            return in.covering(true, name->second.name).value_or(litground::Color{0.5f, 0.5f, 0.5f});
+        };
+        l.litGround = std::make_shared<const LitGround>(litground::build(target, b));
+        ts2::diag::info(std::format("lot light: bounce light in {:.1f} ms",
+                                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bounceStart).count()));
+    }
     l.done = true;
     ts2::diag::info(std::format("lot light ({}): {} lamps, {} windows and doors, {} rooms in {:.1f} ms", l.state, l.found.lamps.size(),
                                 l.found.portals.size(), l.light.rooms.size(),
                                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()));
 }
 
-// What lighting the lot again needs, with the scene's light maps as they are before any light.
+// What lighting the lot again needs, with the scene's light maps as they are before any light. For
+// a lot changed while played, `was` is what it needed before: its description and colours are kept,
+// and so are its light maps before any light wherever they keep their size.
 std::shared_ptr<LotLightBase> makeBase(ts2::scene::Assets& assets, const ts2::scene::Scene& scene, const ts2::content::Lot& saved,
-                                       const std::filesystem::path& lotPackage) {
+                                       const std::filesystem::path& lotPackage, const LotLightBase* was = nullptr) {
     using namespace ts2::scene;
     auto base = std::make_shared<LotLightBase>();
     base->lot = saved;
@@ -195,7 +247,9 @@ std::shared_ptr<LotLightBase> makeBase(ts2::scene::Assets& assets, const ts2::sc
         return nullptr;
     }
     base->package = lotPackage;
-    if (const auto number = ts2::content::lotNumber(lotPackage)) {
+    if (was) {
+        base->description = was->description;
+    } else if (const auto number = ts2::content::lotNumber(lotPackage)) {
         try {
             ts2::dbpf::Package hood{ts2::content::neighborhoodPackage(ts2::content::neighborhoodOfLot(lotPackage))};
             for (const auto& e : hood.entries()) {
@@ -222,8 +276,110 @@ std::shared_ptr<LotLightBase> makeBase(ts2::scene::Assets& assets, const ts2::sc
         return static_cast<std::int16_t>(r < 0 ? 0 : r);
     };
     // The user folder's build-mode thumbnails give the coverings' colours (Neighborhoods/<hood>/Lots/<lot>).
+    // They are read again when pictures were added since, as the catalog adds those it draws.
     const auto userFolder = lotPackage.parent_path().parent_path().parent_path().parent_path();
-    base->colors = std::make_unique<ts2::content::CoveringColors>(userFolder / "Thumbnails" / "BuildModeThumbnails.package");
+    base->colors = was && !was->colors->changedOnDisk()
+                       ? was->colors
+                       : std::make_shared<ts2::content::CoveringColors>(userFolder / "Thumbnails" / "BuildModeThumbnails.package");
+    // For bounce light: a texture's average colour, from one of its smallest levels.
+    auto averageOf = [&](const std::string& name) -> std::optional<std::array<float, 3>> {
+        auto size = assets.textureSize(name);
+        if (!size) return std::nullopt;
+        auto [w, h] = *size;
+        while (w > 8 && h > 8) {
+            w /= 2;
+            h /= 2;
+        }
+        const auto image = assets.texture(name, w, h);
+        if (!image || image->rgba.empty()) return std::nullopt;
+        std::array<double, 3> sum{0, 0, 0};
+        for (std::size_t i = 0; i + 3 < image->rgba.size(); i += 4) {
+            for (int k = 0; k < 3; ++k) sum[k] += image->rgba[i + static_cast<std::size_t>(k)] / 255.0;
+        }
+        const double count = static_cast<double>(image->rgba.size() / 4);
+        return std::array<float, 3>{static_cast<float>(sum[0] / count), static_cast<float>(sum[1] / count), static_cast<float>(sum[2] / count)};
+    };
+    // A material's colour for bounce light: its texture's average times its diffuse.
+    auto materialColor = [&](const std::string& material) -> std::optional<std::array<float, 3>> {
+        constexpr std::uint32_t kTxmt = 0x49596978;  // material definitions
+        const auto data = assets.byName(kTxmt, material + "_txmt");
+        if (!data) return std::nullopt;
+        try {
+            const auto m = ts2::scenegraph::parseMaterial(*data);
+            const auto texture = m.properties.find("stdMatBaseTextureName");
+            if (texture == m.properties.end()) return std::nullopt;
+            auto color = averageOf(texture->second);
+            if (!color) return std::nullopt;
+            if (const auto diffuse = m.properties.find("stdMatDiffCoef"); diffuse != m.properties.end()) {
+                float d[3] = {1, 1, 1};
+                const char* at = diffuse->second.c_str();
+                int read = 0;
+                for (; read < 3; ++read) {
+                    char* end = nullptr;
+                    d[read] = std::strtof(at, &end);
+                    if (end == at) break;
+                    at = *end == ',' ? end + 1 : end;
+                }
+                if (read == 3) {
+                    for (int k = 0; k < 3; ++k) (*color)[k] *= std::clamp(d[k], 0.0f, 1.0f);
+                }
+            }
+            return color;
+        } catch (const std::exception&) {
+            return std::nullopt;  // a material that can't be read gives no colour
+        }
+    };
+    // Each covering's colour for bounce light, as the thumbnail colours are grey wherever the user
+    // folder has none cached. Floors where it isn't known take the thumbnail's.
+    if (was) {
+        base->floorTextureColors = was->floorTextureColors;
+        base->wallTextureColors = was->wallTextureColors;
+    } else if (litground::on()) {
+        for (const auto& [id, pattern] : lot.floorPatterns) {
+            if (pattern.name.empty() || base->floorTextureColors.contains(pattern.name)) continue;
+            if (const auto color = materialColor(assets.patternMaterial(pattern.name, false))) base->floorTextureColors[pattern.name] = *color;
+        }
+        for (const auto* patterns : {&lot.wallPatterns, &lot.stageWallPatterns}) {
+            for (const auto& [id, pattern] : *patterns) {
+                const auto material = pattern.name.empty() ? std::string() : assets.patternMaterial(pattern.name, true);
+                if (material.empty() || base->wallTextureColors.contains(material)) continue;
+                if (const auto color = materialColor(material)) base->wallTextureColors[material] = *color;
+            }
+        }
+    }
+    // The ground's colour per tile for bounce light: the terrain canvas's average colour with each
+    // paint's laid over it by the paint's strength over the tile.
+    if (was) {
+        base->groundColor = was->groundColor;
+        base->groundColors = was->groundColors;
+        base->groundWidth = was->groundWidth;
+    } else if (litground::on() && lot.terrainTextures && !lot.terrainTextures->canvas.empty()) {
+        base->groundColor = averageOf(lot.terrainTextures->canvas);
+        const auto floors = lot.grids.find(ts2::content::kFloorGridInstance);
+        if (base->groundColor && floors != lot.grids.end()) {
+            const int width = static_cast<int>(floors->second.width), height = static_cast<int>(floors->second.height);
+            base->groundWidth = width;
+            base->groundColors.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), *base->groundColor);
+            for (std::size_t n = 0; n < lot.terrainTextures->paints.size(); ++n) {
+                const auto map = lot.flatGrids.find(ts2::content::kFirstPaintMapInstance + static_cast<std::uint32_t>(n));
+                const auto color = averageOf(lot.terrainTextures->paints[n]);
+                if (map == lot.flatGrids.end() || !color) continue;
+                const auto& strength = map->second;
+                for (int y = 0; y < height; ++y) {
+                    for (int x = 0; x < width; ++x) {
+                        // The strength map has 4 points a tile each way, its edges shared.
+                        int sum = 0;
+                        for (int j = 0; j <= 4; ++j) {
+                            for (int i = 0; i <= 4; ++i) sum += strength.byte(x * 4 + i, y * 4 + j);
+                        }
+                        const float a = static_cast<float>(sum) / (25 * 255.0f);
+                        auto& c = base->groundColors[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)];
+                        for (int k = 0; k < 3; ++k) c[k] += ((*color)[k] - c[k]) * a;
+                    }
+                }
+            }
+        }
+    }
     // Each fence's height once: a lot asks for it on every segment.
     std::map<std::uint32_t, std::optional<float>> fenceHeights;
     base->shadowIn = lotshadow::fromLot(lot, [&](std::uint32_t covering) {
@@ -232,7 +388,7 @@ std::shared_ptr<LotLightBase> makeBase(ts2::scene::Assets& assets, const ts2::sc
             if (const auto* fence = assets.fence(covering)) it->second = lotshadow::fenceTop(scene, fence->post, fence->rail);
         }
         return it->second;
-    });
+    }, assets.pagodaTuning());
     // A ground drawn other than saved (smooth lot skirts) casts and takes the sun's shadow where it
     // is drawn.
     if (!scene.drawnGround.heights.empty()) {
@@ -269,7 +425,13 @@ std::shared_ptr<LotLightBase> makeBase(ts2::scene::Assets& assets, const ts2::sc
             index = -1;
             return;
         }
-        base->maps.images.push_back(scene.images[static_cast<std::size_t>(index)]);
+        const auto& now = scene.images[static_cast<std::size_t>(index)];
+        const auto before = static_cast<std::size_t>(next);
+        if (was && before < was->maps.images.size() && was->maps.images[before].width == now.width && was->maps.images[before].height == now.height) {
+            base->maps.images.push_back(was->maps.images[before]);
+        } else {
+            base->maps.images.push_back(now);
+        }
         index = next++;
     };
     for (auto& f : maps.floors) take(f);
@@ -278,6 +440,7 @@ std::shared_ptr<LotLightBase> makeBase(ts2::scene::Assets& assets, const ts2::sc
     take(maps.wallIncidence);
     take(maps.skirtLamps);
     base->maps.lightMaps = std::move(maps);
+    base->maps.lotWalls = scene.lotWalls;  // where bounce light finds the walls
     return base;
 }
 
@@ -331,6 +494,23 @@ void workOutLotLight(LotLight& light) {
     workOut(light, light.maps);
 }
 
+namespace {
+
+// Adds the light the lot's objects send, as they are lit now, to the scene's lit ground.
+void withObjectBounce(ts2::scene::Scene& scene, const ts2::scene::Transform& toLot) {
+    if (!scene.litGround) {
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    auto lit = std::make_shared<ts2::scene::LitGround>(*scene.litGround);
+    ts2::scene::litground::addObjects(*lit, scene, toLot);
+    scene.litGround = std::move(lit);
+    ts2::diag::info(std::format("lot light: objects' bounce light in {:.1f} ms",
+                                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()));
+}
+
+} // namespace
+
 std::shared_ptr<LotLightBase> lightLot(ts2::scene::Assets& assets, ts2::scene::Scene& scene, const ts2::content::Lot& saved,
                                        const std::filesystem::path& lotPackage, const std::string& state, bool skirt) {
     using namespace ts2::scene;
@@ -343,6 +523,7 @@ std::shared_ptr<LotLightBase> lightLot(ts2::scene::Assets& assets, ts2::scene::S
         return nullptr;
     }
     workOut(*light, scene);
+    scene.litGround = light->litGround;
     scene.objectLighting = light->outdoor;
     if (!light->sky.empty()) {
         scene.skybox = light->sky;
@@ -355,10 +536,16 @@ std::shared_ptr<LotLightBase> lightLot(ts2::scene::Assets& assets, ts2::scene::S
     scene.shadowLook = shadowLook(*light, Transform{});
     resolveObjectShadows(scene, ts2::content::groundGridLevel(saved));
     scene.objectShadows = std::make_shared<const ts2::scene::objectshadow::Layout>(ts2::scene::objectshadow::layout(scene, scene.shadowLook->toSun));
+    withObjectBounce(scene, Transform{});
     return base;
 }
 
-PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2::scene::Transform& place) {
+std::shared_ptr<LotLightBase> lotLightChanged(ts2::scene::Assets& assets, const LotLightBase& was, const ts2::scene::Scene& scene,
+                                              const ts2::content::Lot& lot) {
+    return makeBase(assets, scene, lot, was.package, &was);
+}
+
+PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2::scene::Transform& place, std::map<int, ts2::scene::Image>* replaced) {
     using namespace ts2::scene;
     PutLight out;
     if (!light.done || !scene.lightMaps || !light.maps.lightMaps) {
@@ -374,6 +561,12 @@ PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2:
         auto& image = scene.images[static_cast<std::size_t>(t)];
         const auto& fresh = light.maps.images[static_cast<std::size_t>(f)];
         if (image.width == fresh.width && image.height == fresh.height) {
+            if (replaced) {
+                if (image.rgba == fresh.rgba) {
+                    continue;
+                }
+                replaced->insert_or_assign(t, std::move(image));
+            }
             image = fresh;
             out.images.push_back(t);
         }
@@ -384,6 +577,19 @@ PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2:
     }
     scene.thingSun = objectsun::thingSun(light.shadow, light.zone);
     scene.shadowLook = shadowLook(light, place);
+    // The lit ground, turned by `place` as the objects' pictures are. It keeps the objects' grid it
+    // had until a new one is filled for them as they are lit now.
+    if (light.litGround) {
+        auto lit = std::make_shared<LitGround>(*light.litGround);
+        const auto toLot = place.rigidInverse();
+        std::copy(toLot.m.begin(), toLot.m.begin() + 12, lit->toLot.begin());
+        if (scene.litGround) {
+            lit->grid = scene.litGround->grid;
+        }
+        scene.litGround = std::move(lit);
+    } else {
+        scene.litGround.reset();
+    }
     // The objects' pictures follow the sun (only where the lot's own lighting made them).
     if (scene.objectShadows) {
         scene.objectShadows = std::make_shared<const objectshadow::Layout>(objectshadow::layout(scene, light.settings.day.sunDirection, place));

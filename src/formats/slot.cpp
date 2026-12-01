@@ -53,6 +53,28 @@ Entry readEntry(BinaryReader& r, std::uint32_t version) {
 }
 }
 
+void settleContainerSlot(Entry& entry) {
+    if (entry.containerKind == 0) {
+        entry.containerKind = entry.z == 0.0f ? 1 : 5;
+    }
+    switch (entry.containerKind) {
+    case 1: entry.z = 0.0f; break;
+    case 2: entry.z = 2.5f; break;
+    case 3:
+    case 8: entry.z = 4.15f; break;
+    case 4: entry.z = 5.15f; break;
+    default: break;
+    }
+}
+
+std::uint32_t containerKindHeights(std::int32_t kind) {
+    constexpr std::int32_t kAnyHeight = 13;
+    if (kind == kAnyHeight) {
+        return 0xFFFFFFFFu;
+    }
+    return kind >= 1 && kind <= 32 ? 1u << (kind - 1) : 0u;
+}
+
 std::size_t Slots::containerCount() const {
     return static_cast<std::size_t>(
         std::count_if(entries.begin(), entries.end(), [](const Entry& e) { return e.type == kContainerSlot; }));

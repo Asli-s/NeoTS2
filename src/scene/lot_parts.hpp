@@ -3,6 +3,7 @@
 // Pieces of a lot's scene shared by lot_scene.cpp, walls.cpp and roofs.cpp.
 
 #include "content/lot.hpp"
+#include "content/user_props.hpp"
 #include "formats/roofs.hpp"
 #include "scene/builder.hpp"
 
@@ -38,6 +39,9 @@ public:
     float tile(int level, float x, float y) const;
     // The height at (x, y), blended between the four corners of its tile, as the game places a Sim.
     float blended(int level, float x, float y) const;
+    // As blended, but from the tile's saved corners only, so past the lot's edge it keeps the height
+    // of the corners still there (tile does the same). Where a Sim stands as it walks.
+    float surface(int level, float x, float y) const;
     // The heights the lot's ground is drawn through: `steps` points a tile each way, blended between tile
     // corners, by column then row ((width - 1) * steps + 1 columns). With `sea` (smooth lot skirts, not in
     // the game) points under it or less than 0.6 above are evened with their neighbours, rounding a steep
@@ -103,9 +107,13 @@ struct RoofGrid {
     int high = -1;             // a shed's or slope's high side: 0 low x, 1 high x, 2 low y, 3 high y
     int cap = 0;               // a flat-topped hip's height, in grid steps
     std::vector<float> steps;  // per point (row by row), in grid steps
+    // A pagoda's pieces follow the heights of the plain roof of its shape (empty: `steps`).
+    std::vector<float> shapeSteps;
     float peak = 0;
 
-    [[nodiscard]] static std::optional<RoofGrid> of(const roofs::Roof& roof, float eave);
+    // Pagodas (types 16 to 18) are built only when `pagodas` gives the install's settings.
+    [[nodiscard]] static std::optional<RoofGrid> of(const roofs::Roof& roof, float eave,
+                                                    const content::PagodaTuning* pagodas = nullptr);
     // Which way the triangles at a cell point (row + col even: split along (0,0)-(1,1)).
     int parity(int row, int col) const;
     // Facing bits, by a triangle's uphill direction: 1 -x, 2 +x, 4 -y, 8 +y. Another roof touching
@@ -125,6 +133,57 @@ struct RoofGrid {
     bool inGrid(float x, float y) const;
     // Whether a point is on the grid but outside the saved rectangle.
     bool inOverhang(float x, float y) const;
+};
+
+// A diagonal roof (types 10 to 14 and the pagodas 19 to 21): points a quarter tile apart along both
+// diagonals over the saved diamond and its overhang, built like the grid roof of its shape.
+struct DiagonalRoof {
+    int type = 0;
+    std::uint32_t id = 0;
+    int level = 0;  // the saved level
+    std::array<std::array<float, 2>, 4> corners{};  // the grid's left, bottom, right and top corners
+    std::array<std::array<float, 2>, 4> walls{};    // the same corners of the saved diamond, inside the overhang
+    int nx = 0, ny = 0;          // grid points along (1, 1) and (-1, 1)
+    std::vector<float> steps;    // per point, row (along (-1, 1)) by row, in grid steps
+    std::vector<float> shapeSteps;  // a pagoda's plain roof's, which its pieces follow (empty: `steps`)
+    float scale = 0.5f;          // rise per grid step across the slope
+    float base = 0;              // the floor height under the first saved corner
+    bool overhang = true;        // the eaves reach past the walls
+    // Whether the ridge runs along (-1, 1), and which way the saved corners run along each diagonal.
+    bool lengthwise = false, upRight = false, upLeft = false;
+    // The tiles under the saved diamond, edges included.
+    std::vector<std::array<int, 2>> tiles;
+
+    // `tuning` shapes the pagodas (types 19 to 21).
+    [[nodiscard]] static std::optional<DiagonalRoof> of(const roofs::Roof& roof, float base, const content::PagodaTuning& tuning = {});
+    // A grid point's place on the lot.
+    std::array<float, 2> at(int i, int j) const;
+    // A grid point's height, 0 off the grid.
+    float z(int i, int j) const;
+    // A grid point's height in a layer (0 the top, 1 between the edge board's bands, 2 the underside).
+    float z(int i, int j, int layer) const;
+    // The top's height at a point as the sun's shadow reads it, the lowest float off the grid.
+    float height(float x, float y) const;
+    // The drawn top's height anywhere over the grid, on its triangles.
+    float surface(float x, float y) const;
+    // Where the drawn top bends on the way from p to q, as fractions of the way, with 0 and 1.
+    std::vector<float> bends(const std::array<float, 2>& p, const std::array<float, 2>& q) const;
+    // Facing bits as a grid roof's. A point is on the ridge when it is as high as top(), which a
+    // single slope never reaches and a hipped shed has twice too high, so neither marks a ridge.
+    int ridgeMask(int i, int j) const;
+    int hipMask(int i, int j) const;
+
+    // The plain type whose shape the roof keeps: a pagoda's (19 to 21) is 12, 10 or 13.
+    int shape() const;
+
+private:
+    float top() const;
+};
+
+// A roof that casts the sun's shadow, of either kind.
+struct ShadowRoof {
+    std::optional<RoofGrid> grid;
+    std::optional<DiagonalRoof> diagonal;
 };
 
 // Whether a roof on otherLevel can cover or meet one on `level`. The game looks among the roofs
@@ -155,6 +214,7 @@ struct RoofShape {
     };
     std::vector<Gable> gables;
     std::optional<RoofGrid> grid;  // when set, the roof's surface (the rest is not used)
+    std::optional<DiagonalRoof> diagonal;  // the same for a diagonal roof
 
     float height(float x, float y) const;
     // Where the roof's height bends on the way from p to q, as fractions of the way, with 0 and 1.
@@ -185,7 +245,7 @@ struct ThickWall {
     // stage's sides and half walls show the foot of their paint, with its baseboard.
     bool coveringFromBottom = false;
     // A free end shows the paint of the side it is on the left of, as seen from that side, instead of
-    // the top's material (half walls).
+    // the top's material (walls and half walls, not stage sides).
     bool coveredEnds = false;
     // A side looking outdoors (as the lot's light counts it) takes the outdoor light for its facing,
     // flat and without shadows, instead of the lot's wall light (half walls, which it leaves out).
@@ -247,6 +307,16 @@ std::optional<float> savedHeight(const content::Lot& lot, const content::LotObje
 // Wall masks by lowercase model name, from material names "<model>_<east>_<south>_<level>_<face>_wallmask".
 std::map<std::string, std::vector<WallMask>> wallMasks(const std::vector<std::string>& materialNames);
 
+// A wall face a door or window cuts. `left` is the wall graph's left side, which faces (dy, -dx).
+struct WallCut {
+    std::size_t wall = 0;
+    bool left = false;
+    std::string material;
+};
+// The faces of `walls` a door or window's `masks` cut, placed at `place` on grid level `level`. A
+// straight face's wall runs along the tile edge behind the mask's tile, a diagonal one's through its middle.
+std::vector<WallCut> wallCuts(const std::vector<ThickWall>& walls, const std::vector<WallMask>& masks, const Transform& place, int level);
+
 // The walls an object hides with when a view cuts them down, as the game picks them: only an object
 // it treats as a window (object data 8 bit 0x400, wall lamps among them), and then the walls along
 // the tile edges its wall placement (object data 0x0D) names. Bits 0x1, 0x2, 0x4 and 0x8 name the
@@ -266,6 +336,37 @@ std::vector<std::array<float, 2>> doorwayEdges(int definitionType, std::int16_t 
 // Joins the walls meeting at each wall graph point: going around the point, each wall's side line
 // ends where it meets the facing side line of the next wall (mitred corners, T and cross joins).
 std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls);
+
+// A lot's ground as drawn, kept to move its points (see moveLotGround). The terrain and ground grid
+// meshes share `columns` by `rows` points, `steps` to a tile, then the points cut cells add.
+struct LotGround {
+    struct Between {
+        std::uint32_t i = 0, j = 0;
+        float fx = 0, fy = 0;  // across the cell, 0 to 1
+    };
+    std::vector<int> meshes;  // the terrain mesh and the ground grid mesh
+    std::uint32_t steps = 0, columns = 0, rows = 0;
+    int level = 0;  // the grid level drawn
+    std::optional<float> sea;
+    std::vector<Between> between;
+};
+
+// A lot's walls as drawn, kept to draw them again after they change (see rebuildLotWalls).
+struct LotWalls {
+    std::vector<ThickWall> walls;        // in the lot's own space, with their door and window cuts
+    std::vector<std::size_t> instances;  // the scene's instances drawing them, their hubs and the fences' rails and posts
+    int firstWall = 0;                   // where walls[0] is in the scene's walls
+    Transform place;                     // from the lot's space to the scene's
+    // The roof shapes attic walls reach up to (WallCeiling::gables points into them).
+    std::vector<std::shared_ptr<const RoofShape>> gables;
+    // Walls taken out while doors or windows were tied to them, with those objects' instances, so a
+    // wall built there again gets its cuts back.
+    struct Gone {
+        ThickWall wall;
+        std::vector<std::size_t> tied;
+    };
+    std::vector<Gone> gone;
+};
 
 // A light-map rect a wall face reads, as texture coordinates: u0, v0 (its top) and u1, v1 (its bottom).
 using LightRect = std::array<float, 4>;
@@ -287,6 +388,10 @@ struct RoofLook {
 // A grid roof's top, underside and edge board. `others` are the lot's other grid roofs, which cut
 // this one where they are above it and change the pieces where they meet it.
 void addRoofGrid(Surfaces& surfaces, const RoofGrid& roof, const std::vector<const RoofGrid*>& others, const RoofLook& look);
+
+// A diagonal roof's top, underside and edge board, built like a grid roof's. Other roofs do not cut
+// it or change its pieces yet.
+void addDiagonalRoof(Surfaces& surfaces, const DiagonalRoof& roof, const RoofLook& look);
 
 // A cone, dome or octagonal spire (types 7 to 9) as the game builds it. False for other types. A
 // spire reaches a tile past its rectangle, within the lot (lotWidth x lotHeight tiles).

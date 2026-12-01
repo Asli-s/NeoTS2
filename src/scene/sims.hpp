@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -57,6 +58,11 @@ struct SimLook {
     // A PlantSim's plant skin (outfit category 0x800), laid over the skin above: its head, and its
     // body under any top, bottom or full outfit. Empty for other Sims.
     std::string plantHead, plantBody;
+    // The materials of each skin part's first set by subset name (top, bottom, body, hair), and of
+    // each set in a PlantSim's plant body list. The skin under a clothing group is picked from these
+    // (see clothesComposites).
+    std::map<std::uint32_t, std::vector<scenegraph::MaterialOverride>> skinSets;
+    std::vector<std::vector<scenegraph::MaterialOverride>> plantBodySets;
     std::string skeleton;      // its skeleton's model (e.g. "auskel"), without "_cres"
     float stretch = 1;         // its skeleton's bones are this much longer (teens 0.94: the adult skeleton, smaller)
     std::vector<SimPart> parts;
@@ -126,29 +132,61 @@ SimLook hairPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint3
 // everyday hair list holds its old hair, then the leaf crown). Faces and accessories keep every entry.
 bool wearsLastEntryOnly(std::uint32_t part);
 
+// Whether `skinTone` is the alien skin, the fifth of the game's own skin colours (its "_s5" skins).
+bool alienSkin(const std::string& skinTone);
+
 // The material whose texture is the Sim's bare skin under its clothes, as the game picks it: its
 // skin outfit's body (toddlers) or else top under a body outfit, its bottom under a top and bottom.
 // Empty when it has none.
 std::string skinUnderClothes(const SimLook& look, bool separates = false);
 
-// The material for a body outfit's material drawn over that skin, named as the game names the
-// composite ("_amtopnaked_nude_s4_ambodyovershirtpantsshoes_blue"). `material` when there is no skin.
-std::string clothesOverSkin(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material);
+// The materials a Sim's tops, bottoms and bodies are drawn with over its skin, as the game builds
+// them, keyed by (index in `look.parts`, index in that part's overrides). The groups are taken by
+// subset name, a bottom's as the top's. Each name with a SimSkin material gets one composite that
+// all its groups use: the skin set's material for that name, then the plant body's, then the name's
+// own SimSkin materials in order. A layer without a base texture, or whose textures are missing, is
+// left out, so a clothing group with no texture shows the skin. A top and a bottom lie over the
+// bottom's skin, a body over its own or else the top's. A name the skin set has no material for
+// takes the default skin set's (see defaultSkinSet), asked for only then: from `defaultSkin` when
+// given, otherwise from the assets' catalog. Groups left out keep their material.
+std::map<std::pair<std::size_t, std::size_t>, std::string> clothesComposites(
+    SceneBuilder& builder, Assets& assets, const SimLook& look,
+    const std::function<std::vector<scenegraph::MaterialOverride>()>& defaultSkin = {});
+
+// The part the game falls back to for a clothing group its Sim's skin set has no material for: the
+// first skin part the catalog lists in skin tone 2 (medium) for the Sim's age (a young adult's asked
+// as an adult's), gender and species, among full bodies, then bottoms, then tops. Null when there
+// is none.
+const CatalogPart* defaultSkinPart(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, std::uint32_t species);
+// That part's materials by subset name. Empty when there is none or it can't be read.
+std::vector<scenegraph::MaterialOverride> defaultSkinSet(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age,
+                                                         std::uint32_t gender, std::uint32_t species);
 
 // The material for a hair's scalp (its "hair" subset) drawn over the Sim's bald head, named as the
 // game names the composite ("_amhairbald_skin_s5_amhairpompodore_grey"). `material` when there is
 // no bald head.
 std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material);
 
+// The textures a face draws over its skin for overlay `families` (its eyes, eyebrows, makeup and
+// facial hair, as the face lists them), bottom first, as the game builds a face: each family's first
+// texture overlay of the Sim's age, gender and species in the catalog, one per bin (a later family
+// of the same bin takes its place), ordered by layer with the list's order kept for equal layers.
+// Mesh overlays (glasses, mesh beards) draw no texture here.
+std::vector<std::string> faceOverlayTextures(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
+                                             std::uint32_t species, const std::vector<std::string>& families);
+
+// A face overlay's texture and the name of its material (without "_txmt"), which a face material's
+// composite name is made of.
+struct FaceOverlayLayer {
+    std::string texture, material;
+};
+// The overlays faceOverlayTextures draws, in the same order, with their materials' names.
+std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
+                                                std::uint32_t species, const std::vector<std::string>& families);
+
 // The material for a face with the look's face overlays drawn over it (a newborn's eyes and
 // eyebrows). `material` when there are none.
 std::string faceWithOverlays(SceneBuilder& builder, const SimLook& look, const std::string& material);
-
-// The material for a top and a bottom worn together: as the game does, the skin, the top and the
-// bottom are drawn into one texture that both use, bottom last
-// ("_afbottomnaked_nude_s3_aftophalter_black_afbottomcargopants_pink"). Empty when there is no skin.
-std::string separatesOverSkin(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& top,
-                              const std::string& bottom);
 
 // The bone (lowercase) a Sim's slot `slot` sits at: the Sim's SLOT resource names it through the
 // Sim's "Model - Bones" string table, both in its character file. A file with no trees and no such

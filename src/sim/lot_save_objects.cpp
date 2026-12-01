@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -39,12 +40,6 @@ void copyAsMany(std::vector<std::int16_t>& out, const std::array<T, N>& values) 
     }
 }
 
-// How many attributes the game gives an object of a type: the definition's count, at least 8.
-std::size_t attributeCount(const objd::ObjectDefinition& definition) {
-    constexpr std::size_t kLeast = 8;
-    return std::max<std::size_t>(definition.field(objd::field::kNumAttributes), kLeast);
-}
-
 // How many semi-global attributes the game gives an object of a type, which its type table entry
 // keeps as its fifth value.
 std::size_t semiAttributeCount(const objt::Entry& entry) {
@@ -66,6 +61,37 @@ xobj::SavedObject freshRecord(const objt::Entry& entry, const objd::ObjectDefini
     record.tail->relationshipVersion = 3;
     record.tail->slots.marker = -101;
     return record;
+}
+
+// The block a multi-tile object's record ends with, from where it stands now: its tile offset from
+// its lead (x, y, then storeys, as three i32), its tile in the model from OBJD field 0x0B (x as a
+// signed byte, y unsigned) and its storey there from OBJD field 0x38 (three i32), then the lead's id
+// (i16). None without a lead.
+std::optional<std::vector<std::uint8_t>> multiTileBlock(const World& world, const SimObject& object) {
+    const SimObject* lead = world.find(object.data[kLeadTileField]);
+    if (lead == nullptr) {
+        return std::nullopt;
+    }
+    constexpr double kTile = 65536.0;
+    const std::uint16_t sub = object.definition.field(objd::field::kMultiTileSubIndex);
+    const std::array<std::int32_t, 6> values{
+        static_cast<std::int32_t>(std::lround((static_cast<double>(object.x) - lead->x) / kTile)),
+        static_cast<std::int32_t>(std::lround((static_cast<double>(object.y) - lead->y) / kTile)),
+        object.level - lead->level,
+        static_cast<std::int8_t>(sub >> 8),
+        sub & 0xFF,
+        object.definition.field(objd::field::kMultiTileLevel)};
+    std::vector<std::uint8_t> block;
+    const auto put = [&](std::uint32_t v, int bytes) {
+        for (int i = 0; i < bytes; ++i) {
+            block.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        }
+    };
+    for (const std::int32_t v : values) {
+        put(static_cast<std::uint32_t>(v), 4);
+    }
+    put(static_cast<std::uint16_t>(lead->id), 2);
+    return block;
 }
 
 // The types of the objects the lot was saved with that are not on it now. A lot makes its own
@@ -128,8 +154,8 @@ std::optional<cobject::AnimatablePart> anotherObjectAnimatable(const SaveState& 
     return found;
 }
 
-// The record of a Sim of another type with the counts a Sim of `entry`'s type gets. Empty when the
-// lot has none.
+// The record of a Sim of another type with the attribute count a Sim of `entry`'s type gets, and its
+// semi-global attributes as many as `entry` gives. Empty when the lot has none.
 std::optional<xobj::SavedObject> anotherSimRecord(SaveState& save, const SimObject& object, const objt::Entry& entry) {
     std::vector<std::pair<std::uint16_t, std::size_t>> sims;
     for (const auto& [index, at] : save.templates) {
@@ -141,8 +167,10 @@ std::optional<xobj::SavedObject> anotherSimRecord(SaveState& save, const SimObje
     for (const auto& [index, at] : sims) {
         try {
             xobj::SavedObject record = readSaved(save.package.resources[at], save.version, xobj::RecordKind::Person);
-            if (record.person && record.attributes.size() == attributeCount(object.definition) &&
-                record.semiAttributes.size() == semiAttributeCount(entry)) {
+            if (record.person && record.attributes.size() == attributeCount(object.definition)) {
+                // A Sim saved under fewer packs keeps fewer semi-global attributes. The new Sim gets
+                // the count its own type entry gives, as the game writes it.
+                record.semiAttributes.resize(semiAttributeCount(entry), 0);
                 return record;
             }
         } catch (const std::exception&) {
@@ -177,10 +205,9 @@ std::optional<xobj::SavedObject> recordToStartFrom(SaveState& save, const SimObj
             } catch (const std::exception&) {
             }
         }
-        // With no record of its type to start from, an ordinary object gets the record the game
-        // writes for an object just made. One with a material block (XMTO) does not, as what the
-        // game puts there for a new one is not known yet.
-        if (!from && kind == xobj::RecordKind::Object) {
+        // With no record of its type to start from, an object gets the record the game writes for
+        // an object just made. A multi-tile one's block is filled from where it stands as it is written.
+        if (!from && (kind == xobj::RecordKind::Object || kind == xobj::RecordKind::ObjectWithMaterial)) {
             from = freshRecord(entry, object.definition);
             ++save.counts.objectsFresh;
         }
@@ -297,12 +324,16 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
                                SaveCounters* counters) {
     xobj::SavedObject record = loaded;
     bool stackFromState = false;
-    copyAsMany(record.attributes, object.attributes);
+    record.attributes = object.attributes;
     copyAsMany(record.semiAttributes, object.semiAttributes);
     std::copy_n(object.data.begin(), std::min(object.data.size(), record.data.size()), record.data.begin());
     record.temps = object.thread.temps;
     record.header.location = {static_cast<float>(object.x) / 65536.0f, static_cast<float>(object.y) / 65536.0f};
     record.header.value1 = object.level;
+    if (object.staircase >= 0) {
+        record.header.value3 = object.stairHeight;
+        record.header.value4 = object.staircase;
+    }
     const auto& source = object.tokenSource;
     record.tokenSource = {source.kind,     source.id,       source.counted, source.index,
                           source.guidLow,  source.guidHigh, source.flags,   source.propertyCount};
@@ -311,6 +342,12 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
         tail.arrays = object.arrays;
         tail.shorts = object.arrayIterators;
         tail.strings = object.savedMaterialNames ? *object.savedMaterialNames : object.materialNames;
+        if (!object.recolours.empty()) {
+            tail.materials.clear();
+            for (const ChosenRecolour& r : object.recolours) {
+                tail.materials.push_back({r.model, r.subset, r.material});
+            }
+        }
         tail.token.guid = object.token.guid;
         tail.token.flags = object.token.flags;
         tail.token.value1 = object.token.value1;
@@ -400,9 +437,18 @@ void addNewObjects(SaveState& save) {
             ++save.counts.objectsUnnamed;
             return false;
         }
+        xobj::SavedObject record = objectRecord(asTemplate(*from), object, save.owners, &save.counters);
+        if (*kind == xobj::RecordKind::ObjectWithMaterial) {
+            const auto block = multiTileBlock(save.world, object);
+            if (!block || !record.tail) {
+                ++save.counts.objectsUnnamed;
+                return false;
+            }
+            record.tail->materialBlock = *block;
+        }
         std::vector<std::uint8_t> written;
         try {
-            written = xobj::write(objectRecord(asTemplate(*from), object, save.owners, &save.counters), *kind);
+            written = xobj::write(record, *kind);
         } catch (const std::exception&) {
             ++save.counts.objectsUnnamed;
             return false;

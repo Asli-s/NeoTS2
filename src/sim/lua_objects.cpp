@@ -1,4 +1,5 @@
 #include "sim/lua_internals.hpp"
+#include "sim/vm_execution.hpp"
 
 namespace ts2::sim::lua_detail {
 
@@ -173,6 +174,65 @@ int getObjectDefinitionField(lua_State* L) {
     return pushDefinitionField(L, argUnsigned(L, 1), argInt(L, 2));
 }
 
+// SetObjectDefinitionField(guid, field, value): sets a field of an object type's definition, numbered
+// as GetObjectDefinitionField numbers them, for every object of that type. An unknown GUID is error
+// 0x7A. A field number the definition doesn't have changes nothing and is no error. It gives nothing
+// back. PatchDownloads sets the size and sale flags of holiday and gift objects this way.
+int setObjectDefinitionField(lua_State* L) {
+    ScriptCall& c = call(L);
+    const std::uint32_t guid = argUnsigned(L, 1);
+    const int field = argInt(L, 2);
+    const std::uint32_t value = argUnsigned(L, 3);
+    if (c.code == nullptr || !c.code->setDefinitionField(guid, field >= 0 ? static_cast<std::size_t>(field) : SIZE_MAX, value)) {
+        return gameError(L, kErrorBadGuid);
+    }
+    if (c.world != nullptr && field >= 0) {
+        c.world->nextAfter(0, [&](SimObject& o) {
+            if (o.definition.guid() == guid) {
+                o.definition.setScriptField(static_cast<std::size_t>(field), value);
+            }
+            return false;
+        });
+        c.world->noteDefinitionFieldChange({guid, static_cast<std::size_t>(field), value});
+    }
+    return 0;
+}
+
+namespace {
+
+// Line `index` (from 1) of string table (STR#) `instance` in `group`, or an empty string when the
+// table or the line is missing. Both numbers count only their low 16 bits, as the game keys them.
+int pushStringLine(lua_State* L, std::uint32_t group, std::uint32_t instance, std::uint32_t index) {
+    ScriptCall& c = call(L);
+    const auto line = static_cast<std::uint16_t>(index);
+    std::optional<std::string> text;
+    if (c.code != nullptr && line >= 1) {
+        text = c.code->string(group, static_cast<std::uint16_t>(instance), line - 1u);
+    }
+    lua_pushstring(L, text ? text->c_str() : "");
+    return 1;
+}
+
+} // namespace
+
+// GetString(instance, index, group): line `index` of string table `instance` in `group`.
+int getString(lua_State* L) {
+    return pushStringLine(L, argUnsigned(L, 3), argUnsigned(L, 1), argUnsigned(L, 2));
+}
+
+// GetStringBySelector(instance, index, guid): the same line in the group of the object type with
+// that GUID. The game doesn't check the GUID and would crash on one no type has, so that stops the
+// script here.
+int getStringBySelector(lua_State* L) {
+    ScriptCall& c = call(L);
+    const std::uint32_t guid = argUnsigned(L, 3);
+    const ObjectType* type = c.code != nullptr ? c.code->objectType(guid) : nullptr;
+    if (type == nullptr) {
+        return luaL_error(L, "GetStringBySelector: no object type has GUID 0x%08X", static_cast<unsigned>(guid));
+    }
+    return pushStringLine(L, type->group, argUnsigned(L, 1), argUnsigned(L, 2));
+}
+
 // ObjectDefinition.new(guid): the definition of an object type. A GUID no object type has is
 // error 0x7A.
 int newObjectDefinition(lua_State* L) {
@@ -211,7 +271,7 @@ int setPersonMotive(lua_State* L) {
 // MultiplyAdValues(multiplier[, motive]) scales the advertisements of the line the last check tree
 // tested, for the running Sim (see multiplyAdvertisements). The motive defaults to -1, every motive.
 // It returns 0. Other than one or two arguments is error 0x9F, a running object that is not a Sim
-// 0x1C, and no line tested yet 0xA0.
+// 0x1C, and no line 0xA0. The VM always has a line, an empty one before any is tested.
 int multiplyAdValues(lua_State* L) {
     constexpr std::int16_t kErrorArgumentCount = 0x9F, kErrorNoTestedLine = 0xA0;
     const int arguments = lua_gettop(L);
@@ -604,11 +664,10 @@ bool apartmentDoorOf(const ScriptCall& c, const SimObject& door, const SavedNeig
                                 : neighbor.personData.size() > kFamilyData ? neighbor.personData[kFamilyData]
                                                                              : 0;
     const std::int16_t id = sim != nullptr ? sim->personData[kNeighborData] : neighborId;
-    // Doors keep their type's attribute count, at least 8. What the game reads past a door's count is
-    // not known yet, so a door with fewer than 16 belongs to no one.
-    constexpr std::size_t kFamilyAttribute = 13, kNeighborAttribute = 15, kLeastAttributes = 8;
-    const std::size_t count = std::max<std::size_t>(door.definition.field(objd::field::kNumAttributes), kLeastAttributes);
-    if (count <= kNeighborAttribute) {
+    // What the game reads past a door's attributes is not known yet, so a door with fewer than 16
+    // belongs to no one.
+    constexpr std::size_t kFamilyAttribute = 13, kNeighborAttribute = 15;
+    if (door.attributes.size() <= kNeighborAttribute) {
         return false;
     }
     constexpr std::int16_t kFirstGameFamily = 32000;
@@ -643,8 +702,8 @@ int neighborhoodIsNeighborsApartment(lua_State* L) {
         gameError(L, kErrorScriptCheck, message);
     }
     constexpr std::int16_t kErrorTooFewAttributes = 6;
-    constexpr std::size_t kLeastAttributes = 8, kMostRefused = 16;
-    if (std::max<std::size_t>(door->definition.field(objd::field::kNumAttributes), kLeastAttributes) <= kMostRefused) {
+    constexpr std::size_t kMostRefused = 16;
+    if (door->attributes.size() <= kMostRefused) {
         gameError(L, kErrorTooFewAttributes);
     }
     lua_pushboolean(L, apartmentDoorOf(c, *door, *neighbor, neighborId));
@@ -786,6 +845,34 @@ int getNeighborRelationship(lua_State* L) {
     return 1;
 }
 
+// SetNeighborRelationship(a, b, index, value): sets relationship variable `index` neighbor a holds
+// towards neighbor b to `value`, read as a 16-bit number. A missing variable is first added as 0,
+// with any before it. A negative index sets nothing. A missing neighbor is error 0x37. It returns
+// nothing.
+int setNeighborRelationship(lua_State* L) {
+    ScriptCall& c = call(L);
+    const std::int16_t a = argShort(L, 1);
+    const std::int16_t b = argShort(L, 2);
+    const std::int16_t index = argShort(L, 3);
+    const std::int16_t value = argShort(L, 4);
+    const auto* ids = c.world ? c.world->neighbors() : nullptr;
+    if (ids == nullptr) {
+        return stopUnsupported(L, "SetNeighborRelationship without a neighborhood");
+    }
+    if (!ids->contains(a) || !ids->contains(b)) {
+        return gameError(L, kErrorMissingNeighbor);
+    }
+    if (index < 0) {
+        return 0;
+    }
+    auto& values = c.world->neighborRelationship(a, b);
+    if (values.size() <= static_cast<std::size_t>(index)) {
+        values.resize(static_cast<std::size_t>(index) + 1, 0);
+    }
+    values[static_cast<std::size_t>(index)] = value;
+    return 0;
+}
+
 // GetSimulatorGlobal(index): one of the 60 simulator globals, otherwise error 0x3F.
 int getSimulatorGlobal(lua_State* L) {
     ScriptCall& c = call(L);
@@ -917,6 +1004,21 @@ int cachedPersonQueuedAdvertising(lua_State* L) {
         }
     }
     lua_pushboolean(L, advertises);
+    return 1;
+}
+
+// CachedPerson:isAccessibleRoom(room): whether the Sim can reach the room from the room it stands
+// in (see Execution::accessibleRooms). Its own room is one of them, and room -1 never is.
+int cachedPersonIsAccessibleRoom(lua_State* L) {
+    const auto* self = selfInstance(L);
+    ScriptCall& c = call(L);
+    const SimObject& sim = personOrError(L, self ? static_cast<std::int16_t>(self->id) : 0);
+    const std::int32_t room = argInt(L, 2);
+    bool reachable = false;
+    if (c.accessibleRooms && room >= std::numeric_limits<std::int16_t>::min() && room <= std::numeric_limits<std::int16_t>::max()) {
+        reachable = c.accessibleRooms(sim.id).contains(static_cast<std::int16_t>(room));
+    }
+    lua_pushboolean(L, reachable);
     return 1;
 }
 
@@ -1076,6 +1178,25 @@ int cachedNeighborGuid(lua_State* L) {
     ScriptCall& c = call(L);
     const SavedNeighbor* n = self != nullptr && c.world != nullptr ? c.world->neighbor(static_cast<std::int16_t>(self->id)) : nullptr;
     lua_pushnumber(L, n != nullptr ? static_cast<std::int32_t>(n->guid) : 0);
+    return 1;
+}
+
+// CachedNeighbor:getFullName(): the first name, a space and the surname, or the one of them the
+// neighbor has, as the game writes names in US English. Empty when the neighbor's character (its
+// object definition) is missing. The game would add a suffix chosen by person data 0xE6 from string
+// table 0x336 of group 0x7F96C284, but no game package has that table.
+int cachedNeighborFullName(lua_State* L) {
+    const auto* self = selfInstance(L);
+    ScriptCall& c = call(L);
+    std::string full;
+    const SavedNeighbor* n = self != nullptr && c.world != nullptr ? c.world->neighbor(static_cast<std::int16_t>(self->id)) : nullptr;
+    if (n != nullptr && c.code != nullptr && c.code->objectType(n->guid) != nullptr) {
+        if (const auto names = vm_detail::neighborNames(*c.world, *c.code, static_cast<std::int16_t>(self->id))) {
+            const auto& [first, last] = *names;
+            full = first.empty() ? last : last.empty() ? first : first + " " + last;
+        }
+    }
+    lua_pushstring(L, full.c_str());
     return 1;
 }
 

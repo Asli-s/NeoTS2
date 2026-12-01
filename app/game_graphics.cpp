@@ -152,6 +152,7 @@ void Game::applyGraphicsOptions() {
     renderer_.setBumpMapping(options_.bumpMapping && graphics.propOn("MaterialDetail", "bumpMapping"));
     renderer_.setFloorAndWallNormalMapping(options_.wallBumps && graphics.propOn("LightingQuality", "floorAndWallNormalMapping"));
     renderer_.setSpecularHighlights(graphics.propOn("LightingQuality", "specHighlights"));
+    renderer_.setSoftSkinLight(options_.softSkinLight);
     renderer_.setShadowOptions({graphics.propOn("Shadows", "simShadows"), graphics.propOn("Shadows", "objectShadows"), graphics.propOn("Shadows", "guob")});
     renderer_.setReflections(graphics.propOn("Reflection", "reflectionWithExtraViewer"));
     const app::LotLightOptions light{graphics.propOn("Shadows", "heightMapShadows"), graphics.propOn("LightingQuality", "portalLighting")};

@@ -116,6 +116,51 @@ void wallsThroughFootprints() {
     CHECK(!walls.crossed(GameRect{1.2f, 1.2f, 1.8f, 2.8f}, 1));  // no such level
     CHECK(!walls.crossed(GameRect{1.8f, 1.2f, 1.2f, 2.8f}, 0));  // an empty rectangle
     CHECK(!ts2::sim::PlacementWalls(ts2::content::Lot{}).crossed(GameRect{0, 0, 1, 1}, 0));
+
+    // An object's sides: the wall along y = 2 is side 0 of tile (1, 1) facing 0, and also side 0 of
+    // tile (1, 2) facing 4. A side that forbids a wall there refuses with code 8 at the side's middle, and
+    // a side that needs one is satisfied by a wall but not by a fence or a room divider.
+    const auto sides = [&](std::uint32_t style, std::uint16_t bits, std::int32_t x, std::int32_t y, std::int16_t facing) {
+        ts2::content::Lot styled = lot;
+        if (style != 0) {
+            styled.wallCoverings = {{1, style, 0, 0}};
+        }
+        return ts2::sim::PlacementWalls(styled).sides(bits, x, y, 0, facing, false);
+    };
+    constexpr std::uint32_t kWall = 1, kFence = 0xAD0B35F2, kDivider = 0;
+    const auto forbidden = sides(kWall, 0x0100, 1, 1, 0);
+    CHECK(forbidden && forbidden->code == 8 && forbidden->at == (std::array<float, 2>{1.5f, 2.0f}));
+    const auto turned = sides(kWall, 0x0100, 1, 2, 4);
+    CHECK(turned && turned->code == 8 && turned->at == (std::array<float, 2>{1.5f, 2.0f}));
+    CHECK(!sides(kWall, 0x0001, 1, 1, 0));
+    CHECK(sides(kFence, 0x0001, 1, 1, 0) && sides(kFence, 0x0001, 1, 1, 0)->code == 7);
+    CHECK(sides(kFence, 0x0100, 1, 1, 0) && sides(kFence, 0x0100, 1, 1, 0)->code == 8);  // a fence still blocks
+    CHECK(!sides(kDivider, 0x0100, 1, 1, 0));
+    CHECK(sides(kDivider, 0x0001, 1, 1, 0) && sides(kDivider, 0x0001, 1, 1, 0)->code == 7);
+    // A gate (bit 0x1000) needs a fence it takes on the side, not a wall, else code 0x89.
+    const auto gate = [&](std::uint32_t style, bool takes) {
+        ts2::content::Lot styled = lot;
+        styled.wallCoverings = {{1, style, 0, 0}};
+        return ts2::sim::PlacementWalls(styled).sides(0x1001, 1, 1, 0, 0, false, false, [&](std::uint32_t f) { return takes && f == kFence; });
+    };
+    CHECK(!gate(kFence, true));
+    CHECK(gate(kFence, false) && gate(kFence, false)->code == 0x89);
+    CHECK(gate(kWall, true) && gate(kWall, true)->code == 0x89);
+
+    // Fences allowed (stair pieces): a fence neither forbids a side nor crosses a footprint, a wall and
+    // a room divider still cross one, and a wall still forbids a side.
+    const auto fenced = [&](std::uint32_t style) {
+        ts2::content::Lot styled = lot;
+        styled.wallCoverings = {{1, style, 0, 0}, {2, style, 0, 0}};
+        return ts2::sim::PlacementWalls(styled);
+    };
+    CHECK(!fenced(kFence).sides(0x0100, 1, 1, 0, 0, false, true));
+    CHECK(fenced(kWall).sides(0x0100, 1, 1, 0, 0, false, true));
+    CHECK(!fenced(kFence).crossing(GameRect{1.2f, 1.2f, 1.8f, 2.8f}, 0, true));
+    CHECK(!fenced(kFence).crossing(GameRect{0.2f, 0.2f, 0.8f, 0.8f}, 0, true));  // a fence on the diagonal
+    CHECK(fenced(kFence).crossing(GameRect{0.2f, 0.2f, 0.8f, 0.8f}, 0));
+    CHECK(fenced(kWall).crossing(GameRect{0.2f, 0.2f, 0.8f, 0.8f}, 0, true));
+    CHECK(walls.crossing(GameRect{1.2f, 1.2f, 1.8f, 2.8f}, 0, true));  // a room divider
 }
 
 void roofsLeaveRoom() {
@@ -136,6 +181,36 @@ void roofsLeaveRoom() {
     CHECK(low.tooLow(2.0f, 2.0f, 0));
     CHECK(!low.tooLow(0.2f, 3.8f, 0));  // not under it
     CHECK(!low.tooLow(2.0f, 2.0f, -1));
+}
+
+// A roof covers a spot only from the spot's storey or the one below. Under a tower roof saved three
+// storeys up, a ground floor below 0 is not under a roof.
+void roofsHighUpLeaveTheGroundFree() {
+    ts2::content::Lot lot = flatLot();
+    lot.worldBounds = ts2::content::WorldBounds{0, 0, 0, 3, 3, 4};
+    Array3D heights = makeGrid(5, 5, 4, 4);
+    for (std::uint32_t level = 0; level < 4; ++level) {
+        for (std::uint32_t x = 0; x < 5; ++x) {
+            for (std::uint32_t y = 0; y < 5; ++y) {
+                setHeight(heights, level, x, y, 3.0f * static_cast<float>(level) - 0.375f);
+            }
+        }
+    }
+    lot.grids[ts2::content::kFloorHeightGridInstance] = heights;
+    ts2::roofs::Roof roof;
+    roof.id = 1;
+    roof.x0 = 1;
+    roof.y0 = 1;
+    roof.x1 = 3;
+    roof.y1 = 3;
+    roof.level0 = 3;
+    roof.type = 3;
+    roof.slope = 0.5f;
+    lot.roofs = {roof};
+    const ts2::sim::PlacementRoofs tower(lot);
+    CHECK(!tower.tooLow(2.0f, 2.0f, 0));
+    CHECK(!tower.tooLow(2.0f, 2.0f, 1));
+    CHECK(tower.tooLow(2.0f, 1.2f, 3));  // under the roof's own low eave
 }
 
 void floorsNeedSupport() {
@@ -178,6 +253,7 @@ std::vector<Test> placementTests() {
         {"placement ground rules run in order", groundRulesRunInOrder},
         {"placement walls through footprints", wallsThroughFootprints},
         {"placement roofs leave room", roofsLeaveRoom},
+        {"placement roofs high up leave the ground free", roofsHighUpLeaveTheGroundFree},
         {"floors need support from below", floorsNeedSupport},
     };
 }

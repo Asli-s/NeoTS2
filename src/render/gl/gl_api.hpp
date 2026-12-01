@@ -9,7 +9,7 @@ namespace ts2::render::gl {
 // GL 1.1 and 1.2 to 2.1, which the renderer requires.
 #define TS2_GL_REQUIRED(X)                                                                                              \
     X(Clear) X(ClearColor) X(ClearDepth) X(Viewport) X(Enable) X(Disable) X(DepthFunc) X(DepthMask) X(DepthRange)       \
-    X(ColorMask) X(CullFace) X(FrontFace) X(BlendFunc) X(Flush) X(Finish) X(GetError) X(GetString) X(GetIntegerv) X(GetFloatv)       \
+    X(ColorMask) X(PolygonMode) X(PolygonOffset) X(CullFace) X(FrontFace) X(BlendFunc) X(Flush) X(Finish) X(GetError) X(GetString) X(GetIntegerv) X(GetFloatv)       \
     X(PixelStorei) X(ReadPixels) X(GenTextures) X(DeleteTextures) X(BindTexture) X(TexImage2D) X(TexSubImage2D)         \
     X(TexParameteri) X(TexParameterf) X(DrawElements) X(DrawArrays) X(ActiveTexture) X(BlendFuncSeparate)              \
     X(GenBuffers) X(DeleteBuffers) X(BindBuffer) X(BufferData) X(BufferSubData) X(CreateShader) X(DeleteShader)         \

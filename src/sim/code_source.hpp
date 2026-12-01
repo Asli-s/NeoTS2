@@ -73,6 +73,9 @@ public:
     // Adds the type of an object made during play (a new character's Sim), found by its GUID from
     // then on. Null when this source can't hold one.
     virtual const ObjectType* addMadeObjectType(ObjectType) { return nullptr; }
+    // Sets a field of the definition of the type with this GUID, numbered as scripts number them
+    // (see objd::ObjectDefinition::setScriptField). False when no type has the GUID.
+    virtual bool setDefinitionField(std::uint32_t, std::size_t, std::uint32_t) { return false; }
     // The master of a multi-tile object's part: the type in the same group with the same multi-tile
     // id whose sub-index (OBJD field 0x0B) is 0xFFFF. Null for other types or when it is missing.
     virtual const ObjectType* multiTileMaster(const ObjectType&) { return nullptr; }
@@ -84,6 +87,9 @@ public:
         static const std::vector<std::uint32_t> none;
         return none;
     }
+    // The GUIDs of the object definitions the game keeps in its list of definitions, once each, in
+    // the order they were read. Scripts walk them with ObjectManager:getObjectDefinitionGUIDs.
+    virtual std::vector<std::uint32_t> objectDefinitionGuids() { return objectTypeGuids(); }
     // The properties of a Sim's age data (AGED, instance 1) in its character group, if any.
     virtual const std::map<std::string, std::string>* ageData(std::uint32_t) { return nullptr; }
     // Another resource of that type (instance 1) in a Sim's character group (an NPC's face shape), if any.

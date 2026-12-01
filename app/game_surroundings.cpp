@@ -199,7 +199,6 @@ ts2::scene::Scene neighborHouse(ts2::scene::Assets& assets, const std::filesyste
     scene.walls.clear();
     scene.actors.clear();
     scene.placedObjects.clear();
-    scene.clip.reset();
     // Seen only from outside, so whatever is drawn alike is drawn together, in squares of 16 tiles
     // so that what is out of view is still left out.
     constexpr float kMergeCell = 16;
@@ -236,9 +235,17 @@ std::vector<std::uint8_t> Game::lotShown() const {
             hide(around.first, around.decorations);
         }
     }
-    if (!lotViewOptions_.realHouses) {
-        for (const NeighborHouse& house : neighborHouses_) {
+    for (const NeighborHouse& house : neighborHouses_) {
+        if (!lotViewOptions_.realHouses) {
             hide(house.first, house.count);
+            continue;
+        }
+        // Buy and Build modes lay their grid over the lot being played only.
+        for (std::size_t i = house.first; i < house.first + house.count && i < shown.size(); ++i) {
+            const auto part = lot_.instances[i].part;
+            if (part == ts2::scene::Part::Grid || part == ts2::scene::Part::UpperGrid || part == ts2::scene::Part::ActiveGrid) {
+                shown[i] = 0;
+            }
         }
     }
     // The neighbors' imposter objects hide with their imposters: all with Neighbors off, and a lot's
@@ -660,7 +667,6 @@ void Game::showMargin(int margin) {
         lot_.terrain->imposters = built->second.imposters;
         lot_.terrain->seaHazesGround = built->second.seaHazesGround;
     }
-    lot_.clip = built->second.clip;
     renderer_.setSurroundings(lot_);
 }
 
@@ -676,7 +682,6 @@ void Game::addSurroundings(SurroundingsBuilt built) {
         around.imposters = std::move(built.scene.terrain->imposters);
         around.seaHazesGround = built.scene.terrain->seaHazesGround;
     }
-    around.clip = built.scene.clip;
     app::appendScene(lot_, std::move(built.scene), ts2::scene::Transform{});
     ts2::scene::lotlightmaps::linkSkirtLamps(lot_, lotPlace_);
     // Lit for the time of day the lot is lit for now, as the rest of its skirt.

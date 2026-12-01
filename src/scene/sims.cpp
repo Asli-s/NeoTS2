@@ -247,7 +247,8 @@ SimLook simLook(Assets& assets, const std::filesystem::path& characterFile, std:
     return simLook(assets, *data, category);
 }
 
-SimLook simLook(Assets& assets, const AgeData& data, std::optional<std::uint32_t> category) {
+SimLook simLook(Assets& assets, const AgeData& source, std::optional<std::uint32_t> category) {
+    const AgeData data = workingCopy(source);
     SimLook look;
     const auto& age = data.properties;
     look.category = category.value_or(number(age, "activecat"));
@@ -301,6 +302,7 @@ SimLook simLook(Assets& assets, const AgeData& data, std::optional<std::uint32_t
                 if (!part.overrides.empty()) {
                     skinOf(look, part.part) = part.overrides[0].material;
                 }
+                look.skinSets.try_emplace(part.part, part.overrides);
                 if (part.part == kHairPart) {
                     bald = std::move(part);
                     continue;
@@ -313,6 +315,9 @@ SimLook simLook(Assets& assets, const AgeData& data, std::optional<std::uint32_t
             if (plant) {
                 if (!part.overrides.empty()) {
                     (part.part == kHairPart ? look.plantHead : look.plantBody) = part.overrides[0].material;
+                }
+                if (part.part == kBodyPart) {
+                    look.plantBodySets.push_back(part.overrides);
                 }
                 continue;
             }
@@ -340,13 +345,22 @@ bool sameGuid(std::string a, std::string b) {
     return a == b;
 }
 
+} // namespace
+
+bool alienSkin(const std::string& skinTone) {
+    return sameGuid(skinTone, "6baf064a-85ad-4e37-8d81-a987e9f8da46");
+}
+
+namespace {
+
 std::string text(const std::map<std::string, std::string>& p, const char* name) {
     const auto it = p.find(name);
     return it != p.end() ? it->second : std::string();
 }
 
-// The texture of a face overlay (eyes, eyebrows): its material's base texture.
-std::string overlayTexture(Assets& assets, const sg::Link& key, const std::map<std::string, std::string>& p) {
+// A face overlay's (eyes, eyebrows, makeup) texture, its material's base texture, and the material's
+// own name without "_txmt", as the game names a face's composite after it.
+FaceOverlayLayer overlayLayer(Assets& assets, const sg::Link& key, const std::map<std::string, std::string>& p) {
     const auto refs = assets.skinResource({reflist::kType, key.group, key.instance, key.instanceHigh});
     const auto links = refs ? reflist::parse(*refs) : std::vector<sg::Link>{};
     const std::uint32_t index = number(p, "materialkeyidx");
@@ -355,14 +369,25 @@ std::string overlayTexture(Assets& assets, const sg::Link& key, const std::map<s
         return {};
     }
     try {
-        return text(sg::parseMaterial(*txmt).properties, "stdMatBaseTextureName");
+        const sg::Material material = sg::parseMaterial(*txmt);
+        std::string name = material.name;
+        if (name.ends_with("_txmt")) {
+            name.resize(name.size() - 5);
+        }
+        return {text(material.properties, "stdMatBaseTextureName"), std::move(name)};
     } catch (const std::exception& ex) {
         diag::warnOnce(std::string("Sims: a face overlay's material can't be read: ") + ex.what());
         return {};
     }
 }
 
+std::string overlayTexture(Assets& assets, const sg::Link& key, const std::map<std::string, std::string>& p) {
+    return overlayLayer(assets, key, p).texture;
+}
+
 constexpr std::uint32_t kEyebrowOverlay = 1, kEyeOverlay = 3;
+
+constexpr std::uint32_t kTextureOverlayType = 0x2C1FD8A1;
 
 bool fitsNewborn(const std::map<std::string, std::string>& p, const Newborn& baby) {
     return (number(p, "age") & kBabyAge) && (number(p, "gender") & baby.gender) &&
@@ -779,13 +804,248 @@ std::string overSkin(SceneBuilder& builder, Assets& assets, const std::string& s
         return material;
     }
     name += "_" + material;
-    return builder.layeredMaterial(name, material, layers) >= 0 ? name : material;
+    return builder.layeredMaterial(name, material, layers, {}, layers.size()) >= 0 ? name : material;
 }
 
 } // namespace
 
-std::string clothesOverSkin(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material) {
-    return overSkin(builder, assets, skinUnderClothes(look), look.plantBody, material);
+namespace {
+
+// A layer's texture for a clothing composite, as the game takes it: the material's base texture,
+// when there is one and it and the material's spec mask and normal map (when named) are found.
+// Empty for a layer the game leaves out.
+std::string compositeLayerTexture(Assets& assets, const std::string& material) {
+    const auto data = assets.byName(kTxmt, material + "_txmt");
+    if (!data) {
+        return {};
+    }
+    try {
+        const auto m = sg::parseMaterial(*data);
+        const auto named = [&](const char* property) {
+            const auto it = m.properties.find(property);
+            return it != m.properties.end() ? it->second : std::string();
+        };
+        const std::string base = named("stdMatBaseTextureName");
+        if (base.empty() || !assets.textureSize(base)) {
+            return {};
+        }
+        for (const char* other : {"stdMatSpecMaskTextureName", "stdMatNormalMapTextureName"}) {
+            if (const std::string name = named(other); !name.empty() && !assets.textureSize(name)) {
+                return {};
+            }
+        }
+        return base;
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("Sims: a material that can't be read is left out of a composite: ") + ex.what());
+    }
+    return {};
+}
+
+bool isSimSkinMaterial(Assets& assets, const std::string& material) {
+    const auto data = assets.byName(kTxmt, material + "_txmt");
+    if (!data) {
+        return false;
+    }
+    try {
+        return lower(sg::parseMaterial(*data).type) == "simskin";
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+// The material of a set the game lays under a clothing group named `group`: the set's only one,
+// otherwise the one whose subset has that name (ignoring case). Empty when none has it.
+std::string setMaterialFor(const std::vector<sg::MaterialOverride>& set, const std::string& group) {
+    if (set.size() == 1) {
+        return set.front().material;
+    }
+    for (const auto& o : set) {
+        if (lower(o.group) == lower(group)) {
+            return o.material;
+        }
+    }
+    return {};
+}
+
+// The skin set under clothes of part `kind`: that part's own skin set, otherwise the top's, the
+// bottom's and the body's, in that order. A look without its sets (made from the catalog) has
+// only its single skin materials.
+std::vector<sg::MaterialOverride> skinSetUnder(const SimLook& look, std::uint32_t kind) {
+    for (const std::uint32_t k : {kind, kTopPart, kBottomPart, kBodyPart}) {
+        if (const auto it = look.skinSets.find(k); it != look.skinSets.end()) {
+            return it->second;
+        }
+    }
+    const std::string single = skinUnderClothes(look, kind == kBottomPart);
+    return single.empty() ? std::vector<sg::MaterialOverride>{} : std::vector<sg::MaterialOverride>{{single, {}}};
+}
+
+} // namespace
+
+const CatalogPart* defaultSkinPart(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, std::uint32_t species) {
+    PartQuery query;
+    query.age = age == kYoungAdultAge ? kAdultAge : age;
+    query.gender = gender;
+    query.species = species;
+    query.category = kSkinCategory;
+    query.skinTone = catalogGuid("00000002-0000-0000-0000-000000000000");
+    for (const std::uint32_t part : {kBodyPart, kBottomPart, kTopPart}) {
+        query.part = part;
+        if (const auto found = findParts(catalog, query); !found.empty()) {
+            return found.front();
+        }
+    }
+    return nullptr;
+}
+
+std::vector<sg::MaterialOverride> defaultSkinSet(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age,
+                                                 std::uint32_t gender, std::uint32_t species) {
+    const CatalogPart* part = defaultSkinPart(catalog, age, gender, species);
+    if (part == nullptr) {
+        return {};
+    }
+    std::vector<std::string> problems;
+    try {
+        if (auto read = readPart(assets, part->key, kBodyPart, problems)) {
+            return std::move(read->overrides);
+        }
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("Sims: the default skin can't be read: ") + ex.what());
+    }
+    return {};
+}
+
+std::map<std::pair<std::size_t, std::size_t>, std::string> clothesComposites(
+    SceneBuilder& builder, Assets& assets, const SimLook& look,
+    const std::function<std::vector<sg::MaterialOverride>()>& defaultSkin) {
+    std::map<std::pair<std::size_t, std::size_t>, std::string> out;
+    std::optional<std::vector<sg::MaterialOverride>> fallback;
+    const auto dress = [&](std::initializer_list<std::uint32_t> kinds, std::uint32_t skinKind) {
+        // The groups by subset name, a bottom's taken as the top's, in the order the parts list them.
+        std::map<std::string, std::vector<std::pair<std::size_t, std::size_t>>> named;
+        for (const std::uint32_t kind : kinds) {
+            for (std::size_t i = 0; i < look.parts.size(); ++i) {
+                if (look.parts[i].part != kind) {
+                    continue;
+                }
+                for (std::size_t j = 0; j < look.parts[i].overrides.size(); ++j) {
+                    const std::string& group = look.parts[i].overrides[j].group;
+                    named[group == "bottom" ? "top" : group].push_back({i, j});
+                }
+            }
+        }
+        const auto skin = skinSetUnder(look, skinKind);
+        for (const auto& [group, members] : named) {
+            std::vector<std::string> own;
+            for (const auto& [i, j] : members) {
+                const std::string& material = look.parts[i].overrides[j].material;
+                if (isSimSkinMaterial(assets, material)) {
+                    own.push_back(material);
+                }
+            }
+            if (own.empty()) {
+                continue;
+            }
+            std::string name;
+            std::vector<std::string> textures;
+            std::size_t skinLayers = 0;
+            const auto add = [&](const std::string& material, bool isSkin) {
+                if (material.empty()) {
+                    return;
+                }
+                name += "_" + material;
+                if (const std::string texture = compositeLayerTexture(assets, material); !texture.empty()) {
+                    textures.push_back(texture);
+                    skinLayers += isSkin ? 1 : 0;
+                }
+            };
+            std::string skinMaterial = setMaterialFor(skin, group);
+            if (skinMaterial.empty()) {
+                if (!fallback) {
+                    fallback = defaultSkin ? defaultSkin()
+                                           : defaultSkinSet(assets, assets.outfitCatalog(), look.age, look.gender, look.species);
+                }
+                skinMaterial = setMaterialFor(*fallback, group);
+            }
+            add(skinMaterial, true);
+            for (const auto& set : look.plantBodySets) {
+                add(setMaterialFor(set, group), true);
+            }
+            for (const auto& material : own) {
+                add(material, false);
+            }
+            if (textures.empty() || builder.compositeMaterial(name, own.front(), textures, skinLayers) < 0) {
+                continue;
+            }
+            for (const auto& member : members) {
+                out[member] = name;
+            }
+        }
+    };
+    const auto wears = [&](std::uint32_t kind) {
+        return std::any_of(look.parts.begin(), look.parts.end(), [&](const SimPart& p) { return p.part == kind; });
+    };
+    if (wears(kTopPart) || wears(kBottomPart)) {
+        dress({kTopPart, kBottomPart}, kBottomPart);
+    }
+    if (wears(kBodyPart)) {
+        dress({kBodyPart}, kBodyPart);
+    }
+    return out;
+}
+
+std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
+                                                std::uint32_t species, const std::vector<std::string>& families) {
+    struct Layer {
+        std::uint32_t layer = 0;
+        FaceOverlayLayer overlay;
+    };
+    std::vector<std::uint32_t> bins;  // in the order first met
+    std::map<std::uint32_t, Layer> byBin;
+    for (const auto& family : families) {
+        const std::string guid = catalogGuid(family);
+        const auto part = std::find_if(catalog.faceOverlays.begin(), catalog.faceOverlays.end(), [&](const CatalogPart& p) {
+            return p.key.type == kTextureOverlayType && p.family == guid && (p.age & age) && (p.gender & gender) && (p.species & species);
+        });
+        if (part == catalog.faceOverlays.end()) {
+            continue;
+        }
+        const auto bytes = assets.skinResource(part->key);
+        if (!bytes) {
+            continue;
+        }
+        try {
+            const auto p = propset::parse(*bytes);
+            if (!byBin.contains(part->bin)) {
+                bins.push_back(part->bin);
+            }
+            byBin[part->bin] = {part->layer, overlayLayer(assets, part->key, p)};
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("Sims: a face overlay can't be read: ") + ex.what());
+        }
+    }
+    std::vector<Layer> stack;
+    for (const std::uint32_t bin : bins) {
+        const Layer& l = byBin[bin];
+        const auto at = std::find_if(stack.begin(), stack.end(), [&](const Layer& s) { return l.layer < s.layer; });
+        stack.insert(at, l);
+    }
+    std::vector<FaceOverlayLayer> out;
+    for (auto& l : stack) {
+        if (!l.overlay.texture.empty()) {
+            out.push_back(std::move(l.overlay));
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> faceOverlayTextures(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
+                                             std::uint32_t species, const std::vector<std::string>& families) {
+    std::vector<std::string> textures;
+    for (auto& l : faceOverlayLayers(assets, catalog, age, gender, species, families)) {
+        textures.push_back(std::move(l.texture));
+    }
+    return textures;
 }
 
 std::string faceWithOverlays(SceneBuilder& builder, const SimLook& look, const std::string& material) {
@@ -803,19 +1063,6 @@ std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& 
     return overSkin(builder, assets, look.skinHair, look.plantHead, material);
 }
 
-std::string separatesOverSkin(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& top,
-                              const std::string& bottom) {
-    std::string name;
-    auto layers = skinLayers(assets, skinUnderClothes(look, true), look.plantBody, name);
-    const std::string topTexture = baseTexture(assets, top);
-    if (layers.empty() || topTexture.empty()) {
-        return {};
-    }
-    layers.push_back(topTexture);
-    name += "_" + top + "_" + bottom;
-    return builder.layeredMaterial(name, bottom, layers) >= 0 ? name : std::string();
-}
-
 namespace {
 
 // The type new Sims are made from. Its own resources serve Sims whose files carry no trees.
@@ -823,8 +1070,12 @@ constexpr std::uint32_t kTemplatePersonGuid = 0x7FD96B54;
 constexpr std::uint32_t kBoneNames = 0x90;
 
 // The bones (lowercase) a Sim's SLOT entries sit at, named by its "Model - Bones" strings: each
-// container slot's by slot, or with `targeting` each targeting slot's.
+// container slot's by slot, or with `targeting` each targeting slot's. A container slot names a bone
+// only when its flag word has 0x20000, as the game reads it. Any other gets none and holds what is
+// in it at the Sim's root: slot 17, where a pizza box plays its counter get and put clips. The
+// entry's offset from the root is not applied yet.
 std::vector<std::string> slotBonesOf(const slot::Slots& parsed, const std::vector<std::string>& entries, bool targeting) {
+    constexpr std::uint32_t kBoneSlot = 0x20000;
     const auto boneName = [&](std::int32_t b) {
         return b >= 0 && static_cast<std::size_t>(b) < entries.size() ? lower(entries[static_cast<std::size_t>(b)]) : std::string();
     };
@@ -837,9 +1088,10 @@ std::vector<std::string> slotBonesOf(const slot::Slots& parsed, const std::vecto
         }
         return bones;
     }
-    bones.resize(parsed.containerCount());
-    for (std::size_t slot = 0; slot < bones.size(); ++slot) {
-        bones[slot] = boneName(parsed.containerBone(slot));
+    for (const auto& e : parsed.entries) {
+        if (e.type == slot::kContainerSlot) {
+            bones.push_back((e.objectFlags & kBoneSlot) != 0 ? boneName(e.bone) : std::string());
+        }
     }
     return bones;
 }

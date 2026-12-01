@@ -120,10 +120,13 @@ std::optional<MapRecord> readMapRecord(std::span<const std::uint8_t> data) {
             return std::nullopt;
         }
         const std::uint32_t version = r.u32();
-        if ((version != kWrittenVersion && version != kShippedVersion) || r.u32() != kMagic) {
+        constexpr std::uint32_t kOldest = 0x94, kLastWithout = 0xBE, kFirstWith = 0xC5;
+        const bool known = version >= kOldest && version <= kWrittenVersion && (version <= kLastWithout || version >= kFirstWith);
+        if (!known || r.u32() != kMagic) {
             return std::nullopt;
         }
-        out.upgraded = version == kShippedVersion;
+        out.version = version;
+        out.upgraded = version <= kLastWithout;
         out.objects.resize(r.u32Count(8));
         for (auto& [id, type] : out.objects) {
             id = r.i32();

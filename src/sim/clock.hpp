@@ -6,7 +6,7 @@
 
 namespace ts2::sim {
 
-// The simulator globals the clock and the speed controls use.
+// The simulator globals the engine reads or sets by name.
 namespace global {
 constexpr std::size_t kHour = 0x00;
 constexpr std::size_t kDayOfMonth = 0x01;
@@ -21,6 +21,8 @@ constexpr std::size_t kBudgetLow = 0x0D;   // funds % 10000
 constexpr std::size_t kBudgetHigh = 0x0E;  // funds / 10000
 constexpr std::size_t kSpeed = 0x10;
 constexpr std::size_t kPaused = 0x11;
+constexpr std::size_t kGameEdition = 0x14;  // the installed packs, one bit each (see setGameEdition)
+constexpr std::size_t kGameEditionHigh = 0x3A;  // the installed packs past the first 16
 constexpr std::size_t kFreeWill = 0x1E;  // 0 when the player turned Free Will off for the lot
 constexpr std::size_t kDayOfWeek = 0x22;  // 0 Monday
 constexpr std::size_t kCameraBusy = 0x34;
@@ -52,6 +54,11 @@ int weekday(std::span<const std::int16_t> globals);
 
 // The clock as the live panel shows it, e.g. "Mon 3:22 pm".
 std::string clockText(std::span<const std::int16_t> globals);
+
+// Sets the Game Edition global to the low 16 bits of the installed packs (content::installedPacksMask)
+// and global 0x3A to the high 16 bits, as the game does each time a lot opens, after the lot's saved
+// globals are read. So a value saved with other packs never stays.
+void setGameEdition(std::span<std::int16_t> globals, std::uint32_t installedPacks);
 
 // The funds the Budget globals hold, and setting them (held to what the globals can hold, 0 and up).
 std::int32_t funds(std::span<const std::int16_t> globals);

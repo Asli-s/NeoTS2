@@ -253,7 +253,7 @@ void LotSceneBuilder::placeObjects() {
                 record.savedBlends = blends->second;
             }
             if (shown_[i].object->type) {
-                for (std::size_t slot = 0; slot < kMaxShownSlots; ++slot) {
+                for (std::size_t slot = 0; slot < assets_.containerSlotCount(shown_[i].object->type->guid); ++slot) {
                     const std::string bone = assets_.slotBone(shown_[i].object->type->guid, slot);
                     const Transform* at = bone.empty() ? nullptr : b_.bone(shown_[i].boneModel, bone);
                     record.slots.push_back(at ? std::optional<Transform>(*at) : std::nullopt);

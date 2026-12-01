@@ -5,6 +5,7 @@
 #include "orbit.hpp"
 #include "render/irenderer.hpp"
 #include "scene/lot_light_maps.hpp"
+#include "scene/lot_parts.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/neighborhood_plumbobs.hpp"
 #include "scene/neighborhood_scene.hpp"
@@ -323,6 +324,22 @@ inline void appendScene(ts2::scene::Scene& out, ts2::scene::Scene add, const ts2
         w.y1 = b[1];
         out.walls.push_back(w);
     }
+    if (add.lotGround && !out.lotGround) {
+        auto kept = std::make_shared<LotGround>(*add.lotGround);
+        for (auto& m : kept->meshes) {
+            m += meshes;
+        }
+        out.lotGround = std::move(kept);
+    }
+    if (add.lotWalls && !out.lotWalls) {
+        auto kept = std::make_shared<LotWalls>(*add.lotWalls);
+        for (auto& i : kept->instances) {
+            i += instances;
+        }
+        kept->firstWall += walls;
+        kept->place = place * kept->place;
+        out.lotWalls = std::move(kept);
+    }
 }
 
 // A lot as the game's lot view shows it: the lot where its imposter stood and, within the skirt's area,
@@ -338,7 +355,6 @@ inline ts2::scene::Scene lotInNeighborhood(const ts2::scene::Scene& hood, ts2::s
     Scene out;
     out.terrain = hood.terrain;
     out.skybox = std::move(lot.skybox);
-    out.clip = skirt.clip;
     const float tile = out.terrain ? out.terrain->tileSize : 10.0f;
     const float ax0 = static_cast<float>(area.x0) * tile, ay0 = static_cast<float>(area.y0) * tile;
     const float ax1 = static_cast<float>(area.x1) * tile, ay1 = static_cast<float>(area.y1) * tile;
@@ -433,6 +449,10 @@ inline ts2::render::Shadows simShadows(const ts2::scene::Scene& scene, const ts2
     out.shade = scene.shadowLook->shade;
     out.groundLevel = scene.groundLevel;
     out.objects = scene.objectShadows;
+    out.litGround = scene.litGround;
+    if (ts2::scene::litground::on()) {
+        ts2::scene::litground::simBalls(scene, pose, out.simBalls);
+    }
     for (const auto& [index, nodes] : pose.nodes) {
         if (index >= scene.actors.size()) {
             continue;

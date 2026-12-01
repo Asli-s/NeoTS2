@@ -242,7 +242,7 @@ void SdlGpuRenderer::SceneGpu::release(SDL_GPUDevice* device) {
     }
     meshBuffers.clear();
     for (auto** b : {&terrainVertices, &terrainIndices, &waterVertices, &waterIndices, &roadVertices, &roadIndices,
-                     &imposterVertices, &imposterIndices, &clipVertices, &clipIndices, &seaDepth}) {
+                     &imposterVertices, &imposterIndices, &seaDepth}) {
         if (*b) {
             SDL_ReleaseGPUBuffer(device, *b);
             *b = nullptr;
@@ -447,9 +447,6 @@ void SdlGpuRenderer::SceneGpu::upload(SDL_GPUDevice* device, const scene::Scene&
         if (!t.imposters.empty()) {
             uploadImposters(c, t);
         }
-    }
-    if (scene.clip) {
-        uploadBoundary(c, scene);
     }
     // A lot's skybox: a cube map of six faces of one size, drawn behind everything.
     skybox = uploadCube(device, pass, scene.skybox);
@@ -746,7 +743,7 @@ void SdlGpuRenderer::setSurroundings(const scene::Scene& scene) {
         g.underwater[3] = seaHazeMode(*scene.terrain);
     }
     // SDL frees what a frame in flight still uses once that frame is done.
-    for (auto** b : {&g.imposterVertices, &g.imposterIndices, &g.clipVertices, &g.clipIndices}) {
+    for (auto** b : {&g.imposterVertices, &g.imposterIndices}) {
         if (*b) {
             SDL_ReleaseGPUBuffer(device_, *b);
             *b = nullptr;
@@ -758,7 +755,7 @@ void SdlGpuRenderer::setSurroundings(const scene::Scene& scene) {
     g.imposterTextures.clear();
     g.imposterDraws.clear();
     const bool imposters = scene.terrain && !scene.terrain->imposters.empty();
-    if (!imposters && !scene.clip) {
+    if (!imposters) {
         return;
     }
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
@@ -771,20 +768,8 @@ void SdlGpuRenderer::setSurroundings(const scene::Scene& scene) {
     if (imposters) {
         g.uploadImposters(c, *scene.terrain);
     }
-    if (scene.clip) {
-        g.uploadBoundary(c, scene);
-    }
     pass.end();
     SDL_SubmitGPUCommandBuffer(cmd);
-}
-
-// A lot skirt's boundary curtain: a wall on each edge, facing inwards.
-void SdlGpuRenderer::SceneGpu::uploadBoundary(Copy& c, const scene::Scene& scene) {
-    const IndexedMesh curtain = boundaryCurtain(*scene.clip);
-    const auto& cv = curtain.vertices;
-    const auto& ci = curtain.indices;
-    clipVertices = c.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, cv.data(), static_cast<Uint32>(cv.size() * sizeof(float)));
-    clipIndices = c.buffer(SDL_GPU_BUFFERUSAGE_INDEX, ci.data(), static_cast<Uint32>(ci.size() * sizeof(std::uint32_t)));
 }
 
 void SdlGpuRenderer::setSeaLight(float light) {

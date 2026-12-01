@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,7 +25,7 @@ struct LotSceneStats {
     std::size_t withoutModel = 0;      // objects whose model wasn't found
     std::size_t walls = 0, coveredWalls = 0, wallCuts = 0;
     std::size_t onWalls = 0;  // walls objects other than doors and windows hide with (see hidesWithWalls)
-    std::size_t fenceRails = 0, fencePosts = 0;
+    std::size_t fenceRails = 0, fencePosts = 0, archPieces = 0;
     std::size_t floorPatterns = 0, roofs = 0;
     std::size_t terrainPaints = 0;  // paints drawn over the terrain's canvas
     // One line per object (where it is, what it shows), when asked for.
@@ -37,6 +38,31 @@ struct LotSceneStats {
 LotSceneStats addLot(SceneBuilder& builder, const std::filesystem::path& lot, bool logObjects = false);
 // The same with the lot already loaded from that package (content::loadLot).
 LotSceneStats addLot(SceneBuilder& builder, const content::Lot& loaded, const std::filesystem::path& lot, bool logObjects = false);
+// The middle of a tile edge a door or window stands in, on the lot's axes, its grid level and the
+// object it belongs to (a multi-tile object's lead).
+struct Doorway {
+    float x = 0, y = 0;
+    int level = 0;
+    std::uint32_t object = 0;
+};
+// The edges a door or window (OBJD type `type`, object data 0x0D `wallPlacement`) at (x, y) on storey
+// `storey` (1 for the ground) facing `direction` stands in, where a fence shows no rail.
+std::vector<Doorway> doorwaysOf(const content::Lot& lot, int type, std::int16_t wallPlacement, float x, float y, std::int32_t storey,
+                                std::int32_t direction, std::uint32_t object = 0);
+// Draws only a lot's walls, hubs and fence parts again, in the lot's own space. Walls standing where
+// `before` has them keep its door and window cuts and attic tops. With `doorways`, the fences leave
+// out their rails there instead of in the doorways of the lot's saved doors and windows. A fence post
+// where two rails one object leaves out meet (a double gate's middle) is left out too.
+void rebuildLotWalls(SceneBuilder& builder, const content::Lot& lot, const LotWalls& before, const LightMaps& maps,
+                     const std::vector<Doorway>* doorways = nullptr);
+// Draws only a lot's floors, ceilings, floor edges and upper storeys' grids again, the grids where the
+// builder's floorAllowed lets a floor go. With `levels`, only those grid levels.
+void rebuildLotFloors(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, const std::set<std::int32_t>& levels = {});
+// Moves the lot ground's points (see Scene::lotGround) to the lot's corner heights and returns the
+// meshes changed. With `runs`, also the moved vertices as (first, count) runs, the same in each mesh.
+std::vector<std::size_t> moveLotGround(Scene& scene, const content::Lot& lot, std::vector<std::pair<std::uint32_t, std::uint32_t>>* runs = nullptr);
+// Sets the scene's floorHeight, objectHeight and floorCorner from the lot as it is now.
+void setLotHeights(Scene& scene, const content::Lot& lot);
 
 // How the game lights objects outdoors in a lighting state: the skylight as the ambient, then the
 // sun, fill and sky lights, each as strength * (colour - skylight) per channel. Sims also get the

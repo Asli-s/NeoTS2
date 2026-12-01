@@ -121,7 +121,13 @@ struct RunResult {
     std::uint16_t pc = 0;
     // For a depth stop, the trees on the stack from the bottom up, for the log.
     std::string calls;
+    // For a run that stopped with frames left, the objects those frames had in use (see
+    // Frame::inUseList), the top one first: the reset that follows resets them too.
+    std::vector<std::int16_t> inUse;
 };
+
+// The error text when a tree run at once waits or fails, the game's error 0x451.
+inline constexpr const char* kCheckTreeBlocked = "Check tree primitive blocked completion.";
 
 struct Limits {
     // A run stops on reaching this many primitives, or maxRaisedSteps while global 0x33 "Object
@@ -192,13 +198,19 @@ public:
     // Whether tree `tree` exists for code of `codeGroup` (global, the group's own or its semi-global).
     bool hasTree(std::uint32_t codeGroup, std::uint16_t tree);
 
-    // Makes a new object of type `guid` out of the world and starts it as Create New Object Instance
-    // does (its Init runs and its Main runs until it first waits). Null when the type is unknown.
-    SimObject* create(std::uint32_t guid);
+    // Makes a new object of type `guid` out of the world, stamped with its birth and worth its price,
+    // and starts it as Create New Object Instance does (its Init runs and its Main runs until it first
+    // waits). Null when the type is unknown. `inNoRoom` puts it in room -1 (object data 0x1D) before
+    // its Init, as an object kept out of the world is.
+    SimObject* create(std::uint32_t guid, bool inNoRoom = false);
+    // Makes the parts of the multi-tile object of master `guid` out of the world and starts them as
+    // Create New Object Instance does. The lead, or null when the type is unknown or has no parts.
+    SimObject* createMultiTile(std::uint32_t guid);
 
     // Runs an event tree for `me` as the game does, on top of whatever `me` is running: until it
     // ends, with `stackObject` as its stack object and sharing `me`'s temps. With `keepTemps` my
-    // temps are put back as they were before it.
+    // temps are put back as they were before it. It counts its own steps from 0 against the step
+    // limit, and the run it interrupts gets its own count back after.
     RunResult runEvent(SimObject& me, std::uint32_t codeOwner, std::uint16_t tree, std::int16_t stackObject,
                        std::span<const std::int16_t> args, bool keepTemps = false);
 
@@ -271,7 +283,9 @@ private:
     std::vector<OfferedAction>* offered_ = nullptr;  // while a candidate's check tree runs
     InteractionIcon* candidateIcon_ = nullptr;       // that candidate's queue icon
     // A copy of the interaction line last tested. Like the game, it is kept after the check tree ends.
-    std::optional<ttab::Interaction> testedLine_;
+    // It starts as an empty line, so a check tree run with no interaction tested, like a function's
+    // check tree in Find Best Object for Function, reads and writes advertisements that start at 0.
+    std::optional<ttab::Interaction> testedLine_{std::in_place};
     // The thread and the object of each run in progress.
     std::vector<std::pair<const ThreadState*, const SimObject*>> running_;
     std::optional<AutonomyTunings> autonomyTunings_;  // read from the game's tunings on first use

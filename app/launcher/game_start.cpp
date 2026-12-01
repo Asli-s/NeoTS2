@@ -26,8 +26,8 @@ std::optional<std::string> exactUtf8(const std::filesystem::path& path) {
 } // namespace
 
 SDL_Process* startGame(const std::filesystem::path& install, const std::filesystem::path& saveFolder, bool addNeighborhoods,
-                       const std::string& renderer, bool smoothFollow, bool smoothLotSkirts, bool noGameTips,
-                       std::string& error) {
+                       const std::string& renderer, bool smoothFollow, bool smoothLotSkirts, bool softSkinLight,
+                       bool smoothSims, bool noGameTips, std::string& error) {
     const char* base = SDL_GetBasePath();
     const auto baseFolder = base ? paths::pathFromUtf8(base) : std::nullopt;
     if (!baseFolder) {
@@ -66,6 +66,12 @@ SDL_Process* startGame(const std::filesystem::path& install, const std::filesyst
     }
     if (smoothLotSkirts) {
         args.push_back("--smooth-lot-skirts");
+    }
+    if (softSkinLight) {
+        args.push_back("--soft-skin-light");
+    }
+    if (smoothSims) {
+        args.push_back("--smooth-sims");
     }
     if (noGameTips) {
         args.push_back("--no-game-tips");

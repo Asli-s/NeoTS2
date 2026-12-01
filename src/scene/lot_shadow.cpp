@@ -1,6 +1,7 @@
 #include "scene/lot_shadow.hpp"
 
 #include "diag/log.hpp"
+#include "scene/lot_parts.hpp"
 #include "scene/neighborhood_lighting.hpp"
 
 #include <algorithm>
@@ -76,6 +77,8 @@ Inputs around(const Inputs& in, int margin) {
             return x >= 0 && y >= 0 && x < w && y < h && floorAt(x, y, level, quarter);
         };
     }
+    out.roofs = in.roofs;
+    out.roofShift = in.roofShift + static_cast<float>(margin);
     out.walls = in.walls;
     for (auto& wall : out.walls) {
         wall.x0 += margin;
@@ -201,6 +204,44 @@ Grid build(const Inputs& in, const std::array<float, 3>& sun) {
             if (b && x1 < W) put(x1, r0 + (count - 1) * d, value(1 - t0));
             if (const int r = r0 + count * d; a && r >= 0 && r < H) put(x1 - 1, r, value(1 - t0));
             if (const int r = r0 - d; b && r >= 0 && r < H) put(x0, r, value(t0));
+        }
+    }
+
+    // Each roof in turn writes its top over the samples of the tiles it stands on, whatever was there,
+    // read at the cells' corners. A grid roof covers its saved rectangle, a diagonal one its tiles.
+    if (in.roofs) {
+        const int shift = static_cast<int>(in.roofShift);
+        for (const auto& shadowRoof : *in.roofs) {
+            if (shadowRoof.diagonal) {
+                const auto& roof = *shadowRoof.diagonal;
+                for (const auto& [tx, ty] : roof.tiles) {
+                    for (int r = (ty + shift) * kSamplesPerTile; r < (ty + shift + 1) * kSamplesPerTile; ++r) {
+                        for (int c = (tx + shift) * kSamplesPerTile; c < (tx + shift + 1) * kSamplesPerTile; ++c) {
+                            if (c >= 0 && r >= 0 && c < W && r < H) {
+                                g.heights[at(c, r)] = roof.height(static_cast<float>(c) * kCell - in.roofShift, static_cast<float>(r) * kCell - in.roofShift);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if (!shadowRoof.grid) {
+                continue;
+            }
+            const auto& roof = *shadowRoof.grid;
+            const float x0 = roof.rectMinX + in.roofShift, x1 = roof.rectMaxX + in.roofShift;
+            const float y0 = roof.rectMinY + in.roofShift, y1 = roof.rectMaxY + in.roofShift;
+            const float k = static_cast<float>(kSamplesPerTile);
+            if (!(std::abs(x0) <= kMaxTiles && std::abs(x1) <= kMaxTiles && std::abs(y0) <= kMaxTiles && std::abs(y1) <= kMaxTiles)) {
+                continue;
+            }
+            const int c0 = std::max(0, static_cast<int>(std::floor(k * x0))), c1 = std::min(W, static_cast<int>(std::ceil(k * x1)));
+            const int r0 = std::max(0, static_cast<int>(std::floor(k * y0))), r1 = std::min(H, static_cast<int>(std::ceil(k * y1)));
+            for (int r = r0; r < r1; ++r) {
+                for (int c = c0; c < c1; ++c) {
+                    g.heights[at(c, r)] = roof.heightFrom(static_cast<float>(c) * kCell - in.roofShift, static_cast<float>(r) * kCell - in.roofShift, roof.level);
+                }
+            }
         }
     }
 

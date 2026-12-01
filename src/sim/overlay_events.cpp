@@ -28,7 +28,7 @@ void skipRestoredEvents(std::optional<double>& restoredAtMs, std::size_t& told, 
 }
 } // namespace
 
-void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::function<void(const RunResult&)>& onStop, double now) {
+void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::function<void(const RunResult&)>& onStop, double now, bool ends) {
     SimObject* object = world.find(id);
     if (object == nullptr) {
         return;
@@ -74,7 +74,7 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
         }
         const double played = now - found->startMs;
         if (found->stopped) {
-            if (played >= found->lengthMs) {
+            if (ends && played >= found->lengthMs) {
                 object->overlays.erase(object->overlays.begin() + (found - object->overlays.data()));
             }
             continue;
@@ -119,7 +119,7 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
         if (found == nullptr) {
             continue;
         }
-        if (played >= length) {
+        if (ends && played >= length) {
             const PlayingOverlay ended = *found;
             object->overlays.erase(object->overlays.begin() + (found - object->overlays.data()));
             tell(ended, kBlendedOutEvent, 100, ended.startMs + length);
@@ -137,6 +137,7 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
         }
         // The clip that ended its wait plays on as it fades out, and its last events still come.
         PlayingAnimation* clip = nullptr;
+        bool replaced = false;
         std::int16_t event = 0;
         std::string sound;
         double at = 0;
@@ -150,12 +151,16 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
             const double end = candidate->startMs + candidate->lengthMs;
             skipRestoredEvents(candidate->restoredAtMs, candidate->eventsTold, list, candidate->startMs, speed);
             std::int16_t next = 0;
+            bool replacedNext = false;
             std::string nextSound;
             double when = std::numeric_limits<double>::infinity();
             if (candidate->eventsTold < list.size()) {
                 next = static_cast<std::int16_t>(list[candidate->eventsTold].id);
                 nextSound = list[candidate->eventsTold].sound;
                 when = candidate->startMs + list[candidate->eventsTold].timeMs / speed;
+            }
+            if (candidate->tellsEnd && candidate->endEventsTold == 0 && candidate->skipsBlendingOut) {
+                candidate->endEventsTold = 1;
             }
             if (candidate->tellsEnd && candidate->endEventsTold == 0 && end - candidate->fadeOutMs < when) {
                 next = kBlendingOutEvent;
@@ -166,9 +171,17 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
                 nextSound.clear();
                 when = end;
             }
+            // Replaced after its fade began, so after any 9997 and before its end.
+            if (candidate->replacedAtMs && !candidate->replacedTold && *candidate->replacedAtMs < when) {
+                next = kKilledEvent;
+                replacedNext = true;
+                nextSound.clear();
+                when = *candidate->replacedAtMs;
+            }
             if (when <= now) {
                 clip = candidate;
                 event = next;
+                replaced = replacedNext;
                 sound = std::move(nextSound);
                 at = when;
                 break;
@@ -178,7 +191,9 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
             return;
         }
         PlayingAnimation& a = *clip;
-        if (event == kBlendingOutEvent) {
+        if (replaced) {
+            a.replacedTold = true;
+        } else if (event == kBlendingOutEvent) {
             a.endEventsTold = 1;
         } else if (event == kBlendedOutEvent) {
             a.endEventsTold = 2;

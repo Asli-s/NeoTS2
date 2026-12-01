@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <initializer_list>
 #include <system_error>
 #include <tuple>
 #include <unordered_map>
@@ -80,6 +81,7 @@ CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string,
     part.fitness = propset::number(p, "fitness");
     part.subtype = propset::number(p, "subtype");
     part.layer = propset::number(p, "layer");
+    part.bin = propset::number(p, "bin");
     if (p.contains("product")) {
         part.product = propset::number(p, "product");
     }
@@ -156,9 +158,9 @@ std::uint32_t partProduct(const std::vector<PartCopy>& copies) {
 
 namespace {
 
-// Each part's product from all its copies in the game's packages. A part only in Downloads keeps
-// its own field, or 0xFFFF.
-void fillProducts(std::vector<CatalogPart>& parts, const std::vector<std::filesystem::path>& packages,
+// Each part's or face overlay's product from all its copies in the game's packages. A part only in
+// Downloads keeps its own field, or 0xFFFF.
+void fillProducts(std::initializer_list<std::vector<CatalogPart>*> lists, const std::vector<std::filesystem::path>& packages,
                   const std::vector<std::uint32_t>& packageProducts) {
     std::unordered_map<dbpf::ResourceKey, std::vector<PartCopy>, dbpf::ResourceKeyHash> copies;
     for (std::size_t i = 0; i < packages.size(); ++i) {
@@ -169,7 +171,7 @@ void fillProducts(std::vector<CatalogPart>& parts, const std::vector<std::filesy
             continue;
         }
         for (const auto& r : one.resources()) {
-            if (r.entry.key.type != kPartProperties) {
+            if (r.entry.key.type != kPartProperties && r.entry.key.type != kMeshOverlay && r.entry.key.type != kTextureOverlay) {
                 continue;
             }
             try {
@@ -180,10 +182,12 @@ void fillProducts(std::vector<CatalogPart>& parts, const std::vector<std::filesy
             }
         }
     }
-    for (auto& part : parts) {
-        const auto it = copies.find({part.key.type, part.key.group, part.key.instance, part.key.instanceHigh});
-        if (it != copies.end()) {
-            part.product = partProduct(it->second);
+    for (auto* parts : lists) {
+        for (auto& part : *parts) {
+            const auto it = copies.find({part.key.type, part.key.group, part.key.instance, part.key.instanceHigh});
+            if (it != copies.end()) {
+                part.product = partProduct(it->second);
+            }
         }
     }
 }
@@ -224,7 +228,7 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
         }
     }
     if (packageProducts.size() == packages.size()) {
-        fillProducts(catalog.parts, packages, packageProducts);
+        fillProducts({&catalog.parts, &catalog.faceOverlays}, packages, packageProducts);
     }
     // Sorted by type first, the mesh overlays come before the texture overlays, as the game lists them.
     for (auto* list : {&catalog.parts, &catalog.skinTones, &catalog.hairTones, &catalog.faceOverlays, &catalog.faceTemplates}) {
@@ -236,8 +240,9 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
 const CatalogPart* findPart(const OutfitCatalog& catalog, const scenegraph::Link& key) {
     CatalogPart probe;
     probe.key = key;
-    const auto it = std::lower_bound(catalog.parts.begin(), catalog.parts.end(), probe, keyOrder);
-    return it != catalog.parts.end() && !keyOrder(probe, *it) ? &*it : nullptr;
+    const auto& list = key.type == kMeshOverlay || key.type == kTextureOverlay ? catalog.faceOverlays : catalog.parts;
+    const auto it = std::lower_bound(list.begin(), list.end(), probe, keyOrder);
+    return it != list.end() && !keyOrder(probe, *it) ? &*it : nullptr;
 }
 
 namespace {

@@ -72,12 +72,15 @@ public:
     void benchmark(const Camera& camera, unsigned width, unsigned height, int frames) override;
     void addMaterials(const scene::Scene& scene) override;
     void addMeshes(const scene::Scene& scene) override;
+    void replaceMeshes(const scene::Scene& scene, const std::vector<std::size_t>& indexes) override;
+    void updateMeshVertices(const scene::Scene& scene, std::size_t mesh, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& runs) override;
     [[nodiscard]] Addition prepareAddition(const scene::Scene& add, const std::vector<int>& shared) const override;
     void leaveOutPrepared(Addition& addition, const std::vector<std::size_t>& positions) const override;
     void addPrepared(const scene::Scene& scene, Addition addition) override;
     void setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade = false) override;
     void setImagePixels(int index, const scene::Image& image) override;
     void setLightMapFade(float fade) override;
+    void setLightMapFadeFrom(const std::map<int, scene::Image>& images) override;
     void setSkybox(const std::vector<scene::Image>& faces) override;
     void setTerrainLightMap(const scene::Image& lightMap) override;
     void setSeaLight(float light) override;
@@ -105,6 +108,8 @@ private:
         SDL_GPUBuffer* indices = nullptr;
         SDL_GPUBuffer* skin = nullptr;
         SDL_GPUBuffer* morphs = nullptr;  // the morphing vertices' deltas (see MeshData::morphs), none without
+        // Bytes the vertex and index buffers hold, 0 for a set replaceMeshes didn't make.
+        std::uint32_t vertexCapacity = 0, indexCapacity = 0;
     };
     // Binds what a skinned draw from `buffers` reads besides its vertices: the joint matrices and
     // morph weights, and the set's morph deltas (a stand-in when it has none).
@@ -116,18 +121,20 @@ private:
     // What the main view is drawn with. A pipeline only works on targets of its own sample count, so
     // smoothing edges needs a second set of them.
     struct PassPipelines {
-        // By two-sided, then opaque, blended, added, summed, blended hair or opaque over a depth drawn
-        // already. Opaque and alpha-tested surfaces write depth, blended ones don't, except a Sim's
-        // blended hair. The last kind is only made with one sample (see kOpaqueOverDepth).
-        SDL_GPUGraphicsPipeline* scene[2][6] = {};
-        SDL_GPUGraphicsPipeline* skinnedScene[2][6] = {};  // the same for skinned primitives
+        // By two-sided, then opaque, blended, added, summed, blended writing depth, opaque over a depth
+        // drawn already, brightened, depth only, wireframe, blended over the surface under it, or
+        // wireframe behind its faces.
+        // Opaque and alpha-tested surfaces write depth, blended ones don't, except a Sim's blended hair
+        // and the Build mode previews. Opaque over depth is only made with one sample, depth clamped
+        // and without the game's alpha blending.
+        SDL_GPUGraphicsPipeline* scene[2][11] = {};
+        SDL_GPUGraphicsPipeline* skinnedScene[2][11] = {};  // the same for skinned primitives
         std::array<SDL_GPUGraphicsPipeline*, 8> particles{};  // by effects::ParticleBlock::Draw
         SDL_GPUGraphicsPipeline* sprite = nullptr;
         SDL_GPUGraphicsPipeline* terrain = nullptr;
         SDL_GPUGraphicsPipeline* road = nullptr;
         SDL_GPUGraphicsPipeline* sky = nullptr;
         SDL_GPUGraphicsPipeline* water = nullptr;  // the neighborhood's
-        SDL_GPUGraphicsPipeline* clip = nullptr;   // a lot skirt's boundary curtain: four walls written into depth only
         SDL_GPUGraphicsPipeline* pond = nullptr;   // the water in the lot's ponds
         SDL_GPUGraphicsPipeline* pool = nullptr;   // the pools' water surface
         SDL_GPUGraphicsPipeline* mirror = nullptr; // a mirror's glass showing its mirror image
@@ -155,7 +162,6 @@ private:
     void makeTerrainPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
     void makeRoadPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
     void makeImposterPipelines(const std::filesystem::path& shaders, PassPipelines& out, int samples);
-    void makeClipPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
     void makeSkyPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
     void makeWaterPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
     void makePoolPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool gameAlpha = false);
@@ -175,7 +181,6 @@ private:
     [[nodiscard]] bool reflectionReady(unsigned width, unsigned height);
     void drawReflection(const Frame& f);
     void drawSky(const Frame& f, SDL_GPURenderPass* on, SDL_GPUTexture* cube, const std::array<float, 12>& camera);
-    void drawBoundary(const Frame& f);
     void drawTerrain(const Frame& f, SDL_GPURenderPass* on, const Mat4& viewProjection, bool reflected);
     // `ready` is each draw's uniforms when they were made already, or empty.
     // `overDepth` draws opaque surfaces whose depth is in the target already, without writing it.
@@ -212,6 +217,8 @@ private:
     void makeObjectShadowPipelines(const std::filesystem::path& shaders);
     // Makes the objects' pictures, list and grid again when the shadows' layout changed.
     void updateObjectShadows(const Frame& f);
+    void updateLitGround(const Frame& f);
+    void updateSimBalls(const Frame& f);
     void drawObjectPictures(const Frame& f, const scene::objectshadow::Layout& layout);
     // False when the upload couldn't be staged, so the next frame tries again.
     bool uploadObjectPlaces(const Frame& f, const scene::objectshadow::Layout& layout);
@@ -221,8 +228,11 @@ private:
     // Ambient occlusion (renderer_occlusion.cpp).
     void makeOcclusionPipelines();
     void releaseOcclusion();
+    void syncOcclusionPipelines();
     [[nodiscard]] bool occlusionReady(unsigned width, unsigned height);
     void drawOcclusion(const Frame& f, std::span<const Draw> opaque, std::span<const DrawUniforms> uniforms);
+    // Traces the objects' bounce light for the view, after the occlusion. Whether it did.
+    [[nodiscard]] bool drawObjectBounce(const Frame& f);
     // Draws one frame into a new texture and reads it back as RGBA.
     [[nodiscard]] bool drawOffscreen(const Camera& camera, unsigned width, unsigned height, scene::Image& out);
     static constexpr unsigned kMaxOffscreen = 8192;
@@ -267,8 +277,8 @@ private:
     SDL_GPUSampler* sampler_ = nullptr;
     SDL_GPUSampler* clampedSampler_ = nullptr;  // sampler_, clamped at the edges
     // The scene's pipelines clipping depth instead of clamping it, for the pools' reflection.
-    SDL_GPUGraphicsPipeline* clippedPipelines_[2][6] = {};
-    SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][6] = {};
+    SDL_GPUGraphicsPipeline* clippedPipelines_[2][11] = {};
+    SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][11] = {};
     SDL_GPUBuffer* jointBuffer_ = nullptr;
     SDL_GPUBuffer* noMorphs_ = nullptr;  // bound in place of a mesh set's morph deltas when it has none  // jointData_ on the GPU
     std::size_t jointCapacity_ = 0;  // floats the buffer holds
@@ -346,6 +356,17 @@ private:
     std::shared_ptr<const scene::objectshadow::Layout> objectLayout_;
     std::array<float, 4> objectGridArea_{};  // see ShadowUniforms::objectGrid
     std::array<float, 16> objectFloorsArea_{};  // see ShadowUniforms::objectFloorsToLot and objectFloors
+    // The lot's lit ground (see scene::LitGround), sent again when it changes.
+    SDL_GPUBuffer* litGroundBuffer_ = nullptr;
+    std::shared_ptr<const scene::LitGround> litGroundSent_;
+    SDL_GPUBuffer* gridBuffer_ = nullptr;  // the objects' grid, which only bounce.frag reads
+    // The Sims' balls for bounce light (see Shadows::simBalls), sent each frame they change.
+    SDL_GPUBuffer* simBallBuffer_ = nullptr;
+    StreamUpload simBallUpload_;
+    std::vector<std::array<float, 4>> simBallsSent_;
+    int simBallCount_ = 0;
+    std::shared_ptr<const scene::LitGround::Grid> gridSent_;
+    std::array<float, 28> litGroundArea_{};  // see ShadowUniforms::litGroundToLot and litGround
 
     // Ambient occlusion: its pipelines while it is on (depth by skinned, then two-sided, for surfaces
     // with holes and then without), and its
@@ -357,6 +378,12 @@ private:
         SDL_GPUGraphicsPipeline* blurPipeline = nullptr;
         SDL_GPUGraphicsPipeline* upsamplePipeline = nullptr;
         SDL_GPUGraphicsPipeline* halfDepthPipeline = nullptr;
+        // The objects' bounce light: traced into bounceLow at a quarter of the view's size, then
+        // brought up into bounceView with the openness (see bounce.frag and bounce_up.frag).
+        SDL_GPUGraphicsPipeline* bouncePipeline = nullptr;
+        SDL_GPUGraphicsPipeline* bounceUpPipeline = nullptr;
+        SDL_GPUTexture* bounceLow = nullptr;
+        SDL_GPUTexture* bounceView = nullptr;
         SDL_GPUTexture* depth = nullptr;
         SDL_GPUTexture* normals = nullptr;  // the drawn surfaces' normals, written with depth
         // At half size it is worked out from halfDepth and blurred into raw and soft, then brought up
@@ -370,6 +397,7 @@ private:
     };
     Occlusion occlusion_;
     float occlusionStrength_ = 0;
+    bool bounceOcclusion_ = false;  // occlusion drawn for bounce light alone, with the option off
     bool occlusionHalf_ = false;
     SDL_GPUTexture* noOcclusion_ = nullptr;  // bound when there is none, as the scene shader asks for a texture
     SDL_GPUTexture* occlusionBound_ = nullptr;  // what the scene shader reads this frame
@@ -409,7 +437,6 @@ private:
         void uploadRoads(Copy& c, const scene::PaintedTerrain& t);
         void uploadImposters(Copy& c, const scene::PaintedTerrain& t);
         static SDL_GPUTexture* uploadImposterTexture(Copy& c, const scene::Image& image);
-        void uploadBoundary(Copy& c, const scene::Scene& scene);
         void release(SDL_GPUDevice* device);
         // Releases up to `count` textures. True when none are left.
         bool releaseTextures(SDL_GPUDevice* device, std::size_t count);
@@ -461,9 +488,6 @@ private:
             SDL_GPUTransferBuffer* transfer = nullptr;
         };
         std::map<int, Streamed> streamed;
-        // A lot skirt's boundary curtain.
-        SDL_GPUBuffer* clipVertices = nullptr;
-        SDL_GPUBuffer* clipIndices = nullptr;
         // Its roads.
         SDL_GPUBuffer* roadVertices = nullptr;
         SDL_GPUBuffer* roadIndices = nullptr;

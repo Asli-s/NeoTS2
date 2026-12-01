@@ -27,6 +27,28 @@ UserProps parseUserProps(std::string_view xml);
 // Empty when there is none or it can't be read.
 UserProps readPropsFile(const std::filesystem::path& file);
 
+// The install's globalProps.xml settings that shape pagoda roofs. A setting the file doesn't hold
+// keeps the game's own fallback, which differs between the roof's layout and its heights.
+struct PagodaTuning {
+    float slopeControlY = 1;  // pagodaSlopeControlY, which bends the heights' curve (1 starts it flat)
+    std::optional<float> eaveX, eaveY;  // pagodaEaveX and pagodaEaveY
+    std::optional<float> diagonalEaveX, diagonalEaveY;
+    // Where the heights' curve is pinned (a hip's by X, a gable's and a shed's by Y): 3 without the
+    // file's value.
+    [[nodiscard]] float curveEaveX() const { return eaveX.value_or(3.0f); }
+    [[nodiscard]] float curveEaveY() const { return eaveY.value_or(3.0f); }
+    // How far a straight pagoda's grid reaches past its walls, in tiles: 1.5 without the file's value.
+    [[nodiscard]] float overhangX() const { return eaveX.value_or(1.5f); }
+    [[nodiscard]] float overhangY() const { return eaveY.value_or(1.5f); }
+    // How far a diagonal pagoda's grid reaches past its walls, in tiles: 1.5 without the file's value.
+    [[nodiscard]] float diagonalOverhangX() const { return diagonalEaveX.value_or(1.5f); }
+    [[nodiscard]] float diagonalOverhangY() const { return diagonalEaveY.value_or(1.5f); }
+};
+
+// The pagoda settings among a globalProps.xml's. Values that aren't numbers, or are past 64, are
+// left at the fallback, as no roof reaches that far.
+PagodaTuning pagodaTuning(const UserProps& props);
+
 // Reads the user folder's Config/userProps.xml. Empty when there is none or it can't be read.
 UserProps readUserProps(const std::filesystem::path& userFolder);
 

@@ -39,6 +39,8 @@ struct LauncherState {
     std::string renderer;             // what the game is asked to draw with: "sdlgpu", "gl2", or empty for its own choice
     bool smoothFollow = false;        // see LauncherSettings::smoothFollow
     bool smoothLotSkirts = false;     // see LauncherSettings::smoothLotSkirts
+    bool softSkinLight = false;       // see LauncherSettings::softSkinLight
+    bool smoothSims = false;          // see LauncherSettings::smoothSims
     bool noGameTips = false;          // see LauncherSettings::noGameTips
     std::array<char, 128> newFolderName{};  // what the player types for a new save folder (UTF-8)
     std::string newFolderProblem;           // why the last one couldn't be made

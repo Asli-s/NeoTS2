@@ -57,6 +57,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -759,7 +760,7 @@ int printWallTypes(const std::filesystem::path& lotPath) {
 
 // Prints a visual effect's records (flags, components) and, a few levels deep, the effects its
 // components and meta particles play. Particle and meta particle components show their block's flags.
-int printEffect(const std::filesystem::path& install, const std::string& name) {
+int printEffect(const std::filesystem::path& install, const std::string& name, bool detailed) {
     ts2::content::EffectsFiles files(install);
     const ts2::effects::File* file = files.all();
     if (file == nullptr) {
@@ -782,18 +783,39 @@ int printEffect(const std::filesystem::path& install, const std::string& name) {
             const auto& e = file->effects[at];
             std::printf("%s%s: flags 0x%X level %u\n", pad.c_str(), n.c_str(), e.flags, e.level);
             for (const auto& c : e.components) {
-                std::printf("%s  type %u index %d flags 0x%X offset (%.3f %.3f %.3f) %s", pad.c_str(), c.type, c.index, c.flags, c.offset[0], c.offset[1], c.offset[2], c.name.c_str());
+                std::printf("%s  type %u index %d flags 0x%X state 0x%X/0x%X offset (%.3f %.3f %.3f) %s", pad.c_str(), c.type, c.index, c.flags, c.state, c.stateMask,
+                            c.offset[0], c.offset[1], c.offset[2], c.name.c_str());
                 if (c.type == static_cast<std::uint8_t>(ts2::effects::BlockType::Particles) && c.index >= 0 && static_cast<std::size_t>(c.index) < file->particles.size()) {
                     const auto& block = file->particles[static_cast<std::size_t>(c.index)];
                     const auto colour = block.colours.empty() ? std::array<float, 3>{1, 1, 1} : block.colours.front();
                     std::printf(" particle flags 0x%llX texture %s blend %u alpha %.3f colour (%.3f %.3f %.3f)", static_cast<unsigned long long>(block.flags),
                                 block.texture.c_str(), static_cast<unsigned>(block.blend), block.alpha.at(0), colour[0], colour[1], colour[2]);
+                    if (detailed) {
+                        const auto curve = [](const ts2::effects::Curve& k) {
+                            std::string out = k.packed ? "packed[" : "[";
+                            for (const float v : k.values) {
+                                out += std::to_string(v) + " ";
+                            }
+                            return out + "]";
+                        };
+                        std::printf("\n%s    life %.2f..%.2f prewarm %.2f count %s interval %.2f size %s vary %.2f aspect %s alpha %s align %u layer %.1f spawn (%.1f %.1f %.1f)..(%.1f %.1f %.1f) "
+                                    "speed %.2f..%.2f rotation %s colours %zu",
+                                    pad.c_str(), block.life[0], block.life[1], block.prewarm, curve(block.count).c_str(), block.interval, curve(block.size).c_str(), block.sizeVary,
+                                    curve(block.aspect).c_str(), curve(block.alpha).c_str(), static_cast<unsigned>(block.alignment), block.layer, block.spawnLow[0],
+                                    block.spawnLow[1], block.spawnLow[2], block.spawnHigh[0], block.spawnHigh[1], block.spawnHigh[2], block.speed[0], block.speed[1],
+                                    curve(block.rotation).c_str(), block.colours.size());
+                    }
                 }
                 const bool meta = c.type == static_cast<std::uint8_t>(ts2::effects::BlockType::MetaParticles) && c.index >= 0 &&
                                   static_cast<std::size_t>(c.index) < file->metaParticles.size();
                 if (meta) {
                     const auto& block = file->metaParticles[static_cast<std::size_t>(c.index)];
                     std::printf(" meta flags 0x%llX life %.2f..%.2f plays %s", static_cast<unsigned long long>(block.flags), block.life[0], block.life[1], block.effect.c_str());
+                    if (detailed) {
+                        std::printf("\n%s    count %zu values interval %.2f size %zu values spawn (%.1f %.1f %.1f)..(%.1f %.1f %.1f) speed %.2f..%.2f align %u", pad.c_str(),
+                                    block.count.values.size(), block.interval, block.size.values.size(), block.spawnLow[0], block.spawnLow[1], block.spawnLow[2],
+                                    block.spawnHigh[0], block.spawnHigh[1], block.spawnHigh[2], block.speed[0], block.speed[1], static_cast<unsigned>(block.alignment));
+                    }
                 }
                 std::printf("\n");
                 if (depth < 6 && (c.type == 0 || meta)) {
@@ -1601,7 +1623,17 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
             }
         };
     }
-    ts2::sim::LotSimulation sim(install, lotPath, traceLoad, seed, lastHood);
+    ts2::scene::Assets assets(install);
+    ts2::scene::OutfitProperties outfits(assets);
+    ts2::sim::LotSimulation sim(install, lotPath, traceLoad, seed, lastHood, [&outfits](ts2::sim::LotSimulation& s) {
+        s.world().setOutfitProperty([&outfits, &s](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) -> std::optional<std::int16_t> {
+            if (const auto file = s.characterFile(neighbor)) {
+                return outfits.get(*file, category, property);
+            }
+            const auto group = s.characterGroup(neighbor);
+            return group ? std::optional<std::int16_t>(outfits.get(*group, category, property)) : std::nullopt;
+        });
+    });
     if (babyNames) {
         sim.world().setBabyFirstNames(babyNames->first, babyNames->second);
     }
@@ -1611,7 +1643,6 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         ui.emplace(install);
         sim.setTextTables([&](std::uint32_t group, std::uint16_t instance) { return ui->texts(group, instance); });
     }
-    ts2::scene::Assets assets(install);
     ts2::scene::AnimationLibrary animations(assets);
     // Routing as the app has it: the lot's route grid from the objects' models.
     sim.setRouteSources(app::routeSources(assets, app::readRouteModels(assets, lotPath)));
@@ -1636,14 +1667,6 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         return events;
     });
     world.setAnimationTurns([&](const std::string& name, float ms) { return animations.rootTurn(name, ms); });
-    ts2::scene::OutfitProperties outfits(assets);
-    world.setOutfitProperty([&](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) -> std::optional<std::int16_t> {
-        if (const auto file = sim.characterFile(neighbor)) {
-            return outfits.get(*file, category, property);
-        }
-        const auto group = sim.characterGroup(neighbor);
-        return group ? std::optional<std::int16_t>(outfits.get(*group, category, property)) : std::nullopt;
-    });
     world.setHasOutfit([&](const ts2::sim::SimObject& object, std::uint32_t category) -> std::optional<bool> {
         const std::int16_t neighbor = world.neighborIdOf(object);
         if (const auto file = neighbor != 0 ? sim.characterFile(neighbor) : std::nullopt) {
@@ -2439,6 +2462,17 @@ int surveyPersonStates(int count, char** lots) {
             setFields(s.interrupted);
             for (const auto& q : s.queue) {
                 setFields(q);
+            }
+            // Whether an interaction whose name was never shown (flag 0x80) holds a name already.
+            const auto nameKept = [&](const char* place, const ts2::xobj::SavedInteraction& i) {
+                if (i.number != 0) {
+                    ++tally[std::string("name ") + place + ((i.flags & 0x80) ? " unshown " : " shown ") + (i.name.empty() ? "empty" : "set")];
+                }
+            };
+            nameKept("running", s.running);
+            nameKept("interrupted", s.interrupted);
+            for (const auto& q : s.queue) {
+                nameKept("queued", q);
             }
             // Each interaction's flags by where it is and its priority, to tell what the game sets
             // when it makes one (a queued one has not started) from what running adds.
@@ -3785,13 +3819,24 @@ int checkBabyModels(const char* install, const char* gameFile, const char* outFo
             ts2::sim::FaceMaterialLook look;
             look.name = ts2::sim::faceMaterialName(counter, age, gender == 1 ? 1 : 0);
             const std::string materialName = look.name + "_txmt";
-            if (const auto gameMaterial = theirs.find({0x49596978, ts2::hash::scenegraphKey(materialName).instance}); gameMaterial != theirs.end()) {
+            // Found by the name the game's shape gives it, since older files name it ss_customFace.
+            if (const auto gameMaterial = theirs.find({0x49596978, ts2::hash::scenegraphKey(material + "_txmt").instance}); gameMaterial != theirs.end()) {
                 const auto record = ts2::rcol::read(gameMaterial->second);
+                std::string first, second;
                 for (const auto& [key, value] : materialProperties(record)) {
-                    if (key == "cafOverlay1") {
-                        look.browFamily = value.substr(0, value.find(','));
+                    if (key == "cafOverlay0") {
+                        first = value.substr(0, value.find(','));
+                    } else if (key == "cafOverlay1") {
+                        second = value.substr(0, value.find(','));
                     }
                 }
+                // A newborn's list starts with the eye colour, a made Sim's with the eyebrows.
+                const auto lower = [](std::string s) {
+                    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    return s;
+                };
+                look.browFirst = !first.empty() && lower(first) != lower(eyes);
+                look.browFamily = look.browFirst ? first : second;
             }
             look.eyeColour = eyes;
             look.skinTone = tone;
@@ -3799,8 +3844,8 @@ int checkBabyModels(const char* install, const char* gameFile, const char* outFo
             look.age = age;
             look.paramGender = gender == 1 ? 1 : 0;
             if (const auto parts = ts2::scene::newbornFaceMaterialParts(assets, ts2::sim::baseFaceAgeFlag(age), gender, tone, eyes, look.hairTone, look.browFamily)) {
-                look.eye = {parts->eye.texture, parts->eye.layer};
-                look.brow = {parts->brow.texture, parts->brow.layer};
+                look.eye = {parts->eye.texture, parts->eye.layer, parts->eye.material};
+                look.brow = {parts->brow.texture, parts->brow.layer, parts->brow.material};
                 compare(0x49596978, materialName, ts2::sim::newFaceMaterial(parts->catalogMaterial, group, look));
             } else {
                 std::printf("  age %d: no catalog face material\n", age);
@@ -4814,7 +4859,8 @@ int main(int argc, char** argv) {
         }
         if (mode == "--effect" && argc >= 4) {
             // simrun <install> --effect <name>: a visual effect's records and their parts, with the parts it plays by name.
-            return printEffect(argv[1], argv[3]);
+            // With --detail after the name, particle blocks show their life, count, size, alpha and spawn box too.
+            return printEffect(argv[1], argv[3], argc >= 5 && std::string(argv[4]) == "--detail");
         }
         if (mode == "--strings" && argc >= 5) {
             const auto labels = editorTable(index, static_cast<std::uint32_t>(std::stoul(argv[4], nullptr, 0)),

@@ -2,6 +2,8 @@
 
 #include "diag/log.hpp"
 #include "sim/idle_spot.hpp"
+#include "sim/route_goals.hpp"
+#include "sim/turn.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -171,6 +173,97 @@ void takeOutOfSlot(World& world, SimObject& object) {
     }
     object.data[kContainerField] = 0;
     object.data[kSlotField] = -1;
+}
+
+std::optional<std::int16_t> lockedTileRefusal(const World& world, const SimObject& object, const SnapTarget& target) {
+    constexpr std::size_t kNeedsFlagsField = 0x28, kPlacementFlagsField = 0x2A;
+    constexpr std::int16_t kNeedsLockedTile = 0x400, kAnywhere = 0x40;
+    constexpr std::int16_t kLockedCode = 2, kNoMessage = 0;
+    if ((object.data[kPlacementFlagsField] & kAnywhere) != 0 || !world.lockedTile()) {
+        return std::nullopt;
+    }
+    // The grid counts tiles as scripts do, a position's y first, and storeys from 0.
+    const auto refusal = [&](const SimObject& part, std::int32_t x, std::int32_t y, std::int32_t level) -> std::optional<std::int16_t> {
+        const bool locked = world.lockedTile()(level - 1, static_cast<int>(std::floor(tiles(y))), static_cast<int>(std::floor(tiles(x)))).value_or(false);
+        const bool needsLocked = (part.data[kNeedsFlagsField] & kNeedsLockedTile) != 0;
+        if (locked == needsLocked) {
+            return std::nullopt;
+        }
+        return locked ? kLockedCode : kNoMessage;
+    };
+    if (const auto code = refusal(object, target.x, target.y, target.level)) {
+        return code;
+    }
+    for (const PartSpot& spot : partSpots(world, object, target)) {
+        const SimObject* part = world.find(spot.id);
+        if (part == nullptr || spot.x == kOffLot) {
+            continue;
+        }
+        if (const auto code = refusal(*part, spot.x, spot.y, spot.level)) {
+            return code;
+        }
+    }
+    return std::nullopt;
+}
+
+void putInSlot(World& world, CodeSource& code, SimObject& object, SimObject& container, std::int16_t slot) {
+    constexpr std::size_t kDirectionField = 1, kContainerField = 2, kSlotField = 3;
+    takeOutOfSlot(world, object);
+    container.slots[static_cast<std::size_t>(slot)] = object.id;
+    object.data[kContainerField] = container.id;
+    object.data[kSlotField] = slot;
+    object.x = container.x;
+    object.y = container.y;
+    object.level = container.level;
+    object.tile.reset();
+    object.data[kDirectionField] = container.data[kDirectionField];
+    const ObjectType* type = code.objectType(container.definition.guid());
+    if (type != nullptr && static_cast<std::size_t>(slot) < type->containerSlotEntries.size()) {
+        const auto names = slotBoneNames(code, *type, type->containerSlotEntries[static_cast<std::size_t>(slot)].bone);
+        const auto bone = names && world.modelBones() ? modelJoint(world, container, slotJointNames(*names).front()) : std::nullopt;
+        if (bone) {
+            object.data[kDirectionField] = compassDirection(compassHeading(container.data[kDirectionField] & 7) + bone->yaw);
+        }
+    }
+    object.anchor = {container.id, type != nullptr ? slotAnchorName(code, *type, slot) : 0};
+    object.anchoredAtMs = world.clockMs();
+    object.heading.reset();
+    world.updateRoom(object);
+    world.markFootprintChanged(object.id);
+}
+
+std::optional<std::int16_t> containerSlotRefusal(const World& world, const ObjectType* containerType, const SimObject& object,
+                                                 const SimObject& container, std::int16_t slot) {
+    constexpr std::size_t kHeightsField = 4, kContainerField = 2, kCapacityField = 0x1C, kSizeField = 0x1B;
+    constexpr int kChainLimit = 16;  // a broken save can make a loop
+    if (object.definition.field(objd::field::kMultiTileMasterId) != 0) {
+        return std::int16_t{0x11};
+    }
+    if (slot < 0 || static_cast<std::size_t>(slot) >= container.slots.size()) {
+        return std::int16_t{0x0E};
+    }
+    const std::int16_t held = container.slots[static_cast<std::size_t>(slot)];
+    if (held != 0 && held != object.id) {
+        return std::int16_t{0x0C};
+    }
+    if (container.data[kCapacityField] < object.data[kSizeField]) {
+        return std::int16_t{0x0F};
+    }
+    // The object can't go into itself or into anything it holds.
+    int depth = 0;
+    for (const SimObject* c = &container; c != nullptr && depth < kChainLimit; ++depth) {
+        if (c->id == object.id) {
+            return std::int16_t{0x0C};
+        }
+        c = c->data[kContainerField] > 0 ? world.find(c->data[kContainerField]) : nullptr;
+    }
+    const std::int32_t kind = containerType != nullptr && static_cast<std::size_t>(slot) < containerType->containerSlotEntries.size()
+                                  ? containerType->containerSlotEntries[static_cast<std::size_t>(slot)].containerKind
+                                  : 0;
+    if (kind == 0 || (slot::containerKindHeights(kind) & static_cast<std::uint16_t>(object.data[kHeightsField])) == 0) {
+        return std::int16_t{0x25};
+    }
+    return std::nullopt;
 }
 
 void removeSlotContents(World& world, const std::function<void(SimObject&)>& resetSim) {

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <utility>
 
 namespace ts2::render {
 
@@ -46,6 +48,92 @@ std::optional<std::array<float, 4>> flatPlane(const scene::Primitive& p) {
     return std::array<float, 4>{static_cast<float>(normal[0]), static_cast<float>(normal[1]), static_cast<float>(normal[2]), static_cast<float>(offset)};
 }
 
+std::vector<float> vertexCurvature(const scene::Primitive& p) {
+    const std::size_t n = p.positions.size() / 3;
+    if (n == 0 || p.normals.size() != p.positions.size() || p.indices.size() % 3 != 0) {
+        return {};
+    }
+    std::vector<double> sum(n, 0.0);
+    std::vector<std::uint32_t> edges(n, 0);
+    const auto normal = [&](std::uint32_t k) {
+        std::array<double, 3> v{p.normals[k * 3], p.normals[k * 3 + 1], p.normals[k * 3 + 2]};
+        const double length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if (length > 1e-12) {
+            for (auto& c : v) {
+                c /= length;
+            }
+        }
+        return v;
+    };
+    const auto addEdge = [&](std::uint32_t a, std::uint32_t b) {
+        if (a >= n || b >= n) {
+            return;
+        }
+        double along = 0, turn = 0;
+        const auto na = normal(a), nb = normal(b);
+        for (std::size_t k = 0; k < 3; ++k) {
+            const double d = static_cast<double>(p.positions[a * 3 + k]) - p.positions[b * 3 + k];
+            along += d * d;
+            turn += (na[k] - nb[k]) * (na[k] - nb[k]);
+        }
+        // Edges shorter than a tenth of a millimetre say nothing reliable about the bend.
+        if (!(along > 1e-8) || !std::isfinite(along) || !std::isfinite(turn)) {
+            return;
+        }
+        const double bend = std::sqrt(turn / along);
+        sum[a] += bend;
+        sum[b] += bend;
+        ++edges[a];
+        ++edges[b];
+    };
+    for (std::size_t t = 0; t + 2 < p.indices.size(); t += 3) {
+        addEdge(p.indices[t], p.indices[t + 1]);
+        addEdge(p.indices[t + 1], p.indices[t + 2]);
+        addEdge(p.indices[t + 2], p.indices[t]);
+    }
+    // Vertices at one place (split where the texture has a seam) share the mean over all their
+    // edges. Each copy sees only its own side's edges, and on its own would bend differently from
+    // the copy beside it, drawing the seam as a line in what uses the curvature.
+    std::map<std::array<float, 3>, std::pair<double, std::uint32_t>> byPlace;
+    for (std::size_t k = 0; k < n; ++k) {
+        auto& [placeSum, placeEdges] = byPlace[{p.positions[k * 3], p.positions[k * 3 + 1], p.positions[k * 3 + 2]}];
+        placeSum += sum[k];
+        placeEdges += edges[k];
+    }
+    std::vector<float> out(n, 0.0f);
+    for (std::size_t k = 0; k < n; ++k) {
+        const auto& [placeSum, placeEdges] = byPlace[{p.positions[k * 3], p.positions[k * 3 + 1], p.positions[k * 3 + 2]}];
+        out[k] = placeEdges > 0 ? static_cast<float>(placeSum / placeEdges) : 0.0f;
+    }
+    return out;
+}
+
+void packVertex(const scene::Primitive& p, std::size_t i, float* v) {
+    const std::size_t n = p.positions.size() / 3;
+    std::fill_n(v, kVertexFloats, 0.0f);
+    std::copy_n(&p.positions[i * 3], 3, v);
+    if (p.normals.size() == p.positions.size()) {
+        std::copy_n(&p.normals[i * 3], 3, v + 3);
+    } else {
+        v[5] = 1;
+    }
+    if (p.uvs.size() == n * 2) {
+        std::copy_n(&p.uvs[i * 2], 2, v + 6);
+    }
+    v[8] = p.alphas.size() == n ? p.alphas[i] : 1.0f;
+    if (p.lightUvs.size() == n * 2) {
+        std::copy_n(&p.lightUvs[i * 2], 2, v + 9);
+    }
+    if (p.colors.size() == n * 3) {
+        std::copy_n(&p.colors[i * 3], 3, v + 11);
+    } else {
+        std::fill_n(v + 11, 3, 1.0f);
+    }
+    if (p.tangents.size() == n * 3) {
+        std::copy_n(&p.tangents[i * 3], 3, v + 14);
+    }
+}
+
 GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> materials, std::uint32_t buffers, MeshData& data) {
     GpuMesh gm;
     for (const auto& p : mesh.primitives) {
@@ -72,28 +160,16 @@ GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> mater
         g.firstVertex = static_cast<std::uint32_t>(data.vertices.size() / kVertexFloats);
         g.firstIndex = static_cast<std::uint32_t>(data.indices.size());
         data.vertices.resize(data.vertices.size() + n * kVertexFloats, 0.0f);
+        // A skinned Sim surface has no light map, so its first light-map coordinate holds its
+        // curvature instead, for soft skin light.
+        const bool simSurface = skinned && p.lightUvs.empty() && p.material >= 0 && static_cast<std::size_t>(p.material) < materials.size() &&
+                                materials[static_cast<std::size_t>(p.material)].simLighting;
+        const std::vector<float> curvature = simSurface ? vertexCurvature(p) : std::vector<float>{};
         for (std::size_t i = 0; i < n; ++i) {
             float* v = &data.vertices[(g.firstVertex + i) * kVertexFloats];
-            std::copy_n(&p.positions[i * 3], 3, v);
-            if (p.normals.size() == p.positions.size()) {
-                std::copy_n(&p.normals[i * 3], 3, v + 3);
-            } else {
-                v[5] = 1;
-            }
-            if (p.uvs.size() == n * 2) {
-                std::copy_n(&p.uvs[i * 2], 2, v + 6);
-            }
-            v[8] = p.alphas.size() == n ? p.alphas[i] : 1.0f;
-            if (p.lightUvs.size() == n * 2) {
-                std::copy_n(&p.lightUvs[i * 2], 2, v + 9);
-            }
-            if (p.colors.size() == n * 3) {
-                std::copy_n(&p.colors[i * 3], 3, v + 11);
-            } else {
-                std::fill_n(v + 11, 3, 1.0f);
-            }
-            if (p.tangents.size() == n * 3) {
-                std::copy_n(&p.tangents[i * 3], 3, v + 14);
+            packVertex(p, i, v);
+            if (p.lightUvs.size() != n * 2 && curvature.size() == n) {
+                v[9] = curvature[i];
             }
         }
         data.indices.insert(data.indices.end(), p.indices.begin(), p.indices.end());
@@ -105,6 +181,7 @@ GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> mater
         g.source = static_cast<std::size_t>(&p - mesh.primitives.data());
         g.shadowGroup = scene::objectshadow::isShadowGroup(p.group);
         g.alphaSort = p.alphaSort;
+        g.groupIndex = p.groupIndex;
         g.low = {p.positions[0], p.positions[1], p.positions[2]};
         g.high = g.low;
         for (std::size_t i = 1; i < n; ++i) {

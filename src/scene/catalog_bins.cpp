@@ -1,5 +1,6 @@
 #include "scene/catalog_bins.hpp"
 
+#include "content/downloads.hpp"
 #include "content/resource_index.hpp"
 #include "diag/log.hpp"
 #include "formats/propset.hpp"
@@ -20,6 +21,7 @@ namespace ts2::scene {
 namespace {
 
 constexpr std::uint32_t kCollection = 0x6C4F359D, kBinaryIndex = 0x0C560F39, kPartProperties = 0xEBCF3E27;
+constexpr std::uint32_t kTextureOverlay = 0x2C1FD8A1, kMeshOverlay = 0x0C1FE246;
 constexpr std::uint32_t kBuiltInGroup = 0x0FFEFEFE, kBuiltInInstance = 0x0FFE0000;
 
 auto tied(const scenegraph::Link& k) {
@@ -95,6 +97,65 @@ std::vector<std::filesystem::path> catalogBinPackages(const std::vector<content:
     return packages;
 }
 
+// The keys are named through the reference list (objectidx, binidx, iconidx), or in older binary
+// indexes written out in fields of their own. An icon key of type 0 names none.
+std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std::string>& p, const std::vector<scenegraph::Link>& links) {
+    const auto icon = [](const scenegraph::Link& key) { return key.type != 0 ? std::optional(key) : std::nullopt; };
+    if (p.contains("objectidx") && p.contains("binidx")) {
+        const std::uint32_t object = propset::number(p, "objectidx"), bin = propset::number(p, "binidx");
+        if (object >= links.size() || bin >= links.size()) {
+            return std::nullopt;
+        }
+        CatalogBinEntry entry{links[object], links[bin], signedNumber(p, "sortindex"), std::nullopt};
+        if (p.contains("iconidx")) {
+            if (const std::uint32_t at = propset::number(p, "iconidx"); at < links.size()) {
+                entry.icon = icon(links[at]);
+            }
+        }
+        return entry;
+    }
+    const auto key = [&](const char* type, const char* group, const char* instance) {
+        return scenegraph::Link{propset::number(p, type), propset::number(p, group), propset::number(p, instance), 0};
+    };
+    if (p.contains("objectid") && p.contains("binid")) {
+        return CatalogBinEntry{key("objectrestypeid", "objectgroupid", "objectid"), key("binrestypeid", "bingroupid", "binid"),
+                               signedNumber(p, "sortindex"), icon(key("iconrestypeid", "icongroupid", "iconid"))};
+    }
+    return std::nullopt;
+}
+
+namespace {
+
+void readBins(content::ResourceIndex& index, CatalogBins& bins) {
+    auto& entries = bins.packages.emplace_back();
+    for (const auto& r : index.resources()) {
+        const auto& key = r.entry.key;
+        if (key.type != kCollection && key.type != kBinaryIndex) {
+            continue;
+        }
+        try {
+            const auto p = propset::parse(index.read(r));
+            if (key.type == kCollection) {
+                const auto type = p.find("type");
+                bins.collections.push_back({{key.type, key.group, key.instance, key.instanceHigh},
+                                            collectionKind(type != p.end() ? type->second : std::string()),
+                                            propset::number(p, "flags"),
+                                            signedNumber(p, "sortindex")});
+                continue;
+            }
+            const auto* refs = index.find({reflist::kType, key.group, key.instance, key.instanceHigh});
+            const auto links = refs != nullptr ? reflist::parse(index.read(*refs)) : std::vector<scenegraph::Link>{};
+            if (auto entry = binaryIndexEntry(p, links)) {
+                entries.push_back(std::move(*entry));
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("catalog bins: a resource that can't be read is left out: ") + ex.what());
+        }
+    }
+}
+
+} // namespace
+
 CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages) {
     CatalogBins bins;
     for (const auto& path : packages) {
@@ -105,36 +166,12 @@ CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages) 
             diag::warnOnce(std::string("catalog bins: a package that can't be read is left out: ") + ex.what());
             continue;
         }
-        auto& entries = bins.packages.emplace_back();
-        for (const auto& r : index.resources()) {
-            const auto& key = r.entry.key;
-            if (key.type != kCollection && key.type != kBinaryIndex) {
-                continue;
-            }
-            try {
-                const auto p = propset::parse(index.read(r));
-                if (key.type == kCollection) {
-                    const auto type = p.find("type");
-                    bins.collections.push_back({{key.type, key.group, key.instance, key.instanceHigh},
-                                                collectionKind(type != p.end() ? type->second : std::string()),
-                                                propset::number(p, "flags"),
-                                                signedNumber(p, "sortindex")});
-                    continue;
-                }
-                const auto* refs = index.find({reflist::kType, key.group, key.instance, key.instanceHigh});
-                if (refs == nullptr || !p.contains("objectidx") || !p.contains("binidx")) {
-                    continue;
-                }
-                const auto links = reflist::parse(index.read(*refs));
-                const std::uint32_t object = propset::number(p, "objectidx"), bin = propset::number(p, "binidx");
-                if (object >= links.size() || bin >= links.size()) {
-                    continue;
-                }
-                entries.push_back({links[object], links[bin], signedNumber(p, "sortindex")});
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("catalog bins: a resource that can't be read is left out: ") + ex.what());
-            }
-        }
+        readBins(index, bins);
+    }
+    // Custom content files its parts with binary indexes of its own, kept in its own packages.
+    content::ResourceIndex downloads;
+    if (content::addDownloads(downloads) > 0) {
+        readBins(downloads, bins);
     }
     return bins;
 }
@@ -158,6 +195,16 @@ std::vector<CatalogCollection> rankedCollections(const CatalogBins& bins) {
 }
 
 std::vector<const CatalogPart*> binnedParts(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind) {
+    const auto entries = binnedEntries(bins, catalog, kind);
+    std::vector<const CatalogPart*> parts;
+    parts.reserve(entries.size());
+    for (const auto& e : entries) {
+        parts.push_back(e.part);
+    }
+    return parts;
+}
+
+std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind) {
     const auto ranked = rankedCollections(bins);
     std::map<scenegraph::Link, std::size_t, KeyLess> rank;
     for (std::size_t i = 0; i < ranked.size(); ++i) {
@@ -169,9 +216,13 @@ std::vector<const CatalogPart*> binnedParts(const CatalogBins& bins, const Outfi
         const CatalogPart* part;
         std::size_t rank;
         std::int32_t sortIndex;
+        std::optional<scenegraph::Link> icon;
     };
     std::vector<Item> items;
     std::set<scenegraph::Link, KeyLess> seen;
+    const auto listed = [&](std::uint32_t type) {
+        return kind == kCosmeticsKind ? type == kTextureOverlay || type == kMeshOverlay : type == kPartProperties;
+    };
     for (std::size_t i = 0; i < ranked.size(); ++i) {
         const auto& c = ranked[i];
         if (!(c.kind & kind) || (ranked.begin() + static_cast<std::ptrdiff_t>(i) != primary && (c.flags & 3))) {
@@ -179,11 +230,11 @@ std::vector<const CatalogPart*> binnedParts(const CatalogBins& bins, const Outfi
         }
         for (const auto& entries : bins.packages) {
             for (const auto& e : entries) {
-                if (!sameKey(e.bin, c.key) || e.object.type != kPartProperties || !seen.insert(e.object).second) {
+                if (!sameKey(e.bin, c.key) || !listed(e.object.type) || !seen.insert(e.object).second) {
                     continue;
                 }
                 if (const auto* part = findPart(catalog, e.object)) {
-                    items.push_back({part, i, e.sortIndex});
+                    items.push_back({part, i, e.sortIndex, e.icon});
                 }
             }
         }
@@ -204,10 +255,10 @@ std::vector<const CatalogPart*> binnedParts(const CatalogBins& bins, const Outfi
         }
         return pa == 0 ? a.sortIndex > b.sortIndex : a.sortIndex < b.sortIndex;
     });
-    std::vector<const CatalogPart*> parts;
+    std::vector<BinnedPart> parts;
     parts.reserve(items.size());
     for (const auto& item : items) {
-        parts.push_back(item.part);
+        parts.push_back({item.part, item.icon});
     }
     return parts;
 }
@@ -222,6 +273,18 @@ std::vector<const CatalogPart*> builderParts(const std::vector<const CatalogPart
             continue;
         }
         out.push_back(p);
+    }
+    return out;
+}
+
+std::vector<const CatalogPart*> builderOverlays(const std::vector<const CatalogPart*>& binned, const OverlayQuery& query) {
+    const auto tone = query.hairTone ? std::optional(catalogGuid(*query.hairTone)) : std::nullopt;
+    std::vector<const CatalogPart*> out;
+    for (const auto* p : binned) {
+        if ((p->key.type == kTextureOverlay || p->key.type == kMeshOverlay) && (query.age & p->age) && (query.gender & p->gender) &&
+            (query.species & p->species) && !(p->flags & 1) && (!tone || noTone(p->hairTone) || p->hairTone == *tone)) {
+            out.push_back(p);
+        }
     }
     return out;
 }

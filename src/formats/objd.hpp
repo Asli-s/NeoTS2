@@ -18,6 +18,7 @@ constexpr std::size_t kInteractionGroup = 0x08;  // signed, pairs multi-tile par
 constexpr std::size_t kType = 0x09;
 constexpr std::size_t kMultiTileMasterId = 0x0A;
 constexpr std::size_t kMultiTileSubIndex = 0x0B;  // 0xFFFF for the master, (x << 8) | y for parts
+constexpr std::size_t kMultiTileLevel = 0x38;     // a part's storey in its multi-tile model, from 0
 constexpr std::size_t kGuid1 = 0x0E;
 constexpr std::size_t kGuid2 = 0x0F;
 constexpr std::size_t kPrice = 0x12;
@@ -53,6 +54,26 @@ struct ObjectDefinition {
             return static_cast<std::int32_t>(static_cast<std::uint32_t>(field(low)) | static_cast<std::uint32_t>(field(low + 1)) << 16);
         }
         return std::nullopt;
+    }
+    // Sets a field as scripts number them (SetObjectDefinitionField): 0 to 107 a field to the low 16
+    // bits of `value`, 201 to 210 the 32-bit pair. False for other numbers, which change nothing.
+    bool setScriptField(std::size_t index, std::uint32_t value) {
+        constexpr std::size_t kFirstPair = 201;
+        constexpr std::array<std::size_t, 10> kPairs{0x00, 0x0E, 0x46, 0x48, 0x5C, 0x15, 0x17, 0x1D, 0x34, 0x40};
+        if (index >= kMaxFields && (index < kFirstPair || index - kFirstPair >= kPairs.size())) {
+            return false;
+        }
+        if (fields.size() < kMaxFields) {
+            fields.resize(kMaxFields, 0);
+        }
+        if (index < kMaxFields) {
+            fields[index] = static_cast<std::uint16_t>(value);
+            return true;
+        }
+        const std::size_t low = kPairs[index - kFirstPair];
+        fields[low] = static_cast<std::uint16_t>(value);
+        fields[low + 1] = static_cast<std::uint16_t>(value >> 16);
+        return true;
     }
     bool isMultiTileMaster() const {
         return field(field::kMultiTileMasterId) != 0 && field(field::kMultiTileSubIndex) == 0xFFFF;

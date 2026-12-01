@@ -19,9 +19,10 @@ struct PartitionSupport {
 
 // Looks up a wall layer type: a wall style number, or a fence's GUID. Nothing for an unknown type.
 using PartitionLookup = std::function<std::optional<PartitionSupport>(std::uint32_t type)>;
-// Whether an object of this definition GUID holds up a floor above it: its OBJD field 0x4A (the
-// Build subsort) is 8, as columns have.
-using ColumnLookup = std::function<bool(std::uint32_t guid)>;
+// For an object of this definition GUID that can hold up a floor above it (OBJD type 5: columns,
+// multi-story columns, connecting arches, elevators), its OBJD field 0x4A (the Build subsort).
+// Nothing for other objects.
+using ColumnLookup = std::function<std::optional<std::uint16_t>(std::uint32_t guid)>;
 
 // Where Build mode lets a floor go on the storeys above the ground: a level tile inside the lot's
 // edge that is held up from below (a room of wall graph 6, a column, a load-bearing wall or fence
@@ -35,6 +36,25 @@ public:
     // Whether a floor may go on tile (x, y) of grid level `level` (grid levels count from the lot's
     // lowest, as its grids do). The ground storey and below always allow one.
     bool allowed(std::int32_t level, std::int32_t x, std::int32_t y) const;
+    // Whether quarter `quarter` (0 to 3, in the floor grid's order) of a tile is held up from right
+    // below: on the ground storey or under it, over a room of wall graph 6, or over a column.
+    bool heldUp(std::int32_t level, std::int32_t x, std::int32_t y, int quarter) const {
+        return level <= ground_ || regionBelow(level, x, y, 1 << quarter);
+    }
+    // Whether a type 5 object holds up the floor above its tile. One standing exactly on its tile's
+    // corner does only when it is a plain column (Build subsort 8).
+    static bool holdsUp(std::uint16_t subsort, bool onCorner) {
+        constexpr std::uint16_t kColumnSubsort = 8;
+        return !onCorner || subsort == kColumnSubsort;
+    }
+    // A column's tile, by grid level and the lot's x and y.
+    struct ColumnTile {
+        std::int32_t level = 0, x = 0, y = 0;
+        bool operator==(const ColumnTile&) const = default;
+    };
+    // Puts these columns in place of the ones the lot's saved objects stand, for a lot whose objects
+    // have changed since it was saved.
+    void setColumns(const std::vector<ColumnTile>& columns);
 
 private:
     bool inBounds(std::int32_t level, std::int32_t x, std::int32_t y) const;

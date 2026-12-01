@@ -106,26 +106,28 @@ std::string Execution::objectName(const SimObject& object) {
     return catalogName(object.definition.guid());
 }
 
-// A neighbor's first and last name: its character's catalog strings, lines 0 and 2, or the names
-// given while playing. None for an unknown neighbor.
-std::optional<std::array<std::string, 2>> Execution::neighborNames(std::int16_t id) {
-    const SavedNeighbor* neighbor = world().neighbor(id);
+std::optional<std::array<std::string, 2>> neighborNames(const World& world, CodeSource& code, std::int16_t id) {
+    const SavedNeighbor* neighbor = world.neighbor(id);
     if (neighbor == nullptr) {
         return std::nullopt;
     }
     std::array<std::string, 2> names;
-    if (const ObjectType* type = code_.objectType(neighbor->guid)) {
+    if (const ObjectType* type = code.objectType(neighbor->guid)) {
         const auto set = static_cast<std::uint16_t>(type->definition.field(objd::field::kCatalogStringsId));
-        names[0] = code_.catalogString(type->group, set, 0).value_or("");
-        names[1] = code_.catalogString(type->group, set, 2).value_or("");
+        names[0] = code.catalogString(type->group, set, 0).value_or("");
+        names[1] = code.catalogString(type->group, set, 2).value_or("");
     }
-    if (auto given = world().neighborFirstName(id)) {
+    if (auto given = world.neighborFirstName(id)) {
         names[0] = std::move(*given);
     }
-    if (auto taken = world().neighborSurname(id)) {
+    if (auto taken = world.neighborSurname(id)) {
         names[1] = std::move(*taken);
     }
     return names;
+}
+
+std::optional<std::array<std::string, 2>> Execution::neighborNames(std::int16_t id) {
+    return vm_detail::neighborNames(world(), code_, id);
 }
 
 // One token's text, or none when it fails (the token then stays in the text). `a` and `b` are its

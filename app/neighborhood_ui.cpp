@@ -92,6 +92,12 @@ constexpr std::uint32_t kCommunityLayout = 0xe000, kCommunityAddress = 0xe003, k
 // and beside it the button that chooses it, 0xd0n22.
 constexpr std::uint32_t kApartmentLayout = 0xd0000, kApartmentName = 0xd0007, kApartmentRent = 0xd0008, kApartmentEnter = 0xd0002,
                         kApartmentInfo = 0xd0004, kApartmentMove = 0xd0009, kApartmentMerge = 0xd000b, kApartmentClose = 0xd000a;
+// A lot for sale (Unoccupied Lot): its title, address, price and buttons. Rename Lot and Package
+// Lot show but do nothing yet.
+constexpr std::uint32_t kForSaleLayout = 0xd000, kForSaleTitle = 0xd002, kForSaleAddress = 0xd003, kForSalePrice = 0xd004,
+                        kForSaleEnter = 0xd005, kForSaleClose = 0xd007;
+// "For Sale" as the card's title (Neighborhood text 0x81, string 0x19).
+constexpr std::uint32_t kForSaleTitleText = 0x00810019;  // a string id, leakcheck: ok
 constexpr std::uint32_t kRowStep = 0x100, kRowFunds = 0x20, kRowName = 0x21, kRowChoose = 0x22;
 constexpr int kApartmentRows = 4;
 constexpr std::uint32_t kRowSims = 8;  // a row's Sim thumbnail buttons, 0xd0n01 to 0xd0n08
@@ -339,11 +345,15 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                 cards[id] = {true, lot.name, {}, lot.description, {}};
             } else {
                 cards[id] = {false, lot.name, {}, {}, {}, true};  // for sale, unless a household lives there
-                // Its price shows unless its global 0x15 is set or it is an apartment lot.
+                // Its tag's price shows unless its global 0x15 is set or it is an apartment lot.
                 constexpr std::uint8_t kApartment = 8;
+                cards[id].apartmentLot = lot.type == kApartment;
                 std::int16_t global15 = 0;
-                if (const auto value = lotValue(folder, lot, &global15); value && global15 == 0 && lot.type != kApartment) {
-                    cards[id].money = *value;
+                if (const auto value = lotValue(folder, lot, &global15); value && lot.type != kApartment) {
+                    cards[id].value = *value;
+                    if (global15 == 0) {
+                        cards[id].money = *value;
+                    }
                 }
             }
         }
@@ -879,6 +889,12 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
         showBin(bin_ == Bin::Lots ? Bin::None : Bin::Lots);
     } else if (id == kFamilyClose || id == kCommunityClose || id == kApartmentClose) {
         hideCard();
+    } else if (card_ >= 0 && screen_.parent(window) == screen_.find(card_, kForSaleLayout) && (id == kForSaleClose || id == kForSaleEnter)) {
+        if (id == kForSaleClose) {
+            hideCard();
+        } else if (lotToEnter() != 0) {
+            return Action::EnterLot;
+        }
     } else if (const int n = static_cast<int>((id - kApartmentLayout) / kRowStep);
                card_ >= 0 && screen_.parent(window) == screen_.find(card_, kApartmentLayout) && n >= 1 && n <= kApartmentRows &&
                id == kApartmentLayout + kRowStep * static_cast<std::uint32_t>(n) + kRowChoose) {
@@ -924,7 +940,12 @@ void NeighborhoodUi::showOptions(bool show) {
 
 bool NeighborhoodUi::clickable(std::uint32_t lot) const {
     const auto card = cards_.find(lot);
-    return card != cards_.end() && !card->second.forSale && (!card->second.community || bin_ == Bin::Lots);
+    return card != cards_.end() && (card->second.forSale ? forSale(lot) : !card->second.community || bin_ == Bin::Lots);
+}
+
+bool NeighborhoodUi::forSale(std::uint32_t lot) const {
+    const auto card = cards_.find(lot);
+    return card != cards_.end() && card->second.forSale && !card->second.apartmentLot;
 }
 
 void NeighborhoodUi::setCardPoint(int x, int y) {
@@ -951,15 +972,17 @@ void NeighborhoodUi::showGlow(int window, ts2::tga::Pixels picture, int x, int y
 
 void NeighborhoodUi::showCard(std::uint32_t lot, int lotX, int lotY) {
     const auto found = cards_.find(lot);
-    if (card_ < 0 || found == cards_.end() || found->second.forSale) {
+    if (card_ < 0 || found == cards_.end() || (found->second.forSale && !forSale(lot))) {
         return;
     }
     const LotCard& card = found->second;
     for (const int c : screen_.children(card_)) {
         screen_.setVisible(c, false);
     }
-    bioShown_ = !card.community && card.households.empty();
-    if (!card.households.empty()) {
+    bioShown_ = !card.community && !card.forSale && card.households.empty();
+    if (card.forSale) {
+        showForSale(card);
+    } else if (!card.households.empty()) {
         showApartments(card);
     } else if (card.community) {
         const int layout = screen_.find(card_, kCommunityLayout);
@@ -995,7 +1018,10 @@ void NeighborhoodUi::showCard(std::uint32_t lot, int lotX, int lotY) {
     screen_.move(card_, x, (height_ - h) / 2);
     screen_.setVisible(card_, true);
     // The glow surrounds the layout's panel picture, its window 1.
-    const std::uint32_t layoutId = !card.households.empty() ? kApartmentLayout : card.community ? kCommunityLayout : kFamilyLayout;
+    const std::uint32_t layoutId = card.forSale             ? kForSaleLayout
+                                   : !card.households.empty() ? kApartmentLayout
+                                   : card.community           ? kCommunityLayout
+                                                              : kFamilyLayout;
     glowPanel_ = screen_.find(screen_.find(card_, layoutId), layoutId | 1);
     if (glowPanel_ >= 0) {
         int px = 0, py = 0;
@@ -1019,6 +1045,14 @@ void NeighborhoodUi::showCard(std::uint32_t lot, int lotX, int lotY) {
     screen_.raise(glowTail_);
     screen_.raise(card_);
     cardLot_ = lot;
+}
+
+void NeighborhoodUi::showForSale(const LotCard& card) {
+    const int layout = screen_.find(card_, kForSaleLayout);
+    screen_.setVisible(layout, true);
+    screen_.setText(screen_.find(layout, kForSaleTitle), data_.text(kNeighborhoodText, kForSaleTitleText));
+    screen_.setText(screen_.find(layout, kForSaleAddress), card.address);
+    screen_.setText(screen_.find(layout, kForSalePrice), card.value ? ts2::content::moneyText(*card.value) : std::string{});
 }
 
 void NeighborhoodUi::showApartments(const LotCard& card) {

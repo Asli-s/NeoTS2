@@ -1,5 +1,7 @@
 #include "sim/vm_execution.hpp"
 
+#include "sim/room_access.hpp"
+
 namespace ts2::sim::vm_detail {
 
 // Find Location For. Operands:
@@ -28,6 +30,7 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
         throw Stop{Outcome::Error, "no object to place", std::to_string(placedId)};
     }
     if (o[0] == 1) {
+        leaveSpot(*placed, true);
         takeOutOfWorld(*placed);
         return true;
     }
@@ -87,7 +90,9 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
         placed->data[kPlacementFlagsField] = placementFlags;
         return false;
     }
-    snapTo(world(), *placed, SnapTarget{found->x, found->y, ref->level, found->facing});
+    // The game puts the object at the spot, then turns it, each running its Placement.
+    putAtSpot(*placed, SnapTarget{found->x, found->y, ref->level, std::nullopt});
+    turnTo(*placed, found->facing.value_or(placed->data[kDirectionField]));
     return true;
 }
 
@@ -152,7 +157,8 @@ bool Execution::placeBySlot(const std::array<std::uint8_t, 16>& o, std::int16_t 
             }
         }
         const auto gx = static_cast<std::int32_t>(std::lround(x * 65536.0f)), gy = static_cast<std::int32_t>(std::lround(y * 65536.0f));
-        snapTo(world(), placed, SnapTarget{gx, gy, ref.level, static_cast<std::int16_t>(*facing)});
+        putAtSpot(placed, SnapTarget{gx, gy, ref.level, std::nullopt});
+        turnTo(placed, static_cast<std::int16_t>(*facing));
         return true;
     }
     return false;
@@ -233,9 +239,19 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         self.data[kPrimitiveResultField] = static_cast<std::int16_t>(*code + 2);
         return false;
     }
-    if ((o[4] & kTestOnly) == 0) {
+    if ((o[4] & kTestOnly) != 0) {
+        return true;
+    }
+    // An object is put at the spot and then turned, as Find Location For does (see putAtSpot). A Sim's
+    // own moves are not known yet, and Sims have no Placement or Pickup to run.
+    if (self.isPerson()) {
         leaveContainer(self);
         snapTo(world(), self, *target);
+    } else {
+        SnapTarget at = *target;
+        at.facing.reset();
+        putAtSpot(self, at);
+        turnTo(self, target->facing.value_or(self.data[kDirectionField]));
     }
     return true;
 }
@@ -326,7 +342,7 @@ bool Execution::snapInto(const bhav::Instruction& in, Frame& f) {
     if (flags & 0x02) {
         return true;
     }
-    putInSlot(*object, *container, slot);
+    putIntoSlot(*object, *container, slot);
     constexpr std::uint8_t kResetPose = 0x04;
     if (flags & kResetPose) {
         resetObjectPose(*object);
@@ -354,32 +370,83 @@ void Execution::takeOutOfSlot(SimObject& object) {
     sim::takeOutOfSlot(world(), object);
 }
 
-// Puts an object into a container's slot (checked by the caller): out of its old slot and the
-// world's tiles, at the container's place and level, facing the slot's way (the container's
-// facing turned as the slot's bone is, to the nearest compass direction). A stair part's slots
-// face up or down the stair this way.
-void Execution::putInSlot(SimObject& object, SimObject& container, std::int16_t slot) {
-    constexpr std::size_t kContainerField = 2, kSlotField = 3;
-    takeOutOfSlot(object);
-    container.slots[static_cast<std::size_t>(slot)] = object.id;
-    object.data[kContainerField] = container.id;
-    object.data[kSlotField] = slot;
-    object.x = container.x;
-    object.y = container.y;
-    object.level = container.level;
-    object.tile.reset();
-    object.data[kDirectionField] = container.data[kDirectionField];
-    const ObjectType* type = code_.objectType(container.definition.guid());
-    if (type != nullptr && static_cast<std::size_t>(slot) < type->containerSlotEntries.size()) {
-        if (const auto bone = slotBone(container, type, type->containerSlotEntries[static_cast<std::size_t>(slot)])) {
-            object.data[kDirectionField] = compassDirection(compassHeading(container.data[kDirectionField] & 7) + bone->yaw);
+// An object function runs at once as the object, on a thread of its own. A tree that waits or fails
+// doesn't count, as for the hand's runs.
+void Execution::runObjectFunction(SimObject& object, std::uint16_t entry, std::int16_t stackObject, std::span<const std::int16_t> args) {
+    const ObjectType* type = code_.objectType(object.definition.guid());
+    const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
+    if (functions == nullptr || entry >= functions->size() || (*functions)[entry].action == 0) {
+        return;
+    }
+    const RunResult r = runNow(object, type->group, (*functions)[entry].action, stackObject, args);
+    if (r.outcome == Outcome::Unsupported) {
+        throw Stop{r.outcome, r.reason, r.detail};
+    }
+}
+
+// Placement (OBJf 9), then Room Changed (OBJf 7) with the object as its stack object and the two
+// rooms as its params when the rooms its portals join changed (see portalRoomsChanged).
+void Execution::runPlacement(SimObject& object) {
+    constexpr std::uint16_t kPlacementEntry = 9, kRoomChanged = 7;  // OBJf entries
+    runObjectFunction(object, kPlacementEntry);
+    if (const auto rooms = portalRoomsChanged(world(), code_, object)) {
+        const std::int16_t args[] = {(*rooms)[0], (*rooms)[1], 0, 0};
+        runObjectFunction(object, kRoomChanged, object.id, args);
+    }
+}
+
+namespace {
+constexpr std::uint16_t kPickup = 10;  // OBJf entry
+
+bool partOfMultiTile(const SimObject& object) {
+    return object.definition.field(objd::field::kMultiTileMasterId) != 0;
+}
+} // namespace
+
+void Execution::leaveSpot(SimObject& object, bool turned) {
+    constexpr std::size_t kContainerField = 2;
+    if (!partOfMultiTile(object)) {
+        if (turned) {
+            runPlacement(object);
+        }
+        runObjectFunction(object, kPickup);
+    }
+    if (object.data[kContainerField] > 0) {
+        SimObject* container = world().find(object.data[kContainerField]);
+        takeOutOfSlot(object);
+        if (container != nullptr) {
+            runPlacement(*container);
         }
     }
-    object.anchor = {container.id, type != nullptr ? sim::slotAnchorName(code_, *type, slot) : 0};
-    object.anchoredAtMs = world().clockMs();
-    object.heading.reset();
-    world().updateRoom(object);
-    world().markFootprintChanged(object.id);
+}
+
+void Execution::putAtSpot(SimObject& object, const SnapTarget& target) {
+    leaveSpot(object, true);
+    snapTo(world(), object, target);
+    if (!partOfMultiTile(object)) {
+        runPlacement(object);
+    }
+}
+
+void Execution::putIntoSlot(SimObject& object, SimObject& container, std::int16_t slot) {
+    leaveSpot(object, true);
+    putInSlot(object, container, slot);
+    if (!partOfMultiTile(object)) {
+        runPlacement(object);
+    }
+    runPlacement(container);
+}
+
+void Execution::turnTo(SimObject& object, std::int16_t facing) {
+    snapTo(world(), object, SnapTarget{object.x, object.y, object.level, facing});
+    if (!partOfMultiTile(object)) {
+        runPlacement(object);
+    }
+}
+
+// Puts an object into a container's slot, checked by the caller (see sim::putInSlot).
+void Execution::putInSlot(SimObject& object, SimObject& container, std::int16_t slot) {
+    sim::putInSlot(world(), code_, object, container, slot);
 }
 
 } // namespace ts2::sim::vm_detail

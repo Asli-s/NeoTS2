@@ -24,8 +24,8 @@ class NeighborhoodUi {
 public:
     NeighborhoodUi(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height);
 
-    // What a lot's card and tag show: a household's name, picture and bio, or a community lot's
-    // description, with the lot's name (its address). A lot for sale has no card, only its tag.
+    // What a lot's card and tag show: a household's name, picture and bio, a community lot's
+    // description, or a lot for sale's price, with the lot's name (its address).
     struct LotCard {
         bool community = false;
         std::string address, name, text;
@@ -34,6 +34,10 @@ public:
         // A household's worth (its funds and its lot's value), or the price of a lot for sale. None
         // when it isn't known: the lot has no readable simulator state, or the lot isn't shown for sale.
         std::optional<std::int64_t> money;
+        // A lot for sale's value, the price its card shows. Unlike the tag, the card shows it
+        // whatever the lot's global 0x15 holds.
+        std::optional<std::int64_t> value;
+        bool apartmentLot = false;  // lot type 8, an apartment building
         // An apartment lot's households in the neighborhood's order. A household is none when no
         // family has the apartment as its home.
         struct Tenant {
@@ -87,9 +91,15 @@ public:
     enum class CameraButton { None, RotateLeft, RotateRight, ZoomIn, ZoomOut };
     CameraButton heldCameraButton() const;
 
-    // Whether a click on a lot opens its card: lived-in lots always, community lots only while the
-    // lots bin is open.
+    // Whether a click on a lot does something: lived-in lots and lots for sale always, community
+    // lots only while the lots bin is open.
     bool clickable(std::uint32_t lot) const;
+    // Whether no family has the lot as its home. An empty apartment building isn't counted, as its
+    // card isn't done yet.
+    bool forSale(std::uint32_t lot) const;
+    // Whether the families bin or the lots bin is open. Only then does a click on a lot for sale
+    // open its card.
+    bool binOpen() const { return bin_ != Bin::None; }
     // Shows a lot's card beside the lot, whose centre is at (`lotX`, `lotY`) on screen.
     void showCard(std::uint32_t lot, int lotX, int lotY);
     // The lot's centre on screen moved: the glow behind the card follows it.
@@ -119,6 +129,8 @@ private:
     void showGlow(int window, ts2::tga::Pixels picture, int x, int y);
     // Fills the Apartment Info layout for an apartment lot's card.
     void showApartments(const LotCard& card);
+    // Fills the Unoccupied Lot layout for a lot for sale's card.
+    void showForSale(const LotCard& card);
     // Shows apartment row `row` (1 to 4) chosen and the others not.
     void chooseApartment(int row);
     // Hides every apartment row's Sim thumbnails, as the game does when the card is loaded or

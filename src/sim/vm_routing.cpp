@@ -1,4 +1,5 @@
 #include "sim/vm_execution.hpp"
+#include "sim/room_access.hpp"
 #include "sim/turn.hpp"
 
 #include <limits>
@@ -1595,5 +1596,28 @@ bool Execution::getDirectionTo(const bhav::Instruction& in, Frame& f) {
     return true;
 }
 
+// A portal's check is the Portal function's (OBJf entry 15) check tree of the part at the way's
+// start, run at once on the Sim with that part as stack object. It is given the way's two rooms, the
+// levels and the parts of its two ends, their routing slots and 1. A part without that check tree
+// closes the way.
+std::set<std::int16_t> Execution::accessibleRooms(SimObject& sim) {
+    constexpr std::size_t kPortalFunction = 15, kRoomField = 0x1D;
+    const RoomGraph graph = roomGraph(world(), code_, world().roomJoiningWalls());
+    return reachableRooms(graph, world(), sim.data[kRoomField], [&](const RoomLink& link) {
+        SimObject* part = world().find(link.from.part);
+        const ObjectType* type = part != nullptr ? code_.objectType(part->definition.guid()) : nullptr;
+        const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
+        if (functions == nullptr || kPortalFunction >= functions->size() || (*functions)[kPortalFunction].check == 0 ||
+            !runOnObject) {
+            return false;
+        }
+        const std::array<std::int16_t, 9> params{
+            static_cast<std::int16_t>(link.fromRoom), static_cast<std::int16_t>(link.toRoom),
+            static_cast<std::int16_t>(link.from.level), static_cast<std::int16_t>(link.to.level),
+            link.from.part, link.to.part,
+            static_cast<std::int16_t>(link.from.slot), static_cast<std::int16_t>(link.to.slot), 1};
+        return runOnObject(sim, type->group, (*functions)[kPortalFunction].check, part->id, params).outcome == Outcome::True;
+    });
+}
 
 } // namespace ts2::sim::vm_detail

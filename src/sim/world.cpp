@@ -6,10 +6,35 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <ctime>
 #include <stdexcept>
 #include <string>
 
 namespace ts2::sim {
+
+namespace {
+
+// The seconds since 1997-02-02 00:00 on this computer's clock, as the game counts them.
+std::int64_t secondsSince1997() {
+    std::tm start{};
+    start.tm_year = 1997 - 1900;
+    start.tm_mon = 1;
+    start.tm_mday = 2;
+    start.tm_isdst = -1;
+    const std::time_t from = std::mktime(&start);
+    return from == static_cast<std::time_t>(-1) ? 0 : static_cast<std::int64_t>(std::time(nullptr) - from);
+}
+
+} // namespace
+
+std::uint32_t World::nextGuidCount() {
+    std::int64_t count = guidClock_ ? guidClock_() : secondsSince1997();
+    if (lastGuidCount_ && count <= *lastGuidCount_) {
+        count = *lastGuidCount_ + 1;
+    }
+    lastGuidCount_ = count;
+    return static_cast<std::uint32_t>(count) & 0x1FFFFFFF;
+}
 
 SimObject& World::create(std::uint32_t group, objd::ObjectDefinition definition, std::size_t containerSlots) {
     const auto free = std::find(byId_.begin() + 1, byId_.end(), nullptr);
@@ -27,6 +52,7 @@ SimObject& World::create(std::uint32_t group, objd::ObjectDefinition definition,
     object->arrayIterators.resize(object->arrays.size(), 0);
     object->slots.resize(containerSlots, 0);
     object->data[kSlotCountField] = static_cast<std::int16_t>(std::min<std::size_t>(containerSlots, INT16_MAX));
+    object->attributes.assign(attributeCount(object->definition), 0);
     // A new Sim starts with Energy at 70 and Hunger at -40, and Energy at 70 in the motives of its
     // last decay step, until its scripts and its first decay set them.
     if (object->isPerson()) {
@@ -56,6 +82,7 @@ SimObject& World::restore(std::int16_t id, std::uint32_t group, objd::ObjectDefi
     object->definition = std::move(definition);
     object->arrays.resize(object->definition.field(kObjectArrayCountField));
     object->arrayIterators.resize(object->arrays.size(), 0);
+    object->attributes.assign(attributeCount(object->definition), 0);
 
     SimObject& ref = *object;
     objects_.emplace(id, std::move(object));
@@ -161,6 +188,23 @@ void World::removeOne(SimObject& object) {
     }
 }
 
+void World::keepSold(SimObject& object) {
+    if (!object.removed) {
+        keepUntilUnload(object);
+        footprintChanges_.insert(object.id);
+    }
+}
+
+void World::restoreKept(SimObject& object) {
+    if (object.removed && object.keptUntilUnload) {
+        object.removed = false;
+        object.keptUntilUnload = false;
+        --keptCount_;
+        objectsChanged();
+        footprintChanges_.insert(object.id);
+    }
+}
+
 void World::keepUntilUnload(SimObject& object) {
     if (!object.removed) {
         object.removed = true;
@@ -261,7 +305,7 @@ void World::countUse(const Frame& interaction) {
 
 void World::releaseUse(const Frame& frame) {
     constexpr std::size_t kUseCountField = 0x3E;
-    if (!frame.runsInteraction) {
+    if (!frame.inUseList) {
         return;
     }
     if (SimObject* object = findIncludingRemoved(frame.runningOnId)) {

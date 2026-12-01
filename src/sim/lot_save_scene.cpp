@@ -125,29 +125,37 @@ std::vector<Playing> playingNow(const SimObject& object, const World& world, dou
     constexpr std::array<std::pair<const char*, std::int32_t>, 5> kOverlayLayers{
         {{"ovl", 1}, {"ovm", 3}, {"ovh", 5}, {"ovu", 7}, {"osl", 0}}};
     std::vector<Playing> out;
-    if (object.animation && (object.animation->layer != 0 || !object.isPerson()) && !objectClipEnded(*object.animation, world, nowMs)) {
+    const auto clipOf = [&](const PlayingAnimation& clip) {
         Playing p;
-        p.name = &object.animation->name;
-        p.rate = object.animation->speed;
-        p.playedMs = nowMs - object.animation->startMs;
-        p.lengthMs = object.animation->lengthMs;
-        p.flipped = object.animation->flipped;
-        p.plays = object.animation->loops ? -1 : 1;
-        p.category = object.animation->category;
-        p.eventTree = object.animation->eventTree;
-        p.eventObject = object.animation->eventStackObject;
-        p.ikObject = object.animation->ikTarget;
-        if (object.animation->fades) {
-            p.fades = std::pair{object.animation->fadeInMs, object.animation->fadeOutMs};
+        p.name = &clip.name;
+        p.rate = clip.speed;
+        p.playedMs = nowMs - clip.startMs;
+        p.lengthMs = clip.lengthMs;
+        p.flipped = clip.flipped;
+        p.plays = clip.loops ? -1 : 1;
+        p.category = clip.category;
+        p.eventTree = clip.eventTree;
+        p.eventObject = clip.eventStackObject;
+        p.ikObject = clip.ikTarget;
+        if (clip.fades) {
+            p.fades = std::pair{clip.fadeInMs, clip.fadeOutMs};
         }
-        p.anchor = anchorOf(object, object.animation->savedAnchor, object.animation->startMs);
+        p.anchor = anchorOf(object, clip.savedAnchor, clip.startMs);
         // An object's own clip has a type of its own. A Sim's names the layer of its priority, as the
         // game's saves pair them: "sil" 0, "sim" 2, "sih" 4 and "siu" 6.
         constexpr std::array<const char*, 4> kSimClipTypes{"sil", "sim", "sih", "siu"};
-        const int simLayer = std::clamp(object.animation->layer, 0, 6) & ~1;
+        const int simLayer = std::clamp(clip.layer, 0, 6) & ~1;
         p.type = object.isPerson() ? kSimClipTypes[static_cast<std::size_t>(simLayer / 2)] : "obj";
         p.layer = object.isPerson() ? simLayer : 2;
-        out.push_back(p);
+        return p;
+    };
+    if (object.animation && (object.animation->layer != 0 || !object.isPerson()) && !objectClipEnded(*object.animation, world, nowMs)) {
+        // An object's clip that the latest went over is kept before it while it still plays, as the
+        // game keeps each clip in the order started: a plumbob's default pose under its turn.
+        if (!object.isPerson() && object.ending && !objectClipEnded(*object.ending, world, nowMs)) {
+            out.push_back(clipOf(*object.ending));
+        }
+        out.push_back(clipOf(*object.animation));
     } else if (object.resumedClip &&
                !clipEnded(object.resumedClip->name, std::numeric_limits<float>::infinity(), object.resumedClip->speed, object.resumedClip->playedMs, world)) {
         Playing p;
@@ -401,6 +409,10 @@ cobject::Place simScenePlace(const SimObject& sim, const std::function<float(std
     constexpr std::size_t kContainerField = 2;
     if (sim.data[kContainerField] > 0) {
         return {0, 0, 0, 0, 0, 0, std::bit_cast<cobject::Word>(1.0f)};
+    }
+    // A staircase piece stands at its step's height, not the floor's.
+    if (sim.staircase >= 0) {
+        return standingScenePlace(sim, sim.stairHeight);
     }
     const float x = static_cast<float>(sim.y) / 65536.0f, y = static_cast<float>(sim.x) / 65536.0f;
     return standingScenePlace(sim, floorHeight ? floorHeight(sim.level, x, y) : 0.0f);

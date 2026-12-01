@@ -6,11 +6,13 @@
 #include "diag/log.hpp"
 #include "scene/sky_looks.hpp"
 #include "formats/dbpf.hpp"
+#include "formats/texture_float.hpp"
 #include "formats/hash.hpp"
 #include "formats/namemap.hpp"
 #include "formats/objd.hpp"
 #include "formats/propset.hpp"
 #include "formats/resource_types.hpp"
+#include "formats/scenegraph.hpp"
 #include "formats/slot.hpp"
 #include "formats/str.hpp"
 #include "scene/normal_map.hpp"
@@ -18,8 +20,10 @@
 #include "scene/outfit_catalog.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <cctype>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -30,6 +34,7 @@ namespace ts2::scene {
 namespace {
 constexpr std::uint32_t kTxmt = 0x49596978;
 constexpr std::uint32_t kTxtr = 0x1C4A276C;
+constexpr std::uint32_t kCres = 0xE519C933, kShpe = 0xFC6EB1F7, kGmnd = 0x7BA3838C;
 constexpr std::uint32_t kLifo = 0xED534136;
 constexpr std::uint32_t kPatternProperties = 0xCCA8E925;
 constexpr std::uint32_t kFenceProperties = 0x2CB230B8;
@@ -63,6 +68,9 @@ Assets::Assets(const fs::path& install) : scripts_(content::loadBuildScripts(con
     skinCatalogProducts_ = scene::skinCatalogProducts(products);
     catalogBins_ = catalogBinPackages(products);
     lighting_ = content::readLighting(products);
+    if (const auto props = content::newestDataFile(products, "Res/Config/globalProps.xml")) {
+        pagodaTuning_ = content::pagodaTuning(content::readPropsFile(*props));
+    }
     if (const auto ini = content::newestDataFile(products, "Sys/Terrain.ini")) {
         // The shipped file is a few kilobytes. A larger one is not read.
         constexpr std::streamsize kMostIniBytes = 1 << 20;
@@ -74,7 +82,18 @@ Assets::Assets(const fs::path& install) : scripts_(content::loadBuildScripts(con
             waterAlphaCurve_ = terrainwater::readAlphaCurve(text);
         }
     }
+    for (const auto& product : products) {
+        for (const auto& bundle : product.objectBundles) {
+            readBundleMaterialNames(bundle);
+        }
+    }
     std::set<fs::path> catalogFolders;
+    // First, so that the few resources they share with the object packages stay those packages'.
+    for (const auto& overrides : content::overridePackages(products)) {
+        if (objects_.addPackage(overrides)) {
+            overridePackages_.insert(objects_.packageCount() - 1);
+        }
+    }
     for (const auto& objects : content::objectLoadOrder(products)) {
         objects_.addPackage(objects);
         const fs::path res = objects.parent_path().parent_path();
@@ -248,8 +267,10 @@ std::optional<std::vector<std::uint8_t>> Assets::byKey(const sg::Link& link) {
         }
     }
     if (r == nullptr) {
-        // A character group's looks (an NPC's age data, outfit parts and models) are in the object packages.
-        if (const auto* own = characterGroup_ == key.group ? objects_.find(key) : nullptr) {
+        // The object packages hold the rest: a character group's looks (an NPC's age data, outfit
+        // parts and models), and the models of objects that keep their own, as the Holiday packs'
+        // catalog bundles do.
+        if (const auto* own = objects_.find(key)) {
             return objects_.read(*own);
         }
         return std::nullopt;
@@ -390,6 +411,13 @@ std::optional<Image> Assets::textureAsStored(const std::string& name) {
     return image;
 }
 
+const OutfitCatalog& Assets::outfitCatalog() {
+    std::call_once(outfitCatalogOnce_, [this] {
+        outfitCatalog_ = std::make_shared<const OutfitCatalog>(readOutfitCatalog(skinCatalog_, skinCatalogProducts_));
+    });
+    return *outfitCatalog_;
+}
+
 std::optional<std::pair<std::uint32_t, std::uint32_t>> Assets::textureSize(const std::string& name) {
     const auto t = TextureLevels::read(*this, name);
     if (!t) {
@@ -398,22 +426,133 @@ std::optional<std::pair<std::uint32_t, std::uint32_t>> Assets::textureSize(const
     return std::pair{t->width(0), t->height(0)};
 }
 
-std::optional<std::size_t> mipLevelOfSize(std::uint32_t width, std::uint32_t height, std::size_t count,
-                                          std::uint32_t wantedWidth, std::uint32_t wantedHeight) {
-    if ((width != wantedWidth || height != wantedHeight) && (!powerOfTwo(width) || !powerOfTwo(height))) {
+std::optional<std::size_t> compositeLayerLevel(std::span<const std::pair<std::uint32_t, std::uint32_t>> levels,
+                                              std::uint32_t wantedWidth, std::uint32_t wantedHeight) {
+    if (levels.empty()) {
         return std::nullopt;
     }
-    for (std::size_t level = 0; level < count; ++level) {
-        if (width == wantedWidth && height == wantedHeight) {
-            return level;
+    const std::uint64_t wanted = std::uint64_t{wantedWidth} * wantedHeight;
+    const auto distance = [&](const std::pair<std::uint32_t, std::uint32_t>& size) {
+        const std::uint64_t area = std::uint64_t{size.first} * size.second;
+        return area > wanted ? area - wanted : wanted - area;
+    };
+    std::size_t best = 0;
+    for (std::size_t level = 1; level < levels.size(); ++level) {
+        if (distance(levels[level]) < distance(levels[best])) {
+            best = level;
         }
+    }
+    auto [width, height] = levels[best];
+    if (width == wantedWidth && height == wantedHeight) {
+        return best;
+    }
+    if (!powerOfTwo(width) || !powerOfTwo(height)) {
+        return std::nullopt;
+    }
+    while (width != wantedWidth || height != wantedHeight) {
         if (width == 1 && height == 1) {
-            break;
+            return std::nullopt;
         }
         width = (width + 1) / 2;
         height = (height + 1) / 2;
     }
-    return std::nullopt;
+    return best;
+}
+
+std::vector<std::vector<FilterTap>> triangleTaps(std::uint32_t from, std::uint32_t to) {
+    std::vector<std::vector<FilterTap>> taps(from);
+    if (from == 0 || to == 0) {
+        return taps;
+    }
+    constexpr float kSmallest = 9.999999747378752e-06f;  // shares at or below this are dropped
+    // The game keeps doubles between steps and stores floats, as here.
+    const float target = static_cast<float>(to), source = static_cast<float>(from);
+    const double ratio = double{target} / source;
+    const float scale = static_cast<float>(ratio);
+    const float half = static_cast<float>(0.5 / ratio);
+    for (std::uint32_t i = 0; i < from; ++i) {
+        float share = 0;
+        std::uint32_t current = 0;
+        // Each half of the source pixel adds to the target pixels it overlaps, rising across its
+        // first half and falling across its second, kept inside the target at its edges.
+        for (std::uint32_t part = 0; part < 2; ++part) {
+            const float at = static_cast<float>(part + i) - 0.5f;
+            const double begin = double{at} * scale;
+            const float start = begin < 0.0 ? 0.0f : static_cast<float>(begin);
+            const float end = std::min(static_cast<float>(scale + begin), target);
+            auto k = static_cast<std::int64_t>(std::floor(start));
+            for (float x = static_cast<float>(k); x < end; x = static_cast<float>(k)) {
+                float top = 1.0f + x;
+                const auto index = static_cast<std::uint32_t>(k < 0 ? k + to : k >= to ? k - to : k);
+                if (index != current) {
+                    if (share > kSmallest) {
+                        taps[i].push_back({current, share});
+                    }
+                    share = 0;
+                    current = index;
+                }
+                x = std::max(x, start);
+                top = std::min(top, end);
+                double rise = at < 0.0f ? 1.0 : double{at} + 1.0 < source ? (double{top} + x) * half - at : 0.0;
+                if (part != 0) {
+                    rise = 1.0 - rise;
+                }
+                ++k;
+                share = static_cast<float>((double{top} - x) * rise + share);
+            }
+        }
+        if (share > kSmallest) {
+            taps[i].push_back({current, share});
+        }
+    }
+    return taps;
+}
+
+std::vector<float> triangleShrink(std::span<const float> rgba, std::uint32_t fromWidth, std::uint32_t fromHeight,
+                                  std::uint32_t width, std::uint32_t height) {
+    if (width == 0 || height == 0 || width > fromWidth || height > fromHeight ||
+        rgba.size() < std::size_t{fromWidth} * fromHeight * 4) {
+        return {};
+    }
+    const auto across = triangleTaps(fromWidth, width), down = triangleTaps(fromHeight, height);
+    std::vector<float> sums(std::size_t{width} * height * 4, 0.0f);
+    for (std::uint32_t y = 0; y < fromHeight; ++y) {
+        for (std::uint32_t x = 0; x < fromWidth; ++x) {
+            const float* pixel = &rgba[(std::size_t{y} * fromWidth + x) * 4];
+            for (const FilterTap& row : down[y]) {
+                for (const FilterTap& column : across[x]) {
+                    const double weight = double{column.share} * row.share;
+                    float* sum = &sums[(std::size_t{row.index} * width + column.index) * 4];
+                    for (int c = 0; c < 4; ++c) {
+                        sum[c] = static_cast<float>(weight * pixel[c] + sum[c]);
+                    }
+                }
+            }
+        }
+    }
+    for (float& sum : sums) {
+        sum = std::clamp(sum, 0.0f, 1.0f);
+    }
+    return sums;
+}
+
+Image triangleShrink(const Image& image, std::uint32_t width, std::uint32_t height) {
+    if (image.rgba.size() < std::size_t{image.width} * image.height * 4) {
+        return image;
+    }
+    std::vector<float> rgba(std::size_t{image.width} * image.height * 4);
+    for (std::size_t i = 0; i < rgba.size(); ++i) {
+        rgba[i] = image.rgba[i] / 255.0f;
+    }
+    const auto sums = triangleShrink(rgba, image.width, image.height, width, height);
+    if (sums.empty()) {
+        return image;
+    }
+    Image out{width, height, std::vector<std::uint8_t>(sums.size())};
+    for (std::size_t i = 0; i < sums.size(); ++i) {
+        out.rgba[i] = static_cast<std::uint8_t>(std::lround(sums[i] * 255.0f));
+    }
+    return out;
 }
 
 std::optional<Image> Assets::texture(const std::string& name, std::uint32_t width, std::uint32_t height) {
@@ -421,8 +560,35 @@ std::optional<Image> Assets::texture(const std::string& name, std::uint32_t widt
     if (!t) {
         return std::nullopt;
     }
-    const auto level = mipLevelOfSize(t->width(0), t->height(0), t->count(), width, height);
-    return level ? t->decode(*level) : std::nullopt;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> levels;
+    for (std::size_t level = 0; level < t->count(); ++level) {
+        levels.emplace_back(t->width(level), t->height(level));
+    }
+    const auto level = compositeLayerLevel(levels, width, height);
+    if (!level) {
+        return std::nullopt;
+    }
+    const std::uint32_t fromWidth = t->width(*level), fromHeight = t->height(*level);
+    const std::uint32_t format = t->format();
+    if ((fromWidth == width && fromHeight == height) || !texfloat::readsFormat(format)) {
+        auto image = t->decode(*level);
+        if (image && (image->width != width || image->height != height)) {
+            image = triangleShrink(*image, width, height);
+        }
+        return image;
+    }
+    // The game reads the layer in floats, shrinks it and stores it again in its own format.
+    const auto shrunk = triangleShrink(texfloat::readImage(t->levelBytes(*level), fromWidth, fromHeight, format),
+                                       fromWidth, fromHeight, width, height);
+    if (shrunk.empty()) {
+        return std::nullopt;
+    }
+    try {
+        return Image{width, height, sg::decodeRgba(texfloat::writeImage(shrunk, width, height, format), width, height, format)};
+    } catch (const std::exception& ex) {
+        warnings.push_back("texture " + name + ": " + ex.what());
+        return std::nullopt;
+    }
 }
 
 std::optional<Image> Assets::normalMap(const std::string& name) {
@@ -492,8 +658,13 @@ void Assets::readObjectTypes() {
         return;
     }
     objectTypesRead_ = true;
+    std::vector<const content::ResourceIndex::Resource*> overrides;
     for (const auto& r : objects_.resources()) {
         if (r.entry.key.type != types::kObjectDefinition) {
+            continue;
+        }
+        if (overridePackages_.contains(r.package)) {
+            overrides.push_back(&r);
             continue;
         }
         try {
@@ -502,6 +673,17 @@ void Assets::readObjectTypes() {
             objectTypes_[guid] = {r.entry.key.group, std::move(d)};
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("objects: an object definition that can't be read is left out: ") + ex.what());
+        }
+    }
+    // An override replaces the definition of its GUID, as in the simulation (IndexCodeSource).
+    for (const auto* r : overrides) {
+        try {
+            auto d = objd::parse(objects_.read(*r));
+            if (const auto it = objectTypes_.find(d.guid()); it != objectTypes_.end()) {
+                it->second = {r->entry.key.group, std::move(d)};
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("objects: an override object definition that can't be read is left out: ") + ex.what());
         }
     }
 }
@@ -582,6 +764,14 @@ std::vector<std::string> Assets::objectStrings(std::uint32_t group, std::uint32_
     return values;
 }
 
+void Assets::setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value) {
+    readObjectTypes();
+    if (const auto type = objectTypes_.find(guid); type != objectTypes_.end()) {
+        type->second.definition.setScriptField(field, value);
+        slotBones_.erase(guid);  // read again, as the field may be its slots' id
+    }
+}
+
 std::optional<std::uint32_t> Assets::objectGroup(std::uint32_t guid) {
     readObjectTypes();
     const auto type = objectTypes_.find(guid);
@@ -600,6 +790,108 @@ std::string Assets::patternMaterial(const std::string& name, bool wall) const {
         }
     }
     return (wall ? "wall_" : "floor_") + name;
+}
+
+std::optional<Image> Assets::patternTexture(const std::string& name, bool wall) {
+    const auto data = byName(kTxmt, patternMaterial(name, wall) + "_txmt");
+    if (!data) {
+        return std::nullopt;
+    }
+    try {
+        const auto m = sg::parseMaterial(*data);
+        const auto it = m.properties.find("stdMatBaseTextureName");
+        return it != m.properties.end() && !it->second.empty() ? texture(it->second) : std::nullopt;
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("catalog: a covering material that can't be read gets no picture: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
+std::vector<Assets::DesignSubset> Assets::designSubsets(const std::string& model) {
+    constexpr std::size_t kMostSubsets = 2, kMostNodes = 256;
+    std::vector<DesignSubset> out;
+    const auto cres = byName(kCres, model + "_cres");
+    if (!cres) {
+        return out;
+    }
+    const auto same = [](const std::string& a, const std::string& b) { return lower(a) == lower(b); };
+    try {
+        const auto tree = sg::parseResourceNode(*cres);
+        // The shape references in the tree's order, from the root down.
+        std::vector<std::uint32_t> order;
+        std::vector<std::uint32_t> stack{0};
+        std::set<std::uint32_t> seen;
+        while (!stack.empty() && order.size() < kMostNodes) {
+            const std::uint32_t at = stack.back();
+            stack.pop_back();
+            if (at >= tree.nodes.size() || !seen.insert(at).second) {
+                continue;
+            }
+            order.push_back(at);
+            const auto& children = tree.nodes[at].children;
+            stack.insert(stack.end(), children.rbegin(), children.rend());
+        }
+        for (const std::uint32_t at : order) {
+            const auto& node = tree.nodes[at];
+            if (node.kind != sg::SceneNode::Kind::ShapeRef) {
+                continue;
+            }
+            for (const auto l : node.shapeLinks) {
+                if (l >= tree.container.links.size() || tree.container.links[l].type != kShpe) {
+                    continue;
+                }
+                const auto shpe = byKey(tree.container.links[l]);
+                if (!shpe) {
+                    continue;
+                }
+                const auto shape = sg::parseShape(*shpe);
+                for (std::size_t item = 0; item < shape.geometryNodes.size(); ++item) {
+                    const auto linked = item < shape.geometryLinks.size() ? shape.geometryLinks[item] : std::nullopt;
+                    const auto gmnd = !linked ? byName(kGmnd, shape.geometryNodes[item])
+                                              : *linked < shape.container.links.size() ? byKey(shape.container.links[*linked]) : std::nullopt;
+                    if (!gmnd) {
+                        continue;
+                    }
+                    const auto lists = sg::parseDataLists(*gmnd);
+                    const sg::DataValue* enabled = nullptr;
+                    const sg::DataValue* meshes = nullptr;
+                    for (const auto& list : lists) {
+                        if (list.name == "tsDesignModeEnabled") {
+                            enabled = &list;
+                        } else if (list.name == "tsMaterialsMeshName") {
+                            meshes = &list;
+                        }
+                    }
+                    if (enabled == nullptr) {
+                        continue;
+                    }
+                    for (const auto& item2 : enabled->items) {
+                        const std::string& subset = item2.name;
+                        if (subset.empty() || lower(subset).find("shadow") != std::string::npos ||
+                            std::any_of(out.begin(), out.end(), [&](const DesignSubset& d) { return same(d.subset, subset); })) {
+                            continue;
+                        }
+                        std::string mesh;
+                        if (meshes != nullptr) {
+                            for (const auto& m : meshes->items) {
+                                if (same(m.name, subset) && !m.text.empty()) {
+                                    mesh = lower(m.text).ends_with("_cres") ? m.text : m.text + "_cres";
+                                    break;
+                                }
+                            }
+                        }
+                        out.push_back({subset, std::move(mesh)});
+                        if (out.size() == kMostSubsets) {
+                            return out;
+                        }
+                    }
+                }
+            }
+        }
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("design: a model that can't be read has no recolourable parts: ") + ex.what());
+    }
+    return out;
 }
 
 const Assets::Fence* Assets::fence(std::uint32_t guid) const {
@@ -627,6 +919,37 @@ void Assets::readMaterialNames(const fs::path& path) {
     }
 }
 
+void Assets::readBundleMaterialNames(const fs::path& path) {
+    // The Holiday bundles hold a few hundred small materials.
+    constexpr std::size_t kMostMaterialBytes = 1 << 20;
+    try {
+        dbpf::Package package{path};
+        for (const auto& e : package.entries()) {
+            if (e.key.type != kTxmt) {
+                continue;
+            }
+            try {
+                const auto data = package.read(e);
+                if (data.size() > kMostMaterialBytes) {
+                    continue;
+                }
+                std::string name = sg::parseMaterial(data).name;
+                // A name may start with its group, as "##0x1c0532fa!".
+                if (const auto bang = name.find('!'); name.starts_with("##") && bang != std::string::npos) {
+                    name.erase(0, bang + 1);
+                }
+                if (!name.empty()) {
+                    materialNames_.push_back(std::move(name));
+                }
+            } catch (const std::exception& ex) {
+                warnings.push_back("material in " + path.string() + ": " + ex.what());
+            }
+        }
+    } catch (const std::exception& ex) {
+        warnings.push_back("catalog bundle " + path.string() + ": " + ex.what());
+    }
+}
+
 void Assets::readCatalog() {
     for (const auto& [id, p] : scripts_.roofPatterns) {
         roofPatterns_[id] = {p.top, p.under, p.edges, p.trim};
@@ -645,7 +968,14 @@ void Assets::readCatalog() {
             }
             const auto id = *parsed;
             if (type == kFenceProperties) {
-                fences_[id] = {p["rail"], p["diagrail"], p["post"], p["maywalkover"] == "1", p["ishalfwall"] == "1"};
+                // A fence without the setting has a spacing of 1.
+                const auto key = p.find("posttilespacing");
+                const auto spacing = key == p.end() ? std::optional<std::uint32_t>(1) : number(key->second, 10);
+                // Set as a number, decimal or 0x hex, or as "true", as the fence lists read it.
+                const std::string& g = p["isgreenhouse"];
+                const bool greenhouse = g == "true" || std::strtoull(g.c_str(), nullptr, g.starts_with("0x") ? 16 : 10) != 0;
+                fences_[id] = {p["rail"], p["diagrail"], p["post"], p["maywalkover"] == "1", p["ishalfwall"] == "1", p["bearsload"] == "1",
+                               greenhouse, p["post"].empty() || !spacing ? 0 : static_cast<int>(*spacing)};
             } else if (type == kRoofProperties) {
                 roofPatterns_[id] = {p["texturetop"], p["textureunder"], p["textureedges"], p["texturetrim"]};
             } else if (const auto material = p.find("material"); material != p.end()) {

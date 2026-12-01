@@ -10,6 +10,10 @@ namespace ts2::scene {
 
 namespace {
 
+bool isGrid(const Instance& i) {
+    return i.part == Part::Grid || i.part == Part::UpperGrid || i.part == Part::ActiveGrid;
+}
+
 using Vec = std::array<float, 3>;
 
 Vec sub(const Vec& a, const Vec& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
@@ -269,6 +273,25 @@ void Picker::update(const Scene& scene, std::size_t i) {
 
 std::optional<Picker::Hit> Picker::pick(const Scene& scene, std::span<const std::uint8_t> shown, const std::array<float, 3>& origin,
                                          const std::array<float, 3>& direction, const ScenePose* pose) const {
+    const auto hit = pickInstances(scene, shown, origin, direction, pose, nullptr);
+    if (!hit || !isGrid(scene.instances[hit->instance])) {
+        return hit;
+    }
+    // A storey's grid lets the mouse through to the objects behind it.
+    static const std::function<bool(const Instance&)> notGrid = [](const Instance& i) { return !isGrid(i); };
+    const auto behind = pickInstances(scene, shown, origin, direction, pose, &notGrid);
+    return behind && behind->object != 0 ? behind : hit;
+}
+
+std::optional<Picker::Hit> Picker::pickAmong(const Scene& scene, std::span<const std::uint8_t> shown, const std::array<float, 3>& origin,
+                                             const std::array<float, 3>& direction,
+                                             const std::function<bool(const Instance&)>& accept) const {
+    return pickInstances(scene, shown, origin, direction, nullptr, &accept);
+}
+
+std::optional<Picker::Hit> Picker::pickInstances(const Scene& scene, std::span<const std::uint8_t> shown, const std::array<float, 3>& origin,
+                                                 const std::array<float, 3>& direction, const ScenePose* pose,
+                                                 const std::function<bool(const Instance&)>* accept) const {
     std::optional<Hit> best;
     float nearest = std::numeric_limits<float>::max();
     const std::size_t count = std::min(boxes_.size(), scene.instances.size());
@@ -278,7 +301,7 @@ std::optional<Picker::Hit> Picker::pick(const Scene& scene, std::span<const std:
             continue;
         }
         const Instance& instance = scene.instances[i];
-        if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
+        if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= scene.meshes.size() || (accept != nullptr && !(*accept)(instance))) {
             continue;
         }
         for (const auto& primitive : tested(scene.meshes[static_cast<std::size_t>(instance.mesh)])) {

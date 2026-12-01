@@ -2,11 +2,13 @@
 
 #include "content/install.hpp"
 #include "diag/log.hpp"
+#include "parse_float.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <climits>
+#include <cmath>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -318,6 +320,28 @@ UserProps readPropsFile(const std::filesystem::path& file) {
         return {};
     }
     return parseUserProps(text);
+}
+
+PagodaTuning pagodaTuning(const UserProps& props) {
+    auto number = [&](const char* key) -> std::optional<float> {
+        const auto it = props.values.find(key);
+        if (it == props.values.end()) {
+            return std::nullopt;
+        }
+        const auto v = parseFloat(it->second);
+        constexpr float kMost = 64;
+        if (!v || !(std::abs(*v) <= kMost)) {
+            return std::nullopt;
+        }
+        return v;
+    };
+    PagodaTuning t;
+    t.slopeControlY = number("pagodaSlopeControlY").value_or(t.slopeControlY);
+    t.eaveX = number("pagodaEaveX");
+    t.eaveY = number("pagodaEaveY");
+    t.diagonalEaveX = number("diagonalPagodaEaveX");
+    t.diagonalEaveY = number("diagonalPagodaEaveY");
+    return t;
 }
 
 UserProps readNeoProps(const std::filesystem::path& userFolder) {
