@@ -68,8 +68,8 @@ constexpr int kVersionInset = 5;
 constexpr std::uint32_t kClock = 0x37D82A93, kPause = 0x27D7258F, kNormal = 0x57E01CC1, kHigh = 0x37E01CC3,
                         kUltra = 0x47E01CC5;
 constexpr std::uint32_t kNoPetsBackground = 0xA94E97E4, kPetsBackground = 0xA94E97E3;
-// The pet panel's season indicator, which isn't inside its frame as the Sims' panel's is.
-constexpr std::uint32_t kPetSeasons = 0x7235F4C7;
+// The season meter. The pet panel's isn't inside its frame as the Sims' panel's is.
+constexpr std::uint32_t kSeasonIndicator = 0x7235F4C7;
 constexpr std::uint32_t kPortraitHolder = 0x4BDEFFA4, kVacationDays = 0x1320BD2F;
 // In the portrait holder: the selected Sim's whole portrait, its shadow, and a small picture whose use isn't known.
 // A saved want's argument kind for a Sim: its argument is the Sim's neighbor id.
@@ -254,6 +254,7 @@ void LotUi::load() {
             screen_.setVisible(part, part == clock || part == pause || part == speeds);
         }
         panel_.attach(screen_, live_);
+        seasons_.attach(screen_, screen_.find(live_, kSeasonIndicator));
         // The pets' panel the same way, its frame laid out by the pet panel.
         if (petLive_ >= 0) {
             petClock_ = screen_.find(petLive_, kClock);
@@ -261,9 +262,10 @@ void LotUi::load() {
                                 screen_.find(petLive_, kUltra)};
             const int petSpeeds = screen_.parent(petSpeedButtons_[1]);
             for (const int part : screen_.children(petLive_)) {
-                screen_.setVisible(part, part == petSpeeds || screen_.id(part) == kPetSeasons);
+                screen_.setVisible(part, part == petSpeeds || screen_.id(part) == kSeasonIndicator);
             }
             petPanel_.attach(screen_, petLive_);
+            petSeasons_.attach(screen_, screen_.find(petLive_, kSeasonIndicator));
             screen_.setVisible(screen_.find(petLive_, kPortraitHolder), false);
         }
         portraitWindows_ = portraitWindows(screen_);
@@ -2497,6 +2499,40 @@ std::vector<MemoriesPage::Memory> LotUi::panelMemories(LotLife& life, std::int16
     return out;
 }
 
+// The season meters show the neighborhood's weather record: its current quadrant and the season's
+// days, against the standard length of the current quadrant's season (Controller - Climate's
+// constants 0x1016, 5 days when missing), and each quadrant's season from the neighborhood's record.
+void LotUi::showSeasons(LotLife& life) {
+    constexpr std::uint32_t kClimateController = 0x322E8B61;
+    constexpr std::uint16_t kSeasonLengths = 0x1016;
+    constexpr int kDefaultLength = 5;
+    auto& world = life.simulation().world();
+    const auto id = world.neighborhoodId();
+    const auto* hood = id ? world.neighborhoodById(*id) : nullptr;
+    if (hood == nullptr) {
+        return;
+    }
+    using W = ts2::weather::Weather;
+    const auto& values = world.weather().values;
+    SeasonIndicator::State state;
+    state.quadrant = values[W::kSeasonQuadrant];
+    state.daysLeft = values[W::kSeasonDaysStandard];
+    state.daysAdded = values[W::kSeasonDaysAdditional];
+    std::copy(hood->seasons.begin(), hood->seasons.end(), state.seasons.begin());
+    state.seasonLength = kDefaultLength;
+    if (state.quadrant >= 0 && state.quadrant < 4) {
+        const int season = state.seasons[static_cast<std::size_t>(state.quadrant)];
+        auto& code = life.simulation().code();
+        const auto* type = code.objectType(kClimateController);
+        const auto* lengths = type ? code.constants(type->group, kSeasonLengths) : nullptr;
+        if (lengths != nullptr && season >= 0 && static_cast<std::size_t>(season) < lengths->size()) {
+            state.seasonLength = (*lengths)[static_cast<std::size_t>(season)];
+        }
+    }
+    seasons_.show(state);
+    petSeasons_.show(state);
+}
+
 std::vector<RelationshipsPanel::Person> LotUi::panelRelationships(LotLife& life, std::int16_t sim) {
     std::vector<RelationshipsPanel::Person> out;
     for (const auto& r : life.relationships(sim)) {
@@ -2739,6 +2775,7 @@ void LotUi::showLife(LotLife& life) {
     } else {
         showSimPanel(life, sim);
     }
+    showSeasons(life);
     constexpr std::size_t kUiIconFlags = 0x34, kRoommateFlags = 0x54;
     for (const std::int16_t member : life.household()) {
         skewer_.setMood(member, life.mood(member));
@@ -2804,6 +2841,11 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     const auto tip = ts2::content::ageTip(life.lifeStage(sim), (person(kPersonFlags) & kPlantSim) != 0, person(kAgeDuration), person(kAgeDaysLeft),
                                           person(kDaysBeforeElder));
     panel_.setAge(life.lifeStage(sim), age.lived, age.length, tip);
+    constexpr std::uint32_t kGlobalGroup = 0x7FD46CD0;
+    constexpr std::uint16_t kTemperatureThresholds = 0x17F;
+    constexpr std::size_t kTemperature = 0x14;
+    const auto* thresholds = life.simulation().code().constants(kGlobalGroup, kTemperatureThresholds);
+    panel_.setTemperature(person(kTemperature), thresholds ? std::span<const std::int16_t>(*thresholds) : std::span<const std::int16_t>{});
     // The Secret Lot token is only read while Simology is open, as it is copied out of the inventory.
     const auto secretLots = panel_.sub() == LivePanel::Sub::Simology ? life.inventoryValues(sim, kSecretLotToken) : std::vector<std::int16_t>{};
     panel_.setSimology(life.lifeStage(sim), life.personData(sim), secretLots);

@@ -8,6 +8,7 @@
 #include "formats/qfs.hpp"
 #include "formats/sdsc.hpp"
 #include "formats/srel.hpp"
+#include "formats/weather.hpp"
 #include "sim/clock.hpp"
 #include "sim/hood_save_detail.hpp"
 #include "sim/relationship_table.hpp"
@@ -130,6 +131,26 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 changed.insert(from);
             }
         }
+    }
+    // The neighborhood's weather and season take what the lot's scripts left. A record the game would
+    // not write back the same way (an older version, or extra bytes) keeps its bytes.
+    for (dbpf::StoredResource& resource : hood.resources) {
+        if (resource.key.type != weather::kType) {
+            continue;
+        }
+        const std::vector<std::uint8_t> body = bodyOf(resource);
+        weather::Weather saved;
+        try {
+            saved = weather::parse(body);
+        } catch (const std::runtime_error&) {
+            continue;
+        }
+        if (saved.version != weather::kWrittenVersion || weather::write(saved) != body || saved.values == world.weather().values) {
+            continue;
+        }
+        saved.values = world.weather().values;
+        resource = dbpf::storeResource(resource.key, weather::write(saved));
+        counts.weather = true;
     }
     std::vector<dbpf::StoredResource> madeRecords;
     for (dbpf::StoredResource& resource : hood.resources) {

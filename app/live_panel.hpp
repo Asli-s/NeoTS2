@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -55,6 +56,9 @@ public:
     }
     // Shows the selected Sim's life stage, how far through it the Sim is and the age tooltip.
     void setAge(std::int16_t lifeStage, int lived, int length, const ts2::content::AgeTip& tip) { age_.show(lifeStage, lived, length, tip); }
+    // Shows the selected Sim's temperature (person data 0x14) on the thermometer. `thresholds` are the
+    // global "Temperature Thresholds (Sim's)" constants, from very hot down to cold.
+    void setTemperature(int temperature, std::span<const std::int16_t> thresholds);
     // Shows the selected Sim's Simology: its life stage and person data.
     void setSimology(std::int16_t lifeStage, std::span<const std::int16_t> personData, std::span<const std::int16_t> secretLots) {
         simology_.show(lifeStage, personData, secretLots);
@@ -113,6 +117,7 @@ private:
     // panel as it was left.
     bool wantsOpen_ = true;
     Sub sub_ = Sub::Needs;
+    int thermometerShown_ = -1;  // the thermometer picture shown, -1 until set
     NeedsPanel needs_;
     MoodMeter mood_;
     AspirationBars aspirationBars_;

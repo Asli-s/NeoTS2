@@ -1060,6 +1060,7 @@ void weatherRecordReadsItsValues() {
     const auto w = ts2::weather::parse(d);
     CHECK(w.values[ts2::weather::Weather::kSeason] == 1 && w.values[ts2::weather::Weather::kSeasonDaysStandard] == 3 &&
           w.values[ts2::weather::Weather::kPondFrozenState] == 11);
+    CHECK(w.version == 3 && w.name == "hi" && ts2::weather::write(w) == d);
     CHECK(ts2::weather::parse(std::vector<std::uint8_t>{0, 0, 0, 0}).values[ts2::weather::Weather::kSeason] == 1);
     bool threw = false;
     try {

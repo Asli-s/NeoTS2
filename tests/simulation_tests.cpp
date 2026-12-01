@@ -24,6 +24,7 @@
 #include "formats/lot_records.hpp"
 #include "formats/simi.hpp"
 #include "formats/srel.hpp"
+#include "formats/weather.hpp"
 #include "sim/clock.hpp"
 #include "sim/relationship_table.hpp"
 #include "sim/character_file.hpp"
@@ -1473,6 +1474,32 @@ void savingALotWritesTheSimsDescriptions() {
     const auto written = ts2::sdsc::readRecord(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
     CHECK(counts.descriptions == 1 && written && written->personData[0x6D] == 1234 && written->personData[0x1F] == 7 &&
           written->personData[0x50] == 55 && written->personData[0x02] == 0);
+}
+
+// A save writes the weather and season the lot's scripts left into the neighborhood's weather
+// record, keeping its name. A record of an older version keeps its bytes.
+void savingALotWritesTheWeather() {
+    ts2::weather::Weather saved;
+    saved.version = ts2::weather::kWrittenVersion;
+    saved.name = "WeatherInfo for neighborhood Strangetown";
+    saved.values[ts2::weather::Weather::kTemperature] = 20;
+    const std::vector<std::uint8_t> old = {2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                           0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    ts2::sim::World world;
+    world.weather() = saved;
+    world.weather().values[ts2::weather::Weather::kSeason] = 2;
+    world.weather().values[ts2::weather::Weather::kPrecipitationType] = 2;
+    ts2::dbpf::PackageImage neighborhood;
+    neighborhood.resources = {ts2::dbpf::storeResource({ts2::weather::kType, 0xFFFFFFFF, 1, 0}, ts2::weather::write(saved)),
+                              ts2::dbpf::storeResource({ts2::weather::kType, 0xFFFFFFFF, 2, 0}, old)};
+    neighborhood.dataOrder = {0, 1};
+    const ts2::sim::HoodSaveCounts counts = ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {});
+    const auto body = [&](std::size_t i) {
+        const auto& stored = neighborhood.resources[i];
+        return stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes;
+    };
+    const auto written = ts2::weather::parse(body(0));
+    CHECK(counts.weather && written.name == saved.name && written.values == world.weather().values && body(1) == old);
 }
 
 // A save writes the inventories scripts changed into the neighborhood record: the token a birth
@@ -3363,6 +3390,7 @@ std::vector<Test> simulationTests() {
         {"interaction ids come from the simulator counter", interactionIdsComeFromTheSimulatorCounter},
         {"saving a lot writes the Sims' descriptions", savingALotWritesTheSimsDescriptions},
         {"saving a lot writes the changed inventories", savingALotWritesTheChangedInventories},
+        {"saving a lot writes the weather", savingALotWritesTheWeather},
         {"saving a lot writes the family funds and relationships", savingALotWritesTheFamilyFundsAndRelationships},
         {"relationship lists take the game's table order", relationshipListsTakeTheGamesTableOrder},
         {"object relationship tables take the game's order", objectRelationshipTablesTakeTheGamesOrder},

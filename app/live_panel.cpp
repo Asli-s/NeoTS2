@@ -31,6 +31,10 @@ constexpr std::uint32_t kNeedsButton = 0x0D8AB291, kRelationshipsButton = 0x17DE
 // The last slot holds the inventory (rewards) button for family Sims, or the roommate
 // satisfaction button for roommates. The script shows the roommate one by default.
 constexpr std::uint32_t kInventoryButton = 0x8B85BA4E, kRoommateButton = 0x8B85BADD;
+// The thermometer beside the portrait and its pictures from hottest to coldest: very hot, hot,
+// neutral, cold and very cold.
+constexpr std::uint32_t kThermometer = 0x7235F4C8;
+constexpr std::uint32_t kThermometerPictures[] = {0xC0A0, 0xC0A1, 0xC0A4, 0xC0A3, 0xC0A2};
 
 // Where the frame starts its right-hand part (x within the panel), for wants closed and open.
 constexpr int kClosedFrontX = 316, kClosedStartX = 343;
@@ -78,7 +82,25 @@ void LivePanel::attach(ts2::ui::Screen& screen, int panel) {
         screen.setVisible(screen.find(c, kInventoryButton), true);
         screen.setVisible(screen.find(c, kRoommateButton), false);
     }
+    screen.setVisible(screen.find(panel, kThermometer), true);
+    thermometerShown_ = -1;
     layout();
+}
+
+void LivePanel::setTemperature(int temperature, std::span<const std::int16_t> thresholds) {
+    // The first threshold the temperature reaches picks the picture, none of them the coldest.
+    int shown = 0;
+    while (shown < 4 && (static_cast<std::size_t>(shown) >= thresholds.size() || temperature < thresholds[static_cast<std::size_t>(shown)])) {
+        ++shown;
+    }
+    if (screen_ == nullptr || shown == thermometerShown_) {
+        return;
+    }
+    thermometerShown_ = shown;
+    const int thermometer = screen_->find(panel_, kThermometer);
+    for (std::size_t i = 0; i < std::size(kThermometerPictures); ++i) {
+        screen_->setVisible(screen_->find(thermometer, kThermometerPictures[i]), static_cast<int>(i) == shown);
+    }
 }
 
 bool LivePanel::clicked(int window) {

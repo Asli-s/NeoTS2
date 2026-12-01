@@ -43,6 +43,7 @@ struct HoodSaveCounts {
     bool neighborCounter = false; // the counter new neighbor ids start from rewritten
     int inventories = 0;          // inventories written into the neighborhood record
     int wants = 0;                // wants records written
+    bool weather = false;         // the weather record rewritten
 };
 
 // Writes into `hood`, the neighborhood package, what the game's save of a lot changes there: the

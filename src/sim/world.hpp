@@ -812,6 +812,7 @@ public:
 
     // The neighborhood's weather and season, as scripts read and change them.
     weather::Weather& weather() { return weather_; }
+    const weather::Weather& weather() const { return weather_; }
 
     // The messages objects subscribed to. Deleted objects leave them when purge() frees them.
     MessageSubscriptions& messageSubscriptions() { return messageSubscriptions_; }

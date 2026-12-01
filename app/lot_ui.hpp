@@ -7,6 +7,7 @@
 #include "buy_panel.hpp"
 #include "design_dialog.hpp"
 #include "live_panel.hpp"
+#include "season_indicator.hpp"
 #include "pet_panel.hpp"
 #include "lot_life.hpp"
 #include "notification_stack.hpp"
@@ -424,6 +425,7 @@ private:
     std::vector<MemoriesPage::Memory> panelMemories(LotLife& life, std::int16_t sim);
     // The selected Sim's relationships as the relationships panel lists them.
     std::vector<RelationshipsPanel::Person> panelRelationships(LotLife& life, std::int16_t sim);
+    void showSeasons(LotLife& life);
     // The middle of a neighbor's portrait at the size `pictures` makes, made once. Null when it has none.
     const ts2::tga::Pixels* targetPicture(ts2::content::TargetPictures& pictures, LotLife& life, std::int16_t neighbor);
     int top(int window) const;
@@ -480,6 +482,7 @@ private:
     void showHoodStrip(bool show);
     LivePanel panel_;
     PetPanel petPanel_;
+    SeasonIndicator seasons_, petSeasons_;  // the season meters of the Sims' and pets' panels
     OptionsMenu optionsMenu_{screen_};
     GameOptionsPanel gameOptions_{screen_, optionsMenu_};
     GraphicsOptionsPanel graphicsOptions_{screen_, optionsMenu_};

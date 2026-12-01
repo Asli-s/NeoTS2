@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <vector>
 
 namespace ts2::weather {
 
@@ -27,8 +29,14 @@ struct Weather {
         kValueCount
     };
     std::array<std::int32_t, kValueCount> values{1};
+    std::uint32_t version = 0;  // the record's version as read
+    std::string name;           // the record's name, which only version 3 holds
 };
 
 Weather parse(std::span<const std::uint8_t> data);
+
+// The record as the game saves it: version 3, the name, then every value in order.
+constexpr std::uint32_t kWrittenVersion = 3;
+std::vector<std::uint8_t> write(const Weather& weather);
 
 } // namespace ts2::weather
