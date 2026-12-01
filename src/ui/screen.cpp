@@ -147,6 +147,49 @@ void Screen::replaceTexture(int texture, tga::Pixels pixels) {
     changed_.push_back(texture);
 }
 
+int Screen::uiImage(std::uint32_t group, std::uint32_t instance, bool keyed) {
+    const std::uint64_t key = static_cast<std::uint64_t>(group) << 32 | instance;
+    auto& cache = keyed ? keyedImages_ : images_;
+    if (const auto known = cache.find(key); known != cache.end()) {
+        return known->second;
+    }
+    auto px = data_.image(group, instance);
+    if (!px) {
+        return -1;
+    }
+    if (keyed) {
+        // The buffer shows through where a pixel's colour is exactly magenta, whatever its alpha.
+        for (std::size_t i = 0; i + 3 < px->rgba.size(); i += 4) {
+            if (px->rgba[i] == 255 && px->rgba[i + 1] == 0 && px->rgba[i + 2] == 255) {
+                px->rgba[i] = px->rgba[i + 1] = px->rgba[i + 2] = px->rgba[i + 3] = 0;
+            }
+        }
+    }
+    const int made = texture(std::move(*px));
+    cache[key] = made;
+    return made;
+}
+
+bool Screen::setImage(int window, std::uint32_t group, std::uint32_t instance) {
+    if (window < 0 || static_cast<std::size_t>(window) >= windows_.size()) {
+        return false;
+    }
+    Window& w = windows_[static_cast<std::size_t>(window)];
+    const int found = uiImage(group, instance, w.keyed);
+    if (found < 0) {
+        return false;
+    }
+    if (w.ownImage) {
+        release(w.image);
+        w.ownImage = false;
+    }
+    w.image = found;
+    w.imageRect = {};
+    w.edge = false;
+    w.edgeMargin = 0;
+    return true;
+}
+
 void Screen::release(int texture) {
     if (texture >= 0 && texture != white_) {
         textures_[static_cast<std::size_t>(texture)] = {};
@@ -190,23 +233,8 @@ int Screen::add(const ui::Window& source, int parent) {
               (parent >= 0 && static_cast<std::size_t>(parent) < windows_.size() && windows_[static_cast<std::size_t>(parent)].keyed);
     const auto image = source.list("image");
     if (image.size() >= 2) {
-        const auto group = static_cast<std::uint32_t>(image[image.size() - 2]), instance = static_cast<std::uint32_t>(image.back());
-        const std::uint64_t key = static_cast<std::uint64_t>(group) << 32 | instance;
-        auto& cache = w.keyed ? keyedImages_ : images_;
-        const auto known = cache.find(key);
-        if (known != cache.end()) {
-            w.image = known->second;
-        } else if (auto px = data_.image(group, instance)) {
-            if (w.keyed) {
-                // The buffer shows through where a pixel's colour is exactly magenta, whatever its alpha.
-                for (std::size_t i = 0; i + 3 < px->rgba.size(); i += 4) {
-                    if (px->rgba[i] == 255 && px->rgba[i + 1] == 0 && px->rgba[i + 2] == 255) {
-                        px->rgba[i] = px->rgba[i + 1] = px->rgba[i + 2] = px->rgba[i + 3] = 0;
-                    }
-                }
-            }
-            w.image = texture(std::move(*px));
-            cache[key] = w.image;
+        if (const int found = uiImage(static_cast<std::uint32_t>(image[image.size() - 2]), static_cast<std::uint32_t>(image.back()), w.keyed); found >= 0) {
+            w.image = found;
         }
     }
     const auto rect = source.list("imagerect");

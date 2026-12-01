@@ -4,6 +4,7 @@
 #include "audio_options_panel.hpp"
 #include "description_box.hpp"
 #include "game_options_panel.hpp"
+#include "game_scroll_bar.hpp"
 #include "graphics_options_panel.hpp"
 #include "ui/screen.hpp"
 
@@ -53,14 +54,28 @@ public:
         int apartments = 0;
         std::pair<std::int64_t, std::int64_t> rent;
     };
+    // An item a bin's strip shows: its picture and, for a lot, what its tile and description show.
+    struct BinItem {
+        ts2::tga::Pixels picture;
+        std::uint16_t product = 0;  // the pack it came with, numbered in the game's product order
+        bool family = false;        // a lot that comes with its household
+        std::int32_t funds = 0;     // that household's funds
+        std::uint8_t type = 0;      // the lot's type (0 a house, 1 a community lot, ...)
+        std::uint32_t width = 0, depth = 0;  // the lot's size in the game's 10-tile steps, road included
+        std::uint8_t roadSides = 0;          // the sides its road runs along
+        std::uint32_t flags = 0;             // the lot info record's flags
+        std::optional<std::int32_t> value;   // the lot's value, from the simulator state in its package
+        std::string name, description;
+    };
     // What the bins show from a neighborhood's files and the user folder's lot catalog. Reading it
     // takes a while, so it is read with the neighborhood, off the main thread.
     struct Content {
-        std::vector<ts2::tga::Pixels> familyPictures, lotPictures;
+        std::vector<BinItem> families, catalogLots;
+        std::vector<BinItem> specialtyLots;  // the lots the packs ship (apartments, hotels)
         std::vector<std::uint32_t> occupied;
         std::map<std::uint32_t, LotCard> cards;  // by lot id
     };
-    static Content read(const std::filesystem::path& folder, const std::filesystem::path& user);
+    static Content read(const std::filesystem::path& folder, const std::filesystem::path& user, const std::filesystem::path& install);
 
     // Shows the panels for a neighborhood (its folder in Neighborhoods and its name).
     void open(const std::filesystem::path& folder, const std::string& name, Content content);
@@ -118,13 +133,51 @@ public:
     int root() const { return panel_; }
     // The lots a household lives on: those that can be played.
     const std::vector<std::uint32_t>& occupiedLots() const { return occupied_; }
+    // The left button went down (or up) at screen (x, y). True when a bin's scroll bar took it.
+    bool mouseButton(int x, int y, bool down);
+    // Every mouse move. True while a bin's scroll bar holds the mouse.
+    bool mouseMove(int x, int y);
+    // Called each frame: a press held on a scroll bar's track keeps paging.
+    void tick();
 
 private:
-    struct Strip {
-        int container = -1;         // the strip's row (window 0x1000)
-        std::vector<int> tiles;     // the tiles placed in it
+    // A bin's strip of tiles: one row (window 0x1000) or, expanded, two (window 0x2000), a page at a
+    // time. Its pictures are already cut to the tile's shape.
+    // A strip row's parts as its script places them, for a row of the script's width: how far the
+    // buttons that keep to the right edge sit from it, the scroll bar's ends, where the stretched
+    // middle starts and how wide the right cap is.
+    struct RowShape {
+        int width = 0;
+        int areaLeft = 0, areaWidth = 0;  // the tile area
+        int middleLeft = 0, rightCapWidth = 0, barLeft = 0, barGap = 0;
+        int nextFromRight = 0, tallerFromRight = 0, cornerFromRight = 0;
     };
-    void layoutStrip(Strip& strip, const std::vector<ts2::tga::Pixels>& pictures);
+    struct Strip {
+        std::array<int, 2> rows{-1, -1};  // the one-row and two-row strips
+        std::array<RowShape, 2> shapes;
+        bool expanded = false;
+        int page = 0;
+        std::vector<int> tiles;             // the tiles placed in it
+        std::vector<BinItem> items;         // pictures already cut to the tile's shape
+        bool lots = false;                  // its items are lots, with pack logos and names
+        std::array<GameScrollBar, 2> bars;  // each row's scroll bar, whose value is the page
+    };
+    // Sets up a strip in `holder` for its items and shows its first page collapsed.
+    void openStrip(Strip& strip, int holder, std::vector<BinItem> items, bool lots);
+    // The lot bin's views (Lots & Houses, Empty Lots, Beach Lots, Specialty Lots) and the Lots & Houses
+    // filter (all, occupied, unoccupied), as the bin's tabs and filter buttons pick them.
+    enum class LotView { Lots, EmptyLots, BeachLots, Specialty };
+    enum class LotFilter { All, Occupied, Unoccupied };
+    void showLotView(LotView view);
+    void filterLots(LotFilter filter);
+    // Handles the lot bin's tabs and filter buttons. Returns whether it was one of them.
+    bool lotBinClicked(int window);
+    // Shows the strip's page in its row or rows, sized to the screen.
+    void layoutStrip(Strip& strip);
+    // Handles Previous, Next, Expand and Collapse on a strip. Returns whether it was one of them.
+    bool stripClicked(Strip& strip, int window);
+    // Turns the strip to the page its scroll bar shows.
+    void followBar(Strip& strip);
     // Puts a glow picture in its window at (x, y) on screen, or hides the window for an empty one.
     void showGlow(int window, ts2::tga::Pixels picture, int x, int y);
     // Fills the Apartment Info layout for an apartment lot's card.
@@ -159,8 +212,10 @@ private:
     std::vector<std::array<int, 3>> tagLines_;  // each line's text in the name font, in the price font, and its sun
     std::uint32_t tagLot_ = 0;
     int puck_ = -1;
-    Strip familyStrip_, lotStrip_;
-    std::vector<ts2::tga::Pixels> familyPictures_, lotPictures_;
+    Strip familyStrip_, lotStrip_, specialtyStrip_;
+    std::vector<BinItem> catalog_;  // every catalog lot, pictures cut to the tile's shape
+    LotView lotView_ = LotView::Lots;
+    LotFilter lotFilter_ = LotFilter::All;
     Bin bin_ = Bin::None;
     std::vector<std::uint32_t> occupied_;
     std::map<std::uint32_t, LotCard> cards_;

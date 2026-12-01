@@ -81,6 +81,10 @@ public:
     std::size_t textIndexAt(int window, int x, int y);
     void setTextColor(int window, const std::array<float, 4>& color);
     void setImage(int window, tga::Pixels pixels);  // drawn over the window's whole area
+    // Gives the window the UI image (group, instance) as a script naming it would, magenta made
+    // transparent in a window that keys it out. False, with the window unchanged, when there's no
+    // such image.
+    bool setImage(int window, std::uint32_t group, std::uint32_t instance);
     // Shows only the part of the window's image from (left, top) to (right, bottom) in pixels,
     // stretched over the window's area. An empty part shows the whole image again.
     void setImagePart(int window, const std::array<int, 4>& part);
@@ -271,6 +275,8 @@ private:
 
     int add(const ui::Window& w, int parent);
     int texture(tga::Pixels pixels);
+    // The texture of a UI image, read once and shared, or -1 when there's no such image.
+    int uiImage(std::uint32_t group, std::uint32_t instance, bool keyed);
     // Gives a texture new pixels in place, with the same clear texel fix as texture().
     void replaceTexture(int texture, tga::Pixels pixels);
     void release(int texture);

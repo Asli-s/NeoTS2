@@ -16,6 +16,7 @@
 #include "formats/sdsc.hpp"
 #include "formats/simi.hpp"
 #include "formats/str.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,7 +24,10 @@
 #include <limits>
 #include <cstdlib>
 #include <format>
+#include <fstream>
 #include <map>
+#include <optional>
+#include <span>
 #include <utility>
 
 namespace app {
@@ -65,16 +69,41 @@ constexpr std::uint32_t kFamilyStripHolder = 0x0000000b, kTallStrip = 0x00002000
 constexpr std::uint32_t kLotsBackground = 0x0000c200, kEmptyLotsBackground = 0x0000d200, kLotsView = 0x0000c000,
                         kEmptyLotsView = 0x0000d000, kEmptyLotsSizes = 0x1111d000, kSpecialtyView = 0x0000f000,
                         kLotsButton = 0x0000c100, kEmptyLotsButton = 0x0000d100, kAllLots = 0x0000c600;
+// The other tabs and their backgrounds, the Empty Lots view's lot size panels (regular and beach) and
+// its two kind buttons, the lot size buttons, the Lots & Houses filters, and each view's strip holder.
+constexpr std::uint32_t kSpecialtyButton = 0x0000f100, kSpecialtyBackground = 0x0000f200, kRegularSizes = 0x0000d400,
+                        kBeachSizes = 0x0000d500, kRegularLotsButton = 0x0000d600, kBeachLotsButton = 0x0000d700,
+                        kFirstLotSize = 0x0000d001, kLotSizesEnd = 0x0000d015, kOccupiedLots = 0x0000c400,
+                        kUnoccupiedLots = 0x0000c500, kLotStripHolder = 0x0000c300;
+// A lot package holds a family resource when the lot comes with its household.
+constexpr std::uint32_t kFamilyResource = 0x46414D49;
+// A lot's type in its lot info record (resource 0x6C589723), after its 64-byte name, version, width
+// and depth. In an ordinary neighborhood the bin leaves out dorms (2), types 3 and 4 (secret
+// societies), 6, 7 and 10.
+constexpr std::size_t kLotInfoTypeOffset = 64 + 2 + 4 + 4;
+constexpr std::uint8_t kLeftOutLotTypes[] = {2, 3, 4, 6, 7, 10};
 // A strip of tiles: its row, the row's parts, and the tile each item shows in.
 constexpr std::uint32_t kStripRow = 0x00001000, kStripLeftCap = 0x00001001, kStripMiddle = 0x00001002, kStripRightCap = 0x00001003,
                         kStripBack = 0x00001004, kStripNext = 0x00001005, kStripArea = 0x00001006, kStripScroll = 0x00001008,
                         kStripTaller = 0x00001009, kStripCorner = 0x0000100a;
-constexpr std::uint32_t kTile = 0x49001006, kTilePicture = 0x00000002;
-// Tiles start 52 into the row, 95 apart. The row ends 51 past the last. A row holds at least 4 and
-// as many as fit before 63 from the screen's right edge.
-constexpr int kTileLeft = 52, kTileStep = 95, kTileTop = 9, kRowTail = 51, kMinTiles = 4, kScreenRightGap = 63;
-// The lot catalog's picture of a lot.
+constexpr std::uint32_t kTile = 0x49001006, kTilePicture = 0x00000002, kTileButton = 0x00000003;
+constexpr std::uint32_t kTallStripStep = 0x00001000;  // from a one-row strip part's id to its two-row one
+// The tile picture window's own image, a rounded square. A picture shown in the window is cut to it.
+constexpr std::uint32_t kTileShapeGroup = 0x499db772, kTileShape = 0xa9600330;
+// Tiles are 95 apart (94 wide with a pixel between), rows 94 apart, from the top left of the strip's
+// tile area. A row is as much wider than its script as its tiles less the last gap are wider than the
+// script's tile area. A page holds at least 4 tiles a row and as many as fit before 63 from the
+// screen's right edge, in one row or in two when expanded.
+constexpr int kTileStep = 95, kTileMargin = 1, kTileRowStep = 94, kMinTiles = 4, kExpandedRows = 2, kScreenRightGap = 63;
+// The bins' scroll bars' track and thumb pictures.
+constexpr std::uint32_t kBarImages = 0x499db772, kBarTrack = 0xa9600365, kBarThumb = 0xa9600360;
+// The lot catalog's picture of a lot, and where its package header keeps the pack it came with.
 constexpr std::uint32_t kImageType = 0x856DDBAC, kLotPicture = 0x35CA0002;
+constexpr std::size_t kProductOffset = 0x40;
+// A tile's pack logo window. Packs from Pets (7) on show the UI image kPackLogoBase + pack - 1 there,
+// earlier packs and the base game none. Packs are numbered in the game's product order, base game 1.
+constexpr std::uint32_t kTilePackLogo = 0x00000102, kPackLogoGroup = 0x499db772, kPackLogoBase = 0xabbb0000;
+constexpr std::uint16_t kFirstLoggedPack = 7, kNoPack = 0xFFFF;
 constexpr std::uint32_t kFamilyType = 0x46414D49, kFamilyPictureType = 0x8C3CE95A;
 // Families from this id up are the game's own (townies, service people), not households.
 constexpr std::uint32_t kFirstGameFamily = 0x7FE0;
@@ -631,8 +660,93 @@ CardGlow tailGlow(const GlowBox& shape, const ts2::tga::Pixels& box, int boxX, i
     return out;
 }
 
-// The lot catalog (LotCatalog/cx_NNNNNNNN.package, newest first), as each lot's picture.
-std::vector<ts2::tga::Pixels> catalogLots(const fs::path& user) {
+// A lot info record's (resource 0x6C589723) type, size, name and description: after its 64-byte name
+// come its version, width and depth, type, road sides, facing and flags, then the lot's name and
+// description, their lengths in 7-bit groups. A record cut short gives what it holds.
+void readLotInfoFacts(std::span<const std::uint8_t> info, NeighborhoodUi::BinItem& item) {
+    constexpr std::size_t kSize = 64 + 2, kTexts = kLotInfoTypeOffset + 3 + 4;
+    // Texts longer than this aren't lot names or descriptions, and are left out.
+    constexpr std::size_t kMaxText = 16384;
+    const auto u32 = [&](std::size_t at) {
+        return static_cast<std::uint32_t>(info[at] | info[at + 1] << 8 | info[at + 2] << 16 | static_cast<std::uint32_t>(info[at + 3]) << 24);
+    };
+    if (info.size() < kTexts) {
+        return;
+    }
+    item.width = u32(kSize);
+    item.depth = u32(kSize + 4);
+    item.type = info[kLotInfoTypeOffset];
+    item.roadSides = info[kLotInfoTypeOffset + 1];
+    item.flags = u32(kLotInfoTypeOffset + 3);
+    std::size_t at = kTexts;
+    const auto text = [&](std::string& out) {
+        std::size_t length = 0;
+        for (int shift = 0; shift < 35; shift += 7) {
+            if (at >= info.size()) {
+                return false;
+            }
+            const std::uint8_t b = info[at++];
+            length |= static_cast<std::size_t>(b & 0x7F) << shift;
+            if ((b & 0x80) == 0) {
+                break;
+            }
+        }
+        if (length > kMaxText || length > info.size() - at) {
+            return false;
+        }
+        out.assign(reinterpret_cast<const char*>(info.data() + at), length);
+        at += length;
+        return true;
+    };
+    if (text(item.name)) {
+        text(item.description);
+    }
+}
+
+// A lot package as a bin item: its picture, the pack it came with (the low half of the package
+// header's word at 0x40, 1 for the base game), whether it holds a family, and its lot info record's
+// type, size, name and description. Empty when the package can't be read.
+std::optional<NeighborhoodUi::BinItem> readLotItem(const fs::path& file) {
+    NeighborhoodUi::BinItem item;
+    try {
+        if (std::ifstream in{file, std::ios::binary}) {
+            std::array<char, kProductOffset + 2> header{};
+            if (in.read(header.data(), header.size())) {
+                item.product = static_cast<std::uint16_t>(static_cast<unsigned char>(header[kProductOffset]) |
+                                                          static_cast<unsigned char>(header[kProductOffset + 1]) << 8);
+            }
+        }
+        ts2::dbpf::Package package{file};
+        std::optional<ts2::simi::LotValue> parts;
+        for (const auto& e : package.entries()) {
+            if (e.key.type == kFamilyResource && !item.family) {
+                item.family = true;
+                item.funds = ts2::fami::parse(package.read(e)).funds;
+            }
+            if (e.key.type == ts2::nhood::kLotInfoType) {
+                readLotInfoFacts(package.read(e), item);
+            } else if (e.key.type == ts2::simi::kType && !parts) {
+                parts = ts2::simi::readLotValue(package.read(e));
+            } else if (e.key.type == kImageType && e.key.instance == kLotPicture && item.picture.width == 0) {
+                if (auto decoded = ts2::image::decode(package.read(e))) {
+                    item.picture = std::move(*decoded);
+                }
+            }
+        }
+        // The value leaves out its second part when the lot's flags ask, as a placed lot's does.
+        constexpr std::uint32_t kLeaveOutSecond = 8;
+        if (parts) {
+            item.value = ts2::simi::lotValue(*parts, (item.flags & kLeaveOutSecond) == kLeaveOutSecond);
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("lot bin: a lot package that can't be read is left out: ") + ex.what());
+        return std::nullopt;
+    }
+    return item;
+}
+
+// The lot catalog (LotCatalog/cx_NNNNNNNN.package, newest first).
+std::vector<NeighborhoodUi::BinItem> catalogLots(const fs::path& user) {
     std::vector<fs::path> files;
     std::error_code ec;
     for (fs::directory_iterator it(user / "LotCatalog", ec), end; it != end; it.increment(ec)) {
@@ -642,23 +756,62 @@ std::vector<ts2::tga::Pixels> catalogLots(const fs::path& user) {
         }
     }
     std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) { return a.filename() > b.filename(); });
-    std::vector<ts2::tga::Pixels> out;
+    std::vector<NeighborhoodUi::BinItem> out;
     for (const auto& file : files) {
-        ts2::tga::Pixels picture;
-        try {
-            ts2::dbpf::Package package{file};
-            for (const auto& e : package.entries()) {
-                if (e.key.type == kImageType && e.key.instance == kLotPicture) {
-                    if (auto decoded = ts2::image::decode(package.read(e))) {
-                        picture = std::move(*decoded);
-                    }
-                    break;
-                }
-            }
-        } catch (const std::exception& ex) {
-            ts2::diag::warnOnce(std::string("lot catalog: a lot whose picture can't be read is shown without one: ") + ex.what());
+        if (auto item = readLotItem(file)) {
+            out.push_back(std::move(*item));
         }
-        out.push_back(std::move(picture));
+    }
+    return out;
+}
+
+// The specialty lots: every pack's lot templates whose names end in "_Permanent"
+// (TSData/Res/LotTemplates in each pack folder, which lies one or two folders below the install).
+// Lots of a type an ordinary neighborhood leaves out aren't listed.
+std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install) {
+    // A pack folder holds a few dozen entries. These caps guard against a wrong install folder.
+    constexpr int kMaxFolders = 200, kMaxTemplates = 1000;
+    std::vector<fs::path> folders;
+    std::error_code ec;
+    int seen = 0;
+    for (fs::directory_iterator it(install, ec), end; it != end && ++seen <= kMaxFolders; it.increment(ec)) {
+        if (!it->is_directory(ec)) {
+            continue;
+        }
+        folders.push_back(it->path());
+        int below = 0;
+        for (fs::directory_iterator in(it->path(), ec), last; in != last && ++below <= kMaxFolders; in.increment(ec)) {
+            if (in->is_directory(ec)) {
+                folders.push_back(in->path());
+            }
+        }
+    }
+    std::vector<fs::path> files;
+    for (const auto& folder : folders) {
+        const fs::path templates = folder / "TSData" / "Res" / "LotTemplates";
+        for (fs::directory_iterator it(templates, ec), end; it != end && files.size() < kMaxTemplates; it.increment(ec)) {
+            const std::string name = it->path().filename().string();
+            if (name.ends_with("_Permanent.package")) {
+                files.push_back(it->path());
+            }
+        }
+    }
+    std::vector<std::pair<fs::path, NeighborhoodUi::BinItem>> kept;
+    for (const auto& file : files) {
+        auto item = readLotItem(file);
+        if (!item || std::find(std::begin(kLeftOutLotTypes), std::end(kLeftOutLotTypes), item->type) != std::end(kLeftOutLotTypes)) {
+            continue;
+        }
+        kept.emplace_back(file, std::move(*item));
+    }
+    // Later packs first, each pack's templates by name from last to first. A template whose package
+    // names no pack (Bon Voyage's hotels) comes after the others.
+    std::sort(kept.begin(), kept.end(), [](const auto& a, const auto& b) {
+        return a.second.product != b.second.product ? a.second.product > b.second.product : a.first.filename() > b.first.filename();
+    });
+    std::vector<NeighborhoodUi::BinItem> out;
+    for (auto& lot : kept) {
+        out.push_back(std::move(lot.second));
     }
     return out;
 }
@@ -668,8 +821,12 @@ std::vector<ts2::tga::Pixels> catalogLots(const fs::path& user) {
 NeighborhoodUi::NeighborhoodUi(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height)
     : screen_(screen), data_(data), width_(width), height_(height) {}
 
-NeighborhoodUi::Content NeighborhoodUi::read(const fs::path& folder, const fs::path& user) {
-    return {homelessFamilies(folder), catalogLots(user), livedInLots(folder), lotCards(folder)};
+NeighborhoodUi::Content NeighborhoodUi::read(const fs::path& folder, const fs::path& user, const fs::path& install) {
+    std::vector<BinItem> families;
+    for (auto& picture : homelessFamilies(folder)) {
+        families.push_back({std::move(picture)});
+    }
+    return {std::move(families), catalogLots(user), specialtyLots(install), livedInLots(folder), lotCards(folder)};
 }
 
 void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Content content) {
@@ -705,40 +862,22 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
         screen_.setEnabled(college[i], false);  // no college attached
     }
     const int familyHolder = screen_.find(families_, kFamilyStripHolder);
-    screen_.setVisible(screen_.find(familyHolder, kTallStrip), false);
-    familyStrip_ = {screen_.find(familyHolder, kStripRow), {}};
-    familyPictures_ = std::move(content.familyPictures);
     occupied_ = std::move(content.occupied);
-    layoutStrip(familyStrip_, familyPictures_);
+    openStrip(familyStrip_, familyHolder, std::move(content.families), false);
     screen_.setVisible(families_, false);
 
     lots_ = screen_.load(kScripts, kLotBin, binX, binY);
-    // The lots view: its background (the first of its versions), its strip and filter. The others
-    // are put away, and Lots & Houses and All are shown chosen.
-    const auto backgrounds = childrenWithId(screen_, lots_, kLotsBackground);
-    for (std::size_t i = 0; i < backgrounds.size(); ++i) {
-        screen_.setVisible(backgrounds[i], i == 0);
-    }
-    for (const int c : childrenWithId(screen_, lots_, kEmptyLotsBackground)) {
+    // The bin opens on Lots & Houses showing all lots. The old lot size panel is never shown.
+    chooseVersions(screen_, lots_, folder);
+    for (const int c : childrenWithId(screen_, lots_, kEmptyLotsSizes)) {
         screen_.setVisible(c, false);
     }
-    for (const std::uint32_t id : {kEmptyLotsView, kEmptyLotsSizes, kSpecialtyView}) {
-        for (const int c : childrenWithId(screen_, lots_, id)) {
-            screen_.setVisible(c, false);
-        }
-    }
-    const int lotsView = screen_.find(lots_, kLotsView);
-    screen_.setVisible(lotsView, true);
-    chooseVersions(screen_, lots_, folder);
-    for (const int c : childrenWithId(screen_, lots_, kLotsButton)) {
-        screen_.setChecked(c, true);
-    }
-    screen_.setChecked(screen_.find(lotsView, kAllLots), true);
-    const int lotHolder = screen_.find(lotsView, 0x0000c300);
-    screen_.setVisible(screen_.find(lotHolder, kTallStrip), false);
-    lotStrip_ = {screen_.find(lotHolder, kStripRow), {}};
-    lotPictures_ = std::move(content.lotPictures);
-    layoutStrip(lotStrip_, lotPictures_);
+    // The strips are set up before the views pick which shows, so that both have their tiles' shape.
+    openStrip(lotStrip_, screen_.find(screen_.find(lots_, kLotsView), kLotStripHolder), std::move(content.catalogLots), true);
+    catalog_ = lotStrip_.items;
+    openStrip(specialtyStrip_, screen_.find(screen_.find(lots_, kSpecialtyView), kLotStripHolder), std::move(content.specialtyLots), true);
+    lotFilter_ = LotFilter::All;
+    showLotView(LotView::Lots);
     screen_.setVisible(lots_, false);
     // The lot card, loaded with the neighborhood and hidden until a lot is clicked.
     glow_ = screen_.addWindows({tagWindow("IGZWinBMP", {})}, 0, 0);
@@ -831,6 +970,8 @@ void NeighborhoodUi::close() {
     hidden_.clear();
     familyStrip_ = {};
     lotStrip_ = {};
+    specialtyStrip_ = {};
+    catalog_.clear();
     bin_ = Bin::None;
 }
 
@@ -870,6 +1011,9 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
     }
     if (gameOptions_.clicked(window)) {
         return gameOptions_.takeChanged() ? Action::GameOptionChanged : Action::None;
+    }
+    if (stripClicked(lotStrip_, window) || stripClicked(familyStrip_, window) || stripClicked(specialtyStrip_, window) || lotBinClicked(window)) {
+        return Action::None;
     }
     const std::uint32_t id = screen_.id(window);
     if (id == kMainMenu) {
@@ -1260,49 +1404,308 @@ void NeighborhoodUi::clearApartmentSims() {
     }
 }
 
-void NeighborhoodUi::layoutStrip(Strip& strip, const std::vector<ts2::tga::Pixels>& pictures) {
-    const int row = strip.container;
+void NeighborhoodUi::openStrip(Strip& strip, int holder, std::vector<BinItem> items, bool lots) {
+    strip = {};
+    strip.rows = {screen_.find(holder, kStripRow), screen_.find(holder, kTallStrip)};
+    // Each picture is scaled to the tile picture window's shape and cut to it once, so the corners
+    // stay inside the tile's frame.
+    const auto shape = data_.image(kTileShapeGroup, kTileShape);
+    if (shape && shape->width > 0) {
+        for (auto& item : items) {
+            if (item.picture.width > 0) {
+                item.picture = ts2::content::masked(ts2::content::scaled(item.picture, shape->width, shape->height), *shape);
+            }
+        }
+    }
+    strip.items = std::move(items);
+    strip.lots = lots;
+    for (int r = 0; r < 2; ++r) {
+        const int row = strip.rows[r];
+        if (row < 0) {
+            continue;
+        }
+        const auto part = [&](std::uint32_t id) { return screen_.find(row, r == 1 ? id + kTallStripStep : id); };
+        RowShape& shape = strip.shapes[r];
+        shape.width = screen_.width(row);
+        shape.areaLeft = screen_.x(part(kStripArea));
+        shape.areaWidth = screen_.width(part(kStripArea));
+        shape.middleLeft = screen_.x(part(kStripMiddle));
+        shape.rightCapWidth = screen_.width(part(kStripRightCap));
+        shape.barLeft = screen_.x(part(kStripScroll));
+        shape.barGap = shape.width - shape.barLeft - screen_.width(part(kStripScroll));
+        shape.nextFromRight = shape.width - screen_.x(part(kStripNext));
+        shape.tallerFromRight = shape.width - screen_.x(part(kStripTaller));
+        shape.cornerFromRight = shape.width - screen_.x(part(kStripCorner));
+    }
+    // BUGFIX: the Specialty Lots script hides its two-row strip's caps and starts its tiles 50 pixels
+    // further in than its one-row strip, leaving a gap by the tabs and an empty column. Every other
+    // bin strip shows both caps and starts both rows' tiles at the same place, so this one does too.
+    if (strip.rows[0] >= 0 && strip.rows[1] >= 0) {
+        strip.shapes[1].areaLeft = strip.shapes[0].areaLeft;
+        screen_.setVisible(screen_.find(strip.rows[1], kStripLeftCap + kTallStripStep), true);
+        screen_.setVisible(screen_.find(strip.rows[1], kStripRightCap + kTallStripStep), true);
+    }
+    for (int r = 0; r < 2; ++r) {
+        if (strip.rows[r] >= 0) {
+            strip.bars[r].attach(screen_, screen_.find(strip.rows[r], kStripScroll + (r == 1 ? kTallStripStep : 0)), kBarImages, kBarTrack, kBarThumb, true);
+        }
+    }
+    layoutStrip(strip);
+}
+
+void NeighborhoodUi::layoutStrip(Strip& strip) {
+    for (const int tile : strip.tiles) {
+        screen_.remove(tile);
+    }
+    strip.tiles.clear();
+    // An expanded strip collapses once its items fit the one-row strip's page.
+    if (strip.expanded && strip.rows[0] >= 0) {
+        int left = 0;
+        for (int w = strip.rows[0]; w >= 0; w = screen_.parent(w)) {
+            left += screen_.x(w);
+        }
+        const int count = static_cast<int>(strip.items.size());
+        const RowShape& one = strip.shapes[0];
+        const int fit = std::max(kMinTiles, (width_ - kScreenRightGap - left - (one.width - one.areaWidth - kTileMargin)) / kTileStep);
+        if (count <= std::min(fit, std::max(count, kMinTiles))) {
+            strip.expanded = false;
+        }
+    }
+    const int row = strip.rows[strip.expanded ? 1 : 0];
     if (row < 0) {
         return;
     }
-    // As many tiles as the items need, at least 4, at most what fits before the screen's right edge.
+    screen_.setVisible(strip.rows[strip.expanded ? 0 : 1], false);
+    screen_.setVisible(row, true);
+    // The two-row strip's parts are the one-row strip's ids moved up by 0x1000.
+    const auto part = [&](std::uint32_t id) { return screen_.find(row, strip.expanded ? id + kTallStripStep : id); };
+    // A page holds as many columns as the items need, at least 4, at most what fits before the
+    // screen's right edge, filled in whole rows.
     int rowLeft = 0;
     for (int w = row; w >= 0; w = screen_.parent(w)) {
         rowLeft += screen_.x(w);
     }
-    const int fit = std::max(kMinTiles, (width_ - kScreenRightGap - rowLeft - kTileLeft - kRowTail) / kTileStep);
-    const int count = static_cast<int>(pictures.size());
-    const int n = std::clamp(count, kMinTiles, fit);
-    const int rowWidth = kTileLeft + n * kTileStep + kRowTail;
-    const bool more = count > n;
+    const int rows = strip.expanded ? kExpandedRows : 1;
+    const RowShape& shape = strip.shapes[strip.expanded ? 1 : 0];
+    // The row is as much wider than its script as its tiles are wider than the script's tile area.
+    const int frame = shape.width - shape.areaWidth - kTileMargin;
+    const int fit = std::max(kMinTiles, (width_ - kScreenRightGap - rowLeft - frame) / kTileStep);
+    const int count = static_cast<int>(strip.items.size());
+    const int columns = (std::min(fit * rows, std::max(count, kMinTiles * rows)) + rows - 1) / rows;
+    const int slots = columns * rows;
+    // A page past the end moves back until it holds an item.
+    int first = strip.page * slots;
+    while (first != 0 && first >= count) {
+        --strip.page;
+        first -= slots;
+    }
+    const int rowWidth = frame + columns * kTileStep;
+    const bool moreThanARow = count > columns * (strip.expanded ? kExpandedRows : 1);
     screen_.resize(row, rowWidth, screen_.height(row));
-    screen_.resize(screen_.find(row, kStripMiddle), rowWidth - 25 - 30, screen_.height(screen_.find(row, kStripMiddle)));
-    screen_.move(screen_.find(row, kStripRightCap), rowWidth - 25, 0);
-    screen_.setVisible(screen_.find(row, kStripBack), false);
-    const int next = screen_.find(row, kStripNext);
-    screen_.move(next, rowWidth - 50, screen_.y(next));
-    screen_.setVisible(next, more);
-    const int taller = screen_.find(row, kStripTaller);
-    screen_.move(taller, rowWidth - 31, screen_.y(taller));
-    screen_.setVisible(taller, more);
-    const int corner = screen_.find(row, kStripCorner);
-    screen_.move(corner, rowWidth - 44, screen_.y(corner));
+    // Every window holding the strip, up to the bin, ends where the strip ends, so clicks reach it.
+    const int rowRight = rowLeft + rowWidth;
+    for (int w = screen_.parent(row); w >= 0; w = screen_.parent(w)) {
+        int left = 0;
+        for (int up = w; up >= 0; up = screen_.parent(up)) {
+            left += screen_.x(up);
+        }
+        screen_.resize(w, rowRight - left, screen_.height(w));
+    }
+    // The right cap ends at the row's right edge and the middle stretches up to it, whatever the
+    // script's places for them.
+    screen_.resize(part(kStripMiddle), rowWidth - shape.middleLeft - shape.rightCapWidth, screen_.height(part(kStripMiddle)));
+    screen_.move(part(kStripRightCap), rowWidth - shape.rightCapWidth, 0);
+    // Previous and Next are hidden when there is no page that way.
+    screen_.setVisible(part(kStripBack), strip.page != 0);
+    const int next = part(kStripNext);
+    screen_.move(next, rowWidth - shape.nextFromRight, screen_.y(next));
+    screen_.setVisible(next, first + slots < count);
+    // Expand shows only when the items fill more than the row. Collapse always shows.
+    const int taller = part(kStripTaller);
+    screen_.move(taller, rowWidth - shape.tallerFromRight, screen_.y(taller));
+    screen_.setVisible(taller, strip.expanded || moreThanARow);
+    const int corner = part(kStripCorner);
+    screen_.move(corner, rowWidth - shape.cornerFromRight, screen_.y(corner));
     for (const int c : screen_.children(corner)) {
         screen_.setEnabled(c, false);  // nothing chosen in the strip
     }
-    screen_.setVisible(screen_.find(row, kStripScroll), more);
-    screen_.setVisible(screen_.find(row, kStripArea), false);
-    // A tile per item on the first page, its picture inside it.
-    for (int i = 0; i < std::min(count, n); ++i) {
-        const int tile = screen_.load(kScripts, kTile, kTileLeft + i * kTileStep, kTileTop, row);
+    // The scroll bar runs between the strip's ends, a page a step, and shows only with more than one page.
+    const int bar = part(kStripScroll);
+    screen_.resize(bar, rowWidth - shape.barLeft - shape.barGap, screen_.height(bar));
+    strip.bars[strip.expanded ? 1 : 0].set(screen_, (count + slots - 1) / slots, 1, strip.page);
+    const int area = part(kStripArea);
+    const int top = screen_.y(area);
+    screen_.setVisible(area, false);
+    // A tile per item on the page, row by row, its picture and pack logo inside it.
+    for (int i = 0; i < slots && first + i < count; ++i) {
+        const std::size_t item = static_cast<std::size_t>(first + i);
+        const int tile = screen_.load(kScripts, kTile, shape.areaLeft + i % columns * kTileStep, top + i / columns * kTileRowStep, row);
         if (tile < 0) {
             break;
         }
-        if (pictures[static_cast<std::size_t>(i)].width > 0) {
-            screen_.setImage(screen_.find(tile, kTilePicture), pictures[static_cast<std::size_t>(i)]);
+        const BinItem& shown = strip.items[item];
+        if (shown.picture.width > 0) {
+            screen_.setImage(screen_.find(tile, kTilePicture), shown.picture);
+        }
+        if (strip.lots) {
+            // A lot's tile shows its name as its tip.
+            screen_.setTip(screen_.find(tile, kTileButton), shown.name);
+            const std::uint16_t pack = shown.product;
+            const int logo = screen_.find(tile, kTilePackLogo);
+            // Hidden too when the pack has no logo image.
+            screen_.setVisible(logo, pack >= kFirstLoggedPack && pack != kNoPack && screen_.setImage(logo, kPackLogoGroup, kPackLogoBase + pack - 1));
         }
         strip.tiles.push_back(tile);
     }
+}
+
+void NeighborhoodUi::followBar(Strip& strip) {
+    const int value = strip.bars[strip.expanded ? 1 : 0].value();
+    if (value != strip.page) {
+        strip.page = value;
+        layoutStrip(strip);
+    }
+}
+
+bool NeighborhoodUi::mouseButton(int x, int y, bool down) {
+    const std::uint64_t ms = ts2::platform::ticksNs() / 1'000'000;
+    for (Strip* strip : {&lotStrip_, &familyStrip_}) {
+        auto& bar = strip->bars[strip->expanded ? 1 : 0];
+        if (down ? bar.mouseDown(screen_, x, y, ms) : bar.holdsMouse()) {
+            if (!down) {
+                bar.mouseUp(screen_, x, y);
+            }
+            followBar(*strip);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool NeighborhoodUi::mouseMove(int x, int y) {
+    bool held = false;
+    for (Strip* strip : {&lotStrip_, &familyStrip_}) {
+        auto& bar = strip->bars[strip->expanded ? 1 : 0];
+        held = held || bar.holdsMouse();
+        bar.mouseMove(screen_, x, y);
+        followBar(*strip);
+    }
+    return held;
+}
+
+void NeighborhoodUi::tick() {
+    const std::uint64_t ms = ts2::platform::ticksNs() / 1'000'000;
+    for (Strip* strip : {&lotStrip_, &familyStrip_}) {
+        if (strip->bars[strip->expanded ? 1 : 0].tick(screen_, ms)) {
+            followBar(*strip);
+        }
+    }
+}
+
+void NeighborhoodUi::showLotView(LotView view) {
+    if (lots_ < 0) {
+        return;
+    }
+    lotView_ = view;
+    const bool lots = view == LotView::Lots, regular = view == LotView::EmptyLots, beach = view == LotView::BeachLots,
+               specialty = view == LotView::Specialty, empty = regular || beach;
+    const auto check = [&](std::uint32_t id, bool on) {
+        for (const int c : childrenWithId(screen_, lots_, id)) {
+            screen_.setChecked(c, on);
+        }
+    };
+    check(kEmptyLotsButton, empty);
+    check(kLotsButton, lots);
+    check(kSpecialtyButton, specialty);
+    // Each view's background, the first of its versions.
+    const auto show = [&](std::uint32_t id, bool on) {
+        const auto windows = childrenWithId(screen_, lots_, id);
+        for (std::size_t i = 0; i < windows.size(); ++i) {
+            screen_.setVisible(windows[i], on && i == 0);
+        }
+    };
+    show(kEmptyLotsBackground, empty);
+    show(kLotsBackground, lots);
+    show(kSpecialtyBackground, specialty);
+    show(kEmptyLotsView, empty);
+    show(kLotsView, lots);
+    show(kSpecialtyView, specialty);
+    if (const int emptyView = screen_.find(lots_, kEmptyLotsView); emptyView >= 0) {
+        screen_.setChecked(screen_.find(emptyView, kRegularLotsButton), regular);
+        screen_.setChecked(screen_.find(emptyView, kBeachLotsButton), beach);
+        screen_.setVisible(screen_.find(emptyView, kRegularSizes), regular);
+        screen_.setVisible(screen_.find(emptyView, kBeachSizes), beach);
+        // Opening the view lets go of any lot size chosen before.
+        for (std::uint32_t id = kFirstLotSize; id < kLotSizesEnd; ++id) {
+            for (const int sizes : {screen_.find(emptyView, kRegularSizes), screen_.find(emptyView, kBeachSizes)}) {
+                screen_.setChecked(screen_.find(sizes, id), false);
+            }
+        }
+    }
+    if (lots) {
+        filterLots(lotFilter_);
+    } else if (specialty) {
+        layoutStrip(specialtyStrip_);
+    }
+}
+
+void NeighborhoodUi::filterLots(LotFilter filter) {
+    lotFilter_ = filter;
+    if (const int view = screen_.find(lots_, kLotsView); view >= 0) {
+        screen_.setChecked(screen_.find(view, kOccupiedLots), filter == LotFilter::Occupied);
+        screen_.setChecked(screen_.find(view, kUnoccupiedLots), filter == LotFilter::Unoccupied);
+        screen_.setChecked(screen_.find(view, kAllLots), filter == LotFilter::All);
+    }
+    // Occupied keeps the lots that come with a family, Unoccupied the others. The page is kept, moved
+    // back if the list is now shorter.
+    lotStrip_.items.clear();
+    for (const BinItem& lot : catalog_) {
+        if (filter == LotFilter::All || lot.family == (filter == LotFilter::Occupied)) {
+            lotStrip_.items.push_back(lot);
+        }
+    }
+    layoutStrip(lotStrip_);
+}
+
+bool NeighborhoodUi::lotBinClicked(int window) {
+    bool inBin = false;
+    for (int w = window; w >= 0 && !inBin; w = screen_.parent(w)) {
+        inBin = w == lots_;
+    }
+    if (!inBin) {
+        return false;
+    }
+    switch (screen_.id(window)) {
+    case kLotsButton: showLotView(LotView::Lots); return true;
+    case kEmptyLotsButton:
+    case kRegularLotsButton: showLotView(LotView::EmptyLots); return true;
+    case kBeachLotsButton: showLotView(LotView::BeachLots); return true;
+    case kSpecialtyButton: showLotView(LotView::Specialty); return true;
+    case kOccupiedLots: filterLots(LotFilter::Occupied); return true;
+    case kUnoccupiedLots: filterLots(LotFilter::Unoccupied); return true;
+    case kAllLots: filterLots(LotFilter::All); return true;
+    default: return false;
+    }
+}
+
+bool NeighborhoodUi::stripClicked(Strip& strip, int window) {
+    const int row = strip.rows[strip.expanded ? 1 : 0];
+    if (row < 0 || window < 0 || screen_.parent(window) != row) {
+        return false;
+    }
+    const std::uint32_t id = screen_.id(window) - (strip.expanded ? kTallStripStep : 0);
+    if (id == kStripBack && strip.page > 0) {
+        --strip.page;
+    } else if (id == kStripNext) {
+        ++strip.page;
+    } else if (id == kStripTaller) {
+        // Expand and Collapse keep the page number, moved back if the new page size runs past the end.
+        strip.expanded = !strip.expanded;
+    } else {
+        return false;
+    }
+    layoutStrip(strip);
+    return true;
 }
 
 } // namespace app

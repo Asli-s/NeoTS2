@@ -728,7 +728,7 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
                 ts2::diag::warning("the neighborhood camera won't drift: the effects file has no usable nhoodcam effect");
             }
         }
-        b.panel = app::NeighborhoodUi::read(folder, user);
+        b.panel = app::NeighborhoodUi::read(folder, user, install);
         b.id = app::neighborhoodId(folder);
         b.gpu = renderer.prepare(b.scene);
         return b;
@@ -3823,6 +3823,9 @@ void Game::run() {
         cursors_.animate(static_cast<double>(now) / 1e9);
         cheatConsole_.tick(screen_, now / 1'000'000);
         tickGraphicsOptions(now / 1'000'000);
+        if (inNeighborhood_ && !inLot_) {
+            hoodUi_.tick();
+        }
         if (phoneBook_.isOpen()) {
             phoneBook_.list().tick(now / 1'000'000);
         }
@@ -3989,6 +3992,19 @@ void Game::handleEvent(const pf::Event& e) {
             return;
         }
         if (e.type == pf::Event::Type::MouseWheel && e.wheel != 0 && list->wheel(ux, uy, e.wheel < 0 ? -1 : 1)) {
+            return;
+        }
+    }
+    // The bins' scroll bars in the neighborhood view take the mouse while held.
+    if (inNeighborhood_ && !inLot_) {
+        float mx = 0, my = 0;
+        pf::mousePosition(mx, my);
+        const auto [ux, uy] = toUi(mx, my);
+        if (e.type == pf::Event::Type::MouseMotion && hoodUi_.mouseMove(ux, uy)) {
+            return;
+        }
+        if (((e.type == pf::Event::Type::MouseDown && e.button == pf::MouseButton::Left) || e.type == pf::Event::Type::MouseUp) &&
+            hoodUi_.mouseButton(ux, uy, e.type == pf::Event::Type::MouseDown)) {
             return;
         }
     }
