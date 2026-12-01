@@ -1,6 +1,7 @@
 #include "../../app/route_sources.hpp"
 #include "save_fields.hpp"
 #include "content/cameras.hpp"
+#include "content/downloads.hpp"
 #include "content/install.hpp"
 #include "content/lot.hpp"
 #include "content/neighborhood.hpp"
@@ -4691,7 +4692,7 @@ int main(int argc, char** argv) {
                      "  simrun <install-folder> --progress [--hood <folder>] [--json <file>]\n"
                      "  simrun <install-folder | file.package> --run <group> <instance> [args...] [--trace]\n"
                      "  simrun <install-folder | file.package> --guid <hex-guid> [...]\n"
-                     "  simrun <install-folder> --lot <lot.package> [ticks [--trace-tick <tick>] [--trace-object <id>] [--on-screen] [--pie <sim> [--pie-trace <object>]] [--queue <sim> <object> <choice> [--queue-at <tick>] [--queue-again <tick>] [--cancel <tick>]] [--queue-also <sim> <object> <choice> <tick>]... [--ground <x> <y> <level> [--ground-later <tick> <x> <y> <level>]] [--go-here <sim> <tick> <x> <y> <level>]... [--portals] [--seed <n>] [--motive <sim> <motive> <value>]... [--camera <x> <y>]]\n"
+                     "  simrun <install-folder> --lot <lot.package> [ticks [--trace-tick <tick>] [--trace-object <id>] [--on-screen] [--pie <sim> [--pie-trace <object>]] [--queue <sim> <object> <choice> [--queue-at <tick>] [--queue-again <tick>] [--cancel <tick>]] [--queue-also <sim> <object> <choice> <tick>]... [--ground <x> <y> <level> [--ground-later <tick> <x> <y> <level>]] [--go-here <sim> <tick> <x> <y> <level>]... [--portals] [--downloads <save folder>] [--seed <n>] [--motive <sim> <motive> <value>]... [--camera <x> <y>]]\n"
                      "  simrun <install-folder> --loco <clip>...\n"
                      "  simrun <install-folder> --wall-types <lot.package>\n"
                      "  simrun <install-folder> --wall-list <lot.package>\n"
@@ -4806,6 +4807,8 @@ int main(int argc, char** argv) {
                     i += 2;
                 } else if (std::string_view(argv[i]) == "--seed" && i + 1 < argc) {
                     seed = static_cast<std::uint32_t>(std::stoul(argv[++i]));
+                } else if (std::string_view(argv[i]) == "--downloads" && i + 1 < argc) {
+                    ts2::content::loadDownloads(std::filesystem::path(argv[++i]), {});
                 } else if (std::string_view(argv[i]) == "--portals") {
                     portals = true;
                 } else if (std::string_view(argv[i]) == "--save-compare" && i + 1 < argc) {

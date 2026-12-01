@@ -214,10 +214,11 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
         if (tree == 0) {
             continue;
         }
-        // The end comes as two events, one after the other.
+        // The end comes as two events, one after the other. Once the tree's stack object is deleted,
+        // the clip tells its tree nothing more, not even its end.
         for (const std::int16_t sent : {event, event == kBlendedOutEvent ? kEndEvent : std::int16_t{0}}) {
             object = world.find(id);
-            if (sent == 0 || object == nullptr) {
+            if (sent == 0 || object == nullptr || (stackObject != 0 && world.find(stackObject) == nullptr)) {
                 break;
             }
             const std::array<std::int16_t, 5> args{sent, stackObject, percent, 1, 0};

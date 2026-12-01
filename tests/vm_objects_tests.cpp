@@ -181,6 +181,25 @@ void aSimResetMovesASeatedSimOutOfItsSlot() {
     CHECK(chair.slots[0] == 0 && sim.data[2] == 0 && sim.tile && !(sim.tile->x == 3 && sim.tile->y == 4) && sim.data[1] == 3);
 }
 
+// A Sim reset leaves no object named as the current or running interaction's, so an id the
+// interaction's object had can't point at another object later.
+void aSimResetForgetsItsInteractionObject() {
+    SmallWorld w;
+    ts2::sim::SimObject& sim = *w.world.find(5);
+    MemoryCodeSource code;
+    ts2::sim::ObjectType type;
+    type.definition = sim.definition;
+    ts2::sim::SimRandom rng{1};
+    sim.personData[0x15] = 5;
+    sim.personData[0x50] = 596;
+    sim.personData[0x66] = 5;
+    sim.personData[0x67] = 596;
+    sim.personData[0x9D] = 0;
+    ts2::sim::resetSim(w.world, sim, type, code, rng);
+    CHECK(sim.personData[0x50] == 0 && sim.personData[0x66] == 0 && sim.personData[0x67] == 0);
+    CHECK(sim.personData[0x4B] == 0 && sim.personData[0x4E] == 0 && sim.personData[0x1A] == 0);
+}
+
 // A Sim who goes takes its head slot holder with it, and what the holder holds goes too. A Sim in
 // an NPC template's slot is taken out and reset instead.
 void removedObjectsTakeWhatTheirSlotsHold() {
@@ -4144,6 +4163,7 @@ std::vector<Test> vmObjectTests() {
         {"outside is region 0 in layer 0", outsideIsRegionZeroInLayerZero},
         {"Find Location For centres a Sim on its tile", findLocationForCentresASimOnItsTile},
         {"a Sim reset moves a seated Sim out of its slot", aSimResetMovesASeatedSimOutOfItsSlot},
+        {"a Sim reset forgets its interaction object", aSimResetForgetsItsInteractionObject},
         {"removed objects take what their slots hold", removedObjectsTakeWhatTheirSlotsHold},
         {"Find Location For starts in front of the reference", findLocationForStartsInFrontOfTheReference},
         {"Find Location For walks the reference's line", findLocationForWalksTheReferencesLine},
