@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ts2::scene {
@@ -306,6 +307,27 @@ std::optional<float> savedHeight(const content::Lot& lot, const content::LotObje
 
 // Wall masks by lowercase model name, from material names "<model>_<east>_<south>_<level>_<face>_wallmask".
 std::map<std::string, std::vector<WallMask>> wallMasks(const std::vector<std::string>& materialNames);
+
+// The faces a wall mask may cut, as its name gives them.
+inline constexpr std::array<std::string_view, 8> kWallMaskFaces{"n", "ne", "e", "se", "s", "sw", "w", "nw"};
+
+// The material name the game looks up for a door or window's wall mask, without "_txmt": its model,
+// then the tile's offset from the lead tile in the object's own frame, its storey above the lead's
+// and the face, as "<model>_1e_0_0_n_wallmask". A model named with its group ("##0x1c050000!...")
+// keeps it, so the mask is looked up in that group. Custom content has no name list to find these.
+std::string wallMaskName(const std::string& model, const WallMask& tile);
+
+// A lot's multi-tile objects' other parts by the id of their lead.
+std::map<std::uint32_t, std::vector<const content::LotObject*>> partsByLead(Assets& assets, const content::Lot& lot);
+
+// The tiles of an object standing at `place`, as offsets from it in its own frame (east, south,
+// storey): its own first, then those of its other `parts`.
+std::vector<WallMask> objectTiles(const content::Lot& lot, const content::LotObject& lead,
+                                  const std::vector<const content::LotObject*>& parts, const Transform& place);
+
+// A door or window's wall masks found by name, each of `tiles` tried with every face. Empty when its
+// model has none.
+std::vector<WallMask> wallMasksByName(Assets& assets, const std::string& model, const std::vector<WallMask>& tiles);
 
 // A wall face a door or window cuts. `left` is the wall graph's left side, which faces (dy, -dx).
 struct WallCut {

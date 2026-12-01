@@ -193,6 +193,14 @@ std::map<std::string, std::vector<WallMask>> wallMasks(const std::vector<std::st
     return masks;
 }
 
+std::string wallMaskName(const std::string& model, const WallMask& tile) {
+    auto offset = [](int n, char positive, char negative) {
+        return n == 0 ? std::string("0") : std::to_string(n < 0 ? -n : n) + (n < 0 ? negative : positive);
+    };
+    return model + "_" + offset(tile.east, 'e', 'w') + "_" + offset(tile.south, 's', 'n') + "_" + std::to_string(tile.level) + "_" +
+           tile.face + "_wallmask";
+}
+
 std::vector<WallCut> wallCuts(const std::vector<ThickWall>& walls, const std::vector<WallMask>& masks, const Transform& place, int level) {
     std::vector<WallCut> cuts;
     // Wall segment middles, doubled so they are whole numbers.

@@ -158,6 +158,50 @@ bool isExtraTile(Assets& assets, const content::LotObject& object) {
            object.state.data[lotscene::kLeadTileData] > 0 && object.state.data[lotscene::kLeadTileData] != static_cast<std::int32_t>(object.id);
 }
 
+std::map<std::uint32_t, std::vector<const content::LotObject*>> partsByLead(Assets& assets, const content::Lot& lot) {
+    std::map<std::uint32_t, std::vector<const content::LotObject*>> parts;
+    for (const auto& o : lot.objects) {
+        if (isExtraTile(assets, o)) {
+            parts[static_cast<std::uint32_t>(o.state.data[lotscene::kLeadTileData])].push_back(&o);
+        }
+    }
+    return parts;
+}
+
+std::vector<WallMask> objectTiles(const content::Lot& lot, const content::LotObject& lead,
+                                  const std::vector<const content::LotObject*>& parts, const Transform& place) {
+    std::vector<WallMask> tiles{{}};
+    const Transform toObject = place.rigidInverse();
+    const int leadLevel = content::gridLevel(lot, lead.state.header.value1);
+    for (const auto* part : parts) {
+        float at[3] = {part->state.header.location[1], part->state.header.location[0], 0};
+        toObject.apply(at, true);
+        // A part saved far off its lead (a broken file) names no tile of it.
+        if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || std::fabs(at[0]) > 64 || std::fabs(at[1]) > 64) {
+            continue;
+        }
+        // The object's front is +y, and a mask name counts tiles south as positive.
+        tiles.push_back({static_cast<int>(std::lround(at[0])), static_cast<int>(-std::lround(at[1])),
+                         content::gridLevel(lot, part->state.header.value1) - leadLevel, {}, {}});
+    }
+    return tiles;
+}
+
+std::vector<WallMask> wallMasksByName(Assets& assets, const std::string& model, const std::vector<WallMask>& tiles) {
+    constexpr std::uint32_t kTxmt = 0x49596978;
+    std::vector<WallMask> found;
+    for (auto tile : tiles) {
+        for (const auto face : kWallMaskFaces) {
+            tile.face = face;
+            tile.material = wallMaskName(model, tile);
+            if (assets.byName(kTxmt, tile.material + "_txmt")) {
+                found.push_back(tile);
+            }
+        }
+    }
+    return found;
+}
+
 bool surfaceOpen(const array3d::Array3D& surface, int level, float x, float y) {
     if (surface.elementSize != 4 || !(x >= 0) || !(y >= 0) || x >= static_cast<float>(surface.width) || y >= static_cast<float>(surface.height)) {
         return false;
@@ -725,13 +769,22 @@ void LotSceneBuilder::cutWalls() {
         return;
     }
     const auto masks = wallMasks(assets_.materialNames());
+    const auto parts = partsByLead(assets_, lot_);
     for (const auto& o : shown_) {
         const auto list = masks.find(lower(o.model));
+        std::vector<WallMask> named;
         if (list == masks.end()) {
-            tieToWalls(o);
-            continue;
+            // Custom content lists no material names, so its masks are found by name.
+            static const std::vector<const content::LotObject*> kNoParts;
+            const auto more = parts.find(o.object->id);
+            named = wallMasksByName(assets_, o.model, objectTiles(lot_, *o.object, more != parts.end() ? more->second : kNoParts, o.world));
+            if (named.empty()) {
+                tieToWalls(o);
+                continue;
+            }
         }
-        for (const auto& cut : wallCuts(walls_, list->second, o.world, content::gridLevel(lot_, o.object->state.header.value1))) {
+        for (const auto& cut : wallCuts(walls_, list != masks.end() ? list->second : named, o.world,
+                                        content::gridLevel(lot_, o.object->state.header.value1))) {
             ThickWall& w = walls_[cut.wall];
             (cut.left ? w.leftMask : w.rightMask) = cut.material;
             b_.scene().instances[o.instance].walls.push_back(wallBase_ + static_cast<int>(cut.wall));

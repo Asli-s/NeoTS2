@@ -1675,6 +1675,19 @@ void atticWallsReachTheRoofsUnderside() {
     CHECK(ceiling.at(5, 0, 6) == 7.5f);
 }
 
+// A custom window lists no material names, so its wall masks are looked up by the names the game
+// builds: model, tile offset, storey and face. They read back as the same masks, its group kept.
+void wallMaskNamesAreBuiltAsTheGameBuildsThem() {
+    const std::string model = "##0x1c050000!window-[meb-10.6.2021-a2b17]";
+    CHECK(ts2::scene::wallMaskName(model, {0, 0, 0, "n", {}}) == model + "_0_0_0_n_wallmask");
+    CHECK(ts2::scene::wallMaskName("Balkopat", {1, -1, 1, "s", {}}) == "Balkopat_1e_1n_1_s_wallmask");
+    CHECK(ts2::scene::wallMaskName("door", {-2, 1, 0, "nw", {}}) == "door_2w_1s_0_nw_wallmask");
+    const auto masks = ts2::scene::wallMasks({ts2::scene::wallMaskName("door", {-2, 1, 0, "nw", {}}) + "_txmt"});
+    const auto door = masks.find("door");
+    CHECK(door != masks.end() && door->second.size() == 1 && door->second[0].east == -2 && door->second[0].south == 1 &&
+          door->second[0].face == "nw");
+}
+
 // A gable wall on G001 lot 39 has its own top at 9.75 and the roof's underside rising from 9.58 to
 // 10.58 along it: its two pieces split where the underside passes 9.75, so neither sticks out past
 // the roof. Tops that stay on one side, or touch it, need no split.
@@ -4429,6 +4442,7 @@ std::vector<Test> sceneTests() {
         {"objects against a wall take its floor height", objectsAgainstAWallTakeItsFloorHeight},
         {"objects keep their saved height", objectsKeepTheirSavedHeight},
         {"gable walls split where the roof crosses their top", gableWallsSplitWhereTheRoofCrossesTheirTop},
+        {"wall mask names are built as the game builds them", wallMaskNamesAreBuiltAsTheGameBuildsThem},
         {"scene views show storeys, walls and roofs", sceneViewsShowStoreysWallsAndRoofs},
         {"floor undersides show from below with Toggle Ceiling", floorUndersidesShowFromBelowWithToggleCeiling},
         {"a saved cutout stays on its mesh group", savedCutoutStaysOnItsGroup},

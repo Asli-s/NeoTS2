@@ -1313,8 +1313,31 @@ void Game::recutWalls() {
         it = cutsOf_.erase(it);
         changed = true;
     }
+    std::optional<std::map<std::uint32_t, std::vector<const ts2::content::LotObject*>>> parts;
     for (const auto& placed : lot_.placedObjects) {
-        const auto masks = wallMasks_->find(ts2::scene::lower(placed.model));
+        auto masks = wallMasks_->find(ts2::scene::lower(placed.model));
+        // Custom content lists no material names, so its masks are found by name, once per model.
+        if (masks == wallMasks_->end() && placed.instance < lot_.instances.size() && lotContent_ &&
+            !noNamedMasks_.contains(ts2::scene::lower(placed.model))) {
+            const auto lead = std::find_if(lotContent_->objects.begin(), lotContent_->objects.end(),
+                                           [&](const auto& o) { return o.id == placed.object; });
+            if (lead != lotContent_->objects.end()) {
+                if (!parts) {
+                    parts = ts2::scene::partsByLead(*assets_.get(), *lotContent_);
+                }
+                static const std::vector<const ts2::content::LotObject*> kNoParts;
+                const auto more = parts->find(placed.object);
+                auto named = ts2::scene::wallMasksByName(
+                    *assets_.get(), placed.model,
+                    ts2::scene::objectTiles(*lotContent_, *lead, more != parts->end() ? more->second : kNoParts,
+                                            placed.lotFrame.rigidInverse() * lot_.instances[placed.instance].transform));
+                if (named.empty()) {
+                    noNamedMasks_.insert(ts2::scene::lower(placed.model));
+                } else {
+                    masks = wallMasks_->emplace(ts2::scene::lower(placed.model), std::move(named)).first;
+                }
+            }
+        }
         if (masks == wallMasks_->end() || placed.instance >= lot_.instances.size() || !instanceStands(placed.instance)) {
             continue;
         }

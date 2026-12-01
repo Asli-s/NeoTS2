@@ -1123,6 +1123,7 @@ private:
     // aside or while the hand holds it where it can't go), and the walls are drawn again.
     void recutWalls();
     std::optional<std::map<std::string, std::vector<ts2::scene::WallMask>>> wallMasks_;  // see recutWalls, by model
+    std::set<std::string> noNamedMasks_;  // models with no wall mask found by name either
     bool recutPending_ = false;  // recutWalls once the lot's scene shows the hand's change
     bool carriedLastFrame_ = false;  // the hand held something last frame
     // The wall faces each door and window cut at the last recutWalls, by object id: its instance,
