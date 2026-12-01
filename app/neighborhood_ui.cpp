@@ -77,8 +77,6 @@ constexpr std::uint32_t kSpecialtyButton = 0x0000f100, kSpecialtyBackground = 0x
                         kBeachSizes = 0x0000d500, kRegularLotsButton = 0x0000d600, kBeachLotsButton = 0x0000d700,
                         kFirstLotSize = 0x0000d001, kLotSizesEnd = 0x0000d015, kOccupiedLots = 0x0000c400,
                         kUnoccupiedLots = 0x0000c500, kLotStripHolder = 0x0000c300;
-// A lot package holds a family resource when the lot comes with its household.
-constexpr std::uint32_t kFamilyResource = 0x46414D49;
 // A lot's type in its lot info record (resource 0x6C589723), after its 64-byte name, version, width
 // and depth. In an ordinary neighborhood the bin leaves out dorms (2), types 3 and 4 (secret
 // societies), 6, 7 and 10.
@@ -772,7 +770,7 @@ std::optional<NeighborhoodUi::BinItem> readLotItem(const fs::path& file) {
         std::optional<ts2::simi::LotValue> parts;
         std::optional<std::uint32_t> familyId;
         for (const auto& e : package.entries()) {
-            if (e.key.type == kFamilyResource && !item.family) {
+            if (e.key.type == kFamilyType && !item.family) {
                 item.family = true;
                 item.funds = ts2::fami::parse(package.read(e)).funds;
                 familyId = e.key.instance;
@@ -958,7 +956,11 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
         // the place of the background's bottom edge it overlaps rather than showing it through.
         screen_.setCovers(popupPointer_, true);
         screen_.setVisible(popup_, false);
+        popupBio_.attach(screen_, screen_.find(screen_.find(popup_, kOccupiedLayout), kOccupiedBio), kPopupTextCharacters);
+        popupDescription_.attach(screen_, screen_.find(screen_.find(popup_, kCommunityPopupLayout), kCommunityDescription),
+                                 kPopupTextCharacters);
     }
+    popupBox_ = nullptr;
     popupShown_ = false;
     popupOpacity_ = 0;
     popupStrip_ = pendingStrip_ = nullptr;
@@ -1044,6 +1046,7 @@ void NeighborhoodUi::close() {
         screen_.remove(w);
     }
     popup_ = popupPointer_ = -1;
+    popupBox_ = nullptr;
     popupStrip_ = pendingStrip_ = nullptr;
     pendingTile_ = -1;
     popupShown_ = false;
@@ -1498,14 +1501,14 @@ void NeighborhoodUi::openStrip(Strip& strip, int holder, std::vector<BinItem> it
     strip = {};
     strip.rows = {screen_.find(holder, kStripRow), screen_.find(holder, kTallStrip)};
     // Each picture is scaled to the tile picture window's shape and cut to it once, so the corners
-    // stay inside the tile's frame.
+    // stay inside the tile's frame. A lot keeps its whole picture too, for its description popup.
     const auto tileShape = data_.image(kTileShapeGroup, kTileShape);
-    if (tileShape && tileShape->width > 0) {
-        for (auto& item : items) {
-            if (item.picture.width > 0) {
-                item.full = std::move(item.picture);
-                item.picture = ts2::content::masked(ts2::content::scaled(item.full, tileShape->width, tileShape->height), *tileShape);
-            }
+    for (auto& item : items) {
+        if (lots) {
+            item.full = item.picture;
+        }
+        if (tileShape && tileShape->width > 0 && item.picture.width > 0) {
+            item.picture = ts2::content::masked(ts2::content::scaled(item.picture, tileShape->width, tileShape->height), *tileShape);
         }
     }
     strip.items = std::move(items);
@@ -1545,6 +1548,9 @@ void NeighborhoodUi::openStrip(Strip& strip, int holder, std::vector<BinItem> it
 }
 
 void NeighborhoodUi::layoutStrip(Strip& strip) {
+    if (pendingStrip_ == &strip) {
+        pendingTile_ = -1;  // its tiles are made again, so the handle could name another one
+    }
     for (const int tile : strip.tiles) {
         screen_.remove(tile);
     }
@@ -1558,7 +1564,7 @@ void NeighborhoodUi::layoutStrip(Strip& strip) {
         const int count = static_cast<int>(strip.items.size());
         const RowShape& one = strip.shapes[0];
         const int fit = std::max(kMinTiles, (width_ - kScreenRightGap - left - (one.width - one.areaWidth - kTileMargin)) / kTileStep);
-        if (count <= std::min(fit, std::max(count, kMinTiles))) {
+        if (count <= fit) {
             strip.expanded = false;
         }
     }
@@ -1568,7 +1574,6 @@ void NeighborhoodUi::layoutStrip(Strip& strip) {
     }
     screen_.setVisible(strip.rows[strip.expanded ? 0 : 1], false);
     screen_.setVisible(row, true);
-    // The two-row strip's parts are the one-row strip's ids moved up by 0x1000.
     const auto part = [&](std::uint32_t id) { return screen_.find(row, strip.expanded ? id + kTallStripStep : id); };
     // A page holds as many columns as the items need, at least 4, at most what fits before the
     // screen's right edge, filled in whole rows.
@@ -1578,7 +1583,6 @@ void NeighborhoodUi::layoutStrip(Strip& strip) {
     }
     const int rows = strip.expanded ? kExpandedRows : 1;
     const RowShape& shape = strip.shapes[strip.expanded ? 1 : 0];
-    // The row is as much wider than its script as its tiles are wider than the script's tile area.
     const int frame = shape.width - shape.areaWidth - kTileMargin;
     const int fit = std::max(kMinTiles, (width_ - kScreenRightGap - rowLeft - frame) / kTileStep);
     const int count = static_cast<int>(strip.items.size());
@@ -1771,8 +1775,10 @@ void NeighborhoodUi::fillPopup(const BinItem& item) {
     }
     // A household's bio and a community lot's description are text boxes that can be scrolled and
     // typed in. What is typed isn't kept yet, as saving the lot catalog is not ported.
-    popupBox_.unfocus(screen_);
-    popupBoxShown_ = false;
+    if (popupBox_ != nullptr) {
+        popupBox_->unfocus(screen_);
+        popupBox_ = nullptr;
+    }
     const int layout = screen_.find(popup_, layoutId);
     // The size leaves out the road: a step off the width for a road along its left or right (sides 1
     // and 4), off the depth for one along its front (side 2).
@@ -1802,17 +1808,15 @@ void NeighborhoodUi::fillPopup(const BinItem& item) {
         set(kOccupiedLot, item.name);
         set(kOccupiedPrice, ts2::content::moneyText(value + item.funds));
         set(kOccupiedSize, size);
-        popupBox_.attach(screen_, screen_.find(layout, kOccupiedBio), kPopupTextCharacters);
-        popupBox_.setText(screen_, item.familyBio);
-        popupBoxShown_ = true;
+        popupBox_ = &popupBio_;
+        popupBox_->setText(screen_, item.familyBio);
     } else if (layoutId == kCommunityPopupLayout) {
         // A community lot shows no price.
         screen_.setVisible(screen_.find(layout, kCommunityPrice), false);
         set(kCommunityLot, item.name);
         set(kCommunitySize, size);
-        popupBox_.attach(screen_, screen_.find(layout, kCommunityDescription), kPopupTextCharacters);
-        popupBox_.setText(screen_, item.description);
-        popupBoxShown_ = true;
+        popupBox_ = &popupDescription_;
+        popupBox_->setText(screen_, item.description);
         picture(kCommunityPicture);
     } else if (layoutId == kSecretLayout) {
         set(kSecretLot, item.name);
@@ -1872,8 +1876,8 @@ void NeighborhoodUi::showPopup(bool show) {
         return;
     }
     popupShown_ = show;
-    if (!show) {
-        popupBox_.unfocus(screen_);
+    if (!show && popupBox_ != nullptr) {
+        popupBox_->unfocus(screen_);
     }
     if (show) {
         screen_.setVisible(popup_, true);
@@ -1900,16 +1904,13 @@ void NeighborhoodUi::tickPopup(std::uint64_t ms) {
         }
     }
     if (popupShown_ && popupStrip_ != nullptr) {
-        // The game sizes the strip's holder to the row shown and hides the popup when the mouse
-        // leaves it.
-        // The mouse over the popup itself keeps it too.
+        // The popup hides when the mouse leaves both the row shown and the popup.
         const int row = popupStrip_->rows[popupStrip_->expanded ? 1 : 0];
         if (!shownOnScreen(screen_, row) ||
             (!inside(screenRect(screen_, row), mouseX_, mouseY_) && !inside(screenRect(screen_, popup_), mouseX_, mouseY_))) {
             showPopup(false);
         }
     }
-    // The fade moves by the time since the last frame.
     const float step = ms > fadeTick_ ? static_cast<float>(ms - fadeTick_) / kPopupFadeMs : 0.0f;
     fadeTick_ = ms;
     const float target = popupShown_ ? 1.0f : 0.0f;

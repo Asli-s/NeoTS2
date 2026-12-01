@@ -57,7 +57,7 @@ public:
     // An item a bin's strip shows: its picture and, for a lot, what its tile and description show.
     struct BinItem {
         ts2::tga::Pixels picture;   // in a strip, cut to the tile's shape
-        ts2::tga::Pixels full;      // in a strip, the picture as read, for the description popup
+        ts2::tga::Pixels full;      // in a lot strip, the picture as read, for the description popup
         std::uint16_t product = 0;  // the pack it came with, numbered in the game's product order
         bool family = false;        // a lot that comes with its household
         std::int32_t funds = 0;     // that household's funds
@@ -143,7 +143,7 @@ public:
     DescriptionBox* cardBio() { return cardLot_ != 0 && bioShown_ ? &bio_ : nullptr; }
     // The text box that takes the mouse and keyboard now: the lot card's bio, else the description
     // or bio of the lot description popup shown.
-    DescriptionBox* textBox() { return cardBio() ? cardBio() : popupShown_ && popupBoxShown_ ? &popupBox_ : nullptr; }
+    DescriptionBox* textBox() { return cardBio() ? cardBio() : popupShown_ ? popupBox_ : nullptr; }
 
     // Shows the tag of the lot under the mouse (0: none) over the lot's centre, at (x, y) on screen.
     void showTag(std::uint32_t lot, int x, int y);
@@ -164,8 +164,6 @@ public:
     void tick();
 
 private:
-    // A bin's strip of tiles: one row (window 0x1000) or, expanded, two (window 0x2000), a page at a
-    // time. Its pictures are already cut to the tile's shape.
     // A strip row's parts as its script places them, for a row of the script's width: how far the
     // buttons that keep to the right edge sit from it, the scroll bar's ends, where the stretched
     // middle starts and how wide the right cap is.
@@ -175,6 +173,8 @@ private:
         int middleLeft = 0, rightCapWidth = 0, barLeft = 0, barGap = 0;
         int nextFromRight = 0, tallerFromRight = 0, cornerFromRight = 0;
     };
+    // A bin's strip of tiles: one row (window 0x1000) or, expanded, two (window 0x2000), a page at a
+    // time.
     struct Strip {
         std::array<int, 2> rows{-1, -1};  // the one-row and two-row strips
         std::array<RowShape, 2> shapes;
@@ -202,7 +202,7 @@ private:
     bool stripClicked(Strip& strip, int window);
     // Turns the strip to the page its scroll bar shows.
     void followBar(Strip& strip);
-    // The lot description popup a lot tile's click opens (see NeighborhoodUi.cpp).
+    // The lot description popup a lot tile's click opens.
     bool popupClicked(int window);
     void fillPopup(const BinItem& item);
     void placePopup(const Strip& strip);
@@ -264,8 +264,8 @@ private:
     std::map<std::uint32_t, LotCard> cards_;
     std::uint32_t cardLot_ = 0;
     DescriptionBox bio_;
-    DescriptionBox popupBox_;  // the lot description popup's description or household bio
-    bool popupBoxShown_ = false;
+    DescriptionBox popupBio_, popupDescription_;  // the lot description popup's household bio and community description
+    DescriptionBox* popupBox_ = nullptr;  // the one of them the popup shows, if any
     bool bioShown_ = false;
     int apartmentRow_ = 0;  // the apartment card's chosen row, 0 for none
 };
