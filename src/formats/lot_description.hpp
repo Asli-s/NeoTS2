@@ -106,6 +106,11 @@ struct LotDescriptionRecord {
 // writes as 0 that is not.
 std::optional<LotDescriptionRecord> readLotDescriptionRecord(std::span<const std::uint8_t> data);
 
+// Reads a version 0x0E description with a version 8 lot info block (the Free Time neighborhood
+// template's) as the game upgrades one: the fields the later versions add are zero or empty. Empty
+// for any other version, as readLotDescriptionRecord.
+std::optional<LotDescriptionRecord> readOlderLotDescriptionRecord(std::span<const std::uint8_t> data);
+
 // Throws std::runtime_error for a list or text too long to write.
 std::vector<std::uint8_t> writeLotDescriptionRecord(const LotDescriptionRecord& record);
 

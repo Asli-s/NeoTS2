@@ -39,6 +39,7 @@
 #include "sim/newborn_file.hpp"
 #include "sim/newborn_save.hpp"
 #include "sim/lot_bulldoze.hpp"
+#include "sim/sub_neighborhood.hpp"
 #include "scene/sims.hpp"
 #include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
@@ -3295,6 +3296,86 @@ int checkNewCharacter(ResourceIndex& index, const char* gameFile) {
     return differ == 0 ? 0 : 1;
 }
 
+// Makes a sub-neighborhood from `templatePath` and compares every resource with the one the game
+// made (`gamePath`). Its place comes from the game's own file and the neighborhood it joined
+// (`mainPath`): the neighborhood's id, number and newest pack, and the installed packs record.
+// The type attributes it fills are those of every template in `templates`.
+int checkSubNeighborhood(const char* mainPath, const char* gamePath, const char* templatePath, std::span<char*> templates) {
+    const auto readFile = [](const char* path) {
+        std::ifstream in(std::filesystem::path(path), std::ios::binary);
+        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const auto bodyOf = [](const ts2::dbpf::StoredResource& r) { return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes; };
+    const auto resourceOf = [&](const ts2::dbpf::PackageImage& image, std::uint32_t type) -> std::vector<std::uint8_t> {
+        for (const auto& r : image.resources) {
+            if (r.key.type == type) {
+                return bodyOf(r);
+            }
+        }
+        return {};
+    };
+    const ts2::dbpf::PackageImage game = ts2::dbpf::readImage(readFile(gamePath));
+    const ts2::dbpf::PackageImage joined = ts2::dbpf::readImage(readFile(mainPath));
+    const auto info = ts2::lotrecords::readNeighborhoodInfo(resourceOf(game, ts2::lotrecords::kNeighborhoodInfoType));
+    if (!info) {
+        std::fprintf(stderr, "the game's sub-neighborhood has no info record\n");
+        return 1;
+    }
+    ts2::sim::SubNeighborhoodPlace place;
+    place.mainId = info->id;
+    place.number = info->value1;
+    place.newestPack = info->products;
+    place.installedPacks = resourceOf(joined, 0xEBFEE342);
+    for (const char* path : templates) {
+        const auto lists = ts2::lotrecords::readKeyedLists(resourceOf(ts2::dbpf::readImage(readFile(path)), ts2::lotrecords::kKeyedListsType));
+        for (const auto& [type, values] : lists ? lists->lists : decltype(lists->lists){}) {
+            place.typeAttributes[type] = static_cast<std::uint16_t>(values.size());
+        }
+    }
+    const ts2::dbpf::PackageImage tmpl = ts2::dbpf::readImage(readFile(templatePath));
+    // The lots' new ids, by where each lot lies in the game's sub-neighborhood.
+    const auto lotPlaces = [&](const ts2::dbpf::PackageImage& image) {
+        std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> out;
+        for (const auto& r : image.resources) {
+            if (r.key.type == ts2::nhood::kLotDescriptionType) {
+                const auto lot = ts2::nhood::parseLotDescription(bodyOf(r));
+                out[{lot.x, lot.y}] = static_cast<std::int32_t>(lot.id);
+            }
+        }
+        return out;
+    };
+    const auto theirLots = lotPlaces(game);
+    for (const auto& [at, id] : lotPlaces(tmpl)) {
+        if (const auto it = theirLots.find(at); it != theirLots.end()) {
+            place.lotIds[id] = it->second;
+        }
+    }
+    ts2::dbpf::PackageImage made = ts2::sim::makeSubNeighborhood(tmpl, place);
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::vector<std::uint8_t>> theirs;
+    for (const auto& r : game.resources) {
+        theirs[{r.key.type, r.key.group, r.key.instance}] = bodyOf(r);
+    }
+    int same = 0, differ = 0;
+    for (const auto& r : made.resources) {
+        const auto it = theirs.find({r.key.type, r.key.group, r.key.instance});
+        if (it == theirs.end() || it->second != bodyOf(r)) {
+            std::printf("differs: %08X %08X %08X\n", r.key.type, r.key.group, r.key.instance);
+            ++differ;
+        } else {
+            ++same;
+        }
+        if (it != theirs.end()) {
+            theirs.erase(it);
+        }
+    }
+    for (const auto& [key, bytes] : theirs) {
+        std::printf("only in the game's: %08X %08X %08X\n", std::get<0>(key), std::get<1>(key), std::get<2>(key));
+        ++differ;
+    }
+    std::printf("%s: %d resources the same, %d differ\n", gamePath, same, differ);
+    return differ == 0 ? 0 : 1;
+}
+
 // Bulldozes `lot` out of a neighborhood package and compares every resource with the package the
 // game left after bulldozing it. The saved camera is left out, as the view moves while playing, and
 // so is the compression directory, which only lists how the rest are stored.
@@ -4945,6 +5026,10 @@ int main(int argc, char** argv) {
         }
         if (mode == "--check-baby-look" && argc >= 4) {
             return checkBabyLook(argv[1], argv[3]);
+        }
+        if (mode == "--check-sub-neighborhood" && argc >= 6) {
+            // simrun <install> --check-sub-neighborhood <joined neighborhood package> <the game's sub-neighborhood> <template> [<every template>...]
+            return checkSubNeighborhood(argv[3], argv[4], argv[5], std::span<char*>(argv + 5, argv + argc));
         }
         if (mode == "--check-bulldoze" && argc >= 6) {
             // simrun <install> --check-bulldoze <neighborhood package before> <the game's after> <lot id>

@@ -37,6 +37,7 @@ Neighborhood parse(std::span<const std::uint8_t> data);
 
 constexpr std::uint32_t kType = 0x4E474248;
 constexpr std::uint32_t kWrittenVersion = 0xCB;
+constexpr std::uint32_t kSameLayoutVersion = 0xC2;  // an older version readRecord also reads
 constexpr std::uint32_t kInventoryVersion = 0xBE;
 
 // Every byte of a version 0xCB neighborhood record, as the game writes it, to be written back: the
@@ -55,8 +56,8 @@ struct Record {
     std::uint32_t value3 = 0;  // not known yet
 };
 
-// Empty for another type or version, an inventory of another version, a key outside 16 bits, or
-// bytes cut short or left over.
+// Reads versions 0xCB and kSameLayoutVersion. Empty for another type or version, an inventory of
+// another version, a key outside 16 bits, or bytes cut short or left over. writeRecord writes 0xCB.
 std::optional<Record> readRecord(std::span<const std::uint8_t> data);
 
 // Throws std::runtime_error for a list or text too long to write.

@@ -424,7 +424,7 @@ std::vector<std::uint8_t> writeDnaIndex(const std::vector<std::uint32_t>& instan
 
 namespace {
 constexpr std::uint32_t kShortRecordVersion = 0xCB;
-constexpr std::uint32_t kKeyedListsVersion = 0x55;
+constexpr std::uint32_t kKeyedListsVersion = 0x55, kKeyedListsOldVersion = 0x54;
 } // namespace
 
 std::optional<std::uint16_t> readShortRecord(std::span<const std::uint8_t> data) {
@@ -450,7 +450,10 @@ std::vector<std::uint8_t> writeShortRecord(std::uint16_t value) {
 std::optional<KeyedLists> readKeyedLists(std::span<const std::uint8_t> data) {
     return attempt(data, [](Reader& r) {
         r.expect(kKeyedListsType);
-        r.expect(kKeyedListsVersion);
+        // Version 0x54 (older neighborhood templates) is laid out the same.
+        if (const Word version = r.word(); version != kKeyedListsVersion && version != kKeyedListsOldVersion) {
+            throw std::runtime_error("lot records: another version");
+        }
         r.expect(0);
         KeyedLists k;
         for (std::size_t n = r.count(8); n > 0; --n) {
@@ -480,13 +483,17 @@ std::vector<std::uint8_t> writeKeyedLists(const KeyedLists& lists) {
 }
 
 namespace {
-constexpr std::uint32_t kNeighborhoodInfoVersion = 10;
+constexpr std::uint32_t kNeighborhoodInfoVersion = 10, kNeighborhoodInfoOldVersion = 9;
 } // namespace
 
 std::optional<NeighborhoodInfo> readNeighborhoodInfo(std::span<const std::uint8_t> data) {
     try {
         Reader r(data, Reader::NoName{});
-        r.expect(kNeighborhoodInfoVersion);
+        // Version 9 (older neighborhood templates) lacks the four bytes at the end.
+        const Word version = r.word();
+        if (version != kNeighborhoodInfoVersion && version != kNeighborhoodInfoOldVersion) {
+            return std::nullopt;
+        }
         NeighborhoodInfo n;
         n.id = r.fullText();
         n.value1 = r.i32();
@@ -496,8 +503,10 @@ std::optional<NeighborhoodInfo> readNeighborhoodInfo(std::span<const std::uint8_
         n.products = r.word();
         n.value4 = r.word();
         n.value5 = r.word();
-        for (std::uint8_t& b : n.bytes) {
-            b = r.u8();
+        if (version == kNeighborhoodInfoVersion) {
+            for (std::uint8_t& b : n.bytes) {
+                b = r.u8();
+            }
         }
         r.end();
         return n;

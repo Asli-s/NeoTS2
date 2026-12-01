@@ -353,6 +353,7 @@ add_library(ts2sim
     src/sim/hood_save.cpp
     src/sim/hood_save_neighbors.cpp
     src/sim/lot_bulldoze.cpp
+    src/sim/sub_neighborhood.cpp
     src/sim/game_wide_save.cpp
     src/sim/family_picture.cpp
     src/sim/relationship_table.cpp

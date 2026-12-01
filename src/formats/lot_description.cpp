@@ -309,6 +309,51 @@ std::optional<LotDescriptionRecord> readLotDescriptionRecord(std::span<const std
     }
 }
 
+std::optional<LotDescriptionRecord> readOlderLotDescriptionRecord(std::span<const std::uint8_t> data) {
+    constexpr std::uint16_t kOlderVersion = 0x0E, kOlderInfoVersion = 8;
+    // A version 8 info block ends with a float and a number. The 14 bytes version 11 adds after them
+    // (an apartment count, two rents, a number and a byte) stay zero.
+    constexpr std::size_t kOlderRestBytes = 8;
+    try {
+        BinaryReader r(data);
+        LotDescriptionRecord out;
+        if (r.u16() != kOlderVersion || r.u16() != kOlderInfoVersion) {
+            return std::nullopt;
+        }
+        LotInfoRecord& own = out.own;
+        own.width = r.u32();
+        own.depth = r.u32();
+        own.type = r.u8();
+        own.roadSides = r.u8();
+        own.ownFacing = r.u8();
+        own.flags = r.u32();
+        if (!readText(r, own.name, Lengths::Full) || !readText(r, own.description, Lengths::Full)) {
+            return std::nullopt;
+        }
+        own.values.resize(r.u32Count(4));
+        for (std::uint32_t& v : own.values) {
+            v = r.u32();
+        }
+        const auto rest = r.bytes(kOlderRestBytes);
+        std::copy(rest.begin(), rest.end(), own.rest.begin());
+        out.x = r.u32();
+        out.y = r.u32();
+        out.elevation = r.u32();
+        out.id = r.i32();
+        out.facing = r.u8();
+        if (!readText(r, out.texture, Lengths::Full) || r.u8() != 0) {
+            return std::nullopt;
+        }
+        out.owner = r.i32();
+        if (r.remaining() != 0) {
+            return std::nullopt;
+        }
+        return out;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 std::vector<std::uint8_t> writeLotDescriptionRecord(const LotDescriptionRecord& record) {
     std::vector<std::uint8_t> out;
     putU16(out, kLotDescriptionWrittenVersion);

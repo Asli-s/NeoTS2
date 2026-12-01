@@ -113,7 +113,7 @@ std::optional<Inventory> readStoredInventory(BinaryReader& r, std::uint32_t vers
     return inv;
 }
 
-bool readKeyed(BinaryReader& r, std::vector<std::pair<std::int16_t, Inventory>>& out) {
+bool readKeyed(BinaryReader& r, std::vector<std::pair<std::int16_t, Inventory>>& out, std::uint32_t version = kWrittenVersion) {
     // An entry takes at least 16 bytes: its key, then an empty inventory.
     for (std::size_t n = r.u32Count(16); n > 0; --n) {
         const std::int32_t key = r.i32();
@@ -121,7 +121,7 @@ bool readKeyed(BinaryReader& r, std::vector<std::pair<std::int16_t, Inventory>>&
         if (key != static_cast<std::int16_t>(key)) {
             return false;
         }
-        auto inv = readStoredInventory(r);
+        auto inv = readStoredInventory(r, version);
         if (!inv) {
             return false;
         }
@@ -153,7 +153,13 @@ void writeKeyed(BinaryWriter& w, const std::vector<std::pair<std::int16_t, Inven
 std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
     try {
         BinaryReader r(data);
-        if (r.u32() != kType || r.u32() != kWrittenVersion) {
+        if (r.u32() != kType) {
+            return std::nullopt;
+        }
+        // A version 0xC2 record (the Pets neighborhood template's) is laid out as a 0xCB one, its
+        // tokens as that version saves them.
+        const std::uint32_t version = r.u32();
+        if (version != kWrittenVersion && version != kSameLayoutVersion) {
             return std::nullopt;
         }
         Record record;
@@ -165,8 +171,8 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
         for (std::int16_t& v : record.values) {
             v = r.i16();
         }
-        auto global = readStoredInventory(r);
-        if (!global || !readKeyed(r, record.lots) || !readKeyed(r, record.families) || !readKeyed(r, record.neighbors)) {
+        auto global = readStoredInventory(r, version);
+        if (!global || !readKeyed(r, record.lots, version) || !readKeyed(r, record.families, version) || !readKeyed(r, record.neighbors, version)) {
             return std::nullopt;
         }
         record.global = std::move(*global);
