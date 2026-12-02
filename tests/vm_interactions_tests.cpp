@@ -2254,6 +2254,55 @@ void pieMenuOffersWhatChecksAllow() {
     CHECK(ts2::sim::pieMenu(vm, code, sim, chair).choices.empty());
 }
 
+// A stereo whose table leaves out the custom stations' line offers it all the same once the player has
+// stations, from the trees every stereo's group has; without stations, or with the line already in the
+// table, it adds nothing.
+void pieMenuAddsTheCustomStationLine() {
+    MemoryCodeSource code;
+    auto plain = typed(0x23000001);
+    plain.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    auto listed = typed(0x23000002);
+    listed.fields[ts2::objd::field::kInteractionTableId] = 0x81;
+    ts2::ttab::InteractionTable table;
+    table.interactions.resize(1);
+    table.interactions[0].action = 0x1000;
+    table.interactions[0].flags = 0x40;
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    std::vector<std::string> texts(24);
+    texts[0] = "Turn On";
+    texts[23] = "Custom Station Switch To";
+    code.addInteractionStrings(kObjectGroup, 0x80, texts);
+    ts2::ttab::InteractionTable ours = table;
+    ours.interactions.push_back({.action = 0x205A, .test = 0x205B, .flags = 0x40});
+    code.addInteractionTable(kObjectGroup, 0x81, ours);
+    code.addInteractionStrings(kObjectGroup, 0x81, {"Turn On"});
+    // The stereo group's custom stations trees: the check passes, the action has nothing to do.
+    code.add(kSemiGroup, 0x205B, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 1, T, E)}));
+    code.add(kSemiGroup, 0x205A, bhav({}));
+
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& stereo = world.create(kObjectGroup, plain);
+    auto& mine = world.create(kObjectGroup, listed);
+    sim.personData[0x3A] = 30;
+    Vm vm(code, {}, &world);
+    const auto menuOf = [&](ts2::sim::SimObject& object) {
+        return ts2::sim::pieMenu(vm, code, sim, object);
+    };
+    // No stations, or none listed: only the table's own line.
+    CHECK(menuOf(stereo).choices.size() == 1);
+    world.setCustomStationNames([] { return std::vector<std::string>{}; });
+    CHECK(menuOf(stereo).choices.size() == 1);
+    world.setCustomStationNames([] { return std::vector<std::string>{"Mine"}; });
+    const auto menu = menuOf(stereo);
+    CHECK(menu.choices.size() == 2);
+    if (menu.choices.size() == 2) {
+        CHECK(menu.choices[1].interaction == 23 && menu.choices[1].name == "Custom Station Switch To");
+    }
+    // The table that has the line keeps just its own.
+    CHECK(menuOf(mine).choices.size() == 2);
+}
+
 // The cheat window's commands as the game's cheat system runs them: names without case, boolProp with
 // true, on, false or off, help listing the commands not hidden, and "Unknown command" for any other.
 void cheatWindowRunsTheGamesCommands() {
@@ -3217,6 +3266,7 @@ std::vector<Test> vmInteractionTests() {
         {"Run Functional Tree puts the object in use", runFunctionalTreePutsTheObjectInUse},
         {"Add/Change the Action String sets text and icon", actionStringSetsTextAndIcon},
         {"pie menu offers what checks allow", pieMenuOffersWhatChecksAllow},
+{"pie menu adds the custom station line", pieMenuAddsTheCustomStationLine},
         {"cheat window runs the game's commands", cheatWindowRunsTheGamesCommands},
         {"lot cheats set every Sim's motives and fields, and the hour", lotCheatsSetEverySim},
         {"debug lines start from Shift-clicked objects", debugLinesStartFromShiftClickedObjects},
