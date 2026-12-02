@@ -773,6 +773,10 @@ std::vector<std::string> System::customStationNames() const {
     for (const CustomStation& station : impl_->customStations) {
         names.push_back(station.name);
     }
+    // The player's Music folders are stations too, and the stereo's script offers a line for each name.
+    for (const std::string& folder : impl_->bank.folderStations()) {
+        names.push_back(folder);
+    }
     return names;
 }
 

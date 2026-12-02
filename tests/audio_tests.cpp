@@ -418,6 +418,8 @@ void aFolderOfMp3sIsAStationOfItsFiles() {
     CHECK(found && found->instance == songs[0].instance);
     CHECK(bank.readSample(songs[0]).size() == 1);
     CHECK(bank.categories().size() == 1 && bank.categories()[0].first == "Road Trip");
+    // The folder is a custom station too, so the stereo's menu offers a line for it.
+    CHECK(bank.folderStations().size() == 1 && bank.folderStations()[0] == "Road Trip");
     CHECK(bank.songs("Empty").empty());
     fs::remove_all(root);
 }

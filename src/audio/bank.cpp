@@ -285,6 +285,7 @@ void Bank::addFolderSongs(const fs::path& root) {
         const std::string lowered = lower(station);
         if (!files.empty() && std::none_of(categories_.begin(), categories_.end(), [&](const Category& c) { return lower(c.first) == lowered; })) {
             categories_.emplace_back(station, std::vector<std::string>{station});
+            folderStations_.push_back(station);
         }
     }
 }

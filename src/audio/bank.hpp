@@ -76,6 +76,9 @@ public:
     // Each folder of `root` that holds .mp3 files is a station of that name, and its files are the songs,
     // titled by the file name. Call once the packages are loaded.
     void addFolderSongs(const std::filesystem::path& root);
+    // The stations the player's own Music folders make, in the order they were read, without the
+    // categories the installed packs list.
+    [[nodiscard]] const std::vector<std::string>& folderStations() const { return folderStations_; }
     // The id a song is known by in titles and settings files, 0 for a key that is not a song.
     [[nodiscard]] std::uint32_t songId(SampleKey song) const;
     // The title of a song in a language (the default language's when there is none), empty when unknown.
@@ -110,6 +113,7 @@ private:
     SongTitles titles_;
     std::unordered_map<std::uint64_t, std::filesystem::path> files_;  // the player's songs, by their own key
     std::unordered_map<std::uint32_t, std::string> fileTitles_;       // and their titles, by song id
+    std::vector<std::string> folderStations_;                        // the player's stations from Music folders
     std::vector<Category> categories_;
     std::unordered_map<std::uint64_t, std::uint32_t> eventMasks_;
     AliasMap aliases_;
