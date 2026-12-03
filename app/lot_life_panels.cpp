@@ -524,11 +524,24 @@ void LotLife::inventoryCommit() {
         if (object == nullptr || object->removed || (token && (token->flags & kDeleted) != 0)) {
             continue;
         }
+        // An archive not saved yet keeps the objects themselves, so they are put away again.
+        const auto* pending = token ? sim_->world().findPendingArchive(token->value2, made.neighbor) : nullptr;
+        if (pending != nullptr) {
+            for (const auto& kept : pending->objects) {
+                for (const std::int16_t id : kept.parts) {
+                    if (auto* part = sim_->world().find(id)) {
+                        sim_->world().keepSold(*part);
+                    }
+                }
+            }
+            continue;
+        }
         // The game runs the object's "CT - Handle Delete For Personal Inventory" instead, when it has
         // one, which isn't done yet.
         handDrop(made.object);
     }
-    // The marked tokens leave, and the archives they name are deleted from the Sim's character file.
+    // The marked tokens leave, and the next save deletes the archives they name from the Sim's
+    // character file.
     for (const std::int16_t owner : owners) {
         if (auto* inventory = sim_->world().inventory(ts2::sim::InventoryKind::Neighbor, owner)) {
             std::erase_if(inventory->singular, [&](const auto& t) {
@@ -537,6 +550,7 @@ void LotLife::inventoryCommit() {
                 }
                 if (t->value2 != 0) {
                     sim_->world().deleteArchive(t->value2, owner);
+                    sim_->world().takePendingArchive(t->value2, owner);
                 }
                 return true;
             });

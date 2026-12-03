@@ -177,6 +177,11 @@ void saveQueue(xobj::PersonState& state, const SimObject& sim, SaveCounters& cou
 // target, line or tree, no picture, flags 16, and an id of its own that is also its link.
 xobj::SavedInteraction blankInteraction(std::uint16_t id);
 
+// The scene record of an object the lot was loaded with, as the save writes it from `loaded`, the
+// record it was loaded with: its model as a script last set it, a Sim's place and drawn pose, an
+// object's drawn joints and morphs, and where an object moved since stands now.
+cobject::Record currentScene(SaveState& save, cobject::Record loaded, const SimObject& object, const cobject::Animation* anyAnimation);
+
 // The object's scene record as the game saves it from a running lot: the clips and overlays it is
 // playing, each carrying how far into it the object has got. An animation it has stopped playing is
 // left empty, as the game leaves one it does not keep, and what it is attached to stays as it was.
@@ -184,11 +189,6 @@ xobj::SavedInteraction blankInteraction(std::uint16_t id);
 // another object of the lot, and without one it keeps what it was loaded with.
 // With `handles`, each clip gets its handle from them and a record with an animatable part saves
 // their two counters.
-// The scene record of an object the lot was loaded with, as the save writes it from `loaded`, the
-// record it was loaded with: its model as a script last set it, a Sim's place and drawn pose, an
-// object's drawn joints and morphs, and where an object moved since stands now.
-cobject::Record currentScene(SaveState& save, cobject::Record loaded, const SimObject& object, const cobject::Animation* anyAnimation);
-
 cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& object, const World& world, double nowMs,
                             const cobject::Animation* otherwise, ClipHandles* handles = nullptr);
 

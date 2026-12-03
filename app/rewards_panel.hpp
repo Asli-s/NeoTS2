@@ -80,7 +80,7 @@ public:
     // description, the name of the Sim who gave it (empty for none) and its picture.
     struct ItemPopup {
         std::string name, text, giver;
-        const ts2::tga::Pixels* picture = nullptr;
+        std::optional<ts2::tga::Pixels> picture;  // a copy, as a drawn picture can replace the cached one
     };
     // Opens the popup over the shown list once the mouse has stayed 0.5 s on its thumbnail `slot`, as
     // the game does after a click on an item or a reward. It hides when the mouse leaves the list or

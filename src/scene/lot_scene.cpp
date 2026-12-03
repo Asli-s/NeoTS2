@@ -578,7 +578,6 @@ void LotSceneBuilder::collectWalls() {
         t.q.bottom1 -= kWallDrop;
         t.q.top0 -= kWallDrop;
         t.q.top1 -= kWallDrop;
-        // Each side shows its own covering.
         auto side = [&](std::uint16_t id) {
             const auto pattern = lot_.wallPatterns.find(id);
             if (pattern == lot_.wallPatterns.end()) {

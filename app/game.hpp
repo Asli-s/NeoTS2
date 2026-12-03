@@ -1184,7 +1184,6 @@ private:
     std::optional<std::map<std::string, std::vector<ts2::scene::WallMask>>> wallMasks_;  // see recutWalls, by model
     std::set<std::string> noNamedMasks_;  // models with no wall mask found by name either
     bool recutPending_ = false;  // recutWalls once the lot's scene shows the hand's change
-    std::int16_t rewardSim_ = -1;  // the Sim whose points pay for the reward in the hand
     bool carriedLastFrame_ = false;  // the hand held something last frame
     // The wall faces each door and window cut at the last recutWalls, by object id: its instance,
     // model (lower case) and the walls it cut.

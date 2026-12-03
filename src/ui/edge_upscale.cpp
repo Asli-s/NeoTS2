@@ -135,6 +135,9 @@ tga::Pixels fitForWindow(const tga::Pixels& image, std::uint32_t width, std::uin
 }
 
 tga::Pixels cutToShape(const tga::Pixels& picture, const tga::Pixels& shape, float uiSize) {
+    if (shape.width == 0 || shape.height == 0) {
+        return picture;
+    }
     if (const auto sharp = sharperFit(picture, shape.width, shape.height, uiSize)) {
         tga::Pixels edge = edgeUpscale2x(shape);
         if (uiSize > 2 && !edge.rgba.empty()) {

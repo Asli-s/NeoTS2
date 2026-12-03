@@ -2470,7 +2470,9 @@ void LotUi::showInventoryItem(LotLife& life, std::uint32_t object, int slot) {
             item.giver = name->first;
         }
     }
-    item.picture = objectPicture(life, o->definition.guid(), kItemPictureSide);
+    if (const auto* picture = objectPicture(life, o->definition.guid(), kItemPictureSide)) {
+        item.picture = *picture;
+    }
     panel_.rewards().startItemPopup(std::move(item), slot);
 }
 

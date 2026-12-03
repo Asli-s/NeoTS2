@@ -1026,7 +1026,7 @@ std::optional<std::vector<ts2::sim::World::PendingObject>> LotLife::inventoryObj
             checked.push_back(c);
         }
     }
-    // A tree that refuses says no. An object without its own tree doesn't refuse.
+    // An object with the tree in none of its own, semi-global or global groups doesn't refuse.
     const auto refuses = [&](ts2::sim::SimObject& part, const char* name) {
         for (const std::uint32_t group : {part.group, code.semiGlobalGroup(part.group), ts2::sim::kGlobalGroup}) {
             const auto tree = group != 0 ? code.behaviorByName(group, name) : std::nullopt;

@@ -139,7 +139,6 @@ bool canSaveLot(const dbpf::PackageImage& package);
 // type is added only when its character file is written (writtenNewSims).
 void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, TypeOwners& owners);
 
-// What a save put into a lot's package, for the log and the tests.
 // An object archive (0x4F6FD33D) the save built for objects put away in a Sim's own inventory, for
 // the Sim's character file: its id, the neighbor whose file keeps it, and its bytes.
 struct WrittenArchive {
@@ -148,6 +147,7 @@ struct WrittenArchive {
     std::vector<std::uint8_t> bytes;
 };
 
+// What a save put into a lot's package, for the log and the tests.
 struct LotSaveCounts {
     int simulator = 0;   // simulator records written
     int objectMap = 0;   // object maps written

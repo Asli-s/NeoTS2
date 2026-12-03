@@ -340,8 +340,8 @@ void RewardsPanel::fillItemPopup() {
     }
     const int height = std::max(bottomOf(last) + s.y(name) + itemMeasures_.pointerHeight - itemMeasures_.overlap, itemLeastHeight_);
     const int picture = part(kItemPicture);
-    s.setVisible(picture, item_.picture != nullptr);
-    if (item_.picture != nullptr) {
+    s.setVisible(picture, item_.picture.has_value());
+    if (item_.picture) {
         s.setImage(picture, *item_.picture);
     }
     const int frame = part(kItemFrame);

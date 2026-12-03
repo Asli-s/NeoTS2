@@ -51,8 +51,9 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
     // own inventory (kind 3) keeps its archives in the Sim's character file.
     constexpr std::int16_t kNeighborInventory = 3;
     const std::int16_t owner = params.size() > 2 && params[1] == kNeighborInventory ? params[2] : 0;
-    // Objects put away this session are still kept aside, their archive not written yet.
-    if (auto pending = world().takePendingArchive(archiveId, owner)) {
+    // It stays waiting until the inventory's commit, which hides its objects again when they weren't
+    // put down.
+    if (const World::PendingArchive* pending = world().findPendingArchive(archiveId, owner)) {
         std::vector<std::vector<SimObject*>> kept;
         std::map<std::int16_t, std::int16_t> sameIds;
         for (const World::PendingObject& object : pending->objects) {
@@ -100,10 +101,8 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
     return settleRestored(objects, newIds, params);
 }
 
-// The restored objects' ids mapped from the saved ones (its own id and lead, its container in
-// object data 0x02, 0x5A and 0x5F, and what its slots hold, an id not in `newIds` becoming 0), then
-// every object taken out of the world with its stack restarted at Main and its Load function run
-// with `params`. The first object, outside any container, faces direction 2 last.
+// Maps the restored objects' saved ids through `newIds` and settles them, as restoreArchive
+// describes. Returns the first object's id.
 std::int16_t Execution::settleRestored(const std::vector<std::vector<SimObject*>>& objects, const std::map<std::int16_t, std::int16_t>& newIds,
                                        std::span<const std::int16_t> params) {
     const auto remapped = [&](std::int16_t saved) {

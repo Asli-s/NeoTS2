@@ -1337,6 +1337,11 @@ public:
         std::erase_if(deletedArchives_, [&](const auto& a) { return a.second == owner; });
     }
     const std::vector<PendingArchive>& pendingArchives() const { return pendingArchives_; }
+    const PendingArchive* findPendingArchive(std::uint32_t id, std::int16_t owner) const {
+        const auto it = std::find_if(pendingArchives_.begin(), pendingArchives_.end(),
+                                     [&](const PendingArchive& a) { return a.id == id && a.owner == owner; });
+        return it != pendingArchives_.end() ? &*it : nullptr;
+    }
     // Takes the archive `id` of `owner`'s inventory out of those waiting, if it is one.
     std::optional<PendingArchive> takePendingArchive(std::uint32_t id, std::int16_t owner) {
         const auto it = std::find_if(pendingArchives_.begin(), pendingArchives_.end(),

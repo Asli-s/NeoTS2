@@ -808,6 +808,7 @@ void Game::showNeighborhood(Built built) {
     // The last neighborhood's baking stops.
     freeImposterBaker();
     hood_ = std::move(built);
+    hoodPictures_.reset();
     // Showing another neighborhood makes the one shown before it the last one. Showing the same one
     // again changes neither.
     if (hood_.id && static_cast<std::int16_t>(*hood_.id) != currentHoodId_) {
@@ -2252,6 +2253,8 @@ void Game::enterLot(std::uint32_t id) {
 // Shows a lot that finished building instead of the neighborhood.
 void Game::showLot(LotBuilt& built) {
     endCameraDrag();
+    // Play changes the households, so the family pictures read them again back in the neighborhood.
+    hoodPictures_.reset();
     lot_ = std::move(built.lot);
     pixelsKeptFrom_ = lot_.images.size();
     sharedImages_.clear();
@@ -2308,8 +2311,9 @@ void Game::showLot(LotBuilt& built) {
     buyHand_.setTerrain([this](std::uint32_t id, bool in) { toggleLevelled(id, in); });
     buyHand_.setPaint([this](std::uint32_t id, bool in) { togglePaint(id, in); });
     buyHand_.setStairs([this](std::uint32_t id, bool in) { toggleStairs(id, in); });
-    // An inventory item put down leaves the inventory and an aspiration reward costs its points.
-    // Undo gives them back and redo takes them again.
+    // A career reward put down uses one of the Sim's tokens of it, an inventory item put down leaves
+    // the inventory and an aspiration reward costs its points. Undo gives them back and redo takes
+    // them again.
     buyHand_.setCareerUsed([this](std::uint32_t guid, std::int16_t owner, bool placed) {
         if (lotLife_) {
             lotLife_->useCareerReward(owner, guid, !placed);
@@ -2556,6 +2560,7 @@ void Game::showRefreshedNeighborhood(Built built) {
     freeImposterBaker();
     const bool atNight = hood_.times.atNight;
     hood_.scene = std::move(built.scene);
+    hoodPictures_.reset();
     hood_.stats = std::move(built.stats);
     hood_.plumbobs = std::move(built.plumbobs);
     hood_.times = std::move(built.times);
@@ -3814,15 +3819,13 @@ void Game::updateLot(std::uint64_t now) {
         // let go of before it is put down is deleted.
         if (const auto picked = lotUi_.takeRewardPicked(); picked && lotUi_.inventoryHand() && picked->from == app::RewardsPanel::From::Career) {
             // A career reward goes to the hand as a catalog item, made as it is bought.
-            rewardSim_ = lotLife_->selected();
-            buyHand_.buyCareer(*lotLife_, picked->guid, rewardSim_);
+            buyHand_.buyCareer(*lotLife_, picked->guid, lotLife_->selected());
             cursors_.show(buyHand_.carrying() ? app::Cursors::kHandHolding : app::Cursors::kArrow);
         } else if (picked && lotUi_.inventoryHand()) {
             const bool fromInventory = picked->from == app::RewardsPanel::From::Inventory;
             const auto made = fromInventory ? lotLife_->inventoryTake(lotLife_->selected(), picked->guid) : lotLife_->handCreate(picked->guid);
             if (made) {
-                rewardSim_ = lotLife_->selected();
-                buyHand_.takeOut(*lotLife_, *made, !fromInventory, rewardSim_);
+                buyHand_.takeOut(*lotLife_, *made, !fromInventory, lotLife_->selected());
                 cursors_.show(app::Cursors::kHandHolding);
                 // A single item or a reward opens its popup. A stack opens the count popup, which isn't
                 // done yet.
@@ -4982,8 +4985,8 @@ void Game::windowClicked(int window) {
     if (inNeighborhood_ && !screen_.visible(menu_)) {
         // The chooser, but not while a lot is loading: it reads this neighborhood.
         const auto action = hoodUi_.clicked(window);
-        if (action == app::NeighborhoodUi::Action::Quit) {
         drawMissingBinPictures();
+        if (action == app::NeighborhoodUi::Action::Quit) {
             openQuitBox();
         } else if (action == app::NeighborhoodUi::Action::DayNight) {
             toggleNight();

@@ -433,7 +433,9 @@ void poseRig(const Rig& rig, const RigAnimation* animation, float ms, std::vecto
                 shares[j] = solvedShare(ik, scale * turns[j]);
             }
         }
-        solveLimbs(rig, *animation->animation, animation->limbs, ms, local, world, &shares);
+        LimbSource one{animation->animation.get(), &animation->limbs, ms};
+        one.turn = frameTurn;
+        solveLimbs(rig, std::span<const LimbSource>(&one, 1), local, world, &shares);
     }
 }
 

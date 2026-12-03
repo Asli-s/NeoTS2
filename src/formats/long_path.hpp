@@ -14,13 +14,13 @@ inline std::filesystem::path longPath(const std::filesystem::path& path) {
 #ifdef _WIN32
     // Below the limit, with room for a folder listing's "\*" and for the shorter limit on folders.
     constexpr std::size_t kPrefixFrom = 240;
-    const std::wstring& text = path.native();
-    if (text.size() < kPrefixFrom || text.starts_with(L"\\\\?\\")) {
+    if (path.native().size() < kPrefixFrom && path.is_absolute()) {
         return path;
     }
     std::error_code error;
     std::wstring full = std::filesystem::absolute(path, error).lexically_normal().make_preferred().native();
-    if (error) {
+    // A path that already has the prefix, or names a device, is left as it is.
+    if (error || full.size() < kPrefixFrom || full.starts_with(L"\\\\?\\") || full.starts_with(L"\\\\.\\")) {
         return path;
     }
     if (full.starts_with(L"\\\\")) {

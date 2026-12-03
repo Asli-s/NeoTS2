@@ -131,8 +131,9 @@ std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> Game::drawMissingFamilyP
         writer.commit();
     } catch (const std::exception& ex) {
         ts2::diag::warning(std::string("neighborhood: the households' family pictures can't be saved: ") + ex.what());
+        return shown;
     }
-    // They show as the package holds them.
+    // They show decoded from the saved JPEG, as the package holds them.
     for (const auto& [family, jpeg] : pictures) {
         if (auto picture = ts2::image::decode(jpeg)) {
             shown.emplace_back(family, std::move(*picture));
