@@ -1112,6 +1112,20 @@ void neighborhoodVideosDecode() {
     CHECK((std::vector<std::uint8_t>(picture.rgba.begin(), picture.rgba.begin() + 8) == std::vector<std::uint8_t>{10, 20, 30, 255, 1, 2, 3, 255}));
     CHECK(ts2::reia::decodeFrame(video, 1, picture) && picture.rgba[0] == 10 && picture.rgba[4 * 1023] == 1);
     CHECK(ts2::reia::decodeFrame(video, 2, picture) && picture.rgba[0] == 20 && picture.rgba[2] == 60 && picture.rgba[4 * 1023] == 2);
+
+    // A 40 x 8 video covers 2 x 1 blocks of a 64 x 32 picture. A run past a block's last pixel is cut
+    // there and the next block's flag follows the run.
+    const std::vector<std::uint8_t> wide{1, 0x80, 9, 8, 7, 0x80, 1, 1, 1, 0x80, 1, 1, 1, 0x80, 1, 1, 1, 0x80, 1, 1, 1,
+                                         0x80, 1, 1, 1, 0x80, 1, 1, 1, 0x80, 1, 1, 1, 0x00};
+    ts2::reia::Video small;
+    small.width = 40;
+    small.height = 8;
+    small.frames.push_back(wide);
+    ts2::tga::Pixels padded;
+    CHECK(ts2::reia::decodeFrame(small, 0, padded) && padded.width == 64 && padded.height == 32);
+    // Block pixel 128 (x 0, y 4) ends the first run, pixel 129 starts the second.
+    CHECK(padded.rgba[0] == 7 && padded.rgba[2] == 9 && padded.rgba[4 * (4 * 64)] == 7 && padded.rgba[4 * (4 * 64 + 1)] == 1);
+    CHECK(padded.rgba[4 * 32] == 0);  // the second block is unchanged
 }
 
 // Animation curves run as cubic Hermite segments between keys, holding the end values outside.

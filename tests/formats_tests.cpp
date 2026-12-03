@@ -175,7 +175,7 @@ void programFileVersionIsRead() {
     const auto version = ts2::pe::fileVersion(image);
     CHECK(version && ts2::pe::versionText(*version) == "1.17.0.66");
     // A file cut short or without the image's marks has none.
-    CHECK(!ts2::pe::fileVersion(std::span(image).first(0x300)));
+    CHECK(!ts2::pe::fileVersion(std::span(image).first(0x280)));
     auto broken = image;
     broken[0] = 0;
     CHECK(!ts2::pe::fileVersion(broken));

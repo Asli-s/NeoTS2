@@ -55,6 +55,10 @@ public:
     // A style by name or by its GUID written in hex ("0x6d226524"), or the Default style otherwise.
     const FontStyle& style(const std::string& nameOrGuid) const;
 
+    // The name of a copy of a style with its size and spacings times `factor`, made the first time
+    // it is asked for. For text drawn larger than the game draws it, such as a loading screen
+    // stretched to a tall window.
+    std::string scaledStyle(const std::string& nameOrGuid, float factor);
     // How wide a string is in a style, in pixels.
     int width(const FontStyle& style, const std::string& utf8);
     // The height of a line in a style: its size and line spacing (as a neighborhood description's lines

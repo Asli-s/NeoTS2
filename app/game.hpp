@@ -23,6 +23,7 @@
 #include "platform_area.hpp"
 #include "wall_tool.hpp"
 #include "floor_tool.hpp"
+#include "loading_screen.hpp"
 #include "lot_life.hpp"
 #include "tv_stations.hpp"
 #include "lot_light.hpp"
@@ -267,13 +268,13 @@ private:
     void answerMessage(std::uint8_t button);
     void closeMessage();
     std::optional<ts2::tga::Pixels> framedPicture(const std::optional<ts2::tga::Pixels>& picture);
-    // Whether one of the game's dialogs is open over the lot: the quit box, an object error, the
-    // naming dialog, the phone book, the type picker, the appearance editor, a message box or the
-    // "Saving Lot" box.
+    // Whether one of the game's dialogs is open over the lot or the neighborhood: the quit box, an
+    // object error, the naming dialog, the phone book, the type picker, the appearance editor, a
+    // message box, the "Saving Lot" box or a pack's Welcome dialog. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
                changeAppearance_.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
-               lotUi_.designDialog().isOpen();
+               lotUi_.designDialog().isOpen() || welcome_.isOpen();
     }
     // Typing goes on in the naming dialog after the cheat window closes over it.
     void keepBabyNameTyping() {
@@ -538,9 +539,10 @@ private:
 
     // Every screen.
     // A neighborhood, a lot or the lot's Sims are still loading. The game covers this time with its
-    // loading screens, which show the hourglass and take no clicks. The engine has no loading screens
-    // yet and keeps the last screen up instead, so it shows the hourglass and drops clicks itself.
-    bool loadingScene() const { return building_.valid() || lotBuilding_.valid() || loading(lotSimBuilding_); }
+    // loading screens, which show the hourglass and take no clicks. The engine has only the
+    // neighborhood's loading screen yet and keeps the last screen up for the others, so it shows the
+    // hourglass and drops clicks itself.
+    bool loadingScene() const { return building_.valid() || hoodShownNext_.has_value() || lotBuilding_.valid() || loading(lotSimBuilding_); }
     bool blockedWhileLoading(const ts2::platform::Event& e);
     void tickGraphicsOptions(std::uint64_t ms);
     void applyGraphicsOptions();
@@ -634,6 +636,7 @@ private:
     // The game's 3D assets, read in the background from the start so a neighborhood opens quickly.
     std::shared_future<std::shared_ptr<ts2::scene::Assets>> assets_;
     std::future<Built> building_;
+    std::optional<Built> hoodShownNext_;  // shown when the loading video has ended
     bool inNeighborhood_ = false;
     // The neighborhood kept while a lot is shown, to go back to it (its GPU scene too). Then the lot
     // being built, then shown.
@@ -654,6 +657,7 @@ private:
     app::DialogBox errorBox_;  // the game's "Object Error" dialog
     app::DialogBox messageBox_;  // the game's message box that scripts ask with (Dialog types 0, 1, 2 and 4)
     app::DialogBox hoodMessage_;  // a message over the neighborhood, with OK
+    app::LoadingScreen loadingScreen_;  // while a neighborhood loads
     app::WelcomeDialog welcome_;  // a pack's Welcome dialog after a neighborhood's first load
     app::DialogBox bulldozeAsk_;  // the Bulldoze tool's "Are you sure you want to bulldoze the lot" box
     app::SavingPopup bulldozingPopup_{app::SavingPopup::kBulldozingLot};  // shown while a lot is bulldozed

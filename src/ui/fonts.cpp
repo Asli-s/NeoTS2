@@ -471,6 +471,28 @@ const FontStyle& Fonts::style(const std::string& nameOrGuid) const {
     return s == impl_->styles.end() ? impl_->fallback : s->second;
 }
 
+std::string Fonts::scaledStyle(const std::string& nameOrGuid, float factor) {
+    // Larger than any text the game draws, so a broken window size can't ask for huge glyphs.
+    constexpr float kMostFactor = 8;
+    factor = std::clamp(factor, 1.0f, kMostFactor);
+    const int percent = static_cast<int>(factor * 100 + 0.5f);
+    if (percent == 100) {
+        return nameOrGuid;
+    }
+    // A FontStyle.ini line ends a style's name at its first '=', so no game style has this name.
+    const std::string name = lower(nameOrGuid) + "=x" + std::to_string(percent);
+    if (impl_->styles.find(name) == impl_->styles.end()) {
+        FontStyle s = style(nameOrGuid);
+        const float f = static_cast<float>(percent) / 100;
+        s.size = static_cast<int>(static_cast<float>(s.size) * f + 0.5f);
+        s.lineSpacing = static_cast<int>(static_cast<float>(s.lineSpacing) * f);
+        s.charSpacing = static_cast<int>(static_cast<float>(s.charSpacing) * f);
+        s.guid = 0;
+        impl_->styles[name] = s;
+    }
+    return name;
+}
+
 int Fonts::width(const FontStyle& style, const std::string& utf8) {
     int size = 0;
     FT_Face face = impl_->pick(style, size);

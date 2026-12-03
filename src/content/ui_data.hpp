@@ -26,6 +26,9 @@ public:
     [[nodiscard]] std::optional<std::vector<ui::Window>> script(std::uint32_t group, std::uint32_t instance);
     // An image a script names as {group, instance}, empty when it is missing or unreadable.
     [[nodiscard]] std::optional<tga::Pixels> image(std::uint32_t group, std::uint32_t instance);
+    // A resource's bytes as stored, such as a loading screen's Reia video (type 0 in the images'
+    // group). Empty when it is missing.
+    std::vector<std::uint8_t> bytes(std::uint32_t type, std::uint32_t group, std::uint32_t instance);
     // The text a script names as captionres={group, value}: string (value & 0xFFFF), counted from
     // 1, of string table (value >> 16) in the text package with that group, in `language` (1 is US
     // English). Empty when there is none.

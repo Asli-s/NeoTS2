@@ -730,6 +730,13 @@ void Game::openNeighborhood() {
     ts2::diag::step("opening neighborhood " + ts2::diag::utf8(folder.filename()));
     hoodLoadStarted_ = ts2::platform::ticksNs();
     building_ = startNeighborhoodBuild(folder);
+    // "Loading" (Neighborhood string table 0x84, string 16) over the neighborhood's name, with the
+    // neighborhood video and the four houses icon a main neighborhood gets. The video fills the board
+    // up to frame 100, and from frame 101 a sweep clears it.
+    constexpr std::uint32_t kLoadingText = 0x00840010, kHoodVideo = 0x8DA3ADEB, kHoodIcon = 0x8DA3ADF3;  // a string id, leakcheck: ok
+    constexpr std::size_t kHoodVideoSweep = 101;
+    loadingScreen_.open(screen_, uiWidth_, uiHeight_,
+                        {kHoodVideo, kHoodIcon, data_.text(kNeighborhoodText, kLoadingText), openName_, kHoodVideoSweep}, hoodLoadStarted_);
 }
 
 std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::path& folder) {
@@ -814,7 +821,6 @@ void Game::showNeighborhood(Built built) {
     hoodSea_ = hood_.realisticSea;
     hoodPonds_ = hood_.realisticPonds;
     hoodUi_.open(openFolder_, openName_, std::move(hood_.panel));
-    welcome_.open(screen_, uiWidth_, uiHeight_, hood_.welcomePack);
     if (options_.bin == "families") {
         hoodUi_.showBin(app::NeighborhoodUi::Bin::Families);
     } else if (options_.bin == "lots") {
@@ -836,6 +842,9 @@ void Game::showNeighborhood(Built built) {
     screen_.setVisible(menu_, false);
     screen_.setVisible(preview_, false);
     screen_.setModal(-1);
+    // The Welcome dialog takes every click until its OK, as the game runs it modal. So it opens
+    // after the chooser's hold on the mouse is let go.
+    welcome_.open(screen_, uiWidth_, uiHeight_, hood_.welcomePack);
     dropVideos();
     if (options_.bin == "chooser") {
         showChooser();
@@ -4080,8 +4089,23 @@ void Game::run() {
                 app::showMessage(app::MessageKind::Warning, warning, pf::mouseFocus());
             }
         }
+        if (hoodShownNext_) {
+            // The neighborhood shows once the loading video's last frame has been drawn.
+            if (loadingScreen_.ended()) {
+                loadingScreen_.close(screen_);
+                showNeighborhood(std::move(*hoodShownNext_));
+                hoodShownNext_.reset();
+            } else {
+                loadingScreen_.tick(screen_, ts2::platform::ticksNs());
+            }
+        }
         if (auto opened = finished(building_, "neighborhood")) {
-            showNeighborhood(std::move(*opened));
+            loadingScreen_.finish(screen_);
+            hoodShownNext_ = std::move(opened);
+        } else if (building_.valid()) {
+            loadingScreen_.tick(screen_, ts2::platform::ticksNs());
+        } else if (loadingScreen_.isOpen() && !hoodShownNext_) {  // the build failed
+            loadingScreen_.close(screen_);
         }
         if (auto refreshed = finished(hoodRefreshing_, "neighborhood")) {
             showRefreshedNeighborhood(std::move(*refreshed));

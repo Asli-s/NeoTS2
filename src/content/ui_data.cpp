@@ -133,6 +133,11 @@ std::optional<tga::Pixels> UiData::image(std::uint32_t group, std::uint32_t inst
     return image::decode(index_.read(*r));
 }
 
+std::vector<std::uint8_t> UiData::bytes(std::uint32_t type, std::uint32_t group, std::uint32_t instance) {
+    const auto* r = index_.find({type, group, instance, 0});
+    return r ? index_.read(*r) : std::vector<std::uint8_t>{};
+}
+
 std::vector<std::string> UiData::texts(std::uint32_t group, std::uint32_t instance, std::uint8_t language) {
     const auto* r = index_.find({types::kStringTable, group, instance, 0});
     if (!r) {
