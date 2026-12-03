@@ -3,6 +3,7 @@
 #include "lot_life_clips.hpp"
 
 #include "diag/log.hpp"
+#include "scene/lot_parts.hpp"
 #include "scene/object_lights.hpp"
 #include "sim/object_model.hpp"
 
@@ -909,6 +910,11 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         }
         regroup_.erase(o.id);
         const std::string model = modelName(assets_, o);
+        // A group a script set before the new model takes the object's hole mask with it, as Change
+        // Material does, so a counter top under a sink keeps its hole when the counter changes model.
+        for (auto& m : scriptShown) {
+            m.material = ts2::scene::withSavedCutout(m.material, ts2::scene::lower(m.group), masks);
+        }
         auto built = kept;
         built.insert(built.end(), scriptShown.begin(), scriptShown.end());
         ts2::scene::Instance instance;
