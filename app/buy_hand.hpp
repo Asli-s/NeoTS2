@@ -70,9 +70,25 @@ public:
     // `colours` are the catalog's colour choices for it, which each copy bought gets.
     void buy(LotLife& lot, std::uint32_t guid, std::vector<ts2::content::RecolourChoice> colours = {});
     // The hand drops what it holds and takes `object`, made out of the world, as the inventory panel
-    // gives it an inventory item or a reward. It costs nothing to put down. Esc puts it out of the
-    // world again, or deletes it with `dropOnCancel`.
-    void takeOut(LotLife& lot, std::uint32_t object, bool dropOnCancel);
+    // gives it an inventory item or a reward, `reward` for a reward. It costs nothing to put down.
+    // Esc puts it out of the world again, or deletes a reward. `owner` is the Sim whose panel gave it.
+    void takeOut(LotLife& lot, std::uint32_t object, bool reward, std::int16_t owner);
+    // A career reward picked in the inventory panel: the hand takes catalog item `guid` as a purchase
+    // does, and putting it down uses up one of `owner`'s career reward tokens of it.
+    void buyCareer(LotLife& lot, std::uint32_t guid, std::int16_t owner);
+    // Whether the held object is a career reward buyCareer() gave, not put down yet.
+    bool givingCareer() const { return carried_ != 0 && careerOwner_ != 0; }
+    // Called as a career reward is put down (`placed`) and as undo takes it back and redo puts it
+    // down again, with its GUID and the Sim whose token it uses.
+    void setCareerUsed(std::function<void(std::uint32_t guid, std::int16_t owner, bool placed)> used) { careerUsed_ = std::move(used); }
+    // Called as an object takeOut() gave is put down (`placed`) and as undo takes it back and redo
+    // puts it down again, with the Sim whose panel gave it and whether it is a reward.
+    void setTakenOut(std::function<void(std::uint32_t object, std::int16_t owner, bool reward, bool placed)> takenOut) {
+        takenOut_ = std::move(takenOut);
+    }
+    // Lets go of the held object out of the world, for the inventory to take it, and gives it. 0 when
+    // the hand holds none or a catalog item not bought.
+    std::uint32_t putAway(LotLife& lot);
     // Swaps the held catalog copy for one in `colours`, where it was.
     void recolour(LotLife& lot, std::vector<ts2::content::RecolourChoice> colours);
     // Puts the held object back where it was lifted from, or drops a catalog item not bought.
@@ -143,12 +159,16 @@ public:
 
 private:
     struct Change {
-        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Paint, Stairs, Terrain, Swap } kind = Kind::Move;
+        // TakeOut is an inventory item put down and Reward an aspiration reward put down, both given by
+        // the inventory panel.
+        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Paint, Stairs, Terrain, Swap, TakeOut, Reward } kind = Kind::Move;
         std::uint32_t object = 0;  // for walls, floors, platforms and paint, the id they were recorded with
         LotLife::HandSpot from, to;
         std::int32_t money = 0;  // what a sale brought, or what the change cost
         std::vector<ts2::content::RecolourChoice> before, after;  // a recolour's colours
         std::uint32_t replaced = 0;  // a swap's lifted object, put aside for its other version
+        std::int16_t owner = 0;      // the Sim whose panel gave a taken-out object or a career reward
+        std::uint32_t career = 0;    // a career reward purchase's GUID
     };
     void setBad(LotLife& lot, std::optional<ts2::sim::LotSimulation::PlaceRefusal> refusal);
     // Takes `object` off its tiles and runs its User Delete, as the game does before deleting it.
@@ -182,7 +202,9 @@ private:
     bool inWorld_ = false;  // whether the held object stands at a spot, as after a put that fit
     bool inBuild_ = false;
     bool takingOut_ = false;  // see takingOut
-    bool dropOnCancel_ = false;  // see takeOut
+    bool dropOnCancel_ = false;  // a reward, see takeOut
+    std::int16_t owner_ = 0;     // see takeOut
+    std::int16_t careerOwner_ = 0;  // see buyCareer
     bool stashed_ = false;
     bool changedLot_ = false;
     std::optional<LotLife::HandSpot> stashedAt_;  // where the copy put away stood
@@ -194,6 +216,8 @@ private:
     std::function<void(std::uint32_t, bool)> paint_;
     std::function<void(std::uint32_t, bool)> stairs_;
     std::function<void(std::uint32_t, bool)> terrain_;
+    std::function<void(std::uint32_t, std::int16_t, bool, bool)> takenOut_;
+    std::function<void(std::uint32_t, std::int16_t, bool)> careerUsed_;
 };
 
 } // namespace app

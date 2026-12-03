@@ -120,6 +120,7 @@ void BuyHand::release(LotLife& lot) {
     lifted_ = 0;
     stashed_ = false;
     takingOut_ = false;
+    careerOwner_ = 0;
     lastTile_.reset();
     point_.reset();
     inWorld_ = false;
@@ -281,7 +282,15 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
             if (!lot.canPay(cost)) {
                 return {Paid::What::CantAfford, cost};
             }
-            record({Change::Kind::Purchase, carried_, *to, *to, cost});
+            Change purchase{Change::Kind::Purchase, carried_, *to, *to, cost};
+            if (careerOwner_ != 0) {
+                purchase.owner = careerOwner_;
+                purchase.career = buying_;
+                if (careerUsed_) {
+                    careerUsed_(buying_, careerOwner_, true);
+                }
+            }
+            record(purchase);
             lot.handPay(cost);
             // Build mode, Shift held in Buy mode, or the item itself (chairs, for one) gives the hand
             // another to place.
@@ -294,6 +303,12 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
         }
         if (takingOut_) {
             const std::uint32_t placed = carried_;
+            Change change{dropOnCancel_ ? Change::Kind::Reward : Change::Kind::TakeOut, placed, *to, *to, 0};
+            change.owner = owner_;
+            record(change);
+            if (takenOut_) {
+                takenOut_(placed, owner_, dropOnCancel_, true);
+            }
             release(lot);
             return {Paid::What::Placed, 0, 0, 0, std::nullopt, sound, placed};
         }
@@ -329,12 +344,34 @@ void BuyHand::buy(LotLife& lot, std::uint32_t guid, std::vector<ts2::content::Re
     takeNew(lot, std::nullopt);
 }
 
-void BuyHand::takeOut(LotLife& lot, std::uint32_t object, bool dropOnCancel) {
+void BuyHand::buyCareer(LotLife& lot, std::uint32_t guid, std::int16_t owner) {
+    buy(lot, guid);
+    careerOwner_ = owner;
+}
+
+void BuyHand::takeOut(LotLife& lot, std::uint32_t object, bool reward, std::int16_t owner) {
     cancel(lot);
     carried_ = object;
     takingOut_ = true;
-    dropOnCancel_ = dropOnCancel;
+    dropOnCancel_ = reward;
+    owner_ = owner;
     setBad(lot, std::nullopt);
+}
+
+std::uint32_t BuyHand::putAway(LotLife& lot) {
+    if (carried_ == 0 || buying_ != 0) {
+        return 0;
+    }
+    unswap(lot);
+    if (inWorld_) {
+        lot.handLeave(carried_, true);
+    }
+    if (const auto at = lot.handSpotOf(carried_)) {
+        lot.handMove(carried_, LotLife::HandSpot{-1, -1, at->storey, at->facing});
+    }
+    const std::uint32_t object = carried_;
+    release(lot);
+    return object;
 }
 
 void BuyHand::recolour(LotLife& lot, std::vector<ts2::content::RecolourChoice> colours) {
@@ -511,7 +548,36 @@ bool BuyHand::undo(LotLife& lot) {
     // A change that can't be taken back ends the history, as in the game.
     bool done = true;
     switch (change.kind) {
-    case Change::Kind::Move: lot.handMove(change.object, change.from); break;
+    case Change::Kind::Move:
+        // An object no longer on the lot, as one put in a Sim's inventory since, can't be moved back.
+        done = lot.handSpotOf(change.object).has_value();
+        if (done) {
+            lot.handMove(change.object, change.from);
+        }
+        break;
+    case Change::Kind::TakeOut:
+        // The item goes out of the world again and back into the inventory, as the game moves an
+        // object back to where it came from.
+        if (const auto at = lot.handSpotOf(change.object)) {
+            lot.handLeave(change.object, true);
+            lot.handMove(change.object, LotLife::HandSpot{-1, -1, at->storey, at->facing});
+        }
+        if (takenOut_) {
+            takenOut_(change.object, change.owner, false, false);
+        }
+        break;
+    case Change::Kind::Reward:
+        // As an undone purchase, with the points given back instead of money. They are counted from
+        // the reward's value while it is still on the lot.
+        done = lot.handHas(change.object);
+        if (done) {
+            if (takenOut_) {
+                takenOut_(change.object, change.owner, true, false);
+            }
+            deleteOffTiles(lot, change.object);
+            done = lot.handKeep(change.object, 0);
+        }
+        break;
     case Change::Kind::Sale:
         // The game settles the object as it comes back, then puts it at its spot, so connecting
         // columns join their neighbours again.
@@ -524,6 +590,9 @@ bool BuyHand::undo(LotLife& lot) {
     case Change::Kind::Purchase:
         deleteOffTiles(lot, change.object);
         done = lot.handKeep(change.object, change.money);
+        if (done && change.career != 0 && careerUsed_) {
+            careerUsed_(change.career, change.owner, false);
+        }
         break;
     case Change::Kind::Swap: done = lot.handKeep(change.object, 0) && lot.handRestore(change.replaced, 0); break;
     case Change::Kind::Recolour:
@@ -562,7 +631,31 @@ bool BuyHand::redo(LotLife& lot) {
     redo_.pop_back();
     bool done = true;
     switch (change.kind) {
-    case Change::Kind::Move: lot.handMove(change.object, change.to); break;
+    case Change::Kind::Move:
+        done = lot.handSpotOf(change.object).has_value();
+        if (done) {
+            lot.handMove(change.object, change.to);
+        }
+        break;
+    case Change::Kind::TakeOut:
+        done = lot.handHas(change.object);
+        if (done) {
+            lot.handPut(change.object, change.to);
+            if (takenOut_) {
+                takenOut_(change.object, change.owner, false, true);
+            }
+        }
+        break;
+    case Change::Kind::Reward:
+        done = lot.handRestore(change.object, 0);
+        if (done) {
+            lot.handSettle(change.object);
+            lot.handPut(change.object, change.to);
+            if (takenOut_) {
+                takenOut_(change.object, change.owner, true, true);
+            }
+        }
+        break;
     case Change::Kind::Sale:
         // The game takes the object off its tiles and runs its User Delete before taking it away again.
         lot.handMove(change.object, change.to);
@@ -574,6 +667,9 @@ bool BuyHand::redo(LotLife& lot) {
         if (done) {
             lot.handSettle(change.object);
             lot.handPut(change.object, change.to);
+            if (change.career != 0 && careerUsed_) {
+                careerUsed_(change.career, change.owner, true);
+            }
         }
         break;
     case Change::Kind::Swap: done = lot.handKeep(change.replaced, 0) && lot.handRestore(change.object, 0); break;

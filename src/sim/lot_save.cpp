@@ -205,86 +205,7 @@ std::optional<std::vector<std::uint8_t>> rewrittenScene(SaveState& save, const d
     if (!loaded) {
         return std::nullopt;
     }
-    // An object whose script changed its graphic since the record was written shows the new model,
-    // which a load draws. Its model node keeps the materials it had.
-    if (!object->isPerson() && !object->model.empty() && save.owners.modelName) {
-        const std::string model = save.owners.modelName(*object);
-        const auto same = [](std::string_view a, std::string_view b) {
-            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-                       return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
-                   });
-        };
-        if (!model.empty() && !same(model, loaded->object.model)) {
-            for (cobject::NodeMaterials& node : loaded->object.materials) {
-                if (same(node.node, loaded->object.model)) {
-                    node.node = model;
-                }
-            }
-            loaded->object.model = model;
-        }
-    }
-    cobject::Record record = sceneRecord(*loaded, *object, save.world, save.world.clockMs(), anyAnimation, &save.clipHandles);
-    // A Sim's place is where it is now: where it stands, or the origin while it hangs in a slot, as
-    // the game writes it. The load puts the Sim's body there.
-    if (object->isPerson() && record.chain == cobject::Chain::Person) {
-        record.object.place = simScenePlace(*object, save.owners.floorHeight);
-        if (const auto places = simPlacePair(*object, record.object.place, save.owners)) {
-            record.animatable.places = places;
-        }
-        // The joints are the skeleton's own root ("<name>_objt"), at that place too, then the skeleton's
-        // joints in the pose the Sim is drawn in. A load poses the drawn Sim so. Stale joints drew it
-        // where and as it was saved before, and none (a newborn's first record) left it in no pose.
-        if (auto drawn = save.owners.drawnJoints ? save.owners.drawnJoints(object->id) : std::nullopt) {
-            const auto root = std::find_if(record.object.joints.begin(), record.object.joints.end(),
-                                           [](const cobject::PosedJoint& j) { return j.name.ends_with("_objt"); });
-            std::string rootName = root != record.object.joints.end() ? root->name : object->definition.name + "_objt";
-            drawn->insert(drawn->begin(), cobject::PosedJoint{std::move(rootName), {}});
-            record.object.joints = std::move(*drawn);
-        }
-        for (cobject::PosedJoint& joint : record.object.joints) {
-            if (joint.name.ends_with("_objt")) {
-                joint.place = record.object.place;
-            }
-        }
-    } else if (!object->isPerson() && record.chain == cobject::Chain::Animatable) {
-        // An object a clip has posed keeps that pose, as the game saves its joints as they are drawn:
-        // a plumbob raised over a skill meter stays raised. Its own root joint stays as loaded, and
-        // one a record lacks is put first at the record's place, as every record the game writes
-        // starts with it.
-        auto& joints = record.object.joints;
-        const auto root = std::find_if(joints.begin(), joints.end(), [](const cobject::PosedJoint& j) { return j.name.ends_with("_objt"); });
-        const cobject::PosedJoint own = root != joints.end() ? *root : cobject::PosedJoint{object->definition.name + "_objt", record.object.place};
-        if (auto drawn = save.owners.drawnJoints ? save.owners.drawnJoints(object->id) : std::nullopt) {
-            drawn->insert(drawn->begin(), own);
-            joints = std::move(*drawn);
-        } else if (root == joints.end()) {
-            joints.insert(joints.begin(), own);
-        }
-        putDrawnMorphs(record.object, object->id, save.owners);
-    }
-    // An object on the lot moved or turned since its record was written stands where it is now, as a
-    // new one's record has it, and a load draws it there. One that hasn't keeps its record's place,
-    // and so do objects off the lot or in a slot, whose place the game writes is not known yet.
-    constexpr std::size_t kContainerField = 2;
-    if (!object->isPerson() && object->tile && object->data[kContainerField] <= 0) {
-        const cobject::Place now = simScenePlace(*object, save.owners.floorHeight);
-        if (placeMoved(record.object.place, now) || (record.chain == cobject::Chain::Animatable && placeMoved(record.animatable.place, now))) {
-            const cobject::Place was = record.object.place;
-            record.object.place = now;
-            for (cobject::PosedJoint& joint : record.object.joints) {
-                if (joint.name.ends_with("_objt") && joint.place == was) {
-                    joint.place = now;
-                }
-            }
-            // An animatable record keeps the place twice more, as a new object's record does.
-            if (record.chain == cobject::Chain::Animatable) {
-                if (const auto places = simPlacePair(*object, now, save.owners)) {
-                    record.animatable.places = places;
-                    std::copy(places->begin() + 7, places->end(), record.animatable.place.begin());
-                }
-            }
-        }
-    }
+    cobject::Record record = lot_save_detail::currentScene(save, std::move(*loaded), *object, anyAnimation);
     std::vector<std::uint8_t> written = cobject::writeRecord(record);
     ++save.counts.scenes;
     return written;
@@ -500,6 +421,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
     rewriteLoadedRecords(save, globals, tickRandomState, view, anyAnimation ? &*anyAnimation : nullptr);
     if (save.types) {
         addNewObjects(save);
+        buildPendingArchives(save);
         writeRelationships(save);
         writeObjectMap(save);
         writeStaircaseList(save);
@@ -567,5 +489,93 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
         fillLotPackage(package, simulation.world(), simulation.globals(), simulation.vm().rng.state(), owners, view);
     return counts;
 }
+
+namespace lot_save_detail {
+
+cobject::Record currentScene(SaveState& save, cobject::Record loaded, const SimObject& object, const cobject::Animation* anyAnimation) {
+    // An object whose script changed its graphic since the record was written shows the new model,
+    // which a load draws. Its model node keeps the materials it had.
+    if (!object.isPerson() && !object.model.empty() && save.owners.modelName) {
+        const std::string model = save.owners.modelName(object);
+        const auto same = [](std::string_view a, std::string_view b) {
+            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+                       return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+                   });
+        };
+        if (!model.empty() && !same(model, loaded.object.model)) {
+            for (cobject::NodeMaterials& node : loaded.object.materials) {
+                if (same(node.node, loaded.object.model)) {
+                    node.node = model;
+                }
+            }
+            loaded.object.model = model;
+        }
+    }
+    cobject::Record record = sceneRecord(loaded, object, save.world, save.world.clockMs(), anyAnimation, &save.clipHandles);
+    // A Sim's place is where it is now: where it stands, or the origin while it hangs in a slot, as
+    // the game writes it. The load puts the Sim's body there.
+    if (object.isPerson() && record.chain == cobject::Chain::Person) {
+        record.object.place = simScenePlace(object, save.owners.floorHeight);
+        if (const auto places = simPlacePair(object, record.object.place, save.owners)) {
+            record.animatable.places = places;
+        }
+        // The joints are the skeleton's own root ("<name>_objt"), at that place too, then the skeleton's
+        // joints in the pose the Sim is drawn in. A load poses the drawn Sim so. Stale joints drew it
+        // where and as it was saved before, and none (a newborn's first record) left it in no pose.
+        if (auto drawn = save.owners.drawnJoints ? save.owners.drawnJoints(object.id) : std::nullopt) {
+            const auto root = std::find_if(record.object.joints.begin(), record.object.joints.end(),
+                                           [](const cobject::PosedJoint& j) { return j.name.ends_with("_objt"); });
+            std::string rootName = root != record.object.joints.end() ? root->name : object.definition.name + "_objt";
+            drawn->insert(drawn->begin(), cobject::PosedJoint{std::move(rootName), {}});
+            record.object.joints = std::move(*drawn);
+        }
+        for (cobject::PosedJoint& joint : record.object.joints) {
+            if (joint.name.ends_with("_objt")) {
+                joint.place = record.object.place;
+            }
+        }
+    } else if (!object.isPerson() && record.chain == cobject::Chain::Animatable) {
+        // An object a clip has posed keeps that pose, as the game saves its joints as they are drawn:
+        // a plumbob raised over a skill meter stays raised. Its own root joint stays as loaded, and
+        // one a record lacks is put first at the record's place, as every record the game writes
+        // starts with it.
+        auto& joints = record.object.joints;
+        const auto root = std::find_if(joints.begin(), joints.end(), [](const cobject::PosedJoint& j) { return j.name.ends_with("_objt"); });
+        const cobject::PosedJoint own = root != joints.end() ? *root : cobject::PosedJoint{object.definition.name + "_objt", record.object.place};
+        if (auto drawn = save.owners.drawnJoints ? save.owners.drawnJoints(object.id) : std::nullopt) {
+            drawn->insert(drawn->begin(), own);
+            joints = std::move(*drawn);
+        } else if (root == joints.end()) {
+            joints.insert(joints.begin(), own);
+        }
+        putDrawnMorphs(record.object, object.id, save.owners);
+    }
+    // An object on the lot moved or turned since its record was written stands where it is now, as a
+    // new one's record has it, and a load draws it there. One that hasn't keeps its record's place,
+    // and so do objects off the lot or in a slot, whose place the game writes is not known yet.
+    constexpr std::size_t kContainerField = 2;
+    if (!object.isPerson() && object.tile && object.data[kContainerField] <= 0) {
+        const cobject::Place now = simScenePlace(object, save.owners.floorHeight);
+        if (placeMoved(record.object.place, now) || (record.chain == cobject::Chain::Animatable && placeMoved(record.animatable.place, now))) {
+            const cobject::Place was = record.object.place;
+            record.object.place = now;
+            for (cobject::PosedJoint& joint : record.object.joints) {
+                if (joint.name.ends_with("_objt") && joint.place == was) {
+                    joint.place = now;
+                }
+            }
+            // An animatable record keeps the place twice more, as a new object's record does.
+            if (record.chain == cobject::Chain::Animatable) {
+                if (const auto places = simPlacePair(object, now, save.owners)) {
+                    record.animatable.places = places;
+                    std::copy(places->begin() + 7, places->end(), record.animatable.place.begin());
+                }
+            }
+        }
+    }
+    return record;
+}
+
+} // namespace lot_save_detail
 
 } // namespace ts2::sim

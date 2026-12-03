@@ -479,6 +479,8 @@ private:
     bool wasLiveMode_ = true;  // live mode was shown last frame
     bool wasBuyOrBuild_ = false;  // Buy or Build mode was shown last frame
     app::LotUi::Mode handMode_ = app::LotUi::Mode::Live;  // the lot mode the hand was last updated in
+    std::uint32_t inventoryOffer_ = 0;  // the held object the inventory panel offers to take, or 0
+    bool inventoryKey_ = false;         // I was pressed, to put the held object into the inventory
     // The Design tool's dialog answered: Accept gives the object the colours picked and takes the cost,
     // which undo gives back.
     void answerDesign(bool accepted);

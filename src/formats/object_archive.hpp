@@ -15,6 +15,11 @@ namespace ts2::archive {
 // character file with one instance per archive. Texts in it have 32-bit lengths.
 constexpr std::uint32_t kType = 0x4F6FD33D;
 constexpr std::uint32_t kWrittenVersion = 4;
+// The counter a package gives its archive ids from (instance 0): u32 4, then the last id given.
+constexpr std::uint32_t kCounterType = 0x0F9F0C21;
+
+// The keys an archive lists: materials (TXMT) and textures (TXTR).
+constexpr std::uint32_t kMaterialKey = 0x49596978, kTextureKey = 0x1C4A276C;
 
 struct Key {
     std::uint32_t type = 0;

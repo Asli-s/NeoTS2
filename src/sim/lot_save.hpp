@@ -140,6 +140,14 @@ bool canSaveLot(const dbpf::PackageImage& package);
 void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, TypeOwners& owners);
 
 // What a save put into a lot's package, for the log and the tests.
+// An object archive (0x4F6FD33D) the save built for objects put away in a Sim's own inventory, for
+// the Sim's character file: its id, the neighbor whose file keeps it, and its bytes.
+struct WrittenArchive {
+    std::uint32_t id = 0;
+    std::int16_t owner = 0;
+    std::vector<std::uint8_t> bytes;
+};
+
 struct LotSaveCounts {
     int simulator = 0;   // simulator records written
     int objectMap = 0;   // object maps written
@@ -159,6 +167,9 @@ struct LotSaveCounts {
     int objectsFresh = 0;  // new objects with no record of their type to start from, given an object just made's
     int keptAsLoaded = 0;  // resources written back as the lot was loaded with them
     std::uint16_t lastLinkId = 0;  // the simulator's id counter once the save gave out its ids
+    // The archives of objects put away since the lot loaded. One whose objects don't write is left out.
+    std::vector<WrittenArchive> archives;
+    int archivesLeftOut = 0;
 };
 
 // Where a standing Sim is in its scene record: its position with the lot's x and y swapped (the

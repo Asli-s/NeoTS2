@@ -4,6 +4,7 @@
 #include "ui/edge_upscale.hpp"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 
 namespace app {
@@ -50,6 +51,13 @@ constexpr std::uint32_t kSmallEnabledMask = 0x000B0357, kSmallDisabledMask = 0x0
 constexpr std::uint32_t kLargeEnabledMask = 0x000B0349, kLargeDisabledMask = 0x000B0346;
 // The rows of each half, as the script's constants give them.
 constexpr int kRows[] = {1, 2};
+// The item popup: its name, description, giver and picture frame. Its debug line shows object paths
+// only with a debug setting. The popup marker of each half of a list.
+constexpr std::uint32_t kItemPopup = 0x49064817;
+constexpr std::uint32_t kItemName = 0x3000, kItemText = 0x4000, kItemGiver = 0x5000, kItemDebug = 0x6000, kItemFrame = 0x8000,
+                        kItemPicture = 0x8001;
+constexpr std::uint32_t kPopupMarkers[] = {0x1007, 0x2007};
+constexpr auto kItemDelay = std::chrono::milliseconds(500);
 
 // A number with commas between its thousands.
 std::string grouped(int value) {
@@ -71,10 +79,9 @@ void RewardsPanel::attach(ts2::ui::Screen& screen, int content) {
     makeList(inventory_, kInventoryList, true, kInventoryThumbnail, kSmallEnabledMask, kSmallDisabledMask);
     makeList(aspiration_, kAspirationList, false, kAspirationThumbnail, kSmallEnabledMask, kSmallDisabledMask);
     makeList(career_, kCareerList, false, kCareerThumbnail, kLargeEnabledMask, kLargeDisabledMask);
-    // Undo and redo of moved objects aren't done.
-    screen.setEnabled(screen.find(content, kUndo), false);
-    screen.setEnabled(screen.find(content, kRedo), false);
+    setHistory(false, false);
     screen.setChecked(screen.find(content, kHand), true);
+    addTemplate_ = screen.text(screen.find(screen.find(content, kAddToInventory), kAddText));
     layout();
 }
 
@@ -128,6 +135,17 @@ bool RewardsPanel::clicked(int window) {
         selectTab(kInventory);
     } else if (id == kCartButton) {
         selectTab(kCart);
+    } else if (id == kAddButton && adding_) {
+        addClicked_ = true;
+        return true;
+    } else if (id == kUndo || id == kRedo) {
+        historyClicked_ = id == kRedo;
+        return true;
+    } else if (id == kHand) {
+        // It stays pressed: the hand it gives is empty.
+        handClicked_ = true;
+        s.setChecked(window, true);
+        return true;
     } else if (!listClicked(tab_ == kCareer ? career_ : tab_ == kAspiration ? aspiration_ : inventory_, window)) {
         return false;
     }
@@ -146,9 +164,15 @@ bool RewardsPanel::listClicked(List& list, int window) {
     }
     if (slot != slots.end()) {
         const Item& item = list.shown[h][static_cast<std::size_t>(slot - slots.begin())];
-        // How a career reward comes to the hand is not known yet.
-        if (item.enabled && item.guid != 0 && &list != &career_) {
-            picked_ = Picked{&list == &aspiration_ ? From::Aspiration : From::Inventory, item.guid};
+        const From from = &list == &career_ ? From::Career : &list == &aspiration_ ? From::Aspiration : From::Inventory;
+        if (item.enabled && item.guid != 0) {
+            picked_ = Picked{from, item.guid, *slot, item.count};
+            selectedList_ = &list;
+            selected_ = list.page * static_cast<int>(slots.size()) + static_cast<int>(slot - slots.begin());
+        } else if (from == From::Career) {
+            // A career reward that can't be had gives the empty hand, as the hand button does.
+            handClicked_ = true;
+            screen_->setChecked(screen_->find(content_, kHand), true);
         }
         return true;
     }
@@ -190,7 +214,187 @@ bool RewardsPanel::available(int tab) const {
     }
 }
 
-void RewardsPanel::selectTab(int tab) { tab_ = available(tab) ? tab : kInventory; }
+void RewardsPanel::setHistory(bool undo, bool redo) {
+    if (screen_ != nullptr && content_ >= 0) {
+        screen_->setEnabled(screen_->find(content_, kUndo), undo);
+        screen_->setEnabled(screen_->find(content_, kRedo), redo);
+    }
+}
+
+void RewardsPanel::setHolding(bool holding) {
+    if (screen_ == nullptr || content_ < 0 || (holding == holding_ && (holding || selected_ < 0))) {
+        return;
+    }
+    holding_ = holding;
+    if (!holding) {
+        selectedList_ = nullptr;
+        selected_ = -1;
+    }
+    screen_->setChecked(screen_->find(content_, kHand), !holding);
+    layout();
+}
+
+void RewardsPanel::selectTab(int tab) {
+    tab_ = available(tab) ? tab : kInventory;
+    adding_ = false;
+    hideItemPopup();
+}
+
+void RewardsPanel::startItemPopup(ItemPopup item, int slot) {
+    if (screen_ == nullptr || content_ < 0) {
+        return;
+    }
+    item_ = std::move(item);
+    itemSlot_ = slot;
+    itemList_ = tab_ == kCareer ? &career_ : tab_ == kAspiration ? &aspiration_ : &inventory_;
+    itemWaiting_ = true;
+    itemSince_ = std::chrono::steady_clock::now();
+    itemFade_.show(false);
+}
+
+void RewardsPanel::hideItemPopup() {
+    itemWaiting_ = false;
+    itemFade_.show(false);
+}
+
+bool RewardsPanel::listShown() const {
+    if (itemList_ == nullptr || itemList_->group < 0) {
+        return false;
+    }
+    for (int w = itemList_->group; w >= 0; w = screen_->parent(w)) {
+        if (!screen_->visible(w)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void RewardsPanel::mouseAt(int x, int y) {
+    mouseX_ = x;
+    mouseY_ = y;
+}
+
+void RewardsPanel::tick() {
+    if (screen_ == nullptr) {
+        return;
+    }
+    itemFade_.tick();
+    if (!itemWaiting_ && !itemFade_.shown()) {
+        return;
+    }
+    auto& s = *screen_;
+    const auto inside = [&](int window) {
+        for (int w = s.mouseWindow(mouseX_, mouseY_); w >= 0; w = s.parent(w)) {
+            if (w == window) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!listShown() || !inside(itemList_->group)) {
+        hideItemPopup();
+        return;
+    }
+    if (itemWaiting_ && std::chrono::steady_clock::now() - itemSince_ >= kItemDelay) {
+        itemWaiting_ = false;
+        if (inside(itemSlot_)) {
+            fillItemPopup();
+        }
+    }
+}
+
+// The name, description and giver stack from the name's top, each its text's height, and the popup
+// keeps the name's top margin under the last of them, never shorter than its script. The picture's
+// frame sits centred up and down beside them, 2 pixels low. The game's giver line is only the
+// giver's name, put in place of the script's text.
+void RewardsPanel::fillItemPopup() {
+    auto& s = *screen_;
+    if (itemPopup_ < 0) {
+        // A window of its own over the whole screen, so the panel's area doesn't cut it off.
+        itemPopup_ = s.load(kScripts, kItemPopup, 0, 0);
+        if (itemPopup_ < 0) {
+            return;
+        }
+        itemFade_.attach(s, itemPopup_);
+        s.setPassive(itemPopup_);
+        itemLeastHeight_ = s.height(itemPopup_);
+        itemMeasures_ = measurePopup(s, itemPopup_, kItemName);
+        s.setWrapped(s.find(itemPopup_, kItemText), true);
+        s.setVisible(s.find(itemPopup_, kItemDebug), false);
+    }
+    const auto part = [&](std::uint32_t id) { return s.find(itemPopup_, id); };
+    const auto bottomOf = [&](int w) { return s.y(w) + s.height(w); };
+    const int name = part(kItemName), text = part(kItemText), giver = part(kItemGiver);
+    s.setText(name, item_.name);
+    s.fitHeightToText(name);
+    s.move(text, s.x(text), bottomOf(name));
+    s.setText(text, item_.text);
+    s.fitHeightToText(text);
+    int last = text;
+    s.setVisible(giver, !item_.giver.empty());
+    if (!item_.giver.empty()) {
+        s.move(giver, s.x(giver), bottomOf(text));
+        s.setText(giver, item_.giver);
+        s.fitHeightToText(giver);
+        last = giver;
+    }
+    const int height = std::max(bottomOf(last) + s.y(name) + itemMeasures_.pointerHeight - itemMeasures_.overlap, itemLeastHeight_);
+    const int picture = part(kItemPicture);
+    s.setVisible(picture, item_.picture != nullptr);
+    if (item_.picture != nullptr) {
+        s.setImage(picture, *item_.picture);
+    }
+    const int frame = part(kItemFrame);
+    s.move(frame, s.x(frame), (height - itemMeasures_.pointerHeight - s.height(frame)) / 2 + 2);
+    // Over the thumbnails, its pointer on the marker of the half shown.
+    const List& list = *itemList_;
+    const int h = list.expanded && list.halves[1] >= 0 ? 1 : 0;
+    const int area = s.find(list.halves[h], kAreas[h]), marker = s.find(list.halves[h], kPopupMarkers[h]);
+    if (area < 0 || marker < 0) {
+        return;
+    }
+    const auto screenAt = [&](int window) {
+        std::array<int, 2> at{0, 0};
+        for (int w = window; w >= 0; w = s.parent(w)) {
+            at[0] += s.x(w);
+            at[1] += s.y(w);
+        }
+        return at;
+    };
+    const auto areaAt = screenAt(area), markerAt = screenAt(marker);
+    placePopup(s, itemPopup_, itemMeasures_, height, itemMeasures_.pointerHeight, areaAt[0], markerAt[1] + s.height(marker), s.width(area));
+    itemFade_.show(true);
+    s.raise(itemPopup_);
+}
+
+void RewardsPanel::showAdd(const std::string& name, const ts2::tga::Pixels* picture) {
+    if (screen_ == nullptr || content_ < 0 || tab_ != kInventory) {
+        return;
+    }
+    auto& s = *screen_;
+    const int add = s.find(content_, kAddToInventory);
+    std::string text = addTemplate_;
+    if (const auto at = text.find("%s"); at != std::string::npos) {
+        text.replace(at, 2, name);
+    }
+    s.setText(s.find(add, kAddText), text);
+    const int image = s.find(add, kAddPicture);
+    s.setVisible(image, picture != nullptr);
+    if (picture != nullptr) {
+        s.setImage(image, *picture);
+    }
+    adding_ = true;
+    layout();
+}
+
+void RewardsPanel::hideAdd() {
+    if (adding_) {
+        adding_ = false;
+        if (screen_ != nullptr && content_ >= 0) {
+            layout();
+        }
+    }
+}
 
 void RewardsPanel::layout() {
     auto& s = *screen_;
@@ -199,7 +403,9 @@ void RewardsPanel::layout() {
     }
     const int wide = maximized_ ? 1 : 0;
     const bool empty = sim_.inventory.empty();
-    const std::uint32_t art = tab_ == kCareer       ? kCareerArt[wide]
+    const bool adding = adding_ && tab_ == kInventory;
+    const std::uint32_t art = adding                ? kInventoryArt[wide]
+                              : tab_ == kCareer     ? kCareerArt[wide]
                               : tab_ == kAspiration ? kAspirationArt[wide]
                               : tab_ == kCart       ? (inventory_.expanded ? kCartExpandedArt[wide] : kCartArt[wide])
                                                     : (inventory_.expanded && !empty ? kInventoryExpandedArt[wide] : kInventoryArt[wide]);
@@ -210,15 +416,18 @@ void RewardsPanel::layout() {
     }
     s.setVisible(career_.group, tab_ == kCareer);
     s.setVisible(aspiration_.group, tab_ == kAspiration);
-    s.setVisible(inventory_.group, tab_ == kInventory && !empty);
+    s.setVisible(inventory_.group, tab_ == kInventory && !empty && !adding);
     s.setVisible(s.find(content_, kCartList), tab_ == kCart);
-    // An empty inventory says so in place of the list.
+    // An empty inventory says so in place of the list, and so does the offer to take an object.
     const int add = s.find(content_, kAddToInventory);
-    s.setVisible(add, tab_ == kInventory && empty);
-    for (const std::uint32_t id : {kAddButton, kAddText, kAddPicture}) {
-        s.setVisible(s.find(add, id), false);
+    s.setVisible(add, tab_ == kInventory && (empty || adding));
+    for (const std::uint32_t id : {kAddButton, kAddText}) {
+        s.setVisible(s.find(add, id), adding);
     }
-    s.setVisible(s.find(add, kEmptyText), true);
+    if (!adding) {
+        s.setVisible(s.find(add, kAddPicture), false);
+    }
+    s.setVisible(s.find(add, kEmptyText), !adding);
 
     // The tab buttons: the chosen one pressed, the ones the Sim can't use disabled. The aspiration
     // and career buttons show an open chest when a reward can be had.
@@ -251,7 +460,7 @@ void RewardsPanel::layout() {
     s.setEnabled(s.find(content_, kCartButton), sim_.cartTab);
     s.setChecked(s.find(content_, kCartButton), tab_ == kCart);
 
-    if (tab_ == kInventory && !empty) {
+    if (tab_ == kInventory && !empty && !adding) {
         layoutList(inventory_, sim_.inventory);
     } else if (tab_ == kAspiration) {
         s.setText(s.find(aspiration_.group, kPoints), grouped(sim_.points));
@@ -287,6 +496,8 @@ void RewardsPanel::layoutList(List& list, const std::vector<Item>& items) {
         if (shown) {
             showItem(list, slots[i], items[first + i], list.shown[h][i]);
         }
+        // The selected thumbnail's frame shows pressed, which is green.
+        s.setChecked(s.find(slots[i], kThumbOverlay), &list == selectedList_ && static_cast<int>(first + i) == selected_);
     }
     // The page buttons show only when they lead somewhere.
     s.setVisible(s.find(list.halves[h], kPrevious[h]), list.page != 0);

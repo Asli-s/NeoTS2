@@ -231,6 +231,24 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         world_.weather() = loaded.weather.value_or(weather::Weather{});
         findCharacterFiles();
         world_.setHasCharacterFile([this](std::int16_t neighbor) { return characterFile(neighbor).has_value(); });
+        world_.setArchiveCounterReader([this](std::int16_t owner) -> std::optional<std::uint32_t> {
+            try {
+                if (const auto file = characterFile(owner)) {
+                    dbpf::Package character(*file);
+                    for (const auto& e : character.entries()) {
+                        if (e.key.type == archive::kCounterType && e.key.instance == 0) {
+                            const auto bytes = character.read(e);
+                            if (bytes.size() >= 8) {
+                                return static_cast<std::uint32_t>(bytes[4] | bytes[5] << 8 | bytes[6] << 16 | static_cast<std::uint32_t>(bytes[7]) << 24);
+                            }
+                        }
+                    }
+                }
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("simulation: a character file's archive counter can't be read: ") + ex.what());
+            }
+            return std::nullopt;
+        });
         world_.setArchiveReader([this, hood, package = std::shared_ptr<dbpf::Package>{}](std::uint32_t id, std::int16_t owner) mutable
                                 -> std::optional<std::vector<std::uint8_t>> {
             const auto find = [id](dbpf::Package& in) -> std::optional<std::vector<std::uint8_t>> {

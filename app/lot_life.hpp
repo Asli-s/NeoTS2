@@ -212,16 +212,36 @@ public:
     // The hand put down an object inventoryTake() made: its token is marked for deletion (flag 4).
     // Returns whether it was such an object.
     bool inventoryPlaced(std::uint32_t object);
+    // Undo took such an object back: its token is shown again (flag 4 cleared, flag 1 set).
+    void inventoryUnplaced(std::uint32_t object);
+    // Whether a Sim may put `object` into its own inventory, with what its slots hold: none is a Sim,
+    // and each passes its own "CT - Can Be Put In Personal Inventory" when it has one, then the global
+    // "CT - Can Be Put In Personal Inventory Global Check", given the Sim's neighbor id.
+    bool inventoryAccepts(std::int16_t sim, std::uint32_t object);
+    // Puts `object`, which the hand let go of out of the world, into a Sim's own inventory. One made
+    // from a token since the panel last tidied up gets that token back. Otherwise it gets a new
+    // token (flag 1) naming a new archive of the Sim's character file, and it and what its slots hold
+    // are kept aside until a save writes the archive. Returns whether it went in.
+    bool inventoryPutIn(std::int16_t sim, std::uint32_t object);
     // An aspiration reward (OBJD field 0x28 bit 0x400) put down from the inventory panel costs the
     // Sim its value in reward points: person data 0xA1 drops by the value in tens, rounded down, and
-    // stays within 0 to 32767. The value is the object's worth as a sale counts it. Returns whether
-    // `object` was such a reward.
-    bool spendRewardPoints(std::int16_t sim, std::uint32_t object);
+    // stays within 0 to 32767. The value is the object's worth as a sale counts it. With `refund`, as
+    // undo takes the reward back, the points are given back the same way. Returns whether `object` was
+    // such a reward.
+    bool spendRewardPoints(std::int16_t sim, std::uint32_t object, bool refund = false);
+    // What an object sells for, as the game reckons it for selling and for reward points. None for
+    // an object not on the lot.
+    std::optional<int> saleValue(std::uint32_t object);
+    // Whether an object is an aspiration reward (OBJD field 0x28 bit 0x400).
+    bool isAspirationReward(std::uint32_t object);
     // The inventory panel tidies up as its list closes: tokens marked for deletion leave the
     // inventories, and objects made from tokens that aren't in the world are deleted.
     void inventoryCommit();
     // Whether a Sim's own inventory has a counted token of `guid` (a career reward it has earned).
     bool hasCountedToken(std::int16_t sim, std::uint32_t guid);
+    // A career reward of type `guid` put down uses up one of the Sim's counted tokens of it, and
+    // `giveBack`, as undo takes the reward back, adds one again (kind 0, count 1).
+    void useCareerReward(std::int16_t sim, std::uint32_t guid, bool giveBack);
     // A Sim's aspiration score (person data 0xA0). 0 for a Sim that is gone.
     std::int16_t aspirationScore(std::int16_t sim);
     // Whether the mouse can use an object or a Sim (the selected Sim itself too): one on which the
@@ -380,6 +400,11 @@ public:
     // Brings back an object handKeep() put aside and adds `fundsChange` as handKeep() does. False
     // once the object is gone for good.
     bool handRestore(std::uint32_t object, std::int32_t fundsChange);
+    // Whether `object` is on the lot, in the world or out of it, and not deleted.
+    bool handHas(std::uint32_t object) {
+        const auto* o = lotObject(object);
+        return o != nullptr && !o->removed;
+    }
     // A new object of type `guid` for Buy mode's hand, made out of the world and started as the game
     // starts a new object. A multi-tile master makes all its parts and gives their lead. None for a type
     // that isn't known.
@@ -930,6 +955,12 @@ private:
         std::uint32_t object = 0;
     };
     std::vector<MadeFromToken> madeFromTokens_;
+    // The object the hand holds as an archive lists it: the GUID it is archived by and its parts. None
+    // when its parts don't match its type's.
+    std::optional<ts2::sim::World::PendingObject> inventoryObject(std::uint32_t object);
+    // What putting `object` into a Sim's inventory archives: it, then each object its parts' slots
+    // hold. None when the Sim may not put it away.
+    std::optional<std::vector<ts2::sim::World::PendingObject>> inventoryObjects(std::int16_t sim, std::uint32_t object);
     std::map<std::uint32_t, std::uint32_t> stairTesters_;  // see stairPieceBlocked
     std::set<std::int16_t> handSold_;  // sold objects Buy mode's undo could still bring back
     std::map<std::int16_t, std::vector<std::int16_t>> handKeptWith_;  // what each put aside object took with it

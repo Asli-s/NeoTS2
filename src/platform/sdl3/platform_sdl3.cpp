@@ -119,6 +119,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::E, SDLK_E, SDL_SCANCODE_E},
     {Key::G, SDLK_G, SDL_SCANCODE_G},
     {Key::H, SDLK_H, SDL_SCANCODE_H},
+    {Key::I, SDLK_I, SDL_SCANCODE_I},
     {Key::J, SDLK_J, SDL_SCANCODE_J},
     {Key::L, SDLK_L, SDL_SCANCODE_L},
     {Key::P, SDLK_P, SDL_SCANCODE_P},

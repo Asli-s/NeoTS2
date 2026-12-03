@@ -1926,6 +1926,7 @@ std::string Game::saveLot() {
         const auto looks = lotLife_->changedLooks();
         // A look that can't be written yet is left out alone, the rest of the save going ahead.
         std::vector<std::filesystem::path> rewritten;
+        std::map<std::filesystem::path, std::vector<std::uint8_t>> characters;  // each rewritten file's bytes
         std::vector<std::int16_t> facesSaved;
         std::optional<std::set<std::uint64_t>> takenMaterials;  // read once, when a face is saved
         auto bios = lotLife_->simulation().world().neighborBios();
@@ -1972,8 +1973,7 @@ std::string Game::saveLot() {
                 }
                 bios.erase(bio);
             }
-            writer.add(changed.file, std::move(bytes), ts2::content::SaveTarget::Replace);
-            rewritten.push_back(changed.file);
+            characters[changed.file] = std::move(bytes);
         }
         // An edited bio goes into the Sim's character file, as the game's save writes it.
         for (const auto& [neighbor, text] : bios) {
@@ -1987,11 +1987,65 @@ std::string Game::saveLot() {
                 continue;
             }
             if (auto bytes = withBio(character, text)) {
-                writer.add(*path, std::move(*bytes), ts2::content::SaveTarget::Replace);
-                rewritten.push_back(*path);
+                characters[*path] = std::move(*bytes);
             }
         }
+        // Objects put away in a Sim's inventory go into its character file as archives, with the file's
+        // archive counter, and the archives of objects taken out are deleted. A Sim whose file can't take
+        // them keeps them waiting for the next save.
+        std::vector<std::pair<std::uint32_t, std::int16_t>> archived;  // id and owner of each archive written
+        std::vector<std::int16_t> archivesDeleted;                     // owners whose deleted archives are gone
+        auto& world = lotLife_->simulation().world();
+        std::map<std::int16_t, std::pair<std::vector<std::uint32_t>, std::vector<const ts2::sim::WrittenArchive*>>> archivesByOwner;
+        for (const auto& [id, owner] : world.deletedArchives()) {
+            archivesByOwner[owner].first.push_back(id);
+        }
+        for (const ts2::sim::WrittenArchive& a : counts.archives) {
+            archivesByOwner[a.owner].second.push_back(&a);
+        }
+        for (const auto& [owner, lists] : archivesByOwner) {
+            const auto& [deleted, written] = lists;
+            const auto path = lotLife_->simulation().characterFile(owner);
+            const auto lastId = world.lastArchiveId(owner);
+            if (!path || (!written.empty() && !lastId)) {
+                continue;
+            }
+            const auto kept = characters.find(*path);
+            const std::vector<std::uint8_t> base = kept != characters.end() ? kept->second : readFile(*path);
+            std::vector<ts2::sim::ArchiveBytes> bytes;
+            for (const auto* a : written) {
+                bytes.push_back({a->id, a->bytes});
+            }
+            try {
+                characters[*path] = ts2::sim::withArchives(base, deleted, bytes, lastId);
+                for (const auto* a : written) {
+                    archived.emplace_back(a->id, owner);
+                }
+                archivesDeleted.push_back(owner);
+            } catch (const std::exception& ex) {
+                ts2::diag::warning("save: objects put in or taken out of a Sim's inventory are left out: " + std::string(ex.what()));
+            }
+        }
+        for (auto& [path, bytes] : characters) {
+            writer.add(path, std::move(bytes), ts2::content::SaveTarget::Replace);
+            rewritten.push_back(path);
+        }
         writer.commit();
+        for (const std::int16_t owner : archivesDeleted) {
+            world.forgetDeletedArchives(owner);
+        }
+        // The objects of an archive now written are deleted, the archive giving them back.
+        for (const auto& [id, owner] : archived) {
+            if (const auto pending = world.takePendingArchive(id, owner)) {
+                for (const auto& object : pending->objects) {
+                    for (const std::int16_t part : object.parts) {
+                        if (auto* o = world.findIncludingRemoved(part)) {
+                            world.remove(*o);
+                        }
+                    }
+                }
+            }
+        }
         if (hoodCounts.savedFunds) {
             lotLife_->simulation().world().setFamilyLastSavedFunds(hoodCounts.savedFunds->first, hoodCounts.savedFunds->second);
         }
@@ -2011,9 +2065,10 @@ std::string Game::saveLot() {
             lotLife_->faceSaved(neighbor);
         }
         ts2::diag::info(std::format("saved the lot: {} objects, {} of them new, {} left out, {} build records, {} Sim descriptions, {} new character "
-                                    "files, {} rewritten character files, {} faces, {} bios",
+                                    "files, {} rewritten character files, {} faces, {} bios, {} inventory archives ({} left out)",
                                     counts.objects, counts.objectsAdded, counts.objectsUnnamed, buildRecords, hoodCounts.descriptions,
-                                    made.files.size(), rewritten.size(), facesSaved.size(), biosSaved));
+                                    made.files.size(), rewritten.size(), facesSaved.size(), biosSaved, archived.size(),
+                                    counts.archivesLeftOut));
         // Nothing has happened since, so leaving the lot has nothing to ask about.
         lotRan_ = false;
         buyHand_.lotSaved();
@@ -2251,6 +2306,25 @@ void Game::showLot(LotBuilt& built) {
     buyHand_.setTerrain([this](std::uint32_t id, bool in) { toggleLevelled(id, in); });
     buyHand_.setPaint([this](std::uint32_t id, bool in) { togglePaint(id, in); });
     buyHand_.setStairs([this](std::uint32_t id, bool in) { toggleStairs(id, in); });
+    // An inventory item put down leaves the inventory and an aspiration reward costs its points.
+    // Undo gives them back and redo takes them again.
+    buyHand_.setCareerUsed([this](std::uint32_t guid, std::int16_t owner, bool placed) {
+        if (lotLife_) {
+            lotLife_->useCareerReward(owner, guid, !placed);
+        }
+    });
+    buyHand_.setTakenOut([this](std::uint32_t object, std::int16_t owner, bool reward, bool placed) {
+        if (!lotLife_) {
+            return;
+        }
+        if (reward) {
+            lotLife_->spendRewardPoints(owner, object, !placed);
+        } else if (placed) {
+            lotLife_->inventoryPlaced(object);
+        } else {
+            lotLife_->inventoryUnplaced(object);
+        }
+    });
     {
         // Imposters around the lot take the lighting state's environment colour.
         const auto* state = ts2::content::findState(assets_.get()->lighting(), built.lightState);
@@ -3733,16 +3807,65 @@ void Game::updateLot(std::uint64_t now) {
             buyHand_.recolour(*lotLife_, lotUi_.boughtColours());
         }
         // An inventory item or an aspiration reward picked in the inventory panel goes into the hand,
-        // made out of the world. A reward let go of before it is put down is deleted.
-        if (const auto picked = lotUi_.takeRewardPicked(); picked && lotUi_.inventoryHand() && !buyHand_.carrying()) {
+        // made out of the world, and what the hand held is let go of as the hand button does. A reward
+        // let go of before it is put down is deleted.
+        if (const auto picked = lotUi_.takeRewardPicked(); picked && lotUi_.inventoryHand() && picked->from == app::RewardsPanel::From::Career) {
+            // A career reward goes to the hand as a catalog item, made as it is bought.
+            rewardSim_ = lotLife_->selected();
+            buyHand_.buyCareer(*lotLife_, picked->guid, rewardSim_);
+            cursors_.show(buyHand_.carrying() ? app::Cursors::kHandHolding : app::Cursors::kArrow);
+        } else if (picked && lotUi_.inventoryHand()) {
             const bool fromInventory = picked->from == app::RewardsPanel::From::Inventory;
             const auto made = fromInventory ? lotLife_->inventoryTake(lotLife_->selected(), picked->guid) : lotLife_->handCreate(picked->guid);
             if (made) {
                 rewardSim_ = lotLife_->selected();
-                buyHand_.takeOut(*lotLife_, *made, !fromInventory);
+                buyHand_.takeOut(*lotLife_, *made, !fromInventory, rewardSim_);
                 cursors_.show(app::Cursors::kHandHolding);
+                // A single item or a reward opens its popup. A stack opens the count popup, which isn't
+                // done yet.
+                if (picked->count < 2) {
+                    lotUi_.showInventoryItem(*lotLife_, *made, picked->slot);
+                }
             }
         }
+        // The inventory panel's hand button gives back the empty hand: what the hand holds is put back
+        // or dropped as with Escape.
+        if (lotUi_.takeInventoryHandClicked() && buyHand_.carrying() && lotUi_.inventoryHand()) {
+            buyHand_.cancel(*lotLife_);
+            cursors_.show(app::Cursors::kArrow);
+        }
+        lotUi_.setInventoryHolding(buyHand_.takingOut() || buyHand_.givingCareer());
+        // The panel's undo and redo arrows share Buy mode's history.
+        if (const auto history = lotUi_.takeInventoryHistoryClicked()) {
+            undoHand(*history);
+        }
+        lotUi_.setInventoryHistory(buyHand_.canUndo(), buyHand_.canRedo());
+        // The inventory tab offers to take an object the hand lifted from the lot when the Sim may put it
+        // away. A click on the offer, or I, puts it in.
+        if (lotUi_.inventoryHand() && lotUi_.rewardsInventoryTab()) {
+            const std::uint32_t held = buyHand_.carrying() && !buyHand_.takingOut() && !buyHand_.buying() ? buyHand_.carried() : 0;
+            if (held != inventoryOffer_) {
+                inventoryOffer_ = held;
+                const auto sale = held != 0 ? lotLife_->handSale(held) : std::nullopt;
+                if (sale && lotLife_->inventoryAccepts(lotLife_->selected(), held)) {
+                    lotUi_.offerToInventory(*lotLife_, sale->guid);
+                } else {
+                    lotUi_.withdrawInventoryOffer();
+                }
+            }
+            const bool clicked = lotUi_.takeInventoryOfferClicked();
+            if (held != 0 && lotUi_.inventoryOffered() && (clicked || inventoryKey_)) {
+                if (const std::uint32_t away = buyHand_.putAway(*lotLife_); away != 0 && lotLife_->inventoryPutIn(lotLife_->selected(), away)) {
+                    recutPending_ = true;
+                }
+                lotUi_.withdrawInventoryOffer();
+                inventoryOffer_ = 0;
+                cursors_.show(app::Cursors::kArrow);
+            }
+        } else {
+            inventoryOffer_ = 0;
+        }
+        inventoryKey_ = false;
         // An item the household can't afford stays in the catalog.
         if (const auto bought = lotUi_.takeBought(); bought && (lotUi_.mode() == app::LotUi::Mode::Buy || lotUi_.mode() == app::LotUi::Mode::Build) &&
                                                        lotLife_->handAffords(*bought)) {
@@ -4690,6 +4813,8 @@ void Game::handleEvent(const pf::Event& e) {
         } else if (key == pf::Key::Delete && !e.repeat && lotLife_ && buyHand_.carrying() && lotUi_.buyOrBuild() &&
                    !dialogOpen()) {
             sellHeld();
+        } else if (key == pf::Key::I && !e.repeat && !e.ctrl && !e.alt && lotLife_ && lotUi_.inventoryHand() && !dialogOpen()) {
+            inventoryKey_ = true;
         } else if (key == pf::Key::Delete && !e.repeat && lotLife_ && buyHand_.carrying() && lotUi_.inventoryHand() && !dialogOpen()) {
             // In the reward tabs Delete drops a reward not put down yet and refuses a lifted object
             // (placement error 0x93). The inventory tab sells a lifted object as Buy mode does. What it
@@ -4720,8 +4845,8 @@ void Game::handleEvent(const pf::Event& e) {
                    lotUi_.buyOrBuild() && !dialogOpen()) {
             // The lot key table's R, E and J.
             pickBuyTool(key == pf::Key::R ? app::LotUi::Tool::Design : key == pf::Key::E ? app::LotUi::Tool::Eyedropper : app::LotUi::Tool::Sledgehammer);
-        } else if ((key == pf::Key::Z || key == pf::Key::Y) && e.ctrl && !e.shift && !e.alt && lotLife_ && lotUi_.buyOrBuild() &&
-                   !dialogOpen()) {
+        } else if ((key == pf::Key::Z || key == pf::Key::Y) && e.ctrl && !e.shift && !e.alt && lotLife_ &&
+                   (lotUi_.buyOrBuild() || lotUi_.inventoryHand()) && !dialogOpen()) {
             undoHand(key == pf::Key::Y);
         } else if (key == pf::Key::F && e.ctrl && !e.shift && !e.alt && !e.repeat && lotLife_ && lotUi_.buyOrBuild() && !dialogOpen()) {
             quarterTiles_ = !quarterTiles_;

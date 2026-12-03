@@ -466,24 +466,50 @@ bool LotLife::inventoryPlaced(std::uint32_t object) {
     return false;
 }
 
-bool LotLife::spendRewardPoints(std::int16_t sim, std::uint32_t object) {
-    constexpr std::size_t kRewardKind = 0x28, kRewardPoints = 0xA1;  // OBJD field, person data
-    constexpr std::uint16_t kAspirationReward = 0x400;
-    // The worth: nothing with bit 0x2 of object data 0x6A, data 0x69 with bit 0x1, else the current
-    // value (data 0x29), halved while data 0x0F is set.
+void LotLife::inventoryUnplaced(std::uint32_t object) {
+    constexpr std::uint16_t kShown = 0x1, kDeleted = 0x4;
+    for (const auto& made : madeFromTokens_) {
+        if (made.object == object) {
+            if (const auto token = made.token.lock()) {
+                token->flags = static_cast<std::uint16_t>((token->flags & ~kDeleted) | kShown);
+            }
+            return;
+        }
+    }
+}
+
+std::optional<int> LotLife::saleValue(std::uint32_t object) {
+    // Nothing with bit 0x2 of object data 0x6A, data 0x69 with bit 0x1, else the current value
+    // (data 0x29), halved while data 0x0F is set.
     constexpr std::size_t kWorthFlags = 0x6A, kSetWorth = 0x69, kCurrentValue = 0x29, kHalved = 0x0F;
     const auto* o = lotObject(object);
-    auto* person = sim_->world().find(sim);
-    if (o == nullptr || (o->definition.field(kRewardKind) & kAspirationReward) == 0 || person == nullptr ||
-        person->personData.size() <= kRewardPoints) {
-        return false;
+    if (o == nullptr) {
+        return std::nullopt;
     }
     int worth = (o->data[kWorthFlags] & 0x2) != 0 ? 0 : (o->data[kWorthFlags] & 0x1) != 0 ? o->data[kSetWorth] : o->data[kCurrentValue];
     if (o->data[kHalved] != 0) {
         worth /= 2;
     }
+    return worth;
+}
+
+bool LotLife::isAspirationReward(std::uint32_t object) {
+    constexpr std::size_t kRewardKind = 0x28;  // OBJD field
+    constexpr std::uint16_t kAspirationReward = 0x400;
+    const auto* o = lotObject(object);
+    return o != nullptr && (o->definition.field(kRewardKind) & kAspirationReward) != 0;
+}
+
+bool LotLife::spendRewardPoints(std::int16_t sim, std::uint32_t object, bool refund) {
+    constexpr std::size_t kRewardPoints = 0xA1;  // person data
+    auto* person = sim_->world().find(sim);
+    const auto worth = saleValue(object);
+    if (!worth || !isAspirationReward(object) || person == nullptr || person->personData.size() <= kRewardPoints) {
+        return false;
+    }
     auto& points = person->personData[kRewardPoints];
-    points = static_cast<std::int16_t>(std::clamp(points - worth / 10, 0, 0x7FFF));
+    const int change = (refund ? -*worth : *worth) / 10;
+    points = static_cast<std::int16_t>(std::clamp(points - change, 0, 0x7FFF));
     return true;
 }
 
@@ -502,10 +528,18 @@ void LotLife::inventoryCommit() {
         // one, which isn't done yet.
         handDrop(made.object);
     }
-    // Deleting the archives of the tokens that leave isn't done yet.
+    // The marked tokens leave, and the archives they name are deleted from the Sim's character file.
     for (const std::int16_t owner : owners) {
         if (auto* inventory = sim_->world().inventory(ts2::sim::InventoryKind::Neighbor, owner)) {
-            std::erase_if(inventory->singular, [](const auto& t) { return t && (t->flags & kDeleted) != 0; });
+            std::erase_if(inventory->singular, [&](const auto& t) {
+                if (!t || (t->flags & kDeleted) == 0) {
+                    return false;
+                }
+                if (t->value2 != 0) {
+                    sim_->world().deleteArchive(t->value2, owner);
+                }
+                return true;
+            });
         }
     }
     madeFromTokens_.clear();
@@ -569,6 +603,35 @@ bool LotLife::hasCountedToken(std::int16_t sim, std::uint32_t guid) {
     const auto* inventory = ownInventory(sim);
     return inventory != nullptr &&
            std::any_of(inventory->counted.begin(), inventory->counted.end(), [&](const auto& token) { return token->guid == guid; });
+}
+
+void LotLife::useCareerReward(std::int16_t sim, std::uint32_t guid, bool giveBack) {
+    const std::int16_t neighbor = neighborId(sim);
+    auto* inventory = neighbor ? sim_->world().inventory(ts2::sim::InventoryKind::Neighbor, neighbor) : nullptr;
+    if (inventory == nullptr) {
+        return;
+    }
+    // A counted token's count is its first property.
+    auto& tokens = inventory->counted;
+    const auto token = std::find_if(tokens.begin(), tokens.end(), [&](const auto& t) { return t && t->guid == guid; });
+    if (giveBack) {
+        if (token != tokens.end()) {
+            auto& count = (*token)->properties;
+            if (count.empty()) {
+                count.push_back(0);
+            }
+            count[0] = static_cast<std::int16_t>(std::min(count[0] + 1, 0x7FFF));
+        } else {
+            tokens.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{guid, 0, 0, 0, 0, {1, 0}}));
+        }
+    } else if (token != tokens.end()) {
+        auto& count = (*token)->properties;
+        if (!count.empty() && count[0] > 1) {
+            --count[0];
+        } else {
+            tokens.erase(token);
+        }
+    }
 }
 
 std::vector<LotLife::Memory> LotLife::memories(std::int16_t sim) {

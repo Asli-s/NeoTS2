@@ -1,6 +1,7 @@
 #include "sim/character_file.hpp"
 
 #include "formats/dbpf.hpp"
+#include "formats/object_archive.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
 
@@ -202,6 +203,41 @@ std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile
         throw std::runtime_error("the character file's names have no US English bio");
     }
     throw std::runtime_error("the character file has no names");
+}
+
+std::vector<std::uint8_t> withArchives(std::span<const std::uint8_t> characterFile, std::span<const std::uint32_t> deleted,
+                                       std::span<const ArchiveBytes> archives, std::optional<std::uint32_t> lastId) {
+    constexpr std::uint32_t kMaterialCopy = 0xAF74F8CD, kTextureCopy = 0xAF74F8E0;
+    dbpf::PackageImage package = dbpf::readImage(characterFile);
+    dbpf::removeResources(package, [&](const dbpf::ResourceKey& key) {
+        const bool archived = key.type == archive::kType || key.type == kMaterialCopy || key.type == kTextureCopy;
+        return archived && std::find(deleted.begin(), deleted.end(), key.instance) != deleted.end() &&
+               (key.type != archive::kType || key.instanceHigh == 0);
+    });
+    const auto put = [&](const dbpf::ResourceKey& key, std::span<const std::uint8_t> body) {
+        for (auto& resource : package.resources) {
+            if (resource.key == key) {
+                resource = dbpf::storeResource(key, body);
+                return;
+            }
+        }
+        package.resources.push_back(dbpf::storeResource(key, body));
+        package.dataOrder.push_back(package.resources.size() - 1);
+    };
+    for (const ArchiveBytes& archive : archives) {
+        put({archive::kType, 0xFFFFFFFF, archive.id, 0}, archive.bytes);
+    }
+    if (lastId) {
+        constexpr std::uint32_t kCounterVersion = 4;
+        std::vector<std::uint8_t> counter;
+        for (const std::uint32_t word : {kCounterVersion, *lastId}) {
+            for (int shift = 0; shift < 32; shift += 8) {
+                counter.push_back(static_cast<std::uint8_t>(word >> shift));
+            }
+        }
+        put({archive::kCounterType, 0xFFFFFFFF, 0, 0}, counter);
+    }
+    return dbpf::writeImage(package);
 }
 
 } // namespace ts2::sim

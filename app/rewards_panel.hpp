@@ -1,8 +1,11 @@
 #pragma once
 
 #include "formats/tga.hpp"
+#include "popup_fade.hpp"
+#include "popup_layout.hpp"
 #include "ui/screen.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -48,13 +51,45 @@ public:
     bool clicked(int window);
     // A thumbnail that can be had was clicked: the object type it shows, and whether it is in the
     // inventory or an aspiration reward. Taken once.
-    enum class From { Inventory, Aspiration };
+    enum class From { Inventory, Aspiration, Career };
     struct Picked {
         From from = From::Inventory;
         std::uint32_t guid = 0;
+        int slot = -1;  // the thumbnail's window
+        int count = 1;  // how many are stacked in it
     };
     std::optional<Picked> takePicked() { return std::exchange(picked_, std::nullopt); }
+    // Whether the hand holds the object made from the picked thumbnail. While it does, the thumbnail
+    // shows selected and the hand button is released. Once it doesn't, the hand button is pressed
+    // again and no thumbnail is selected, as the game does when its hand empties.
+    void setHolding(bool holding);
+    // The hand button was clicked, taken once. It gives back the empty hand, as Escape does.
+    bool takeHandClicked() { return std::exchange(handClicked_, false); }
+    // The undo (false) or redo (true) arrow was clicked, taken once.
+    std::optional<bool> takeHistoryClicked() { return std::exchange(historyClicked_, std::nullopt); }
+    // Whether the history has a change to undo and one to redo, for the arrows.
+    void setHistory(bool undo, bool redo);
     bool inventoryTab() const { return tab_ == kInventory; }
+    // The inventory tab's offer to take the object the hand holds, in place of the list: its name
+    // over the line telling how, and its picture. Another tab hides it too.
+    void showAdd(const std::string& name, const ts2::tga::Pixels* picture);
+    void hideAdd();
+    bool adding() const { return adding_; }
+    bool takeAddClicked() { return std::exchange(addClicked_, false); }
+    // The popup of an inventory item or a reward (UI script 0x49064817): its name with its worth, its
+    // description, the name of the Sim who gave it (empty for none) and its picture.
+    struct ItemPopup {
+        std::string name, text, giver;
+        const ts2::tga::Pixels* picture = nullptr;
+    };
+    // Opens the popup over the shown list once the mouse has stayed 0.5 s on its thumbnail `slot`, as
+    // the game does after a click on an item or a reward. It hides when the mouse leaves the list or
+    // the list hides.
+    void startItemPopup(ItemPopup item, int slot);
+    void hideItemPopup();
+    void mouseAt(int x, int y);
+    // Moves the popup on. Call it every frame.
+    void tick();
     // The wants panel is open: the backgrounds are the wider ones.
     void setMaximized(bool maximized);
     void show(const Sim& sim);
@@ -76,6 +111,8 @@ private:
     void makeList(List& list, std::uint32_t group, bool expands, std::uint32_t thumbnailScript, std::uint32_t enabledMask,
                   std::uint32_t disabledMask);
     bool listClicked(List& list, int window);
+    void fillItemPopup();
+    bool listShown() const;
     void selectTab(int tab);
     bool available(int tab) const;
     void layout();
@@ -89,6 +126,23 @@ private:
     Sim sim_;
     List inventory_, aspiration_, career_;
     std::optional<Picked> picked_;
+    // The list and item index of the thumbnail picked into the hand, if any.
+    const List* selectedList_ = nullptr;
+    int selected_ = -1;
+    bool holding_ = false, handClicked_ = false;
+    std::optional<bool> historyClicked_;
+    bool adding_ = false, addClicked_ = false;
+    std::string addTemplate_;  // the offer's text, its "%s" the object's name
+    // The item popup, the list and thumbnail it waits on and since when.
+    int itemPopup_ = -1, itemSlot_ = -1;
+    const List* itemList_ = nullptr;
+    ItemPopup item_;
+    bool itemWaiting_ = false;
+    std::chrono::steady_clock::time_point itemSince_;
+    PopupMeasures itemMeasures_;
+    int itemLeastHeight_ = 0;
+    PopupFade itemFade_;
+    int mouseX_ = 0, mouseY_ = 0;
 };
 
 } // namespace app

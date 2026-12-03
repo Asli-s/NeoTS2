@@ -82,6 +82,11 @@ public:
     void setRewards(const RewardsPanel::Sim& sim) { rewards_.show(sim); }
     std::optional<RewardsPanel::Picked> takeRewardPicked() { return rewards_.takePicked(); }
     bool rewardsInventoryTab() const { return rewards_.inventoryTab(); }
+    void setInventoryHolding(bool holding) { rewards_.setHolding(holding); }
+    bool takeInventoryHandClicked() { return rewards_.takeHandClicked(); }
+    std::optional<bool> takeInventoryHistoryClicked() { return rewards_.takeHistoryClicked(); }
+    void setInventoryHistory(bool undo, bool redo) { rewards_.setHistory(undo, redo); }
+    RewardsPanel& rewards() { return rewards_; }
     // The sub-panel that is open, and closing it.
     Sub sub() const { return sub_; }
     void closeSub() {
@@ -111,6 +116,7 @@ public:
         ltaPopup_.tick();
         influencePopup_.tick();
         relationships_.tick();
+        rewards_.tick();
         wants_.tickPopup();
         simology_.tickPopup();
         wantsTileFade_.tick();
@@ -131,6 +137,7 @@ public:
             simology_.mouseMoved(x, y);
         }
         relationships_.mouseAt(x, y);
+        rewards_.mouseAt(x, y);
     }
     // Simology's bio text box while its popup shows, and the bio as edited since the last call.
     DescriptionBox* textBox() { return simology_.textBox(); }

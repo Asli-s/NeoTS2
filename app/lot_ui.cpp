@@ -1094,8 +1094,10 @@ void LotUi::setDrawnPicture(const PictureToDraw& asked, std::optional<ts2::tga::
         drawnPictures_[asked.guid] = std::move(picture);
         std::erase_if(objectPictures_, [&](const auto& entry) { return std::get<0>(entry.first) == asked.guid; });
         drawnNow_.insert(asked.guid);
-        // The held object's panel, filled while its picture waited to be drawn, is filled again.
+        // The held object's panel and the inventory's offer, filled while its picture waited to be drawn,
+        // are filled again.
         heldFilled_ = 0;
+        offerStale_ = offerStale_ || asked.guid == offered_;
         return;
     }
     if (picture && colourThumbnails_) {
@@ -2429,6 +2431,39 @@ void LotUi::showBuyTools() {
     }
 }
 
+void LotUi::offerToInventory(LotLife& life, std::uint32_t guid) {
+    constexpr std::uint32_t kOfferPicture = 120;  // the offer's picture window is this size
+    offered_ = guid;
+    offerStale_ = false;
+    panel_.rewards().showAdd(life.objectName(guid), objectPicture(life, guid, kOfferPicture));
+}
+
+void LotUi::showInventoryItem(LotLife& life, std::uint32_t object, int slot) {
+    constexpr std::size_t kGiver = 0x63;               // object data: the neighbor who gave it
+    constexpr std::uint32_t kItemPictureSide = 117;    // the popup's picture window is this size
+    constexpr const char* kWorthGap = "   ";            // the name and its worth are one line, three spaces apart
+    auto& code = life.simulation().code();
+    const auto* o = life.simulation().world().find(static_cast<std::int16_t>(object));
+    const auto* type = o != nullptr ? code.objectType(o->definition.guid()) : nullptr;
+    if (type == nullptr) {
+        return;
+    }
+    const auto strings = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
+    RewardsPanel::ItemPopup item;
+    item.name = code.catalogString(type->group, strings, 0).value_or("");
+    if (const auto worth = life.saleValue(object); worth && *worth > 0 && !life.isAspirationReward(object)) {
+        item.name += kWorthGap + fundsText(*worth);
+    }
+    item.text = code.catalogString(type->group, strings, 1).value_or("");
+    if (const std::int16_t giver = o->data[kGiver]; giver != 0) {
+        if (const auto name = life.neighborName(giver)) {
+            item.giver = name->first;
+        }
+    }
+    item.picture = objectPicture(life, o->definition.guid(), kItemPictureSide);
+    panel_.rewards().startItemPopup(std::move(item), slot);
+}
+
 RewardsPanel::Sim LotUi::rewardsOf(LotLife& life, std::int16_t sim) {
     const auto data = life.personData(sim);
     const auto value = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : 0; };
@@ -2897,6 +2932,9 @@ void LotUi::setPortrait(std::int16_t sim, const ts2::tga::Pixels& portrait) {
 }
 
 void LotUi::showLife(LotLife& life) {
+    if (offerStale_ && inventoryOffered()) {
+        offerToInventory(life, offered_);
+    }
     ts2::diag::Timer timer("lot ui");
     show(life.clockText(), life.speed(), life.paused(), life.funds());
     const std::int16_t sim = life.selected();

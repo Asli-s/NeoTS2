@@ -157,6 +157,12 @@ std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& lo
 // way to name it either. Needs `save.types`.
 void addNewObjects(SaveState& save);
 
+// Builds the archive of each set of objects put away in an inventory and kept aside since the lot
+// loaded (World::pendingArchives), into save.counts.archives: each object's saved state and scene
+// record as this save would write them, kept or started from a record of its type as for an object
+// on the lot.
+void buildPendingArchives(SaveState& save);
+
 // A Sim's interactions as it has them now. Each keeps the saved interaction it was loaded from,
 // found by its id, with that one's number. One made since starts as madeInteraction gives it and
 // takes the next number of the counter the game numbers interactions by, `counters.lastNumber`. One with
@@ -178,6 +184,11 @@ xobj::SavedInteraction blankInteraction(std::uint16_t id);
 // another object of the lot, and without one it keeps what it was loaded with.
 // With `handles`, each clip gets its handle from them and a record with an animatable part saves
 // their two counters.
+// The scene record of an object the lot was loaded with, as the save writes it from `loaded`, the
+// record it was loaded with: its model as a script last set it, a Sim's place and drawn pose, an
+// object's drawn joints and morphs, and where an object moved since stands now.
+cobject::Record currentScene(SaveState& save, cobject::Record loaded, const SimObject& object, const cobject::Animation* anyAnimation);
+
 cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& object, const World& world, double nowMs,
                             const cobject::Animation* otherwise, ClipHandles* handles = nullptr);
 

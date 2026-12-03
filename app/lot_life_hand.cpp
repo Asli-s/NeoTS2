@@ -969,6 +969,127 @@ bool LotLife::handAffords(std::uint32_t guid) {
     return canPay(price);
 }
 
+std::optional<ts2::sim::World::PendingObject> LotLife::inventoryObject(std::uint32_t object) {
+    auto& code = sim_->code();
+    const auto* lead = lotObject(handLead(object));
+    if (lead == nullptr) {
+        return std::nullopt;
+    }
+    const auto* type = code.objectType(lead->definition.guid());
+    const auto* master = type != nullptr ? code.multiTileMaster(*type) : nullptr;
+    if (master == nullptr) {
+        return ts2::sim::World::PendingObject{lead->definition.guid(), {lead->id}};
+    }
+    // The parts in the order the game makes them, which is how its archive lists them.
+    ts2::sim::World::PendingObject out{master->definition.guid(), {}};
+    const auto group = handGroup(static_cast<std::uint32_t>(lead->id));
+    for (const auto* partType : code.multiTileParts(*master)) {
+        for (const std::int16_t id : group) {
+            const auto* part = sim_->world().find(id);
+            if (part != nullptr && part->definition.guid() == partType->definition.guid() &&
+                std::find(out.parts.begin(), out.parts.end(), id) == out.parts.end()) {
+                out.parts.push_back(id);
+                break;
+            }
+        }
+    }
+    if (out.parts.size() != group.size() || out.parts.empty() || out.parts.front() != lead->id) {
+        return std::nullopt;
+    }
+    return out;
+}
+
+// The game runs the trees on the object put away (a multi-tile object's lead) and on what each of
+// its parts' slots hold. What sits in a slot is archived alone, so a multi-tile object there is
+// refused.
+std::optional<std::vector<ts2::sim::World::PendingObject>> LotLife::inventoryObjects(std::int16_t sim, std::uint32_t object) {
+    auto& world = sim_->world();
+    auto& code = sim_->code();
+    const std::int16_t neighbor = neighborId(sim);
+    const auto put = inventoryObject(object);
+    if (neighbor == 0 || !put) {
+        return std::nullopt;
+    }
+    std::vector<ts2::sim::World::PendingObject> out{*put};
+    std::vector<std::int16_t> checked{put->parts.front()};
+    for (const std::int16_t id : put->parts) {
+        std::vector<std::int16_t> contents;
+        if (const auto* part = world.find(id)) {
+            slotContents(world, *part, contents);
+        }
+        for (const std::int16_t c : contents) {
+            const auto* inside = world.find(c);
+            if (inside == nullptr || handGroup(static_cast<std::uint32_t>(c)).size() != 1) {
+                return std::nullopt;
+            }
+            out.push_back({inside->definition.guid(), {c}});
+            checked.push_back(c);
+        }
+    }
+    // A tree that refuses says no. An object without its own tree doesn't refuse.
+    const auto refuses = [&](ts2::sim::SimObject& part, const char* name) {
+        for (const std::uint32_t group : {part.group, code.semiGlobalGroup(part.group), ts2::sim::kGlobalGroup}) {
+            const auto tree = group != 0 ? code.behaviorByName(group, name) : std::nullopt;
+            if (tree) {
+                const std::array<std::int16_t, 4> args{neighbor, 0, 0, 0};
+                return sim_->vm().runOnObjectNow(part, part.group, *tree, part.id, args).outcome != ts2::sim::Outcome::True;
+            }
+        }
+        return false;
+    };
+    for (const char* tree : {"CT - Can Be Put In Personal Inventory", "CT - Can Be Put In Personal Inventory Global Check"}) {
+        for (const std::int16_t id : checked) {
+            auto* part = world.find(id);
+            if (part == nullptr || part->isPerson() || refuses(*part, tree)) {
+                return std::nullopt;
+            }
+        }
+    }
+    return out;
+}
+
+bool LotLife::inventoryAccepts(std::int16_t sim, std::uint32_t object) {
+    return inventoryObjects(sim, object).has_value();
+}
+
+bool LotLife::inventoryPutIn(std::int16_t sim, std::uint32_t object) {
+    constexpr std::uint16_t kShown = 0x1, kDeleted = 0x4;
+    auto& world = sim_->world();
+    const std::int16_t neighbor = neighborId(sim);
+    auto* inventory = neighbor ? world.inventory(ts2::sim::InventoryKind::Neighbor, neighbor) : nullptr;
+    const std::uint32_t lead = handLead(object);
+    if (inventory == nullptr || lotObject(lead) == nullptr) {
+        return false;
+    }
+    for (const auto& made : madeFromTokens_) {
+        if (made.object == lead) {
+            if (const auto token = made.token.lock()) {
+                token->flags = static_cast<std::uint16_t>((token->flags & ~kDeleted) | kShown);
+                return true;
+            }
+        }
+    }
+    auto objects = inventoryObjects(sim, lead);
+    if (!objects) {
+        return false;
+    }
+    ts2::sim::World::PendingArchive archive{world.nextArchiveId(neighbor), neighbor, std::move(*objects)};
+    auto token = std::make_shared<ts2::sim::InventoryToken>();
+    token->guid = archive.objects.front().guid;
+    token->flags = kShown;
+    token->value2 = archive.id;
+    inventory->singular.push_back(token);
+    for (const auto& kept : archive.objects) {
+        for (const std::int16_t id : kept.parts) {
+            if (auto* o = world.find(id)) {
+                world.keepSold(*o);
+            }
+        }
+    }
+    world.addPendingArchive(std::move(archive));
+    return true;
+}
+
 // The game moves and copies a fireplace with a tool of its own, picked when the object's
 // "CT - Get Link Data" returns true with Temp 2, the piece's type, at 1 or 4 (a mantle or a hearth).
 bool LotLife::handIsFireplace(std::uint32_t object) {

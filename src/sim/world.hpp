@@ -666,6 +666,9 @@ public:
     // seeing it at once, but findIncludingRemoved() still finds it by id, so code may keep using
     // its data until purge() frees removed objects at the end of the tick.
     SimObject* findIncludingRemoved(std::int16_t id);
+    const SimObject* findIncludingRemoved(std::int16_t id) const {
+        return id > 0 ? byId_[static_cast<std::size_t>(id)] : nullptr;
+    }
     // Removing any part of a multi-tile object removes all of its parts, as the game deletes the
     // whole object through its lead.
     void remove(SimObject& object);
@@ -1292,6 +1295,59 @@ public:
     // A new id for an object put away in an inventory (its archive). What the archive keeps of the
     // object is not modelled yet.
     std::uint32_t nextArchiveId() { return ++lastArchiveId_; }
+
+    // Objects put away in a Sim's own inventory since the lot loaded. They are kept aside, as a Buy
+    // mode sale keeps an object, until a save writes their archive into the Sim's character file.
+    // The first object is the one put away, then what its slots hold.
+    struct PendingObject {
+        std::uint32_t guid = 0;            // a multi-tile object's master GUID, else its own
+        std::vector<std::int16_t> parts;  // lead first, in the order the game makes them
+    };
+    struct PendingArchive {
+        std::uint32_t id = 0;
+        std::int16_t owner = 0;  // the neighbor whose inventory holds it
+        std::vector<PendingObject> objects;
+    };
+    // The next archive id of a Sim's character file: one past the last its counter (resource
+    // 0x0F9F0C21) gave, or 1000 for a file without one. Each id is given once, as the game moves the
+    // counter on as soon as it gives one.
+    std::uint32_t nextArchiveId(std::int16_t owner) {
+        auto last = lastArchiveIds_.find(owner);
+        if (last == lastArchiveIds_.end()) {
+            const auto saved = archiveCounterReader_ ? archiveCounterReader_(owner) : std::nullopt;
+            last = lastArchiveIds_.emplace(owner, saved.value_or(kFirstArchiveId - 1)).first;
+        }
+        return ++last->second;
+    }
+    // The last id a Sim's character file counter gave, none for a file without a counter. Without a
+    // reader every file has none.
+    using ArchiveCounterReader = std::function<std::optional<std::uint32_t>(std::int16_t owner)>;
+    void setArchiveCounterReader(ArchiveCounterReader f) { archiveCounterReader_ = std::move(f); }
+    // The last archive id given for a Sim's character file this session, none when none was.
+    std::optional<std::uint32_t> lastArchiveId(std::int16_t owner) const {
+        const auto last = lastArchiveIds_.find(owner);
+        return last != lastArchiveIds_.end() ? std::optional(last->second) : std::nullopt;
+    }
+    void addPendingArchive(PendingArchive archive) { pendingArchives_.push_back(std::move(archive)); }
+    // Archives of Sims' character files whose tokens left their inventories since the last save, as
+    // id and neighbor. The save deletes them from the files.
+    void deleteArchive(std::uint32_t id, std::int16_t owner) { deletedArchives_.emplace_back(id, owner); }
+    const std::vector<std::pair<std::uint32_t, std::int16_t>>& deletedArchives() const { return deletedArchives_; }
+    void forgetDeletedArchives(std::int16_t owner) {
+        std::erase_if(deletedArchives_, [&](const auto& a) { return a.second == owner; });
+    }
+    const std::vector<PendingArchive>& pendingArchives() const { return pendingArchives_; }
+    // Takes the archive `id` of `owner`'s inventory out of those waiting, if it is one.
+    std::optional<PendingArchive> takePendingArchive(std::uint32_t id, std::int16_t owner) {
+        const auto it = std::find_if(pendingArchives_.begin(), pendingArchives_.end(),
+                                     [&](const PendingArchive& a) { return a.id == id && a.owner == owner; });
+        if (it == pendingArchives_.end()) {
+            return std::nullopt;
+        }
+        PendingArchive out = std::move(*it);
+        pendingArchives_.erase(it);
+        return out;
+    }
 
     // The game-wide inventory belongs to the game, not to a neighborhood, so it is shared by every
     // lot played until the game quits (see ngbh::kGameWideType).
@@ -1971,6 +2027,11 @@ private:
     std::map<std::pair<InventoryKind, std::int32_t>, Inventory> inventories_;
     std::shared_ptr<Inventory> gameWide_;
     std::uint32_t lastArchiveId_ = 0;
+    static constexpr std::uint32_t kFirstArchiveId = 1000;
+    std::map<std::int16_t, std::uint32_t> lastArchiveIds_;  // by neighbor, see nextArchiveId(owner)
+    ArchiveCounterReader archiveCounterReader_;
+    std::vector<PendingArchive> pendingArchives_;
+    std::vector<std::pair<std::uint32_t, std::int16_t>> deletedArchives_;
     std::shared_ptr<const content::WantDefinitions> wantDefs_;
     std::shared_ptr<const std::vector<want_trees::Tree>> wantTrees_;
     WantsState wants_;

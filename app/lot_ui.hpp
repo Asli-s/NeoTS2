@@ -183,6 +183,22 @@ public:
     // A thumbnail of the inventory panel that was clicked, taken once.
     std::optional<RewardsPanel::Picked> takeRewardPicked() { return panel_.takeRewardPicked(); }
     bool rewardsInventoryTab() const { return panel_.rewardsInventoryTab(); }
+    void setInventoryHolding(bool holding) { panel_.setInventoryHolding(holding); }
+    bool takeInventoryHandClicked() { return panel_.takeInventoryHandClicked(); }
+    std::optional<bool> takeInventoryHistoryClicked() { return panel_.takeInventoryHistoryClicked(); }
+    void setInventoryHistory(bool undo, bool redo) { panel_.setInventoryHistory(undo, redo); }
+    // The inventory panel's offer to take `object`, the hand's: its catalog name and picture.
+    void offerToInventory(LotLife& life, std::uint32_t guid);
+    // Opens the item popup for `object`, made from the clicked thumbnail `slot` of the inventory or
+    // rewards: its catalog name with its worth unless it is an aspiration reward, its catalog
+    // description, the first name of the Sim who gave it (object data 0x63) and its picture.
+    void showInventoryItem(LotLife& life, std::uint32_t object, int slot);
+    void withdrawInventoryOffer() {
+        panel_.rewards().hideAdd();
+        offered_ = 0;
+    }
+    bool inventoryOffered() { return panel_.rewards().adding(); }
+    bool takeInventoryOfferClicked() { return panel_.rewards().takeAddClicked(); }
     // Buy and Build mode share the hand, the tools, the views and the undo history.
     bool buyOrBuild() const { return mode_ == Mode::Buy || mode_ == Mode::Build; }
     void setMode(Mode mode);
@@ -458,6 +474,8 @@ private:
     int held_ = -1;              // the held object's panel (UI script 0x49060007)
     std::uint32_t heldObject_ = 0, heldFilled_ = 0;  // the object held, and the one the panel tells of
     bool heldInBuild_ = false;
+    std::uint32_t offered_ = 0;  // the object type the inventory's offer shows
+    bool offerStale_ = false;    // its picture was drawn after the offer was filled
     bool canUndo_ = false, canRedo_ = false;
     std::optional<std::uint32_t> bought_;  // see takeBought
     CatalogGrid* boughtFrom_ = nullptr;  // the catalog bought_ was clicked in

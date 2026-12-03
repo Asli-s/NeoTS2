@@ -28,6 +28,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::E, SDLK_e},
     {Key::G, SDLK_g},
     {Key::H, SDLK_h},
+    {Key::I, SDLK_i},
     {Key::J, SDLK_j},
     {Key::L, SDLK_l},
     {Key::P, SDLK_p},

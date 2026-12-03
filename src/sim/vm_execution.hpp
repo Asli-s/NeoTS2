@@ -28,6 +28,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -783,6 +784,8 @@ public:
     bool createObject(const bhav::Instruction& in, Frame& f);
     bool createParts(const ObjectType& master, std::uint8_t placement, std::uint8_t flags);
     std::int16_t restoreArchive(std::uint32_t archiveId, std::span<const std::int16_t> params);
+    std::int16_t settleRestored(const std::vector<std::vector<SimObject*>>& objects, const std::map<std::int16_t, std::int16_t>& newIds,
+                                std::span<const std::int16_t> params);
     // The rooms `sim` can reach from its own room (see reachableRooms), the portals' check trees run on it.
     std::set<std::int16_t> accessibleRooms(SimObject& sim);
     std::int16_t createOutOfWorld(std::uint32_t guid);
