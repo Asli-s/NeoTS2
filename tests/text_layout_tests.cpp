@@ -3,6 +3,7 @@
 #include "test_support.hpp"
 
 #include "content/ui_data.hpp"
+#include "ui/edge_upscale.hpp"
 #include "ui/font_metrics.hpp"
 #include "ui/fonts.hpp"
 #include "ui/screen.hpp"
@@ -380,6 +381,43 @@ void tiledImagesRepeat() {
     CHECK(quads[2].x0 == 42 && quads[2].x1 == 50 && std::abs(quads[2].u1 * 21 - 8) < 1e-4f && quads[2].v1 == 1);
 }
 
+// An enlarged picture is twice as wide and tall, keeps a flat colour flat and a clear area clear,
+// and takes on only the picture's own colours or halfway mixes of two of them.
+void edgeEnlargingKeepsFlatAreas() {
+    using ts2::tga::Pixels;
+    CHECK(ts2::ui::edgeUpscale2x(Pixels{}).rgba.empty());
+    CHECK(ts2::ui::edgeUpscale2x(Pixels{2, 2, {1, 2, 3}}).rgba.empty());  // too few bytes
+    Pixels flat{3, 2, {}};
+    for (int i = 0; i < 6; ++i) {
+        flat.rgba.insert(flat.rgba.end(), {40, 80, 120, 255});
+    }
+    const Pixels big = ts2::ui::edgeUpscale2x(flat);
+    CHECK(big.width == 6 && big.height == 4 && big.rgba.size() == 6u * 4 * 4);
+    bool same = true;
+    for (std::size_t i = 0; i + 3 < big.rgba.size(); i += 4) {
+        same = same && big.rgba[i] == 40 && big.rgba[i + 1] == 80 && big.rgba[i + 2] == 120 && big.rgba[i + 3] == 255;
+    }
+    CHECK(same);
+    // A dark staircase on a clear ground: the clear texels far from it stay clear, and every texel
+    // is dark, clear or halfway.
+    Pixels stairs{6, 6, std::vector<std::uint8_t>(6 * 6 * 4, 0)};
+    for (int y = 0; y < 6; ++y) {
+        for (int x = 0; x <= y; ++x) {
+            stairs.rgba[static_cast<std::size_t>(y * 6 + x) * 4 + 3] = 255;
+        }
+    }
+    const Pixels smooth = ts2::ui::edgeUpscale2x(stairs);
+    CHECK(smooth.width == 12 && smooth.height == 12);
+    CHECK(smooth.rgba[(0 * 12 + 11) * 4 + 3] == 0);
+    bool known = true, mixed = false;
+    for (std::size_t i = 3; i < smooth.rgba.size(); i += 4) {
+        known = known && (smooth.rgba[i] == 0 || smooth.rgba[i] == 128 || smooth.rgba[i] == 255);
+        mixed = mixed || smooth.rgba[i] == 128;
+    }
+    CHECK(known);
+    CHECK(mixed);  // the staircase's corners are smoothed
+}
+
 } // namespace
 
 std::vector<Test> textLayoutTests() {
@@ -398,5 +436,6 @@ std::vector<Test> textLayoutTests() {
         {"tiled images repeat", tiledImagesRepeat},
         {"windows keep the mouse as in the game", windowsKeepTheMouseAsInTheGame},
         {"see-through windows let the mouse through", seeThroughWindowsLetTheMouseThrough},
+        {"edge enlarging keeps flat areas", edgeEnlargingKeepsFlatAreas},
     };
 }

@@ -917,7 +917,7 @@ else()
             add_library(freetype INTERFACE IMPORTED)
             target_link_libraries(freetype INTERFACE Freetype::Freetype)
         endif()
-        add_library(ts2ui src/ui/fonts.cpp src/ui/font_metrics.cpp src/ui/screen.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp)
+        add_library(ts2ui src/ui/fonts.cpp src/ui/font_metrics.cpp src/ui/screen.cpp src/ui/edge_upscale.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp)
         target_link_libraries(ts2ui PUBLIC ts2content PRIVATE freetype project_warnings)
         # Text layout is tested with our own small font (tests/data), so only where the UI builds.
         target_sources(vm_tests PRIVATE tests/text_layout_tests.cpp)

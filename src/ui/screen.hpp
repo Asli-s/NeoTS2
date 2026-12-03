@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <map>
 #include <optional>
 #include <string>
@@ -24,6 +25,7 @@ struct Quad {
     std::array<float, 4> color{1, 1, 1, 1};
     // The edges it shares with another piece of the same picture: 1 left, 2 top, 4 right, 8 bottom.
     std::uint8_t joined = 0;
+    bool moving = false;  // a video's frame
 };
 
 // The windows on screen, built from UI scripts: what each draws (its image, its frame of a
@@ -81,7 +83,9 @@ public:
     // The place in a wrapped text box's text nearest to screen (x, y), as it is scrolled.
     std::size_t textIndexAt(int window, int x, int y);
     void setTextColor(int window, const std::array<float, 4>& color);
-    void setImage(int window, tga::Pixels pixels);  // drawn over the window's whole area
+    // Drawn over the window's whole area. A moving picture (a video's frame) is enlarged on the GPU
+    // by following its edges when the UI Size is above 100%.
+    void setImage(int window, tga::Pixels pixels, bool moving = false);
     // Gives the window the UI image (group, instance) as a script naming it would, magenta made
     // transparent in a window that keys it out. False, with the window unchanged, when there's no
     // such image.
@@ -189,7 +193,8 @@ public:
     // The screen's size, which tooltips stay inside (0: no limits).
     void setSize(int width, int height) { size_ = {width, height}; }
     // How many window pixels a UI pixel takes when the UI is enlarged (UI Size). Text is then also
-    // drawn that much sharper for the GPU, laid out as before.
+    // drawn that much sharper for the GPU, laid out as before, and the game's UI pictures are
+    // enlarged by following their edges (see edgeUpscale2x) instead of shown as blocks of pixels.
     void setTextSharpness(float sharpness);
     std::array<int, 2> size() const { return size_; }
 
@@ -218,6 +223,7 @@ private:
         bool visible = true;
         int image = -1;                  // texture
         bool ownImage = false;           // the texture is this window's own (not a shared UI image)
+        bool moving = false;             // its own image is a video's frame
         std::array<int, 4> imageRect{};  // part of the image shown (imagerect), when set
         std::array<int, 4> part{};       // part of the image stretched over the window (setImagePart), when set
         std::array<float, 4> imageColor{1, 1, 1, 1};
@@ -294,12 +300,22 @@ private:
     };
 
     int add(const ui::Window& w, int parent);
-    // `sharp` is a larger copy the GPU gets in place of the pixels, for text (see TextImage).
-    int texture(tga::Pixels pixels, tga::Pixels sharp = {});
+    // `sharp` is a larger copy the GPU gets in place of the pixels: text (see TextImage), shown one
+    // texel to a window pixel, or with `text` false an enlarged picture, stretched as the pixels are.
+    int texture(tga::Pixels pixels, tga::Pixels sharp = {}, bool text = true);
+    // A UI image's pixels as the screen uses them, or nothing when there's no such image.
+    std::optional<tga::Pixels> uiPixels(std::uint32_t group, std::uint32_t instance, bool keyed);
+    // Starts making the enlarged copy of a UI picture the GPU gets in the background, when the UI is
+    // enlarged. The picture shows as it is until the copy is taken in (see takeSmoothed).
+    void startSmoothing(int texture, const tga::Pixels& pixels);
+    // Takes in the enlarged copies made so far, for pictures that haven't changed meanwhile.
+    void takeSmoothed();
+    // Makes the smoothed copies of every UI image read so far again, after the UI's size changed.
+    void resmoothPictures();
     // The texture of a UI image, read once and shared, or -1 when there's no such image.
     int uiImage(std::uint32_t group, std::uint32_t instance, bool keyed);
     // Gives a texture new pixels in place, with the same clear texel fix as texture().
-    void replaceTexture(int texture, tga::Pixels pixels, tga::Pixels sharp = {});
+    void replaceTexture(int texture, tga::Pixels pixels, tga::Pixels sharp = {}, bool text = true);
     void release(int texture);
     void layoutText(int window);
     std::vector<std::string> wrapLines(const Window& w, const FontStyle& style) const;
@@ -365,6 +381,13 @@ private:
     std::vector<tga::Pixels> sharp_;  // by texture, the copy the GPU gets instead, or empty
     std::vector<std::array<std::uint32_t, 2>> sharpSize_;  // by texture, the size of that copy, kept once handed over
     float textSharpness_ = 1;
+    std::vector<std::uint32_t> textureVersion_;  // by texture, counted up each time it changes
+    struct Smoothing {
+        int texture = -1;
+        std::uint32_t version = 0;
+        std::future<tga::Pixels> copy;
+    };
+    std::vector<Smoothing> smoothing_;
     // By texture, whether each texel is visible, kept once its pixels were handed over.
     std::vector<std::vector<bool>> visible_;
     std::map<std::uint64_t, int> images_;  // texture by image key

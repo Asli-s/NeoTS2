@@ -1523,7 +1523,7 @@ void SdlGpuRenderer::drawSprites(const Frame& f) {
     for (std::size_t i = 0; i < sprites_.size();) {
         const int t = sprites_[i].texture;
         std::size_t j = i;
-        while (j < sprites_.size() && sprites_[j].texture == t) {
+        while (j < sprites_.size() && sprites_[j].texture == t && sprites_[j].moving == sprites_[i].moving) {
             ++j;
         }
         const bool has = t >= 0 && static_cast<std::size_t>(t) < spriteTextures_.size() && spriteTextures_[static_cast<std::size_t>(t)];
@@ -1534,7 +1534,7 @@ void SdlGpuRenderer::drawSprites(const Frame& f) {
         SDL_GPUTextureSamplerBinding binding{has ? spriteTextures_[static_cast<std::size_t>(t)] : gpu_->white, spriteSampler_};
         SDL_BindGPUFragmentSamplers(f.pass, 0, &binding, 1);
         const auto size = has ? spriteSizes_[static_cast<std::size_t>(t)] : std::array<unsigned, 2>{1, 1};
-        const float picture[4] = {static_cast<float>(size[0]), static_cast<float>(size[1]), spriteScale_, 0};
+        const float picture[4] = {static_cast<float>(size[0]), static_cast<float>(size[1]), spriteScale_, sprites_[i].moving ? 1.0f : 0.0f};
         SDL_PushGPUFragmentUniformData(f.cmd, 0, picture, sizeof(picture));
         SDL_DrawGPUPrimitives(f.pass, static_cast<Uint32>((j - i) * 6), 1, static_cast<Uint32>(i * 6), 0);
         i = j;

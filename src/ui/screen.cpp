@@ -1,5 +1,9 @@
 #include "ui/screen.hpp"
 
+#include "ui/edge_upscale.hpp"
+
+#include <chrono>
+
 #include "diag/log.hpp"
 #include "ui/tip_layout.hpp"
 
@@ -163,7 +167,7 @@ Screen::Screen(content::UiData& data, Fonts& fonts) : data_(data), fonts_(fonts)
     white_ = texture({1, 1, {255, 255, 255, 255}});
 }
 
-int Screen::texture(tga::Pixels pixels, tga::Pixels sharp) {
+int Screen::texture(tga::Pixels pixels, tga::Pixels sharp, bool text) {
     colourClearTexels(pixels);
     colourClearTexels(sharp);
     int index = static_cast<int>(textures_.size());
@@ -175,8 +179,10 @@ int Screen::texture(tga::Pixels pixels, tga::Pixels sharp) {
         textures_.push_back(std::move(pixels));
     }
     sharp_.resize(textures_.size());
+    textureVersion_.resize(textures_.size());
+    ++textureVersion_[static_cast<std::size_t>(index)];
     sharpSize_.resize(textures_.size());
-    sharpSize_[static_cast<std::size_t>(index)] = {sharp.width, sharp.height};
+    sharpSize_[static_cast<std::size_t>(index)] = text ? std::array<std::uint32_t, 2>{sharp.width, sharp.height} : std::array<std::uint32_t, 2>{0, 0};
     sharp_[static_cast<std::size_t>(index)] = std::move(sharp);
     if (static_cast<std::size_t>(index) < visible_.size()) {
         visible_[static_cast<std::size_t>(index)] = {};
@@ -185,13 +191,15 @@ int Screen::texture(tga::Pixels pixels, tga::Pixels sharp) {
     return index;
 }
 
-void Screen::replaceTexture(int texture, tga::Pixels pixels, tga::Pixels sharp) {
+void Screen::replaceTexture(int texture, tga::Pixels pixels, tga::Pixels sharp, bool text) {
     colourClearTexels(pixels);
     colourClearTexels(sharp);
     textures_[static_cast<std::size_t>(texture)] = std::move(pixels);
     sharp_.resize(textures_.size());
+    textureVersion_.resize(textures_.size());
+    ++textureVersion_[static_cast<std::size_t>(texture)];
     sharpSize_.resize(textures_.size());
-    sharpSize_[static_cast<std::size_t>(texture)] = {sharp.width, sharp.height};
+    sharpSize_[static_cast<std::size_t>(texture)] = text ? std::array<std::uint32_t, 2>{sharp.width, sharp.height} : std::array<std::uint32_t, 2>{0, 0};
     sharp_[static_cast<std::size_t>(texture)] = std::move(sharp);
     if (static_cast<std::size_t>(texture) < visible_.size()) {
         visible_[static_cast<std::size_t>(texture)] = {};
@@ -206,6 +214,10 @@ tga::Pixels Screen::takePixels(int texture) {
     tga::Pixels& kept = textures_[static_cast<std::size_t>(texture)];
     const std::size_t texels = static_cast<std::size_t>(kept.width) * kept.height;
     if (kept.rgba.size() != texels * 4) {
+        // A picture already handed over can still get its enlarged copy.
+        if (static_cast<std::size_t>(texture) < sharp_.size() && !sharp_[static_cast<std::size_t>(texture)].rgba.empty()) {
+            return std::exchange(sharp_[static_cast<std::size_t>(texture)], {});
+        }
         return {};
     }
     std::vector<bool> visible(texels);
@@ -237,11 +249,19 @@ int Screen::uiImage(std::uint32_t group, std::uint32_t instance, bool keyed) {
     if (const auto known = cache.find(key); known != cache.end()) {
         return known->second;
     }
-    auto px = data_.image(group, instance);
+    auto px = uiPixels(group, instance, keyed);
     if (!px) {
         return -1;
     }
-    if (keyed) {
+    const int made = texture(*px, {}, false);
+    startSmoothing(made, *px);
+    cache[key] = made;
+    return made;
+}
+
+std::optional<tga::Pixels> Screen::uiPixels(std::uint32_t group, std::uint32_t instance, bool keyed) {
+    auto px = data_.image(group, instance);
+    if (px && keyed) {
         // The buffer shows through where a pixel's colour is exactly magenta, whatever its alpha.
         for (std::size_t i = 0; i + 3 < px->rgba.size(); i += 4) {
             if (px->rgba[i] == 255 && px->rgba[i + 1] == 0 && px->rgba[i + 2] == 255) {
@@ -249,9 +269,52 @@ int Screen::uiImage(std::uint32_t group, std::uint32_t instance, bool keyed) {
             }
         }
     }
-    const int made = texture(std::move(*px));
-    cache[key] = made;
-    return made;
+    return px;
+}
+
+void Screen::startSmoothing(int texture, const tga::Pixels& pixels) {
+    if (textSharpness_ <= 1 || texture < 0) {
+        return;
+    }
+    // Doubled once up to a UI twice its size, twice past that.
+    const bool twice = textSharpness_ > 2;
+    smoothing_.push_back({texture, textureVersion_[static_cast<std::size_t>(texture)], std::async(std::launch::async, [pixels, twice] {
+                              tga::Pixels out = edgeUpscale2x(pixels);
+                              // A picture too large to double again keeps its first copy.
+                              if (twice && !out.rgba.empty()) {
+                                  if (tga::Pixels again = edgeUpscale2x(out); !again.rgba.empty()) {
+                                      out = std::move(again);
+                                  }
+                              }
+                              return out;
+                          })});
+}
+
+void Screen::takeSmoothed() {
+    std::erase_if(smoothing_, [&](Smoothing& s) {
+        if (s.copy.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return false;
+        }
+        tga::Pixels copy = s.copy.get();
+        const auto t = static_cast<std::size_t>(s.texture);
+        if (t < textures_.size() && textureVersion_[t] == s.version && textures_[t].width != 0 && !copy.rgba.empty()) {
+            colourClearTexels(copy);
+            sharp_[t] = std::move(copy);
+            changed_.push_back(s.texture);
+        }
+        return true;
+    });
+}
+
+void Screen::resmoothPictures() {
+    for (const bool keyed : {false, true}) {
+        for (const auto& [key, made] : keyed ? keyedImages_ : images_) {
+            if (auto px = uiPixels(static_cast<std::uint32_t>(key >> 32), static_cast<std::uint32_t>(key), keyed)) {
+                replaceTexture(made, *px, {}, false);
+                startSmoothing(made, *px);
+            }
+        }
+    }
 }
 
 bool Screen::setImage(int window, std::uint32_t group, std::uint32_t instance) {
@@ -280,6 +343,7 @@ void Screen::release(int texture) {
         if (static_cast<std::size_t>(texture) < sharp_.size()) {
             sharp_[static_cast<std::size_t>(texture)] = {};
             sharpSize_[static_cast<std::size_t>(texture)] = {};
+            ++textureVersion_[static_cast<std::size_t>(texture)];
         }
         if (static_cast<std::size_t>(texture) < visible_.size()) {
             visible_[static_cast<std::size_t>(texture)] = {};
@@ -538,6 +602,7 @@ void Screen::setTextSharpness(float sharpness) {
         return;
     }
     textSharpness_ = sharpness;
+    resmoothPictures();
     for (int i = 0; i < static_cast<int>(windows_.size()); ++i) {
         Window& w = windows_[static_cast<std::size_t>(i)];
         if (w.textImage >= 0) {
@@ -907,7 +972,7 @@ std::size_t Screen::textIndexAt(int window, int x, int y) {
     return best;
 }
 
-void Screen::setImage(int window, tga::Pixels pixels) {
+void Screen::setImage(int window, tga::Pixels pixels, bool moving) {
     if (window < 0) {
         return;
     }
@@ -921,6 +986,7 @@ void Screen::setImage(int window, tga::Pixels pixels) {
     w.imageRect = {};
     w.edge = false;
     w.edgeMargin = 0;
+    w.moving = moving;
 }
 
 void Screen::setOpacity(int window, float opacity) {
@@ -964,6 +1030,7 @@ void Screen::setImageColor(int window, const std::array<float, 4>& color) {
 }
 
 std::vector<int> Screen::takeChangedTextures() {
+    takeSmoothed();
     std::vector<int> out;
     out.swap(changed_);
     // Pictures freed since they changed have nothing left to draw.
@@ -1836,6 +1903,7 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
         }
         for (std::size_t i = first; i < out.size(); ++i) {
             out[i].color = w.imageColor;
+            out[i].moving = w.moving && w.ownImage;
         }
     }
     if (w.textImage >= 0 && !w.text.empty() && !w.lineWidths.empty()) {

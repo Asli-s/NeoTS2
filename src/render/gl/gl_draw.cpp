@@ -369,7 +369,7 @@ void GlRenderer::drawSprites(unsigned width, unsigned height) {
     for (std::size_t i = 0; i < sprites_.size();) {
         const int t = sprites_[i].texture;
         std::size_t j = i;
-        while (j < sprites_.size() && sprites_[j].texture == t) {
+        while (j < sprites_.size() && sprites_[j].texture == t && sprites_[j].moving == sprites_[i].moving) {
             ++j;
         }
         const bool has = t >= 0 && static_cast<std::size_t>(t) < spriteTextures_.size() && spriteTextures_[static_cast<std::size_t>(t)].id != 0;
@@ -379,7 +379,7 @@ void GlRenderer::drawSprites(unsigned width, unsigned height) {
         }
         bindTexture(0, has ? spriteTextures_[static_cast<std::size_t>(t)] : gpu_->white, GL_CLAMP_TO_EDGE);
         const auto size = has ? spriteSizes_[static_cast<std::size_t>(t)] : std::array<unsigned, 2>{1, 1};
-        const float picture[4] = {static_cast<float>(size[0]), static_cast<float>(size[1]), spriteScale_, 0};
+        const float picture[4] = {static_cast<float>(size[0]), static_cast<float>(size[1]), spriteScale_, sprites_[i].moving ? 1.0f : 0.0f};
         gl_.Uniform4fv(ui_.fragment, 1, picture);
         gl_.DrawArrays(GL_TRIANGLES, static_cast<GLint>(i * 6), static_cast<GLsizei>((j - i) * 6));
         i = j;

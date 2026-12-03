@@ -321,6 +321,7 @@ void sprites(const ts2::ui::Screen& screen, double seconds, float scale, std::ve
             snapSide(s.y0, s.y1, s.v0, s.v1, q.joined & 2, q.joined & 8);
         }
         s.texture = q.texture;
+        s.moving = q.moving;
         for (int k = 0; k < 4; ++k) {
             s.color[k] = q.color[static_cast<std::size_t>(k)];
         }
@@ -582,7 +583,7 @@ void Game::showPage() {
         p.window = screen_.find(tile, kTilePicture);
         p.video = ts2::reia::parse(videos_[n].get());
         if (!p.video.frames.empty() && ts2::reia::decodeFrame(p.video, 0, p.picture)) {
-            screen_.setImage(p.window, p.picture);
+            screen_.setImage(p.window, p.picture, true);
         } else if (auto picture = readImage(hoods_[n].thumbnail)) {
             screen_.setImage(p.window, std::move(*picture));
         }
@@ -667,7 +668,7 @@ void Game::playVideos() {
             ts2::diag::warning(std::format("menu video: frame {} is broken; the video stops there", p.frame));
             p.video.frames.clear();
         }
-        screen_.setImage(p.window, p.picture);
+        screen_.setImage(p.window, p.picture, true);
     }
 }
 

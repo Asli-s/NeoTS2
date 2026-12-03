@@ -198,7 +198,7 @@ void LoadingScreen::showFrame(ts2::ui::Screen& screen) {
     for (std::uint32_t y = 0; y < shown.height; ++y) {
         std::memcpy(shown.rgba.data() + y * row, picture_.rgba.data() + (static_cast<std::size_t>(y) * picture_.width + cutX_) * 4, row);
     }
-    screen.setImage(videoWindow_, std::move(shown));
+    screen.setImage(videoWindow_, std::move(shown), true);
     if (sidesWindow_ >= 0) {
         showSides(screen);
     }
