@@ -152,6 +152,9 @@ struct Fonts::Impl {
     struct Face {
         std::vector<std::uint8_t> data;  // FreeType reads from it while the face is open
         FT_Face face = nullptr;
+        // The game's font file a closed face is read from again when a style first draws with it.
+        // Most of the game's fonts are for other languages, a few megabytes each.
+        fs::path mxf;
         std::string family, fullName;  // the full name: family and style ("HelveticaNeueLT Std Medium")
         bool bold = false;
         // Type 1 faces: the ascender and descender the game's font engine measures them by (the
@@ -159,10 +162,13 @@ struct Fonts::Impl {
         // of their own). Other faces are measured by FreeType.
         bool typeOne = false;
         int ascender = 750, descender = -250;
-        ~Face() {
+        ~Face() { close(); }
+        void close() {
             if (face) {
                 FT_Done_Face(face);
+                face = nullptr;
             }
+            std::vector<std::uint8_t>{}.swap(data);
         }
     };
     std::vector<std::unique_ptr<Face>> faces;
@@ -197,10 +203,29 @@ struct Fonts::Impl {
         return nullptr;
     }
 
+    // Reads a closed face's file again. False when it can't be read any more.
+    bool open(Face& f) {
+        if (f.face) {
+            return true;
+        }
+        if (f.mxf.empty()) {
+            return false;
+        }
+        f.data = decodeMxf(readFile(f.mxf));
+        if (f.data.empty() || FT_New_Memory_Face(library, f.data.data(), static_cast<FT_Long>(f.data.size()), 0, &f.face) != 0) {
+            diag::warnOnce("fonts: a font can't be read again: " + utf8(f.mxf.filename()));
+            f.face = nullptr;
+            f.mxf.clear();
+            f.close();
+            return false;
+        }
+        return true;
+    }
+
     // The face a style draws with, set to its size.
     FT_Face pick(const FontStyle& style, int& size) {
         Face* best = find(style);
-        if (!best) {
+        if (!best || !open(*best)) {
             return nullptr;
         }
         size = style.size;
@@ -337,8 +362,9 @@ struct Fonts::Impl {
 
     std::vector<FontStyle> read;  // every style line in the order read, until the fonts are shared
 
-    // Opens a font file's contents (Type 1 or TrueType). Unreadable data is left out.
-    void addFace(std::vector<std::uint8_t> data) {
+    // Opens a font file's contents (Type 1 or TrueType). Unreadable data is left out. With `mxf`,
+    // the game's file it came from, the face closes again once its names and measures are read.
+    void addFace(std::vector<std::uint8_t> data, const fs::path& mxf = {}) {
         auto face = std::make_unique<Face>();
         face->data = std::move(data);
         if (face->data.empty() ||
@@ -353,6 +379,10 @@ struct Fonts::Impl {
             face->typeOne = true;
             face->ascender = outlineExtreme(face->face, U'f', true).value_or(750);
             face->descender = outlineExtreme(face->face, U'g', false).value_or(-250);
+        }
+        if (!mxf.empty()) {
+            face->mxf = mxf;
+            face->close();
         }
         faces.push_back(std::move(face));
     }
@@ -385,7 +415,7 @@ Fonts::Fonts(const fs::path& install) : impl_(std::make_unique<Impl>()) {
             }
             for (const auto& item : fs::directory_iterator(folder)) {
                 if (lower(utf8(item.path().extension())) == ".mxf") {
-                    impl_->addFace(decodeMxf(readFile(item.path())));
+                    impl_->addFace(decodeMxf(readFile(item.path())), item.path());
                 }
             }
         }

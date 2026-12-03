@@ -123,7 +123,8 @@ SDL_GPUTexture* uploadBlocks(SDL_GPUDevice* device, UploadPass& pass, const scen
 
 SDL_GPUTexture* uploadTexture(SDL_GPUDevice* device, UploadPass& pass, const scene::Image& image, bool mips,
                               std::vector<SDL_GPUTexture*>& withMips) {
-    if (const SDL_GPUTextureFormat format = mips ? blockFormat(device, image) : SDL_GPU_TEXTUREFORMAT_INVALID; format != SDL_GPU_TEXTUREFORMAT_INVALID) {
+    if (const SDL_GPUTextureFormat format = mips && scene::drawnFromBlocks(image) ? blockFormat(device, image) : SDL_GPU_TEXTUREFORMAT_INVALID;
+        format != SDL_GPU_TEXTUREFORMAT_INVALID) {
         return uploadBlocks(device, pass, image, format);
     }
     const bool own = mips && ownLevels(image);

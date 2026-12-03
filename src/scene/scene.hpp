@@ -7,6 +7,7 @@
 
 #include <array>
 #include <map>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -821,5 +822,17 @@ struct Scene {
     // A lot's lit ground for bounce light (not in the original game), none when it is off.
     std::shared_ptr<const LitGround> litGround;
 };
+
+// Whether the GPU draws an image from its DXT levels: whole blocks and every level down to 1 x 1.
+[[nodiscard]] bool drawnFromBlocks(const Image& image);
+
+// Makes the smaller DXT levels of the images whose file stores fewer than all of them (only the
+// largest is kept then), as the game makes them, on several threads. An image whose levels can't be
+// made keeps its largest level only and is drawn from its pixels.
+void makeBlockLevels(Scene& scene);
+
+// Frees the decoded pixels of the images from `first` up to `end` that the GPU draws from their
+// DXT levels, once they are uploaded. The levels stay, for the bounce light. Returns the bytes freed.
+std::size_t dropPixelsDrawnFromBlocks(Scene& scene, std::size_t first = 0, std::size_t end = static_cast<std::size_t>(-1));
 
 } // namespace ts2::scene

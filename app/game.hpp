@@ -203,6 +203,8 @@ private:
     void showPlumbob();
     void pickMenuSims();
     void setUpTiles();
+    void readVideos();
+    void dropVideos();
     void showPage();
     void showPreview();
     void playVideos();
@@ -320,6 +322,8 @@ private:
     std::optional<std::vector<ts2::cobject::PosedJoint>> drawnSimJoints(std::int16_t sim) const;
     void showLot(LotBuilt& built);
     void leaveLot();
+    // Leaves the lot for the neighborhood, then for `hood` when it is another one.
+    void leaveLotFor(std::optional<std::size_t> hood);
     // The game's request to go to a neighborhood from a lot (Neighborhood, Return, a pick in the
     // chooser): it asks to save first when the lot has something to save, and Cancel stays.
     // `hood` is the neighborhood to open (an index into hoods_), none for the one the lot is in.
@@ -615,6 +619,7 @@ private:
     std::uint64_t plumbobStart_ = 0;  // in ms
     std::vector<std::shared_future<std::vector<std::uint8_t>>> videos_;
     std::vector<Playing> playing_;
+    bool videosComing_ = false;  // read again, and the page starts once they are in
     int page_ = 0;
     int pages_ = 1;
     std::uint64_t pageShown_ = 0;
@@ -722,6 +727,12 @@ private:
     // few a frame (SDL destroys what is given back in the next frame, which took 50 ms for all).
     std::future<void> lotFreeing_;
     ts2::render::IRenderer::Prepared lotLeft_;
+    // The neighborhood isn't drawn on a lot, so its GPU copy is freed the same way while the lot
+    // shows (half a GB with much custom content). Leaving the lot uploads it again from hood_.scene
+    // first, with the lot paused, and then leaves for leavingFor_.
+    ts2::render::IRenderer::Prepared hoodLeft_;
+    std::future<ts2::render::IRenderer::Prepared> hoodPreparing_;
+    std::optional<std::optional<std::size_t>> leavingFor_;
     ts2::scene::ScenePose lotPose_;
     std::int16_t trackedSim_ = 0;  // the Sim the camera tracks while orbit_ has a subject
     std::vector<std::uint8_t> lotVisible_;  // the lot's instances shown this frame, for RayTrace
@@ -1249,6 +1260,7 @@ private:
     // frame: panels load many pictures they keep hidden, and making a GPU texture for each at
     // once took a third of a second.
     std::vector<ts2::scene::Image> staged_;
+    std::size_t pixelsKeptFrom_ = 0;  // the first lot image that may still keep pixels already on the GPU
     std::set<int> unsent_;
     // When the neighborhood and lot being loaded were asked for, for their load times in the log.
     std::uint64_t hoodLoadStarted_ = 0, lotLoadStarted_ = 0;

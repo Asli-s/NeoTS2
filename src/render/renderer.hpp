@@ -73,6 +73,7 @@ public:
     void benchmark(const Camera& camera, unsigned width, unsigned height, int frames) override;
     void addMaterials(const scene::Scene& scene) override;
     void addMeshes(const scene::Scene& scene) override;
+    std::size_t imagesUploaded() const override;
     void replaceMeshes(const scene::Scene& scene, const std::vector<std::size_t>& indexes) override;
     void updateMeshVertices(const scene::Scene& scene, std::size_t mesh, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& runs) override;
     [[nodiscard]] Addition prepareAddition(const scene::Scene& add, const std::vector<int>& shared) const override;

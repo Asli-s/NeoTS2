@@ -135,6 +135,10 @@ void SdlGpuRenderer::addMaterials(const scene::Scene& scene) {
     }
 }
 
+std::size_t SdlGpuRenderer::imagesUploaded() const {
+    return gpu_->textures.size();
+}
+
 void SdlGpuRenderer::addMeshes(const scene::Scene& scene) {
     if (scene.meshes.size() <= gpu_->meshes.size()) {
         return;

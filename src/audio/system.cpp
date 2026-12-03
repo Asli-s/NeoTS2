@@ -22,6 +22,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -42,6 +43,8 @@ constexpr std::size_t kMaxVoices = 64;
 constexpr std::size_t kMixFrames = 1024;
 constexpr std::size_t kMaxCacheBytes = 64u << 20;
 constexpr std::size_t kMaxDecodeJobs = 256;
+// Sample frames of a kept MP3 a voice holds decoded at a time, about a third of a second.
+constexpr std::size_t kStreamFrames = 16384;
 
 std::uint64_t sampleId(SampleKey key) {
     return mapKey(key.instance, key.instanceHigh);
@@ -58,8 +61,39 @@ Group eventGroup(std::string_view name) {
 
 // One voice as the device callback sees it. Gains move from the last pass's to this one's across a
 // pass, so a change is never a click.
+// The decoded part of a kept MP3 that a voice plays, read on as the voice moves on.
+struct Stream {
+    std::unique_ptr<Mp3Reader> reader;
+    std::vector<std::int16_t> window;  // kStreamFrames frames
+    std::uint64_t first = 0;           // the window's first frame
+    std::size_t count = 0;             // frames in it
+    std::uint64_t next = 0;            // the frame the reader reads next
+};
+
+// Puts frame `frame` in the window, with the frame before it, so a voice reading two neighbouring
+// frames never refills back and forth. Reading on keeps that frame from the old window.
+void refill(Stream& s, std::uint64_t frame, std::size_t channels) {
+    const std::uint64_t start = frame > 0 ? frame - 1 : 0;
+    std::size_t kept = 0;
+    if (start >= s.first && start < s.first + s.count && s.next == s.first + s.count) {
+        kept = static_cast<std::size_t>(s.first + s.count - start);
+        const auto from = s.window.begin() + static_cast<std::ptrdiff_t>((start - s.first) * channels);
+        std::copy(from, from + static_cast<std::ptrdiff_t>(kept * channels), s.window.begin());
+    } else if (start != s.next) {
+        if (!s.reader->seek(start)) {
+            s.count = 0;
+            return;
+        }
+        s.next = start;
+    }
+    s.first = start;
+    s.count = kept + s.reader->read(s.window.data() + kept * channels, kStreamFrames - kept);
+    s.next = s.first + s.count;
+}
+
 struct MixVoice {
     const Pcm* pcm = nullptr;
+    std::unique_ptr<Stream> stream;  // for a kept MP3
     std::uint32_t id = 0;
     double position = 0;  // in sample frames
     double step = 1;
@@ -76,11 +110,36 @@ EarGains lerp(const EarGains& a, const EarGains& b, float t) {
     return {a.left + (b.left - a.left) * t, a.right + (b.right - a.right) * t};
 }
 
+// Frame `frame` of a voice's sound, its first two channels into `out`. Silence where a kept MP3
+// can't be read.
+void frameAt(MixVoice& v, std::uint64_t frame, float* out) {
+    const std::size_t channels = v.pcm->channels;
+    const std::size_t taken = std::min<std::size_t>(channels, 2);
+    if (!v.stream) {
+        for (std::size_t c = 0; c < taken; ++c) {
+            out[c] = static_cast<float>(v.pcm->samples[static_cast<std::size_t>(frame) * channels + c]);
+        }
+        return;
+    }
+    Stream& s = *v.stream;
+    if (frame < s.first || frame >= s.first + s.count) {
+        refill(s, frame, channels);
+    }
+    if (frame < s.first || frame >= s.first + s.count) {
+        out[0] = out[1] = 0;
+        return;
+    }
+    const auto at = static_cast<std::size_t>(frame - s.first) * channels;
+    for (std::size_t c = 0; c < taken; ++c) {
+        out[c] = static_cast<float>(s.window[at + c]);
+    }
+}
+
 // Mixes `frames` of one voice into `out` (interleaved left, right). Marks it ended at its end.
 void mixVoice(MixVoice& v, float* out, std::size_t frames) {
     const Pcm& pcm = *v.pcm;
     const std::size_t channels = pcm.channels;
-    const std::size_t length = pcm.samples.size() / channels;
+    const auto length = static_cast<std::size_t>(pcm.frames());
     if (length == 0) {
         v.ended = true;
         return;
@@ -97,11 +156,11 @@ void mixVoice(MixVoice& v, float* out, std::size_t frames) {
         const std::size_t b = a + 1 < length ? a + 1 : v.loop ? 0 : a;
         const auto t = static_cast<float>(v.position - static_cast<double>(a));
         const float ramp = static_cast<float>(i) / static_cast<float>(frames);
-        const auto sample = [&](std::size_t frame, std::size_t channel) {
-            return static_cast<float>(pcm.samples[frame * channels + channel]);
-        };
+        float fa[2] = {}, fb[2] = {};
+        frameAt(v, a, fa);
+        frameAt(v, b, fb);
         if (channels == 1) {
-            float s = sample(a, 0) + (sample(b, 0) - sample(a, 0)) * t;
+            float s = fa[0] + (fb[0] - fa[0]) * t;
             if (v.filtered) {
                 s = v.lowpass[0].process(v.highpass[0].process(s));
             }
@@ -109,8 +168,8 @@ void mixVoice(MixVoice& v, float* out, std::size_t frames) {
             out[i * 2] += s * g.left;
             out[i * 2 + 1] += s * g.right;
         } else {
-            float l = sample(a, 0) + (sample(b, 0) - sample(a, 0)) * t;
-            float r = sample(a, 1) + (sample(b, 1) - sample(a, 1)) * t;
+            float l = fa[0] + (fb[0] - fa[0]) * t;
+            float r = fa[1] + (fb[1] - fa[1]) * t;
             if (v.filtered) {
                 l = v.lowpass[0].process(v.highpass[0].process(l));
                 r = v.lowpass[1].process(v.highpass[1].process(r));
@@ -276,7 +335,7 @@ void System::Impl::decodeLoop() {
             jobs.pop_front();
         }
         std::shared_ptr<const Pcm> pcm;
-        const auto bytes = bank.readSample(key);
+        auto bytes = bank.readSample(key);
         if (bytes.size() >= 2 && bytes[0] == 'X' && bytes[1] == 'A') {
             try {
                 pcm = std::make_shared<const Pcm>(decodeXa(bytes));
@@ -292,7 +351,7 @@ void System::Impl::decodeLoop() {
         } else if ((bytes.size() >= 3 && bytes[0] == 'I' && bytes[1] == 'D' && bytes[2] == '3') ||
                    (bytes.size() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)) {
             try {
-                pcm = std::make_shared<const Pcm>(decodeMp3(bytes));
+                pcm = std::make_shared<const Pcm>(openMp3(std::move(bytes)));
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("sound sample: ") + ex.what());
             }
@@ -331,12 +390,12 @@ void System::Impl::takeDecoded() {
     trimCache();
     for (auto& [id, pcm] : done) {
         pending.erase(id);
-        if (!pcm || pcm->samples.empty() || pcm->channels == 0) {
+        if (!pcm || pcm->frames() == 0 || pcm->channels == 0) {
             failed.insert(id);
             diag::info("audio: a sample could not be decoded");
             continue;
         }
-        cacheBytes += pcm->samples.size() * sizeof(std::int16_t);
+        cacheBytes += pcm->bytes();
         cache[id] = std::move(pcm);
     }
 }
@@ -345,7 +404,7 @@ void System::Impl::trimCache() {
     // Samples no voice plays go first, the cache is only kept to start a sound again at once.
     for (auto it = cache.begin(); it != cache.end() && cacheBytes > kMaxCacheBytes;) {
         if (it->second.use_count() == 1 && !upcoming.contains(it->first)) {
-            cacheBytes -= it->second->samples.size() * sizeof(std::int16_t);
+            cacheBytes -= it->second->bytes();
             it = cache.erase(it);
         } else {
             ++it;
@@ -404,6 +463,17 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
             slotPcm[slot] = cached->second;
             MixVoice& voice = *free;
             voice.pcm = slotPcm[slot].get();
+            if (voice.pcm->mp3) {
+                try {
+                    auto kept = std::make_unique<Stream>();
+                    kept->reader = std::make_unique<Mp3Reader>(voice.pcm->mp3);
+                    kept->window.resize(kStreamFrames * voice.pcm->channels);
+                    voice.stream = std::move(kept);
+                } catch (const std::exception& ex) {
+                    diag::warnOnce(std::string("sound sample: ") + ex.what());
+                    voice.ended = true;
+                }
+            }
             voice.id = output.id;
             voice.loop = instance->settings.looping;
             voice.filtered = instance->request.lopass > 0 || instance->request.hipass > 0;

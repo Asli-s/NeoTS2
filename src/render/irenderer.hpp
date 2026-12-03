@@ -207,6 +207,9 @@ public:
     virtual void addMaterials(const scene::Scene& scene) = 0;
     // The same for its meshes (after their materials).
     virtual void addMeshes(const scene::Scene& scene) = 0;
+    // How many of the drawn scene's images are uploaded, the first ones in its order. Their pixels
+    // are not read again.
+    [[nodiscard]] virtual std::size_t imagesUploaded() const { return 0; }
     // Uploads the scene's meshes at these indexes again, in place of the uploaded ones. Buffers no
     // mesh draws from any more are freed.
     virtual void replaceMeshes(const scene::Scene& scene, const std::vector<std::size_t>& indexes) = 0;

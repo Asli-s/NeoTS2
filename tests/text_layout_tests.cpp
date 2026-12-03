@@ -311,6 +311,14 @@ void seeThroughWindowsLetTheMouseThrough() {
         const bool through = std::string_view(flag) != "winflag_alphablend";
         CHECK(rig.screen.mouseWindow(60, 10) == picture);
         CHECK((rig.screen.buttonAt(10, 10) == button) == through);
+        // The same once the pixels went to the GPU.
+        bool taken = false;
+        for (std::size_t t = 0; t < rig.screen.textures().size(); ++t) {
+            taken = !rig.screen.takePixels(static_cast<int>(t)).rgba.empty() || taken;
+        }
+        CHECK(taken && std::all_of(rig.screen.textures().begin(), rig.screen.textures().end(), [](const auto& t) { return t.rgba.empty(); }));
+        CHECK(rig.screen.mouseWindow(60, 10) == picture);
+        CHECK((rig.screen.buttonAt(10, 10) == button) == through);
     }
 }
 

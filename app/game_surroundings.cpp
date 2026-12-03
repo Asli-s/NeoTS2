@@ -484,6 +484,10 @@ void Game::buildNextNeighborHouse(std::size_t w) {
             built.scene = neighborHouse(*built.assets, file, state, built.imageKeys, poolStylePonds, hood, place, taken);
             built.imageAt = sharedImageIndexes(built.imageKeys, shared, built.scene.images.size());
             if (uploader != nullptr) {
+                {
+                    ts2::diag::Timer timer("house: make texture levels");
+                    ts2::scene::makeBlockLevels(built.scene);
+                }
                 ts2::diag::Timer timer("house: prepare upload");
                 built.gpu = uploader->prepareAddition(built.scene, built.imageAt);
             }

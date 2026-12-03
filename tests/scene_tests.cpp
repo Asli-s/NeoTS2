@@ -4317,6 +4317,32 @@ void hoodDriftRefusesUnusableEffects() {
     CHECK(!ts2::scene::HoodDrift::load(missing, 1));
 }
 
+void pixelsDrawnFromBlocksAreFreed() {
+    using ts2::scene::Image;
+    ts2::scene::Scene scene;
+    Image dxt{4, 4, std::vector<std::uint8_t>(64, 1)};
+    dxt.blockFormat = ts2::scene::kDxt1;
+    dxt.blockLevels = {std::vector<std::uint8_t>(8, 2), std::vector<std::uint8_t>(8, 2), std::vector<std::uint8_t>(8, 2)};
+    Image odd = dxt;  // 6 x 6 is not whole blocks, so the GPU draws its pixels
+    odd.width = odd.height = 6;
+    odd.rgba.assign(144, 1);
+    Image plain{4, 4, std::vector<std::uint8_t>(64, 3)};
+    Image cut = dxt;  // levels stopping before 1 x 1 aren't drawn from
+    cut.blockLevels.resize(1);
+    scene.images = {dxt, odd, plain, cut};
+    CHECK(ts2::scene::dropPixelsDrawnFromBlocks(scene) == 64);
+    CHECK(scene.images[0].rgba.empty() && scene.images[0].blockLevels.size() == 3 && scene.images[0].width == 4);
+    CHECK(scene.images[1].rgba.size() == 144);
+    CHECK(scene.images[2].rgba.size() == 64);
+    CHECK(scene.images[3].rgba.size() == 64);
+    CHECK(ts2::scene::dropPixelsDrawnFromBlocks(scene) == 0);
+    // Only the images in the range given go, so ones not uploaded yet keep theirs.
+    scene.images = {dxt, dxt, dxt};
+    CHECK(ts2::scene::dropPixelsDrawnFromBlocks(scene, 1, 2) == 64);
+    CHECK(scene.images[0].rgba.size() == 64 && scene.images[1].rgba.empty() && scene.images[2].rgba.size() == 64);
+    CHECK(ts2::scene::dropPixelsDrawnFromBlocks(scene, 2, 9) == 64);
+}
+
 void sceneRaysMeetWhatIsDrawn() {
     using ts2::scene::SceneRays;
     auto upright = [](float halfWidth, float height) {  // a quad in the x = 0 plane
@@ -4515,5 +4541,6 @@ std::vector<Test> sceneTests() {
         {"neighborhood drift sways along its curve", hoodDriftSwaysAlongItsCurve},
         {"neighborhood drift wanders within its pulls", hoodDriftWandersWithinItsPulls},
         {"neighborhood drift refuses unusable effects", hoodDriftRefusesUnusableEffects},
+        {"pixels drawn from DXT levels are freed after upload", pixelsDrawnFromBlocksAreFreed},
     };
 }

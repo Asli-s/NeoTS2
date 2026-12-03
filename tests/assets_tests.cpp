@@ -3,6 +3,7 @@
 #include "test_resources.hpp"
 
 #include "formats/dbpf.hpp"
+#include "formats/dxt_mips.hpp"
 #include "formats/texture_float.hpp"
 #include "formats/objd.hpp"
 #include "formats/propset.hpp"
@@ -87,7 +88,8 @@ void assetsFindResourcesByName() {
 }
 
 // A DXT texture drawn unchanged keeps the file's levels, largest first and down to 1 x 1, beside its
-// decoded pixels. A plain texture, a raw one or one whose levels stop early keeps none.
+// decoded pixels. One whose levels stop early keeps only its largest, and makeBlockLevels gives it
+// the game's smaller ones in place of the stored ones. A plain texture or a raw one keeps none.
 void assetsKeepDxtLevelsAsStored() {
     std::vector<std::vector<std::uint8_t>> levels;
     for (std::uint32_t side = 8; side >= 1; side /= 2) {
@@ -104,7 +106,16 @@ void assetsKeepDxtLevelsAsStored() {
         const auto plain = assets.texture("dxt");
         CHECK(plain && plain->blockLevels.empty() && plain->rgba == stored->rgba);
         const auto cut = assets.textureAsStored("short");
-        CHECK(cut && cut->blockFormat == 0 && cut->blockLevels.empty());
+        CHECK(cut && cut->blockFormat == 4 && cut->blockLevels.size() == 1 && cut->blockLevels[0] == levels[0]);
+        CHECK(cut && !ts2::scene::drawnFromBlocks(*cut));
+        ts2::scene::Scene scene;
+        scene.images.push_back(*cut);
+        scene.images.push_back(*stored);
+        ts2::scene::makeBlockLevels(scene);
+        const auto made = ts2::dxtmips::smallerLevels(levels[0], 8, 8, 4);
+        const auto& done = scene.images[0].blockLevels;
+        CHECK(done.size() == 4 && done[0] == levels[0] && std::equal(made.begin(), made.end(), done.begin() + 1) && done[1] != levels[1]);
+        CHECK(ts2::scene::drawnFromBlocks(scene.images[0]) && scene.images[1].blockLevels == levels);
         const auto raw = assets.textureAsStored("square_texture");
         CHECK(raw && raw->blockFormat == 0 && raw->blockLevels.empty());
     }

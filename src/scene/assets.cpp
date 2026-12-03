@@ -345,8 +345,10 @@ public:
         return level == 0 ? std::move(firstBytes_) : bytes(first_ + level);
     }
 
-    // Every level of a DXT texture as stored, from the largest down to 1 x 1, each cut to its exact size.
-    // Empty for other formats, or when a level is missing or short (broken custom content).
+    // Every level of a DXT texture, from the largest down to 1 x 1, each cut to its exact size. When
+    // the file's levels stop early, only the largest, as the game keeps only that one and makes the
+    // rest itself (scene::makeBlockLevels). Empty for other formats, or when a stored level is
+    // missing or short (broken custom content).
     std::vector<std::vector<std::uint8_t>> blockLevels() {
         const std::uint32_t format = image_.format;
         if (format != 4 && format != 5 && format != 8) {
@@ -366,7 +368,8 @@ public:
                 return out;
             }
         }
-        return {};
+        out.resize(1);
+        return out;
     }
 
 private:

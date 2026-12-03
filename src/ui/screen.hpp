@@ -194,6 +194,9 @@ public:
     // The same into `out`, emptied first, so a caller can keep its storage between frames.
     void quads(double seconds, std::vector<Quad>& out) const;
     const std::vector<tga::Pixels>& textures() const { return textures_; }
+    // Hands over a texture's pixels for the GPU. The screen keeps the texture's size and which of
+    // its texels are visible, all that a mouse test reads after that.
+    tga::Pixels takePixels(int texture);
 
 private:
     enum class Kind { Generic, Bitmap, Button, Text, TextEdit, Rect, Other };
@@ -345,6 +348,8 @@ private:
     std::vector<Window> windows_;
     std::vector<int> roots_;
     std::vector<tga::Pixels> textures_;
+    // By texture, whether each texel is visible, kept once its pixels were handed over.
+    std::vector<std::vector<bool>> visible_;
     std::map<std::uint64_t, int> images_;  // texture by image key
     std::map<std::uint64_t, int> keyedImages_;  // the same with their magenta made transparent
     int pressed_ = -1;

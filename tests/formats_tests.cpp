@@ -10,6 +10,7 @@
 #include "formats/cursor.hpp"
 #include "formats/dbpf_append.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/dxt_mips.hpp"
 #include "formats/texture_float.hpp"
 #include "formats/effects.hpp"
 #include "formats/lot_description.hpp"
@@ -198,6 +199,45 @@ void dxtBlocksAreReadAsTheGameReadsThem() {
         filled[static_cast<std::size_t>(i)] = {static_cast<float>(y * 2 + x) / 3.0f, 0.0f, 0.0f, 1.0f};
     }
     CHECK(ts2::texfloat::writeImage(small, 2, 2, ts2::texfloat::kDxt1) == ts2::texfloat::writeBlock(ts2::texfloat::kDxt1, filled));
+}
+
+// The mip maker's own decoding gives these pixels (blue in the low byte): DXT1 with the smaller
+// colour first has three colours and transparent black, DXT3 and DXT5 always have four colours.
+void dxtMipMakerDecodesAsTheGame() {
+    using Pixels = ts2::dxtmips::Pixels;
+    const std::vector<std::uint8_t> dxt1{0x10, 0x42, 0x1F, 0xF8, 0xE4, 0x1B, 0x4E, 0xB1};
+    CHECK(ts2::dxtmips::decode(dxt1, 4, 4, 4) ==
+          (Pixels{0xFF424184, 0xFFFF00FF, 0xFFA121C2, 0x00000000, 0x00000000, 0xFFA121C2, 0xFFFF00FF, 0xFF424184,
+                  0xFFA121C2, 0x00000000, 0xFF424184, 0xFFFF00FF, 0xFFFF00FF, 0xFF424184, 0x00000000, 0xFFA121C2}));
+    const std::vector<std::uint8_t> dxt3{0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE,
+                                         0x1F, 0xF8, 0x10, 0x42, 0xE4, 0x1B, 0x4E, 0xB1};
+    CHECK(ts2::dxtmips::decode(dxt3, 4, 4, 5) ==
+          (Pixels{0x00FF00FF, 0x11424184, 0x22C016D6, 0x33812BAD, 0x44812BAD, 0x55C016D6, 0x66424184, 0x77FF00FF,  // pixel colours, leakcheck: ok
+                  0x88C016D6, 0x99812BAD, 0xAAFF00FF, 0xBB424184, 0xCC424184, 0xDDFF00FF, 0xEE812BAD, 0xFFC016D6}));
+    const std::vector<std::uint8_t> dxt5{0x20, 0xC0, 0x24, 0x49, 0x92, 0xB6, 0x6D, 0xDB,
+                                         0x1F, 0xF8, 0x10, 0x42, 0xE4, 0x1B, 0x4E, 0xB1};
+    CHECK(ts2::dxtmips::decode(dxt5, 4, 4, 8) ==
+          (Pixels{0x80FF00FF, 0x80424184, 0x80C016D6, 0x80812BAD, 0x80812BAD, 0x80C016D6, 0x80424184, 0x80FF00FF,
+                  0x00C016D6, 0x00812BAD, 0x00FF00FF, 0x00424184, 0x00424184, 0x00FF00FF, 0x00812BAD, 0x00C016D6}));  // pixel colours, leakcheck: ok
+    CHECK(ts2::dxtmips::decode(std::span(dxt5).first(15), 4, 4, 8).empty());
+    CHECK(ts2::dxtmips::decode(dxt5, 4, 4, 1).empty());
+}
+
+// The mip maker's shrink of a 4 x 2 image gives these two pixels, and a one-level 8 x 4 texture
+// gets its three smaller levels, each compressed again in its own format.
+void dxtMipMakerMakesTheMissingLevels() {
+    const std::vector<std::uint32_t> pixels{0x00000000, 0xFFFFFFFF, 0x10203040, 0x80808080,
+                                            0x01020304, 0xFF00FF00, 0x7F7F7F7F, 0x00FF00FF};  // pixel colours, leakcheck: ok
+    CHECK(ts2::dxtmips::halve(pixels, 4, 2, 4) == (std::vector<std::uint32_t>{0x894B8C4D, 0x5C806488}));
+    CHECK(ts2::dxtmips::halve(pixels, 4, 2, 5).empty());
+    std::vector<std::uint8_t> largest(32);
+    for (std::size_t i = 0; i < largest.size(); ++i) {
+        largest[i] = static_cast<std::uint8_t>(i * 37 + 11);
+    }
+    const auto levels = ts2::dxtmips::smallerLevels(largest, 8, 4, 4);
+    CHECK(levels.size() == 3 && levels[0].size() == 8 && levels[1].size() == 8 && levels[2].size() == 8);
+    CHECK(ts2::dxtmips::smallerLevels(largest, 8, 6, 4).empty());
+    CHECK(ts2::dxtmips::smallerLevels(std::span(largest).first(15), 8, 4, 4).empty());
 }
 
 // Raw textures read each byte as a fraction of 255 (blue, green, red, alpha in the file), and store
@@ -3517,6 +3557,8 @@ std::vector<Test> formatTests() {
         {"name map reads names", nameMapReadsNames},
         {"DXT blocks are written as the game writes them", dxtBlocksAreWrittenAsTheGameWritesThem},
         {"DXT blocks are read as the game reads them", dxtBlocksAreReadAsTheGameReadsThem},
+        {"the DXT mip maker decodes as the game", dxtMipMakerDecodesAsTheGame},
+        {"the DXT mip maker makes the missing levels", dxtMipMakerMakesTheMissingLevels},
         {"raw textures are read and stored as the game does", rawTexturesAreReadAndStoredAsTheGameDoes},
         {"terrain resources parse", terrainResourcesParse},
         {"lot grids with variable tiles parse", lotGridsWithVariableTilesParse},

@@ -122,8 +122,8 @@ public:
 
     // The largest mip level of a texture, decoded. Empty when it is missing or unreadable.
     [[nodiscard]] std::optional<Image> texture(const std::string& name);
-    // The same, also keeping the file's DXT levels (Image::blockLevels) when it has them all the way
-    // down, for a texture drawn unchanged.
+    // The same, also keeping a DXT texture's levels (Image::blockLevels), for a texture drawn
+    // unchanged. When the file's levels stop early it keeps only the largest, for makeBlockLevels.
     [[nodiscard]] std::optional<Image> textureAsStored(const std::string& name);
     // The size of a texture's largest mip level that is there. Empty when it is missing or unreadable.
     [[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> textureSize(const std::string& name);

@@ -2384,6 +2384,42 @@ void aReplacedPackageKeepsTheLoadOrder() {
     std::filesystem::remove_all(folder, error);
 }
 
+// Thousands of resources, most of them then dropped by a package read again, still find every
+// one that is left and none that went.
+void manyResourcesStayFoundAfterDrops() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "neots2-many-resources";
+    std::filesystem::remove_all(folder);
+    const std::filesystem::path file = folder / "many.package";
+    constexpr std::uint32_t kCount = 5000;
+    std::vector<testres::Resource> all, kept;
+    for (std::uint32_t i = 0; i < kCount; ++i) {
+        all.push_back({{0x1, 0x5, i, i % 7}, {static_cast<std::uint8_t>(i)}});
+        if (i % 3 == 0) {
+            kept.push_back(all.back());
+        }
+    }
+    testres::writeFile(file, testres::package(all));
+    ts2::content::ResourceIndex index;
+    index.addPackage(file);
+    bool found = true;
+    for (std::uint32_t i = 0; i < kCount; ++i) {
+        found = found && index.find({0x1, 0x5, i, i % 7}) != nullptr;
+    }
+    CHECK(found && index.resources().size() == kCount);
+    std::error_code error;
+    std::filesystem::rename(file, folder / "old.package", error);
+    CHECK(!error);
+    testres::writeFile(file, testres::package(kept));
+    index.refreshPackage(file);
+    bool right = true;
+    for (std::uint32_t i = 0; i < kCount; ++i) {
+        const auto* resource = index.find({0x1, 0x5, i, i % 7});
+        right = right && (i % 3 == 0 ? resource != nullptr && index.read(*resource) == std::vector<std::uint8_t>{static_cast<std::uint8_t>(i)} : resource == nullptr);
+    }
+    CHECK(right && index.resources().size() == kept.size());
+    std::filesystem::remove_all(folder, error);
+}
+
 // A wall levels the ground and pond water under it, and undo puts them back.
 void wallsLevelTheGroundUnderThem() {
     using namespace ts2::content;
@@ -2926,6 +2962,7 @@ void wallsClosingALoopMakeARoom() {
 std::vector<Test> contentTests() {
     return {
         {"a replaced package keeps the load order", aReplacedPackageKeepsTheLoadOrder},
+        {"many resources stay found after drops", manyResourcesStayFoundAfterDrops},
         {"walls closing a loop make a room", wallsClosingALoopMakeARoom},
         {"floors take their patterns", floorsTakeTheirPatterns},
         {"floors level the corners round them", floorsLevelTheCornersRoundThem},

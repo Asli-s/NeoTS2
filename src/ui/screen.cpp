@@ -148,6 +148,9 @@ int Screen::texture(tga::Pixels pixels) {
     } else {
         textures_.push_back(std::move(pixels));
     }
+    if (static_cast<std::size_t>(index) < visible_.size()) {
+        visible_[static_cast<std::size_t>(index)] = {};
+    }
     changed_.push_back(index);
     return index;
 }
@@ -155,7 +158,32 @@ int Screen::texture(tga::Pixels pixels) {
 void Screen::replaceTexture(int texture, tga::Pixels pixels) {
     colourClearTexels(pixels);
     textures_[static_cast<std::size_t>(texture)] = std::move(pixels);
+    if (static_cast<std::size_t>(texture) < visible_.size()) {
+        visible_[static_cast<std::size_t>(texture)] = {};
+    }
     changed_.push_back(texture);
+}
+
+tga::Pixels Screen::takePixels(int texture) {
+    if (texture < 0 || static_cast<std::size_t>(texture) >= textures_.size()) {
+        return {};
+    }
+    tga::Pixels& kept = textures_[static_cast<std::size_t>(texture)];
+    const std::size_t texels = static_cast<std::size_t>(kept.width) * kept.height;
+    if (kept.rgba.size() != texels * 4) {
+        return {};
+    }
+    std::vector<bool> visible(texels);
+    for (std::size_t i = 0; i < texels; ++i) {
+        visible[i] = kept.rgba[i * 4 + 3] != 0;
+    }
+    if (visible_.size() < textures_.size()) {
+        visible_.resize(textures_.size());
+    }
+    visible_[static_cast<std::size_t>(texture)] = std::move(visible);
+    tga::Pixels out{kept.width, kept.height, std::move(kept.rgba)};
+    kept.rgba = {};
+    return out;
 }
 
 int Screen::uiImage(std::uint32_t group, std::uint32_t instance, bool keyed) {
@@ -204,6 +232,9 @@ bool Screen::setImage(int window, std::uint32_t group, std::uint32_t instance) {
 void Screen::release(int texture) {
     if (texture >= 0 && texture != white_) {
         textures_[static_cast<std::size_t>(texture)] = {};
+        if (static_cast<std::size_t>(texture) < visible_.size()) {
+            visible_[static_cast<std::size_t>(texture)] = {};
+        }
         freeTextures_.push_back(texture);
     }
 }
@@ -1499,7 +1530,12 @@ bool Screen::drawnAt(int window, int x, int y) const {
         const float u = q.u0 + (px - q.x0) / (q.x1 - q.x0) * (q.u1 - q.u0), v = q.v0 + (py - q.y0) / (q.y1 - q.y0) * (q.v1 - q.v0);
         const auto tx = static_cast<std::size_t>(std::clamp(u * static_cast<float>(t.width), 0.0f, static_cast<float>(t.width - 1)));
         const auto ty = static_cast<std::size_t>(std::clamp(v * static_cast<float>(t.height), 0.0f, static_cast<float>(t.height - 1)));
-        return t.rgba[(ty * t.width + tx) * 4 + 3] != 0;
+        const std::size_t at = ty * t.width + tx;
+        if (t.rgba.size() == static_cast<std::size_t>(t.width) * t.height * 4) {
+            return t.rgba[at * 4 + 3] != 0;
+        }
+        const auto texture = static_cast<std::size_t>(q.texture);
+        return texture < visible_.size() && at < visible_[texture].size() && visible_[texture][at];
     });
 }
 

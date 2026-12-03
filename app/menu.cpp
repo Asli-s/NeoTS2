@@ -526,7 +526,14 @@ void Game::setUpTiles() {
     }
     // Each tile plays its neighborhood's moving picture (<hood>_Neighborhood.reia) over and over,
     // from its first frame when the page is shown (not known yet).
-    // The videos are read in the background as the menu opens and kept, so a page shows at once.
+    readVideos();
+    playing_.resize(kPerPage);
+    pages_ = std::max(1, (static_cast<int>(hoods_.size()) + kPerPage - 1) / kPerPage);
+}
+
+// The videos are read in the background as the menu opens and kept while it shows, so a page
+// shows at once. They take about 100 MB, so they go while the menu is put away.
+void Game::readVideos() {
     for (const auto& hood : hoods_) {
         const auto path = hood.folder / (hood.folder.filename().u8string() + u8"_Neighborhood.reia");
         videos_.push_back(std::async(std::launch::async, [path] {
@@ -534,8 +541,16 @@ void Game::setUpTiles() {
             return std::vector<std::uint8_t>{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
         }).share());
     }
-    playing_.resize(kPerPage);
-    pages_ = std::max(1, (static_cast<int>(hoods_.size()) + kPerPage - 1) / kPerPage);
+}
+
+// The tiles keep the picture they last showed, and the videos they point into go.
+void Game::dropVideos() {
+    for (auto& p : playing_) {
+        p.video = {};
+        p.frame = 0;
+    }
+    videos_.clear();
+    videosComing_ = false;
 }
 
 void Game::showPage() {
@@ -603,6 +618,17 @@ void Game::showPreview() {
 }
 
 void Game::playVideos() {
+    // Read again for a chooser opened over a neighborhood or lot, the page starts once its own are in.
+    if (videosComing_) {
+        for (int i = 0; i < kPerPage; ++i) {
+            const std::size_t n = static_cast<std::size_t>(page_ * kPerPage + i);
+            if (n < videos_.size() && loading(videos_[n])) {
+                return;
+            }
+        }
+        videosComing_ = false;
+        showPage();
+    }
     const double seconds = static_cast<double>(ts2::platform::ticksNs() - pageShown_) / 1e9;
     for (auto& p : playing_) {
         if (p.video.frames.empty()) {
@@ -731,6 +757,10 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
         }
         b.panel = app::NeighborhoodUi::read(folder, user, install);
         b.id = app::neighborhoodId(folder);
+        {
+            ts2::diag::Timer timer("neighborhood: make texture levels");
+            ts2::scene::makeBlockLevels(b.scene);
+        }
         b.gpu = renderer.prepare(b.scene);
         return b;
     });
@@ -789,6 +819,7 @@ void Game::showNeighborhood(Built built) {
     screen_.setVisible(menu_, false);
     screen_.setVisible(preview_, false);
     screen_.setModal(-1);
+    dropVideos();
     if (options_.bin == "chooser") {
         showChooser();
     } else if (options_.bin == "quit") {
@@ -840,6 +871,10 @@ void Game::showChooser() {
     orbit_.keysOn = false;
     cursors_.show(app::Cursors::kArrow);
     screen_.setVisible(menu_, true);
+    if (videos_.empty()) {
+        readVideos();
+        videosComing_ = true;
+    }
     // Opened again, the plumbob plays from its start. Whether the game's does is not known yet.
     playPlumbob();
     screen_.raise(menu_);
@@ -1428,6 +1463,20 @@ void Game::askToLeave(std::optional<std::size_t> hood) {
 }
 
 void Game::leaveFor(std::optional<std::size_t> hood) {
+    if (hood_.gpu.get() == nullptr && inLot_) {
+        leavingFor_ = hood;
+        if (!hoodPreparing_.valid()) {
+            if (lotLife_) {
+                lotLife_->setPaused(true);
+            }
+            hoodPreparing_ = std::async(std::launch::async, [&renderer = renderer_, &scene = hood_.scene] { return renderer.prepare(scene); });
+        }
+        return;
+    }
+    leaveLotFor(hood);
+}
+
+void Game::leaveLotFor(std::optional<std::size_t> hood) {
     leaveLot();
     if (hood && *hood != openHood_ && *hood < hoods_.size()) {
         chosen_ = *hood;
@@ -2060,7 +2109,12 @@ void Game::enterLot(std::uint32_t id) {
             built.camera.minFar = 2000;
         }
         ts2::scene::poolwater::lightPoolWater(built.lot, ts2::content::stateTime(built.lightState) != ts2::content::StateTime::Night);
+        {
+            ts2::diag::Timer timer("lot: make texture levels");
+            ts2::scene::makeBlockLevels(built.lot);
+        }
         built.gpu = renderer.prepare(built.lot);
+        ts2::scene::dropPixelsDrawnFromBlocks(built.lot);
         return built;
     });
 }
@@ -2069,6 +2123,7 @@ void Game::enterLot(std::uint32_t id) {
 void Game::showLot(LotBuilt& built) {
     endCameraDrag();
     lot_ = std::move(built.lot);
+    pixelsKeptFrom_ = lot_.images.size();
     sharedImages_.clear();
     for (std::size_t i = 0; i < built.imageKeys.size(); ++i) {
         if (!built.imageKeys[i].empty() && built.firstImage + i < lot_.images.size()) {
@@ -2173,6 +2228,10 @@ void Game::showLot(LotBuilt& built) {
     householdShown_ = false;
     stepTaken_ = true;
     hood_.gpu = renderer_.swap(std::move(built.gpu));
+    if (renderer_.capabilities().threadedPrepare) {
+        hoodLeft_ = std::move(hood_.gpu);
+        hood_.gpu = {};
+    }
     lotPicker_.prepare(lot_);
     hovered_ = 0;
     hoveredSim_ = false;
@@ -2292,6 +2351,12 @@ void Game::leaveLot() {
     renderer_.setTileHighlight({});
     renderer_.setImposterLight(hood_.times.now().imposters);
     portraitRedraw_.reset();
+    // An upload made again from the scene has the light the neighborhood opened with, not the
+    // Day/Night Toggle's.
+    renderer_.setObjectLighting(hood_.times.now().objects);
+    if (!hood_.times.now().sky.empty()) {
+        renderer_.setNeighborhoodSky(hood_.times.now().sky);
+    }
     renderer_.setImpostersShown(true);
     orbit_ = hoodOrbit_;
     orbit_.dragSpeed = {0, 0};
@@ -3957,6 +4022,14 @@ void Game::run() {
             showRefreshedNeighborhood(std::move(*refreshed));
         }
         lotLeft_.releaseSome(32);
+        hoodLeft_.releaseSome(32);
+        if (leavingFor_ && !loading(hoodPreparing_)) {
+            // When the upload fails the lot is left all the same, to an empty neighborhood view.
+            if (auto prepared = finished(hoodPreparing_, "neighborhood")) {
+                hood_.gpu = std::move(*prepared);
+            }
+            leaveLotFor(*std::exchange(leavingFor_, std::nullopt));
+        }
         // The lot's panels load while the lot does, in a frame of their own.
         if (loading(lotBuilding_)) {
             lotUi_.setTestingCheats(cheats_.testingCheats());
@@ -4000,6 +4073,13 @@ void Game::run() {
         updateAudio();
         if (inLot_) {
             updateLot(now);
+            // Pictures the lot gains after it loads (Sims, bought objects, walls) keep no decoded
+            // pixels once uploaded either.
+            const std::size_t uploaded = std::min(renderer_.imagesUploaded(), lot_.images.size());
+            if (uploaded > pixelsKeptFrom_) {
+                ts2::scene::dropPixelsDrawnFromBlocks(lot_, pixelsKeptFrom_, uploaded);
+                pixelsKeptFrom_ = uploaded;
+            }
         } else if (inNeighborhood_ && freeCam_) {
             freeCameraLook();
             freeCam_->run(std::min(0.1f, static_cast<float>(now - lastFrame_) / 1e9f), hoodFreeGround(), hoodFreeBounds());
@@ -4698,9 +4778,10 @@ void Game::showSprites(double seconds, bool scene) {
     staged_.clear();
     staged_.reserve(send.size());
     std::vector<std::pair<int, const ts2::scene::Image*>> upload;
+    // The screen keeps only what its mouse tests read, as nothing uploads a picture twice.
     for (const int t : send) {
-        const auto& px = screen_.textures()[static_cast<std::size_t>(t)];
-        staged_.push_back({px.width, px.height, px.rgba});
+        auto px = screen_.takePixels(t);
+        staged_.push_back({px.width, px.height, std::move(px.rgba)});
         upload.emplace_back(t, &staged_.back());
     }
     renderer_.setSprites(upload);

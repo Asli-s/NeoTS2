@@ -226,6 +226,7 @@ add_library(ts2formats
     src/formats/datatables.cpp
     src/formats/scenegraph.cpp
     src/formats/texture_float.cpp
+    src/formats/dxt_mips.cpp
     src/formats/bcon.cpp
     src/formats/fcns.cpp
     src/formats/bhav.cpp
