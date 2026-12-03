@@ -6,6 +6,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ts2::sim {
@@ -34,5 +35,37 @@ struct SubNeighborhoodPlace {
 // ids at the newest version, and their string tables (0x8000 + the id) move with them. Throws
 // std::runtime_error for a template whose records can't be read.
 dbpf::PackageImage makeSubNeighborhood(const dbpf::PackageImage& tmpl, const SubNeighborhoodPlace& place);
+
+// How one of a template's Sims joins the neighborhood.
+struct TemplateSimCopy {
+    std::string fileName;    // its character file's new name, without ".package" ("N001_User00171")
+    std::uint32_t guid = 0;  // its new GUID
+    bool specialFamily = false;  // its family in the neighborhood is 0x7FFF, 0x7FFE or 0x7FFC
+    // The random first name and surname it gets in each of the game's languages (language - 1), when
+    // getsRandomName says so. Empty keeps its names.
+    std::vector<std::pair<std::string, std::string>> newNames;
+};
+
+// Whether a template Sim joining a family 0x7FFF, 0x7FFE or 0x7FFC gets a random first name and
+// surname, from its character file: when its definition's field 0x30 is 0 (role NPCs have it set
+// and keep their names). The game puts a title before the first name of the Professor and the Count
+// (their template GUID in fields 0x46 and 0x47), which is not known yet, so they keep their names.
+// The names come from Live.package's tables like Make New Character's: 0x96 or 0x97 for a man's or
+// woman's first name, 0x98 or 0xCC for the surname (0xEA, 0xEB, 0xEC, 0xED for pets), one row of
+// each drawn and taken in every language (see inEveryLanguage). Throws std::runtime_error for a file
+// without a definition.
+bool getsRandomName(const dbpf::PackageImage& file);
+
+// Makes the character file one of a template's Sims gets in the neighborhood it joins, from the
+// template's (<template>/Characters/<id>_User<n>.package), as the game does: every resource as it
+// is, but its catalog strings written again, its definition named "<new file> - <first name>" with
+// the new GUID at the newest version, and the installed packs record. The catalog strings lose
+// their table name and take language 1's descriptions, and a Sim of a special family gets every
+// language. With new names, each language's first text takes the first name and its third the
+// surname, and the definition takes the new first name. Throws std::runtime_error for a file whose
+// definition or strings can't be read, or new names for a Sim of no special family or with fewer
+// than three texts.
+dbpf::PackageImage copyTemplateCharacter(const dbpf::PackageImage& file, const TemplateSimCopy& copy,
+                                         std::span<const std::uint8_t> installedPacks);
 
 } // namespace ts2::sim

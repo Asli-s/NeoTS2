@@ -11,6 +11,8 @@ namespace ts2::ngbh {
 namespace {
 
 constexpr std::uint32_t kMaxCount = 100000;
+constexpr std::uint32_t kFirstOlderVersion = 0x6F;  // the oldest the game's shipped neighborhoods hold
+constexpr std::uint32_t kFirstVersionWithValue3 = 0x70;
 
 std::size_t count(BinaryReader& r) {
     const std::int32_t n = r.i32();
@@ -178,6 +180,61 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
         record.global = std::move(*global);
         record.flag = r.u8();
         record.value3 = r.u32();
+        if (r.remaining() != 0) {
+            return std::nullopt;
+        }
+        return record;
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<Record> readOlderRecord(std::span<const std::uint8_t> data) {
+    try {
+        BinaryReader r(data);
+        if (r.u32() != kType) {
+            return std::nullopt;
+        }
+        const std::uint32_t version = r.u32();
+        if (version < kFirstOlderVersion || version >= kSameLayoutVersion) {
+            return std::nullopt;
+        }
+        Record record;
+        record.value0 = r.u32();
+        record.value1 = r.u32();
+        record.value2 = r.u32();
+        const auto terrain = r.bytes(r.u32());
+        record.terrain.assign(terrain.begin(), terrain.end());
+        for (std::int16_t& v : record.values) {
+            v = r.i16();
+        }
+        // Inventories of these versions have no version of their own and their tokens are as the
+        // record's version saves them.
+        const auto inventory = [&] {
+            Inventory inv;
+            inv.version = kInventoryVersion;
+            inv.counted = readTokens(r, version);
+            inv.singular = readTokens(r, version);
+            return inv;
+        };
+        const auto keyed = [&](std::vector<std::pair<std::int16_t, Inventory>>& out) {
+            for (std::size_t n = count(r); n > 0; --n) {
+                const std::int32_t key = r.i32();
+                if (key != static_cast<std::int16_t>(key)) {
+                    return false;
+                }
+                out.emplace_back(static_cast<std::int16_t>(key), inventory());
+            }
+            return true;
+        };
+        record.global = inventory();
+        if (!keyed(record.lots) || !keyed(record.families) || !keyed(record.neighbors)) {
+            return std::nullopt;
+        }
+        record.flag = r.u8();
+        if (version >= kFirstVersionWithValue3) {
+            record.value3 = r.u32();
+        }
         if (r.remaining() != 0) {
             return std::nullopt;
         }

@@ -4,6 +4,7 @@
 #include "formats/lot_records.hpp"
 #include "formats/nhood_terrain.hpp"
 #include "formats/ngbh.hpp"
+#include "formats/objd.hpp"
 #include "formats/qfs.hpp"
 #include "formats/str.hpp"
 #include "formats/resource_types.hpp"
@@ -228,6 +229,104 @@ void moveLotStrings(dbpf::PackageImage& image, const SubNeighborhoodPlace& place
     }
 }
 
+constexpr std::size_t kFirstNameText = 0, kSurnameText = 2;
+
+// A copied Sim's catalog strings (first name, description, surname), written again with no table
+// name and every text's description from language 1. A Sim of family 0x7FFF, 0x7FFE or 0x7FFC gets
+// every language with as many texts as language 1, an empty or missing text filled from language 1,
+// and its first name and surname from `newNames` when it has them.
+std::vector<std::uint8_t> characterStrings(const str::StringTable& table, bool everyLanguage,
+                                           const std::vector<std::pair<std::string, std::string>>& newNames) {
+    std::map<std::uint8_t, std::vector<const str::Entry*>> byLanguage;
+    for (const str::Entry& e : table.entries) {
+        byLanguage[e.language].push_back(&e);
+    }
+    const std::vector<const str::Entry*> english = byLanguage[1];
+    str::Record out;
+    const auto add = [&](std::uint8_t language, std::size_t i, const std::string& value) {
+        str::Entry e{language, value, i < english.size() ? english[i]->description : std::string{}};
+        if (language == kThai) {
+            thaiBreaks(e.value);
+        }
+        out.entries.push_back(std::move(e));
+    };
+    if (everyLanguage) {
+        for (std::uint8_t language = 1; language <= kLanguages; ++language) {
+            const auto own = byLanguage.find(language);
+            for (std::size_t i = 0; i < english.size(); ++i) {
+                const bool hasOwn = own != byLanguage.end() && i < own->second.size() && !own->second[i]->value.empty();
+                const std::string* value = hasOwn ? &own->second[i]->value : &english[i]->value;
+                if (!newNames.empty() && i == kFirstNameText) {
+                    value = &newNames[language - 1].first;
+                } else if (!newNames.empty() && i == kSurnameText) {
+                    value = &newNames[language - 1].second;
+                }
+                add(language, i, *value);
+            }
+        }
+    } else {
+        // In the order the writer wants (see str::writeRecord).
+        std::vector<std::uint8_t> languages;
+        for (const auto& [language, texts] : byLanguage) {
+            if (!texts.empty()) {
+                languages.push_back(language);
+            }
+        }
+        std::stable_sort(languages.begin(), languages.end(), [](std::uint8_t a, std::uint8_t b) {
+            return static_cast<std::int8_t>(a - 1) < static_cast<std::int8_t>(b - 1);
+        });
+        for (const std::uint8_t language : languages) {
+            const auto& texts = byLanguage[language];
+            for (std::size_t i = 0; i < texts.size(); ++i) {
+                add(language, i, texts[i]->value);
+            }
+        }
+    }
+    return str::writeRecord(out);
+}
+
+// A Sim's definition: its name in 64 bytes, its fields from 0x40, then its name again as a text. The
+// templates' version 0x8C has the layout of the newest, 0x8D.
+constexpr std::size_t kDefinitionNameSize = 64;
+constexpr std::size_t kDefinitionVersionAt = 0x40;
+constexpr std::size_t kDefinitionGuidAt = 0x40 + 2 * objd::field::kGuid1;
+constexpr std::size_t kDefinitionSecondGuidAt = 0x40 + 2 * 0x1D;  // object data 0x1D, a Sim's GUID again
+constexpr std::size_t kDefinitionTextAt = 0x118;
+constexpr std::uint32_t kDefinitionVersion = 0x8D;
+constexpr std::uint32_t kOlderDefinitionVersion = 0x8C;
+
+std::uint32_t readU32(std::span<const std::uint8_t> bytes, std::size_t at) {
+    return bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16 | static_cast<std::uint32_t>(bytes[at + 3]) << 24;
+}
+
+void writeU32(std::vector<std::uint8_t>& bytes, std::size_t at, std::uint32_t value) {
+    for (std::size_t i = 0; i < 4; ++i) {
+        bytes[at + i] = static_cast<std::uint8_t>(value >> (8 * i));
+    }
+}
+
+std::vector<std::uint8_t> characterDefinition(std::span<const std::uint8_t> body, const std::string& name, std::uint32_t guid) {
+    if (body.size() < kDefinitionTextAt + 4 || readU32(body, kDefinitionTextAt) != body.size() - kDefinitionTextAt - 4) {
+        throw std::runtime_error("template Sim: the definition is not laid out as a Sim's");
+    }
+    const std::uint32_t version = readU32(body, kDefinitionVersionAt);
+    if (version != kDefinitionVersion && version != kOlderDefinitionVersion) {
+        throw std::runtime_error("template Sim: the definition is of a version not known yet");
+    }
+    if (name.size() >= kDefinitionNameSize || name.find('\0') != std::string::npos) {
+        throw std::runtime_error("template Sim: the new name does not fit the definition");
+    }
+    std::vector<std::uint8_t> out(body.begin(), body.begin() + kDefinitionTextAt + 4);
+    std::fill(out.begin(), out.begin() + kDefinitionNameSize, std::uint8_t{0});
+    std::copy(name.begin(), name.end(), out.begin());
+    writeU32(out, kDefinitionVersionAt, kDefinitionVersion);
+    writeU32(out, kDefinitionGuidAt, guid);
+    writeU32(out, kDefinitionSecondGuidAt, guid);
+    writeU32(out, kDefinitionTextAt, static_cast<std::uint32_t>(name.size()));
+    out.insert(out.end(), name.begin(), name.end());
+    return out;
+}
+
 // A lot description takes the lot's new id, as its key's instance and inside, and is written at the
 // newest version.
 void renumberLot(dbpf::StoredResource& resource, const SubNeighborhoodPlace& place) {
@@ -281,6 +380,52 @@ dbpf::PackageImage makeSubNeighborhood(const dbpf::PackageImage& tmpl, const Sub
     }
     if (dbpf::StoredResource* packs = find(out, kInstalledPacksType)) {
         rewrite(*packs, place.installedPacks);
+    }
+    return out;
+}
+
+bool getsRandomName(const dbpf::PackageImage& file) {
+    constexpr std::size_t kKeepsName = 0x30, kTemplateGuidLow = 0x46, kTemplateGuidHigh = 0x47;
+    constexpr std::uint32_t kProfessorTemplate = 0x8EA1056C, kCountTemplate = 0xCF99CB2E;
+    const auto definition = std::find_if(file.resources.begin(), file.resources.end(),
+                                         [](const dbpf::StoredResource& r) { return r.key.type == types::kObjectDefinition; });
+    if (definition == file.resources.end()) {
+        throw std::runtime_error("template Sim: the character file lacks its definition");
+    }
+    const auto body = bodyOf(*definition);
+    const auto field = [&](std::size_t n) -> std::uint16_t {
+        const std::size_t at = kDefinitionVersionAt + 2 * n;
+        if (at + 2 > body.size()) {
+            throw std::runtime_error("template Sim: the definition is not laid out as a Sim's");
+        }
+        return static_cast<std::uint16_t>(body[at] | body[at + 1] << 8);
+    };
+    const std::uint32_t templateGuid = field(kTemplateGuidLow) | static_cast<std::uint32_t>(field(kTemplateGuidHigh)) << 16;
+    return field(kKeepsName) == 0 && templateGuid != kProfessorTemplate && templateGuid != kCountTemplate;
+}
+
+dbpf::PackageImage copyTemplateCharacter(const dbpf::PackageImage& file, const TemplateSimCopy& copy,
+                                         std::span<const std::uint8_t> installedPacks) {
+    dbpf::PackageImage out = file;
+    dbpf::StoredResource* strings = find(out, types::kCatalogString);
+    dbpf::StoredResource* definition = find(out, types::kObjectDefinition);
+    if (strings == nullptr || definition == nullptr) {
+        throw std::runtime_error("template Sim: the character file lacks its definition or strings");
+    }
+    const str::StringTable table = str::parse(bodyOf(*strings));
+    const auto firstNames = table.forLanguage(1);
+    if (!copy.newNames.empty() && (!copy.specialFamily || copy.newNames.size() != kLanguages || firstNames.size() <= kSurnameText)) {
+        throw std::runtime_error("template Sim: new names for a Sim that can't take them");
+    }
+    rewrite(*strings, characterStrings(table, copy.specialFamily, copy.newNames));
+    const std::string firstName = !copy.newNames.empty() ? copy.newNames.front().first
+                                  : firstNames.empty()   ? std::string{}
+                                                         : firstNames.front()->value;
+    rewrite(*definition, characterDefinition(bodyOf(*definition), copy.fileName + " - " + firstName, copy.guid));
+    for (dbpf::StoredResource& resource : out.resources) {
+        if (resource.key.type == kInstalledPacksType) {
+            rewrite(resource, std::vector<std::uint8_t>(installedPacks.begin(), installedPacks.end()));
+        }
     }
     return out;
 }

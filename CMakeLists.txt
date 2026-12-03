@@ -218,6 +218,7 @@ add_library(ts2formats
     src/formats/objf.cpp
     src/formats/simi.cpp
     src/formats/neighbor_remap.cpp
+    src/formats/package_index_order.cpp
     src/formats/weather.cpp
     src/formats/neighborhood_id.cpp
     src/formats/srel.cpp
@@ -279,6 +280,7 @@ target_link_libraries(ts2formats PRIVATE project_warnings)
 
 add_library(ts2content
     src/content/animation_lists.cpp
+    src/content/groups_cache.cpp
     src/content/install.cpp
     src/content/save_folder.cpp
     src/content/save_writer.cpp
@@ -354,6 +356,11 @@ add_library(ts2sim
     src/sim/hood_save_neighbors.cpp
     src/sim/lot_bulldoze.cpp
     src/sim/sub_neighborhood.cpp
+    src/sim/template_households.cpp
+    src/sim/template_records.cpp
+    src/sim/template_lots.cpp
+    src/sim/template_wardrobes.cpp
+    src/sim/template_sims.cpp
     src/sim/game_wide_save.cpp
     src/sim/family_picture.cpp
     src/sim/relationship_table.cpp

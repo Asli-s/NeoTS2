@@ -60,6 +60,11 @@ struct Record {
 // another version, a key outside 16 bits, or bytes cut short or left over. writeRecord writes 0xCB.
 std::optional<Record> readRecord(std::span<const std::uint8_t> data);
 
+// Reads a record of a version from 0x6F (the shipped neighborhoods') up to kSameLayoutVersion, which
+// the game writes again at 0xCB when it loads it, into the layout writeRecord writes. Value 3, which
+// 0x6F lacks, is 0. Empty as readRecord is.
+std::optional<Record> readOlderRecord(std::span<const std::uint8_t> data);
+
 // Throws std::runtime_error for a list or text too long to write.
 std::vector<std::uint8_t> writeRecord(const Record& record);
 
