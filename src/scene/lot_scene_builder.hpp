@@ -93,6 +93,8 @@ private:
     // Walls, fences and light maps (lot_scene.cpp).
     void collectWalls();
     void collectStageSides();
+    // The material of floor or wall pattern `name`, or "" when it has none to draw.
+    std::string patternMaterial(const std::string& name, bool wall);
     void placeFencePosts();
     void placeArches();
     LightMaps& lightMaps();

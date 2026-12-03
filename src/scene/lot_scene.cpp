@@ -528,16 +528,15 @@ void LotSceneBuilder::collectWalls() {
         t.q.bottom1 -= kWallDrop;
         t.q.top0 -= kWallDrop;
         t.q.top1 -= kWallDrop;
-        // Each side shows its own covering. A side whose covering has no material (the inside
-        // of a foundation) is not drawn.
+        // Each side shows its own covering.
         auto side = [&](std::uint16_t id) {
             const auto pattern = lot_.wallPatterns.find(id);
             if (pattern == lot_.wallPatterns.end()) {
                 return std::string();
             }
-            const std::string material = assets_.patternMaterial(pattern->second.name, true);
-            if (b_.material(material) < 0) {
-                return std::string();
+            const std::string material = patternMaterial(pattern->second.name, true);
+            if (material.empty()) {
+                return material;
             }
             // The pool's own walls show its caustics (the game names their material "PoolWall").
             return style != styles.end() && style->first == kPoolEdgeStyle ? b_.poolWallMaterial(material) : material;
@@ -555,6 +554,18 @@ void LotSceneBuilder::collectWalls() {
         b_.scene().walls.push_back({t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level, t.roomLeft, t.roomRight, t.cuttable, t.toRoof});
         wallAt_[edgeKey(t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level)] = i;
     }
+}
+
+// A pattern the game doesn't have, such as removed custom content, shows the scripts' default
+// pattern, as in the game (wallboard for walls, plywood for floors). A pattern it has but with no
+// material (the inside of a foundation) is not drawn.
+std::string LotSceneBuilder::patternMaterial(const std::string& name, bool wall) {
+    std::string material = assets_.patternMaterial(name, wall);
+    if (b_.material(material) < 0 && !assets_.knowsPattern(name, wall)) {
+        const auto& scripts = assets_.buildScripts();
+        material = assets_.patternMaterial(wall ? scripts.defaultWallPattern : scripts.defaultFloorPattern, wall);
+    }
+    return b_.material(material) >= 0 ? material : std::string();
 }
 
 // A stage's (split-level platform's) sides are walls of their own graph, 0.1 thick, from just under
@@ -577,8 +588,10 @@ void LotSceneBuilder::collectStageSides() {
     const std::string fallback = assets_.patternMaterial(style->second.defaultPattern, true);
     auto side = [&](std::uint16_t id) {
         const auto pattern = lot_.stageWallPatterns.find(id);
-        const std::string material = id != 0 && pattern != lot_.stageWallPatterns.end() ? assets_.patternMaterial(pattern->second.name, true) : fallback;
-        return b_.material(material) >= 0 ? material : std::string();
+        if (id != 0 && pattern != lot_.stageWallPatterns.end()) {
+            return patternMaterial(pattern->second.name, true);
+        }
+        return b_.material(fallback) >= 0 ? fallback : std::string();
     };
     // Points off the lot (or not numbers, in a broken file) make no side.
     auto onLot = [](const wallgraph::Point* p) { return p->x >= -1 && p->x <= 257 && p->y >= -1 && p->y <= 257; };

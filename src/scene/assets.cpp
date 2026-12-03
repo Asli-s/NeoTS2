@@ -821,18 +821,31 @@ std::optional<std::uint32_t> Assets::objectGroup(std::uint32_t guid) {
     return type == objectTypes_.end() ? std::nullopt : std::optional<std::uint32_t>(type->second.group);
 }
 
+namespace {
+
+bool isGuidName(const std::string& name) {
+    return !name.empty() && name.size() <= 8 && name.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
+}
+
+} // namespace
+
 std::string Assets::patternMaterial(const std::string& name, bool wall) const {
     const auto& scripted = wall ? scripts_.wallPatterns : scripts_.floorPatterns;
     if (const auto it = scripted.find(lower(name)); it != scripted.end()) {
         return it->second;
     }
-    if (!name.empty() && name.size() <= 8 && name.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) {
+    if (isGuidName(name)) {
         if (const auto it = patternsByGuid_.find(*number(name, 16));
             it != patternsByGuid_.end()) {
             return it->second;
         }
     }
     return (wall ? "wall_" : "floor_") + name;
+}
+
+bool Assets::knowsPattern(const std::string& name, bool wall) const {
+    const auto& scripted = wall ? scripts_.wallPatterns : scripts_.floorPatterns;
+    return scripted.contains(lower(name)) || (isGuidName(name) && patternsByGuid_.contains(*number(name, 16)));
 }
 
 std::optional<Image> Assets::patternTexture(const std::string& name, bool wall) {

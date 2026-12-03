@@ -62,6 +62,8 @@ void BuildScripts::addPatterns(std::string_view text, bool walls) {
             current = lower(value);
         } else if (key == "material" && !current.empty()) {
             patterns[current] = value;
+        } else if (key == "default" && !current.empty()) {
+            (walls ? defaultWallPattern : defaultFloorPattern) = current;
         }
     });
 }

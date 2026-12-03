@@ -50,6 +50,10 @@ void buildScriptsReadPatternsAndWallStyles() {
     ts2::content::BuildScripts b;
     b.addPatterns("# comment\r\nwallPattern \"deckredwood\"\r\nmaterial \"wall_deckRedwoodAlpha_base\"\r\nnotInCatalog\r\n", true);
     b.addPatterns("floorPattern \"sidewalk\"\nmaterial \"floor_sidewalk\"\n", false);
+    b.addPatterns("wallPattern \"Blank\"\nmaterial \"wall_wallBoard\"\nnotInCatalog\ncrapScore 0.1\ndefault\n", true);
+    CHECK(b.defaultWallPattern == "blank" && b.defaultFloorPattern.empty());
+    b.addPatterns("floorPattern \"floor_plywoodFoundation\"\nmaterial \"floor_plywoodFoundation\"\nnotInCatalog\ndefault\n", false);
+    CHECK(b.defaultFloorPattern == "floor_plywoodfoundation" && b.defaultWallPattern == "blank");
     b.addWallStyles("wall 16\ndefaultPattern \"deckRedwood\"\nwallThickness none\nverticalSpan floorToFloorBasedCeiling\n"
                     "wall 4\nnotRendered\nwall 1\nwallThickness standard\nwall 3\nverticalSpan floorToRoof\n"
                     "wall 301\nstageWall\nwall 23\nverticalSpan floorToFloor\n");

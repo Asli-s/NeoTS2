@@ -184,6 +184,8 @@ public:
     // The material a lot's floor or wall pattern name shows: a built-in pattern from the catalog
     // scripts, or a catalog pattern by its GUID in hex.
     std::string patternMaterial(const std::string& name, bool wall) const;
+    // True when the catalog scripts or a catalog entry have pattern `name`.
+    bool knowsPattern(const std::string& name, bool wall) const;
     // That material's base texture (stdMatBaseTextureName), largest level. Empty when it is missing.
     [[nodiscard]] std::optional<Image> patternTexture(const std::string& name, bool wall);
 

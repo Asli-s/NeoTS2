@@ -64,6 +64,9 @@ struct RoofPatternTextures {
 struct BuildScripts {
     std::map<std::string, std::string> floorPatterns;  // pattern name: material
     std::map<std::string, std::string> wallPatterns;
+    // The patterns marked "default" (the base game's wall "blank" and plywood floor). A lot naming a
+    // pattern the game doesn't have, such as removed custom content, shows the default one.
+    std::string defaultFloorPattern, defaultWallPattern;
     std::map<std::uint32_t, WallStyle> wallStyles;
     // Where the wall styles' catalog texts are (catalogTextResource): the text file's name and its
     // string table. Each catalog clone's text index N has its price at string 3N, its name at 3N + 1
