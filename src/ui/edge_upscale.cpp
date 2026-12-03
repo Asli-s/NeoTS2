@@ -107,12 +107,14 @@ tga::Pixels edgeUpscale2x(const tga::Pixels& in) {
     const int bands = static_cast<std::size_t>(w) * h <= kSplitTexels
                           ? 1
                           : std::clamp(rows / kLeastBandRows, 1, static_cast<int>(std::max(1u, std::thread::hardware_concurrency())));
-    std::vector<std::jthread> helpers;
+    std::vector<std::thread> helpers;
     for (int band = 1; band < bands; ++band) {
         helpers.emplace_back(enlargeRows, rows * band / bands, rows * (band + 1) / bands);
     }
     enlargeRows(0, rows / bands);
-    helpers.clear();  // joins them
+    for (std::thread& helper : helpers) {
+        helper.join();
+    }
     return out;
 }
 
