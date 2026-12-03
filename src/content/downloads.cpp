@@ -3,6 +3,7 @@
 #include "content/download_index.hpp"
 #include "diag/log.hpp"
 #include "formats/hash.hpp"
+#include "formats/long_path.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -77,7 +78,7 @@ void walk(const fs::path& folder, int depth, std::vector<IndexedPackage>& out) {
     };
     std::vector<Item> items;
     std::error_code error;
-    for (fs::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+    for (fs::directory_iterator it(files::longPath(folder), error), end; !error && it != end; it.increment(error)) {
         std::error_code kindError;
         const bool isFolder = it->is_directory(kindError);
         if (!kindError) {
@@ -91,7 +92,7 @@ void walk(const fs::path& folder, int depth, std::vector<IndexedPackage>& out) {
             // The game's scan skips these names at any depth.
             const bool skipped = item.name == "thumbnails" || item.name == "characters" || item.name == "lots" || item.name == "lotcatalog";
             if (!skipped && extension != ".files" && extension != ".sgfiles") {
-                walk(item.entry.path(), depth + 1, out);
+                walk(files::plainPath(item.entry.path()), depth + 1, out);
             }
         } else if (folded(item.entry.path().extension()) == ".package") {
             if (out.size() >= kMostPackages) {
@@ -99,7 +100,7 @@ void walk(const fs::path& folder, int depth, std::vector<IndexedPackage>& out) {
                 return;
             }
             IndexedPackage found;
-            found.path = item.entry.path();
+            found.path = files::plainPath(item.entry.path());
             std::error_code statError;
             found.size = item.entry.file_size(statError);
             found.modified = statError ? 0 : static_cast<std::int64_t>(item.entry.last_write_time(statError).time_since_epoch().count());
@@ -207,7 +208,7 @@ void useDownloads(const std::vector<fs::path>& packages) {
     for (std::size_t i = 0; i < packages.size(); ++i) {
         list[i].path = packages[i];
         std::error_code error;
-        list[i].size = fs::file_size(packages[i], error);
+        list[i].size = fs::file_size(files::longPath(packages[i]), error);
         toRead.push_back(&list[i]);
     }
     readAll(toRead);

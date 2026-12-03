@@ -1,6 +1,7 @@
 #include "formats/dbpf.hpp"
 
 #include "formats/binary_reader.hpp"
+#include "formats/long_path.hpp"
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
 
@@ -51,7 +52,7 @@ private:
 };
 
 std::unique_ptr<std::istream> openShared(const std::filesystem::path& path) {
-    HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+    HANDLE handle = CreateFileW(files::longPath(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                                 FILE_ATTRIBUTE_NORMAL, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         return nullptr;
@@ -74,7 +75,7 @@ std::unique_ptr<std::istream> openShared(const std::filesystem::path& path) {
 
 Package::Package(const std::filesystem::path& path) : path_(path) {
     stream_ = openFile();
-    fileSize_ = std::filesystem::file_size(path);
+    fileSize_ = std::filesystem::file_size(files::longPath(path));
     load();
     stream_.reset();
 }
@@ -89,7 +90,7 @@ Package::Package(std::span<const std::uint8_t> bytes)
 Package::Package(const std::filesystem::path& path, std::uintmax_t fileSize) : path_(path), fileSize_(fileSize) {}
 
 Header Package::readHeaderOnly(const std::filesystem::path& path) {
-    Package package(path, std::filesystem::file_size(path));
+    Package package(path, std::filesystem::file_size(files::longPath(path)));
     package.readHeader();
     return package.header_;
 }

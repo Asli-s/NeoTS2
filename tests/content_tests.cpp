@@ -25,6 +25,7 @@
 #include "content/user_props.hpp"
 #include "content/ui_queue.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/long_path.hpp"
 #include "formats/propset.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/index_code_source.hpp"
@@ -716,6 +717,35 @@ void downloadsLoadInTheGamesOrder() {
     ts2::content::useDownloads({});
     std::error_code ignored;
     fs::remove_all(root, ignored);
+}
+
+// A Downloads package on a path past Windows' old limit of 260 characters is found and read, and
+// its path keeps the form players know.
+void downloadsOnLongPathsLoad() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-longpath-test-" + std::to_string(std::random_device{}()));
+    fs::path folder = root / "Downloads";
+    while (folder.string().size() < 300) {
+        folder /= std::string(40, 'd');
+    }
+    std::error_code ignored;
+    fs::create_directories(ts2::files::longPath(folder), ignored);
+    const auto bytes = testres::package({{{0x53545223, 0x7FA7DC7C, 0x99, 0}, {7}}});
+    std::ofstream(ts2::files::longPath(folder / "deep.package"), std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+
+    const auto packages = ts2::content::downloadPackages(root);
+    CHECK(packages.size() == 1);
+    if (packages.size() == 1) {
+        CHECK(packages[0].filename() == "deep.package" && packages[0].string().size() > 300 && packages[0].string().rfind("\\\\?\\", 0) != 0);
+    }
+    ts2::content::useDownloads(packages);
+    ts2::content::ResourceIndex index;
+    CHECK(ts2::content::addDownloads(index) == 1);
+    const auto* found = index.find({0x53545223, 0x7FA7DC7C, 0x99, 0});
+    CHECK(found != nullptr && index.read(*found) == std::vector<std::uint8_t>{7});
+    ts2::content::useDownloads({});
+    fs::remove_all(ts2::files::longPath(root), ignored);
 }
 
 // A custom neighborhood decoration in Downloads keeps its catalog entry in its own package, in
@@ -2986,6 +3016,7 @@ std::vector<Test> contentTests() {
         {"Installed packs are found", installedPacksAreFound},
         {"Catalog bundles win over object packages", catalogBundlesWinOverObjectPackages},
         {"Downloads load in the game's order", downloadsLoadInTheGamesOrder},
+        {"Downloads on long paths load", downloadsOnLongPathsLoad},
         {"Downloads add neighborhood decorations", downloadsAddNeighborhoodDecorations},
         {"Shared packages act like added ones", sharedPackagesActLikeAddedOnes},
         {"Objects' daylight matches the game", objectDaylightMatchesTheGame},
