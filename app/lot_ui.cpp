@@ -2426,7 +2426,7 @@ RewardsPanel::Sim LotUi::rewardsOf(LotLife& life, std::int16_t sim) {
     rewards.careerTab = value(kAge) > 15 && value(kYoungAdult) == 0;
     rewards.aspirationTab = value(kAge) >= 2;
     for (const auto& object : life.inventoryObjects(sim)) {
-        rewards.inventory.push_back({objectPicture(life, object.guid, kSmallRewardPicture), object.count, true, 0});
+        rewards.inventory.push_back({objectPicture(life, object.guid, kSmallRewardPicture), object.count, true, 0, nullptr, object.guid});
     }
 
     // The reward objects are the catalog's with OBJD field 0x28 bit 0x400 (aspiration) or 0x800
@@ -2463,11 +2463,11 @@ RewardsPanel::Sim LotUi::rewardsOf(LotLife& life, std::int16_t sim) {
     for (const std::uint32_t guid : rewardObjects_->first) {
         const auto* type = code.objectType(guid);
         const int price = type ? type->definition.field(ts2::objd::field::kPrice) : 0;
-        rewards.aspirationRewards.push_back({objectPicture(life, guid, kSmallRewardPicture), 1, price <= rewards.points, price});
+        rewards.aspirationRewards.push_back({objectPicture(life, guid, kSmallRewardPicture), 1, price <= rewards.points, price, nullptr, guid});
     }
     for (const std::uint32_t guid : rewardObjects_->second) {
         rewards.careerRewards.push_back(
-            {objectPicture(life, guid, kLargeRewardWidth, kLargeRewardHeight), 1, life.hasCountedToken(sim, guid), 0, careerIcon(life, guid)});
+            {objectPicture(life, guid, kLargeRewardWidth, kLargeRewardHeight), 1, life.hasCountedToken(sim, guid), 0, careerIcon(life, guid), guid});
     }
     // The lifetime aspiration tree comes with Free Time. It has levels to spend when person data
     // 0xD9 is above 0xDA.

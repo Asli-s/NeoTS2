@@ -231,18 +231,28 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         world_.weather() = loaded.weather.value_or(weather::Weather{});
         findCharacterFiles();
         world_.setHasCharacterFile([this](std::int16_t neighbor) { return characterFile(neighbor).has_value(); });
-        world_.setArchiveReader([hood, package = std::shared_ptr<dbpf::Package>{}](std::uint32_t id) mutable -> std::optional<std::vector<std::uint8_t>> {
+        world_.setArchiveReader([this, hood, package = std::shared_ptr<dbpf::Package>{}](std::uint32_t id, std::int16_t owner) mutable
+                                -> std::optional<std::vector<std::uint8_t>> {
+            const auto find = [id](dbpf::Package& in) -> std::optional<std::vector<std::uint8_t>> {
+                for (const auto& e : in.entries()) {
+                    if (e.key.type == archive::kType && e.key.instance == id) {
+                        return in.read(e);
+                    }
+                }
+                return std::nullopt;
+            };
             try {
+                if (const auto file = owner > 0 ? characterFile(owner) : std::nullopt) {
+                    if (dbpf::Package character(*file); auto bytes = find(character)) {
+                        return bytes;
+                    }
+                }
                 if (!package) {
                     package = std::make_shared<dbpf::Package>(hood);
                 }
-                for (const auto& e : package->entries()) {
-                    if (e.key.type == archive::kType && e.key.instance == id) {
-                        return package->read(e);
-                    }
-                }
+                return find(*package);
             } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("simulation: the neighborhood's object archives can't be read: ") + ex.what());
+                diag::warnOnce(std::string("simulation: object archives can't be read: ") + ex.what());
             }
             return std::nullopt;
         });

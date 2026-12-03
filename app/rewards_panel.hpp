@@ -4,6 +4,8 @@
 #include "ui/screen.hpp"
 
 #include <cstdint>
+#include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,7 @@ public:
         bool enabled = true;
         int price = 0;
         const ts2::tga::Pixels* icon = nullptr;
+        std::uint32_t guid = 0;  // the object's type
         bool operator==(const Item&) const = default;
     };
     // What the panel shows of the selected Sim.
@@ -43,6 +46,16 @@ public:
     void attach(ts2::ui::Screen& screen, int content);
     // Handles a click on one of the panel's own windows. Returns whether it was one.
     bool clicked(int window);
+    // A thumbnail that can be had was clicked: the object type it shows, and whether it is in the
+    // inventory or an aspiration reward. Taken once.
+    enum class From { Inventory, Aspiration };
+    struct Picked {
+        From from = From::Inventory;
+        std::uint32_t guid = 0;
+    };
+    std::optional<Picked> takePicked() { return std::exchange(picked_, std::nullopt); }
+    // Whether the inventory tab is the one shown.
+    bool inventoryTab() const { return tab_ == kInventory; }
     // The wants panel is open: the backgrounds are the wider ones.
     void setMaximized(bool maximized);
     void show(const Sim& sim);
@@ -63,7 +76,7 @@ private:
 
     void makeList(List& list, std::uint32_t group, bool expands, std::uint32_t thumbnailScript, std::uint32_t enabledMask,
                   std::uint32_t disabledMask);
-    bool listClicked(List& list, std::uint32_t id);
+    bool listClicked(List& list, int window);
     void selectTab(int tab);
     bool available(int tab) const;
     void layout();
@@ -76,6 +89,7 @@ private:
     bool maximized_ = false;
     Sim sim_;
     List inventory_, aspiration_, career_;
+    std::optional<Picked> picked_;
 };
 
 } // namespace app

@@ -3215,7 +3215,7 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
             return;
         }
     }
-    if (lotLife_ && leftDown && lotUi_.buyOrBuild() && !screen_.over(ix, iy) && buyHand_.carrying()) {
+    if (lotLife_ && leftDown && lotUi_.handMode() && !screen_.over(ix, iy) && buyHand_.carrying()) {
         buyDragFrom_ = std::array<float, 2>{x, y};
         return;
     }
@@ -3287,8 +3287,9 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
         }
         return;
     }
-    // In Buy and Build mode a left click on the lot is the hand's (see BuyHand).
-    if (lotLife_ && leftDown && lotUi_.buyOrBuild() && !screen_.over(ix, iy)) {
+    // In Buy and Build mode, and while live mode's inventory panel is open, a left click on the lot
+    // is the hand's (see BuyHand).
+    if (lotLife_ && leftDown && lotUi_.handMode() && !screen_.over(ix, iy)) {
         const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
         const auto& eye = orbit_.camera().eye;
         const auto hit = lotPicker_.pick(lot_, lotVisible_, eye, ray, &lotPose_);
@@ -3428,7 +3429,7 @@ void Game::updateLot(std::uint64_t now) {
         lotView_.view.eyeHeight = at[2];
         fadeProps({at[0], at[1], at[2]});
     }
-    lotView_.view.buildGrid = lotUi_.mode() == LotUi::Mode::Buy || lotUi_.mode() == LotUi::Mode::Build;
+    lotView_.view.buildGrid = lotUi_.handMode();
     const auto shown = lotShown();
     lotVisible_ = shown;
     renderer_.show(shown);
@@ -3444,7 +3445,7 @@ void Game::updateLot(std::uint64_t now) {
     // what it holds where it stands, or back where it was lifted from when it can't stand there.
     // Undo and redo keep their history through Buy, Build and Options, and Live mode drops it.
     // Opening Options lets go of what the hand holds as Esc does.
-    const bool handMode = lotUi_.buyOrBuild() && lotUi_.mode() == handMode_;
+    const bool handMode = lotUi_.handMode() && lotUi_.mode() == handMode_;
     handMode_ = lotUi_.mode();
     if (!buyHand_.carrying() || buyHand_.buying()) {
         buyGrab_.reset();
@@ -3467,6 +3468,9 @@ void Game::updateLot(std::uint64_t now) {
         buyDragCursor_.reset();
         buyDragLifted_ = false;
         settleHand(!lotUi_.liveMode(), lotUi_.mode() == app::LotUi::Mode::Options);
+        if (lotLife_) {
+            lotLife_->inventoryCommit();
+        }
     } else if (hoverAt_ && lotLife_ && !freeCam_) {
         const auto ray = screenRay(orbit_.camera(), width_, height_, (*hoverAt_)[0], (*hoverAt_)[1]);
         const auto& eye = orbit_.camera().eye;
@@ -3585,9 +3589,9 @@ void Game::updateLot(std::uint64_t now) {
         sculptRay = screenRay(orbit_.camera(), width_, height_, (*sculptScreenMouse_)[0], (*sculptScreenMouse_)[1]);
     }
     updateSculptTool(shown, sculptRay);
-    // Outside live mode (options, Buy and Build) nothing on the lot is hovered or clicked and the
-    // cursor is the arrow. Only the camera moves.
-    if (!lotUi_.liveMode()) {
+    // Outside live mode (options, Buy and Build) and in its inventory panel nothing on the lot is
+    // hovered or clicked and the cursor is the arrow or the hand's. Only the camera moves.
+    if (!lotUi_.liveMode() || lotUi_.inventoryHand()) {
         hovered_ = 0;
         hoveredSim_ = false;
         // Buy mode's hand: open over an object it could lift, closed while it holds one.
@@ -3704,6 +3708,16 @@ void Game::updateLot(std::uint64_t now) {
         }
         if (lotUi_.takeColourPicked() && buyHand_.buying()) {
             buyHand_.recolour(*lotLife_, lotUi_.boughtColours());
+        }
+        // An inventory item or an aspiration reward picked in the inventory panel goes into the hand,
+        // made out of the world. A reward let go of before it is put down is deleted.
+        if (const auto picked = lotUi_.takeRewardPicked(); picked && lotUi_.inventoryHand() && !buyHand_.carrying()) {
+            const bool fromInventory = picked->from == app::RewardsPanel::From::Inventory;
+            const auto made = fromInventory ? lotLife_->inventoryTake(lotLife_->selected(), picked->guid) : lotLife_->handCreate(picked->guid);
+            if (made) {
+                buyHand_.takeOut(*lotLife_, *made, !fromInventory);
+                cursors_.show(app::Cursors::kHandHolding);
+            }
         }
         // An item the household can't afford stays in the catalog.
         if (const auto bought = lotUi_.takeBought(); bought && (lotUi_.mode() == app::LotUi::Mode::Buy || lotUi_.mode() == app::LotUi::Mode::Build) &&
@@ -4626,13 +4640,28 @@ void Game::handleEvent(const pf::Event& e) {
                 lotAction(action);
                 playKeySound(action, wasPaused);
             }
-        } else if (key == pf::Key::Escape && lotLife_ && buyHand_.carrying() && lotUi_.buyOrBuild() && !dialogOpen()) {
+        } else if (key == pf::Key::Escape && lotLife_ && buyHand_.carrying() && lotUi_.handMode() && !dialogOpen()) {
             // Escape puts a lifted object back and drops a catalog item.
             buyHand_.cancel(*lotLife_);
             cursors_.show(app::Cursors::kArrow);
         } else if (key == pf::Key::Delete && !e.repeat && lotLife_ && buyHand_.carrying() && lotUi_.buyOrBuild() &&
                    !dialogOpen()) {
             sellHeld();
+        } else if (key == pf::Key::Delete && !e.repeat && lotLife_ && buyHand_.carrying() && lotUi_.inventoryHand() && !dialogOpen()) {
+            // In the reward tabs Delete drops a reward not put down yet and refuses a lifted object
+            // (placement error 0x93). The inventory tab sells a lifted object as Buy mode does. What it
+            // does with an inventory item not put down yet is not known yet.
+            constexpr int kNoDeleteHere = 0x93;
+            if (lotUi_.rewardsInventoryTab()) {
+                if (!buyHand_.takingOut()) {
+                    sellHeld();
+                }
+            } else if (buyHand_.takingOut()) {
+                buyHand_.cancel(*lotLife_);
+                cursors_.show(app::Cursors::kArrow);
+            } else {
+                refusedHand({app::BuyHand::Paid::What::Refused, 0, kNoDeleteHere, buyHand_.carried()});
+            }
         } else if (!e.repeat && !e.ctrl && !e.alt && lotLife_ && !dialogOpen() && wallKey(key)) {
             // The wall tool's own keys.
         } else if (key == pf::Key::H && !e.repeat && !e.ctrl && !e.alt && lotLife_ && lotUi_.buyOrBuild() && !dialogOpen()) {
@@ -4654,7 +4683,7 @@ void Game::handleEvent(const pf::Event& e) {
         } else if (key == pf::Key::F && e.ctrl && !e.shift && !e.alt && !e.repeat && lotLife_ && lotUi_.buyOrBuild() && !dialogOpen()) {
             quarterTiles_ = !quarterTiles_;
         } else if ((key == pf::Key::Comma || key == pf::Key::Period) && lotLife_ && buyHand_.carrying() &&
-                   lotUi_.buyOrBuild() && !dialogOpen()) {
+                   lotUi_.handMode() && !dialogOpen()) {
             // While the hand holds an object, "," and "." turn it a quarter (once a press) instead of the camera.
             if (!e.repeat) {
                 buyHand_.turn(*lotLife_, key == pf::Key::Comma ? 1 : -1);

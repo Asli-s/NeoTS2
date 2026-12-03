@@ -127,14 +127,30 @@ bool RewardsPanel::clicked(int window) {
         selectTab(kInventory);
     } else if (id == kCartButton) {
         selectTab(kCart);
-    } else if (!listClicked(tab_ == kCareer ? career_ : tab_ == kAspiration ? aspiration_ : inventory_, id)) {
+    } else if (!listClicked(tab_ == kCareer ? career_ : tab_ == kAspiration ? aspiration_ : inventory_, window)) {
         return false;
     }
     layout();
     return true;
 }
 
-bool RewardsPanel::listClicked(List& list, std::uint32_t id) {
+bool RewardsPanel::listClicked(List& list, int window) {
+    const std::uint32_t id = screen_->id(window);
+    // A click anywhere on a thumbnail is a click on its button.
+    const int h = list.expanded && list.halves[1] >= 0 ? 1 : 0;
+    const auto& slots = list.slots[h];
+    auto slot = slots.end();
+    for (int w = window; w >= 0 && slot == slots.end(); w = screen_->parent(w)) {
+        slot = std::find(slots.begin(), slots.end(), w);
+    }
+    if (slot != slots.end()) {
+        const Item& item = list.shown[h][static_cast<std::size_t>(slot - slots.begin())];
+        // How a career reward comes to the hand is not known yet.
+        if (item.enabled && item.guid != 0 && &list != &career_) {
+            picked_ = Picked{&list == &aspiration_ ? From::Aspiration : From::Inventory, item.guid};
+        }
+        return true;
+    }
     if (id == kPrevious[0] || id == kPrevious[1]) {
         list.page = std::max(0, list.page - 1);
     } else if (id == kNext[0] || id == kNext[1]) {

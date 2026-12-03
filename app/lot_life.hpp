@@ -204,6 +204,22 @@ public:
     std::int16_t familyFriends(std::int16_t sim);
     // A Sim's mutual friends (neighbor data field 5).
     std::int16_t mutualFriends(std::int16_t sim) { return sim_->world().mutualFriends(neighborId(sim)); }
+    // The inventory panel's click on an object type of a Sim's own inventory: the object made from
+    // the last shown token of `guid`, out of the world, for the hand. Its archive's objects when the
+    // token names one, else a new object of the type. A token made into an object before, since the
+    // panel last tidied up, gives that object again. None when nothing could be made.
+    std::optional<std::uint32_t> inventoryTake(std::int16_t sim, std::uint32_t guid);
+    // The hand put down an object inventoryTake() made: its token is marked for deletion (flag 4).
+    // Returns whether it was such an object.
+    bool inventoryPlaced(std::uint32_t object);
+    // An aspiration reward (OBJD field 0x28 bit 0x400) put down from the inventory panel costs the
+    // Sim its value in reward points: person data 0xA1 drops by the value in tens, rounded down, and
+    // stays within 0 to 32767. The value is the object's worth as a sale counts it. Returns whether
+    // `object` was such a reward.
+    bool spendRewardPoints(std::int16_t sim, std::uint32_t object);
+    // The inventory panel tidies up as its list closes: tokens marked for deletion leave the
+    // inventories, and objects made from tokens that aren't in the world are deleted.
+    void inventoryCommit();
     // Whether a Sim's own inventory has a counted token of `guid` (a career reward it has earned).
     bool hasCountedToken(std::int16_t sim, std::uint32_t guid);
     // A Sim's aspiration score (person data 0xA0). 0 for a Sim that is gone.
@@ -907,6 +923,13 @@ private:
         std::int16_t container = -1;
     };
     HandSlotMemory handSlotMemory_;  // see handSlotAt
+    // The objects inventoryTake() made since the last inventoryCommit(), with their tokens.
+    struct MadeFromToken {
+        std::weak_ptr<ts2::sim::InventoryToken> token;
+        std::int16_t neighbor = 0;  // whose inventory it is in
+        std::uint32_t object = 0;
+    };
+    std::vector<MadeFromToken> madeFromTokens_;
     std::map<std::uint32_t, std::uint32_t> stairTesters_;  // see stairPieceBlocked
     std::set<std::int16_t> handSold_;  // sold objects Buy mode's undo could still bring back
     std::map<std::int16_t, std::vector<std::int16_t>> handKeptWith_;  // what each put aside object took with it

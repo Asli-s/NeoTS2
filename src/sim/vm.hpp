@@ -206,6 +206,11 @@ public:
     // Makes the parts of the multi-tile object of master `guid` out of the world and starts them as
     // Create New Object Instance does. The lead, or null when the type is unknown or has no parts.
     SimObject* createMultiTile(std::uint32_t guid);
+    // Makes an inventory token into an object again, out of the world, as the inventory panel and
+    // Inventory:createObjectFromToken do: the objects of object archive `archive` when it names one
+    // (their Load functions given `params`), else a new object of type `guid`. Returns its id, 0 when
+    // nothing could be made, as when the archive is missing.
+    std::int16_t objectFromToken(std::uint32_t guid, std::uint32_t archive, std::span<const std::int16_t> params);
 
     // Runs an event tree for `me` as the game does, on top of whatever `me` is running: until it
     // ends, with `stackObject` as its stack object and sharing `me`'s temps. With `keepTemps` my

@@ -119,6 +119,7 @@ void BuyHand::release(LotLife& lot) {
     from_.reset();
     lifted_ = 0;
     stashed_ = false;
+    takingOut_ = false;
     lastTile_.reset();
     point_.reset();
     inWorld_ = false;
@@ -291,6 +292,11 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
             }
             return {Paid::What::Bought, cost, 0, 0, std::nullopt, sound};
         }
+        if (takingOut_) {
+            const std::uint32_t placed = carried_;
+            release(lot);
+            return {Paid::What::Placed, 0, 0, 0, std::nullopt, sound, placed};
+        }
         if (from_ && lifted_ != 0) {
             Change swap{Change::Kind::Swap, carried_, *from_, *to, 0};
             swap.replaced = lifted_;
@@ -323,6 +329,14 @@ void BuyHand::buy(LotLife& lot, std::uint32_t guid, std::vector<ts2::content::Re
     takeNew(lot, std::nullopt);
 }
 
+void BuyHand::takeOut(LotLife& lot, std::uint32_t object, bool dropOnCancel) {
+    cancel(lot);
+    carried_ = object;
+    takingOut_ = true;
+    dropOnCancel_ = dropOnCancel;
+    setBad(lot, std::nullopt);
+}
+
 void BuyHand::recolour(LotLife& lot, std::vector<ts2::content::RecolourChoice> colours) {
     if (buying_ == 0 || carried_ == 0) {
         return;
@@ -340,13 +354,20 @@ void BuyHand::cancel(LotLife& lot) {
         return;
     }
     unswap(lot);
-    if (buying_ != 0) {
+    if (buying_ != 0 || (takingOut_ && dropOnCancel_)) {
         // The hand lets the item go, then the delete takes it from its spot, each running Placement
         // and Pickup.
         lot.handLeave(carried_, true);
         lot.handLeave(carried_, true);
         lot.handUserDelete(carried_);
         lot.handDrop(carried_);
+    } else if (takingOut_) {
+        if (inWorld_) {
+            lot.handLeave(carried_, true);
+        }
+        if (const auto at = lot.handSpotOf(carried_)) {
+            lot.handMove(carried_, LotLife::HandSpot{-1, -1, at->storey, at->facing});
+        }
     } else if (from_) {
         if (inWorld_) {
             lot.handLeave(carried_, false);

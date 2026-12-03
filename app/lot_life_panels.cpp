@@ -421,6 +421,96 @@ std::vector<LotLife::InventoryObject> LotLife::inventoryObjects(std::int16_t sim
     return out;
 }
 
+std::optional<std::uint32_t> LotLife::inventoryTake(std::int16_t sim, std::uint32_t guid) {
+    const std::int16_t neighbor = neighborId(sim);
+    auto* inventory = neighbor ? sim_->world().inventory(ts2::sim::InventoryKind::Neighbor, neighbor) : nullptr;
+    if (inventory == nullptr) {
+        return std::nullopt;
+    }
+    constexpr std::uint16_t kShown = 0x1, kMemory = 0x2, kDeleted = 0x4;
+    const auto& tokens = inventory->singular;
+    for (std::size_t i = tokens.size(); i-- > 0;) {
+        const auto& token = tokens[i];
+        if (!token || token->guid != guid || (token->flags & (kShown | kMemory | kDeleted)) != kShown) {
+            continue;
+        }
+        for (const auto& made : madeFromTokens_) {
+            if (made.token.lock() == token && lotObject(made.object) != nullptr) {
+                return made.object;
+            }
+        }
+        // The Load functions get 1, the inventory's kind and owner, and the token's index.
+        const std::array<std::int16_t, 4> params{1, static_cast<std::int16_t>(ts2::sim::InventoryKind::Neighbor), neighbor,
+                                                 static_cast<std::int16_t>(i)};
+        const std::shared_ptr<ts2::sim::InventoryToken> held = token;
+        const std::int16_t id = sim_->vm().objectFromToken(held->guid, held->value2, params);
+        if (id == 0 || lotObject(static_cast<std::uint32_t>(id)) == nullptr) {
+            return std::nullopt;
+        }
+        madeFromTokens_.push_back({held, neighbor, static_cast<std::uint32_t>(id)});
+        return static_cast<std::uint32_t>(id);
+    }
+    return std::nullopt;
+}
+
+bool LotLife::inventoryPlaced(std::uint32_t object) {
+    constexpr std::uint16_t kDeleted = 0x4;
+    for (const auto& made : madeFromTokens_) {
+        if (made.object == object) {
+            if (const auto token = made.token.lock()) {
+                token->flags |= kDeleted;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool LotLife::spendRewardPoints(std::int16_t sim, std::uint32_t object) {
+    constexpr std::size_t kRewardKind = 0x28, kRewardPoints = 0xA1;  // OBJD field, person data
+    constexpr std::uint16_t kAspirationReward = 0x400;
+    // The worth: nothing with bit 0x2 of object data 0x6A, data 0x69 with bit 0x1, else the current
+    // value (data 0x29), halved while data 0x0F is set.
+    constexpr std::size_t kWorthFlags = 0x6A, kSetWorth = 0x69, kCurrentValue = 0x29, kHalved = 0x0F;
+    const auto* o = lotObject(object);
+    auto* person = sim_->world().find(sim);
+    if (o == nullptr || (o->definition.field(kRewardKind) & kAspirationReward) == 0 || person == nullptr ||
+        person->personData.size() <= kRewardPoints) {
+        return false;
+    }
+    int worth = (o->data[kWorthFlags] & 0x2) != 0 ? 0 : (o->data[kWorthFlags] & 0x1) != 0 ? o->data[kSetWorth] : o->data[kCurrentValue];
+    if (o->data[kHalved] != 0) {
+        worth /= 2;
+    }
+    auto& points = person->personData[kRewardPoints];
+    points = static_cast<std::int16_t>(std::clamp(points - worth / 10, 0, 0x7FFF));
+    return true;
+}
+
+void LotLife::inventoryCommit() {
+    constexpr std::uint16_t kDeleted = 0x4;
+    std::set<std::int16_t> owners;
+    // An object whose token was marked was put down in the world. The rest never were.
+    for (const auto& made : madeFromTokens_) {
+        owners.insert(made.neighbor);
+        const auto* object = lotObject(made.object);
+        const auto token = made.token.lock();
+        if (object == nullptr || object->removed || (token && (token->flags & kDeleted) != 0)) {
+            continue;
+        }
+        // The game runs the object's "CT - Handle Delete For Personal Inventory" instead, when it has
+        // one, which isn't done yet.
+        handDrop(made.object);
+    }
+    // Deleting the archives of the tokens that leave isn't done yet.
+    for (const std::int16_t owner : owners) {
+        if (auto* inventory = sim_->world().inventory(ts2::sim::InventoryKind::Neighbor, owner)) {
+            std::erase_if(inventory->singular, [](const auto& t) { return t && (t->flags & kDeleted) != 0; });
+        }
+    }
+    madeFromTokens_.clear();
+}
+
 std::optional<std::int16_t> LotLife::inventoryValue(std::int16_t sim, std::uint32_t guid) {
     const auto* inventory = ownInventory(sim);
     if (inventory == nullptr) {

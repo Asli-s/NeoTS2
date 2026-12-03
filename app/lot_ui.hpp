@@ -176,6 +176,13 @@ public:
     Action modeKey(Mode mode);
     Mode mode() const { return mode_; }
     bool liveMode() const { return mode_ == Mode::Live; }
+    // Whether live mode's inventory and rewards panel is open, which gives the lot Buy mode's hand.
+    bool inventoryHand() const { return liveMode() && panel_.sub() == LivePanel::Sub::Rewards; }
+    // Whether the lot has Buy mode's hand: in Buy and Build mode, and in live mode's inventory panel.
+    bool handMode() const { return buyOrBuild() || inventoryHand(); }
+    // A thumbnail of the inventory panel that was clicked, taken once.
+    std::optional<RewardsPanel::Picked> takeRewardPicked() { return panel_.takeRewardPicked(); }
+    bool rewardsInventoryTab() const { return panel_.rewardsInventoryTab(); }
     // Buy and Build mode share the hand, the tools, the views and the undo history.
     bool buyOrBuild() const { return mode_ == Mode::Buy || mode_ == Mode::Build; }
     void setMode(Mode mode);

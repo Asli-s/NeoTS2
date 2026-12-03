@@ -1722,12 +1722,13 @@ public:
     using HasCharacterFile = std::function<bool(std::int16_t neighbor)>;
     void setHasCharacterFile(HasCharacterFile f) { hasCharacterFile_ = std::move(f); }
     const HasCharacterFile& hasCharacterFile() const { return hasCharacterFile_; }
-    // The bytes of the neighborhood's object archive (0x4F6FD33D) with an id, or none. Without it,
-    // there are none.
-    using ArchiveReader = std::function<std::optional<std::vector<std::uint8_t>>(std::uint32_t archive)>;
+    // The bytes of the object archive (0x4F6FD33D) with an id, or none. An archive of a Sim's own
+    // inventory is kept in the Sim's character file, so with `owner` (a neighbor id) that file is
+    // looked in first, then the neighborhood. Without a reader there are none.
+    using ArchiveReader = std::function<std::optional<std::vector<std::uint8_t>>(std::uint32_t archive, std::int16_t owner)>;
     void setArchiveReader(ArchiveReader f) { archiveReader_ = std::move(f); }
-    std::optional<std::vector<std::uint8_t>> archive(std::uint32_t id) const {
-        return archiveReader_ ? archiveReader_(id) : std::nullopt;
+    std::optional<std::vector<std::uint8_t>> archive(std::uint32_t id, std::int16_t owner = 0) const {
+        return archiveReader_ ? archiveReader_(id, owner) : std::nullopt;
     }
     // Whether an object's looks have a whole outfit in an outfit category (a flag: everyday 1,
     // see scene::OutfitProperties::hasOutfit), none when its looks aren't found. Without it,

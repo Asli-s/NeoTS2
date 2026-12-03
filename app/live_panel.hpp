@@ -80,6 +80,8 @@ public:
     void setMemories(std::vector<MemoriesPage::Memory> memories) { simology_.showMemories(std::move(memories)); }
     // Shows the selected Sim's inventory and rewards.
     void setRewards(const RewardsPanel::Sim& sim) { rewards_.show(sim); }
+    std::optional<RewardsPanel::Picked> takeRewardPicked() { return rewards_.takePicked(); }
+    bool rewardsInventoryTab() const { return rewards_.inventoryTab(); }
     // The sub-panel that is open, and closing it.
     Sub sub() const { return sub_; }
     void closeSub() {

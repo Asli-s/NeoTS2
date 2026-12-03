@@ -46,7 +46,11 @@ std::vector<SimObject*> makeArchived(World& world, CodeSource& code, const Objec
 // (OBJf entry 2) with `params`. The first object, outside any container, faces direction 2 last.
 // Returns its id, 0 when the archive is missing or its first object can't be made.
 std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const std::int16_t> params) {
-    const auto bytes = archiveId >= 1 ? world().archive(archiveId) : std::nullopt;
+    // The Load functions' second and third values are the inventory's kind and owner. A neighbor's
+    // own inventory (kind 3) keeps its archives in the Sim's character file.
+    constexpr std::int16_t kNeighborInventory = 3;
+    const std::int16_t owner = params.size() > 2 && params[1] == kNeighborInventory ? params[2] : 0;
+    const auto bytes = archiveId >= 1 ? world().archive(archiveId, owner) : std::nullopt;
     const auto record = bytes ? archive::readRecord(*bytes) : std::nullopt;
     if (!record || record->objects.empty()) {
         return 0;

@@ -44,19 +44,23 @@ public:
     std::uint32_t carried() const { return carried_; }
     // Whether the held object is a catalog item not bought yet.
     bool buying() const { return buying_ != 0; }
+    // Whether the held object was given to the hand out of the world, as the inventory panel gives
+    // an inventory item or a reward, and hasn't been put down yet.
+    bool takingOut() const { return carried_ != 0 && takingOut_; }
     // Whether the spot under the mouse failed the placement test last time it moved.
     bool badSpot() const { return bad_; }
 
     // What a click did: nothing, a purchase for `cost`, no purchase for lack of funds, a refusal, a
     // lift or a put-down.
     struct Paid {
-        enum class What { Nothing, Bought, CantAfford, Refused, Lifted, PutDown } what = What::Nothing;
+        enum class What { Nothing, Bought, CantAfford, Refused, Lifted, PutDown, Placed } what = What::Nothing;
         std::int32_t cost = 0;
         // A refusal's placement error code, the object its message is about and, for a put-down, the spot.
         int refusal = 0;
         std::uint32_t refusedAt = 0;
         std::optional<ts2::sim::LotSimulation::PlaceRefusal> spot;
         std::uint32_t sound = 0;  // the UI sound of a put-down
+        std::uint32_t placed = 0;  // the object a takeOut() gave, as it is first put down (Placed)
     };
     // A left click on the lot with `object` under the mouse (0 for none): lifts it when nothing is
     // held and the hand can lift it, else puts the held one down where it stands, if it can stand there.
@@ -65,6 +69,10 @@ public:
     // A catalog item picked: the hand drops what it holds and takes a new object of type `guid`.
     // `colours` are the catalog's colour choices for it, which each copy bought gets.
     void buy(LotLife& lot, std::uint32_t guid, std::vector<ts2::content::RecolourChoice> colours = {});
+    // The hand drops what it holds and takes `object`, made out of the world, as the inventory panel
+    // gives it an inventory item or a reward. It costs nothing to put down. Esc puts it out of the
+    // world again, or deletes it with `dropOnCancel`.
+    void takeOut(LotLife& lot, std::uint32_t object, bool dropOnCancel);
     // Swaps the held catalog copy for one in `colours`, where it was.
     void recolour(LotLife& lot, std::vector<ts2::content::RecolourChoice> colours);
     // Puts the held object back where it was lifted from, or drops a catalog item not bought.
@@ -173,6 +181,8 @@ private:
     bool bad_ = false;
     bool inWorld_ = false;  // whether the held object stands at a spot, as after a put that fit
     bool inBuild_ = false;
+    bool takingOut_ = false;  // see takingOut
+    bool dropOnCancel_ = false;  // see takeOut
     bool stashed_ = false;
     bool changedLot_ = false;
     std::optional<LotLife::HandSpot> stashedAt_;  // where the copy put away stood
