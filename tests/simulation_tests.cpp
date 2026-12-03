@@ -3315,8 +3315,17 @@ void familyPictureArrangesHouseholdsAsTheGame() {
     CHECK(placeOf(sulking, 0x65) == "2 a-solo-portraitPoseDisgruntled-slot02_anim");
     CHECK(placeOf(sulking, 0x64) == "3 a-solo-male-portraitPose-slot03_anim");
 
+    // Pets alone take camera H, pets with a Sim camera D, each in the pets' slots.
+    const auto dogs = ts2::sim::arrangeFamilyPicture({Sim{0x144, 0x181D9723, 1, 19, 0}, Sim{0x146, 0x581D9723, 1, 19, 0}}, facts);
+    CHECK(dogs.unknown.empty() && dogs.camera == "H");
+    CHECK(placeOf(dogs, 0x144) == "7 d-solo-portraitPose-slot07_anim");
+    CHECK(placeOf(dogs, 0x146) == "6 d-solo-portraitPose-slot06_anim");
+    const auto manAndDog = ts2::sim::arrangeFamilyPicture({Sim{0x143, 0xF81D9722, 0, 19, 0}, Sim{0x145, 0x381D9723, 2, 19, 0}}, facts);
+    CHECK(manAndDog.unknown.empty() && manAndDog.camera == "D");
+    CHECK(placeOf(manAndDog, 0x143) == "2 a-solo-male-portraitPose-slot02_anim");
+    CHECK(placeOf(manAndDog, 0x145) == "7 l-solo-portraitPose-slot07_anim");
+
     // Households needing a rule not known yet get no picture.
-    CHECK(!ts2::sim::arrangeFamilyPicture({Sim{1, 3, 1, 19, 0}, Sim{2, 6, 1, 19, 0}}, facts).unknown.empty());
     CHECK(!ts2::sim::arrangeFamilyPicture({}, facts).unknown.empty());
 }
 

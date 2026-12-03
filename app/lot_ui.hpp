@@ -404,6 +404,9 @@ private:
                                           std::uint32_t named = 0);
     // The same picture with more of its detail when the UI is enlarged, for a window that stretches
     // it to its size. The usual picture when it has no more detail to show.
+    // The portrait of a Sim known only by its object (see LotLife::characterObjectPortrait) at
+    // `size`, else the object's picture.
+    const ts2::tga::Pixels* characterObjectPicture(LotLife& life, std::uint32_t guid, std::uint32_t size);
     const ts2::tga::Pixels* sharpObjectPicture(LotLife& life, std::uint32_t guid, std::uint32_t width, std::uint32_t height = 0);
     // The icon of the career a career reward comes from. Null when none.
     const ts2::tga::Pixels* careerIcon(LotLife& life, std::uint32_t guid);
@@ -549,6 +552,7 @@ private:
     std::map<std::int16_t, ts2::tga::Pixels> portraits_;
     // Portraits drawn for neighbors outside the household (see portraitsWanted), and those waiting.
     std::map<std::int16_t, std::optional<ts2::tga::Pixels>> drawnPortraits_;
+    std::map<std::pair<std::uint32_t, int>, std::optional<ts2::tga::Pixels>> characterPictures_;  // by object type and UI Size
     std::vector<std::int16_t> portraitsWanted_;
     int portraitShown_ = -1;
     PortraitWindows portraitWindows_;

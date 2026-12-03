@@ -1128,6 +1128,16 @@ const ts2::tga::Pixels* LotUi::objectPicture(LotLife& life, std::uint32_t guid, 
     return it->second ? &*it->second : nullptr;
 }
 
+const ts2::tga::Pixels* LotUi::characterObjectPicture(LotLife& life, std::uint32_t guid, std::uint32_t size) {
+    const auto key = std::pair{guid, static_cast<int>(std::lround(screen_.uiSize() * 100))};
+    auto it = characterPictures_.find(key);
+    if (it == characterPictures_.end()) {
+        const auto portrait = life.characterObjectPortrait(guid);
+        it = characterPictures_.emplace(key, portrait ? ts2::content::targetPicture(*portrait, size, screen_.uiSize()) : std::nullopt).first;
+    }
+    return it->second ? &*it->second : objectPicture(life, guid, size);
+}
+
 const ts2::tga::Pixels* LotUi::sharpObjectPicture(LotLife& life, std::uint32_t guid, std::uint32_t width, std::uint32_t height) {
     const ts2::tga::Pixels* usual = objectPicture(life, guid, width, height);
     height = height == 0 ? width : height;
@@ -2542,7 +2552,7 @@ std::vector<MemoriesPage::Memory> LotUi::panelMemories(LotLife& life, std::int16
         shown.picture = picture->second ? &*picture->second : nullptr;
         // A Sim's portrait, or the picture of the object (career, ...) the memory is about.
         shown.subjectPicture = m.subjectNeighbor != 0 ? targetPicture(memoryPortraits_, life, m.subjectNeighbor)
-                               : m.subject != 0       ? objectPicture(life, m.subject, kMemoryPortraitSize)
+                               : m.subject != 0       ? characterObjectPicture(life, m.subject, kMemoryPortraitSize)
                                                       : nullptr;
         out.push_back(std::move(shown));
     }

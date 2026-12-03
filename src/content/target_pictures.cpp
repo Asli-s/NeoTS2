@@ -14,9 +14,24 @@ namespace ts2::content {
 
 namespace {
 
-// The middle of a portrait at `size`, or up to `detail` times that as far as the portrait's detail
-// goes (size 0: the whole portrait as it is). Nullopt for a broken or oversized one.
-std::optional<tga::Pixels> picture(const tga::Pixels& portrait, std::uint32_t size, float detail) {
+bool done(const std::future<std::optional<tga::Pixels>>& f) {
+    return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+// What a load makes, on its thread: the reader's portrait as a picture of `size`.
+std::optional<tga::Pixels> loadPicture(const PortraitReader& reader, const std::filesystem::path& file, std::uint32_t instance,
+                                       std::uint32_t size, float detail) {
+    try {
+        const auto portrait = reader(file, instance);
+        return portrait ? targetPicture(*portrait, size, detail) : std::nullopt;
+    } catch (...) {
+        return std::nullopt;  // a broken file only costs its picture
+    }
+}
+
+} // namespace
+
+std::optional<tga::Pixels> targetPicture(const tga::Pixels& portrait, std::uint32_t size, float detail) {
     if (portrait.width > kMaxPortraitSide || portrait.height > kMaxPortraitSide) {
         return std::nullopt;
     }
@@ -30,23 +45,6 @@ std::optional<tga::Pixels> picture(const tga::Pixels& portrait, std::uint32_t si
     }
     return out.rgba.empty() ? std::nullopt : std::optional<tga::Pixels>(std::move(out));
 }
-
-bool done(const std::future<std::optional<tga::Pixels>>& f) {
-    return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-}
-
-// What a load makes, on its thread: the reader's portrait as a picture of `size`.
-std::optional<tga::Pixels> loadPicture(const PortraitReader& reader, const std::filesystem::path& file, std::uint32_t instance,
-                                       std::uint32_t size, float detail) {
-    try {
-        const auto portrait = reader(file, instance);
-        return portrait ? picture(*portrait, size, detail) : std::nullopt;
-    } catch (...) {
-        return std::nullopt;  // a broken file only costs its picture
-    }
-}
-
-} // namespace
 
 std::optional<tga::Pixels> readCharacterPortrait(const std::filesystem::path& file, std::uint32_t instance) {
     dbpf::Package package{file};
@@ -63,7 +61,7 @@ const tga::Pixels* TargetPictures::find(std::int16_t neighbor) const {
     return it != ready_.end() && it->second ? &*it->second : nullptr;
 }
 
-void TargetPictures::make(std::int16_t neighbor, const tga::Pixels& portrait) { ready_[neighbor] = picture(portrait, size_, detail_); }
+void TargetPictures::make(std::int16_t neighbor, const tga::Pixels& portrait) { ready_[neighbor] = targetPicture(portrait, size_, detail_); }
 
 void TargetPictures::setDetail(float detail) {
     if (detail != detail_) {

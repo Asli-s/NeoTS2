@@ -615,7 +615,8 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
         std::copy(litGroundArea_.begin(), litGroundArea_.begin() + 12, &shadows.litGroundToLot[0][0]);
         std::copy(litGroundArea_.begin() + 12, litGroundArea_.end(), &shadows.litGround[0][0]);
     }
-    if (gpu_ && gpu_->terrainVertices) {
+    // A picture of some instances stands apart from the neighborhood, so its water doesn't darken or haze them.
+    if (gpu_ && gpu_->terrainVertices && !instancesOnly_) {
         std::copy(gpu_->underwater.begin(), gpu_->underwater.end(), shadows.underwater);
         shadows.seaLevel[0] = gpu_->seaLevel;
         shadows.seaLevel[1] = gpu_->seaDepth ? gpu_->seaDepthSize[0] : 0;

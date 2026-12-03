@@ -835,6 +835,7 @@ void Game::showNeighborhood(Built built) {
     hoodUi_.open(openFolder_, openName_, std::move(hood_.panel));
     if (options_.bin == "families") {
         hoodUi_.showBin(app::NeighborhoodUi::Bin::Families);
+        drawMissingBinPictures();
     } else if (options_.bin == "lots") {
         hoodUi_.showBin(app::NeighborhoodUi::Bin::Lots);
     } else if (options_.bin == "options") {
@@ -1756,6 +1757,7 @@ void Game::showLotCard(std::uint32_t lot) {
         return;
     }
     if (const auto ui = lotCentreOnUi(lot)) {
+        drawMissingFamilyPicture(lot);
         hoodUi_.showCard(lot, (*ui)[0], (*ui)[1]);
     }
 }
@@ -4980,6 +4982,7 @@ void Game::windowClicked(int window) {
         // The chooser, but not while a lot is loading: it reads this neighborhood.
         const auto action = hoodUi_.clicked(window);
         if (action == app::NeighborhoodUi::Action::Quit) {
+        drawMissingBinPictures();
             openQuitBox();
         } else if (action == app::NeighborhoodUi::Action::DayNight) {
             toggleNight();

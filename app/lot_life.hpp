@@ -109,6 +109,10 @@ public:
     // The portrait of an NPC without a character file (Rod Humble, the Grim Reaper): the picture for
     // its life stage in its object type's group, read once. Nullopt when there is none.
     [[nodiscard]] std::optional<ts2::tga::Pixels> npcPortrait(std::int16_t neighbor);
+    // The portrait of a Sim known only by its character file's object, such as a family's
+    // ancestor in a premade neighborhood's story: the one life stage portrait its file holds.
+    // Nothing when it has none, or more than one (which the game shows then is not known yet).
+    [[nodiscard]] std::optional<ts2::tga::Pixels> characterObjectPortrait(std::uint32_t guid);
     // A Sim that got its new age's body since last asked, to draw its portrait again, as the game
     // keeps a portrait for each life stage. Nullopt when there is none.
     std::optional<std::int16_t> takeAgedSim();
@@ -796,6 +800,7 @@ private:
     // The pictures each character file holds, by instance, as of the file's write time.
     std::map<std::filesystem::path, std::pair<std::filesystem::file_time_type, std::set<std::uint32_t>>> filePictures_;
     std::map<std::int16_t, std::optional<ts2::tga::Pixels>> npcPortraits_;  // by neighbor, once read
+    std::map<std::uint32_t, std::optional<ts2::tga::Pixels>> characterObjectPortraits_;  // by object type, once read
     std::vector<std::int16_t> agedSims_;  // see takeAgedSim
     std::optional<std::array<float, 3>> cameraEye_;
     ts2::scene::Transform lotFrame_;  // the lot's place in the scene

@@ -287,7 +287,7 @@ std::vector<int> childrenWithId(const ts2::ui::Screen& screen, int window, std::
 }
 
 // The households without a home, in id order, as their pictures (Thumbnails/<hood>_FamilyThumbnails).
-std::vector<ts2::tga::Pixels> homelessFamilies(const fs::path& folder) {
+std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> homelessFamilies(const fs::path& folder) {
     std::vector<std::uint32_t> ids;
     try {
         ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
@@ -304,7 +304,10 @@ std::vector<ts2::tga::Pixels> homelessFamilies(const fs::path& folder) {
         return {};
     }
     std::sort(ids.begin(), ids.end());
-    std::vector<ts2::tga::Pixels> out(ids.size());
+    std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> out;
+    for (const std::uint32_t id : ids) {
+        out.emplace_back(id, ts2::tga::Pixels{});
+    }
     const fs::path pictures = folder / "Thumbnails" / (folder.filename().u8string() + u8"_FamilyThumbnails.package");
     if (fs::is_regular_file(pictures)) {
         ts2::dbpf::Package package{pictures};
@@ -312,7 +315,7 @@ std::vector<ts2::tga::Pixels> homelessFamilies(const fs::path& folder) {
             const auto at = std::find(ids.begin(), ids.end(), e.key.instance);
             if (e.key.type == kFamilyPictureType && at != ids.end()) {
                 if (auto picture = ts2::image::decode(package.read(e))) {
-                    out[static_cast<std::size_t>(at - ids.begin())] = std::move(*picture);
+                    out[static_cast<std::size_t>(at - ids.begin())].second = std::move(*picture);
                 }
             }
         }
@@ -450,6 +453,7 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                 card.name = texts.size() > 0 ? texts[0]->value : std::string{};
                 card.text = texts.size() > 1 ? texts[1]->value : std::string{};
             }
+            card.family = id;
             cards[lot->first] = std::move(card);
             familyOnLot[lot->first] = id;
         }
@@ -886,8 +890,11 @@ NeighborhoodUi::NeighborhoodUi(ts2::ui::Screen& screen, ts2::content::UiData& da
 
 NeighborhoodUi::Content NeighborhoodUi::read(const fs::path& folder, const fs::path& user, const fs::path& install) {
     std::vector<BinItem> families;
-    for (auto& picture : homelessFamilies(folder)) {
-        families.push_back({std::move(picture)});
+    for (auto& [id, picture] : homelessFamilies(folder)) {
+        BinItem item;
+        item.picture = std::move(picture);
+        item.household = id;
+        families.push_back(std::move(item));
     }
     return {std::move(families), catalogLots(user), specialtyLots(install), livedInLots(folder), lotCards(folder)};
 }
@@ -1497,6 +1504,30 @@ void NeighborhoodUi::clearApartmentSims() {
         for (std::uint32_t k = 0; k < kRowSims; ++k) {
             screen_.setVisible(screen_.find(rowWindow, row | (kRowSimHolders + k)), false);
         }
+    }
+}
+
+std::vector<std::uint32_t> NeighborhoodUi::familiesWithoutPictures() const {
+    std::vector<std::uint32_t> out;
+    for (const auto& item : familyStrip_.items) {
+        if (item.household != 0 && item.picture.width == 0) {
+            out.push_back(item.household);
+        }
+    }
+    return out;
+}
+
+void NeighborhoodUi::setFamilyPicture(std::uint32_t family, const ts2::tga::Pixels& picture) {
+    const auto tileShape = data_.image(kTileShapeGroup, kTileShape);
+    for (auto& item : familyStrip_.items) {
+        if (item.household != family || picture.width == 0) {
+            continue;
+        }
+        item.picture = tileShape && tileShape->width > 0
+                           ? ts2::content::masked(ts2::content::scaled(picture, tileShape->width, tileShape->height), *tileShape)
+                           : picture;
+        layoutStrip(familyStrip_);
+        return;
     }
 }
 

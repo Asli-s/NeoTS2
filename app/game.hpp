@@ -500,6 +500,20 @@ private:
     // The household's FamilyThumbnails package with its picture put in, for the save. Nullopt when
     // there is no picture or package to write.
     std::optional<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> familyPictureFile();
+    // Draws and saves the family picture of the household on a lot whose card opens without one, as
+    // the game does when the card opens. Each household is tried once per neighborhood.
+    void drawMissingFamilyPicture(std::uint32_t lot);
+    // Draws and saves the family pictures the households in the open family bin are missing, and
+    // gives them to their tiles. The game has them all drawn by the time the bin shows.
+    void drawMissingBinPictures();
+    // Draws the given households' missing family pictures (each tried once per neighborhood) and
+    // saves them all in one write. Returns the pictures as saved.
+    std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> drawMissingFamilyPictures(const std::vector<std::uint32_t>& families);
+    // A household's family picture drawn in the neighborhood view from its saved records. Nullopt,
+    // with the reason logged, when it can't be drawn.
+    std::optional<ts2::tga::Pixels> drawHoodFamilyPicture(std::uint32_t family);
+    struct HoodPictures;
+    std::shared_ptr<HoodPictures> hoodPictures_;  // what drawing them needs, read on first use per neighborhood
     std::optional<ts2::tga::Pixels> drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
                                                 const std::vector<std::string>& faceFamilies, const std::string& tone, unsigned width,
                                                 unsigned height, float turn);

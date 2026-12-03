@@ -18,6 +18,10 @@ namespace ts2::content {
 // own (not reference) everything it captures.
 using PortraitReader = std::function<std::optional<tga::Pixels>(const std::filesystem::path& file, std::uint32_t instance)>;
 
+// The middle of a portrait at `size`, or up to `detail` times that as far as the portrait's detail
+// goes (size 0: the whole portrait as it is). Nullopt for a broken or oversized one.
+[[nodiscard]] std::optional<tga::Pixels> targetPicture(const tga::Pixels& portrait, std::uint32_t size, float detail = 1);
+
 // The reader the game's files need: opens the character file on its own and decodes the picture.
 [[nodiscard]] std::optional<tga::Pixels> readCharacterPortrait(const std::filesystem::path& file, std::uint32_t instance);
 

@@ -388,6 +388,8 @@ void poseRig(const Rig& rig, const RigAnimation* animation, float ms, std::vecto
     const auto* channels = animation && animation->animation ? &animation->animation->channels : nullptr;
     std::vector<float> turns(rig.nodes.size(), 0.0f);
     const bool holding = held != nullptr && held->size() == rig.nodes.size();
+    // The clip plays at its own frame turn (mirrored the other way), as in a mix of clips.
+    const float frameTurn = channels ? (animation->mirrored ? -animation->animation->frameTurn : animation->animation->frameTurn) : 0.0f;
     for (std::size_t i = 0; i < rig.nodes.size(); ++i) {
         const auto& node = rig.nodes[i];
         auto t = holding ? (*held)[i].translation : node.translation;
@@ -399,6 +401,7 @@ void poseRig(const Rig& rig, const RigAnimation* animation, float ms, std::vecto
                 if (animation->mirrored) {
                     t = mirroredPlace(t, node.mirrorAxis);
                 }
+                t = turnedPlace(t, node.turnAxis, frameTurn);
             }
             if (const int c = animation->rotation[i]; c >= 0) {
                 if (const float share = channelShare(*animation, c, ms); share >= 0) {
@@ -406,6 +409,7 @@ void poseRig(const Rig& rig, const RigAnimation* animation, float ms, std::vecto
                     if (animation->mirrored) {
                         q = mirroredTurn(q, node.mirrorAxis);
                     }
+                    q = turnedTurn(q, node.turnAxis, frameTurn);
                     turns[i] = share;
                 }
             }

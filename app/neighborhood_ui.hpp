@@ -53,6 +53,7 @@ public:
         // Its apartments, at most 4 while any is lived in, and its rent range, lowest first.
         int apartments = 0;
         std::pair<std::int64_t, std::int64_t> rent;
+        std::uint32_t family = 0;  // the household living there, 0 for none
     };
     // An item a bin's strip shows: its picture and, for a lot, what its tile and description show.
     struct BinItem {
@@ -70,6 +71,7 @@ public:
         // A lot that comes with its household: the household's name and bio (entries 0 and 1 of the
         // string list whose instance is the family's id).
         std::string familyName, familyBio;
+        std::uint32_t household = 0;  // in the family bin, the family's id
     };
     // What the bins show from a neighborhood's files and the user folder's lot catalog. Reading it
     // takes a while, so it is read with the neighborhood, off the main thread.
@@ -130,6 +132,11 @@ public:
     // Whether the families bin or the lots bin is open. Only then does a click on a lot for sale
     // open its card.
     bool binOpen() const { return bin_ != Bin::None; }
+    bool familyBinOpen() const { return bin_ == Bin::Families; }
+    // The family bin's households that have no family picture, in the bin's order.
+    std::vector<std::uint32_t> familiesWithoutPictures() const;
+    // Gives a family bin household its family picture, drawn after the bin was read.
+    void setFamilyPicture(std::uint32_t family, const ts2::tga::Pixels& picture);
     // Shows a lot's card beside the lot, whose centre is at (`lotX`, `lotY`) on screen.
     void showCard(std::uint32_t lot, int lotX, int lotY);
     // The lot's centre on screen moved: the glow behind the card follows it.
@@ -155,6 +162,12 @@ public:
     const LotCard* card(std::uint32_t lot) const {
         const auto it = cards_.find(lot);
         return it == cards_.end() ? nullptr : &it->second;
+    }
+    // Gives a lot's card its household's family picture, drawn after the card was read.
+    void setCardPicture(std::uint32_t lot, ts2::tga::Pixels picture) {
+        if (const auto it = cards_.find(lot); it != cards_.end()) {
+            it->second.picture = std::move(picture);
+        }
     }
     // The left button went down (or up) at screen (x, y). True when a bin's scroll bar took it.
     bool mouseButton(int x, int y, bool down);

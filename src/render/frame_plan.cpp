@@ -359,7 +359,9 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
     const auto& meshes = q.meshes();
     // Without projected shadows the game falls back to the models' own shadow groups.
     const bool objectShadows = s.capabilities().projectedShadows;
-    for (std::size_t i = 0; s.drawScene_ && i < s.instances_.size(); ++i) {
+    // A picture of some instances draws them even while the window shows only the UI.
+    const bool drawn = s.drawScene_ || s.instancesOnly_;
+    for (std::size_t i = 0; drawn && i < s.instances_.size(); ++i) {
         const auto& instance = s.instances_[i];
         if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size() || (i < s.visible_.size() && !s.visible_[i])) {
             continue;

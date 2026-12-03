@@ -772,4 +772,27 @@ std::optional<ts2::tga::Pixels> LotLife::npcPortrait(std::int16_t neighbor) {
     return portrait;
 }
 
+std::optional<ts2::tga::Pixels> LotLife::characterObjectPortrait(std::uint32_t guid) {
+    if (const auto known = characterObjectPortraits_.find(guid); known != characterObjectPortraits_.end()) {
+        return known->second;
+    }
+    auto& portrait = characterObjectPortraits_[guid];
+    const auto* type = sim_->code().objectType(guid);
+    if (type == nullptr) {
+        return portrait;
+    }
+    constexpr std::int16_t kLifeStages[] = {1, 2, 3, 16, 19, 51};
+    int count = 0;
+    for (const std::int16_t stage : kLifeStages) {
+        if (auto image = sim_->code().image(type->group, *ts2::content::portraitImage(stage), ts2::content::kMaxPortraitSide)) {
+            portrait = std::move(image);
+            ++count;
+        }
+    }
+    if (count != 1) {
+        portrait.reset();
+    }
+    return portrait;
+}
+
 } // namespace app
