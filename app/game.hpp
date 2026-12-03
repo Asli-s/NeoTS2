@@ -550,6 +550,9 @@ private:
     void takeWindowSize(bool force = false);
     void paceFrame();
     void applyFrameLimit();
+    // Whether this pass draws nothing because the window isn't the one in use (In Background).
+    // It then waits until the next frame is due, or the system has an event.
+    bool restInBackground();
     app::GraphicsOptionsPanel& openGraphicsOptions() { return inLot_ ? lotUi_.graphicsOptions() : hoodUi_.graphicsOptions(); }
     app::AudioOptionsPanel& openAudioOptions() { return inLot_ ? lotUi_.audioOptions() : hoodUi_.audioOptions(); }
     void applyAudioOptions();
@@ -560,6 +563,8 @@ private:
     int refreshesPerFrame_ = 0;
     double refreshRate_ = 0;  // the screen's, when refreshesPerFrame_ was picked
     int clockRate_ = 0;       // frames a second the clock keeps to when not waiting for the screen, 0 for none
+    int backgroundRate_ = 30;           // In Background's frames a second, 0 for no limit
+    std::uint64_t backgroundDueNs_ = 0;  // when the next frame is drawn while in the background
     void startFromOptions();
     void handleEvent(const ts2::platform::Event& e);
     void mouseEvent(const ts2::platform::Event& e);

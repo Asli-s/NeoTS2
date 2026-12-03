@@ -61,6 +61,7 @@ void Game::applyDisplayOptions() {
     uiPercent_ = display.uiScale;
     takeWindowSize(newUiSize);
     frameLimit_ = display.frameLimit;
+    backgroundRate_ = display.backgroundRate;
     applyFrameLimit();
     renderer_.setSmoothEdges(display.smoothEdges);
     renderer_.setAmbientOcclusion(ts2::content::kAmbientOcclusionStrengths[static_cast<std::size_t>(display.ambientOcclusion)]);
@@ -96,6 +97,26 @@ void Game::applyFrameLimit() {
     }
     renderer_.setWaitForScreen(frameLimit_ == Panel::kWaitForScreen || refreshesPerFrame_ > 0);
     renderer_.setKeepFrames(refreshesPerFrame_ > 1);
+}
+
+bool Game::restInBackground() {
+    if (backgroundRate_ <= 0 || !windowShown_ || !options_.shot.empty() || ts2::platform::firstWindowFocused()) {
+        backgroundDueNs_ = 0;
+        return false;
+    }
+    const std::uint64_t now = ts2::platform::ticksNs();
+    const std::uint64_t period = 1'000'000'000ull / static_cast<std::uint64_t>(backgroundRate_);
+    if (!ts2::platform::firstWindowUnseen() && now >= backgroundDueNs_) {
+        // A frame drawn late doesn't make the next ones come sooner.
+        backgroundDueNs_ = backgroundDueNs_ + period > now ? backgroundDueNs_ + period : now + period;
+        return false;
+    }
+    // A window that can't be seen draws nothing, and the simulation still runs this often.
+    if (backgroundDueNs_ <= now) {
+        backgroundDueNs_ = now + period;
+    }
+    ts2::platform::waitForEvent(static_cast<int>(std::max<std::uint64_t>(1, (backgroundDueNs_ - now) / 1'000'000)));
+    return true;
 }
 
 // Waits out what is left of the frame under a frame rate limit.

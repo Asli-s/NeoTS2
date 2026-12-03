@@ -403,6 +403,14 @@ bool firstWindowMinimized() {
     return gWindow != nullptr && gWindow->minimized();
 }
 
+bool firstWindowFocused() {
+    return gWindow != nullptr && (SDL_GetAppState() & SDL_APPINPUTFOCUS) != 0;
+}
+
+bool firstWindowUnseen() {
+    return firstWindowMinimized();
+}
+
 void waitForEvent(int ms) {
     // SDL 1.2 has no wait with a time limit, so the game sleeps for it and the next poll takes
     // whatever came.

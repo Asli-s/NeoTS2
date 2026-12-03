@@ -389,6 +389,7 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
         panel->setUiScale(uiPercent_);
     }
     frameLimit_ = lotUi_.graphicsOptions().display().frameLimit;
+    backgroundRate_ = lotUi_.graphicsOptions().display().backgroundRate;
     applyFrameLimit();
     const int mostSamples = renderer_.capabilities().mostSmoothEdgeSamples;
     lotUi_.graphicsOptions().setMostSmoothEdges(mostSamples);
@@ -4190,6 +4191,9 @@ void Game::run() {
         }
         showPlumbob();
         lastFrame_ = now;
+        if (restInBackground()) {
+            continue;
+        }
         showSprites(static_cast<double>(ts2::platform::ticksNs()) / 1e9, inNeighborhood_ || inLot_);
         // Clicks on the lot's panels wait for the household to be in them.
         const bool panelsReady = options_.uiClicks.empty() || householdShown_;

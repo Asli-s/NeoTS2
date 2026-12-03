@@ -62,6 +62,8 @@ constexpr std::uint32_t kWaterGroup = 0xE0, kSkyGroup = 0xE8, kClassicRow = 0xE1
 // covers, the game's own 13 first. Fewer show more of each picture's detail, and repeat it more often.
 constexpr std::uint32_t kTerrainGroup = 0xEC, kFirstTerrainRow = 0xF0;
 constexpr float kTerrainTiles[] = {0, 9, 6.5f};
+// In Background, not in the original game, under UI Size.
+constexpr std::uint32_t kBackgroundGroup = 0xF4, kFirstBackgroundRow = 0xF5;
 // A group's rows start under its title, and Smooth Edges' end over the group's bottom.
 constexpr int kSmoothEdgeRowTop = 15, kFirstRowTop = 24, kRowHeight = 16, kRowWidth = 83;
 constexpr int kGroupWidth = 163, kSmoothEdgesHeight = 86;
@@ -81,7 +83,7 @@ constexpr int kUiSizeGap = 4;
 const std::string kUiScaleKey = "uiScale", kWaterKey = "realisticWater", kSkyKey = "realisticSky";
 // Older versions kept Pond Water and Sea Water apart.
 const std::string kOldPondsKey = "realisticPonds", kOldSeaKey = "realisticSea";
-const std::string kTerrainKey = "terrainDetail";
+const std::string kTerrainKey = "terrainDetail", kBackgroundKey = "backgroundFrameRate";
 const std::string kSmoothEdgesKey = "smoothEdges", kOcclusionKey = "ambientOcclusion", kOcclusionSizeKey = "ambientOcclusionHalfSize";
 
 // The keep-these-settings box: its text, numbered within the Options text's string table 0x80, and
@@ -160,6 +162,13 @@ GraphicsOptionsPanel::Display GraphicsOptionsPanel::savedDisplay(const std::file
         const char* end = saved->second.data() + saved->second.size();
         if (std::from_chars(saved->second.data(), end, detail).ptr == end && detail >= 0 && detail < static_cast<int>(std::size(kTerrainTiles))) {
             out.terrainDetail = detail;
+        }
+    }
+    if (const auto saved = own.values.find(kBackgroundKey); saved != own.values.end()) {
+        int rate = 0;
+        const char* end = saved->second.data() + saved->second.size();
+        if (std::from_chars(saved->second.data(), end, rate).ptr == end && std::ranges::find(kBackgroundRates, rate) != std::end(kBackgroundRates)) {
+            out.backgroundRate = rate;
         }
     }
     if (const auto saved = own.values.find(kUiScaleKey); saved != own.values.end()) {
@@ -333,8 +342,8 @@ int GraphicsOptionsPanel::addChoiceGroup(std::uint32_t id, int x, int y, const s
 }
 
 int GraphicsOptionsPanel::addOwnGroups() {
-    // Ambient Occlusion and AO Quality under Screen Size, and Sky, Water and Terrain Detail under
-    // Smooth Edges. UI Size has the middle column to itself.
+    // Ambient Occlusion and AO Quality under Screen Size, Sky, Water and Terrain Detail under Smooth
+    // Edges, and In Background under UI Size.
     const auto place = [&](int window) {
         std::array<int, 2> at{0, screen_.height(window)};
         for (int w = window; w >= 0 && w != panel_; w = screen_.parent(w)) {
@@ -373,6 +382,16 @@ int GraphicsOptionsPanel::addOwnGroups() {
                        "Not in the original game: the neighborhood's ground pictures are drawn smaller, so more of their detail shows, "
                        "and they repeat more often.");
     }
+    Rows rates;
+    for (std::size_t i = 0; i < std::size(kBackgroundRates); ++i) {
+        rates.emplace_back(kFirstBackgroundRow + static_cast<std::uint32_t>(i), kBackgroundRates[i] > 0 ? std::format("{} fps", kBackgroundRates[i]) : off);
+    }
+    const int background = under(screen_.find(panel_, kUiSizeGroup), kBackgroundGroup, "In Background", rates);
+    for (std::size_t i = 0; i < std::size(kBackgroundRates); ++i) {
+        screen_.setTip(screen_.find(background, kFirstBackgroundRow + static_cast<std::uint32_t>(i)),
+                       "Not in the original game: while you use another window, the game draws at most this many frames a second, "
+                       "and nothing while it can't be seen. The simulation keeps its speed.");
+    }
     screen_.setTip(screen_.find(sky, kRealisticRow), "Not in the original game: the game's skies recoloured. It shows the next time a lot or neighborhood opens.");
     screen_.setTip(screen_.find(water, kRealisticRow), "Not in the original game: ponds and the sea are drawn like pools, with waves, a colour that "
                                                       "deepens with the water and caustics, on lots and in the neighborhood.");
@@ -384,7 +403,7 @@ float GraphicsOptionsPanel::terrainTiles(int detail) {
 }
 
 bool GraphicsOptionsPanel::ownGroup(int window) const {
-    for (const std::uint32_t id : {kOcclusionGroup, kOcclusionSizeGroup, kWaterGroup, kSkyGroup, kTerrainGroup, kUiSizeGroup}) {
+    for (const std::uint32_t id : {kOcclusionGroup, kOcclusionSizeGroup, kWaterGroup, kSkyGroup, kTerrainGroup, kUiSizeGroup, kBackgroundGroup}) {
         if (window >= 0 && window == screen_.find(panel_, id)) {
             return true;
         }
@@ -595,6 +614,10 @@ void GraphicsOptionsPanel::showDisplay() {
     for (std::size_t i = 0; i < std::size(kTerrainTiles); ++i) {
         screen_.setChecked(screen_.find(terrain, kFirstTerrainRow + static_cast<std::uint32_t>(i)), static_cast<int>(i) == display_.terrainDetail);
     }
+    const int background = screen_.find(panel_, kBackgroundGroup);
+    for (std::size_t i = 0; i < std::size(kBackgroundRates); ++i) {
+        screen_.setChecked(screen_.find(background, kFirstBackgroundRow + static_cast<std::uint32_t>(i)), kBackgroundRates[i] == display_.backgroundRate);
+    }
     const int sizes = screen_.find(panel_, kUiSizeGroup);
     for (std::size_t i = 0; i < std::size(ts2::content::kUiScales); ++i) {
         screen_.setChecked(screen_.find(sizes, kFirstUiSizeRow + static_cast<std::uint32_t>(i)), ts2::content::kUiScales[i] == display_.uiScale);
@@ -639,6 +662,11 @@ GraphicsOptionsPanel::Display GraphicsOptionsPanel::pickedDisplay() const {
     for (std::size_t i = 0; i < std::size(kTerrainTiles); ++i) {
         if (screen_.checked(screen_.find(screen_.find(panel_, kTerrainGroup), kFirstTerrainRow + static_cast<std::uint32_t>(i)))) {
             out.terrainDetail = static_cast<int>(i);
+        }
+    }
+    for (std::size_t i = 0; i < std::size(kBackgroundRates); ++i) {
+        if (screen_.checked(screen_.find(screen_.find(panel_, kBackgroundGroup), kFirstBackgroundRow + static_cast<std::uint32_t>(i)))) {
+            out.backgroundRate = kBackgroundRates[i];
         }
     }
     const int sizes = screen_.find(panel_, kUiSizeGroup);
@@ -795,7 +823,7 @@ void GraphicsOptionsPanel::keep() {
         display_.ambientOcclusion != displayBefore_.ambientOcclusion || display_.occlusionHalfSize != displayBefore_.occlusionHalfSize ||
         display_.uiScale != displayBefore_.uiScale || display_.realisticWater != displayBefore_.realisticWater ||
         display_.realisticSky != displayBefore_.realisticSky ||
-        display_.terrainDetail != displayBefore_.terrainDetail) {
+        display_.terrainDetail != displayBefore_.terrainDetail || display_.backgroundRate != displayBefore_.backgroundRate) {
         if (!ts2::content::saveNeoProps(userFolder_, {{kFullscreenKey, {display_.fullscreen ? "true" : "false", true}},
                                                       {kFrameLimitKey, {std::to_string(display_.frameLimit), false}},
                                                       {kSmoothEdgesKey, {std::to_string(display_.smoothEdges), false}},
@@ -804,7 +832,8 @@ void GraphicsOptionsPanel::keep() {
                                                       {kUiScaleKey, {std::to_string(display_.uiScale), false}},
                                                       {kWaterKey, {display_.realisticWater ? "true" : "false", true}},
                                                       {kSkyKey, {display_.realisticSky ? "true" : "false", true}},
-                                                      {kTerrainKey, {std::to_string(display_.terrainDetail), false}}})) {
+                                                      {kTerrainKey, {std::to_string(display_.terrainDetail), false}},
+                                                      {kBackgroundKey, {std::to_string(display_.backgroundRate), false}}})) {
             ts2::diag::warnOnce("graphics options: the display choices could not be saved");
         }
     }

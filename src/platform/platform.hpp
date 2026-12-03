@@ -142,6 +142,11 @@ private:
 [[nodiscard]] Window* mouseFocus();
 // True while the first window the game opened is minimized.
 [[nodiscard]] bool firstWindowMinimized();
+// True while the first window has the keyboard, so it is the one the player is using.
+[[nodiscard]] bool firstWindowFocused();
+// True while nothing of the first window can be seen: minimized, hidden, or covered by other windows
+// where the system tells.
+[[nodiscard]] bool firstWindowUnseen();
 // The first window's size in its own units.
 void firstWindowSize(int& width, int& height);
 // How much the system scales things on the first window's display: 1.5 at 150%.

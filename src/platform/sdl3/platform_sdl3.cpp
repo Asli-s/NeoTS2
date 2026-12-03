@@ -33,6 +33,51 @@ std::uint16_t systemKeyOf([[maybe_unused]] Uint16 raw) {
 #endif
 }
 
+#ifdef _WIN32
+// A window's attribute from the desktop window manager, read through dwmapi loaded at run time so
+// nothing more is linked. False when it can't be read.
+template <typename T>
+bool windowAttribute(HWND window, DWORD attribute, T& value) {
+    using Get = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
+    static const Get get = [] {
+        const HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        return dwm ? reinterpret_cast<Get>(reinterpret_cast<void*>(GetProcAddress(dwm, "DwmGetWindowAttribute"))) : nullptr;
+    }();
+    return get && SUCCEEDED(get(window, attribute, &value, sizeof value));
+}
+
+// Whether one window above `window` hides all of its inside. Windows that may be see-through, and
+// those the window manager keeps out of sight (on another virtual desktop, a suspended store app),
+// don't count. The system has no event for this.
+bool coveredByAnother(HWND window) {
+    constexpr DWORD kExtendedFrameBounds = 9, kCloaked = 14;  // DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED
+    RECT inside{};
+    if (!GetClientRect(window, &inside) || inside.right <= inside.left || inside.bottom <= inside.top) {
+        return false;
+    }
+    MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&inside), 2);
+    // The walk stops after this many, as the order can change under it.
+    constexpr int kMostAbove = 1024;
+    int seen = 0;
+    for (HWND above = GetWindow(window, GW_HWNDPREV); above != nullptr && seen < kMostAbove; above = GetWindow(above, GW_HWNDPREV), ++seen) {
+        DWORD cloaked = 0;
+        if (!IsWindowVisible(above) || IsIconic(above) || (GetWindowLongW(above, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) != 0 ||
+            (windowAttribute(above, kCloaked, cloaked) && cloaked != 0)) {
+            continue;
+        }
+        // The frame as drawn, without the invisible borders that GetWindowRect counts.
+        RECT frame{};
+        if (!windowAttribute(above, kExtendedFrameBounds, frame) && !GetWindowRect(above, &frame)) {
+            continue;
+        }
+        if (frame.left <= inside.left && frame.top <= inside.top && frame.right >= inside.right && frame.bottom >= inside.bottom) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 // Sizes and places a window to fill its screen's free area, title bar and borders included. The
 // window is left as it is when the system can't say where that area is or how tall its title bar is.
 // Some systems only know a window's borders once it is shown, and report none before.
@@ -399,6 +444,25 @@ Window* mouseFocus() {
 
 bool firstWindowMinimized() {
     return !windows().empty() && windows().front()->minimized();
+}
+
+bool firstWindowFocused() {
+    return !windows().empty() && (SDL_GetWindowFlags(sdlWindow(*windows().front())) & SDL_WINDOW_INPUT_FOCUS) != 0;
+}
+
+bool firstWindowUnseen() {
+    if (windows().empty()) {
+        return false;
+    }
+    if ((SDL_GetWindowFlags(sdlWindow(*windows().front())) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)) != 0) {
+        return true;
+    }
+#ifdef _WIN32
+    if (const auto window = static_cast<HWND>(windows().front()->nativeHandle())) {
+        return coveredByAnother(window);
+    }
+#endif
+    return false;
 }
 
 void firstWindowSize(int& width, int& height) {
