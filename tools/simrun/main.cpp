@@ -42,6 +42,7 @@
 #include "sim/newborn_file.hpp"
 #include "sim/newborn_save.hpp"
 #include "sim/lot_bulldoze.hpp"
+#include "sim/hood_first_load.hpp"
 #include "sim/sub_neighborhood.hpp"
 #include "sim/template_households.hpp"
 #include "sim/template_records.hpp"
@@ -3495,6 +3496,191 @@ int checkTemplateCharacters(const char* hoodPath, const char* listPath, const ch
     return differ == 0 && files > 0 ? 0 : 1;
 }
 
+// Runs a whole first load on `hoodFolder` (a neighborhood folder before the game first opened it,
+// with the save folder's other neighborhoods beside it) and compares it with the folder the game
+// wrote (`gameFolder`): the new files' names, each sub-neighborhood's and lot copy's resources, the
+// neighborhood's resources by type and its Sim and household ids. The GUIDs, random names and new
+// groups are drawn here, so what holds them is not compared byte for byte. The installed packs
+// record is the game's, and installedPacksRecord must give it again. Lot copies and
+// sub-neighborhoods that differ go to `dumpFolder`.
+int checkFirstLoad(ResourceIndex& index, const char* installPath, const char* hoodFolder, const char* gameFolder, const char* groupsPath,
+                   const char* dumpFolder) {
+    namespace fs = std::filesystem;
+    ts2::sim::IndexCodeSource code(index);
+    const auto readFile = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const auto bodyOf = [](const ts2::dbpf::StoredResource& r) { return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes; };
+    const fs::path before(hoodFolder), game(gameFolder);
+    const std::string id = before.filename().string();
+    const auto products = ts2::content::inGameOrder(ts2::content::findProducts(installPath));
+    std::vector<ts2::sim::PackTemplate> templates;
+    for (const auto& product : products) {
+        if (product.objectPackages.empty()) {
+            continue;
+        }
+        const fs::path folder = product.objectPackages.front().parent_path().parent_path() / "NeighborhoodTemplate";
+        std::error_code error;
+        for (fs::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+            if (const auto t = ts2::sim::readPackTemplate(it->path(), ts2::content::gameNumber(product))) {
+                templates.push_back(*t);
+            }
+        }
+    }
+    ts2::sim::FirstLoadInput in;
+    in.hoodFolder = before;
+    in.templates = ts2::sim::templatesToMake(templates, ts2::content::installedPacksMask(products), ts2::sim::subNeighborhoodTemplates(before));
+    in.typeAttributeTemplates = in.templates;
+    for (const auto& t : in.templates) {
+        std::printf("makes %s (pack %u)\n", t.id.c_str(), t.pack);
+    }
+    for (const auto& r : ts2::dbpf::readImage(readFile(game / (id + "_Neighborhood.package"))).resources) {
+        if (r.key.type == 0xEBFEE342) {
+            in.installedPacks = bodyOf(r);
+        }
+    }
+    const auto record = ts2::propset::readBinary(in.installedPacks);
+    if (record && record->size() == 3) {
+        const bool same = ts2::sim::installedPacksRecord((*record)[0].text, (*record)[1].text) == in.installedPacks;
+        std::printf("installed packs record \"%s\" \"%s\": %s\n", (*record)[0].text.c_str(), (*record)[1].text.c_str(),
+                    same ? "written again the same" : "DIFFERS");
+    }
+    in.newestPack = 17;
+    std::optional<ts2::content::GroupsCache> groups;
+    if (groupsPath != nullptr) {
+        groups = ts2::content::readGroupsCache(readFile(groupsPath));
+        in.groups = &*groups;
+    }
+    in.objectExists = [&](std::uint32_t guid) { return code.objectType(guid) != nullptr; };
+    std::uint32_t count = 0x100000;
+    in.draws.guidCounts = [&](std::uint32_t n) {
+        const std::uint32_t first = count;
+        count += n;
+        return first;
+    };
+    in.draws.below = [](std::uint32_t) { return 0u; };
+    in.draws.names = [](bool, bool) {
+        return std::vector<std::pair<std::string, std::string>>(ts2::sim::kNameLanguages, {"First", "Last"});
+    };
+    const ts2::sim::FirstLoadOutput out = ts2::sim::makeFirstLoad(in);
+    std::printf("Welcome dialog of pack %u\n", out.welcomePack);
+
+    int differ = 0;
+    std::set<std::string> ours, theirs;
+    for (const auto& [path, bytes] : out.newFiles) {
+        ours.insert(fs::relative(path, before).generic_string());
+    }
+    for (const auto& item : fs::recursive_directory_iterator(game)) {
+        const std::string rel = fs::relative(item.path(), game).generic_string();
+        if (item.is_regular_file() && item.path().extension() == ".package" && !fs::exists(before / rel)) {
+            theirs.insert(rel);
+        }
+    }
+    for (const auto& f : ours) {
+        if (!theirs.contains(f)) {
+            std::printf("only ours: %s\n", f.c_str());
+            ++differ;
+        }
+    }
+    for (const auto& f : theirs) {
+        if (!ours.contains(f)) {
+            std::printf("only the game's: %s\n", f.c_str());
+            ++differ;
+        }
+    }
+    std::printf("new files: %zu ours, %zu the game's\n", ours.size(), theirs.size());
+    int subSame = 0, lotSizes = 0;
+    for (const auto& [path, bytes] : out.newFiles) {
+        const std::string rel = fs::relative(path, before).generic_string();
+        if (!theirs.contains(rel)) {
+            continue;
+        }
+        const auto gameBytes = readFile(game / rel);
+        // The game saves every sub-neighborhood again when it quits, so their resources are compared,
+        // not their layout. A lot's GUID and remap tables hold the drawn GUIDs, so only their sizes are.
+        const auto resourcesOf = [&](std::span<const std::uint8_t> file, bool guidTables) {
+            std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::vector<std::uint8_t>> out;
+            for (const auto& r : ts2::dbpf::readImage(file).resources) {
+                auto body = bodyOf(r);
+                if (guidTables && (r.key.type == ts2::sim::kGuidTableType || r.key.type == 0x6E9C59CF)) {
+                    body.assign(body.size(), 0);
+                }
+                out[{r.key.type, r.key.group, r.key.instance}] = std::move(body);
+            }
+            return out;
+        };
+        if (rel.find("_Suburb") != std::string::npos) {
+            if (resourcesOf(bytes, false) == resourcesOf(gameBytes, false)) {
+                ++subSame;
+            } else {
+                std::printf("sub-neighborhood differs: %s\n", rel.c_str());
+                ++differ;
+                if (dumpFolder != nullptr) {
+                    std::ofstream(fs::path(dumpFolder) / path.filename(), std::ios::binary)
+                        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                }
+                // The lots by where they lie, as the ids differ.
+                const auto lotsOf = [&](std::span<const std::uint8_t> file) {
+                    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> out;
+                    for (const auto& r : ts2::dbpf::readImage(file).resources) {
+                        if (r.key.type == ts2::nhood::kLotDescriptionType) {
+                            const auto lot = ts2::nhood::parseLotDescription(bodyOf(r));
+                            out[{lot.x, lot.y}] = lot.id;
+                        }
+                    }
+                    return out;
+                };
+                const auto gameLots = lotsOf(gameBytes);
+                for (const auto& [at, lot] : lotsOf(bytes)) {
+                    const auto it = gameLots.find(at);
+                    if (it != gameLots.end() && it->second != lot) {
+                        std::printf("  lot at %u,%u: ours %u, the game's %u\n", at.first, at.second, lot, it->second);
+                    }
+                }
+            }
+        } else if (rel.starts_with("Lots/")) {
+            if (resourcesOf(bytes, true) == resourcesOf(gameBytes, true)) {
+                ++lotSizes;
+            } else {
+                std::printf("lot differs: %s\n", rel.c_str());
+                ++differ;
+                if (dumpFolder != nullptr) {
+                    std::ofstream(fs::path(dumpFolder) / path.filename(), std::ios::binary)
+                        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                }
+            }
+        }
+    }
+    std::printf("sub-neighborhoods with the game's resources: %d, lots: %d\n", subSame, lotSizes);
+    const auto summary = [&](const ts2::dbpf::PackageImage& image) {
+        std::map<std::uint32_t, int> types;
+        std::set<std::int32_t> sims, families;
+        for (const auto& r : image.resources) {
+            ++types[r.key.type];
+            if (r.key.type == ts2::sdsc::kType) {
+                sims.insert(ts2::sdsc::parse(bodyOf(r)).neighborId);
+            } else if (r.key.type == ts2::fami::kType) {
+                families.insert(static_cast<std::int32_t>(r.key.instance));
+            }
+        }
+        return std::tuple{types, sims, families};
+    };
+    const auto [ourTypes, ourSims, ourFamilies] = summary(ts2::dbpf::readImage(out.neighborhood));
+    const auto [gameTypes, gameSims, gameFamilies] = summary(ts2::dbpf::readImage(readFile(game / (id + "_Neighborhood.package"))));
+    for (const auto& [type, n] : gameTypes) {
+        const int mine = ourTypes.contains(type) ? ourTypes.at(type) : 0;
+        if (mine != n) {
+            std::printf("neighborhood type %08X: %d resources, the game's %d\n", type, mine, n);
+            ++differ;
+        }
+    }
+    std::printf("neighborhood Sim ids %s, household ids %s\n", ourSims == gameSims ? "the game's" : "DIFFER",
+                ourFamilies == gameFamilies ? "the game's" : "DIFFER");
+    differ += (ourSims == gameSims ? 0 : 1) + (ourFamilies == gameFamilies ? 0 : 1);
+    return differ == 0 ? 0 : 1;
+}
+
 // Merges templates' households and Sims into a neighborhood package as the game does and compares
 // their records with the package the game wrote. Each line of `listPath` names a template package, a
 // template neighbor id and the id the game gave its copy, separated by tabs, the templates in pack
@@ -5387,6 +5573,11 @@ int main(int argc, char** argv) {
         if (mode == "--check-template-characters" && argc >= 5) {
             // simrun <install> --check-template-characters <neighborhood package the game wrote> <list of copies> [Groups.cache]
             return checkTemplateCharacters(argv[3], argv[4], argc >= 6 ? argv[5] : nullptr);
+        }
+        if (mode == "--check-first-load" && argc >= 5) {
+            // simrun <install> --check-first-load <neighborhood folder before> <the game's folder after> [Groups.cache|-] [dump folder]
+            const char* groupsPath = argc >= 6 && std::string_view(argv[5]) != "-" ? argv[5] : nullptr;
+            return checkFirstLoad(index, argv[1], argv[3], argv[4], groupsPath, argc >= 7 ? argv[6] : nullptr);
         }
         if (mode == "--check-template-sims" && argc >= 6) {
             // simrun <install> --check-template-sims <neighborhood package before> <the game's after> <list of copies> [dump folder]

@@ -830,6 +830,8 @@ struct Scene {
 // largest is kept then), as the game makes them, on several threads. An image whose levels can't be
 // made keeps its largest level only and is drawn from its pixels.
 void makeBlockLevels(Scene& scene);
+// The same for one image, on the calling thread.
+void makeBlockLevels(Image& image);
 
 // Frees the decoded pixels of the images from `first` up to `end` that the GPU draws from their
 // DXT levels, once they are uploaded. The levels stay, for the bounce light. Returns the bytes freed.

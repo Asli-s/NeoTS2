@@ -300,6 +300,11 @@ IRenderer::Prepared SdlGpuRenderer::swap(Prepared prepared) {
     }
     p.device = device_;
     std::swap(gpu_, p.gpu);
+    {
+        const std::lock_guard lock(geometryLock_);
+        geometry_.clear();
+        ++geometryScene_;
+    }
     swapScene(p);
     // SDL makes mip levels with its own blit pipelines, which it keeps without a lock: only here, on
     // the drawing thread. The fence comes after them and the copies sent before.
@@ -500,7 +505,8 @@ void SdlGpuRenderer::SceneGpu::uploadMeshes(Copy& c, const scene::Scene& scene) 
         diag::warning("renderer: the scene's meshes are too big for one GPU buffer; some are left out");
     }
     if (!data.indices.empty()) {
-        meshBuffers[0].vertices = c.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, data.vertices.data(), static_cast<Uint32>(data.vertices.size() * sizeof(float)));
+        const auto vertices = gpuVertices(data.vertices);
+        meshBuffers[0].vertices = c.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, vertices.data(), static_cast<Uint32>(vertices.size()));
         meshBuffers[0].indices = c.buffer(SDL_GPU_BUFFERUSAGE_INDEX, data.indices.data(), static_cast<Uint32>(data.indices.size() * sizeof(std::uint32_t)));
     }
     if (!data.skin.empty()) {

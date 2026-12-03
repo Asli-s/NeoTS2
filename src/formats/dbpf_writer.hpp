@@ -84,10 +84,16 @@ PackageImage readImage(std::span<const std::uint8_t> file);
 // compression directory's own key among the resources, or more than 4 GB).
 std::vector<std::uint8_t> writeImage(const PackageImage& image);
 
+// How a package was made. Rewritten: whole by writeImage, as DBPF 1.2 with no holes. Kept in
+// place: a game file copied with resources added where the game adds them (a template lot's copy),
+// which keeps the file's own version 1.1 or 1.2 and its holes.
+enum class PackageLayout { Rewritten, KeptInPlace };
+
 // Reads `file` back with the package reader and checks that it holds exactly the image's resources:
 // the same keys, stored bytes and compression, with every compressed resource unpacking to its
-// listed size. Throws on the first difference. Used on every package before it replaces a save.
-void verifyImage(std::span<const std::uint8_t> file, const PackageImage& image);
+// listed size, and a header that fits `layout`. Throws on the first difference. Used on every
+// package before it replaces a save.
+void verifyImage(std::span<const std::uint8_t> file, const PackageImage& image, PackageLayout layout = PackageLayout::Rewritten);
 
 // Writes a package (DBPF 1.2, index 7) to a stream, one resource at a time, as the game writes
 // the packages it makes in the user folder. Resources go in the order they are added, with the

@@ -1,6 +1,7 @@
 #include "render/mesh_pack.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -104,6 +105,61 @@ std::vector<float> vertexCurvature(const scene::Primitive& p) {
     for (std::size_t k = 0; k < n; ++k) {
         const auto& [placeSum, placeEdges] = byPlace[{p.positions[k * 3], p.positions[k * 3 + 1], p.positions[k * 3 + 2]}];
         out[k] = placeEdges > 0 ? static_cast<float>(placeSum / placeEdges) : 0.0f;
+    }
+    return out;
+}
+
+std::uint16_t halfFloat(float f) {
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(f);
+    const auto sign = static_cast<std::uint16_t>((bits >> 16) & 0x8000);
+    const std::uint32_t magnitude = bits & 0x7FFFFFFF;
+    if (magnitude >= 0x7F800000) {
+        return static_cast<std::uint16_t>(sign | 0x7C00 | (magnitude > 0x7F800000 ? 0x200 : 0));
+    }
+    if (magnitude >= 0x477FF000) {
+        return static_cast<std::uint16_t>(sign | 0x7C00);  // past the largest half, 65504
+    }
+    if (magnitude < 0x38800000) {
+        // Below the smallest normal half: a subnormal, or 0.
+        if (magnitude < 0x33000000) {
+            return sign;
+        }
+        const std::uint32_t mantissa = (magnitude & 0x7FFFFF) | 0x800000;
+        const std::uint32_t shift = 126 - (magnitude >> 23);
+        std::uint32_t half = mantissa >> shift;
+        const std::uint32_t rest = mantissa & ((1u << shift) - 1), halfway = 1u << (shift - 1);
+        if (rest > halfway || (rest == halfway && (half & 1) != 0)) {
+            ++half;
+        }
+        return static_cast<std::uint16_t>(sign | half);
+    }
+    std::uint32_t half = ((magnitude >> 13) - (112u << 10));
+    const std::uint32_t rest = magnitude & 0x1FFF;
+    if (rest > 0x1000 || (rest == 0x1000 && (half & 1) != 0)) {
+        ++half;
+    }
+    return static_cast<std::uint16_t>(sign | half);
+}
+
+std::vector<std::uint8_t> gpuVertices(std::span<const float> vertices) {
+    const std::size_t count = vertices.size() / kVertexFloats;
+    std::vector<std::uint8_t> out(count * kGpuVertexBytes);
+    for (std::size_t i = 0; i < count; ++i) {
+        const float* v = &vertices[i * kVertexFloats];
+        std::uint8_t* o = &out[i * kGpuVertexBytes];
+        const auto halves = [&](const float* from, std::uint32_t at) {
+            const std::uint16_t h[4] = {halfFloat(from[0]), halfFloat(from[1]), halfFloat(from[2]), 0};
+            std::memcpy(o + at, h, sizeof h);
+        };
+        std::memcpy(o, v, 3 * sizeof(float));
+        halves(v + 3, kGpuNormalOffset);
+        std::memcpy(o + kGpuUvOffset, v + 6, 3 * sizeof(float));  // texture coordinates and alpha
+        std::memcpy(o + kGpuLightUvOffset, v + 9, 2 * sizeof(float));
+        for (int c = 0; c < 3; ++c) {
+            o[kGpuColorOffset + c] = static_cast<std::uint8_t>(std::lround(std::clamp(v[11 + c], 0.0f, 1.0f) * 255.0f));
+        }
+        o[kGpuColorOffset + 3] = 255;
+        halves(v + 14, kGpuTangentOffset);
     }
     return out;
 }

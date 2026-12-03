@@ -39,12 +39,12 @@ public:
             memories_.mouseAt(x, y);
         }
         hobbies_.mouseAt(x, y);
+        personality_.mouseAt(x, y);
     }
     void mouseButton(int x, int y, bool down) {
         if (showsMemories()) {
             memories_.mouseButton(x, y, down);
         }
-        personality_.mouseButton(x, y, down);
     }
     void tickPopup() {
         memories_.tickPopup();

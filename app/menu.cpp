@@ -2,6 +2,7 @@
 // it opens.
 #include "menu.hpp"
 #include "game.hpp"
+#include "first_load.hpp"
 #include "baby_name_dialog.hpp"
 #include "cheat_console.hpp"
 #include "dialog_box.hpp"
@@ -732,7 +733,19 @@ void Game::openNeighborhood() {
 std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::path& folder) {
     const auto highImposters =
         hoodHighImposters() ? imposterCache(folder, liveHoodPonds(realisticSea_, realisticPonds_)) : std::filesystem::path{};
+    // What a first load of the neighborhood names things with: the packs' titles (UIText "EP Titles")
+    // and Make New Character's name tables.
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kPackTitles = 1;  // a string id, leakcheck: ok
+    app::FirstLoadTexts firstLoadTexts;
+    for (std::uint32_t pack = 0; pack < 32; ++pack) {
+        firstLoadTexts.packTitles.push_back(data_.text(kUiText, kPackTitles << 16 | pack));
+    }
+    for (const std::uint16_t table : kNameTables) {
+        firstLoadTexts.names[table] = data_.texts(kLiveText, table);
+        firstLoadTexts.languageNames[table] = data_.languageTexts(kLiveText, table);
+    }
     return std::async(std::launch::async, [assets = assets_, install = install_, folder, user = options_.user, seed = options_.seed,
+                                                lock = options_.lock, firstLoadTexts = std::move(firstLoadTexts),
                                                 highImposters, poolStyleSea = realisticSea_, poolStylePonds = realisticPonds_, realisticSky = realisticSky_,
                                                 &renderer = renderer_] {
         assets.get()->setRealisticSky(realisticSky);
@@ -740,6 +753,7 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
         builder.setPoolStyleSea(poolStyleSea);
         builder.setPoolStylePonds(poolStylePonds);
         Built b;
+        b.welcomePack = app::setUpFirstLoad(install, user, folder, lock, *assets.get(), firstLoadTexts, seed.value_or(0));
         b.effects = std::make_unique<ts2::content::EffectsFiles>(install);
         auto& effects = *b.effects;
         b.stats = app::buildNeighborhood(builder, install, folder, effects, seed, &b.times, highImposters);
@@ -798,6 +812,7 @@ void Game::showNeighborhood(Built built) {
     hoodSea_ = hood_.realisticSea;
     hoodPonds_ = hood_.realisticPonds;
     hoodUi_.open(openFolder_, openName_, std::move(hood_.panel));
+    welcome_.open(screen_, uiWidth_, uiHeight_, hood_.welcomePack);
     if (options_.bin == "families") {
         hoodUi_.showBin(app::NeighborhoodUi::Bin::Families);
     } else if (options_.bin == "lots") {
@@ -4645,7 +4660,8 @@ void Game::mouseEvent(const pf::Event& e) {
         // A click (not a drag) on the neighborhood enters the lot under it.
         // Not while a lot (or the last one's Sims) is still loading.
         const auto [ux, uy] = toUi(x, y);
-        if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !bulldozeAsk_.isOpen() && !bulldozingPopup_.isOpen() &&
+        if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !welcome_.isOpen() && !bulldozeAsk_.isOpen() &&
+            !bulldozingPopup_.isOpen() &&
             !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
             !screen_.over(ux, uy)) {
             if (hoodUi_.tool() == app::NeighborhoodUi::Tool::Bulldoze) {
@@ -4675,6 +4691,10 @@ void Game::mouseEvent(const pf::Event& e) {
 }
 
 void Game::windowClicked(int window) {
+    if (welcome_.clicked(screen_, window)) {
+        welcome_.close(screen_);
+        return;
+    }
     if (hoodMessage_.clicked(screen_, window)) {
         hoodMessage_.close(screen_);
         return;
@@ -4987,8 +5007,10 @@ void Game::clickPanels() {
 
 // A left click on the lot's panels at a point of the UI.
 void Game::leftClickPanel(int cx, int cy) {
-    // The press reaches the lot's interface before the click, as a real one does.
+    // The mouse is there first, and the press reaches the lot's interface before the click, as with
+    // a real mouse.
     if (lotLife_) {
+        lotUi_.mouseMoved(cx, cy);
         lotUi_.mouseButton(cx, cy, true, *lotLife_);
     }
     screen_.mouse(cx, cy, true, 0);

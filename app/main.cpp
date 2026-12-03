@@ -57,6 +57,7 @@
 #include "scene/builder.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/neighborhood_scene.hpp"
+#include "scene/composite_blocks.hpp"
 #include "scene/sim_subdivide.hpp"
 #include "scene/lit_ground.hpp"
 #include "scene/view.hpp"
@@ -453,6 +454,7 @@ int main(int argc, char** argv) {
                 menu.smoothLotSkirts = true;
             } else if (arg == "--soft-skin-light") {
                 menu.softSkinLight = true;
+                ts2::scene::setSkinInComposites(true);
             } else if (arg == "--smooth-sims") {
                 ts2::scene::setSmoothSims(true);
             } else if (arg == "--bounce-light") {

@@ -262,13 +262,15 @@ int Screen::add(const ui::Window& source, int parent) {
     w.enabled = source.get("winflag_enabled") != "no";
     w.ignoresMouse = source.flag("winflag_ignoremouse");
     w.container = source.flag("winflag_container");
+    std::string clsid = source.text("clsid");
+    std::transform(clsid.begin(), clsid.end(), clsid.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    w.captionHit = clsid == "0x4ca92f03";
     if (source.flag("winflag_mousetrans")) {
-        std::string clsid = source.text("clsid");
-        std::transform(clsid.begin(), clsid.end(), clsid.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         w.overChildren = clsid == "0x49495e7f" || clsid == "0x0c683787";
         w.seeThrough = source.flag("winflag_pbuff") && (source.flag("winflag_pbufftrans") || source.flag("winflag_premulalpha"));
     }
     w.buffered = source.flag("winflag_pbuff");
+    w.blends = source.get("winflag_alphablend") != "no";
     w.inBuffer = w.buffered ||
                  (parent >= 0 && static_cast<std::size_t>(parent) < windows_.size() && windows_[static_cast<std::size_t>(parent)].inBuffer);
     w.keyed = source.flag("winflag_pbufftrans") ||
@@ -453,6 +455,10 @@ void Screen::layoutText(int index) {
     if (w.captionLine) {
         w.lineStep = std::max(1, w.captionLine->height + style.lineSpacing);
         w.firstBaseline = style.lineSpacing + w.captionLine->ascent;
+        w.captionWidth = 0;
+        for (const auto& l : lines) {
+            w.captionWidth = std::max(w.captionWidth, fonts_.width(style, l.substr(0, l.find_last_not_of(" \t\r\n") + 1)));
+        }
     }
     if (w.textImage >= 0) {
         replaceTexture(w.textImage, std::move(block));
@@ -1331,6 +1337,14 @@ int Screen::loadTipPopup(const TipText& tip) {
         return -1;
     }
     setPassive(popup);
+    // A picture that doesn't blend inside the popup's buffer takes the place of what is under it, so
+    // the pointer covers the frame's bottom edge where they overlap.
+    for (std::size_t i = 0; i < windows_.size(); ++i) {
+        Window& w = windows_[i];
+        if (!w.blends && w.image >= 0 && w.inBuffer && static_cast<int>(i) != popup && inside(static_cast<int>(i), popup)) {
+            w.covers = true;
+        }
+    }
     // The title and body go in their windows. A body taller than its window makes the popup that
     // much taller, never shorter.
     if (const int title = find(popup, kTitle); title >= 0) {
@@ -1503,7 +1517,31 @@ bool Screen::holds(int window, int x, int y) const {
     if (w.overChildren && !overChild(w.kind != Kind::Generic)) {
         return false;
     }
+    if (w.captionHit && !overCaption(window, x, y)) {
+        return false;
+    }
     return !w.seeThrough || drawnAt(window, x, y);
+}
+
+// The caption's box: placed by the alignment inside the gutters and centred between them, as wide as
+// its widest line and as high as the font's line.
+bool Screen::overCaption(int window, int x, int y) const {
+    const Window& w = windows_[static_cast<std::size_t>(window)];
+    // Without a caption the box isn't known, so the whole window counts.
+    if (!w.captionLine || w.text.empty()) {
+        return true;
+    }
+    const int width = w.captionWidth, height = w.captionLine->height;
+    const int left = w.gutters[0], right = w.w - w.gutters[2];
+    int cx = left;
+    if (w.hAlign == HAlign::Centre) {
+        cx = left + (right - left) / 2 - width / 2;
+    } else if (w.hAlign == HAlign::Right) {
+        cx = right - width;
+    }
+    const int cy = w.gutters[1] + (w.h - w.gutters[1] - w.gutters[3] - height) / 2;
+    const auto at = origin(window);
+    return x >= at[0] + cx && x < at[0] + cx + width && y >= at[1] + cy && y < at[1] + cy + height;
 }
 
 bool Screen::shownHolds(int window, int x, int y, bool ignoring) const {
@@ -1570,7 +1608,7 @@ int Screen::tipWindowAt(int x, int y, int within) const {
             continue;
         }
         const auto at = origin(i);
-        if (x >= at[0] && y >= at[1] && x < at[0] + w.w && y < at[1] + w.h) {
+        if (x >= at[0] && y >= at[1] && x < at[0] + w.w && y < at[1] + w.h && (!w.captionHit || overCaption(i, x, y))) {
             over = i;
         }
     }
@@ -1593,7 +1631,13 @@ std::optional<int> Screen::mouse(int x, int y, bool down, double seconds) {
     const bool buttonTip = over >= 0 && !windows_[static_cast<std::size_t>(over)].tip.empty();
     const int within = over < 0 ? -1 : parent(over) >= 0 ? parent(over) : over;
     const int hovered = buttonTip ? over : tipWindowAt(x, y, within);
-    if (hovered != hover_) {
+    // Moving between a window and one it lies in that carry the same tip, such as an interest's name
+    // and the rest of its item, keeps the tip as it is.
+    const bool sameTip = hover_ >= 0 && hovered >= 0 && (inside(hovered, hover_) || inside(hover_, hovered)) &&
+                         windows_[static_cast<std::size_t>(hovered)].tip == windows_[static_cast<std::size_t>(hover_)].tip;
+    if (hovered != hover_ && sameTip) {
+        hover_ = hovered;
+    } else if (hovered != hover_) {
         hover_ = hovered;
         hoverSince_ = seconds;
         showTip(hovered);
@@ -1625,14 +1669,16 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
     if (!w.visible) {
         return;
     }
-    const std::size_t start = out.size();
-    const std::size_t buffer = w.buffered ? start : bufferStart;
     const auto at = origin(index);
     const float x0 = static_cast<float>(at[0]), y0 = static_cast<float>(at[1]);
     const float x1 = x0 + static_cast<float>(w.w), y1 = y0 + static_cast<float>(w.h);
-    if (w.covers && buffer != kNoBuffer) {
-        cutOut(out, buffer, x0, y0, x1, y1);
+    // It takes the place of what was drawn before it in the buffer it is drawn into, even when it is
+    // buffered itself. That comes first, as cutting can add pieces.
+    if (w.covers && bufferStart != kNoBuffer) {
+        cutOut(out, bufferStart, x0, y0, x1, y1);
     }
+    const std::size_t start = out.size();
+    const std::size_t buffer = w.buffered ? start : bufferStart;
     if (w.image >= 0 && w.paint) {
         const std::size_t first = out.size();
         const auto& img = textures_[static_cast<std::size_t>(w.image)];

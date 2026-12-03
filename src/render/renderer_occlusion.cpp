@@ -215,7 +215,7 @@ void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque,
         }
         const auto& p = *d.primitive;
         if (skinned) {
-            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kVertexFloats * static_cast<Uint32>(sizeof(float))}, {buffers.skin, p.firstSkin}};
+            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kGpuVertexBytes}, {buffers.skin, p.firstSkin}};
             SDL_BindGPUVertexBuffers(pass, 0, vertices, 2);
             bindSkinStorage(pass, buffers);
         } else {

@@ -25,15 +25,17 @@ public:
         std::string firstName, bio;
         bool pet = false;  // a pet's prompt differs
     };
-    void show(const Content& content);
+    // `button` is the Sim Bio button.
+    void show(int button, const Content& content);
 
     // The text box while the popup shows, for the mouse and the keyboard.
     DescriptionBox* textBox() { return popup_.shown() ? &box_ : nullptr; }
     // The bio as edited since the last call, with whose it is, once the player has changed it.
     std::optional<std::pair<std::int16_t, std::string>> takeEdit();
 
-    void mouseButton(int x, int y, bool down);
-    // Moves the fade on and takes the prompt away once the box has the keyboard. Call it every frame.
+    void mouseAt(int x, int y) { popup_.mouseAt(x, y); }
+    // Hides the popup once the mouse leaves it and its button, moves the fade on and takes the prompt
+    // away once the box has the keyboard. Call it every frame.
     void tick();
 
 private:

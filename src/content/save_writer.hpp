@@ -1,5 +1,6 @@
 #pragma once
 
+#include "formats/dbpf_writer.hpp"
 #include "paths/save_folders.hpp"
 
 #include <cstdint>
@@ -33,11 +34,12 @@ class SaveWriter {
 public:
     explicit SaveWriter(const paths::SaveFolderLock& lock);
 
-    // Adds a package to the save. `bytes` must be a whole package as dbpf::writeImage makes it.
+    // Adds a package to the save. `bytes` must be a whole package made as `layout` says.
     // Throws SaveError when the target can't take part: outside the Neighborhoods folder, not a
     // .package file, missing for Replace or present for Create, already in this save, or when the
     // package fails its check.
-    void add(const std::filesystem::path& target, std::vector<std::uint8_t> bytes, SaveTarget kind);
+    void add(const std::filesystem::path& target, std::vector<std::uint8_t> bytes, SaveTarget kind,
+             dbpf::PackageLayout layout = dbpf::PackageLayout::Rewritten);
 
     // Adds an existing package the save deletes. It is moved aside with the other targets, so an
     // undone save puts it back. Throws SaveError as add does.

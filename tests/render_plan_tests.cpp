@@ -634,6 +634,35 @@ void packedMeshesAreLaidOutInTheSharedBuffers() {
     CHECK(first.anyCullable && first.low[0] == -1 && first.high[2] == 1);
 }
 
+// The GPU vertex keeps position, texture and light-map coordinates and alpha as they are, colors as
+// their bytes, and normals and tangents as half floats rounded to the nearest.
+void gpuVerticesPackAsTheyRead() {
+    using namespace ts2::render;
+    CHECK(halfFloat(1.0f) == 0x3C00 && halfFloat(-2.0f) == 0xC000 && halfFloat(0.0f) == 0 && halfFloat(65504.0f) == 0x7BFF);
+    CHECK(halfFloat(1e6f) == 0x7C00 && halfFloat(5.960464477539063e-08f) == 0x0001 && halfFloat(1.0f + 1.0f / 4096) == 0x3C00);
+    CHECK(halfFloat(1.0f + 3.0f / 4096) == 0x3C01 && halfFloat(1.0f + 6.0f / 4096) == 0x3C02 && halfFloat(0.3333333f) == 0x3555);
+    std::vector<float> v(kVertexFloats);
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        v[i] = static_cast<float>(i) * 0.25f - 1.0f;
+    }
+    v[11] = 128.0f / 255, v[12] = 1.0f, v[13] = 0.0f;
+    const auto bytes = gpuVertices(v);
+    CHECK(bytes.size() == kGpuVertexBytes);
+    float f[3];
+    std::memcpy(f, bytes.data(), sizeof f);
+    CHECK(f[0] == v[0] && f[2] == v[2]);
+    std::memcpy(f, bytes.data() + kGpuUvOffset, sizeof f);
+    CHECK(f[0] == v[6] && f[1] == v[7] && f[2] == v[8]);
+    std::memcpy(f, bytes.data() + kGpuLightUvOffset, 2 * sizeof(float));
+    CHECK(f[0] == v[9] && f[1] == v[10]);
+    CHECK(bytes[kGpuColorOffset] == 128 && bytes[kGpuColorOffset + 1] == 255 && bytes[kGpuColorOffset + 2] == 0 && bytes[kGpuColorOffset + 3] == 255);
+    std::uint16_t h[4];
+    std::memcpy(h, bytes.data() + kGpuNormalOffset, sizeof h);
+    CHECK(h[0] == halfFloat(v[3]) && h[2] == halfFloat(v[5]) && h[3] == 0);
+    std::memcpy(h, bytes.data() + kGpuTangentOffset, sizeof h);
+    CHECK(h[0] == halfFloat(v[14]) && h[2] == halfFloat(v[16]));
+}
+
 // A vertex's curvature is the mean over its edges of how far the normals at their ends differ over
 // the edge's length.
 void vertexCurvatureIsTheNormalsTurnPerLength() {
@@ -667,6 +696,7 @@ std::vector<Test> renderPlanTests() {
         {"Boxes are tested against the view", boxesAgainstTheView},
         {"An imposter part's box holds its positions", imposterPartBoxes},
         {"A pool mirrors the view in its plane", aPoolMirrorsTheViewInItsPlane},
+        {"GPU vertices pack as they read", gpuVerticesPackAsTheyRead},
         {"A vertex's curvature is how far the normals turn per length", vertexCurvatureIsTheNormalsTurnPerLength},
         {"A pool's mirror image is drawn only where read", aPoolMirrorIsDrawnOnlyWhereRead},
         {"A mirror's glass keeps its plane", aMirrorGlassKeepsItsPlane},

@@ -16,8 +16,9 @@ public:
     // `page` is the Simology script's personality window.
     void attach(ts2::ui::Screen& screen, int page);
 
-    void show(int reputation, const std::string& firstName);
-    void mouseButton(int x, int y, bool down) { popup_.mouseButton(x, y, down); }
+    // `button` is the Reputation button.
+    void show(int button, int reputation, const std::string& firstName);
+    void mouseAt(int x, int y) { popup_.mouseAt(x, y); }
     void tick() { popup_.tick(); }
 
 private:

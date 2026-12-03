@@ -74,11 +74,11 @@ bool PersonalityPage::clicked(int window) {
         return false;
     }
     if (screen_->id(window) == kReputationButton) {
-        reputation_.show(reputationValue_, sim_.firstName);
+        reputation_.show(window, reputationValue_, sim_.firstName);
         return true;
     }
     if (screen_->id(window) == kBioButton) {
-        bio_.show({sim_.neighbor, sim_.firstName, sim_.bio, species_ != 0});
+        bio_.show(window, {sim_.neighbor, sim_.firstName, sim_.bio, species_ != 0});
         return true;
     }
     return false;

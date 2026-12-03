@@ -35,10 +35,30 @@ bool drawnFromBlocks(const Image& image) {
            image.blockLevels.size() == fullLevels(image.width, image.height);
 }
 
+namespace {
+
+bool levelsMissing(const Image& image) {
+    return dxt(image) && image.blockLevels.size() == 1 && fullLevels(image.width, image.height) > 1;
+}
+
+} // namespace
+
+void makeBlockLevels(Image& image) {
+    if (!levelsMissing(image)) {
+        return;
+    }
+    try {
+        auto made = dxtmips::smallerLevels(image.blockLevels.front(), image.width, image.height, image.blockFormat);
+        std::move(made.begin(), made.end(), std::back_inserter(image.blockLevels));
+    } catch (const std::bad_alloc&) {
+        // Left with its largest level, the image is drawn from its pixels.
+    }
+}
+
 void makeBlockLevels(Scene& scene) {
     std::vector<Image*> waiting;
     for (auto& image : scene.images) {
-        if (dxt(image) && image.blockLevels.size() == 1 && fullLevels(image.width, image.height) > 1) {
+        if (levelsMissing(image)) {
             waiting.push_back(&image);
         }
     }
@@ -48,13 +68,7 @@ void makeBlockLevels(Scene& scene) {
     std::atomic<std::size_t> next{0};
     const auto work = [&] {
         for (std::size_t i = next++; i < waiting.size(); i = next++) {
-            Image& image = *waiting[i];
-            try {
-                auto made = dxtmips::smallerLevels(image.blockLevels.front(), image.width, image.height, image.blockFormat);
-                std::move(made.begin(), made.end(), std::back_inserter(image.blockLevels));
-            } catch (const std::bad_alloc&) {
-                // Left with its largest level, the image is drawn from its pixels.
-            }
+            makeBlockLevels(*waiting[i]);
         }
     };
     const std::size_t threads = std::min<std::size_t>(waiting.size(), std::max(1u, std::thread::hardware_concurrency()));

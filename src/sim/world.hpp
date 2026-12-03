@@ -645,6 +645,10 @@ struct SavedNeighborhood {
     std::shared_ptr<const std::map<std::string, std::vector<std::int32_t>>> neighborhoodLists;
 };
 
+// The seconds since 1997-02-02 00:00 on this computer's clock, which new GUIDs count (see
+// World::nextGuidCount).
+std::int64_t secondsSince1997();
+
 class World {
 public:
     // A new object under the lowest free id, as the game gives them. A removed object keeps its id until

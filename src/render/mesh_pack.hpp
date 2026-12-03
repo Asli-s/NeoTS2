@@ -15,6 +15,17 @@ namespace ts2::render {
 
 constexpr std::uint32_t kVertexFloats = 17;  // position, normal, texture coordinates, alpha, light-map coordinates, color, tangent
 
+// The same vertex as the SDL GPU renderer stores it, 52 bytes instead of 68: the normal and tangent
+// as half floats (x, y, z, 0) and the color as four bytes (red, green, blue, 255). Colors come from
+// the mesh files' bytes, so they come back exactly. The rest stays in floats.
+constexpr std::uint32_t kGpuVertexBytes = 52;
+constexpr std::uint32_t kGpuNormalOffset = 12, kGpuUvOffset = 20, kGpuAlphaOffset = 28, kGpuLightUvOffset = 32, kGpuColorOffset = 40,
+                        kGpuTangentOffset = 44;
+// A float as a half float, rounded to the nearest (ties to even).
+std::uint16_t halfFloat(float f);
+// Vertices of kVertexFloats floats each in that layout.
+std::vector<std::uint8_t> gpuVertices(std::span<const float> vertices);
+
 // Four joints, four weights, the vertex's place in the morph data (kNoMorphVertex for none) and its
 // eye coordinates (see scene::Primitive::eyeUvs, 0 for none).
 constexpr std::uint32_t kSkinBytes = 4 + 4 * sizeof(float) + sizeof(std::uint32_t) + 2 * sizeof(float);

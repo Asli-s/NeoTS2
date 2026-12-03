@@ -369,13 +369,18 @@ std::vector<std::uint8_t> writeImage(const PackageImage& image) {
     return out;
 }
 
-void verifyImage(std::span<const std::uint8_t> file, const PackageImage& image) {
+void verifyImage(std::span<const std::uint8_t> file, const PackageImage& image, PackageLayout layout) {
     Package package(file);
     const Header& h = package.header();
-    if (package.appleDouble() || h.majorVersion != 1 || h.minorVersion != 2 || h.indexMajorVersion != 7 || h.holeCount != 0) {
+    const bool kept = layout == PackageLayout::KeptInPlace;
+    if (package.appleDouble() || h.majorVersion != 1 || h.indexMajorVersion != 7 ||
+        (kept ? h.minorVersion != 1 && h.minorVersion != 2 : h.minorVersion != 2 || h.holeCount != 0)) {
         fail("check: the written header is not the one meant");
     }
-    if (h.indexMinorVersion != (needsInstanceHigh(image) ? 2u : 1u)) {
+    // A kept file may list instance-high fields its resources don't need, as the game's own do.
+    const bool indexFits = kept ? h.indexMinorVersion == 2 || (h.indexMinorVersion == 1 && !needsInstanceHigh(image))
+                                : h.indexMinorVersion == (needsInstanceHigh(image) ? 2u : 1u);
+    if (!indexFits) {
         fail("check: the written index version is not the one meant");
     }
     const bool withDirectory = anyCompressed(image);

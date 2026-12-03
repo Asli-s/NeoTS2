@@ -1095,7 +1095,7 @@ bool SdlGpuRenderer::drawPoolCaustics(const Frame& f, const Draw& pool, ShadowUn
             u.jointBase = static_cast<std::uint32_t>(jointBase_[static_cast<std::size_t>(d.instance - instances_.data())]);
             u.morphRow = morphRow(static_cast<std::size_t>(d.instance - instances_.data()));
             SDL_PushGPUVertexUniformData(f.cmd, 0, &u, sizeof(u));
-            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kVertexFloats * static_cast<Uint32>(sizeof(float))},
+            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kGpuVertexBytes},
                                                       {buffers.skin, p.firstSkin}};
             SDL_BindGPUVertexBuffers(pass, 0, vertices, 2);
             bindSkinStorage(pass, buffers);
@@ -1338,7 +1338,7 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
         // others share one binding, with the first vertex given to the draw.
         const auto& p = *d.primitive;
         if (skinned) {
-            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kVertexFloats * static_cast<Uint32>(sizeof(float))},
+            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kGpuVertexBytes},
                                                       {buffers.skin, p.firstSkin}};
             SDL_BindGPUVertexBuffers(f.pass, 0, vertices, 2);
             bindSkinStorage(f.pass, buffers);
@@ -1417,7 +1417,7 @@ std::size_t SdlGpuRenderer::drawShadows(const Frame& f) {
             const SDL_GPUBufferBinding indices{buffers.indices, 0};
             SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
             const auto& p = *d.primitive;
-            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kVertexFloats * static_cast<Uint32>(sizeof(float))},
+            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kGpuVertexBytes},
                                                       {buffers.skin, p.firstSkin}};
             SDL_BindGPUVertexBuffers(pass, 0, vertices, 2);
             bindSkinStorage(pass, buffers);

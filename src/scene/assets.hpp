@@ -27,6 +27,13 @@ namespace ts2::scene {
 
 struct OutfitCatalog;
 
+// One mip level as the file stores it, in the texture's scenegraph format (see texfloat).
+struct StoredLevel {
+    std::uint32_t width = 0, height = 0;
+    std::uint32_t format = 0;
+    std::vector<std::uint8_t> bytes;
+};
+
 // The mip level (of `levels`, each one's width and height, 0 the largest) the game takes a composite
 // layer of size `wanted` from: the one whose area is nearest, the first of equals. When it isn't
 // that size it is shrunk to it, which needs both its sides to reach the wanted ones by halving
@@ -131,6 +138,9 @@ public:
     // compositeLayerLevel picks, decoded and shrunk to the size when it is larger. Empty when no
     // level can give that size.
     [[nodiscard]] std::optional<Image> texture(const std::string& name, std::uint32_t width, std::uint32_t height);
+    // The same layer kept in the texture's own format (a shrunk one stored again in it, as the game
+    // does). Empty also for a larger level of a format texfloat doesn't read.
+    [[nodiscard]] std::optional<StoredLevel> layerAsStored(const std::string& name, std::uint32_t width, std::uint32_t height);
     // The normal map the game makes of a bump map (see bumpNormals), with each mip level made from
     // the file's level of that size. A texture of another format is decoded as it is. Empty when it
     // is missing or unreadable.

@@ -27,8 +27,8 @@ void ReputationPopup::attach(ts2::ui::Screen& screen, int page) {
     popup_.attach(screen, page, kScript);
 }
 
-void ReputationPopup::show(int reputation, const std::string& firstName) {
-    popup_.show([&](int popup) { fill(popup, reputation, firstName); });
+void ReputationPopup::show(int button, int reputation, const std::string& firstName) {
+    popup_.show(button, [&](int popup) { fill(popup, reputation, firstName); });
 }
 
 // A level below 0 is the Sim's while its reputation is at most the level's. From 0 up it is the

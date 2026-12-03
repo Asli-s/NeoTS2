@@ -23,9 +23,9 @@ void BioPopup::attach(ts2::ui::Screen& screen, int page) {
     popup_.attach(screen, page, kScript);
 }
 
-void BioPopup::show(const Content& content) {
+void BioPopup::show(int button, const Content& content) {
     auto& s = *screen_;
-    popup_.show([&](int popup) {
+    popup_.show(button, [&](int popup) {
         if (!boxMade_) {
             boxMade_ = true;
             // The box takes any length of text.
@@ -42,17 +42,12 @@ void BioPopup::show(const Content& content) {
     });
 }
 
-void BioPopup::mouseButton(int x, int y, bool down) {
-    popup_.mouseButton(x, y, down);
-    if (!popup_.shown()) {
-        box_.unfocus(*screen_);
-    }
-}
-
 void BioPopup::tick() {
     popup_.tick();
     if (popup_.shown()) {
         box_.tick(*screen_, ts2::platform::ticksNs() / 1'000'000);
+    } else if (box_.focused()) {
+        box_.unfocus(*screen_);
     }
     // The prompt goes once the box takes the keyboard.
     if (prompt_ && box_.focused()) {

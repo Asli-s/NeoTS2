@@ -33,6 +33,7 @@
 #include "orbit.hpp"
 #include "quit_box.hpp"
 #include "saving_popup.hpp"
+#include "welcome_dialog.hpp"
 #include "portraits.hpp"
 
 #include "content/cameras.hpp"
@@ -110,6 +111,7 @@ private:
         app::NeighborhoodTimes times;  // its look by day and by night
         std::unique_ptr<ts2::content::EffectsFiles> effects;  // what its decorations play
         std::optional<std::int32_t> id;                        // its neighborhood id
+        std::uint32_t welcomePack = 0;  // the pack whose Welcome dialog its first load shows, 0 for none
     };
 
     // What the ground around a lot is built from, kept so that a new View Distance can build it again
@@ -647,6 +649,7 @@ private:
     app::DialogBox errorBox_;  // the game's "Object Error" dialog
     app::DialogBox messageBox_;  // the game's message box that scripts ask with (Dialog types 0, 1, 2 and 4)
     app::DialogBox hoodMessage_;  // a message over the neighborhood, with OK
+    app::WelcomeDialog welcome_;  // a pack's Welcome dialog after a neighborhood's first load
     app::DialogBox bulldozeAsk_;  // the Bulldoze tool's "Are you sure you want to bulldoze the lot" box
     app::SavingPopup bulldozingPopup_{app::SavingPopup::kBulldozingLot};  // shown while a lot is bulldozed
     std::uint32_t bulldozeLot_ = 0;  // the lot the open box or the shown bulldoze is for

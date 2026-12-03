@@ -12,9 +12,6 @@
 
 namespace ts2::sim {
 
-namespace {
-
-// The seconds since 1997-02-02 00:00 on this computer's clock, as the game counts them.
 std::int64_t secondsSince1997() {
     std::tm start{};
     start.tm_year = 1997 - 1900;
@@ -24,8 +21,6 @@ std::int64_t secondsSince1997() {
     const std::time_t from = std::mktime(&start);
     return from == static_cast<std::time_t>(-1) ? 0 : static_cast<std::int64_t>(std::time(nullptr) - from);
 }
-
-} // namespace
 
 std::uint32_t World::nextGuidCount() {
     std::int64_t count = guidClock_ ? guidClock_() : secondsSince1997();

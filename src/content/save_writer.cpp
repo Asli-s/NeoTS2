@@ -433,13 +433,13 @@ void SaveWriter::remove(const fs::path& target) {
     items_.push_back({checkedTarget(target, SaveTarget::Delete), {}, SaveTarget::Delete});
 }
 
-void SaveWriter::add(const fs::path& target, std::vector<std::uint8_t> bytes, SaveTarget kind) {
+void SaveWriter::add(const fs::path& target, std::vector<std::uint8_t> bytes, SaveTarget kind, dbpf::PackageLayout layout) {
     if (kind == SaveTarget::Delete) {
         throw SaveError("a package to delete goes in by remove");
     }
     const fs::path named = checkedTarget(target, kind);
     try {
-        dbpf::verifyImage(bytes, dbpf::readImage(bytes));
+        dbpf::verifyImage(bytes, dbpf::readImage(bytes), layout);
     } catch (const std::exception& e) {
         throw SaveError(paths::utf8Text(named.filename()) + " failed its check: " + e.what());
     }

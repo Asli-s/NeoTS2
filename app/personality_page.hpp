@@ -32,9 +32,9 @@ public:
 
     // Handles a click on the Reputation or Sim Bio button. Returns whether it was one.
     bool clicked(int window);
-    void mouseButton(int x, int y, bool down) {
-        reputation_.mouseButton(x, y, down);
-        bio_.mouseButton(x, y, down);
+    void mouseAt(int x, int y) {
+        reputation_.mouseAt(x, y);
+        bio_.mouseAt(x, y);
     }
     void tickPopups() {
         reputation_.tick();

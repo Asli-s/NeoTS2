@@ -1,6 +1,7 @@
 #include "scene/builder.hpp"
 
 #include "diag/log.hpp"
+#include "scene/composite_blocks.hpp"
 #include "scene/sim_subdivide.hpp"
 #include "scene/texture_blend.hpp"
 
@@ -1172,6 +1173,11 @@ int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_
             height = height == 0 ? size->second : std::min(height, size->second);
         }
     }
+    if (skinLayers == 0 && !skinInComposites()) {
+        if (auto blocks = blockComposite(layers, width, height)) {
+            return images_[key] = addImage(std::move(*blocks));
+        }
+    }
     std::optional<Image> out;
     for (std::size_t n = 0; n < layers.size(); ++n) {
         const auto& l = layers[n];
@@ -1203,6 +1209,43 @@ int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_
     return images_[key] = out ? addImage(std::move(*out)) : -1;
 }
 
+std::optional<Image> SceneBuilder::blockComposite(const std::vector<ImageLayer>& layers, std::uint32_t width, std::uint32_t height) {
+    if (width == 0 || height == 0) {
+        return std::nullopt;
+    }
+    BlockComposite composite;
+    bool started = false;
+    for (const auto& l : layers) {
+        const auto layer = assets_.layerAsStored(l.texture, width, height);
+        if (!layer) {
+            continue;
+        }
+        if (!started) {
+            if (!composite.start(*layer)) {
+                return std::nullopt;
+            }
+            started = true;
+        } else if (l.mask.empty() || lower(l.mask) == lower(l.texture)) {
+            composite.draw(*layer);
+        } else if (const auto mask = assets_.layerAsStored(l.mask, width, height)) {
+            composite.drawThroughMask(*layer, *mask, l.amount);
+        }
+    }
+    if (!started) {
+        return std::nullopt;
+    }
+    auto bytes = composite.dxt1();
+    try {
+        Image image{width, height, sg::decodeRgba(bytes, width, height, kDxt1)};
+        image.blockFormat = kDxt1;
+        image.blockLevels.push_back(std::move(bytes));
+        return image;
+    } catch (const std::exception& ex) {
+        assets_.warnings.push_back(std::string("composite: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
 int SceneBuilder::layeredMaterial(const std::string& name, const std::string& material, const std::vector<std::string>& under,
                                   const std::vector<std::string>& over, std::size_t skinLayers) {
     const std::string key = lower(name);
@@ -1225,7 +1268,7 @@ int SceneBuilder::layeredMaterial(const std::string& name, const std::string& ma
             layers.push_back({t, {}, 255});
         }
         // A face keeps its whole skin, and a see-through material needs its alpha for itself.
-        const bool skinMask = skinLayers > 0 && m.skin != SkinCover::Whole && m.alpha == AlphaMode::Opaque;
+        const bool skinMask = skinInComposites() && skinLayers > 0 && m.skin != SkinCover::Whole && m.alpha == AlphaMode::Opaque;
         if (const int composite = layeredImage(layers, skinMask ? std::min(skinLayers, under.size()) : 0); composite >= 0) {
             m.image = composite;
             if (skinMask) {
@@ -1252,7 +1295,7 @@ int SceneBuilder::compositeMaterial(const std::string& name, const std::string& 
     for (const auto& t : textures) {
         layers.push_back({t, {}, 255});
     }
-    const bool skinMask = skinLayers > 0 && m.skin != SkinCover::Whole && m.alpha == AlphaMode::Opaque;
+    const bool skinMask = skinInComposites() && skinLayers > 0 && m.skin != SkinCover::Whole && m.alpha == AlphaMode::Opaque;
     if (const int composite = layeredImage(layers, skinMask ? std::min(skinLayers, textures.size()) : 0); composite >= 0) {
         m.image = composite;
         if (skinMask) {

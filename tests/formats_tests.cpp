@@ -15,6 +15,7 @@
 #include "formats/effects.hpp"
 #include "formats/lot_description.hpp"
 #include "formats/objm.hpp"
+#include "formats/pe_version.hpp"
 #include "formats/qfs.hpp"
 #include "formats/nhood_objects.hpp"
 #include "formats/nhood_terrain.hpp"
@@ -134,6 +135,52 @@ void wallLayerReadsCoveringsPerSide() {
 // A package's name map: each resource's group, instance and name.
 // The game's DXT writer gives these bytes for these blocks: smooth colours with four alpha levels,
 // DXT1 with clear pixels, and alpha reaching fully clear and fully solid.
+// A small 32-bit image with one section holding a version resource.
+std::vector<std::uint8_t> versionedImage(std::array<std::uint16_t, 4> version) {
+    std::vector<std::uint8_t> f(0x400, 0);
+    const auto put16 = [&](std::size_t at, std::uint32_t v) { f[at] = static_cast<std::uint8_t>(v); f[at + 1] = static_cast<std::uint8_t>(v >> 8); };
+    const auto put32 = [&](std::size_t at, std::uint32_t v) { put16(at, v); put16(at + 2, v >> 16); };
+    put16(0, 0x5A4D);
+    put32(0x3C, 0x40);
+    put32(0x40, 0x00004550);
+    put16(0x46, 1);       // one section
+    put16(0x54, 0xE0);    // optional header size
+    put16(0x58, 0x10B);   // 32-bit
+    put32(0x58 + 96 + 16, 0x1000);  // resource table address
+    put32(0x58 + 96 + 20, 0x100);
+    const std::size_t section = 0x58 + 0xE0;
+    put32(section + 12, 0x1000);
+    put32(section + 16, 0x200);
+    put32(section + 20, 0x200);
+    const std::size_t res = 0x200;
+    put16(res + 14, 1);
+    put32(res + 16, 16);
+    put32(res + 20, 0x80000018);
+    put16(res + 0x18 + 14, 1);
+    put32(res + 0x18 + 16, 1);
+    put32(res + 0x18 + 20, 0x80000030);
+    put16(res + 0x30 + 14, 1);
+    put32(res + 0x30 + 16, 0x409);
+    put32(res + 0x30 + 20, 0x48);
+    put32(res + 0x48, 0x1058);
+    put32(res + 0x4C, 92);
+    put32(res + 0x58 + 40, 0xFEEF04BD);
+    put32(res + 0x58 + 48, static_cast<std::uint32_t>(version[0]) << 16 | version[1]);
+    put32(res + 0x58 + 52, static_cast<std::uint32_t>(version[2]) << 16 | version[3]);
+    return f;
+}
+
+void programFileVersionIsRead() {
+    const auto image = versionedImage({1, 17, 0, 66});
+    const auto version = ts2::pe::fileVersion(image);
+    CHECK(version && ts2::pe::versionText(*version) == "1.17.0.66");
+    // A file cut short or without the image's marks has none.
+    CHECK(!ts2::pe::fileVersion(std::span(image).first(0x300)));
+    auto broken = image;
+    broken[0] = 0;
+    CHECK(!ts2::pe::fileVersion(broken));
+}
+
 void dxtBlocksAreWrittenAsTheGameWritesThem() {
     using ts2::texfloat::FloatBlock;
     const auto block = [](int kind) {
@@ -2447,6 +2494,14 @@ void packageImagesRefuseMistakes() {
     bytes[bytes.size() / 2] ^= 0x55;  // a byte damaged on the way to the disk
     CHECK(refused([&] { ts2::dbpf::verifyImage(bytes, image); }));
     CHECK(refused([&] { ts2::dbpf::readImage(std::vector<std::uint8_t>(40, 0)); }));
+
+    // A version 1.1 file passes only as a game file kept in place, such as a template lot's copy.
+    std::vector<std::uint8_t> older = ts2::dbpf::writeImage(image);
+    older[8] = 1;
+    CHECK(refused([&] { ts2::dbpf::verifyImage(older, image); }));
+    ts2::dbpf::verifyImage(older, image, ts2::dbpf::PackageLayout::KeptInPlace);
+    older[8] = 0;
+    CHECK(refused([&] { ts2::dbpf::verifyImage(older, image, ts2::dbpf::PackageLayout::KeptInPlace); }));
 }
 
 // A simulator state record of the version the game writes reads back to every byte, and its fields
@@ -3555,6 +3610,7 @@ std::vector<Test> formatTests() {
         {"pattern map reads names by id", patternMapReadsNamesById},
         {"pattern map reads long names", patternMapReadsLongNames},
         {"name map reads names", nameMapReadsNames},
+        {"a program's file version is read", programFileVersionIsRead},
         {"DXT blocks are written as the game writes them", dxtBlocksAreWrittenAsTheGameWritesThem},
         {"DXT blocks are read as the game reads them", dxtBlocksAreReadAsTheGameReadsThem},
         {"the DXT mip maker decodes as the game", dxtMipMakerDecodesAsTheGame},

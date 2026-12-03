@@ -28,11 +28,12 @@ void ClickPopup::attach(ts2::ui::Screen& screen, int page, std::uint32_t script)
     script_ = script;
 }
 
-void ClickPopup::show(const std::function<void(int popup)>& fill) {
+void ClickPopup::show(int button, const std::function<void(int popup)>& fill) {
     if (screen_ == nullptr) {
         return;
     }
     auto& s = *screen_;
+    button_ = button;
     if (popup_ < 0) {
         // A window of its own over the whole screen, so the panel's area doesn't cut it off.
         popup_ = s.load(kScripts, script_, 0, 0);
@@ -43,6 +44,14 @@ void ClickPopup::show(const std::function<void(int popup)>& fill) {
     }
     fill(popup_);
     place();
+    // The popup stays while the mouse is in the rectangle around it and its button.
+    const auto at = screenPlace(s, popup_);
+    hoverArea_ = {at[0], at[1], at[0] + s.width(popup_), at[1] + s.height(popup_)};
+    if (button_ >= 0) {
+        const auto b = screenPlace(s, button_);
+        hoverArea_ = {std::min(hoverArea_[0], b[0]), std::min(hoverArea_[1], b[1]), std::max(hoverArea_[2], b[0] + s.width(button_)),
+                      std::max(hoverArea_[3], b[1] + s.height(button_))};
+    }
     fade_.show(true);
     s.raise(popup_);
 }
@@ -71,14 +80,19 @@ void ClickPopup::place() {
     }
 }
 
-void ClickPopup::mouseButton(int x, int y, bool down) {
-    if (screen_ == nullptr || popup_ < 0 || !down || !fade_.shown()) {
-        return;
+void ClickPopup::tick() {
+    if (screen_ != nullptr && popup_ >= 0 && fade_.shown()) {
+        auto& s = *screen_;
+        bool showing = true;
+        for (int w = page_; w >= 0 && showing; w = s.parent(w)) {
+            showing = s.visible(w);
+        }
+        const bool over = mouseX_ >= hoverArea_[0] && mouseY_ >= hoverArea_[1] && mouseX_ < hoverArea_[2] && mouseY_ < hoverArea_[3];
+        if (!showing || !over) {
+            hide();
+        }
     }
-    const auto at = screenPlace(*screen_, popup_);
-    if (x < at[0] || y < at[1] || x >= at[0] + screen_->width(popup_) || y >= at[1] + screen_->height(popup_)) {
-        hide();
-    }
+    fade_.tick();
 }
 
 } // namespace app

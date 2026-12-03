@@ -218,7 +218,9 @@ void SimLoader::collect(Built& built, std::size_t first) {
     const auto sendImage = [&](int index) {
         if (index >= 0 && static_cast<std::size_t>(index) < scene.images.size() && sentImages_.insert(index).second) {
             // The builder only needs an image's place in its list once it is made.
-            built.images.emplace_back(index, std::move(scene.images[static_cast<std::size_t>(index)]));
+            auto& image = scene.images[static_cast<std::size_t>(index)];
+            ts2::scene::makeBlockLevels(image);
+            built.images.emplace_back(index, std::move(image));
         }
     };
     for (const auto& instance : built.instances) {

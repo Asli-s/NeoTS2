@@ -360,6 +360,7 @@ add_library(ts2sim
     src/sim/template_households.cpp
     src/sim/template_records.cpp
     src/sim/template_lots.cpp
+    src/sim/hood_first_load.cpp
     src/sim/template_wardrobes.cpp
     src/sim/template_sims.cpp
     src/sim/game_wide_save.cpp
@@ -481,6 +482,7 @@ add_library(ts2scene
     src/scene/age_data.cpp
     src/scene/outfit_hair.cpp
     src/scene/texture_blend.cpp
+    src/scene/composite_blocks.cpp
     src/scene/sim_subdivide.cpp
     src/scene/lit_ground.cpp
     src/scene/lit_objects.cpp

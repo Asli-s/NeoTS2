@@ -49,18 +49,18 @@ SDL_GPUShader* loadShader(SDL_GPUDevice* device, const std::filesystem::path& fo
 // primitive's joints, weights, place in the morph data and eye coordinates in a second.
 void sceneVertexLayout(SDL_GPUVertexBufferDescription (&buffers)[2], SDL_GPUVertexAttribute (&attributes)[11]) {
     buffers[0].slot = 0;
-    buffers[0].pitch = kVertexFloats * sizeof(float);
+    buffers[0].pitch = kGpuVertexBytes;
     buffers[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
     buffers[1].slot = 1;
     buffers[1].pitch = kSkinBytes;
     buffers[1].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
     attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
-    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 3 * sizeof(float)};
-    attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 6 * sizeof(float)};
-    attributes[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 8 * sizeof(float)};
-    attributes[4] = {6, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 9 * sizeof(float)};
-    attributes[5] = {7, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 11 * sizeof(float)};
-    attributes[6] = {8, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 14 * sizeof(float)};
+    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, kGpuNormalOffset};
+    attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, kGpuUvOffset};
+    attributes[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, kGpuAlphaOffset};
+    attributes[4] = {6, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, kGpuLightUvOffset};
+    attributes[5] = {7, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, kGpuColorOffset};
+    attributes[6] = {8, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, kGpuTangentOffset};
     attributes[7] = {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, 0};
     attributes[8] = {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 4};
     attributes[9] = {9, 1, SDL_GPU_VERTEXELEMENTFORMAT_UINT, 4 + 4 * sizeof(float)};

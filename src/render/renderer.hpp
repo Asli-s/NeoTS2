@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -556,6 +557,26 @@ private:
         };
         std::vector<Target> targets;
     };
+    // A mesh's geometry as packed for the GPU, told apart by two hashes of its bytes and its sizes.
+    struct GeometryKey {
+        std::uint64_t a = 0, b = 0;
+        std::uint64_t sizes = 0;
+        bool operator==(const GeometryKey&) const = default;
+    };
+    struct GeometryKeyHash {
+        std::size_t operator()(const GeometryKey& k) const { return static_cast<std::size_t>(k.a); }
+    };
+    // Where an added mesh's primitives lie: their buffer set, and each one's first vertex and index.
+    struct SharedGeometry {
+        std::uint32_t set = 0;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> starts;
+    };
+    // The geometry added scenes (neighbor houses) brought to the drawn scene, so the same object in
+    // another house draws from it instead of a copy. Added scenes' meshes never change once added.
+    // Read on the threads that prepare additions.
+    mutable std::mutex geometryLock_;
+    std::unordered_map<GeometryKey, SharedGeometry, GeometryKeyHash> geometry_;
+    std::uint64_t geometryScene_ = 1;  // changes with every scene swapped in, which empties geometry_
     struct GpuAddition final : AdditionBase {
         ~GpuAddition() override { release(); }
         void release();
@@ -563,7 +584,12 @@ private:
         std::vector<SDL_GPUTexture*> textures, cubes;
         std::vector<SDL_GPUTexture*> withMips;  // their smaller levels are made in addPrepared
         MeshBuffers buffers;
-        std::vector<GpuMesh> meshes;  // their primitives name the scene's materials from 0 and buffer set 0
+        // Their primitives name the scene's materials from 0, and buffer set 0 unless `shared` says
+        // they draw from geometry already on the GPU.
+        std::vector<GpuMesh> meshes;
+        std::vector<bool> shared;
+        std::vector<std::optional<GeometryKey>> keys;  // the others' geometry, for later additions to share
+        std::uint64_t scene = 0;      // the drawn scene the shared ones belong to (see geometryScene_)
         std::size_t materials = 0;    // how many materials the scene brought
     };
     struct GpuPrepared final : PreparedBase {

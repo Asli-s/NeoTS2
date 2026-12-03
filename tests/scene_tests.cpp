@@ -6,6 +6,7 @@
 #include "test_support.hpp"
 
 #include "../app/object_materials.hpp"
+#include "scene/composite_blocks.hpp"
 #include "scene/rig_layers.hpp"
 #include "scene/sim_builder.hpp"
 #include "scene/neighborhood_scene.hpp"
@@ -3561,6 +3562,46 @@ void compositeLayersBlendAsTheGame() {
     CHECK(under.rgba[0] == 99 && under.rgba[1] == 75 && under.rgba[2] == 128 && under.rgba[3] == 255);
 }
 
+// A composite stays DXT1 blocks as the game keeps them: blocks no layer blends into keep their bytes,
+// a four-colour DXT1 layer block replaces the composite's, and a DXT3 or DXT5 colour half is turned
+// round so it shows its own colours. Layers the game doesn't draw unmasked (24-bit) change nothing.
+void compositeBlocksFollowTheGame() {
+    using ts2::scene::StoredLevel;
+    const std::vector<std::uint8_t> base{0x00, 0xF8, 0x1F, 0x00, 0x1B, 0xE4, 0x1B, 0xE4};  // red over blue, four colours
+    ts2::scene::BlockComposite c;
+    CHECK(c.start(StoredLevel{4, 4, 4, base}));
+    CHECK(c.dxt1() == base);
+    c.draw(StoredLevel{4, 4, 2, std::vector<std::uint8_t>(48, 0x80)});
+    CHECK(c.dxt1() == base);
+    // An all-transparent three-colour block leaves the composite alone, a four-colour one replaces it.
+    c.draw(StoredLevel{4, 4, 4, {0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}});
+    CHECK(c.dxt1() == base);
+    const std::vector<std::uint8_t> green{0xE0, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    c.draw(StoredLevel{4, 4, 4, green});
+    CHECK(c.dxt1() == green);
+    // A DXT5 skin with its smaller colour first.
+    const std::vector<std::uint8_t> dxt5{0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0x1F, 0x00, 0x00, 0xF8, 0x1B, 0xE4, 0x1B, 0xE4};
+    ts2::scene::BlockComposite skin;
+    CHECK(skin.start(StoredLevel{4, 4, 8, dxt5}));
+    const auto turned = skin.dxt1();
+    CHECK(turned.size() == 8 && turned[0] == 0x00 && turned[1] == 0xF8 && turned[2] == 0x1F && turned[3] == 0x00);
+    CHECK(ts2::scenegraph::decodeRgba(turned, 4, 4, 4) == ts2::scenegraph::decodeRgba(dxt5, 4, 4, 8));
+    // A black mask block hides the layer, a 32-bit base is compressed again.
+    ts2::scene::BlockComposite masked;
+    CHECK(masked.start(StoredLevel{4, 4, 4, base}));
+    masked.drawThroughMask(StoredLevel{4, 4, 4, green}, StoredLevel{4, 4, 4, std::vector<std::uint8_t>(8, 0)}, 255);
+    CHECK(masked.dxt1() == base);
+    std::vector<std::uint8_t> red;
+    for (int i = 0; i < 16; ++i) {
+        red.insert(red.end(), {0x00, 0x00, 0xFF, 0xFF});
+    }
+    ts2::scene::BlockComposite raw;
+    CHECK(raw.start(StoredLevel{4, 4, 1, red}));
+    const auto pixels = ts2::scenegraph::decodeRgba(raw.dxt1(), 4, 4, 4);
+    CHECK(pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 255 && pixels[60] == 255);
+    CHECK(!raw.start(StoredLevel{6, 4, 1, red}));
+}
+
 // A masked layer (a pet's coat patch) covers by its mask's green channel, scaled by its amount below
 // 255, and a layer pixel that is all zero is left out.
 void compositeMaskedLayersBlendAsTheGame() {
@@ -4436,6 +4477,7 @@ std::vector<Test> sceneTests() {
         {"smoothing keeps flat surfaces and borders", smoothingKeepsFlatSurfacesAndBorders},
         {"smoothing keeps hard edges sharp", smoothingKeepsHardEdgesSharp},
         {"lit ground holds the light sent up", litGroundHoldsTheLightSentUp},
+        {"composite blocks follow the game", compositeBlocksFollowTheGame},
         {"composite layers blend as the game", compositeLayersBlendAsTheGame},
         {"Stretched rig scales joint translations", stretchedRigScalesJointTranslations},
         {"Worn parts adjust joints", partsAdjustJoints},

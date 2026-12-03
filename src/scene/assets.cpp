@@ -570,7 +570,7 @@ Image triangleShrink(const Image& image, std::uint32_t width, std::uint32_t heig
     return out;
 }
 
-std::optional<Image> Assets::texture(const std::string& name, std::uint32_t width, std::uint32_t height) {
+std::optional<StoredLevel> Assets::layerAsStored(const std::string& name, std::uint32_t width, std::uint32_t height) {
     auto t = TextureLevels::read(*this, name);
     if (!t) {
         return std::nullopt;
@@ -585,25 +585,53 @@ std::optional<Image> Assets::texture(const std::string& name, std::uint32_t widt
     }
     const std::uint32_t fromWidth = t->width(*level), fromHeight = t->height(*level);
     const std::uint32_t format = t->format();
-    if ((fromWidth == width && fromHeight == height) || !texfloat::readsFormat(format)) {
-        auto image = t->decode(*level);
-        if (image && (image->width != width || image->height != height)) {
-            image = triangleShrink(*image, width, height);
+    if (fromWidth == width && fromHeight == height) {
+        auto bytes = t->levelBytes(*level);
+        if (bytes.empty()) {
+            return std::nullopt;
         }
-        return image;
+        return StoredLevel{width, height, format, std::move(bytes)};
+    }
+    if (!texfloat::readsFormat(format)) {
+        return std::nullopt;
     }
     // The game reads the layer in floats, shrinks it and stores it again in its own format.
     const auto shrunk = triangleShrink(texfloat::readImage(t->levelBytes(*level), fromWidth, fromHeight, format),
                                        fromWidth, fromHeight, width, height);
-    if (shrunk.empty()) {
+    auto bytes = shrunk.empty() ? std::vector<std::uint8_t>{} : texfloat::writeImage(shrunk, width, height, format);
+    if (bytes.empty()) {
         return std::nullopt;
     }
-    try {
-        return Image{width, height, sg::decodeRgba(texfloat::writeImage(shrunk, width, height, format), width, height, format)};
-    } catch (const std::exception& ex) {
-        warnings.push_back("texture " + name + ": " + ex.what());
+    return StoredLevel{width, height, format, std::move(bytes)};
+}
+
+std::optional<Image> Assets::texture(const std::string& name, std::uint32_t width, std::uint32_t height) {
+    if (auto stored = layerAsStored(name, width, height)) {
+        try {
+            return Image{width, height, sg::decodeRgba(stored->bytes, width, height, stored->format)};
+        } catch (const std::exception& ex) {
+            warnings.push_back("texture " + name + ": " + ex.what());
+            return std::nullopt;
+        }
+    }
+    // A larger level of a format texfloat doesn't read is shrunk in 8 bits.
+    auto t = TextureLevels::read(*this, name);
+    if (!t) {
         return std::nullopt;
     }
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> levels;
+    for (std::size_t level = 0; level < t->count(); ++level) {
+        levels.emplace_back(t->width(level), t->height(level));
+    }
+    const auto level = compositeLayerLevel(levels, width, height);
+    if (!level || texfloat::readsFormat(t->format())) {
+        return std::nullopt;
+    }
+    auto image = t->decode(*level);
+    if (image && (image->width != width || image->height != height)) {
+        image = triangleShrink(*image, width, height);
+    }
+    return image;
 }
 
 std::optional<Image> Assets::normalMap(const std::string& name) {

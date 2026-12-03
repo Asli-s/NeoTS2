@@ -227,6 +227,9 @@ private:
         // winflag_mousetrans lets it through where nothing it draws shows, when its buffer has a key
         // colour (winflag_pbufftrans) or winflag_premulalpha.
         bool enabled = true, ignoresMouse = false, container = false, overChildren = false, seeThrough = false;
+        // A caption box (button class 0x4ca92f03, such as Simology's trait names) takes the mouse only
+        // over its caption: one line high and the text's width, placed as the caption is drawn.
+        bool captionHit = false;
         // Drawn through a buffer whose magenta (255, 0, 255) shows through (winflag_pbufftrans), as
         // is everything inside it.
         bool keyed = false;
@@ -234,6 +237,7 @@ private:
         bool buffered = false;
         bool inBuffer = false;  // it or a window it is in is buffered
         bool covers = false;    // see setCovers
+        bool blends = true;     // winflag_alphablend is not "no"
         bool toggle = false;             // a toggle button (style=toggle): pressed frame only while checked
         bool autosize = false;           // a button sized to its caption (autosize)
         bool checkBox = false;           // a check box or radio button (style=checkbox, radiobtn or radiocheck)
@@ -253,6 +257,7 @@ private:
         // A button caption's lines as the game's font engine measures them (Type 1 faces), and how
         // many lines it has. The caption is then placed as the game places it.
         std::optional<LineMetrics> captionLine;
+        int captionWidth = 0;  // a button caption's widest line, without trailing spaces
         int lines = 1;
         bool paint = true;  // a generic window draws its image
         int textImage = -1;
@@ -330,6 +335,7 @@ private:
     bool shownHolds(int window, int x, int y, bool ignoring) const;
     // Whether anything `window` draws, itself or inside it, shows at (x, y).
     bool drawnAt(int window, int x, int y) const;
+    bool overCaption(int window, int x, int y) const;
     // The window the mouse at (x, y) goes to among `windows` and those inside them, or -1.
     int mouseWindowIn(const std::vector<int>& windows, int x, int y) const;
     std::array<int, 2> origin(int window) const;
