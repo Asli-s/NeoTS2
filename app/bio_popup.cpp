@@ -30,6 +30,7 @@ void BioPopup::show(int button, const Content& content) {
             boxMade_ = true;
             // The box takes any length of text.
             box_.attach(s, s.find(popup, kText), std::numeric_limits<std::size_t>::max());
+            box_.takeLineBreaks(true);
         }
         s.setText(s.find(popup, kTitle), ts2::content::formatted(s.data().text(kLiveText, kPanelTexts << 16 | kTitleLine), {content.firstName}));
         neighbor_ = content.neighbor;

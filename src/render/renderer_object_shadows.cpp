@@ -214,9 +214,8 @@ void SdlGpuRenderer::drawObjectPictures(const Frame& f, const scene::objectshado
                 }
                 const SDL_GPUBufferBinding indices{buffers.indices, 0};
                 SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-                const SDL_GPUBufferBinding vertices{buffers.vertices, 0};
-                SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
-                SDL_DrawGPUIndexedPrimitives(pass, p.count, 1, p.firstIndex, static_cast<Sint32>(p.firstVertex), 0);
+                bindVertices(pass, buffers, p, false);
+                SDL_DrawGPUIndexedPrimitives(pass, p.count, 1, p.firstIndex, 0, 0);
             }
         }
         SDL_EndGPURenderPass(pass);

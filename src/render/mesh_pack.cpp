@@ -141,25 +141,88 @@ std::uint16_t halfFloat(float f) {
     return static_cast<std::uint16_t>(sign | half);
 }
 
-std::vector<std::uint8_t> gpuVertices(std::span<const float> vertices) {
+namespace {
+
+void putHalves(const float* from, std::uint8_t* out) {
+    const std::uint16_t h[4] = {halfFloat(from[0]), halfFloat(from[1]), halfFloat(from[2]), 0};
+    std::memcpy(out, h, sizeof h);
+}
+
+} // namespace
+
+void gpuBase(const float* v, std::uint8_t* out) {
+    std::memcpy(out, v, 3 * sizeof(float));
+    putHalves(v + 3, out + kGpuNormalOffset);
+    std::memcpy(out + kGpuUvOffset, v + 6, 3 * sizeof(float));  // texture coordinates and alpha
+}
+
+void gpuExtra(const float* v, std::uint8_t* out) {
+    std::memcpy(out + kGpuLightUvOffset, v + 9, 2 * sizeof(float));
+    for (int c = 0; c < 3; ++c) {
+        out[kGpuColorOffset + c] = static_cast<std::uint8_t>(std::lround(std::clamp(v[11 + c], 0.0f, 1.0f) * 255.0f));
+    }
+    out[kGpuColorOffset + 3] = 255;
+    putHalves(v + 14, out + kGpuTangentOffset);
+}
+
+bool hasExtra(const float* v) {
+    std::uint8_t mine[kGpuExtraBytes], plain[kGpuExtraBytes];
+    float none[kVertexFloats] = {};
+    std::fill_n(none + 11, 3, 1.0f);
+    gpuExtra(v, mine);
+    gpuExtra(none, plain);
+    return std::memcmp(mine, plain, kGpuExtraBytes) != 0;
+}
+
+GpuStreams gpuStreams(std::span<const float> vertices, std::span<GpuPrimitive* const> primitives) {
     const std::size_t count = vertices.size() / kVertexFloats;
-    std::vector<std::uint8_t> out(count * kGpuVertexBytes);
+    GpuStreams out;
+    out.base.resize(count * kGpuVertexBytes);
     for (std::size_t i = 0; i < count; ++i) {
-        const float* v = &vertices[i * kVertexFloats];
-        std::uint8_t* o = &out[i * kGpuVertexBytes];
-        const auto halves = [&](const float* from, std::uint32_t at) {
-            const std::uint16_t h[4] = {halfFloat(from[0]), halfFloat(from[1]), halfFloat(from[2]), 0};
-            std::memcpy(o + at, h, sizeof h);
-        };
-        std::memcpy(o, v, 3 * sizeof(float));
-        halves(v + 3, kGpuNormalOffset);
-        std::memcpy(o + kGpuUvOffset, v + 6, 3 * sizeof(float));  // texture coordinates and alpha
-        std::memcpy(o + kGpuLightUvOffset, v + 9, 2 * sizeof(float));
-        for (int c = 0; c < 3; ++c) {
-            o[kGpuColorOffset + c] = static_cast<std::uint8_t>(std::lround(std::clamp(v[11 + c], 0.0f, 1.0f) * 255.0f));
+        gpuBase(&vertices[i * kVertexFloats], &out.base[i * kGpuVertexBytes]);
+    }
+    std::size_t extras = 0, plain = 0;
+    for (GpuPrimitive* p : primitives) {
+        p->ownExtras = false;
+        const std::size_t first = p->firstVertex, end = std::min<std::size_t>(first + p->vertices, count);
+        for (std::size_t v = first; v < end && !p->ownExtras; ++v) {
+            p->ownExtras = hasExtra(&vertices[v * kVertexFloats]);
         }
-        o[kGpuColorOffset + 3] = 255;
-        halves(v + 14, kGpuTangentOffset);
+        if (!p->ownExtras) {
+            plain = std::max<std::size_t>(plain, p->vertices);
+            continue;
+        }
+        p->firstExtra = static_cast<std::uint32_t>(extras);
+        out.extras.resize((extras + end - first) * kGpuExtraBytes);
+        for (std::size_t v = first; v < end; ++v, ++extras) {
+            gpuExtra(&vertices[v * kVertexFloats], &out.extras[extras * kGpuExtraBytes]);
+        }
+    }
+    plain = std::max<std::size_t>(plain, 1);  // so the stream is never empty
+    float none[kVertexFloats] = {};
+    std::fill_n(none + 11, 3, 1.0f);
+    const auto shared = static_cast<std::uint32_t>(extras);
+    out.extras.resize((extras + plain) * kGpuExtraBytes);
+    for (std::size_t v = 0; v < plain; ++v) {
+        gpuExtra(none, &out.extras[(shared + v) * kGpuExtraBytes]);
+    }
+    for (GpuPrimitive* p : primitives) {
+        if (!p->ownExtras) {
+            p->firstExtra = shared;
+        }
+    }
+    return out;
+}
+
+std::vector<GpuPrimitive*> primitivesOf(std::vector<GpuMesh>& meshes, const std::vector<bool>* skip) {
+    std::vector<GpuPrimitive*> out;
+    for (std::size_t m = 0; m < meshes.size(); ++m) {
+        if (skip != nullptr && m < skip->size() && (*skip)[m]) {
+            continue;
+        }
+        for (auto& p : meshes[m].primitives) {
+            out.push_back(&p);
+        }
     }
     return out;
 }

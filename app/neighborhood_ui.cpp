@@ -959,6 +959,8 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
         popupBio_.attach(screen_, screen_.find(screen_.find(popup_, kOccupiedLayout), kOccupiedBio), kPopupTextCharacters);
         popupDescription_.attach(screen_, screen_.find(screen_.find(popup_, kCommunityPopupLayout), kCommunityDescription),
                                  kPopupTextCharacters);
+        popupBio_.takeLineBreaks(true);
+        popupDescription_.takeLineBreaks(true);
     }
     popupBox_ = nullptr;
     popupShown_ = false;
@@ -976,6 +978,7 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
         screen_.setVisible(w, false);
     }
     bio_.attach(screen_, screen_.find(screen_.find(card_, kFamilyLayout), kFamilyBio), kBioCharacters);
+    bio_.takeLineBreaks(true);
     cards_ = std::move(content.cards);
     cardLot_ = 0;
     tag_ = screen_.addWindows({tagWindow("IGZWinGen", {{"image", std::format("{{{:08x},{:08x}}}", kTagImageGroup, kTagBox)}, {"edgeimage", "yes"}})}, 0, 0);

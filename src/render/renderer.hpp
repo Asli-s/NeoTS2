@@ -108,12 +108,17 @@ private:
     // meshes added later (see addMeshes).
     struct MeshBuffers {
         SDL_GPUBuffer* vertices = nullptr;
+        SDL_GPUBuffer* extras = nullptr;  // the vertices' extra parts (see gpuStreams)
         SDL_GPUBuffer* indices = nullptr;
         SDL_GPUBuffer* skin = nullptr;
         SDL_GPUBuffer* morphs = nullptr;  // the morphing vertices' deltas (see MeshData::morphs), none without
         // Bytes the vertex and index buffers hold, 0 for a set replaceMeshes didn't make.
-        std::uint32_t vertexCapacity = 0, indexCapacity = 0;
+        std::uint32_t vertexCapacity = 0, extraCapacity = 0, indexCapacity = 0;
+        // All of the set's buffers, to free them.
+        std::array<SDL_GPUBuffer**, 5> all() { return {&vertices, &extras, &indices, &skin, &morphs}; }
     };
+    // Binds a primitive's vertices, extra parts and, when skinned, its skin data from `buffers`.
+    static void bindVertices(SDL_GPURenderPass* pass, const MeshBuffers& buffers, const GpuPrimitive& p, bool skinned);
     // Binds what a skinned draw from `buffers` reads besides its vertices: the joint matrices and
     // morph weights, and the set's morph deltas (a stand-in when it has none).
     void bindSkinStorage(SDL_GPURenderPass* pass, const MeshBuffers& buffers);
@@ -566,10 +571,15 @@ private:
     struct GeometryKeyHash {
         std::size_t operator()(const GeometryKey& k) const { return static_cast<std::size_t>(k.a); }
     };
-    // Where an added mesh's primitives lie: their buffer set, and each one's first vertex and index.
+    // Where an added mesh's primitives lie: their buffer set, and each one's first vertex, index
+    // and extra part.
+    struct GeometryStart {
+        std::uint32_t firstVertex = 0, firstIndex = 0, firstExtra = 0;
+        bool ownExtras = false;
+    };
     struct SharedGeometry {
         std::uint32_t set = 0;
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> starts;
+        std::vector<GeometryStart> starts;
     };
     // The geometry added scenes (neighbor houses) brought to the drawn scene, so the same object in
     // another house draws from it instead of a copy. Added scenes' meshes never change once added.

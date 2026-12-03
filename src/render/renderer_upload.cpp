@@ -119,6 +119,22 @@ SDL_GPUTexture* uploadBlocks(SDL_GPUDevice* device, UploadPass& pass, const scen
     return texture.keep();
 }
 
+// Whether every texel of the image, and of its own smaller levels when `own`, is black.
+bool blackWithAlpha(const scene::Image& image, bool own) {
+    const auto black = [](const std::vector<std::uint8_t>& rgba) {
+        for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) {
+            if ((rgba[i] | rgba[i + 1] | rgba[i + 2]) != 0) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!black(image.rgba)) {
+        return false;
+    }
+    return !own || std::all_of(image.smallerLevels.begin(), image.smallerLevels.end(), black);
+}
+
 } // namespace
 
 SDL_GPUTexture* uploadTexture(SDL_GPUDevice* device, UploadPass& pass, const scene::Image& image, bool mips,
@@ -129,9 +145,14 @@ SDL_GPUTexture* uploadTexture(SDL_GPUDevice* device, UploadPass& pass, const sce
     }
     const bool own = mips && ownLevels(image);
     const Uint32 levels = mips ? static_cast<Uint32>(std::floor(std::log2(std::max(image.width, image.height)))) + 1 : 1;
+    // Alpha-only images (texture format 3, the objects' shadows) keep one byte a texel, as the game
+    // stores them. Their colour is black, which is what such a texture reads as.
+    const bool alphaOnly = blackWithAlpha(image, own) &&
+                           SDL_GPUTextureSupportsFormat(device, SDL_GPU_TEXTUREFORMAT_A8_UNORM, SDL_GPU_TEXTURETYPE_2D,
+                                                        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
-    info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    info.format = alphaOnly ? SDL_GPU_TEXTUREFORMAT_A8_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
     info.width = image.width;
     info.height = image.height;
@@ -139,8 +160,17 @@ SDL_GPUTexture* uploadTexture(SDL_GPUDevice* device, UploadPass& pass, const sce
     info.num_levels = levels;
     Filling<SDL_GPUTexture> texture(device, SDL_CreateGPUTexture(device, &info), "GPU texture");
     SDL_GPUTexture* t = texture.get();
-    auto copyLevel = [&](const std::vector<std::uint8_t>& pixels, Uint32 level) {
-        const SDL_GPUTransferBufferLocation at = pass.stage(pixels.data(), static_cast<Uint32>(pixels.size()));
+    std::vector<std::uint8_t> alphas;
+    auto copyLevel = [&](const std::vector<std::uint8_t>& rgba, Uint32 level) {
+        const std::vector<std::uint8_t>* pixels = &rgba;
+        if (alphaOnly) {
+            alphas.resize(rgba.size() / 4);
+            for (std::size_t i = 0; i < alphas.size(); ++i) {
+                alphas[i] = rgba[i * 4 + 3];
+            }
+            pixels = &alphas;
+        }
+        const SDL_GPUTransferBufferLocation at = pass.stage(pixels->data(), static_cast<Uint32>(pixels->size()));
         if (at.transfer_buffer == nullptr) {
             throw sdlError("GPU upload buffer");
         }
@@ -234,10 +264,10 @@ void SdlGpuRenderer::SceneGpu::release(SDL_GPUDevice* device) {
         SDL_ReleaseGPUTexture(device, white);
         white = nullptr;
     }
-    for (const auto& set : meshBuffers) {
-        for (auto* b : {set.vertices, set.indices, set.skin, set.morphs}) {
-            if (b) {
-                SDL_ReleaseGPUBuffer(device, b);
+    for (auto& set : meshBuffers) {
+        for (auto** b : set.all()) {
+            if (*b) {
+                SDL_ReleaseGPUBuffer(device, *b);
             }
         }
     }
@@ -505,8 +535,9 @@ void SdlGpuRenderer::SceneGpu::uploadMeshes(Copy& c, const scene::Scene& scene) 
         diag::warning("renderer: the scene's meshes are too big for one GPU buffer; some are left out");
     }
     if (!data.indices.empty()) {
-        const auto vertices = gpuVertices(data.vertices);
-        meshBuffers[0].vertices = c.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, vertices.data(), static_cast<Uint32>(vertices.size()));
+        const auto streams = gpuStreams(data.vertices, primitivesOf(meshes));
+        meshBuffers[0].vertices = c.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, streams.base.data(), static_cast<Uint32>(streams.base.size()));
+        meshBuffers[0].extras = c.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, streams.extras.data(), static_cast<Uint32>(streams.extras.size()));
         meshBuffers[0].indices = c.buffer(SDL_GPU_BUFFERUSAGE_INDEX, data.indices.data(), static_cast<Uint32>(data.indices.size() * sizeof(std::uint32_t)));
     }
     if (!data.skin.empty()) {

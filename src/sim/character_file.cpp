@@ -1,5 +1,6 @@
 #include "sim/character_file.hpp"
 
+#include "formats/dbpf.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
 
@@ -151,6 +152,56 @@ dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, 
         out.dataOrder.push_back(i);
     }
     return out;
+}
+
+} // namespace ts2::sim
+
+namespace ts2::sim {
+
+std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile, const std::string& bio) {
+    constexpr std::uint8_t kUsEnglish = 1;
+    constexpr std::size_t kBioLine = 1;
+    dbpf::PackageImage package = dbpf::readImage(characterFile);
+    dbpf::Package reader(characterFile);
+    std::optional<std::uint16_t> catalogStrings;
+    for (const auto& entry : reader.entries()) {
+        if (entry.key.type == types::kObjectDefinition) {
+            const std::vector<std::uint8_t> definition = reader.read(entry);
+            // A definition too short to hold the field is a broken file.
+            if (definition.size() < kFieldsStart + 2 * (kCatalogStringsField + 1)) {
+                throw std::runtime_error("the character file's object definition is cut short");
+            }
+            catalogStrings = fieldAt(definition, kCatalogStringsField);
+        }
+    }
+    if (!catalogStrings) {
+        throw std::runtime_error("the character file has no object definition");
+    }
+    for (auto& resource : package.resources) {
+        if (resource.key.type != types::kCatalogString || resource.key.instance != *catalogStrings) {
+            continue;
+        }
+        std::optional<str::Record> record;
+        for (const auto& entry : reader.entries()) {
+            if (entry.key == resource.key) {
+                record = str::readRecord(reader.read(entry));
+            }
+        }
+        if (!record) {
+            throw std::runtime_error("the character file's names can't be read");
+        }
+        // The game changes the bio's US English text only, the other languages kept as they were.
+        std::size_t line = 0;
+        for (auto& e : record->entries) {
+            if (e.language == kUsEnglish && line++ == kBioLine) {
+                e.value = bio;
+                resource = dbpf::storeResource(resource.key, str::writeRecord(*record));
+                return dbpf::writeImage(package);
+            }
+        }
+        throw std::runtime_error("the character file's names have no US English bio");
+    }
+    throw std::runtime_error("the character file has no names");
 }
 
 } // namespace ts2::sim

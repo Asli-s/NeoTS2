@@ -58,4 +58,9 @@ std::vector<std::string> inEveryLanguage(const std::vector<std::vector<std::stri
 dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, const NewCharacter& character,
                                        std::span<const std::uint8_t> installedPacks);
 
+// A character file with the Sim's bio replaced, as the game's save writes an edited one: line 1 of
+// the US English names (the catalog strings the object definition names), every other line and
+// language kept. Throws std::runtime_error when the file has no such line or can't be read.
+std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile, const std::string& bio);
+
 } // namespace ts2::sim

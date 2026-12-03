@@ -277,6 +277,12 @@ void DescriptionBox::key(ts2::ui::Screen& screen, ts2::platform::Key key, bool s
         }
         break;
     case Key::Escape: anchor_ = caret_; break;
+    case Key::Return:
+        if (lineBreaks_) {
+            type(screen, "\n");
+            return;
+        }
+        break;
     // A move key without Shift leaves no selection, the caret where the key took it.
     case Key::Left:
     case Key::Right:

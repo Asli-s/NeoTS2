@@ -635,7 +635,8 @@ void packedMeshesAreLaidOutInTheSharedBuffers() {
 }
 
 // The GPU vertex keeps position, texture and light-map coordinates and alpha as they are, colors as
-// their bytes, and normals and tangents as half floats rounded to the nearest.
+// their bytes, and normals and tangents as half floats rounded to the nearest. Primitives without a
+// light map, color or tangent share one run of extra parts.
 void gpuVerticesPackAsTheyRead() {
     using namespace ts2::render;
     CHECK(halfFloat(1.0f) == 0x3C00 && halfFloat(-2.0f) == 0xC000 && halfFloat(0.0f) == 0 && halfFloat(65504.0f) == 0x7BFF);
@@ -646,21 +647,40 @@ void gpuVerticesPackAsTheyRead() {
         v[i] = static_cast<float>(i) * 0.25f - 1.0f;
     }
     v[11] = 128.0f / 255, v[12] = 1.0f, v[13] = 0.0f;
-    const auto bytes = gpuVertices(v);
-    CHECK(bytes.size() == kGpuVertexBytes);
+    std::uint8_t base[kGpuVertexBytes], extra[kGpuExtraBytes];
+    gpuBase(v.data(), base);
+    gpuExtra(v.data(), extra);
     float f[3];
-    std::memcpy(f, bytes.data(), sizeof f);
+    std::memcpy(f, base, sizeof f);
     CHECK(f[0] == v[0] && f[2] == v[2]);
-    std::memcpy(f, bytes.data() + kGpuUvOffset, sizeof f);
+    std::memcpy(f, base + kGpuUvOffset, sizeof f);
     CHECK(f[0] == v[6] && f[1] == v[7] && f[2] == v[8]);
-    std::memcpy(f, bytes.data() + kGpuLightUvOffset, 2 * sizeof(float));
+    std::memcpy(f, extra + kGpuLightUvOffset, 2 * sizeof(float));
     CHECK(f[0] == v[9] && f[1] == v[10]);
-    CHECK(bytes[kGpuColorOffset] == 128 && bytes[kGpuColorOffset + 1] == 255 && bytes[kGpuColorOffset + 2] == 0 && bytes[kGpuColorOffset + 3] == 255);
+    CHECK(extra[kGpuColorOffset] == 128 && extra[kGpuColorOffset + 1] == 255 && extra[kGpuColorOffset + 2] == 0 && extra[kGpuColorOffset + 3] == 255);
     std::uint16_t h[4];
-    std::memcpy(h, bytes.data() + kGpuNormalOffset, sizeof h);
+    std::memcpy(h, base + kGpuNormalOffset, sizeof h);
     CHECK(h[0] == halfFloat(v[3]) && h[2] == halfFloat(v[5]) && h[3] == 0);
-    std::memcpy(h, bytes.data() + kGpuTangentOffset, sizeof h);
+    std::memcpy(h, extra + kGpuTangentOffset, sizeof h);
     CHECK(h[0] == halfFloat(v[14]) && h[2] == halfFloat(v[16]));
+
+    // Three primitives of 2, 3 and 1 vertices: only the second has a vertex with a color.
+    std::vector<float> all(6 * kVertexFloats, 0.0f);
+    for (std::size_t i = 0; i < 6; ++i) {
+        std::fill_n(&all[i * kVertexFloats + 11], 3, 1.0f);
+    }
+    all[3 * kVertexFloats + 12] = 0.5f;
+    CHECK(!hasExtra(&all[0]) && hasExtra(&all[3 * kVertexFloats]));
+    GpuPrimitive a, b, c;
+    a.firstVertex = 0, a.vertices = 2;
+    b.firstVertex = 2, b.vertices = 3;
+    c.firstVertex = 5, c.vertices = 1;
+    GpuPrimitive* const list[3] = {&a, &b, &c};
+    const auto streams = gpuStreams(all, list);
+    CHECK(streams.base.size() == 6 * kGpuVertexBytes);
+    CHECK(b.ownExtras && b.firstExtra == 0 && !a.ownExtras && !c.ownExtras && a.firstExtra == 3 && c.firstExtra == 3);
+    CHECK(streams.extras.size() == 5 * kGpuExtraBytes);
+    CHECK(streams.extras[1 * kGpuExtraBytes + kGpuColorOffset + 1] == 128 && streams.extras[3 * kGpuExtraBytes + kGpuColorOffset] == 255);
 }
 
 // A vertex's curvature is the mean over its edges of how far the normals at their ends differ over

@@ -1839,6 +1839,42 @@ void aMadeSimsNameTextHoldsEveryLanguage() {
     CHECK(names->entries[3].language == 2 && names->entries[3].value == "Britta" && names->entries[5].value == "Scheuer");
 }
 
+// An edited bio replaces line 1 of the US English names only, as Don Lothario's file shows after a
+// save in the game: the names and the other languages stay.
+void anEditedBioReplacesTheUsEnglishLine() {
+    std::vector<std::uint8_t> definition(64 + 2 * 0x6C, 0);
+    definition[64 + 2 * 0x29] = 0xD0;
+    definition[64 + 2 * 0x29 + 1] = 0x07;
+    definition.insert(definition.end(), {0, 0, 0, 0});
+    ts2::dbpf::PackageImage package;
+    package.resources.push_back(ts2::dbpf::storeResource({ts2::types::kObjectDefinition, 0xFFFFFFFF, 0x80, 0}, definition));
+    ts2::str::Record names;
+    names.entries = {{1, "Don", "c"}, {1, "Old bio.", "c"}, {1, "Lothario", "c"}, {3, "Don", "c"}, {3, "Vieille bio.", "c"}, {3, "Lothario", "c"}};
+    package.resources.push_back(ts2::dbpf::storeResource({ts2::types::kCatalogString, 0xFFFFFFFF, 0x7D0, 0}, ts2::str::writeRecord(names)));
+    package.dataOrder = {0, 1};
+    const std::vector<std::uint8_t> file = ts2::dbpf::writeImage(package);
+    const ts2::dbpf::PackageImage saved = ts2::dbpf::readImage(ts2::sim::rewriteBio(file, "Old bio.\nNEW"));
+    CHECK(saved.resources.size() == 2);
+    const auto& r = saved.resources[1];
+    const auto read = ts2::str::readRecord(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
+    names.entries[1].value = "Old bio.\nNEW";
+    CHECK(r.key.instance == 0x7D0 && read && read->entries.size() == 6);
+    for (std::size_t i = 0; read && i < read->entries.size() && i < names.entries.size(); ++i) {
+        CHECK(read->entries[i].language == names.entries[i].language && read->entries[i].value == names.entries[i].value &&
+              read->entries[i].description == names.entries[i].description);
+    }
+    // A file whose names have no bio line is refused rather than given one.
+    names.entries.resize(1);
+    package.resources[1] = ts2::dbpf::storeResource({ts2::types::kCatalogString, 0xFFFFFFFF, 0x7D0, 0}, ts2::str::writeRecord(names));
+    bool refused = false;
+    try {
+        ts2::sim::rewriteBio(ts2::dbpf::writeImage(package), "x");
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
 // A name table's row in each of the 44 languages: the language's own, else US English's where the
 // language is missing, shorter or empty there.
 void aNameRowIsTakenInEveryLanguage() {
@@ -3398,6 +3434,7 @@ std::vector<Test> simulationTests() {
         {"saving a lot writes a newborn's neighborhood records", savingALotWritesANewbornsNeighborhoodRecords},
         {"new character files start from their template", newCharacterFilesStartFromTheirTemplate},
         {"a made Sim's name text holds every language", aMadeSimsNameTextHoldsEveryLanguage},
+        {"an edited bio replaces the US English line", anEditedBioReplacesTheUsEnglishLine},
         {"a name row is taken in every language", aNameRowIsTakenInEveryLanguage},
         {"made look records list each part once", madeLookRecordsListEachPartOnce},
         {"newborn look records cover every age", newbornLookRecordsCoverEveryAge},

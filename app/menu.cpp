@@ -69,6 +69,7 @@
 #include <format>
 #include "content/save_writer.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "sim/character_file.hpp"
 #include "sim/floor_support.hpp"
 #include "sim/hood_save.hpp"
 #include "sim/lot_bulldoze.hpp"
@@ -1905,6 +1906,19 @@ std::string Game::saveLot() {
         std::vector<std::filesystem::path> rewritten;
         std::vector<std::int16_t> facesSaved;
         std::optional<std::set<std::uint64_t>> takenMaterials;  // read once, when a face is saved
+        auto bios = lotLife_->simulation().world().neighborBios();
+        int biosSaved = 0;
+        // The file with the bio written in. A bio that can't be written is left out alone.
+        const auto withBio = [&](std::span<const std::uint8_t> file, const std::string& text) -> std::optional<std::vector<std::uint8_t>> {
+            try {
+                std::vector<std::uint8_t> out = ts2::sim::rewriteBio(file, text);
+                ++biosSaved;
+                return out;
+            } catch (const std::exception& ex) {
+                ts2::diag::warning("save: a Sim's bio is left out: " + std::string(ex.what()));
+                return std::nullopt;
+            }
+        };
         for (const auto& changed : looks) {
             const std::vector<std::uint8_t> character = readFile(changed.file);
             if (character.empty()) {
@@ -1930,8 +1944,29 @@ std::string Game::saveLot() {
                     ts2::diag::warning("save: a Sim's new face is left out: " + std::string(ex.what()));
                 }
             }
+            if (const auto bio = bios.find(changed.neighbor); bio != bios.end()) {
+                if (auto with = withBio(bytes, bio->second)) {
+                    bytes = std::move(*with);
+                }
+                bios.erase(bio);
+            }
             writer.add(changed.file, std::move(bytes), ts2::content::SaveTarget::Replace);
             rewritten.push_back(changed.file);
+        }
+        // An edited bio goes into the Sim's character file, as the game's save writes it.
+        for (const auto& [neighbor, text] : bios) {
+            const auto path = lotLife_->simulation().characterFile(neighbor);
+            if (!path) {
+                continue;
+            }
+            const std::vector<std::uint8_t> character = readFile(*path);
+            if (character.empty()) {
+                return "a character file could not be read";
+            }
+            if (auto bytes = withBio(character, text)) {
+                writer.add(*path, std::move(*bytes), ts2::content::SaveTarget::Replace);
+                rewritten.push_back(*path);
+            }
         }
         writer.commit();
         if (hoodCounts.savedFunds) {
@@ -1953,9 +1988,9 @@ std::string Game::saveLot() {
             lotLife_->faceSaved(neighbor);
         }
         ts2::diag::info(std::format("saved the lot: {} objects, {} of them new, {} left out, {} build records, {} Sim descriptions, {} new character "
-                                    "files, {} looks, {} faces",
+                                    "files, {} rewritten character files, {} faces, {} bios",
                                     counts.objects, counts.objectsAdded, counts.objectsUnnamed, buildRecords, hoodCounts.descriptions,
-                                    made.files.size(), rewritten.size(), facesSaved.size()));
+                                    made.files.size(), rewritten.size(), facesSaved.size(), biosSaved));
         // Nothing has happened since, so leaving the lot has nothing to ask about.
         lotRan_ = false;
         buyHand_.lotSaved();
