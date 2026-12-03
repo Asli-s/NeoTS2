@@ -31,11 +31,17 @@ class Map {
 public:
     explicit Map(Hash hash) : hash_(hash), buckets_(bucketCountFor(100)) {}
 
+    // A test for `key`. A plain find on a 16-byte key fails to compile with clang and newer MSVC
+    // libraries, which try to compare it as raw bytes.
+    static auto same(const Key& key) {
+        return [&key](const Key& k) { return k == key; };
+    }
+
     // Adds `key` unless the map has it. Returns whether it was added.
     bool insert(const Key& key) {
         grow(count_ + 1);
         auto& bucket = buckets_[hash_(key) % buckets_.size()];
-        if (std::find(bucket.begin(), bucket.end(), key) != bucket.end()) {
+        if (std::find_if(bucket.begin(), bucket.end(), same(key)) != bucket.end()) {
             return false;
         }
         bucket.insert(bucket.begin(), key);
@@ -46,7 +52,7 @@ public:
     // Takes `key` out. Returns whether the map had it.
     bool erase(const Key& key) {
         auto& bucket = buckets_[hash_(key) % buckets_.size()];
-        const auto it = std::find(bucket.begin(), bucket.end(), key);
+        const auto it = std::find_if(bucket.begin(), bucket.end(), same(key));
         if (it == bucket.end()) {
             return false;
         }
