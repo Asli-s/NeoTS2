@@ -59,8 +59,6 @@ Group eventGroup(std::string_view name) {
     return name.starts_with("vox") ? Group::Voice : name.starts_with("cine") ? Group::Cinematic : Group::Sfx;
 }
 
-// One voice as the device callback sees it. Gains move from the last pass's to this one's across a
-// pass, so a change is never a click.
 // The decoded part of a kept MP3 that a voice plays, read on as the voice moves on.
 struct Stream {
     std::unique_ptr<Mp3Reader> reader;
@@ -91,6 +89,8 @@ void refill(Stream& s, std::uint64_t frame, std::size_t channels) {
     s.next = s.first + s.count;
 }
 
+// One voice as the device callback sees it. Gains move from the last pass's to this one's across a
+// pass, so a change is never a click.
 struct MixVoice {
     const Pcm* pcm = nullptr;
     std::unique_ptr<Stream> stream;  // for a kept MP3
@@ -420,6 +420,23 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
     std::vector<std::shared_ptr<const Pcm>> released;
     std::vector<std::uint32_t> ended;
     std::vector<std::pair<std::uint32_t, double>> played;
+    // A song's reader indexes the whole file first, which the mixer must not wait for.
+    std::unordered_map<std::uint32_t, std::unique_ptr<Stream>> streams;
+    for (const auto& output : outputs) {
+        const Manager::Instance* instance = slotOf.contains(output.id) ? nullptr : manager.find(output.id);
+        const auto cached = instance != nullptr ? cache.find(sampleId(instance->sample)) : cache.end();
+        if (cached == cache.end() || !cached->second->mp3) {
+            continue;
+        }
+        try {
+            auto kept = std::make_unique<Stream>();
+            kept->reader = std::make_unique<Mp3Reader>(cached->second->mp3);
+            kept->window.resize(kStreamFrames * cached->second->channels);
+            streams.emplace(output.id, std::move(kept));
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("sound sample: ") + ex.what());
+        }
+    }
     {
         std::lock_guard lock(mixMutex);
         for (std::size_t slot = 0; slot < kMaxVoices; ++slot) {
@@ -464,13 +481,10 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
             MixVoice& voice = *free;
             voice.pcm = slotPcm[slot].get();
             if (voice.pcm->mp3) {
-                try {
-                    auto kept = std::make_unique<Stream>();
-                    kept->reader = std::make_unique<Mp3Reader>(voice.pcm->mp3);
-                    kept->window.resize(kStreamFrames * voice.pcm->channels);
-                    voice.stream = std::move(kept);
-                } catch (const std::exception& ex) {
-                    diag::warnOnce(std::string("sound sample: ") + ex.what());
+                const auto made = streams.find(output.id);
+                if (made != streams.end()) {
+                    voice.stream = std::move(made->second);
+                } else {
                     voice.ended = true;
                 }
             }

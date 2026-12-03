@@ -317,23 +317,40 @@ void RelationshipsPanel::fillPopup(const Person& p) {
     placePopup(s, popup_, popupMeasures_, height, popupMeasures_.pointerHeight, areaAt[0], markerAt[1] + s.height(marker), s.width(area));
 }
 
+std::optional<std::array<int, 2>> RelationshipsPanel::shownTileArea() const {
+    const auto& s = *screen_;
+    const int area = tileArea();
+    if (area < 0) {
+        return std::nullopt;
+    }
+    std::array<int, 2> at{};
+    for (int w = area; w >= 0; w = s.parent(w)) {
+        if (!s.visible(w)) {
+            return std::nullopt;
+        }
+        at[0] += s.x(w);
+        at[1] += s.y(w);
+    }
+    return at;
+}
+
+// The popup hides when the panel hides or the mouse leaves the thumbnails. The pick stays.
 void RelationshipsPanel::mouseAt(int x, int y) {
     if (screen_ == nullptr || !popupFade_.shown()) {
         return;
     }
-    auto& s = *screen_;
-    // The popup hides when the panel hides or the mouse leaves the thumbnails. The pick stays.
+    const auto at = shownTileArea();
     const int area = tileArea();
-    int left = 0, top = 0;
-    bool shown = area >= 0;
-    for (int w = area; w >= 0; w = s.parent(w)) {
-        shown = shown && s.visible(w);
-        left += s.x(w);
-        top += s.y(w);
-    }
-    if (!shown || x < left || y < top || x >= left + s.width(area) || y >= top + s.height(area)) {
+    if (!at || x < (*at)[0] || y < (*at)[1] || x >= (*at)[0] + screen_->width(area) || y >= (*at)[1] + screen_->height(area)) {
         popupFade_.show(false);
     }
+}
+
+void RelationshipsPanel::tick() {
+    if (screen_ != nullptr && popupFade_.shown() && !shownTileArea()) {
+        popupFade_.show(false);
+    }
+    popupFade_.tick();
 }
 
 void RelationshipsPanel::setMaximized(bool maximized) {

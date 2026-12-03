@@ -24,8 +24,8 @@ struct TemplateHouseholds {
 
 // The order the game makes a template's households in: first the ones it makes anew (every ordinary
 // one, and the special ones `hood` lacks), in the order their records lie in the template file, then
-// the ones `hood` already has (household 0 and the special ones an earlier pack made) by id. Throws std::runtime_error for a household record of the
-// template with an id out of range.
+// the ones `hood` already has (household 0 and the special ones an earlier pack made) by id.
+// Throws std::runtime_error for a household record of the template with an id out of range.
 std::vector<std::int16_t> templateHouseholdOrder(const dbpf::PackageImage& tmpl, const dbpf::PackageImage& hood);
 
 // Merges one template's households into `hood`, the neighborhood package, as the game does, and gives

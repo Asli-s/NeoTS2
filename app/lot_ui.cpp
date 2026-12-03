@@ -2661,19 +2661,7 @@ AspirationPopup::Content LotUi::aspirationPopupContent(LotLife& life, std::int16
     return content;
 }
 
-// The Lifetime Aspiration Meter popup's texts. The level is the last of UI text table 0x2C1's
-// thresholds (its first line, numbers split at commas) that lifetime happiness (person data 0xD8,
-// taken unsigned as the game does) reaches. Its name and description are the table's lines after
-// them. Benefit points are person data 0xD9 less 0xDA. The secondary aspiration is value 0 of the
-// aspiration token, named from Live text table 0x91. For Grow Up the game shows Romance's
-// description.
-// The Influence Meter popup's texts. The level is person data 0xB0 kept to 0..4, named by Live text
-// table 0x9E (a male and a female line a level). Points are person data 0xB2. The friends still
-// needed are the global constants 0x143 entry for the next level, less the Sim's mutual friends,
-// kept at 0 or more, less the Sims that are contacts without being friends or best friends (the
-// Sim's contact tokens: value 0 the Sim, value 2 over value 1 above 0.001), again kept at 0 or more.
-// The Open for Business perk that also lowers it isn't read yet.
-// Counted from the Sim's contact tokens (value 0 the Sim, value 2 over value 1 above 0.001).
+// A contact is a Sim named in value 0 of a contact token whose value 2 over value 1 is above 0.001.
 int LotUi::contactsNotFriends(LotLife& life, std::int16_t sim) {
     constexpr std::uint32_t kContactToken = 0x8FCD5705;
     constexpr std::int16_t kFriend = 0x10, kBestFriend = 0x20;
@@ -2731,6 +2719,11 @@ JobPanel::Friends LotUi::jobFriends(LotLife& life, std::int16_t sim) {
     return friends;
 }
 
+// The Influence Meter popup's texts. The level is person data 0xB0 kept to 0..4, named by Live text
+// table 0x9E (a male and a female line a level). Points are person data 0xB2. The friends still
+// needed are the global constants 0x143 entry for the next level, less the Sim's mutual friends,
+// kept at 0 or more, less its contacts that aren't friends, again kept at 0 or more. The Open for
+// Business perk that also lowers it is not known yet.
 InfluencePopup::Content LotUi::influencePopupContent(LotLife& life, std::int16_t sim) {
     constexpr std::uint32_t kLiveText = 0x7F96C284, kLevelNames = 0x9E, kValues = 0x9F;
     constexpr std::uint32_t kLevelLine = 4, kPointsLine = 0xB, kFriendsPlural = 6, kFriendsSingular = 7, kTopLevel = 10;
@@ -2761,6 +2754,12 @@ InfluencePopup::Content LotUi::influencePopupContent(LotLife& life, std::int16_t
     return content;
 }
 
+// The Lifetime Aspiration Meter popup's texts. The level is the last of UI text table 0x2C1's
+// thresholds (its first line, numbers split at commas) that lifetime happiness (person data 0xD8,
+// taken unsigned as the game does) reaches. Its name and description are the table's lines after
+// them. Benefit points are person data 0xD9 less 0xDA. The secondary aspiration is value 0 of the
+// aspiration token, named from Live text table 0x91. For Grow Up the game shows Romance's
+// description.
 LtaPopup::Content LotUi::ltaPopupContent(LotLife& life, std::int16_t sim) {
     constexpr std::uint32_t kLtaText = 0x2C1, kPopupText = 0xBB41;
     constexpr std::uint32_t kLiveText = 0x7F96C284, kAspirationText = 0x91;

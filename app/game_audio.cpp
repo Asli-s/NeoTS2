@@ -214,7 +214,7 @@ void Game::paidHand(const app::BuyHand::Paid& paid) {
     }
     // An inventory item put down leaves the inventory, and an aspiration reward costs its points.
     if (paid.what == What::Placed && lotLife_ && !lotLife_->inventoryPlaced(paid.placed)) {
-        lotLife_->spendRewardPoints(lotLife_->selected(), paid.placed);
+        lotLife_->spendRewardPoints(rewardSim_, paid.placed);
     }
     if (paid.what == What::Refused) {
         refusedHand(paid);

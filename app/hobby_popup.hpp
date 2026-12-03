@@ -22,7 +22,7 @@ public:
         int hobby = 0;          // 0 (Cuisine) to 9 (Music & Dance)
         int enthusiasm = 0;     // the Sim's person data for the hobby
         bool member = false;    // whether the Sim has found the hobby's Secret Lot
-        std::string firstName;  // the Sim's first name
+        std::string firstName;
     };
 
     // The hobby item the mouse is on (its window), or -1 for none, and where the mouse is.

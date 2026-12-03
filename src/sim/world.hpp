@@ -1633,7 +1633,7 @@ public:
         return it == surnames_.end() ? std::nullopt : std::optional<std::string>{it->second};
     }
     // A neighbor's bio as the player edited it in Simology, nothing while its character file's stands.
-    // It isn't saved yet.
+    // Saving the lot writes it into the character file.
     void setNeighborBio(std::int16_t id, std::string bio) { bios_[id] = std::move(bio); }
     const std::map<std::int16_t, std::string>& neighborBios() const { return bios_; }
     std::optional<std::string> neighborBio(std::int16_t id) const {

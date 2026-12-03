@@ -75,13 +75,16 @@ void LoadingScreen::open(ts2::ui::Screen& screen, int width, int height, const C
     // off. A taller screen gets everything scaled up until the picture fills its height, a change
     // from the original game.
     float scale = 1;
-    if (!video_.frames.empty() && ts2::reia::decodeFrame(video_, 0, picture_)) {
+    const bool decoded = !video_.frames.empty() && ts2::reia::decodeFrame(video_, 0, picture_);
+    const std::uint32_t darkEdge = decoded ? (video_.height - std::min(video_.height, kScreenHeightOfItsDay)) / 2 : 0;
+    // A video too narrow to keep a picture inside its dark edge is broken.
+    if (decoded && video_.width > 2 * (darkEdge + 1)) {
         const float shown = static_cast<float>(std::min(video_.height, kScreenHeightOfItsDay));
         scale = std::max(1.0f, static_cast<float>(height) / shown);
         const int h = scaled(static_cast<int>(video_.height), scale);
         areaTop = (height - h) / 2;
         areaHeight = h;
-        edge_ = (video_.height - static_cast<std::uint32_t>(shown)) / 2;
+        edge_ = darkEdge;
         const int pictureWidth = scaled(static_cast<int>(video_.width - 2 * edge_), scale);
         cutX_ = 0;
         // A wider screen shows the video blurred on either side, a change from the original game.

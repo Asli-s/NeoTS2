@@ -28,7 +28,6 @@ void BioPopup::show(int button, const Content& content) {
     popup_.show(button, [&](int popup) {
         if (!boxMade_) {
             boxMade_ = true;
-            // The box takes any length of text.
             box_.attach(s, s.find(popup, kText), std::numeric_limits<std::size_t>::max());
             box_.takeLineBreaks(true);
         }

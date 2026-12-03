@@ -50,7 +50,7 @@ void makeBlockLevels(Image& image) {
     try {
         auto made = dxtmips::smallerLevels(image.blockLevels.front(), image.width, image.height, image.blockFormat);
         std::move(made.begin(), made.end(), std::back_inserter(image.blockLevels));
-    } catch (const std::bad_alloc&) {
+    } catch (const std::exception&) {
         // Left with its largest level, the image is drawn from its pixels.
     }
 }

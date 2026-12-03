@@ -8,8 +8,8 @@
 
 namespace ts2::sim {
 
-constexpr std::uint32_t kGuidTableType = 0x47746162;  // "GTab", instance 1
-constexpr std::uint32_t kSignatureType = 0x45585069;  // the bytes "sig", instance 2
+constexpr std::uint32_t kGuidTableType = 0x47746162;  // "Gtab", instance 1
+constexpr std::uint32_t kSignatureType = 0x45585069;  // holds the bytes "sig", instance 2
 constexpr std::uint32_t kRemapInstance = 2;
 
 // A lot's GUID table: 64 zero bytes, "batG", version 0x55, a zero, then the count and each copied

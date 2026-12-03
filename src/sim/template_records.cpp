@@ -87,6 +87,8 @@ public:
         out.version = ngbh::kInventoryVersion;
         for (xobj::Token token : from.singular) {
             mapGuid(token, guids);
+            // Unlike a Sim's, a household's singular tokens are kept whether or not the game has the
+            // object, and one with GUID 0 only if an object 0 exists.
             if (token.guid == 0) {
                 if (objectExists_(0)) {
                     out.singular.push_back(std::move(token));
@@ -165,9 +167,7 @@ void putInventory(std::vector<std::pair<std::int16_t, ngbh::Inventory>>& list, s
     }
 }
 
-// The neighborhood record is written at its newest version. Each template household and Sim the
-// neighborhood gets that has an inventory in the template takes it, with the ids inside mapped, in
-// place of any it had. The lists stay in id order.
+// The household and Sim lists stay in id order.
 void mergeNeighborhood(dbpf::PackageImage& hood, const dbpf::PackageImage& tmpl, const TemplateSims& sims, const ObjectExists& objectExists) {
     dbpf::StoredResource* own = findType(hood, ngbh::kType);
     const dbpf::StoredResource* theirs = findType(tmpl, ngbh::kType);

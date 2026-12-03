@@ -99,10 +99,6 @@ std::array<float, 4> color(const std::vector<std::int64_t>& rgb) {
     return {static_cast<float>(rgb[0]) / 255, static_cast<float>(rgb[1]) / 255, static_cast<float>(rgb[2]) / 255, 1};
 }
 
-// Each fully clear texel next to a visible one takes that neighbour's colour (side neighbours before
-// corner ones), keeping its alpha of 0. A picture enlarged with the UI blends each texel with the next
-// along its edge, and would otherwise show a fringe of whatever colour the clear texels hold (magenta
-// in the game's art), such as an outline round every station button in Audio Options.
 // Puts `from` into `to` with its top left at (x, y), keeping the texel of higher coverage where
 // both have one, so a line reaching into the one above doesn't clear its descenders.
 void mergeInto(const tga::Pixels& from, tga::Pixels& to, int x, int y) {
@@ -128,6 +124,10 @@ void mergeInto(const tga::Pixels& from, tga::Pixels& to, int x, int y) {
     }
 }
 
+// Each fully clear texel next to a visible one takes that neighbour's colour (side neighbours before
+// corner ones), keeping its alpha of 0. A picture enlarged with the UI blends each texel with the next
+// along its edge, and would otherwise show a fringe of whatever colour the clear texels hold (magenta
+// in the game's art), such as an outline round every station button in Audio Options.
 void colourClearTexels(tga::Pixels& p) {
     const std::size_t w = p.width, h = p.height;
     if (w == 0 || h == 0 || p.rgba.size() != w * h * 4) {

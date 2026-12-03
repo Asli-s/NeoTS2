@@ -10,15 +10,14 @@
 
 namespace app {
 
-// The game's loading screen: a Reia video from the UI images' group, centred at its own size on a
-// dark blue screen, an icon tile over its middle, and a line of text under a larger one, built in
-// code as the game builds it (no UI script). On a screen taller than the game's 600 pixels, all of it
-// is scaled up until the video's picture fills the screen's height, and a screen wider than the
-// picture shows the video blurred and darkened on either side. The video plays once at its own speed and keeps its last
-// frame. The game lets the video run only as far as its loader has reported steps and makes the
-// loader wait for the frames, so its video always plays to the end. NeoTS2 leaves the wait out so a
-// load is never slowed down. The video waits before its closing part until the load ends, and a load
-// that ends first skips ahead to it. Then the closing part plays.
+// The game's loading screen: a Reia video from the UI images' group, centred on a dark blue screen,
+// an icon tile over its middle, and a small line of text over a larger one. The game builds it in
+// code, not from a UI script. A screen taller than 600 pixels gets all of it scaled up until the
+// video's picture fills its height, and a screen wider than the picture shows the video blurred and
+// darkened on either side. The video plays once at its own speed and keeps its last frame.
+// The game makes its loader wait for the video's frames, so the video always plays to the end.
+// NeoTS2 leaves that wait out so a load is never slowed down. Instead the video waits before its
+// closing part until the load ends, and a load that ends first skips ahead to it.
 class LoadingScreen {
 public:
     struct Content {

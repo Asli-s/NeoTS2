@@ -1839,8 +1839,8 @@ void aMadeSimsNameTextHoldsEveryLanguage() {
     CHECK(names->entries[3].language == 2 && names->entries[3].value == "Britta" && names->entries[5].value == "Scheuer");
 }
 
-// An edited bio replaces line 1 of the US English names only, as Don Lothario's file shows after a
-// save in the game: the names and the other languages stay.
+// An edited bio replaces line 1 of the US English names only, as the game's save does. The names
+// and the other languages stay.
 void anEditedBioReplacesTheUsEnglishLine() {
     std::vector<std::uint8_t> definition(64 + 2 * 0x6C, 0);
     definition[64 + 2 * 0x29] = 0xD0;

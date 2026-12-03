@@ -55,7 +55,7 @@ public:
     // The mouse is at (x, y): the popup hides once it leaves the thumbnails.
     void mouseAt(int x, int y);
     // Moves the popup's fade on. Call it every frame.
-    void tick() { popupFade_.tick(); }
+    void tick();
 
 private:
     struct Thumbnail {
@@ -78,6 +78,7 @@ private:
     void clearSelection();
     void fillPopup(const Person& p);
     int tileArea() const;
+    std::optional<std::array<int, 2>> shownTileArea() const;  // its screen place while it shows
 
     ts2::ui::Screen* screen_ = nullptr;
     int content_ = -1;

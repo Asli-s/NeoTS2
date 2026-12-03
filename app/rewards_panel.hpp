@@ -54,7 +54,6 @@ public:
         std::uint32_t guid = 0;
     };
     std::optional<Picked> takePicked() { return std::exchange(picked_, std::nullopt); }
-    // Whether the inventory tab is the one shown.
     bool inventoryTab() const { return tab_ == kInventory; }
     // The wants panel is open: the backgrounds are the wider ones.
     void setMaximized(bool maximized);

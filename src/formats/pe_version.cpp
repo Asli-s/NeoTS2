@@ -71,7 +71,7 @@ std::optional<std::array<std::uint16_t, 4>> fileVersion(std::span<const std::uin
     if (!root) {
         return std::nullopt;
     }
-    // The first entry of a directory with id `id` (any for nothing), as an offset from the resource
+    // The first entry of a directory with id `id` (any entry when `id` is empty), as an offset from the resource
     // table's start with its high bit telling a subdirectory.
     const auto entry = [&](std::size_t directory, std::optional<std::uint32_t> id) -> std::optional<std::uint32_t> {
         const std::uint32_t count = std::uint32_t{r.u16(directory + 12)} + r.u16(directory + 14);

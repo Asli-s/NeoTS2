@@ -339,7 +339,6 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
     for (const PackTemplate& t : in.templates) {
         const dbpf::PackageImage tmpl = dbpf::readImage(readFile(t.folder / (t.id + "_Neighborhood.package")));
 
-        // The sub-neighborhood, its lots under their new ids.
         SubNeighborhoodPlace place;
         place.mainId = mainId;
         place.number = firstFree(hoodNumbers, 1, kMostHoodNumbers);
@@ -352,7 +351,11 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
         for (const std::size_t at : tmpl.dataOrder) {
             const dbpf::StoredResource& r = tmpl.resources.at(at);
             if (r.key.type == nhood::kLotDescriptionType) {
-                templateLots.push_back(static_cast<std::int32_t>(nhood::parseLotDescription(bodyOf(r)).id));
+                const std::uint32_t id = nhood::parseLotDescription(bodyOf(r)).id;
+                if (id >= kMostLotIds || std::find(templateLots.begin(), templateLots.end(), static_cast<std::int32_t>(id)) != templateLots.end()) {
+                    throw std::runtime_error("a template's lot descriptions are broken");
+                }
+                templateLots.push_back(static_cast<std::int32_t>(id));
             }
         }
         for (const std::int32_t from : templateLots) {
@@ -484,7 +487,6 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
             }
         }
 
-        // Character files, in copy order.
         for (const auto& [copy, id] : byNewId) {
             const sdsc::SimDescription& d = *copy->sim;
             TemplateSimCopy c;

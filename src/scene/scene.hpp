@@ -834,7 +834,8 @@ void makeBlockLevels(Scene& scene);
 void makeBlockLevels(Image& image);
 
 // Frees the decoded pixels of the images from `first` up to `end` that the GPU draws from their
-// DXT levels, once they are uploaded. The levels stay, for the bounce light. Returns the bytes freed.
+// DXT levels. Call it only once they are uploaded. The levels stay, for the bounce light. Returns
+// the bytes freed.
 std::size_t dropPixelsDrawnFromBlocks(Scene& scene, std::size_t first = 0, std::size_t end = static_cast<std::size_t>(-1));
 
 } // namespace ts2::scene

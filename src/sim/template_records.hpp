@@ -8,6 +8,9 @@
 
 namespace ts2::sim {
 
+// Whether the game has the object a token names (by GUID).
+using ObjectExists = std::function<bool(std::uint32_t)>;
+
 // Merges what else one template brings into `hood`, the neighborhood package, after its households
 // and Sims (see mergeTemplateHouseholds and mergeTemplateSims), as the game does:
 // - The neighborhood record is written at its newest version. Each template household and Sim the
@@ -19,9 +22,6 @@ namespace ts2::sim {
 // - The family ties gain the copied Sims' ties, with the ids mapped, in neighbor id order.
 // - The DNA index gains the copied Sims, and the counter new neighbor ids start from moves past them.
 // Throws std::runtime_error for a record that can't be read.
-// Whether the game has the object a token names (by GUID).
-using ObjectExists = std::function<bool(std::uint32_t)>;
-
 void mergeTemplateRecords(dbpf::PackageImage& hood, const dbpf::PackageImage& tmpl, const TemplateSims& sims, const ObjectExists& objectExists);
 
 } // namespace ts2::sim

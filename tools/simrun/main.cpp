@@ -3467,7 +3467,11 @@ int checkTemplateCharacters(const char* hoodPath, const char* listPath, const ch
         const auto groupOf = [&](const std::filesystem::path& file) -> std::optional<std::uint32_t> {
             std::string tail = file.generic_string();
             std::transform(tail.begin(), tail.end(), tail.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            tail = tail.substr(tail.find("/res/"));
+            const std::size_t res = tail.find("/res/");
+            if (res == std::string::npos) {
+                return std::nullopt;
+            }
+            tail = tail.substr(res);
             for (const auto& [key, group] : cache.groups) {
                 if (key.size() >= tail.size() && key.compare(key.size() - tail.size(), tail.size(), tail) == 0) {
                     return group;
@@ -3686,15 +3690,13 @@ int checkFirstLoad(ResourceIndex& index, const char* installPath, const char* ho
 // template neighbor id and the id the game gave its copy, separated by tabs, the templates in pack
 // order. A line "household", a template package, a template household id and its new id 7 gives the
 // order the game made that template's households in, which templateHouseholdOrder must give too. A
-// line "wardrobe", a template package, a
-// template household id and an instance gives that household's first wardrobe entry the game's
-// instance. Wardrobe entries that differ only in their sortindex are counted apart and pass. A line
-// "lot", a template package, a template lot file, its lot id, its new id and the group the game gave
-// the new file makes that lot's copy and compares it with the file the game wrote next to the
-// neighborhood, in its Lots folder (our copy goes to `dumpFolder` when it differs). The
-// copies' GUIDs are the game's. A template
-// Sim whose GUID the neighborhood already has keeps that Sim's id. With `dumpFolder`, both sides of
-// each record that differs are written there.
+// line "wardrobe", a template package, a template household id and an instance gives that
+// household's first wardrobe entry the game's instance. Wardrobe entries that differ only in their
+// sortindex are counted apart and pass. A line "lot", a template package, a template lot file, its
+// lot id, its new id and the group the game gave the new file makes that lot's copy and compares it
+// with the file the game wrote in the neighborhood's Lots folder. The copies' GUIDs are the game's.
+// A template Sim whose GUID the neighborhood already has keeps that Sim's id. With `dumpFolder`,
+// both sides of each record that differs and our copy of each lot that differs are written there.
 int checkTemplateSims(ResourceIndex& index, const char* beforePath, const char* afterPath, const char* listPath, const char* dumpFolder) {
     ts2::sim::IndexCodeSource code(index);
     const auto readFile = [](const std::filesystem::path& path) {

@@ -13,7 +13,7 @@ namespace ts2::audio {
 // std::runtime_error on bad data.
 Pcm decodeMp3(std::span<const std::uint8_t> data);
 
-// The same, but an MP3 longer than a few seconds is kept as its file, to decode as it plays.
+// The same, but an MP3 that decodes to more than 4 MB (a song) is kept as its file, to decode as it plays.
 Pcm openMp3(std::vector<std::uint8_t> data);
 
 // Reads a kept MP3's samples in order. Decoding in pieces gives the same samples as decoding whole.

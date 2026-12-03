@@ -185,7 +185,8 @@ std::vector<std::uint8_t> copyTemplateLot(std::span<const std::uint8_t> tmpl, st
     const std::uint32_t holeCount = u32(tmpl, kHoleCountAt), holesAt = u32(tmpl, 0x34), holesSize = u32(tmpl, 0x38);
     const auto inside = [&](std::uint64_t at, std::uint64_t size) { return at + size <= tmpl.size(); };
     if (std::uint64_t{count} * entrySize > kMostListBytes || std::uint64_t{holeCount} * 8 > kMostListBytes ||
-        !inside(indexAt, std::uint64_t{count} * entrySize) || (holeCount != 0 && !inside(holesAt, std::uint64_t{holeCount} * 8))) {
+        !inside(indexAt, std::uint64_t{count} * entrySize) || (holeCount != 0 && !inside(holesAt, std::uint64_t{holeCount} * 8)) ||
+        indexSize != count * entrySize || (holeCount != 0 && holesSize != holeCount * 8)) {
         fail("its index or hole list is broken");
     }
     std::vector<Entry> entries;
@@ -203,7 +204,12 @@ std::vector<std::uint8_t> copyTemplateLot(std::span<const std::uint8_t> tmpl, st
     }
     std::vector<Space> holes;
     for (std::uint32_t i = 0; i < holeCount; ++i) {
-        holes.push_back({u32(tmpl, holesAt + i * 8), u32(tmpl, holesAt + i * 8 + 4)});
+        const Space h{u32(tmpl, holesAt + i * 8), u32(tmpl, holesAt + i * 8 + 4)};
+        // A hole over the header or past the end would have the copy written there.
+        if (h.at < kHeaderSize || !inside(h.at, h.size)) {
+            fail("its hole list is broken");
+        }
+        holes.push_back(h);
     }
     const auto dir = std::find_if(entries.begin(), entries.end(), [](const Entry& e) { return e.key.type == types::kDirectory; });
     if (dir == entries.end()) {

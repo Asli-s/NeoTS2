@@ -208,13 +208,12 @@ std::optional<Record> readOlderRecord(std::span<const std::uint8_t> data) {
         for (std::int16_t& v : record.values) {
             v = r.i16();
         }
-        // Inventories of these versions have no version of their own and their tokens are as the
-        // record's version saves them.
+        // Inventories before version 0xBE have no version of their own, and are written back at it.
         const auto inventory = [&] {
-            Inventory inv;
-            inv.version = kInventoryVersion;
-            inv.counted = readTokens(r, version);
-            inv.singular = readTokens(r, version);
+            Inventory inv = readInventory(r, version);
+            if (version <= 0xBD) {
+                inv.version = kInventoryVersion;
+            }
             return inv;
         };
         const auto keyed = [&](std::vector<std::pair<std::int16_t, Inventory>>& out) {

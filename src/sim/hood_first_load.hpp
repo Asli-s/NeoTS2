@@ -20,7 +20,7 @@ struct PackTemplate {
     std::filesystem::path folder;
     std::string id;             // "P001"
     int gameNumber = 0;         // the game number of the pack whose files hold it, for Groups.cache keys
-    std::uint32_t type = 0;     // 4 a suburb (see lotrecords::NeighborhoodInfo)
+    std::uint32_t type = 0;     // 4 for a suburb (see lotrecords::NeighborhoodInfo)
     std::uint32_t pack = 0;     // the pack it comes with
     std::uint32_t flags = 0;    // info value 5, where 4 lets every neighborhood get it
 };

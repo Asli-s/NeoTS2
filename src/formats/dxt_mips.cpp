@@ -179,7 +179,8 @@ Pixels halve(std::span<const std::uint32_t> pixels, std::uint32_t width, std::ui
                 out[x] = taps(s[2 * x - 1], s[2 * x], s[2 * x + 1], s[2 * x + 2]);
             }
             const std::size_t last = 2 * static_cast<std::size_t>(w) - 2;
-            out[w - 1] = taps(s[last - 1], s[last], s[last + 1], s[last]);
+            // An odd row has no pixel after its last pair.
+            out[w - 1] = taps(s[last - 1], s[last], s[std::min<std::size_t>(last + 1, width - 1)], s[last]);
         }
     };
     std::array<std::vector<std::uint32_t>, 4> rows;

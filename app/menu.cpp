@@ -632,7 +632,7 @@ void Game::showPreview() {
 }
 
 void Game::playVideos() {
-    // Read again for a chooser opened over a neighborhood or lot, the page starts once its own are in.
+    // A chooser opened over a neighborhood or lot reads the videos again. Its page starts once its own are in.
     if (videosComing_) {
         for (int i = 0; i < kPerPage; ++i) {
             const std::size_t n = static_cast<std::size_t>(page_ * kPerPage + i);
@@ -1929,7 +1929,7 @@ std::string Game::saveLot() {
         std::optional<std::set<std::uint64_t>> takenMaterials;  // read once, when a face is saved
         auto bios = lotLife_->simulation().world().neighborBios();
         int biosSaved = 0;
-        // The file with the bio written in. A bio that can't be written is left out alone.
+        // The file with the bio written in. A bio that can't be written is left out with a warning.
         const auto withBio = [&](std::span<const std::uint8_t> file, const std::string& text) -> std::optional<std::vector<std::uint8_t>> {
             try {
                 std::vector<std::uint8_t> out = ts2::sim::rewriteBio(file, text);
@@ -1982,7 +1982,8 @@ std::string Game::saveLot() {
             }
             const std::vector<std::uint8_t> character = readFile(*path);
             if (character.empty()) {
-                return "a character file could not be read";
+                ts2::diag::warning("save: a Sim's bio is left out: its character file could not be read");
+                continue;
             }
             if (auto bytes = withBio(character, text)) {
                 writer.add(*path, std::move(*bytes), ts2::content::SaveTarget::Replace);
@@ -3736,6 +3737,7 @@ void Game::updateLot(std::uint64_t now) {
             const bool fromInventory = picked->from == app::RewardsPanel::From::Inventory;
             const auto made = fromInventory ? lotLife_->inventoryTake(lotLife_->selected(), picked->guid) : lotLife_->handCreate(picked->guid);
             if (made) {
+                rewardSim_ = lotLife_->selected();
                 buyHand_.takeOut(*lotLife_, *made, !fromInventory);
                 cursors_.show(app::Cursors::kHandHolding);
             }
