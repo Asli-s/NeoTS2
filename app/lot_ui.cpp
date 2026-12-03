@@ -2535,6 +2535,17 @@ void LotUi::showSeasons(LotLife& life) {
 }
 
 std::vector<RelationshipsPanel::Person> LotUi::panelRelationships(LotLife& life, std::int16_t sim) {
+    constexpr std::uint32_t kFuriousToken = 0xCF505AB0, kContactToken = 0x8FCD5705;
+    // A token's value 2 over value 1 for the neighbor in value 0 (the first such token), 0 without one.
+    const auto furious = life.inventoryTokenValues(sim, kFuriousToken), contacts = life.inventoryTokenValues(sim, kContactToken);
+    auto amount = [](const std::vector<std::vector<std::int16_t>>& tokens, std::int16_t neighbor) {
+        for (const auto& v : tokens) {
+            if (v.size() > 2 && v[0] == neighbor && v[1] != 0) {
+                return static_cast<float>(v[2]) / static_cast<float>(v[1]);
+            }
+        }
+        return 0.0f;
+    };
     std::vector<RelationshipsPanel::Person> out;
     for (const auto& r : life.relationships(sim)) {
         RelationshipsPanel::Person p;
@@ -2545,7 +2556,10 @@ std::vector<RelationshipsPanel::Person> LotUi::panelRelationships(LotLife& life,
         p.family = r.familyTie;
         p.household = r.household;
         p.pet = r.species != 0;
+        p.species = r.species;
         p.female = r.female;
+        p.enemy = amount(furious, r.neighbor);
+        p.contact = amount(contacts, r.neighbor);
         p.coins = r.coins;
         p.skip = r.skip;
         p.chemistry = chemistryLevel(r);
@@ -2653,6 +2667,100 @@ AspirationPopup::Content LotUi::aspirationPopupContent(LotLife& life, std::int16
 // them. Benefit points are person data 0xD9 less 0xDA. The secondary aspiration is value 0 of the
 // aspiration token, named from Live text table 0x91. For Grow Up the game shows Romance's
 // description.
+// The Influence Meter popup's texts. The level is person data 0xB0 kept to 0..4, named by Live text
+// table 0x9E (a male and a female line a level). Points are person data 0xB2. The friends still
+// needed are the global constants 0x143 entry for the next level, less the Sim's mutual friends,
+// kept at 0 or more, less the Sims that are contacts without being friends or best friends (the
+// Sim's contact tokens: value 0 the Sim, value 2 over value 1 above 0.001), again kept at 0 or more.
+// The Open for Business perk that also lowers it isn't read yet.
+// Counted from the Sim's contact tokens (value 0 the Sim, value 2 over value 1 above 0.001).
+int LotUi::contactsNotFriends(LotLife& life, std::int16_t sim) {
+    constexpr std::uint32_t kContactToken = 0x8FCD5705;
+    constexpr std::int16_t kFriend = 0x10, kBestFriend = 0x20;
+    const auto contacts = life.inventoryTokenValues(sim, kContactToken);
+    int count = 0;
+    for (const auto& r : life.relationships(sim)) {
+        if ((r.flags & (kFriend | kBestFriend)) != 0) {
+            continue;
+        }
+        const auto contact = std::find_if(contacts.begin(), contacts.end(),
+                                          [&](const auto& v) { return v.size() > 2 && v[0] == r.neighbor && v[1] != 0; });
+        if (contact != contacts.end() && static_cast<float>((*contact)[2]) / static_cast<float>((*contact)[1]) > 0.001f) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// The family friends a job's promotion counts. Those the Sim has are its family friends and its
+// contacts that aren't friends. The next level needs its career's constants 0x1003 entry, one more for
+// each Secret Network token saying so, and fewer for each token saying one less friend: one for a
+// token whose value 0 is 0 or 1, and one more (or, for value 0 being 2, only one) when values 1 and 2
+// name the Sim's career. It is never below 0.
+JobPanel::Friends LotUi::jobFriends(LotLife& life, std::int16_t sim) {
+    constexpr std::uint32_t kOneMoreFriend = 0x74BF3B69, kOneLessFriend = 0x53FEA775;
+    constexpr std::uint16_t kFriendsNeeded = 0x1003;
+    constexpr std::size_t kJobLevel = 0x39, kCareerLow = 0x59, kCareerHigh = 0x5A;
+    const auto data = life.personData(sim);
+    const auto value = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : 0; };
+    JobPanel::Friends friends;
+    friends.have = life.familyFriends(sim) + contactsNotFriends(life, sim);
+    const auto career = static_cast<std::uint32_t>(static_cast<std::uint16_t>(value(kCareerHigh))) << 16 | static_cast<std::uint16_t>(value(kCareerLow));
+    auto& code = life.simulation().code();
+    const auto* type = career != 0 ? code.objectType(career) : nullptr;
+    if (type == nullptr) {
+        return friends;
+    }
+    int bonus = -static_cast<int>(life.inventoryTokenValues(sim, kOneMoreFriend).size());
+    for (const auto& v : life.inventoryTokenValues(sim, kOneLessFriend)) {
+        const std::int16_t kind = v.size() > 0 ? v[0] : 0, low = v.size() > 1 ? v[1] : 0, high = v.size() > 2 ? v[2] : 0;
+        if (kind < 0 || kind > 2) {
+            continue;
+        }
+        if (kind <= 1) {
+            ++bonus;
+        }
+        if (low != 0 && high != 0 && low == value(kCareerLow) && high == value(kCareerHigh)) {
+            ++bonus;
+        }
+    }
+    const auto* needs = code.constants(type->group, kFriendsNeeded);
+    const auto next = static_cast<std::size_t>(value(kJobLevel) + 1);
+    const int table = needs != nullptr && next < needs->size() ? (*needs)[next] : 0;
+    friends.need = std::max(0, table - bonus);
+    return friends;
+}
+
+InfluencePopup::Content LotUi::influencePopupContent(LotLife& life, std::int16_t sim) {
+    constexpr std::uint32_t kLiveText = 0x7F96C284, kLevelNames = 0x9E, kValues = 0x9F;
+    constexpr std::uint32_t kLevelLine = 4, kPointsLine = 0xB, kFriendsPlural = 6, kFriendsSingular = 7, kTopLevel = 10;
+    constexpr std::uint32_t kInfluenceGroup = 0x7FD46CD0, kInfluenceTuning = 0x143;
+    constexpr std::size_t kGender = 0x41;
+    constexpr int kTop = 4;
+    auto text = [&](std::uint32_t table, std::uint32_t n) { return screen_.data().text(kLiveText, table << 16 | n); };
+    const auto data = life.personData(sim);
+    const auto value = [&](std::size_t index) -> std::int16_t { return index < data.size() ? data[index] : 0; };
+    InfluencePopup::Content content;
+    const std::string first = life.simName(sim).first;
+    content.levelLine = ts2::content::formatted(text(kValues, kLevelLine), {first});
+    const std::int16_t rawLevel = value(kInfluenceLevel);
+    const int level = std::clamp<int>(rawLevel, 0, kTop);
+    content.level = text(kLevelNames, static_cast<std::uint32_t>(level * 2 + 1 + (value(kGender) != 0 ? 1 : 0)));
+    content.points = ts2::content::formatted(text(kValues, kPointsLine), {ts2::content::groupedNumber(value(kInfluencePoints))});
+    if (rawLevel >= kTop) {
+        content.friends = ts2::content::formatted(text(kValues, kTopLevel), {first});
+        return content;
+    }
+    int needed = 0;
+    const auto* tuning = life.simulation().code().constants(kInfluenceGroup, kInfluenceTuning);
+    if (const auto next = static_cast<std::size_t>(std::max<int>(rawLevel, 0) + 1); tuning != nullptr && next < tuning->size()) {
+        needed = std::max(0, (*tuning)[next] - life.mutualFriends(sim));
+    }
+    needed = std::max(needed - contactsNotFriends(life, sim), 0);
+    content.friends = ts2::content::formatted(text(kValues, needed < 2 ? kFriendsSingular : kFriendsPlural), {first, std::to_string(needed)});
+    return content;
+}
+
 LtaPopup::Content LotUi::ltaPopupContent(LotLife& life, std::int16_t sim) {
     constexpr std::uint32_t kLtaText = 0x2C1, kPopupText = 0xBB41;
     constexpr std::uint32_t kLiveText = 0x7F96C284, kAspirationText = 0x91;
@@ -2831,6 +2939,7 @@ void LotUi::showLife(LotLife& life) {
     // The Aspiration Meter popup moves on under a pet's panel too, which hides it.
     panel_.updatePopups([&] { return aspirationPopupContent(life, sim); });
     panel_.updateLtaPopup([&] { return ltaPopupContent(life, sim); });
+    panel_.updateInfluencePopup([&] { return influencePopupContent(life, sim); });
     panel_.tickPopups();
     petPanel_.tick();
     if (petShown_) {
@@ -2909,10 +3018,23 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     constexpr std::size_t kTemperature = 0x14;
     const auto* thresholds = life.simulation().code().constants(kGlobalGroup, kTemperatureThresholds);
     panel_.setTemperature(person(kTemperature), thresholds ? std::span<const std::int16_t>(*thresholds) : std::span<const std::int16_t>{});
-    // The Secret Lot token is only read while Simology is open, as it is copied out of the inventory.
-    const auto secretLots = panel_.sub() == LivePanel::Sub::Simology ? life.inventoryValues(sim, kSecretLotToken) : std::vector<std::int16_t>{};
-    panel_.setSimology(life.lifeStage(sim), life.personData(sim), secretLots);
-    panel_.setJob(life.personData(sim), life.simulation().globals(), life.simulation().code());
+    // The Secret Lot token, the name and the bio are only read while Simology is open, as they are
+    // copied. A bio edited in Simology is kept for its Sim.
+    const bool simology = panel_.sub() == LivePanel::Sub::Simology;
+    const auto secretLots = simology ? life.inventoryValues(sim, kSecretLotToken) : std::vector<std::int16_t>{};
+    if (auto edit = panel_.takeBioEdit()) {
+        life.simulation().world().setNeighborBio(edit->first, std::move(edit->second));
+    }
+    PersonalityPage::Sim shown;
+    if (simology) {
+        auto& world = life.simulation().world();
+        const auto* object = world.find(sim);
+        shown.neighbor = object != nullptr ? world.neighborIdOf(*object) : 0;
+        shown.firstName = life.simName(sim).first;
+        shown.bio = life.bio(sim);
+    }
+    panel_.setSimology(life.lifeStage(sim), life.personData(sim), secretLots, shown);
+    panel_.setJob(life.personData(sim), life.simulation().globals(), life.simulation().code(), jobFriends(life, sim));
     if (panel_.sub() == LivePanel::Sub::Job) {
         int badges = 0;
         for (const std::uint32_t token : kBadgeTokens) {
@@ -3002,6 +3124,7 @@ void LotUi::mouseButton(int x, int y, bool down, LotLife& life) {
     }
     buyPanel_.grid().mouseButton(x, y, down);
     buildPanel_.grid().mouseButton(x, y, down);
+    panel_.mouseButton(x, y, down);
     const auto at = queue_.itemAt(x, y);
     if (down) {
         queuePressed_ = at;

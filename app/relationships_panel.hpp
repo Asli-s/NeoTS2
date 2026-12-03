@@ -1,6 +1,8 @@
 #pragma once
 
 #include "formats/tga.hpp"
+#include "popup_fade.hpp"
+#include "popup_layout.hpp"
 #include "ui/screen.hpp"
 
 #include <array>
@@ -13,7 +15,8 @@ namespace app {
 
 // The live panel's relationships: a page of thumbnails of the Sims the selected Sim knows (six in a
 // row, or two rows when expanded), each with its daily and lifetime meters and icons, picked by a
-// filter (household, family, friends, chemistry or all) and turned a page at a time.
+// filter (household, family, friends, chemistry or all) and turned a page at a time. A click on a
+// thumbnail highlights it and shows its relationship popup over the thumbnails.
 class RelationshipsPanel {
 public:
     // A Sim the selected Sim knows, as the panel's list holds it.
@@ -23,13 +26,16 @@ public:
         std::int16_t flags = 0;          // relationship value 1 (bit 15: listed)
         int chemistry = 0;               // 1..7
         int chemistryKey = 0;            // the chemistry filter's order (highest first)
-        float enemy = 0, contact = 0;    // how far along the enemy or contact overlays are
+        // The selected Sim's Furious and Contact tokens for this Sim (value 2 over value 1): the enemy
+        // and contact overlays, and the popup's "Furious" and contact lines.
+        float enemy = 0, contact = 0;
         bool family = false, household = false, pet = false, female = false;
+        std::int16_t species = 0;        // the Sim's person data 0xBA, 0 a person
         bool coins = false;              // the gold coins icon (what sets it is not read)
         bool skip = false;               // never listed
         int sortGroup = 0;               // listed first when lower (before lifetime)
         std::string sortName, sortName2;  // then by these
-        std::string name;                 // the portrait's tip, the first name and surname
+        std::string name;                 // the portrait's tip and the popup's title, first name and surname
         const ts2::tga::Pixels* picture = nullptr;
 
         bool operator==(const Person&) const = default;
@@ -46,6 +52,10 @@ public:
 
     // Shows the selected Sim's list. `species` is the selected Sim's (person data 0xBA, 0 a person).
     void show(std::vector<Person> people, std::int16_t species);
+    // The mouse is at (x, y): the popup hides once it leaves the thumbnails.
+    void mouseAt(int x, int y);
+    // Moves the popup's fade on. Call it every frame.
+    void tick() { popupFade_.tick(); }
 
 private:
     struct Thumbnail {
@@ -62,6 +72,12 @@ private:
     void showMeter(int fill, int value, int& shownRow, const ts2::tga::Pixels& fillPicture);
     void showFrame(int window, const ts2::tga::Pixels& strip, int frame, int frameWidth);
     void layout();
+    // Picks the Sim of neighbor id `neighbor`: its thumbnail highlighted and its popup shown. A Sim
+    // not listed lets go of the pick and hides the popup.
+    void select(std::int16_t neighbor);
+    void clearSelection();
+    void fillPopup(const Person& p);
+    int tileArea() const;
 
     ts2::ui::Screen* screen_ = nullptr;
     int content_ = -1;
@@ -73,6 +89,11 @@ private:
     std::vector<Thumbnail> collapsed_, expandedThumbs_;
     ts2::tga::Pixels gradient_, dailyFill_, lifetimeFill_, icons_, enemies_, contacts_;
     ts2::tga::Pixels portraitShape_;  // the shape portraits are cut to
+    std::int16_t selected_ = 0;       // the picked Sim's neighbor id, 0 for none
+    int popup_ = -1;                  // the relationship popup (UI script 0x4906502B)
+    int popupLeastHeight_ = 0;        // the script's height, the least it is shown at
+    PopupMeasures popupMeasures_;
+    PopupFade popupFade_;
 };
 
 } // namespace app

@@ -70,6 +70,12 @@ void DescriptionBox::attach(ts2::ui::Screen& screen, int box, std::size_t maxCha
     scroll_.attach(screen, bar, kImages, kTrackImage, kThumbImage);
 }
 
+void DescriptionBox::replaceText(ts2::ui::Screen& screen, const std::string& text) {
+    text_ = text;
+    caret_ = anchor_ = text_.size();
+    show(screen);
+}
+
 void DescriptionBox::setText(ts2::ui::Screen& screen, const std::string& text) {
     text_ = text;
     caret_ = anchor_ = text_.size();

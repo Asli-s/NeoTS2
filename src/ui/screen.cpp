@@ -14,6 +14,17 @@ namespace ts2::ui {
 
 namespace {
 
+// Whether a script window sets its property 0x030092AC (a wparam of that id) to true.
+bool captionShownAsTip(const ts2::ui::Window& source) {
+    for (const auto& [name, value] : source.attributes) {
+        if (name == "wparam" && value.size() > 10 && (value.rfind("0x030092ac,", 0) == 0 || value.rfind("0x030092AC,", 0) == 0)) {
+            const auto comma = value.rfind(',');
+            return comma != std::string::npos && value.substr(comma + 1) != "0" && value.substr(comma + 1) != "false";
+        }
+    }
+    return false;
+}
+
 // The sound a button's script names for a press (btnclicksnd), its track id, 0 for none.
 std::uint32_t clickSoundOf(const ui::Window& source) {
     const auto key = source.list("btnclicksnd");
@@ -241,7 +252,8 @@ int Screen::add(const ui::Window& source, int parent) {
     if (rect.size() == 4) {
         w.imageRect = {static_cast<int>(rect[0]), static_cast<int>(rect[1]), static_cast<int>(rect[2]), static_cast<int>(rect[3])};
     }
-    w.edge = source.flag("edgeimage");
+    // A generic window's picture drawn by its blttype "edge" is stretched around its border too.
+    w.edge = source.flag("edgeimage") || source.get("blttype") == "edge";
     const auto style = source.text("style");
     w.toggle = style == "toggle";
     w.checkBox = style == "checkbox" || style == "radiobtn" || style == "radiocheck";
@@ -294,6 +306,12 @@ int Screen::add(const ui::Window& source, int parent) {
                                                     : source.text("tiptext");
     }
     w.tipTimeout = source.get("tipstimeout") != "no";
+    // A window whose script sets its property 0x030092AC shows its caption as a tip, as the game's.
+    // Only a caption from a text table is taken here. A caption written in the script itself is a
+    // placeholder that a panel fills in (or a window's name), which the panel sets as the tip itself.
+    if (w.tip.empty() && res.size() == 2 && res[0] != 0 && captionShownAsTip(source)) {
+        w.tip = w.text;
+    }
 
     int index = static_cast<int>(windows_.size());
     if (!freeWindows_.empty()) {
@@ -385,6 +403,7 @@ void Screen::layoutText(int index) {
         // A broken font's negative spacing could step lines upward. One pixel is the least.
         w.lineStep = std::max(1, game->height + style.lineSpacing);
         w.firstBaseline = style.lineSpacing + game->ascent;
+        w.fontHeight = game->height;
     }
     for (std::size_t i = 0; i < drawn.size(); ++i) {
         const auto& d = drawn[i].pixels;
@@ -1314,8 +1333,16 @@ int Screen::loadTipPopup(const TipText& tip) {
         }
         setVisible(extra, true);
     }
-    if ((tip.picture1 != 0 && find(popup, kPicture1) >= 0) || (tip.picture2 != 0 && find(popup, kPicture2) >= 0)) {
-        diag::warnOnce("tips: a tip popup's pictures aren't shown yet");
+    // Each picture the tip names (a UI picture) becomes its window's image.
+    constexpr std::uint32_t kUiPictures = 0x499DB772;
+    for (const auto& [id, instance] : {std::pair{kPicture1, tip.picture1}, std::pair{kPicture2, tip.picture2}}) {
+        const int window = find(popup, id);
+        if (window < 0 || instance == 0) {
+            continue;
+        }
+        if (auto picture = data_.image(kUiPictures, instance)) {
+            setImage(window, std::move(*picture));
+        }
     }
     // The marker window's text names a window and the popup moves so the marker lands on it.
     if (const int marker = find(popup, kMarker); marker >= 0) {
@@ -1819,12 +1846,14 @@ void Screen::clip(std::vector<Quad>& quads, std::size_t start, float x0, float y
 void Screen::emitLines(const Window& w, float x0, float y0, std::vector<Quad>& out) const {
     const auto& t = textures_[static_cast<std::size_t>(w.textImage)];
     const int lines = static_cast<int>(w.lineWidths.size());
-    const int textHeight = lines * w.lineStep;
+    // The game centres or bottom-aligns wrapped text by its lines' steps, and text that isn't
+    // wrapped by the font's height alone, without the line spacing.
+    const int textHeight = w.wrapped ? lines * w.lineStep : w.fontHeight;
     const int left = w.gutters[0], right = w.w - w.gutters[2];
     int top = w.gutters[1], bottom = w.h - w.gutters[3];
     if (w.vAlign != VAlign::Top) {
         top = w.vAlign == VAlign::Middle ? (w.h - textHeight) / 2 : w.h - w.gutters[3] - textHeight;
-        bottom = top + textHeight;
+        bottom = top + lines * w.lineStep;
     }
     const float tw = static_cast<float>(t.width), th = static_cast<float>(t.height);
     const float x1 = x0 + static_cast<float>(w.w), y1 = y0 + static_cast<float>(w.h);

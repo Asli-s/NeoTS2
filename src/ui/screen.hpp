@@ -262,9 +262,10 @@ private:
         // A text window in a Type 1 font: each line's width without trailing spaces (empty for
         // other text), the height of a line's band in the text image, and, for it and a button
         // caption in a Type 1 font, the step between lines and the first baseline's distance below
-        // the top of the text, all as the game measures them.
+        // the top of the text, all as the game measures them. `fontHeight` is the font's line
+        // height without its spacing.
         std::vector<int> lineWidths;
-        int band = 0, lineStep = 0, firstBaseline = 0;
+        int band = 0, lineStep = 0, firstBaseline = 0, fontHeight = 0;
         ButtonState state = ButtonState::Normal;
         bool checked = false;
         // A text box: its selection in bytes, its caret's byte, and their colours (highlightcolor,

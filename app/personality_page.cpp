@@ -28,8 +28,14 @@ constexpr std::uint32_t kFitnessBar = 0x1008, kFitnessPicture = 0xAB204015;
 constexpr std::size_t kFitness = 0x52, kBody = 0x51;
 constexpr std::uint32_t kTopIcon = 0x1009, kMiddleIcon = 0x100A, kBottomIcon = 0x100B;
 
-// The zodiac sign (person data 0x46) and its pictures, Aries first.
-constexpr std::uint32_t kZodiacWindow = 0x1006;
+// The zodiac sign (person data 0x46) and its pictures, Aries first. The button over the picture
+// takes the sign's entry of Live text table 0x90 as its tip (name, description, picture and popup).
+constexpr std::uint32_t kZodiacWindow = 0x1006, kZodiacButton = 0x1007;
+// The buttons that open the bio and reputation popups, the reputation (person data 0xE4) and the
+// species (person data 0xBA, 0 for a Sim).
+constexpr std::uint32_t kBioButton = 0x100D, kReputationButton = 0x100E;
+constexpr std::size_t kReputation = 0xE4, kSpecies = 0xBA;
+constexpr std::uint32_t kLiveText = 0x7F96C284, kZodiacTips = 0x90;
 constexpr std::size_t kZodiac = 0x46;
 constexpr std::uint32_t kZodiacPictures[] = {0xAB202525, 0xAB202505, 0xAB202515, 0xAB202540, 0xAB202530, 0xAB202535,
                                              0xAB202520, 0xAB202545, 0xAB202510, 0xAB202550, 0xAB202555, 0xAB202500};
@@ -59,12 +65,32 @@ void PersonalityPage::attach(ts2::ui::Screen& screen, int page) {
         born_[i] = MeterBar(screen, child(screen, child(screen, window, kBornLine), kFill), kBornPicture, false);
     }
     fitness_ = MeterBar(screen, child(screen, screen.find(page, kFitnessBar), kFill), kFitnessPicture, true);
+    reputation_.attach(screen, page);
+    bio_.attach(screen, page);
 }
 
-void PersonalityPage::show(std::span<const std::int16_t> personData) {
+bool PersonalityPage::clicked(int window) {
+    if (screen_ == nullptr || screen_->parent(window) != page_) {
+        return false;
+    }
+    if (screen_->id(window) == kReputationButton) {
+        reputation_.show(reputationValue_, sim_.firstName);
+        return true;
+    }
+    if (screen_->id(window) == kBioButton) {
+        bio_.show({sim_.neighbor, sim_.firstName, sim_.bio, species_ != 0});
+        return true;
+    }
+    return false;
+}
+
+void PersonalityPage::show(std::span<const std::int16_t> personData, const Sim& sim) {
     if (screen_ == nullptr) {
         return;
     }
+    sim_ = sim;
+    reputationValue_ = at(personData, kReputation);
+    species_ = at(personData, kSpecies);
     for (std::size_t i = 0; i < traits_.size(); ++i) {
         traits_[i].show(at(personData, kTraits[i].value), kTraitSteps);
         born_[i].show(at(personData, kTraits[i].born), kTraitSteps);
@@ -86,6 +112,7 @@ void PersonalityPage::show(std::span<const std::int16_t> personData) {
         if (auto picture = screen_->data().image(kImages, kZodiacPictures[sign - 1])) {
             screen_->setImage(window, std::move(*picture));
         }
+        screen_->setTip(screen_->find(page_, kZodiacButton), screen_->data().text(kLiveText, kZodiacTips << 16 | static_cast<std::uint32_t>(sign)));
         zodiac_ = sign;
     }
 }

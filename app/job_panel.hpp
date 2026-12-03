@@ -30,7 +30,12 @@ public:
 
     // Shows a Sim from its person data, the Sim globals (the day of the week) and the game's objects
     // (career and school tables and strings).
-    void show(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code);
+    // The family friends a job's promotion counts: those the Sim has and those the next level needs.
+    struct Friends {
+        int have = 0, need = 0;
+    };
+    void show(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
+              const Friends& friends);
 
     // Shows the talent badges page for a Sim with `badges` badges. The badges' own icons are not
     // shown yet.
@@ -43,6 +48,8 @@ private:
         const ts2::sim::ObjectType* type = nullptr;
         int value(std::uint16_t table, std::size_t index) const;
         std::string text(std::uint16_t table, std::size_t index) const;
+        // The object's catalog name (its catalog strings' first entry).
+        std::string name() const;
     };
 
     void showSkillsPage(bool skills);

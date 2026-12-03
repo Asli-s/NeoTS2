@@ -269,6 +269,26 @@ LotLife::SimName LotLife::simName(std::int16_t sim) {
     return name;
 }
 
+std::string LotLife::bio(std::int16_t sim) {
+    constexpr std::uint16_t kBioLine = 1;
+    auto& world = sim_->world();
+    const auto* object = world.find(sim);
+    if (object == nullptr) {
+        return {};
+    }
+    const std::int16_t neighbor = world.neighborIdOf(*object);
+    if (auto edited = world.neighborBio(neighbor)) {
+        return *edited;
+    }
+    const auto* n = world.neighbor(neighbor);
+    const auto* type = sim_->code().objectType(n != nullptr ? n->guid : object->definition.guid());
+    if (type == nullptr) {
+        return {};
+    }
+    const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
+    return sim_->code().catalogString(type->group, set, kBioLine).value_or("");
+}
+
 std::string LotLife::objectName(std::uint32_t guid) {
     auto& code = sim_->code();
     const auto* type = code.objectType(guid);
@@ -429,6 +449,30 @@ std::vector<std::int16_t> LotLife::inventoryValues(std::int16_t sim, std::uint32
         }
     }
     return {};
+}
+
+std::int16_t LotLife::familyFriends(std::int16_t sim) {
+    constexpr std::size_t kFamily = 0x3D;
+    const auto data = personData(sim);
+    const auto family = static_cast<std::uint32_t>(static_cast<std::uint16_t>(kFamily < data.size() ? data[kFamily] : 0));
+    auto& world = sim_->world();
+    return world.hasFamily(family) ? world.familyFriends(family) : mutualFriends(sim);
+}
+
+std::vector<std::vector<std::int16_t>> LotLife::inventoryTokenValues(std::int16_t sim, std::uint32_t guid) {
+    std::vector<std::vector<std::int16_t>> out;
+    const auto* inventory = ownInventory(sim);
+    if (inventory == nullptr) {
+        return out;
+    }
+    for (const auto* list : {&inventory->singular, &inventory->counted}) {
+        for (const auto& token : *list) {
+            if (token->guid == guid) {
+                out.push_back(token->properties);
+            }
+        }
+    }
+    return out;
 }
 
 bool LotLife::hasCountedToken(std::int16_t sim, std::uint32_t guid) {

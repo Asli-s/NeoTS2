@@ -30,6 +30,8 @@ public:
     // Shows `text` from its first line, with no caret until the box is clicked.
     void setText(ts2::ui::Screen& screen, const std::string& text);
     const std::string& text() const { return text_; }
+    // Replaces the text and puts the caret after it, keeping the keyboard.
+    void replaceText(ts2::ui::Screen& screen, const std::string& text);
     bool focused() const { return focused_; }
     void unfocus(ts2::ui::Screen& screen);
 

@@ -30,9 +30,13 @@ public:
         endCapSubFade_.tick();
         moodPopup_.update();
         moodPopup_.tick();
+        relationships_.tick();
     }
     // The mouse is at (x, y) in screen pixels.
-    void mouseMoved(int x, int y) { moodPopup_.mouseAt(x, y); }
+    void mouseMoved(int x, int y) {
+        moodPopup_.mouseAt(x, y);
+        relationships_.mouseAt(x, y);
+    }
 
     // Handles a click on one of the panel's own buttons. Returns whether it was one.
     bool clicked(int window);

@@ -4337,6 +4337,44 @@ void Game::handleEvent(const pf::Event& e) {
             return;
         }
     }
+    // Simology's bio popup holds a text box with its scroll bar too, which keeps what is typed.
+    if (auto* bio = inLot_ && !quitBox_.isOpen() ? lotUi_.textBox() : nullptr) {
+        float mx = 0, my = 0;
+        pf::mousePosition(mx, my);
+        if (scriptedMouse_) {
+            mx = e.x;
+            my = e.y;
+        }
+        const auto [ux, uy] = toUi(mx, my);
+        const bool left = e.button == pf::MouseButton::Left;
+        if (e.type == pf::Event::Type::MouseDown && left) {
+            if (bio->mouseDown(screen_, ux, uy, ts2::platform::ticksNs() / 1'000'000, e.shift)) {
+                return;
+            }
+            bio->unfocus(screen_);
+        }
+        if (e.type == pf::Event::Type::MouseMotion) {
+            const bool held = bio->holdsMouse();
+            bio->mouseMove(screen_, ux, uy);
+            if (held) {
+                return;
+            }
+        }
+        if (e.type == pf::Event::Type::MouseUp && left) {
+            bio->mouseUp(screen_, ux, uy);
+        }
+        if (e.type == pf::Event::Type::MouseWheel && bio->wheel(screen_, ux, uy, static_cast<int>(std::lround(e.wheel * 120)))) {
+            return;
+        }
+        if (bio->focused() && (e.type == pf::Event::Type::Text || e.type == pf::Event::Type::KeyDown)) {
+            if (e.type == pf::Event::Type::Text) {
+                bio->type(screen_, e.text);
+            } else {
+                bio->key(screen_, e.key, e.shift, e.ctrl);
+            }
+            return;
+        }
+    }
     // The chooser's neighborhood names are text boxes too: one takes the mouse on it and the
     // keyboard once clicked. A changed name isn't kept, as what the game does with it is not known yet.
     if (menu_ >= 0 && screen_.visible(menu_) && !screen_.visible(preview_) && !quitBox_.isOpen()) {
@@ -4868,6 +4906,10 @@ void Game::clickPanels() {
 
 // A left click on the lot's panels at a point of the UI.
 void Game::leftClickPanel(int cx, int cy) {
+    // The press reaches the lot's interface before the click, as a real one does.
+    if (lotLife_) {
+        lotUi_.mouseButton(cx, cy, true, *lotLife_);
+    }
     screen_.mouse(cx, cy, true, 0);
     if (const auto clicked = screen_.mouse(cx, cy, false, 0)) {
         if (changeAppearance_.isOpen()) {
@@ -4885,7 +4927,6 @@ void Game::leftClickPanel(int cx, int cy) {
         }
     }
     if (lotLife_) {
-        lotUi_.mouseButton(cx, cy, true, *lotLife_);
         lotUi_.mouseButton(cx, cy, false, *lotLife_);
     }
 }

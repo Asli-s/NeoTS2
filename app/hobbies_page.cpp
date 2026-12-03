@@ -51,9 +51,44 @@ void HobbiesPage::attach(ts2::ui::Screen& screen, int page) {
         s.move(item.window, x0 + static_cast<int>(i % kColumns) * w, static_cast<int>(i / kColumns) * h);
         const int bar = s.find(item.window, kBar);
         item.bar = MeterBar(s, bar >= 0 ? s.find(bar, kFill) : -1, kFillPicture, false);
-        s.setText(s.find(item.window, kName), s.data().text(kLiveText, kNames << 16 | static_cast<std::uint32_t>(i + 1)));
+        // The name button shows no tip, the hobby's popup takes its place.
+        const int name = s.find(item.window, kName);
+        s.setText(name, s.data().text(kLiveText, kNames << 16 | static_cast<std::uint32_t>(i + 1)));
+        s.setTip(name, {});
         items_.push_back(std::move(item));
     }
+    popup_.attach(s, page);
+}
+
+void HobbiesPage::mouseAt(int x, int y) {
+    if (screen_ == nullptr) {
+        return;
+    }
+    auto& s = *screen_;
+    hovered_ = -1;
+    for (int w = s.mouseWindow(x, y); w >= 0 && hovered_ < 0; w = s.parent(w)) {
+        for (std::size_t i = 0; i < items_.size(); ++i) {
+            if (items_[i].window == w) {
+                hovered_ = static_cast<int>(i);
+            }
+        }
+    }
+    popup_.mouseAt(hovered_ >= 0 ? items_[static_cast<std::size_t>(hovered_)].window : -1, x, y);
+}
+
+void HobbiesPage::tickPopup() {
+    popup_.update([&] {
+        HobbyPopup::Content content;
+        if (hovered_ >= 0) {
+            const Item& item = items_[static_cast<std::size_t>(hovered_)];
+            content.hobby = hovered_;
+            content.enthusiasm = item.value;
+            content.member = item.secretLot > 0;
+        }
+        content.firstName = firstName_;
+        return content;
+    });
+    popup_.tick();
 }
 
 void HobbiesPage::setMaximized(bool maximized) {
@@ -65,10 +100,11 @@ void HobbiesPage::setMaximized(bool maximized) {
     screen_->setVisible(screen_->find(half, kMinimizedArt), !maximized);
 }
 
-void HobbiesPage::show(std::span<const std::int16_t> personData, std::span<const std::int16_t> secretLots) {
+void HobbiesPage::show(std::span<const std::int16_t> personData, std::span<const std::int16_t> secretLots, const std::string& firstName) {
     if (screen_ == nullptr) {
         return;
     }
+    firstName_ = firstName;
     auto& s = *screen_;
     for (std::size_t i = 0; i < items_.size(); ++i) {
         Item& item = items_[i];

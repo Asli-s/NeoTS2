@@ -49,6 +49,10 @@ constexpr std::uint32_t kMinimized[] = {0x8CB609AC, 0xD06E0E90, 0x306E0EF0};
 // A job's windows.
 constexpr std::uint32_t kJobTitle = 0x77E74B47, kSalary = 0x47E74B6D, kJobHours = 0x27E74B64, kVacation = 0xEC2CFCFD;
 constexpr std::uint32_t kJobIcon = 0x4C2D86DF;
+// The buttons over a job's and a school's pictures, whose tips name the career or the school.
+constexpr std::uint32_t kJobIconButton = 0xCCC728CD, kSchoolIconButton = 0x0DB4B9D7;
+// The family friends: those the Sim has, and how many more the next level needs.
+constexpr std::uint32_t kFriendsHave = 0x4C3CC65C, kFriendsNeed = 0x4C3CC65D;
 // The game's thumbnail service shows a career or school as picture 1 of its object's group (2 on the
 // teen's and elder's school and job buttons).
 constexpr std::uint32_t kPagePicture = 1, kButtonPicture = 2, kMaxPictureSide = 256;
@@ -81,6 +85,10 @@ constexpr std::uint16_t kPay = 0x1000, kStart = 0x1001, kHours = 0x1002, kWorkDa
 // Live text tables (1-based entries): job texts, vacation, school texts, college years.
 constexpr std::uint16_t kJobTexts = 0x89, kVacationText = 0x88, kSchoolTexts = 0x8B, kCollegeTexts = 0xC8;
 constexpr std::size_t kHoursText = 0x0C, kHoursTip = 0x0E, kSchoolHoursTip = 0x12;
+// The job title's tip (the title and its description, shown in a popup), the family friends' texts and
+// the performance bar's tips for a job and for school.
+constexpr std::size_t kTitleTip = 0x13, kFriendsHaveText = 0x14, kFriendsNeedText = 0x15, kJobPerformanceTip = 0x16,
+                      kSchoolPerformanceTip = 3;
 
 std::int16_t at(std::span<const std::int16_t> data, std::size_t index) { return index < data.size() ? data[index] : 0; }
 
@@ -99,6 +107,14 @@ std::string JobPanel::ObjectData::text(std::uint16_t table, std::size_t index) c
     return type ? code->string(type->group, table, index).value_or("") : "";
 }
 
+std::string JobPanel::ObjectData::name() const {
+    if (!type) {
+        return {};
+    }
+    const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
+    return code->catalogString(type->group, set, 0).value_or("");
+}
+
 void JobPanel::attach(ts2::ui::Screen& screen, int content) {
     screen_ = &screen;
     content_ = content;
@@ -114,7 +130,6 @@ void JobPanel::attach(ts2::ui::Screen& screen, int content) {
     picture_ = screen.data().image(kImages, kSkillPicture).value_or(ts2::tga::Pixels{});
     performanceFill_ = screen.data().image(kImages, kPerformancePicture).value_or(ts2::tga::Pixels{});
     performanceGradient_ = screen.data().image(kImages, kPerformanceGradient).value_or(ts2::tga::Pixels{});
-    // The family friends a promotion needs are not worked out yet.
     screen.setVisible(screen.find(content, kFriends), false);
     showSkillsPage(true);
     for (const std::uint32_t page : {kCollegePage, kGraduatePage}) {
@@ -182,7 +197,8 @@ void JobPanel::setExpanded(bool expanded) {
     }
 }
 
-void JobPanel::show(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code) {
+void JobPanel::show(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
+                    const Friends& friends) {
     if (screen_ == nullptr) {
         return;
     }
@@ -277,6 +293,25 @@ void JobPanel::show(std::span<const std::int16_t> personData, std::span<const st
     s.setVisible(s.find(content_, kPerformance), performance.has_value());
     if (performance) {
         showPerformance(performance->value, performance->min, performance->max);
+        // A job's bar runs from -100 and school's from 0, and each has its own tip.
+        s.setTip(s.find(content_, kPerformance),
+                 performance->min < 0 ? liveText(kJobTexts, kJobPerformanceTip) : liveText(kSchoolTexts, kSchoolPerformanceTip));
+    }
+    // A job shows the family friends while there is a level above: those the Sim has, and in brackets
+    // how many more the next level needs.
+    const bool friendsShown = markerCareer != nullptr && at(personData, kJobLevel) < markerCareer->value(kLevels, 0);
+    s.setVisible(s.find(content_, kFriends), friendsShown);
+    if (friendsShown) {
+        const int holder = s.find(content_, kFriends);
+        auto text = [&](std::uint32_t id, const std::string& value) {
+            const int w = s.find(holder, id);
+            if (w >= 0 && s.text(w) != value) {
+                s.setText(w, value);
+            }
+        };
+        text(kFriendsHave, ts2::content::formatted(liveText(kJobTexts, kFriendsHaveText), {std::to_string(friends.have)}));
+        text(kFriendsNeed, ts2::content::formatted(liveText(kJobTexts, kFriendsNeedText),
+                                                   {std::to_string(friends.need > friends.have ? friends.need - friends.have : 0)}));
     }
     // The game leaves the skills as they were for babies and animals.
     if (person && stage >= kToddler) {
@@ -326,7 +361,11 @@ void JobPanel::showJob(int page, std::span<const std::int16_t> personData, std::
     showIcon(screen_->find(page, kJobIcon), career, kPagePicture);
     // Titles come in pairs (title, description) a level, women's after all the men's.
     const bool female = at(personData, kGender) == 1;
-    setText(page, kJobTitle, career.text(0x93, static_cast<std::size_t>(std::max(0, 2 * level - 1 + (female ? 2 * levels : 0)))));
+    const auto titleLine = static_cast<std::size_t>(std::max(0, 2 * level - 1 + (female ? 2 * levels : 0)));
+    const std::string title = career.text(0x93, titleLine);
+    setText(page, kJobTitle, title);
+    screen_->setTip(screen_->find(page, kJobTitle), ts2::content::formatted(liveText(kJobTexts, kTitleTip), {title, career.text(0x93, titleLine + 1)}));
+    screen_->setTip(screen_->find(page, kJobIconButton), career.name());
     const int start = career.value(kStart, static_cast<std::size_t>(level));
     const int hours = career.value(kHours, static_cast<std::size_t>(level));
     const bool ownBusiness = at(personData, kOwnBusiness) != 0;
@@ -349,6 +388,7 @@ void JobPanel::showSchool(int page, std::span<const std::int16_t> personData, st
     const std::size_t entry = at(personData, kLifeStage) >= kTeen ? 1 : 0;
     setText(page, kSchoolName, school.text(0x93, 0));
     showIcon(screen_->find(page, kSchoolIcon), school, kPagePicture);
+    screen_->setTip(screen_->find(page, kSchoolIconButton), school.name());
     // Grades 1..13 are F up to A+ (entries 0x12 down to 6). Grade 0 counts as 1.
     const int grade = at(personData, kGradePoints);
     const std::size_t gradeText = grade <= 1 ? 0x12 : grade >= 13 ? 6 : static_cast<std::size_t>(0x13 - grade);

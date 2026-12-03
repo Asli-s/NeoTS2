@@ -146,6 +146,9 @@ public:
         std::int16_t title = 0;
     };
     SimName simName(std::int16_t sim);
+    // A Sim's bio: as edited in Simology while playing, else its character file's (its catalog
+    // strings' second entry). Empty for none.
+    std::string bio(std::int16_t sim);
     // Changes whenever a first name is given while playing (see World::namesVersion).
     std::uint32_t namesVersion() const { return sim_->world().namesVersion(); }
     // An object's catalog name (its catalog strings' first line). Empty when unknown.
@@ -194,6 +197,13 @@ public:
     std::optional<std::int16_t> inventoryValue(std::int16_t sim, std::uint32_t guid);
     // All values of the token of `guid` in a Sim's own inventory. Empty when it has none.
     std::vector<std::int16_t> inventoryValues(std::int16_t sim, std::uint32_t guid);
+    // The values of every token of `guid` in a Sim's own inventory, in inventory order.
+    std::vector<std::vector<std::int16_t>> inventoryTokenValues(std::int16_t sim, std::uint32_t guid);
+    // A Sim's family friends as the job panel counts them: its family's, or its own mutual friends
+    // without a family.
+    std::int16_t familyFriends(std::int16_t sim);
+    // A Sim's mutual friends (neighbor data field 5).
+    std::int16_t mutualFriends(std::int16_t sim) { return sim_->world().mutualFriends(neighborId(sim)); }
     // Whether a Sim's own inventory has a counted token of `guid` (a career reward it has earned).
     bool hasCountedToken(std::int16_t sim, std::uint32_t guid);
     // A Sim's aspiration score (person data 0xA0). 0 for a Sim that is gone.

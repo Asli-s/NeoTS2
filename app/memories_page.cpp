@@ -1,6 +1,7 @@
 #include "memories_page.hpp"
 
 #include "content/ui_meters.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 
@@ -46,9 +47,11 @@ void MemoriesPage::attach(ts2::ui::Screen& screen, int page) {
     page_ = page;
     makeThumbnails(screen.find(screen.find(page, kCollapsed), kCollapsedArea), kCollapsedRows, collapsed_);
     makeThumbnails(screen.find(screen.find(page, kExpanded), kExpandedArea), kExpandedRows, expandedThumbs_);
-    // The scroll bar shows where the page is among several. Paging is by the buttons for now.
-    for (const std::uint32_t bar : kScrollBars) {
-        screen.setVisible(screen.find(page, bar), false);
+    // The scroll bars lie flat and use the script's pictures. Each shows only while there is more
+    // than one page, one step a page.
+    constexpr std::uint32_t kBarImages = 0x499DB772, kBarTrack = 0xAB201675, kBarThumb = 0xAB201670;
+    for (std::size_t h = 0; h < 2; ++h) {
+        bars_[h].attach(screen, screen.find(screen.find(page, h == 0 ? kCollapsed : kExpanded), kScrollBars[h]), kBarImages, kBarTrack, kBarThumb, true);
     }
     layout();
 }
@@ -177,7 +180,37 @@ void MemoriesPage::layout() {
     const std::size_t at = expanded_ ? 1 : 0;
     s.setVisible(s.find(half, kPrevious[at]), pageNumber_ != 0);
     s.setVisible(s.find(half, kNext[at]), first + pageSize < memories_.size());
+    const int pages = memories_.size() < pageSize ? 0 : static_cast<int>((memories_.size() + pageSize - 1) / pageSize);
+    bars_[at].set(s, pages, 1, pageNumber_);
     showPopup();
+}
+
+void MemoriesPage::mouseButton(int x, int y, bool down) {
+    if (screen_ == nullptr) {
+        return;
+    }
+    auto& bar = bars_[expanded_ ? 1 : 0];
+    if (down) {
+        bar.mouseDown(*screen_, x, y, ts2::platform::ticksNs() / 1'000'000);
+    } else {
+        bar.mouseUp(*screen_, x, y);
+    }
+    followBar();
+}
+
+void MemoriesPage::tickPopup() {
+    popupFade_.tick();
+    if (screen_ != nullptr && bars_[expanded_ ? 1 : 0].tick(*screen_, ts2::platform::ticksNs() / 1'000'000)) {
+        followBar();
+    }
+}
+
+void MemoriesPage::followBar() {
+    const int value = bars_[expanded_ ? 1 : 0].value();
+    if (value != pageNumber_) {
+        pageNumber_ = value;
+        layout();
+    }
 }
 
 std::array<int, 2> MemoriesPage::placeInPage(int window) const {
@@ -190,7 +223,12 @@ std::array<int, 2> MemoriesPage::placeInPage(int window) const {
 }
 
 void MemoriesPage::mouseAt(int x, int y) {
-    if (screen_ == nullptr || !popupFade_.shown()) {
+    if (screen_ == nullptr) {
+        return;
+    }
+    bars_[expanded_ ? 1 : 0].mouseMove(*screen_, x, y);
+    followBar();
+    if (!popupFade_.shown()) {
         return;
     }
     // The popup's hover area is the block of the open half's thumbnails (322 x 52 collapsed).

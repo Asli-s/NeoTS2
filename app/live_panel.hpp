@@ -2,6 +2,7 @@
 
 #include "age_meter.hpp"
 #include "aspiration_popup.hpp"
+#include "influence_popup.hpp"
 #include "job_panel.hpp"
 #include "lta_popup.hpp"
 #include "aspiration_bars.hpp"
@@ -62,13 +63,16 @@ public:
     // Shows the selected Sim's temperature (person data 0x14) on the thermometer. `thresholds` are the
     // global "Temperature Thresholds (Sim's)" constants, from very hot down to cold.
     void setTemperature(int temperature, std::span<const std::int16_t> thresholds);
-    // Shows the selected Sim's Simology: its life stage and person data.
-    void setSimology(std::int16_t lifeStage, std::span<const std::int16_t> personData, std::span<const std::int16_t> secretLots) {
-        simology_.show(lifeStage, personData, secretLots);
+    // Shows the selected Sim's Simology: its life stage, person data, the hobbies whose Secret Lot
+    // it has found, and its neighbor, first name and bio.
+    void setSimology(std::int16_t lifeStage, std::span<const std::int16_t> personData, std::span<const std::int16_t> secretLots,
+                     const PersonalityPage::Sim& sim) {
+        simology_.show(lifeStage, personData, secretLots, sim);
     }
     // Shows the selected Sim's skills and career from its person data.
-    void setJob(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code) {
-        job_.show(personData, globals, code);
+    void setJob(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
+                const JobPanel::Friends& friends) {
+        job_.show(personData, globals, code, friends);
     }
     void setBadges(std::span<const std::int16_t> personData, int badges) { job_.showBadges(personData, badges); }
     // Whether Simology's memories are open, and showing them.
@@ -96,11 +100,15 @@ public:
     }
     // Moves the Lifetime Aspiration Meter popup on. `make` gives its content when it is about to show.
     void updateLtaPopup(const std::function<LtaPopup::Content()>& make) { ltaPopup_.update(make); }
+    // Moves the Influence Meter popup on. `make` gives its content when it is about to show.
+    void updateInfluencePopup(const std::function<InfluencePopup::Content()>& make) { influencePopup_.update(make); }
     // Moves the popups' fades on. Call it every frame.
     void tickPopups() {
         aspirationPopup_.tick();
         moodPopup_.tick();
         ltaPopup_.tick();
+        influencePopup_.tick();
+        relationships_.tick();
         wants_.tickPopup();
         simology_.tickPopup();
         wantsTileFade_.tick();
@@ -111,6 +119,7 @@ public:
         aspirationPopup_.mouseAt(x, y);
         moodPopup_.mouseAt(x, y);
         ltaPopup_.mouseAt(x, y);
+        influencePopup_.mouseAt(x, y);
         if (wantsOpen_) {
             wants_.mouseAt(x, y);
         } else {
@@ -118,6 +127,16 @@ public:
         }
         if (sub_ == Sub::Simology) {
             simology_.mouseMoved(x, y);
+        }
+        relationships_.mouseAt(x, y);
+    }
+    // Simology's bio text box while its popup shows, and the bio as edited since the last call.
+    DescriptionBox* textBox() { return simology_.textBox(); }
+    std::optional<std::pair<std::int16_t, std::string>> takeBioEdit() { return simology_.takeBioEdit(); }
+    // A left press (`down`) or release at (x, y), for Simology's scroll bars and popups.
+    void mouseButton(int x, int y, bool down) {
+        if (sub_ == Sub::Simology) {
+            simology_.mouseButton(x, y, down);
         }
     }
     // The want or fear whose icon `window` is part of, if any.
@@ -148,6 +167,7 @@ private:
     AspirationPopup aspirationPopup_;
     MoodPopup moodPopup_;
     LtaPopup ltaPopup_;
+    InfluencePopup influencePopup_;
     AgeMeter age_;
     WantsPanel wants_;
     SimologyPanel simology_;

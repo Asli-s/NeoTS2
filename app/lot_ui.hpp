@@ -161,6 +161,8 @@ public:
     // A left button press or release: releasing it on the queue icon it was pressed on cancels
     // that interaction of the selected Sim.
     void mouseButton(int x, int y, bool down, LotLife& life);
+    // Simology's bio text box while its popup shows, for the mouse and the keyboard.
+    DescriptionBox* textBox() { return panel_.textBox(); }
     // Shows the wall mode in use on the puck's wall button.
     void showWallMode(int mode);
     // Greys the puck's storey buttons when the view can't go further that way.
@@ -331,6 +333,10 @@ public:
     std::string fullName(LotLife& life, std::int16_t sim) const;
     AspirationPopup::Content aspirationPopupContent(LotLife& life, std::int16_t sim);
     LtaPopup::Content ltaPopupContent(LotLife& life, std::int16_t sim);
+    InfluencePopup::Content influencePopupContent(LotLife& life, std::int16_t sim);
+    // The Sims that are contacts of the selected Sim without being friends or best friends.
+    int contactsNotFriends(LotLife& life, std::int16_t sim);
+    JobPanel::Friends jobFriends(LotLife& life, std::int16_t sim);
     // Shows the lot's life: the clock, speed and funds, the selected Sim (its aspiration and needs)
     // and every household Sim's mood.
     void showLife(LotLife& life);

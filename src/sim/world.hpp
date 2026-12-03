@@ -1628,6 +1628,13 @@ public:
         const auto it = surnames_.find(id);
         return it == surnames_.end() ? std::nullopt : std::optional<std::string>{it->second};
     }
+    // A neighbor's bio as the player edited it in Simology, nothing while its character file's stands.
+    // It isn't saved yet.
+    void setNeighborBio(std::int16_t id, std::string bio) { bios_[id] = std::move(bio); }
+    std::optional<std::string> neighborBio(std::int16_t id) const {
+        const auto it = bios_.find(id);
+        return it == bios_.end() ? std::nullopt : std::optional<std::string>{it->second};
+    }
 
     // Who plays the sounds scripts start and stop. Without it they go unheard.
     using EffectCommands = std::function<void(const EffectCommand&)>;
@@ -2000,6 +2007,7 @@ private:
     void showNextNames();
     std::map<std::int16_t, std::string> firstNames_;
     std::map<std::int16_t, std::string> surnames_;
+    std::map<std::int16_t, std::string> bios_;
     std::array<std::string, 2> babyFirstNames_;
     RayQuery rayQuery_;
     CameraPoint cameraPoint_;
