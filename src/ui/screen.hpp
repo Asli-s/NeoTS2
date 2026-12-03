@@ -188,6 +188,9 @@ public:
 
     // The screen's size, which tooltips stay inside (0: no limits).
     void setSize(int width, int height) { size_ = {width, height}; }
+    // How many window pixels a UI pixel takes when the UI is enlarged (UI Size). Text is then also
+    // drawn that much sharper for the GPU, laid out as before.
+    void setTextSharpness(float sharpness);
     std::array<int, 2> size() const { return size_; }
 
     // What to draw. A tooltip shows once the mouse has rested on a button for a while (at `seconds`).
@@ -198,6 +201,8 @@ public:
     // Hands over a texture's pixels for the GPU. The screen keeps the texture's size and which of
     // its texels are visible, all that a mouse test reads after that.
     tga::Pixels takePixels(int texture);
+    // The size of the sharper copy the GPU gets for a text texture, or 0 x 0 when it has none.
+    std::array<std::uint32_t, 2> sharpSize(int texture) const;
 
 private:
     enum class Kind { Generic, Bitmap, Button, Text, TextEdit, Rect, Other };
@@ -289,11 +294,12 @@ private:
     };
 
     int add(const ui::Window& w, int parent);
-    int texture(tga::Pixels pixels);
+    // `sharp` is a larger copy the GPU gets in place of the pixels, for text (see TextImage).
+    int texture(tga::Pixels pixels, tga::Pixels sharp = {});
     // The texture of a UI image, read once and shared, or -1 when there's no such image.
     int uiImage(std::uint32_t group, std::uint32_t instance, bool keyed);
     // Gives a texture new pixels in place, with the same clear texel fix as texture().
-    void replaceTexture(int texture, tga::Pixels pixels);
+    void replaceTexture(int texture, tga::Pixels pixels, tga::Pixels sharp = {});
     void release(int texture);
     void layoutText(int window);
     std::vector<std::string> wrapLines(const Window& w, const FontStyle& style) const;
@@ -317,7 +323,8 @@ private:
         TextImage text;
         int baseline = 0;
     };
-    static tga::Pixels stackLines(const std::vector<PlacedLine>& placed, int& above);
+    // The lines' sharp pictures go into `sharp` the same way, `sharpness` times larger.
+    static tga::Pixels stackLines(const std::vector<PlacedLine>& placed, int& above, float sharpness, tga::Pixels& sharp);
     // A tip's frame, w by h at (x, y), and its text image with its baseline at `baselineY`. The frame
     // is a dark blue border and a see-through beige inside on all but its last 2 columns and 3 rows,
     // which hold a soft shadow.
@@ -355,6 +362,9 @@ private:
     std::vector<Window> windows_;
     std::vector<int> roots_;
     std::vector<tga::Pixels> textures_;
+    std::vector<tga::Pixels> sharp_;  // by texture, the copy the GPU gets instead, or empty
+    std::vector<std::array<std::uint32_t, 2>> sharpSize_;  // by texture, the size of that copy, kept once handed over
+    float textSharpness_ = 1;
     // By texture, whether each texel is visible, kept once its pixels were handed over.
     std::vector<std::vector<bool>> visible_;
     std::map<std::uint64_t, int> images_;  // texture by image key

@@ -38,7 +38,14 @@ inline constexpr int kMaxTextImage = 16384;
 struct TextImage {
     tga::Pixels pixels;
     int baseline = 0;
+    // The same line drawn `sharpness` times larger, each glyph in its place scaled up, or empty at a
+    // sharpness of 1. The UI shows it in the line's place when the UI is enlarged, so the text
+    // has the window's own detail.
+    tga::Pixels sharp;
 };
+
+// A size in pixels times a text's sharpness, as its sharp picture has it.
+int sharpPixels(int n, float sharpness);
 
 // The game's fonts (TSData/Res/UI/Fonts: Maxis .mxf font files and FontStyle.ini, every product
 // read in release order, later styles replacing earlier ones) drawn with FreeType.
@@ -67,8 +74,9 @@ public:
     int ascent(const FontStyle& style);
     // A style's lines as the game's font engine measures them, where known (Type 1 faces).
     std::optional<LineMetrics> gameLine(const FontStyle& style);
-    // A string drawn in a style (an empty image for empty text or a missing face).
-    TextImage draw(const FontStyle& style, const std::string& utf8);
+    // A string drawn in a style (an empty image for empty text or a missing face), also `sharpness`
+    // times larger when that is over 1.
+    TextImage draw(const FontStyle& style, const std::string& utf8, float sharpness = 1);
 
     std::size_t faceCount() const;
 

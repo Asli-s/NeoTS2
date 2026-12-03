@@ -103,6 +103,31 @@ std::array<float, 4> color(const std::vector<std::int64_t>& rgb) {
 // corner ones), keeping its alpha of 0. A picture enlarged with the UI blends each texel with the next
 // along its edge, and would otherwise show a fringe of whatever colour the clear texels hold (magenta
 // in the game's art), such as an outline round every station button in Audio Options.
+// Puts `from` into `to` with its top left at (x, y), keeping the texel of higher coverage where
+// both have one, so a line reaching into the one above doesn't clear its descenders.
+void mergeInto(const tga::Pixels& from, tga::Pixels& to, int x, int y) {
+    if (from.rgba.size() != static_cast<std::size_t>(from.width) * from.height * 4) {
+        return;
+    }
+    for (std::uint32_t row = 0; row < from.height; ++row) {
+        const std::int64_t ty = std::int64_t{y} + row;
+        if (ty < 0 || ty >= std::int64_t{to.height}) {
+            continue;
+        }
+        for (std::uint32_t col = 0; col < from.width; ++col) {
+            const std::int64_t tx = std::int64_t{x} + col;
+            if (tx < 0 || tx >= std::int64_t{to.width}) {
+                continue;
+            }
+            const auto src = from.rgba.begin() + static_cast<std::ptrdiff_t>((static_cast<std::size_t>(row) * from.width + col) * 4);
+            const auto dst = to.rgba.begin() + static_cast<std::ptrdiff_t>((static_cast<std::size_t>(ty) * to.width + static_cast<std::size_t>(tx)) * 4);
+            if (src[3] > dst[3]) {
+                std::copy_n(src, 4, dst);
+            }
+        }
+    }
+}
+
 void colourClearTexels(tga::Pixels& p) {
     const std::size_t w = p.width, h = p.height;
     if (w == 0 || h == 0 || p.rgba.size() != w * h * 4) {
@@ -138,8 +163,9 @@ Screen::Screen(content::UiData& data, Fonts& fonts) : data_(data), fonts_(fonts)
     white_ = texture({1, 1, {255, 255, 255, 255}});
 }
 
-int Screen::texture(tga::Pixels pixels) {
+int Screen::texture(tga::Pixels pixels, tga::Pixels sharp) {
     colourClearTexels(pixels);
+    colourClearTexels(sharp);
     int index = static_cast<int>(textures_.size());
     if (!freeTextures_.empty()) {
         index = freeTextures_.back();
@@ -148,6 +174,10 @@ int Screen::texture(tga::Pixels pixels) {
     } else {
         textures_.push_back(std::move(pixels));
     }
+    sharp_.resize(textures_.size());
+    sharpSize_.resize(textures_.size());
+    sharpSize_[static_cast<std::size_t>(index)] = {sharp.width, sharp.height};
+    sharp_[static_cast<std::size_t>(index)] = std::move(sharp);
     if (static_cast<std::size_t>(index) < visible_.size()) {
         visible_[static_cast<std::size_t>(index)] = {};
     }
@@ -155,9 +185,14 @@ int Screen::texture(tga::Pixels pixels) {
     return index;
 }
 
-void Screen::replaceTexture(int texture, tga::Pixels pixels) {
+void Screen::replaceTexture(int texture, tga::Pixels pixels, tga::Pixels sharp) {
     colourClearTexels(pixels);
+    colourClearTexels(sharp);
     textures_[static_cast<std::size_t>(texture)] = std::move(pixels);
+    sharp_.resize(textures_.size());
+    sharpSize_.resize(textures_.size());
+    sharpSize_[static_cast<std::size_t>(texture)] = {sharp.width, sharp.height};
+    sharp_[static_cast<std::size_t>(texture)] = std::move(sharp);
     if (static_cast<std::size_t>(texture) < visible_.size()) {
         visible_[static_cast<std::size_t>(texture)] = {};
     }
@@ -183,7 +218,17 @@ tga::Pixels Screen::takePixels(int texture) {
     visible_[static_cast<std::size_t>(texture)] = std::move(visible);
     tga::Pixels out{kept.width, kept.height, std::move(kept.rgba)};
     kept.rgba = {};
+    if (static_cast<std::size_t>(texture) < sharp_.size() && !sharp_[static_cast<std::size_t>(texture)].rgba.empty()) {
+        out = std::exchange(sharp_[static_cast<std::size_t>(texture)], {});
+    }
     return out;
+}
+
+std::array<std::uint32_t, 2> Screen::sharpSize(int texture) const {
+    if (texture < 0 || static_cast<std::size_t>(texture) >= sharpSize_.size()) {
+        return {0, 0};
+    }
+    return sharpSize_[static_cast<std::size_t>(texture)];
 }
 
 int Screen::uiImage(std::uint32_t group, std::uint32_t instance, bool keyed) {
@@ -232,6 +277,10 @@ bool Screen::setImage(int window, std::uint32_t group, std::uint32_t instance) {
 void Screen::release(int texture) {
     if (texture >= 0 && texture != white_) {
         textures_[static_cast<std::size_t>(texture)] = {};
+        if (static_cast<std::size_t>(texture) < sharp_.size()) {
+            sharp_[static_cast<std::size_t>(texture)] = {};
+            sharpSize_[static_cast<std::size_t>(texture)] = {};
+        }
         if (static_cast<std::size_t>(texture) < visible_.size()) {
             visible_[static_cast<std::size_t>(texture)] = {};
         }
@@ -403,7 +452,7 @@ void Screen::layoutText(int index) {
     std::vector<TextImage> drawn;
     std::uint32_t band = 1;
     for (const auto& l : lines) {
-        TextImage d = fonts_.draw(style, l);
+        TextImage d = fonts_.draw(style, l, textSharpness_);
         // A broken string of thousands of lines keeps only as many as one text picture holds.
         const std::int64_t row = game ? std::max(band, d.pixels.height) : static_cast<std::uint32_t>(step);
         if (!drawn.empty() && row * static_cast<std::int64_t>(drawn.size() + 1) + 2 > kMaxTextImage) {
@@ -417,6 +466,11 @@ void Screen::layoutText(int index) {
     lines.resize(drawn.size());
     const int lineHeight = game ? static_cast<int>(band) : step;
     block.height = static_cast<std::uint32_t>(std::max(1, lineHeight * static_cast<int>(lines.size()) + (game ? 0 : 2)));
+    // A button caption in a Type 1 face is placed by the font's measures, not by this picture, so
+    // the picture can hold the last line's glyphs whole.
+    if (w.kind == Kind::Button && gameLine && !lines.empty()) {
+        block.height = std::max(block.height, static_cast<std::uint32_t>(lineHeight * static_cast<int>(lines.size() - 1)) + band);
+    }
     // A wrapped text box's last line keeps its descenders whole.
     if (!w.lineStarts.empty() && !lines.empty()) {
         block.height = std::max(block.height, static_cast<std::uint32_t>(lineHeight * static_cast<int>(lines.size() - 1)) + band);
@@ -449,6 +503,18 @@ void Screen::layoutText(int index) {
                         block.rgba.begin() + static_cast<std::ptrdiff_t>(to));
         }
     }
+    tga::Pixels sharp;
+    if (textSharpness_ > 1) {
+        sharp.width = static_cast<std::uint32_t>(std::min(sharpPixels(static_cast<int>(block.width), textSharpness_), kMaxTextImage));
+        sharp.height = static_cast<std::uint32_t>(std::min(sharpPixels(static_cast<int>(block.height), textSharpness_), kMaxTextImage));
+        sharp.rgba.assign(static_cast<std::size_t>(sharp.width) * sharp.height * 4, 0);
+        for (std::size_t i = 0; i < drawn.size(); ++i) {
+            const auto& d = drawn[i].pixels;
+            const std::uint32_t dx = centered ? (block.width - d.width) / 2 : right ? block.width - d.width : 0;
+            const auto dy = static_cast<std::uint32_t>(lineHeight) * static_cast<std::uint32_t>(i);
+            mergeInto(drawn[i].sharp, sharp, sharpPixels(static_cast<int>(dx), textSharpness_), sharpPixels(static_cast<int>(dy), textSharpness_));
+        }
+    }
     w.baseline = drawn.empty() ? 0 : drawn.front().baseline;
     w.lines = std::max(1, static_cast<int>(lines.size()));
     w.captionLine = w.kind == Kind::Button ? gameLine : std::nullopt;
@@ -461,10 +527,28 @@ void Screen::layoutText(int index) {
         }
     }
     if (w.textImage >= 0) {
-        replaceTexture(w.textImage, std::move(block));
+        replaceTexture(w.textImage, std::move(block), std::move(sharp));
     } else {
-        w.textImage = texture(std::move(block));
+        w.textImage = texture(std::move(block), std::move(sharp));
     }
+}
+
+void Screen::setTextSharpness(float sharpness) {
+    if (sharpness == textSharpness_) {
+        return;
+    }
+    textSharpness_ = sharpness;
+    for (int i = 0; i < static_cast<int>(windows_.size()); ++i) {
+        Window& w = windows_[static_cast<std::size_t>(i)];
+        if (w.textImage >= 0) {
+            layoutText(i);
+        }
+        // A tip is drawn again the next time it shows.
+        release(w.tipImage);
+        w.tipImage = -1;
+    }
+    setSpotTip(std::exchange(spotTip_.text, {}));
+    setWorldTip(std::exchange(worldTip_.text, {}));
 }
 
 // A window's text as lines. Wrapped text, and a button caption with wrapcaption, breaks between
@@ -1127,11 +1211,11 @@ void Screen::setSpotTip(const std::string& text) {
     if (text.empty()) {
         return;
     }
-    TextImage line = fonts_.draw(fonts_.style("Default"), text);
+    TextImage line = fonts_.draw(fonts_.style("Default"), text, textSharpness_);
     // As for window tips, a drawn line is 2 pixels wider than the text the game measures.
     spotTip_.width = std::max(0, static_cast<int>(line.pixels.width) - 2);
     spotTip_.baseline = line.baseline;
-    spotTip_.image = texture(std::move(line.pixels));
+    spotTip_.image = texture(std::move(line.pixels), std::move(line.sharp));
 }
 
 void Screen::setWorldTip(const std::string& text) {
@@ -1157,10 +1241,12 @@ void Screen::setWorldTip(const std::string& text) {
     const int ascent = game ? game->ascent : fonts_.ascent(style), advance = fonts_.lineHeight(style);
     std::vector<PlacedLine> placed;
     for (std::size_t k = 0; k < lines.size(); ++k) {
-        placed.push_back({fonts_.draw(style, lines[k]), ascent + static_cast<int>(k) * advance});
+        placed.push_back({fonts_.draw(style, lines[k], textSharpness_), ascent + static_cast<int>(k) * advance});
     }
     worldTip_.textHeight = static_cast<int>(lines.size()) * advance;
-    worldTip_.textImage = texture(stackLines(placed, worldTip_.above));
+    tga::Pixels sharp;
+    tga::Pixels stacked = stackLines(placed, worldTip_.above, textSharpness_, sharp);
+    worldTip_.textImage = texture(std::move(stacked), std::move(sharp));
     worldTip_.layout = {};
     layWorldTip();
 }
@@ -1279,20 +1365,21 @@ void Screen::drawTip(Window& b) {
     const int bodyBaseline = kTitleBaseline + fonts_.ascent(bodyStyle) - fonts_.ascent(titleStyle);
     std::vector<PlacedLine> placed;
     for (std::size_t k = 0; k < titleLines.size(); ++k) {
-        placed.push_back({fonts_.draw(titleStyle, titleLines[k]), kTitleBaseline + static_cast<int>(k) * titleAdvance});
+        placed.push_back({fonts_.draw(titleStyle, titleLines[k], textSharpness_), kTitleBaseline + static_cast<int>(k) * titleAdvance});
     }
     for (std::size_t k = 0; k < bodyLines.size(); ++k) {
-        placed.push_back({fonts_.draw(bodyStyle, bodyLines[k]), bodyTop + bodyBaseline + static_cast<int>(k) * bodyAdvance});
+        placed.push_back({fonts_.draw(bodyStyle, bodyLines[k], textSharpness_), bodyTop + bodyBaseline + static_cast<int>(k) * bodyAdvance});
     }
     int above = 0;
-    tga::Pixels image = stackLines(placed, above);
+    tga::Pixels sharp;
+    tga::Pixels image = stackLines(placed, above, textSharpness_, sharp);
     b.tipTop = above;
     b.tipWidth = std::max(titleLines.empty() ? 0 : titleWidth + 4, bodyWidth);
     b.tipHeight = bodyTop + static_cast<int>(bodyLines.size()) * bodyAdvance;
-    b.tipImage = texture(std::move(image));
+    b.tipImage = texture(std::move(image), std::move(sharp));
 }
 
-tga::Pixels Screen::stackLines(const std::vector<PlacedLine>& placed, int& above) {
+tga::Pixels Screen::stackLines(const std::vector<PlacedLine>& placed, int& above, float sharpness, tga::Pixels& sharp) {
     // One image holding every line. A glyph may reach above the text area, so the image starts
     // that much higher.
     above = 0;
@@ -1324,6 +1411,15 @@ tga::Pixels Screen::stackLines(const std::vector<PlacedLine>& placed, int& above
                     std::copy_n(from, 4, to);
                 }
             }
+        }
+    }
+    sharp = {};
+    if (sharpness > 1) {
+        sharp.width = static_cast<std::uint32_t>(std::min(sharpPixels(static_cast<int>(image.width), sharpness), kMaxTextImage));
+        sharp.height = static_cast<std::uint32_t>(std::min(sharpPixels(static_cast<int>(image.height), sharpness), kMaxTextImage));
+        sharp.rgba.assign(static_cast<std::size_t>(sharp.width) * sharp.height * 4, 0);
+        for (const PlacedLine& l : placed) {
+            mergeInto(l.text.sharp, sharp, 0, sharpPixels(above + l.baseline - l.text.baseline, sharpness));
         }
     }
     return image;

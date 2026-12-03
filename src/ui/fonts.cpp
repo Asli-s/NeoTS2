@@ -542,7 +542,44 @@ int Fonts::lineHeight(const FontStyle& style) {
     return std::max(1, style.size + style.lineSpacing);
 }
 
-TextImage Fonts::draw(const FontStyle& style, const std::string& utf8) {
+int sharpPixels(int n, float sharpness) {
+    return static_cast<int>(std::lround(static_cast<float>(n) * sharpness));
+}
+
+namespace {
+
+// Puts the glyph just loaded into a picture of white texels with its top left at (x0, y0), keeping
+// the higher coverage where glyphs overlap.
+void putGlyph(const FT_Bitmap& b, int x0, int y0, tga::Pixels& into) {
+    // Rows run upward in memory when the pitch is negative.
+    const std::size_t stride = static_cast<std::size_t>(b.pitch < 0 ? -b.pitch : b.pitch);
+    auto row = [&](unsigned y) { return b.pitch < 0 ? (b.rows - 1 - y) * stride : y * stride; };
+    for (unsigned y = 0; y < b.rows; ++y) {
+        for (unsigned x = 0; x < b.width; ++x) {
+            const int px = x0 + static_cast<int>(x), py = y0 + static_cast<int>(y);
+            if (px < 0 || py < 0 || px >= static_cast<int>(into.width) || py >= static_cast<int>(into.height)) {
+                continue;
+            }
+            auto& a = into.rgba[(static_cast<std::size_t>(py) * into.width + static_cast<std::size_t>(px)) * 4 + 3];
+            a = std::max<std::uint8_t>(a, b.buffer[row(y) + x]);
+        }
+    }
+}
+
+tga::Pixels whitePicture(std::uint32_t width, std::uint32_t height) {
+    tga::Pixels out;
+    out.width = width;
+    out.height = height;
+    out.rgba.assign(static_cast<std::size_t>(width) * height * 4, 0);
+    for (std::size_t i = 0; i < out.rgba.size(); i += 4) {
+        out.rgba[i] = out.rgba[i + 1] = out.rgba[i + 2] = 255;
+    }
+    return out;
+}
+
+} // namespace
+
+TextImage Fonts::draw(const FontStyle& style, const std::string& utf8, float sharpness) {
     TextImage out;
     int size = 0;
     FT_Face face = impl_->pick(style, size);
@@ -558,12 +595,10 @@ TextImage Fonts::draw(const FontStyle& style, const std::string& utf8) {
         return out;
     }
     out.baseline = ascent;
-    out.pixels.width = static_cast<std::uint32_t>(std::min(w + 2, kMaxTextImage));
-    out.pixels.height = static_cast<std::uint32_t>(std::min(ascent + descent + 1, kMaxTextImage));
-    out.pixels.rgba.assign(static_cast<std::size_t>(out.pixels.width) * out.pixels.height * 4, 0);
-    for (std::size_t i = 0; i < out.pixels.rgba.size(); i += 4) {
-        out.pixels.rgba[i] = out.pixels.rgba[i + 1] = out.pixels.rgba[i + 2] = 255;
-    }
+    out.pixels = whitePicture(static_cast<std::uint32_t>(std::min(w + 2, kMaxTextImage)),
+                              static_cast<std::uint32_t>(std::min(ascent + descent + 1, kMaxTextImage)));
+    // Where each glyph starts, in 1/64 pixels, for the sharp picture.
+    std::vector<std::pair<char32_t, std::int64_t>> placed;
     std::int64_t pen = 0;
     for (const char32_t c : codePoints(utf8)) {
         if (pen / 64 > std::int64_t{out.pixels.width} + size) {
@@ -572,27 +607,30 @@ TextImage Fonts::draw(const FontStyle& style, const std::string& utf8) {
         if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
             continue;
         }
+        placed.emplace_back(c, pen);
         const FT_Bitmap& b = face->glyph->bitmap;
-        if (b.pixel_mode != FT_PIXEL_MODE_GRAY) {  // only 8-bit coverage is read below
-            pen += face->glyph->advance.x;
-            continue;
-        }
-        // Rows run upward in memory when the pitch is negative.
-        const std::size_t stride = static_cast<std::size_t>(b.pitch < 0 ? -b.pitch : b.pitch);
-        auto row = [&](unsigned y) { return b.pitch < 0 ? (b.rows - 1 - y) * stride : y * stride; };
-        const int x0 = static_cast<int>(pen / 64) + face->glyph->bitmap_left;
-        const int y0 = ascent - face->glyph->bitmap_top;
-        for (unsigned y = 0; y < b.rows; ++y) {
-            for (unsigned x = 0; x < b.width; ++x) {
-                const int px = x0 + static_cast<int>(x), py = y0 + static_cast<int>(y);
-                if (px < 0 || py < 0 || px >= static_cast<int>(out.pixels.width) || py >= static_cast<int>(out.pixels.height)) {
-                    continue;
-                }
-                auto& a = out.pixels.rgba[(static_cast<std::size_t>(py) * out.pixels.width + static_cast<std::size_t>(px)) * 4 + 3];
-                a = std::max<std::uint8_t>(a, b.buffer[row(y) + x]);
-            }
+        if (b.pixel_mode == FT_PIXEL_MODE_GRAY) {  // only 8-bit coverage is read
+            putGlyph(b, static_cast<int>(pen / 64) + face->glyph->bitmap_left, ascent - face->glyph->bitmap_top, out.pixels);
         }
         pen += face->glyph->advance.x;
+    }
+    // Sharper than 4 times would only make larger pictures than any UI Size asks for.
+    constexpr float kMostSharpness = 4;
+    sharpness = std::min(sharpness, kMostSharpness);
+    if (sharpness <= 1) {
+        return out;
+    }
+    out.sharp = whitePicture(static_cast<std::uint32_t>(std::min(sharpPixels(static_cast<int>(out.pixels.width), sharpness), kMaxTextImage)),
+                             static_cast<std::uint32_t>(std::min(sharpPixels(static_cast<int>(out.pixels.height), sharpness), kMaxTextImage)));
+    FT_Set_Char_Size(face, static_cast<FT_F26Dot6>(std::lround(static_cast<float>(style.size) * style.xScale * sharpness * 64)),
+                     static_cast<FT_F26Dot6>(std::lround(static_cast<float>(style.size) * sharpness * 64)), 72, 72);
+    const int sharpAscent = sharpPixels(ascent, sharpness);
+    for (const auto& [c, at] : placed) {
+        if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0 || face->glyph->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY) {
+            continue;
+        }
+        const int x0 = static_cast<int>(std::lround(static_cast<double>(at) * sharpness / 64)) + face->glyph->bitmap_left;
+        putGlyph(face->glyph->bitmap, x0, sharpAscent - face->glyph->bitmap_top, out.sharp);
     }
     return out;
 }

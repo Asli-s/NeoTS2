@@ -306,6 +306,16 @@ void sprites(const ts2::ui::Screen& screen, double seconds, float scale, std::ve
         s.v0 = q.v0;
         s.u1 = q.u1;
         s.v1 = q.v1;
+        // Text drawn sharper for the enlarged UI shows one of its texels on each window pixel, its
+        // first texel on a whole pixel, so the GPU doesn't blur it.
+        if (const auto sharp = screen.sharpSize(q.texture); scale > 1 && sharp[0] > 0 && sharp[1] > 0) {
+            const float tw = static_cast<float>(sharp[0]), th = static_cast<float>(sharp[1]);
+            const float ox = std::round(s.x0 - q.u0 * tw), oy = std::round(s.y0 - q.v0 * th);
+            s.x0 = ox + q.u0 * tw;
+            s.x1 = ox + q.u1 * tw;
+            s.y0 = oy + q.v0 * th;
+            s.y1 = oy + q.v1 * th;
+        }
         if (scale > 1) {
             snapSide(s.x0, s.x1, s.u0, s.u1, q.joined & 1, q.joined & 4);
             snapSide(s.y0, s.y1, s.v0, s.v1, q.joined & 2, q.joined & 8);
@@ -414,6 +424,7 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
 
 void Game::setUpMenu() {
     screen_.setSize(uiWidth_, uiHeight_);
+    screen_.setTextSharpness(uiScale_);
     // Placed in the middle of the screen (as the game places it at 1920 x 1080).
     menu_ = screen_.load(kScripts, kMainMenu, 0, 0);
     if (menu_ < 0) {
@@ -4259,6 +4270,7 @@ void Game::takeWindowSize(bool force) {
     uiWidth_ = static_cast<int>(static_cast<float>(width_) / uiScale_);
     uiHeight_ = static_cast<int>(static_cast<float>(height_) / uiScale_);
     screen_.setSize(uiWidth_, uiHeight_);
+    screen_.setTextSharpness(uiScale_);
     lotUi_.setSize(uiWidth_, uiHeight_);
     hoodUi_.setSize(uiWidth_, uiHeight_);
     menuX_ = (uiWidth_ - screen_.width(menu_)) / 2;
