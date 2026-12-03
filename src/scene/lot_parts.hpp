@@ -257,6 +257,9 @@ struct ThickWall {
     bool clear = false;
     bool toRoof = false;   // an attic wall: up to the roof over it (see WallCeiling)
     bool roomLeft = false, roomRight = false;  // a room, not outdoors, on that side
+    // Indoors on that side by the game's room layer 0, which counts balconies and decks as outdoors.
+    // Cutaway decides by it.
+    bool indoorLeft = false, indoorRight = false;
     std::string left, right;
     std::string leftCovering, rightCovering;  // each side's covering, without door and window holes
     WallCeiling ceiling;
@@ -358,6 +361,12 @@ std::vector<std::array<float, 2>> doorwayEdges(int definitionType, std::int16_t 
 // Joins the walls meeting at each wall graph point: going around the point, each wall's side line
 // ends where it meets the facing side line of the next wall (mitred corners, T and cross joins).
 std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls);
+
+// The hub's upright face across each wall's end, facing along that wall, as four points: bottom
+// left, bottom right, top right, top left as seen from the wall. A standing wall hides its face.
+// With the wall cut down, the face closes the gap it leaves between the walls still standing, as the
+// game's join shows the wall top's colour there.
+std::vector<std::array<std::array<float, 3>, 4>> hubEndFaces(const WallHub& hub);
 
 // A lot's ground as drawn, kept to move its points (see moveLotGround). The terrain and ground grid
 // meshes share `columns` by `rows` points, `steps` to a tile, then the points cut cells add.

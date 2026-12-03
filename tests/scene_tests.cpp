@@ -1952,8 +1952,39 @@ void sceneGridRoofsMatchTheGame() {
     CHECK(addRoundRoof(none, steep, 0, RoofLook{}, 256, 256) && none.empty());
 }
 
-// Cutaway cuts a wall on the storey looked at when a room lies behind it as the camera looks, and a
-// wall seen edge-on only between two rooms. Walls down cuts every wall that may be cut.
+// Where a wall meets a straight run (a T join), the hub has an upright face across each wall's end,
+// facing along that wall, its full height. It closes the gap a cut wall leaves in the run.
+void wallHubsCloseTheEndsOfCutWalls() {
+    using namespace ts2::scene;
+    std::vector<ThickWall> walls(3);
+    walls[0].q = {0, 0, 1, 0, 0, 3, 0, 3};
+    walls[0].points = {1, 2};
+    walls[1].q = {1, 0, 2, 0, 0, 3, 0, 3};
+    walls[1].points = {2, 3};
+    walls[2].q = {1, 0, 1, 1, 0, 3, 0, 3};
+    walls[2].points = {2, 4};
+    const auto hubs = joinWalls(walls);
+    CHECK(hubs.size() == 1);
+    if (hubs.size() != 1) {
+        return;
+    }
+    const auto faces = hubEndFaces(hubs[0]);
+    CHECK(faces.size() == 3);
+    const float h = kWallThickness / 2;
+    for (std::size_t k = 0; k < faces.size() && k < hubs[0].walls.size(); ++k) {
+        const auto& f = faces[k];
+        const auto& q = walls[hubs[0].walls[k]].q;
+        // Along the wall, away from the hub.
+        const float ax = q.x0 == 1 && q.y0 == 0 ? q.x1 - q.x0 : q.x0 - q.x1;
+        const float ay = q.x0 == 1 && q.y0 == 0 ? q.y1 - q.y0 : q.y0 - q.y1;
+        const float ex = f[1][0] - f[0][0], ey = f[1][1] - f[0][1];
+        CHECK(std::fabs(ey * ax - ex * ay - 2 * h) < 1e-4f);  // facing along the wall, the wall's thickness wide
+        CHECK(f[0][2] == 0 && f[1][2] == 0 && f[2][2] == 3 && f[3][2] == 3);
+    }
+}
+
+// Cutaway cuts a wall on the storey looked at between two rooms, and one with a room on one side when
+// the camera is on its outdoor side, as the game does. Walls down cuts every wall that may be cut.
 void sceneCutawayCutsWallsInFrontOfRooms() {
     using namespace ts2::scene;
     WallInfo outer;  // along +x, and its left side, toward -y, is the room
@@ -1972,6 +2003,20 @@ void sceneCutawayCutsWallsInFrontOfRooms() {
     WallInfo inner = outer;
     inner.roomRight = true;
     CHECK(cutDown(inner, view));
+    view.facing = {0, 1};  // between two rooms, whichever way the camera looks
+    CHECK(cutDown(inner, view));
+    WallInfo outside = outer;
+    outside.roomLeft = false;
+    CHECK(!cutDown(outside, view));
+    // The camera's place decides, not the way it looks: from outside (+y), even looking along the wall.
+    view.facing = {1, 0};
+    view.eye = std::array<float, 2>{-3, 4};
+    CHECK(cutDown(outer, view));
+    view.eye = std::array<float, 2>{-3, -4};
+    CHECK(!cutDown(outer, view));
+    view.eye = std::array<float, 2>{-3, 0};  // on the wall's line
+    CHECK(!cutDown(outer, view));
+    view.eye.reset();
     view.walls = WallView::Down;
     CHECK(cutDown(outer, view));
     view.level = 2;
@@ -4505,6 +4550,7 @@ std::vector<Test> sceneTests() {
         {"scene greenhouse roof pieces match the game", sceneGreenhouseRoofPiecesMatchTheGame},
         {"scene grid roofs match the game", sceneGridRoofsMatchTheGame},
         {"scene cutaway cuts walls in front of rooms", sceneCutawayCutsWallsInFrontOfRooms},
+        {"wall hubs close the ends of cut walls", wallHubsCloseTheEndsOfCutWalls},
         {"objects treated as windows hide with their walls", objectsTreatedAsWindowsHideWithTheirWalls},
         {"doors and windows stand in their wall edges", doorsAndWindowsStandInTheirWallEdges},
         {"objects against a wall take its floor height", objectsAgainstAWallTakeItsFloorHeight},

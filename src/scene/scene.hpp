@@ -413,9 +413,9 @@ struct Instance {
     std::uint8_t shadowFacing = 0;
 };
 
-// A wall as views need it: where it runs, whether there is a room (not outdoors) on each side
-// (the left side faces (dy, -dx)), whether it is ever cut down, and whether it is an attic wall
-// (closing a roof's gable end).
+// A wall as views need it: where it runs, whether it is indoors on each side by the game's room
+// layer 0 (the left side faces (dy, -dx)), whether it is ever cut down, and whether it is an attic
+// wall (closing a roof's gable end).
 struct WallInfo {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     int level = 0;

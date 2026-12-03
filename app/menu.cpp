@@ -3526,6 +3526,7 @@ void Game::updateLot(std::uint64_t now) {
         float at[3] = {eye[0], eye[1], eye[2]};
         lotPlace_.rigidInverse().apply(at, true);
         lotView_.view.eyeHeight = at[2];
+        lotView_.view.eye = std::array<float, 2>{eye[0], eye[1]};  // the placed lot's walls are in the neighborhood's frame
         fadeProps({at[0], at[1], at[2]});
     }
     lotView_.view.buildGrid = lotUi_.handMode();

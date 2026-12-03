@@ -298,6 +298,17 @@ std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls) {
     return hubs;
 }
 
+std::vector<std::array<std::array<float, 3>, 4>> hubEndFaces(const WallHub& hub) {
+    std::vector<std::array<std::array<float, 3>, 4>> faces;
+    // Each wall gives the hub its clockwise and counterclockwise end corners, in that order.
+    for (std::size_t k = 0; k + 1 < hub.corners.size(); k += 2) {
+        const auto& cw = hub.corners[k];
+        const auto& ccw = hub.corners[k + 1];
+        faces.push_back({{{cw[0], cw[1], hub.bottom}, {ccw[0], ccw[1], hub.bottom}, {ccw[0], ccw[1], hub.top}, {cw[0], cw[1], hub.top}}});
+    }
+    return faces;
+}
+
 float WallCeiling::at(float x, float y, float top) const {
     if (gables.empty()) {
         return top;

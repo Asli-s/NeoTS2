@@ -727,6 +727,7 @@ int main(int argc, char** argv) {
                 }
                 view.facing = orbit.facing();
                 view.eyeHeight = orbit.camera().eye[2];
+                view.eye = std::array<float, 2>{orbit.camera().eye[0], orbit.camera().eye[1]};
                 renderer.show(ts2::scene::visibleInstances(scene, view));
                 auto camera = orbit.camera();
                 if (options.fov > 0) {
@@ -818,6 +819,7 @@ int main(int argc, char** argv) {
 
                 view.facing = orbit.facing();
                 view.eyeHeight = orbit.camera().eye[2];
+                view.eye = std::array<float, 2>{orbit.camera().eye[0], orbit.camera().eye[1]};
                 renderer.show(ts2::scene::visibleInstances(scene, view));
                 if (life) {
                     life->setCamera(orbit.camera().eye);

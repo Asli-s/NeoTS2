@@ -4,12 +4,14 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace ts2::scene {
 
 // The game's wall views: all walls up, cutaway, and all walls on the storey looked at down.
-// Cutaway cuts down the walls on that storey that stand between the camera and a room behind them.
+// Cutaway cuts down the walls on that storey between two rooms, and those with a room on one side
+// when the camera is on the outdoor side.
 enum class WallView { Up, Cutaway, Down };
 
 struct View {
@@ -20,6 +22,8 @@ struct View {
     bool ceilings = false;              // the puck's Toggle Ceiling
     bool buildGrid = false;             // the tile grid of Buy and Build modes
     float eyeHeight = 1e9f;             // the camera's height in the lot
+    // Where the camera is, in the walls' frame. Without it, cutaway takes the camera as far back along `facing`.
+    std::optional<std::array<float, 2>> eye;
 };
 
 // The highest storey anything but a roof or an attic wall is on.

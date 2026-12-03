@@ -48,16 +48,18 @@ bool cutDown(const WallInfo& wall, const View& view) {
     if (view.walls == WallView::Down) {
         return true;
     }
-    const float dx = wall.x1 - wall.x0, dy = wall.y1 - wall.y0, len = std::sqrt(dx * dx + dy * dy);
-    if (len <= 0) {
-        return false;
+    if (wall.roomLeft == wall.roomRight) {
+        return wall.roomLeft;  // between two rooms always, outdoors on both sides never
     }
-    // Looking toward the left side (dy, -dx), the room behind the wall is the left one.
-    const float toward = (dy * view.facing[0] - dx * view.facing[1]) / len;
-    if (std::abs(toward) < 0.25f) {
-        return wall.roomLeft && wall.roomRight;  // seen edge-on: cut only between rooms
-    }
-    return toward > 0 ? wall.roomLeft : wall.roomRight;
+    const float dx = wall.x1 - wall.x0, dy = wall.y1 - wall.y0;
+    constexpr float kFarBack = 1e5f;
+    const std::array<float, 2> eye = view.eye ? *view.eye
+                                              : std::array<float, 2>{(wall.x0 + wall.x1) / 2 - view.facing[0] * kFarBack,
+                                                                     (wall.y0 + wall.y1) / 2 - view.facing[1] * kFarBack};
+    // How far the camera is to the wall's left side (dy, -dx). A wall with a room on one side is cut
+    // when the camera is on the other side, not on its line.
+    const float left = (eye[0] - wall.x0) * dy - (eye[1] - wall.y0) * dx;
+    return wall.roomLeft ? left < 0 : left > 0;
 }
 
 std::vector<std::uint8_t> visibleInstances(const Scene& scene, const View& view) {

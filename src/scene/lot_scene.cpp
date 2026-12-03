@@ -397,6 +397,48 @@ void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps
     b_.scene().lotWalls = std::move(kept);
 }
 
+namespace {
+
+// The region of the game's room layer 0 each room of the lot's room graph lies in, read off the
+// edges both graphs have a wall on. Region 0 is outdoors, balconies and decks too.
+std::map<std::int32_t, std::int32_t> layerRegions(const content::Lot& lot) {
+    std::map<std::int32_t, std::int32_t> regions;
+    const auto layer = lot.layerGraphs.find(content::kLayerGraphInstances[0]);
+    if (!lot.roomGraph || layer == lot.layerGraphs.end()) {
+        return regions;
+    }
+    using Edge = std::array<long, 5>;
+    auto edge = [](const wallgraph::Point& a, const wallgraph::Point& b) {
+        return Edge{a.level, std::lround(a.x * 2), std::lround(a.y * 2), std::lround(b.x * 2), std::lround(b.y * 2)};
+    };
+    // Each layer wall's regions by its edge, both ways round, left region first.
+    std::map<Edge, std::array<std::int32_t, 2>> sides;
+    const wallgraph::PointIndex layerPoint(layer->second);
+    for (const auto& w : layer->second.walls) {
+        const auto* a = layerPoint(w.from);
+        const auto* b = layerPoint(w.to);
+        if (a != nullptr && b != nullptr) {
+            sides[edge(*a, *b)] = {w.leftRoom, w.rightRoom};
+            sides[edge(*b, *a)] = {w.rightRoom, w.leftRoom};
+        }
+    }
+    const wallgraph::PointIndex roomPoint(*lot.roomGraph);
+    for (const auto& w : lot.roomGraph->walls) {
+        const auto* a = roomPoint(w.from);
+        const auto* b = roomPoint(w.to);
+        if (a == nullptr || b == nullptr) {
+            continue;
+        }
+        if (const auto it = sides.find(edge(*a, *b)); it != sides.end()) {
+            regions.emplace(w.leftRoom, it->second[0]);
+            regions.emplace(w.rightRoom, it->second[1]);
+        }
+    }
+    return regions;
+}
+
+} // namespace
+
 void LotSceneBuilder::collectWalls() {
     if (!lot_.roomGraph) {
         return;
@@ -440,6 +482,12 @@ void LotSceneBuilder::collectWalls() {
     std::map<std::tuple<std::uint32_t, int, float, float>, int> railEnds;
     hiddenPosts_.clear();
     const wallgraph::PointIndex pointById(rooms);
+    const auto regions = layerRegions(lot_);
+    // A room the layer graph doesn't place counts as indoors unless it is room 0.
+    auto indoor = [&](std::int32_t room) {
+        const auto it = regions.find(room);
+        return it != regions.end() ? it->second > 0 : room != 0;
+    };
     for (const auto& w : rooms.walls) {
         const auto* a = pointById(w.from);
         const auto* b = pointById(w.to);
@@ -509,6 +557,8 @@ void LotSceneBuilder::collectWalls() {
         // Room 0 is the outdoors, on every level.
         t.roomLeft = w.leftRoom != 0;
         t.roomRight = w.rightRoom != 0;
+        t.indoorLeft = indoor(w.leftRoom);
+        t.indoorRight = indoor(w.rightRoom);
         if (style != styles.end()) {
             if (!style->second.rendered) {
                 continue;
@@ -551,7 +601,7 @@ void LotSceneBuilder::collectWalls() {
     wallBase_ = static_cast<int>(b_.scene().walls.size());
     for (std::size_t i = 0; i < walls_.size(); ++i) {
         const auto& t = walls_[i];
-        b_.scene().walls.push_back({t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level, t.roomLeft, t.roomRight, t.cuttable, t.toRoof});
+        b_.scene().walls.push_back({t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level, t.indoorLeft, t.indoorRight, t.cuttable, t.toRoof});
         wallAt_[edgeKey(t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level)] = i;
     }
 }
@@ -615,7 +665,7 @@ void LotSceneBuilder::collectStageSides() {
         t.coveringFromBottom = true;
         t.cuttable = style->second.cutAway;
         t.clear = !style->second.blocksLight;
-        t.roomLeft = t.roomRight = true;
+        t.roomLeft = t.roomRight = t.indoorLeft = t.indoorRight = true;
         const auto covering = coverings.find(w.id);
         t.left = t.leftCovering = side(covering != coverings.end() ? covering->second->left : 0);
         t.right = t.rightCovering = side(covering != coverings.end() ? covering->second->right : 0);
@@ -898,6 +948,20 @@ void LotSceneBuilder::drawWalls() {
                 for (const auto& p : {std::array<float, 3>{hub.x, hub.y, top}, std::array<float, 3>{c0[0], c0[1], top},
                                       std::array<float, 3>{c1[0], c1[1], top}}) {
                     addVertex(surfaces[wallTop_], p, {0, 0, 1}, {p[0], p[1]});
+                }
+            }
+            if (!cut) {
+                for (const auto& f : hubEndFaces(hub)) {
+                    const float ex = f[1][0] - f[0][0], ey = f[1][1] - f[0][1];
+                    const float len = std::sqrt(ex * ex + ey * ey);
+                    if (!(len > 0)) {
+                        continue;
+                    }
+                    const std::array<float, 3> normal{ey / len, -ex / len, 0};
+                    for (const std::size_t k : {0, 1, 2, 0, 2, 3}) {
+                        const float along = k == 1 || k == 2 ? len : 0.0f;
+                        addVertex(surfaces[wallTop_], f[k], normal, {along, f[k][2]});
+                    }
                 }
             }
             if (auto* instance = b_.place(b_.addMesh("wall hub", std::move(surfaces)), "wall hub", Transform{}, Part::WallHub,
