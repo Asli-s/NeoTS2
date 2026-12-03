@@ -54,6 +54,9 @@ public:
     bool collect();
     // Forgets every picture (a new household). Loads still running finish on their own.
     void clear();
+    // Makes pictures up to this many times their size, as far as the portraits' detail goes, for a UI
+    // Size above 100% (1: their own size). A change forgets the pictures made so far.
+    void setDetail(float detail);
 
 private:
     // A load: its own thread, joined once its result is in, so everything it used is freed then.
@@ -66,6 +69,7 @@ private:
     PortraitReader reader_;
 
     std::uint32_t size_ = kPictureSize;
+    float detail_ = 1;
     std::map<std::int16_t, std::optional<tga::Pixels>> ready_;
     std::map<std::int16_t, Job> loading_;
     std::vector<Job> abandoned_;  // kept until done, so clear() never waits

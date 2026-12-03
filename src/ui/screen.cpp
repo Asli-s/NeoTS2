@@ -291,6 +291,20 @@ void Screen::startSmoothing(int texture, const tga::Pixels& pixels) {
 }
 
 void Screen::takeSmoothed() {
+    constexpr auto kStill = std::chrono::milliseconds(250);
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(stills_, [&](auto& entry) {
+        auto& [texture, still] = entry;
+        const auto t = static_cast<std::size_t>(texture);
+        if (t >= textureVersion_.size() || textureVersion_[t] != still.version) {
+            return true;  // changed or freed since, and set again if it's still shown
+        }
+        if (now - still.set < kStill) {
+            return false;
+        }
+        startSmoothing(texture, still.pixels);
+        return true;
+    });
     std::erase_if(smoothing_, [&](Smoothing& s) {
         if (s.copy.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             return false;
@@ -977,6 +991,11 @@ void Screen::setImage(int window, tga::Pixels pixels, bool moving) {
         return;
     }
     Window& w = windows_[static_cast<std::size_t>(window)];
+    // A picture already as detailed as the enlarged window needs no smoothing.
+    const bool detailed = static_cast<float>(pixels.width) >= static_cast<float>(w.w) * textSharpness_ &&
+                          static_cast<float>(pixels.height) >= static_cast<float>(w.h) * textSharpness_;
+    const bool smooth = !moving && !detailed && textSharpness_ > 1;
+    tga::Pixels kept = smooth ? pixels : tga::Pixels{};
     if (w.ownImage) {
         replaceTexture(w.image, std::move(pixels));
     } else {
@@ -987,6 +1006,11 @@ void Screen::setImage(int window, tga::Pixels pixels, bool moving) {
     w.edge = false;
     w.edgeMargin = 0;
     w.moving = moving;
+    if (!smooth) {
+        stills_.erase(w.image);
+    } else {
+        stills_[w.image] = {textureVersion_[static_cast<std::size_t>(w.image)], std::chrono::steady_clock::now(), std::move(kept)};
+    }
 }
 
 void Screen::setOpacity(int window, float opacity) {

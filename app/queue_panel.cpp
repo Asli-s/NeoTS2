@@ -1,6 +1,7 @@
 #include "queue_panel.hpp"
 
 #include "content/ui_meters.hpp"
+#include "ui/edge_upscale.hpp"
 
 #include <algorithm>
 
@@ -131,7 +132,7 @@ void QueuePanel::fill(Icon& icon, const Item& item, const ts2::content::QueueSlo
         s.setVisible(picture, item.picture != nullptr);
         s.setVisible(s.find(frame, kPictureBackground), item.picture != nullptr);
         if (item.picture != nullptr) {
-            s.setImage(picture, ts2::content::masked(*item.picture, shape));
+            s.setImage(picture, ts2::ui::cutToShape(*item.picture, shape, s.uiSize()));
         }
     }
 }

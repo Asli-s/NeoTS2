@@ -386,6 +386,9 @@ private:
     // object's usual one (0: none).
     const ts2::tga::Pixels* objectPicture(LotLife& life, std::uint32_t guid, std::uint32_t width, std::uint32_t height = 0,
                                           std::uint32_t named = 0);
+    // The same picture with more of its detail when the UI is enlarged, for a window that stretches
+    // it to its size. The usual picture when it has no more detail to show.
+    const ts2::tga::Pixels* sharpObjectPicture(LotLife& life, std::uint32_t guid, std::uint32_t width, std::uint32_t height = 0);
     // The icon of the career a career reward comes from. Null when none.
     const ts2::tga::Pixels* careerIcon(LotLife& life, std::uint32_t guid);
     // An object's picture at its own size, the image `named` when not 0.

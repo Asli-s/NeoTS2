@@ -1,6 +1,7 @@
 #include "rewards_panel.hpp"
 
 #include "content/ui_meters.hpp"
+#include "ui/edge_upscale.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -303,8 +304,8 @@ void RewardsPanel::showItem(const List& list, int slot, const Item& item, Item& 
     s.setVisible(picture, item.picture != nullptr);
     if (item.picture != nullptr) {
         // The picture takes the shape of the thumbnail's frame. What can't be had is grey.
-        s.setImage(picture, item.enabled ? ts2::content::masked(*item.picture, list.enabledMask)
-                                         : ts2::content::masked(ts2::content::greyed(*item.picture), list.disabledMask));
+        s.setImage(picture, item.enabled ? ts2::ui::cutToShape(*item.picture, list.enabledMask, s.uiSize())
+                                         : ts2::ui::cutToShape(ts2::content::greyed(*item.picture), list.disabledMask, s.uiSize()));
     }
     if (const int icon = s.find(slot, kThumbCareerIcon); icon >= 0) {
         s.setVisible(icon, item.icon != nullptr);

@@ -1,6 +1,7 @@
 #include "relationships_panel.hpp"
 
 #include "content/ui_meters.hpp"
+#include "ui/edge_upscale.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -450,7 +451,7 @@ void RelationshipsPanel::showThumbnail(Thumbnail& t, const Person& p, std::int16
     if (p.picture) {
         // Scaled to the window's picture and cut to its shape, as the game shows it.
         const auto& shape = portraitShape_;
-        s.setImage(window(kPortrait), shape.width > 0 ? ts2::content::masked(ts2::content::scaled(*p.picture, shape.width, shape.height), shape)
+        s.setImage(window(kPortrait), shape.width > 0 ? ts2::ui::cutToShape(*p.picture, shape, s.uiSize())
                                                       : *p.picture);
     }
     s.setChecked(window(kFrame), p.neighbor == selected_);

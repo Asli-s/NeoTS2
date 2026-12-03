@@ -12,6 +12,7 @@
 #include "names.hpp"
 #include "sim/want_refill.hpp"
 #include "sim/selection.hpp"
+#include "ui/edge_upscale.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -161,6 +162,9 @@ ts2::tga::Pixels fitted(const ts2::tga::Pixels& image, std::uint32_t width, std:
     }
     return ts2::content::scaled(image, width, height);
 }
+
+// Marks the key of an object's sharper picture among its usual ones.
+constexpr std::uint32_t kSharpKey = 0x80000000;
 
 // The live panel's portrait windows as its script describes them: the portrait's picture (the shape
 // the selected Sim's portrait is cut to, with rounded corners and a curve at the bottom left by the
@@ -919,10 +923,10 @@ std::vector<WantsPanel::Want> LotUi::panelWants(LotLife& life, const std::vector
                 p.targetPicture = targetPicture(targets_, life, static_cast<std::int16_t>(w.argument));
                 p.popupTargetPicture = targetPicture(wantPopupPortraits_, life, static_cast<std::int16_t>(w.argument));
             } else if (kind == WantArgument::Object || kind == WantArgument::Career || kind == WantArgument::Badge) {
-                if (const auto* picture = objectPicture(life, static_cast<std::uint32_t>(w.argument), kWantIconSize)) {
+                if (const auto* picture = sharpObjectPicture(life, static_cast<std::uint32_t>(w.argument), kWantIconSize)) {
                     p.hasTarget = true;
                     p.targetPicture = picture;
-                    p.popupTargetPicture = objectPicture(life, static_cast<std::uint32_t>(w.argument), kWantPopupPictureSize);
+                    p.popupTargetPicture = sharpObjectPicture(life, static_cast<std::uint32_t>(w.argument), kWantPopupPictureSize);
                 }
             }
         }
@@ -1113,10 +1117,20 @@ const ts2::tga::Pixels* LotUi::objectPicture(LotLife& life, std::uint32_t guid, 
         std::optional<ts2::tga::Pixels> picture;
         if (const auto image = objectImage(life, guid, named)) {
             picture = fitted(*image, width, height);
+            if (const auto sharp = ts2::ui::sharperFit(*image, width, height, screen_.uiSize())) {
+                objectPictures_.insert_or_assign(std::tuple{guid, key | kSharpKey, named}, sharp);
+            }
         }
         it = objectPictures_.emplace(std::tuple{guid, key, named}, std::move(picture)).first;
     }
     return it->second ? &*it->second : nullptr;
+}
+
+const ts2::tga::Pixels* LotUi::sharpObjectPicture(LotLife& life, std::uint32_t guid, std::uint32_t width, std::uint32_t height) {
+    const ts2::tga::Pixels* usual = objectPicture(life, guid, width, height);
+    height = height == 0 ? width : height;
+    const auto it = objectPictures_.find({guid, (width << 16 | height) | kSharpKey, 0});
+    return it != objectPictures_.end() && it->second ? &*it->second : usual;
 }
 
 // Balloons turn on the thumbnail service's scaling, so their pictures fill the 128 pixels whatever their size.
@@ -1986,14 +2000,14 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
             const auto& text = fireplace->second;
             described_[&grid] = *chosen;
             grid.showDescription({text.name, fundsText(text.price), text.description, catalogRatings(code.objectType(*chosen)->definition),
-                                  text.bigPicture ? &*text.bigPicture : objectPicture(life, *chosen, kDescriptionPictureSide),
+                                  text.bigPicture ? &*text.bigPicture : sharpObjectPicture(life, *chosen, kDescriptionPictureSide),
                                   colourStrips(life, *chosen, &grid == boughtFrom_)});
         } else if (const auto* type = code.objectType(*chosen)) {
             const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
             described_[&grid] = *chosen;
             grid.showDescription({code.catalogString(type->group, set, 0).value_or(""), fundsText(type->definition.field(ts2::objd::field::kPrice)),
                                   code.catalogString(type->group, set, 1).value_or(""), catalogRatings(type->definition),
-                                  objectPicture(life, *chosen, kDescriptionPictureSide), colourStrips(life, *chosen, &grid == boughtFrom_), true});
+                                  sharpObjectPicture(life, *chosen, kDescriptionPictureSide), colourStrips(life, *chosen, &grid == boughtFrom_), true});
         }
     }
     // With two strips, the description picture shows the colours picked in both.
@@ -2034,7 +2048,7 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
     }
     // A drawn picture of the item described takes the place of the one it opened with.
     if (const auto shown = described_.find(&grid); shown != described_.end() && drawnNow_.contains(shown->second) && !scriptedItems_.contains(shown->second)) {
-        grid.showDescriptionPicture(objectPicture(life, shown->second, kDescriptionPictureSide));
+        grid.showDescriptionPicture(sharpObjectPicture(life, shown->second, kDescriptionPictureSide));
     }
     for (const std::uint32_t guid : drawnNow_) {
         grid.pictureChanged(guid);
@@ -2048,7 +2062,7 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
         if (!read(guid) && std::chrono::steady_clock::now() - start > kShownBudget) {
             return nullptr;
         }
-        return objectPicture(life, guid, kPictureSide);
+        return sharpObjectPicture(life, guid, kPictureSide);
     });
     const auto ahead = std::chrono::steady_clock::now();
     for (const std::uint32_t guid : grid.items()) {
@@ -2426,7 +2440,7 @@ RewardsPanel::Sim LotUi::rewardsOf(LotLife& life, std::int16_t sim) {
     rewards.careerTab = value(kAge) > 15 && value(kYoungAdult) == 0;
     rewards.aspirationTab = value(kAge) >= 2;
     for (const auto& object : life.inventoryObjects(sim)) {
-        rewards.inventory.push_back({objectPicture(life, object.guid, kSmallRewardPicture), object.count, true, 0, nullptr, object.guid});
+        rewards.inventory.push_back({sharpObjectPicture(life, object.guid, kSmallRewardPicture), object.count, true, 0, nullptr, object.guid});
     }
 
     // The reward objects are the catalog's with OBJD field 0x28 bit 0x400 (aspiration) or 0x800
@@ -2463,11 +2477,11 @@ RewardsPanel::Sim LotUi::rewardsOf(LotLife& life, std::int16_t sim) {
     for (const std::uint32_t guid : rewardObjects_->first) {
         const auto* type = code.objectType(guid);
         const int price = type ? type->definition.field(ts2::objd::field::kPrice) : 0;
-        rewards.aspirationRewards.push_back({objectPicture(life, guid, kSmallRewardPicture), 1, price <= rewards.points, price, nullptr, guid});
+        rewards.aspirationRewards.push_back({sharpObjectPicture(life, guid, kSmallRewardPicture), 1, price <= rewards.points, price, nullptr, guid});
     }
     for (const std::uint32_t guid : rewardObjects_->second) {
         rewards.careerRewards.push_back(
-            {objectPicture(life, guid, kLargeRewardWidth, kLargeRewardHeight), 1, life.hasCountedToken(sim, guid), 0, careerIcon(life, guid), guid});
+            {sharpObjectPicture(life, guid, kLargeRewardWidth, kLargeRewardHeight), 1, life.hasCountedToken(sim, guid), 0, careerIcon(life, guid), guid});
     }
     // The lifetime aspiration tree comes with Free Time. It has levels to spend when person data
     // 0xD9 is above 0xDA.
@@ -2903,6 +2917,11 @@ void LotUi::showLife(LotLife& life) {
         showLivePanel(shown);
         portraitShown_ = -1;
     }
+    // Portraits are made with as much detail as the UI Size shows.
+    for (auto* pictures : {&targets_, &relationshipPictures_, &memoryPortraits_, &wantPopupPortraits_, &queuePortraits_, &phoneBookPortraits_,
+                           &notificationSmallPortraits_}) {
+        pictures->setDetail(screen_.uiSize());
+    }
     targets_.collect();
     relationshipPictures_.collect();
     memoryPortraits_.collect();
@@ -2920,15 +2939,14 @@ void LotUi::showLife(LotLife& life) {
             // The portrait is scaled to the window's picture and cut to its shape.
             const auto& w = portraitWindows_;
             screen_.setImage(screen_.find(holder, kPanelPortrait),
-                             w.shape.width > 0 ? ts2::content::masked(ts2::content::scaled(it->second, w.shape.width, w.shape.height), w.shape)
-                                               : it->second);
+                             w.shape.width > 0 ? ts2::ui::cutToShape(it->second, w.shape, screen_.uiSize()) : it->second);
             // The shadow is the portrait's silhouette moved down and right, then scaled and cut the same way.
             const int shadow = screen_.find(holder, kPanelShadow);
             const auto silhouette = ts2::content::portraitSilhouette(it->second);
             const bool shadowShown = w.shadowShape.width > 0 && silhouette.width > 0;
             if (shadowShown) {
                 const auto moved = ts2::content::placed(silhouette, silhouette.width, silhouette.height, w.shadowX, w.shadowY);
-                screen_.setImage(shadow, ts2::content::masked(ts2::content::scaled(moved, w.shadowShape.width, w.shadowShape.height), w.shadowShape));
+                screen_.setImage(shadow, ts2::ui::cutToShape(moved, w.shadowShape, screen_.uiSize()));
             }
             screen_.setVisible(shadow, shadowShown);
         }
@@ -3105,7 +3123,7 @@ void LotUi::showQueue(LotLife& life, std::int16_t sim) {
         if (action.neighbor != 0) {
             item.picture = targetPicture(queuePortraits_, life, action.neighbor);
         } else if (action.guid != 0 && size > 0) {
-            item.picture = objectPicture(life, action.guid, size, 0, action.index);
+            item.picture = action.index == 0 ? sharpObjectPicture(life, action.guid, size) : objectPicture(life, action.guid, size, 0, action.index);
         }
         items.push_back(item);
     }

@@ -6,6 +6,7 @@
 #include "ui/world_tip.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -84,7 +85,8 @@ public:
     std::size_t textIndexAt(int window, int x, int y);
     void setTextColor(int window, const std::array<float, 4>& color);
     // Drawn over the window's whole area. A moving picture (a video's frame) is enlarged on the GPU
-    // by following its edges when the UI Size is above 100%.
+    // by following its edges when the UI Size is above 100%. A still picture is smoothed the same
+    // way in the background once it has stayed the same for a moment.
     void setImage(int window, tga::Pixels pixels, bool moving = false);
     // Gives the window the UI image (group, instance) as a script naming it would, magenta made
     // transparent in a window that keys it out. False, with the window unchanged, when there's no
@@ -196,6 +198,7 @@ public:
     // drawn that much sharper for the GPU, laid out as before, and the game's UI pictures are
     // enlarged by following their edges (see edgeUpscale2x) instead of shown as blocks of pixels.
     void setTextSharpness(float sharpness);
+    float uiSize() const { return textSharpness_; }
     std::array<int, 2> size() const { return size_; }
 
     // What to draw. A tooltip shows once the mouse has rested on a button for a while (at `seconds`).
@@ -388,6 +391,14 @@ private:
         std::future<tga::Pixels> copy;
     };
     std::vector<Smoothing> smoothing_;
+    // Pictures set by the game's code, smoothed once they have stayed the same for a moment, so a
+    // picture changed every frame (a meter, an animation) isn't enlarged over and over.
+    struct Still {
+        std::uint32_t version = 0;
+        std::chrono::steady_clock::time_point set;
+        tga::Pixels pixels;
+    };
+    std::map<int, Still> stills_;
     // By texture, whether each texel is visible, kept once its pixels were handed over.
     std::vector<std::vector<bool>> visible_;
     std::map<std::uint64_t, int> images_;  // texture by image key

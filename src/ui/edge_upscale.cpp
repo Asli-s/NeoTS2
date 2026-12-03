@@ -1,6 +1,9 @@
 #include "ui/edge_upscale.hpp"
 
+#include "content/ui_meters.hpp"
+
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <thread>
@@ -111,6 +114,40 @@ tga::Pixels edgeUpscale2x(const tga::Pixels& in) {
     enlargeRows(0, rows / bands);
     helpers.clear();  // joins them
     return out;
+}
+
+std::optional<tga::Pixels> sharperFit(const tga::Pixels& image, std::uint32_t width, std::uint32_t height, float uiSize) {
+    if (uiSize <= 1 || width == 0 || height == 0 || (image.width <= width && image.height <= height)) {
+        return std::nullopt;
+    }
+    const float detail = std::min({uiSize, static_cast<float>(image.width) / static_cast<float>(width),
+                                   static_cast<float>(image.height) / static_cast<float>(height)});
+    if (detail <= 1) {
+        return std::nullopt;
+    }
+    return content::scaled(image, static_cast<std::uint32_t>(std::lround(static_cast<float>(width) * detail)),
+                           static_cast<std::uint32_t>(std::lround(static_cast<float>(height) * detail)));
+}
+
+tga::Pixels fitForWindow(const tga::Pixels& image, std::uint32_t width, std::uint32_t height, float uiSize) {
+    auto sharp = sharperFit(image, width, height, uiSize);
+    return sharp ? std::move(*sharp) : content::scaled(image, width, height);
+}
+
+tga::Pixels cutToShape(const tga::Pixels& picture, const tga::Pixels& shape, float uiSize) {
+    if (const auto sharp = sharperFit(picture, shape.width, shape.height, uiSize)) {
+        tga::Pixels edge = edgeUpscale2x(shape);
+        if (uiSize > 2 && !edge.rgba.empty()) {
+            if (tga::Pixels again = edgeUpscale2x(edge); !again.rgba.empty()) {
+                edge = std::move(again);
+            }
+        }
+        if (!edge.rgba.empty()) {
+            return content::masked(*sharp, content::scaled(edge, sharp->width, sharp->height));
+        }
+    }
+    return content::masked(picture.width == shape.width && picture.height == shape.height ? picture : content::scaled(picture, shape.width, shape.height),
+                           shape);
 }
 
 } // namespace ts2::ui

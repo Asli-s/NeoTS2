@@ -71,6 +71,7 @@ private:
     std::vector<Memory> memories_;
     std::vector<Thumbnail> collapsed_, expandedThumbs_;
     int popup_ = -1;
+    ts2::tga::Pixels portraitShape_;  // the popup portrait's shape
     PopupFade popupFade_;
     std::optional<std::size_t> selected_;  // the clicked memory
     bool popupOpen_ = false;

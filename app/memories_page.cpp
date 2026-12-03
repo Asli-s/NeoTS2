@@ -2,12 +2,36 @@
 
 #include "content/ui_meters.hpp"
 #include "platform/platform.hpp"
+#include "ui/edge_upscale.hpp"
 
 #include <algorithm>
 
 namespace app {
 
 namespace {
+
+// The popup portrait window's own picture, the rounded shape the portrait is cut to as the
+// relationship cards' portraits are. Empty when the script has none.
+ts2::tga::Pixels popupPortraitShape(ts2::ui::Screen& s, std::uint32_t scripts, std::uint32_t popup, std::uint32_t frame, std::uint32_t portrait) {
+    const auto script = s.data().script(scripts, popup);
+    if (!script || script->empty()) {
+        return {};
+    }
+    const auto byId = [](const std::vector<ts2::ui::Window>& windows, std::uint32_t id) {
+        return std::find_if(windows.begin(), windows.end(), [&](const ts2::ui::Window& w) { return w.number("id") == id; });
+    };
+    const auto& top = script->front().children;
+    const auto f = byId(top, frame);
+    if (f == top.end()) {
+        return {};
+    }
+    const auto p = byId(f->children, portrait);
+    const auto image = p != f->children.end() ? p->list("image") : std::vector<std::int64_t>{};
+    if (image.size() < 2) {
+        return {};
+    }
+    return s.data().image(static_cast<std::uint32_t>(image[image.size() - 2]), static_cast<std::uint32_t>(image.back())).value_or(ts2::tga::Pixels{});
+}
 
 constexpr std::uint32_t kScripts = 0xA99D8A11;
 constexpr std::uint32_t kThumbnailScript = 0x4906500A;
@@ -266,6 +290,7 @@ void MemoriesPage::showPopup() {
         }
         s.setWrapped(s.find(popup_, kPopupDescription), true);
         popupFade_.attach(s, popup_);
+        portraitShape_ = popupPortraitShape(s, kScripts, kPopupScript, kPopupPortraitFrame, kPopupPortrait);
     }
     const Memory& m = memories_[*selected_];
     auto part = [&](std::uint32_t id) { return s.find(popup_, id); };
@@ -286,7 +311,7 @@ void MemoriesPage::showPopup() {
     const int portrait = part(kPopupPortrait);
     s.setVisible(portrait, m.subjectPicture != nullptr);
     if (m.subjectPicture) {
-        s.setImage(portrait, *m.subjectPicture);
+        s.setImage(portrait, portraitShape_.width > 0 ? ts2::ui::cutToShape(*m.subjectPicture, portraitShape_, s.uiSize()) : *m.subjectPicture);
     }
     const int description = part(kPopupDescription);
     s.move(description, s.x(description), bottom);
