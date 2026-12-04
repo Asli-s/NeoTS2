@@ -147,9 +147,10 @@ xobj::SavedObject asTemplate(const xobj::SavedObject& record);
 xobj::SavedObject readSaved(const dbpf::StoredResource& resource, std::uint32_t version, xobj::RecordKind kind);
 
 // The frames an object's scripts are suspended in, as the record keeps them. Empty when a frame's
-// code has no entry in the lot's object type table, which is how a frame names its owner.
+// code has no entry in the lot's object type table, which is how a frame names its owner. In an
+// object archive (`archived`) every frame names owner 0, as a lot's table means nothing there.
 std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& loaded, const SimObject& object,
-                                                     const TypeOwners& owners);
+                                                     const TypeOwners& owners, bool archived = false);
 
 // Gives each object made since the lot loaded a record of its own, started from a record of its
 // type, or for an ordinary object with none, from the record the game writes for an object just

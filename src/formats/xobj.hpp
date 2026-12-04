@@ -249,9 +249,10 @@ std::optional<SavedObject> upgraded(SavedObject object);
 SavedObject parseEmbedded(std::span<const std::uint8_t> data, std::uint32_t version, RecordKind kind,
                           std::size_t& consumed);
 
-// A saved object as an object archive holds it: the version the game writes, without the name, and
-// with 32-bit text lengths. `consumed` is set to its length, since more follows it. Throws for Sims.
-SavedObject parseArchived(std::span<const std::uint8_t> data, RecordKind kind, std::size_t& consumed);
+// A saved object as an object archive holds it: at the archive's object version, without the name,
+// and with 32-bit text lengths. `consumed` is set to its length, since more follows it. Throws for
+// Sims and for versions whose records aren't decoded to their end (before 0x93).
+SavedObject parseArchived(std::span<const std::uint8_t> data, std::uint32_t version, RecordKind kind, std::size_t& consumed);
 std::vector<std::uint8_t> writeArchived(const SavedObject& object, RecordKind kind);
 
 } // namespace ts2::xobj

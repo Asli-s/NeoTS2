@@ -797,12 +797,12 @@ std::vector<std::uint8_t> write(const SavedObject& o, RecordKind kind) {
     return w.out;
 }
 
-SavedObject parseArchived(std::span<const std::uint8_t> data, RecordKind kind, std::size_t& consumed) {
-    if (kind == RecordKind::Person) {
+SavedObject parseArchived(std::span<const std::uint8_t> data, std::uint32_t version, RecordKind kind, std::size_t& consumed) {
+    if (kind == RecordKind::Person || version < kFirstDecodedTailVersion || version > kWrittenVersion) {
         throw std::runtime_error("XOBJ: archived record of unknown length");
     }
     BinaryReader r(data);
-    SavedObject o = readObject(r, kWrittenVersion, kind, false, true);
+    SavedObject o = readObject(r, version, kind, false, true);
     consumed = data.size() - r.remaining();
     return o;
 }

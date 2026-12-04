@@ -53,7 +53,7 @@ struct Part {
 
 struct Object {
     std::uint32_t guid = 0;
-    std::uint32_t value = 0;   // a number the game keeps with each archived object, its meaning not known yet
+    std::uint32_t value = 0;   // 0 for a single-tile object, else a multi-tile object's part count
     std::vector<Part> parts;   // a multi-tile object has several
     cobject::Record scene;     // the lead part's scene state
 };

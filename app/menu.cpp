@@ -1797,6 +1797,20 @@ std::optional<std::vector<ts2::cobject::PosedJoint>> localJoints(const ts2::scen
     return joints;
 }
 
+// Each named joint of `rig` at rest, with its place relative to its parent.
+std::vector<ts2::cobject::PosedJoint> restJoints(const ts2::scene::Rig& rig) {
+    const auto word = [](float v) { return std::bit_cast<ts2::cobject::Word>(v); };
+    std::vector<ts2::cobject::PosedJoint> joints;
+    for (const auto& node : rig.nodes) {
+        if (!node.name.empty()) {
+            const auto& t = node.translation;
+            const auto& q = node.rotation;
+            joints.push_back({node.name, {word(t[0]), word(t[1]), word(t[2]), word(q[0]), word(q[1]), word(q[2]), word(q[3])}});
+        }
+    }
+    return joints;
+}
+
 } // namespace
 
 // Where a Sim or an object is drawn on the lot, as its scene record saves it: the position, then the
@@ -1906,7 +1920,11 @@ std::string Game::saveLot() {
             ts2::sim::fillLotPackage(
                 package, lotLife_->simulation(), view ? &*view : nullptr, made.neighbors, [this](std::int16_t sim) { return drawnSimPlace(sim); },
                 [this](std::int16_t sim) { return drawnSimJoints(sim); }, runningEffectsOf(),
-                [this](std::int16_t object) { return lotLife_->drawnMorphs(lot_, lotPose_, object); });
+                [this](std::int16_t object) { return lotLife_->drawnMorphs(lot_, lotPose_, object); },
+                [this](const std::string& model) -> std::optional<std::vector<ts2::cobject::PosedJoint>> {
+                    const auto rig = lotLife_->objectMaterials().objectRig(model, {});
+                    return rig && !rig->nodes.empty() ? std::optional(restJoints(*rig)) : std::nullopt;
+                });
         // Walls, floors and coverings built and painted in Build mode. A lot nothing was built on keeps
         // its build data byte for byte as loaded.
         const bool built = !wallsBuilt_.empty() || !floorsLaid_.empty() || !paintsDone_.empty() || !platformsSmashed_.empty() || !levelled_.empty() || stairsLevelled_;

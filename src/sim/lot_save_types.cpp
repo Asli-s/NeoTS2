@@ -105,6 +105,17 @@ void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, T
         owners.savedValues.emplace(guid, savedTypeValues(simulation.code(), *type));
         return false;
     });
+    for (const World::PendingArchive& archive : simulation.world().pendingArchives()) {
+        for (const World::PendingObject& object : archive.objects) {
+            for (const std::int16_t id : object.parts) {
+                const SimObject* part = simulation.world().findIncludingRemoved(id);
+                const ObjectType* type = part != nullptr ? simulation.code().objectType(part->definition.guid()) : nullptr;
+                if (type != nullptr && known.insert(type->definition.guid()).second) {
+                    owners.archivedTypes.push_back(typeEntry(simulation.code(), *type, kLastIndex + 1));
+                }
+            }
+        }
+    }
 }
 
 } // namespace ts2::sim

@@ -1,6 +1,67 @@
 #include "sim/vm_execution.hpp"
 
+#include <algorithm>
+
 namespace ts2::sim::vm_detail {
+
+namespace {
+
+constexpr std::size_t kContainerField = 0x02;
+
+// Appends what an object archive of `object` holds: the object, a multi-tile one as its parts in the
+// order the game makes them, then unless `noSlotContents` what each part's slots hold, depth first and
+// archived the same way. False for a Sim, which the game never archives, and for a multi-tile object
+// with a part missing.
+bool addArchived(World& world, CodeSource& code, const SimObject& object, bool noSlotContents, std::vector<World::PendingObject>& out,
+                 int depth = 0) {
+    constexpr int kDepthLimit = 8;  // slots inside slots, and a broken save can make a loop
+    if (object.isPerson() || depth >= kDepthLimit) {
+        return false;
+    }
+    const SimObject* lead = &object;
+    if (object.definition.field(objd::field::kMultiTileMasterId) != 0 && !object.definition.isMultiTileMaster() && object.data[kLeadTileField] > 0) {
+        lead = world.find(object.data[kLeadTileField]);
+        if (lead == nullptr) {
+            return false;
+        }
+    }
+    const ObjectType* type = code.objectType(lead->definition.guid());
+    const ObjectType* master = type != nullptr ? code.multiTileMaster(*type) : nullptr;
+    World::PendingObject archived{lead->definition.guid(), {lead->id}};
+    if (master != nullptr) {
+        archived = {master->definition.guid(), {}};
+        for (const ObjectType* partType : code.multiTileParts(*master)) {
+            const auto ids = world.idsIncludingRemoved([&](const SimObject& p) {
+                return !p.removed && p.data[kLeadTileField] == lead->id && p.definition.guid() == partType->definition.guid() &&
+                       std::find(archived.parts.begin(), archived.parts.end(), p.id) == archived.parts.end();
+            });
+            if (ids.empty()) {
+                return false;
+            }
+            archived.parts.push_back(ids.front());
+        }
+        if (archived.parts.empty() || archived.parts.front() != lead->id) {
+            return false;
+        }
+    }
+    const std::vector<std::int16_t> parts = archived.parts;
+    out.push_back(std::move(archived));
+    if (noSlotContents) {
+        return true;
+    }
+    for (const std::int16_t id : parts) {
+        const SimObject* part = world.find(id);
+        for (const std::int16_t held : part != nullptr ? part->slots : std::vector<std::int16_t>{}) {
+            const SimObject* inside = held > 0 ? world.find(held) : nullptr;
+            if (inside != nullptr && inside->data[kContainerField] == id) {
+                addArchived(world, code, *inside, false, out, depth + 1);
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
 
 // Manage Inventory. Byte 0: the inventory (bits 0-2: global, lot, family, neighbor, game-wide,
 // bit 3: counted tokens), its id from owner byte 1 / data 2-3. Byte 4 is the operation, bytes 5-8
@@ -261,7 +322,22 @@ bool Execution::singularTokens(Inventory& inventory, std::uint8_t op, std::uint3
         InventoryToken t;
         t.guid = object->definition.guid();
         t.flags = flagsValue;
-        t.value2 = world().nextArchiveId();
+        // A Sim's own inventory keeps its archives in the Sim's character file, under that file's
+        // counter. Operation 19 leaves out what the object's slots hold. The object stays where it is
+        // and the tree removes it when it wants to. Which file the other inventories' archives go to
+        // is not known yet, so their tokens get an id with no archive behind it.
+        if (kind == static_cast<int>(InventoryKind::Neighbor)) {
+            World::PendingArchive archive;
+            if (!addArchived(world(), code_, *object, op == 19, archive.objects)) {
+                return false;
+            }
+            archive.id = world().nextArchiveId(id);
+            archive.owner = id;
+            t.value2 = archive.id;
+            world().addPendingArchive(std::move(archive));
+        } else {
+            t.value2 = world().nextArchiveId();
+        }
         tokens.push_back(std::make_shared<InventoryToken>(std::move(t)));
         return true;
     }

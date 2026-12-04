@@ -61,6 +61,10 @@ struct TypeOwners {
     // Entries for types of objects made since the lot loaded that its table does not hold, which a
     // save adds to the end of the table (see addNewTypes).
     std::vector<objt::Entry> newTypes;
+    // Entries for types of objects put away in Sims' inventories since the lot loaded and gone from
+    // it, which the table does not hold. Their archives are written with them, and the table doesn't
+    // get them. Their index is past any the table can hold.
+    std::vector<objt::Entry> archivedTypes;
     // Objects the lot made as it loaded rather than in play (see LotSimulation::madeAsLoaded).
     std::unordered_set<std::int16_t> madeAsLoaded;
     // The game's autonomy tunings, for the attenuation it saves with a new interaction.
@@ -83,6 +87,9 @@ struct TypeOwners {
     // its parent joint. Without it, or with nothing for a Sim, the Sim's joints keep the pose they
     // were loaded with.
     std::function<std::optional<std::vector<cobject::PosedJoint>>(std::int16_t)> drawnJoints;
+    // A model's joints at rest, by model name, in the same form. An archived object that isn't drawn
+    // lists these.
+    std::function<std::optional<std::vector<cobject::PosedJoint>>(const std::string&)> modelJoints;
     // An object's model morphs and the weights they are drawn at now, by object id, in the order the
     // game's record lists them (an eaten cake slice). Without it, or with nothing for an object, its
     // record keeps the weights it was loaded with.
@@ -196,6 +203,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
                              std::function<std::optional<cobject::Place>(std::int16_t)> drawnPlace = {},
                              std::function<std::optional<std::vector<cobject::PosedJoint>>(std::int16_t)> drawnJoints = {},
                              std::function<std::vector<xobj::Effect>(std::int16_t)> runningEffects = {},
-                             std::function<std::optional<std::vector<cobject::NamedWeight>>(std::int16_t)> drawnMorphs = {});
+                             std::function<std::optional<std::vector<cobject::NamedWeight>>(std::int16_t)> drawnMorphs = {},
+                             std::function<std::optional<std::vector<cobject::PosedJoint>>(const std::string&)> modelJoints = {});
 
 } // namespace ts2::sim

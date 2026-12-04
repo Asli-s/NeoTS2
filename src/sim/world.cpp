@@ -43,6 +43,9 @@ SimObject& World::create(std::uint32_t group, objd::ObjectDefinition definition,
     object->addOrder = ++addCount_;
     object->data[kObjectIdField] = object->id;
     object->data[kLeadTileField] = object->id;
+    // It starts in no container's slot (object data 0x03), as the game makes an object.
+    constexpr std::size_t kSlotField = 3;
+    object->data[kSlotField] = -1;
     object->arrays.resize(object->definition.field(kObjectArrayCountField));
     object->arrayIterators.resize(object->arrays.size(), 0);
     object->slots.resize(containerSlots, 0);
@@ -172,6 +175,7 @@ void World::remove(SimObject& object) {
 void World::removeOne(SimObject& object) {
     if (object.keptUntilUnload) {
         object.keptUntilUnload = false;
+        object.keptForArchive = false;
         --keptCount_;
         ++removedCount_;
         footprintChanges_.insert(object.id);
@@ -187,8 +191,16 @@ void World::removeOne(SimObject& object) {
         messages_.forget(object.id);
         tvLinks_.forget(object.id);
         objectsChanged();
-        ++removedCount_;
         footprintChanges_.insert(object.id);
+        // An object put away in a Sim's inventory since the last save is kept for its archive, which
+        // the save writes from it.
+        if (inPendingArchive(object.id)) {
+            object.keptUntilUnload = true;
+            object.keptForArchive = true;
+            ++keptCount_;
+        } else {
+            ++removedCount_;
+        }
     }
 }
 
@@ -203,6 +215,7 @@ void World::restoreKept(SimObject& object) {
     if (object.removed && object.keptUntilUnload) {
         object.removed = false;
         object.keptUntilUnload = false;
+        object.keptForArchive = false;
         --keptCount_;
         objectsChanged();
         footprintChanges_.insert(object.id);

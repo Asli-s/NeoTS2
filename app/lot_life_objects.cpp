@@ -122,10 +122,11 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         if (placed.object > static_cast<std::uint32_t>(INT16_MAX) || placed.instance >= scene.instances.size()) {
             continue;
         }
-        // An object the lot keeps until it unloads is still drawn, but not one Buy mode's hand sold.
+        // An object the lot keeps until it unloads is still drawn, but not one Buy mode's hand sold or
+        // one kept for an inventory's archive.
         const auto* object = sim_->world().findIncludingRemoved(static_cast<std::int16_t>(placed.object));
         ObjectPlace now;
-        if (object == nullptr || (object->removed && !object->keptUntilUnload) || handSold_.contains(object->id)) {
+        if (object == nullptr || (object->removed && (!object->keptUntilUnload || object->keptForArchive)) || handSold_.contains(object->id)) {
             now.gone = true;
         } else {
             now = {object->x, object->y, object->level, object->data[kDirectionField], object->data[kContainerField], object->data[kSlotField], false};

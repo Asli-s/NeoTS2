@@ -436,7 +436,8 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
                              std::function<std::optional<cobject::Place>(std::int16_t)> drawnPlace,
                              std::function<std::optional<std::vector<cobject::PosedJoint>>(std::int16_t)> drawnJoints,
                              std::function<std::vector<xobj::Effect>(std::int16_t)> runningEffects,
-                             std::function<std::optional<std::vector<cobject::NamedWeight>>(std::int16_t)> drawnMorphs) {
+                             std::function<std::optional<std::vector<cobject::NamedWeight>>(std::int16_t)> drawnMorphs,
+                             std::function<std::optional<std::vector<cobject::PosedJoint>>(const std::string&)> modelJoints) {
     // The game's queue reads the names as soon as a Sim is selected, even while paused, so a save
     // right after a switch sees 0x80 gone.
     markShownNames(simulation.world(), simulation.globals());
@@ -457,6 +458,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
     owners.tunings = AutonomyTunings::from(simulation.code().tunings());
     owners.writtenNewSims = writtenNewSims;
     owners.drawnPlace = std::move(drawnPlace);
+    owners.modelJoints = std::move(modelJoints);
     // The model name as the game keeps it: the one a script gave, else the row of the type's model
     // names that object data 0x00 gives, or OBJD field 0x48 when that is 0, with "_cres" cut off.
     owners.modelName = [&simulation](const SimObject& object) {

@@ -396,6 +396,92 @@ int printDataTables(ts2::dbpf::Package& package, std::string_view name) {
 
 // Reads the neighborhood record (NGBH) and summarizes its inventories, then lists one lot's singular
 // tokens when `lot` is given.
+// Every field of each object archive, one per line, so two archives can be compared.
+void printArchiveDetail(const ts2::archive::Record& record) {
+    const auto words = [](auto const& list) {
+        std::string out;
+        for (const auto w : list) {
+            out += " " + std::to_string(w);
+        }
+        return out;
+    };
+    for (const auto& k : record.keys) {
+        std::printf("key 0x%08X 0x%08X 0x%08X\n", k.type, k.instance, k.instanceHigh);
+    }
+    for (const auto& o : record.objects) {
+        std::printf("object 0x%08X value %u parts %zu\n", o.guid, o.value, o.parts.size());
+        for (const auto& part : o.parts) {
+            const auto& st = part.state;
+            const auto& h = st.header;
+            std::printf(" header reserved%s location%s v1 %d v2 %d v3 %g v4 %d v5 %d v6 %g\n", words(h.reserved).c_str(),
+                        words(h.location).c_str(), h.value1, h.value2, h.value3, h.value4, h.value5, h.value6);
+            std::printf(" attributes%s\n semi%s\n temps%s\n", words(st.attributes).c_str(), words(st.semiAttributes).c_str(),
+                        words(st.temps).c_str());
+            for (std::size_t i = 0; i < st.data.size(); ++i) {
+                std::printf(" data 0x%02zX %d\n", i, st.data[i]);
+            }
+            std::printf(" tokenSource%s\n", words(st.tokenSource).c_str());
+            if (st.tail) {
+                const auto& t = *st.tail;
+                std::printf(" token 0x%08X %u %u %u %u props%s\n", t.token.guid, t.token.flags, t.token.value1, t.token.value2,
+                            t.token.value3, words(t.token.properties).c_str());
+                for (const auto& a : t.arrays) {
+                    std::printf(" array%s\n", words(a).c_str());
+                }
+                std::printf(" shorts%s\n value1 %d value2 %u\n", words(t.shorts).c_str(), t.value1, t.value2);
+                for (const auto& str : t.strings) {
+                    std::printf(" string \"%s\"\n", str.c_str());
+                }
+                for (const auto& f : t.stack) {
+                    std::printf(" frame object %d tree 0x%X node %u v1 %d v2 %d params%s locals%s v3 %d owner %d\n", f.objectId,
+                                static_cast<std::uint16_t>(f.treeId), f.node, f.value1, f.value2, words(f.params).c_str(),
+                                words(f.locals).c_str(), f.value3, f.codeOwner);
+                }
+                std::printf(" stackValue %d relationships %d%s\n slots %d %d%s\n effects %d %u\n", t.stackValue, t.relationshipVersion,
+                            words(t.relationshipIds).c_str(), t.slots.marker, t.slots.extra, words(t.slots.values).c_str(), t.effectFlag,
+                            t.effectVersion);
+                for (const auto& e : t.effects) {
+                    std::printf(" effect \"%s\" \"%s\" %u %u %u\n", e.name.c_str(), e.slot.c_str(), e.value1, e.value2, e.value3);
+                }
+                for (const auto& m : t.materials) {
+                    std::printf(" material \"%s\" \"%s\" \"%s\"\n", m.resource.c_str(), m.subset.c_str(), m.material.c_str());
+                }
+                for (const auto& tm : t.timers) {
+                    std::printf(" timer %u %u %u %u %d %d%s\n", tm.value1, tm.value2, tm.value3, tm.value4, tm.value5, tm.value6,
+                                words(tm.values).c_str());
+                }
+                std::printf(" materialBlock %zu bytes\n", t.materialBlock.size());
+            }
+            std::printf(" rest %zu bytes, named values %zu\n", st.rest.size(), part.values.size());
+        }
+        const auto& sc = o.scene;
+        std::printf(" scene chain %d model \"%s\" place%s\n", static_cast<int>(sc.chain), sc.object.model.c_str(), words(sc.object.place).c_str());
+        for (const auto& m : sc.object.materials) {
+            std::printf("  materials \"%s\" %u", m.node.c_str(), m.value);
+            for (const auto& [a, b] : m.subsets) {
+                std::printf(" [%s %s]", a.c_str(), b.c_str());
+            }
+            std::printf("\n");
+        }
+        for (const auto& j : sc.object.joints) {
+            std::printf("  joint \"%s\"%s\n", j.name.c_str(), words(j.place).c_str());
+        }
+        for (const auto& b : sc.object.blends) {
+            std::printf("  blend \"%s\" \"%s\" %u\n", b.first.c_str(), b.second.c_str(), b.weight);
+        }
+        if (sc.chain != ts2::cobject::Chain::Object) {
+            const auto& an = sc.animatable;
+            std::printf("  animatable scale %u places%s settings%s place%s animations %zu\n", an.scale,
+                        an.places ? words(*an.places).c_str() : " none", words(an.settings).c_str(), words(an.place).c_str(),
+                        an.animations.size());
+            for (const auto& a : an.animations) {
+                std::printf("  animation kind %u \"%s\" request \"%s\" \"%s\" state %d start %d\n", static_cast<unsigned>(a.kind),
+                            a.resource.c_str(), a.request.name.c_str(), a.request.type.c_str(), a.instance.state, a.instance.startTick);
+            }
+        }
+    }
+}
+
 int showNeighborhoodRecord(ts2::dbpf::Package& package, std::optional<std::int32_t> lot = std::nullopt) {
     for (const auto& e : package.entries()) {
         if (e.key.type != ts2::types::kNeighborhoodRecord) {
@@ -972,7 +1058,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,
                      "Usage: dbpfdump <file.package> [--list | --verify | --grep <text> |\n"
                      "                                --str <group> <instance> | --str-survey | --ttab-survey | --lua-survey |\n"
-                     "                                --ngbh [lot] | --archives | --datatable-survey | --datatables <name> |\n"
+                     "                                --ngbh [lot] | --archives | --archive-detail | --datatable-survey | --datatables <name> |\n"
                      "                                --hex <type> <group> <instance> [bytes] |\n"
                      "                                --extract <type> <folder>]\n"
                      "       dbpfdump <file.package or folder> --save-check [--pristine <shipped folder>]\n");
@@ -1026,6 +1112,19 @@ int main(int argc, char** argv) {
                     }
                 }
                 std::printf("\n");
+            }
+            return 0;
+        }
+        if (mode == "--archive-detail") {
+            for (const auto& e : package.entries()) {
+                if (e.key.type == ts2::archive::kType) {
+                    std::printf("archive %u\n", e.key.instance);
+                    if (const auto record = ts2::archive::readRecord(package.read(e))) {
+                        printArchiveDetail(*record);
+                    } else {
+                        std::printf("not readable\n");
+                    }
+                }
             }
             return 0;
         }

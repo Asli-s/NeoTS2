@@ -514,6 +514,9 @@ struct SimObject {
     bool removed = false;
     // Removed for scripts but kept on the lot until it unloads (see World::keepUntilUnload).
     bool keptUntilUnload = false;
+    // Kept after a script deleted it, for the archive of a Sim's inventory it was put away in. It is
+    // not drawn.
+    bool keptForArchive = false;
     // The two rooms its portals joined when it last checked (see portalRoomsChanged), -1 before.
     // Not saved, as in the game.
     std::array<std::int16_t, 2> portalRooms{-1, -1};
@@ -1311,6 +1314,9 @@ public:
         std::uint32_t id = 0;
         std::int16_t owner = 0;  // the neighbor whose inventory holds it
         std::vector<PendingObject> objects;
+        // Every part as it was when put away. The archive is written from these, as the game writes
+        // it at that moment.
+        std::vector<SimObject> state;
     };
     // The next archive id of a Sim's character file: one past the last its counter (resource
     // 0x0F9F0C21) gave, or 1000 for a file without one. Each id is given once, as the game moves the
@@ -1332,7 +1338,22 @@ public:
         const auto last = lastArchiveIds_.find(owner);
         return last != lastArchiveIds_.end() ? std::optional(last->second) : std::nullopt;
     }
-    void addPendingArchive(PendingArchive archive) { pendingArchives_.push_back(std::move(archive)); }
+    void addPendingArchive(PendingArchive archive) {
+        for (const PendingObject& object : archive.objects) {
+            for (const std::int16_t id : object.parts) {
+                if (const SimObject* part = findIncludingRemoved(id)) {
+                    archive.state.push_back(*part);
+                }
+            }
+        }
+        pendingArchives_.push_back(std::move(archive));
+    }
+    bool inPendingArchive(std::int16_t id) const {
+        return std::any_of(pendingArchives_.begin(), pendingArchives_.end(), [&](const PendingArchive& a) {
+            return std::any_of(a.objects.begin(), a.objects.end(),
+                               [&](const PendingObject& o) { return std::find(o.parts.begin(), o.parts.end(), id) != o.parts.end(); });
+        });
+    }
     // Archives of Sims' character files whose tokens left their inventories since the last save, as
     // id and neighbor. The save deletes them from the files.
     void deleteArchive(std::uint32_t id, std::int16_t owner) { deletedArchives_.emplace_back(id, owner); }
