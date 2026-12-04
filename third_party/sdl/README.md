@@ -26,6 +26,8 @@ The patch also lets SDL recover from failed submits and resizes, which in stock 
 - Every early error return of `D3D12_Submit` skipped giving back the swapchain buffers the frame acquired, so the
   window's next resize failed.
 - A failed resize freed the swapchain textures and was retried the next frame, freeing them again.
+- A command list that failed to close was never handed back to SDL's pool, so every texture and buffer it used
+  stayed in memory for good. It now also logs whether Direct3D removed the device or refused only that list.
 
 With the fixes the calls fail instead, and NeoTS2 logs SDL's reason. SDL builds with this part are marked
 `NEOTS2_D3D12_SUBMIT_UNLOCK` in `SDL_version.h`, and CMake warns when it's missing.

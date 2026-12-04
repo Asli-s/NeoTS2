@@ -536,7 +536,8 @@ target_link_libraries(ts2scene PUBLIC ts2content PRIVATE project_warnings)
 
 # What every renderer shares, apart from any graphics API: the CPU side of a scene, culling and
 # draw order, and the numbers each draw's shaders are given.
-add_library(ts2renderplan src/render/frame_plan.cpp src/render/mesh_pack.cpp src/render/shared_state.cpp src/render/terrain_mesh.cpp)
+add_library(ts2renderplan src/render/frame_plan.cpp src/render/mesh_pack.cpp src/render/shared_state.cpp src/render/system_cards.cpp
+            src/render/terrain_mesh.cpp)
 target_link_libraries(ts2renderplan PUBLIC ts2scene PRIVATE project_warnings)
 
 if(NEOTS2_FUZZ)
@@ -896,7 +897,7 @@ else()
         target_link_libraries(ts2render PUBLIC ts2renderplan ts2platform PRIVATE project_warnings)
         if(sdlgpu_enabled)
             target_sources(ts2render PRIVATE src/render/renderer.cpp src/render/renderer_pipelines.cpp src/render/renderer_scene.cpp
-                           src/render/renderer_upload.cpp src/render/renderer_draw.cpp src/render/renderer_object_shadows.cpp src/render/renderer_occlusion.cpp)
+                           src/render/renderer_upload.cpp src/render/upload_pass.cpp src/render/gpu_report.cpp src/render/renderer_draw.cpp src/render/renderer_object_shadows.cpp src/render/renderer_occlusion.cpp)
             target_link_libraries(ts2render PUBLIC SDL3::SDL3)
             target_compile_definitions(ts2render PUBLIC NEOTS2_SDLGPU=1)
         endif()

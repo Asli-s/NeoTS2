@@ -63,7 +63,7 @@ bool uploadStorage(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, SDL_GPUBuff
     if (buffer == nullptr) {
         return false;
     }
-    UploadPass pass(device, cmd);
+    UploadPass pass(device, cmd, 0);
     const SDL_GPUTransferBufferLocation at = pass.stage(data, size);
     if (at.transfer_buffer == nullptr) {
         pass.end();
@@ -295,24 +295,14 @@ bool SdlGpuRenderer::uploadObjectPlaces(const Frame& f, const scene::objectshado
             }
         }
     }
-    UploadPass pass(device_, f.cmd);
+    UploadPass pass(device_, f.cmd, 0);
     auto upload = [&](SDL_GPUTexture* texture, const std::vector<float>& data, Uint32 w, Uint32 h) {
-        const SDL_GPUTransferBufferLocation at = pass.stage(data.data(), static_cast<Uint32>(data.size() * sizeof(float)));
-        if (at.transfer_buffer == nullptr) {
-            return false;
-        }
-        SDL_GPUTextureTransferInfo from{};
-        from.transfer_buffer = at.transfer_buffer;
-        from.offset = at.offset;
-        from.pixels_per_row = w;
-        from.rows_per_layer = h;
         SDL_GPUTextureRegion to{};
         to.texture = texture;
         to.w = w;
         to.h = h;
         to.d = 1;
-        SDL_UploadToGPUTexture(pass.copy(), &from, &to, false);
-        return true;
+        return pass.texture(data.data(), data.size() * sizeof(float), to, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, "object shadow table");
     };
     bool done = upload(objectPlaces_, places, kObjectPlaceTexels, static_cast<Uint32>(rects.size())) &&
                 upload(objectGrid_, grid, static_cast<Uint32>(2 * width), static_cast<Uint32>(height));
@@ -329,21 +319,12 @@ bool SdlGpuRenderer::uploadObjectPlaces(const Frame& f, const scene::objectshado
                 texels[i * 4 + q] = (floors.quarters[i] >> q) & 1 ? 255 : 0;
             }
         }
-        const SDL_GPUTransferBufferLocation at = pass.stage(texels.data(), static_cast<Uint32>(texels.size()));
-        done = at.transfer_buffer != nullptr;
-        if (done) {
-            SDL_GPUTextureTransferInfo from{};
-            from.transfer_buffer = at.transfer_buffer;
-            from.offset = at.offset;
-            from.pixels_per_row = static_cast<Uint32>(floors.width);
-            from.rows_per_layer = static_cast<Uint32>(floors.height * floors.levels);
-            SDL_GPUTextureRegion to{};
-            to.texture = objectFloors_;
-            to.w = static_cast<Uint32>(floors.width);
-            to.h = static_cast<Uint32>(floors.height * floors.levels);
-            to.d = 1;
-            SDL_UploadToGPUTexture(pass.copy(), &from, &to, false);
-        }
+        SDL_GPUTextureRegion to{};
+        to.texture = objectFloors_;
+        to.w = static_cast<Uint32>(floors.width);
+        to.h = static_cast<Uint32>(floors.height * floors.levels);
+        to.d = 1;
+        done = pass.texture(texels.data(), texels.size(), to, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, "object shadow floors");
     }
     pass.end();
     if (done) {

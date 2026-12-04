@@ -444,6 +444,13 @@ private:
         // Fills it from a scene. Textures that still need their smaller levels made are added to
         // `withMips` (made on the main thread, see upload).
         void upload(SDL_GPUDevice* device, const scene::Scene& scene, std::vector<SDL_GPUTexture*>& withMips);
+        struct UploadCount {
+            std::size_t copies = 0, refused = 0;
+        };
+        // One try at upload, `copiesPerSubmit` copies at a time (0: all at once). Returns how many copies
+        // were recorded and how many the GPU refused one at a time. Throws UploadRefused when a larger
+        // batch is refused.
+        UploadCount uploadParts(SDL_GPUDevice* device, const scene::Scene& scene, std::vector<SDL_GPUTexture*>& withMips, std::uint32_t copiesPerSubmit);
         // The steps upload fills it in, in one copy pass (renderer_upload.cpp).
         struct Copy;
         void uploadImages(Copy& c, const scene::Scene& scene);

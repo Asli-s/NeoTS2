@@ -1,8 +1,11 @@
+#include "render/gpu_report.hpp"
+#include "render/make_renderer.hpp"
 #include "render/renderer.hpp"
 #include "render/renderer_internals.hpp"
 
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
+#include "platform/platform.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -46,7 +49,8 @@ void SdlGpuRenderer::setKeepFrames(bool on) {
 using namespace render_detail;
 
 SdlGpuRenderer::SdlGpuRenderer(SDL_Window* window, const std::filesystem::path& shaderFolder) : window_(window) {
-    device_ = SDL_CreateGPUDevice(kShaderFormat, false, nullptr);
+    const Uint64 started = SDL_GetTicksNS();
+    device_ = SDL_CreateGPUDevice(kShaderFormat, debugChecks(), nullptr);
     transferPool_->device = device_;
     if (device_ == nullptr) {
         // SDL's own reason goes to the log only: it means little to players.
@@ -66,6 +70,12 @@ SdlGpuRenderer::SdlGpuRenderer(SDL_Window* window, const std::filesystem::path& 
     // screen refresh apart. With two, they came in pairs a few milliseconds apart, and Sims posed at
     // those uneven times trembled when shown at the screen's even pace.
     SDL_SetGPUAllowedFramesInFlight(device_, 1);
+    const Uint64 deviceMade = SDL_GetTicksNS();
+    logGraphicsCards(device_);
+    if (const auto data = platform::prefPath("NeoTS2"); !data.empty()) {
+        rememberBatchSize(data / "gpu-uploads.txt", device());
+    }
+    const Uint64 shadersStarted = SDL_GetTicksNS();
     // The destructor doesn't run when the constructor throws, so what was made is released here.
     try {
         create(shaderFolder);
@@ -73,6 +83,10 @@ SdlGpuRenderer::SdlGpuRenderer(SDL_Window* window, const std::filesystem::path& 
         destroy();
         throw;
     }
+    // Some drivers take minutes to prepare the shaders the first time.
+    diag::info(std::format("renderer: the GPU device took {:.1f} s and the shaders and pipelines {:.1f} s{}",
+                           static_cast<double>(deviceMade - started) / 1e9, static_cast<double>(SDL_GetTicksNS() - shadersStarted) / 1e9,
+                           debugChecks() ? ", with the GPU's own checks on" : ""));
 }
 
 SdlGpuRenderer::~SdlGpuRenderer() {

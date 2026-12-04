@@ -3,9 +3,12 @@
 #include "test_support.hpp"
 #include "render/frame_plan.hpp"
 #include "render/mesh_pack.hpp"
+#include "render/system_cards.hpp"
 #include "render/terrain_mesh.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <random>
 
@@ -709,6 +712,39 @@ void vertexCurvatureIsTheNormalsTurnPerLength() {
     CHECK(split.size() == 6 && split[1] == split[3] && split[2] == split[4] && split[1] > 0);
 }
 
+// Linux's card list is read from its folders: cards in number order, their outputs and folders
+// without a driver left out, and a broken memory file read as nothing.
+void systemCardsAreReadFromTheirFolders() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-cards-test-" + std::to_string(std::random_device{}()));
+    const auto write = [&](const fs::path& file, const std::string& text) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << text;
+    };
+    write(root / "card1" / "device" / "uevent", "DRIVER=amdgpu\nPCI_CLASS=30000\nPCI_ID=1002:73FF\n");
+    write(root / "card1" / "device" / "boot_vga", "1\n");
+    write(root / "card1" / "device" / "mem_info_vram_total", "8573157376\n");
+    write(root / "card1" / "device" / "mem_info_vram_used", "536870912\n");
+    write(root / "card0" / "device" / "uevent", "DRIVER=i915\nPCI_ID=8086:5916\n");
+    write(root / "card0" / "device" / "mem_info_vram_total", "lots\n");
+    write(root / "card0-HDMI-A-1" / "device" / "uevent", "DRIVER=i915\n");
+    write(root / "card2" / "device" / "uevent", "PCI_ID=10DE:1C8D\n");
+    write(root / "renderD128" / "device" / "uevent", "DRIVER=amdgpu\n");
+
+    const auto cards = ts2::render::systemCards(root);
+    CHECK(cards.size() == 2);
+    if (cards.size() == 2) {
+        CHECK(cards[0].name == "card0" && cards[0].driver == "i915" && cards[0].vendor == 0x8086 && cards[0].device == 0x5916);
+        CHECK(!cards[0].bootDisplay && cards[0].memory == 0);
+        CHECK(cards[1].name == "card1" && cards[1].driver == "amdgpu" && cards[1].vendor == 0x1002 && cards[1].device == 0x73ff);
+        CHECK(cards[1].bootDisplay && cards[1].memory == 8573157376u && cards[1].memoryUsed == 536870912u);
+        CHECK(ts2::render::describe(cards[1]) == "card1: PCI 1002:73ff, driver amdgpu, boot display, 8.0 GB of video memory, 512 MB in use");
+    }
+    CHECK(ts2::render::systemCards(root / "missing").empty());
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
 } // namespace
 
 std::vector<Test> renderPlanTests() {
@@ -737,5 +773,6 @@ std::vector<Test> renderPlanTests() {
         {"Blended groups draw by their sort numbers", blendedGroupsDrawByTheirSortNumbers},
         {"Tied blended groups draw the later group first", tiedBlendedGroupsDrawTheLaterGroupFirst},
         {"Packed meshes share their buffers", packedMeshesAreLaidOutInTheSharedBuffers},
+        {"Linux's graphics cards are read from their folders", systemCardsAreReadFromTheirFolders},
     };
 }

@@ -80,26 +80,19 @@ void SdlGpuRenderer::setSprites(const std::vector<std::pair<int, const scene::Im
                 spriteSizes_[i] = {0, 0};
             }
         }
-        // Out of GPU memory: this picture is skipped rather than the whole frame lost.
-        const SDL_GPUTransferBufferLocation at =
-            spriteTextures_[i] ? pass.stage(image->rgba.data(), static_cast<Uint32>(image->rgba.size())) : SDL_GPUTransferBufferLocation{};
-        if (at.transfer_buffer == nullptr) {
+        if (!spriteTextures_[i]) {
             continue;
         }
-        SDL_GPUTextureTransferInfo from{};
-        from.transfer_buffer = at.transfer_buffer;
-        from.offset = at.offset;
-        from.pixels_per_row = image->width;
-        from.rows_per_layer = image->height;
         SDL_GPUTextureRegion to{};
         to.texture = spriteTextures_[i];
         to.w = image->width;
         to.h = image->height;
         to.d = 1;
-        SDL_UploadToGPUTexture(pass.copy(), &from, &to, true);
+        // Out of GPU memory: this picture is skipped rather than the whole frame lost.
+        (void)pass.texture(image->rgba.data(), image->rgba.size(), to, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, "UI picture", true);
     }
     pass.end();
-    submit(cmd);
+    submit(pass.commandBuffer());
 }
 
 void SdlGpuRenderer::addMaterials(const scene::Scene& scene) {
@@ -122,6 +115,7 @@ void SdlGpuRenderer::addMaterials(const scene::Scene& scene) {
             cubes.push_back(uploadCube(device_, pass, scene.envCubes[i]));
         }
         pass.end();
+        cmd = pass.commandBuffer();
     } catch (...) {
         releaseUnfilled(device_, textures);
         releaseUnfilled(device_, cubes);
@@ -176,7 +170,7 @@ void SdlGpuRenderer::addMeshes(const scene::Scene& scene) {
                                           static_cast<Uint32>(data.morphs.size() * sizeof(float)));
         }
         pass.end();
-        submit(cmd);
+        submit(pass.commandBuffer());
     }
     gpu_->meshes.insert(gpu_->meshes.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
 }
@@ -377,7 +371,7 @@ void SdlGpuRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<
         fill(buffers.extras, buffers.extraCapacity, SDL_GPU_BUFFERUSAGE_VERTEX, streams.extras.data(), extraBytes);
         fill(buffers.indices, buffers.indexCapacity, SDL_GPU_BUFFERUSAGE_INDEX, data.indices.data(), indexBytes);
         pass.end();
-        submit(cmd);
+        submit(pass.commandBuffer());
     }
     for (std::size_t k = 0; k < replaced.size(); ++k) {
         gpu_->meshes[replaced[k]] = std::move(packed[k]);
@@ -520,7 +514,7 @@ IRenderer::Addition SdlGpuRenderer::prepareAddition(const scene::Scene& add, con
         }
     }
     pass.end();
-    if (!submit(cmd)) {
+    if (!submit(pass.commandBuffer())) {
         return {};  // its copies never ran, so addPrepared uploads the addition again
     }
     return a;
@@ -628,6 +622,7 @@ void SdlGpuRenderer::setImages(const scene::Scene& scene, const std::vector<int>
             madeFor.push_back(i);
         }
         pass.end();
+        cmd = pass.commandBuffer();
     } catch (...) {
         releaseUnfilled(device_, made);
         throw;
@@ -737,6 +732,7 @@ void SdlGpuRenderer::setLightMapFadeFrom(const std::map<int, scene::Image>& imag
             madeFor.push_back(index);
         }
         pass.end();
+        cmd = pass.commandBuffer();
     } catch (...) {
         releaseUnfilled(device_, made);
         throw;
@@ -772,6 +768,7 @@ void SdlGpuRenderer::setSkybox(const std::vector<scene::Image>& faces) {
         UploadPass pass(device_, cmd);
         fresh = uploadCube(device_, pass, faces);
         pass.end();
+        cmd = pass.commandBuffer();
     }
     submit(cmd);
     if (gpu_->skybox != nullptr) {

@@ -1,5 +1,6 @@
 #include "render/make_renderer.hpp"
 
+#include <atomic>
 #include <stdexcept>
 
 #ifdef NEOTS2_SDLGPU
@@ -12,6 +13,18 @@
 #endif
 
 namespace ts2::render {
+
+namespace {
+std::atomic<bool> gDebugChecks{false};
+} // namespace
+
+void setDebugChecks(bool on) {
+    gDebugChecks = on;
+}
+
+bool debugChecks() {
+    return gDebugChecks;
+}
 
 bool available(Backend backend) {
 #ifdef NEOTS2_SDLGPU

@@ -7,6 +7,9 @@
 #include "neots2_version.hpp"
 
 #include "platform/platform.hpp"
+#include "render/make_renderer.hpp"
+
+#include <SDL3/SDL_log.h>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -18,10 +21,13 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <string_view>
 #include <system_error>
 #include <vector>
@@ -29,6 +35,96 @@
 namespace app {
 
 namespace {
+
+// A message is written this many times, so a check that fails every frame doesn't flood the log.
+// Different messages past kMostMessages are left out.
+constexpr int kRepeats = 3;
+constexpr std::size_t kMostMessages = 1000;
+
+// Writes `text` to the log unless the message `key` names was written kRepeats times already.
+void logRepeated(std::string text, const std::string& key, ts2::diag::Level level) {
+    // Never freed: SDL and the driver can still log while the program's statics are destroyed.
+    static auto* lock = new std::mutex;
+    static auto* seen = new std::unordered_map<std::string, int>;
+    {
+        const std::lock_guard guard(*lock);
+        if (const auto found = seen->find(key); found != seen->end()) {
+            if (++found->second > kRepeats) {
+                return;
+            }
+            if (found->second == kRepeats) {
+                text += " (repeats from here on are left out)";
+            }
+        } else if (seen->size() < kMostMessages) {
+            seen->emplace(key, 1);
+        } else if (seen->size() == kMostMessages) {
+            seen->emplace(key, 1);
+            text = "later SDL and driver messages are left out of the log";
+        } else {
+            return;
+        }
+    }
+    ts2::diag::write(level, text);
+}
+
+// SDL's messages go into the log. Its GPU warnings say what a driver lacks.
+void SDLCALL logSdlMessage(void*, int, SDL_LogPriority priority, const char* message) noexcept {
+    if (message == nullptr) {
+        return;
+    }
+    try {
+        const std::string text = std::string("SDL: ") + message;
+        // SDL warns at every start that the profiling helper for its GPU debug labels is missing. That
+        // matters only when profiling, so it is logged with --gpu-debug only.
+        if (text.find("WinPixEventRuntime") != std::string::npos) {
+            if (ts2::render::debugChecks()) {
+                logRepeated(text, text, ts2::diag::Level::Info);
+            }
+            return;
+        }
+        const auto level = priority >= SDL_LOG_PRIORITY_ERROR  ? ts2::diag::Level::Error
+                           : priority == SDL_LOG_PRIORITY_WARN ? ts2::diag::Level::Warning
+                                                                : ts2::diag::Level::Info;
+        logRepeated(text, text, level);
+    } catch (...) {
+    }
+}
+
+#ifdef _WIN32
+// With --gpu-debug, Direct3D 12's debug layer writes what it finds to the debugger output. Without a
+// debugger attached, Windows raises each line as an exception this handler sees first, so the lines
+// are copied into the log from there. A message is counted by its id, the part in brackets at its
+// end, since the rest names the objects involved.
+LONG CALLBACK copyDebuggerOutput(EXCEPTION_POINTERS* info) noexcept {
+    constexpr DWORD kDebugPrint = 0x40010006;  // DBG_PRINTEXCEPTION_C, the output as narrow text
+    constexpr std::size_t kLongest = 8192;
+    const EXCEPTION_RECORD* record = info->ExceptionRecord;
+    if (record->ExceptionCode != kDebugPrint || record->NumberParameters < 2) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    const auto length = static_cast<std::size_t>(record->ExceptionInformation[0]);
+    const auto* text = reinterpret_cast<const char*>(record->ExceptionInformation[1]);
+    if (text == nullptr || length < 2 || length > kLongest) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    try {
+        std::string line(text, strnlen(text, length));
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+            line.pop_back();
+        }
+        if (line.starts_with("D3D12 ") || line.starts_with("DXGI ")) {
+            const bool error = line.find("ERROR") != std::string::npos || line.find("CORRUPTION") != std::string::npos;
+            const auto level = error                                        ? ts2::diag::Level::Error
+                               : line.find("WARNING") != std::string::npos ? ts2::diag::Level::Warning
+                                                                            : ts2::diag::Level::Info;
+            const std::size_t id = line.rfind('[');
+            logRepeated(line, id != std::string::npos ? line.substr(id) : line, level);
+        }
+    } catch (...) {
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
 
 std::filesystem::path utf8Path(const char* text) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text)));
@@ -125,6 +221,7 @@ void startDiagnostics(int& argc, char** argv) {
 #endif
     std::filesystem::path folder;
     bool dialog = true;
+    bool gpuDebug = false;
     std::string crashTest;
     // Take our options out, keeping the others in order.
     int kept = 1;
@@ -134,6 +231,8 @@ void startDiagnostics(int& argc, char** argv) {
             folder = utf8Path(argv[++i]);
         } else if (arg == "--no-crash-dialog") {
             dialog = false;
+        } else if (arg == "--gpu-debug") {
+            gpuDebug = true;
         } else if (arg == "--crash-test" && i + 1 < argc) {
             crashTest = argv[++i];
         } else if (arg == "--send-report" && i + 1 < argc) {
@@ -162,6 +261,15 @@ void startDiagnostics(int& argc, char** argv) {
     const auto marker = folder.empty() ? std::filesystem::path() : crash::markRunning(folder, NEOTS2_VERSION, ts2::diag::file());
     crash::install({folder, NEOTS2_VERSION, dialog, marker});
     ts2::diag::info(std::string("NeoTS2 ") + NEOTS2_VERSION + ", logging to " + ts2::diag::utf8(ts2::diag::file()));
+    SDL_SetLogOutputFunction(logSdlMessage, nullptr);
+    SDL_SetLogPriorities(SDL_LOG_PRIORITY_WARN);
+    if (gpuDebug) {
+        SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_INFO);
+        ts2::render::setDebugChecks(true);
+#ifdef _WIN32
+        AddVectoredExceptionHandler(1, copyDebuggerOutput);
+#endif
+    }
     if (!unexpected.empty() && dialog) {
         crash::tell(unexpected.back());
     }

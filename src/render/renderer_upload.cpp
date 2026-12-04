@@ -1,3 +1,4 @@
+#include "render/gpu_report.hpp"
 #include "render/image_levels.hpp"
 #include "render/renderer.hpp"
 #include "render/terrain_mesh.hpp"
@@ -11,6 +12,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <functional>
 #include <set>
 #include <stdexcept>
@@ -58,12 +60,9 @@ SDL_GPUBuffer* filledBuffer(SDL_GPUDevice* device, UploadPass& pass, SDL_GPUBuff
     info.usage = usage;
     info.size = size;
     Filling<SDL_GPUBuffer> b(device, SDL_CreateGPUBuffer(device, &info), "GPU buffer");
-    const SDL_GPUTransferBufferLocation from = pass.stage(data, size);
-    if (from.transfer_buffer == nullptr) {
+    if (!pass.buffer(data, size, b.get(), "buffer")) {
         throw sdlError("GPU upload buffer");
     }
-    SDL_GPUBufferRegion to{b.get(), 0, size};
-    SDL_UploadToGPUBuffer(pass.copy(), &from, &to, false);
     return b.keep();
 }
 
@@ -99,22 +98,15 @@ SDL_GPUTexture* uploadBlocks(SDL_GPUDevice* device, UploadPass& pass, const scen
     Filling<SDL_GPUTexture> texture(device, SDL_CreateGPUTexture(device, &info), "GPU texture");
     for (Uint32 level = 0; level < levels; ++level) {
         const auto& blocks = image.blockLevels[level];
-        const SDL_GPUTransferBufferLocation at = pass.stage(blocks.data(), static_cast<Uint32>(blocks.size()));
-        if (at.transfer_buffer == nullptr) {
-            throw sdlError("GPU upload buffer");
-        }
-        SDL_GPUTextureTransferInfo from{};
-        from.transfer_buffer = at.transfer_buffer;
-        from.offset = at.offset;
-        from.pixels_per_row = std::max(1u, image.width >> level);
-        from.rows_per_layer = std::max(1u, image.height >> level);
         SDL_GPUTextureRegion to{};
         to.texture = texture.get();
         to.mip_level = level;
-        to.w = from.pixels_per_row;
-        to.h = from.rows_per_layer;
+        to.w = std::max(1u, image.width >> level);
+        to.h = std::max(1u, image.height >> level);
         to.d = 1;
-        SDL_UploadToGPUTexture(pass.copy(), &from, &to, false);
+        if (!pass.texture(blocks.data(), blocks.size(), to, format, "compressed texture")) {
+            throw sdlError("GPU upload buffer");
+        }
     }
     return texture.keep();
 }
@@ -170,22 +162,15 @@ SDL_GPUTexture* uploadTexture(SDL_GPUDevice* device, UploadPass& pass, const sce
             }
             pixels = &alphas;
         }
-        const SDL_GPUTransferBufferLocation at = pass.stage(pixels->data(), static_cast<Uint32>(pixels->size()));
-        if (at.transfer_buffer == nullptr) {
-            throw sdlError("GPU upload buffer");
-        }
-        SDL_GPUTextureTransferInfo from{};
-        from.transfer_buffer = at.transfer_buffer;
-        from.offset = at.offset;
-        from.pixels_per_row = std::max(1u, image.width >> level);
-        from.rows_per_layer = std::max(1u, image.height >> level);
         SDL_GPUTextureRegion to{};
         to.texture = t;
         to.mip_level = level;
-        to.w = from.pixels_per_row;
-        to.h = from.rows_per_layer;
+        to.w = std::max(1u, image.width >> level);
+        to.h = std::max(1u, image.height >> level);
         to.d = 1;
-        SDL_UploadToGPUTexture(pass.copy(), &from, &to, false);
+        if (!pass.texture(pixels->data(), pixels->size(), to, info.format, "texture")) {
+            throw sdlError("GPU upload buffer");
+        }
     };
     copyLevel(image.rgba, 0);
     for (Uint32 level = 1; own && level < levels; ++level) {
@@ -218,22 +203,15 @@ SDL_GPUTexture* uploadCube(SDL_GPUDevice* device, UploadPass& pass, const std::v
     info.num_levels = 1;
     Filling<SDL_GPUTexture> texture(device, SDL_CreateGPUTexture(device, &info), "GPU texture");
     for (Uint32 l = 0; l < 6; ++l) {
-        const SDL_GPUTransferBufferLocation at = pass.stage(faces[l].rgba.data(), static_cast<Uint32>(faces[l].rgba.size()));
-        if (at.transfer_buffer == nullptr) {
-            throw sdlError("GPU upload buffer");
-        }
-        SDL_GPUTextureTransferInfo from{};
-        from.transfer_buffer = at.transfer_buffer;
-        from.offset = at.offset;
-        from.pixels_per_row = face.width;
-        from.rows_per_layer = face.height;
         SDL_GPUTextureRegion to{};
         to.texture = texture.get();
         to.layer = l;
         to.w = face.width;
         to.h = face.height;
         to.d = 1;
-        SDL_UploadToGPUTexture(pass.copy(), &from, &to, false);
+        if (!pass.texture(faces[l].rgba.data(), faces[l].rgba.size(), to, info.format, "cube face")) {
+            throw sdlError("GPU upload buffer");
+        }
     }
     return texture.keep();
 }
@@ -395,14 +373,11 @@ struct SdlGpuRenderer::SceneGpu::Copy {
     std::vector<SDL_GPUTexture*>& withMips;
     const scene::Image whiteImage{1, 1, {255, 255, 255, 255}};
 
-    // Where a texture copies from.
-    void stage(SDL_GPUTextureTransferInfo& from, const void* data, Uint32 size) {
-        const SDL_GPUTransferBufferLocation at = pass.stage(data, size);
-        if (at.transfer_buffer == nullptr) {
+    // Uploads one layer or face of `to`'s texture, throwing when the GPU is out of memory.
+    void layer(const void* texels, std::size_t size, const SDL_GPUTextureRegion& to, SDL_GPUTextureFormat format, const char* kind) {
+        if (!pass.texture(texels, size, to, format, kind)) {
             throw sdlError("GPU upload buffer");
         }
-        from.transfer_buffer = at.transfer_buffer;
-        from.offset = at.offset;
     }
     SDL_GPUBuffer* buffer(SDL_GPUBufferUsageFlags usage, const void* data, Uint32 size) { return filledBuffer(device, pass, usage, data, size); }
     SDL_GPUTexture* texture(const scene::Image& image, bool mips = true) { return uploadTexture(device, pass, image, mips, withMips); }
@@ -419,17 +394,13 @@ struct SdlGpuRenderer::SceneGpu::Copy {
         info.num_levels = levels;
         Filling<SDL_GPUTexture> tex(device, SDL_CreateGPUTexture(device, &info), "GPU texture");
         for (Uint32 l = 0; l < layers; ++l) {
-            SDL_GPUTextureTransferInfo from{};
-            stage(from, layerData(l), w * h * bytesPerTexel);
-            from.pixels_per_row = w;
-            from.rows_per_layer = h;
             SDL_GPUTextureRegion to{};
             to.texture = tex.get();
             to.layer = l;
             to.w = w;
             to.h = h;
             to.d = 1;
-            SDL_UploadToGPUTexture(pass.copy(), &from, &to, false);
+            layer(layerData(l), std::size_t{w} * h * bytesPerTexel, to, format, "texture array layer");
         }
         return tex.keep();
     }
@@ -446,16 +417,12 @@ struct SdlGpuRenderer::SceneGpu::Copy {
         info.layer_count_or_depth = 1;
         info.num_levels = levels;
         Filling<SDL_GPUTexture> tex(device, SDL_CreateGPUTexture(device, &info), "GPU texture");
-        SDL_GPUTextureTransferInfo from{};
-        stage(from, image.rgba.data(), static_cast<Uint32>(image.rgba.size()));
-        from.pixels_per_row = image.width;
-        from.rows_per_layer = image.height;
         SDL_GPUTextureRegion to{};
         to.texture = tex.get();
         to.w = image.width;
         to.h = image.height;
         to.d = 1;
-        SDL_UploadToGPUTexture(pass.copy(), &from, &to, false);
+        layer(image.rgba.data(), image.rgba.size(), to, info.format, "texture");
         if (levels > 1) {
             withMips.push_back(tex.get());
         }
@@ -463,28 +430,81 @@ struct SdlGpuRenderer::SceneGpu::Copy {
     }
 };
 
+namespace {
+
+// A batch of copies the GPU refused, with what the scene held.
+struct UploadRefused : std::runtime_error {
+    UploadRefused(const std::string& what, std::string held) : std::runtime_error(what), tally(std::move(held)) {}
+    std::string tally;
+};
+
+constexpr Uint32 kFirstSmallBatch = kMostRememberedBatch;
+
+} // namespace
+
+// A scene the GPU refuses is sent again one copy at a time. If every copy goes in, the batch was too
+// big, and later uploads go in smaller batches. Otherwise they go one at a time.
 void SdlGpuRenderer::SceneGpu::upload(SDL_GPUDevice* device, const scene::Scene& scene, std::vector<SDL_GPUTexture*>& withMips) {
+    const Uint64 started = SDL_GetTicksNS();
+    const auto report = [&](std::size_t copies, Uint32 batch) {
+        const std::string memory = videoMemoryText();
+        diag::info(std::format("GPU upload: {} copies in {:.2f} s, {}{}", copies, static_cast<double>(SDL_GetTicksNS() - started) / 1e9,
+                               batch == 0 ? "in one batch" : batch == 1 ? "one at a time" : std::format("in batches of {}", batch),
+                               memory.empty() ? "" : ", video memory: " + memory));
+    };
+    if (const Uint32 batch = batchSize(); batch != 1) {
+        const std::size_t mipsBefore = withMips.size();
+        try {
+            report(uploadParts(device, scene, withMips, batch).copies, batch);
+            return;
+        } catch (const UploadRefused& refused) {
+            const std::string memory = videoMemoryText();
+            diag::error(std::string(refused.what()) + ". The scene held " + refused.tally + (memory.empty() ? "" : ". Video memory: " + memory));
+        }
+        release(device);
+        withMips.resize(mipsBefore);
+        diag::warning("GPU upload: sending the scene again one copy at a time");
+    }
+    // Refused copies leave their textures unfilled, and the rest of the scene can still be shown.
+    const Uint32 batch = batchSize();
+    const UploadCount count = uploadParts(device, scene, withMips, 1);
+    report(count.copies, 1);
+    if (batch != 1 && count.refused == 0) {
+        diag::warning("GPU upload: every copy went in one at a time, so later uploads go in smaller batches");
+    }
+    setBatchSize(count.refused > 0 || batch == 1 ? 1 : batch == 0 ? kFirstSmallBatch : std::max(1u, batch / 4));
+}
+
+SdlGpuRenderer::SceneGpu::UploadCount SdlGpuRenderer::SceneGpu::uploadParts(SDL_GPUDevice* device, const scene::Scene& scene, std::vector<SDL_GPUTexture*>& withMips,
+                                                  std::uint32_t copiesPerSubmit) {
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
     if (cmd == nullptr) {
         throw sdlError("GPU command buffer");
     }
-    UploadPass pass(device, cmd);
+    UploadPass pass(device, cmd, copiesPerSubmit);
     Copy c{device, pass, withMips};
+    pass.setPart("images");
     uploadImages(c, scene);
+    pass.setPart("meshes");
     uploadMeshes(c, scene);
     if (scene.terrain && scene.terrain->paints() > 0 && !scene.terrain->textures.empty()) {
         const auto& t = *scene.terrain;
+        pass.setPart("terrain");
         uploadTerrainGrid(c, t);
         uploadTerrainTextures(c, t);
+        pass.setPart("water");
         uploadWater(c, t);
         if (!t.roads.empty() && !t.roadTextures.empty()) {
+            pass.setPart("roads");
             uploadRoads(c, t);
         }
         if (!t.imposters.empty()) {
+            pass.setPart("lot imposters");
             uploadImposters(c, t);
         }
     }
     // A lot's skybox: a cube map of six faces of one size, drawn behind everything.
+    pass.setPart("sky boxes");
     skybox = uploadCube(device, pass, scene.skybox);
     envCubes.reserve(scene.envCubes.size());
     for (const auto& faces : scene.envCubes) {
@@ -495,15 +515,23 @@ void SdlGpuRenderer::SceneGpu::upload(SDL_GPUDevice* device, const scene::Scene&
     pass.end();
     // Waited for here: on another thread this keeps the first frame that draws the scene from
     // waiting for the copies.
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
-    if (fence == nullptr) {
-        throw sdlError("GPU upload");
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(pass.commandBuffer());
+    const std::string failed = fence == nullptr ? sdlError("GPU upload").what() : "";
+    const bool done = fence != nullptr ? waitForFence(device, fence) : SDL_WaitForGPUIdle(device);
+    if (fence != nullptr) {
+        SDL_ReleaseGPUFence(device, fence);
     }
-    const bool done = waitForFence(device, fence);
-    SDL_ReleaseGPUFence(device, fence);
+    if (copiesPerSubmit != 1) {
+        if (fence == nullptr || pass.refusedCount() > 0) {
+            throw UploadRefused(fence == nullptr ? failed : "GPU upload: " + pass.refused().front().what, pass.tally());
+        }
+    } else if (fence == nullptr) {
+        diag::error(failed);
+    }
     if (!done) {
         throw std::runtime_error("GPU upload: the copies didn't finish");
     }
+    return {pass.copies(), pass.refusedCount()};
 }
 
 // The scene's images, and a white texture for surfaces without one.
@@ -632,7 +660,16 @@ void SdlGpuRenderer::SceneGpu::uploadWater(Copy& c, const scene::PaintedTerrain&
 }
 
 // The neighborhood's sky cube map with its mip levels: six faces of one size.
-SDL_GPUTexture* SdlGpuRenderer::SceneGpu::uploadSkyCube(Copy& c, const std::vector<scene::Image>& sky) {
+SDL_GPUTexture* SdlGpuRenderer::SceneGpu::uploadSkyCube(Copy& c, const std::vector<scene::Image>& given) {
+    const bool whole = given.size() == 6 && complete(given.front()) && given.front().width == given.front().height &&
+                       std::all_of(given.begin(), given.end(), [&](const scene::Image& f) {
+                           return complete(f) && f.width == given.front().width && f.height == given.front().height;
+                       });
+    if (!whole) {
+        diag::warnOnce("renderer: the neighborhood sky isn't six square faces of one size, so the water reflects white");
+    }
+    const std::vector<scene::Image> white(whole ? 0 : 6, c.whiteImage);
+    const std::vector<scene::Image>& sky = whole ? given : white;
     const auto& face = sky.front();
     const Uint32 skyLevels = static_cast<Uint32>(std::floor(std::log2(std::max(face.width, face.height)))) + 1;
     SDL_GPUTextureCreateInfo info{};
@@ -643,22 +680,18 @@ SDL_GPUTexture* SdlGpuRenderer::SceneGpu::uploadSkyCube(Copy& c, const std::vect
     info.height = face.height;
     info.layer_count_or_depth = 6;
     info.num_levels = skyLevels;
-    SDL_GPUTexture* skyCube = made(SDL_CreateGPUTexture(c.device, &info), "GPU texture");
+    Filling<SDL_GPUTexture> skyCube(c.device, SDL_CreateGPUTexture(c.device, &info), "GPU texture");
     for (Uint32 l = 0; l < 6; ++l) {
-        SDL_GPUTextureTransferInfo from{};
-        c.stage(from, sky[l].rgba.data(), static_cast<Uint32>(sky[l].rgba.size()));
-        from.pixels_per_row = face.width;
-        from.rows_per_layer = face.height;
         SDL_GPUTextureRegion to{};
-        to.texture = skyCube;
+        to.texture = skyCube.get();
         to.layer = l;
         to.w = face.width;
         to.h = face.height;
         to.d = 1;
-        SDL_UploadToGPUTexture(c.pass.copy(), &from, &to, false);
+        c.layer(sky[l].rgba.data(), sky[l].rgba.size(), to, info.format, "sky face");
     }
-    c.withMips.push_back(skyCube);
-    return skyCube;
+    c.withMips.push_back(skyCube.get());
+    return skyCube.keep();
 }
 
 // The roads: a quad per tile, split like the terrain's tiles.
@@ -736,7 +769,7 @@ IRenderer::ImposterTextures SdlGpuRenderer::prepareImposterTextures(const scene:
         ahead->textures.push_back(SceneGpu::uploadImposterTexture(c, image));
     }
     pass.end();
-    if (!submit(cmd)) {
+    if (!submit(pass.commandBuffer())) {
         return {};  // its copies never ran, so addImposters uploads the textures itself
     }
     return ahead;
@@ -773,7 +806,7 @@ void SdlGpuRenderer::addImposters(const scene::Scene& scene, ImposterTextures ah
     SceneGpu::Copy c{device_, pass, withMips};
     g.uploadImposters(c, *scene.terrain);
     pass.end();
-    submit(cmd);
+    submit(pass.commandBuffer());
 }
 
 void SdlGpuRenderer::setSurroundings(const scene::Scene& scene) {
@@ -812,7 +845,7 @@ void SdlGpuRenderer::setSurroundings(const scene::Scene& scene) {
         g.uploadImposters(c, *scene.terrain);
     }
     pass.end();
-    submit(cmd);
+    submit(pass.commandBuffer());
 }
 
 void SdlGpuRenderer::setSeaLight(float light) {
@@ -839,6 +872,7 @@ void SdlGpuRenderer::setTerrainLightMap(const scene::Image& lightMap) {
         fresh = c.array(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, lightMap.width, lightMap.height, 1, 1, 4,
                         [&](Uint32) { return lightMap.rgba.data(); });
         pass.end();
+        cmd = pass.commandBuffer();
     }
     submit(cmd);
     // SDL frees a released texture once the frames drawing with it are done.
@@ -864,6 +898,7 @@ void SdlGpuRenderer::setNeighborhoodSky(const std::vector<scene::Image>& faces) 
         SceneGpu::Copy c{device_, pass, withMips};
         fresh = SceneGpu::uploadSkyCube(c, faces);
         pass.end();
+        cmd = pass.commandBuffer();
     }
     SDL_GenerateMipmapsForGPUTexture(cmd, fresh);
     submit(cmd);
