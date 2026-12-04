@@ -239,9 +239,9 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
 
     // These searches walk the game's object list, where a multi-tile object's parts stand before
     // its lead. So a loop that goes on from a part's lead, like "College - Dorm Room - Is Sim X's?",
-    // ends. The person and species searches walk the game's list of Sims instead, so a target that
-    // isn't a Sim finds nothing. "CT - Idle Greet" goes on from the idle object and ends that way.
-    // The object type searches keep their own lists, whose order is not known yet.
+    // ends. The person and species searches walk the game's list of Sims instead, so going on from
+    // an object that isn't a Sim, as "CT - Idle Greet" does, finds nothing. The object type searches
+    // keep their own lists, whose order is not known yet.
     const bool walksObjectList = searchType == kSearchObject || searchType == kSearchNonPerson ||
                                  searchType == kSearchCategoryInParam0 || searchType == kSearchCategoryInTemp0 ||
                                  searchType == kSearchObjectInRoomInTemp0 || searchType == kSearchHauntable;

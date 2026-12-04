@@ -61,9 +61,8 @@ struct TypeOwners {
     // Entries for types of objects made since the lot loaded that its table does not hold, which a
     // save adds to the end of the table (see addNewTypes).
     std::vector<objt::Entry> newTypes;
-    // Entries for types of objects put away in Sims' inventories since the lot loaded and gone from
-    // it, which the table does not hold. Their archives are written with them, and the table doesn't
-    // get them. Their index is past any the table can hold.
+    // Types of objects put away in Sims' inventories since the lot loaded that the table doesn't hold.
+    // Only their archives use them, so the table never gets them, and their index is past any it can hold.
     std::vector<objt::Entry> archivedTypes;
     // Objects the lot made as it loaded rather than in play (see LotSimulation::madeAsLoaded).
     std::unordered_set<std::int16_t> madeAsLoaded;

@@ -394,11 +394,9 @@ int printDataTables(ts2::dbpf::Package& package, std::string_view name) {
     return 0;
 }
 
-// Reads the neighborhood record (NGBH) and summarizes its inventories, then lists one lot's singular
-// tokens when `lot` is given.
 // Every field of each object archive, one per line, so two archives can be compared.
 void printArchiveDetail(const ts2::archive::Record& record) {
-    const auto words = [](auto const& list) {
+    const auto words = [](const auto& list) {
         std::string out;
         for (const auto w : list) {
             out += " " + std::to_string(w);
@@ -482,6 +480,8 @@ void printArchiveDetail(const ts2::archive::Record& record) {
     }
 }
 
+// Reads the neighborhood record (NGBH) and summarizes its inventories, then lists one lot's singular
+// tokens when `lot` is given.
 int showNeighborhoodRecord(ts2::dbpf::Package& package, std::optional<std::int32_t> lot = std::nullopt) {
     for (const auto& e : package.entries()) {
         if (e.key.type != ts2::types::kNeighborhoodRecord) {

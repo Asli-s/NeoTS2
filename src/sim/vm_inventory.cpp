@@ -14,7 +14,7 @@ constexpr std::size_t kContainerField = 0x02;
 // with a part missing.
 bool addArchived(World& world, CodeSource& code, const SimObject& object, bool noSlotContents, std::vector<World::PendingObject>& out,
                  int depth = 0) {
-    constexpr int kDepthLimit = 8;  // slots inside slots, and a broken save can make a loop
+    constexpr int kDepthLimit = 8;  // slots inside slots
     if (object.isPerson() || depth >= kDepthLimit) {
         return false;
     }
@@ -24,6 +24,13 @@ bool addArchived(World& world, CodeSource& code, const SimObject& object, bool n
         if (lead == nullptr) {
             return false;
         }
+    }
+    // A broken save can hold two objects in each other's slots, so each is archived once.
+    const bool alreadyIn = std::any_of(out.begin(), out.end(), [&](const World::PendingObject& o) {
+        return std::find(o.parts.begin(), o.parts.end(), lead->id) != o.parts.end();
+    });
+    if (alreadyIn) {
+        return true;
     }
     const ObjectType* type = code.objectType(lead->definition.guid());
     const ObjectType* master = type != nullptr ? code.multiTileMaster(*type) : nullptr;
@@ -322,10 +329,9 @@ bool Execution::singularTokens(Inventory& inventory, std::uint8_t op, std::uint3
         InventoryToken t;
         t.guid = object->definition.guid();
         t.flags = flagsValue;
-        // A Sim's own inventory keeps its archives in the Sim's character file, under that file's
-        // counter. Operation 19 leaves out what the object's slots hold. The object stays where it is
-        // and the tree removes it when it wants to. Which file the other inventories' archives go to
-        // is not known yet, so their tokens get an id with no archive behind it.
+        // A Sim's own inventory keeps its archives in the Sim's character file. Operation 19 leaves
+        // out what the object's slots hold, and the tree removes the object itself. Where the other
+        // inventories' archives go is not known yet, so their tokens get an id with no archive.
         if (kind == static_cast<int>(InventoryKind::Neighbor)) {
             World::PendingArchive archive;
             if (!addArchived(world(), code_, *object, op == 19, archive.objects)) {
