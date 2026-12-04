@@ -1941,6 +1941,28 @@ public:
         }
         return nullptr;
     }
+    // The first match after Sim `id` in the game's list of Sims, which holds them in the order they
+    // were added, or from the front when `id` is 0. Null at the end of the list, and when `id` is
+    // not a Sim, as the game's search can't find where to go on from.
+    template <typename Predicate>
+    SimObject* nextPerson(std::int16_t id, Predicate matches) {
+        std::uint32_t after = 0;
+        if (id != 0) {
+            const SimObject* from = findIncludingRemoved(id);
+            if (from == nullptr || !from->isPerson()) {
+                return nullptr;
+            }
+            after = from->addOrder;
+        }
+        SimObject* next = nullptr;
+        for (const auto& [objectId, object] : objects_) {
+            if (object->addOrder > after && (next == nullptr || object->addOrder < next->addOrder) &&
+                object->isPerson() && !object->removed && matches(*object)) {
+                next = object.get();
+            }
+        }
+        return next;
+    }
     // The lot's staircases (ObjM instance 2): each staircase number with its pieces' object ids, the
     // steps from the top down, then the top landing, the placeholders and the foot landing. A new
     // staircase takes the first number with no entry, and deleting one goes through its list. The
@@ -1948,7 +1970,8 @@ public:
     std::map<std::int32_t, std::vector<std::int16_t>> staircases;
     // Puts the objects into the list in the order of `ids`, as the lot's saved object list (ObjM
     // instance 1) holds them. The game appends each object to its list in that order as the lot
-    // loads. An id with no object is passed over.
+    // loads, and adds each Sim to its list of Sims in that order too. An id with no object is
+    // passed over.
     void orderList(const std::vector<std::uint32_t>& ids);
     // The object ids in list order, removed ones too.
     std::vector<std::int16_t> listOrder() const;

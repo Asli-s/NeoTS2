@@ -673,6 +673,32 @@ void setToNextWalksTheObjectListInItsSavedOrder() {
     CHECK((world.listOrder() == std::vector<std::int16_t>{made.id, 1, 291, 286, 284}));
 }
 
+// The person searches walk the game's list of Sims, in the order the lot saved them, and not by id.
+// A target that isn't a Sim finds nothing, so "CT - Idle Greet", which goes on from the idle
+// object after each Sim it greets, ends instead of finding the first Sim again.
+void personSearchesWalkTheSimListInItsSavedOrder() {
+    MemoryCodeSource code;
+    addSmallWorldTypes(code);
+    code.add(kObjectGroup, 0x1000, bhav({
+        setToNext(0x01, owner::kStackObjectId, 0, 0, 1, F),
+        expr(owner::kStackObjectId, 0, op::kEquals, owner::kParam, 0, T, F),
+    }, 1));
+    SmallWorld w;
+    w.world.orderList({7, 5});
+    Vm vm(code, {}, &w.world);
+    const std::int16_t want7[] = {7};
+    const std::int16_t want5[] = {5};
+    w.controller->thread.stackObjectId = 0;
+    CHECK(vm.run(*w.controller, 0x1000, want7).outcome == Outcome::True);
+    CHECK(vm.run(*w.controller, 0x1000, want5).outcome == Outcome::True);
+    CHECK(vm.run(*w.controller, 0x1000, want5).outcome == Outcome::False);
+    CHECK(w.controller->thread.stackObjectId == 0);
+
+    w.controller->thread.stackObjectId = 2;
+    CHECK(vm.run(*w.controller, 0x1000, want5).outcome == Outcome::False);
+    CHECK(w.controller->thread.stackObjectId == 0);
+}
+
 } // namespace
 
 std::vector<Test> vmSetToNextTests() {
@@ -687,6 +713,7 @@ std::vector<Test> vmSetToNextTests() {
         {"Set to Next finds neighbors of a type", setToNextFindsNeighborsOfAType},
         {"Set to Next finds objects by category", setToNextFindsObjectsByCategory},
         {"Set to Next walks the object list in its saved order", setToNextWalksTheObjectListInItsSavedOrder},
+        {"Person searches walk the Sim list in its saved order", personSearchesWalkTheSimListInItsSavedOrder},
         {"Set to Next finds objects in a room", setToNextFindsObjectsInARoom},
         {"Set to Next finds hauntable objects", setToNextFindsHauntableObjects},
         {"Set to Next finds the owners of an object", setToNextFindsOwnersOfAnObject},

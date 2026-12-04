@@ -111,6 +111,7 @@ void World::orderList(const std::vector<std::uint32_t>& ids) {
             const auto object = static_cast<std::int16_t>(id);
             unlink(object);
             linkBefore(object, 0);
+            findIncludingRemoved(object)->addOrder = ++addCount_;
         }
     }
 }
