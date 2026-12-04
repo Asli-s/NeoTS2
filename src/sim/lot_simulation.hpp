@@ -40,6 +40,10 @@ namespace ts2::sim {
 // bundles. Definitions only in older snapshots, and the neighborhood's characters, are not among
 // them. Downloads are counted in. Whether the game counts them is not known yet.
 std::function<bool(std::size_t)> definitionPackages(const content::ResourceIndex& index, const std::filesystem::path& install);
+// The packages whose object definitions are object types: those of the list of definitions and the
+// neighborhood's characters. A type only older snapshots define is unknown to the game, so a lot's
+// object of that type loads as a missing type (the old phone services and phone work objects).
+std::function<bool(std::size_t)> objectTypePackages(const content::ResourceIndex& index, const std::filesystem::path& install);
 // The packages of the index from an install's Res/Overrides folder (see content::overridePackages).
 std::function<bool(std::size_t)> overridePackagesOf(const content::ResourceIndex& index, const std::filesystem::path& install);
 

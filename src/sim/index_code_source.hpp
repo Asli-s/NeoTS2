@@ -31,6 +31,9 @@ public:
     // Only the definitions read from packages `listed` accepts (by package number in the index) are
     // in objectDefinitionGuids. Without it every type is.
     void setDefinitionPackages(std::function<bool(std::size_t package)> listed) { definitionPackages_ = std::move(listed); }
+    // Only the definitions read from packages `listed` accepts are object types. Without it every
+    // package's are. Set before the first type is read.
+    void setTypePackages(std::function<bool(std::size_t package)> listed) { typePackages_ = std::move(listed); }
     std::vector<std::uint32_t> objectDefinitionGuids() override;
     // The object definitions of packages `overrides` accepts replace, once all others are read, the
     // definition of the same GUID, with the code of their own group, as the game's Overrides folder
@@ -75,6 +78,7 @@ private:
     std::vector<std::uint32_t> objectTypeGuids_;
     std::vector<std::pair<std::uint32_t, std::size_t>> definitionSources_;  // each definition read: GUID, package
     std::function<bool(std::size_t)> definitionPackages_;
+    std::function<bool(std::size_t)> typePackages_;
     std::function<bool(std::size_t)> overridePackages_;
     // The type of the definition `r` holds, with its slots, and its place among the multi-tile
     // masters and parts. `replacing` is the type it replaces, whose part entry it takes over.

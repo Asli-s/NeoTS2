@@ -131,6 +131,16 @@ std::function<bool(std::size_t)> definitionPackages(const content::ResourceIndex
     return [listed = std::move(listed)](std::size_t package) { return package < listed.size() && listed[package]; };
 }
 
+std::function<bool(std::size_t)> objectTypePackages(const content::ResourceIndex& index, const std::filesystem::path& install) {
+    std::vector<bool> characters(index.packageCount(), false);
+    for (std::size_t i = 0; i < characters.size(); ++i) {
+        characters[i] = index.packagePath(i).parent_path().filename() == "Characters";
+    }
+    return [listed = definitionPackages(index, install), characters = std::move(characters)](std::size_t package) {
+        return listed(package) || (package < characters.size() && characters[package]);
+    };
+}
+
 LotSimulation::LotSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                              std::function<void(const StepInfo&)> onLoadStep, std::optional<std::uint32_t> seed,
                              std::optional<std::int16_t> lastNeighborhood,
@@ -139,6 +149,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     vm_.onInteractionStart = [this](const SimObject& sim, const QueuedInteraction& started) { logInteractionStart(sim, started); };
     code_.setDefinitionPackages(definitionPackages(index_, install));
+    code_.setTypePackages(objectTypePackages(index_, install));
     code_.setOverridePackages(overridePackagesOf(index_, install));
     // Read in the background from the start, so that a birth doesn't stop the game to read it.
     const auto catalog = std::async(std::launch::async, [install] {

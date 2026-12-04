@@ -231,6 +231,9 @@ const ObjectType* IndexCodeSource::objectType(std::uint32_t guid) {
                 overrides.push_back(&r);
                 continue;
             }
+            if (typePackages_ && !typePackages_(r.package)) {
+                continue;
+            }
             try {
                 objd::ObjectDefinition definition = objd::parse(index_.read(r));
                 const std::uint32_t id = definition.guid();
