@@ -16,7 +16,7 @@
 namespace app {
 
 // The lots households live on (the neighborhood's families with a lot and members, not the game's
-// own families from id 0x7FE0 up).
+// own families from id 32000 up).
 std::vector<std::uint32_t> livedInLots(const std::filesystem::path& folder);
 
 // How many neighborhood tiles the ground around a lot reaches in lot view: the newest product's

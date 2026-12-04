@@ -131,7 +131,7 @@ constexpr std::uint32_t kTilePackLogo = 0x00000102, kPackLogoGroup = 0x499db772,
 constexpr std::uint16_t kFirstLoggedPack = 7, kNoPack = 0xFFFF;
 constexpr std::uint32_t kFamilyType = 0x46414D49, kFamilyPictureType = 0x8C3CE95A;
 // Families from this id up are the game's own (townies, service people), not households.
-constexpr std::uint32_t kFirstGameFamily = 0x7FE0;
+constexpr std::uint32_t kFirstGameFamily = 32000;
 constexpr std::uint32_t kStringsType = 0x53545223;
 // The lot card (Lot Info Dialog) and the layouts used here: a household's lot with a bio, and a
 // community lot. Each layout's windows share its high digits.
@@ -286,24 +286,30 @@ std::vector<int> childrenWithId(const ts2::ui::Screen& screen, int window, std::
     return out;
 }
 
-// The households without a home, in id order, as their pictures (Thumbnails/<hood>_FamilyThumbnails).
+// The households of the main neighborhood without a home (ids 1 to 31999 with no lot and value8 1),
+// as their pictures (Thumbnails/<hood>_FamilyThumbnails). They come in the order the game loads the
+// families, which is the order of their records' data in the neighborhood package.
 std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> homelessFamilies(const fs::path& folder) {
-    std::vector<std::uint32_t> ids;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> placed;  // data offset, family id
     try {
         ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
         for (const auto& e : package.entries()) {
-            if (e.key.type != kFamilyType || e.key.instance >= kFirstGameFamily) {
+            if (e.key.type != kFamilyType || e.key.instance == 0 || e.key.instance >= kFirstGameFamily) {
                 continue;
             }
             const auto family = ts2::fami::parse(package.read(e));
-            if (family.lot == 0 && !family.members.empty()) {
-                ids.push_back(e.key.instance);
+            if (family.lot < 1 && family.value8 == 1 && !family.members.empty()) {
+                placed.emplace_back(e.offset, e.key.instance);
             }
         }
     } catch (const std::exception&) {
         return {};
     }
-    std::sort(ids.begin(), ids.end());
+    std::sort(placed.begin(), placed.end());
+    std::vector<std::uint32_t> ids;
+    for (const auto& [offset, id] : placed) {
+        ids.push_back(id);
+    }
     std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> out;
     for (const std::uint32_t id : ids) {
         out.emplace_back(id, ts2::tga::Pixels{});
