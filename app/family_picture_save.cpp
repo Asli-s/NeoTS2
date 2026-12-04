@@ -26,6 +26,24 @@ namespace {
 constexpr std::uint32_t kFamilyPictureType = 0x8C3CE95A;
 constexpr std::uint32_t kLocalGroup = 0xFFFFFFFF;
 
+// The empty family pictures package the game makes: version 1.2, index version 7.1, no resources,
+// and 0x00010000 in the word at 0x40.
+std::vector<std::uint8_t> emptyFamilyPicturePackage() {
+    std::vector<std::uint8_t> file(96, 0);
+    const auto put = [&](std::size_t at, std::uint32_t value) {
+        for (int i = 0; i < 4; ++i) {
+            file[at + i] = static_cast<std::uint8_t>(value >> (8 * i));
+        }
+    };
+    put(0x00, 0x46504244);  // DBPF
+    put(0x04, 1);
+    put(0x08, 2);
+    put(0x20, 7);
+    put(0x3C, 1);
+    put(0x40, 0x00010000);
+    return file;
+}
+
 } // namespace
 
 namespace app {
@@ -42,6 +60,39 @@ struct Game::HoodPictures {
     std::unique_ptr<ts2::scene::AnimationLibrary> animations;
     std::vector<std::size_t> freeInstances;
 };
+
+void Game::makeFamilyPicturePackages() {
+    if (!options_.lock) {
+        return;
+    }
+    std::error_code error;
+    const auto neighborhoods = options_.user / "Neighborhoods";
+    std::vector<std::filesystem::path> missing;
+    for (std::filesystem::directory_iterator it(neighborhoods, error), end; !error && it != end; it.increment(error)) {
+        const auto folder = it->path();
+        std::error_code itemError;
+        if (!it->is_directory(itemError) || !std::filesystem::exists(ts2::content::neighborhoodPackage(folder), itemError)) {
+            continue;
+        }
+        const auto path = folder / "Thumbnails" / (folder.filename().u8string() + u8"_FamilyThumbnails.package");
+        if (!std::filesystem::exists(path, itemError) && !itemError) {
+            missing.push_back(path);
+        }
+    }
+    if (missing.empty()) {
+        return;
+    }
+    try {
+        ts2::content::SaveWriter writer(*options_.lock);
+        for (const auto& path : missing) {
+            std::filesystem::create_directories(path.parent_path());
+            writer.add(path, emptyFamilyPicturePackage(), ts2::content::SaveTarget::Create);
+        }
+        writer.commit();
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::string("menu: the neighborhoods' family pictures packages can't be made: ") + ex.what());
+    }
+}
 
 void Game::drawMissingFamilyPicture(std::uint32_t lot) {
     const auto* card = hoodUi_.card(lot);

@@ -362,6 +362,7 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
       uiHeight_(static_cast<int>(static_cast<float>(height_) / uiScale_)), screen_(data, fonts), lotUi_(screen_, uiWidth_, uiHeight_),
       pieMenu_(screen_, data), hoodUi_(screen_, data, uiWidth_, uiHeight_) {
     gameWide_.emplace(options_.user);
+    makeFamilyPicturePackages();
     setUpMenu();
     pickMenuSims();
     setUpTiles();

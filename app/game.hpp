@@ -500,6 +500,9 @@ private:
     // The household's FamilyThumbnails package with its picture put in, for the save. Nullopt when
     // there is no picture or package to write.
     std::optional<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> familyPictureFile();
+    // Gives each neighborhood folder without a family pictures package an empty one, as the game does
+    // at the main menu. The base game's neighborhoods ship without one.
+    void makeFamilyPicturePackages();
     // Draws and saves the family picture of the household on a lot whose card opens without one, as
     // the game does when the card opens. Each household is tried once per neighborhood.
     void drawMissingFamilyPicture(std::uint32_t lot);
