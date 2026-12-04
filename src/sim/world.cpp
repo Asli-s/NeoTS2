@@ -124,6 +124,14 @@ std::vector<std::int16_t> World::listOrder() const {
     return ids;
 }
 
+float objectDistance(const SimObject& a, const SimObject& b) {
+    constexpr float kStoreyDistance = 10.0f;
+    const float dx = static_cast<float>(a.x) / 65536.0f - static_cast<float>(b.x) / 65536.0f;
+    const float dy = static_cast<float>(a.y) / 65536.0f - static_cast<float>(b.y) / 65536.0f;
+    const float dz = static_cast<float>(b.level - a.level) * kStoreyDistance;
+    return std::sqrt(dz * dz + dx * dx + dy * dy);
+}
+
 SimObject* World::find(std::int16_t id) {
     SimObject* o = findIncludingRemoved(id);
     return o != nullptr && !o->removed ? o : nullptr;

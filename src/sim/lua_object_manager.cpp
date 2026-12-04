@@ -145,6 +145,22 @@ int objectManagerGetDirectionToObject(lua_State* L) {
     return 1;
 }
 
+// getDistanceBetweenObjects(a, b): the distance between two objects in tiles (see objectDistance).
+int objectManagerGetDistanceBetweenObjects(lua_State* L) {
+    const std::int16_t aId = argShort(L, 2), bId = argShort(L, 3);
+    ScriptCall& c = call(L);
+    const SimObject* a = c.world != nullptr ? c.world->find(aId) : nullptr;
+    if (a == nullptr) {
+        return scriptCheckError(L, "Could not find object: %d", static_cast<int>(aId));
+    }
+    const SimObject* b = c.world->find(bId);
+    if (b == nullptr) {
+        return scriptCheckError(L, "Could not find object: %d", static_cast<int>(bId));
+    }
+    lua_pushnumber(L, objectDistance(*a, *b));
+    return 1;
+}
+
 int objectManagerGetObjectIdFromGuid(lua_State* L) { return firstOfType(L, false); }
 
 int objectManagerGetPersonIdFromGuid(lua_State* L) { return firstOfType(L, true); }

@@ -1557,10 +1557,7 @@ bool Execution::getDistanceTo(const bhav::Instruction& in, Frame& f) {
         throw Stop{Outcome::Error, "could not find object reference",
                    std::to_string(from == nullptr ? fromId : stackObject())};
     }
-    const float dx = static_cast<float>(from->x) / 65536.0f - static_cast<float>(to->x) / 65536.0f;
-    const float dy = static_cast<float>(from->y) / 65536.0f - static_cast<float>(to->y) / 65536.0f;
-    const float dz = static_cast<float>(to->level - from->level) * kLevelHeight;
-    float distance = std::sqrt(dz * dz + dx * dx + dy * dy);
+    float distance = objectDistance(*from, *to);
     if (o[6] & 0x02) {
         distance *= 100.0f;
     }

@@ -645,6 +645,10 @@ struct SavedNeighborhood {
     std::shared_ptr<const std::map<std::string, std::vector<std::int32_t>>> neighborhoodLists;
 };
 
+// The distance between two objects in tiles, as Get Distance To and the scripts' ObjectManager
+// getDistanceBetweenObjects measure it: a storey between them counts as 10 tiles.
+float objectDistance(const SimObject& a, const SimObject& b);
+
 // The seconds since 1997-02-02 00:00 on this computer's clock, which new GUIDs count (see
 // World::nextGuidCount).
 std::int64_t secondsSince1997();

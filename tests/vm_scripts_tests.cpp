@@ -2209,6 +2209,49 @@ void objectManagerListsMultiTileParts() {
     CHECK(scriptRaisesError(world, [&] { return vm.run(me, 0x1001); }));
 }
 
+// getDistanceBetweenObjects gives the distance in tiles, as Get Distance To does, with a storey
+// counting as 10 tiles. A missing object is an error.
+void objectManagerGivesTheDistanceBetweenObjects() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Distance", R"(
+        local om = ObjectManager.new()
+        SetTemp(0, om:getDistanceBetweenObjects(1, 2) * 100)
+        SetTemp(1, om:getDistanceBetweenObjects(1, 3))
+        SetScriptReturnValue(true)
+    )"), compileScript("Missing", "ObjectManager.new():getDistanceBetweenObjects(9, 1)")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Distance", "Missing"});
+    Instruction in;
+    in.opcode = 0x007E;
+    in.operands[4] = 0x01;
+    in.trueTarget = T;
+    in.falseTarget = F;
+    in.operands[0] = 0x30;
+    in.operands[1] = 0x01;
+    for (std::uint8_t i = 1; i <= 2; ++i) {
+        in.operands[2] = i;
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x0FFF + i), bhav({in}));
+    }
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    const auto place = [&](float x, float y, std::int16_t level) {
+        auto& o = world.create(kObjectGroup, typed(kFridgeGuid));
+        o.x = static_cast<std::int32_t>(x * 65536);
+        o.y = static_cast<std::int32_t>(y * 65536);
+        o.level = level;
+        return &o;
+    };
+    auto& me = *place(1.5f, 1.5f, 1);  // 1
+    place(4.5f, 5.5f, 1);              // 2, 3 by 4 tiles away
+    place(1.5f, 1.5f, 2);              // 3, the storey above
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(me, 0x1000).outcome == Outcome::True);
+    CHECK(me.thread.temps[0] == 500);
+    CHECK(me.thread.temps[1] == 10);
+    CHECK(scriptRaisesError(world, [&] { return vm.run(me, 0x1001); }));
+}
+
 // getDirectionToObject gives one of 8 directions from the first object to the second, as Get
 // Direction To does. A missing object is an error.
 void objectManagerGivesTheDirectionToAnObject() {
@@ -2340,6 +2383,7 @@ std::vector<Test> vmScriptTests() {
         {"nWorld's lot size comes from the world bounds", lotSizeComesFromTheWorldBounds},
         {"ObjectManager lists a multi-tile object's parts", objectManagerListsMultiTileParts},
         {"ObjectManager gives the direction to an object", objectManagerGivesTheDirectionToAnObject},
+        {"ObjectManager gives the distance between objects", objectManagerGivesTheDistanceBetweenObjects},
         {"Neighborhood:isApartmentDoor tests the category and OBJD field 0x4B", apartmentDoorIsFalseOffApartmentLots},
         {"Neighborhood lists an apartment lot's linked apartments", neighborhoodListsLinkedApartments},
         {"Neighborhood:getNIDsApartment finds a neighbor's apartment door", neighborhoodFindsANeighborsApartmentDoor},
