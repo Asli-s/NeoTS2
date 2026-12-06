@@ -2,6 +2,7 @@
 
 #include "formats/dbpf_writer.hpp"
 #include "formats/package_index_order.hpp"
+#include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
 
 #include <algorithm>
@@ -284,7 +285,7 @@ std::vector<std::uint8_t> copyTemplateLot(std::span<const std::uint8_t> tmpl, st
     places[{dirKey.type, dirKey.group, dirKey.instance, dirKey.instanceHigh}] = dirAt;
     const std::uint64_t holeBytes = space.holeBytes();
     if (static_cast<double>(holeBytes) > kCompactShare * static_cast<double>(space.end() - holeBytes)) {
-        fail("the game would compact the copy, which is not known yet");
+        throw TemplateLotCompacts("template lot copy: the game would compact the copy, which is not known yet");
     }
 
     std::vector<std::uint8_t> index;
@@ -330,6 +331,54 @@ std::vector<std::uint8_t> copyTemplateLot(std::span<const std::uint8_t> tmpl, st
     putAt(out, kHoleCountAt, static_cast<std::uint32_t>(all.size()));
     putAt(out, kHoleCountAt + 4, all.empty() ? 0 : holeListAt.at);
     putAt(out, kHoleCountAt + 8, static_cast<std::uint32_t>(holeList.size()));
+    return out;
+}
+
+bool hasGuidTable(const dbpf::PackageImage& lot) {
+    return std::any_of(lot.resources.begin(), lot.resources.end(), [](const dbpf::StoredResource& r) {
+        return r.key.type == kGuidTableType && r.key.group == kLocalGroup && r.key.instance == kGuidTableInstance;
+    });
+}
+
+dbpf::PackageImage copyTemplateLotWhole(const dbpf::PackageImage& lot, const neighbor_remap::Tables& tables) {
+    // The template's table is version 0x4F, laid out as the newest one.
+    constexpr std::uint32_t kTemplateGuidTableVersion = 0x4F;
+    constexpr std::size_t kPairsAt = kGuidTablePadding + 16;
+    dbpf::PackageImage out = lot;
+    for (dbpf::StoredResource& r : out.resources) {
+        if (r.key.type != kGuidTableType || r.key.group != kLocalGroup || r.key.instance != kGuidTableInstance) {
+            continue;
+        }
+        neighbor_remap::Pairs pairs;
+        const std::vector<std::uint8_t> body = r.compressed ? qfs::decompress(r.bytes) : r.bytes;
+        if (body.size() < kPairsAt || !std::equal(body.begin() + kGuidTablePadding, body.begin() + kGuidTablePadding + 4, "batG")) {
+            fail("its GUID table can't be read");
+        }
+        const std::uint32_t version = u32(body, kGuidTablePadding + 4);
+        const std::uint32_t count = u32(body, kGuidTablePadding + 12);
+        if ((version != kTemplateGuidTableVersion && version != kGuidTableVersion) || count > (body.size() - kPairsAt) / 8 ||
+            body.size() != kPairsAt + std::size_t{count} * 8) {
+            fail("its GUID table can't be read");
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            pairs.emplace_back(u32(body, kPairsAt + i * 8), u32(body, kPairsAt + i * 8 + 4));
+        }
+        pairs.insert(pairs.end(), tables.guids.begin(), tables.guids.end());
+        r = dbpf::storeResource(r.key, writeGuidTable(pairs));
+    }
+    std::vector<dbpf::StoredResource> added;
+    if (!hasGuidTable(lot)) {
+        added.push_back(dbpf::storeResource({kGuidTableType, kLocalGroup, kGuidTableInstance, 0}, writeGuidTable(tables.guids)));
+    }
+    added.push_back(dbpf::storeResource({kSignatureType, kLocalGroup, kRemapInstance, 0}, kSignature));
+    added.push_back(dbpf::storeResource({types::kNeighborRemap, kLocalGroup, kRemapInstance, 0}, neighbor_remap::write(tables)));
+    for (const dbpf::StoredResource& r : added) {
+        if (std::any_of(out.resources.begin(), out.resources.end(), [&](const dbpf::StoredResource& o) { return o.key == r.key; })) {
+            fail("the template already has a resource the copy adds");
+        }
+        out.resources.push_back(r);
+        out.dataOrder.push_back(out.resources.size() - 1);
+    }
     return out;
 }
 

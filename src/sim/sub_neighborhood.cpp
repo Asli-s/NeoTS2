@@ -26,7 +26,6 @@ bool validLotId(std::int32_t id) {
     return id >= 0 && id <= std::numeric_limits<std::int16_t>::max();
 }
 constexpr std::uint32_t kObjectsVersion = 0xCB;
-constexpr std::uint32_t kSuburbType = 4;
 // The season of each quarter a sub-neighborhood made from a template starts with.
 constexpr std::array<std::uint8_t, 4> kTemplateSeasons{1, 2, 3, 0};
 
@@ -46,7 +45,11 @@ void rewrite(dbpf::StoredResource& resource, std::vector<std::uint8_t> body) {
 // The neighborhood record keeps its global inventory and its lots' (under their new ids, in id
 // order). Its households' and Sims' inventories go to the neighborhood it joins.
 void moveNeighborhoodRecord(dbpf::StoredResource& resource, const SubNeighborhoodPlace& place) {
-    auto record = ngbh::readRecord(bodyOf(resource));
+    const auto body = bodyOf(resource);
+    auto record = ngbh::readRecord(body);
+    if (!record) {
+        record = ngbh::readOlderRecord(body);  // the University templates' version 0x70
+    }
     if (!record) {
         throw std::runtime_error("sub-neighborhood: the template's neighborhood record can't be read");
     }
@@ -68,7 +71,8 @@ void moveNeighborhoodRecord(dbpf::StoredResource& resource, const SubNeighborhoo
     rewrite(resource, ngbh::writeRecord(*record));
 }
 
-// The objects record of the older Pets template (0xC2) is laid out as the newest one.
+// The objects record of the older Pets template (0xC2) and of the University templates (0x70) is
+// laid out as the newest one.
 void upgradeObjects(dbpf::StoredResource& resource) {
     auto body = bodyOf(resource);
     if (body.size() < 4) {
@@ -78,7 +82,8 @@ void upgradeObjects(dbpf::StoredResource& resource) {
     if (version == kObjectsVersion) {
         return;
     }
-    if (version != ngbh::kSameLayoutVersion) {
+    constexpr std::uint32_t kUniversityObjectsVersion = 0x70;
+    if (version != ngbh::kSameLayoutVersion && version != kUniversityObjectsVersion) {
         throw std::runtime_error("sub-neighborhood: the template's objects record is of a version not known yet");
     }
     body[0] = static_cast<std::uint8_t>(kObjectsVersion);
@@ -108,11 +113,14 @@ void nameNeighborhood(dbpf::StoredResource& resource, const SubNeighborhoodPlace
     if (!info) {
         throw std::runtime_error("sub-neighborhood: the template's info record can't be read");
     }
-    info->linked = info->id;
+    info->linked = place.templateId;
     info->id = place.mainId;
     info->value1 = place.number;
-    info->value2 = kSuburbType;
+    info->value2 = place.type;
     info->products = place.newestPack;
+    if (place.pack != 0) {
+        info->value4 = place.pack;
+    }
     info->bytes = kTemplateSeasons;
     rewrite(resource, lotrecords::writeNeighborhoodInfo(*info));
 }
@@ -159,9 +167,9 @@ constexpr std::uint32_t kLotStringsBase = 0x8000;  // a lot's name and descripti
 constexpr std::uint8_t kLanguages = 0x2C;
 
 // A lot's string table, written again under its new id. The game copies only the texts: every
-// language from 1 to 0x2C, those the table lacks with language 1's, Thai bullets turned into
-// zero-width spaces. The name and the descriptions are those of the table already at the new id,
-// when the template has one there that no lot moves away from, and empty when it has none.
+// language from 1 to 0x2C, those the table lacks and empty texts with language 1's, Thai bullets
+// turned into zero-width spaces. The name and the descriptions are those of the table already at
+// the new id, when the template has one there that no lot moves away from, and empty when it has none.
 std::vector<std::uint8_t> lotStrings(std::span<const std::uint8_t> body, const str::StringTable* existing) {
     const auto byLanguage = [](const str::StringTable& table) {
         std::map<std::uint8_t, std::vector<const str::Entry*>> out;
@@ -182,11 +190,13 @@ std::vector<std::uint8_t> lotStrings(std::span<const std::uint8_t> body, const s
     if (existing != nullptr) {
         out.name = existing->name;
     }
+    const auto english = inLanguage(texts, 1);
     for (std::uint8_t language = 1; language <= kLanguages; ++language) {
         const auto from = inLanguage(texts, language);
         const auto described = inLanguage(notes, language);
         for (std::size_t i = 0; i < from.size(); ++i) {
-            str::Entry e{language, from[i]->value, i < described.size() ? described[i]->description : std::string{}};
+            const std::string& value = from[i]->value.empty() && i < english.size() ? english[i]->value : from[i]->value;
+            str::Entry e{language, value, i < described.size() ? described[i]->description : std::string{}};
             if (language == kThai) {
                 thaiBreaks(e.value);
             }
@@ -346,6 +356,10 @@ void renumberLot(dbpf::StoredResource& resource, const SubNeighborhoodPlace& pla
         throw std::runtime_error("sub-neighborhood: a new lot id is out of range");
     }
     lot->id = to->second;
+    // The game sets each lot's corner heights as it places the template's lots, and setting them
+    // marks the lot info with flag 0x20.
+    constexpr std::uint32_t kHeightsSet = 0x20;
+    lot->own.flags |= kHeightsSet;
     dbpf::ResourceKey key = resource.key;
     key.instance = static_cast<std::uint32_t>(to->second);
     resource = dbpf::storeResource(key, nhood::writeLotDescriptionRecord(*lot));

@@ -31,7 +31,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::uint32_t kSuburb = 4, kEveryNeighborhood = 4;
+constexpr std::uint32_t kUniversity = 2, kSuburb = 4, kEveryNeighborhood = 4;
 constexpr std::size_t kHouseholdNumber = 0x3D, kGender = 0x41, kSpecies = 0xBA;  // person data
 constexpr std::int16_t kFirstSpecialHousehold = 32000;
 constexpr std::uint32_t kGroupBase = 0x6F000000;
@@ -265,6 +265,48 @@ private:
     std::uint32_t next_ = 1;
 };
 
+// A template's story album (a University's), copied under the new neighborhood's number: its
+// pictures as they are, and its entry file with the album's number written over the template's
+// everywhere and a line end after its last line. The album's number is the eight hex digits of the
+// entry file's name. A template without one has no album.
+void copyStorytelling(const fs::path& from, const fs::path& to, std::int32_t number,
+                      std::vector<std::pair<fs::path, std::vector<std::uint8_t>>>& files) {
+    std::string album;
+    for (const std::string& name : folderNames(from)) {
+        constexpr std::string_view kEntry = "webentry_", kXml = ".xml";
+        constexpr std::size_t kDigits = 8;
+        if (name.size() == kEntry.size() + kDigits + kXml.size() && lower(name).starts_with(kEntry) && lower(name).ends_with(kXml)) {
+            album = name.substr(kEntry.size(), kDigits);
+        }
+    }
+    if (album.empty()) {
+        return;
+    }
+    char digits[16];
+    std::snprintf(digits, sizeof digits, "%08x", static_cast<unsigned>(number));
+    const std::string newAlbum = digits;
+    const auto renamed = [&](std::string text) {
+        for (std::size_t at = text.find(album); at != std::string::npos; at = text.find(album, at + newAlbum.size())) {
+            text.replace(at, album.size(), newAlbum);
+        }
+        return text;
+    };
+    for (const std::string& name : folderNames(from)) {
+        if (name.find(album) == std::string::npos) {
+            continue;
+        }
+        std::vector<std::uint8_t> bytes = readFile(from / name);
+        if (lower(name).ends_with(".xml")) {
+            std::string text = renamed(std::string(bytes.begin(), bytes.end()));
+            if (!text.ends_with("\r\n")) {
+                text += "\r\n";
+            }
+            bytes.assign(text.begin(), text.end());
+        }
+        files.emplace_back(to / renamed(name), std::move(bytes));
+    }
+}
+
 } // namespace
 
 std::optional<PackTemplate> readPackTemplate(const fs::path& folder, int gameNumber) {
@@ -322,8 +364,15 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
     NewGroups newGroups(in.groups);
 
     std::map<std::uint32_t, std::uint16_t> typeAttributes;
+    std::vector<fs::path> typeAttributeFiles;
     for (const PackTemplate& t : in.typeAttributeTemplates) {
-        const dbpf::PackageImage image = dbpf::readImage(readFile(t.folder / (t.id + "_Neighborhood.package")));
+        typeAttributeFiles.push_back(t.folder / (t.id + "_Neighborhood.package"));
+    }
+    if (in.neighborhoodTypeAttributes) {
+        typeAttributeFiles.push_back(out.neighborhoodPath);
+    }
+    for (const fs::path& file : typeAttributeFiles) {
+        const dbpf::PackageImage image = dbpf::readImage(readFile(file));
         for (const auto& r : image.resources) {
             if (r.key.type == lotrecords::kKeyedListsType) {
                 if (const auto lists = lotrecords::readKeyedLists(bodyOf(r))) {
@@ -336,6 +385,7 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
     }
 
     std::optional<std::uint32_t> nextWardrobeEntry;
+    std::set<std::int16_t> unloaded = unloadedHouseholds(hood);
     for (const PackTemplate& t : in.templates) {
         const dbpf::PackageImage tmpl = dbpf::readImage(readFile(t.folder / (t.id + "_Neighborhood.package")));
 
@@ -344,6 +394,9 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
         place.number = firstFree(hoodNumbers, 1, kMostHoodNumbers);
         hoodNumbers.insert(place.number);
         place.newestPack = in.newestPack;
+        place.templateId = t.id;
+        place.type = t.type;
+        place.pack = in.dialogPack;
         place.typeAttributes = typeAttributes;
         place.installedPacks = in.installedPacks;
         // The lots take the free ids in the order their descriptions lie in the template file.
@@ -363,11 +416,15 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
             lotIds.insert(to);
             place.lotIds[from] = to;
         }
+        const char* kind = t.type == kUniversity ? "_University" : t.type == kSuburb ? "_Suburb" : nullptr;
+        if (kind == nullptr) {
+            throw std::runtime_error("first load: a template of a neighborhood type not done yet");
+        }
         std::string subName;
         for (int n = 1; n <= kMostSubNeighborhoods && subName.empty(); ++n) {
             char digits[8];
             std::snprintf(digits, sizeof digits, "%03d", n);
-            const std::string name = mainId + "_Suburb" + digits + ".package";
+            const std::string name = mainId + kind + digits + ".package";
             if (std::none_of(hoodFiles.begin(), hoodFiles.end(), [&](const std::string& f) { return lower(f) == lower(name); })) {
                 subName = name;
             }
@@ -377,6 +434,16 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
         }
         hoodFiles.push_back(subName);
         out.newFiles.emplace_back(in.hoodFolder / subName, dbpf::writeImage(makeSubNeighborhood(tmpl, place)));
+        copyStorytelling(t.folder / "Storytelling", in.hoodFolder / "Storytelling", place.number, out.otherFiles);
+        // Create a College also gives the college the template's picture beside its file. The game
+        // encodes it again with the same pixels, and here it is copied as it is. A template without a
+        // picture gives none.
+        std::error_code pictureError;
+        if (const fs::path pictureFile = t.folder / (t.id + "_Neighborhood.png"); in.dialogPack != 0 && fs::is_regular_file(pictureFile, pictureError)) {
+            if (auto picture = readFile(pictureFile); !picture.empty()) {
+                out.otherFiles.emplace_back(in.hoodFolder / (subName.substr(0, subName.size() - 8) + ".png"), std::move(picture));
+            }
+        }
 
         // The template's Sims: those with a character file are copied, the ones the neighborhood
         // already has keep their ids.
@@ -420,6 +487,8 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
         // New ordinary households get their GUIDs first, then the Sims theirs.
         TemplateHouseholds households;
         households.order = templateHouseholdOrder(tmpl, hood);
+        households.unloaded = unloaded;
+        households.lots = place.lotIds;
         for (const std::int16_t id : households.order) {
             if (!special(id)) {
                 households.ids7[id] = singleGuid(in.draws);
@@ -459,6 +528,9 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
         }
 
         sims.families = mergeTemplateHouseholds(hood, tmpl, households);
+        for (const auto& [from, to] : sims.families) {
+            unloaded.erase(to);
+        }
         mergeTemplateSims(hood, tmpl, sims);
         mergeTemplateRecords(hood, tmpl, sims, in.objectExists);
 
@@ -547,8 +619,24 @@ FirstLoadOutput makeFirstLoad(const FirstLoadInput& in) {
                 }
                 const std::string name = mainId + "_Lot" + std::to_string(to) + ".package";
                 const std::uint32_t group = newGroups.forPath(lower("%userdatadir%/neighborhoods/" + mainId + "/lots/" + name));
-                out.newFiles.emplace_back(in.hoodFolder / "Lots" / name, copyTemplateLot(readFile(file), group, tables));
-                out.copiedLots.push_back(out.newFiles.back().first);
+                // A copy that can't be saved in place as the game does it is written whole.
+                const std::vector<std::uint8_t> bytes = readFile(file);
+                const dbpf::PackageImage image = dbpf::readImage(bytes);
+                std::optional<std::vector<std::uint8_t>> inPlace;
+                if (!hasGuidTable(image)) {
+                    try {
+                        inPlace = copyTemplateLot(bytes, group, tables);
+                    } catch (const TemplateLotCompacts&) {
+                    } catch (const std::runtime_error& e) {
+                        throw std::runtime_error(file.filename().string() + ": " + e.what());
+                    }
+                }
+                if (inPlace) {
+                    out.newFiles.emplace_back(in.hoodFolder / "Lots" / name, std::move(*inPlace));
+                    out.copiedLots.push_back(out.newFiles.back().first);
+                } else {
+                    out.newFiles.emplace_back(in.hoodFolder / "Lots" / name, dbpf::writeImage(copyTemplateLotWhole(image, tables)));
+                }
             }
         }
         out.welcomePack = t.pack;

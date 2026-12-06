@@ -56,7 +56,13 @@ struct FirstLoadInput {
     // The templates whose type attribute lists every new sub-neighborhood holds (see
     // SubNeighborhoodPlace::typeAttributes).
     std::vector<PackTemplate> typeAttributeTemplates;
+    // Whether the neighborhood's own type attribute lists are added to those, as Create a College
+    // does: the game gives the new sub-neighborhood every list the open neighborhood holds.
+    bool neighborhoodTypeAttributes = false;
     std::uint32_t newestPack = 0;
+    // The pack of the dialog that makes the sub-neighborhoods, which their info records name (1 for
+    // Create a College). 0 keeps each template's own, as a first load does.
+    std::uint32_t dialogPack = 0;
     std::vector<std::uint8_t> installedPacks;  // see installedPacksRecord
     // The user folder's Groups.cache, when it has one.
     const content::GroupsCache* groups = nullptr;
@@ -68,6 +74,9 @@ struct FirstLoadOutput {
     std::filesystem::path neighborhoodPath;
     std::vector<std::uint8_t> neighborhood;    // the neighborhood package written again
     std::vector<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> newFiles;
+    // The new files that aren't packages: a University's story album (pictures and its entry file)
+    // and its picture.
+    std::vector<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> otherFiles;
     // The new files that are template lots copied in place (dbpf::PackageLayout::KeptInPlace).
     // The others are written whole.
     std::vector<std::filesystem::path> copiedLots;
