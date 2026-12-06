@@ -72,7 +72,7 @@ public:
     // in the game), and how far its baseline is below its top.
     int lineHeight(const FontStyle& style);
     int ascent(const FontStyle& style);
-    // A style's lines as the game's font engine measures them, where known (Type 1 faces).
+    // A style's lines as the game's font engine measures them, where known (Type 1 and TrueType faces).
     std::optional<LineMetrics> gameLine(const FontStyle& style);
     // A string drawn in a style (an empty image for empty text or a missing face), also `sharpness`
     // times larger when that is over 1.

@@ -2,12 +2,15 @@
 
 #include "content/install.hpp"
 #include "diag/log.hpp"
+#include "formats/str.hpp"
+#include "paths/languages.hpp"
 
 #include "ui/font_metrics.hpp"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_FONT_FORMATS_H
+#include FT_TRUETYPE_TABLES_H
 
 #include <algorithm>
 #include <array>
@@ -99,6 +102,10 @@ std::vector<std::string> fields(const std::string& value) {
     return out;
 }
 
+// The zero-width space and the byte order mark take no room and draw nothing, as in the game. Thai
+// text splits its words with zero-width spaces.
+bool takesNoRoom(char32_t c) { return c == 0x200B || c == 0xFEFF; }
+
 // Code points of a UTF-8 string.
 std::vector<char32_t> codePoints(const std::string& s) {
     std::vector<char32_t> out;
@@ -159,9 +166,11 @@ struct Fonts::Impl {
         bool bold = false;
         // Type 1 faces: the ascender and descender the game's font engine measures them by (the
         // top of 'f' and the bottom of 'g', else 750 and -250, as the game's fonts carry no values
-        // of their own). Other faces are measured by FreeType.
+        // of their own). TrueType faces: the ascender, descender and line gap of their horizontal
+        // header (hhea), in font units. Other faces are measured by FreeType.
         bool typeOne = false;
-        int ascender = 750, descender = -250;
+        bool trueType = false;
+        int ascender = 750, descender = -250, lineGap = 0, unitsPerEm = 1000;
         ~Face() { close(); }
         void close() {
             if (face) {
@@ -379,6 +388,14 @@ struct Fonts::Impl {
             face->typeOne = true;
             face->ascender = outlineExtreme(face->face, U'f', true).value_or(750);
             face->descender = outlineExtreme(face->face, U'g', false).value_or(-250);
+        } else if (format && std::string_view(format) == "TrueType") {
+            if (const auto* header = static_cast<const TT_HoriHeader*>(FT_Get_Sfnt_Table(face->face, FT_SFNT_HHEA))) {
+                face->trueType = true;
+                face->ascender = header->Ascender;
+                face->descender = header->Descender;
+                face->lineGap = header->Line_Gap;
+                face->unitsPerEm = face->face->units_per_EM;
+            }
         }
         if (!mxf.empty()) {
             face->mxf = mxf;
@@ -399,18 +416,39 @@ struct Fonts::Impl {
 
 Fonts::Fonts(const fs::path& install) : impl_(std::make_unique<Impl>()) {
     FT_Init_FreeType(&impl_->library);
-    std::set<fs::path> seen;
-    for (const auto& product : content::findProducts(install)) {
-        for (const auto& objects : product.objectPackages) {
-            fs::path res = objects.parent_path();
-            while (res.has_relative_path() && lower(utf8(res.filename())) != "res") {
-                res = res.parent_path();
+    const auto products = content::findProducts(install);
+    const auto resFolder = [](const fs::path& objects) {
+        fs::path res = objects.parent_path();
+        while (res.has_relative_path() && lower(utf8(res.filename())) != "res") {
+            res = res.parent_path();
+        }
+        return res;
+    };
+    // Languages whose text the shared styles' faces can't show (Japanese, Korean, both Chinese and
+    // Thai) have styles of their own in TSData/Res/Locale/<language>/UI/Fonts. The newest pack's
+    // file is used alone in place of the shared ones.
+    fs::path localStyles;
+    if (const std::string_view language = paths::languageName(str::textLanguage()); !language.empty()) {
+        for (const auto& product : products) {
+            for (const auto& objects : product.objectPackages) {
+                const fs::path ini = resFolder(objects) / "Locale" / std::string(language) / "UI" / "Fonts" / "FontStyle.ini";
+                if (fs::is_regular_file(ini)) {
+                    localStyles = ini;
+                }
             }
-            const fs::path folder = res / "UI" / "Fonts";
+        }
+    }
+    if (std::ifstream ini(localStyles); !localStyles.empty() && ini) {
+        impl_->readStyles(ini);
+    }
+    std::set<fs::path> seen;
+    for (const auto& product : products) {
+        for (const auto& objects : product.objectPackages) {
+            const fs::path folder = resFolder(objects) / "UI" / "Fonts";
             if (!fs::is_directory(folder) || !seen.insert(folder).second) {
                 continue;
             }
-            if (std::ifstream ini(folder / "FontStyle.ini"); ini) {
+            if (std::ifstream ini(folder / "FontStyle.ini"); localStyles.empty() && ini) {
                 impl_->readStyles(ini);
             }
             for (const auto& item : fs::directory_iterator(folder)) {
@@ -504,7 +542,7 @@ int Fonts::width(const FontStyle& style, const std::string& utf8) {
         if (w > kMaxPen) {
             break;
         }
-        if (FT_Load_Char(face, c, FT_LOAD_DEFAULT) == 0) {
+        if (!takesNoRoom(c) && FT_Load_Char(face, c, FT_LOAD_DEFAULT) == 0) {
             w += face->glyph->advance.x;
         }
     }
@@ -532,6 +570,9 @@ int Fonts::ascent(const FontStyle& style) {
 
 std::optional<LineMetrics> Fonts::gameLine(const FontStyle& style) {
     const Impl::Face* face = impl_->find(style);
+    if (face && face->trueType) {
+        return trueTypeLine(face->ascender, face->descender, face->lineGap, face->unitsPerEm, style.size);
+    }
     if (!face || !face->typeOne) {
         return std::nullopt;
     }
@@ -586,7 +627,11 @@ TextImage Fonts::draw(const FontStyle& style, const std::string& utf8, float sha
     if (!face || utf8.empty()) {
         return out;
     }
-    const int ascent = ascentOf(face, style);
+    // A narrowed style's glyphs keep their full height, so the picture holds the ascender at that
+    // height. Marks above Thai letters reach up to it.
+    FontStyle fullHeight = style;
+    fullHeight.xScale = std::max(1.0f, style.xScale);
+    const int ascent = std::max(ascentOf(face, style), ascentOf(face, fullHeight));
     const int descent = static_cast<int>(-face->size->metrics.descender / 64);
     const int w = width(style, utf8);
     // A broken face can measure a line of no height. A line is cut at the largest picture the
@@ -604,7 +649,7 @@ TextImage Fonts::draw(const FontStyle& style, const std::string& utf8, float sha
         if (pen / 64 > std::int64_t{out.pixels.width} + size) {
             break;  // the rest of the line falls outside the picture, even a glyph reaching back
         }
-        if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
+        if (takesNoRoom(c) || FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
             continue;
         }
         placed.emplace_back(c, pen);
