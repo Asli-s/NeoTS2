@@ -302,9 +302,10 @@ void Game::startImposterBaker(bool high) {
 }
 
 // Moves the imposters' baking on between neighborhood frames, showing each lot as it is done. It
-// waits while a lot is being built, as that build reads the neighborhood's scene on another thread.
+// waits while a lot is being built, as that build reads the neighborhood's scene on another thread,
+// and while the Move or Rotate Lot tool carries or places a lot, whose imposter it has moved.
 void Game::stepImposterBaker() {
-    if (!imposterBaker_ || !hood_.scene.terrain || lotBuilding_.valid()) {
+    if (!imposterBaker_ || !hood_.scene.terrain || lotBuilding_.valid() || moveLot_.lot != 0 || moveLot_.placing != 0 || placeLot_.hood || placeLot_.placing != 0) {
         return;
     }
     auto baked = imposterBaker_->step(app::ImposterBaker::kStepBudget);

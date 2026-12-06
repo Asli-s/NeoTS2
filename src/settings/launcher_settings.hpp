@@ -33,6 +33,9 @@ struct LauncherSettings {
     // The game's "Do you want Game Tips?" question is answered No. NeoTS2 can't ask it yet and
     // otherwise answers Yes.
     bool noGameTips = false;
+    // The language the game's text is shown in, by the game's English name for it ("Italian"), or
+    // empty for the language the game itself would use.
+    std::string language;
 
     bool operator==(const LauncherSettings&) const = default;
 };

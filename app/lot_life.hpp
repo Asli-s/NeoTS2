@@ -54,9 +54,15 @@ struct LoadedSimulation {
 };
 
 // A lot's simulation. Its sim is null (saying why) when it can't be built.
+// A move-in is a family from the family bin and what it pays for the lot (see LotSimulation::moveIn).
+struct MoveIn {
+    std::uint32_t family = 0;
+    std::int32_t cost = 0;
+};
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                                 std::optional<std::uint32_t> seed = std::nullopt,
-                                std::optional<std::int16_t> lastNeighborhood = std::nullopt);
+                                std::optional<std::int16_t> lastNeighborhood = std::nullopt,
+                                std::optional<MoveIn> moveIn = std::nullopt);
 
 // A lot's Sims driven by their own scripts: the lot's simulation, run in step with real time, and
 // each Sim's actor playing the animation its scripts started last (its idle loop until then).
@@ -85,8 +91,9 @@ public:
     // The speed clock's time in ms, which runs at the game speed and stops while paused.
     std::int64_t speedClockMs() const { return pacer_.clock().timeMs(); }
 
-    // The Sim clock as the live panel shows it, and the household's funds.
-    std::string clockText() { return ts2::sim::clockText(sim_->globals()); }
+    // The Sim clock as the live panel shows it, with the days' short names (Monday first), and the
+    // household's funds.
+    std::string clockText(std::span<const std::string> days) { return ts2::sim::clockText(sim_->globals(), days); }
     std::int32_t funds() { return ts2::sim::funds(sim_->globals()); }
     // The selected Sim's Aspiration person data (0 when no Sim is selected).
     std::int16_t aspiration();
@@ -201,6 +208,9 @@ public:
     std::optional<std::int16_t> inventoryValue(std::int16_t sim, std::uint32_t guid);
     // All values of the token of `guid` in a Sim's own inventory. Empty when it has none.
     std::vector<std::int16_t> inventoryValues(std::int16_t sim, std::uint32_t guid);
+    // Whether the Sim's own inventory holds a token of `guid`, found as Manage Inventory finds one
+    // with no flags asked: not marked 0x04 and of category 0.
+    bool hasInventoryToken(std::int16_t sim, std::uint32_t guid);
     // The values of every token of `guid` in a Sim's own inventory, in inventory order.
     std::vector<std::vector<std::int16_t>> inventoryTokenValues(std::int16_t sim, std::uint32_t guid);
     // A Sim's family friends as the job panel counts them: its family's, or its own mutual friends
@@ -798,7 +808,14 @@ private:
     // The states each Sim's looks took as it was last posed, told at the next update.
     std::map<std::int16_t, std::vector<ts2::sim::LookController::Change>> lookChanges_;
     // The pictures each character file holds, by instance, as of the file's write time.
-    std::map<std::filesystem::path, std::pair<std::filesystem::file_time_type, std::set<std::uint32_t>>> filePictures_;
+    // A character file's pictures as last read: when it was written, its image instances, and its
+    // first portrait in the file's order (0 for none).
+    struct FilePictures {
+        std::filesystem::file_time_type written;
+        std::set<std::uint32_t> images;
+        std::uint32_t firstPortrait = 0;
+    };
+    std::map<std::filesystem::path, FilePictures> filePictures_;
     std::map<std::int16_t, std::optional<ts2::tga::Pixels>> npcPortraits_;  // by neighbor, once read
     std::map<std::uint32_t, std::optional<ts2::tga::Pixels>> characterObjectPortraits_;  // by object type, once read
     std::vector<std::int16_t> agedSims_;  // see takeAgedSim

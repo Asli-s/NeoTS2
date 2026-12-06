@@ -64,7 +64,7 @@ public:
     [[nodiscard]] bool deviceLost() const override { return deviceLost_; }
     [[nodiscard]] bool drawToFile(const Camera& camera, unsigned width, unsigned height, const std::filesystem::path& path) override;
     [[nodiscard]] std::optional<scene::Image> drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
-                                                                   std::optional<scene::ObjectLighting> lighting) override;
+                                                                   std::optional<scene::ObjectLighting> lighting, bool gameAlpha = false) override;
     [[nodiscard]] bool makePreparedLevels(Prepared& scene, std::size_t textures) override;
     void releasePictureTargets() override;
     [[nodiscard]] Pictures startPreparedImages(Prepared& scene, const std::vector<PreparedShot>& shots) override;
@@ -86,6 +86,7 @@ public:
     void setLightMapFadeFrom(const std::map<int, scene::Image>& images) override;
     void setSkybox(const std::vector<scene::Image>& faces) override;
     void setTerrainLightMap(const scene::Image& lightMap) override;
+    void setTerrainGround(const scene::PaintedTerrain& t) override;
     void setSeaLight(float light) override;
     void setNeighborhoodSky(const std::vector<scene::Image>& faces) override;
     void setSurroundings(const scene::Scene& scene) override;
@@ -135,8 +136,8 @@ private:
         // Opaque and alpha-tested surfaces write depth, blended ones don't, except a Sim's blended hair
         // and the Build mode previews. Opaque over depth is only made with one sample, depth clamped
         // and without the game's alpha blending.
-        SDL_GPUGraphicsPipeline* scene[2][11] = {};
-        SDL_GPUGraphicsPipeline* skinnedScene[2][11] = {};  // the same for skinned primitives
+        SDL_GPUGraphicsPipeline* scene[2][12] = {};
+        SDL_GPUGraphicsPipeline* skinnedScene[2][12] = {};  // the same for skinned primitives
         std::array<SDL_GPUGraphicsPipeline*, 8> particles{};  // by effects::ParticleBlock::Draw
         SDL_GPUGraphicsPipeline* sprite = nullptr;
         SDL_GPUGraphicsPipeline* terrain = nullptr;
@@ -295,8 +296,8 @@ private:
     SDL_GPUSampler* sampler_ = nullptr;
     SDL_GPUSampler* clampedSampler_ = nullptr;  // sampler_, clamped at the edges
     // The scene's pipelines clipping depth instead of clamping it, for the pools' reflection.
-    SDL_GPUGraphicsPipeline* clippedPipelines_[2][11] = {};
-    SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][11] = {};
+    SDL_GPUGraphicsPipeline* clippedPipelines_[2][12] = {};
+    SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][12] = {};
     SDL_GPUBuffer* jointBuffer_ = nullptr;
     SDL_GPUBuffer* noMorphs_ = nullptr;  // bound in place of a mesh set's morph deltas when it has none  // jointData_ on the GPU
     std::size_t jointCapacity_ = 0;  // floats the buffer holds

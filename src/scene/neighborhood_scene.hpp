@@ -2,9 +2,11 @@
 
 #include "content/nhood_catalog.hpp"
 #include "formats/lot_description.hpp"
+#include "formats/nhood_objects.hpp"
 #include "formats/nhood_paint_rules.hpp"
 #include "formats/nhood_terrain.hpp"
 #include "scene/neighborhood_lighting.hpp"
+#include "scene/neighborhood_paint.hpp"
 #include "scene/builder.hpp"
 #include "scene/effect_models.hpp"
 
@@ -33,8 +35,12 @@ struct LotFootprint {
     // Where the game starts the effect shown over the lot (its plumbob): the middle of its tiles
     // less the row along each road side, 2 above the top of the lot's box.
     std::array<float, 3> effectAnchor{};
-    // The instance of its highlight, hidden until the Bulldoze tool shows it. -1 for none.
+    // The instance of its highlight, hidden until the mouse is over the lot. -1 for none.
     int highlight = -1;
+    // The instance of the highlight shown in place of its imposter while it has none. -1 for none.
+    int placeholder = -1;
+    // Its tiles less the row along each road side (see effectTiles), which its highlights cover.
+    std::array<std::int64_t, 4> highlightTiles{};
 };
 
 // A decoration from the catalog's effects section: it shows the visual effects its model names
@@ -78,20 +84,47 @@ struct NeighborhoodSceneStats {
     float imposterZOffset = 0;
 };
 
-// The tiles (x0, y0, x1, y1, the ends exclusive) the effect over a lot is centred on: the lot's
-// tiles less the row along each road side (a bit per side as the lot was built, turned with it).
+// The tiles (x0, y0, x1, y1, the ends exclusive) the effect over a lot is centred on and its
+// highlights cover: the lot's tiles less the row along each road side (a bit per side as the lot was
+// built, turned with it).
 std::array<std::int64_t, 4> effectTiles(const nhood::LotDescription& lot);
 
-// Adds a neighborhood's terrain, painted by NeighborhoodTerrain.ini's rules, and its water (from
-// <hood>_Neighborhood.package). Lots show as imposters lifted by `imposterZOffset` (Neighborhood.ini's
-// ImposterZOffset), plants and decorations as the models the object catalog `objectTypes` names. The
+// Adds a neighborhood's terrain, painted by NeighborhoodTerrain.ini's rules, and its water from its
+// own package: <hood>_Neighborhood.package, or a sub-neighborhood's such as <hood>_University001.package.
+// Its lots' packages are in the Lots folder beside it. Lots show as imposters lifted by
+// `imposterZOffset` (Neighborhood.ini's ImposterZOffset), plants and decorations as the models the object catalog `objectTypes` names. The
 // ground's texture variants change on every load as in the game, unless `variantSeed` fixes them. With a
 // `highImposters` folder, imposters take the up-to-date High pictures kept there (see imposter_cache.hpp).
-NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesystem::path& neighborhood,
+NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesystem::path& package,
                                        const nhood::PaintRules& rules, const NeighborhoodLight& light,
                                        const std::map<std::string, std::string>& roadTextures, float imposterZOffset,
                                        const std::map<std::uint32_t, content::NeighborhoodObjectType>& objectTypes,
                                        std::optional<std::uint32_t> variantSeed = std::nullopt,
                                        const std::filesystem::path& highImposters = {});
+
+// A neighborhood's ground painted again after its heights or roads changed (a lot was moved), as
+// addNeighborhood paints it, to take the place of these parts of the PaintedTerrain it built.
+struct GroundRepaint {
+    std::vector<float> heights, normals;
+    std::vector<std::uint8_t> alphas;      // in the built ground's paint order
+    Image lightMap;
+    std::vector<std::uint8_t> waterTiles;
+    std::vector<PaintedTerrain::RoadQuad> roads;
+};
+
+// Paints `terrain` with `roads` for the ground `built` that addNeighborhood made before, lit by
+// `light`. Reads only built's size, paints and roads. Empty when the size changed or the ground now
+// needs a paint or a road piece `built` has no texture for, which only a new build shows.
+std::optional<GroundRepaint> repaintGround(const PaintedTerrain& built, const nhood::Terrain& terrain, const std::vector<nhood::RoadTile>& roads,
+                                           const nhood::PaintRules& rules, const NeighborhoodLight& light);
+
+// The paints on a neighborhood's terrain with `roads` on it, as addNeighborhood paints it.
+TerrainPaints neighborhoodPaints(const nhood::Terrain& terrain, const std::vector<nhood::RoadTile>& roads, const nhood::PaintRules& rules);
+
+// A lot's highlight, as the game makes it: a copy of its imposter's ground lifted a little, or for a
+// lot without an imposter a copy of the ground's mesh over its highlightTiles lifted a little, with the
+// texture stretched once over the whole lot. A `placeholder` (see LotFootprint::placeholder) always
+// copies the ground and lies on it. No primitives when the lot lies off the terrain.
+Mesh lotHighlightMesh(const PaintedTerrain& ground, const LotFootprint& lot, int material, bool placeholder = false);
 
 } // namespace ts2::scene

@@ -20,6 +20,7 @@ struct MenuOptions {
     bool addNeighborhoods = false;  // add the install's neighborhoods to a user folder with none
     int preview = -1;            // open this neighborhood's preview first
     int play = -1;               // open this neighborhood straight away
+    std::string college;         // or this college of it, by its package file name
     std::string bin;             // and open its "families" or "lots" bin
     int lot = 0;                 // or enter this lot of it
     int clickX = -1, clickY = -1;  // or the lot under this point of the screen

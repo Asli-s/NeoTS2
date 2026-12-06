@@ -129,6 +129,57 @@ std::map<std::uint32_t, WantCategory> parseWantCategories(std::string_view tunin
     return out;
 }
 
+std::map<int, std::vector<std::uint32_t>> parseLifetimeGoals(std::string_view tuning) {
+    static constexpr std::pair<std::string_view, int> kAspirations[] = {
+        {"Romance", 1}, {"Family", 2}, {"Wealth", 4}, {"Reputation", 0x10}, {"Knowledge", 0x20}, {"GrowUp", 0x40}, {"PleasureSeeker", 0x80},
+        {"GrilledCheese", 0x100}};
+    // A broken file can't make the lists grow past this.
+    constexpr std::size_t kMaxWants = 64;
+    auto quoted = [](std::string_view tag, std::string_view name) -> std::string_view {
+        const std::string key = std::string(name) + "=\"";
+        const auto at = tag.find(key);
+        if (at == std::string_view::npos) {
+            return {};
+        }
+        const auto end = tag.find('"', at + key.size());
+        return end == std::string_view::npos ? std::string_view{} : tag.substr(at + key.size(), end - at - key.size());
+    };
+    std::map<int, std::vector<std::uint32_t>> out;
+    const auto start = tuning.find("<lifetimeGoals>"), stop = tuning.find("</lifetimeGoals>");
+    if (start == std::string_view::npos || stop == std::string_view::npos || stop < start) {
+        return out;
+    }
+    const auto block = tuning.substr(start, stop - start);
+    std::vector<std::uint32_t>* wants = nullptr;
+    for (auto at = block.find('<', 1); at != std::string_view::npos; at = block.find('<', at + 1)) {
+        const auto end = block.find('>', at);
+        if (end == std::string_view::npos) {
+            break;
+        }
+        const auto tag = block.substr(at, end - at);
+        if (tag.starts_with("<aspiration ")) {
+            wants = nullptr;
+            for (const auto& [name, flag] : kAspirations) {
+                if (quoted(tag, "name") == name) {
+                    wants = &out[flag];
+                }
+            }
+        } else if (tag.starts_with("</aspiration")) {
+            wants = nullptr;
+        } else if (tag.starts_with("<want ") && wants != nullptr && wants->size() < kMaxWants) {
+            const auto value = quoted(tag, "guid");
+            if (value.empty() || value.size() > 16) {
+                continue;
+            }
+            try {
+                wants->push_back(static_cast<std::uint32_t>(std::stoul(std::string(value), nullptr, 0)));
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    return out;
+}
+
 std::map<int, std::array<std::int32_t, 7>> parseAspirationLevels(std::string_view tuning) {
     static constexpr std::pair<std::string_view, int> kAges[] = {{"Baby", 13}, {"Toddler", 2}, {"Child", 1}, {"Teen", 3}, {"Adult", 0}, {"Elder", 4}};
     static constexpr std::string_view kThresholds[] = {"rock bottom", "severe failure", "neutral", "bronze", "silver", "gold", "perfect"};

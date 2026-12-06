@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace ts2::sim {
@@ -20,7 +21,16 @@ struct TemplateHouseholds {
     // The new GUIDs of the template's copied Sims, by template household id, in the order the Sims
     // were copied.
     std::map<std::int16_t, std::vector<std::uint32_t>> members;
+    // The ordinary households without members in the neighborhood file as it was read (see
+    // unloadedHouseholds). The game doesn't load them, so their ids are free.
+    std::set<std::int16_t> unloaded;
+    // The template's lot ids and the new ids its lots take. A household's lot and current lot move
+    // with their lot, as the game moves them.
+    std::map<std::int32_t, std::int32_t> lots;
 };
+
+// The ids of the ordinary households of `hood` without members.
+std::set<std::int16_t> unloadedHouseholds(const dbpf::PackageImage& hood);
 
 // The order the game makes a template's households in: first the ones it makes anew (every ordinary
 // one, and the special ones `hood` lacks), in the order their records lie in the template file, then
@@ -31,8 +41,9 @@ std::vector<std::int16_t> templateHouseholdOrder(const dbpf::PackageImage& tmpl,
 // Merges one template's households into `hood`, the neighborhood package, as the game does, and gives
 // each template household's id in the neighborhood. Call it before mergeTemplateSims, with the
 // templates in pack order.
-// - Every household record of the neighborhood is written at version 0x55, with value 8 set to 1.
-// - An ordinary household takes the next free id, with the template's record, the next running number,
+// - Every household record of the neighborhood is written at version 0x55.
+// - An ordinary household takes the first id no household has, or one of `unloaded` (whose record is
+//   written over), with the template's record, the next running number,
 //   its new id 7 and its copied Sims as members. Its name table holds only language 1's name and
 //   description, with no table name and no descriptions. A wardrobe left at that id first goes (see
 //   dropWardrobe).

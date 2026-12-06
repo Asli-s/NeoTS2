@@ -63,6 +63,7 @@ public:
     void setRelationships(std::vector<RelationshipsPanel::Person> people, std::int16_t species) {
         relationships_.show(std::move(people), species);
     }
+    bool takeFamilyTreeClicked() { return relationships_.takeFamilyTreeClicked(); }
 
 private:
     void layout();

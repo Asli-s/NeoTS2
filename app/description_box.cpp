@@ -88,6 +88,16 @@ void DescriptionBox::setText(ts2::ui::Screen& screen, const std::string& text) {
     show(screen);
 }
 
+void DescriptionBox::selectAll(ts2::ui::Screen& screen) {
+    if (!focused_) {
+        focused_ = true;
+        ts2::platform::startTextInput();
+    }
+    anchor_ = 0;
+    caret_ = text_.size();
+    show(screen);
+}
+
 void DescriptionBox::unfocus(ts2::ui::Screen& screen) {
     if (focused_) {
         focused_ = false;

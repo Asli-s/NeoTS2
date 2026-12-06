@@ -161,7 +161,7 @@ int recordedOrder(const fs::path& packFolder, const std::vector<paths::Registere
             return matchComponent(std::string(kGameOrder[static_cast<std::size_t>(pack.number - 1)]));
         }
     }
-    return -1;
+    return paths::isMacAppGameFolder(packFolder) ? matchComponent("base") : -1;
 }
 
 // Read once, because every part of the game asks for the packs.
@@ -182,7 +182,7 @@ std::vector<paths::RegisteredPack> registeredPacksOnce(const fs::path& installRo
 std::vector<Product> findProducts(const fs::path& installRoot) {
     std::map<int, Product> byOrder;
     int nextUnknown = static_cast<int>(kReleaseOrder.size());
-    // A pack is named by its sound files, then the install records, then folder names.
+    // A pack is named by its sound files, then the install records or the Mac app's layout, then folder names.
     const std::vector<paths::RegisteredPack> registered = registeredPacksOnce(installRoot);
     std::map<fs::path, int> folderOrders;
 

@@ -450,8 +450,10 @@ std::vector<std::uint8_t> writeShortRecord(std::uint16_t value) {
 std::optional<KeyedLists> readKeyedLists(std::span<const std::uint8_t> data) {
     return attempt(data, [](Reader& r) {
         r.expect(kKeyedListsType);
-        // Version 0x54 (older neighborhood templates) is laid out the same.
-        if (const Word version = r.word(); version != kKeyedListsVersion && version != kKeyedListsOldVersion) {
+        // Versions 0x54 and 0x4F (older neighborhood templates, the University ones 0x4F) are laid out
+        // the same.
+        constexpr Word kUniversityVersion = 0x4F;
+        if (const Word version = r.word(); version != kKeyedListsVersion && version != kKeyedListsOldVersion && version != kUniversityVersion) {
             throw std::runtime_error("lot records: another version");
         }
         r.expect(0);
@@ -483,15 +485,16 @@ std::vector<std::uint8_t> writeKeyedLists(const KeyedLists& lists) {
 }
 
 namespace {
-constexpr std::uint32_t kNeighborhoodInfoVersion = 10, kNeighborhoodInfoOldVersion = 9;
+constexpr std::uint32_t kNeighborhoodInfoVersion = 10, kNeighborhoodInfoOldVersion = 9, kNeighborhoodInfoTemplateVersion = 5;
 } // namespace
 
 std::optional<NeighborhoodInfo> readNeighborhoodInfo(std::span<const std::uint8_t> data) {
     try {
         Reader r(data, Reader::NoName{});
-        // Version 9 (older neighborhood templates) lacks the four bytes at the end.
+        // Version 9 (older neighborhood templates) lacks the four bytes at the end. Version 5 (the
+        // University templates) ends after the linked id.
         const Word version = r.word();
-        if (version != kNeighborhoodInfoVersion && version != kNeighborhoodInfoOldVersion) {
+        if (version != kNeighborhoodInfoVersion && version != kNeighborhoodInfoOldVersion && version != kNeighborhoodInfoTemplateVersion) {
             return std::nullopt;
         }
         NeighborhoodInfo n;
@@ -499,6 +502,10 @@ std::optional<NeighborhoodInfo> readNeighborhoodInfo(std::span<const std::uint8_
         n.value1 = r.i32();
         n.value2 = r.word();
         n.linked = r.fullText();
+        if (version == kNeighborhoodInfoTemplateVersion) {
+            r.end();
+            return n;
+        }
         n.value3 = r.word();
         n.products = r.word();
         n.value4 = r.word();

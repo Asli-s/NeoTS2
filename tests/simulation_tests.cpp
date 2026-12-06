@@ -6,6 +6,8 @@
 #include "sim/idle_spot.hpp"
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
+#include "sim/decoration_place.hpp"
+#include "sim/lot_move.hpp"
 #include "sim/lot_save.hpp"
 #include "sim/lot_save_detail.hpp"
 #include "sim/route_goals.hpp"
@@ -49,8 +51,10 @@
 #include "sim/speed_clock.hpp"
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
+#include "sim/lifetime_benefits.hpp"
 #include "sim/walk_plan.hpp"
 
+#include <array>
 #include <bit>
 #include <map>
 #include <random>
@@ -401,7 +405,8 @@ void clockAdvancesAndReads() {
     g[gl::kDayOfMonth] = 16;
     g[gl::kMonth] = 6;
     g[gl::kYear] = 1997;
-    CHECK(ts2::sim::clockText(g) == "Mon 3:22 pm");
+    const std::array<std::string, 7> days{"Mon", "Tue", "Wed", "Thur", "Fri", "Sat", "Sun"};
+    CHECK(ts2::sim::clockText(g, days) == "Mon 3:22 pm");
     // Time Of Day follows the hour on every step: night before 6, morning at 6, day 7 to 17,
     // evening at 18 and night from 19.
     using ts2::sim::TimeOfDay;
@@ -409,14 +414,14 @@ void clockAdvancesAndReads() {
     CHECK(ts2::sim::timeOfDay(7) == TimeOfDay::Day && ts2::sim::timeOfDay(17) == TimeOfDay::Day);
     CHECK(ts2::sim::timeOfDay(18) == TimeOfDay::Evening && ts2::sim::timeOfDay(19) == TimeOfDay::Night);
     ts2::sim::advanceClock(g);
-    CHECK(g[gl::kSecond] == 0 && g[gl::kMinute] == 23 && ts2::sim::clockText(g) == "Mon 3:23 pm");
+    CHECK(g[gl::kSecond] == 0 && g[gl::kMinute] == 23 && ts2::sim::clockText(g, days) == "Mon 3:23 pm");
     CHECK(g[gl::kTimeOfDay] == 0);
     g[gl::kHour] = 23;
     g[gl::kMinute] = 59;
     g[gl::kSecond] = 58;
     g[gl::kDayOfMonth] = 30;
     ts2::sim::advanceClock(g);
-    CHECK(g[gl::kHour] == 0 && g[gl::kDayOfMonth] == 1 && g[gl::kMonth] == 7 && ts2::sim::clockText(g) == "Tue 12:00 am");
+    CHECK(g[gl::kHour] == 0 && g[gl::kDayOfMonth] == 1 && g[gl::kMonth] == 7 && ts2::sim::clockText(g, days) == "Tue 12:00 am");
     CHECK(g[gl::kTimeOfDay] == 2);
     CHECK(g[gl::kDayOfWeek] == 1);
     // The game shows "Sat 11:41 am" on 27 June 1997 (a Friday) with Day Of Week 5.
@@ -425,7 +430,7 @@ void clockAdvancesAndReads() {
     g[gl::kHour] = 11;
     g[gl::kMinute] = 41;
     g[gl::kDayOfWeek] = 5;
-    CHECK(ts2::sim::clockText(g) == "Sat 11:41 am");
+    CHECK(ts2::sim::clockText(g, days) == "Sat 11:41 am");
     g[gl::kDayOfWeek] = 9;
     CHECK(ts2::sim::weekday(g) == 4);  // out of range: the date's
     g[gl::kBudgetLow] = 968;
@@ -808,6 +813,79 @@ void wantsSavedByAnOlderGameAreSavedAnew() {
     const auto record = ts2::swaf::readRecord(ts2::sim::hoodsave::bodyOf(hood.resources[0]));
     CHECK(record && record->wants.size() == 3 && record->maxWants == 4 && record->maxFears == 3 && record->lastValue == 0);
     CHECK(record && record->wants[0].flags == 7 && record->wants[1].flags == 6 && record->historyValue == 900);
+}
+
+// A neighbor's data tables are saved only when a script changed them, a neighbor left with none
+// loses its record, and one whose tables no script used keeps its record.
+void neighborDataTablesAreSavedWhenChanged() {
+    const auto tables = [](std::int32_t value) {
+        ts2::datatables::DataTables d;
+        d.version = 1;
+        ts2::datatables::Value key, v;
+        key.type = v.type = ts2::datatables::Value::Type::Int;
+        key.i = 7;
+        v.i = value;
+        d.tables.push_back({3, "Learned", {{key, v}}});
+        return d;
+    };
+    ts2::content::Neighborhood loaded;
+    loaded.dataTables[1] = tables(1);
+    loaded.dataTables[2] = tables(2);
+    loaded.dataTables[3] = tables(3);
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    world.setNeighborhood(ts2::sim::savedNeighborhood(loaded, code, {}));
+    world.neighborDataTables(1)[3].values[ts2::sim::DataValue::ofInt(7)] = ts2::sim::DataValue::ofInt(10);
+    world.markNeighborDataTablesChanged(1);
+    world.neighborDataTables(2).clear();
+    world.markNeighborDataTablesChanged(2);
+    world.neighborDataTables(4)[5].name = "New";
+    world.markNeighborDataTablesChanged(4);
+    world.neighborDataTables(5);  // used but not changed
+
+    ts2::dbpf::PackageImage hood;
+    for (std::uint32_t id = 1; id <= 3; ++id) {
+        const ts2::dbpf::ResourceKey key{ts2::types::kDataTables, 0xFFFFFFFF, id, 0xAACE2EFB};
+        hood.resources.push_back(ts2::dbpf::storeResource(key, ts2::datatables::write(loaded.dataTables[static_cast<std::int16_t>(id)])));
+        hood.dataOrder.push_back(id - 1);
+    }
+    CHECK((ts2::sim::hoodsave::saveNeighborDataTables(hood, world, {}) == std::pair{2, 1}));
+    std::map<std::uint32_t, ts2::datatables::DataTables> saved;
+    for (const auto& r : hood.resources) {
+        saved[r.key.instance] = ts2::datatables::parse(ts2::sim::hoodsave::bodyOf(r));
+    }
+    CHECK(saved.size() == 3 && !saved.contains(2));
+    CHECK(saved[1].tables.size() == 1 && saved[1].tables[0].values.at(0).value.i == 10);
+    CHECK(saved[3].tables.size() == 1 && saved[3].tables[0].values.at(0).value.i == 3);
+    CHECK(saved[4].tables.size() == 1 && saved[4].tables[0].name == "New" && saved[4].tables[0].values.empty());
+}
+
+// Keys sharing a bucket of the game's hash map are saved newest first, so a table read back and
+// saved again lists them the other way round, as the game does. 0xB1A6F168 and 0x71AF087E share
+// bucket 130 of 193.
+void dataTableKeysAreSavedInTheGamesOrder() {
+    using ts2::sim::DataValue;
+    ts2::sim::DataTables tables;
+    tables[3].values[DataValue::ofInt(static_cast<std::int32_t>(0xB1A6F168))] = DataValue::ofInt(1000);
+    tables[3].values[DataValue::ofInt(5)] = DataValue::ofInt(1);
+    tables[3].values[DataValue::ofInt(0x71AF087E)] = DataValue::ofInt(0);
+    tables[3].values[DataValue::ofInt(static_cast<std::int32_t>(0xB1A6F168))] = DataValue::ofInt(900);  // keeps its place
+    const auto keys = [](const ts2::datatables::DataTables& saved) {
+        std::vector<std::uint32_t> out;
+        for (const auto& e : saved.tables.at(0).values) {
+            out.push_back(static_cast<std::uint32_t>(e.key.i));
+        }
+        return out;
+    };
+    const ts2::datatables::DataTables saved = ts2::sim::savedDataTables(tables);
+    CHECK((keys(saved) == std::vector<std::uint32_t>{5, 0x71AF087E, 0xB1A6F168}));
+    CHECK(saved.tables.at(0).values.at(2).value.i == 900);
+    CHECK((keys(ts2::sim::savedDataTables(ts2::sim::toDataTables(saved))) == std::vector<std::uint32_t>{5, 0xB1A6F168, 0x71AF087E}));
+    // Taking a key out and clearing keep the others' places.
+    tables[3].values.erase(DataValue::ofInt(0x71AF087E));
+    CHECK((keys(ts2::sim::savedDataTables(tables)) == std::vector<std::uint32_t>{5, 0xB1A6F168}));
+    tables[3].values.clear();
+    CHECK(ts2::sim::savedDataTables(tables).tables.at(0).values.empty());
 }
 
 // A Sim's record keeps the interaction it is running and the ones waiting in its queue, with the
@@ -1529,6 +1607,175 @@ void savingALotWritesTheChangedInventories() {
     CHECK(written->neighbors[1].first == 269 && written->neighbors[1].second.singular.size() == 1 &&
           written->neighbors[1].second.singular[0].guid == 0x33F6E0FB && written->neighbors[1].second.version == ts2::ngbh::kInventoryVersion);
     CHECK(written->neighbors[2].first == 300 && written->neighbors[2].second.singular.size() == 1);
+}
+
+// A college lot's save splits its records between two packages: the main neighborhood takes the
+// Sims and their inventories, and the college takes the lot's inventory and the weather.
+void savingACollegeLotSplitsItsRecords() {
+    ts2::ngbh::Record saved;
+    saved.global.version = ts2::ngbh::kInventoryVersion;
+    saved.lots = {{34, {ts2::ngbh::kInventoryVersion, {}, {}}}};
+    saved.neighbors = {{645, {ts2::ngbh::kInventoryVersion, {}, {}}}};
+    const std::vector<std::uint8_t> bytes = ts2::ngbh::writeRecord(saved);
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->record = std::make_shared<ts2::ngbh::Neighborhood>(ts2::ngbh::parse(bytes));
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    const auto token = std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{0x8D0C081F, 0, 0, 0, 0, {1}});
+    world.inventory(ts2::sim::InventoryKind::Lot, 34)->singular.push_back(token);
+    world.inventory(ts2::sim::InventoryKind::Neighbor, 645)->singular.push_back(token);
+    ts2::weather::Weather weather;
+    weather.version = ts2::weather::kWrittenVersion;
+    weather.name = "WeatherInfo for neighborhood La Fiesta Tech";
+    world.weather() = weather;
+    world.weather().values[ts2::weather::Weather::kTemperature] = 20;
+    const auto package = [&] {
+        ts2::dbpf::PackageImage p;
+        p.resources = {ts2::dbpf::storeResource({ts2::ngbh::kType, 0xFFFFFFFF, 1, 0}, bytes),
+                       ts2::dbpf::storeResource({ts2::weather::kType, 0xFFFFFFFF, 1, 1}, ts2::weather::write(weather))};
+        p.dataOrder = {0, 1};
+        return p;
+    };
+    const auto record = [](const ts2::dbpf::PackageImage& p) {
+        const auto& stored = p.resources[0];
+        return ts2::ngbh::readRecord(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
+    };
+    ts2::dbpf::PackageImage main = package(), college = package();
+    const auto sims = ts2::sim::fillNeighborhoodPackage(main, {}, 34, world, {}, ts2::sim::NewNeighbors::LeftOut, ts2::sim::HoodPart::Sims);
+    const auto place = ts2::sim::fillNeighborhoodPackage(college, {}, 34, world, {}, ts2::sim::NewNeighbors::LeftOut, ts2::sim::HoodPart::Place);
+    const auto inMain = record(main), inCollege = record(college);
+    CHECK(sims.inventories == 1 && !sims.weather && place.inventories == 1 && place.weather);
+    CHECK(inMain && inMain->neighbors[0].second.singular.size() == 1 && inMain->lots[0].second.singular.empty());
+    CHECK(inCollege && inCollege->neighbors[0].second.singular.empty() && inCollege->lots[0].second.singular.size() == 1);
+}
+
+// A 16 by 16 tile neighborhood, flat at 99.9375 (a multiple of 3/16, as lot elevations are), with a
+// road along the column x = 5, and a lot 3 tiles wide (its road row included) and 2 deep at (5, 2),
+// its front on -x. The lot's own heights rise to 1 at its far corner, and the ground there already
+// has them.
+ts2::sim::MoveHood smallMoveHood() {
+    ts2::sim::MoveHood hood;
+    auto& t = hood.terrain;
+    t.width = t.height = 16;
+    t.seaLevel = 50;
+    t.heightColumns = t.heightRows = 17;
+    t.heights.assign(17 * 17, 99.9375f);
+    t.heights[4 * 17 + 8] = 100.9375f;
+    for (std::uint32_t y = 0; y < 16; ++y) {
+        ts2::nhood::RoadRecord road;
+        const float y0 = static_cast<float>(y) * 10;
+        road.bounds = {50, y0, 60, y0 + 10};
+        road.center = {55, y0 + 5, 100.3375f};
+        road.corners = {{{50, y0, 100.3375f, 0, 0}, {50, y0 + 10, 100.3375f, 0, 1}, {60, y0 + 10, 100.3375f, 1, 1}, {60, y0, 100.3375f, 1, 0}}};
+        road.flags2 = 0b1010;  // connected along y
+        hood.objects.roads.push_back(road);
+    }
+    ts2::nhood::LotDescriptionRecord lot;
+    lot.own.width = 3;
+    lot.own.depth = 2;
+    lot.own.roadSides = 1;
+    lot.own.ownFacing = 0;
+    lot.own.flags = 3;
+    lot.own.values.assign(12, std::bit_cast<std::uint32_t>(0.0f));
+    lot.own.values[11] = std::bit_cast<std::uint32_t>(1.0f);
+    lot.x = 5;
+    lot.y = 2;
+    lot.id = 1;
+    lot.elevation = std::bit_cast<std::uint32_t>(99.9375f);
+    hood.lots[1] = lot;
+    return hood;
+}
+
+void movedLotsFollowTheGameRules() {
+    using ts2::sim::movedetail::Sample;
+    // Lot elevations round to multiples of 3/16.
+    CHECK(ts2::sim::movedetail::roundElevation(322.876f) == 322.875f);
+    CHECK(ts2::sim::movedetail::roundElevation(391.2537f) == 391.3125f);
+    // A free sample between two pinned ones is eased toward them, a drop of 1.1 or less is kept.
+    std::vector<Sample> run{{0, 0, 0}, {5, 15, -5}, {0, 0, 0}};
+    ts2::sim::movedetail::smoothRun(run, 20, 1.1f);
+    CHECK(run[0].height == 0 && run[2].height == 0 && run[1].height < 5 && run[1].height > 1.1f);
+    std::vector<Sample> gentle{{0, 0, 0}, {1, 11, -9}, {0, 0, 0}};
+    ts2::sim::movedetail::smoothRun(gentle, 20, 1.1f);
+    CHECK(gentle[1].height == 1);
+
+    ts2::sim::MoveHood hood = smallMoveHood();
+    const ts2::sim::CatalogRules catalog{[](std::uint32_t) { return true; }, [](std::uint32_t) { return true; }};
+    const float maxSlope = 0.36f;
+    const auto fits = ts2::sim::checkLotSpot(hood, 1, {5, 8, 0}, catalog, maxSlope);
+    CHECK(fits.ok && fits.roadSides[0] && !fits.roadSides[1] && !fits.roadSides[2] && !fits.roadSides[3]);
+    // Off the road, or turned so the road is not on its front, it doesn't fit. Turned around with
+    // the road on its other side, it does.
+    CHECK(!ts2::sim::checkLotSpot(hood, 1, {6, 8, 0}, catalog, maxSlope).ok);
+    CHECK(!ts2::sim::checkLotSpot(hood, 1, {5, 8, 1}, catalog, maxSlope).ok);
+    CHECK(ts2::sim::checkLotSpot(hood, 1, {3, 8, 2}, catalog, maxSlope).ok);
+    // Nor over another lot.
+    ts2::sim::MoveHood crowded = hood;
+    crowded.lots[2] = crowded.lots[1];
+    crowded.lots[2].id = 2;
+    crowded.lots[2].y = 9;
+    CHECK(!ts2::sim::checkLotSpot(crowded, 1, {5, 8, 0}, catalog, maxSlope).ok);
+
+    ts2::sim::placeLot(hood, 1, {5, 8, 0}, catalog);
+    const auto& moved = hood.lots.at(1);
+    CHECK(moved.y == 8 && moved.x == 5 && moved.facing == 0);
+    CHECK(moved.own.flags == 0x122);
+    CHECK(hood.changedLots.contains(1));
+    // The old spot's far corner goes flat, the new one takes the lot's height.
+    CHECK(hood.terrain.heights[4 * 17 + 8] == 99.9375f);
+    CHECK(hood.terrain.heights[10 * 17 + 8] == 100.9375f);
+}
+
+// A decoration's bounds are its model's box turned counter-clockwise and moved to its place, and
+// the placing checks lots first, then the ground, then roads.
+void lifetimeBenefitCostsFollowTheGame() {
+    namespace lb = ts2::sim::lifetime_benefits;
+    lb::Tables t;
+    t.costs = {5, 7};
+    t.hasCosts = true;
+    CHECK(lb::cost(t, 1) == 5 && lb::cost(t, 2) == 7);
+    CHECK(lb::cost(t, 3) == 0 && lb::cost(t, -1) == 0);
+    t = {};
+    CHECK(lb::cost(t, 3) == 1 && lb::cost(t, -1) == 1);
+}
+
+void decorationsPlaceByTheGameRules() {
+    using ts2::sim::DecorationProblem;
+    const auto b = ts2::sim::decorationBounds({-1, -2, 1, 2}, {100, 50, 0}, 90);
+    CHECK(std::abs(b[0] - 98) < 1e-4f && std::abs(b[1] - 49) < 1e-4f && std::abs(b[2] - 102) < 1e-4f && std::abs(b[3] - 51) < 1e-4f);
+
+    ts2::sim::MoveHood hood = smallMoveHood();
+    const auto at = [](float x, float y) {
+        ts2::nhood::PlacedRecord d;
+        d.position = {x, y, 0};
+        d.bounds = ts2::sim::decorationBounds({-1, -1, 1, 1}, d.position, 0);
+        return d;
+    };
+    const ts2::sim::DecorationRules tree{true, true, false, 0};
+    CHECK(ts2::sim::checkDecoration(hood, at(105, 105), tree) == DecorationProblem::None);
+    // Over the lot, which is also on the road, the lot is the reason given.
+    CHECK(ts2::sim::checkDecoration(hood, at(55, 25), tree) == DecorationProblem::OnLot);
+    CHECK(ts2::sim::checkDecoration(hood, at(55, 105), tree) == DecorationProblem::OnRoad);
+    CHECK(ts2::sim::checkDecoration(hood, at(55, 105), {true, false, true, 0}) == DecorationProblem::None);
+    CHECK(ts2::sim::checkDecoration(hood, at(105, 105), {true, false, false, 1}) == DecorationProblem::NotWater);
+    CHECK(ts2::sim::checkDecoration(hood, at(105, 105), {true, false, false, 2}) == DecorationProblem::None);
+    hood.terrain.seaLevel = 120;
+    CHECK(ts2::sim::checkDecoration(hood, at(105, 105), tree) == DecorationProblem::NotLand);
+    CHECK(ts2::sim::checkDecoration(hood, at(105, 105), {true, false, false, 1}) == DecorationProblem::None);
+    // Over water, a decoration that needs land or water floats at the sea level.
+    CHECK(ts2::sim::decorationHeight(hood, 105, 105, 1) == 120);
+    CHECK(std::abs(ts2::sim::decorationHeight(hood, 105, 105, 2) - 99.9375f) < 1e-4f);
+
+    // Changes apply in order: one added, then moved, then the old plant removed. One no longer there
+    // is counted as missing.
+    using Kind = ts2::sim::DecorationChange::Kind;
+    ts2::nhood::ObjectsRecord objects;
+    objects.flora.push_back(at(20, 20));
+    const auto added = at(30, 30), moved = at(40, 40);
+    const std::vector<ts2::sim::DecorationChange> changes{
+        {Kind::Add, false, {}, added}, {Kind::Move, false, added, moved}, {Kind::Remove, true, at(20, 20), {}}, {Kind::Remove, true, at(90, 90), {}}};
+    CHECK(ts2::sim::applyDecorationChanges(objects, changes) == 1);
+    CHECK(objects.flora.empty() && objects.decorations.size() == 1 && objects.decorations[0].position == moved.position);
 }
 
 // The game-wide inventory record as a game that answered No to Game Tips keeps it: two "asked" flag
@@ -3424,6 +3671,8 @@ std::vector<Test> simulationTests() {
         {"the object record follows the running object", theObjectRecordFollowsTheRunningObject},
         {"the object record keeps a Sim's interactions", theObjectRecordKeepsASimsInteractions},
         {"wants saved by an older game are saved anew", wantsSavedByAnOlderGameAreSavedAnew},
+        {"neighbor data tables are saved when changed", neighborDataTablesAreSavedWhenChanged},
+        {"data table keys are saved in the game's order", dataTableKeysAreSavedInTheGamesOrder},
         {"saving a lot keeps what it does not fill", savingALotKeepsWhatItDoesNotFill},
         {"saving a lot gives new objects a record", savingALotGivesNewObjectsARecord},
         {"saving a lot lists only new objects with a record", savingALotListsOnlyNewObjectsWithARecord},
@@ -3435,6 +3684,7 @@ std::vector<Test> simulationTests() {
         {"interaction ids come from the simulator counter", interactionIdsComeFromTheSimulatorCounter},
         {"saving a lot writes the Sims' descriptions", savingALotWritesTheSimsDescriptions},
         {"saving a lot writes the changed inventories", savingALotWritesTheChangedInventories},
+        {"saving a college lot splits its records", savingACollegeLotSplitsItsRecords},
         {"saving a lot writes the weather", savingALotWritesTheWeather},
         {"saving a lot writes the family funds and relationships", savingALotWritesTheFamilyFundsAndRelationships},
         {"relationship lists take the game's table order", relationshipListsTakeTheGamesTableOrder},
@@ -3499,5 +3749,8 @@ std::vector<Test> simulationTests() {
         {"motives are shown as whole numbers", motivesAreShownAsWholeNumbers},
         {"family pictures arrange households as the game", familyPictureArrangesHouseholdsAsTheGame},
         {"game-wide inventory keeps the Game Tips flags", gameWideInventoryKeepsTheGameTipsFlags},
+        {"moved lots follow the game's rules", movedLotsFollowTheGameRules},
+        {"decorations place by the game's rules", decorationsPlaceByTheGameRules},
+        {"lifetime benefit costs follow the game", lifetimeBenefitCostsFollowTheGame},
     };
 }

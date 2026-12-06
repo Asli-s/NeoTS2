@@ -162,7 +162,14 @@ std::optional<std::vector<std::uint8_t>> Assets::byName(std::uint32_t type, cons
         // so it means nothing later. Inside a character file it names the file's own resources, and
         // for an NPC kept in the object packages its object's group (Rod Humble's face mesh).
         const bool sessionGroup = (*group >> 24) == 0x6F && localGroup_;
-        return byKey({type, sessionGroup ? *localGroup_ : *group, key.instance, key.instanceHigh});
+        auto found = byKey({type, sessionGroup ? *localGroup_ : *group, key.instance, key.instanceHigh});
+        // A Sim copied from a template names the group of the Maxis file it was made in (a college
+        // Sim's face is "#0x7f3c3025!age7_0", the group of N005_User00000), which no file has. The
+        // game still draws its face, so a group that holds nothing falls back to the file's own.
+        if (!found && !sessionGroup && localGroup_ && !characterGroup_) {
+            found = byKey({type, *localGroup_, key.instance, key.instanceHigh});
+        }
+        return found;
     }
     const auto key = hash::scenegraphKey(name);
     if (auto found = byKey({type, sg::kScenegraphGroup, key.instance, key.instanceHigh}); found || !localGroup_) {

@@ -186,7 +186,7 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
     for (int clip = 0; clip < (samples > 1 || gameAlpha ? 1 : 2); ++clip)
     for (int skinned = 0; skinned < 2; ++skinned)
     for (int twoSided = 0; twoSided < 2; ++twoSided) {
-        for (int blend = 0; blend <= kWireframeBehind; ++blend) {
+        for (int blend = 0; blend <= kNoDepthTest; ++blend) {
             const bool lines = blend == kWireframe || blend == kWireframeBehind;
             if (blend == kOpaqueOverDepth && !(clip == 0 && samples <= 1 && !gameAlpha)) {
                 continue;
@@ -233,7 +233,7 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
             info.rasterizer_state.cull_mode = twoSided || lines ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK;
             info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
             info.rasterizer_state.enable_depth_clip = clip != 0;
-            info.depth_stencil_state.enable_depth_test = true;
+            info.depth_stencil_state.enable_depth_test = blend != kNoDepthTest;
             info.depth_stencil_state.enable_depth_write = blend == 0 || blend == 4 || blend == kDepthOnly || blend == kOverSurface;
             // Depth runs from 1 at the near plane to 0 at the far one, so a larger depth is nearer.
             if (blend == kOverSurface || blend == kWireframe) {

@@ -269,9 +269,12 @@ private:
         std::array<int, 4> gutters{};  // left, top, right, bottom
         bool wrapped = false, showCaption = true;
         bool wrapCaption = false;  // a button's caption measured as wrapped lines (wrapcaption)
-        // A button caption's lines as the game's font engine measures them (Type 1 faces), and how
+        // A button caption's lines as the game's font engine measures them (Type 1 and TrueType faces), and how
         // many lines it has. The caption is then placed as the game places it.
         std::optional<LineMetrics> captionLine;
+        // A text box's first baseline below its top gutter, the font's line spacing plus its ascent
+        // as the game's font engine measures them, where known.
+        std::optional<int> editBaseline;
         int captionWidth = 0;  // a button caption's widest line, without trailing spaces
         int lines = 1;
         bool paint = true;  // a generic window draws its image
@@ -282,9 +285,9 @@ private:
         int tipImage = -1, tipTop = 0, tipWidth = 0, tipHeight = 0;
         bool tipTimeout = true;  // the tip hides after a while (tipstimeout)
         int baseline = 0;
-        // A text window in a Type 1 font: each line's width without trailing spaces (empty for
+        // A text window in a Type 1 or TrueType font: each line's width without trailing spaces (empty for
         // other text), the height of a line's band in the text image, and, for it and a button
-        // caption in a Type 1 font, the step between lines and the first baseline's distance below
+        // caption in such a font, the step between lines and the first baseline's distance below
         // the top of the text, all as the game measures them. `fontHeight` is the font's line
         // height without its spacing.
         std::vector<int> lineWidths;
@@ -323,8 +326,11 @@ private:
     void layoutText(int window);
     std::vector<std::string> wrapLines(const Window& w, const FontStyle& style) const;
     std::vector<std::string> wrapAt(const std::string& text, const FontStyle& style, int room) const;
-    // Where each line of a wrapped text box's text starts, breaking between words as wrapAt does.
+    // Where each line of a wrapped text box's text starts, breaking lines as wrapAt does.
     std::vector<std::size_t> wrapStarts(const Window& w, const FontStyle& style) const;
+    // Where each line of `text` starts when it is broken into lines `room` pixels wide in a style,
+    // as the game breaks them (see lineBreaks): 0, then each line's first byte.
+    std::vector<std::size_t> breakLines(const std::string& text, const FontStyle& style, int room) const;
     void emitLines(const Window& w, float x0, float y0, std::vector<Quad>& out) const;
     // Draws a window's tooltip text into an image, if it has a tip and none is drawn yet.
     void drawTip(Window& window);

@@ -124,10 +124,12 @@ struct Lot {
     std::vector<std::int16_t> globals;
     // The random number state the simulator's ticks run on, as saved with the lot (SIMI), when it has one.
     std::optional<std::uint32_t> randomState;
-    // The lot's neighbor id remap tables (kNeighborRemap, instance 2), when it has them.
+    // The lot's neighbor id remap tables at instance 2, when it has them: those of a lot placed with
+    // its household (kNeighborRemapOther), which the game looks for first, else kNeighborRemap.
     std::optional<neighbor_remap::NeighborRemap> neighborRemap;
-    // Remap tables the engine can't read: the other type the game looks for first, or a broken one.
-    bool unreadNeighborRemap = false;
+    // The instances of the lot's import signatures (kImportSignature). The game runs every object's
+    // "import lot" tree as a lot that has one loads.
+    std::vector<std::uint32_t> importSignatures;
 };
 
 constexpr std::uint32_t kRoomGridInstance = 9;

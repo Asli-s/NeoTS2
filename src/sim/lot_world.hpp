@@ -36,6 +36,12 @@ struct LotWorldReport {
 // (each frame with its own stack object).
 LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& world);
 
+// Links each loaded Sim to the neighbor with its GUID, as the game does when a Sim loads: the Sim
+// takes the neighbor's id (person data 0x1F) and a set list of the neighbor's person data. This is
+// what gives the Sims of a lot placed with its household their neighborhood ids. A Sim with no
+// neighbor keeps what it was saved with. The game makes it a neighbor, which is not ported yet.
+void linkSimsToNeighbors(World& world);
+
 // Gives an object of `type` the state it was saved with, as the game's object reader loads it:
 // attributes, semi-attributes, object data, temps, token, arrays, material names, slots, effects
 // and a Sim's motives and person data. Not its place, stack or animations. Returns what didn't fit.

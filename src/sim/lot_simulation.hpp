@@ -18,6 +18,7 @@
 #include "sim/vm.hpp"
 #include "sim/world.hpp"
 
+#include <array>
 #include <cstddef>
 #include <deque>
 #include <cstdint>
@@ -67,9 +68,26 @@ public:
                   std::optional<std::int16_t> lastNeighborhood = std::nullopt,
                   const std::function<void(LotSimulation&)>& beforeLoad = {});
 
+    // Moves a family from the family bin into this lot, as the game's move-in does. Call it from
+    // beforeLoad. The family pays `cost` (the lot's value) and becomes the lot's household. Once the
+    // objects have loaded, Current Family and the funds are the family's, the clock is set to the
+    // "new family start hour" tuning, and every object's "reset lot" tree runs, which sends the lot
+    // load controller down its move-in path.
+    void moveIn(std::uint32_t family, std::int32_t cost);
+
+    // True when the game saves the lot and the neighborhood as soon as the lot is built, before its
+    // first tick: after a move-in, and on the first load of a lot that holds an import signature
+    // (a lot placed from the lots bin or copied for a college).
+    bool savesAfterLoad() const { return movingIn_.has_value() || imported_; }
+
     // Runs one tick: sleeping scripts wait out their ticks and the others run until they sleep, end
     // or stop. Then the Sim clock moves on. The world's clock (animation time) moves on a normal tick.
     void tick();
+    // Turns Live mode's tool on or off. While on it holds a Go Here destination made out of the world,
+    // as the game's tool does from the moment it turns on. Turning it off deletes the destination. The
+    // game turns the tool on as Live mode starts and off for Buy, Build and Options, so a save never
+    // holds it.
+    void setLiveTool(bool on);
     // Runs one pass while the game is paused, as the game does on each frame then: only objects that
     // run while paused (SimObject::runsWhilePaused) count their sleeps down or run, then their timers.
     // Neither clock moves.
@@ -223,11 +241,14 @@ private:
     std::map<std::uint32_t, std::filesystem::path> characterFiles_;
     IndexCodeSource code_;
     std::unordered_set<std::int16_t> madeAsLoaded_;
+    std::optional<std::uint32_t> movingIn_;  // the family moveIn set
+    bool imported_ = false;                  // the lot loaded with an import signature
     World world_;
     Vm vm_;
     std::uint32_t installedPacks_ = 0;
     MotiveUpdate motiveUpdate_;
     LotWorldReport report_;
+    std::int16_t liveToolDestination_ = 0;  // 0 while the tool is off
     std::size_t ticks_ = 0;
     std::map<std::string, Stop> stops_;
     std::size_t resets_ = 0;
@@ -269,6 +290,19 @@ private:
     void logInteractionStart(const SimObject& sim, const QueuedInteraction& started);
 
     void startObjects();
+    // As each game hour starts on a college's lot, every selectable Sim's college hours (person
+    // data 0xAC) go down by 1, to no lower than -10.
+    void countCollegeHour();
+    // As each game minute starts, every Sim's date or outing time left (person data 0xBD, in
+    // minutes) goes down by 1 while above 0.
+    void countOutingMinute();
+    // Runs every object's "import lot" tree at once, as the game does once a lot with an import
+    // signature has loaded: param 0 is 1 for a lot copied from a neighborhood template, else 0.
+    void runImportLot(bool fromTemplate);
+    void startMoveIn(std::uint32_t family);
+    // Runs every object's tree of this name at once (its own, its semi-global's or a global one), as
+    // the game runs a tree by name on the whole lot.
+    void runTreeOnEveryObject(const std::string& name, std::array<std::int16_t, 4> args);
     void restartSim(SimObject& sim, const ObjectType& type);
     // `inUse`: what the stopped run's frames had in use (see RunResult::inUse), when they are gone.
     void resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse = {});

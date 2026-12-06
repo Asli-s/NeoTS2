@@ -184,7 +184,7 @@ target_link_libraries(ts2diag PRIVATE project_warnings)
 # Finds the game's installs and save folders without opening any game file. The launcher uses it,
 # so it must never link the engine's other libraries.
 add_library(ts2paths src/paths/steam_files.cpp src/paths/game_folders.cpp src/paths/save_folders.cpp
-            src/paths/new_save_folder.cpp src/paths/registered_packs.cpp)
+            src/paths/new_save_folder.cpp src/paths/registered_packs.cpp src/paths/languages.cpp)
 target_include_directories(ts2paths PUBLIC src)
 target_link_libraries(ts2paths PRIVATE project_warnings)
 if(WIN32)
@@ -218,6 +218,7 @@ add_library(ts2formats
     src/formats/slot.cpp
     src/formats/objf.cpp
     src/formats/simi.cpp
+    src/formats/guid_table.cpp
     src/formats/neighbor_remap.cpp
     src/formats/package_index_order.cpp
     src/formats/weather.cpp
@@ -239,6 +240,7 @@ add_library(ts2formats
     src/formats/objd.cpp
     src/formats/objm.cpp
     src/formats/objt.cpp
+    src/formats/po.cpp
     src/formats/qfs.cpp
     src/formats/resource_types.cpp
     src/formats/str.cpp
@@ -289,6 +291,7 @@ add_library(ts2content
     src/content/thumbnail_merge.cpp
     src/content/lot_import.cpp
     src/content/cameras.cpp
+    src/content/story_album.cpp
     src/content/user_props.cpp
     src/content/lighting.cpp
     src/content/lighting_state.cpp
@@ -306,6 +309,7 @@ add_library(ts2content
     src/content/stair_plan.cpp
     src/content/lot.cpp
     src/content/lot_build_save.cpp
+    src/content/family_friends.cpp
     src/content/neighborhood.cpp
     src/content/genetics_catalog.cpp
     src/content/recolour_catalog.cpp
@@ -316,6 +320,7 @@ add_library(ts2content
     src/content/downloads.cpp
     src/content/download_index.cpp
     src/content/ui_data.cpp
+    src/content/college_marks.cpp
     src/content/ui_meters.cpp
     src/content/ui_queue.cpp
     src/content/ui_text.cpp
@@ -341,6 +346,7 @@ add_library(ts2sim
     src/sim/index_code_source.cpp
     src/sim/lot_world.cpp
     src/sim/recolour_rows.cpp
+    src/sim/lifetime_benefits.cpp
     src/sim/want_refill.cpp
     src/sim/selection.cpp
     src/sim/lot_simulation.cpp
@@ -357,6 +363,12 @@ add_library(ts2sim
     src/sim/hood_save.cpp
     src/sim/hood_save_neighbors.cpp
     src/sim/lot_bulldoze.cpp
+    src/sim/lot_move.cpp
+    src/sim/lot_move_roads.cpp
+    src/sim/decoration_place.cpp
+    src/sim/lot_household.cpp
+    src/sim/lot_place.cpp
+    src/sim/lot_first_entry.cpp
     src/sim/sub_neighborhood.cpp
     src/sim/template_households.cpp
     src/sim/template_records.cpp
@@ -628,10 +640,13 @@ else()
     add_executable(uidump tools/uidump/main.cpp)
     target_link_libraries(uidump PRIVATE ts2content project_warnings)
 
+    add_executable(translate tools/translate/main.cpp)
+    target_link_libraries(translate PRIVATE ts2content project_warnings)
+
     add_executable(ts2index tools/ts2index/main.cpp)
     target_link_libraries(ts2index PRIVATE ts2content project_warnings)
 
-    add_executable(simrun tools/simrun/main.cpp tools/simrun/save_fields.cpp app/route_sources.cpp)
+    add_executable(simrun tools/simrun/main.cpp tools/simrun/lot_household_check.cpp tools/simrun/save_fields.cpp app/route_sources.cpp)
     target_link_libraries(simrun PRIVATE ts2sim ts2scene project_warnings)
 
     enable_testing()
@@ -640,7 +655,7 @@ else()
         tests/vm_scripts_tests.cpp tests/simulation_tests.cpp tests/route_planning_tests.cpp tests/vm_walking_tests.cpp
         tests/vm_set_to_next_tests.cpp tests/vm_animation_tests.cpp tests/formats_tests.cpp
         tests/models_and_images_tests.cpp tests/scene_tests.cpp tests/assets_tests.cpp tests/lighting_tests.cpp tests/render_plan_tests.cpp tests/content_tests.cpp
-        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp app/object_materials.cpp app/placement_errors.cpp)
+        tests/ui_and_diag_tests.cpp tests/paths_tests.cpp tests/placement_tests.cpp tests/fuzz_regressions_tests.cpp tests/audio_tests.cpp tests/movie_tests.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/font_metrics.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp app/object_materials.cpp app/placement_errors.cpp)
     target_link_libraries(vm_tests PRIVATE ts2renderplan ts2sim ts2scene ts2paths ts2settings lua50 project_warnings)
     # Every fuzz target's entry point under its own name, so the tests replay the inputs kept in
     # fuzz/regressions/<target> through the same code the fuzzer ran.
@@ -918,14 +933,14 @@ else()
             add_library(freetype INTERFACE IMPORTED)
             target_link_libraries(freetype INTERFACE Freetype::Freetype)
         endif()
-        add_library(ts2ui src/ui/fonts.cpp src/ui/font_metrics.cpp src/ui/screen.cpp src/ui/edge_upscale.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp)
+        add_library(ts2ui src/ui/fonts.cpp src/ui/font_metrics.cpp src/ui/line_breaks.cpp src/ui/screen.cpp src/ui/edge_upscale.cpp src/ui/pie_layout.cpp src/ui/tip_layout.cpp src/ui/world_tip.cpp src/ui/drag_arrow.cpp src/ui/scroll_bar.cpp src/ui/animated_bitmap.cpp src/ui/accelerators.cpp)
         target_link_libraries(ts2ui PUBLIC ts2content PRIVATE freetype project_warnings)
         # Text layout is tested with our own small font (tests/data), so only where the UI builds.
         target_sources(vm_tests PRIVATE tests/text_layout_tests.cpp)
         target_link_libraries(vm_tests PRIVATE ts2ui)
         target_compile_definitions(vm_tests PRIVATE NEOTS2_TEXT_LAYOUT_TESTS)
 
-        add_executable(neots2 app/main.cpp app/menu.cpp app/game_tv.cpp app/tv_stations.cpp app/game_audio.cpp app/game_effects.cpp app/game_surroundings.cpp app/game_graphics.cpp app/neighborhood.cpp app/neighborhood_ui.cpp app/lot_life.cpp app/lot_life_clips.cpp app/lot_life_effects.cpp app/lot_life_panels.cpp app/lot_life_objects.cpp app/lot_life_sims.cpp app/lot_life_hand.cpp app/buy_hand.cpp app/money_text.cpp app/cost_labels.cpp app/wall_tool.cpp app/game_walls.cpp app/game_floors.cpp app/game_platforms.cpp app/game_platform_tool.cpp app/game_level_tool.cpp app/game_sculpt_tool.cpp app/platform_area.cpp app/game_paint.cpp app/game_stairs.cpp app/floor_tool.cpp app/lot_wall_rebuild.cpp app/lot_floor_rebuild.cpp app/pose_numbers.cpp app/object_materials.cpp app/sim_loader.cpp app/lot_light.cpp app/imposter_baker.cpp app/lot_daylight.cpp app/route_sources.cpp app/lot_ui.cpp app/game_options_panel.cpp app/graphics_options_panel.cpp app/audio_options_panel.cpp app/options_list.cpp app/list_box_rows.cpp app/live_panel.cpp app/pet_panel.cpp app/job_panel.cpp app/memories_page.cpp app/age_meter.cpp app/season_indicator.cpp app/queue_panel.cpp app/pie_menu_ui.cpp app/mood_meter.cpp app/aspiration_bars.cpp app/aspiration_popup.cpp app/hover_popup.cpp app/click_popup.cpp app/reputation_popup.cpp app/bio_popup.cpp app/hobby_popup.cpp app/influence_popup.cpp app/lta_popup.cpp app/mood_popup.cpp app/popup_fade.cpp app/popup_layout.cpp app/pause_frame.cpp app/baby_name_dialog.cpp app/phone_book_dialog.cpp app/type_picker_dialog.cpp app/change_appearance_dialog.cpp app/notification_stack.cpp app/dialog_fills.cpp app/description_box.cpp app/cheat_console.cpp app/needs_panel.cpp app/personality_page.cpp app/relationships_panel.cpp app/rewards_panel.cpp app/catalog_grid.cpp app/buy_panel.cpp app/build_panel.cpp app/simology_panel.cpp app/interests_page.cpp app/hobbies_page.cpp app/chemistry_page.cpp app/meter_bar.cpp app/skewer.cpp app/wants_panel.cpp app/portraits.cpp app/family_picture_save.cpp app/cursors.cpp app/swatch_strip.cpp app/design_dialog.cpp app/placement_errors.cpp app/first_load.cpp app/loading_screen.cpp
+        add_executable(neots2 app/main.cpp app/menu.cpp app/game_tv.cpp app/tv_stations.cpp app/game_audio.cpp app/game_effects.cpp app/game_move_lot.cpp app/game_place_lot.cpp app/game_decorations.cpp app/move_lot_tool.cpp app/game_surroundings.cpp app/game_graphics.cpp app/neighborhood.cpp app/neighborhood_ui.cpp app/lot_life.cpp app/lot_life_clips.cpp app/lot_life_effects.cpp app/lot_life_panels.cpp app/lot_life_objects.cpp app/lot_life_sims.cpp app/lot_life_hand.cpp app/buy_hand.cpp app/money_text.cpp app/cost_labels.cpp app/wall_tool.cpp app/game_walls.cpp app/game_floors.cpp app/game_platforms.cpp app/game_platform_tool.cpp app/game_level_tool.cpp app/game_sculpt_tool.cpp app/platform_area.cpp app/game_paint.cpp app/game_stairs.cpp app/floor_tool.cpp app/lot_wall_rebuild.cpp app/lot_floor_rebuild.cpp app/pose_numbers.cpp app/object_materials.cpp app/sim_loader.cpp app/lot_light.cpp app/imposter_baker.cpp app/lot_daylight.cpp app/route_sources.cpp app/lot_ui.cpp app/game_options_panel.cpp app/graphics_options_panel.cpp app/audio_options_panel.cpp app/options_list.cpp app/list_box_rows.cpp app/live_panel.cpp app/pet_panel.cpp app/job_panel.cpp app/college_page.cpp app/memories_page.cpp app/age_meter.cpp app/season_indicator.cpp app/queue_panel.cpp app/pie_menu_ui.cpp app/mood_meter.cpp app/aspiration_bars.cpp app/aspiration_popup.cpp app/hover_popup.cpp app/click_popup.cpp app/reputation_popup.cpp app/bio_popup.cpp app/hobby_popup.cpp app/major_popup.cpp app/influence_popup.cpp app/lta_popup.cpp app/mood_popup.cpp app/popup_fade.cpp app/popup_layout.cpp app/pause_frame.cpp app/baby_name_dialog.cpp app/phone_book_dialog.cpp app/benefit_popup.cpp app/lifetime_benefits_dialog.cpp app/secondary_aspiration_dialog.cpp app/family_tree_dialog.cpp app/type_picker_dialog.cpp app/college_dialogs.cpp app/story_album_dialog.cpp app/sub_hood_chooser.cpp app/change_appearance_dialog.cpp app/notification_stack.cpp app/dialog_fills.cpp app/description_box.cpp app/place_lot_dialog.cpp app/cheat_console.cpp app/needs_panel.cpp app/personality_page.cpp app/relationships_panel.cpp app/rewards_panel.cpp app/catalog_grid.cpp app/decoration_bin.cpp app/buy_panel.cpp app/build_panel.cpp app/simology_panel.cpp app/interests_page.cpp app/hobbies_page.cpp app/chemistry_page.cpp app/meter_bar.cpp app/skewer.cpp app/wants_panel.cpp app/portraits.cpp app/family_picture_save.cpp app/cursors.cpp app/swatch_strip.cpp app/design_dialog.cpp app/placement_errors.cpp app/first_load.cpp app/loading_screen.cpp
                        app/diagnostics.cpp app/crash_handler.cpp app/crash_dialog.cpp app/unexpected_exit.cpp app/report_upload.cpp app/message_box.cpp app/open_renderer.cpp)
         target_link_libraries(neots2 PRIVATE ts2render ts2ui ts2sim ts2diag project_warnings)
         # Audio output needs SDL 3; the SDL 1.2 build keeps the same interface silent.

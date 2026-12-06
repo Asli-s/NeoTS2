@@ -17,7 +17,6 @@ namespace {
 
 constexpr std::int16_t kFirstSpecial = 32000;  // household ids from here up are the game's own kinds
 constexpr std::int16_t kNoHousehold = 0;  // the household of Sims in none, which stays as it is
-constexpr std::uint32_t kLoadedValue8 = 1;
 constexpr std::uint8_t kEnglish = 1;
 constexpr std::size_t kNameTexts = 2;  // a household's name table: its name, then its description
 
@@ -32,7 +31,12 @@ bool ordinary(std::int16_t id) {
 class Merge {
 public:
     Merge(dbpf::PackageImage& hood, const dbpf::PackageImage& tmpl, const TemplateHouseholds& households)
-        : hood_(hood), tmpl_(tmpl), households_(households) {}
+        : hood_(hood), tmpl_(tmpl), households_(households), unloaded_(households.unloaded) {}
+
+    std::int32_t movedLot(std::int32_t lot) const {
+        const auto to = households_.lots.find(lot);
+        return to != households_.lots.end() ? to->second : lot;
+    }
 
     std::map<std::int16_t, std::int16_t> run() {
         upgradeAll();
@@ -60,9 +64,13 @@ public:
             dropWardrobe(hood_, static_cast<std::uint16_t>(to));
             fami::Family made = family;
             made.value4 = nextNumber();
-            made.value8 = kLoadedValue8;
+            // The kind of family bin that lists it stays the template's: 2, the University's, for a
+            // University template's households, and 1 for older templates whose records lack it.
+            made.value8 = family.value8;
             made.funds2 = made.funds;
             made.members = joining;
+            made.lot = movedLot(family.lot);
+            made.currentLot = movedLot(family.currentLot);
             if (ordinary(from)) {
                 made.id7 = households_.ids7.at(from);
             }
@@ -97,19 +105,19 @@ private:
     void upgradeAll() {
         for (dbpf::StoredResource& r : hood_.resources) {
             if (r.key.type == fami::kType) {
-                fami::Family family = fami::parse(bodyOf(r));
-                family.value8 = kLoadedValue8;
-                r = dbpf::storeResource(r.key, fami::write(family));
+                r = dbpf::storeResource(r.key, fami::write(fami::parse(bodyOf(r))));
             }
         }
     }
 
-    std::int16_t freeId() const {
+    // The first id no household has, or one the game didn't load. Its record is written over.
+    std::int16_t freeId() {
         for (std::int32_t id = 1; id < kFirstSpecial; ++id) {
             const bool used = std::any_of(hood_.resources.begin(), hood_.resources.end(), [&](const dbpf::StoredResource& r) {
                 return r.key.type == fami::kType && r.key.instance == static_cast<std::uint32_t>(id);
-            });
+            }) && !unloaded_.contains(static_cast<std::int16_t>(id));
             if (!used) {
+                unloaded_.erase(static_cast<std::int16_t>(id));
                 return static_cast<std::int16_t>(id);
             }
         }
@@ -181,6 +189,7 @@ private:
     dbpf::PackageImage& hood_;
     const dbpf::PackageImage& tmpl_;
     const TemplateHouseholds& households_;
+    std::set<std::int16_t> unloaded_;
 };
 
 } // namespace
@@ -207,6 +216,17 @@ std::vector<std::int16_t> templateHouseholdOrder(const dbpf::PackageImage& tmpl,
     std::sort(kept.begin(), kept.end());
     lacking.insert(lacking.end(), kept.begin(), kept.end());
     return lacking;
+}
+
+std::set<std::int16_t> unloadedHouseholds(const dbpf::PackageImage& hood) {
+    std::set<std::int16_t> out;
+    for (const dbpf::StoredResource& r : hood.resources) {
+        if (r.key.type == fami::kType && r.key.instance <= 0xFFFF && ordinary(static_cast<std::int16_t>(r.key.instance)) &&
+            fami::parse(bodyOf(r)).members.empty()) {
+            out.insert(static_cast<std::int16_t>(r.key.instance));
+        }
+    }
+    return out;
 }
 
 std::map<std::int16_t, std::int16_t> mergeTemplateHouseholds(dbpf::PackageImage& hood, const dbpf::PackageImage& tmpl,

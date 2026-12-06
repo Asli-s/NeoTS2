@@ -19,8 +19,9 @@ namespace ts2::content {
 using PortraitReader = std::function<std::optional<tga::Pixels>(const std::filesystem::path& file, std::uint32_t instance)>;
 
 // The middle of a portrait at `size`, or up to `detail` times that as far as the portrait's detail
-// goes (size 0: the whole portrait as it is). Nullopt for a broken or oversized one.
-[[nodiscard]] std::optional<tga::Pixels> targetPicture(const tga::Pixels& portrait, std::uint32_t size, float detail = 1);
+// goes (size 0: the whole portrait as it is). Without `crop` the whole portrait is scaled to that
+// size. Nullopt for a broken or oversized one.
+[[nodiscard]] std::optional<tga::Pixels> targetPicture(const tga::Pixels& portrait, std::uint32_t size, float detail = 1, bool crop = true);
 
 // The reader the game's files need: opens the character file on its own and decodes the picture.
 [[nodiscard]] std::optional<tga::Pixels> readCharacterPortrait(const std::filesystem::path& file, std::uint32_t instance);
@@ -48,8 +49,9 @@ public:
     bool known(std::int16_t neighbor) const { return ready_.count(neighbor) != 0 || loading_.count(neighbor) != 0; }
     std::size_t loading() const { return loading_.size(); }
 
-    // Makes a neighbor's picture from a portrait at hand (a Sim drawn on the lot).
-    void make(std::int16_t neighbor, const tga::Pixels& portrait);
+    // Makes a neighbor's picture from a portrait at hand (a Sim drawn on the lot). Without `crop` the
+    // whole portrait is used, as the game shows an NPC's own object portrait.
+    void make(std::int16_t neighbor, const tga::Pixels& portrait, bool crop = true);
     // Starts reading a neighbor's picture from its character file. False when kMaxLoading are
     // loading already or no thread can be started (ask again on a later frame), or it is known
     // already.

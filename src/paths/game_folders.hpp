@@ -6,7 +6,7 @@
 
 namespace ts2::paths {
 
-enum class Edition { UltimateCollection, LegacyCollection, Other };
+enum class Edition { UltimateCollection, LegacyCollection, SuperCollection, Other };
 
 std::string_view editionName(Edition edition);
 
@@ -23,6 +23,10 @@ struct InstallCheck {
 };
 
 InstallCheck checkInstall(const std::filesystem::path& root);
+
+// True for the Mac edition's <app>.app/Contents/Assets, which holds the base game's TSData. The
+// 32-bit versions, 1.2.3 and older, use Contents/Home.
+bool isMacAppGameFolder(const std::filesystem::path& folder);
 
 // The install's packages whose header is broken: too short, without the DBPF mark, of another
 // version, or with an index that reaches past the end of the file. A download cut short or never
@@ -59,8 +63,13 @@ std::vector<RegisteredPack> wineRegisteredPacks(std::string_view systemReg, cons
 // Compares names as Windows does, after following links.
 bool sameFolder(const std::filesystem::path& a, const std::filesystem::path& b);
 
-// The installs this computer's game launchers recorded, checked. Empty off Windows.
+// The installs this computer's game launchers recorded, checked. On macOS, the Mac App Store
+// edition's apps in /Applications and ~/Applications. Empty elsewhere.
 std::vector<GameInstall> findInstalls();
+
+// The apps in the given folders that hold the Mac edition's base game (see isMacAppGameFolder),
+// checked, whatever the apps are named.
+std::vector<GameInstall> macAppInstalls(const std::vector<std::filesystem::path>& applicationFolders);
 
 // The names the original games give their save folders in "EA Games": the games' own defaults
 // ("The Sims 2", and "The Sims 2 Legacy" for the Legacy Collection) and the names this computer's

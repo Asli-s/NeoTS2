@@ -14,6 +14,8 @@ public:
     // Takes over showing `window`, which starts hidden.
     void attach(ts2::ui::Screen& screen, int window);
     void show(bool show);
+    // Ends a fade at once, where show last asked.
+    void jump();
     // Whether the popup is shown or fading in. A popup fading out isn't.
     bool shown() const { return shown_; }
     // Moves the fade on by the time since the last call. Call it every frame.

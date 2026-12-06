@@ -33,6 +33,10 @@ public:
     // Replaces the text and puts the caret after it, keeping the keyboard.
     void replaceText(ts2::ui::Screen& screen, const std::string& text);
     bool focused() const { return focused_; }
+    // Takes the keyboard with the whole text selected, as a dialog shows its name box.
+    void selectAll(ts2::ui::Screen& screen);
+    // Sets the most characters the box takes.
+    void setMaxCharacters(std::size_t maxCharacters) { maxCharacters_ = maxCharacters; }
     void unfocus(ts2::ui::Screen& screen);
     // Enter starts a new line, as in the game's Sim and household bios and lot descriptions.
     void takeLineBreaks(bool take) { lineBreaks_ = take; }

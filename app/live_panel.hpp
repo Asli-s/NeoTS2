@@ -5,6 +5,7 @@
 #include "influence_popup.hpp"
 #include "job_panel.hpp"
 #include "lta_popup.hpp"
+#include "major_popup.hpp"
 #include "aspiration_bars.hpp"
 #include "mood_meter.hpp"
 #include "mood_popup.hpp"
@@ -14,9 +15,11 @@
 #include "rewards_panel.hpp"
 #include "simology_panel.hpp"
 #include "wants_panel.hpp"
+#include "ui/animated_bitmap.hpp"
 #include "ui/screen.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -47,10 +50,9 @@ public:
         needs_.show(sim, lifeStage, 0, motives, sub_ == Sub::Needs);
     }
     // Shows the selected Sim's wants and fears in its want and fear slots.
+    // Call it every frame: it also moves on the glow while the wants' frame grows.
     void setWants(const std::vector<WantsPanel::Want>& wants, const std::vector<WantsPanel::Want>& fears, std::size_t wantSlots,
-                  std::size_t fearSlots, const WantsPanel::Refill& refill) {
-        wants_.show(wants, fears, wantSlots, fearSlots, refill);
-    }
+                  std::size_t fearSlots, const WantsPanel::Refill& refill);
     // Shows the selected Sim's mood and aspiration score (person data 0xA0) on the mood meter.
     void setMood(int mood, int aspirationScore) { mood_.show(mood, aspirationScore); }
     // Shows the selected Sim's aspiration score (person data 0xA0), lifetime aspiration happiness
@@ -60,6 +62,8 @@ public:
     }
     // Shows the selected Sim's life stage, how far through it the Sim is and the age tooltip.
     void setAge(std::int16_t lifeStage, int lived, int length, const ts2::content::AgeTip& tip) { age_.show(lifeStage, lived, length, tip); }
+    // Shows a young adult with a major on the college timer instead.
+    void setCollegeAge(const AgeMeter::College& college) { age_.showCollege(college); }
     // Shows the selected Sim's temperature (person data 0x14) on the thermometer. `thresholds` are the
     // global "Temperature Thresholds (Sim's)" constants, from very hot down to cold.
     void setTemperature(int temperature, std::span<const std::int16_t> thresholds);
@@ -71,8 +75,8 @@ public:
     }
     // Shows the selected Sim's skills and career from its person data.
     void setJob(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
-                const JobPanel::Friends& friends) {
-        job_.show(personData, globals, code, friends);
+                const JobPanel::Friends& friends, const CollegePage::Sim& college) {
+        job_.show(personData, globals, code, friends, college);
     }
     void setBadges(std::span<const std::int16_t> personData, int badges) { job_.showBadges(personData, badges); }
     // Whether Simology's memories are open, and showing them.
@@ -84,6 +88,9 @@ public:
     bool rewardsInventoryTab() const { return rewards_.inventoryTab(); }
     void setInventoryHolding(bool holding) { rewards_.setHolding(holding); }
     bool takeInventoryHandClicked() { return rewards_.takeHandClicked(); }
+    bool takeInventoryDeleteClicked() { return rewards_.takeDeleteClicked(); }
+    bool takeLifetimeTreeClicked() { return rewards_.takeTreeClicked(); }
+    bool takeFamilyTreeClicked() { return relationships_.takeFamilyTreeClicked(); }
     std::optional<bool> takeInventoryHistoryClicked() { return rewards_.takeHistoryClicked(); }
     void setInventoryHistory(bool undo, bool redo) { rewards_.setHistory(undo, redo); }
     RewardsPanel& rewards() { return rewards_; }
@@ -109,12 +116,15 @@ public:
     void updateLtaPopup(const std::function<LtaPopup::Content()>& make) { ltaPopup_.update(make); }
     // Moves the Influence Meter popup on. `make` gives its content when it is about to show.
     void updateInfluencePopup(const std::function<InfluencePopup::Content()>& make) { influencePopup_.update(make); }
+    // Moves the college page's major popup on. `make` gives its content when it is about to show.
+    void updateMajorPopup(const std::function<MajorPopup::Content()>& make) { majorPopup_.update(make); }
     // Moves the popups' fades on. Call it every frame.
     void tickPopups() {
         aspirationPopup_.tick();
         moodPopup_.tick();
         ltaPopup_.tick();
         influencePopup_.tick();
+        majorPopup_.tick();
         relationships_.tick();
         rewards_.tick();
         wants_.tickPopup();
@@ -138,6 +148,7 @@ public:
         }
         relationships_.mouseAt(x, y);
         rewards_.mouseAt(x, y);
+        majorPopup_.mouseAt(x, y);
     }
     // Simology's bio text box while its popup shows, and the bio as edited since the last call.
     DescriptionBox* textBox() { return simology_.textBox(); }
@@ -165,6 +176,19 @@ private:
     // The first lot opens with the wants and the needs open, as in the game. Later lots keep the
     // panel as it was left.
     bool wantsOpen_ = true;
+    // More than 4 want slots need the two-row layouts, which stand taller than the panel's frame.
+    // When the selected Sim gains them while the wants are open, a glow fades in over the old frame,
+    // the frame turns tall as it fades out, and only then do the wants take the new layout. Selecting
+    // a Sim or opening the wants changes the frame at once.
+    enum class Grow { Short, GlowIn, GlowOut, Tall };
+    Grow grow_ = Grow::Short;
+    std::int16_t growSim_ = -1;
+    std::optional<ts2::ui::AnimatedBitmap> glow_;
+    std::chrono::steady_clock::time_point glowStarted_;
+    bool tallWants_ = false;
+    void setGrow(Grow grow);
+    bool playGlow(bool reverse);
+    void stopGlow();
     Sub sub_ = Sub::Needs;
     int thermometerShown_ = -1;  // the thermometer picture shown, -1 until set
     // The wants' background tile and the open front cap. Their script turns fade effects on, so they
@@ -177,6 +201,7 @@ private:
     MoodPopup moodPopup_;
     LtaPopup ltaPopup_;
     InfluencePopup influencePopup_;
+    MajorPopup majorPopup_;
     AgeMeter age_;
     WantsPanel wants_;
     SimologyPanel simology_;

@@ -999,31 +999,7 @@ std::optional<LotLife::ObjectPicture> LotLife::addModelPicture(ts2::scene::Scene
         return std::nullopt;
     }
     const auto& [low, high] = *box;
-    // A model may name its own picture camera in its "thumbnailExtension" data list. Otherwise the
-    // camera fits its box.
-    std::optional<ts2::scene::PictureView> view;
-    constexpr std::uint32_t kModelType = 0xE519C933;  // CRES
-    if (const auto cres = assets_.byName(kModelType, model + "_cres")) {
-        try {
-            for (const auto& list : ts2::scenegraph::parseDataLists(*cres)) {
-                if (list.name != "thumbnailExtension") {
-                    continue;
-                }
-                if (!list.items.empty() && !list.items.front().name.empty()) {
-                    std::string camera = list.items.front().name;
-                    if (!ts2::scene::lower(camera).ends_with("_cres")) {
-                        camera += "_cres";
-                    }
-                    view = ts2::scene::objectPictureView(assets_, camera);
-                }
-            }
-        } catch (const std::exception&) {
-            // A model whose lists can't be read gets the usual camera.
-        }
-    }
-    if (!view) {
-        view = ts2::scene::objectPictureView(assets_, low, high);
-    }
+    auto view = ts2::scene::modelPictureView(assets_, model + "_cres", low, high);
     if (!view) {
         return std::nullopt;
     }

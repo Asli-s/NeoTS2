@@ -121,6 +121,9 @@ struct Material {
     // Blended, writing depth a little nearer than it lies, so it shows over the ground or floor it is
     // laid on (the game's depthOffset). Used with AlphaMode::Blend.
     bool overSurface = false;
+    // Blended without testing or writing depth, so it shows over everything drawn before it, as the
+    // lot placement arrow does. Used with AlphaMode::Blend.
+    bool depthTestOff = false;
     // Takes the colour and alpha of the particle drawing it, as the game's particle model material
     // does (a neighborhood plumbob). Other materials keep their own when an effect draws them.
     bool takesParticleColour = false;
@@ -460,6 +463,7 @@ struct PaintedTerrain {
     std::vector<float> normals;          // x, y, z per vertex
     std::uint32_t alphaSize = 0;         // alpha maps are alphaSize square, a byte per texel
     std::vector<std::uint8_t> alphas;    // one map per paint, in paint order
+    std::vector<std::uint8_t> paintIds;  // the paint each alpha map is for (NeighborhoodTerrain.ini's id)
     SharedImages textures;               // every paint's every variant, all the same size
     float textureRepeat = 13;            // tiles a paint texture covers
     std::uint32_t cellTiles = 13, cellsX = 0, cellsY = 0;  // the variant grid

@@ -1222,6 +1222,16 @@ void testObjectTypeMatchesAPartsMaster() {
     CHECK(vm.run(me, kObjectGroup, 0x1001).outcome == Outcome::False);
 }
 
+// GUID counts taken anywhere in a run never repeat: a batch of 100 holds them all, and a lot's
+// next count comes after it.
+void testGuidCountsAreSharedByTheRun() {
+    const std::uint32_t batch = ts2::sim::takeGuidCounts(100);
+    const std::uint32_t single = ts2::sim::takeGuidCounts(1);
+    CHECK(((single - batch) & 0x1FFFFFFF) >= 100);
+    SmallWorld w;
+    CHECK(((w.world.nextGuidCount() - single) & 0x1FFFFFFF) >= 1);
+}
+
 void testObjectTypeOnMissingObjectIsFalse() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({testObjectType(kFridgeGuid, owner::kLiteral, 99, T, F)}));
@@ -4270,6 +4280,7 @@ std::vector<Test> vmObjectTests() {
         {"A SimObject keeps what only Sims use on the heap", aSimObjectKeepsWhatOnlySimsUseOnTheHeap},
         {"Test Object Type compares GUIDs", testObjectTypeComparesGuids},
         {"Test Object Type matches a part's master", testObjectTypeMatchesAPartsMaster},
+        {"GUID counts are shared by the run", testGuidCountsAreSharedByTheRun},
         {"Test Object Type on missing object is false", testObjectTypeOnMissingObjectIsFalse},
         {"Test Object Type can ask whether a GUID exists", testObjectTypeCanAskWhetherAGuidExists},
     };

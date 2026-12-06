@@ -280,4 +280,31 @@ TerrainPaints paintTerrain(const nhood::Terrain& t, const nhood::PaintRules& rul
     return out;
 }
 
+std::string lotPaintUnder(const TerrainPaints& paints, const nhood::PaintRules& rules, std::int32_t x0, std::int32_t y0, std::int32_t x1, std::int32_t y1) {
+    if (rules.paints.empty()) {
+        return {};
+    }
+    // Weights of paint ids above the highest the rules name are not counted.
+    const std::size_t count = static_cast<std::size_t>(rules.paints.rbegin()->first) + 1;
+    std::vector<float> weights(count, 0.0f);
+    for (std::int32_t y = std::max(y0, 0); y <= y1 && static_cast<std::uint32_t>(y) < paints.rows; ++y) {
+        for (std::int32_t x = std::max(x0, 0); x <= x1 && static_cast<std::uint32_t>(x) < paints.columns; ++x) {
+            const VertexPaints& v = paints.vertices[static_cast<std::size_t>(y) * paints.columns + static_cast<std::size_t>(x)];
+            for (std::size_t slot = 0; slot < v.id.size() && v.id[slot] != 0; ++slot) {
+                if (v.id[slot] < count) {
+                    weights[v.id[slot]] += static_cast<float>(v.weight[slot]);
+                }
+            }
+        }
+    }
+    std::size_t best = 0;
+    for (std::size_t id = 1; id < count; ++id) {
+        if (weights[id] > weights[best]) {
+            best = id;
+        }
+    }
+    const auto paint = rules.paints.find(static_cast<std::uint8_t>(best));
+    return paint == rules.paints.end() ? std::string{} : paint->second.lotPaint;
+}
+
 } // namespace ts2::scene

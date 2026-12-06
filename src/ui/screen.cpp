@@ -1,6 +1,7 @@
 #include "ui/screen.hpp"
 
 #include "ui/edge_upscale.hpp"
+#include "ui/line_breaks.hpp"
 
 #include <chrono>
 
@@ -91,6 +92,47 @@ void pushTiles(std::vector<Quad>& out, int texture, float x0, float y0, float x1
             const float tx = std::min(x + iw, x1);
             Quad q{x, y, tx, ty, 0, 0, (tx - x) / iw, (ty - y) / ih, texture};
             q.joined = static_cast<std::uint8_t>((x > x0 ? 1 : 0) | (y > y0 ? 2 : 0) | (tx < x1 ? 4 : 0) | (ty < y1 ? 8 : 0));
+            out.push_back(q);
+        }
+    }
+}
+
+// A script's edge image: its corners a third of the picture each way, drawn at their own size, and
+// the parts between them repeated at their own size, as the game draws it (a dotted line stays
+// dotted however long). A window smaller than two corners, or one that would take more than
+// kMaxTiles pieces, gets the stretched thirds instead.
+void pushEdgeTiled(std::vector<Quad>& out, int texture, float x0, float y0, float x1, float y1, float iw, float ih, bool buffered) {
+    constexpr float kMaxTiles = 4096;
+    const float cw = std::floor(iw / 3), ch = std::floor(ih / 3);
+    const float mw = iw - 2 * cw, mh = ih - 2 * ch;
+    const float innerW = x1 - x0 - 2 * cw, innerH = y1 - y0 - 2 * ch;
+    // Each axis counts as at least one piece, so a flat window can't hide a very long one.
+    const auto tooMany = [&] { return std::max(1.0f, std::ceil(innerW / mw)) * std::max(1.0f, std::ceil(innerH / mh)) > kMaxTiles; };
+    if (mw <= 0 || mh <= 0 || innerW < 0 || innerH < 0 || tooMany()) {
+        pushThirds(out, texture, x0, y0, x1, y1, 0, 1, iw, ih, 0, buffered);
+        return;
+    }
+    // Each axis in pieces: the first corner, the middle repeated, the last corner.
+    struct Piece {
+        float at, size, from;  // screen start, length, source start (pixels)
+    };
+    const auto pieces = [](float start, float end, float corner, float middle, float image) {
+        std::vector<Piece> list{{start, corner, 0}};
+        for (float p = start + corner; p < end - corner; p += middle) {
+            list.push_back({p, std::min(middle, end - corner - p), corner});
+        }
+        list.push_back({end - corner, corner, image - corner});
+        return list;
+    };
+    const auto columns = pieces(x0, x1, cw, mw, iw), rows = pieces(y0, y1, ch, mh, ih);
+    for (const Piece& r : rows) {
+        for (const Piece& c : columns) {
+            if (c.size <= 0 || r.size <= 0) {
+                continue;
+            }
+            Quad q{c.at, r.at, c.at + c.size, r.at + r.size, c.from / iw, r.from / ih, (c.from + c.size) / iw, (r.from + r.size) / ih, texture};
+            q.joined = static_cast<std::uint8_t>((c.at > x0 ? 1 : 0) | (r.at > y0 ? 2 : 0) | (c.at + c.size < x1 ? 4 : 0) |
+                                                 (r.at + r.size < y1 ? 8 : 0));
             out.push_back(q);
         }
     }
@@ -519,7 +561,7 @@ void Screen::layoutText(int index) {
     } else {
         lines = wrapLines(w, style);
     }
-    // Text windows and button captions in a Type 1 font are placed as the game places them. A text
+    // Text windows and button captions in a Type 1 or TrueType font are placed as the game places them. A text
     // window is then drawn line by line (see emitLines), from an image that holds one band per
     // line, each line at the band's left edge.
     const auto gameLine = fonts_.gameLine(style);
@@ -544,13 +586,13 @@ void Screen::layoutText(int index) {
     lines.resize(drawn.size());
     const int lineHeight = game ? static_cast<int>(band) : step;
     block.height = static_cast<std::uint32_t>(std::max(1, lineHeight * static_cast<int>(lines.size()) + (game ? 0 : 2)));
-    // A button caption in a Type 1 face is placed by the font's measures, not by this picture, so
+    // A button caption in a Type 1 or TrueType face is placed by the font's measures, not by this picture, so
     // the picture can hold the last line's glyphs whole.
     if (w.kind == Kind::Button && gameLine && !lines.empty()) {
         block.height = std::max(block.height, static_cast<std::uint32_t>(lineHeight * static_cast<int>(lines.size() - 1)) + band);
     }
-    // A wrapped text box's last line keeps its descenders whole.
-    if (!w.lineStarts.empty() && !lines.empty()) {
+    // A text box's last line keeps its descenders whole, as only the window cuts its text off.
+    if ((!w.lineStarts.empty() || w.kind == Kind::TextEdit) && !lines.empty()) {
         block.height = std::max(block.height, static_cast<std::uint32_t>(lineHeight * static_cast<int>(lines.size() - 1)) + band);
     }
     block.rgba.assign(static_cast<std::size_t>(block.width) * block.height * 4, 0);
@@ -596,6 +638,7 @@ void Screen::layoutText(int index) {
     w.baseline = drawn.empty() ? 0 : drawn.front().baseline;
     w.lines = std::max(1, static_cast<int>(lines.size()));
     w.captionLine = w.kind == Kind::Button ? gameLine : std::nullopt;
+    w.editBaseline = w.kind == Kind::TextEdit && gameLine ? std::optional<int>(style.lineSpacing + gameLine->ascent) : std::nullopt;
     if (w.captionLine) {
         w.lineStep = std::max(1, w.captionLine->height + style.lineSpacing);
         w.firstBaseline = style.lineSpacing + w.captionLine->ascent;
@@ -649,8 +692,6 @@ std::vector<std::string> Screen::wrapLines(const Window& w, const FontStyle& sty
 }
 
 std::vector<std::size_t> Screen::wrapStarts(const Window& w, const FontStyle& style) const {
-    // A limit for a broken file's text: past it the rest stays on the last line.
-    constexpr std::size_t kMostLines = 4096;
     int room = w.w - 2 * w.gutters[0];
     for (const int c : w.children) {
         const Window& child = windows_[static_cast<std::size_t>(c)];
@@ -658,57 +699,52 @@ std::vector<std::size_t> Screen::wrapStarts(const Window& w, const FontStyle& st
             room = std::min(room, child.x - 2 * w.gutters[0]);
         }
     }
-    const std::string& text = w.text;
+    return breakLines(w.text, style, room);
+}
+
+std::vector<std::size_t> Screen::breakLines(const std::string& text, const FontStyle& style, int room) const {
+    // A limit for a broken file's text: past it the rest stays on the last line.
+    constexpr std::size_t kMostLines = 4096;
     std::vector<std::size_t> starts{0};
-    std::size_t line = 0;  // where the current line starts
-    std::size_t i = 0;
-    while (i < text.size() && starts.size() < kMostLines) {
-        if (text[i] == '\n') {
-            line = i + 1;
-            starts.push_back(line);
-            ++i;
-            continue;
+    std::size_t paragraph = 0;
+    while (paragraph <= text.size() && starts.size() < kMostLines) {
+        const std::size_t end = std::min(text.find('\n', paragraph), text.size());
+        const std::string_view part = std::string_view(text).substr(paragraph, end - paragraph);
+        // Pieces join a line while it fits without the spaces at its end, which may hang past
+        // the edge. A piece wider than a whole line stays whole.
+        std::size_t line = 0;
+        std::vector<std::size_t> pieces = lineBreaks(part);
+        pieces.push_back(part.size());
+        std::size_t piece = 0;
+        for (const std::size_t next : pieces) {
+            if (piece > line && fonts_.width(style, std::string(withoutTrailingSpaces(part.substr(line, next - line)))) > room) {
+                line = piece;
+                starts.push_back(paragraph + line);
+                if (starts.size() >= kMostLines) {
+                    break;
+                }
+            }
+            piece = next;
         }
-        if (text[i] == ' ') {
-            ++i;
-            continue;
+        if (end >= text.size()) {
+            break;
         }
-        // A word: it moves to a new line when the line it would end can't hold it.
-        std::size_t end = i;
-        while (end < text.size() && text[end] != ' ' && text[end] != '\n') {
-            ++end;
-        }
-        if (i > line && fonts_.width(style, text.substr(line, end - line)) > room) {
-            line = i;
-            starts.push_back(line);
-        }
-        i = end;
+        paragraph = end + 1;
+        starts.push_back(paragraph);
     }
     return starts;
 }
 
 std::vector<std::string> Screen::wrapAt(const std::string& text, const FontStyle& style, int room) const {
+    const std::vector<std::size_t> starts = breakLines(text, style, room);
     std::vector<std::string> lines;
-    std::istringstream paragraphs(text);
-    std::string paragraph;
-    while (std::getline(paragraphs, paragraph)) {
-        std::istringstream words(paragraph);
-        std::string line, word;
-        // Spaces that start a line stay, as the game's bulleted lists show.
-        const std::size_t lead = paragraph.find_first_not_of(' ');
-        if (lead != std::string::npos && lead > 0 && words >> word) {
-            line = paragraph.substr(0, lead) + word;
+    for (std::size_t i = 0; i < starts.size(); ++i) {
+        const std::size_t end = i + 1 < starts.size() ? starts[i + 1] : text.size();
+        std::string_view line = std::string_view(text).substr(starts[i], end - starts[i]);
+        if (!line.empty() && line.back() == '\n') {
+            line.remove_suffix(1);
         }
-        while (words >> word) {
-            std::string longer = line.empty() ? word : line + " " + word;
-            if (!line.empty() && fonts_.width(style, longer) > room) {
-                lines.push_back(std::move(line));
-                line = word;
-            } else {
-                line = std::move(longer);
-            }
-        }
-        lines.push_back(std::move(line));
+        lines.emplace_back(withoutTrailingSpaces(line));
     }
     while (!lines.empty() && lines.back().empty()) {
         lines.pop_back();
@@ -1909,6 +1945,8 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
             }
         } else if (w.tiled && img.width != 0 && img.height != 0) {
             pushTiles(out, w.image, x0, y0, x1, y1, iw, ih);
+        } else if (w.edge && w.edgeMargin == 0) {
+            pushEdgeTiled(out, w.image, x0, y0, x1, y1, iw, ih, w.inBuffer);
         } else if (w.edge) {
             pushThirds(out, w.image, x0, y0, x1, y1, 0, 1, iw, ih, w.edgeMargin, w.inBuffer);
         } else if (w.part[2] > w.part[0] && w.part[3] > w.part[1]) {
@@ -1967,6 +2005,10 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
         if (w.kind == Kind::TextEdit) {
             top = y0;
             bottom = y1;
+            // Its first baseline is the font's line spacing plus its ascent below the top gutter.
+            if (w.editBaseline && w.vAlign == VAlign::Top) {
+                ty = y0 + gy + static_cast<float>(*w.editBaseline - w.baseline);
+            }
         }
         // Other text is cut off inside the window's gutters.
         const float cx0 = std::max(tx, x0 + gx), cy0 = std::max(ty, top), cx1 = std::min(tx + tw, x1 - gx), cy1 = std::min(ty + th, bottom);
@@ -2149,7 +2191,9 @@ void Screen::emitLines(const Window& w, float x0, float y0, std::vector<Quad>& o
         }
         const float tx = x0 + static_cast<float>(x), ty = y0 + static_cast<float>(pen + w.firstBaseline - w.baseline);
         const float band = static_cast<float>(i * w.band), bh = static_cast<float>(w.band);
-        const float cx0 = std::max(tx, x0), cy0 = std::max(ty, y0), cx1 = std::min(tx + tw, x1), cy1 = std::min(ty + bh, y1);
+        // Glyphs reaching above the window still show, as the marks over a Thai neighborhood name do
+        // in the game.
+        const float cx0 = std::max(tx, x0), cy0 = ty, cx1 = std::min(tx + tw, x1), cy1 = std::min(ty + bh, y1);
         if (cx1 > cx0 && cy1 > cy0) {
             out.push_back({cx0, cy0, cx1, cy1, (cx0 - tx) / tw, (band + cy0 - ty) / th, (cx1 - tx) / tw, (band + cy1 - ty) / th, w.textImage,
                            w.textColor});

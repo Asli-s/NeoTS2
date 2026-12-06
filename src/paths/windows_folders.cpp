@@ -1,6 +1,7 @@
 // Where the game launchers on Windows record the installs, and the save folder rules the game
 // itself follows.
 #include "paths/game_folders.hpp"
+#include "paths/languages.hpp"
 #include "paths/names.hpp"
 #include "paths/pack_records.hpp"
 #include "paths/steam_files.hpp"
@@ -238,6 +239,13 @@ fs::path eaGamesFolder() {
 fs::path systemFontsFolder() {
     wchar_t buffer[MAX_PATH] = {};
     return SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_FONTS, nullptr, 0, buffer)) ? fs::path(buffer) : fs::path();
+}
+
+std::optional<std::uint32_t> recordedLanguage() {
+    return readLanguageRecord([](const std::string& key, const char* name) { return ansiValue(HKEY_LOCAL_MACHINE, key, name); },
+                              [](const std::string& key, const char* name) -> std::optional<std::uint32_t> {
+                                  return numberValue(HKEY_LOCAL_MACHINE, key, name);
+                              });
 }
 
 std::vector<RegisteredPack> registeredPacks(const fs::path&) {

@@ -124,6 +124,9 @@ public:
 
     std::size_t packageCount() const { return packages_.size() + (shared_ ? shared_->packageCount() : 0); }
     const std::filesystem::path& packagePath(std::size_t package) const;
+    // A resource's package number as packagePath counts packages, from 0 to packageCount() - 1.
+    // The shared packages come after the index's own.
+    std::size_t packageNumber(std::size_t package) const;
     const Stats& stats() const { return stats_; }
 
 private:

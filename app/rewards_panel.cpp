@@ -42,6 +42,7 @@ constexpr std::uint32_t kTreeOpen = 0xE0000000, kTreeClosed = 0xE0000001, kTreeG
 constexpr std::uint32_t kHalves[] = {0x1000, 0x2000};
 constexpr std::uint32_t kAreas[] = {0x1006, 0x2006}, kPrevious[] = {0x1004, 0x2004}, kNext[] = {0x1005, 0x2005};
 constexpr std::uint32_t kExpand = 0x1009, kCollapse = 0x2009, kScrollbars[] = {0x1008, 0x2008};
+constexpr std::uint32_t kDelete[] = {0x100A, 0x200A};
 // The thumbnail scripts (inventory, aspiration rewards, career rewards) and their windows.
 constexpr std::uint32_t kInventoryThumbnail = 0x49064812, kAspirationThumbnail = 0x49064805, kCareerThumbnail = 0x49064810;
 constexpr std::uint32_t kThumbButton = 0xA001, kThumbPicture = 0xA002, kThumbOverlay = 0xA003, kThumbCount = 0x2000;
@@ -91,8 +92,12 @@ void RewardsPanel::makeList(List& list, std::uint32_t group, bool expands, std::
     list.group = s.find(content_, group);
     list.enabledMask = s.data().image(kImages, enabledMask).value_or(ts2::tga::Pixels{});
     list.disabledMask = s.data().image(kImages, disabledMask).value_or(ts2::tga::Pixels{});
+    // Both halves are found before any thumbnail is made, as a thumbnail's count has the expanded
+    // half's id.
     for (int h = 0; h < (expands ? 2 : 1); ++h) {
         list.halves[h] = expands ? s.find(list.group, kHalves[h]) : list.group;
+    }
+    for (int h = 0; h < (expands ? 2 : 1); ++h) {
         const int area = s.find(list.halves[h], kAreas[h]);
         s.setVisible(s.find(list.halves[h], kScrollbars[h]), false);
         // As many columns as fit the area, centred.
@@ -141,6 +146,9 @@ bool RewardsPanel::clicked(int window) {
     } else if (id == kUndo || id == kRedo) {
         historyClicked_ = id == kRedo;
         return true;
+    } else if (id == kTreeOpen || id == kTreeClosed) {
+        treeClicked_ = true;
+        return true;
     } else if (id == kHand) {
         // It stays pressed: the hand it gives is empty.
         handClicked_ = true;
@@ -182,6 +190,8 @@ bool RewardsPanel::listClicked(List& list, int window) {
         ++list.page;
     } else if ((id == kExpand || id == kCollapse) && list.halves[1] >= 0) {
         list.expanded = id == kExpand;
+    } else if ((id == kDelete[0] || id == kDelete[1]) && list.halves[1] >= 0) {
+        deleteClicked_ = selectedList_ == &list && selected_ >= 0;
     } else {
         return false;
     }
@@ -498,6 +508,17 @@ void RewardsPanel::layoutList(List& list, const std::vector<Item>& items) {
         }
         // The selected thumbnail's frame shows pressed, which is green.
         s.setChecked(s.find(slots[i], kThumbOverlay), &list == selectedList_ && static_cast<int>(first + i) == selected_);
+    }
+    // Expand shows only when the collapsed list can't hold every item, as in the neighborhood bins.
+    if (list.halves[1] >= 0) {
+        s.setVisible(s.find(list.halves[0], kExpand), items.size() > list.slots[0].size());
+    }
+    // Delete can be used only while an item is selected. BUGFIX: the game updates only the collapsed
+    // half's button, so the expanded one always looked usable.
+    if (list.halves[1] >= 0) {
+        for (int half = 0; half < 2; ++half) {
+            s.setEnabled(s.find(list.halves[half], kDelete[half]), selectedList_ == &list && selected_ >= 0);
+        }
     }
     // The page buttons show only when they lead somewhere.
     s.setVisible(s.find(list.halves[h], kPrevious[h]), list.page != 0);

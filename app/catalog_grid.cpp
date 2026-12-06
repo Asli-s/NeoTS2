@@ -436,6 +436,13 @@ void CatalogGrid::closeDescription() {
     }
 }
 
+void CatalogGrid::remove() {
+    if (screen_ != nullptr && popup_ >= 0) {
+        screen_->remove(popup_);
+    }
+    *this = CatalogGrid{};
+}
+
 void CatalogGrid::mouseAt(int x, int y) {
     if (screen_ != nullptr && catalog_ >= 0) {
         bars_[expanded_ ? 1 : 0].mouseMove(*screen_, x, y);

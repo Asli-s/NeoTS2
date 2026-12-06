@@ -187,7 +187,7 @@ bool SdlGpuRenderer::drawToFile(const Camera& camera, unsigned width, unsigned h
 }
 
 std::optional<scene::Image> SdlGpuRenderer::drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
-                                                           std::optional<scene::ObjectLighting> lighting) {
+                                                           std::optional<scene::ObjectLighting> lighting, bool gameAlpha) {
     // Back to the scene's own drawing afterwards, even if drawing throws.
     struct Restore {
         SdlGpuRenderer& r;
@@ -198,6 +198,7 @@ std::optional<scene::Image> SdlGpuRenderer::drawInstancesToImage(const Camera& c
             }
             r.instancesOnly_ = false;
             r.ownLights_ = false;
+            r.gameAlpha_ = false;
         }
     } restore{*this, {}};
     if (lighting) {
@@ -205,6 +206,7 @@ std::optional<scene::Image> SdlGpuRenderer::drawInstancesToImage(const Camera& c
         ownLights_ = true;
     }
     instancesOnly_ = true;
+    gameAlpha_ = gameAlpha;
     scene::Image image;
     const bool drawn = drawOffscreen(camera, width, height, image);
     return drawn ? std::optional<scene::Image>(std::move(image)) : std::nullopt;
@@ -751,7 +753,7 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     depth.store_op = instancesOnly_ ? SDL_GPU_STOREOP_DONT_CARE : SDL_GPU_STOREOP_STORE;
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    drawing_ = smooth ? &smooth_ : picturing_ ? &picture_ : &single_;
+    drawing_ = smooth ? &smooth_ : picturing_ || gameAlpha_ ? &picture_ : &single_;
     f.pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
     // The sky behind everything, as the game's skybox screen effects draw it: a lot's own, or in the
     // neighborhood the sky its sky effect gives, which its water reflects too.
@@ -1276,6 +1278,7 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
         }
         const bool skinned = d.primitive->skinned;
         const int kind = m && m->wireframe                     ? (m->wireframeBehind ? kWireframeBehind : kWireframe)
+                         : m && m->depthTestOff && blend         ? kNoDepthTest
                          : m && m->overSurface && blend          ? kOverSurface
                          : overDepth                             ? kOpaqueOverDepth
                          : d.instance->refusedLook && blend      ? 2

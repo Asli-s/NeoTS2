@@ -33,6 +33,9 @@ public:
     void place(double seconds, const std::array<float, 3>& right, const std::array<float, 3>& up,
                std::vector<std::pair<std::size_t, Transform>>& out) const;
 
+    // Moves the effects started at `from` to start at `to` (a lot that was moved).
+    void move(const std::array<float, 3>& from, const std::array<float, 3>& to);
+
     bool empty() const { return parts_.empty(); }
 
 private:
@@ -44,6 +47,7 @@ private:
         // Added to `at` in a frame turned to the camera (towards it, its right, its up), for a part of an
         // effect inside the bundle that faces the camera.
         std::array<float, 3> facing{};
+        std::array<float, 3> anchor{};  // where its effect starts
     };
     std::vector<effects::ParticleBlock> blocks_;
     std::vector<Part> parts_;

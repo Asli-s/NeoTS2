@@ -201,10 +201,27 @@ struct JournalEntry {
     fs::path target;
 };
 
+// The save folder's LotCatalog, where a save may only delete a package (a placed catalog lot's files).
+fs::path lotCatalogOf(const fs::path& neighborhoods) {
+    return neighborhoods.parent_path() / "LotCatalog";
+}
+
+bool inLotCatalog(const fs::path& target, const fs::path& neighborhoods) {
+    const fs::path catalog = lotCatalogOf(neighborhoods);
+    return paths::isWithin(target.parent_path(), catalog) && paths::isWithin(catalog, target.parent_path());
+}
+
 std::string journalText(const fs::path& neighborhoods, const std::vector<JournalEntry>& entries) {
     std::string text(kJournalFirstLine);
     text += '\n';
     for (const JournalEntry& entry : entries) {
+        if (entry.kind == SaveTarget::Delete && inLotCatalog(entry.target, neighborhoods)) {
+            const std::u8string name = entry.target.filename().generic_u8string();
+            text += "delete-catalog ";
+            text.append(reinterpret_cast<const char*>(name.data()), name.size());
+            text += '\n';
+            continue;
+        }
         const std::u8string relative = entry.target.lexically_relative(neighborhoods).generic_u8string();
         text += entry.kind == SaveTarget::Replace ? "replace " : entry.kind == SaveTarget::Create ? "create " : "delete ";
         text.append(reinterpret_cast<const char*>(relative.data()), relative.size());
@@ -259,7 +276,12 @@ JournalState readJournal(const fs::path& journal, const fs::path& neighborhoods,
     for (auto line = lines.begin(); line != endLine; ++line) {
         JournalEntry entry;
         std::string rest;
-        if (line->starts_with("replace ")) {
+        bool catalog = false;
+        if (line->starts_with("delete-catalog ")) {
+            entry.kind = SaveTarget::Delete;
+            catalog = true;
+            rest = line->substr(15);
+        } else if (line->starts_with("replace ")) {
             rest = line->substr(8);
         } else if (line->starts_with("create ")) {
             entry.kind = SaveTarget::Create;
@@ -279,8 +301,13 @@ JournalState readJournal(const fs::path& journal, const fs::path& neighborhoods,
                 return JournalState::Broken;
             }
         }
-        entry.target = neighborhoods / relative;
-        if (!nameIsPackage(entry.target) || !paths::isWithin(entry.target.parent_path(), neighborhoods)) {
+        // A LotCatalog package is named alone, as that folder has no folders of its own.
+        if (catalog && std::distance(relative.begin(), relative.end()) != 1) {
+            return JournalState::Broken;
+        }
+        const fs::path root = catalog ? lotCatalogOf(neighborhoods) : neighborhoods;
+        entry.target = root / relative;
+        if (!nameIsPackage(entry.target) || !paths::isWithin(entry.target.parent_path(), root)) {
             return JournalState::Broken;
         }
         entries.push_back(std::move(entry));
@@ -421,6 +448,9 @@ SaveRecovery recoverInterruptedSave(const paths::SaveFolderLock& lock) {
         syncFolder(journal.parent_path());
     }
     out.cleaned += removeLeftovers(neighborhoods);
+    if (fs::is_directory(lotCatalogOf(neighborhoods), error)) {
+        out.cleaned += removeLeftovers(lotCatalogOf(neighborhoods));
+    }
     if (out.cleaned > 0) {
         diag::info("save recovery: removed " + std::to_string(out.cleaned) + " leftover save work files");
     }
@@ -456,8 +486,9 @@ fs::path SaveWriter::checkedTarget(const fs::path& target, SaveTarget kind) cons
     if (named.empty() || !nameIsPackage(named) || paths::isWorkName(named.filename())) {
         throw SaveError("not a package a save can write: " + shown);
     }
-    if (!fs::is_directory(neighborhoods_, error) || !fs::is_directory(named.parent_path(), error) ||
-        !paths::isWithin(named.parent_path(), neighborhoods_)) {
+    const bool catalog = kind == SaveTarget::Delete && fs::is_directory(named.parent_path(), error) && inLotCatalog(named, neighborhoods_);
+    if (!catalog && (!fs::is_directory(neighborhoods_, error) || !fs::is_directory(named.parent_path(), error) ||
+                     !paths::isWithin(named.parent_path(), neighborhoods_))) {
         throw SaveError(shown + " is not inside the save folder's Neighborhoods");
     }
     if (kind != SaveTarget::Create) {

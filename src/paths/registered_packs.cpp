@@ -219,6 +219,27 @@ std::vector<RegisteredPack> readPackRecords(const RegistryText& text, const Regi
     return packs;
 }
 
+std::optional<std::uint32_t> readLanguageRecord(const RegistryText& text, const RegistryNumber& number) {
+    std::string program = "Sims2.exe";
+    const auto gameKey = text(std::string(kAppPaths) + program, "Game Registry");
+    const auto list = gameKey ? text(*gameKey, "EPsInstalled") : std::nullopt;
+    std::size_t start = 0;
+    for (std::size_t n = 0; list && n < kMaxPacks && start <= list->size(); ++n) {
+        const std::size_t comma = std::min(list->find(',', start), list->size());
+        const std::string exe = list->substr(start, comma - start);
+        start = comma + 1;
+        if (exe.empty() || exe.find_first_of("\\/") != std::string::npos) {
+            continue;
+        }
+        const auto installed = number(kAppPaths + exe, "Installed");
+        if (installed && *installed != 0) {
+            program = exe;
+        }
+    }
+    const auto key = text(std::string(kAppPaths) + program, "Game Registry");
+    return key ? number(*key + "\\1.0", "Language") : std::nullopt;
+}
+
 std::vector<RegisteredPack> wineRegisteredPacks(std::string_view systemReg, const fs::path& prefix) {
     const WineRegistry registry(systemReg);
     const auto text = [&](const std::string& key, const char* name) -> std::optional<std::string> {

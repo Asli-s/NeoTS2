@@ -183,7 +183,7 @@ std::vector<CatalogFence> loadFenceSets(const std::vector<std::vector<std::files
                                        : tables.end();
                     if (s != tables.end()) {
                         const auto table = str::parse(package.read(*s->second));
-                        const auto texts = table.forLanguage(1);
+                        const auto texts = table.inLanguage(str::textLanguage());
                         if (!texts.empty()) {
                             wall.name = texts[0]->value;
                         }

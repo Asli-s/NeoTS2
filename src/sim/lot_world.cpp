@@ -472,7 +472,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
                                                                : std::string("an untyped object"))});
             // The game loads an object of a type it doesn't know and deletes it as the lot loads, and its
             // id is free again only after the lot's load scripts, so objects they make don't take it.
-            // A Placeholder holds the id here until the first tick ends.
+            // A deleted Placeholder holds the id here until the load scripts have run.
             const auto id = static_cast<std::int16_t>(saved.id);
             if (const ObjectType* placeholder = code.objectType(kPlaceholderGuid);
                 placeholder && !world.findIncludingRemoved(id)) {
@@ -601,6 +601,40 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         }
     }
     return report;
+}
+
+namespace {
+
+// The person data a Sim takes from its neighbor as it loads, by index.
+constexpr std::array<std::uint8_t, 169> kNeighborPersonData = {
+    2,   3,   4,   5,   6,   7,   70,  9,   10,  11,  12,  13,  14,  15,  16,  17,  18,  58,  60,  61,
+    56,  57,  63,  65,  67,  68,  69,  74,  81,  82,  83,  84,  85,  86,  87,  88,  89,  90,  91,  93,
+    94,  95,  96,  97,  98,  99,  101, 100, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117,
+    118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137,
+    138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 155, 156, 159, 46,
+    47,  48,  49,  50,  51,  22,  23,  165, 162, 160, 161, 167, 168, 169, 92,  170, 171, 172, 173, 174,
+    175, 176, 177, 178, 180, 181, 182, 183, 184, 185, 186, 188, 192, 195, 196, 197, 198, 199, 20,  200,
+    201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220,
+    221, 222, 223, 224, 225, 226, 227, 228, 230};
+
+} // namespace
+
+void linkSimsToNeighbors(World& world) {
+    constexpr std::size_t kNeighborIdPersonData = 0x1F;
+    for (SimObject* sim = world.nextAfter(0, [](const SimObject& o) { return o.isPerson(); }); sim != nullptr;
+         sim = world.nextAfter(sim->id, [](const SimObject& o) { return o.isPerson(); })) {
+        const std::int16_t id = world.neighborIdWithGuid(sim->definition.guid());
+        const std::vector<std::int16_t>* data = id != 0 ? world.livePersonData(id) : nullptr;
+        if (data == nullptr) {
+            continue;
+        }
+        sim->personData[kNeighborIdPersonData] = id;
+        for (const std::uint8_t index : kNeighborPersonData) {
+            if (index < data->size()) {
+                sim->personData[index] = (*data)[index];
+            }
+        }
+    }
 }
 
 namespace {

@@ -12,6 +12,10 @@
 
 namespace ts2::content {
 
+// Adds `picture` to the thumbnail cache `file` under `key` as the game files the pictures it draws (a
+// JPEG with its alpha), replacing any there. False when the file is missing or can't be written.
+bool storeThumbnail(const std::filesystem::path& file, const dbpf::ResourceKey& key, const tga::Pixels& picture);
+
 // The object pictures the game draws itself (for objects whose package has no catalog picture) and
 // caches in the user folder (Thumbnails/ObjectThumbnails.package). A picture is filed under the
 // object's group (high instance) and a CRC of the group and the object's model name (low instance).

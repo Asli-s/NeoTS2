@@ -64,8 +64,15 @@ Image resized(const Image& image, std::uint32_t width, std::uint32_t height) {
 // The highlights' materials (Materials.package NHoodTerrainHighlightMaterial): their texture, drawn at
 // 0.4 of its alpha, lit as the ground is.
 constexpr float kHighlightAlpha = 0.40f;
-// The highlight lies this far over the ground it copies.
-constexpr float kHighlightLift = 1.5f;
+// A lot with an imposter is highlighted by a copy of its imposter's ground, this far over it. A lot
+// without one is highlighted by a copy of the neighborhood's ground over its tiles, kGroundHighlightLift
+// over it.
+constexpr float kImposterHighlightLift = 1.5f;
+constexpr float kGroundHighlightLift = 0.8f;
+// A lot without an imposter yet (an empty lot never entered) shows its tiles highlighted in its place
+// (DefaultResidentialLotImposterMaterial or DefaultCommunityLotImposterMaterial), at 0.5 of the
+// texture's alpha and lying on the ground.
+constexpr float kPlaceholderAlpha = 0.5f;
 
 // The highlight material for a lot type, by lot info type: 1 community, 2 dorm, any other residential.
 int highlightMaterial(SceneBuilder& builder, std::map<std::uint8_t, int>& made, std::uint8_t type) {
@@ -92,24 +99,50 @@ int highlightMaterial(SceneBuilder& builder, std::map<std::uint8_t, int>& made, 
     return index;
 }
 
-// A lot's highlight, as the game makes it: a copy of the ground's mesh over the lot's tiles, lifted
-// a little, with the texture stretched once over the whole lot. -1 when the lot lies off the terrain.
-int addLotHighlight(SceneBuilder& builder, const nhood::Terrain& t, const std::vector<float>& normals, const LotFootprint& lot, int material) {
-    if (material < 0) {
-        return -1;
+// The material of the highlight a lot without an imposter shows: community for lot info type 1,
+// residential for any other.
+int placeholderMaterial(SceneBuilder& builder, std::map<std::uint8_t, int>& made, std::uint8_t type) {
+    const std::uint8_t kind = type == 1 ? 1 : 0;
+    if (const auto known = made.find(kind); known != made.end()) {
+        return known->second;
     }
-    const auto x0 = static_cast<std::int64_t>(std::lround(lot.x0 / kTile)), y0 = static_cast<std::int64_t>(std::lround(lot.y0 / kTile));
-    const auto x1 = static_cast<std::int64_t>(std::lround(lot.x1 / kTile)), y1 = static_cast<std::int64_t>(std::lround(lot.y1 / kTile));
-    if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 || x1 >= t.columns || y1 >= t.rows) {
-        return -1;
+    const char* texture = kind == 1 ? "lothighlight-community" : "lothighlight-residential";
+    int index = -1;
+    if (auto image = builder.assets().texture(texture)) {
+        auto& scene = builder.scene();
+        Material m;
+        m.name = texture;
+        m.color = {1, 1, 1, kPlaceholderAlpha};
+        m.image = static_cast<int>(scene.images.size());
+        m.alpha = AlphaMode::Blend;
+        // It lies on the ground it copies, so it is nudged over it.
+        m.overSurface = true;
+        scene.images.push_back(std::move(*image));
+        index = static_cast<int>(scene.materials.size());
+        scene.materials.push_back(std::move(m));
+    } else {
+        builder.assets().warnings.push_back(std::string("lot highlight texture missing: ") + texture);
+    }
+    made[kind] = index;
+    return index;
+}
+
+// A lot's highlight over ground of `columns` by `rows` corners (see lotHighlightMesh). None when the
+// lot lies off it.
+std::optional<Primitive> lotHighlight(std::uint32_t columns, std::uint32_t rows, const std::vector<float>& heights, const std::vector<float>& normals,
+                                      const LotFootprint& lot, int material, float lift) {
+    const auto [x0, y0, x1, y1] = lot.highlightTiles;
+    if (x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 || x1 >= columns || y1 >= rows ||
+        heights.size() < static_cast<std::size_t>(columns) * rows || normals.size() < heights.size() * 3) {
+        return std::nullopt;
     }
     Primitive p;
     p.material = material;
     const auto across = static_cast<std::uint32_t>(x1 - x0 + 1);
     for (std::int64_t y = y0; y <= y1; ++y) {
         for (std::int64_t x = x0; x <= x1; ++x) {
-            const std::size_t corner = static_cast<std::size_t>(y) * t.columns + static_cast<std::size_t>(x);
-            p.positions.insert(p.positions.end(), {static_cast<float>(x) * kTile, static_cast<float>(y) * kTile, t.heights[corner] + kHighlightLift});
+            const std::size_t corner = static_cast<std::size_t>(y) * columns + static_cast<std::size_t>(x);
+            p.positions.insert(p.positions.end(), {static_cast<float>(x) * kTile, static_cast<float>(y) * kTile, heights[corner] + lift});
             p.normals.insert(p.normals.end(), {normals[corner * 3], normals[corner * 3 + 1], normals[corner * 3 + 2]});
             p.uvs.insert(p.uvs.end(), {static_cast<float>(x - x0) / static_cast<float>(x1 - x0), static_cast<float>(y - y0) / static_cast<float>(y1 - y0)});
         }
@@ -121,8 +154,61 @@ int addLotHighlight(SceneBuilder& builder, const nhood::Terrain& t, const std::v
             p.indices.insert(p.indices.end(), {a, b, e, a, e, d});
         }
     }
+    return p;
+}
+
+// A copy of the ground of lot `lot`'s imposter, kImposterHighlightLift over it, its texture laid as the
+// imposter's ground texture is. None when the imposter has no ground.
+std::optional<Primitive> imposterHighlight(const PaintedTerrain& terrain, std::uint32_t lot, int material) {
+    Primitive p;
+    p.material = material;
+    for (const auto& part : terrain.imposters) {
+        if (part.lot != lot || part.kind != PaintedTerrain::ImposterPart::Kind::Terrain) {
+            continue;
+        }
+        const auto first = static_cast<std::uint32_t>(p.positions.size() / 3);
+        const std::size_t count = part.vertices.size() / 7;
+        for (std::size_t v = 0; v < count; ++v) {
+            const float* at = &part.vertices[v * 7];
+            p.positions.insert(p.positions.end(), {at[0], at[1], at[2] + kImposterHighlightLift});
+            p.normals.insert(p.normals.end(), {0, 0, 1});
+            p.uvs.insert(p.uvs.end(), {at[3], at[4]});
+        }
+        for (const std::uint32_t i : part.indices) {
+            if (i >= count) {
+                return std::nullopt;
+            }
+            p.indices.push_back(first + i);
+        }
+    }
+    if (p.indices.empty()) {
+        return std::nullopt;
+    }
+    return p;
+}
+
+// A lot's highlight: over its imposter's ground when it has one, else over the neighborhood's ground
+// at `groundLift`.
+std::optional<Primitive> lotHighlight(const PaintedTerrain& ground, const LotFootprint& lot, int material, float groundLift) {
+    if (lot.hasImposter) {
+        if (auto p = imposterHighlight(ground, lot.id, material)) {
+            return p;
+        }
+    }
+    return lotHighlight(ground.columns, ground.rows, ground.heights, ground.normals, lot, material, groundLift);
+}
+
+// Adds a lot's highlight (see lotHighlightMesh) and returns its instance, -1 when there is none.
+int addLotHighlight(SceneBuilder& builder, const PaintedTerrain& ground, const LotFootprint& lot, int material, float groundLift) {
+    if (material < 0) {
+        return -1;
+    }
+    auto p = lotHighlight(ground, lot, material, groundLift);
+    if (!p) {
+        return -1;
+    }
     Surfaces surfaces;
-    surfaces.emplace(material, std::move(p));
+    surfaces.emplace(material, std::move(*p));
     const int mesh = builder.addMesh("lot highlight", std::move(surfaces));
     Instance* placed = builder.place(mesh, "lot highlight", Transform{});
     if (placed == nullptr) {
@@ -130,6 +216,56 @@ int addLotHighlight(SceneBuilder& builder, const nhood::Terrain& t, const std::v
     }
     placed->litOutdoors = true;
     return static_cast<int>(builder.scene().instances.size() - 1);
+}
+
+// The tiles under roads, which the paints keep their distance from: 1 under a road, row by row.
+std::vector<std::uint8_t> roadTilesOf(const nhood::Terrain& t, const std::vector<nhood::RoadTile>& roads) {
+    const std::uint32_t tilesX = t.columns - 1, tilesY = t.rows - 1;
+    std::vector<std::uint8_t> tiles(static_cast<std::size_t>(tilesX) * tilesY, 0);
+    for (const auto& road : roads) {
+        const auto x = static_cast<std::int64_t>(std::lround(road.bounds[0] / kTile));
+        const auto y = static_cast<std::int64_t>(std::lround(road.bounds[1] / kTile));
+        if (x >= 0 && y >= 0 && x < tilesX && y < tilesY) {
+            tiles[static_cast<std::size_t>(y) * tilesX + static_cast<std::size_t>(x)] = 1;
+        }
+    }
+    return tiles;
+}
+
+// One alpha map per paint layer, `alphaSize` square, each vertex's weight for its paints.
+std::vector<std::uint8_t> alphaMaps(const nhood::Terrain& t, const TerrainPaints& painted, const std::map<std::uint8_t, std::size_t>& layerOf,
+                                    std::uint32_t alphaSize) {
+    const std::size_t mapBytes = static_cast<std::size_t>(alphaSize) * alphaSize;
+    std::vector<std::uint8_t> alphas(layerOf.size() * mapBytes, 0);
+    for (std::uint32_t y = 0; y < t.rows; ++y) {
+        for (std::uint32_t x = 0; x < t.columns; ++x) {
+            const auto& v = painted.vertices[static_cast<std::size_t>(y) * t.columns + x];
+            for (int i = 0; i < 3 && v.id[i] != 0; ++i) {
+                const auto layer = layerOf.find(v.id[i]);
+                if (layer != layerOf.end()) {
+                    alphas[layer->second * mapBytes + static_cast<std::size_t>(y) * alphaSize + x] = static_cast<std::uint8_t>(v.weight[i]);
+                }
+            }
+        }
+    }
+    return alphas;
+}
+
+// The tiles the water sheet covers: those with a corner under the sea level, row by row.
+std::vector<std::uint8_t> waterTilesOf(const nhood::Terrain& t) {
+    std::vector<std::uint8_t> tiles(static_cast<std::size_t>(t.columns - 1) * (t.rows - 1), 0);
+    for (std::uint32_t y = 0; y + 1 < t.rows; ++y) {
+        for (std::uint32_t x = 0; x + 1 < t.columns; ++x) {
+            bool wet = false;
+            for (std::uint32_t dy = 0; dy < 2; ++dy) {
+                for (std::uint32_t dx = 0; dx < 2; ++dx) {
+                    wet = wet || t.heights[static_cast<std::size_t>(y + dy) * t.columns + x + dx] < t.seaLevel;
+                }
+            }
+            tiles[static_cast<std::size_t>(y) * (t.columns - 1) + x] = wet ? 1 : 0;
+        }
+    }
+    return tiles;
 }
 
 } // namespace
@@ -152,12 +288,13 @@ std::array<std::int64_t, 4> effectTiles(const nhood::LotDescription& lot) {
     return rect;
 }
 
-NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesystem::path& neighborhood,
+NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesystem::path& hoodPackage,
                                        const nhood::PaintRules& rules, const NeighborhoodLight& light,
                                        const std::map<std::string, std::string>& roadTextures, float imposterZOffset,
                                        const std::map<std::uint32_t, content::NeighborhoodObjectType>& objectTypes,
                                        std::optional<std::uint32_t> variantSeed, const std::filesystem::path& highImposters) {
-    dbpf::Package package{content::neighborhoodPackage(neighborhood)};
+    dbpf::Package package{hoodPackage};
+    const std::filesystem::path neighborhood = hoodPackage.parent_path();
     std::optional<nhood::Terrain> terrain;
     std::optional<nhood::SavedCamera> camera;
     nhood::Objects objects;
@@ -193,19 +330,8 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     stats.terrainType = t.type;
     stats.camera = camera;
 
-    // The tiles under roads, which the paints keep their distance from.
-    const std::uint32_t tilesX = t.columns - 1, tilesY = t.rows - 1;
-    std::vector<std::uint8_t> roadTiles(static_cast<std::size_t>(tilesX) * tilesY, 0);
-    for (const auto& road : objects.roads) {
-        const auto x = static_cast<std::int64_t>(std::lround(road.bounds[0] / kTile));
-        const auto y = static_cast<std::int64_t>(std::lround(road.bounds[1] / kTile));
-        if (x >= 0 && y >= 0 && x < tilesX && y < tilesY) {
-            roadTiles[static_cast<std::size_t>(y) * tilesX + static_cast<std::size_t>(x)] = 1;
-        }
-    }
-
     // The paints, then one alpha map per paint the terrain uses.
-    const auto painted = paintTerrain(t, rules, kTile, roadTiles);
+    const auto painted = paintTerrain(t, rules, kTile, roadTilesOf(t, objects.roads));
     PaintedTerrain out;
     out.columns = t.columns;
     out.rows = t.rows;
@@ -223,18 +349,9 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     std::size_t layer = 0;
     for (auto& [id, index] : layerOf) {
         index = layer++;
+        out.paintIds.push_back(id);
     }
-    const std::size_t mapBytes = static_cast<std::size_t>(out.alphaSize) * out.alphaSize;
-    out.alphas.assign(layerOf.size() * mapBytes, 0);
-    for (std::uint32_t y = 0; y < t.rows; ++y) {
-        for (std::uint32_t x = 0; x < t.columns; ++x) {
-            const auto& v = painted.vertices[static_cast<std::size_t>(y) * t.columns + x];
-            for (int i = 0; i < 3 && v.id[i] != 0; ++i) {
-                out.alphas[layerOf[v.id[i]] * mapBytes + static_cast<std::size_t>(y) * out.alphaSize + x] =
-                    static_cast<std::uint8_t>(v.weight[i]);
-            }
-        }
-    }
+    out.alphas = alphaMaps(t, painted, layerOf, out.alphaSize);
 
     // The paint textures: a paint with two or more variants names them "<texture>-NN".
     std::vector<std::vector<std::uint8_t>> variantTextures(layerOf.size());
@@ -291,18 +408,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
 
     // The water: a tile gets the water sheet when a corner of it is under the water level.
     out.waterLevel = t.seaLevel;
-    out.waterTiles.assign(static_cast<std::size_t>(t.columns - 1) * (t.rows - 1), 0);
-    for (std::uint32_t y = 0; y + 1 < t.rows; ++y) {
-        for (std::uint32_t x = 0; x + 1 < t.columns; ++x) {
-            bool wet = false;
-            for (std::uint32_t dy = 0; dy < 2; ++dy) {
-                for (std::uint32_t dx = 0; dx < 2; ++dx) {
-                    wet = wet || t.heights[static_cast<std::size_t>(y + dy) * t.columns + x + dx] < t.seaLevel;
-                }
-            }
-            out.waterTiles[static_cast<std::size_t>(y) * (t.columns - 1) + x] = wet ? 1 : 0;
-        }
-    }
+    out.waterTiles = waterTilesOf(t);
     auto& assets = builder.assets();
     if (auto ripples = assets.texture("neighborhood-water-1")) {
         out.ripples = std::move(*ripples);
@@ -344,7 +450,8 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     stats.lots = lots.size();
     std::vector<ImposterObject> imposterObjects;
     std::vector<std::uint32_t> imposterObjectLots;  // each object's lot
-    std::map<std::uint8_t, int> highlightMaterials;
+    std::map<std::uint8_t, int> highlightMaterials, placeholderMaterials;
+    std::vector<std::uint8_t> lotTypes;  // each footprint's lot type
     for (const auto& lot : lots) {
         // The tiles it covers: its width along x unless placed a quarter turn from how it was built.
         const bool turned = ((static_cast<unsigned>(lot.facing) - lot.ownFacing) & 1) != 0;
@@ -364,10 +471,10 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
             stats.lotFootprints.back().beachSide = lot.ownFacing;
         }
         const auto rect = effectTiles(lot);
+        stats.lotFootprints.back().highlightTiles = rect;
         stats.lotFootprints.back().effectAnchor = {static_cast<float>(rect[0] + rect[2]) * kTile / 2,
                                                    static_cast<float>(rect[1] + rect[3]) * kTile / 2, lot.elevation + kEffectAboveLot};
-        stats.lotFootprints.back().highlight =
-            addLotHighlight(builder, t, painted.normals, stats.lotFootprints.back(), highlightMaterial(builder, highlightMaterials, lot.type));
+        lotTypes.push_back(lot.type);
         constexpr std::uint8_t kApartmentLot = 9;
         if (lot.type == kApartmentLot) {
             stats.lotFootprints.back().building = lot.building;
@@ -403,10 +510,19 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                     stats.lotFootprints.back().top = top;
                     stats.lotFootprints.back().effectAnchor[2] = top + kEffectAboveLot;
                 }
+            } else {
+                stats.lotFootprints.back().placeholder =
+                    addLotHighlight(builder, out, stats.lotFootprints.back(), placeholderMaterial(builder, placeholderMaterials, lot.type), 0);
             }
         } catch (const std::exception& ex) {
             assets.warnings.push_back(file.filename().string() + ": " + ex.what());
         }
+    }
+    // Each lot's highlight, hidden until the mouse is over it. It follows the lot's imposter, so it is
+    // made once every imposter is in.
+    for (std::size_t i = 0; i < stats.lotFootprints.size() && i < lotTypes.size(); ++i) {
+        auto& footprint = stats.lotFootprints[i];
+        footprint.highlight = addLotHighlight(builder, out, footprint, highlightMaterial(builder, highlightMaterials, lotTypes[i]), kGroundHighlightLift);
     }
     builder.scene().terrain = std::move(out);
 
@@ -487,6 +603,62 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     }
 
     return stats;
+}
+
+TerrainPaints neighborhoodPaints(const nhood::Terrain& terrain, const std::vector<nhood::RoadTile>& roads, const nhood::PaintRules& rules) {
+    if (terrain.columns < 2 || terrain.rows < 2 || terrain.heights.size() != static_cast<std::size_t>(terrain.columns) * terrain.rows) {
+        return {};
+    }
+    return paintTerrain(terrain, rules, kTile, roadTilesOf(terrain, roads));
+}
+
+std::optional<GroundRepaint> repaintGround(const PaintedTerrain& built, const nhood::Terrain& t, const std::vector<nhood::RoadTile>& roads,
+                                           const nhood::PaintRules& rules, const NeighborhoodLight& light) {
+    if (t.columns != built.columns || t.rows != built.rows || t.columns < 2 || t.rows < 2 ||
+        t.heights.size() != static_cast<std::size_t>(t.columns) * t.rows || built.alphaSize == 0) {
+        return std::nullopt;
+    }
+    const auto painted = paintTerrain(t, rules, kTile, roadTilesOf(t, roads));
+    // The layers keep their places, as the paint textures and the variant grid are kept.
+    std::map<std::uint8_t, std::size_t> layerOf;
+    for (std::size_t i = 0; i < built.paintIds.size(); ++i) {
+        layerOf.emplace(built.paintIds[i], i);
+    }
+    for (const auto& v : painted.vertices) {
+        for (int i = 0; i < 3 && v.id[i] != 0; ++i) {
+            if (!layerOf.contains(v.id[i])) {
+                return std::nullopt;
+            }
+        }
+    }
+    std::map<std::uint32_t, std::uint32_t> textureOf;  // by piece
+    for (const auto& quad : built.roads) {
+        textureOf.emplace(quad.piece, quad.texture);
+    }
+    GroundRepaint out;
+    for (const auto& road : roads) {
+        const auto texture = textureOf.find(road.piece);
+        if (texture == textureOf.end()) {
+            return std::nullopt;
+        }
+        out.roads.push_back({road.corners, texture->second, road.piece});
+    }
+    out.heights = t.heights;
+    out.normals = painted.normals;
+    out.alphas = alphaMaps(t, painted, layerOf, built.alphaSize);
+    out.lightMap = neighborhoodLightMap(t.columns, t.rows, t.heights, painted.normals, kTile, light);
+    out.waterTiles = waterTilesOf(t);
+    return out;
+}
+
+Mesh lotHighlightMesh(const PaintedTerrain& ground, const LotFootprint& lot, int material, bool placeholder) {
+    Mesh mesh;
+    mesh.name = "lot highlight";
+    if (auto p = placeholder ? lotHighlight(ground.columns, ground.rows, ground.heights, ground.normals, lot, material, 0)
+                             : lotHighlight(ground, lot, material, kGroundHighlightLift)) {
+        mesh.primitives.push_back(std::move(*p));
+    }
+    return mesh;
 }
 
 } // namespace ts2::scene

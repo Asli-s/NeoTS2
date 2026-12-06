@@ -454,7 +454,17 @@ std::optional<std::int32_t> BuyHand::sell(LotLife& lot) {
         return std::nullopt;
     }
     changedLot_ = true;
-    if (from_ && to) {
+    if (takingOut_ && !dropOnCancel_) {
+        // An inventory item sold before it was put down leaves the inventory too, and undo puts it
+        // back in the inventory, as in the game.
+        if (takenOut_) {
+            takenOut_(carried_, owner_, false, true);
+        }
+        Change change{Change::Kind::TakeOutSale, carried_};
+        change.money = *sold;
+        change.owner = owner_;
+        record(change);
+    } else if (from_ && to) {
         record({Change::Kind::Sale, carried_, *from_, *to, *sold});
     }
     release(lot);
@@ -587,6 +597,19 @@ bool BuyHand::undo(LotLife& lot) {
             lot.handPut(change.object, change.from);
         }
         break;
+    case Change::Kind::TakeOutSale:
+        // The money goes back and the item is in the inventory again, its object out of the world.
+        done = lot.handRestore(change.object, -change.money);
+        if (done) {
+            lot.handLeave(change.object, true);
+            if (const auto at = lot.handSpotOf(change.object)) {
+                lot.handMove(change.object, LotLife::HandSpot{-1, -1, at->storey, at->facing});
+            }
+            if (takenOut_) {
+                takenOut_(change.object, change.owner, false, false);
+            }
+        }
+        break;
     case Change::Kind::Purchase:
         deleteOffTiles(lot, change.object);
         done = lot.handKeep(change.object, change.money);
@@ -661,6 +684,12 @@ bool BuyHand::redo(LotLife& lot) {
         lot.handMove(change.object, change.to);
         deleteOffTiles(lot, change.object);
         done = lot.handSell(change.object).has_value();
+        break;
+    case Change::Kind::TakeOutSale:
+        done = lot.handSell(change.object).has_value();
+        if (done && takenOut_) {
+            takenOut_(change.object, change.owner, false, true);
+        }
         break;
     case Change::Kind::Purchase:
         done = lot.handRestore(change.object, -change.money);

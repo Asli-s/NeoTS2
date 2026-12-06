@@ -36,6 +36,15 @@ void PopupFade::show(bool show) {
     }
 }
 
+void PopupFade::jump() {
+    if (screen_ == nullptr || window_ < 0) {
+        return;
+    }
+    opacity_ = shown_ ? 1.0f : 0.0f;
+    screen_->setOpacity(window_, opacity_);
+    screen_->setVisible(window_, shown_);
+}
+
 void PopupFade::tick() {
     if (screen_ == nullptr || window_ < 0) {
         return;

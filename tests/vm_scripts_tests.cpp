@@ -787,6 +787,7 @@ void savedDataTablesAreRead() {
     };
     const auto saved = ts2::datatables::parse(record);
     CHECK(saved.version == 1 && saved.tables.size() == 1 && saved.tables[0].name == "BFFL" && saved.extraBytes == 0);
+    CHECK(ts2::datatables::write(saved) == record);
     bool threw = false;
     try {
         auto bad = record;

@@ -249,6 +249,104 @@ bool saveUserString(const std::filesystem::path& userFolder, std::string_view ke
     return savePropsFile(userFolder, "userProps.xml", [&](std::string& text) { return setUserString(text, key, value); });
 }
 
+namespace {
+
+constexpr std::string_view kSetElement = "AnyStringSet", kSetType = "0xad9a861e";
+
+bool plainName(std::string_view text) {
+    return !text.empty() && text.size() <= kMaxText &&
+           std::all_of(text.begin(), text.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; });
+}
+
+// Where a list's opening tag lies: from its '<' to past its '>'.
+std::optional<std::pair<std::size_t, std::size_t>> findSetTag(std::string_view xml, std::string_view key) {
+    const std::string open = "<" + std::string(kSetElement) + " key=\"" + std::string(key) + "\"";
+    const std::size_t at = xml.find(open);
+    if (at == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const std::size_t end = xml.find('>', at);
+    if (end == std::string_view::npos) {
+        return std::nullopt;
+    }
+    return std::pair{at, end + 1};
+}
+
+} // namespace
+
+std::vector<std::string> stringSet(std::string_view xml, std::string_view key) {
+    std::vector<std::string> names;
+    const auto tag = findSetTag(xml, key);
+    if (!tag || xml[tag->second - 2] == '/') {
+        return names;
+    }
+    const std::size_t close = xml.find("</" + std::string(kSetElement) + ">", tag->second);
+    if (close == std::string_view::npos) {
+        return names;
+    }
+    constexpr std::string_view kOpen = "<Element>", kClose = "</Element>";
+    for (std::size_t at = xml.find(kOpen, tag->second); at < close && names.size() < kMaxSettings; at = xml.find(kOpen, at)) {
+        const std::size_t start = at + kOpen.size();
+        const std::size_t end = xml.find(kClose, start);
+        if (end == std::string_view::npos || end > close || end - start > kMaxText) {
+            break;
+        }
+        names.emplace_back(xml.substr(start, end - start));
+        at = end;
+    }
+    return names;
+}
+
+bool addToStringSet(std::string& xml, std::string_view key, std::string_view name) {
+    if (!plainWord(key) || !plainName(name)) {
+        return false;
+    }
+    const std::string lineEnd = xml.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+    const std::string element = "    <Element>" + std::string(name) + "</Element>" + lineEnd;
+    const std::string setClose = "  </" + std::string(kSetElement) + ">";
+    const auto tag = findSetTag(xml, key);
+    if (!tag) {
+        const std::size_t close = xml.rfind(kClosingTag);
+        if (close == std::string::npos) {
+            return false;
+        }
+        xml.insert(close, "  <" + std::string(kSetElement) + " key=\"" + std::string(key) + "\" type=\"" + std::string(kSetType) + "\">" +
+                              lineEnd + element + setClose + lineEnd);
+        return true;
+    }
+    if (xml[tag->second - 2] == '/') {
+        // An empty list is written as one tag ending "/>".
+        xml.replace(tag->second - 2, 2, ">" + lineEnd + element + setClose);
+        return true;
+    }
+    const std::size_t close = xml.find("</" + std::string(kSetElement) + ">", tag->second);
+    if (close == std::string::npos) {
+        return false;
+    }
+    const std::size_t lineStart = xml.rfind('\n', close);
+    xml.insert(lineStart == std::string::npos || lineStart < tag->second ? close : lineStart + 1, element);
+    return true;
+}
+
+std::vector<std::string> readUserStringSet(const std::filesystem::path& userFolder, std::string_view key) {
+    const std::filesystem::path file = userFolder / "Config" / "userProps.xml";
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(file, error);
+    if (error || size > kMaxBytes) {
+        return {};
+    }
+    std::ifstream in(file, std::ios::binary);
+    std::string text(static_cast<std::size_t>(size), '\0');
+    if (!in.read(text.data(), static_cast<std::streamsize>(text.size()))) {
+        return {};
+    }
+    return stringSet(text, key);
+}
+
+bool saveToUserStringSet(const std::filesystem::path& userFolder, std::string_view key, std::string_view name) {
+    return savePropsFile(userFolder, "userProps.xml", [&](std::string& text) { return addToStringSet(text, key, name); });
+}
+
 bool saveNeoProps(const std::filesystem::path& userFolder, const std::map<std::string, std::pair<std::string, bool>>& settings) {
     return savePropsFile(userFolder, "neots2Props.xml", [&](std::string& text) { return setAll(text, settings); });
 }

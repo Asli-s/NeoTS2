@@ -109,6 +109,23 @@ std::uint32_t tableIdArg(lua_State* L) {
     return static_cast<std::uint32_t>(argInt(L, 2));
 }
 
+// Marks the tables of the object or neighbor a method is called on as changed, as the game marks
+// them each time a method finds the table it works on, or makes, sets or removes all.
+void markChanged(lua_State* L) {
+    const auto* self = selfInstance(L);
+    ScriptCall& c = call(L);
+    if (self == nullptr || c.world == nullptr) {
+        return;
+    }
+    if (self->neighbor) {
+        c.world->markNeighborDataTablesChanged(static_cast<std::int16_t>(self->id));
+        return;
+    }
+    if (SimObject* o = c.world->find(static_cast<std::int16_t>(self->id))) {
+        o->dataTablesChanged = true;
+    }
+}
+
 DataTable& existingTable(lua_State* L) {
     DataTables& tables = selfTables(L);
     const std::uint32_t id = tableIdArg(L);
@@ -149,6 +166,7 @@ int dataTableSet(lua_State* L, bool whole) {
     DataValue key = toDataValue(L, 3, true);
     DataValue value = toDataValue(L, 4, whole);
     existingTable(L).values[std::move(key)] = std::move(value);
+    markChanged(L);
     return 0;
 }
 
@@ -176,11 +194,16 @@ int dataTableNew(lua_State* L) {
         return scriptCheckError(L, "Unable to create a new data table with id %d--table already exists!",
                                 static_cast<int>(id));
     }
+    markChanged(L);
     return 0;
 }
 
 int dataTableRemove(lua_State* L) {
-    lua_pushboolean(L, selfTables(L).erase(tableIdArg(L)) != 0);
+    const bool removed = selfTables(L).erase(tableIdArg(L)) != 0;
+    if (removed) {
+        markChanged(L);
+    }
+    lua_pushboolean(L, removed);
     return 1;
 }
 
@@ -189,6 +212,7 @@ int dataTableClear(lua_State* L) {
     const auto it = tables.find(tableIdArg(L));
     if (it != tables.end()) {
         it->second.values.clear();
+        markChanged(L);
     }
     lua_pushboolean(L, it != tables.end());
     return 1;
@@ -201,6 +225,7 @@ int dataTableHas(lua_State* L) {
 
 int dataTableRemoveAll(lua_State* L) {
     selfTables(L).clear();
+    markChanged(L);
     return 0;
 }
 
@@ -237,6 +262,7 @@ int dataTableSetFromCopy(lua_State* L) {
         return scriptCheckError(L, "Unsupported type for data table copy");
     }
     existingTable(L).values = *copy.table;
+    markChanged(L);
     return 0;
 }
 
@@ -249,6 +275,7 @@ int dataTableSetValueAsInt(lua_State* L) { return dataTableSet(L, true); }
 int dataTableRemoveValue(lua_State* L) {
     const DataValue key = toDataValue(L, 3, true);
     existingTable(L).values.erase(key);
+    markChanged(L);
     return 0;
 }
 
@@ -268,6 +295,7 @@ int dataTableGetName(lua_State* L) {
 int dataTableSetName(lua_State* L) {
     const char* name = lua_tostring(L, 3);
     existingTable(L).name = name ? name : "";
+    markChanged(L);
     return 0;
 }
 

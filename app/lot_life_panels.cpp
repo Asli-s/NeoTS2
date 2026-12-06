@@ -589,6 +589,21 @@ std::vector<std::int16_t> LotLife::inventoryValues(std::int16_t sim, std::uint32
     return {};
 }
 
+bool LotLife::hasInventoryToken(std::int16_t sim, std::uint32_t guid) {
+    const auto* inventory = ownInventory(sim);
+    if (inventory == nullptr) {
+        return false;
+    }
+    for (const auto* list : {&inventory->singular, &inventory->counted}) {
+        for (const auto& token : *list) {
+            if (token->guid == guid && (token->flags & 0x04) == 0 && token->category == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 std::int16_t LotLife::familyFriends(std::int16_t sim) {
     constexpr std::size_t kFamily = 0x3D;
     const auto data = personData(sim);
@@ -696,6 +711,10 @@ std::vector<LotLife::Memory> LotLife::memories(std::int16_t sim) {
             m.subjectNeighbor = world.neighborIdWithGuid(m.subject);
             female = m.subjectNeighbor != 0 && world.neighborPersonValue(m.subjectNeighbor, ts2::sim::kGenderPersonData) == 1;
             m.subjectFullName = catalog(*subject, 0, false) + " " + catalog(*subject, 2, false);
+        } else if (subject != nullptr) {
+            // Some shipped Sims' objects aren't of the person type, as a stray Nervous Subject's in
+            // Strangetown isn't. When a neighbor has that GUID, its portrait still shows.
+            m.subjectNeighbor = world.neighborIdWithGuid(m.subject);
         }
         const std::string subjectName = subject ? catalog(*subject, 0, false) : "";
         m.name = putSubject(catalog(*type, 0, female), subjectName);
@@ -725,9 +744,21 @@ int LotLife::mood(std::int16_t sim) {
     return object ? ts2::sim::wholeMotive(*object, ts2::sim::motive::kMood) : 0;
 }
 
+namespace {
+// The image in a Sim's character file that pictures the Sim at its life stage, from its person data.
+template <typename PersonData> std::optional<std::uint32_t> portraitImageOf(const PersonData& personData) {
+    constexpr std::size_t kYoungAdultPersonData = 0xAF;
+    if (personData.size() <= ts2::sim::kLifeStagePersonData) {
+        return std::nullopt;
+    }
+    const bool youngAdult = personData.size() > kYoungAdultPersonData && personData[kYoungAdultPersonData] != 0;
+    return ts2::content::portraitImage(personData[ts2::sim::kLifeStagePersonData], youngAdult);
+}
+} // namespace
+
 std::optional<ts2::tga::Pixels> LotLife::portrait(std::int16_t sim) {
     const auto* object = sim_->world().find(sim);
-    const auto image = object ? ts2::content::portraitImage(object->personData[ts2::sim::kLifeStagePersonData]) : std::nullopt;
+    const auto image = object ? portraitImageOf(object->personData) : std::nullopt;
     const auto data = image ? sim_->simImage(sim, *image) : std::vector<std::uint8_t>{};
     return data.empty() ? std::nullopt : ts2::image::decode(data);
 }
@@ -737,13 +768,22 @@ std::int16_t LotLife::neighborId(std::int16_t sim) {
     return object ? sim_->world().neighborIdOf(*object) : 0;
 }
 
+// A Sim's portrait is the one for its life stage. A dead Sim's is the first portrait its character
+// file holds instead, whatever its life stage says, so a file left holding several (some shipped
+// ones do) shows the one the game shows. So is that of a Sim whose person data names no life stage,
+// as shipped Knut Futa's in Strangetown is.
 std::optional<LotLife::PortraitFile> LotLife::neighborPortrait(std::int16_t neighbor) {
+    constexpr std::size_t kDeadPersonData = 0x44;
+    // Portraits are images whose instance is a life stage's flag. Their silhouettes are the flag
+    // moved up 8 bits.
+    constexpr std::uint32_t kPortraitInstances = 0xFF;
     const auto* n = sim_->world().neighbor(neighbor);
-    if (n == nullptr || n->personData.size() <= ts2::sim::kLifeStagePersonData) {
+    if (n == nullptr || n->personData.size() <= std::max(ts2::sim::kLifeStagePersonData, kDeadPersonData)) {
         return std::nullopt;
     }
-    const auto image = ts2::content::portraitImage(n->personData[ts2::sim::kLifeStagePersonData]);
-    auto file = image ? sim_->characterFile(neighbor) : std::nullopt;
+    const bool dead = (n->personData[kDeadPersonData] & 1) != 0;
+    const auto image = portraitImageOf(n->personData);
+    auto file = sim_->characterFile(neighbor);
     if (!file) {
         return std::nullopt;
     }
@@ -751,20 +791,26 @@ std::optional<LotLife::PortraitFile> LotLife::neighborPortrait(std::int16_t neig
     const auto written = std::filesystem::last_write_time(*file, ec);
     const bool read = filePictures_.contains(*file);
     auto& known = filePictures_[*file];
-    if (!read || ec || known.first != written) {
-        known = {written, {}};
+    if (!read || ec || known.written != written) {
+        known = {written, {}, 0};
         try {
             const ts2::dbpf::Package package(*file);
             for (const auto& e : package.entries()) {
                 if (e.key.type == ts2::types::kImage) {
-                    known.second.insert(e.key.instance);
+                    known.images.insert(e.key.instance);
+                    if (known.firstPortrait == 0 && e.key.instance != 0 && (e.key.instance & ~kPortraitInstances) == 0) {
+                        known.firstPortrait = e.key.instance;
+                    }
                 }
             }
         } catch (const std::exception& ex) {
             ts2::diag::warnOnce(std::string("portraits: a character file that can't be read has none: ") + ex.what());
         }
     }
-    return known.second.contains(*image) ? std::optional<PortraitFile>(PortraitFile{std::move(*file), *image}) : std::nullopt;
+    if (dead || !image) {
+        return known.firstPortrait != 0 ? std::optional<PortraitFile>(PortraitFile{std::move(*file), known.firstPortrait}) : std::nullopt;
+    }
+    return known.images.contains(*image) ? std::optional<PortraitFile>(PortraitFile{std::move(*file), *image}) : std::nullopt;
 }
 
 std::optional<ts2::tga::Pixels> LotLife::npcPortrait(std::int16_t neighbor) {
@@ -776,7 +822,7 @@ std::optional<ts2::tga::Pixels> LotLife::npcPortrait(std::int16_t neighbor) {
         return known->second;
     }
     auto& portrait = npcPortraits_[neighbor];
-    const auto image = ts2::content::portraitImage(n->personData[ts2::sim::kLifeStagePersonData]);
+    const auto image = portraitImageOf(n->personData);
     const auto* type = sim_->code().objectType(n->guid);
     if (image && type != nullptr) {
         const ts2::scene::Assets::CharacterInUse inUse(assets_, type->group);
@@ -798,7 +844,7 @@ std::optional<ts2::tga::Pixels> LotLife::characterObjectPortrait(std::uint32_t g
     constexpr std::int16_t kLifeStages[] = {1, 2, 3, 16, 19, 51};
     int count = 0;
     for (const std::int16_t stage : kLifeStages) {
-        if (auto image = sim_->code().image(type->group, *ts2::content::portraitImage(stage), ts2::content::kMaxPortraitSide)) {
+        if (auto image = sim_->code().image(type->group, *ts2::content::portraitImage(stage, false), ts2::content::kMaxPortraitSide)) {
             portrait = std::move(image);
             ++count;
         }

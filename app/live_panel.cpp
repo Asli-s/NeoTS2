@@ -1,5 +1,6 @@
 #include "live_panel.hpp"
 
+#include <algorithm>
 #include <initializer_list>
 #include <utility>
 
@@ -21,6 +22,8 @@ constexpr std::uint32_t kEndCapClosed = 0xA94E97F2, kEndCapClosedSub = 0xA94E97E
 constexpr std::uint32_t kEndCapOpen = 0xA94E97E6, kEndCapOpenSub = 0xA94E97EC;
 constexpr std::uint32_t kWantsClosedOverlay = 0xA94E97F7, kWantsOpenOverlay = 0xA94E97F6, kWantsPopout = 0x2E9CAC56;
 constexpr std::uint32_t kWantsTile = 0xA94E97E5, kSubTile = 0xA94E97F5;
+// The glow over the wants as their frame grows, an alpha fade whose constants table is its parent's.
+constexpr std::uint32_t kWantsGlow = 0x0EB70B73, kConstantsTable = 0x8D9DF6D4;
 constexpr std::uint32_t kWantsHolder = 0xA94E97E7, kSubHolder = 0xA94E97EA;
 constexpr std::uint32_t kMoodClosed = 0x49064801, kMoodOpen = 0x49064802;
 constexpr std::uint32_t kButtonsClosed = 0xA94E97E8, kButtonsOpen = 0xA94E97F4;
@@ -76,9 +79,9 @@ void LivePanel::attach(ts2::ui::Screen& screen, int panel) {
     rewardsContent_ = screen.load(kScripts, kRewardsScript, 0, 0, screen.find(panel, kSubHolder));
     rewards_.attach(screen, rewardsContent_);
     job_.attach(screen, jobContent_);
+    majorPopup_.attach(screen, jobContent_);
     relationships_.attach(screen, relationshipsContent_);
     screen.setVisible(screen.find(panel, kAspirations), true);
-    screen.setVisible(screen.find(panel, kWantsPopout), false);
     wantsTileFade_.attach(screen, screen.find(panel, kWantsTile));
     frontCapOpenFade_.attach(screen, screen.find(panel, kFrontCapOpen));
     // Only family Sims are selectable so far.
@@ -116,6 +119,7 @@ bool LivePanel::clicked(int window) {
     auto toggle = [&](Sub sub) { sub_ = sub_ == sub ? Sub::None : sub; };
     if (screen_->parent(window) == screen_->find(panel_, kAspirations) || id == AspirationPopup::kButton || id == InfluencePopup::kButton) {
         wantsOpen_ = !wantsOpen_;
+        setGrow(tallWants_ ? Grow::Tall : Grow::Short);
     } else if (id == kNeedsButton) {
         toggle(Sub::Needs);
     } else if (id == kRelationshipsButton) {
@@ -145,6 +149,77 @@ void LivePanel::setAspiration(std::int16_t aspiration) {
     }
 }
 
+void LivePanel::setWants(const std::vector<WantsPanel::Want>& wants, const std::vector<WantsPanel::Want>& fears, std::size_t wantSlots,
+                         std::size_t fearSlots, const WantsPanel::Refill& refill) {
+    tallWants_ = wantSlots > 4;
+    const bool sameSim = refill.sim == growSim_;
+    growSim_ = refill.sim;
+    if (!sameSim || !wantsOpen_) {
+        setGrow(tallWants_ ? Grow::Tall : Grow::Short);
+        // Another Sim's frame shows at once, without the tile and front cap fading.
+        if (!sameSim) {
+            wantsTileFade_.jump();
+            frontCapOpenFade_.jump();
+        }
+    } else if (!tallWants_) {
+        setGrow(Grow::Short);
+    } else if (grow_ == Grow::Short) {
+        setGrow(playGlow(false) ? Grow::GlowIn : Grow::Tall);
+    }
+    if ((grow_ == Grow::GlowIn || grow_ == Grow::GlowOut) && glow_) {
+        auto& s = *screen_;
+        const int window = s.find(panel_, kWantsGlow);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - glowStarted_).count();
+        const auto state = glow_->at(static_cast<std::uint32_t>(std::clamp<long long>(ms, 0, UINT32_MAX)));
+        const int frame = grow_ == Grow::GlowOut ? glow_->frames() - 1 - state.frame : state.frame;
+        s.setImageColor(window, {1, 1, 1, static_cast<float>(glow_->alpha(frame)) / 255.0f});
+        if (state.done) {
+            if (grow_ == Grow::GlowIn) {
+                setGrow(playGlow(true) ? Grow::GlowOut : Grow::Tall);
+            } else {
+                setGrow(Grow::Tall);
+            }
+        }
+    }
+    // The wants keep the old layout while the glow fades in.
+    wants_.show(wants, fears, grow_ == Grow::GlowIn ? std::min<std::size_t>(wantSlots, 4) : wantSlots, fearSlots, refill);
+}
+
+void LivePanel::setGrow(Grow grow) {
+    if (grow == Grow::Short || grow == Grow::Tall) {
+        stopGlow();
+    }
+    const bool wasTall = grow_ == Grow::GlowOut || grow_ == Grow::Tall;
+    grow_ = grow;
+    if ((grow == Grow::GlowOut || grow == Grow::Tall) != wasTall) {
+        layout();
+    }
+}
+
+bool LivePanel::playGlow(bool reverse) {
+    auto& s = *screen_;
+    const int window = s.find(panel_, kWantsGlow);
+    if (window < 0) {
+        return false;
+    }
+    ts2::ui::AnimatedBitmap glow(s.childTexts(s.find(s.parent(window), kConstantsTable)), s.imageSize(window)[0], s.width(window));
+    if (glow.type() != ts2::ui::AnimatedBitmap::Type::AlphaFade || !glow.play(0)) {
+        return false;
+    }
+    glow_ = std::move(glow);
+    glowStarted_ = std::chrono::steady_clock::now();
+    s.setImageColor(window, {1, 1, 1, static_cast<float>(glow_->alpha(reverse ? glow_->frames() - 1 : 0)) / 255.0f});
+    s.setVisible(window, true);
+    return true;
+}
+
+void LivePanel::stopGlow() {
+    glow_.reset();
+    if (screen_ != nullptr) {
+        screen_->setVisible(screen_->find(panel_, kWantsGlow), false);
+    }
+}
+
 void LivePanel::layout() {
     auto& s = *screen_;
     auto show = [&](std::uint32_t id, bool visible) { s.setVisible(s.find(panel_, id), visible); };
@@ -158,12 +233,16 @@ void LivePanel::layout() {
     place(kWantsHolder, 333, 92);
     // Each holder is as big as what it holds.
     s.resize(s.find(panel_, kWantsHolder), s.width(wantsContent_), s.height(wantsContent_));
-    // The tile is the wants' background, from the closed front cap's place to the open one.
-    wantsTileFade_.show(wantsOpen_);
+    // The tile is the wants' background, from the closed front cap's place to the open one. With
+    // more than 4 want slots the taller popout background stands in for the tile and the open front cap.
+    const bool tall = wantsOpen_ && (grow_ == Grow::GlowOut || grow_ == Grow::Tall);
+    wantsTileFade_.show(wantsOpen_ && !tall);
     place(kWantsTile, kClosedFrontX, kFrameY);
     s.resize(s.find(panel_, kWantsTile), kOpenFrontX - kClosedFrontX, s.height(s.find(panel_, kWantsTile)));
+    show(kWantsPopout, tall);
+    place(kWantsPopout, kClosedFrontX, s.y(s.find(panel_, kWantsPopout)));
     show(kFrontCapClosed, !wantsOpen_);
-    frontCapOpenFade_.show(wantsOpen_);
+    frontCapOpenFade_.show(wantsOpen_ && !tall);
     moodPopup_.setWantsOpen(wantsOpen_);
     place(wantsOpen_ ? kFrontCapOpen : kFrontCapClosed, front, kFrameY);
     for (const auto [closed, open] : {std::pair{kButtonsClosed, kButtonsOpen}, std::pair{kMoodClosed, kMoodOpen}}) {

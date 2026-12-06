@@ -506,6 +506,19 @@ tga::Pixels unpremultiplied(tga::Pixels picture) {
     return picture;
 }
 
+tga::Pixels mirrored(tga::Pixels picture) {
+    if (!complete(picture)) {
+        return picture;
+    }
+    for (std::uint32_t y = 0; y < picture.height; ++y) {
+        auto* row = picture.rgba.data() + static_cast<std::size_t>(y) * picture.width * 4;
+        for (std::uint32_t l = 0, r = picture.width - 1; l < r; ++l, --r) {
+            std::swap_ranges(row + static_cast<std::size_t>(l) * 4, row + static_cast<std::size_t>(l) * 4 + 4, row + static_cast<std::size_t>(r) * 4);
+        }
+    }
+    return picture;
+}
+
 tga::Pixels fillShape(const tga::Pixels& shape, std::array<std::uint8_t, 3> colour) {
     if (!complete(shape)) {
         return shape;

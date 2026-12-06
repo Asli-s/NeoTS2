@@ -2,6 +2,7 @@
 
 #include "content/build_scripts.hpp"
 #include "content/catalog_sort.hpp"
+#include "content/college_marks.hpp"
 #include "content/ui_meters.hpp"
 #include "content/ui_queue.hpp"
 #include "content/ui_text.hpp"
@@ -126,14 +127,8 @@ int child(const ts2::ui::Screen& screen, int parent, std::uint32_t id) {
     return -1;
 }
 
-// Funds as the puck shows them: the Simoleon sign and thousands separators.
-std::string fundsText(std::int32_t funds) {
-    std::string digits = std::to_string(std::abs(std::int64_t{funds}));
-    for (int i = static_cast<int>(digits.size()) - 3; i > 0; i -= 3) {
-        digits.insert(static_cast<std::size_t>(i), ",");
-    }
-    return std::string(funds < 0 ? "-" : "") + "\xC2\xA7" + digits;
-}
+// Funds as the puck shows them, in the game's language.
+std::string fundsText(std::int32_t funds) { return ts2::content::moneyText(funds); }
 
 // A relationship's chemistry level (1-7) as far as it is ported: none until the relationship is
 // listed (flag bit 15), 4 for family that isn't married (flag bit 3). The rest (from both Sims'
@@ -280,7 +275,9 @@ void LotUi::load() {
         screen_.setVisible(screen_.find(live_, kVacationDays), false);
         // A household without pets shows the plain background.
         showPetsBackground(false);
-        screen_.setChecked(screen_.find(puck_, kLiveMode), true);
+        liveButton_ = screen_.find(puck_, kLiveMode);
+        puckHoodType_ = -1;
+        screen_.setChecked(liveButton_, true);
         // Exit Tutorial shares the Neighborhood button's place. It only shows in the tutorial.
         screen_.setVisible(screen_.find(options_, kExitTutorial), false);
         funds_ = child(screen_, puck_, kFunds);
@@ -492,7 +489,7 @@ LotUi::Action LotUi::modeKey(Mode mode) {
         return Action::None;
     }
     const std::uint32_t id = mode == Mode::Live ? kLiveMode : mode == Mode::Buy ? kBuyMode : mode == Mode::Build ? kBuildMode : 0;
-    const int button = id != 0 ? screen_.find(puck_, id) : -1;
+    const int button = id == kLiveMode ? liveButton_ : id != 0 ? screen_.find(puck_, id) : -1;
     return button >= 0 ? clicked(button) : Action::None;
 }
 
@@ -529,9 +526,83 @@ void LotUi::setMode(Mode mode) {
     screen_.setChecked(screen_.find(puck_, kOptions), mode == Mode::Options);
     screen_.setChecked(child(screen_, puck_, kBuyMode), mode == Mode::Buy);
     screen_.setChecked(child(screen_, puck_, kBuildMode), mode == Mode::Build);
-    const int liveButton = screen_.find(puck_, kLiveMode);
-    screen_.setEnabled(liveButton, hasMembers_);
-    screen_.setChecked(liveButton, live && hasMembers_);
+    screen_.setEnabled(liveButton_, hasMembers_);
+    screen_.setChecked(liveButton_, live && hasMembers_);
+}
+
+// The puck's windows follow their neighborhood type conditions (wparam 0x030000f0, as
+// "currentNeighborhoodtype=university" or "!=university"), as the game applies them when it loads the
+// puck. Of the Live buttons, the one whose condition holds is the button in use, as the game drops
+// the other from the puck.
+void LotUi::showNeighborhoodType(std::int32_t type) {
+    if (type == puckHoodType_ || puck_ < 0) {
+        return;
+    }
+    puckHoodType_ = type;
+    std::string_view name;
+    switch (type) {
+    case 1: name = "primary"; break;
+    case 2: name = "university"; break;
+    case 3: name = "downtown"; break;
+    case 4: name = "suburb"; break;
+    case 5:
+    case 6:
+    case 7: name = "vacation"; break;
+    default: return;
+    }
+    const auto script = screen_.data().script(kScripts, kPuck);
+    if (!script || script->empty()) {
+        return;
+    }
+    constexpr std::string_view kCondition = "0x030000f0,string,currentneighborhoodtype";
+    const auto lower = [](std::string_view text) {
+        std::string out(text);
+        std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return out;
+    };
+    // The loaded puck's windows are not in the script's order, so a script window is found by its id
+    // and how many windows of that id come before it.
+    const auto& children = screen_.children(puck_);
+    const auto& scripted = script->front().children;
+    std::map<std::uint32_t, int> seen;
+    int live = -1;
+    for (const auto& w : scripted) {
+        const std::uint32_t id = w.number("id").value_or(0);
+        int window = -1;
+        for (int n = seen[id]++; const int c : children) {
+            if (screen_.id(c) == id && n-- == 0) {
+                window = c;
+                break;
+            }
+        }
+        if (window < 0) {
+            continue;
+        }
+        std::optional<bool> holds;
+        for (const auto& [key, value] : w.attributes) {
+            const std::string text = lower(value);
+            if (key != "wparam" || !text.starts_with(kCondition)) {
+                continue;
+            }
+            const std::string_view rest = std::string_view(text).substr(kCondition.size());
+            if (rest.starts_with("!=")) {
+                holds = rest.substr(2) != name;
+            } else if (rest.starts_with("=")) {
+                holds = rest.substr(1) == name;
+            }
+        }
+        if (holds) {
+            screen_.setVisible(window, *holds);
+        }
+        if (id == kLiveMode && holds.value_or(true) && live < 0) {
+            live = window;
+        }
+    }
+    if (live >= 0 && live != liveButton_) {
+        screen_.setEnabled(live, hasMembers_);
+        screen_.setChecked(live, liveMode() && hasMembers_);
+        liveButton_ = live;
+    }
 }
 
 void LotUi::setFamily(bool family) {
@@ -877,7 +948,9 @@ const ts2::tga::Pixels* LotUi::targetPicture(ts2::content::TargetPictures& pictu
         } else if (const auto file = life.neighborPortrait(neighbor)) {
             pictures.load(neighbor, file->file, file->instance);
         } else if (const auto npc = life.npcPortrait(neighbor)) {
-            pictures.make(neighbor, *npc);
+            // A memory shows the NPC's whole portrait turned over left to right, as the game shows
+            // the Grim Reaper's.
+            pictures.make(neighbor, &pictures == &memoryPortraits_ ? ts2::content::mirrored(*npc) : *npc, false);
         } else if (const auto drawnHere = drawnPortraits_.find(neighbor); drawnHere != drawnPortraits_.end()) {
             pictures.make(neighbor, drawnHere->second.value_or(ts2::tga::Pixels{}));
         } else if (life.simulation().world().nextAfter(0, [&](const ts2::sim::SimObject& o) {
@@ -2815,6 +2888,66 @@ InfluencePopup::Content LotUi::influencePopupContent(LotLife& life, std::int16_t
     return content;
 }
 
+// The Sim's major is a global object whose init stores its major ID in semi-attribute 0 and its focused
+// skills (constant 0x102A, flags) in semi-attribute 3. Its ideal careers are the global career
+// objects whose "Tuning - Flags" constant 0x1056 entry 2 has bit ID - 1 set, in object list order.
+// Majors and careers set object data 0x3B to 0x61 and 0x20.
+MajorPopup::Content LotUi::majorPopupContent(LotLife& life, std::int16_t sim) {
+    constexpr std::size_t kMajorLow = 0xAA, kMajorHigh = 0xAB, kKindField = 0x3B, kMajorId = 0, kFocusedSkills = 3;
+    constexpr std::int16_t kMajorKind = 0x61, kCareerKind = 0x20;
+    constexpr std::uint16_t kCareerFlags = 0x1056;
+    constexpr std::size_t kMajorsEntry = 2;
+    constexpr std::uint32_t kLiveText = 0x7F96C284, kCollegeTexts = 0xC8, kMajorTitle = 0x16;
+    constexpr std::uint32_t kCareerPicture = 1, kMaxPictureSide = 256;
+    // The order the game lists a major's focused skills in.
+    constexpr int kSkillOrder[] = {0x40, 0x01, 0x04, 0x02, 0x20, 0x08, 0x10};
+    MajorPopup::Content content;
+    const auto data = life.personData(sim);
+    const auto value = [&](std::size_t index) -> std::uint16_t { return index < data.size() ? static_cast<std::uint16_t>(data[index]) : 0; };
+    const std::uint32_t guid = static_cast<std::uint32_t>(value(kMajorHigh)) << 16 | value(kMajorLow);
+    auto& world = life.simulation().world();
+    auto& code = life.simulation().code();
+    const ts2::sim::SimObject* major = nullptr;
+    for (const std::int16_t id : world.listOrder()) {
+        const auto* o = world.find(id);
+        if (o != nullptr && o->data[kKindField] == kMajorKind && o->definition.guid() == guid) {
+            major = o;
+            break;
+        }
+    }
+    if (major == nullptr) {
+        return content;
+    }
+    const auto catalog = [&](const ts2::sim::SimObject& o, std::size_t entry) {
+        const ts2::sim::ObjectType* type = code.objectType(o.definition.guid());
+        if (type == nullptr) {
+            return std::string();
+        }
+        const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
+        return code.catalogString(type->group, set, entry).value_or("");
+    };
+    content.title = ts2::content::formatted(screen_.data().text(kLiveText, kCollegeTexts << 16 | kMajorTitle), {catalog(*major, 0)});
+    content.description = catalog(*major, 1);
+    const int majorId = major->semiAttributes[kMajorId];
+    for (const int flag : kSkillOrder) {
+        if ((major->semiAttributes[kFocusedSkills] & flag) != 0) {
+            content.skills.push_back(flag);
+        }
+    }
+    if (majorId >= 1 && majorId <= 11) {
+        for (const std::int16_t id : world.listOrder()) {
+            const auto* o = world.find(id);
+            const ts2::sim::ObjectType* type = o != nullptr && o->data[kKindField] == kCareerKind ? code.objectType(o->definition.guid()) : nullptr;
+            const auto* flags = type ? code.constants(type->group, kCareerFlags) : nullptr;
+            if (flags == nullptr || flags->size() <= kMajorsEntry || ((*flags)[kMajorsEntry] & (1 << (majorId - 1))) == 0) {
+                continue;
+            }
+            content.careers.push_back({code.image(type->group, kCareerPicture, kMaxPictureSide), catalog(*o, 0)});
+        }
+    }
+    return content;
+}
+
 // The Lifetime Aspiration Meter popup's texts. The level is the last of UI text table 0x2C1's
 // thresholds (its first line, numbers split at commas) that lifetime happiness (person data 0xD8,
 // taken unsigned as the game does) reaches. Its name and description are the table's lines after
@@ -2876,7 +3009,7 @@ LtaPopup::Content LotUi::ltaPopupContent(LotLife& life, std::int16_t sim) {
 std::string LotUi::fullName(LotLife& life, std::int16_t sim) const {
     constexpr std::uint32_t kLiveText = 0x7F96C284, kTitles = 0x336;
     const LotLife::SimName parts = life.simName(sim);
-    std::string name = parts.first.empty() ? parts.last : parts.last.empty() ? parts.first : parts.first + " " + parts.last;
+    std::string name = ts2::content::fullName(parts.first, parts.last);
     if (parts.title > 0) {
         if (const std::string title = screen_.data().text(kLiveText, kTitles << 16 | static_cast<std::uint32_t>(parts.title)); !title.empty()) {
             name = ts2::content::formatted(title, {name});
@@ -2948,7 +3081,13 @@ void LotUi::showLife(LotLife& life) {
         offerToInventory(life, offered_);
     }
     ts2::diag::Timer timer("lot ui");
-    show(life.clockText(), life.speed(), life.paused(), life.funds());
+    // The days' short names are Live texts 0x8A lines 17 to 22, Monday to Saturday, then line 16.
+    constexpr std::uint32_t kLiveText = 0x7F96C284, kDays = 0x8A;
+    std::array<std::string, 7> days;
+    for (std::uint32_t day = 0; day < days.size(); ++day) {
+        days[day] = screen_.data().text(kLiveText, kDays << 16 | (day < 6 ? 0x11 + day : 0x10));
+    }
+    show(life.clockText(days), life.speed(), life.paused(), life.funds());
     const std::int16_t sim = life.selected();
     skewer_.select(sim);
     buyPanel_.grid().tick();
@@ -3007,6 +3146,7 @@ void LotUi::showLife(LotLife& life) {
     panel_.updatePopups([&] { return aspirationPopupContent(life, sim); });
     panel_.updateLtaPopup([&] { return ltaPopupContent(life, sim); });
     panel_.updateInfluencePopup([&] { return influencePopupContent(life, sim); });
+    panel_.updateMajorPopup([&] { return majorPopupContent(life, sim); });
     panel_.tickPopups();
     petPanel_.tick();
     if (petShown_) {
@@ -3015,6 +3155,11 @@ void LotUi::showLife(LotLife& life) {
         showSimPanel(life, sim);
     }
     showSeasons(life);
+    // Global 0x36 holds the type of the neighborhood that places the lot.
+    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
+    if (const auto globals = life.simulation().globals(); globals.size() > kNeighborhoodTypeGlobal) {
+        showNeighborhoodType(globals[kNeighborhoodTypeGlobal]);
+    }
     constexpr std::size_t kUiIconFlags = 0x34, kRoommateFlags = 0x54;
     for (const std::int16_t member : life.household()) {
         skewer_.setMood(member, life.mood(member));
@@ -3062,6 +3207,49 @@ void LotUi::showPetPanel(LotLife& life, std::int16_t sim) {
     }
 }
 
+// The college timer of a young adult with a major, or none for any other Sim.
+std::optional<AgeMeter::College> LotUi::collegeTimer(LotLife& life, std::int16_t sim) {
+    constexpr std::size_t kSpecies = 0xBA, kLifeStage = 0x3A, kHoursLeft = 0xAC, kCollegeFlags = 0xAD, kSemester = 0xAE;
+    constexpr std::size_t kMajorLow = 0xAA, kMajorHigh = 0xAB;
+    constexpr std::int16_t kAdultFrom = 19, kAdultTo = 50, kProbation = 0x20, kGraduated = 0x40;
+    constexpr std::uint32_t kMajorGlobals = 0x7F17E3A4, kLiveText = 0x7F96C284;
+    constexpr std::uint16_t kClassGenerals = 0x2002, kCollegeTexts = 0xC8;
+    const auto data = life.personData(sim);
+    const auto pd = [&](std::size_t i) -> std::int16_t { return i < data.size() ? data[i] : 0; };
+    const std::int16_t stage = pd(kLifeStage);
+    const auto major = static_cast<std::uint32_t>(static_cast<std::uint16_t>(pd(kMajorHigh))) << 16 | static_cast<std::uint16_t>(pd(kMajorLow));
+    auto& code = life.simulation().code();
+    if (pd(kSpecies) != 0 || pd(kYoungAdult) == 0 || stage < kAdultFrom || stage > kAdultTo || major == 0 || code.objectType(major) == nullptr) {
+        return std::nullopt;
+    }
+    const auto* generals = code.constants(kMajorGlobals, kClassGenerals);
+    const auto general = [&](std::size_t i) { return generals && i < generals->size() ? (*generals)[i] : 0; };
+    AgeMeter::College college;
+    college.semester = std::clamp<int>(pd(kSemester), 1, 8);
+    college.year = (college.semester + 1) / 2;
+    college.hoursLeft = std::max<int>(0, pd(kHoursLeft));
+    college.graduated = (pd(kCollegeFlags) & kGraduated) != 0;
+    college.probation = (pd(kCollegeFlags) & kProbation) != 0;
+    college.semesterHours = general(0);
+    college.stayHours = general(4);
+    // Before the final exam the hours are counted down, and after graduation the hours until the
+    // Sim must leave campus, the Sim named where the text has a place for it.
+    const int hours = std::min(college.hoursLeft, college.graduated ? college.stayHours : college.semesterHours);
+    const auto timer = ts2::content::collegeTimerText(hours, college.graduated);
+    const std::string pattern = screen_.data().text(kLiveText, static_cast<std::uint32_t>(kCollegeTexts) << 16 | timer.entry);
+    const std::string count = std::to_string(hours);
+    if (!timer.withHours) {
+        college.tip = pattern;
+    } else if (!college.graduated) {
+        college.tip = ts2::content::formatted(pattern, {count});
+    } else {
+        const std::string name = life.simName(sim).first;
+        college.tip = pattern.find("%d") < pattern.find("%s") ? ts2::content::formatted(pattern, {count, name})
+                                                                : ts2::content::formatted(pattern, {name, count});
+    }
+    return college;
+}
+
 // The Sims' live panel for the selected Sim: aspiration, needs, mood, age, the open sub-panel and
 // the wants.
 void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
@@ -3079,7 +3267,12 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     const auto age = life.ageProgress(sim);
     const auto tip = ts2::content::ageTip(life.lifeStage(sim), (person(kPersonFlags) & kPlantSim) != 0, person(kAgeDuration), person(kAgeDaysLeft),
                                           person(kDaysBeforeElder));
-    panel_.setAge(life.lifeStage(sim), age.lived, age.length, tip);
+    const auto college = collegeTimer(life, sim);
+    if (college) {
+        panel_.setCollegeAge(*college);
+    } else {
+        panel_.setAge(life.lifeStage(sim), age.lived, age.length, tip);
+    }
     constexpr std::uint32_t kGlobalGroup = 0x7FD46CD0;
     constexpr std::uint16_t kTemperatureThresholds = 0x17F;
     constexpr std::size_t kTemperature = 0x14;
@@ -3101,7 +3294,15 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
         shown.bio = life.bio(sim);
     }
     panel_.setSimology(life.lifeStage(sim), life.personData(sim), secretLots, shown);
-    panel_.setJob(life.personData(sim), life.simulation().globals(), life.simulation().code(), jobFriends(life, sim));
+    // Within 5 hours of the final exam the class line shows the college timer's text.
+    constexpr std::uint32_t kGpaToken = 0xAE82B295;
+    constexpr std::size_t kHoursLeft = 0xAC;
+    CollegePage::Sim student;
+    student.gpaToken = life.hasInventoryToken(sim, kGpaToken);
+    if (college && person(kHoursLeft) <= 5) {
+        student.finalText = college->tip;
+    }
+    panel_.setJob(life.personData(sim), life.simulation().globals(), life.simulation().code(), jobFriends(life, sim), student);
     if (panel_.sub() == LivePanel::Sub::Job) {
         int badges = 0;
         for (const std::uint32_t token : kBadgeTokens) {

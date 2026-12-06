@@ -457,11 +457,12 @@ void LotSceneBuilder::collectWalls() {
     auto onLot = [](const wallgraph::Point* p) { return p->x >= -1 && p->x <= 257 && p->y >= -1 && p->y <= 257; };
     // A door or window leaves out the rail of a fence in its edge, so a gate stands in an open gap.
     // The fence itself stays, for routing too.
-    // Each doorway edge and the objects standing in it.
-    std::map<EdgeKey, std::vector<std::uint32_t>> doorways;
+    // Each doorway edge and the objects standing in it. A gate's parts on both sides of the fence name
+    // the same edge, and it counts once.
+    std::map<EdgeKey, std::set<std::uint32_t>> doorways;
     if (doorways_ != nullptr) {
         for (const auto& d : *doorways_) {
-            doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].push_back(d.object);
+            doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].insert(d.object);
         }
     } else {
         for (const auto& o : lot_.objects) {
@@ -474,7 +475,7 @@ void LotSceneBuilder::collectWalls() {
             const auto object = static_cast<std::uint32_t>(lead > 0 ? lead : o.id);
             for (const auto& d : doorwaysOf(lot_, definition->field(objd::field::kType), o.state.data[kWallPlacementData], h.location[1],
                                             h.location[0], h.value1, o.state.data[kFacingData], object)) {
-                doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].push_back(d.object);
+                doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].insert(d.object);
             }
         }
     }
@@ -549,6 +550,7 @@ void LotSceneBuilder::collectWalls() {
             t.q.top1 = t.q.bottom1 + kHalfWallHeight;
             t.coveringFromBottom = true;
             t.flatOutdoorLight = true;
+            t.halfWall = true;
         }
         t.coveredEnds = true;
         t.points = {w.from, w.to};
@@ -672,8 +674,26 @@ void LotSceneBuilder::collectStageSides() {
     }
 }
 
+// A post is not drawn where a wall that stops light (wall graph 7) meets its corner, so a fence ending
+// at a wall shows no post there. Fences and half walls are never in that graph. The lot still keeps
+// the post, as the game does.
 void LotSceneBuilder::placeFencePosts() {
+    constexpr std::uint32_t kLightBlockingGraph = 7;
+    std::set<std::tuple<int, float, float>> atWalls;
+    if (const auto graph = lot_.wallLayers.find(kLightBlockingGraph); graph != lot_.wallLayers.end()) {
+        const wallgraph::PointIndex pointById(graph->second);
+        for (const auto& w : graph->second.walls) {
+            for (const auto* p : {pointById(w.from), pointById(w.to)}) {
+                if (p != nullptr) {
+                    atWalls.insert({content::gridIndex(lot_, p->level), p->x, p->y});
+                }
+            }
+        }
+    }
     for (const auto& post : lot_.fencePosts) {
+        if (atWalls.contains({content::gridIndex(lot_, post.level), post.x, post.y})) {
+            continue;
+        }
         // A post of a fence arch's style is the arch's own post, upright and never lifted on a stage.
         const auto* fence = assets_.fence(post.fence);
         const auto* arch = fence == nullptr ? assets_.buildScripts().arch(post.fence) : nullptr;

@@ -2,6 +2,7 @@
 
 #include "neighborhood.hpp"
 
+#include "content/family_friends.hpp"
 #include "content/neighborhood.hpp"
 #include "content/target_pictures.hpp"
 #include "content/ui_meters.hpp"
@@ -11,14 +12,17 @@
 #include "formats/image.hpp"
 #include "content/ui_text.hpp"
 #include "formats/lot_description.hpp"
+#include "formats/neighborhood_id.hpp"
 #include "formats/objd.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/sdsc.hpp"
 #include "formats/simi.hpp"
 #include "formats/str.hpp"
+#include "paths/names.hpp"
 #include "platform/platform.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -40,7 +44,9 @@ constexpr std::uint32_t kScripts = 0xA99D8A11;
 // The panel (the puck, the top bar) and its windows by id.
 constexpr std::uint32_t kPanel = 0x49000000, kMainMenu = 0x00000002, kCityName = 0x00000003;
 constexpr std::uint32_t kPuck = 0x4be6ed7d, kTopBar = 0x4be6ed7e, kTopBarBackground = 0x00000001;
-constexpr std::uint32_t kPuckFamilies = 0x2be6f563, kPuckLots = 0x4be6f571, kPuckOptions = 0x2bf08bec;
+constexpr std::uint32_t kPuckFamilies = 0x2be6f563, kPuckLots = 0x4be6f571, kPuckOptions = 0x2bf08bec, kPuckDecorations = 0x2d51756d;
+// The puck's Students button, which takes the family button's place in a college.
+constexpr std::uint32_t kPuckStudents = 0x8e9db60f;
 // The puck's camera buttons in CameraButton's order, from the left Rotate.
 constexpr std::uint32_t kCameraButtons[] = {0x2be6fb52, 0x2be6fb57, 0x2be6fb48, 0x2be6fb4e};
 constexpr std::uint32_t kDayNight = 0x0fb31a16;
@@ -56,6 +62,9 @@ constexpr int kNameToBarEnd = 2 + 23;
 // when none is.
 constexpr std::pair<std::uint32_t, const char*> kSubNeighborhoods[] = {
     {0x00000008, "Vacation"}, {0x10000003, "Suburb"}, {0x00000006, "Downtown"}, {0x00000004, "University"}};
+constexpr std::uint32_t kUniversityChooser = 0x00000004;
+// The Return button of the top bar a sub-neighborhood shows, "Return to %s" in its tip.
+constexpr std::uint32_t kReturn = 0x00000005, kReturnTip = 0x00ca000a;  // a string id, leakcheck: ok
 
 // The bins: families without a home, and the lots to place. Each opens above the puck, 112 to its
 // right and 33 above its top.
@@ -69,7 +78,7 @@ constexpr std::uint32_t kFamilyStripHolder = 0x0000000b, kTallStrip = 0x00002000
 constexpr std::uint32_t kLotsBackground = 0x0000c200, kEmptyLotsBackground = 0x0000d200, kLotsView = 0x0000c000,
                         kEmptyLotsView = 0x0000d000, kEmptyLotsSizes = 0x1111d000, kSpecialtyView = 0x0000f000,
                         kLotsButton = 0x0000c100, kEmptyLotsButton = 0x0000d100, kAllLots = 0x0000c600;
-// The lots bin's tool buttons: Move or Rotate Lot, Bulldoze and Move House (only Bulldoze is ported).
+// The lots bin's tool buttons: Move or Rotate Lot, Bulldoze and Move House (Move House is not ported).
 constexpr std::uint32_t kMoveLotTool = 0x0000a000, kBulldozeTool = 0x0000b000, kMoveHouseTool = 0x0000e000;
 // The other tabs and their backgrounds, the Empty Lots view's lot size panels (regular and beach) and
 // its two kind buttons, the lot size buttons, the Lots & Houses filters, and each view's strip holder.
@@ -81,7 +90,10 @@ constexpr std::uint32_t kSpecialtyButton = 0x0000f100, kSpecialtyBackground = 0x
 // and depth. In an ordinary neighborhood the bin leaves out dorms (2), types 3 and 4 (secret
 // societies), 6, 7 and 10.
 constexpr std::size_t kLotInfoTypeOffset = 64 + 2 + 4 + 4;
-constexpr std::uint8_t kLeftOutLotTypes[] = {2, 3, 4, 6, 7, 10};
+// The lot types the bin leaves out, by the neighborhood's kind: in a college the apartment lots
+// (8 and 9), in any other types 2 (dorms), 3, 4, 6, 7 and 10.
+constexpr std::array<std::uint8_t, 6> kLeftOutLotTypes{2, 3, 4, 6, 7, 10};
+constexpr std::array<std::uint8_t, 2> kCollegeLeftOutLotTypes{8, 9};
 // A strip of tiles: its row, the row's parts, and the tile each item shows in.
 constexpr std::uint32_t kStripRow = 0x00001000, kStripLeftCap = 0x00001001, kStripMiddle = 0x00001002, kStripRightCap = 0x00001003,
                         kStripBack = 0x00001004, kStripNext = 0x00001005, kStripArea = 0x00001006, kStripScroll = 0x00001008,
@@ -100,11 +112,16 @@ constexpr int kTileStep = 95, kTileMargin = 1, kTileRowStep = 94, kMinTiles = 4,
 // for sale, a community lot and a secret society lot, their windows, and the pointer under it.
 constexpr std::uint32_t kLotPopup = 0x49001011, kPopupPointer = 0x00000002;
 constexpr std::uint32_t kOccupiedLayout = 0xa000, kOccupiedFamily = 0xa001, kOccupiedLot = 0xa002, kOccupiedPrice = 0xa003,
-                        kOccupiedSize = 0xa005, kOccupiedBio = 0xa006;
+                        kOccupiedSize = 0xa005, kOccupiedBio = 0xa006, kOccupiedPicture = 0xa007;
 constexpr std::uint32_t kUnoccupiedLayout = 0xb000, kUnoccupiedLot = 0xb001, kUnoccupiedPrice = 0xb002, kUnoccupiedSize = 0xb003,
                         kUnoccupiedPicture = 0xb004;
 constexpr std::uint32_t kCommunityPopupLayout = 0xc000, kCommunityLot = 0xc001, kCommunityPrice = 0xc002, kCommunitySize = 0xc003, kCommunityPicture = 0xc004,
                         kCommunityDescription = 0xc005;
+// The family bin's popup (UI script 0x49001010): the family's name, funds, family friends, bio and
+// picture, with the same pointer.
+constexpr std::uint32_t kFamilyPopup = 0x49001010;
+constexpr std::uint32_t kFamilyPopupName = 0xa1, kFamilyPopupFunds = 0xa2, kFamilyPopupFriends = 0xa3, kFamilyPopupBio = 0xa4,
+                        kFamilyPopupPicture = 0xa5;
 constexpr std::uint32_t kSecretLayout = 0xd000, kSecretLot = 0xd001, kSecretSize = 0xd003, kSecretPicture = 0xd004;
 // The popup's text boxes' maxtext.
 constexpr std::size_t kPopupTextCharacters = 1000;
@@ -124,6 +141,8 @@ constexpr float kPopupFadeMs = 500;
 constexpr std::uint32_t kBarImages = 0x499db772, kBarTrack = 0xa9600365, kBarThumb = 0xa9600360;
 // The lot catalog's picture of a lot, and where its package header keeps the pack it came with.
 constexpr std::uint32_t kImageType = 0x856DDBAC, kLotPicture = 0x35CA0002;
+// The picture of its household a lot catalog house saved with one keeps.
+constexpr std::uint32_t kHouseholdPicture = 0x6CD85218;
 constexpr std::size_t kProductOffset = 0x40;
 // A tile's pack logo window. Packs from Pets (7) on show the UI image kPackLogoBase + pack - 1 there,
 // earlier packs and the base game none. Packs are numbered in the game's product order, base game 1.
@@ -140,7 +159,8 @@ constexpr std::uint32_t kFamilyLayout = 0xa000, kFamilyPicture = 0xa005, kFamily
                         kFamilyFunds = 0xa008, kFamilyBio = 0xa009, kFamilyEnter = 0xa002, kFamilyClose = 0xa00a;
 // The bio box's maxtext.
 constexpr std::size_t kBioCharacters = 1000;
-constexpr std::uint32_t kCommunityLayout = 0xe000, kCommunityAddress = 0xe003, kCommunityText = 0xe004, kCommunityClose = 0xe007;
+constexpr std::uint32_t kCommunityLayout = 0xe000, kCommunityAddress = 0xe003, kCommunityText = 0xe004, kCommunityEnter = 0xe005,
+                        kCommunityClose = 0xe007;
 // An apartment lot with households (Apartment Info): its name, rent range and buttons, then a row
 // per apartment. Row n (1 to 4) is window 0xd0n00 with its family name 0xd0n21 and funds 0xd0n20,
 // and beside it the button that chooses it, 0xd0n22.
@@ -150,8 +170,15 @@ constexpr std::uint32_t kApartmentLayout = 0xd0000, kApartmentName = 0xd0007, kA
 // Lot show but do nothing yet.
 constexpr std::uint32_t kForSaleLayout = 0xd000, kForSaleTitle = 0xd002, kForSaleAddress = 0xd003, kForSalePrice = 0xd004,
                         kForSaleEnter = 0xd005, kForSaleClose = 0xd007;
-// "For Sale" as the card's title (Neighborhood text 0x81, string 0x19).
-constexpr std::uint32_t kForSaleTitleText = 0x00810019;  // a string id, leakcheck: ok
+// The card's title: "For Sale" (Neighborhood text 0x81, string 0x19), or "For Rent" (0xC9, string
+// 0x1A) in a college.
+constexpr std::uint32_t kForSaleTitleText = 0x00810019, kForRentTitleText = 0x00c9001a;  // string ids, leakcheck: ok
+// An apartment lot no household lives in (Unoccupied Apartment), the For Sale card's layout for lot
+// type 8: "Space Available", its address, its apartment count and rent range, Enter Lot and Close.
+constexpr std::uint32_t kSpaceLayout = 0xc0000, kSpaceTitle = 0xc0002, kSpaceAddress = 0xc0003, kSpaceUnits = 0xc0004,
+                        kSpaceRent = 0xc0009, kSpaceEnter = 0xc0005, kSpaceClose = 0xc0007;
+// "Space Available" (Neighborhood text 0xC9, string 0x18) and "%d apartment units" (0xDF, string 2).
+constexpr std::uint32_t kSpaceAvailable = 0x00c90018, kApartmentUnits = 0x00df0002;  // string ids, leakcheck: ok
 constexpr std::uint32_t kRowStep = 0x100, kRowFunds = 0x20, kRowName = 0x21, kRowChoose = 0x22;
 constexpr int kApartmentRows = 4;
 constexpr std::uint32_t kRowSims = 8;  // a row's Sim thumbnail buttons, 0xd0n01 to 0xd0n08
@@ -177,20 +204,46 @@ const std::string kTagPriceFont = "0x4a809917";  // GenBodyMedium, a lot for sal
 constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A, kForSale = 0x00820001;  // a string id, leakcheck: ok
 // Lot types that are community lots.
 constexpr std::uint8_t kCommunityTypes[] = {1, 7, 10};
+// Neighborhood types (Neighborhood ID): a main neighborhood and a college.
+constexpr std::int32_t kPrimary = 1, kUniversity = 2;
+
+// The name a neighborhood type goes by in the scripts' type conditions. Types 5 to 7 are all
+// vacation destinations. Empty for a type the game has no name for, which no condition matches.
+std::string_view neighborhoodTypeName(std::int32_t type) {
+    switch (type) {
+    case kPrimary: return "primary";
+    case kUniversity: return "university";
+    case 3: return "downtown";
+    case 4: return "suburb";
+    case 5:
+    case 6:
+    case 7: return "vacation";
+    default: return {};
+    }
+}
 
 // Shows or hides each window from `window` down by its neighborhood type condition (wparam
 // 0x030000f0 "currentNeighborhoodType=..." or "!=..."), whatever its script says, as the game does.
-// `scripted` is the script the windows were loaded from, in the same order. Only main
-// neighborhoods open in the neighborhood view so far, and none of them is a University one.
-void applyNeighborhoodTypes(ts2::ui::Screen& screen, int window, const ts2::ui::Window& scripted) {
+// The name's case doesn't matter: the panel's sub-neighborhood top bar spells it
+// "currentNeighborhoodtype", and the game shows that bar in a college.
+// `scripted` is the script the windows were loaded from, in the same order. A type without a name
+// leaves the windows as they are.
+void applyNeighborhoodTypes(ts2::ui::Screen& screen, int window, const ts2::ui::Window& scripted, std::int32_t type) {
     constexpr std::string_view kCondition = "0x030000f0,string,currentNeighborhoodType";
-    // A main neighborhood is none of the sub-neighborhood types the conditions name.
-    const std::string current;
+    const std::string_view current = neighborhoodTypeName(type);
+    const auto isCondition = [&](std::string_view value) {
+        return value.size() >= kCondition.size() && std::equal(kCondition.begin(), kCondition.end(), value.begin(), [](char a, char b) {
+                   return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+               });
+    };
     for (const auto& [name, value] : scripted.attributes) {
-        if (name != "wparam" || !value.starts_with(kCondition)) {
+        if (current.empty() || name != "wparam" || !isCondition(value)) {
             continue;
         }
-        const std::string_view rest = std::string_view(value).substr(kCondition.size());
+        // A condition can add a pack test after " and " (the Pets versions of the family bin's
+        // buttons), which chooseVersions decides.
+        std::string_view rest = std::string_view(value).substr(kCondition.size());
+        rest = rest.substr(0, rest.find(" and "));
         if (rest.starts_with("!=")) {
             screen.setVisible(window, rest.substr(2) != current);
         } else if (rest.starts_with("=")) {
@@ -199,7 +252,7 @@ void applyNeighborhoodTypes(ts2::ui::Screen& screen, int window, const ts2::ui::
     }
     const auto children = screen.children(window);
     for (std::size_t i = 0; i < children.size() && i < scripted.children.size(); ++i) {
-        applyNeighborhoodTypes(screen, children[i], scripted.children[i]);
+        applyNeighborhoodTypes(screen, children[i], scripted.children[i], type);
     }
 }
 
@@ -214,14 +267,16 @@ void chooseVersions(ts2::ui::Screen& screen, int window, const fs::path& folder,
             byId[screen.id(c)].push_back(c);
         }
     }
-    const std::string hood = folder.filename().string();
+    const std::string hood = ts2::paths::utf8Text(folder.filename());
     for (const auto& [id, versions] : byId) {
         if (versions.size() < 2) {
             continue;
         }
         if (std::find(pets.begin(), pets.end(), id) != pets.end()) {
+            // A button whose versions the neighborhood's type hides all stays hidden.
+            const bool any = std::any_of(versions.begin(), versions.end(), [&](int v) { return screen.visible(v); });
             for (std::size_t i = 0; i < versions.size(); ++i) {
-                screen.setVisible(versions[i], i == 0);
+                screen.setVisible(versions[i], any && i == 0);
             }
             continue;
         }
@@ -239,7 +294,7 @@ void chooseVersions(ts2::ui::Screen& screen, int window, const fs::path& folder,
             bool attached = false;
             std::error_code ec;
             for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
-                const std::string name = it->path().filename().string();
+                const std::string name = ts2::paths::utf8Text(it->path().filename());
                 attached = attached || (name.starts_with(hood + "_" + kind) && it->path().extension() == ".package");
             }
             pick = attached ? 0 : 1;
@@ -286,42 +341,60 @@ std::vector<int> childrenWithId(const ts2::ui::Screen& screen, int window, std::
     return out;
 }
 
-// The households of the main neighborhood without a home (ids 1 to 31999 with no lot and value8 1),
-// as their pictures (Thumbnails/<hood>_FamilyThumbnails). They come in the order the game loads the
-// families, which is the order of their records' data in the neighborhood package.
-std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> homelessFamilies(const fs::path& folder) {
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> placed;  // data offset, family id
+// The households without a home (ids 1 to 31999 with no lot) whose family value 8 is `kind`, with
+// their names and bios (entries 0 and 1 of the string list whose instance is the family's id), funds
+// and pictures (Thumbnails/<hood>_FamilyThumbnails). Every household is kept in the main
+// neighborhood's package, and value 8 tells whose bin it is in: 1 the main neighborhood's, 2 a
+// college's. They come in the order the game loads the families, which is the order of their
+// records' data in the package.
+std::vector<NeighborhoodUi::BinItem> homelessFamilies(const fs::path& folder, std::uint32_t kind) {
+    std::vector<std::pair<std::uint32_t, NeighborhoodUi::BinItem>> placed;  // data offset, item
     try {
         ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
+        std::map<std::uint32_t, ts2::str::StringTable> strings;
         for (const auto& e : package.entries()) {
+            if (e.key.type == kStringsType && e.key.instance != 0 && e.key.instance < kFirstGameFamily) {
+                // A broken string list costs only its family's name and bio, not the whole bin.
+                try {
+                    strings[e.key.instance] = ts2::str::parse(package.read(e));
+                } catch (const std::exception& ex) {
+                    ts2::diag::warnOnce(std::string("neighborhood: a family's names that can't be read are left out: ") + ex.what());
+                }
+            }
             if (e.key.type != kFamilyType || e.key.instance == 0 || e.key.instance >= kFirstGameFamily) {
                 continue;
             }
             const auto family = ts2::fami::parse(package.read(e));
-            if (family.lot < 1 && family.value8 == 1 && !family.members.empty()) {
-                placed.emplace_back(e.offset, e.key.instance);
+            if (family.lot < 1 && family.value8 == kind && !family.members.empty()) {
+                NeighborhoodUi::BinItem item;
+                item.household = e.key.instance;
+                item.funds = family.funds;
+                placed.emplace_back(e.offset, std::move(item));
+            }
+        }
+        for (auto& [offset, item] : placed) {
+            if (const auto table = strings.find(item.household); table != strings.end()) {
+                const auto texts = table->second.inLanguage(ts2::str::textLanguage());
+                item.familyName = texts.size() > 0 ? texts[0]->value : std::string{};
+                item.familyBio = texts.size() > 1 ? texts[1]->value : std::string{};
             }
         }
     } catch (const std::exception&) {
         return {};
     }
-    std::sort(placed.begin(), placed.end());
-    std::vector<std::uint32_t> ids;
-    for (const auto& [offset, id] : placed) {
-        ids.push_back(id);
-    }
-    std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> out;
-    for (const std::uint32_t id : ids) {
-        out.emplace_back(id, ts2::tga::Pixels{});
+    std::sort(placed.begin(), placed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<NeighborhoodUi::BinItem> out;
+    for (auto& [offset, item] : placed) {
+        out.push_back(std::move(item));
     }
     const fs::path pictures = folder / "Thumbnails" / (folder.filename().u8string() + u8"_FamilyThumbnails.package");
     if (fs::is_regular_file(pictures)) {
         ts2::dbpf::Package package{pictures};
         for (const auto& e : package.entries()) {
-            const auto at = std::find(ids.begin(), ids.end(), e.key.instance);
-            if (e.key.type == kFamilyPictureType && at != ids.end()) {
+            const auto at = std::find_if(out.begin(), out.end(), [&](const auto& item) { return item.household == e.key.instance; });
+            if (e.key.type == kFamilyPictureType && at != out.end()) {
                 if (auto picture = ts2::image::decode(package.read(e))) {
-                    out[static_cast<std::size_t>(at - ids.begin())].second = std::move(*picture);
+                    at->picture = std::move(*picture);
                 }
             }
         }
@@ -357,9 +430,9 @@ std::optional<std::int32_t> lotValue(const fs::path& folder, const ts2::nhood::L
     return std::nullopt;
 }
 
-// The portraits of the Sims with these GUIDs, in their order, each from its character file at its
-// life stage (person data 0x3A in its Sim description). Empty for a Sim without one.
-std::vector<ts2::tga::Pixels> simPortraits(const fs::path& folder, const std::map<std::uint32_t, std::int16_t>& lifeStages,
+// The portraits of the Sims with these GUIDs, in their order, each the image of its character file
+// named for it in portraitImages. Empty for a Sim without one.
+std::vector<ts2::tga::Pixels> simPortraits(const fs::path& folder, const std::map<std::uint32_t, std::uint32_t>& portraitImages,
                                            std::map<std::uint32_t, fs::path>& files, const std::vector<std::uint32_t>& guids) {
     if (files.empty()) {
         for (const fs::path& file : ts2::content::characterFiles(folder)) {
@@ -379,9 +452,9 @@ std::vector<ts2::tga::Pixels> simPortraits(const fs::path& folder, const std::ma
     std::vector<ts2::tga::Pixels> out;
     for (const std::uint32_t guid : guids) {
         auto& picture = out.emplace_back();
-        const auto stage = lifeStages.find(guid);
+        const auto found = portraitImages.find(guid);
         const auto file = files.find(guid);
-        const auto image = stage != lifeStages.end() ? ts2::content::portraitImage(stage->second) : std::nullopt;
+        const auto image = found != portraitImages.end() ? std::optional(found->second) : std::nullopt;
         if (!image || file == files.end()) {
             continue;
         }
@@ -397,21 +470,26 @@ std::vector<ts2::tga::Pixels> simPortraits(const fs::path& folder, const std::ma
     return out;
 }
 
-// The cards of the lots a household lives on and of the community lots. A household's name is
-// string 0 of its string table (instance = family id), its bio string 1.
-std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder) {
+// The cards of the lots a household lives on and of the community lots. The lots are those the
+// neighborhood's own package places (`hoodPackage`), and the households and Sims are the main
+// neighborhood's. A household's name is string 0 of its string table (instance = family id), its
+// bio string 1.
+std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder, const fs::path& hoodPackage) {
     std::map<std::uint32_t, NeighborhoodUi::LotCard> cards;
     std::map<std::uint32_t, std::uint32_t> familyOnLot;  // family id by lot
     try {
-        ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
+        const fs::path mainPackage = ts2::content::neighborhoodPackage(folder);
+        ts2::dbpf::Package package{mainPackage};
         std::map<std::uint32_t, ts2::nhood::LotDescription> lots;
         std::map<std::uint32_t, ts2::fami::Family> families;
         std::map<std::uint32_t, ts2::str::StringTable> strings;
-        std::map<std::uint32_t, std::int16_t> lifeStages;  // by Sim GUID
+        std::map<std::uint32_t, std::uint32_t> portraitImages;  // by Sim GUID
         std::map<std::uint32_t, fs::path> characterFiles;  // by Sim GUID, read once an apartment needs them
         for (const auto& e : package.entries()) {
             if (e.key.type == ts2::nhood::kLotDescriptionType) {
-                lots[e.key.instance] = ts2::nhood::parseLotDescription(package.read(e));
+                if (hoodPackage == mainPackage) {
+                    lots[e.key.instance] = ts2::nhood::parseLotDescription(package.read(e));
+                }
             } else if (e.key.type == kFamilyType && e.key.instance < kFirstGameFamily) {
                 families[e.key.instance] = ts2::fami::parse(package.read(e));
             } else if (e.key.type == kStringsType && e.key.instance < kFirstGameFamily) {
@@ -419,23 +497,38 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
             } else if (e.key.type == ts2::sdsc::kType) {
                 try {
                     const auto sim = ts2::sdsc::parse(package.read(e));
-                    constexpr std::size_t kLifeStage = 0x3A;
-                    if (sim.personData.size() > kLifeStage) {
-                        lifeStages[sim.guid] = sim.personData[kLifeStage];
+                    constexpr std::size_t kLifeStage = 0x3A, kYoungAdult = 0xAF;
+                    const bool youngAdult = sim.personData.size() > kYoungAdult && sim.personData[kYoungAdult] != 0;
+                    if (const auto image = sim.personData.size() > kLifeStage ? ts2::content::portraitImage(sim.personData[kLifeStage], youngAdult)
+                                                                             : std::nullopt) {
+                        portraitImages[sim.guid] = *image;
                     }
                 } catch (const std::exception& ex) {
                     ts2::diag::warnOnce(std::string("neighborhood: a Sim description that can't be read is left out: ") + ex.what());
                 }
             }
         }
+        if (hoodPackage != mainPackage) {
+            ts2::dbpf::Package own{hoodPackage};
+            for (const auto& e : own.entries()) {
+                if (e.key.type == ts2::nhood::kLotDescriptionType) {
+                    lots[e.key.instance] = ts2::nhood::parseLotDescription(own.read(e));
+                }
+            }
+        }
         for (const auto& [id, lot] : lots) {
             if (std::find(std::begin(kCommunityTypes), std::end(kCommunityTypes), lot.type) != std::end(kCommunityTypes)) {
                 cards[id] = {true, lot.name, {}, lot.description, {}};
+                cards[id].owned = lot.owner != 0;
             } else {
                 cards[id] = {false, lot.name, {}, {}, {}, true};  // for sale, unless a household lives there
                 // Its tag's price shows unless its global 0x15 is set or it is an apartment lot.
                 constexpr std::uint8_t kApartment = 8;
                 cards[id].apartmentLot = lot.type == kApartment;
+                if (lot.type == kApartment) {
+                    cards[id].apartments = lot.apartments;
+                    cards[id].rent = {lot.lowestRent, lot.highestRent};
+                }
                 std::int16_t global15 = 0;
                 if (const auto value = lotValue(folder, lot, &global15); value && lot.type != kApartment) {
                     cards[id].value = *value;
@@ -444,6 +537,7 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                     }
                 }
             }
+            cards[id].lotType = lot.type;
         }
         for (const auto& [id, family] : families) {
             const auto lot = lots.find(static_cast<std::uint32_t>(family.lot));
@@ -455,11 +549,12 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                 card.money = std::int64_t{family.funds} + *value;
             }
             if (const auto table = strings.find(id); table != strings.end()) {
-                const auto texts = table->second.forLanguage(1);
+                const auto texts = table->second.inLanguage(ts2::str::textLanguage());
                 card.name = texts.size() > 0 ? texts[0]->value : std::string{};
                 card.text = texts.size() > 1 ? texts[1]->value : std::string{};
             }
             card.family = id;
+            card.lotType = lot->second.type;
             cards[lot->first] = std::move(card);
             familyOnLot[lot->first] = id;
         }
@@ -483,15 +578,15 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
                 }
                 NeighborhoodUi::LotCard::Tenant household;
                 if (const auto table = strings.find(family->first); table != strings.end()) {
-                    const auto texts = table->second.forLanguage(1);
+                    const auto texts = table->second.inLanguage(ts2::str::textLanguage());
                     household.name = texts.empty() ? std::string{} : texts[0]->value;
                 }
                 household.funds = family->second.funds;
                 household.atHome = family->second.currentLot == family->second.lot;
                 household.lot = tenant.lot;
                 const auto& members = family->second.members;
-                household.sims = simPortraits(folder, lifeStages, characterFiles,
-                                              {members.begin(), members.begin() + std::min<std::size_t>(members.size(), kRowSims)});
+                household.guids.assign(members.begin(), members.begin() + std::min<std::size_t>(members.size(), kRowSims));
+                household.sims = simPortraits(folder, portraitImages, characterFiles, household.guids);
                 card.households.push_back(std::move(household));
             }
             card.apartments = std::min<int>(lot.apartments, kMostLivedInApartments);
@@ -782,7 +877,9 @@ std::optional<NeighborhoodUi::BinItem> readLotItem(const fs::path& file) {
         for (const auto& e : package.entries()) {
             if (e.key.type == kFamilyType && !item.family) {
                 item.family = true;
-                item.funds = ts2::fami::parse(package.read(e)).funds;
+                const ts2::fami::Family family = ts2::fami::parse(package.read(e));
+                item.funds = family.funds;
+                item.familyKind = family.value8;
                 familyId = e.key.instance;
             }
             if (e.key.type == ts2::nhood::kLotInfoType) {
@@ -793,13 +890,17 @@ std::optional<NeighborhoodUi::BinItem> readLotItem(const fs::path& file) {
                 if (auto decoded = ts2::image::decode(package.read(e))) {
                     item.picture = std::move(*decoded);
                 }
+            } else if (e.key.type == kImageType && e.key.instance == kHouseholdPicture && item.householdPicture.width == 0) {
+                if (auto decoded = ts2::image::decode(package.read(e))) {
+                    item.householdPicture = std::move(*decoded);
+                }
             }
         }
         if (familyId) {
             for (const auto& e : package.entries()) {
                 if (e.key.type == kStringsType && e.key.instance == *familyId) {
                     const auto table = ts2::str::parse(package.read(e));
-                    const auto texts = table.forLanguage(1);
+                    const auto texts = table.inLanguage(ts2::str::textLanguage());
                     item.familyName = texts.size() > 0 ? texts[0]->value : std::string{};
                     item.familyBio = texts.size() > 1 ? texts[1]->value : std::string{};
                     break;
@@ -823,7 +924,7 @@ std::vector<NeighborhoodUi::BinItem> catalogLots(const fs::path& user) {
     std::vector<fs::path> files;
     std::error_code ec;
     for (fs::directory_iterator it(user / "LotCatalog", ec), end; it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
+        const std::string name = ts2::paths::utf8Text(it->path().filename());
         if (name.starts_with("cx_") && name.find("Character") == std::string::npos && it->path().extension() == ".package") {
             files.push_back(it->path());
         }
@@ -832,6 +933,7 @@ std::vector<NeighborhoodUi::BinItem> catalogLots(const fs::path& user) {
     std::vector<NeighborhoodUi::BinItem> out;
     for (const auto& file : files) {
         if (auto item = readLotItem(file)) {
+            item->file = file;
             out.push_back(std::move(*item));
         }
     }
@@ -840,8 +942,8 @@ std::vector<NeighborhoodUi::BinItem> catalogLots(const fs::path& user) {
 
 // The specialty lots: every pack's lot templates whose names end in "_Permanent"
 // (TSData/Res/LotTemplates in each pack folder, which lies one or two folders below the install).
-// Lots of a type an ordinary neighborhood leaves out aren't listed.
-std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install) {
+// Lots of a type the neighborhood's kind leaves out aren't listed.
+std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install, bool college) {
     // A pack folder holds a few dozen entries. These caps guard against a wrong install folder.
     constexpr int kMaxFolders = 200, kMaxTemplates = 1000;
     std::vector<fs::path> folders;
@@ -863,7 +965,7 @@ std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install) {
     for (const auto& folder : folders) {
         const fs::path templates = folder / "TSData" / "Res" / "LotTemplates";
         for (fs::directory_iterator it(templates, ec), end; it != end && files.size() < kMaxTemplates; it.increment(ec)) {
-            const std::string name = it->path().filename().string();
+            const std::string name = ts2::paths::utf8Text(it->path().filename());
             if (name.ends_with("_Permanent.package")) {
                 files.push_back(it->path());
             }
@@ -872,9 +974,11 @@ std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install) {
     std::vector<std::pair<fs::path, NeighborhoodUi::BinItem>> kept;
     for (const auto& file : files) {
         auto item = readLotItem(file);
-        if (!item || std::find(std::begin(kLeftOutLotTypes), std::end(kLeftOutLotTypes), item->type) != std::end(kLeftOutLotTypes)) {
+        const std::span<const std::uint8_t> leftOut = college ? std::span<const std::uint8_t>(kCollegeLeftOutLotTypes) : kLeftOutLotTypes;
+        if (!item || std::find(leftOut.begin(), leftOut.end(), item->type) != leftOut.end()) {
             continue;
         }
+        item->file = file;
         kept.emplace_back(file, std::move(*item));
     }
     // Later packs first, each pack's templates by name from last to first. A template whose package
@@ -889,23 +993,86 @@ std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install) {
     return out;
 }
 
+// A neighborhood's type from the identity in its own package (1 a main neighborhood, 2 a college).
+// A main neighborhood's when it can't be read.
+std::int32_t neighborhoodType(const fs::path& hoodPackage) {
+    try {
+        ts2::dbpf::Package package{hoodPackage};
+        for (const auto& e : package.entries()) {
+            if (e.key.type == ts2::nhoodid::kType) {
+                return ts2::nhoodid::parse(package.read(e)).type;
+            }
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("neighborhood: its type can't be read, it shows as a main neighborhood: ") + ex.what());
+    }
+    return kPrimary;
+}
+
 } // namespace
+
+void NeighborhoodUi::setTenantPortrait(std::uint32_t lot, std::size_t household, std::size_t sim, const ts2::tga::Pixels& portrait) {
+    const auto card = cards_.find(lot);
+    if (card == cards_.end() || household >= card->second.households.size() || !card->second.households[household]) {
+        return;
+    }
+    auto& sims = card->second.households[household]->sims;
+    if (sim < sims.size()) {
+        sims[sim] = ts2::content::cubicScaled(portrait, kSimThumbSide, kSimThumbSide);
+    }
+}
 
 NeighborhoodUi::NeighborhoodUi(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height)
     : screen_(screen), data_(data), width_(width), height_(height) {}
 
-NeighborhoodUi::Content NeighborhoodUi::read(const fs::path& folder, const fs::path& user, const fs::path& install) {
-    std::vector<BinItem> families;
-    for (auto& [id, picture] : homelessFamilies(folder)) {
-        BinItem item;
-        item.picture = std::move(picture);
-        item.household = id;
-        families.push_back(std::move(item));
+NeighborhoodUi::Content NeighborhoodUi::read(const fs::path& hoodPackage, const fs::path& user, const fs::path& install) {
+    const fs::path folder = hoodPackage.parent_path();
+    const std::int32_t type = neighborhoodType(hoodPackage);
+    // A college's bin holds the households of value 8 2, every other neighborhood's those of 1.
+    std::vector<BinItem> families = homelessFamilies(folder, type == kUniversity ? 2 : 1);
+    if (!families.empty()) {
+        try {
+            const auto hood = ts2::content::loadNeighborhood(ts2::content::neighborhoodPackage(folder));
+            for (auto& item : families) {
+                item.friends = ts2::content::familyFriends(hood, item.household);
+            }
+        } catch (const std::exception& ex) {
+            ts2::diag::warnOnce(std::string("neighborhood: the family friends can't be counted: ") + ex.what());
+        }
     }
-    return {std::move(families), catalogLots(user), specialtyLots(install), livedInLots(folder), lotCards(folder)};
+    return {std::move(families), catalogLots(user), specialtyLots(install, type == kUniversity), livedInLots(folder), lotCards(folder, hoodPackage),
+            type, DecorationBin::read(user, install)};
 }
 
-void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Content content) {
+void NeighborhoodUi::showSubNeighborhoodChoosers(const fs::path& folder) {
+    for (const int c : screen_.children(panel_)) {
+        if (screen_.id(c) == kTopBar && screen_.visible(c)) {
+            std::map<std::uint32_t, std::vector<int>> byId;
+            for (const int v : screen_.children(c)) {
+                byId[screen_.id(v)].push_back(v);
+            }
+            // The choosers' versions are shown again from scratch, as the script shows them.
+            for (const auto& [chooser, kind] : kSubNeighborhoods) {
+                const auto versions = byId.find(chooser);
+                for (std::size_t i = 0; versions != byId.end() && i < versions->second.size(); ++i) {
+                    screen_.setVisible(versions->second[i], scriptShown_.contains(versions->second[i]));
+                }
+            }
+            chooseVersions(screen_, c, folder);
+        }
+    }
+}
+
+void NeighborhoodUi::applyScriptTypes(int window, std::uint32_t instance) {
+    if (window < 0) {
+        return;
+    }
+    if (const auto script = data_.script(kScripts, instance); script && !script->empty()) {
+        applyNeighborhoodTypes(screen_, window, script->front(), hoodType_);
+    }
+}
+
+void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Content content, const std::string& mainName) {
     close();
     // The panel covers the screen, and each time its size is set the game puts the puck in its
     // bottom left corner.
@@ -913,12 +1080,34 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
     screen_.resize(panel_, width_, height_);
     puck_ = screen_.find(panel_, kPuck);
     screen_.move(puck_, 0, height_ - screen_.height(puck_));
+    hoodType_ = content.hoodType;
+    // A main neighborhood shows the primary top bar, any other the one with the Return button.
+    applyScriptTypes(panel_, kPanel);
+    if (const int back = screen_.findShown(panel_, kReturn); back >= 0) {
+        std::string tip = data_.text(kNeighborhoodText, kReturnTip);
+        if (const std::size_t at = tip.find("%s"); at != std::string::npos) {
+            tip.replace(at, 2, mainName);
+        }
+        screen_.setTip(back, tip);
+    }
     chooseVersions(screen_, puck_, folder);
+    for (const int c : childrenWithId(screen_, puck_, kPuckFamilies)) {
+        screen_.setVisible(c, screen_.visible(c) && hoodType_ != kUniversity);
+    }
+    for (const int c : childrenWithId(screen_, puck_, kPuckStudents)) {
+        screen_.setVisible(c, hoodType_ == kUniversity);
+    }
+    scriptShown_.clear();
     for (const int c : screen_.children(panel_)) {
         if (screen_.id(c) == kTopBar && screen_.visible(c)) {
-            chooseVersions(screen_, c, folder);
+            for (const int v : screen_.children(c)) {
+                if (screen_.visible(v)) {
+                    scriptShown_.insert(v);
+                }
+            }
         }
     }
+    showSubNeighborhoodChoosers(folder);
     const int cityName = screen_.findShown(panel_, kCityName);
     screen_.setText(cityName, name);
     // The top bar's background is as long as the name needs.
@@ -931,6 +1120,7 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
     // The bins, above the puck, hidden until the puck opens one.
     const int binX = screen_.x(puck_) + kBinX, binY = screen_.y(puck_) + kBinY;
     families_ = screen_.load(kScripts, kFamilyBin, binX, binY);
+    applyScriptTypes(families_, kFamilyBin);
     chooseVersions(screen_, families_, folder, {kMoveFamily, kNewFamily});
     const auto college = childrenWithId(screen_, families_, kToCollege);
     for (std::size_t i = 0; i < college.size(); ++i) {
@@ -943,6 +1133,7 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
     screen_.setVisible(families_, false);
 
     lots_ = screen_.load(kScripts, kLotBin, binX, binY);
+    applyScriptTypes(lots_, kLotBin);
     // The bin opens on Lots & Houses showing all lots. The old lot size panel is never shown.
     chooseVersions(screen_, lots_, folder);
     for (const int c : childrenWithId(screen_, lots_, kEmptyLotsSizes)) {
@@ -958,12 +1149,14 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
     // The lot card, loaded with the neighborhood and hidden until a lot is clicked.
     glow_ = screen_.addWindows({tagWindow("IGZWinBMP", {})}, 0, 0);
     glowTail_ = screen_.addWindows({tagWindow("IGZWinBMP", {})}, 0, 0);
+    movingPicture_ = screen_.addWindows({tagWindow("IGZWinBMP", {})}, 0, 0);
+    screen_.setPassive(movingPicture_);
+    screen_.setVisible(movingPicture_, false);
+    movingPictureFamily_ = 0;
     // The lot description popup, loaded with the neighborhood and hidden until a lot tile is clicked.
     popup_ = screen_.load(kScripts, kLotPopup, 0, 0);
     if (popup_ >= 0) {
-        if (const auto script = data_.script(kScripts, kLotPopup); script && !script->empty()) {
-            applyNeighborhoodTypes(screen_, popup_, script->front());
-        }
+        applyScriptTypes(popup_, kLotPopup);
         popupPointer_ = screen_.find(popup_, kPopupPointer);
         // The pointer doesn't blend (winflag_alphablend no) inside the popup's buffer, so it takes
         // the place of the background's bottom edge it overlaps rather than showing it through.
@@ -974,6 +1167,15 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
                                  kPopupTextCharacters);
         popupBio_.takeLineBreaks(true);
         popupDescription_.takeLineBreaks(true);
+    }
+    lotPopup_ = {popup_, popupPointer_};
+    const int familyPopup = screen_.load(kScripts, kFamilyPopup, 0, 0);
+    familyPopup_ = {familyPopup, familyPopup >= 0 ? screen_.find(familyPopup, kPopupPointer) : -1};
+    if (familyPopup >= 0) {
+        screen_.setCovers(familyPopup_[1], true);
+        screen_.setVisible(familyPopup, false);
+        familyPopupBio_.attach(screen_, screen_.find(familyPopup, kFamilyPopupBio), kPopupTextCharacters);
+        familyPopupBio_.takeLineBreaks(true);
     }
     popupBox_ = nullptr;
     popupShown_ = false;
@@ -994,6 +1196,7 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
     bio_.takeLineBreaks(true);
     cards_ = std::move(content.cards);
     cardLot_ = 0;
+    binBeforeCard_ = Bin::None;
     tag_ = screen_.addWindows({tagWindow("IGZWinGen", {{"image", std::format("{{{:08x},{:08x}}}", kTagImageGroup, kTagBox)}, {"edgeimage", "yes"}})}, 0, 0);
     tagIcon_ = screen_.addWindows({tagWindow("IGZWinBMP", {{"image", std::format("{{{:08x},{:08x}}}", kTagImageGroup, kTagSun)}})}, 0, 0, tag_);
     tagLines_.clear();
@@ -1032,6 +1235,15 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
         graphicsOptions_.load(GraphicsOptionsPanel::Place::Neighborhood);
         audioOptions_.load();
     }
+    // The decorations bin is placed by its anchor, as the options menu is.
+    if (const int bin = decorations_.load(screen_, data_, std::move(content.decorations)); bin >= 0) {
+        const int mark = anchorMark(screen_, bin);
+        const int anchor = mark >= 0 ? screen_.find(puck_, static_cast<std::uint32_t>(std::strtoul(screen_.text(mark).c_str(), nullptr, 16))) : -1;
+        if (anchor >= 0) {
+            const auto to = onScreen(screen_, anchor), from = onScreen(screen_, mark);
+            screen_.move(bin, screen_.x(bin) + to[0] - from[0], screen_.y(bin) + to[1] - from[1]);
+        }
+    }
     // The puck and top bar are drawn over the bins and the options.
     screen_.raise(panel_);
     bin_ = Bin::None;
@@ -1045,7 +1257,7 @@ void NeighborhoodUi::setSize(int width, int height) {
         return;
     }
     screen_.resize(panel_, width_, height_);
-    for (const int window : {puck_, families_, lots_, options_}) {
+    for (const int window : {puck_, families_, lots_, options_, decorations_.window()}) {
         if (window >= 0) {
             screen_.move(window, screen_.x(window), screen_.y(window) + down);
         }
@@ -1058,23 +1270,28 @@ void NeighborhoodUi::close() {
     graphicsOptions_.remove();
     audioOptions_.remove();
     optionsMenu_.setMenu(-1);
-    for (const int w : {panel_, families_, lots_, glow_, glowTail_, card_, tag_, options_, popup_}) {
+    decorations_.remove();
+    for (const int w : {panel_, families_, lots_, glow_, glowTail_, movingPicture_, card_, tag_, options_, lotPopup_[0], familyPopup_[0]}) {
         screen_.remove(w);
     }
     popup_ = popupPointer_ = -1;
+    lotPopup_ = familyPopup_ = {-1, -1};
     popupBox_ = nullptr;
     popupStrip_ = pendingStrip_ = nullptr;
     pendingTile_ = -1;
     popupShown_ = false;
-    panel_ = families_ = lots_ = puck_ = glow_ = glowTail_ = card_ = tag_ = tagIcon_ = options_ = -1;
+    panel_ = families_ = lots_ = puck_ = glow_ = glowTail_ = movingPicture_ = card_ = tag_ = tagIcon_ = options_ = -1;
     tagLines_.clear();
     tagLot_ = 0;
     cards_.clear();
     cardLot_ = 0;
+    binBeforeCard_ = Bin::None;
     hidden_.clear();
+    scriptShown_.clear();
     familyStrip_ = {};
     lotStrip_ = {};
     specialtyStrip_ = {};
+    chosenStrip_ = nullptr;
     catalog_.clear();
     bin_ = Bin::None;
 }
@@ -1088,14 +1305,22 @@ void NeighborhoodUi::showBin(Bin bin) {
     }
     screen_.setVisible(families_, bin == Bin::Families);
     screen_.setVisible(lots_, bin == Bin::Lots);
-    // The lots bin's tool goes with the bin (what the game does then is not known yet).
-    if (bin != Bin::Lots) {
+    decorations_.show(bin == Bin::Decorations);
+    // The lots bin's tool goes with the bin (what the game does then is not known yet). Opening the
+    // decorations bin picks its Hand Tool, and another tab lets go of it, so nothing stays in hand.
+    if (bin == Bin::Decorations) {
+        setTool(Tool::Decorate);
+        decorationChoice_ = DecorationBin::Choice{};
+    } else if (bin != Bin::Lots || tool_ == Tool::Decorate) {
         setTool(Tool::None);
     }
-    for (const int c : childrenWithId(screen_, puck_, kPuckFamilies)) {
-        screen_.setChecked(c, bin == Bin::Families);
+    for (const std::uint32_t button : {kPuckFamilies, kPuckStudents}) {
+        for (const int c : childrenWithId(screen_, puck_, button)) {
+            screen_.setChecked(c, bin == Bin::Families);
+        }
     }
     screen_.setChecked(screen_.find(puck_, kPuckLots), bin == Bin::Lots);
+    screen_.setChecked(screen_.find(puck_, kPuckDecorations), bin == Bin::Decorations);
 }
 
 NeighborhoodUi::CameraButton NeighborhoodUi::heldCameraButton() const {
@@ -1124,9 +1349,22 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
         popupClicked(window)) {
         return Action::None;
     }
+    if (decorations_.clicked(window)) {
+        if (const auto choice = decorations_.takeChoice()) {
+            setTool(Tool::Decorate);
+            decorationChoice_ = choice;
+        }
+        return Action::None;
+    }
     const std::uint32_t id = screen_.id(window);
     if (id == kMainMenu) {
         return Action::MainMenu;
+    }
+    if (id == kUniversityChooser && screen_.id(screen_.parent(window)) == kTopBar) {
+        return Action::CollegeChooser;
+    }
+    if (id == kReturn && screen_.id(screen_.parent(window)) == kTopBar) {
+        return Action::ReturnToMain;
     }
     if (screen_.parent(window) == puck_ && id == kPuckOptions) {
         showOptions(!screen_.visible(options_));
@@ -1136,14 +1374,21 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
         return Action::Quit;
     } else if (options_ >= 0 && window == screen_.find(options_, kOptionsMainMenu)) {
         return Action::MainMenu;
-    } else if (screen_.parent(window) == puck_ && id == kPuckFamilies) {
-        showBin(bin_ == Bin::Families ? Bin::None : Bin::Families);
-    } else if (screen_.parent(window) == puck_ && id == kPuckLots) {
-        showBin(bin_ == Bin::Lots ? Bin::None : Bin::Lots);
+    } else if (screen_.parent(window) == puck_ && (id == kPuckFamilies || id == kPuckStudents || id == kPuckLots || id == kPuckDecorations)) {
+        // A bin button closes an open card first. The bin the card closed stays closed, as the
+        // button picks the bin now.
+        binBeforeCard_ = Bin::None;
+        hideCard();
+        const Bin bin = id == kPuckLots ? Bin::Lots : id == kPuckDecorations ? Bin::Decorations : Bin::Families;
+        showBin(bin_ == bin ? Bin::None : bin);
     } else if (id == kFamilyClose || id == kCommunityClose || id == kApartmentClose) {
         hideCard();
-    } else if (card_ >= 0 && screen_.parent(window) == screen_.find(card_, kForSaleLayout) && (id == kForSaleClose || id == kForSaleEnter)) {
-        if (id == kForSaleClose) {
+    } else if (card_ >= 0 && id == kCommunityEnter && screen_.parent(window) == screen_.find(card_, kCommunityLayout) && lotToEnter() != 0) {
+        // A community lot opens with no household, to be built on.
+        return Action::EnterLot;
+    } else if (card_ >= 0 && ((screen_.parent(window) == screen_.find(card_, kForSaleLayout) && (id == kForSaleClose || id == kForSaleEnter)) ||
+                              (screen_.parent(window) == screen_.find(card_, kSpaceLayout) && (id == kSpaceClose || id == kSpaceEnter)))) {
+        if (id == kForSaleClose || id == kSpaceClose) {
             hideCard();
         } else if (lotToEnter() != 0) {
             return Action::EnterLot;
@@ -1151,10 +1396,18 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
     } else if (const int n = static_cast<int>((id - kApartmentLayout) / kRowStep);
                card_ >= 0 && screen_.parent(window) == screen_.find(card_, kApartmentLayout) && n >= 1 && n <= kApartmentRows &&
                id == kApartmentLayout + kRowStep * static_cast<std::uint32_t>(n) + kRowChoose) {
-        // Only a household's row can be chosen.
+        // Only a household's row can be chosen. A second click on a household's row within 250 ms
+        // enters the chosen apartment, as Enter Lot does.
+        constexpr std::uint64_t kDoubleClickNs = 250'000'000;
         if (const auto card = cards_.find(cardLot_);
             card != cards_.end() && n <= static_cast<int>(card->second.households.size()) && card->second.households[static_cast<std::size_t>(n - 1)]) {
             chooseApartment(n);
+            const std::uint64_t now = ts2::platform::ticksNs();
+            const bool twice = apartmentRowClicked_ && now - *apartmentRowClicked_ <= kDoubleClickNs;
+            apartmentRowClicked_ = now;
+            if (twice && lotToEnter() != 0) {
+                return Action::EnterLot;
+            }
         }
     } else if ((id == kFamilyEnter || id == kApartmentEnter) && lotToEnter() != 0) {
         return Action::EnterLot;
@@ -1164,7 +1417,7 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
 
 void NeighborhoodUi::hideAll(bool hide) {
     if (hide && hidden_.empty()) {
-        for (const int w : {panel_, families_, lots_, glow_, glowTail_, card_, tag_, options_}) {
+        for (const int w : {panel_, families_, lots_, glow_, glowTail_, movingPicture_, card_, tag_, options_, decorations_.window()}) {
             if (w >= 0) {
                 hidden_.emplace_back(w, screen_.visible(w));
                 screen_.setVisible(w, false);
@@ -1193,7 +1446,17 @@ void NeighborhoodUi::showOptions(bool show) {
 
 bool NeighborhoodUi::clickable(std::uint32_t lot) const {
     const auto card = cards_.find(lot);
-    return card != cards_.end() && (card->second.forSale ? forSale(lot) : !card->second.community || bin_ == Bin::Lots);
+    return card != cards_.end() && (!card->second.forSale || forSale(lot) || card->second.apartmentLot);
+}
+
+std::uint8_t NeighborhoodUi::communityType(std::uint32_t lot) const {
+    const auto card = cards_.find(lot);
+    return card != cards_.end() && card->second.community ? card->second.lotType : 0;
+}
+
+bool NeighborhoodUi::enterableEmpty(std::uint32_t lot) const {
+    const auto card = cards_.find(lot);
+    return forSale(lot) || (card != cards_.end() && card->second.community && !card->second.owned);
 }
 
 bool NeighborhoodUi::forSale(std::uint32_t lot) const {
@@ -1225,15 +1488,20 @@ void NeighborhoodUi::showGlow(int window, ts2::tga::Pixels picture, int x, int y
 
 void NeighborhoodUi::showCard(std::uint32_t lot, int lotX, int lotY) {
     const auto found = cards_.find(lot);
-    if (card_ < 0 || found == cards_.end() || (found->second.forSale && !forSale(lot))) {
+    if (card_ < 0 || found == cards_.end() || (found->second.forSale && !forSale(lot) && !found->second.apartmentLot)) {
         return;
     }
     const LotCard& card = found->second;
+    // The open bin closes while a card shows, as the game closes it.
+    binBeforeCard_ = bin_;
+    showBin(Bin::None);
     for (const int c : screen_.children(card_)) {
         screen_.setVisible(c, false);
     }
     bioShown_ = !card.community && !card.forSale && card.households.empty();
-    if (card.forSale) {
+    if (card.forSale && card.apartmentLot) {
+        showSpaceAvailable(card);
+    } else if (card.forSale) {
         showForSale(card);
     } else if (!card.households.empty()) {
         showApartments(card);
@@ -1251,9 +1519,9 @@ void NeighborhoodUi::showCard(std::uint32_t lot, int lotX, int lotY) {
         screen_.setText(screen_.find(layout, kFamilyAddress), card.address);
         screen_.setText(screen_.find(layout, kFamilyFunds), card.money ? ts2::content::moneyText(*card.money) : std::string{});
         bio_.setText(screen_, card.text);
-        if (card.picture.width > 0) {
-            screen_.setImage(screen_.find(layout, kFamilyPicture), card.picture);
-        }
+        // A household without a picture shows none, not the last card's.
+        screen_.setImage(screen_.find(layout, kFamilyPicture),
+                         card.picture.width > 0 ? card.picture : ts2::tga::Pixels{1, 1, std::vector<std::uint8_t>(4, 0)});
     }
     // Beside the lot, on the side away from the screen's middle, and centred top to bottom. A card
     // that would run off the right edge keeps to the screen.
@@ -1271,7 +1539,8 @@ void NeighborhoodUi::showCard(std::uint32_t lot, int lotX, int lotY) {
     screen_.move(card_, x, (height_ - h) / 2);
     screen_.setVisible(card_, true);
     // The glow surrounds the layout's panel picture, its window 1.
-    const std::uint32_t layoutId = card.forSale             ? kForSaleLayout
+    const std::uint32_t layoutId = card.forSale && card.apartmentLot ? kSpaceLayout
+                                   : card.forSale             ? kForSaleLayout
                                    : !card.households.empty() ? kApartmentLayout
                                    : card.community           ? kCommunityLayout
                                                               : kFamilyLayout;
@@ -1303,9 +1572,31 @@ void NeighborhoodUi::showCard(std::uint32_t lot, int lotX, int lotY) {
 void NeighborhoodUi::showForSale(const LotCard& card) {
     const int layout = screen_.find(card_, kForSaleLayout);
     screen_.setVisible(layout, true);
-    screen_.setText(screen_.find(layout, kForSaleTitle), data_.text(kNeighborhoodText, kForSaleTitleText));
+    // A dorm (lot type 2) has "Space Available" as an apartment lot does.
+    constexpr std::uint8_t kDorm = 2;
+    const std::uint32_t title = card.lotType == kDorm ? kSpaceAvailable : hoodType_ == kUniversity ? kForRentTitleText : kForSaleTitleText;
+    screen_.setText(screen_.find(layout, kForSaleTitle), data_.text(kNeighborhoodText, title));
     screen_.setText(screen_.find(layout, kForSaleAddress), card.address);
     screen_.setText(screen_.find(layout, kForSalePrice), card.value ? ts2::content::moneyText(*card.value) : std::string{});
+}
+
+void NeighborhoodUi::showSpaceAvailable(const LotCard& card) {
+    const int layout = screen_.find(card_, kSpaceLayout);
+    screen_.setVisible(layout, true);
+    screen_.setText(screen_.find(layout, kSpaceTitle), data_.text(kNeighborhoodText, kSpaceAvailable));
+    screen_.setText(screen_.find(layout, kSpaceAddress), card.address);
+    std::string units = data_.text(kNeighborhoodText, kApartmentUnits);
+    if (const auto at = units.find("%d"); at != std::string::npos) {
+        units.replace(at, 2, std::to_string(card.apartments));
+    }
+    screen_.setText(screen_.find(layout, kSpaceUnits), units);
+    std::string rent = data_.text(kNeighborhoodText, kRentRange);
+    for (const std::int64_t money : {card.rent.first, card.rent.second}) {
+        if (const auto at = rent.find("%s"); at != std::string::npos) {
+            rent.replace(at, 2, ts2::content::moneyText(money));
+        }
+    }
+    screen_.setText(screen_.find(layout, kSpaceRent), rent);
 }
 
 void NeighborhoodUi::showApartments(const LotCard& card) {
@@ -1499,6 +1790,10 @@ void NeighborhoodUi::hideCard() {
         screen_.setVisible(glowTail_, false);
         clearApartmentSims();
     }
+    if (cardLot_ != 0 && binBeforeCard_ != Bin::None) {
+        showBin(binBeforeCard_);
+    }
+    binBeforeCard_ = Bin::None;
     cardLot_ = 0;
 }
 
@@ -1523,11 +1818,52 @@ std::vector<std::uint32_t> NeighborhoodUi::familiesWithoutPictures() const {
     return out;
 }
 
+std::vector<std::uint32_t> NeighborhoodUi::householdsWithoutPictures(const Content& content) {
+    std::vector<std::uint32_t> out;
+    for (const auto& [lot, card] : content.cards) {
+        if (card.family != 0 && card.picture.width == 0) {
+            out.push_back(card.family);
+        }
+    }
+    for (const auto& item : content.families) {
+        if (item.household != 0 && item.picture.width == 0 && std::find(out.begin(), out.end(), item.household) == out.end()) {
+            out.push_back(item.household);
+        }
+    }
+    return out;
+}
+
+void NeighborhoodUi::showMovingFamily(bool shown, int x, int y) {
+    if (movingPicture_ < 0) {
+        return;
+    }
+    const BinItem* family = movingFamily();
+    if (!shown || family == nullptr || family->full.width == 0) {
+        screen_.setVisible(movingPicture_, false);
+        return;
+    }
+    constexpr int kSide = 86;
+    if (movingPictureFamily_ != family->household) {
+        movingPictureFamily_ = family->household;
+        screen_.resize(movingPicture_, kSide, kSide);
+        screen_.setImage(movingPicture_, ts2::content::scaled(family->full, kSide, kSide));
+    }
+    if (!screen_.visible(movingPicture_)) {
+        screen_.raise(movingPicture_);
+        screen_.setVisible(movingPicture_, true);
+    }
+    screen_.move(movingPicture_, x, y - kSide);
+}
+
 void NeighborhoodUi::setFamilyPicture(std::uint32_t family, const ts2::tga::Pixels& picture) {
     const auto tileShape = data_.image(kTileShapeGroup, kTileShape);
     for (auto& item : familyStrip_.items) {
         if (item.household != family || picture.width == 0) {
             continue;
+        }
+        item.full = picture;
+        if (movingPictureFamily_ == family) {
+            movingPictureFamily_ = 0;
         }
         item.picture = tileShape && tileShape->width > 0
                            ? ts2::content::masked(ts2::content::scaled(picture, tileShape->width, tileShape->height), *tileShape)
@@ -1541,12 +1877,10 @@ void NeighborhoodUi::openStrip(Strip& strip, int holder, std::vector<BinItem> it
     strip = {};
     strip.rows = {screen_.find(holder, kStripRow), screen_.find(holder, kTallStrip)};
     // Each picture is scaled to the tile picture window's shape and cut to it once, so the corners
-    // stay inside the tile's frame. A lot keeps its whole picture too, for its description popup.
+    // stay inside the tile's frame. Each keeps its whole picture too, for its description popup.
     const auto tileShape = data_.image(kTileShapeGroup, kTileShape);
     for (auto& item : items) {
-        if (lots) {
-            item.full = item.picture;
-        }
+        item.full = item.picture;
         if (tileShape && tileShape->width > 0 && item.picture.width > 0) {
             item.picture = ts2::content::masked(ts2::content::scaled(item.picture, tileShape->width, tileShape->height), *tileShape);
         }
@@ -1693,6 +2027,7 @@ void NeighborhoodUi::layoutStrip(Strip& strip) {
         }
         strip.tiles.push_back(tile);
     }
+    markChosenTiles(strip);
     // A popup open for this strip moves with it, as when it is expanded.
     if (popupShown_ && popupStrip_ == &strip) {
         placePopup(strip);
@@ -1709,6 +2044,7 @@ void NeighborhoodUi::followBar(Strip& strip) {
 
 bool NeighborhoodUi::mouseButton(int x, int y, bool down) {
     const std::uint64_t ms = ts2::platform::ticksNs() / 1'000'000;
+    decorations_.mouseButton(x, y, down);
     for (Strip* strip : {&lotStrip_, &familyStrip_, &specialtyStrip_}) {
         auto& bar = strip->bars[strip->expanded ? 1 : 0];
         if (down ? bar.mouseDown(screen_, x, y, ms) : bar.holdsMouse()) {
@@ -1725,6 +2061,7 @@ bool NeighborhoodUi::mouseButton(int x, int y, bool down) {
 bool NeighborhoodUi::mouseMove(int x, int y) {
     mouseX_ = x;
     mouseY_ = y;
+    decorations_.mouseAt(x, y);
     bool held = false;
     for (Strip* strip : {&lotStrip_, &familyStrip_, &specialtyStrip_}) {
         auto& bar = strip->bars[strip->expanded ? 1 : 0];
@@ -1743,6 +2080,7 @@ void NeighborhoodUi::tick() {
         }
     }
     tickPopup(ms);
+    decorations_.tick();
 }
 
 namespace {
@@ -1770,14 +2108,14 @@ bool inside(const std::array<int, 4>& r, int x, int y) { return x >= r[0] && y >
 
 } // namespace
 
-// A lot tile's click: the popup shows for it once the mouse has stayed on the tile for the delay,
+// A lot or family tile's click: the popup shows for it once the mouse has stayed on the tile for the delay,
 // or at once, refilled, when it is already showing.
 bool NeighborhoodUi::popupClicked(int window) {
     if (popup_ < 0 || window < 0 || screen_.id(window) != kTileButton) {
         return false;
     }
     const int tile = screen_.parent(window);
-    for (const Strip* strip : {&lotStrip_, &specialtyStrip_}) {
+    for (const Strip* strip : {&lotStrip_, &specialtyStrip_, &familyStrip_}) {
         const auto at = std::find(strip->tiles.begin(), strip->tiles.end(), tile);
         if (at == strip->tiles.end()) {
             continue;
@@ -1787,8 +2125,19 @@ bool NeighborhoodUi::popupClicked(int window) {
         if (item >= strip->items.size()) {
             return true;
         }
+        // A house's or specialty lot's tile starts placing it. A specialty lot is placed from its
+        // template, which stays in the bin. A household's tile chooses it to move into the lot clicked next.
+        if ((strip == &lotStrip_ || strip == &specialtyStrip_) && !strip->items[item].file.empty()) {
+            setTool(Tool::PlaceLot);
+            placeChoice_ = PlaceChoice{strip->items[item].file, -1, strip == &specialtyStrip_};
+            chooseTile(strip, item);
+        } else if (strip == &familyStrip_ && strip->items[item].household != 0) {
+            setTool(Tool::None);
+            chooseTile(strip, item);
+        }
         if (popupShown_) {
             popupStrip_ = strip;
+            usePopup(strip == &familyStrip_);
             fillPopup(strip->items[item]);
             placePopup(*strip);
             return true;
@@ -1807,6 +2156,10 @@ bool NeighborhoodUi::popupClicked(int window) {
 // Fills the popup's layout for the lot: one with its household, a community lot, a secret society
 // lot, or one for sale.
 void NeighborhoodUi::fillPopup(const BinItem& item) {
+    if (item.household != 0) {
+        fillFamilyPopup(item);
+        return;
+    }
     constexpr std::uint8_t kCommunity = 1, kSecretSociety = 4, kDorm = 2;
     const std::uint32_t layoutId = item.family ? kOccupiedLayout : item.type == kCommunity ? kCommunityPopupLayout
                                  : item.type == kSecretSociety ? kSecretLayout : kUnoccupiedLayout;
@@ -1848,6 +2201,11 @@ void NeighborhoodUi::fillPopup(const BinItem& item) {
         set(kOccupiedLot, item.name);
         set(kOccupiedPrice, ts2::content::moneyText(value + item.funds));
         set(kOccupiedSize, size);
+        if (const int window = screen_.find(layout, kOccupiedPicture); window >= 0) {
+            screen_.setImage(window, item.householdPicture.width > 0
+                                         ? ts2::content::scaled(item.householdPicture, screen_.width(window), screen_.height(window))
+                                         : ts2::tga::Pixels{});
+        }
         popupBox_ = &popupBio_;
         popupBox_->setText(screen_, item.familyBio);
     } else if (layoutId == kCommunityPopupLayout) {
@@ -1868,6 +2226,44 @@ void NeighborhoodUi::fillPopup(const BinItem& item) {
         set(kUnoccupiedSize, size);
         picture(kUnoccupiedPicture);
     }
+}
+
+// The two popups share one fade: the one not used hides at once.
+void NeighborhoodUi::usePopup(bool family) {
+    const auto& [window, pointer] = family ? familyPopup_ : lotPopup_;
+    if (window < 0 || window == popup_) {
+        return;
+    }
+    if (popupBox_ != nullptr) {
+        popupBox_->unfocus(screen_);
+        popupBox_ = nullptr;
+    }
+    if (popup_ >= 0) {
+        screen_.setVisible(popup_, false);
+    }
+    popup_ = window;
+    popupPointer_ = pointer;
+    if (popupShown_) {
+        screen_.setVisible(popup_, true);
+        screen_.setOpacity(popup_, popupOpacity_);
+    }
+}
+
+// The family bin's popup: the family's name, funds, family friends and picture, fitted to the
+// picture's window, and its bio, a text box that can be scrolled and typed in. What is typed isn't
+// kept yet.
+void NeighborhoodUi::fillFamilyPopup(const BinItem& item) {
+    if (popupBox_ != nullptr) {
+        popupBox_->unfocus(screen_);
+    }
+    screen_.setText(screen_.find(popup_, kFamilyPopupName), item.familyName);
+    screen_.setText(screen_.find(popup_, kFamilyPopupFunds), ts2::content::moneyText(item.funds));
+    screen_.setText(screen_.find(popup_, kFamilyPopupFriends), std::to_string(item.friends));
+    if (const int picture = screen_.find(popup_, kFamilyPopupPicture); picture >= 0 && item.full.width > 0) {
+        screen_.setImage(picture, ts2::content::scaled(item.full, screen_.width(picture), screen_.height(picture)));
+    }
+    popupBox_ = &familyPopupBio_;
+    popupBox_->setText(screen_, item.familyBio);
 }
 
 // Places the popup on its strip's tile area with its pointer under it, kept on the screen.
@@ -1938,6 +2334,7 @@ void NeighborhoodUi::tickPopup(std::uint64_t ms) {
         } else if (ms - pendingSince_ >= kPopupDelayMs && pendingItem_ < pendingStrip_->items.size()) {
             popupStrip_ = pendingStrip_;
             pendingTile_ = -1;
+            usePopup(popupStrip_ == &familyStrip_);
             fillPopup(popupStrip_->items[pendingItem_]);
             placePopup(*popupStrip_);
             showPopup(true);
@@ -2000,12 +2397,6 @@ void NeighborhoodUi::showLotView(LotView view) {
         screen_.setChecked(screen_.find(emptyView, kBeachLotsButton), beach);
         screen_.setVisible(screen_.find(emptyView, kRegularSizes), regular);
         screen_.setVisible(screen_.find(emptyView, kBeachSizes), beach);
-        // Opening the view lets go of any lot size chosen before.
-        for (std::uint32_t id = kFirstLotSize; id < kLotSizesEnd; ++id) {
-            for (const int sizes : {screen_.find(emptyView, kRegularSizes), screen_.find(emptyView, kBeachSizes)}) {
-                screen_.setChecked(screen_.find(sizes, id), false);
-            }
-        }
     }
     if (lots) {
         filterLots(lotFilter_);
@@ -2015,8 +2406,21 @@ void NeighborhoodUi::showLotView(LotView view) {
 }
 
 void NeighborhoodUi::filterLots(LotFilter filter) {
+    // Occupied is offered when a catalog lot's household is of the open neighborhood's kind (2 in a
+    // university, 1 anywhere else), never in a vacation destination, and Unoccupied when a lot has no
+    // household. A filter whose button is off falls back to All.
+    constexpr std::int32_t kFirstVacation = 5, kLastVacation = 7;
+    const std::uint32_t kind = hoodType_ == kUniversity ? 2 : 1;
+    const bool vacation = hoodType_ >= kFirstVacation && hoodType_ <= kLastVacation;
+    const bool occupied = !vacation && std::ranges::any_of(catalog_, [&](const BinItem& lot) { return lot.family && lot.familyKind == kind; });
+    const bool unoccupied = std::ranges::any_of(catalog_, [](const BinItem& lot) { return !lot.family; });
+    if ((filter == LotFilter::Occupied && !occupied) || (filter == LotFilter::Unoccupied && !unoccupied)) {
+        filter = LotFilter::All;
+    }
     lotFilter_ = filter;
     if (const int view = screen_.find(lots_, kLotsView); view >= 0) {
+        screen_.setEnabled(screen_.find(view, kOccupiedLots), occupied);
+        screen_.setEnabled(screen_.find(view, kUnoccupiedLots), unoccupied);
         screen_.setChecked(screen_.find(view, kOccupiedLots), filter == LotFilter::Occupied);
         screen_.setChecked(screen_.find(view, kUnoccupiedLots), filter == LotFilter::Unoccupied);
         screen_.setChecked(screen_.find(view, kAllLots), filter == LotFilter::All);
@@ -2037,9 +2441,41 @@ void NeighborhoodUi::setTool(Tool tool) {
     if (lots_ < 0) {
         return;
     }
-    for (const auto [id, on] : {std::pair{kMoveLotTool, false}, std::pair{kBulldozeTool, tool == Tool::Bulldoze}, std::pair{kMoveHouseTool, false}}) {
+    for (const auto [id, on] : {std::pair{kMoveLotTool, tool == Tool::MoveLot}, std::pair{kBulldozeTool, tool == Tool::Bulldoze}, std::pair{kMoveHouseTool, false}}) {
         for (const int c : childrenWithId(screen_, lots_, id)) {
             screen_.setChecked(c, on);
+        }
+    }
+    if (tool != Tool::PlaceLot) {
+        checkLotSize(0);
+        chooseTile(nullptr, 0);
+    }
+}
+
+void NeighborhoodUi::chooseTile(const Strip* strip, std::size_t item) {
+    chosenStrip_ = strip;
+    chosenItem_ = item;
+    for (const Strip* s : {&lotStrip_, &specialtyStrip_, &familyStrip_}) {
+        markChosenTiles(*s);
+    }
+}
+
+void NeighborhoodUi::markChosenTiles(const Strip& strip) {
+    const int slots = strip.columns * (strip.expanded ? kExpandedRows : 1);
+    for (std::size_t i = 0; i < strip.tiles.size(); ++i) {
+        const std::size_t item = static_cast<std::size_t>(strip.page * slots) + i;
+        screen_.setChecked(screen_.find(strip.tiles[i], kTileButton), chosenStrip_ == &strip && item == chosenItem_);
+    }
+}
+
+void NeighborhoodUi::checkLotSize(std::uint32_t chosen) {
+    const int emptyView = screen_.find(lots_, kEmptyLotsView);
+    if (emptyView < 0) {
+        return;
+    }
+    for (std::uint32_t id = kFirstLotSize; id < kLotSizesEnd; ++id) {
+        for (const int sizes : {screen_.find(emptyView, kRegularSizes), screen_.find(emptyView, kBeachSizes)}) {
+            screen_.setChecked(screen_.find(sizes, id), id == chosen);
         }
     }
 }
@@ -2054,6 +2490,7 @@ bool NeighborhoodUi::lotBinClicked(int window) {
     }
     switch (screen_.id(window)) {
     // A pressed tool's button stays pressed when clicked again, as in the game.
+    case kMoveLotTool: setTool(Tool::MoveLot); return true;
     case kBulldozeTool: setTool(Tool::Bulldoze); return true;
     case kLotsButton: showLotView(LotView::Lots); return true;
     case kEmptyLotsButton:
@@ -2063,8 +2500,17 @@ bool NeighborhoodUi::lotBinClicked(int window) {
     case kOccupiedLots: filterLots(LotFilter::Occupied); return true;
     case kUnoccupiedLots: filterLots(LotFilter::Unoccupied); return true;
     case kAllLots: filterLots(LotFilter::All); return true;
-    default: return false;
+    default: break;
     }
+    // An empty lot size is chosen like a radio button and starts placing a lot of that size.
+    const std::uint32_t id = screen_.id(window);
+    if (id >= kFirstLotSize && id < kLotSizesEnd) {
+        checkLotSize(id);
+        setTool(Tool::PlaceLot);
+        placeChoice_ = PlaceChoice{{}, static_cast<int>(id - kFirstLotSize)};
+        return true;
+    }
+    return false;
 }
 
 bool NeighborhoodUi::stripClicked(Strip& strip, int window) {

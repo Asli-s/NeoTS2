@@ -160,8 +160,8 @@ public:
 private:
     struct Change {
         // TakeOut is an inventory item put down and Reward an aspiration reward put down, both given by
-        // the inventory panel.
-        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Paint, Stairs, Terrain, Swap, TakeOut, Reward } kind = Kind::Move;
+        // the inventory panel. TakeOutSale is an inventory item sold before it was put down.
+        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Paint, Stairs, Terrain, Swap, TakeOut, Reward, TakeOutSale } kind = Kind::Move;
         std::uint32_t object = 0;  // for walls, floors, platforms and paint, the id they were recorded with
         LotLife::HandSpot from, to;
         std::int32_t money = 0;  // what a sale brought, or what the change cost

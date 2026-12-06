@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "key_commands.hpp"
 
 #include "floor_tool.hpp"
 #include "lot_wall_rebuild.hpp"
@@ -1445,19 +1446,19 @@ void Game::redrawLotWalls() {
     renderer_.show(lotShown());
 }
 
-bool Game::wallKey(ts2::platform::Key key) {
-    using Key = ts2::platform::Key;
+bool Game::wallKey(std::uint32_t command) {
     if (buyTool_ != app::LotUi::Tool::Wall || lotUi_.mode() != app::LotUi::Mode::Build) {
         return false;
     }
-    if (key == Key::Minus || key == Key::Equals) {
+    if (command == app::command::kDecreaseOctagon || command == app::command::kIncreaseOctagon) {
         // The lot keys "-" and "=" make the octagonal room smaller and bigger. Only the lot's edges
         // limit how big it gets.
-        wallOctagonSize_ = std::max(app::WallTool::kSmallestOctagon, wallOctagonSize_ + (key == Key::Equals ? 1 : -1));
-    } else if ((key == Key::Comma || key == Key::Period) && wallMode_ == app::WallTool::Mode::OctagonRoom) {
-        // "," and "." turn the octagonal room a quarter, as they turn a held object. Whether they turn
-        // the camera in the tool's other modes is not known yet.
-        wallOctagonTurn_ = (wallOctagonTurn_ + (key == Key::Comma ? 2 : 6)) % 8;
+        wallOctagonSize_ = std::max(app::WallTool::kSmallestOctagon, wallOctagonSize_ + (command == app::command::kIncreaseOctagon ? 1 : -1));
+    } else if (app::LotView::isTurn(command) && wallMode_ == app::WallTool::Mode::OctagonRoom) {
+        // The camera's turn keys "," and "." turn the octagonal room a quarter instead, as they turn
+        // a held object. Whether they turn the camera in the tool's other modes is not known yet.
+        const bool comma = (command == app::command::kStartRotateLeft) != sims1Turn_;
+        wallOctagonTurn_ = (wallOctagonTurn_ + (comma ? 2 : 6)) % 8;
     } else {
         return false;
     }

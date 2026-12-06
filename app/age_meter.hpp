@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -26,13 +27,30 @@ public:
     // The same with the stage picture given by its window id (0: none).
     void showStage(std::uint32_t stageWindow, int lived, int length, const ts2::content::AgeTip& tip);
 
+    // A young adult with a major shows the college timer in place of the stage pictures: the year
+    // with its two semesters' bars, or after graduation the time left on campus.
+    struct College {
+        int year = 1, semester = 1;  // 1..4 and 1..8
+        int hoursLeft = 0;           // person data 0xAC, hours left in the semester or on campus
+        bool graduated = false, probation = false;
+        int semesterHours = 0, stayHours = 0;  // MajorGlobals constant 0x2002 entries 0 and 4
+        std::string tip;
+        bool operator==(const College&) const = default;
+    };
+    void showCollege(const College& college);
+
 private:
     struct Stage {
         int window = -1;
         int fill = -1;
     };
 
+    void showContainer(bool college);
+    void setBar(int bar, int value, int length);
+
     ts2::ui::Screen* screen_ = nullptr;
+    int ages_ = -1, college_ = -1, collegeTip_ = -1;
+    std::optional<College> collegeShown_;
     std::vector<std::pair<std::uint32_t, Stage>> stages_;
     ts2::tga::Pixels fill_;
     int tooltip_ = -1;

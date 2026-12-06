@@ -129,6 +129,7 @@ bool Execution::primitive(const bhav::Instruction& in, Frame& f) {
     case kChangeMaterialOpcode:   return changeMaterial(in, f);
     case kSoundEventOpcode:       return soundEvent(in, f);
     case kRayTraceOpcode:         return rayTrace(in, f);
+    case kUiEffectOpcode:         return uiEffect(in, f);
     case kChangeOutfitOpcode:     return changeOutfit(in, f);
     case kAgeOpcode:              return age(in);
     case kFindBestObjectOpcode:   return findBestObject(in, f);

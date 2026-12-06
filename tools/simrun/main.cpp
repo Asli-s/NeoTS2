@@ -1,9 +1,11 @@
 #include "../../app/route_sources.hpp"
+#include "lot_household_check.hpp"
 #include "save_fields.hpp"
 #include "content/cameras.hpp"
 #include "content/downloads.hpp"
 #include "content/groups_cache.hpp"
 #include "content/install.hpp"
+#include "content/nhood_catalog.hpp"
 #include "content/lot.hpp"
 #include "content/neighborhood.hpp"
 #include "content/scripts.hpp"
@@ -16,12 +18,14 @@
 #include "sim/ground_click.hpp"
 #include "sim/route_portals.hpp"
 #include "content/resource_index.hpp"
+#include "formats/image.hpp"
 #include "formats/cobject_record.hpp"
 #include "formats/objd.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/objm.hpp"
 #include "formats/objt.hpp"
 #include "formats/lot_description.hpp"
+#include "formats/lot_grid.hpp"
 #include "formats/sdsc.hpp"
 #include "formats/fami.hpp"
 #include "formats/srel.hpp"
@@ -42,6 +46,10 @@
 #include "sim/newborn_file.hpp"
 #include "sim/newborn_save.hpp"
 #include "sim/lot_bulldoze.hpp"
+#include "sim/lot_move.hpp"
+#include "sim/lot_first_entry.hpp"
+#include "sim/lot_place.hpp"
+#include "scene/neighborhood_scene.hpp"
 #include "sim/hood_first_load.hpp"
 #include "sim/sub_neighborhood.hpp"
 #include "sim/template_households.hpp"
@@ -70,6 +78,7 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -150,6 +159,8 @@ bool upgradeCheck = false;
 std::optional<std::filesystem::path> saveCompare;
 // --last-hood <id>: the neighborhood shown before the lot's own, as the game gives it to the lot.
 std::optional<std::int16_t> lastHood;
+// --move-in <family> <cost>: that family moves into the lot from the family bin as it loads, paying cost.
+std::optional<std::pair<std::uint32_t, std::int32_t>> moveIn;
 std::optional<std::filesystem::path> saveTo;
 std::optional<std::filesystem::path> saveFolder;
 // The first names a birth gives, as the naming dialog would.
@@ -1638,6 +1649,9 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
     ts2::scene::Assets assets(install);
     ts2::scene::OutfitProperties outfits(assets);
     ts2::sim::LotSimulation sim(install, lotPath, traceLoad, seed, lastHood, [&outfits](ts2::sim::LotSimulation& s) {
+        if (moveIn) {
+            s.moveIn(moveIn->first, moveIn->second);
+        }
         s.world().setOutfitProperty([&outfits, &s](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) -> std::optional<std::int16_t> {
             if (const auto file = s.characterFile(neighbor)) {
                 return outfits.get(*file, category, property);
@@ -2074,6 +2088,9 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
             if (!o.isPerson()) {
                 std::printf("object %d %s at %.2f %.2f level %d dir %d lead %d\n", o.id, o.definition.name.c_str(), o.x / 65536.0,
                             o.y / 65536.0, o.level, o.data[1], o.data[0x13]);
+            } else {
+                std::printf("sim %d %s GUID 0x%08X at %.2f %.2f level %d\n", o.id, o.definition.name.c_str(), o.definition.guid(), o.x / 65536.0,
+                            o.y / 65536.0, o.level);
             }
             return false;
         });
@@ -3508,7 +3525,7 @@ int checkTemplateCharacters(const char* hoodPath, const char* listPath, const ch
 // record is the game's, and installedPacksRecord must give it again. Lot copies and
 // sub-neighborhoods that differ go to `dumpFolder`.
 int checkFirstLoad(ResourceIndex& index, const char* installPath, const char* hoodFolder, const char* gameFolder, const char* groupsPath,
-                   const char* dumpFolder) {
+                   const char* dumpFolder, const char* collegeTemplate = nullptr) {
     namespace fs = std::filesystem;
     ts2::sim::IndexCodeSource code(index);
     const auto readFile = [](const fs::path& path) {
@@ -3536,6 +3553,18 @@ int checkFirstLoad(ResourceIndex& index, const char* installPath, const char* ho
     in.hoodFolder = before;
     in.templates = ts2::sim::templatesToMake(templates, ts2::content::installedPacksMask(products), ts2::sim::subNeighborhoodTemplates(before));
     in.typeAttributeTemplates = in.templates;
+    if (collegeTemplate != nullptr) {
+        // Create a College: the one template, named by the University pack's dialog.
+        in.templates.clear();
+        for (const auto& t : templates) {
+            if (t.id == collegeTemplate) {
+                in.templates.push_back(t);
+            }
+        }
+        in.typeAttributeTemplates = in.templates;
+        in.neighborhoodTypeAttributes = true;
+        in.dialogPack = 1;
+    }
     for (const auto& t : in.templates) {
         std::printf("makes %s (pack %u)\n", t.id.c_str(), t.pack);
     }
@@ -3614,12 +3643,26 @@ int checkFirstLoad(ResourceIndex& index, const char* installPath, const char* ho
             }
             return out;
         };
-        if (rel.find("_Suburb") != std::string::npos) {
-            if (resourcesOf(bytes, false) == resourcesOf(gameBytes, false)) {
+        if (rel.find("_Suburb") != std::string::npos || rel.find("_University") != std::string::npos) {
+            const auto mine = resourcesOf(bytes, false), gameOnes = resourcesOf(gameBytes, false);
+            if (mine == gameOnes) {
                 ++subSame;
             } else {
                 std::printf("sub-neighborhood differs: %s\n", rel.c_str());
                 ++differ;
+                int shown = 0;
+                for (const auto& [key, body] : mine) {
+                    const auto it = gameOnes.find(key);
+                    if ((it == gameOnes.end() || it->second != body) && shown++ < 20) {
+                        std::printf("  %s %08X %08X %08X (%zu bytes, the game's %zu)\n", it == gameOnes.end() ? "only ours" : "differs",
+                                    std::get<0>(key), std::get<1>(key), std::get<2>(key), body.size(), it == gameOnes.end() ? 0 : it->second.size());
+                    }
+                }
+                for (const auto& [key, body] : gameOnes) {
+                    if (!mine.contains(key) && shown++ < 20) {
+                        std::printf("  only the game's %08X %08X %08X (%zu bytes)\n", std::get<0>(key), std::get<1>(key), std::get<2>(key), body.size());
+                    }
+                }
                 if (dumpFolder != nullptr) {
                     std::ofstream(fs::path(dumpFolder) / path.filename(), std::ios::binary)
                         .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -3657,6 +3700,25 @@ int checkFirstLoad(ResourceIndex& index, const char* installPath, const char* ho
         }
     }
     std::printf("sub-neighborhoods with the game's resources: %d, lots: %d\n", subSame, lotSizes);
+    int storySame = 0;
+    // A picture the game encodes again only has to hold the same pixels.
+    const auto samePixels = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+        const auto pa = ts2::image::decode(a), pb = ts2::image::decode(b);
+        return pa && pb && pa->width == pb->width && pa->height == pb->height && pa->rgba == pb->rgba;
+    };
+    for (const auto& [path, bytes] : out.otherFiles) {
+        const std::string rel = fs::relative(path, before).generic_string();
+        if (!fs::exists(game / rel)) {
+            std::printf("only ours: %s\n", rel.c_str());
+            ++differ;
+        } else if (const auto gameBytes = readFile(game / rel); gameBytes != bytes && !(path.extension() == ".png" && samePixels(gameBytes, bytes))) {
+            std::printf("other file differs: %s\n", rel.c_str());
+            ++differ;
+        } else {
+            ++storySame;
+        }
+    }
+    std::printf("other files the same as the game's: %d of %zu\n", storySame, out.otherFiles.size());
     const auto summary = [&](const ts2::dbpf::PackageImage& image) {
         std::map<std::uint32_t, int> types;
         std::set<std::int32_t> sims, families;
@@ -3670,6 +3732,10 @@ int checkFirstLoad(ResourceIndex& index, const char* installPath, const char* ho
         }
         return std::tuple{types, sims, families};
     };
+    if (dumpFolder != nullptr) {
+        std::ofstream(fs::path(dumpFolder) / out.neighborhoodPath.filename(), std::ios::binary)
+            .write(reinterpret_cast<const char*>(out.neighborhood.data()), static_cast<std::streamsize>(out.neighborhood.size()));
+    }
     const auto [ourTypes, ourSims, ourFamilies] = summary(ts2::dbpf::readImage(out.neighborhood));
     const auto [gameTypes, gameSims, gameFamilies] = summary(ts2::dbpf::readImage(readFile(game / (id + "_Neighborhood.package"))));
     for (const auto& [type, n] : gameTypes) {
@@ -3962,6 +4028,411 @@ int checkBulldoze(const char* before, const char* after, std::int16_t lot) {
     }
     std::printf("lot %d bulldozed: %d resources the same, %d differ\n", lot, same, differ);
     return differ == 0 ? 0 : 1;
+}
+
+// Moves `lot` to a spot in a neighborhood package as the Move or Rotate Lot tool does and compares
+// every resource with the package the game saved after the same move. The saved camera and the
+// compression directory are left out, as for --check-bulldoze. A record that differs prints where.
+// With `dump`, the moved package is written there too.
+int checkMoveLot(const char* installPath, const char* before, const char* after, std::int32_t lot, const ts2::sim::LotSpot& spot, const char* dump) {
+    const auto readFile = [](const char* path) {
+        std::ifstream in(std::filesystem::path(path), std::ios::binary);
+        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const auto types = ts2::content::neighborhoodObjectTypes(ts2::content::findProducts(installPath));
+    ts2::sim::CatalogRules catalog;
+    catalog.allowedOnLot = [&](std::uint32_t guid) { const auto t = types.find(guid); return t == types.end() || t->second.allowedOnLot; };
+    catalog.removedByLot = [&](std::uint32_t guid) { const auto t = types.find(guid); return t != types.end() && t->second.removedByLot; };
+    ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(readFile(before));
+    std::string why;
+    auto moving = ts2::sim::readMoveHood(hood, why);
+    if (!moving) {
+        std::fprintf(stderr, "the neighborhood can't be read: %s\n", why.c_str());
+        return 1;
+    }
+    const auto check = ts2::sim::checkLotSpot(*moving, lot, spot, catalog, std::tan(20.0f * 0.017444445f));
+    std::printf("spot check: %s, road sides %d%d%d%d\n", check.ok ? "fits" : "doesn't fit", check.roadSides[0], check.roadSides[1], check.roadSides[2],
+                check.roadSides[3]);
+    ts2::sim::placeLot(*moving, lot, spot, catalog);
+    ts2::sim::writeMoveHood(*moving, hood);
+    const auto ours = ts2::dbpf::writeImage(hood);
+    if (dump != nullptr) {
+        std::ofstream(std::filesystem::path(dump), std::ios::binary).write(reinterpret_cast<const char*>(ours.data()), static_cast<std::streamsize>(ours.size()));
+    }
+    ts2::dbpf::Package made{std::span<const std::uint8_t>(ours)};
+    ts2::dbpf::Package game{std::filesystem::path(after)};
+    constexpr std::uint32_t kSavedCamera = 0xEC44BDDC, kDirectory = 0xE86B1EEF;
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::vector<std::uint8_t>> theirs;
+    for (const auto& e : game.entries()) {
+        if (e.key.type != kSavedCamera && e.key.type != kDirectory) {
+            theirs[{e.key.type, e.key.group, e.key.instance}] = game.read(e);
+        }
+    }
+    int same = 0, differ = 0;
+    for (const auto& e : made.entries()) {
+        if (e.key.type == kSavedCamera || e.key.type == kDirectory) {
+            continue;
+        }
+        const auto it = theirs.find({e.key.type, e.key.group, e.key.instance});
+        const auto mine = made.read(e);
+        if (it == theirs.end() || it->second != mine) {
+            std::printf("differs: %08X %08X %08X", e.key.type, e.key.group, e.key.instance);
+            if (it != theirs.end()) {
+                std::size_t at = 0;
+                while (at < mine.size() && at < it->second.size() && mine[at] == it->second[at]) {
+                    ++at;
+                }
+                std::printf(" (sizes %zu and %zu, first difference at byte %zu)", mine.size(), it->second.size(), at);
+            }
+            std::printf("\n");
+            ++differ;
+        } else {
+            ++same;
+        }
+        if (it != theirs.end()) {
+            theirs.erase(it);
+        }
+    }
+    for (const auto& [key, bytes] : theirs) {
+        std::printf("only in the game's: %08X %08X %08X\n", std::get<0>(key), std::get<1>(key), std::get<2>(key));
+        ++differ;
+    }
+    std::printf("lot %d moved: %d resources the same, %d differ\n", lot, same, differ);
+    return differ == 0 ? 0 : 1;
+}
+
+// Builds a never-entered lot from its template as the game does on first entry and compares the
+// result with the game's own lot package after it entered and saved the lot, resource by resource.
+// Grids are compared cell by cell.
+int checkFirstEntry(const char* installPath, const char* hoodPackage, std::int32_t lot, const char* gameLot) {
+    const auto readFile = [](const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const auto bodyOf = [](const ts2::dbpf::StoredResource& r) { return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes; };
+    std::string why;
+    const auto hoodImage = ts2::dbpf::readImage(readFile(hoodPackage));
+    const auto hood = ts2::sim::readMoveHood(hoodImage, why);
+    if (!hood || !hood->lots.contains(lot)) {
+        std::fprintf(stderr, "the neighborhood can't be read: %s\n", why.c_str());
+        return 1;
+    }
+    const auto& d = hood->lots.at(lot);
+    std::printf("lot %d: %ux%u type %u roads %u own facing %u flags %08X x %u y %u elevation %.4f facing %u texture '%s'\n", lot, d.own.width,
+                d.own.depth, d.own.type, d.own.roadSides, d.own.ownFacing, d.own.flags, d.x, d.y, std::bit_cast<float>(d.elevation), d.facing,
+                d.texture.c_str());
+    const std::string name = ts2::sim::lotTemplateName(d.own);
+    const auto file = ts2::sim::findLotTemplate(ts2::content::findProducts(installPath), name);
+    if (!file) {
+        std::fprintf(stderr, "no template %s\n", name.c_str());
+        return 1;
+    }
+    std::printf("template %s\n", file->string().c_str());
+    const auto templ = ts2::dbpf::readImage(readFile(*file));
+    const auto built = ts2::sim::firstEntryPackage(templ, lot, *hood, false, ts2::sim::firstQuadrantSeason(hoodImage), why);
+    if (!built) {
+        std::fprintf(stderr, "not built: %s\n", why.c_str());
+        return 1;
+    }
+    const auto game = ts2::dbpf::readImage(readFile(gameLot));
+    int same = 0, differ = 0;
+    for (const auto& r : built->resources) {
+        const auto g = std::find_if(game.resources.begin(), game.resources.end(), [&](const auto& x) { return x.key == r.key; });
+        if (g == game.resources.end()) {
+            std::printf("%08X/%X: not in the game's lot\n", r.key.type, r.key.instance);
+            ++differ;
+            continue;
+        }
+        const auto ours = bodyOf(r), theirs = bodyOf(*g);
+        if (ours == theirs) {
+            ++same;
+            continue;
+        }
+        ++differ;
+        std::printf("%08X/%X: differs (%zu bytes, the game's %zu)", r.key.type, r.key.instance, ours.size(), theirs.size());
+        const auto a = ts2::lotgrid::readGrid(ours), b = ts2::lotgrid::readGrid(theirs);
+        if (a && b && a->cells.size() == b->cells.size()) {
+            const std::size_t n = std::size_t{a->width} * a->height * a->levels;
+            const std::size_t size = n == 0 ? 1 : std::max<std::size_t>(1, a->cells.size() / n);
+            std::size_t cells = 0, first = SIZE_MAX;
+            for (std::size_t i = 0; i < a->cells.size(); i += size) {
+                if (!std::equal(a->cells.begin() + static_cast<std::ptrdiff_t>(i), a->cells.begin() + static_cast<std::ptrdiff_t>(std::min(i + size, a->cells.size())),
+                                b->cells.begin() + static_cast<std::ptrdiff_t>(i))) {
+                    ++cells;
+                    first = std::min(first, i / size);
+                }
+            }
+            std::printf(" grid %ux%ux%u: %zu cells differ, first %zu", a->width, a->height, a->levels, cells, first);
+        }
+        std::printf("\n");
+    }
+    std::printf("%d resources the same, %d differ\n", same, differ);
+    // The objects, read at each package's own version: their places and the object data that differ.
+    const auto versionOf = [&](const ts2::dbpf::PackageImage& p) {
+        for (const auto& r : p.resources) {
+            if (r.key.type == ts2::types::kObjectMap && r.key.instance == 1) {
+                return ts2::objm::parse(bodyOf(r)).version;
+            }
+        }
+        return 0u;
+    };
+    const std::uint32_t ourVersion = versionOf(*built), gameVersion = versionOf(game);
+    for (const auto& r : built->resources) {
+        if (r.key.type != ts2::types::kSavedObject) {
+            continue;
+        }
+        const auto g = std::find_if(game.resources.begin(), game.resources.end(), [&](const auto& x) { return x.key == r.key; });
+        if (g == game.resources.end()) {
+            continue;
+        }
+        const auto a = ts2::xobj::parse(bodyOf(r), ourVersion), b = ts2::xobj::parse(bodyOf(*g), gameVersion);
+        std::printf("object %u: at (%.2f %.2f) the game's (%.2f %.2f), level %d/%d", r.key.instance, a.header.location[0], a.header.location[1],
+                    b.header.location[0], b.header.location[1], a.header.value1, b.header.value1);
+        for (std::size_t i = 0; i < a.data.size() && i < b.data.size(); ++i) {
+            if (a.data[i] != b.data[i]) {
+                std::printf(" data %zX %d/%d", i, a.data[i], b.data[i]);
+            }
+        }
+        std::printf("\n");
+    }
+    return 0;
+}
+
+// Replays the placing of a catalog lot and an empty lot from the lots bin on a neighborhood saved
+// before them, and compares every record and both lot files with the game's own after them.
+// `before` and `after` are the neighborhood's folders. The empty lot's spot, size, name and type are
+// taken from the game's description of it.
+int checkPlaceLot(const char* installPath, const char* before, const char* after, const char* catalogLot, std::int32_t house, std::int32_t empty) {
+    const auto readFile = [](const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const auto products = ts2::content::findProducts(installPath);
+    const auto types = ts2::content::neighborhoodObjectTypes(products);
+    ts2::sim::CatalogRules catalog;
+    catalog.allowedOnLot = [&](std::uint32_t guid) { const auto t = types.find(guid); return t == types.end() || t->second.allowedOnLot; };
+    catalog.removedByLot = [&](std::uint32_t guid) { const auto t = types.find(guid); return t != types.end() && t->second.removedByLot; };
+    const auto ini = ts2::content::newestDataFile(products, "Sys/NeighborhoodTerrain.ini");
+    if (!ini) {
+        std::fprintf(stderr, "no NeighborhoodTerrain.ini\n");
+        return 1;
+    }
+    std::ifstream iniIn(*ini);
+    const auto rules = ts2::nhood::parsePaintRules(std::string(std::istreambuf_iterator<char>(iniIn), {}));
+    const std::filesystem::path beforeDir(before), afterDir(after);
+    const std::string prefix = beforeDir.filename().string();
+    const auto hoodFile = [&](const std::filesystem::path& dir) { return dir / (prefix + "_Neighborhood.package"); };
+    std::string why;
+    ts2::dbpf::PackageImage image = ts2::dbpf::readImage(readFile(hoodFile(beforeDir)));
+    auto ours = ts2::sim::readMoveHood(image, why);
+    const ts2::dbpf::PackageImage gameImage = ts2::dbpf::readImage(readFile(hoodFile(afterDir)));
+    auto theirs = ts2::sim::readMoveHood(gameImage, why);
+    if (!ours || !theirs || !theirs->lots.contains(house) || !theirs->lots.contains(empty)) {
+        std::fprintf(stderr, "the neighborhoods can't be read: %s\n", why.c_str());
+        return 1;
+    }
+    const ts2::dbpf::PackageImage cx = ts2::dbpf::readImage(readFile(catalogLot));
+    std::optional<ts2::nhood::LotInfoRecord> info;
+    for (const auto& r : cx.resources) {
+        if (r.key.type == ts2::nhood::kLotInfoType) {
+            info = ts2::nhood::readLotInfo(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
+        }
+    }
+    if (!info) {
+        std::fprintf(stderr, "the bin lot has no lot info\n");
+        return 1;
+    }
+    const auto paintUnder = [&](const ts2::sim::MoveHood& hood, const ts2::sim::TileRect& r) {
+        ts2::nhood::Terrain t;
+        t.width = hood.terrain.width;
+        t.height = hood.terrain.height;
+        t.seaLevel = hood.terrain.seaLevel;
+        t.type = hood.terrain.type;
+        t.columns = hood.terrain.heightColumns;
+        t.rows = hood.terrain.heightRows;
+        t.heights = hood.terrain.heights;
+        std::vector<ts2::nhood::RoadTile> roads;
+        for (const auto& road : hood.objects.roads) {
+            roads.push_back({road.center, road.bounds, road.corners, road.piece});
+        }
+        return ts2::scene::lotPaintUnder(ts2::scene::neighborhoodPaints(t, roads, rules), rules, r.x0, r.y0, r.x1, r.y1);
+    };
+
+    // The house, placed as the game placed it.
+    const auto& gameHouse = theirs->lots.at(house);
+    const ts2::sim::LotSpot houseSpot{static_cast<std::int32_t>(gameHouse.x), static_cast<std::int32_t>(gameHouse.y), gameHouse.facing};
+    ts2::sim::addCatalogLot(*ours, house, *info);
+    const std::string houseTexture = paintUnder(*ours, ts2::sim::lotRectAt(ours->lots.at(house), houseSpot));
+    std::printf("house spot check: %s\n", ts2::sim::checkLotSpot(*ours, house, houseSpot, catalog, 1.0e9f).ok ? "fits" : "REFUSED");
+    ts2::sim::placeLot(*ours, house, houseSpot, catalog);
+    ours->lots.at(house).texture = houseTexture;
+
+    // The empty lot: its spot and size from the game's description.
+    const auto& gameEmpty = theirs->lots.at(empty);
+    const std::uint8_t facing = gameEmpty.facing;
+    ts2::sim::LotSpot spot{static_cast<std::int32_t>(gameEmpty.x), static_cast<std::int32_t>(gameEmpty.y), facing};
+    auto w = static_cast<std::int32_t>(gameEmpty.own.width), d = static_cast<std::int32_t>(gameEmpty.own.depth);
+    if (facing == 0) {
+        ++spot.x;
+        --w;
+    } else if (facing == 3) {
+        ++spot.y;
+        --d;
+    } else if (facing == 1) {
+        --d;
+    } else {
+        --w;
+    }
+    if (facing % 2 != 0) {
+        std::swap(w, d);
+    }
+    std::optional<ts2::sim::EmptyLotSize> size;
+    for (int i = 0; i < 16 && !size; ++i) {
+        const auto s = ts2::sim::emptyLotSize(i);
+        if (s && s->width == w && s->depth == d) {
+            size = s;
+            std::printf("empty lot size %d (%d by %d)\n", i, w, d);
+        }
+    }
+    if (!size) {
+        std::fprintf(stderr, "no bin size is %d by %d\n", w, d);
+        return 1;
+    }
+    const auto check = ts2::sim::checkEmptyLotSpot(*ours, *size, spot, catalog, 1.0e9f);
+    std::printf("empty lot spot check: %s\n", check.ok ? "fits" : "REFUSED");
+    const std::string emptyTexture = paintUnder(*ours, ts2::sim::emptyLotRect(*size, spot));
+    if (!ts2::sim::placeEmptyLot(*ours, empty, *size, spot, gameEmpty.own.name, gameEmpty.own.type, catalog, ts2::sim::LotSmoothing{18.0f, 8})) {
+        std::fprintf(stderr, "the empty lot was not placed\n");
+        return 1;
+    }
+    ours->lots.at(empty).texture = emptyTexture;
+
+    // Every resource of the neighborhood package against the game's.
+    ts2::sim::writeMoveHood(*ours, image);
+    if (const std::string problem = ts2::sim::writeNewLots(*ours, image); !problem.empty()) {
+        std::fprintf(stderr, "%s\n", problem.c_str());
+        return 1;
+    }
+    const auto keyName = [](const ts2::dbpf::ResourceKey& k) {
+        char text[64];
+        std::snprintf(text, sizeof(text), "%08X %08X %08X", k.type, k.group, k.instance);
+        return std::string(text);
+    };
+    std::map<std::string, std::vector<std::uint8_t>> mine, game;
+    for (const auto& r : image.resources) {
+        mine[keyName(r.key)] = r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+    }
+    for (const auto& r : gameImage.resources) {
+        game[keyName(r.key)] = r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+    }
+    const std::set<std::uint32_t> placingTypes{ts2::nhood::kLotDescriptionType, ts2::nhood::kTerrainType, ts2::nhood::kObjectsType, 0x53545223, 0x4E474248};
+    for (const auto& [k, bytes] : game) {
+        const auto type = static_cast<std::uint32_t>(std::stoul(k.substr(0, 8), nullptr, 16));
+        const auto at = mine.find(k);
+        if (at == mine.end()) {
+            std::printf("%s: missing from ours%s\n", k.c_str(), placingTypes.contains(type) ? "" : " (not a placing record)");
+        } else if (at->second != bytes) {
+            std::size_t i = 0;
+            while (i < bytes.size() && i < at->second.size() && bytes[i] == at->second[i]) {
+                ++i;
+            }
+            std::printf("%s: differs (%zu vs %zu bytes, first at %zu)%s\n", k.c_str(), at->second.size(), bytes.size(), i,
+                        placingTypes.contains(type) ? "" : " (not a placing record)");
+            int shown = 0;
+            for (std::size_t j = i; j < bytes.size() && j < at->second.size() && shown < 12; ++j) {
+                if (bytes[j] != at->second[j]) {
+                    std::printf("  at %zu: ours %02X, game's %02X\n", j, at->second[j], bytes[j]);
+                    ++shown;
+                }
+            }
+        }
+    }
+    for (const auto& [k, bytes] : mine) {
+        if (!game.contains(k)) {
+            std::printf("%s: only in ours\n", k.c_str());
+        }
+    }
+    const auto& a = ours->terrain.heights;
+    const auto& b = theirs->terrain.heights;
+    const std::uint32_t columns = std::max(ours->terrain.heightColumns, 1u);
+    int differ = 0;
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+        if (a[i] != b[i] && ++differ <= 40) {
+            std::printf("height (%zu, %zu): ours %.4f, game's %.4f\n", i % columns, i / columns, a[i], b[i]);
+        }
+    }
+    std::printf("%d heights differ\n", differ);
+    const auto placed = [](const std::vector<ts2::nhood::PlacedRecord>& x, const std::vector<ts2::nhood::PlacedRecord>& y, const char* what) {
+        std::printf("%s: %zu ours, %zu the game's\n", what, x.size(), y.size());
+        for (std::size_t i = 0; i < x.size() && i < y.size(); ++i) {
+            if (x[i].position != y[i].position || x[i].type != y[i].type) {
+                std::printf("  %zu: ours (%.4f, %.4f, %.4f) type %08X, game's (%.4f, %.4f, %.4f) type %08X\n", i, x[i].position[0], x[i].position[1],
+                            x[i].position[2], x[i].type, y[i].position[0], y[i].position[1], y[i].position[2], y[i].type);
+            }
+            if (x[i].bounds != y[i].bounds || x[i].angle != y[i].angle) {
+                std::printf("  %zu at (%.3f, %.3f): bounds ours %.5f %.5f %.5f %.5f angle %.4f, game's %.5f %.5f %.5f %.5f angle %.4f\n", i, x[i].position[0],
+                            x[i].position[1], x[i].bounds[0], x[i].bounds[1], x[i].bounds[2], x[i].bounds[3], x[i].angle, y[i].bounds[0], y[i].bounds[1],
+                            y[i].bounds[2], y[i].bounds[3], y[i].angle);
+            }
+        }
+    };
+    placed(ours->objects.flora, theirs->objects.flora, "plants");
+    placed(ours->objects.decorations, theirs->objects.decorations, "decorations");
+    for (std::size_t r = 0; r < ours->objects.roads.size() && r < theirs->objects.roads.size(); ++r) {
+        const auto& o = ours->objects.roads[r];
+        const auto& g = theirs->objects.roads[r];
+        for (std::size_t p = 0; p < o.parts.size() && p < g.parts.size(); ++p) {
+            if (o.parts[p].corners != g.parts[p].corners) {
+                std::printf("road %zu at (%.1f, %.1f) part %zu (value %u):", r, o.center[0], o.center[1], p, o.parts[p].value);
+                for (std::size_t c = 0; c < 3; ++c) {
+                    std::printf(" ours (%.3f %.3f %.4f) game's (%.3f %.3f %.4f)", o.parts[p].corners[c][0], o.parts[p].corners[c][1], o.parts[p].corners[c][2],
+                                g.parts[p].corners[c][0], g.parts[p].corners[c][1], g.parts[p].corners[c][2]);
+                }
+                std::printf("\n");
+            }
+        }
+        if (o.bounds != g.bounds || o.value != g.value || o.flags1 != g.flags1 || o.flags2 != g.flags2 || o.parts.size() != g.parts.size()) {
+            std::printf("road %zu other fields differ\n", r);
+        }
+        if (o.corners != g.corners || o.center != g.center) {
+            std::printf("road %zu at (%.1f, %.1f): corner z ours %.4f %.4f %.4f %.4f centre %.4f, game's %.4f %.4f %.4f %.4f centre %.4f\n", r, o.center[0],
+                        o.center[1], o.corners[0][2], o.corners[1][2], o.corners[2][2], o.corners[3][2], o.center[2], g.corners[0][2], g.corners[1][2],
+                        g.corners[2][2], g.corners[3][2], g.center[2]);
+        }
+    }
+    const auto describe = [](const char* who, const ts2::nhood::LotDescriptionRecord& r) {
+        std::printf("%s: %ux%u type %u roads %u front %u flags %08X '%s' x %u y %u elevation %.4f facing %u texture '%s'\n", who, r.own.width, r.own.depth,
+                    r.own.type, r.own.roadSides, r.own.ownFacing, r.own.flags, r.own.name.c_str(), r.x, r.y, std::bit_cast<float>(r.elevation), r.facing,
+                    r.texture.c_str());
+    };
+    describe("our house", ours->lots.at(house));
+    describe("game's house", gameHouse);
+    describe("our empty lot", ours->lots.at(empty));
+    describe("game's empty lot", gameEmpty);
+
+    // The lot files.
+    const auto lotFile = [&](const std::filesystem::path& dir, std::int32_t id) { return dir / "Lots" / (prefix + "_Lot" + std::to_string(id) + ".package"); };
+    const auto gameHouseFile = readFile(lotFile(afterDir, house));
+    std::vector<std::uint8_t> packs;
+    for (const auto& r : gameHouseFile.empty() ? std::vector<ts2::dbpf::StoredResource>{} : ts2::dbpf::readImage(gameHouseFile).resources) {
+        if (r.key.type == 0xEBFEE342) {
+            packs = r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+        }
+    }
+    // The game lists the resources in an order that depends on its session, so the house file is
+    // compared resource by resource.
+    const auto houseFile = ts2::dbpf::writeImage(ts2::sim::catalogLotPackage(cx, packs));
+    const auto resourcesOf = [](const std::vector<std::uint8_t>& file) {
+        std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>, std::vector<std::uint8_t>> out;
+        for (const auto& r : ts2::dbpf::readImage(file).resources) {
+            out[{r.key.type, r.key.group, r.key.instance, r.key.instanceHigh}] = r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+        }
+        return out;
+    };
+    std::printf("house file: %s resources (%zu vs %zu bytes)\n", resourcesOf(houseFile) == resourcesOf(gameHouseFile) ? "the same" : "DIFFERENT",
+                houseFile.size(), gameHouseFile.size());
+    std::printf("empty lot file: %s\n", ts2::sim::emptyLotPackage() == readFile(lotFile(afterDir, empty)) ? "the same" : "DIFFERS");
+    return 0;
 }
 
 // Makes a newborn's look records from the genes and gender a game-born baby's age data names and the
@@ -5352,6 +5823,78 @@ int lookupGuids(ResourceIndex& index, int count, char** guids) {
     return 0;
 }
 
+// A saved value with its nested tables' keys put in from the last listed to the first.
+ts2::sim::DataValue newestLast(const ts2::datatables::Value& saved) {
+    if (saved.type != ts2::datatables::Value::Type::Table) {
+        return ts2::sim::toDataValue(saved);
+    }
+    ts2::sim::DataValue::Table table;
+    for (auto it = saved.table.rbegin(); it != saved.table.rend(); ++it) {
+        table[newestLast(it->key)] = newestLast(it->value);
+    }
+    return ts2::sim::DataValue::ofTable(std::move(table));
+}
+
+// The tables a game save wrote this record from: the game lists each bucket's newest key first, so
+// putting the tables and keys in from the last listed to the first gives the map it held.
+ts2::sim::DataTables newestLast(const ts2::datatables::DataTables& saved) {
+    ts2::sim::DataTables tables;
+    for (auto t = saved.tables.rbegin(); t != saved.tables.rend(); ++t) {
+        ts2::sim::DataTable& table = tables[t->id];
+        table.name = t->name;
+        for (auto it = t->values.rbegin(); it != t->values.rend(); ++it) {
+            table.values[newestLast(it->key)] = newestLast(it->value);
+        }
+    }
+    return tables;
+}
+
+// Writes every script data table record of a package again from the map the game held when it
+// wrote it, and counts those that come out byte for byte, and those a save would store with other
+// compression. Pairs with a text or table key can't be put in the game's order, so records holding
+// one are counted apart.
+int checkDataTables(const char* packagePath) {
+    std::ifstream in(packagePath, std::ios::binary);
+    const auto image = ts2::dbpf::readImage(std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()));
+    int same = 0, differ = 0, unordered = 0, unreadable = 0, compression = 0;
+    for (const auto& r : image.resources) {
+        if (r.key.type != ts2::types::kDataTables) {
+            continue;
+        }
+        const auto body = r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+        ts2::datatables::DataTables saved;
+        try {
+            saved = ts2::datatables::parse(body);
+        } catch (const std::exception&) {
+            ++unreadable;
+            continue;
+        }
+        if (ts2::dbpf::storeResource(r.key, body).compressed != r.compressed) {
+            ++compression;
+        }
+        if (ts2::datatables::write(ts2::sim::savedDataTables(newestLast(saved))) == body) {
+            ++same;
+            continue;
+        }
+        bool textKey = false;
+        for (const auto& t : saved.tables) {
+            for (const auto& e : t.values) {
+                using Type = ts2::datatables::Value::Type;
+                textKey = textKey || e.key.type == Type::String || e.key.type == Type::Table;
+            }
+        }
+        if (textKey) {
+            ++unordered;
+        } else {
+            ++differ;
+            std::printf("differs: instance 0x%08X high 0x%08X\n", r.key.instance, r.key.instanceHigh);
+        }
+    }
+    std::printf("%d same, %d differ, %d with text or table keys differ, %d unreadable, %d stored with other compression\n",
+                same, differ, unordered, unreadable, compression);
+    return differ == 0 ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5368,8 +5911,17 @@ int main(int argc, char** argv) {
                      "  simrun <install-folder> --wall-list <lot.package>\n"
                      "  simrun <install-folder> --wall-sides <lot.package>\n"
                      "  simrun <install-folder | file.package> --strings <group> <instance>\n"
-                     "  simrun <install-folder | file.package> --ttab <group> <instance>\n");
+                     "  simrun <install-folder | file.package> --ttab <group> <instance>\n"
+                     "  simrun <file.package> --datatables-check\n");
         return 1;
+    }
+    if (std::string_view(argv[2]) == "--datatables-check") {
+        try {
+            return checkDataTables(argv[1]);
+        } catch (const std::exception& ex) {
+            std::fprintf(stderr, "%s\n", ex.what());
+            return 1;
+        }
     }
 
     try {
@@ -5492,6 +6044,9 @@ int main(int argc, char** argv) {
                     i += 2;
                 } else if (std::string_view(argv[i]) == "--last-hood" && i + 1 < argc) {
                     lastHood = static_cast<std::int16_t>(std::stoi(argv[++i]));
+                } else if (std::string_view(argv[i]) == "--move-in" && i + 2 < argc) {
+                    moveIn = std::pair{static_cast<std::uint32_t>(std::stoul(argv[i + 1], nullptr, 0)), static_cast<std::int32_t>(std::stol(argv[i + 2]))};
+                    i += 2;
                 } else if (std::string_view(argv[i]) == "--list-objects") {
                     listObjects = true;
                 } else if (std::string_view(argv[i]) == "--sim-data" && i + 1 < argc) {
@@ -5581,6 +6136,11 @@ int main(int argc, char** argv) {
             const char* groupsPath = argc >= 6 && std::string_view(argv[5]) != "-" ? argv[5] : nullptr;
             return checkFirstLoad(index, argv[1], argv[3], argv[4], groupsPath, argc >= 7 ? argv[6] : nullptr);
         }
+        if (mode == "--check-add-college" && argc >= 6) {
+            // simrun <install> --check-add-college <neighborhood folder before> <the game's folder after> <template id> [Groups.cache|-] [dump folder]
+            const char* groupsPath = argc >= 7 && std::string_view(argv[6]) != "-" ? argv[6] : nullptr;
+            return checkFirstLoad(index, argv[1], argv[3], argv[4], groupsPath, argc >= 8 ? argv[7] : nullptr, argv[5]);
+        }
         if (mode == "--check-template-sims" && argc >= 6) {
             // simrun <install> --check-template-sims <neighborhood package before> <the game's after> <list of copies> [dump folder]
             return checkTemplateSims(index, argv[3], argv[4], argv[5], argc >= 7 ? argv[6] : nullptr);
@@ -5588,6 +6148,23 @@ int main(int argc, char** argv) {
         if (mode == "--check-bulldoze" && argc >= 6) {
             // simrun <install> --check-bulldoze <neighborhood package before> <the game's after> <lot id>
             return checkBulldoze(argv[3], argv[4], static_cast<std::int16_t>(std::stoi(argv[5], nullptr, 0)));
+        }
+        if (mode == "--check-move-lot" && argc >= 9) {
+            // simrun <install> --check-move-lot <neighborhood package before> <the game's after> <lot id> <x> <y> <facing> [dump file]
+            const ts2::sim::LotSpot spot{std::stoi(argv[6]), std::stoi(argv[7]), static_cast<std::uint8_t>(std::stoi(argv[8]))};
+            return checkMoveLot(argv[1], argv[3], argv[4], std::stoi(argv[5], nullptr, 0), spot, argc >= 10 ? argv[9] : nullptr);
+        }
+        if (mode == "--check-first-entry" && argc >= 6) {
+            // simrun <install> --check-first-entry <neighborhood package> <lot id> <the game's lot package after entering it>
+            return checkFirstEntry(argv[1], argv[3], std::stoi(argv[4], nullptr, 0), argv[5]);
+        }
+        if (mode == "--check-place-lot" && argc >= 8) {
+            // simrun <install> --check-place-lot <neighborhood folder before> <the game's after> <bin lot package> <house id> <empty lot id>
+            return checkPlaceLot(argv[1], argv[3], argv[4], argv[5], std::stoi(argv[6], nullptr, 0), std::stoi(argv[7], nullptr, 0));
+        }
+        if (mode == "--check-lot-household" && argc >= 8) {
+            return checkLotHousehold(argv[1], argv[3], argv[4], argv[5], std::stoi(argv[6], nullptr, 0),
+                                     static_cast<std::uint32_t>(std::stoul(argv[7], nullptr, 0)));
         }
         if (mode == "--check-new-character" && argc >= 4) {
             return checkNewCharacter(index, argv[3]);

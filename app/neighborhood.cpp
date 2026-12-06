@@ -40,9 +40,9 @@ constexpr std::uint8_t kSkyboxMode = 5;
 constexpr std::uint32_t kFirstGameFamily = 32000;
 
 // Whether the neighborhood was saved at night (its Neighborhood ID). Day when it can't be read.
-bool savedAtNight(const std::filesystem::path& folder) {
+bool savedAtNight(const std::filesystem::path& hoodPackage) {
     try {
-        ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
+        ts2::dbpf::Package package{hoodPackage};
         for (const auto& e : package.entries()) {
             if (e.key.type == ts2::nhoodid::kType) {
                 return ts2::nhoodid::parse(package.read(e)).night != 0;
@@ -56,9 +56,9 @@ bool savedAtNight(const std::filesystem::path& folder) {
 
 } // namespace
 
-std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& folder) {
+std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& hoodPackage) {
     try {
-        ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
+        ts2::dbpf::Package package{hoodPackage};
         for (const auto& e : package.entries()) {
             if (e.key.type == ts2::nhoodid::kType) {
                 return ts2::nhoodid::parse(package.read(e)).id;
@@ -287,7 +287,7 @@ void addDecorationEffects(ts2::scene::SceneBuilder& builder, ts2::content::Effec
 } // namespace
 
 ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& builder, const std::filesystem::path& install,
-                                                     const std::filesystem::path& folder, ts2::content::EffectsFiles& effects,
+                                                     const std::filesystem::path& hoodPackage, ts2::content::EffectsFiles& effects,
                                                      std::optional<std::uint32_t> variantSeed, NeighborhoodTimes* times,
                                                      const std::filesystem::path& highImposters) {
     // The paint rules, from the newest product's NeighborhoodTerrain.ini.
@@ -308,7 +308,7 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
     if (!day || day->terrain.lookup.width == 0) {
         throw std::runtime_error("the neighborhood light map image was not found");
     }
-    NeighborhoodTimes looks{std::move(*day), neighborhoodTime(lighting, products, "neighborhoodnight", light), savedAtNight(folder)};
+    NeighborhoodTimes looks{std::move(*day), neighborhoodTime(lighting, products, "neighborhoodnight", light), savedAtNight(hoodPackage)};
     if (looks.night && looks.night->objects) {
         looks.night->objects->night = true;
     }
@@ -327,7 +327,7 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
             }
         }
     }
-    auto stats = ts2::scene::addNeighborhood(builder, folder, ts2::nhood::parsePaintRules(text), light,
+    auto stats = ts2::scene::addNeighborhood(builder, hoodPackage, ts2::nhood::parsePaintRules(text), light,
                                             ts2::content::neighborhoodRoadTextures(products), imposterZOffset,
                                             ts2::content::neighborhoodObjectTypes(products), variantSeed, highImposters);
     addDecorationEffects(builder, effects, stats, variantSeed);
@@ -346,7 +346,7 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
         terrain->seaLight = seaLight(looks);
         // With pool-style ponds too, the lots' ponds are drawn live as the sea is, over their imposters.
         if (builder.poolStylePonds()) {
-            ts2::scene::addNeighborhoodPonds(builder, *terrain, stats.lotFootprints, folder, looks.atNight, !highImposters.empty());
+            ts2::scene::addNeighborhoodPonds(builder, *terrain, stats.lotFootprints, hoodPackage.parent_path(), looks.atNight, !highImposters.empty());
         }
     }
     if (times != nullptr) {

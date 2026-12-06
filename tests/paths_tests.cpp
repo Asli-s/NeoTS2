@@ -2,7 +2,9 @@
 #include "test_support.hpp"
 
 #include "paths/game_folders.hpp"
+#include "paths/languages.hpp"
 #include "paths/names.hpp"
+#include "paths/pack_records.hpp"
 #include "paths/new_save_folder.hpp"
 #include "paths/save_folders.hpp"
 #include "paths/steam_files.hpp"
@@ -10,6 +12,8 @@
 
 #include <algorithm>
 #include <fstream>
+#include <map>
+#include <optional>
 #include <random>
 
 namespace {
@@ -75,6 +79,18 @@ void installCheckReadsNamesOnly() {
     touch(disc / "The Sims 2" / "TSData" / "Res" / "Objects" / "objects.package");
     CHECK(ts2::paths::checkInstall(disc).ready());
 
+    // The Mac App Store edition keeps the base game in the app's Contents/Assets, found from any of the three.
+    const fs::path app = root / "Mac" / "The Sims 2 Super Collection.app";
+    touch(app / "Contents" / "Assets" / "TSData" / "Res" / "Objects" / "objects.package");
+    CHECK(ts2::paths::checkInstall(app).ready());
+    CHECK(ts2::paths::checkInstall(app / "Contents").ready());
+    CHECK(ts2::paths::checkInstall(app / "Contents" / "Assets").ready());
+    // Its 32-bit versions, 1.2.3 and older, use Contents/Home.
+    touch(root / "Mac32" / "The Sims 2 Super Collection.app" / "Contents" / "Home" / "TSData" / "Res" / "Objects" / "objects.package");
+    CHECK(ts2::paths::checkInstall(root / "Mac32").ready());
+    touch(root / "NotApp" / "Contents" / "Assets" / "TSData" / "Res" / "Objects" / "objects.package");
+    CHECK(!ts2::paths::checkInstall(root / "NotApp").ready());
+
     // Skipped without the right to make links.
     const fs::path linked = root / "Linked";
     const fs::path objects = linked / "Base" / "TSData" / "Res" / "Objects";
@@ -101,6 +117,29 @@ void installCheckReadsNamesOnly() {
     fs::remove_all(root, error);
     check = ts2::paths::checkInstall(root);
     CHECK(!check.ready() && !check.unreadable);
+}
+
+void macAppInstallsAreFound() {
+    const fs::path root = fs::temp_directory_path() / ("neots2-mac-apps-test-" + std::to_string(std::random_device{}()));
+    const auto touch = [](const fs::path& file) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary).put('x');
+    };
+    const fs::path applications = root / "Applications";
+    touch(applications / "The Sims 2 Super Collection.app" / "Contents" / "Assets" / "TSData" / "Res" / "Objects" / "objects.package");
+    touch(applications / "Old 32-bit.app" / "Contents" / "Home" / "TSData" / "Res" / "Objects" / "objects.package");
+    fs::create_directories(applications / "Other.app" / "Contents" / "Resources");
+    fs::create_directories(applications / "Not an app" / "Contents" / "Assets" / "TSData");
+    const auto installs = ts2::paths::macAppInstalls({applications, root / "missing"});
+    CHECK(installs.size() == 2);
+    for (const auto& install : installs) {
+        const auto name = install.root.filename();
+        CHECK(name == "The Sims 2 Super Collection.app" || name == "Old 32-bit.app");
+        CHECK(install.edition == ts2::paths::Edition::SuperCollection);
+        CHECK(install.check.ready() && install.saveFolders.empty());
+    }
+    std::error_code error;
+    fs::remove_all(root, error);
 }
 
 void installRootHoldsEveryPack() {
@@ -258,6 +297,14 @@ void launcherSettingsRoundTrip() {
     smoother.smoothSims = true;
     const auto keptSmoother = parseLauncherSettings(formatLauncherSettings(smoother));
     CHECK(keptSmoother && keptSmoother->smoothSims && !keptSmoother->softSkinLight);
+    // The language is kept by its name, and only names in plain letters are read.
+    LauncherSettings italian;
+    italian.language = "Italian";
+    const auto keptLanguage = parseLauncherSettings(formatLauncherSettings(italian));
+    CHECK(keptLanguage && keptLanguage->language == "Italian");
+    CHECK(drawn && drawn->language.empty());
+    const auto oddLanguage = parseLauncherSettings("NeoTS2 launcher settings 1\nlanguage=../x\n");
+    CHECK(oddLanguage && oddLanguage->language.empty());
     // Bounce light isn't a launcher option, so an older file's line for it is skipped.
     const auto oldBounce = parseLauncherSettings("NeoTS2 launcher settings 1\nbounce-light=on\nsmooth-sims=on\n");
     CHECK(oldBounce && oldBounce->smoothSims);
@@ -431,6 +478,59 @@ void winePackRecordsAreRead() {
     fs::remove_all(root, error);
 }
 
+void gameLanguagesAreNamed() {
+    using namespace ts2::paths;
+    CHECK(languageName(1) == "English" && languageName(5) == "Italian" && languageName(35) == "Brazilian Portuguese");
+    CHECK(languageName(0).empty() && languageName(45).empty());
+    CHECK(languageNamed("Italian") == 5 && languageNamed("Klingon") == 0);
+    // The installers' numbers: 4 is Italian, 19 UK English, 12 and 13 stand for no language.
+    CHECK(languageFromRecord(1) == 1 && languageFromRecord(4) == 5 && languageFromRecord(19) == 2 && languageFromRecord(24) == 28);
+    CHECK(languageFromRecord(0) == 0 && languageFromRecord(12) == 0 && languageFromRecord(25) == 0);
+
+    // The record is read under the newest installed pack's Game Registry key.
+    const std::string app = "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\";
+    std::map<std::string, std::string> texts{{app + "Sims2.exe|Game Registry", "Software\\EA GAMES\\The Sims 2"},
+                                             {"Software\\EA GAMES\\The Sims 2|EPsInstalled", "Sims2EP1.exe,Sims2EP9.exe,Sims2EP3.exe"},
+                                             {app + "Sims2EP9.exe|Game Registry", "Software\\EA GAMES\\Pets"}};
+    std::map<std::string, std::uint32_t> numbers{{app + "Sims2EP1.exe|Installed", 1}, {app + "Sims2EP9.exe|Installed", 1},
+                                                 {app + "Sims2EP3.exe|Installed", 0}, {"Software\\EA GAMES\\Pets\\1.0|Language", 4},
+                                                 {"Software\\EA GAMES\\The Sims 2\\1.0|Language", 1}};
+    const RegistryText text = [&](const std::string& key, const char* name) -> std::optional<std::string> {
+        const auto found = texts.find(key + "|" + name);
+        return found == texts.end() ? std::nullopt : std::optional<std::string>(found->second);
+    };
+    const RegistryNumber number = [&](const std::string& key, const char* name) -> std::optional<std::uint32_t> {
+        const auto found = numbers.find(key + "|" + name);
+        return found == numbers.end() ? std::nullopt : std::optional<std::uint32_t>(found->second);
+    };
+    CHECK(readLanguageRecord(text, number) == 4u);
+    numbers[app + "Sims2EP9.exe|Installed"] = 0;
+    CHECK(!readLanguageRecord(text, number));  // Sims2EP1.exe has no Game Registry here
+    texts.erase("Software\\EA GAMES\\The Sims 2|EPsInstalled");
+    CHECK(readLanguageRecord(text, number) == 1u);
+
+    // An install's languages are its Locale folders the game has names for.
+    const fs::path root = fs::temp_directory_path() / ("neots2-locale-test-" + std::to_string(std::random_device{}()));
+    for (const char* folder : {"Italian", "uk english", "Klingon"}) {
+        fs::create_directories(root / "Base" / "TSData" / "Res" / "Locale" / folder);
+    }
+    fs::create_directories(root / "EP1" / "TSData" / "Res" / "Locale" / "Italian");
+    CHECK((installLanguages(root) == std::vector<std::uint8_t>{2, 5}));
+
+    // A save folder's fan translations are named packages anywhere in its Downloads.
+    const fs::path save = root / "Save";
+    fs::create_directories(save / "Downloads" / "Languages");
+    for (const char* name : {"Downloads/Languages/translation - TURKISH.package", "Downloads/Translation - Greek.package",
+                             "Downloads/Translation - Klingon.package", "Downloads/Translation - English.package",
+                             "Downloads/Translation - Turkish.txt", "Translation - Polish.package"}) {
+        std::ofstream(save / name) << "x";
+    }
+    CHECK((translationLanguages(save) == std::vector<std::uint8_t>{27, 34}));
+    CHECK(translationLanguages(root / "missing").empty());
+    std::error_code error;
+    fs::remove_all(root, error);
+}
+
 } // namespace
 
 std::vector<Test> pathsTests() {
@@ -439,6 +539,7 @@ std::vector<Test> pathsTests() {
         {"steam manifest names its folder", steamManifestNamesItsFolder},
         {"broken steam files give nothing", brokenSteamFilesGiveNothing},
         {"install check reads names only", installCheckReadsNamesOnly},
+        {"Mac App Store apps are found", macAppInstallsAreFound},
         {"install root holds every pack", installRootHoldsEveryPack},
         {"save folders are judged one way", saveFoldersAreJudgedOneWay},
         {"new save folders are named", newSaveFoldersAreNamed},
@@ -447,5 +548,6 @@ std::vector<Test> pathsTests() {
         {"long settings lists still load", longSettingsListsStillLoad},
         {"damaged packages are found", damagedPackagesAreFound},
         {"wine pack records are read", winePackRecordsAreRead},
+        {"game languages are named", gameLanguagesAreNamed},
     };
 }

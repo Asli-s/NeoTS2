@@ -211,6 +211,209 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
     return part;
 }
 
+// Whether the game takes a worn list as it stands: every part set on it is found, with its model,
+// its shape when it names one, and each override's material. A deleted custom outfit fails this.
+bool listFound(Assets& assets, const std::vector<sg::Link>& list) {
+    const auto found = [&](const sg::Link& l) { return assets.byKey(l).has_value(); };
+    for (const auto& set : list) {
+        const auto bytes = assets.skinResource(set);
+        auto refs = assets.skinResource({reflist::kType, set.group, set.instance, set.instanceHigh});
+        if (!refs) {
+            refs = assets.byKey({reflist::kType, set.group, set.instance, set.instanceHigh});
+        }
+        if (!bytes || !refs) {
+            return false;
+        }
+        try {
+            const auto props = propset::parse(*bytes);
+            const auto links = reflist::parse(*refs);
+            const auto linked = [&](const std::string& name) {
+                const std::uint32_t i = number(props, name);
+                return i < links.size() && found(links[i]);
+            };
+            if (!linked("resourcekeyidx")) {
+                return false;
+            }
+            // A part with no shape names a null key.
+            if (const std::uint32_t s = number(props, "shapekeyidx"); s < links.size() && links[s].type != 0 && !found(links[s])) {
+                return false;
+            }
+            const auto overrides = std::min<std::size_t>(number(props, "numoverrides"), props.size());
+            for (std::size_t k = 0; k < overrides; ++k) {
+                if (!linked("override" + std::to_string(k) + "resourcekeyidx")) {
+                    return false;
+                }
+            }
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A list the game picks for a part of an outfit (see pickList).
+struct PickedList {
+    bool ok = false;  // false when the part can't be dressed, which also drops a top's bottom and the reverse
+    std::vector<sg::Link> entries;
+    bool addsSkin = false;  // taken from the bare skin outfit or the everyday face, or a default part
+};
+
+// The game's default part for a human outfit's part: the first part the catalog lists for the Sim's
+// age, gender, skin tone, hair tone and species, the category and the part, whose flags have 4.
+// With none, hair is asked again in black (grey for an elder) and a face takes the first part
+// listed. Other parts get none.
+PickedList defaultPart(Assets& assets, const SimLook& look, const std::map<std::string, std::string>& age, std::uint32_t category,
+                       std::uint32_t kind) {
+    constexpr std::uint32_t kDefaultPartFlag = 4;
+    PartQuery query;
+    query.age = look.age;
+    query.gender = look.gender;
+    query.species = look.species;
+    query.part = kind;
+    query.category = category;
+    if (const auto it = age.find("skincolor"); it != age.end()) {
+        query.skinTone = it->second;
+    }
+    if (const auto it = age.find("haircolor"); it != age.end()) {
+        query.hairTone = it->second;
+    }
+    const auto first = [&](bool flagged) -> const CatalogPart* {
+        for (const CatalogPart* p : findParts(assets.outfitCatalog(), query)) {
+            if (!flagged || (p->flags & kDefaultPartFlag)) {
+                return p;
+            }
+        }
+        return nullptr;
+    };
+    const CatalogPart* part = first(true);
+    if (part == nullptr && kind == kHairPart) {
+        const std::string tone = look.age == kElderAge ? "00000005-0000-0000-0000-000000000000" : "00000001-0000-0000-0000-000000000000";
+        if (!query.hairTone || catalogGuid(*query.hairTone) != catalogGuid(tone)) {
+            query.hairTone = tone;
+            part = first(true);
+        }
+    } else if (part == nullptr && kind == kFacePart) {
+        part = first(false);
+    }
+    PickedList out;
+    if (part != nullptr) {
+        out.ok = true;
+        out.addsSkin = true;
+        out.entries = {part->key};
+    }
+    return out;
+}
+
+// The list a human outfit wears for one part, as the game picks it: the category's own list, else
+// the bare skin outfit's list for that part, else (only for the face of category 0x400) the everyday
+// face. A list that isn't found as it stands, or a missing one for a part other than accessories,
+// is replaced by the default part.
+PickedList pickList(Assets& assets, const AgeData& data, SimLook& look, std::uint32_t category, std::uint32_t kind) {
+    constexpr std::uint32_t kAccessoryPart = 0x20;
+    constexpr std::uint32_t kFaceFromEveryday = 0x400;
+    const auto find = [&](std::uint32_t key) -> const std::vector<sg::Link>* {
+        const auto it = data.lists.find(key);
+        return it != data.lists.end() ? &it->second : nullptr;
+    };
+    PickedList out;
+    const std::vector<sg::Link>* list = find(category << 16 | kind);
+    if (list == nullptr) {
+        list = find(kSkinCategory << 16 | kind);
+    }
+    if (list == nullptr && kind == kFacePart && category == kFaceFromEveryday) {
+        list = find(1u << 16 | kFacePart);
+    }
+    out.addsSkin = list != nullptr && list != find(category << 16 | kind);
+    if (list == nullptr) {
+        return kind == kAccessoryPart ? out : defaultPart(assets, look, data.properties, category, kind);
+    }
+    if (!listFound(assets, *list)) {
+        look.problems.push_back("an outfit's part set can't be found, so the default part is worn");
+        return defaultPart(assets, look, data.properties, category, kind);
+    }
+    out.ok = true;
+    out.entries = *list;
+    return out;
+}
+
+// The parts a human outfit puts on together: one part, or a top and its bottom.
+struct WornGroup {
+    std::vector<std::pair<std::uint32_t, sg::Link>> entries;  // part kind and part property set
+    bool addsSkin = false;
+};
+
+void addEntries(WornGroup& group, std::uint32_t kind, const PickedList& picked) {
+    const std::size_t first = wearsLastEntryOnly(kind) && !picked.entries.empty() ? picked.entries.size() - 1 : 0;
+    for (std::size_t j = first; j < picked.entries.size(); ++j) {
+        group.entries.emplace_back(kind, picked.entries[j]);
+    }
+    group.addsSkin = group.addsSkin || picked.addsSkin;
+}
+
+// Puts on a group's parts and returns how many were built. A makeup entry counts as built.
+std::size_t putOn(Assets& assets, SimLook& look, const WornGroup& group, const std::function<std::uint32_t(std::uint32_t)>& wornCategory,
+                  bool addSkin) {
+    constexpr std::uint32_t kMeshOverlay = 0x0C1FE246;
+    std::size_t built = 0;
+    for (const auto& [kind, set] : group.entries) {
+        if (set.type == kMeshOverlay) {
+            ++built;
+            continue;
+        }
+        if (set.type != kPartProperties) {
+            look.problems.push_back("an outfit list holds no part property set");
+            continue;
+        }
+        // A part taken from the bare skin outfit, or a default part, also fits that outfit's category.
+        const std::uint32_t category = wornCategory(kind) | (addSkin ? kSkinCategory : 0);
+        if (auto part = readPart(assets, set, kind, look.problems, category)) {
+            look.parts.push_back(std::move(*part));
+            ++built;
+        }
+    }
+    return built;
+}
+
+// Dresses a human as the game does: hair, face, then a full body or a top and bottom, then
+// accessories. The outfit wears a body when its category has a body list, a top and bottom when it
+// has both, and otherwise a body only on a toddler or baby. A top and bottom are worn only together,
+// so when either can't be dressed neither is. When a group's list builds no part at all, as when
+// every part leaves out the outfit's category, the default parts are put on in its place.
+// `wornCategory` gives the category each part is taken from.
+void dressHuman(Assets& assets, const AgeData& data, SimLook& look, const std::function<std::uint32_t(std::uint32_t)>& wornCategory) {
+    constexpr std::uint32_t kAccessoryPart = 0x20;
+    const auto filled = [&](std::uint32_t kind) {
+        const auto it = data.lists.find(look.category << 16 | kind);
+        return it != data.lists.end() && !it->second.empty();
+    };
+    const bool separates = filled(kTopPart) && filled(kBottomPart);
+    const bool body = filled(kBodyPart) || (!separates && (look.age == kToddlerAge || look.age == kBabyAge));
+    const auto pick = [&](std::uint32_t kind) { return pickList(assets, data, look, wornCategory(kind), kind); };
+    std::vector<std::vector<std::uint32_t>> groups = {{kHairPart}, {kFacePart}};
+    groups.push_back(body ? std::vector<std::uint32_t>{kBodyPart} : std::vector<std::uint32_t>{kTopPart, kBottomPart});
+    groups.push_back({kAccessoryPart});
+    for (const auto& kinds : groups) {
+        WornGroup group;
+        bool ok = true;
+        for (std::uint32_t kind : kinds) {
+            const PickedList picked = pick(kind);
+            if (!picked.ok) {
+                ok = false;
+                break;
+            }
+            addEntries(group, kind, picked);
+        }
+        if (!ok || group.entries.empty() || putOn(assets, look, group, wornCategory, group.addsSkin) > 0) {
+            continue;
+        }
+        WornGroup fallback;
+        for (std::uint32_t kind : kinds) {
+            addEntries(fallback, kind, defaultPart(assets, look, data.properties, wornCategory(kind), kind));
+        }
+        putOn(assets, look, fallback, wornCategory, false);
+    }
+}
+
 } // namespace
 
 bool wearsLastEntryOnly(std::uint32_t part) {
@@ -268,7 +471,9 @@ SimLook simLook(Assets& assets, const AgeData& source, std::optional<std::uint32
     const auto wornCategory = [&](std::uint32_t kind) {
         return look.category == kSkinCategory && (kind == kHairPart || kind == kFacePart) ? 8u : look.category;
     };
-    // A category with a body wears it alone, without its tops and bottoms.
+    // Humans are dressed by the game's outfit rules below (dressHuman). For pets, a category with a
+    // body wears it alone, without its tops and bottoms.
+    const bool human = look.species == 1;
     const auto body = data.lists.find(look.category << 16 | kBodyPart);
     const bool wearsBody = body != data.lists.end() && !body->second.empty();
     SimPart bald;  // the skin outfit's bald head
@@ -282,7 +487,7 @@ SimLook simLook(Assets& assets, const AgeData& source, std::optional<std::uint32
         // The game lays a 0x800 list over the skin whenever the file has one: the head's over the bald
         // head, and the body's under tops, bottoms and full outfits alike.
         const bool plant = (key >> 16) == kPlantCategory && (kind == kHairPart || kind == kBodyPart);
-        const bool worn = (key >> 16) == wornCategory(kind) && !(wearsBody && (kind == kTopPart || kind == kBottomPart));
+        const bool worn = !human && (key >> 16) == wornCategory(kind) && !(wearsBody && (kind == kTopPart || kind == kBottomPart));
         if (!worn && !skin && !plant) {
             continue;
         }
@@ -323,6 +528,9 @@ SimLook simLook(Assets& assets, const AgeData& source, std::optional<std::uint32
             }
             look.parts.push_back(std::move(part));
         }
+    }
+    if (human) {
+        dressHuman(assets, data, look, wornCategory);
     }
     // An outfit with no hair (a baby's) shows the bald head itself.
     if (!bald.model.empty() && std::none_of(look.parts.begin(), look.parts.end(), [](const SimPart& p) { return p.part == kHairPart; })) {
@@ -758,59 +966,6 @@ std::string skinUnderClothes(const SimLook& look, bool separates) {
 
 namespace {
 
-// A game material's base texture. Empty when the material is missing or has none.
-std::string baseTexture(Assets& assets, const std::string& material) {
-    const auto data = assets.byName(kTxmt, material + "_txmt");
-    if (!data) {
-        return {};
-    }
-    try {
-        const auto m = sg::parseMaterial(*data);
-        if (const auto it = m.properties.find("stdMatBaseTextureName"); it != m.properties.end()) {
-            return it->second;
-        }
-    } catch (const std::exception& ex) {
-        diag::warnOnce(std::string("Sims: a material that can't be read gives no texture: ") + ex.what());
-    }
-    return {};
-}
-
-} // namespace
-
-namespace {
-
-// The skin's texture, then a PlantSim's plant skin over it when it has one. `name` gets the layers'
-// materials as the game names its composites ("_<skin>_<plant>").
-std::vector<std::string> skinLayers(Assets& assets, const std::string& skin, const std::string& plant, std::string& name) {
-    const std::string texture = skin.empty() ? std::string() : baseTexture(assets, skin);
-    if (texture.empty()) {
-        return {};
-    }
-    std::vector<std::string> layers{texture};
-    name = "_" + skin;
-    if (const std::string over = plant.empty() ? std::string() : baseTexture(assets, plant); !over.empty()) {
-        layers.push_back(over);
-        name += "_" + plant;
-    }
-    return layers;
-}
-
-// `material` drawn over the skin, named "_<skin>[_<plant>]_<material>" as the game names it.
-std::string overSkin(SceneBuilder& builder, Assets& assets, const std::string& skin, const std::string& plant,
-                     const std::string& material) {
-    std::string name;
-    const auto layers = skinLayers(assets, skin, plant, name);
-    if (layers.empty()) {
-        return material;
-    }
-    name += "_" + material;
-    return builder.layeredMaterial(name, material, layers, {}, layers.size()) >= 0 ? name : material;
-}
-
-} // namespace
-
-namespace {
-
 // A layer's texture for a clothing composite, as the game takes it: the material's base texture,
 // when there is one and it and the material's spec mask and normal map (when named) are found.
 // Empty for a layer the game leaves out.
@@ -1060,7 +1215,29 @@ std::string faceWithOverlays(SceneBuilder& builder, const SimLook& look, const s
 }
 
 std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material) {
-    return overSkin(builder, assets, look.skinHair, look.plantHead, material);
+    // The game composites a hair's scalp as it does clothes: only a SimSkin material is laid over
+    // the skin, and a layer without a texture it can find is left out. A custom scalp that names no
+    // texture, or one its package lacks, so shows the bald head's skin.
+    if (!isSimSkinMaterial(assets, material)) {
+        return material;
+    }
+    std::string name;
+    std::vector<std::string> textures;
+    std::size_t skinLayers = 0;
+    for (const std::string* layer : {&look.skinHair, &look.plantHead, &material}) {
+        if (layer->empty()) {
+            continue;
+        }
+        name += "_" + *layer;
+        if (const std::string texture = compositeLayerTexture(assets, *layer); !texture.empty()) {
+            textures.push_back(texture);
+            skinLayers += layer != &material ? 1 : 0;
+        }
+    }
+    if (textures.empty() || builder.compositeMaterial(name, material, textures, skinLayers) < 0) {
+        return material;
+    }
+    return name;
 }
 
 namespace {

@@ -1,8 +1,10 @@
+#include "content/ui_text.hpp"
 #include "diag/log.hpp"
 #include "sim/vm_execution.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <format>
 #include <string>
 
@@ -144,9 +146,7 @@ std::optional<std::string> Execution::expandToken(std::string_view token, int a,
         const SimObject* o = id ? world().find(*id) : nullptr;
         return o != nullptr ? std::optional(objectName(*o)) : std::nullopt;
     };
-    auto fullName = [](const std::array<std::string, 2>& n) {
-        return n[1].empty() ? n[0] : n[0].empty() ? n[1] : n[0] + " " + n[1];
-    };
+    auto fullName = [](const std::array<std::string, 2>& n) { return content::fullName(n[0], n[1]); };
     auto line = [&](std::uint32_t group, std::optional<std::int16_t> instance, std::optional<std::int16_t> number) -> std::optional<std::string> {
         if (!instance || !number) {
             return std::nullopt;
@@ -220,13 +220,12 @@ std::optional<std::string> Execution::expandToken(std::string_view token, int a,
         return v ? line(kAspirationGroup, kDayTexts, static_cast<std::int16_t>(*v + 1)) : std::nullopt;
     }
     if (token == "$TimeLocal") {
-        // An hour from 0 to 23 on the whole hour, as US English writes it ("9:00 am", "12:00 pm").
+        // An hour from 0 to 23 with 0 minutes, in the game's language ("9:00 am" in US English).
         const auto hour = local(a);
         if (!hour || *hour < 0 || *hour > 23) {
             return std::nullopt;
         }
-        const int twelve = *hour == 0 ? 12 : *hour > 12 ? *hour - 12 : *hour;
-        return std::format("{}:00 {}", twelve, *hour < 12 ? "am" : "pm");
+        return content::timeText(*hour, 0);
     }
     if (token == "$JobTitle") {
         // Line local a + 1 of the job titles (string table 0x93) of the career object that local b names.
@@ -387,6 +386,40 @@ bool Execution::textNotification(const bhav::Instruction& in, Frame& f, std::int
         return false;
     }
     world().setNotificationTiming(id, o[10], o[9]);
+    return true;
+}
+
+// UI Effect: makes a window of the game's UI stand out, for the tutorial and the first-time tips.
+// Byte 0 is the effect. Bytes 3-4 and 1-2 are entries of STR# 0x96 that give, as text, the id of the
+// window and of the top window it is in. Byte 5 picks each entry's table: bits 2 (window) and 0 (top
+// window) the global one, bits 3 and 1 the semi-global one, else the tree's own. It is always true.
+bool Execution::uiEffect(const bhav::Instruction& in, Frame& f) {
+    constexpr std::uint16_t kWindowIds = 0x96;
+    constexpr std::uint8_t kHudEffect = 8;
+    const auto& o = in.operands;
+    const std::uint8_t effect = o[0];
+    if (effect == kHudEffect) {
+        throw Stop{Outcome::Unsupported, "UI Effect 8 not implemented", ""};
+    }
+    const std::uint8_t flags = o[5];
+    const auto id = [&](std::uint16_t entry, bool global, bool semiGlobal) {
+        const std::uint32_t group = global ? kGlobalGroup : semiGlobal ? code_.semiGlobalGroup(f.codeOwner) : f.codeOwner;
+        const auto text = code_.string(group, kWindowIds, entry);
+        if (!text) {
+            throw Stop{Outcome::Error, "Bad or empty button or window GUID", hex(entry, 4)};
+        }
+        return static_cast<std::uint32_t>(std::strtoul(text->c_str(), nullptr, 0));
+    };
+    const std::uint32_t window = id(static_cast<std::uint16_t>(o[3] | o[4] << 8), (flags & 0x04) != 0, (flags & 0x08) != 0);
+    const std::uint32_t top = id(static_cast<std::uint16_t>(o[1] | o[2] << 8), (flags & 0x01) != 0, (flags & 0x02) != 0);
+    // Effects 3, 4 and 7 can name no window at all, and then act on every one.
+    const bool everyWindow = window == 0 && top == 0 && (effect == 3 || effect == 4 || effect == 7);
+    if (!everyWindow && (window == 0 || top == 0)) {
+        throw Stop{Outcome::Error, "Bad or empty button or window GUID", hex(top, 8) + " " + hex(window, 8)};
+    }
+    // The game also stops with an error when its UI has no such window. The simulation can't see
+    // the UI, so that isn't checked here.
+    ts2::diag::warnOnce("UI Effect: the tips' windows aren't made to stand out yet");
     return true;
 }
 

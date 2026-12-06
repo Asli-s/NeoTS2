@@ -1,5 +1,7 @@
 #include "sim/world.hpp"
 
+#include "content/family_friends.hpp"
+
 #include "sim/motives.hpp"
 #include "sim/relationship_table.hpp"
 
@@ -7,6 +9,7 @@
 #include <climits>
 #include <cmath>
 #include <ctime>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 
@@ -22,8 +25,23 @@ std::int64_t secondsSince1997() {
     return from == static_cast<std::time_t>(-1) ? 0 : static_cast<std::int64_t>(std::time(nullptr) - from);
 }
 
+std::uint32_t takeGuidCounts(std::uint32_t counts) {
+    static std::mutex lock;
+    static std::optional<std::int64_t> last;
+    const std::scoped_lock held(lock);
+    std::int64_t count = secondsSince1997();
+    if (last && count <= *last) {
+        count = *last + 1;
+    }
+    last = count + std::max<std::uint32_t>(counts, 1) - 1;
+    return static_cast<std::uint32_t>(count) & 0x1FFFFFFF;
+}
+
 std::uint32_t World::nextGuidCount() {
-    std::int64_t count = guidClock_ ? guidClock_() : secondsSince1997();
+    if (!guidClock_) {
+        return takeGuidCounts(1);
+    }
+    std::int64_t count = guidClock_();
     if (lastGuidCount_ && count <= *lastGuidCount_) {
         count = *lastGuidCount_ + 1;
     }
@@ -432,19 +450,13 @@ float World::standingLift(int level, double x, double y) const {
     return region == kStagePlatformRegion ? kStageLift : 0.0f;
 }
 
-// Friends as the neighbor fields count them: no relationship value 3 either way, and each a friend
-// of the other.
 bool World::neighborsAreFriends(std::int16_t a, std::int16_t b) const {
-    const auto friendOf = [&](std::int16_t from, std::int16_t to) {
-        return (neighborRelationshipValue(from, to, 1) & 0x30) != 0 || (neighborRelationshipValue(from, to, 9) & 0x01) != 0;
-    };
-    if (neighborRelationshipValue(a, b, 3) != 0 || neighborRelationshipValue(b, a, 3) != 0) {
-        return false;
-    }
-    return friendOf(a, b) && friendOf(b, a);
+    return content::neighborsAreFriends(a, b, [this](std::int16_t from, std::int16_t to, std::size_t index) {
+        return std::int32_t{neighborRelationshipValue(from, to, index)};
+    });
 }
 
-// Neighbors outside the family, with a family of their own, who are friends of any of its members.
+// See content::familyFriends. Each neighbor's family is from its person data as the lot has it.
 std::int16_t World::familyFriends(std::uint32_t family) const {
     constexpr std::size_t kFamilyPersonData = 0x3D;
     if (!hood_) {
@@ -454,30 +466,14 @@ std::int16_t World::familyFriends(std::uint32_t family) const {
     if (members == hood_->familyMembers.end()) {
         return 0;
     }
-    const auto isMember = [&](std::uint32_t guid) {
-        return std::find(members->second.begin(), members->second.end(), guid) != members->second.end();
-    };
-    // Each member as a neighbor: the first neighbor of that GUID.
-    std::vector<std::int16_t> memberIds;
-    for (const std::uint32_t guid : members->second) {
-        for (const auto& [id, n] : hood_->neighbors) {
-            if (n.guid == guid) {
-                memberIds.push_back(id);
-                break;
-            }
-        }
-    }
-    std::int16_t count = 0;
+    std::vector<content::FriendNeighbor> neighbors;
     for (const auto& [id, n] : hood_->neighbors) {
         const auto* data = livePersonData(id);
-        if (isMember(n.guid) || data == nullptr || data->size() <= kFamilyPersonData || (*data)[kFamilyPersonData] == 0) {
-            continue;
-        }
-        if (std::any_of(memberIds.begin(), memberIds.end(), [&](std::int16_t m) { return neighborsAreFriends(id, m); })) {
-            ++count;
-        }
+        neighbors.push_back({id, n.guid, data != nullptr && data->size() > kFamilyPersonData ? (*data)[kFamilyPersonData] : std::int16_t{0}});
     }
-    return count;
+    return content::familyFriends(members->second, neighbors, [this](std::int16_t from, std::int16_t to, std::size_t index) {
+        return std::int32_t{neighborRelationshipValue(from, to, index)};
+    });
 }
 
 std::int16_t World::mutualFriends(std::int16_t id) const {
@@ -539,6 +535,14 @@ std::optional<std::int16_t> World::addNeighbor(SavedNeighbor neighbor) {
 void World::addFamily(std::uint32_t family) {
     if (hood_ && !hood_->familyLots.contains(family)) {
         ownNeighborhood().familyLots[family] = 0;
+    }
+}
+
+void World::moveFamilyIn(std::uint32_t family) {
+    if (hood_ && lotNumber_) {
+        SavedNeighborhood& hood = ownNeighborhood();
+        hood.familyLots[family] = *lotNumber_;
+        hood.familyCurrentLots[family] = *lotNumber_;
     }
 }
 

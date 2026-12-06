@@ -54,6 +54,8 @@ constexpr float kOverSurfaceBias = 2.0f;
 // (Material::wireframeBehind), nudged by kBehindBias steps and kBehindSlope times the face's slope.
 constexpr int kWireframeBehind = 10;
 constexpr float kBehindBias = -2.0f, kBehindSlope = -1.0f;
+// The scene pipelines' kind that blends over without testing or writing depth (Material::depthTestOff).
+constexpr int kNoDepthTest = 11;
 constexpr float kLinesSlope = 1.0f;
 constexpr std::uint32_t kSpriteFloats = 8;  // position, texture coordinates, color
 

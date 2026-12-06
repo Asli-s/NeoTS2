@@ -279,6 +279,20 @@ std::optional<Inventory> readGameWideRecord(std::span<const std::uint8_t> data) 
     }
 }
 
+std::optional<Inventory> readLotSimInventory(std::span<const std::uint8_t> data) {
+    try {
+        BinaryReader r(data);
+        const std::uint32_t version = r.u32();
+        auto inventory = readStoredInventory(r, version);
+        if (!inventory || r.remaining() != 0) {
+            return std::nullopt;
+        }
+        return inventory;
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
 std::vector<std::uint8_t> writeGameWideRecord(const Inventory& inventory) {
     BinaryWriter w;
     w.u32(kGameWideVersion);

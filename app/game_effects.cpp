@@ -122,6 +122,17 @@ std::vector<std::uint8_t> Game::hoodShown() {
             shown[static_cast<std::size_t>(lot.highlight)] = highlightedLot_ != 0 && lot.id == highlightedLot_ ? 1 : 0;
         }
     }
+    // The Move or Rotate Lot tool's ghost shows while it carries a lot, and the placing's while it carries a new one.
+    if (moveLot_.instance >= 0 && static_cast<std::size_t>(moveLot_.instance) < shown.size() &&
+        hood_.scene.instances[static_cast<std::size_t>(moveLot_.instance)].name == "lot move ghost") {
+        shown[static_cast<std::size_t>(moveLot_.instance)] = moveLot_.lot != 0 || placeLot_.carrying() ? 1 : 0;
+    }
+    // Plants and decorations a placed lot took away.
+    for (std::size_t i = 0; i < shown.size() && i < hood_.scene.instances.size(); ++i) {
+        if (hood_.scene.instances[i].hidden) {
+            shown[i] = 0;
+        }
+    }
     // A bulldozed lot's imposter objects go with its imposter.
     if (bulldozedLot_ != 0) {
         for (std::size_t i = 0; i < shown.size() && i < hood_.scene.instances.size(); ++i) {

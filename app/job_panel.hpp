@@ -1,5 +1,6 @@
 #pragma once
 
+#include "college_page.hpp"
 #include "formats/tga.hpp"
 #include "sim/code_source.hpp"
 #include "ui/screen.hpp"
@@ -35,7 +36,7 @@ public:
         int have = 0, need = 0;
     };
     void show(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
-              const Friends& friends);
+              const Friends& friends, const CollegePage::Sim& college);
 
     // Shows the talent badges page for a Sim with `badges` badges. The badges' own icons are not
     // shown yet.
@@ -55,10 +56,11 @@ private:
     void showSkillsPage(bool skills);
     void showSkills(std::span<const std::int16_t> personData);
     void showMarkers(std::span<const std::int16_t> personData, const ObjectData* career);
+    // Each skill's marker on the pip the Sim's semester of `major` needs, all hidden for none.
+    void showCollegeMarkers(std::span<const std::int16_t> personData, const ObjectData* major);
     void showJob(int page, std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, const ObjectData& career);
     void showSchool(int page, std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, const ObjectData& school);
     void showRetired(int page, std::span<const std::int16_t> personData);
-    void showCollege(int page, std::span<const std::int16_t> personData);
     void showDays(int page, int mask, std::span<const std::int16_t> globals);
     void showPerformance(int value, int min, int max);
     void setText(int page, std::uint32_t id, const std::string& text);
@@ -80,6 +82,7 @@ private:
     int teenMode_ = 1, elderMode_ = 3;  // teen: 1 school, 2 job. Elder: 3 retired, 4 job
     std::optional<std::pair<bool, int>> badgesShown_;  // too young, and the badges, as last shown
     int performanceColumn_ = -1;
+    CollegePage college_;
     ts2::tga::Pixels performanceFill_, performanceGradient_;
     // Career and school pictures by group and instance (nullopt: none), and what each icon shows.
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::optional<ts2::tga::Pixels>> pictures_;

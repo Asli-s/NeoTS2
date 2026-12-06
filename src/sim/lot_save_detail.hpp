@@ -5,6 +5,7 @@
 #include "formats/cobject_record.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/guid_table.hpp"
 #include "formats/objm.hpp"
 #include "formats/objt.hpp"
 #include "formats/qfs.hpp"
@@ -14,6 +15,7 @@
 #include "sim/world.hpp"
 
 #include <cstdint>
+#include <exception>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -68,14 +70,30 @@ inline std::optional<objm::MapRecord> mapOf(const dbpf::PackageImage& package) {
     return std::nullopt;
 }
 
-// The lot's object type table, which the object map names its objects through.
+// The lot's object type table, which the object map names its objects through. A lot copied from a
+// template names its Sims' types by their template GUIDs. Each GUID is taken through the lot's GUID
+// table, as a load reads the types, so the save writes the copies' GUIDs as the game's save does. A
+// GUID table that can't be read leaves the GUIDs as they are, as a load does.
 inline std::optional<objt::ObjectTypeTable> typesOf(const dbpf::PackageImage& package) {
+    std::optional<objt::ObjectTypeTable> table;
+    guid_table::Pairs guids;
     for (const dbpf::StoredResource& resource : package.resources) {
-        if (resource.key.type == types::kObjectTypeTable) {
-            return objt::parse(bodyOf(resource));
+        if (resource.key.type == types::kObjectTypeTable && !table) {
+            table = objt::parse(bodyOf(resource));
+        } else if (resource.key.type == types::kGuidTable && resource.key.instance == 1) {
+            try {
+                guids = guid_table::parse(bodyOf(resource));
+            } catch (const std::exception&) {
+                guids.clear();
+            }
         }
     }
-    return std::nullopt;
+    if (table) {
+        for (objt::Entry& entry : table->entries) {
+            entry.guid = guid_table::map(guids, entry.guid);
+        }
+    }
+    return table;
 }
 
 // The handles a save gives its Sims' clips, which the game finds a clip by. An overlay's is

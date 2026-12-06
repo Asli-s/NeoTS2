@@ -246,6 +246,16 @@ constexpr std::uint32_t kShippedVersion = 0xAD;
 // simulation fills them. Empty for a record of kWrittenVersion or one read only in part.
 std::optional<SavedObject> upgraded(SavedObject object);
 
+// Where a saved object's location (two floats) and its object data (16-bit numbers, as many as
+// dataCountForVersion gives) start in its record, the 64-byte name included, for changing them in
+// place. Empty for versions before 0x67, which save the location as whole numbers, and for a record
+// cut short.
+struct RecordPlaces {
+    std::size_t location = 0;
+    std::size_t data = 0;
+};
+std::optional<RecordPlaces> placesOf(std::span<const std::uint8_t> data, std::uint32_t version);
+
 SavedObject parseEmbedded(std::span<const std::uint8_t> data, std::uint32_t version, RecordKind kind,
                           std::size_t& consumed);
 

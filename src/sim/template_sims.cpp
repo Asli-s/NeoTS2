@@ -57,7 +57,9 @@ sdsc::Record readDescription(std::span<const std::uint8_t> body, bool listOnly =
     if (listOnly) {
         return out;
     }
-    if (r.u8() != 0) {
+    // The byte after the list. The game writes it as 0, and a version 0x70 description (the
+    // University templates' hold 1) loses its value as the game upgrades it.
+    if (const std::uint8_t dropped = r.u8(); dropped != 0 && old.version > kLastVersionWithoutValues) {
         throw std::runtime_error("template Sims: a description's byte the game writes as 0 is not");
     }
     if (old.version > kLastVersionWithoutValues) {

@@ -104,6 +104,9 @@ public:
     virtual std::vector<std::pair<dbpf::ResourceKey, std::vector<std::uint8_t>>> everyGroupResource(std::uint32_t) { return {}; }
     // The game's named tuning values (FCNS instance 2 of the global group), if any.
     virtual const fcns::Tunings* tunings() { return nullptr; }
+    // The game's family and lot tuning values ("new family start hour", "money for new family"...),
+    // FCNS instance 4 of the global group, if any.
+    virtual const fcns::Tunings* familyTunings() { return nullptr; }
     // The global routing slots (the routing entries of SLOT 0x64 in the global group, in order), which
     // Go To Routing Slot and Snap can use with any object, empty without them.
     virtual const std::vector<slot::Entry>& globalSlots() {

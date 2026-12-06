@@ -18,6 +18,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -54,8 +55,11 @@ std::array<std::int16_t, 231> savedDescriptionPersonData(std::span<const std::in
 }
 
 HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::PackageImage& lot, std::uint32_t lotId,
-                                       const World& world, std::span<const std::int16_t> globals, NewNeighbors newNeighbors) {
+                                       const World& world, std::span<const std::int16_t> globals, NewNeighbors newNeighbors,
+                                       HoodPart part) {
     HoodSaveCounts counts;
+    const bool sims = part != HoodPart::Place;
+    const bool place = part != HoodPart::Sims;
     // Neighbors made this run that the save leaves out, with every record naming them.
     const bool leaveOut = newNeighbors == NewNeighbors::LeftOut;
     const auto isLeftOut = [&](std::int16_t id) { return leaveOut && world.addedNeighbors().contains(id); };
@@ -86,7 +90,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
         }
     }
     // A neighbor made this run gets its description and DNA first, and is then saved like the others.
-    if (!leaveOut) {
+    if (!leaveOut && sims) {
         counts.newNeighbors = hoodsave::addNewDescriptions(hood, world);
         counts.newDna = hoodsave::addNewDna(hood, world);
     }
@@ -103,7 +107,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
     // relationships changed has its description saved again too, as the game does.
     std::set<std::int16_t> changed;
     std::map<std::int16_t, std::vector<std::int16_t>> made;  // new records by neighbor, unordered
-    if (const std::set<std::int16_t>* neighbors = world.neighbors()) {
+    if (const std::set<std::int16_t>* neighbors = sims ? world.neighbors() : nullptr) {
         for (const std::int16_t from : *neighbors) {
             for (const std::int16_t to : world.neighborRelationshipTargets(from)) {
                 const std::vector<std::int32_t>* values = world.neighborRelationshipValues(from, to);
@@ -135,7 +139,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
     // The neighborhood's weather and season take what the lot's scripts left. A record the game would
     // not write back the same way (an older version, or extra bytes) keeps its bytes.
     for (dbpf::StoredResource& resource : hood.resources) {
-        if (resource.key.type != weather::kType) {
+        if (resource.key.type != weather::kType || !place) {
             continue;
         }
         const std::vector<std::uint8_t> body = bodyOf(resource);
@@ -154,6 +158,9 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
     }
     std::vector<dbpf::StoredResource> madeRecords;
     for (dbpf::StoredResource& resource : hood.resources) {
+        if (!sims && resource.key.type != ngbh::kType && resource.key.type != nhood::kLotDescriptionType) {
+            continue;
+        }
         if (resource.key.type == sdsc::kType) {
             const auto id = static_cast<std::int16_t>(resource.key.instance);
             const auto sim = onLot.find(id);
@@ -223,6 +230,13 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 family.funds = *scriptFunds;
                 rewrite = true;
             }
+            // A family that moved in this run has this lot as its home and current lot.
+            if (const auto lots = world.familyLotIds(resource.key.instance);
+                lots && (lots->home != family.lot || lots->current != family.currentLot)) {
+                family.lot = lots->home;
+                family.currentLot = lots->current;
+                rewrite = true;
+            }
             // A Sim born or made into the family joins its members, after those it had.
             std::vector<std::uint32_t> members;
             for (const std::uint32_t guid : world.familyMemberGuids(resource.key.instance)) {
@@ -241,11 +255,16 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
         } else if (resource.key.type == famt::kType) {
             counts.familyTies = hoodsave::saveFamilyTies(resource, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
         } else if (resource.key.type == ngbh::kType) {
-            counts.inventories = hoodsave::saveInventories(resource, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
+            counts.inventories =
+                hoodsave::saveInventories(resource, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{}, part, lotId);
         } else if (resource.key.type == lotrecords::kShortRecordType && !leaveOut) {
             counts.neighborCounter = hoodsave::saveNeighborCounter(resource, world);
-        } else if (resource.key.type == nhood::kLotDescriptionType && resource.key.instance == lotId && lotInfo) {
+        } else if (resource.key.type == nhood::kLotDescriptionType && resource.key.instance == lotId && lotInfo && place) {
             std::optional<nhood::LotDescriptionRecord> record = nhood::readLotDescriptionRecord(bodyOf(resource));
+            if (!record) {
+                // A shipped lot's older record is upgraded as the game saves it.
+                record = nhood::readOlderLotDescriptionRecord(bodyOf(resource));
+            }
             if (!record) {
                 continue;
             }
@@ -259,7 +278,12 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             counts.lotDescription = true;
         }
     }
+    if (!sims) {
+        return counts;
+    }
     counts.wants = hoodsave::saveWants(hood, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
+    std::tie(counts.dataTables, counts.dataTablesRemoved) =
+        hoodsave::saveNeighborDataTables(hood, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
     for (dbpf::StoredResource& resource : madeRecords) {
         hood.resources.push_back(std::move(resource));
         hood.dataOrder.push_back(hood.resources.size() - 1);

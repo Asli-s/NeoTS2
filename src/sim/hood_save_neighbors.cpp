@@ -1,5 +1,6 @@
 #include "sim/hood_save_detail.hpp"
 
+#include "formats/datatables.hpp"
 #include "formats/famt.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/ngbh.hpp"
@@ -7,6 +8,8 @@
 #include "formats/resource_types.hpp"
 #include "formats/sdsc.hpp"
 #include "formats/swaf.hpp"
+#include "sim/hood_save.hpp"
+#include "sim/lot_save.hpp"
 #include "sim/world.hpp"
 
 #include <algorithm>
@@ -16,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace ts2::sim::hoodsave {
 
@@ -195,7 +199,8 @@ void putInventory(std::vector<std::pair<std::int16_t, ngbh::Inventory>>& list, s
 
 } // namespace
 
-int saveInventories(dbpf::StoredResource& resource, const World& world, const std::set<std::int16_t>& leftOut) {
+int saveInventories(dbpf::StoredResource& resource, const World& world, const std::set<std::int16_t>& leftOut,
+                    HoodPart part, std::uint32_t lotId) {
     std::optional<ngbh::Record> record = ngbh::readRecord(bodyOf(resource));
     if (!record) {
         return 0;
@@ -203,6 +208,10 @@ int saveInventories(dbpf::StoredResource& resource, const World& world, const st
     int written = 0;
     for (const auto& [key, inventory] : world.usedInventories()) {
         const auto [kind, id] = key;
+        const bool playedLot = kind == InventoryKind::Lot && static_cast<std::uint32_t>(id) == lotId;
+        if ((part == HoodPart::Place && !playedLot) || (part == HoodPart::Sims && playedLot)) {
+            continue;
+        }
         if (kind == InventoryKind::Global) {
             record->global.counted = toSavedTokens(inventory.counted);
             record->global.singular = toSavedTokens(inventory.singular);
@@ -236,6 +245,55 @@ std::vector<swaf::Want> filledPlaces(std::vector<swaf::Want> list) {
 }
 
 } // namespace
+
+std::pair<int, int> saveNeighborDataTables(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut) {
+    // The game keys a neighbor's tables by the neighbor id and the description's type.
+    constexpr std::uint32_t kInstanceHigh = 0xAACE2EFB;
+    const auto isTables = [](const dbpf::ResourceKey& key) {
+        return key.type == types::kDataTables && key.group == 0xFFFFFFFF && key.instanceHigh == kInstanceHigh;
+    };
+    std::unordered_map<std::uint32_t, std::size_t> loaded;
+    for (std::size_t i = 0; i < hood.resources.size(); ++i) {
+        if (isTables(hood.resources[i].key)) {
+            loaded.emplace(hood.resources[i].key.instance, i);
+        }
+    }
+    int written = 0;
+    std::unordered_set<std::uint32_t> emptied;
+    for (const auto& [id, tables] : world.neighborDataTablesInUse()) {
+        if (leftOut.contains(id)) {
+            continue;
+        }
+        const auto instance = static_cast<std::uint32_t>(static_cast<std::uint16_t>(id));
+        const auto at = loaded.find(instance);
+        if (tables.empty()) {
+            // A record that can't be read is kept, its tables never having reached the neighbor.
+            if (at != loaded.end()) {
+                try {
+                    datatables::parse(bodyOf(hood.resources[at->second]));
+                    emptied.insert(instance);
+                } catch (const std::exception&) {
+                }
+            }
+            continue;
+        }
+        if (!world.neighborDataTablesChanged(id)) {
+            continue;
+        }
+        const dbpf::ResourceKey key{types::kDataTables, 0xFFFFFFFF, instance, kInstanceHigh};
+        const std::vector<std::uint8_t> body = datatables::write(savedDataTables(tables));
+        if (at != loaded.end()) {
+            hood.resources[at->second] = dbpf::storeResource(key, body);
+        } else {
+            append(hood, key, body);
+        }
+        ++written;
+    }
+    if (!emptied.empty()) {
+        dbpf::removeResources(hood, [&](const dbpf::ResourceKey& key) { return isTables(key) && emptied.contains(key.instance); });
+    }
+    return {written, static_cast<int>(emptied.size())};
+}
 
 int saveWants(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut) {
     std::unordered_map<std::uint32_t, std::size_t> records;

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -47,6 +48,9 @@ public:
     // Handles a click on the panel's buttons (filters, pages, expand). Returns whether it was one.
     bool clicked(int window);
 
+    // Whether the Family Tree button was clicked since last asked.
+    bool takeFamilyTreeClicked() { return std::exchange(familyTreeClicked_, false); }
+
     // Shows the "maximized" art (wants open) or the "minimized" one.
     void setMaximized(bool maximized);
 
@@ -84,6 +88,7 @@ private:
     int content_ = -1;
     int filter_ = 5;        // 1 household, 2 family, 3 friends, 4 chemistry, 5 all
     bool expanded_ = false; // two rows
+    bool familyTreeClicked_ = false;
     int page_ = 0;
     std::vector<Person> listed_;
     std::int16_t species_ = 0;

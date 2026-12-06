@@ -75,6 +75,8 @@ public:
     // New pictures for the colour strips of the description shown, its colours chosen kept.
     void showStripPictures(const std::vector<Strip>& strips);
     void closeDescription();
+    // Removes the description popup, a window of its own, and lets go of the catalog's windows.
+    void remove();
     // The mouse is at screen (x, y): the description popup hides once the mouse is over neither it
     // nor the catalog. The chosen item stays chosen.
     void mouseAt(int x, int y);

@@ -260,10 +260,13 @@ void LotLife::OwnAnimations::noteStarts(const ts2::sim::SimObject& object, const
 }
 
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
-                                std::optional<std::uint32_t> seed, std::optional<std::int16_t> lastNeighborhood) {
+                                std::optional<std::uint32_t> seed, std::optional<std::int16_t> lastNeighborhood, std::optional<MoveIn> moveIn) {
     LoadedSimulation loaded;
     loaded.looks = std::make_shared<LoadLooks>();
-    const auto lookup = [install, looks = loaded.looks](ts2::sim::LotSimulation& sim) {
+    const auto lookup = [install, looks = loaded.looks, moveIn](ts2::sim::LotSimulation& sim) {
+        if (moveIn) {
+            sim.moveIn(moveIn->family, moveIn->cost);
+        }
         sim.world().setOutfitProperty([install, looks, &sim](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) {
             if (!looks->outfits) {
                 looks->assets = std::make_unique<ts2::scene::Assets>(install);

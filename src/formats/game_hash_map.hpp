@@ -61,6 +61,14 @@ public:
         return true;
     }
 
+    // Takes every key out. The map keeps its buckets, as the game's does.
+    void clear() {
+        for (auto& bucket : buckets_) {
+            bucket.clear();
+        }
+        count_ = 0;
+    }
+
     std::size_t size() const { return count_; }
     std::size_t bucketCount() const { return buckets_.size(); }
 

@@ -265,7 +265,9 @@ struct ThickWall {
     WallCeiling ceiling;
     std::string leftMask, rightMask;  // wall masks of doors and windows in this wall
     std::array<float, 2> leftA{}, leftB{}, rightA{}, rightB{};
-    std::array<bool, 2> joined{};  // another thick wall meets it at (x0, y0), at (x1, y1)
+    bool halfWall = false;
+    // Another thick wall meets it at (x0, y0), at (x1, y1). Half walls don't count for a full wall.
+    std::array<bool, 2> joined{};
 };
 
 // The top of the space where three or more walls meet, which no wall's own top covers: the point

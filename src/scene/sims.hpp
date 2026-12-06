@@ -162,9 +162,9 @@ const CatalogPart* defaultSkinPart(const OutfitCatalog& catalog, std::uint32_t a
 std::vector<scenegraph::MaterialOverride> defaultSkinSet(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age,
                                                          std::uint32_t gender, std::uint32_t species);
 
-// The material for a hair's scalp (its "hair" subset) drawn over the Sim's bald head, named as the
-// game names the composite ("_amhairbald_skin_s5_amhairpompodore_grey"). `material` when there is
-// no bald head.
+// The material for a hair's scalp (its "hair" subset) drawn over the Sim's bald head and plant head,
+// named as the game names the composite ("_amhairbald_skin_s5_amhairpompodore_grey"). A layer with
+// no texture is left out as in clothesComposites. `material` when it isn't SimSkin or no layer has a texture.
 std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material);
 
 // The textures a face draws over its skin for overlay `families` (its eyes, eyebrows, makeup and

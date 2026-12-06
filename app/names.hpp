@@ -1,5 +1,7 @@
 #pragma once
 
+#include "content/ui_text.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <string>
@@ -18,9 +20,7 @@ inline int compareNames(const std::string& a, const std::string& b) {
     return a.size() < b.size() ? -1 : a.size() > b.size() ? 1 : 0;
 }
 
-// A Sim's first name and surname with a space between, or whichever of the two it has.
-inline std::string fullName(const std::string& first, const std::string& last) {
-    return first.empty() ? last : last.empty() ? first : first + " " + last;
-}
+// A Sim's first name and surname in the game's language's order, or whichever of the two it has.
+inline std::string fullName(const std::string& first, const std::string& last) { return ts2::content::fullName(first, last); }
 
 } // namespace app

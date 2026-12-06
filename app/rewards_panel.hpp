@@ -65,6 +65,11 @@ public:
     void setHolding(bool holding);
     // The hand button was clicked, taken once. It gives back the empty hand, as Escape does.
     bool takeHandClicked() { return std::exchange(handClicked_, false); }
+    // The inventory list's Delete button was clicked with an item selected, taken once. It does what
+    // the Delete key does to what the hand holds.
+    bool takeDeleteClicked() { return std::exchange(deleteClicked_, false); }
+    // The lifetime aspiration tree button was clicked, taken once.
+    bool takeTreeClicked() { return std::exchange(treeClicked_, false); }
     // The undo (false) or redo (true) arrow was clicked, taken once.
     std::optional<bool> takeHistoryClicked() { return std::exchange(historyClicked_, std::nullopt); }
     // Whether the history has a change to undo and one to redo, for the arrows.
@@ -129,7 +134,7 @@ private:
     // The list and item index of the thumbnail picked into the hand, if any.
     const List* selectedList_ = nullptr;
     int selected_ = -1;
-    bool holding_ = false, handClicked_ = false;
+    bool holding_ = false, handClicked_ = false, deleteClicked_ = false, treeClicked_ = false;
     std::optional<bool> historyClicked_;
     bool adding_ = false, addClicked_ = false;
     std::string addTemplate_;  // the offer's text, its "%s" the object's name

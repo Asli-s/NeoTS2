@@ -141,6 +141,7 @@ protected:
     bool drawScene_ = true;
     bool instancesOnly_ = false;  // while drawing only the instances (see drawInstancesToImage)
     bool ownLights_ = false;      // and lighting all of them with the lighting given there
+    bool gameAlpha_ = false;      // and blending alpha by the colour's factors
     float clear_[3] = {0.17f, 0.18f, 0.19f};
     float time_ = 0;
     double lotTime_ = 0;

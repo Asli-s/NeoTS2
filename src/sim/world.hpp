@@ -382,6 +382,8 @@ struct SimObject {
     std::vector<AutonomyMemory> autonomyMemory;
     // Script data tables (ObjectDataTable).
     DataTables dataTables;
+    // Whether a script changed the tables since the lot loaded, which has the save write them.
+    bool dataTablesChanged = false;
     // The object's own token, which Manage Inventory copies tokens into and out of, and where the
     // last token copied in came from. Trees read and write these values as data owner 0x27
     // (Temporary Token), fields 0-7 in this order, and the object saves them.
@@ -656,6 +658,11 @@ float objectDistance(const SimObject& a, const SimObject& b);
 // World::nextGuidCount).
 std::int64_t secondsSince1997();
 
+// Takes `counts` new GUID counts in a row and gives the first. The counts are the seconds since 1997,
+// each at least one past the last count any caller took this run, as the game has one GUID maker for
+// the whole run. Safe to call from any thread.
+std::uint32_t takeGuidCounts(std::uint32_t counts);
+
 class World {
 public:
     // A new object under the lowest free id, as the game gives them. A removed object keeps its id until
@@ -801,14 +808,10 @@ public:
     float standingLift(int level, double x, double y) const;
 
     // The lot's neighbor id remap table (Generic Sims Call 0x30): the neighbor id each id maps to.
-    // None when the lot has no remap tables. Unread when it has tables the engine can't read.
+    // None when the lot has no remap tables.
     using NeighborRemap = std::unordered_map<std::uint32_t, std::uint32_t>;
-    void setNeighborRemap(std::optional<NeighborRemap> remap, bool unread) {
-        neighborRemap_ = std::move(remap);
-        neighborRemapUnread_ = unread;
-    }
+    void setNeighborRemap(std::optional<NeighborRemap> remap) { neighborRemap_ = std::move(remap); }
     const std::optional<NeighborRemap>& neighborRemap() const { return neighborRemap_; }
-    bool neighborRemapUnread() const { return neighborRemapUnread_; }
 
     // Where rain and snow reach (see OutsideGrid).
     const OutsideGrid& outside() const { return outside_; }
@@ -846,6 +849,7 @@ public:
         neighborFears_.clear();
         wants_ = {};
         neighborDataTables_.clear();
+        neighborDataTablesChanged_.clear();
         inventories_.clear();
         unlinkedNeighbors_.clear();
     }
@@ -1155,6 +1159,8 @@ public:
     void setGuidClock(GuidClock clock) { guidClock_ = std::move(clock); }
     // Adds a family with no home lot unless the neighborhood has it. It lasts for this run only.
     void addFamily(std::uint32_t family);
+    // A family moving into the lot being played: this lot becomes its home lot and its current lot.
+    void moveFamilyIn(std::uint32_t family);
     // Adds a Sim's GUID to the end of a family's members unless it is there. It lasts for this run only.
     void addFamilyMember(std::uint32_t family, std::uint32_t guid);
     // Takes a Sim's GUID out of a family's members. It lasts for this run only.
@@ -1266,6 +1272,11 @@ public:
         }
         return it->second;
     }
+    // The neighbors whose script data tables are in use, as neighborDataTables made them, by id.
+    const std::map<std::int16_t, DataTables>& neighborDataTablesInUse() const { return neighborDataTables_; }
+    // Marks a neighbor's script data tables as changed by a script since the neighborhood loaded.
+    void markNeighborDataTablesChanged(std::int16_t id) { neighborDataTablesChanged_.insert(id); }
+    bool neighborDataTablesChanged(std::int16_t id) const { return neighborDataTablesChanged_.contains(id); }
 
     // One of the neighborhood's inventories (the id picks the lot, family or neighbor): the saved
     // one until changed. A family or neighbor without one gets a new empty inventory, as in the
@@ -2077,6 +2088,7 @@ private:
     std::map<std::int16_t, std::vector<std::int16_t>> neighborPersonData_;
     std::map<std::int16_t, std::vector<swaf::Want>> neighborWants_, neighborFears_;
     std::map<std::int16_t, DataTables> neighborDataTables_;
+    std::set<std::int16_t> neighborDataTablesChanged_;
     std::map<std::pair<InventoryKind, std::int32_t>, Inventory> inventories_;
     std::shared_ptr<Inventory> gameWide_;
     std::uint32_t lastArchiveId_ = 0;
@@ -2138,7 +2150,6 @@ private:
     std::optional<NeighborRemap> neighborRemap_;
     std::optional<std::int64_t> lastGuidCount_;
     GuidClock guidClock_;
-    bool neighborRemapUnread_ = false;
     AnimationTurns animationTurns_;
     OutfitProperty outfitProperty_;
     HasCharacterFile hasCharacterFile_;

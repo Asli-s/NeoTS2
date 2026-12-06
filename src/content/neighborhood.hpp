@@ -32,8 +32,9 @@ std::filesystem::path neighborhoodOfLot(const std::filesystem::path& lotPackage)
 std::vector<std::filesystem::path> characterFiles(const std::filesystem::path& neighborhood);
 
 // The image (instance) in a Sim's character file that pictures the Sim at a life stage (person
-// data 0x3A): a file keeps one per life stage the Sim has had. None for an unknown stage.
-[[nodiscard]] std::optional<std::uint32_t> portraitImage(std::int16_t lifeStage);
+// data 0x3A): a file keeps one per life stage the Sim has had. A young adult (adult, with person
+// data 0xAF set) has a picture of its own. None for an unknown stage.
+[[nodiscard]] std::optional<std::uint32_t> portraitImage(std::int16_t lifeStage, bool youngAdult);
 
 // The group given to a package's own resources (group 0xFFFFFFFF), derived from its file name.
 std::uint32_t localGroupFor(const std::filesystem::path& package);
@@ -52,8 +53,8 @@ struct NeighborhoodEntry {
     std::filesystem::path thumbnail;
 };
 
-// The neighborhoods in a Neighborhoods folder, in the order of their folders' names (as the game's
-// main menu lists them: not known yet), leaving out the tutorial.
+// The neighborhoods in a Neighborhoods folder, by their folders' names with letters compared as
+// capitals, as the game's main menu lists them, leaving out the tutorial.
 std::vector<NeighborhoodEntry> listNeighborhoods(const std::filesystem::path& neighborhoods);
 
 struct Neighbor {
@@ -118,6 +119,8 @@ struct Neighborhood {
     std::optional<std::uint16_t> nextNeighborId;
     // Its weather and season (Seasons), nullopt when not saved.
     std::optional<weather::Weather> weather;
+    // Each sub-neighborhood's own weather and season, by its id. Its lots play and save with it.
+    std::map<std::int32_t, weather::Weather> subNeighborhoodWeather;
     std::vector<std::string> problems;
 };
 

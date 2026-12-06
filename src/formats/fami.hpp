@@ -23,7 +23,7 @@ struct Family {
     std::int32_t value6 = 0;     // from version 2
     std::uint32_t flags = 0;     // from version 7
     std::vector<std::uint32_t> members;  // the Sims' GUIDs
-    std::uint32_t id7 = 0;       // above version 0x4A
+    std::uint32_t id7 = 0;       // the family's story album (Storytelling/webentry_<id7>.xml), above version 0x4A
     // Above version 0x4E: the kind of neighborhood whose family bin lists the family, 1 for the main
     // neighborhood and 2 for its university. Older families are 1.
     std::uint32_t value8 = 1;

@@ -31,17 +31,17 @@ std::optional<tga::Pixels> loadPicture(const PortraitReader& reader, const std::
 
 } // namespace
 
-std::optional<tga::Pixels> targetPicture(const tga::Pixels& portrait, std::uint32_t size, float detail) {
+std::optional<tga::Pixels> targetPicture(const tga::Pixels& portrait, std::uint32_t size, float detail, bool crop) {
     if (portrait.width > kMaxPortraitSide || portrait.height > kMaxPortraitSide) {
         return std::nullopt;
     }
     tga::Pixels out = portrait;
     if (size != 0) {
-        const tga::Pixels crop = portraitCrop(portrait);
-        const float most = static_cast<float>(std::min(crop.width, crop.height)) / static_cast<float>(size);
+        const tga::Pixels middle = crop ? portraitCrop(portrait) : portrait;
+        const float most = static_cast<float>(std::min(middle.width, middle.height)) / static_cast<float>(size);
         const float k = std::clamp(std::min(detail, most), 1.0f, 4.0f);
         const auto side = static_cast<std::uint32_t>(std::lround(static_cast<float>(size) * k));
-        out = scaled(crop, side, side);
+        out = scaled(middle, side, side);
     }
     return out.rgba.empty() ? std::nullopt : std::optional<tga::Pixels>(std::move(out));
 }
@@ -61,7 +61,7 @@ const tga::Pixels* TargetPictures::find(std::int16_t neighbor) const {
     return it != ready_.end() && it->second ? &*it->second : nullptr;
 }
 
-void TargetPictures::make(std::int16_t neighbor, const tga::Pixels& portrait) { ready_[neighbor] = targetPicture(portrait, size_, detail_); }
+void TargetPictures::make(std::int16_t neighbor, const tga::Pixels& portrait, bool crop) { ready_[neighbor] = targetPicture(portrait, size_, detail_, crop); }
 
 void TargetPictures::setDetail(float detail) {
     if (detail != detail_) {

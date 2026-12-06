@@ -28,6 +28,11 @@ constexpr std::uint32_t kRoofs = 0xAB9406AA;
 // A lot's neighbor id remap tables (instance 2). The game looks for either type.
 constexpr std::uint32_t kNeighborRemap = 0x6E9C59CF;
 constexpr std::uint32_t kNeighborRemapOther = 0x2DB5C0F4;
+// A lot copied from a template's GUID table (instance 1): its Sims' template GUIDs and their new ones.
+constexpr std::uint32_t kGuidTable = 0x47746162;
+// The bytes "sig", held by a lot brought in from a neighborhood template (instance 2) or placed
+// from the lots bin (instance 1).
+constexpr std::uint32_t kImportSignature = 0x45585069;
 constexpr std::uint32_t kNameMap = 0x4E6D6150;
 constexpr std::uint32_t kSceneObject = 0xFA1C39F7;
 constexpr std::uint32_t kSimDescription = 0xAACE2EFB;

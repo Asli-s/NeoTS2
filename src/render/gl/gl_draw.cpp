@@ -54,6 +54,10 @@ void GlRenderer::setAttributes(unsigned mask) {
 void GlRenderer::setState(const State& want) {
     const State& have = state_.value_or(State{});
     const bool unknown = !state_.has_value();
+    // A picture drawn with gameAlpha blends alpha by the colour's factors.
+    const auto blendFuncs = [&](GLenum colourFrom, GLenum colourTo, GLenum alphaFrom, GLenum alphaTo) {
+        gl_.BlendFuncSeparate(colourFrom, colourTo, gameAlpha_ ? colourFrom : alphaFrom, gameAlpha_ ? colourTo : alphaTo);
+    };
     if (unknown || have.blend != want.blend) {
         switch (want.blend) {
         case 0:
@@ -61,35 +65,35 @@ void GlRenderer::setState(const State& want) {
             break;
         case 1:  // over
             gl_.Enable(GL_BLEND);
-            gl_.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            blendFuncs(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
             break;
         case 2:  // added
             gl_.Enable(GL_BLEND);
-            gl_.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+            blendFuncs(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
             break;
         case 3:  // multiplied into what is there
             gl_.Enable(GL_BLEND);
-            gl_.BlendFuncSeparate(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA);
+            blendFuncs(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA);
             break;
         case 4:  // over, the colour already multiplied by its alpha
             gl_.Enable(GL_BLEND);
-            gl_.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            blendFuncs(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
             break;
         case 6:  // added whatever its alpha
             gl_.Enable(GL_BLEND);
-            gl_.BlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+            blendFuncs(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
             break;
         case 8:  // added to what is there times its alpha
             gl_.Enable(GL_BLEND);
-            gl_.BlendFuncSeparate(GL_ONE, GL_SRC_ALPHA, GL_ZERO, GL_ONE);
+            blendFuncs(GL_ONE, GL_SRC_ALPHA, GL_ZERO, GL_ONE);
             break;
         case 7:  // what is there multiplied by it
             gl_.Enable(GL_BLEND);
-            gl_.BlendFuncSeparate(GL_DST_COLOR, GL_ZERO, GL_ZERO, GL_ONE);
+            blendFuncs(GL_DST_COLOR, GL_ZERO, GL_ZERO, GL_ONE);
             break;
         default:  // summed
             gl_.Enable(GL_BLEND);
-            gl_.BlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
+            blendFuncs(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
             break;
         }
     }
@@ -295,6 +299,10 @@ void GlRenderer::drawList(const FrameView& f, std::span<const Draw> list, int bl
         }
         state.nearer = (blend != 0 && m && m->overSurface) || (state.lines && !state.behind);
         state.depthWrite = !state.lines && (blend == 0 || state.nearer || (m && (m->blendedHair || m->blendWritesDepth)));
+        if (blend != 0 && m && m->depthTestOff) {
+            state.depthTest = false;
+            state.depthWrite = false;
+        }
         setState(state);
         const DrawUniforms u = FramePlan::uniformsFor(*this, *this, f, d, blend);
         gl_.Uniform4fv(scene_.vertex, static_cast<GLsizei>(sizeof(VertexUniforms) / 16), reinterpret_cast<const GLfloat*>(&u.vertex.frame));

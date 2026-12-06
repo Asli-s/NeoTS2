@@ -8,6 +8,7 @@
 #include "audio/spx.hpp"
 #include "audio/xa.hpp"
 #include "diag/log.hpp"
+#include "formats/str.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -754,7 +755,7 @@ std::vector<std::string> System::musicStations(std::string_view category) {
 }
 
 std::string System::musicTitle(std::string_view station) {
-    return impl_->started ? impl_->bank.songTitle(soundKey(station).instance, 1) : std::string();
+    return impl_->started ? impl_->bank.songTitle(soundKey(station).instance, str::textLanguage()) : std::string();
 }
 
 std::vector<MusicSong> System::musicSongs(std::string_view station) {
@@ -765,7 +766,7 @@ std::vector<MusicSong> System::musicSongs(std::string_view station) {
     const SongSettings& settings = impl_->settingsOf(lowerCase(station));
     for (const SampleKey& song : impl_->bank.songs(station)) {
         const std::uint32_t id = impl_->bank.songId(song);
-        out.push_back({id, impl_->bank.songTitle(id, 1), settings.enabled(id)});
+        out.push_back({id, impl_->bank.songTitle(id, str::textLanguage()), settings.enabled(id)});
     }
     return out;
 }

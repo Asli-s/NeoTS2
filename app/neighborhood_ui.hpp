@@ -2,6 +2,7 @@
 
 #include "content/ui_data.hpp"
 #include "audio_options_panel.hpp"
+#include "decoration_bin.hpp"
 #include "description_box.hpp"
 #include "game_options_panel.hpp"
 #include "game_scroll_bar.hpp"
@@ -13,7 +14,9 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -46,14 +49,17 @@ public:
             std::int64_t funds = 0;
             bool atHome = false;  // its current lot is its home
             std::uint32_t lot = 0;  // its apartment's own lot, which entering it loads
-            // Its Sims' portraits in the family's order, empty for a Sim without one.
+            // Its Sims' portraits in the family's order, empty for a Sim without one, and their GUIDs.
             std::vector<ts2::tga::Pixels> sims;
+            std::vector<std::uint32_t> guids;
         };
         std::vector<std::optional<Tenant>> households;
         // Its apartments, at most 4 while any is lived in, and its rent range, lowest first.
         int apartments = 0;
         std::pair<std::int64_t, std::int64_t> rent;
         std::uint32_t family = 0;  // the household living there, 0 for none
+        std::uint8_t lotType = 0;   // the lot description's type
+        bool owned = false;         // a neighbor owns the lot, as with an owned business
     };
     // An item a bin's strip shows: its picture and, for a lot, what its tile and description show.
     struct BinItem {
@@ -62,6 +68,9 @@ public:
         std::uint16_t product = 0;  // the pack it came with, numbered in the game's product order
         bool family = false;        // a lot that comes with its household
         std::int32_t funds = 0;     // that household's funds
+        // And the kind of neighborhood whose bins offer the household (FAMI value 8): 1 a main
+        // neighborhood, 2 a university.
+        std::uint32_t familyKind = 0;
         std::uint8_t type = 0;      // the lot's type (0 a house, 1 a community lot, ...)
         std::uint32_t width = 0, depth = 0;  // the lot's size in the game's 10-tile steps, road included
         std::uint8_t roadSides = 0;          // the sides its road runs along
@@ -71,7 +80,10 @@ public:
         // A lot that comes with its household: the household's name and bio (entries 0 and 1 of the
         // string list whose instance is the family's id).
         std::string familyName, familyBio;
+        ts2::tga::Pixels householdPicture;  // a lot catalog house's picture of its household
         std::uint32_t household = 0;  // in the family bin, the family's id
+        std::filesystem::path file;   // a catalog lot's package
+        std::int16_t friends = 0;     // and its family friends (see content::familyFriends)
     };
     // What the bins show from a neighborhood's files and the user folder's lot catalog. Reading it
     // takes a while, so it is read with the neighborhood, off the main thread.
@@ -80,20 +92,31 @@ public:
         std::vector<BinItem> specialtyLots;  // the lots the packs ship (apartments, hotels)
         std::vector<std::uint32_t> occupied;
         std::map<std::uint32_t, LotCard> cards;  // by lot id
+        std::int32_t hoodType = 1;               // the neighborhood's type (1 a main neighborhood, 2 a college)
+        std::vector<DecorationBin::Item> decorations;  // what the decorations bin lists
     };
-    static Content read(const std::filesystem::path& folder, const std::filesystem::path& user, const std::filesystem::path& install);
+    // Reads what a neighborhood shows from its own package (see scene::addNeighborhood) and the
+    // main neighborhood's households beside it.
+    static Content read(const std::filesystem::path& hoodPackage, const std::filesystem::path& user, const std::filesystem::path& install);
+    // The households on lots and in the family bin whose family picture is missing.
+    static std::vector<std::uint32_t> householdsWithoutPictures(const Content& content);
 
-    // Shows the panels for a neighborhood (its folder in Neighborhoods and its name).
-    void open(const std::filesystem::path& folder, const std::string& name, Content content);
+    // Shows the panels for a neighborhood (its folder in Neighborhoods and its name). In a
+    // sub-neighborhood, `mainName` is the main neighborhood's, which its top bar's Return button
+    // names.
+    void open(const std::filesystem::path& folder, const std::string& name, Content content, const std::string& mainName = {});
     // The placed lots read again (after one was bulldozed): their cards and which are lived in. The
     // bins and what they show stay as they are.
+    // Shows each top bar sub-neighborhood chooser's version for whether the neighborhood in `folder`
+    // has one of that kind, as after a college is made.
+    void showSubNeighborhoodChoosers(const std::filesystem::path& folder);
     void takePlacedLots(Content content) {
         occupied_ = std::move(content.occupied);
         cards_ = std::move(content.cards);
     }
     void close();
 
-    enum class Bin { None, Families, Lots };
+    enum class Bin { None, Families, Lots, Decorations };
     void showBin(Bin bin);
 
     // Shows or hides the options menu the puck's options button opens.
@@ -111,28 +134,69 @@ public:
     AudioOptionsPanel& audioOptions() { return audioOptions_; }
     // The screen has a new size: what sits at its bottom edge moves with it.
     void setSize(int width, int height);
-    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, DayNight };
+    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, DayNight, CollegeChooser, ReturnToMain };
     // A button released: what the player asked for.
     Action clicked(int window);
-    // The lots bin's tool the mouse works as in the neighborhood. Only Bulldoze is ported.
-    enum class Tool { None, Bulldoze };
+    // The tool the mouse works as in the neighborhood: one of the lots bin's (Move House is not
+    // ported) or the decorations bin's placing.
+    enum class Tool { None, MoveLot, Bulldoze, PlaceLot, Decorate };
     Tool tool() const { return tool_; }
-    // Picks the tool, pressing its button in the lots bin and letting go of the others.
+    // Picks the tool, pressing its button in the lots bin and letting go of the others. Any tool
+    // but PlaceLot lets go of the empty lot size chosen.
     void setTool(Tool tool);
+    // What a click in the lots bin chose to place: a house's catalog package or a specialty lot's
+    // template, or an empty lot size (the bin's index, see sim::emptyLotSize). Taken once.
+    struct PlaceChoice {
+        std::filesystem::path catalogLot;
+        int emptySize = -1;
+        bool specialty = false;
+    };
+    std::optional<PlaceChoice> takePlaceChoice() { return std::exchange(placeChoice_, std::nullopt); }
+    // The decoration a click in the decorations bin chose to place, 0 for its Hand Tool. Taken once.
+    std::optional<DecorationBin::Choice> takeDecorationChoice() { return std::exchange(decorationChoice_, std::nullopt); }
+    void setDecorationHistory(bool undo, bool redo) { decorations_.setHistory(undo, redo); }
+    std::string decorationName(std::uint32_t guid) const { return decorations_.name(guid); }
+    // The decorations bin's E or H key (see DecorationBin::toolKey).
+    void decorationToolKey(bool eyedropper) {
+        if (decorations_.toolKey(eyedropper)) {
+            setTool(Tool::Decorate);
+            decorationChoice_ = decorations_.takeChoice();
+        }
+    }
+    // A decoration picture the game would draw itself (see DecorationBin::pictureToDraw), and the one drawn.
+    std::optional<std::pair<std::uint32_t, std::string>> decorationPictureToDraw() { return decorations_.pictureToDraw(); }
+    void setDrawnDecorationPicture(std::uint32_t guid, std::optional<ts2::tga::Pixels> picture) {
+        decorations_.setDrawnPicture(guid, std::move(picture));
+    }
     // The puck's camera button held down. They turn and zoom while held, as the lot puck's do.
     enum class CameraButton { None, RotateLeft, RotateRight, ZoomIn, ZoomOut };
     CameraButton heldCameraButton() const;
 
-    // Whether a click on a lot does something: lived-in lots and lots for sale always, community
-    // lots only while the lots bin is open.
+    // Whether a click on a lot does something: lived-in lots, lots for sale and community lots.
     bool clickable(std::uint32_t lot) const;
+    // A community lot's lot type, 0 for any other lot.
+    std::uint8_t communityType(std::uint32_t lot) const;
+    // Whether a double click enters the lot without a household: a lot for sale, or a community
+    // lot no neighbor owns.
+    bool enterableEmpty(std::uint32_t lot) const;
     // Whether no family has the lot as its home. An empty apartment building isn't counted, as its
     // card isn't done yet.
     bool forSale(std::uint32_t lot) const;
-    // Whether the families bin or the lots bin is open. Only then does a click on a lot for sale
-    // open its card.
-    bool binOpen() const { return bin_ != Bin::None; }
+    // Whether the families or lots bin is open. Only then does a click on a lot for sale or a
+    // community lot open its card. The decorations bin doesn't count.
+    bool binOpen() const { return bin_ == Bin::Families || bin_ == Bin::Lots; }
     bool familyBinOpen() const { return bin_ == Bin::Families; }
+    // The household chosen in the family bin to move into a lot, with its name and funds. The game's
+    // bin keeps it chosen until another tile, a tool or another bin is chosen. None while no family
+    // tile is chosen.
+    const BinItem* movingFamily() const {
+        return bin_ == Bin::Families && chosenStrip_ == &familyStrip_ && chosenItem_ < familyStrip_.items.size() ? &familyStrip_.items[chosenItem_]
+                                                                                                                 : nullptr;
+    }
+    // Shows the household chosen in the family bin at the mouse, as the game does: its family picture
+    // 86 pixels square, with its bottom left corner at (`x`, `y`). Hidden when `shown` is false or no
+    // household is chosen.
+    void showMovingFamily(bool shown, int x, int y);
     // The family bin's households that have no family picture, in the bin's order.
     std::vector<std::uint32_t> familiesWithoutPictures() const;
     // Gives a family bin household its family picture, drawn after the bin was read.
@@ -169,6 +233,9 @@ public:
             it->second.picture = std::move(picture);
         }
     }
+    // Gives an apartment household's Sim the portrait drawn for it (256 pixels square, straight
+    // alpha), as the card's thumbnail.
+    void setTenantPortrait(std::uint32_t lot, std::size_t household, std::size_t sim, const ts2::tga::Pixels& portrait);
     // The left button went down (or up) at screen (x, y). True when a bin's scroll bar took it.
     bool mouseButton(int x, int y, bool down);
     // Every mouse move. True while a bin's scroll bar holds the mouse.
@@ -199,6 +266,9 @@ private:
         bool lots = false;                  // its items are lots, with pack logos and names
         std::array<GameScrollBar, 2> bars;  // each row's scroll bar, whose value is the page
     };
+    // Shows or hides the windows of `window`, loaded from script `instance`, by the scripts'
+    // neighborhood type conditions for the open neighborhood's type.
+    void applyScriptTypes(int window, std::uint32_t instance);
     // Sets up a strip in `holder` for its items and shows its first page collapsed.
     void openStrip(Strip& strip, int holder, std::vector<BinItem> items, bool lots);
     // The lot bin's views (Lots & Houses, Empty Lots, Beach Lots, Specialty Lots) and the Lots & Houses
@@ -209,15 +279,24 @@ private:
     void filterLots(LotFilter filter);
     // Handles the lot bin's tabs and filter buttons. Returns whether it was one of them.
     bool lotBinClicked(int window);
+    // Presses the empty lot size button `chosen` (0 for none) and lets go of the others.
+    void checkLotSize(std::uint32_t chosen);
+    // Makes item `item` of `strip` the chosen lot (none when `strip` is null) and checks the tile
+    // showing it, letting go of every other tile, as the game marks the lot being placed.
+    void chooseTile(const Strip* strip, std::size_t item);
+    void markChosenTiles(const Strip& strip);
     // Shows the strip's page in its row or rows, sized to the screen.
     void layoutStrip(Strip& strip);
     // Handles Previous, Next, Expand and Collapse on a strip. Returns whether it was one of them.
     bool stripClicked(Strip& strip, int window);
     // Turns the strip to the page its scroll bar shows.
     void followBar(Strip& strip);
-    // The lot description popup a lot tile's click opens.
+    // The description popup a lot or family tile's click opens.
     bool popupClicked(int window);
+    // Makes the family bin's popup or the lot bin's the one shown, hiding the other.
+    void usePopup(bool family);
     void fillPopup(const BinItem& item);
+    void fillFamilyPopup(const BinItem& item);
     void placePopup(const Strip& strip);
     void showPopup(bool show);
     void tickPopup(std::uint64_t ms);
@@ -227,6 +306,8 @@ private:
     void showApartments(const LotCard& card);
     // Fills the Unoccupied Lot layout for a lot for sale's card.
     void showForSale(const LotCard& card);
+    // The card of an apartment lot no household lives in.
+    void showSpaceAvailable(const LotCard& card);
     // Shows apartment row `row` (1 to 4) chosen and the others not.
     void chooseApartment(int row);
     // Hides every apartment row's Sim thumbnails, as the game does when the card is loaded or
@@ -238,9 +319,12 @@ private:
     ts2::content::UiData& data_;
     int width_, height_;
     int panel_ = -1, families_ = -1, lots_ = -1, card_ = -1, options_ = -1;
+    DecorationBin decorations_;
     // The soft glow behind the card: its box round the panel picture, drawn with the card, and its
     // reach to the lot, drawn over the box whenever the lot's point moves.
     int glow_ = -1, glowTail_ = -1;
+    int movingPicture_ = -1;               // the chosen household's picture at the mouse
+    std::uint32_t movingPictureFamily_ = 0;  // whose picture it holds
     int glowPanel_ = -1;  // the panel picture it surrounds
     std::array<float, 4> glowPanelRect_{};  // the panel on screen
     ts2::tga::Pixels glowBoxPicture_;  // the box's picture, which the reach is drawn over
@@ -251,14 +335,20 @@ private:
     GraphicsOptionsPanel graphicsOptions_{screen_, optionsMenu_};
     AudioOptionsPanel audioOptions_{screen_, optionsMenu_};
     std::vector<std::pair<int, bool>> hidden_;  // the panels hideAll hid, and whether each was shown
+    std::set<int> scriptShown_;                  // the top bar's windows its script shows
     int tag_ = -1, tagIcon_ = -1;
     std::vector<std::array<int, 3>> tagLines_;  // each line's text in the name font, in the price font, and its sun
     std::uint32_t tagLot_ = 0;
     int puck_ = -1;
+    std::int32_t hoodType_ = 1;  // the open neighborhood's type (Neighborhood ID)
     Strip familyStrip_, lotStrip_, specialtyStrip_;
+    const Strip* chosenStrip_ = nullptr;
+    std::size_t chosenItem_ = 0;
     // The lot description popup: its window and pointer, the strip and item it is for, the tile a
     // click is waiting on, and its fade.
     int popup_ = -1, popupPointer_ = -1;
+    // The two popups this one is: the lot bin's and the family bin's, each with its pointer.
+    std::array<int, 2> lotPopup_{-1, -1}, familyPopup_{-1, -1};
     const Strip* popupStrip_ = nullptr;
     const Strip* pendingStrip_ = nullptr;
     int pendingTile_ = -1;
@@ -272,15 +362,20 @@ private:
     LotView lotView_ = LotView::Lots;
     LotFilter lotFilter_ = LotFilter::All;
     Bin bin_ = Bin::None;
+    Bin binBeforeCard_ = Bin::None;  // the bin a lot card closed as it opened, open again when it closes
     Tool tool_ = Tool::None;
+    std::optional<PlaceChoice> placeChoice_;
+    std::optional<DecorationBin::Choice> decorationChoice_;
     std::vector<std::uint32_t> occupied_;
     std::map<std::uint32_t, LotCard> cards_;
     std::uint32_t cardLot_ = 0;
     DescriptionBox bio_;
     DescriptionBox popupBio_, popupDescription_;  // the lot description popup's household bio and community description
+    DescriptionBox familyPopupBio_;               // the family bin popup's bio
     DescriptionBox* popupBox_ = nullptr;  // the one of them the popup shows, if any
     bool bioShown_ = false;
     int apartmentRow_ = 0;  // the apartment card's chosen row, 0 for none
+    std::optional<std::uint64_t> apartmentRowClicked_;  // when a household's row was last clicked, in ns
 };
 
 } // namespace app

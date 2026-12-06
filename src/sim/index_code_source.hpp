@@ -28,7 +28,7 @@ public:
     const ObjectType* addMadeObjectType(ObjectType type) override;
     bool setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value) override;
     const std::vector<std::uint32_t>& objectTypeGuids() override;
-    // Only the definitions read from packages `listed` accepts (by package number in the index) are
+    // Only the definitions read from packages `listed` accepts (numbered as packagePath counts them) are
     // in objectDefinitionGuids. Without it every type is.
     void setDefinitionPackages(std::function<bool(std::size_t package)> listed) { definitionPackages_ = std::move(listed); }
     // Only the definitions read from packages `listed` accepts are object types. Without it every
@@ -55,6 +55,7 @@ public:
                                                                   std::uint16_t instance) override;
     const std::vector<objf::Function>* objectFunctions(const ObjectType& type) override;
     const fcns::Tunings* tunings() override;
+    const fcns::Tunings* familyTunings() override;
     const std::vector<slot::Entry>& globalSlots() override;
 
     const std::unordered_map<std::uint32_t, std::uint32_t>& semiGlobalGroups() const {
@@ -106,7 +107,8 @@ private:
     std::map<std::uint32_t, std::optional<std::map<std::string, std::string>>> ageData_;
     std::unordered_map<std::uint32_t, std::unordered_map<std::string, std::uint16_t>> behaviorNames_;
     bool behaviorNamesLoaded_ = false;
-    std::optional<std::optional<fcns::Tunings>> tunings_;
+    const fcns::Tunings* tuningsAt(std::uint32_t instance);
+    std::map<std::uint32_t, std::optional<fcns::Tunings>> tunings_;  // by FCNS instance, read once
     std::optional<std::vector<slot::Entry>> globalSlots_;
 };
 

@@ -197,7 +197,7 @@ std::size_t NeighborhoodPlumbobs::add(SceneBuilder& builder, const effects::File
                 // Shapes are lit as outdoor objects (the scene's object lighting), sprites aren't lit.
                 placed->litOutdoors = (blocks_[s.block].flags & effects::ParticleBlock::kModel) != 0;
                 placed->seaReflected = true;
-                parts_.push_back({instances.size() - 1, s.block, at, s.scale, s.facing});
+                parts_.push_back({instances.size() - 1, s.block, at, s.scale, s.facing, anchor});
             }
         }
     }
@@ -249,6 +249,17 @@ void NeighborhoodPlumbobs::place(double seconds, const std::array<float, 3>& rig
             }
         }
         out.emplace_back(part.instance, place);
+    }
+}
+
+void NeighborhoodPlumbobs::move(const std::array<float, 3>& from, const std::array<float, 3>& to) {
+    for (auto& part : parts_) {
+        if (part.anchor == from) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                part.at[k] += to[k] - from[k];
+            }
+            part.anchor = to;
+        }
     }
 }
 

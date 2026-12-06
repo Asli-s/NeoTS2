@@ -289,8 +289,16 @@ void Skewer::layout() {
     };
 
     // The pieces stack up from the skewer's bottom: the joint to the puck, then the Sims' tile and
-    // cap over it, and the branch's connector, tile and cap over it beside them.
-    moveY(joint, s.height(skewer_) - s.height(joint));
+    // cap over it, and the branch's connector, tile and cap over it beside them. The bottom is the
+    // lowest of the skewer and its pieces, shown or not, which it grows to hold below. So the
+    // joint lands on the puck's anchor the first time too.
+    int base = s.height(skewer_);
+    for (const int w : s.children(skewer_)) {
+        if (s.width(w) > 0 && s.height(w) > 0) {
+            base = std::max(base, bottom(w));
+        }
+    }
+    moveY(joint, base - s.height(joint));
     s.resize(tile, s.width(tile), columnHeight(0));
     moveY(tile, s.y(joint) - s.height(tile));
     moveY(cap, s.y(tile) - s.height(cap));

@@ -333,6 +333,10 @@ const std::filesystem::path& ResourceIndex::packagePath(std::size_t package) con
     return package < paths_.size() ? paths_[package] : shared_->paths_[package - paths_.size()];
 }
 
+std::size_t ResourceIndex::packageNumber(std::size_t package) const {
+    return (package & kSharedPackage) != 0 ? paths_.size() + (package & ~kSharedPackage) : package;
+}
+
 dbpf::Package& ResourceIndex::packageAt(std::size_t package) {
     if ((package & kSharedPackage) == 0) {
         return *packages_[package];

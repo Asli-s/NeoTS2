@@ -92,27 +92,32 @@ std::optional<tga::Pixels> ObjectThumbnails::pictureAt(std::uint32_t group, std:
     }
 }
 
-bool ObjectThumbnails::store(std::uint32_t group, std::uint32_t low, const tga::Pixels& picture) {
+bool storeThumbnail(const std::filesystem::path& file, const dbpf::ResourceKey& key, const tga::Pixels& picture) {
     std::error_code ec;
-    if (file_.empty() || !std::filesystem::is_regular_file(file_, ec)) {
+    if (file.empty() || !std::filesystem::is_regular_file(file, ec)) {
         return false;
     }
     const auto jpeg = image::encodeJpegWithAlpha(picture);
     if (jpeg.empty()) {
         return false;
     }
-    const dbpf::StoredResource stored{{kObjectThumbnail, 0xFFFFFFFF, low, group}, jpeg, false, static_cast<std::uint32_t>(jpeg.size())};
-    if (package_) {
-        package_->close();
-    }
+    const dbpf::StoredResource stored{key, jpeg, false, static_cast<std::uint32_t>(jpeg.size())};
     try {
-        dbpf::appendToPackage(file_, std::span(&stored, 1));
+        dbpf::appendToPackage(file, std::span(&stored, 1));
     } catch (const std::exception& e) {
         diag::warnOnce(std::string("thumbnails: a drawn picture can't be kept: ") + e.what());
         return false;
     }
-    *this = ObjectThumbnails(file_);
     return true;
+}
+
+bool ObjectThumbnails::store(std::uint32_t group, std::uint32_t low, const tga::Pixels& picture) {
+    if (package_) {
+        package_->close();
+    }
+    const bool stored = storeThumbnail(file_, {kObjectThumbnail, 0xFFFFFFFF, low, group}, picture);
+    *this = ObjectThumbnails(file_);
+    return stored;
 }
 
 } // namespace ts2::content

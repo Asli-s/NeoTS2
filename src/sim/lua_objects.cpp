@@ -1,4 +1,6 @@
 #include "sim/lua_internals.hpp"
+
+#include "content/ui_text.hpp"
 #include "sim/vm_execution.hpp"
 
 namespace ts2::sim::lua_detail {
@@ -1181,10 +1183,10 @@ int cachedNeighborGuid(lua_State* L) {
     return 1;
 }
 
-// CachedNeighbor:getFullName(): the first name, a space and the surname, or the one of them the
-// neighbor has, as the game writes names in US English. Empty when the neighbor's character (its
-// object definition) is missing. The game would add a suffix chosen by person data 0xE6 from string
-// table 0x336 of group 0x7F96C284, but no game package has that table.
+// CachedNeighbor:getFullName(): the first name and the surname in the game's language's order, or
+// the one of them the neighbor has. Empty when the neighbor's character (its object definition) is
+// missing. The game would add a suffix chosen by person data 0xE6 from string table 0x336 of group
+// 0x7F96C284, but no game package has that table.
 int cachedNeighborFullName(lua_State* L) {
     const auto* self = selfInstance(L);
     ScriptCall& c = call(L);
@@ -1193,7 +1195,7 @@ int cachedNeighborFullName(lua_State* L) {
     if (n != nullptr && c.code != nullptr && c.code->objectType(n->guid) != nullptr) {
         if (const auto names = vm_detail::neighborNames(*c.world, *c.code, static_cast<std::int16_t>(self->id))) {
             const auto& [first, last] = *names;
-            full = first.empty() ? last : last.empty() ? first : first + " " + last;
+            full = content::fullName(first, last);
         }
     }
     lua_pushstring(L, full.c_str());

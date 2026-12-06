@@ -42,15 +42,15 @@ struct NeighborhoodTimes {
 // always sets. Snow and weather bits stay clear.
 std::uint32_t neighborhoodEffectState(bool night);
 
-// A neighborhood's id from its identity record, none when it can't be read.
-std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& folder);
+// A neighborhood's id from the identity record in its own package, none when it can't be read.
+std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& hoodPackage);
 
-// Adds a neighborhood (its folder in the user's Neighborhoods) to the scene with the install's paint
+// Adds a neighborhood (its own package, see scene::addNeighborhood) to the scene with the install's paint
 // rules, lighting, road materials, imposter lift and object catalog, and its decorations' ground decals.
 // `variantSeed` fixes the ground's texture variants and decal picks. It is lit by day or night as saved,
 // and `times` gets both looks. Imposters take the High pictures kept in `highImposters` when given.
 ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& builder, const std::filesystem::path& install,
-                                                     const std::filesystem::path& folder, ts2::content::EffectsFiles& effects,
+                                                     const std::filesystem::path& hoodPackage, ts2::content::EffectsFiles& effects,
                                                      std::optional<std::uint32_t> variantSeed = std::nullopt,
                                                      NeighborhoodTimes* times = nullptr, const std::filesystem::path& highImposters = {});
 

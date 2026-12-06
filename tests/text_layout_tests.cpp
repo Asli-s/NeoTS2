@@ -5,6 +5,7 @@
 #include "content/ui_data.hpp"
 #include "ui/edge_upscale.hpp"
 #include "ui/font_metrics.hpp"
+#include "ui/line_breaks.hpp"
 #include "ui/fonts.hpp"
 #include "ui/screen.hpp"
 
@@ -418,10 +419,30 @@ void edgeEnlargingKeepsFlatAreas() {
     CHECK(mixed);  // the staircase's corners are smoothed
 }
 
+// Lines break where the game's text engine breaks them, in every language.
+void linesBreakAsTheGame() {
+    using ts2::ui::lineBreaks;
+    using Breaks = std::vector<std::size_t>;
+    CHECK(lineBreaks("one two  three") == Breaks({4, 9}));  // spaces stay with the word before
+    CHECK(lineBreaks("well-known") == Breaks({5}));
+    CHECK(lineBreaks("end.") == Breaks{});
+    CHECK(lineBreaks("\xE6\x97\xA5\xE6\x9C\xAC") == Breaks({3}));      // between ideographs
+    CHECK(lineBreaks("\xE6\x97\xA5\xE3\x80\x82") == Breaks{});         // never before the full stop
+    CHECK(lineBreaks("$\xE6\x97\xA5") == Breaks{});                    // never after a currency sign
+    CHECK(lineBreaks("a\xE6\x97\xA5" "b") == Breaks({1, 4}));
+    CHECK(lineBreaks("\xEA\xB0\x80\xEA\xB0\x80 \xEA\xB0\x80") == Breaks({7}));  // Hangul only at spaces
+    CHECK(lineBreaks("\xE0\xB8\x81\xE2\x80\x8B\xE0\xB8\x82") == Breaks({6}));   // Thai at zero-width spaces
+    CHECK(lineBreaks("\xE0\xB9\x86\xE0\xB8\x81") == Breaks({3}));               // after Thai's repeat mark
+    CHECK(lineBreaks("a\nb") == Breaks({1}));
+    CHECK(lineBreaks("\xFF\xFE ab") == Breaks({3}));  // broken bytes count one each
+    CHECK(ts2::ui::withoutTrailingSpaces("ab \xE2\x80\x8B ") == "ab" && ts2::ui::withoutTrailingSpaces("   ").empty());
+}
+
 } // namespace
 
 std::vector<Test> textLayoutTests() {
     return {
+        {"lines break as the game", linesBreakAsTheGame},
         {"text lines sit on the game baseline", textLinesSitOnTheGameBaseline},
         {"text lines step and centre one by one", textLinesStepAndCentreOneByOne},
         {"text boxes keep their lines", textBoxesKeepTheirLines},

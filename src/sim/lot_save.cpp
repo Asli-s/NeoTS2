@@ -1,8 +1,12 @@
 #include "sim/lot_save.hpp"
 
+#include "formats/datatables.hpp"
 #include "formats/objd.hpp"
+#include "formats/qfs.hpp"
+#include "formats/resource_types.hpp"
 #include "formats/srel.hpp"
 
+#include "sim/data_tables.hpp"
 #include "sim/lot_save_detail.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/selection.hpp"
@@ -15,6 +19,7 @@
 #include <bit>
 #include <cctype>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -374,7 +379,105 @@ void writeRelationships(SaveState& save) {
     }
 }
 
+datatables::Value savedDataValue(const DataValue& v);
+
+// A table's pairs in the order the game's hash map lists them.
+std::vector<datatables::Entry> savedPairs(const DataValue::Table& values) {
+    std::vector<datatables::Entry> pairs;
+    for (const DataValue& key : values.gameOrder()) {
+        pairs.push_back({savedDataValue(key), savedDataValue(values.at(key))});
+    }
+    return pairs;
+}
+
+datatables::Value savedDataValue(const DataValue& v) {
+    using Type = datatables::Value::Type;
+    datatables::Value out;
+    switch (v.kind) {
+    case DataValue::Kind::Float: out.type = Type::Float; out.f = v.f; break;
+    case DataValue::Kind::Int: out.type = Type::Int; out.i = v.i; break;
+    case DataValue::Kind::Unsigned: out.type = Type::Unsigned; out.u = v.u; break;
+    case DataValue::Kind::Bool: out.type = Type::Bool; out.b = v.b; break;
+    case DataValue::Kind::String: out.type = Type::String; out.s = v.s; break;
+    case DataValue::Kind::Table:
+        out.type = Type::Table;
+        if (v.table) {
+            out.table = savedPairs(*v.table);
+        }
+        break;
+    }
+    return out;
+}
+
+bool readable(const dbpf::StoredResource& resource) {
+    try {
+        datatables::parse(resource.compressed ? qfs::decompress(resource.bytes) : resource.bytes);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+// Writes the script data tables of each object the save wrote, as the game's object save does: an
+// object with no tables loses its record, and tables are written only when a script changed them
+// since the lot loaded.
+void writeDataTables(SaveState& save) {
+    constexpr std::uint32_t kDataTablesInstanceHigh = 0x099C7F5A;
+    std::unordered_map<std::uint32_t, std::size_t> loaded;
+    for (std::size_t i = 0; i < save.package.resources.size(); ++i) {
+        const dbpf::ResourceKey& key = save.package.resources[i].key;
+        if (key.type == types::kDataTables && key.group == 0xFFFFFFFF && key.instanceHigh == kDataTablesInstanceHigh) {
+            loaded.emplace(key.instance, i);
+        }
+    }
+    std::vector<std::int32_t> ids(save.done.begin(), save.done.end());
+    std::sort(ids.begin(), ids.end());
+    std::unordered_set<std::uint32_t> emptied;
+    for (const std::int32_t id : ids) {
+        const SimObject* object = save.world.find(static_cast<std::int16_t>(id));
+        if (object == nullptr) {
+            continue;
+        }
+        const auto instance = static_cast<std::uint32_t>(static_cast<std::uint16_t>(object->id));
+        if (object->dataTables.empty()) {
+            // A record that can't be read is kept, its tables never having reached the object.
+            if (const auto at = loaded.find(instance); at != loaded.end() && readable(save.package.resources[at->second])) {
+                emptied.insert(instance);
+            }
+            continue;
+        }
+        if (!object->dataTablesChanged) {
+            continue;
+        }
+        const dbpf::ResourceKey key{types::kDataTables, 0xFFFFFFFF, instance, kDataTablesInstanceHigh};
+        const std::vector<std::uint8_t> body = datatables::write(savedDataTables(object->dataTables));
+        if (const auto at = loaded.find(instance); at != loaded.end()) {
+            save.package.resources[at->second] = dbpf::storeResource(key, body);
+        } else {
+            save.package.resources.push_back(dbpf::storeResource(key, body));
+            save.package.dataOrder.push_back(save.package.resources.size() - 1);
+        }
+        ++save.counts.dataTables;
+    }
+    if (!emptied.empty()) {
+        dbpf::removeResources(save.package, [&](const dbpf::ResourceKey& key) {
+            return key.type == types::kDataTables && key.group == 0xFFFFFFFF && key.instanceHigh == kDataTablesInstanceHigh &&
+                   emptied.contains(key.instance);
+        });
+        save.counts.dataTablesRemoved = static_cast<int>(emptied.size());
+    }
+}
+
 } // namespace
+
+datatables::DataTables savedDataTables(const DataTables& tables) {
+    datatables::DataTables saved;
+    for (const std::uint32_t id : tables.gameOrder()) {
+        const DataTable& table = tables.at(id);
+        saved.tables.push_back({id, table.name, savedPairs(table.values)});
+    }
+    return saved;
+}
 
 std::vector<std::uint32_t> savedRelationships(const World& world, const SimObject& object) {
     std::vector<std::uint32_t> ids;
@@ -423,10 +526,16 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
         addNewObjects(save);
         buildPendingArchives(save);
         writeRelationships(save);
+        writeDataTables(save);
         writeObjectMap(save);
         writeStaircaseList(save);
         writeTypeTable(save);
     }
+    // The game's save drops a lot's import signatures, so its objects' "import lot" trees run only on
+    // its first load. A lot copied from a neighborhood template also loses its neighbor remap tables.
+    dbpf::removeResources(package, [](const dbpf::ResourceKey& key) {
+        return key.type == types::kImportSignature || (key.instance == 2 && key.type == types::kNeighborRemap);
+    });
     save.counts.lastLinkId = save.counters.lastLinkId;
     return save.counts;
 }

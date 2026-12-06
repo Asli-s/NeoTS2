@@ -19,7 +19,7 @@ constexpr std::uint32_t kThumbnailScript = 0x49065005;
 constexpr std::uint32_t kCollapsed = 0x1000, kExpanded = 0x2000;
 constexpr std::uint32_t kCollapsedArea = 0x1006, kExpandedArea = 0x2006;
 constexpr std::uint32_t kPrevious[] = {0x1004, 0x2004}, kNext[] = {0x1005, 0x2005};
-constexpr std::uint32_t kExpand = 0x1009, kCollapse = 0x2009;
+constexpr std::uint32_t kExpand = 0x1009, kCollapse = 0x2009, kFamilyTree = 0x0BA1677F;
 constexpr std::uint32_t kMaximizedArt[] = {0x10A1, 0x10A3, 0x20A1, 0x20A3}, kMinimizedArt[] = {0x1001, 0x1003, 0x2001, 0x2003};
 constexpr std::size_t kCollapsedPage = 6, kExpandedPage = 12, kColumns = 6;
 constexpr int kThumbWidth = 62, kThumbHeight = 108;
@@ -195,6 +195,9 @@ bool RelationshipsPanel::clicked(int window) {
         ++page_;
     } else if (id == kExpand || id == kCollapse) {
         expanded_ = id == kExpand;
+    } else if (id == kFamilyTree) {
+        familyTreeClicked_ = true;
+        return true;
     } else if (const auto* f = std::find(std::begin(kFilters), std::end(kFilters), id); f != std::end(kFilters)) {
         clearSelection();
         filter_ = static_cast<int>(f - std::begin(kFilters)) + 1;

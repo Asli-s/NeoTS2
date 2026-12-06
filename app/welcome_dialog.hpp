@@ -37,8 +37,9 @@ public:
         screen.setModal(root_);
     }
 
-    // Whether `window` is the dialog's OK button.
-    bool clicked(ts2::ui::Screen& screen, int window) const { return root_ >= 0 && window == screen.find(root_, kOkButton); }
+    // Whether `window` is the dialog's OK button, the only button each pack's dialog has. Its id
+    // differs by pack (0xC3, or 0x0A in University's).
+    bool clicked(ts2::ui::Screen& screen, int window) const { return root_ >= 0 && window >= 0 && screen.parent(window) == root_; }
 
     void close(ts2::ui::Screen& screen) {
         if (root_ >= 0) {
@@ -52,7 +53,7 @@ public:
     bool isOpen() const { return root_ >= 0; }
 
 private:
-    static constexpr std::uint32_t kScripts = 0xA99D8A11, kConstants = 0xCC870A1B, kOkButton = 0xC3;
+    static constexpr std::uint32_t kScripts = 0xA99D8A11, kConstants = 0xCC870A1B;
     // The constants script's table of the packs' dialogs ("(Associate NBH) Nag Dialogs").
     static constexpr std::uint32_t kPackDialogs = 0x50885654;
 

@@ -8,6 +8,7 @@
 #include "formats/saved_camera.hpp"
 #include "formats/simi.hpp"
 #include "formats/xobj.hpp"
+#include "sim/data_tables.hpp"
 #include "sim/find_best_interaction.hpp"
 
 #include <array>
@@ -101,6 +102,10 @@ struct TypeOwners {
     std::function<std::vector<std::uint32_t>(const SimObject&)> relationshipList;
 };
 
+// Script data tables (0x3053CF74) as the game writes them for an object or a neighbor: the tables
+// and each table's pairs in the order the game's hash maps list them.
+datatables::DataTables savedDataTables(const DataTables& tables);
+
 // The objects `object` saves relationships towards: those in its relationship table it holds
 // variables towards. One a failed lookup left empty is left out, as the game's saves hold none.
 std::vector<std::uint32_t> savedRelationships(const World& world, const SimObject& object);
@@ -164,6 +169,8 @@ struct LotSaveCounts {
     int scenes = 0;      // objects whose scene record was written
     int objectsAdded = 0;  // objects made since the load given a record of their own
     int relationships = 0; // relationship records written, one for each object an object lists
+    int dataTables = 0;         // objects whose script data tables were written
+    int dataTablesRemoved = 0;  // data table records taken out, their objects holding no tables
     // New objects left out: the lot's table holds no entry for their type, there is no record to
     // start theirs from, or their record does not write.
     int objectsUnnamed = 0;

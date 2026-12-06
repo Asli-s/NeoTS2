@@ -879,6 +879,65 @@ void SdlGpuRenderer::setTerrainLightMap(const scene::Image& lightMap) {
     SDL_ReleaseGPUTexture(device_, std::exchange(gpu_->terrainLight, fresh));
 }
 
+void SdlGpuRenderer::setTerrainGround(const scene::PaintedTerrain& t) {
+    const std::size_t map = static_cast<std::size_t>(t.alphaSize) * t.alphaSize;
+    if (!gpu_ || gpu_->terrainVertices == nullptr || gpu_->terrainAlphas == nullptr || t.paints() == 0 ||
+        static_cast<float>(t.paints()) != gpu_->terrainUniforms.layers || static_cast<float>(t.alphaSize) != gpu_->terrainUniforms.alphaSize ||
+        t.heights.size() != static_cast<std::size_t>(t.columns) * t.rows || t.normals.size() != t.heights.size() * 3) {
+        return;
+    }
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
+    if (cmd == nullptr) {
+        diag::warnOnce(std::string("renderer: a terrain update was skipped: ") + SDL_GetError());
+        return;  // the old ground stays
+    }
+    SDL_GPUBuffer *vertices = nullptr, *indices = nullptr, *roadVertices = nullptr, *roadIndices = nullptr;
+    SDL_GPUTexture *alphas = nullptr, *light = nullptr;
+    unsigned indexCount = 0, roadIndexCount = 0;
+    {
+        std::vector<SDL_GPUTexture*> withMips;
+        UploadPass pass(device_, cmd);
+        SceneGpu::Copy c{device_, pass, withMips};
+        const IndexedMesh grid = terrainGrid(t);
+        vertices = c.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, grid.vertices.data(), static_cast<Uint32>(grid.vertices.size() * sizeof(float)));
+        if (!grid.indices.empty()) {
+            indices = c.buffer(SDL_GPU_BUFFERUSAGE_INDEX, grid.indices.data(), static_cast<Uint32>(grid.indices.size() * sizeof(std::uint32_t)));
+        }
+        indexCount = static_cast<unsigned>(grid.indices.size());
+        alphas = c.array(SDL_GPU_TEXTUREFORMAT_R8_UNORM, t.alphaSize, t.alphaSize, static_cast<Uint32>(t.paints()), 1, 1,
+                         [&](Uint32 l) { return t.alphas.data() + l * map; });
+        if (complete(t.lightMap)) {
+            light = c.array(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, t.lightMap.width, t.lightMap.height, 1, 1, 4,
+                            [&](Uint32) { return t.lightMap.rgba.data(); });
+        }
+        if (gpu_->roadVertices != nullptr && !t.roads.empty()) {
+            const IndexedMesh roads = roadQuads(t).mesh;
+            roadVertices = c.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, roads.vertices.data(), static_cast<Uint32>(roads.vertices.size() * sizeof(float)));
+            roadIndices = c.buffer(SDL_GPU_BUFFERUSAGE_INDEX, roads.indices.data(), static_cast<Uint32>(roads.indices.size() * sizeof(std::uint32_t)));
+            roadIndexCount = static_cast<unsigned>(roads.indices.size());
+        }
+        pass.end();
+        cmd = pass.commandBuffer();
+    }
+    submit(cmd);
+    // SDL frees released buffers and textures once the frames drawing with them are done.
+    SDL_ReleaseGPUBuffer(device_, std::exchange(gpu_->terrainVertices, vertices));
+    if (gpu_->terrainIndices != nullptr) {
+        SDL_ReleaseGPUBuffer(device_, gpu_->terrainIndices);
+    }
+    gpu_->terrainIndices = indices;
+    gpu_->terrainIndexCount = indexCount;
+    SDL_ReleaseGPUTexture(device_, std::exchange(gpu_->terrainAlphas, alphas));
+    if (light != nullptr) {
+        SDL_ReleaseGPUTexture(device_, std::exchange(gpu_->terrainLight, light));
+    }
+    if (roadVertices != nullptr) {
+        SDL_ReleaseGPUBuffer(device_, std::exchange(gpu_->roadVertices, roadVertices));
+        SDL_ReleaseGPUBuffer(device_, std::exchange(gpu_->roadIndices, roadIndices));
+        gpu_->roadIndexCount = roadIndexCount;
+    }
+}
+
 void SdlGpuRenderer::setNeighborhoodSky(const std::vector<scene::Image>& faces) {
     if (gpu_->skyCube == nullptr || faces.size() != 6 || faces.front().width == 0 || faces.front().width != faces.front().height ||
         !std::all_of(faces.begin(), faces.end(), [&](const scene::Image& f) {

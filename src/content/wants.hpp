@@ -78,6 +78,8 @@ struct WantDefinitions {
     std::optional<TuningCurve> influenceLevels;
     // The aspiration score thresholds by age code (see sim::wantAgeCode), rock bottom to perfect.
     std::map<int, std::array<std::int32_t, 7>> aspirationLevels;
+    // The lifetime wants listed for each aspiration (by its flag), in the tuning's order.
+    std::map<int, std::vector<std::uint32_t>> lifetimeGoals;
     std::vector<std::string> problems;
 };
 
@@ -109,6 +111,11 @@ std::vector<want_trees::Tree> loadWantTrees(const std::filesystem::path& treesPa
 // age holding `<threshold name=... score=.../>` entries). Ages and thresholds it doesn't know are
 // skipped, and a threshold missing from an age is 0.
 std::map<int, std::array<std::int32_t, 7>> parseAspirationLevels(std::string_view tuning);
+
+// Reads the lifetime wants of a WantTuning text (`<lifetimeGoals>` with an `<aspiration name=...>`
+// per aspiration holding `<want guid=.../>` entries), by aspiration flag. Aspirations it doesn't
+// know and wants it can't read are skipped.
+std::map<int, std::vector<std::uint32_t>> parseLifetimeGoals(std::string_view tuning);
 
 // The text of a WantTuning package, empty when it can't be read.
 std::string loadWantTuning(const std::filesystem::path& tuningPackage);
