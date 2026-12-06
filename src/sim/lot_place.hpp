@@ -1,0 +1,84 @@
+#pragma once
+
+// Placing a new lot from the lots bin: a house from the lot catalog, or an empty lot of one of the
+// bin's sizes. A house is placed by the Move or Rotate Lot tool's rules (lot_move.hpp), as a lot
+// that has no old spot. An empty lot has rules of its own.
+
+#include "formats/dbpf_writer.hpp"
+#include "formats/lot_description.hpp"
+#include "sim/lot_move.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace ts2::sim {
+
+// One of the bin's empty lot sizes, in tiles before the road row is added.
+struct EmptyLotSize {
+    std::int32_t width = 0, depth = 0;
+    bool beach = false;
+};
+
+// The bin's empty lot sizes by the bin's index (0 to 19, its buttons in order). The last four are
+// beach lots. Empty for any other index.
+std::optional<EmptyLotSize> emptyLotSize(int index);
+
+// The tiles an empty lot takes at a spot: its size from the corner, width and depth swapped on an
+// odd facing, and one more row on its facing side for the road.
+TileRect emptyLotRect(const EmptyLotSize& size, const LotSpot& spot);
+
+// The game's checks for an empty lot at a spot: those of checkLotSpot for its tiles, road row
+// included, with no lot of its own, and no road on the tiles past its road row. Its road sides
+// need not match anything. A beach lot is not checked (not ported yet).
+SpotCheck checkEmptyLotSpot(const MoveHood& hood, const EmptyLotSize& size, const LotSpot& spot, const CatalogRules& catalog, float maxSlope);
+
+// How the ground under a new empty lot is smoothed: Neighborhood.ini's [SmoothingUnderNewLot]
+// SmoothingTalusAngle (degrees) and NumberOfSmoothingPasses. These are the game's values when the
+// file lacks them.
+struct LotSmoothing {
+    float talusAngle = 2.0f;
+    int passes = 8;
+};
+
+// Places a new empty lot that checkEmptyLotSpot found fit, as the game's drop does, under `id`
+// with the name and type (0 residential, 1 community) the player chose: removable plants under it
+// go, its road rows go flat at their elevations, each road row just outside it goes flat (at the
+// lot's elevation where it meets its front row), the roads beyond are graded into it, its ground is
+// smoothed and its corner heights are rounded to the lot elevation steps. Its front is its first
+// road side. The new description goes into `hood.lots` and `hood.newLots`, with no texture yet
+// (see lotPaintUnder). False when the spot has no road side.
+bool placeEmptyLot(MoveHood& hood, std::int32_t id, const EmptyLotSize& size, const LotSpot& spot, const std::string& name, std::uint8_t type,
+                   const CatalogRules& catalog, const LotSmoothing& smoothing);
+
+// Adds a catalog lot (its lot info, resource 0x6C589723 of a LotCatalog package) to the
+// neighborhood under `id`, not yet on the map, for checkLotSpot and placeLot to place: it stands
+// past the map's edge, so that no lookup finds it and placing it flattens no old spot. It is in
+// `hood.newLots`, with no texture yet.
+void addCatalogLot(MoveHood& hood, std::int32_t id, const nhood::LotInfoRecord& info);
+
+// The id the game gives a new lot: the first from `next` whose lot file is not in the
+// neighborhood's Lots folder, `next` then moved past it. The game starts `next` at 1 each time it
+// runs. Empty when no id up to 32767 is free (lot ids are 16 bits in the neighborhood record).
+std::optional<std::int32_t> newLotId(std::int32_t& next, const std::function<bool(std::int32_t)>& lotFileExists);
+
+// A new empty lot's package: a header with no resources.
+std::vector<std::uint8_t> emptyLotPackage();
+
+// Replaces or adds a lot's installed packs record (0xEBFEE342, instance 1), which the game writes into
+// every lot it saves.
+void putInstalledPacks(dbpf::PackageImage& lot, std::span<const std::uint8_t> installedPacks);
+
+// A placed catalog lot's package: the catalog package with its installed packs record (0xEBFEE342,
+// instance 1) replaced and "sig" (0x45585069, instance 1) added.
+dbpf::PackageImage catalogLotPackage(dbpf::PackageImage catalog, std::span<const std::uint8_t> installedPacks);
+
+// Adds the new lots' records to a neighborhood's package: each one's description, its string table
+// (0x8000 + its id: its name and description in language 1, replacing a table left there) and an
+// empty inventory in the neighborhood record, after the others. Empty, or why it can't.
+std::string writeNewLots(const MoveHood& hood, dbpf::PackageImage& package);
+
+} // namespace ts2::sim
