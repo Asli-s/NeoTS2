@@ -907,6 +907,9 @@ private:
     // The type (GUID) of the object each id was drawn for, the lot's objects and those created since.
     // A freed id goes to the next object created, which may be of another type.
     std::map<std::int16_t, std::uint32_t> drawnTypes_;
+    // The lot's objects that loaded outside the world, which the lot's scene leaves out. Each is drawn
+    // as a created object once a script brings it in: a lot nobody lives on keeps its plumbobs there.
+    std::set<std::int16_t> outsideWorld_;
     // The model scripts had given each created object when it was drawn (see SimObject::model). An
     // object a script gives another model is drawn again, a lot object too.
     std::map<std::int16_t, std::string> drawnModels_;

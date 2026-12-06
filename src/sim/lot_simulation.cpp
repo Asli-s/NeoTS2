@@ -248,6 +248,15 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         if (number && loaded.lotTypes.contains(*number)) {
             world_.setLotType(loaded.lotTypes.at(*number));
         }
+        // Global 9, Current Family, is the lot's household (see World::lotHousehold), or 0, whatever
+        // the lot saved. The lot's scripts make that family's missing Sims as it loads, so a stale value
+        // from a shipped college lot would bring another family to the mailbox. Which family a lot of
+        // type 5 takes is not known yet, so it keeps the saved value.
+        constexpr std::size_t kCurrentFamilyGlobal = 0x09;
+        constexpr std::uint32_t kLotTypeKeptFamily = 5;
+        if (number && (!loaded.lotTypes.contains(*number) || loaded.lotTypes.at(*number) != kLotTypeKeptFamily)) {
+            vm_.globals[kCurrentFamilyGlobal] = static_cast<std::int16_t>(world_.lotHousehold().value_or(0));
+        }
         if (number && loaded.lotShapes.contains(*number)) {
             const auto& shape = loaded.lotShapes.at(*number);
             world_.setLotShape({shape.beachSide});

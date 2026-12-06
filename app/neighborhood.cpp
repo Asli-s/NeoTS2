@@ -205,6 +205,11 @@ std::map<std::uint32_t, std::uint32_t> currentLotsByHome(const std::filesystem::
     return out;
 }
 
+constexpr const char* kPlumbob = "fxNeighborhoodPlumbob";
+constexpr const char* kDarkPlumbob = "EP3_NhoodPlumbobNoGlow";
+constexpr const char* kApartmentIcon = "EP8_NhoodApartment";
+constexpr const char* kDarkApartmentIcon = "EP8_NhoodApartmentNoGlow";
+
 void addLotEffect(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects, ts2::scene::NeighborhoodPlumbobs& plumbobs,
                   const char* name, const std::vector<std::array<float, 3>>& anchors) {
     if (anchors.empty()) {
@@ -224,9 +229,25 @@ void addLotEffect(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles&
 
 void addPlumbobs(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects, const std::filesystem::path& folder,
                  const ts2::scene::NeighborhoodSceneStats& stats, ts2::scene::NeighborhoodPlumbobs& plumbobs) {
+    // Every lot with an imposter gets both of its kind's effects, so that a move-in or a family
+    // leaving only changes which one shows (see showPlumbobs).
+    std::vector<std::array<float, 3>> houses, buildings;
+    for (const auto& lot : stats.lotFootprints) {
+        if (lot.hasImposter) {
+            (lot.apartments ? buildings : houses).push_back(lot.effectAnchor);
+        }
+    }
+    addLotEffect(builder, effects, plumbobs, kPlumbob, houses);
+    addLotEffect(builder, effects, plumbobs, kDarkPlumbob, houses);
+    addLotEffect(builder, effects, plumbobs, kApartmentIcon, buildings);
+    addLotEffect(builder, effects, plumbobs, kDarkApartmentIcon, buildings);
+    showPlumbobs(folder, stats, plumbobs);
+}
+
+void showPlumbobs(const std::filesystem::path& folder, const ts2::scene::NeighborhoodSceneStats& stats, ts2::scene::NeighborhoodPlumbobs& plumbobs) {
     const auto lived = livedInLots(folder);
     const auto currentLots = currentLotsByHome(folder);
-    std::vector<std::array<float, 3>> plumbobAnchors, darkPlumbobAnchors, apartmentAnchors, darkApartmentAnchors;
+    std::map<std::array<float, 3>, const char*> shown;
     for (const auto& lot : stats.lotFootprints) {
         if (!lot.hasImposter) {
             continue;
@@ -238,18 +259,18 @@ void addPlumbobs(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& 
                 const auto family = currentLots.find(apartment);
                 return family != currentLots.end() && family->second == apartment;
             });
-            (home ? apartmentAnchors : darkApartmentAnchors).push_back(lot.effectAnchor);
+            shown[lot.effectAnchor] = home ? kApartmentIcon : kDarkApartmentIcon;
         } else if (std::find(lived.begin(), lived.end(), lot.id) != lived.end()) {
             // The plumbob is dark while the family is away from home.
             const auto family = currentLots.find(lot.id);
             const bool away = family != currentLots.end() && family->second != lot.id;
-            (away ? darkPlumbobAnchors : plumbobAnchors).push_back(lot.effectAnchor);
+            shown[lot.effectAnchor] = away ? kDarkPlumbob : kPlumbob;
         }
     }
-    addLotEffect(builder, effects, plumbobs, "fxNeighborhoodPlumbob", plumbobAnchors);
-    addLotEffect(builder, effects, plumbobs, "EP3_NhoodPlumbobNoGlow", darkPlumbobAnchors);
-    addLotEffect(builder, effects, plumbobs, "EP8_NhoodApartment", apartmentAnchors);
-    addLotEffect(builder, effects, plumbobs, "EP8_NhoodApartmentNoGlow", darkApartmentAnchors);
+    plumbobs.show([&](const std::array<float, 3>& anchor, const std::string& effect) {
+        const auto found = shown.find(anchor);
+        return found != shown.end() && effect == found->second;
+    });
 }
 
 namespace {

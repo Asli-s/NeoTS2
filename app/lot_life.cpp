@@ -302,6 +302,9 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
     sim_->world().nextAfter(0, [this](const ts2::sim::SimObject& o) {
         if (!o.isPerson()) {
             drawnTypes_[o.id] = o.definition.guid();
+            if (o.data[kContainerField] <= 0 && (o.x == ts2::sim::kOffLot || o.y == ts2::sim::kOffLot)) {
+                outsideWorld_.insert(o.id);
+            }
         }
         return false;
     });

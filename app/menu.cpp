@@ -760,6 +760,11 @@ void Game::openNeighborhood(std::optional<CollegePick> college) {
     if (building_.valid()) {
         return;
     }
+    // The game keeps placed decorations when another neighborhood or a college opens. When it
+    // writes them is not known yet, so they are written here, as on Main Menu.
+    if (inNeighborhood_) {
+        saveDecorations();
+    }
     const auto folder = hoods_[chosen_].folder;
     openHood_ = chosen_;
     openName_ = college ? college->name : hoods_[chosen_].name;
@@ -819,6 +824,7 @@ void Game::openCollege(const std::filesystem::path& package, const std::string& 
         return;
     }
     colleges_.close(screen_);
+    saveDecorations();
     openName_ = name;
     openPackage_ = package;
     ts2::diag::step("opening college " + ts2::diag::utf8(package.filename()));
@@ -848,8 +854,10 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
     const std::filesystem::path folder = hoodPackage.parent_path();
     const auto highImposters =
         hoodHighImposters() ? imposterCache(folder, liveHoodPonds(realisticSea_, realisticPonds_)) : std::filesystem::path{};
+    // Households whose pictures were drawn before and are kept unsaved need no new ones.
+    std::set<std::uint32_t> drawnBefore = unsavedPictureFamilies(folder);
     return std::async(std::launch::async, [assets = assets_, install = install_, folder, hoodPackage, user = options_.user, seed = options_.seed,
-                                                lock = options_.lock, firstLoadTexts = firstLoadTexts(),
+                                                lock = options_.lock, firstLoadTexts = firstLoadTexts(), drawnBefore = std::move(drawnBefore),
                                                 highImposters, poolStyleSea = realisticSea_, poolStylePonds = realisticPonds_, realisticSky = realisticSky_,
                                                 &renderer = renderer_] {
         assets.get()->setRealisticSky(realisticSky);
@@ -863,7 +871,9 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
         // built while the rest of the neighborhood is.
         b.panel = app::NeighborhoodUi::read(hoodPackage, user, install);
         if (lock) {
-            b.pictures = app::startFamilyPictureWorker(install, folder, app::NeighborhoodUi::householdsWithoutPictures(b.panel));
+            auto missing = app::NeighborhoodUi::householdsWithoutPictures(b.panel);
+            std::erase_if(missing, [&](std::uint32_t family) { return drawnBefore.contains(family); });
+            b.pictures = app::startFamilyPictureWorker(install, folder, std::move(missing));
         }
         b.effects = std::make_unique<ts2::content::EffectsFiles>(install);
         auto& effects = *b.effects;
@@ -908,6 +918,7 @@ void Game::showNeighborhood(Built built) {
     freeImposterBaker();
     forgetDecorating();
     hood_ = std::move(built);
+    keepUnsavedHoodPictures();
     hoodPictures_.reset();
     // Showing another neighborhood makes the one shown before it the last one. Showing the same one
     // again changes neither.
@@ -1800,6 +1811,7 @@ void Game::answerMoveIn(bool yes) {
         return;
     }
     hoodUi_.hideCard();
+    hoodUi_.dropMovingFamily();
     enterLot(lot, moveIn_);
 }
 
@@ -2774,6 +2786,7 @@ std::string Game::saveLot() {
         // Nothing has happened since, so leaving the lot has nothing to ask about.
         lotRan_ = false;
         buyHand_.lotSaved();
+        hoodSavedInLot_ = true;
         return {};
     } catch (const std::exception& ex) {
         return ex.what();
@@ -2820,6 +2833,7 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
         toggleFreeCamera();
     }
     enteredLot_ = id;
+    hoodSavedInLot_ = false;
     const auto file = openFolder_ / "Lots" / (openFolder_.filename().u8string() + u8"_Lot" + std::u8string(reinterpret_cast<const char8_t*>(std::to_string(id).c_str())) + u8".package");
     lotFile_ = file;
     ts2::diag::step(std::format("entering lot {}", id));
@@ -2955,6 +2969,7 @@ void Game::showLot(LotBuilt& built) {
     endCameraDrag();
     // Play changes the households, so the family pictures read them again back in the neighborhood.
     hoodPictures_.reset();
+    unsavedHoodPictures_.clear();
     lot_ = std::move(built.lot);
     pixelsKeptFrom_ = lot_.images.size();
     sharedImages_.clear();
@@ -3261,6 +3276,8 @@ void Game::showRefreshedNeighborhood(Built built) {
     hoodEffectPlayer_.reset();
     freeImposterBaker();
     const bool atNight = hood_.times.atNight;
+    // The scene was read from the files, so decorations placed since the last save are saved first.
+    saveDecorations();
     forgetDecorating();
     hood_.scene = std::move(built.scene);
     hoodPictures_.reset();
@@ -3268,7 +3285,7 @@ void Game::showRefreshedNeighborhood(Built built) {
     hood_.plumbobs = std::move(built.plumbobs);
     hood_.times = std::move(built.times);
     hood_.effects = std::move(built.effects);
-    hoodUi_.takePlacedLots(std::move(built.panel));
+    hoodUi_.takeHouseholds(std::move(built.panel));
     hoodSea_ = built.realisticSea;
     hoodPonds_ = built.realisticPonds;
     renderer_.upload(std::move(built.gpu));
@@ -4772,12 +4789,15 @@ void Game::startLotLife() {
         for (int i = 0; i < kLoadTicks; ++i) {
             lotLife_->simulation().tick();
         }
-        lotLife_->setPaused(!options_.unpaused);
+        // A lot a household has just moved into keeps running, as the game's move-in step unpauses
+        // it. The lot's scripts then make the family's Sims and select one.
+        const bool movedIn = lotLife_->simulation().movedIn();
+        lotLife_->setPaused(!options_.unpaused && !movedIn);
         if (options_.speed) {
             lotLife_->setSpeed(*options_.speed);
         }
         // With no Sim selected, a lot for sale among them, the lot starts in Buy mode.
-        if (lotLife_->selected() == 0 && lotUi_.liveMode()) {
+        if (lotLife_->selected() == 0 && lotUi_.liveMode() && !movedIn) {
             lotAction(lotUi_.modeKey(app::LotUi::Mode::Buy));
         }
         lotUi_.setFamily(lotLife_->hasFamily());
@@ -5018,8 +5038,28 @@ void Game::run() {
         } else if (loadingScreen_.isOpen() && !hoodShownNext_ && !collegeMaking_.valid()) {  // the build failed
             loadingScreen_.close(screen_);
         }
-        if (auto refreshed = finished(hoodRefreshing_, "neighborhood")) {
-            showRefreshedNeighborhood(std::move(*refreshed));
+        // One that finishes while a lot opens or plays waits until the lot is left and freed, as the
+        // lot's ground and neighbors are built from the neighborhood's scene.
+        if (!inLot_ && !loadingScene() && !loading(lotFreeing_)) {
+            if (auto refreshed = finished(hoodRefreshing_, "neighborhood")) {
+                showRefreshedNeighborhood(std::move(*refreshed));
+            }
+        }
+        // A save on the lot changed the households the neighborhood shows. They are read again at
+        // once, so the family bin and the lot cards are ready when the lot is left.
+        if (hoodSavedInLot_ && !householdsReading_.valid()) {
+            hoodSavedInLot_ = false;
+            householdsPackage_ = openPackage_;
+            householdsReading_ = std::async(std::launch::async, [package = openPackage_, user = options_.user, install = install_] {
+                return app::NeighborhoodUi::read(package, user, install);
+            });
+        }
+        if (!inLot_ && inNeighborhood_) {
+            if (auto households = finished(householdsReading_, "neighborhood households"); households && householdsPackage_ == openPackage_) {
+                hoodUi_.takeHouseholds(std::move(*households));
+                app::showPlumbobs(openFolder_, hood_.stats, hood_.plumbobs);
+                ts2::diag::info("neighborhood: households read again after the lot's save");
+            }
         }
         lotLeft_.releaseSome(32);
         hoodLeft_.releaseSome(32);
@@ -5915,6 +5955,9 @@ void Game::windowClicked(int window) {
                 startImposterBaker(!highImposters_);
             }
         } else if (action == app::NeighborhoodUi::Action::MainMenu && !lotBuilding_.valid()) {
+            // The game keeps placed decorations through Main Menu. When it writes them is not known
+            // yet, so they are written here.
+            saveDecorations();
             showChooser();
         } else if (action == app::NeighborhoodUi::Action::ReturnToMain && !collegeMaking_.valid() && !hoodRefreshing_.valid() &&
                    openHood_ < hoods_.size()) {

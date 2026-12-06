@@ -426,7 +426,8 @@ private:
     // Lets go of the held decoration: a new copy leaves the neighborhood, a picked-up one goes back.
     void stopDecorating();
     // Writes the decorations placed, moved and deleted since the last save into the neighborhood's
-    // package, as the game does when a lot is left.
+    // package. The game writes them when a lot is left. On Main Menu or when another neighborhood
+    // or college opens it keeps them, and they are written here then.
     void saveDecorations();
     // Forgets the decorations' models, the neighborhood read and its unsaved decorations, when the
     // neighborhood's scene is built again or another opens. Changes whose save failed are kept for
@@ -688,6 +689,14 @@ private:
     void releasePreparedImages();
     struct HoodPictures;
     std::shared_ptr<HoodPictures> hoodPictures_;  // what drawing them needs, read on first use per neighborhood
+    // Pictures drawn for a neighborhood's households and not saved yet, kept by its folder while
+    // another neighborhood is open, so they aren't drawn again on coming back. Play drops them.
+    std::map<std::filesystem::path, std::map<std::uint32_t, ts2::tga::Pixels>> unsavedHoodPictures_;
+    // Keeps the shown neighborhood's unsaved pictures in unsavedHoodPictures_ before it goes.
+    void keepUnsavedHoodPictures();
+    // The households of the neighborhood in `folder` with a picture drawn and not saved yet, kept or
+    // held by the one open. A college shares its main neighborhood's folder.
+    std::set<std::uint32_t> unsavedPictureFamilies(const std::filesystem::path& folder) const;
     std::optional<ts2::tga::Pixels> drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
                                                 const std::vector<std::string>& faceFamilies, const std::string& tone, unsigned width,
                                                 unsigned height, float turn);
@@ -802,6 +811,11 @@ private:
     bool hoodWaterStale() const { return hoodSea_ != realisticSea_ || hoodPonds_ != realisticPonds_; }
     std::future<Built> hoodRefreshing_;    // the neighborhood's scene built again (see refreshNeighborhood)
     std::filesystem::path hoodRefreshPackage_;  // the package of the neighborhood being built again
+    // A save on the lot being played wrote the neighborhood, so its family bin and lot cards are
+    // read again, to show once the lot is left.
+    bool hoodSavedInLot_ = false;
+    std::future<app::NeighborhoodUi::Content> householdsReading_;
+    std::filesystem::path householdsPackage_;  // the package whose households are being read
     int uiWidth_, uiHeight_;
     ts2::ui::Screen screen_;
     int menu_ = -1;

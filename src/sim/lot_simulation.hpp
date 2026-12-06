@@ -79,6 +79,8 @@ public:
     // first tick: after a move-in, and on the first load of a lot that holds an import signature
     // (a lot placed from the lots bin or copied for a college).
     bool savesAfterLoad() const { return movingIn_.has_value() || imported_; }
+    // True when a household moved in as the lot loaded (see moveIn).
+    bool movedIn() const { return movingIn_.has_value(); }
 
     // Runs one tick: sleeping scripts wait out their ticks and the others run until they sleep, end
     // or stop. Then the Sim clock moves on. The world's clock (animation time) moves on a normal tick.

@@ -105,15 +105,12 @@ public:
     // sub-neighborhood, `mainName` is the main neighborhood's, which its top bar's Return button
     // names.
     void open(const std::filesystem::path& folder, const std::string& name, Content content, const std::string& mainName = {});
-    // The placed lots read again (after one was bulldozed): their cards and which are lived in. The
-    // bins and what they show stay as they are.
     // Shows each top bar sub-neighborhood chooser's version for whether the neighborhood in `folder`
     // has one of that kind, as after a college is made.
     void showSubNeighborhoodChoosers(const std::filesystem::path& folder);
-    void takePlacedLots(Content content) {
-        occupied_ = std::move(content.occupied);
-        cards_ = std::move(content.cards);
-    }
+    // The households read again after a save or a bulldoze wrote the neighborhood: the family bin,
+    // the lots' cards and which lots are lived in. The other bins stay as they are.
+    void takeHouseholds(Content content);
     void close();
 
     enum class Bin { None, Families, Lots, Decorations };
@@ -197,6 +194,8 @@ public:
     // 86 pixels square, with its bottom left corner at (`x`, `y`). Hidden when `shown` is false or no
     // household is chosen.
     void showMovingFamily(bool shown, int x, int y);
+    // Lets go of the household chosen in the family bin and hides its picture, as it moves into a lot.
+    void dropMovingFamily();
     // The family bin's households that have no family picture, in the bin's order.
     std::vector<std::uint32_t> familiesWithoutPictures() const;
     // Gives a family bin household its family picture, drawn after the bin was read.

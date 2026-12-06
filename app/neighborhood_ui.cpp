@@ -1833,6 +1833,15 @@ std::vector<std::uint32_t> NeighborhoodUi::householdsWithoutPictures(const Conte
     return out;
 }
 
+void NeighborhoodUi::dropMovingFamily() {
+    if (chosenStrip_ == &familyStrip_) {
+        chooseTile(nullptr, 0);
+    }
+    if (movingPicture_ >= 0) {
+        screen_.setVisible(movingPicture_, false);
+    }
+}
+
 void NeighborhoodUi::showMovingFamily(bool shown, int x, int y) {
     if (movingPicture_ < 0) {
         return;
@@ -2450,6 +2459,26 @@ void NeighborhoodUi::setTool(Tool tool) {
         checkLotSize(0);
         chooseTile(nullptr, 0);
     }
+}
+
+void NeighborhoodUi::takeHouseholds(Content content) {
+    if (families_ < 0) {
+        return;
+    }
+    // The chosen household may have moved in, and the items it pointed at are replaced.
+    if (chosenStrip_ == &familyStrip_) {
+        chooseTile(nullptr, 0);
+    }
+    if (pendingStrip_ == &familyStrip_) {
+        pendingTile_ = -1;
+    }
+    for (const int tile : familyStrip_.tiles) {
+        screen_.remove(tile);
+    }
+    occupied_ = std::move(content.occupied);
+    cards_ = std::move(content.cards);
+    tagLot_ = 0;  // a tag already shown is drawn again from its new card
+    openStrip(familyStrip_, screen_.find(families_, kFamilyStripHolder), std::move(content.families), false);
 }
 
 void NeighborhoodUi::chooseTile(const Strip* strip, std::size_t item) {

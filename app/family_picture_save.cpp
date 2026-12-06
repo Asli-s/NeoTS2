@@ -644,9 +644,37 @@ std::optional<ts2::tga::Pixels> Game::drawHoodFamilyPicture(std::uint32_t family
     return picture;
 }
 
+void Game::keepUnsavedHoodPictures() {
+    if (hoodPictures_ && !hoodPictures_->drawn.empty()) {
+        unsavedHoodPictures_[hoodPictures_->folder].merge(hoodPictures_->drawn);
+    }
+}
+
+std::set<std::uint32_t> Game::unsavedPictureFamilies(const std::filesystem::path& folder) const {
+    std::set<std::uint32_t> families;
+    if (const auto kept = unsavedHoodPictures_.find(folder); kept != unsavedHoodPictures_.end()) {
+        for (const auto& [family, picture] : kept->second) {
+            families.insert(family);
+        }
+    }
+    if (hoodPictures_ && hoodPictures_->folder == folder) {
+        for (const auto& [family, picture] : hoodPictures_->drawn) {
+            families.insert(family);
+        }
+    }
+    return families;
+}
+
 void Game::startFamilyPictures(std::shared_ptr<FamilyPictureWorker> worker) {
     hoodPictures_ = std::make_shared<HoodPictures>();
     hoodPictures_->folder = openFolder_;
+    if (const auto kept = unsavedHoodPictures_.find(openFolder_); kept != unsavedHoodPictures_.end()) {
+        for (const auto& [family, picture] : kept->second) {
+            hoodPictures_->tried.insert(family);
+        }
+        hoodPictures_->drawn = std::move(kept->second);
+        unsavedHoodPictures_.erase(kept);
+    }
     if (worker) {
         // Each is drawn once from what the worker builds, and not again on the main thread.
         hoodPictures_->tried.insert(worker->families.begin(), worker->families.end());

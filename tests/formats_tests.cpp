@@ -1226,8 +1226,9 @@ void weatherRecordReadsItsValues() {
     CHECK(threw);
 }
 
-// A neighborhood's identity record: version 10 as Strangetown's university saves it, and version 7,
-// which takes the rest from the type and gives the default seasons.
+// A neighborhood's identity record: version 10 as Strangetown's university saves it, version 7,
+// which takes the rest from the type and gives the default seasons, and version 3 as Veronaville
+// ships it, which has no type and is primary.
 void neighborhoodIdIsRead() {
     const std::vector<std::uint8_t> university = {
         0x0a, 0, 0, 0, 4, 0, 0, 0, 'N', '0', '0', '2', 0x1b, 0, 0, 0, 2, 0, 0, 0, 4, 0, 0, 0, 'U', '0', '0', '1',
@@ -1239,6 +1240,8 @@ void neighborhoodIdIsRead() {
                                              5, 0, 0, 0, 0, 0, 0, 0};
     const auto o = ts2::nhoodid::parse(older);
     CHECK(o.id == 9 && o.type == 3 && o.pack == 2 && (o.seasons == std::array<std::int32_t, 4>{1, 2, 3, 0}));
+    const auto v = ts2::nhoodid::parse(std::vector<std::uint8_t>{3, 0, 0, 0, 4, 0, 0, 0, 'N', '0', '0', '3', 3, 0, 0, 0});
+    CHECK(v.prefix == "N003" && v.id == 3 && v.type == 1 && v.pack == 0 && v.night == 0);
     bool threw = false;
     try {
         ts2::nhoodid::parse(std::vector<std::uint8_t>{0x0a, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x7F});

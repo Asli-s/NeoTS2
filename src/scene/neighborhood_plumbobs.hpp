@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,6 +37,10 @@ public:
     // Moves the effects started at `from` to start at `to` (a lot that was moved).
     void move(const std::array<float, 3>& from, const std::array<float, 3>& to);
 
+    // Shows each effect for which `shown` (given where it starts and its name) is true, and hides
+    // the others. Every effect added shows until this is called.
+    void show(const std::function<bool(const std::array<float, 3>& anchor, const std::string& effect)>& shown);
+
     bool empty() const { return parts_.empty(); }
 
 private:
@@ -48,9 +53,12 @@ private:
         // effect inside the bundle that faces the camera.
         std::array<float, 3> facing{};
         std::array<float, 3> anchor{};  // where its effect starts
+        std::size_t effect = 0;         // in effects_
+        bool shown = true;
     };
     std::vector<effects::ParticleBlock> blocks_;
     std::vector<Part> parts_;
+    std::vector<std::string> effects_;  // the effects' names
 };
 
 } // namespace ts2::scene

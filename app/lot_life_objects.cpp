@@ -789,6 +789,19 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             createdFor_.reset();
         }
     }
+    for (auto it = outsideWorld_.begin(); it != outsideWorld_.end();) {
+        const auto* object = world.find(*it);
+        const auto drawn = drawnTypes_.find(*it);
+        if (object == nullptr || object->removed || drawn == drawnTypes_.end() || drawn->second != object->definition.guid()) {
+            it = outsideWorld_.erase(it);
+        } else if (object->data[kContainerField] > 0 || (object->x != ts2::sim::kOffLot && object->y != ts2::sim::kOffLot)) {
+            drawnTypes_.erase(*it);
+            createdFor_.reset();
+            it = outsideWorld_.erase(it);
+        } else {
+            ++it;
+        }
+    }
     // Objects only change this way when the world's objects version does, and this runs every frame.
     const bool objectsSame = createdFor_ == world.objectsVersion();
     if (!objectsSame) {
