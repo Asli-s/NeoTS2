@@ -2298,6 +2298,9 @@ void pieMenuAddsTheCustomStationLine() {
     CHECK(menu.choices.size() == 2);
     if (menu.choices.size() == 2) {
         CHECK(menu.choices[1].interaction == 23 && menu.choices[1].name == "Custom Station Switch To");
+        // The choice queues the line's action tree, so picking it in the menu starts a station.
+        const auto queued = ts2::sim::queuedChoice(code, world, stereo, menu.choices[1]);
+        CHECK(queued && queued->action == 0x205A && queued->index == 23);
     }
     // The table that has the line keeps just its own.
     CHECK(menuOf(mine).choices.size() == 2);

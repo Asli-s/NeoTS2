@@ -183,6 +183,20 @@ std::optional<ttab::Interaction> customStationLine(CodeSource& code, const World
     return line;
 }
 
+// The table an object offers, with the custom stations' line added for a stereo whose own table leaves
+// it out. Both the menu and the choice taken from it must see the same lines.
+ObjectInteractions interactionsWithCustomStations(CodeSource& code, const World* world, const SimObject& object) {
+    ObjectInteractions found = interactionsOf(code, object);
+    if (found.table != nullptr) {
+        if (auto line = customStationLine(code, world, object, *found.table)) {
+            auto copy = std::make_shared<ttab::InteractionTable>(*found.table);
+            copy->interactions.push_back(std::move(*line));
+            found.table = std::move(copy);
+        }
+    }
+    return found;
+}
+
 bool takesSubInteractions(CodeSource& code, const World& world, const SimObject& sim) {
     const SimObject* object = sim.running ? world.find(sim.running->object) : nullptr;
     const auto table = object != nullptr ? interactionsOf(code, *object).table : nullptr;
@@ -192,7 +206,7 @@ bool takesSubInteractions(CodeSource& code, const World& world, const SimObject&
 
 std::optional<QueuedInteraction> queuedChoice(CodeSource& code, const World& world, const SimObject& object,
                                               const PieChoice& choice) {
-    const auto found = interactionsOf(code, object);
+    const auto found = interactionsWithCustomStations(code, &world, object);
     const ttab::Interaction* line = found.table ? ttab::find(*found.table, choice.interaction) : nullptr;
     if (line == nullptr && choice.tree == 0) {
         return std::nullopt;
@@ -271,21 +285,12 @@ std::string interactionName(CodeSource& code, const SimObject& object, std::uint
 
 PieMenu pieMenu(Vm& vm, CodeSource& code, SimObject& sim, SimObject& object, const PieMenuOptions& options) {
     PieMenu menu;
-    const auto interactions = interactionsOf(code, object);
+    const auto interactions = interactionsWithCustomStations(code, vm.world(), object);
     const ttab::InteractionTable* table = interactions.table.get();
     const std::uint32_t tableGroup = interactions.group;
     const std::uint16_t tableId = interactions.instance;
     if (table == nullptr || objectOffersNothing(object)) {
         return menu;
-    }
-    // A stereo whose table leaves out the custom stations' line gets it, so the player's stations
-    // show on every stereo and not only on the one the shipped tables keep the line for.
-    std::shared_ptr<const ttab::InteractionTable> withCustomStations;
-    if (auto own = customStationLine(code, vm.world(), object, *table)) {
-        auto copy = std::make_shared<ttab::InteractionTable>(*table);
-        copy->interactions.push_back(std::move(*own));
-        withCustomStations = std::move(copy);
-        table = withCustomStations.get();
     }
 
     // Each check tree starts with the temps the one before left. The Sim gets its own back at the end.
