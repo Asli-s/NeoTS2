@@ -129,6 +129,7 @@ bool Execution::primitive(const bhav::Instruction& in, Frame& f) {
     case kChangeMaterialOpcode:   return changeMaterial(in, f);
     case kSoundEventOpcode:       return soundEvent(in, f);
     case kRayTraceOpcode:         return rayTrace(in, f);
+    case kUiEffectOpcode:         return uiEffect(in, f);
     case kChangeOutfitOpcode:     return changeOutfit(in, f);
     case kAgeOpcode:              return age(in);
     case kFindBestObjectOpcode:   return findBestObject(in, f);
@@ -506,6 +507,23 @@ SimObject* Vm::createMultiTile(std::uint32_t guid) {
     }
     startCreatedParts(parts);
     return parts.front();
+}
+
+std::int16_t Vm::objectFromToken(std::uint32_t guid, std::uint32_t archive, std::span<const std::int16_t> params) {
+    if (world_ == nullptr) {
+        return 0;
+    }
+    ThreadState scratch;
+    Execution ex(code_, globals, scratch, world_, nullptr, rng);
+    ex.startCreated = std::bind_front(&Vm::startCreated, this);
+    ex.startCreatedParts = std::bind_front(&Vm::startCreatedParts, this);
+    ex.runOnObject = [this](SimObject& who, std::uint32_t codeGroup, std::uint16_t tree, std::int16_t stackObject,
+                            std::span<const std::int16_t> args) { return runOnTop(who.thread, &who, codeGroup, tree, stackObject, args); };
+    try {
+        return archive != 0 ? ex.restoreArchive(archive, params) : ex.createOutOfWorld(guid);
+    } catch (const Stop&) {
+        return 0;
+    }
 }
 
 RunResult Vm::checkFromTree(SimObject& who, std::uint32_t codeOwner, std::uint16_t tree, std::int16_t stackObject,

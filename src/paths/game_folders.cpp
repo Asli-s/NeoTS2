@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <string>
 #include <system_error>
@@ -21,7 +22,7 @@ constexpr int kMaxEntries = 200000;
 constexpr int kMaxDepth = 10;
 
 // True for <base>/TSData/Res/Objects/objects.package, where <base> is Base, the disc installs'
-// The Sims 2, or the recorded base game folder.
+// The Sims 2, the Mac app's Assets or Home, or the recorded base game folder.
 bool isBaseObjects(const fs::path& file, const std::vector<RegisteredPack>& registered) {
     const fs::path objects = file.parent_path();
     const fs::path res = objects.parent_path();
@@ -31,7 +32,7 @@ bool isBaseObjects(const fs::path& file, const std::vector<RegisteredPack>& regi
         return false;
     }
     const std::string product = foldedName(tsdata.parent_path().filename());
-    return product == "base" || product == "the sims 2" ||
+    return product == "base" || product == "the sims 2" || isMacAppGameFolder(tsdata.parent_path()) ||
            std::any_of(registered.begin(), registered.end(), [&](const RegisteredPack& pack) {
                return pack.number == 0 && sameFolder(pack.folder, tsdata.parent_path());
            });
@@ -65,10 +66,22 @@ bool appleDouble(const fs::path& file) {
 
 } // namespace
 
+bool isMacAppGameFolder(const fs::path& folder) {
+    std::error_code error;
+    fs::path path = fs::absolute(folder, error).lexically_normal();
+    if (path.has_parent_path() && path.filename().empty()) {
+        path = path.parent_path();
+    }
+    const std::string name = foldedName(path.filename());
+    return (name == "assets" || name == "home") && foldedName(path.parent_path().filename()) == "contents" &&
+           foldedName(path.parent_path().parent_path().filename()).ends_with(".app");
+}
+
 std::string_view editionName(Edition edition) {
     switch (edition) {
     case Edition::UltimateCollection: return "The Sims 2 Ultimate Collection";
     case Edition::LegacyCollection: return "The Sims 2 Legacy Collection";
+    case Edition::SuperCollection: return "The Sims 2 Super Collection";
     case Edition::Other: break;
     }
     return "The Sims 2";
@@ -163,9 +176,42 @@ fs::path commonFolder(const std::vector<fs::path>& folders) {
     return common;
 }
 
+std::vector<GameInstall> macAppInstalls(const std::vector<fs::path>& applicationFolders) {
+    // An Applications folder holds a few hundred apps. The limit stops at a folder far larger.
+    constexpr int kMaxApps = 10000;
+    std::vector<GameInstall> installs;
+    for (const fs::path& folder : applicationFolders) {
+        std::error_code error;
+        int entries = 0;
+        for (fs::directory_iterator it(folder, fs::directory_options::skip_permission_denied, error), end;
+             !error && it != end && ++entries <= kMaxApps; it.increment(error)) {
+            std::error_code typeError;
+            const fs::path& app = it->path();
+            if (!foldedName(app.filename()).ends_with(".app") || (!fs::is_directory(app / "Contents" / "Assets" / "TSData", typeError) &&
+                                                                 !fs::is_directory(app / "Contents" / "Home" / "TSData", typeError))) {
+                continue;
+            }
+            GameInstall install;
+            install.edition = Edition::SuperCollection;
+            install.root = app;
+            install.check = checkInstall(app);
+            installs.push_back(std::move(install));
+        }
+    }
+    return installs;
+}
+
 #ifndef _WIN32
 std::vector<GameInstall> findInstalls() {
+#ifdef __APPLE__
+    std::vector<fs::path> folders{"/Applications"};
+    if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != 0) {
+        folders.push_back(fs::path(home) / "Applications");
+    }
+    return macAppInstalls(folders);
+#else
     return {};
+#endif
 }
 
 std::vector<std::filesystem::path> originalSaveFolderNames() {

@@ -80,8 +80,11 @@ std::vector<fs::path> characterFiles(const fs::path& neighborhood) {
     return files;
 }
 
-std::optional<std::uint32_t> portraitImage(std::int16_t lifeStage) {
+std::optional<std::uint32_t> portraitImage(std::int16_t lifeStage, bool youngAdult) {
     // Each portrait's instance is its life stage's flag.
+    if (youngAdult && lifeStage == 19) {
+        return 0x40;
+    }
     switch (lifeStage) {
     case 1: return 0x20;  // baby
     case 2: return 0x01;  // toddler
@@ -163,17 +166,39 @@ void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage) {
             dbpf::Package package{path};
             std::vector<std::int32_t> lots;
             std::optional<std::int32_t> id;
+            std::optional<ngbh::Neighborhood> record;
+            std::optional<weather::Weather> weather;
             for (const auto& e : package.entries()) {
                 if (e.key.type == nhood::kLotDescriptionType && addLot(hood, package, e)) {
                     lots.push_back(static_cast<std::int32_t>(e.key.instance));
                 } else if (e.key.type == nhoodid::kType) {
                     id = nhoodid::parse(package.read(e)).id;
+                } else if (e.key.type == types::kNeighborhoodRecord || e.key.type == weather::kType) {
+                    // A broken record is left out alone, the package's lots still read.
+                    try {
+                        if (e.key.type == weather::kType) {
+                            weather = weather::parse(package.read(e));
+                        } else {
+                            record = ngbh::parse(package.read(e));
+                        }
+                    } catch (const std::exception& ex) {
+                        hood.problems.push_back(diag::utf8(path.filename()) + ": " + ex.what());
+                    }
                 }
             }
             for (const std::int32_t lot : lots) {
                 if (id) {
                     hood.lotNeighborhoods[lot] = *id;
                 }
+                // The sub-neighborhood's own record keeps the inventories of the lots it places.
+                if (record && hood.record) {
+                    if (const auto it = record->lots.find(lot); it != record->lots.end()) {
+                        hood.record->lots[lot] = it->second;
+                    }
+                }
+            }
+            if (id && weather) {
+                hood.subNeighborhoodWeather[*id] = std::move(*weather);
             }
         } catch (const std::exception& ex) {
             hood.problems.push_back(diag::utf8(path.filename()) + ": " + ex.what());
@@ -317,7 +342,7 @@ std::vector<NeighborhoodEntry> listNeighborhoods(const fs::path& neighborhoods) 
             for (const auto& e : p.entries()) {
                 if (e.key.type == 0x43545353) {  // catalog string set: the name first
                     const auto table = str::parse(p.read(e));
-                    const auto names = table.forLanguage(1);
+                    const auto names = table.inLanguage(str::textLanguage());
                     if (!names.empty()) {
                         n.name = names.front()->value;
                     }
@@ -332,7 +357,12 @@ std::vector<NeighborhoodEntry> listNeighborhoods(const fs::path& neighborhoods) 
         }
         out.push_back(std::move(n));
     }
-    std::sort(out.begin(), out.end(), [](const NeighborhoodEntry& a, const NeighborhoodEntry& b) { return a.folder.filename() < b.folder.filename(); });
+    const auto upper = [](const fs::path& folder) {
+        std::string name = folder.filename().string();
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        return name;
+    };
+    std::sort(out.begin(), out.end(), [&](const NeighborhoodEntry& a, const NeighborhoodEntry& b) { return upper(a.folder) < upper(b.folder); });
     return out;
 }
 

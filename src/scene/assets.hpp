@@ -27,6 +27,13 @@ namespace ts2::scene {
 
 struct OutfitCatalog;
 
+// One mip level as the file stores it, in the texture's scenegraph format (see texfloat).
+struct StoredLevel {
+    std::uint32_t width = 0, height = 0;
+    std::uint32_t format = 0;
+    std::vector<std::uint8_t> bytes;
+};
+
 // The mip level (of `levels`, each one's width and height, 0 the largest) the game takes a composite
 // layer of size `wanted` from: the one whose area is nearest, the first of equals. When it isn't
 // that size it is shrunk to it, which needs both its sides to reach the wanted ones by halving
@@ -65,6 +72,10 @@ public:
     // the file (group 0xFFFFFFFF).
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> byName(std::uint32_t type, const std::string& name);
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> byKey(const scenegraph::Link& link);
+    // A texture (TXTR) by name, without its "_txtr". As the game does, one its own group lacks is
+    // looked up again in the game's group 0x1C0532FA, so custom content may name a texture a
+    // replacement holds there under its own group.
+    [[nodiscard]] std::optional<std::vector<std::uint8_t>> textureByName(const std::string& name);
 
     // Makes a Sim's character file (Neighborhoods/<hood>/Characters/*.package) the one in use. Its
     // resources are indexed under the file's own group on first use. An empty path stops using one.
@@ -118,8 +129,8 @@ public:
 
     // The largest mip level of a texture, decoded. Empty when it is missing or unreadable.
     [[nodiscard]] std::optional<Image> texture(const std::string& name);
-    // The same, also keeping the file's DXT levels (Image::blockLevels) when it has them all the way
-    // down, for a texture drawn unchanged.
+    // The same, also keeping a DXT texture's levels (Image::blockLevels), for a texture drawn
+    // unchanged. When the file's levels stop early it keeps only the largest, for makeBlockLevels.
     [[nodiscard]] std::optional<Image> textureAsStored(const std::string& name);
     // The size of a texture's largest mip level that is there. Empty when it is missing or unreadable.
     [[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> textureSize(const std::string& name);
@@ -127,6 +138,9 @@ public:
     // compositeLayerLevel picks, decoded and shrunk to the size when it is larger. Empty when no
     // level can give that size.
     [[nodiscard]] std::optional<Image> texture(const std::string& name, std::uint32_t width, std::uint32_t height);
+    // The same layer kept in the texture's own format (a shrunk one stored again in it, as the game
+    // does). Empty also for a larger level of a format texfloat doesn't read.
+    [[nodiscard]] std::optional<StoredLevel> layerAsStored(const std::string& name, std::uint32_t width, std::uint32_t height);
     // The normal map the game makes of a bump map (see bumpNormals), with each mip level made from
     // the file's level of that size. A texture of another format is decoded as it is. Empty when it
     // is missing or unreadable.
@@ -170,6 +184,8 @@ public:
     // The material a lot's floor or wall pattern name shows: a built-in pattern from the catalog
     // scripts, or a catalog pattern by its GUID in hex.
     std::string patternMaterial(const std::string& name, bool wall) const;
+    // True when the catalog scripts or a catalog entry have pattern `name`.
+    bool knowsPattern(const std::string& name, bool wall) const;
     // That material's base texture (stdMatBaseTextureName), largest level. Empty when it is missing.
     [[nodiscard]] std::optional<Image> patternTexture(const std::string& name, bool wall);
 

@@ -21,9 +21,9 @@ NeighborhoodId parse(std::span<const std::uint8_t> data) {
     }
     n.prefix = lengthText(r);
     n.id = r.i32();
-    if (n.version > 3) {
-        n.type = r.i32();
-    }
+    // A record older than version 4 has no type, and the game reads it as a primary neighborhood, the
+    // type it makes every record with. Veronaville ships such a record.
+    n.type = n.version > 3 ? r.i32() : 1;
     if (n.version > 4) {
         n.subPrefix = lengthText(r);
     }

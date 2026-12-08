@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -57,5 +58,22 @@ std::vector<std::string> inEveryLanguage(const std::vector<std::vector<std::stri
 // one of a layout not known, or a name too long.
 dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, const NewCharacter& character,
                                        std::span<const std::uint8_t> installedPacks);
+
+// A character file with the Sim's bio replaced, as the game's save writes an edited one: line 1 of
+// the US English names (the catalog strings the object definition names), every other line and
+// language kept. Throws std::runtime_error when the file has no such line or can't be read.
+std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile, const std::string& bio);
+
+// A character file with the object archives `deleted` taken out, then `archives` (0x4F6FD33D, by id)
+// put in over any of the same id, and its archive counter (0x0F9F0C21) set to `lastId` when given,
+// as the game keeps a Sim's inventory objects. A deleted archive takes its copies of the lot's
+// materials (0xAF74F8CD and 0xAF74F8E0 with the archive's id) with it. Throws std::runtime_error
+// when the file can't be read.
+struct ArchiveBytes {
+    std::uint32_t id = 0;
+    std::span<const std::uint8_t> bytes;
+};
+std::vector<std::uint8_t> withArchives(std::span<const std::uint8_t> characterFile, std::span<const std::uint32_t> deleted,
+                                       std::span<const ArchiveBytes> archives, std::optional<std::uint32_t> lastId);
 
 } // namespace ts2::sim

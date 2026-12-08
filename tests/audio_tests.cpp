@@ -582,6 +582,26 @@ void mp3DecodesToPcmAndRejectsGarbage() {
     CHECK(threw);
 }
 
+// A song decoded as it plays, in small pieces and again from its start, gives the samples it gives
+// decoded whole.
+void mp3ReadInPiecesMatchesWhole() {
+    const Pcm whole = decodeMp3(kTinyMp3);
+    ts2::audio::Mp3Reader reader(std::make_shared<const std::vector<std::uint8_t>>(std::begin(kTinyMp3), std::end(kTinyMp3)));
+    CHECK(reader.channels() == whole.channels);
+    for (int round = 0; round < 2; ++round) {
+        std::vector<std::int16_t> read;
+        std::int16_t piece[7 * 2];
+        for (std::size_t got = 0; (got = reader.read(piece, 7)) > 0;) {
+            read.insert(read.end(), piece, piece + got * 2);
+        }
+        CHECK(read == whole.samples);
+        CHECK(reader.seek(0));
+    }
+    // A short one stays decoded whole.
+    const Pcm opened = ts2::audio::openMp3({std::begin(kTinyMp3), std::end(kTinyMp3)});
+    CHECK(!opened.mp3 && opened.samples == whole.samples && opened.frames() == whole.samples.size() / 2);
+}
+
 void spxReadsItsHeaderAndRejectsBadResources() {
     const auto fails = [](std::span<const std::uint8_t> data) {
         try {
@@ -770,6 +790,7 @@ std::vector<Test> audioTests() {
         {"one sound pauses and fades out", oneSoundPausesAndFadesOut},
         {"SPX reads its header and rejects bad resources", spxReadsItsHeaderAndRejectsBadResources},
         {"MP3 decodes to PCM and rejects garbage", mp3DecodesToPcmAndRejectsGarbage},
+        {"MP3 read in pieces matches it decoded whole", mp3ReadInPiecesMatchesWhole},
         {"slider thumbs are their share of the track", sliderThumbsAreTheirShareOfTheTrack},
         {"one instance rules", oneInstanceRules},
         {"sound stops match event and object", stopsMatchEventAndObject},

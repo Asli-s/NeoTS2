@@ -39,9 +39,10 @@ constexpr std::uint64_t mapKey(std::uint32_t instance, std::uint32_t instanceHig
 // holds it. So the first package wins, and inside a package the last entry.
 void addSegment(KeyMap& map, std::uint32_t package, std::span<const dbpf::IndexEntry> entries, std::uint32_t type);
 
-// The sound packages in the order the game fills its maps: first the packages each pack's
-// TSAudioPacked*.ini names, newest pack first and in each in the file's order, then every other
-// package in a TSData/Res/Sound folder, newest pack first and by name.
+// The sound packages in the order the game fills its maps: first each pack's packages in
+// TSData/Res/Locale/<the game's language>/Sound, newest pack first and by name, then the packages
+// each pack's TSAudioPacked*.ini names, newest pack first and in each in the file's order, then
+// every other package in a TSData/Res/Sound folder, newest pack first and by name.
 std::vector<std::filesystem::path> soundPackageOrder(const std::filesystem::path& installRoot);
 
 class Bank {

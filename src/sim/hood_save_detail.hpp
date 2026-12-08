@@ -7,11 +7,13 @@
 #include <cstdint>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace ts2::sim {
 
 class World;
+enum class HoodPart;
 
 namespace hoodsave {
 
@@ -43,9 +45,10 @@ bool saveNeighborCounter(dbpf::StoredResource& resource, const World& world);
 // Rewrites the neighborhood record (NGBH) with every inventory scripts used since it loaded, as the
 // world holds it now (a birth takes the pregnancy token away). Each keyed list stays in ascending id
 // order as the game keeps it, a new inventory going in by its id. The inventories of the neighbors
-// in `leftOut` are left out. Returns how many inventories were written, 0 for a record of another
-// version.
-int saveInventories(dbpf::StoredResource& resource, const World& world, const std::set<std::int16_t>& leftOut);
+// in `leftOut` are left out. `part` Place writes only lot `lotId`'s inventory and Sims all others.
+// Returns how many inventories were written, 0 for a record of another version.
+int saveInventories(dbpf::StoredResource& resource, const World& world, const std::set<std::int16_t>& leftOut,
+                    HoodPart part, std::uint32_t lotId);
 
 // Writes the wants record (SWAF) of every Sim whose want history is in use, but those in
 // `leftOut`: its wants and fears without the empty places, its history in use, and the extra want
@@ -53,6 +56,12 @@ int saveInventories(dbpf::StoredResource& resource, const World& world, const st
 // the one it had without cutting it short, so a shorter record keeps the old bytes after it. A record
 // of another version is left as it is. Returns how many were written.
 int saveWants(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut);
+
+// Writes the script data tables (0x3053CF74) of each neighbor a script used them for, but those in
+// `leftOut`, as the game's neighborhood save does. Tables are written only when a script changed
+// them since the neighborhood loaded, and a neighbor left with none loses its record. A neighbor
+// whose tables no script used keeps its record as it is. Returns how many were written and removed.
+std::pair<int, int> saveNeighborDataTables(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut);
 
 } // namespace hoodsave
 } // namespace ts2::sim

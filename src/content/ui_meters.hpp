@@ -116,6 +116,9 @@ tga::Pixels portraitCrop(const tga::Pixels& portrait);
 // A portrait with premultiplied colour (as drawn over a transparent background) made straight.
 tga::Pixels unpremultiplied(tga::Pixels picture);
 
+// A picture turned over left to right.
+tga::Pixels mirrored(tga::Pixels picture);
+
 // A portrait's soft shadow, drawn under it in thumbnails: black, its outline blurred (three box
 // blurs 19 pixels wide on a 256-pixel portrait), at most 210 of 255 opaque. Empty for a broken or
 // too large portrait.

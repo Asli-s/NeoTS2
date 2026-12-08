@@ -579,6 +579,27 @@ void limbIkReachesChannelTargets() {
         CHECK(std::fabs(world[0].m[11] - 1) < 1e-4f && std::fabs(world[1].m[11] - 1.5f) < 1e-4f);
     }
 
+    // A finished clip's kept pose moves only the joints no other clip moves: a lowering seat fading out
+    // stays down, and the lid it leaves alone keeps the kept place.
+    {
+        Rig rig;
+        rig.nodes.push_back({"seat", -1, {0, 0, 0}, {0, 0, 0, 1}});
+        rig.nodes.push_back({"lid", -1, {0, 0, 0}, {0, 0, 0, 1}});
+        auto raise = std::make_shared<Animation>();
+        raise->duration = 1000;
+        raise->channels.push_back(channel("seat", ts2::anim::ChannelKind::Translation, {0, 0, 1}));
+        raise->channels.push_back(channel("lid", ts2::anim::ChannelKind::Translation, {0, 0, 2}));
+        auto lower = std::make_shared<Animation>();
+        lower->duration = 1000;
+        lower->channels.push_back(channel("seat", ts2::anim::ChannelKind::Translation, {0, 0, 0}));
+        const auto raised = ts2::scene::bindAnimation(rig, raise), lowering = ts2::scene::bindAnimation(rig, lower);
+        ts2::scene::LayeredClip kept{&raised, 0, 1, 0, 0};
+        kept.keptOnly = true;
+        std::vector<ts2::scene::Transform> world;
+        ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{kept, {&lowering, 0, 0.1f, 0, 1}}, world);
+        CHECK(std::fabs(world[0].m[11]) < 1e-4f && std::fabs(world[1].m[11] - 2) < 1e-4f);
+    }
+
     // A clip fading out by its body only keeps reaching where it did in the world. Under one that turns
     // the root its target stays put (a chat's listen clips handing over keep the feet still). When the
     // Sim was placed anew as the latest started (getting into bed handing over to lying there, a
@@ -1091,6 +1112,20 @@ void neighborhoodVideosDecode() {
     CHECK((std::vector<std::uint8_t>(picture.rgba.begin(), picture.rgba.begin() + 8) == std::vector<std::uint8_t>{10, 20, 30, 255, 1, 2, 3, 255}));
     CHECK(ts2::reia::decodeFrame(video, 1, picture) && picture.rgba[0] == 10 && picture.rgba[4 * 1023] == 1);
     CHECK(ts2::reia::decodeFrame(video, 2, picture) && picture.rgba[0] == 20 && picture.rgba[2] == 60 && picture.rgba[4 * 1023] == 2);
+
+    // A 40 x 8 video covers 2 x 1 blocks of a 64 x 32 picture. A run past a block's last pixel is cut
+    // there and the next block's flag follows the run.
+    const std::vector<std::uint8_t> wide{1, 0x80, 9, 8, 7, 0x80, 1, 1, 1, 0x80, 1, 1, 1, 0x80, 1, 1, 1, 0x80, 1, 1, 1,
+                                         0x80, 1, 1, 1, 0x80, 1, 1, 1, 0x80, 1, 1, 1, 0x00};
+    ts2::reia::Video small;
+    small.width = 40;
+    small.height = 8;
+    small.frames.push_back(wide);
+    ts2::tga::Pixels padded;
+    CHECK(ts2::reia::decodeFrame(small, 0, padded) && padded.width == 64 && padded.height == 32);
+    // Block pixel 128 (x 0, y 4) ends the first run, pixel 129 starts the second.
+    CHECK(padded.rgba[0] == 7 && padded.rgba[2] == 9 && padded.rgba[4 * (4 * 64)] == 7 && padded.rgba[4 * (4 * 64 + 1)] == 1);
+    CHECK(padded.rgba[4 * 32] == 0);  // the second block is unchanged
 }
 
 // Animation curves run as cubic Hermite segments between keys, holding the end values outside.

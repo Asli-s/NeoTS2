@@ -58,6 +58,8 @@ void PetPanel::attach(ts2::ui::Screen& screen, int panel) {
     mood_.attach(screen, panel);
     age_.attach(screen, panel, kAgeWindows);
     screen.setVisible(screen.find(panel, kButtonHolder), true);
+    endCapSubFade_.attach(screen, screen.find(panel, kEndCapSub));
+    moodPopup_.attach(screen, panel, MoodPopup::kPetScript);
     layout();
 }
 
@@ -176,7 +178,7 @@ void PetPanel::layout() {
     s.move(holder, s.x(holder), s.height(panel_) - s.height(holder));
     // With a sub-panel open, its end cap closes the holder's right edge and the tile runs up to it.
     const int capSub = part(kEndCapSub), cap = part(kEndCap), tile = part(kSubTile);
-    s.setVisible(capSub, content >= 0);
+    endCapSubFade_.show(content >= 0);
     s.setVisible(tile, content >= 0);
     s.setVisible(cap, content < 0);
     s.setVisible(part(kNoSubPiece), content < 0);

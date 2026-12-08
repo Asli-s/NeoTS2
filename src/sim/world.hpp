@@ -382,6 +382,8 @@ struct SimObject {
     std::vector<AutonomyMemory> autonomyMemory;
     // Script data tables (ObjectDataTable).
     DataTables dataTables;
+    // Whether a script changed the tables since the lot loaded, which has the save write them.
+    bool dataTablesChanged = false;
     // The object's own token, which Manage Inventory copies tokens into and out of, and where the
     // last token copied in came from. Trees read and write these values as data owner 0x27
     // (Temporary Token), fields 0-7 in this order, and the object saves them.
@@ -514,6 +516,9 @@ struct SimObject {
     bool removed = false;
     // Removed for scripts but kept on the lot until it unloads (see World::keepUntilUnload).
     bool keptUntilUnload = false;
+    // Kept after a script deleted it, for the archive of a Sim's inventory it was put away in. It is
+    // not drawn.
+    bool keptForArchive = false;
     // The two rooms its portals joined when it last checked (see portalRoomsChanged), -1 before.
     // Not saved, as in the game.
     std::array<std::int16_t, 2> portalRooms{-1, -1};
@@ -645,6 +650,19 @@ struct SavedNeighborhood {
     std::shared_ptr<const std::map<std::string, std::vector<std::int32_t>>> neighborhoodLists;
 };
 
+// The distance between two objects in tiles, as Get Distance To and the scripts' ObjectManager
+// getDistanceBetweenObjects measure it: a storey between them counts as 10 tiles.
+float objectDistance(const SimObject& a, const SimObject& b);
+
+// The seconds since 1997-02-02 00:00 on this computer's clock, which new GUIDs count (see
+// World::nextGuidCount).
+std::int64_t secondsSince1997();
+
+// Takes `counts` new GUID counts in a row and gives the first. The counts are the seconds since 1997,
+// each at least one past the last count any caller took this run, as the game has one GUID maker for
+// the whole run. Safe to call from any thread.
+std::uint32_t takeGuidCounts(std::uint32_t counts);
+
 class World {
 public:
     // A new object under the lowest free id, as the game gives them. A removed object keeps its id until
@@ -662,6 +680,9 @@ public:
     // seeing it at once, but findIncludingRemoved() still finds it by id, so code may keep using
     // its data until purge() frees removed objects at the end of the tick.
     SimObject* findIncludingRemoved(std::int16_t id);
+    const SimObject* findIncludingRemoved(std::int16_t id) const {
+        return id > 0 ? byId_[static_cast<std::size_t>(id)] : nullptr;
+    }
     // Removing any part of a multi-tile object removes all of its parts, as the game deletes the
     // whole object through its lead.
     void remove(SimObject& object);
@@ -787,14 +808,10 @@ public:
     float standingLift(int level, double x, double y) const;
 
     // The lot's neighbor id remap table (Generic Sims Call 0x30): the neighbor id each id maps to.
-    // None when the lot has no remap tables. Unread when it has tables the engine can't read.
+    // None when the lot has no remap tables.
     using NeighborRemap = std::unordered_map<std::uint32_t, std::uint32_t>;
-    void setNeighborRemap(std::optional<NeighborRemap> remap, bool unread) {
-        neighborRemap_ = std::move(remap);
-        neighborRemapUnread_ = unread;
-    }
+    void setNeighborRemap(std::optional<NeighborRemap> remap) { neighborRemap_ = std::move(remap); }
     const std::optional<NeighborRemap>& neighborRemap() const { return neighborRemap_; }
-    bool neighborRemapUnread() const { return neighborRemapUnread_; }
 
     // Where rain and snow reach (see OutsideGrid).
     const OutsideGrid& outside() const { return outside_; }
@@ -812,6 +829,7 @@ public:
 
     // The neighborhood's weather and season, as scripts read and change them.
     weather::Weather& weather() { return weather_; }
+    const weather::Weather& weather() const { return weather_; }
 
     // The messages objects subscribed to. Deleted objects leave them when purge() frees them.
     MessageSubscriptions& messageSubscriptions() { return messageSubscriptions_; }
@@ -831,6 +849,7 @@ public:
         neighborFears_.clear();
         wants_ = {};
         neighborDataTables_.clear();
+        neighborDataTablesChanged_.clear();
         inventories_.clear();
         unlinkedNeighbors_.clear();
     }
@@ -1140,6 +1159,8 @@ public:
     void setGuidClock(GuidClock clock) { guidClock_ = std::move(clock); }
     // Adds a family with no home lot unless the neighborhood has it. It lasts for this run only.
     void addFamily(std::uint32_t family);
+    // A family moving into the lot being played: this lot becomes its home lot and its current lot.
+    void moveFamilyIn(std::uint32_t family);
     // Adds a Sim's GUID to the end of a family's members unless it is there. It lasts for this run only.
     void addFamilyMember(std::uint32_t family, std::uint32_t guid);
     // Takes a Sim's GUID out of a family's members. It lasts for this run only.
@@ -1251,6 +1272,11 @@ public:
         }
         return it->second;
     }
+    // The neighbors whose script data tables are in use, as neighborDataTables made them, by id.
+    const std::map<std::int16_t, DataTables>& neighborDataTablesInUse() const { return neighborDataTables_; }
+    // Marks a neighbor's script data tables as changed by a script since the neighborhood loaded.
+    void markNeighborDataTablesChanged(std::int16_t id) { neighborDataTablesChanged_.insert(id); }
+    bool neighborDataTablesChanged(std::int16_t id) const { return neighborDataTablesChanged_.contains(id); }
 
     // One of the neighborhood's inventories (the id picks the lot, family or neighbor): the saved
     // one until changed. A family or neighbor without one gets a new empty inventory, as in the
@@ -1287,6 +1313,82 @@ public:
     // A new id for an object put away in an inventory (its archive). What the archive keeps of the
     // object is not modelled yet.
     std::uint32_t nextArchiveId() { return ++lastArchiveId_; }
+
+    // Objects put away in a Sim's own inventory since the lot loaded. They are kept aside, as a Buy
+    // mode sale keeps an object, until a save writes their archive into the Sim's character file.
+    // The first object is the one put away, then what its slots hold.
+    struct PendingObject {
+        std::uint32_t guid = 0;            // a multi-tile object's master GUID, else its own
+        std::vector<std::int16_t> parts;  // lead first, in the order the game makes them
+    };
+    struct PendingArchive {
+        std::uint32_t id = 0;
+        std::int16_t owner = 0;  // the neighbor whose inventory holds it
+        std::vector<PendingObject> objects;
+        // Every part as it was when put away. The archive is written from these, as the game writes
+        // it at that moment.
+        std::vector<SimObject> state;
+    };
+    // The next archive id of a Sim's character file: one past the last its counter (resource
+    // 0x0F9F0C21) gave, or 1000 for a file without one. Each id is given once, as the game moves the
+    // counter on as soon as it gives one.
+    std::uint32_t nextArchiveId(std::int16_t owner) {
+        auto last = lastArchiveIds_.find(owner);
+        if (last == lastArchiveIds_.end()) {
+            const auto saved = archiveCounterReader_ ? archiveCounterReader_(owner) : std::nullopt;
+            last = lastArchiveIds_.emplace(owner, saved.value_or(kFirstArchiveId - 1)).first;
+        }
+        return ++last->second;
+    }
+    // The last id a Sim's character file counter gave, none for a file without a counter. Without a
+    // reader every file has none.
+    using ArchiveCounterReader = std::function<std::optional<std::uint32_t>(std::int16_t owner)>;
+    void setArchiveCounterReader(ArchiveCounterReader f) { archiveCounterReader_ = std::move(f); }
+    // The last archive id given for a Sim's character file this session, none when none was.
+    std::optional<std::uint32_t> lastArchiveId(std::int16_t owner) const {
+        const auto last = lastArchiveIds_.find(owner);
+        return last != lastArchiveIds_.end() ? std::optional(last->second) : std::nullopt;
+    }
+    void addPendingArchive(PendingArchive archive) {
+        for (const PendingObject& object : archive.objects) {
+            for (const std::int16_t id : object.parts) {
+                if (const SimObject* part = findIncludingRemoved(id)) {
+                    archive.state.push_back(*part);
+                }
+            }
+        }
+        pendingArchives_.push_back(std::move(archive));
+    }
+    bool inPendingArchive(std::int16_t id) const {
+        return std::any_of(pendingArchives_.begin(), pendingArchives_.end(), [&](const PendingArchive& a) {
+            return std::any_of(a.objects.begin(), a.objects.end(),
+                               [&](const PendingObject& o) { return std::find(o.parts.begin(), o.parts.end(), id) != o.parts.end(); });
+        });
+    }
+    // Archives of Sims' character files whose tokens left their inventories since the last save, as
+    // id and neighbor. The save deletes them from the files.
+    void deleteArchive(std::uint32_t id, std::int16_t owner) { deletedArchives_.emplace_back(id, owner); }
+    const std::vector<std::pair<std::uint32_t, std::int16_t>>& deletedArchives() const { return deletedArchives_; }
+    void forgetDeletedArchives(std::int16_t owner) {
+        std::erase_if(deletedArchives_, [&](const auto& a) { return a.second == owner; });
+    }
+    const std::vector<PendingArchive>& pendingArchives() const { return pendingArchives_; }
+    const PendingArchive* findPendingArchive(std::uint32_t id, std::int16_t owner) const {
+        const auto it = std::find_if(pendingArchives_.begin(), pendingArchives_.end(),
+                                     [&](const PendingArchive& a) { return a.id == id && a.owner == owner; });
+        return it != pendingArchives_.end() ? &*it : nullptr;
+    }
+    // Takes the archive `id` of `owner`'s inventory out of those waiting, if it is one.
+    std::optional<PendingArchive> takePendingArchive(std::uint32_t id, std::int16_t owner) {
+        const auto it = std::find_if(pendingArchives_.begin(), pendingArchives_.end(),
+                                     [&](const PendingArchive& a) { return a.id == id && a.owner == owner; });
+        if (it == pendingArchives_.end()) {
+            return std::nullopt;
+        }
+        PendingArchive out = std::move(*it);
+        pendingArchives_.erase(it);
+        return out;
+    }
 
     // The game-wide inventory belongs to the game, not to a neighborhood, so it is shared by every
     // lot played until the game quits (see ngbh::kGameWideType).
@@ -1627,6 +1729,14 @@ public:
         const auto it = surnames_.find(id);
         return it == surnames_.end() ? std::nullopt : std::optional<std::string>{it->second};
     }
+    // A neighbor's bio as the player edited it in Simology, nothing while its character file's stands.
+    // Saving the lot writes it into the character file.
+    void setNeighborBio(std::int16_t id, std::string bio) { bios_[id] = std::move(bio); }
+    const std::map<std::int16_t, std::string>& neighborBios() const { return bios_; }
+    std::optional<std::string> neighborBio(std::int16_t id) const {
+        const auto it = bios_.find(id);
+        return it == bios_.end() ? std::nullopt : std::optional<std::string>{it->second};
+    }
 
     // Who plays the sounds scripts start and stop. Without it they go unheard.
     using EffectCommands = std::function<void(const EffectCommand&)>;
@@ -1713,12 +1823,13 @@ public:
     using HasCharacterFile = std::function<bool(std::int16_t neighbor)>;
     void setHasCharacterFile(HasCharacterFile f) { hasCharacterFile_ = std::move(f); }
     const HasCharacterFile& hasCharacterFile() const { return hasCharacterFile_; }
-    // The bytes of the neighborhood's object archive (0x4F6FD33D) with an id, or none. Without it,
-    // there are none.
-    using ArchiveReader = std::function<std::optional<std::vector<std::uint8_t>>(std::uint32_t archive)>;
+    // The bytes of the object archive (0x4F6FD33D) with an id, or none. An archive of a Sim's own
+    // inventory is kept in the Sim's character file, so with `owner` (a neighbor id) that file is
+    // looked in first, then the neighborhood. Without a reader there are none.
+    using ArchiveReader = std::function<std::optional<std::vector<std::uint8_t>>(std::uint32_t archive, std::int16_t owner)>;
     void setArchiveReader(ArchiveReader f) { archiveReader_ = std::move(f); }
-    std::optional<std::vector<std::uint8_t>> archive(std::uint32_t id) const {
-        return archiveReader_ ? archiveReader_(id) : std::nullopt;
+    std::optional<std::vector<std::uint8_t>> archive(std::uint32_t id, std::int16_t owner = 0) const {
+        return archiveReader_ ? archiveReader_(id, owner) : std::nullopt;
     }
     // Whether an object's looks have a whole outfit in an outfit category (a flag: everyday 1,
     // see scene::OutfitProperties::hasOutfit), none when its looks aren't found. Without it,
@@ -1870,6 +1981,28 @@ public:
         }
         return nullptr;
     }
+    // The first match after Sim `id` in the game's list of Sims, which holds them in the order they
+    // were added, or from the front when `id` is 0. Null at the end of the list, and when `id` is
+    // not a Sim, as the game's search can't find where to go on from.
+    template <typename Predicate>
+    SimObject* nextPerson(std::int16_t id, Predicate matches) {
+        std::uint32_t after = 0;
+        if (id != 0) {
+            const SimObject* from = findIncludingRemoved(id);
+            if (from == nullptr || !from->isPerson()) {
+                return nullptr;
+            }
+            after = from->addOrder;
+        }
+        SimObject* next = nullptr;
+        for (const auto& [objectId, object] : objects_) {
+            if (object->addOrder > after && (next == nullptr || object->addOrder < next->addOrder) &&
+                object->isPerson() && !object->removed && matches(*object)) {
+                next = object.get();
+            }
+        }
+        return next;
+    }
     // The lot's staircases (ObjM instance 2): each staircase number with its pieces' object ids, the
     // steps from the top down, then the top landing, the placeholders and the foot landing. A new
     // staircase takes the first number with no entry, and deleting one goes through its list. The
@@ -1877,7 +2010,8 @@ public:
     std::map<std::int32_t, std::vector<std::int16_t>> staircases;
     // Puts the objects into the list in the order of `ids`, as the lot's saved object list (ObjM
     // instance 1) holds them. The game appends each object to its list in that order as the lot
-    // loads. An id with no object is passed over.
+    // loads, and adds each Sim to its list of Sims in that order too. An id with no object is
+    // passed over.
     void orderList(const std::vector<std::uint32_t>& ids);
     // The object ids in list order, removed ones too.
     std::vector<std::int16_t> listOrder() const;
@@ -1958,9 +2092,15 @@ private:
     std::map<std::int16_t, std::vector<std::int16_t>> neighborPersonData_;
     std::map<std::int16_t, std::vector<swaf::Want>> neighborWants_, neighborFears_;
     std::map<std::int16_t, DataTables> neighborDataTables_;
+    std::set<std::int16_t> neighborDataTablesChanged_;
     std::map<std::pair<InventoryKind, std::int32_t>, Inventory> inventories_;
     std::shared_ptr<Inventory> gameWide_;
     std::uint32_t lastArchiveId_ = 0;
+    static constexpr std::uint32_t kFirstArchiveId = 1000;
+    std::map<std::int16_t, std::uint32_t> lastArchiveIds_;  // by neighbor, see nextArchiveId(owner)
+    ArchiveCounterReader archiveCounterReader_;
+    std::vector<PendingArchive> pendingArchives_;
+    std::vector<std::pair<std::uint32_t, std::int16_t>> deletedArchives_;
     std::shared_ptr<const content::WantDefinitions> wantDefs_;
     std::shared_ptr<const std::vector<want_trees::Tree>> wantTrees_;
     WantsState wants_;
@@ -2004,6 +2144,7 @@ private:
     void showNextNames();
     std::map<std::int16_t, std::string> firstNames_;
     std::map<std::int16_t, std::string> surnames_;
+    std::map<std::int16_t, std::string> bios_;
     std::array<std::string, 2> babyFirstNames_;
     RayQuery rayQuery_;
     CameraPoint cameraPoint_;
@@ -2014,7 +2155,6 @@ private:
     std::optional<NeighborRemap> neighborRemap_;
     std::optional<std::int64_t> lastGuidCount_;
     GuidClock guidClock_;
-    bool neighborRemapUnread_ = false;
     AnimationTurns animationTurns_;
     OutfitProperty outfitProperty_;
     HasCharacterFile hasCharacterFile_;

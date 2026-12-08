@@ -37,12 +37,12 @@ constexpr std::uint32_t kFamilyType = 0x46414D49;
 constexpr std::string_view kSkyEffect = "neighborhoodfxdaynight";
 constexpr int kMostSkyNesting = 8;
 constexpr std::uint8_t kSkyboxMode = 5;
-constexpr std::uint32_t kFirstGameFamily = 0x7FE0;
+constexpr std::uint32_t kFirstGameFamily = 32000;
 
 // Whether the neighborhood was saved at night (its Neighborhood ID). Day when it can't be read.
-bool savedAtNight(const std::filesystem::path& folder) {
+bool savedAtNight(const std::filesystem::path& hoodPackage) {
     try {
-        ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
+        ts2::dbpf::Package package{hoodPackage};
         for (const auto& e : package.entries()) {
             if (e.key.type == ts2::nhoodid::kType) {
                 return ts2::nhoodid::parse(package.read(e)).night != 0;
@@ -56,9 +56,9 @@ bool savedAtNight(const std::filesystem::path& folder) {
 
 } // namespace
 
-std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& folder) {
+std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& hoodPackage) {
     try {
-        ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
+        ts2::dbpf::Package package{hoodPackage};
         for (const auto& e : package.entries()) {
             if (e.key.type == ts2::nhoodid::kType) {
                 return ts2::nhoodid::parse(package.read(e)).id;
@@ -205,6 +205,11 @@ std::map<std::uint32_t, std::uint32_t> currentLotsByHome(const std::filesystem::
     return out;
 }
 
+constexpr const char* kPlumbob = "fxNeighborhoodPlumbob";
+constexpr const char* kDarkPlumbob = "EP3_NhoodPlumbobNoGlow";
+constexpr const char* kApartmentIcon = "EP8_NhoodApartment";
+constexpr const char* kDarkApartmentIcon = "EP8_NhoodApartmentNoGlow";
+
 void addLotEffect(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects, ts2::scene::NeighborhoodPlumbobs& plumbobs,
                   const char* name, const std::vector<std::array<float, 3>>& anchors) {
     if (anchors.empty()) {
@@ -224,9 +229,25 @@ void addLotEffect(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles&
 
 void addPlumbobs(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects, const std::filesystem::path& folder,
                  const ts2::scene::NeighborhoodSceneStats& stats, ts2::scene::NeighborhoodPlumbobs& plumbobs) {
+    // Every lot with an imposter gets both of its kind's effects, so that a move-in or a family
+    // leaving only changes which one shows (see showPlumbobs).
+    std::vector<std::array<float, 3>> houses, buildings;
+    for (const auto& lot : stats.lotFootprints) {
+        if (lot.hasImposter) {
+            (lot.apartments ? buildings : houses).push_back(lot.effectAnchor);
+        }
+    }
+    addLotEffect(builder, effects, plumbobs, kPlumbob, houses);
+    addLotEffect(builder, effects, plumbobs, kDarkPlumbob, houses);
+    addLotEffect(builder, effects, plumbobs, kApartmentIcon, buildings);
+    addLotEffect(builder, effects, plumbobs, kDarkApartmentIcon, buildings);
+    showPlumbobs(folder, stats, plumbobs);
+}
+
+void showPlumbobs(const std::filesystem::path& folder, const ts2::scene::NeighborhoodSceneStats& stats, ts2::scene::NeighborhoodPlumbobs& plumbobs) {
     const auto lived = livedInLots(folder);
     const auto currentLots = currentLotsByHome(folder);
-    std::vector<std::array<float, 3>> plumbobAnchors, darkPlumbobAnchors, apartmentAnchors, darkApartmentAnchors;
+    std::map<std::array<float, 3>, const char*> shown;
     for (const auto& lot : stats.lotFootprints) {
         if (!lot.hasImposter) {
             continue;
@@ -238,18 +259,18 @@ void addPlumbobs(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& 
                 const auto family = currentLots.find(apartment);
                 return family != currentLots.end() && family->second == apartment;
             });
-            (home ? apartmentAnchors : darkApartmentAnchors).push_back(lot.effectAnchor);
+            shown[lot.effectAnchor] = home ? kApartmentIcon : kDarkApartmentIcon;
         } else if (std::find(lived.begin(), lived.end(), lot.id) != lived.end()) {
             // The plumbob is dark while the family is away from home.
             const auto family = currentLots.find(lot.id);
             const bool away = family != currentLots.end() && family->second != lot.id;
-            (away ? darkPlumbobAnchors : plumbobAnchors).push_back(lot.effectAnchor);
+            shown[lot.effectAnchor] = away ? kDarkPlumbob : kPlumbob;
         }
     }
-    addLotEffect(builder, effects, plumbobs, "fxNeighborhoodPlumbob", plumbobAnchors);
-    addLotEffect(builder, effects, plumbobs, "EP3_NhoodPlumbobNoGlow", darkPlumbobAnchors);
-    addLotEffect(builder, effects, plumbobs, "EP8_NhoodApartment", apartmentAnchors);
-    addLotEffect(builder, effects, plumbobs, "EP8_NhoodApartmentNoGlow", darkApartmentAnchors);
+    plumbobs.show([&](const std::array<float, 3>& anchor, const std::string& effect) {
+        const auto found = shown.find(anchor);
+        return found != shown.end() && effect == found->second;
+    });
 }
 
 namespace {
@@ -287,7 +308,7 @@ void addDecorationEffects(ts2::scene::SceneBuilder& builder, ts2::content::Effec
 } // namespace
 
 ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& builder, const std::filesystem::path& install,
-                                                     const std::filesystem::path& folder, ts2::content::EffectsFiles& effects,
+                                                     const std::filesystem::path& hoodPackage, ts2::content::EffectsFiles& effects,
                                                      std::optional<std::uint32_t> variantSeed, NeighborhoodTimes* times,
                                                      const std::filesystem::path& highImposters) {
     // The paint rules, from the newest product's NeighborhoodTerrain.ini.
@@ -308,7 +329,10 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
     if (!day || day->terrain.lookup.width == 0) {
         throw std::runtime_error("the neighborhood light map image was not found");
     }
-    NeighborhoodTimes looks{std::move(*day), neighborhoodTime(lighting, products, "neighborhoodnight", light), savedAtNight(folder)};
+    NeighborhoodTimes looks{std::move(*day), neighborhoodTime(lighting, products, "neighborhoodnight", light), savedAtNight(hoodPackage)};
+    if (looks.night && looks.night->objects) {
+        looks.night->objects->night = true;
+    }
     if (looks.atNight && !looks.night) {
         ts2::diag::warnOnce("neighborhood: the lighting has no usable neighborhoodnight state, it shows by day");
     }
@@ -324,7 +348,7 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
             }
         }
     }
-    auto stats = ts2::scene::addNeighborhood(builder, folder, ts2::nhood::parsePaintRules(text), light,
+    auto stats = ts2::scene::addNeighborhood(builder, hoodPackage, ts2::nhood::parsePaintRules(text), light,
                                             ts2::content::neighborhoodRoadTextures(products), imposterZOffset,
                                             ts2::content::neighborhoodObjectTypes(products), variantSeed, highImposters);
     addDecorationEffects(builder, effects, stats, variantSeed);
@@ -343,7 +367,7 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
         terrain->seaLight = seaLight(looks);
         // With pool-style ponds too, the lots' ponds are drawn live as the sea is, over their imposters.
         if (builder.poolStylePonds()) {
-            ts2::scene::addNeighborhoodPonds(builder, *terrain, stats.lotFootprints, folder, looks.atNight, !highImposters.empty());
+            ts2::scene::addNeighborhoodPonds(builder, *terrain, stats.lotFootprints, hoodPackage.parent_path(), looks.atNight, !highImposters.empty());
         }
     }
     if (times != nullptr) {

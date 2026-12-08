@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace ts2::scene {
@@ -34,5 +35,10 @@ std::vector<float> terrainNormals(const nhood::Terrain& terrain, float tileSize)
 // `normals` (x, y, z per vertex) replaces terrainNormals when given.
 TerrainPaints paintTerrain(const nhood::Terrain& terrain, const nhood::PaintRules& rules, float tileSize,
                            std::span<const std::uint8_t> roads, std::span<const float> normals = {});
+
+// The texture name a lot over the corners x0..x1, y0..y1 (inclusive) takes, as the game names a
+// placed lot's: the lot paint (NeighborhoodTerrain.ini's lotPaintName) of the paint with the most
+// weight over those corners, the lowest paint id on a tie. Empty when none is painted there.
+std::string lotPaintUnder(const TerrainPaints& paints, const nhood::PaintRules& rules, std::int32_t x0, std::int32_t y0, std::int32_t x1, std::int32_t y1);
 
 } // namespace ts2::scene

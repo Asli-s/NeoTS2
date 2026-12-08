@@ -423,6 +423,10 @@ void GlRenderer::addMaterials(const scene::Scene& scene) {
     }
 }
 
+std::size_t GlRenderer::imagesUploaded() const {
+    return gpu_->textures.size();
+}
+
 void GlRenderer::addMeshes(const scene::Scene& scene) {
     if (scene.meshes.size() <= gpu_->meshes.size()) {
         return;

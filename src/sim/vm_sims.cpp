@@ -133,9 +133,6 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         return true;
     }
     if (call == kRemappedNeighborIdGenericCall) {
-        if (world().neighborRemapUnread()) {
-            throw Stop{Outcome::Unsupported, "Get Remapped Neighbor Id with unreadable remap tables", ""};
-        }
         // The id is sign-extended, so a negative one is never found.
         const auto id = static_cast<std::uint32_t>(static_cast<std::int32_t>(thread_.temps[0]));
         std::int16_t result = -1;

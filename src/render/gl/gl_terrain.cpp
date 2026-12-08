@@ -17,6 +17,23 @@ const void* offsetOf(std::size_t bytes) {
 
 constexpr unsigned kMaxPaintLayers = 8;  // four to an alpha map's and a cells' texture, two of each
 
+// Four paints' maps sharing a texture, one in each channel: the k-th four of `paints` maps, each
+// width by height.
+std::vector<std::uint8_t> packMaps(unsigned width, unsigned height, const std::uint8_t* maps, unsigned paints, unsigned k) {
+    const std::size_t texels = static_cast<std::size_t>(width) * height;
+    std::vector<std::uint8_t> out(texels * 4, 0);
+    for (unsigned c = 0; c < 4; ++c) {
+        const unsigned layer = k * 4 + c;
+        if (layer >= std::min(paints, kMaxPaintLayers)) {
+            break;
+        }
+        for (std::size_t i = 0; i < texels; ++i) {
+            out[i * 4 + c] = maps[layer * texels + i];
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 GLuint GlRenderer::uploadBuffer(GLenum target, const void* data, std::size_t bytes) {
@@ -73,24 +90,10 @@ void GlRenderer::uploadTerrain(SceneGpu& gpu, const scene::PaintedTerrain& t) {
         diag::warning("renderer: the terrain has more paints than OpenGL 2 draws; the rest are left out");
     }
     // Four paints' alpha maps share a texture, one in each channel. So do their cells' textures.
-    const auto pack = [&](unsigned width, unsigned height, const std::uint8_t* maps, unsigned k) {
-        const std::size_t texels = static_cast<std::size_t>(width) * height;
-        std::vector<std::uint8_t> out(texels * 4, 0);
-        for (unsigned c = 0; c < 4; ++c) {
-            const unsigned layer = k * 4 + c;
-            if (layer >= std::min(paints, kMaxPaintLayers)) {
-                break;
-            }
-            for (std::size_t i = 0; i < texels; ++i) {
-                out[i * 4 + c] = maps[layer * texels + i];
-            }
-        }
-        return out;
-    };
     for (unsigned k = 0; k < 2; ++k) {
-        const auto alphas = pack(t.alphaSize, t.alphaSize, t.alphas.data(), k);
+        const auto alphas = packMaps(t.alphaSize, t.alphaSize, t.alphas.data(), paints, k);
         gpu.terrainAlphas[k] = uploadRaw(t.alphaSize, t.alphaSize, alphas.data(), false);
-        const auto cells = pack(t.cellsX, t.cellsY, t.cellTextures.data(), k);
+        const auto cells = packMaps(t.cellsX, t.cellsY, t.cellTextures.data(), paints, k);
         gpu.terrainCells[k] = uploadRaw(t.cellsX, t.cellsY, cells.data(), true);
     }
     // The light map wraps: the game's lighting stage sets no addressing, leaving D3D's default. White (no change) when there is none.
@@ -134,6 +137,39 @@ void GlRenderer::uploadTerrain(SceneGpu& gpu, const scene::PaintedTerrain& t) {
         gpu.skyCube = uploadCube(t.sky, true);
         gpu.waterUniforms = {{t.reflectionTint[0], t.reflectionTint[1], t.reflectionTint[2], t.reflectionStrength}, {0, 0},
                              t.reflectionOffset, t.rippleScale, t.rippleSpeed, 0, {0, 0}};
+    }
+}
+
+void GlRenderer::setTerrainGround(const scene::PaintedTerrain& t) {
+    const auto paints = static_cast<unsigned>(t.paints());
+    if (!gpu_ || gpu_->terrainVertices == 0 || paints == 0 || static_cast<float>(paints) != gpu_->terrainUniforms.layers ||
+        static_cast<float>(t.alphaSize) != gpu_->terrainUniforms.alphaSize || t.heights.size() != static_cast<std::size_t>(t.columns) * t.rows ||
+        t.normals.size() != t.heights.size() * 3) {
+        return;
+    }
+    const IndexedMesh grid = terrainGrid(t);
+    releaseBuffer(gpu_->terrainVertices);
+    releaseBuffer(gpu_->terrainIndices);
+    gpu_->terrainVertices = uploadBuffer(GL_ARRAY_BUFFER, grid.vertices.data(), grid.vertices.size() * sizeof(float));
+    if (!grid.indices.empty()) {
+        gpu_->terrainIndices = uploadBuffer(GL_ELEMENT_ARRAY_BUFFER, grid.indices.data(), grid.indices.size() * sizeof(std::uint32_t));
+    }
+    gpu_->terrainIndexCount = static_cast<unsigned>(grid.indices.size());
+    for (unsigned k = 0; k < 2; ++k) {
+        const auto alphas = packMaps(t.alphaSize, t.alphaSize, t.alphas.data(), paints, k);
+        release(gpu_->terrainAlphas[k]);
+        gpu_->terrainAlphas[k] = uploadRaw(t.alphaSize, t.alphaSize, alphas.data(), false);
+    }
+    if (complete(t.lightMap)) {
+        setTerrainLightMap(t.lightMap);
+    }
+    if (gpu_->roadVertices != 0 && !t.roads.empty()) {
+        const RoadMesh roads = roadQuads(t);
+        releaseBuffer(gpu_->roadVertices);
+        releaseBuffer(gpu_->roadIndices);
+        gpu_->roadVertices = uploadBuffer(GL_ARRAY_BUFFER, roads.mesh.vertices.data(), roads.mesh.vertices.size() * sizeof(float));
+        gpu_->roadIndices = uploadBuffer(GL_ELEMENT_ARRAY_BUFFER, roads.mesh.indices.data(), roads.mesh.indices.size() * sizeof(std::uint32_t));
+        gpu_->roadRuns = roads.runs;
     }
 }
 

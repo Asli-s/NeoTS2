@@ -2,6 +2,7 @@
 
 #include "diag/log.hpp"
 #include "formats/saved_camera.hpp"
+#include "key_commands.hpp"
 #include "orbit.hpp"
 #include "render/irenderer.hpp"
 #include "scene/lot_light_maps.hpp"
@@ -15,6 +16,7 @@
 #include "scene/rig.hpp"
 #include "scene/scene.hpp"
 #include "scene/view.hpp"
+#include "ui/accelerators.hpp"
 
 #include "platform/platform.hpp"
 
@@ -51,9 +53,8 @@ inline void frameScene(const ts2::scene::Scene& scene, Orbit& orbit) {
     orbit.distance = std::max(10.0f, 1.2f * std::max(hi[0] - lo[0], hi[1] - lo[1]));
 }
 
-// Looking at a lot: which storey, how walls show, roofs on or off, and the keys that change them
-// (comma and period turn while held, Z/X and keypad +/- step the zoom, Page Up/Down change storey,
-// Home/End (or Tab) the next or previous wall mode, R roofs). 1/2/3 are the game's speed keys.
+// Looking at a lot: which storey, how walls show, roofs on or off, and the key commands that change
+// them.
 struct LotView {
     ts2::scene::View view;
     int ground = 0, top = 0;  // the lowest storey the view goes down to (the ground), and the highest
@@ -114,40 +115,37 @@ struct LotView {
         view.roofs = mode == 3;
     }
 
-    // Returns whether the key was one of the view's.
-    bool key(ts2::platform::Key key, Orbit& orbit) {
-        using ts2::platform::Key;
-        switch (key) {
-        case Key::Comma:
-        case Key::Period:
-            orbit.turnKey = key == Key::Comma ? -1 : 1;
+    // The camera's turn commands from the game's key tables.
+    static bool isTurn(std::uint32_t id) {
+        return id == app::command::kStartRotateLeft || id == app::command::kStartRotateRight;
+    }
+    static bool isTurnOrZoom(std::uint32_t id) {
+        return isTurn(id) || id == app::command::kZoomIn || id == app::command::kZoomOut;
+    }
+
+    // Does a key command from the game's key tables, if it is one of the view's: the camera's turn
+    // ("," and "."), zoom steps (Z, X and keypad + and -), the next floor (Page Up and Down) and the
+    // next wall mode (Home and End). Sims 1 Style turns the other way. Returns whether it was one.
+    bool command(const ts2::ui::Accelerators::Binding& binding, Orbit& orbit, bool sims1Turn) {
+        switch (binding.command) {
+        case app::command::kStartRotateLeft:
+        case app::command::kStartRotateRight:
+            orbit.turnKey = (binding.command == app::command::kStartRotateLeft ? -1 : 1) * (sims1Turn ? -1 : 1);
             return true;
-        case Key::Z:
-        case Key::X:
-        case Key::PadPlus:
-        case Key::PadMinus:
-            if (!((key == Key::Z || key == Key::X) ? orbit.levelKeys : orbit.lotKeys)) {
+        case app::command::kZoomIn:
+        case app::command::kZoomOut:
+            if (!orbit.levelKeys) {
                 return false;
             }
             // Each press, and each repeat while held, is one zoom level.
-            orbit.stepZoom(key == Key::Z || key == Key::PadPlus);
+            orbit.stepZoom(binding.command == app::command::kZoomIn);
             return true;
-        case Key::PageUp:
-            stepLevel(1, orbit);
+        case app::command::kNextFloor:
+            stepLevel(std::clamp(binding.param, -1, 1), orbit);
             return true;
-        case Key::PageDown:
-            stepLevel(-1, orbit);
-            return true;
-        case Key::Home:
-        case Key::Tab:
-            setWallMode((wallMode() + 3) % 4);
-            return true;
-        case Key::End:
-            setWallMode((wallMode() + 1) % 4);
-            return true;
-        case Key::R:
-            view.roofs = !view.roofs;
-            ts2::diag::step(view.roofs ? "view: roofs on" : "view: roofs off");
+        case app::command::kNextWallMode:
+            // Home (+1) goes to the wall mode before this one and End (-1) to the one after.
+            setWallMode(((wallMode() - std::clamp(binding.param, -1, 1)) % 4 + 4) % 4);
             return true;
         default:
             return false;

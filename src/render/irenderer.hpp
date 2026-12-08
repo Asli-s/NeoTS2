@@ -126,15 +126,21 @@ public:
     // Draws one frame. Returns false when the window can't be drawn to right now (minimized, or no
     // depth buffer).
     [[nodiscard]] virtual bool draw(const Camera& camera) = 0;
+    // Whether the graphics device stopped taking work: many submits in a row failed. Nothing more is
+    // drawn then, as each failed submit also leaks its command buffer.
+    [[nodiscard]] virtual bool deviceLost() const { return false; }
 
     // Draws one frame off-screen and saves it as a PNG.
     [[nodiscard]] virtual bool drawToFile(const Camera& camera, unsigned width, unsigned height, const std::filesystem::path& path) = 0;
     // Draws only the shown instances off-screen over a clear (transparent) background, without the
     // sky, ground, water or sprites, and returns the picture (rows from the top). Everything is lit
-    // by `lighting` (Sim portraits), or without it as the scene is (lot imposter pictures). Nullopt
-    // when it can't be drawn.
+    // by `lighting` (Sim portraits), or without it as the scene is (lot imposter pictures). With
+    // `gameAlpha`, blended surfaces blend alpha by the colour's factors as the game's catalog pictures
+    // do, so a see-through layer over an opaque one leaves the picture partly see-through, and soft
+    // edges are not premultiplied. Nullopt when it can't be drawn.
     [[nodiscard]] virtual std::optional<scene::Image> drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
-                                                                            std::optional<scene::ObjectLighting> lighting) = 0;
+                                                                            std::optional<scene::ObjectLighting> lighting,
+                                                                            bool gameAlpha = false) = 0;
     // A picture of a prepared scene: from where, how big, and which of its instances it shows. With
     // `pools`, the pool water it names lights the pools' floors and walls with its caustics whether or
     // not the picture shows it, and pool water shown is drawn over the mirror image of the sky and of
@@ -204,6 +210,9 @@ public:
     virtual void addMaterials(const scene::Scene& scene) = 0;
     // The same for its meshes (after their materials).
     virtual void addMeshes(const scene::Scene& scene) = 0;
+    // How many of the drawn scene's images are uploaded, the first ones in its order. Their pixels
+    // are not read again.
+    [[nodiscard]] virtual std::size_t imagesUploaded() const { return 0; }
     // Uploads the scene's meshes at these indexes again, in place of the uploaded ones. Buffers no
     // mesh draws from any more are freed.
     virtual void replaceMeshes(const scene::Scene& scene, const std::vector<std::size_t>& indexes) = 0;
@@ -266,6 +275,10 @@ public:
     // Uploads a new light map for the neighborhood's painted terrain and roads in place of the one
     // uploaded with it. Nothing happens without an uploaded terrain or with a broken image.
     virtual void setTerrainLightMap(const scene::Image& lightMap) = 0;
+    // Uploads the neighborhood terrain's heights, normals, paint maps, light map and road quads again
+    // after they changed, keeping its textures, paint layers and water. Nothing happens without an
+    // uploaded terrain or when the paint layers changed in number.
+    virtual void setTerrainGround(const scene::PaintedTerrain&) {}
     // Sets how bright the neighborhood's pool-style sea is now (see scene::PaintedTerrain::seaLight).
     // Renderers that don't draw that sea leave it.
     virtual void setSeaLight(float) {}

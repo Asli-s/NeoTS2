@@ -20,4 +20,9 @@ using RegistryPath = std::function<std::filesystem::path(const std::string& text
 // App Paths entry is marked installed.
 std::vector<RegisteredPack> readPackRecords(const RegistryText& text, const RegistryNumber& number, const RegistryPath& toPath);
 
+// The game's language record: DWORD "Language" in the "1.0" key under the "Game Registry" key of
+// the newest installed pack's App Paths entry (the base game's when no pack is installed). The
+// game reads its own program's entry, and NeoTS2 plays as the newest pack.
+std::optional<std::uint32_t> readLanguageRecord(const RegistryText& text, const RegistryNumber& number);
+
 } // namespace ts2::paths

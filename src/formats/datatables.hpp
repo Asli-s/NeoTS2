@@ -45,4 +45,8 @@ struct DataTables {
 
 DataTables parse(std::span<const std::uint8_t> data);
 
+// The record as the game writes it: version 1, then the tables and their pairs in the order given.
+// Throws std::runtime_error for tables nested deeper than the reader takes.
+std::vector<std::uint8_t> write(const DataTables& tables);
+
 } // namespace ts2::datatables

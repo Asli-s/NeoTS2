@@ -1,6 +1,7 @@
 #include "relationships_panel.hpp"
 
 #include "content/ui_meters.hpp"
+#include "ui/edge_upscale.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +19,7 @@ constexpr std::uint32_t kThumbnailScript = 0x49065005;
 constexpr std::uint32_t kCollapsed = 0x1000, kExpanded = 0x2000;
 constexpr std::uint32_t kCollapsedArea = 0x1006, kExpandedArea = 0x2006;
 constexpr std::uint32_t kPrevious[] = {0x1004, 0x2004}, kNext[] = {0x1005, 0x2005};
-constexpr std::uint32_t kExpand = 0x1009, kCollapse = 0x2009;
+constexpr std::uint32_t kExpand = 0x1009, kCollapse = 0x2009, kFamilyTree = 0x0BA1677F;
 constexpr std::uint32_t kMaximizedArt[] = {0x10A1, 0x10A3, 0x20A1, 0x20A3}, kMinimizedArt[] = {0x1001, 0x1003, 0x2001, 0x2003};
 constexpr std::size_t kCollapsedPage = 6, kExpandedPage = 12, kColumns = 6;
 constexpr int kThumbWidth = 62, kThumbHeight = 108;
@@ -55,6 +56,69 @@ bool listed(const RelationshipsPanel::Person& p, int filter) {
     case 4: return p.chemistry >= 5;
     default: return true;
     }
+}
+
+// The relationship popup (UI script 0x4906502B): the Sim's name, the selected Sim's feeling about it,
+// the kind of relationship and "Furious" beside it. Its texts are lines of Live text table 0x84, or
+// 0xE9 when a pet is either Sim, picked as the game picks them (line numbers from 1, 0 for none).
+constexpr std::uint32_t kPopupScript = 0x4906502B, kPopupName = 0xA1, kPopupDescription = 0xA2, kPopupType = 0xA3,
+                        kPopupFurious = 0xA4;
+constexpr std::uint32_t kLiveText = 0x7F96C284, kPeopleLines = 0x84, kPetLines = 0xE9;
+// The marker under the popup's pointer, collapsed and expanded.
+constexpr std::uint32_t kPopupMarker[] = {0x1007, 0x2007};
+
+struct PopupLines {
+    std::uint32_t description = 0, type = 0;
+};
+
+// Both Sims people: the first of these that holds.
+PopupLines peopleLines(const RelationshipsPanel::Person& p) {
+    if (flag(p, 3)) return {3, 0x19};    // married
+    if (flag(p, 2)) return {0xC, 0x18};  // engaged
+    if (flag(p, 6)) return {6, 0x1C};    // going steady
+    if (flag(p, 1)) return {4, 0x1A};    // love
+    if (flag(p, 0)) return {5, 0x1B};    // crush
+    if (p.family) return {0xD, 0x23};
+    if (p.coins) return {0x2A, 0x29};    // best friends forever
+    if (flag(p, 5)) return {7, 0x1D};    // best friend
+    if (flag(p, 4)) return {8, 0x1E};    // friend
+    if (flag(p, 7)) return {9, 0x1F};    // enemy
+    if (p.contact > kShownAbove) return {0xB, 0x25};
+    if (p.lifetime >= 5 || p.lifetime <= -5) return {0xA, 0x20};  // acquaintance
+    return {0xB, 0x21};                                            // just met
+}
+
+// A pet is the selected Sim or the other (species 1 and 2 dogs and cats, 3 the third kind).
+PopupLines petLines(const RelationshipsPanel::Person& p, std::int16_t selected) {
+    const std::int16_t other = p.species;
+    const bool enemy = flag(p, 7);
+    if (selected == 0) {
+        if (other >= 1 && other <= 2 && flag(p, 10)) return {0xE, 0xD};
+        if (other < 1 || other > 3) return {};
+        if (flag(p, 13)) return {0x16, 0x15};
+        if (flag(p, 12)) return {0x14, 0x13};
+        return enemy ? PopupLines{6, 5} : PopupLines{0x18, 0x17};
+    }
+    if (selected >= 1 && selected <= 2) {
+        if (other == 0) {
+            if (flag(p, 10)) return {0xC, 0xB};
+            if (flag(p, 9)) return {8, 7};
+            return enemy ? PopupLines{2, 1} : PopupLines{0x1A, 0x19};
+        }
+        if (other < 1 || other > 3) return {};
+        if (flag(p, 9)) return {0xA, 9};
+        return enemy ? PopupLines{4, 3} : PopupLines{0x1C, 0x1B};
+    }
+    if (selected == 3) {
+        if (other == 0) {
+            if (flag(p, 11)) return {0x10, 0xF};
+            return enemy ? PopupLines{2, 1} : PopupLines{0x1A, 0x19};
+        }
+        if (other < 1 || other > 3) return {};
+        if (flag(p, 11)) return {0x12, 0x11};
+        return enemy ? PopupLines{4, 3} : PopupLines{0x1C, 0x1B};
+    }
+    return {};
 }
 
 // The overlay frame for a value 0..1 (1 the first frame).
@@ -131,9 +195,22 @@ bool RelationshipsPanel::clicked(int window) {
         ++page_;
     } else if (id == kExpand || id == kCollapse) {
         expanded_ = id == kExpand;
+    } else if (id == kFamilyTree) {
+        familyTreeClicked_ = true;
+        return true;
     } else if (const auto* f = std::find(std::begin(kFilters), std::end(kFilters), id); f != std::end(kFilters)) {
+        clearSelection();
         filter_ = static_cast<int>(f - std::begin(kFilters)) + 1;
         page_ = 0;
+    } else if (id == kFrame) {
+        // A click on a thumbnail picks its Sim.
+        for (const auto& t : expanded_ ? expandedThumbs_ : collapsed_) {
+            if (t.shown && s.parent(window) == t.window) {
+                select(t.shown->neighbor);
+                return true;
+            }
+        }
+        handled = false;
     } else {
         handled = false;
     }
@@ -141,6 +218,143 @@ bool RelationshipsPanel::clicked(int window) {
         layout();
     }
     return handled;
+}
+
+int RelationshipsPanel::tileArea() const {
+    return screen_->find(screen_->find(content_, expanded_ ? kExpanded : kCollapsed), expanded_ ? kExpandedArea : kCollapsedArea);
+}
+
+void RelationshipsPanel::select(std::int16_t neighbor) {
+    const auto it = std::find_if(listed_.begin(), listed_.end(), [&](const Person& p) { return p.neighbor == neighbor; });
+    if (it == listed_.end()) {
+        clearSelection();
+        return;
+    }
+    selected_ = neighbor;
+    auto& s = *screen_;
+    for (auto* thumbs : {&collapsed_, &expandedThumbs_}) {
+        for (const auto& t : *thumbs) {
+            s.setChecked(s.find(t.window, kFrame), t.shown && t.shown->neighbor == selected_);
+        }
+    }
+    if (popup_ < 0) {
+        // A window of its own over the whole screen, so the panel's area doesn't cut it off.
+        popup_ = s.load(kScripts, kPopupScript, 0, 0);
+        if (popup_ < 0) {
+            return;
+        }
+        popupFade_.attach(s, popup_);
+        s.setPassive(popup_);
+        popupLeastHeight_ = s.height(popup_);
+        popupMeasures_ = measurePopup(s, popup_, kPopupType);
+        s.setWrapped(s.find(popup_, kPopupDescription), true);
+    }
+    fillPopup(*it);
+    popupFade_.show(true);
+    s.raise(popup_);
+}
+
+void RelationshipsPanel::clearSelection() {
+    selected_ = 0;
+    if (screen_ == nullptr) {
+        return;
+    }
+    popupFade_.show(false);
+    for (auto* thumbs : {&collapsed_, &expandedThumbs_}) {
+        for (const auto& t : *thumbs) {
+            screen_->setChecked(screen_->find(t.window, kFrame), false);
+        }
+    }
+}
+
+// The description takes its text's height. The kind of relationship stands under it with "Furious"
+// on the same line at its right, shown only while the selected Sim is furious, and the popup keeps
+// the room under each it had before, never shorter than the script.
+void RelationshipsPanel::fillPopup(const Person& p) {
+    auto& s = *screen_;
+    auto part = [&](std::uint32_t id) { return s.find(popup_, id); };
+    auto bottomOf = [&](int w) { return s.y(w) + s.height(w); };
+    const bool pets = species_ != 0 || p.species != 0;
+    const PopupLines lines = pets ? petLines(p, species_) : peopleLines(p);
+    auto line = [&](std::uint32_t n) { return n != 0 ? s.data().text(kLiveText, (pets ? kPetLines : kPeopleLines) << 16 | n) : std::string{}; };
+
+    s.setText(part(kPopupName), p.name);
+    const int description = part(kPopupDescription);
+    s.setText(description, line(lines.description));
+    s.fitHeightToText(description);
+    const int textBottom = bottomOf(description);
+    const int rootHeight = s.height(popup_);
+    int height = 0;
+    if (const int type = part(kPopupType); type >= 0) {
+        const int room = rootHeight - bottomOf(type);
+        s.move(type, s.x(type), textBottom);
+        s.setText(type, line(lines.type));
+        s.fitHeightToText(type);
+        height = bottomOf(type) + room;
+    }
+    if (const int furious = part(kPopupFurious); furious >= 0) {
+        s.setVisible(furious, p.enemy > kShownAbove);
+        const int room = rootHeight - bottomOf(furious);
+        const int right = s.x(furious) + s.width(furious), keptHeight = s.height(furious);
+        s.fitToText(furious);
+        s.resize(furious, s.width(furious), keptHeight);
+        s.move(furious, right - s.width(furious), textBottom);
+        height = std::max(height, bottomOf(furious) + room);
+    }
+    height = std::max(height, popupLeastHeight_);
+
+    // Centred over the thumbnails, its pointer on the marker.
+    const int half = s.find(content_, expanded_ ? kExpanded : kCollapsed);
+    const int area = tileArea(), marker = s.find(half, kPopupMarker[expanded_ ? 1 : 0]);
+    if (area < 0 || marker < 0) {
+        return;
+    }
+    auto screenAt = [&](int window) {
+        std::array<int, 2> at{0, 0};
+        for (int w = window; w >= 0; w = s.parent(w)) {
+            at[0] += s.x(w);
+            at[1] += s.y(w);
+        }
+        return at;
+    };
+    const auto areaAt = screenAt(area), markerAt = screenAt(marker);
+    placePopup(s, popup_, popupMeasures_, height, popupMeasures_.pointerHeight, areaAt[0], markerAt[1] + s.height(marker), s.width(area));
+}
+
+std::optional<std::array<int, 2>> RelationshipsPanel::shownTileArea() const {
+    const auto& s = *screen_;
+    const int area = tileArea();
+    if (area < 0) {
+        return std::nullopt;
+    }
+    std::array<int, 2> at{};
+    for (int w = area; w >= 0; w = s.parent(w)) {
+        if (!s.visible(w)) {
+            return std::nullopt;
+        }
+        at[0] += s.x(w);
+        at[1] += s.y(w);
+    }
+    return at;
+}
+
+// The popup hides when the panel hides or the mouse leaves the thumbnails. The pick stays.
+void RelationshipsPanel::mouseAt(int x, int y) {
+    if (screen_ == nullptr || !popupFade_.shown()) {
+        return;
+    }
+    const auto at = shownTileArea();
+    const int area = tileArea();
+    if (!at || x < (*at)[0] || y < (*at)[1] || x >= (*at)[0] + screen_->width(area) || y >= (*at)[1] + screen_->height(area)) {
+        popupFade_.show(false);
+    }
+}
+
+void RelationshipsPanel::tick() {
+    if (screen_ != nullptr && popupFade_.shown() && !shownTileArea()) {
+        popupFade_.show(false);
+    }
+    popupFade_.tick();
 }
 
 void RelationshipsPanel::setMaximized(bool maximized) {
@@ -172,6 +386,7 @@ void RelationshipsPanel::show(std::vector<Person> people, std::int16_t species) 
     if (people.size() != listed_.size()) {
         page_ = 0;
     }
+    const bool changed = people != listed_;
     listed_ = std::move(people);
     // A pet's list has the chemistry filter greyed out, as in the game.
     if (species != species_) {
@@ -181,6 +396,10 @@ void RelationshipsPanel::show(std::vector<Person> people, std::int16_t species) 
     }
     species_ = species;
     layout();
+    // A new list fills the popup again for the picked Sim, or hides it when that Sim has gone.
+    if (changed && selected_ != 0 && popupFade_.shown()) {
+        select(selected_);
+    }
 }
 
 void RelationshipsPanel::layout() {
@@ -235,10 +454,10 @@ void RelationshipsPanel::showThumbnail(Thumbnail& t, const Person& p, std::int16
     if (p.picture) {
         // Scaled to the window's picture and cut to its shape, as the game shows it.
         const auto& shape = portraitShape_;
-        s.setImage(window(kPortrait), shape.width > 0 ? ts2::content::masked(ts2::content::scaled(*p.picture, shape.width, shape.height), shape)
+        s.setImage(window(kPortrait), shape.width > 0 ? ts2::ui::cutToShape(*p.picture, shape, s.uiSize())
                                                       : *p.picture);
     }
-    s.setChecked(window(kFrame), false);
+    s.setChecked(window(kFrame), p.neighbor == selected_);
     s.setTip(window(kFrame), p.name);
 
     // A Sim's thumbnail shows the people icons. A pet's (or a pet's own list) shows the pet icons.

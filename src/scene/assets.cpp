@@ -162,13 +162,32 @@ std::optional<std::vector<std::uint8_t>> Assets::byName(std::uint32_t type, cons
         // so it means nothing later. Inside a character file it names the file's own resources, and
         // for an NPC kept in the object packages its object's group (Rod Humble's face mesh).
         const bool sessionGroup = (*group >> 24) == 0x6F && localGroup_;
-        return byKey({type, sessionGroup ? *localGroup_ : *group, key.instance, key.instanceHigh});
+        auto found = byKey({type, sessionGroup ? *localGroup_ : *group, key.instance, key.instanceHigh});
+        // A Sim copied from a template names the group of the Maxis file it was made in (a college
+        // Sim's face is "#0x7f3c3025!age7_0", the group of N005_User00000), which no file has. The
+        // game still draws its face, so a group that holds nothing falls back to the file's own.
+        if (!found && !sessionGroup && localGroup_ && !characterGroup_) {
+            found = byKey({type, *localGroup_, key.instance, key.instanceHigh});
+        }
+        return found;
     }
     const auto key = hash::scenegraphKey(name);
     if (auto found = byKey({type, sg::kScenegraphGroup, key.instance, key.instanceHigh}); found || !localGroup_) {
         return found;
     }
     return byKey({type, *localGroup_, key.instance, key.instanceHigh});
+}
+
+std::optional<std::vector<std::uint8_t>> Assets::textureByName(const std::string& name) {
+    if (auto found = byName(kTxtr, name + "_txtr")) {
+        return found;
+    }
+    // Only a name with its group written in ("#0x...!" or "##0x...!") is looked up again.
+    const std::size_t bang = name.find('!');
+    if (!(name.starts_with("#0x") || name.starts_with("##0x")) || bang == std::string::npos) {
+        return std::nullopt;
+    }
+    return byName(kTxtr, name.substr(bang + 1) + "_txtr");
 }
 
 void Assets::useCharacterFile(const fs::path& file) {
@@ -286,7 +305,7 @@ class TextureLevels {
 public:
     static std::optional<TextureLevels> read(Assets& assets, const std::string& name) {
         try {
-            const auto data = assets.byName(kTxtr, name + "_txtr");
+            const auto data = assets.textureByName(name);
             if (!data) {
                 assets.warnings.push_back("texture " + name + " not found");
                 return std::nullopt;
@@ -333,8 +352,10 @@ public:
         return level == 0 ? std::move(firstBytes_) : bytes(first_ + level);
     }
 
-    // Every level of a DXT texture as stored, from the largest down to 1 x 1, each cut to its exact size.
-    // Empty for other formats, or when a level is missing or short (broken custom content).
+    // Every level of a DXT texture, from the largest down to 1 x 1, each cut to its exact size. When
+    // the file's levels stop early, only the largest, as the game keeps only that one and makes the
+    // rest itself (scene::makeBlockLevels). Empty for other formats, or when a stored level is
+    // missing or short (broken custom content).
     std::vector<std::vector<std::uint8_t>> blockLevels() {
         const std::uint32_t format = image_.format;
         if (format != 4 && format != 5 && format != 8) {
@@ -354,7 +375,8 @@ public:
                 return out;
             }
         }
-        return {};
+        out.resize(1);
+        return out;
     }
 
 private:
@@ -555,7 +577,7 @@ Image triangleShrink(const Image& image, std::uint32_t width, std::uint32_t heig
     return out;
 }
 
-std::optional<Image> Assets::texture(const std::string& name, std::uint32_t width, std::uint32_t height) {
+std::optional<StoredLevel> Assets::layerAsStored(const std::string& name, std::uint32_t width, std::uint32_t height) {
     auto t = TextureLevels::read(*this, name);
     if (!t) {
         return std::nullopt;
@@ -570,25 +592,53 @@ std::optional<Image> Assets::texture(const std::string& name, std::uint32_t widt
     }
     const std::uint32_t fromWidth = t->width(*level), fromHeight = t->height(*level);
     const std::uint32_t format = t->format();
-    if ((fromWidth == width && fromHeight == height) || !texfloat::readsFormat(format)) {
-        auto image = t->decode(*level);
-        if (image && (image->width != width || image->height != height)) {
-            image = triangleShrink(*image, width, height);
+    if (fromWidth == width && fromHeight == height) {
+        auto bytes = t->levelBytes(*level);
+        if (bytes.empty()) {
+            return std::nullopt;
         }
-        return image;
+        return StoredLevel{width, height, format, std::move(bytes)};
+    }
+    if (!texfloat::readsFormat(format)) {
+        return std::nullopt;
     }
     // The game reads the layer in floats, shrinks it and stores it again in its own format.
     const auto shrunk = triangleShrink(texfloat::readImage(t->levelBytes(*level), fromWidth, fromHeight, format),
                                        fromWidth, fromHeight, width, height);
-    if (shrunk.empty()) {
+    auto bytes = shrunk.empty() ? std::vector<std::uint8_t>{} : texfloat::writeImage(shrunk, width, height, format);
+    if (bytes.empty()) {
         return std::nullopt;
     }
-    try {
-        return Image{width, height, sg::decodeRgba(texfloat::writeImage(shrunk, width, height, format), width, height, format)};
-    } catch (const std::exception& ex) {
-        warnings.push_back("texture " + name + ": " + ex.what());
+    return StoredLevel{width, height, format, std::move(bytes)};
+}
+
+std::optional<Image> Assets::texture(const std::string& name, std::uint32_t width, std::uint32_t height) {
+    if (auto stored = layerAsStored(name, width, height)) {
+        try {
+            return Image{width, height, sg::decodeRgba(stored->bytes, width, height, stored->format)};
+        } catch (const std::exception& ex) {
+            warnings.push_back("texture " + name + ": " + ex.what());
+            return std::nullopt;
+        }
+    }
+    // A larger level of a format texfloat doesn't read is shrunk in 8 bits.
+    auto t = TextureLevels::read(*this, name);
+    if (!t) {
         return std::nullopt;
     }
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> levels;
+    for (std::size_t level = 0; level < t->count(); ++level) {
+        levels.emplace_back(t->width(level), t->height(level));
+    }
+    const auto level = compositeLayerLevel(levels, width, height);
+    if (!level || texfloat::readsFormat(t->format())) {
+        return std::nullopt;
+    }
+    auto image = t->decode(*level);
+    if (image && (image->width != width || image->height != height)) {
+        image = triangleShrink(*image, width, height);
+    }
+    return image;
 }
 
 std::optional<Image> Assets::normalMap(const std::string& name) {
@@ -630,7 +680,7 @@ std::optional<Image> Assets::normalMap(const std::string& name) {
 std::vector<Image> Assets::textureFaces(const std::string& name) {
     std::vector<Image> out;
     try {
-        const auto data = byName(kTxtr, name + "_txtr");
+        const auto data = textureByName(name);
         if (!data) {
             warnings.push_back("texture " + name + " not found");
             return out;
@@ -778,18 +828,31 @@ std::optional<std::uint32_t> Assets::objectGroup(std::uint32_t guid) {
     return type == objectTypes_.end() ? std::nullopt : std::optional<std::uint32_t>(type->second.group);
 }
 
+namespace {
+
+bool isGuidName(const std::string& name) {
+    return !name.empty() && name.size() <= 8 && name.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
+}
+
+} // namespace
+
 std::string Assets::patternMaterial(const std::string& name, bool wall) const {
     const auto& scripted = wall ? scripts_.wallPatterns : scripts_.floorPatterns;
     if (const auto it = scripted.find(lower(name)); it != scripted.end()) {
         return it->second;
     }
-    if (!name.empty() && name.size() <= 8 && name.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) {
+    if (isGuidName(name)) {
         if (const auto it = patternsByGuid_.find(*number(name, 16));
             it != patternsByGuid_.end()) {
             return it->second;
         }
     }
     return (wall ? "wall_" : "floor_") + name;
+}
+
+bool Assets::knowsPattern(const std::string& name, bool wall) const {
+    const auto& scripted = wall ? scripts_.wallPatterns : scripts_.floorPatterns;
+    return scripted.contains(lower(name)) || (isGuidName(name) && patternsByGuid_.contains(*number(name, 16)));
 }
 
 std::optional<Image> Assets::patternTexture(const std::string& name, bool wall) {

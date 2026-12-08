@@ -7,6 +7,7 @@
 
 #include <array>
 #include <map>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -120,6 +121,9 @@ struct Material {
     // Blended, writing depth a little nearer than it lies, so it shows over the ground or floor it is
     // laid on (the game's depthOffset). Used with AlphaMode::Blend.
     bool overSurface = false;
+    // Blended without testing or writing depth, so it shows over everything drawn before it, as the
+    // lot placement arrow does. Used with AlphaMode::Blend.
+    bool depthTestOff = false;
     // Takes the colour and alpha of the particle drawing it, as the game's particle model material
     // does (a neighborhood plumbob). Other materials keep their own when an effect draws them.
     bool takesParticleColour = false;
@@ -130,6 +134,11 @@ struct Material {
     int tiles = 0;
     float tileSpeed = 0;
     bool unlit = false;  // shown as its color and texture, without light
+    // A neighborhood building's material (NeighborhoodBuildingMaterial) shows only by day or only at
+    // night, by its showOnDay, and at night as its bare texture without light.
+    enum class Shown { Always, ByDay, AtNight };
+    Shown shown = Shown::Always;
+    bool bareAtNight = false;
     // Unlit and textured, without texture animation or glow: times its light set's texture light
     // (ObjectLighting::textureLight), as the game's standard material draws it.
     bool takesTextureLight = false;
@@ -407,9 +416,9 @@ struct Instance {
     std::uint8_t shadowFacing = 0;
 };
 
-// A wall as views need it: where it runs, whether there is a room (not outdoors) on each side
-// (the left side faces (dy, -dx)), whether it is ever cut down, and whether it is an attic wall
-// (closing a roof's gable end).
+// A wall as views need it: where it runs, whether it is indoors on each side by the game's room
+// layer 0 (the left side faces (dy, -dx)), whether it is ever cut down, and whether it is an attic
+// wall (closing a roof's gable end).
 struct WallInfo {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     int level = 0;
@@ -454,6 +463,7 @@ struct PaintedTerrain {
     std::vector<float> normals;          // x, y, z per vertex
     std::uint32_t alphaSize = 0;         // alpha maps are alphaSize square, a byte per texel
     std::vector<std::uint8_t> alphas;    // one map per paint, in paint order
+    std::vector<std::uint8_t> paintIds;  // the paint each alpha map is for (NeighborhoodTerrain.ini's id)
     SharedImages textures;               // every paint's every variant, all the same size
     float textureRepeat = 13;            // tiles a paint texture covers
     std::uint32_t cellTiles = 13, cellsX = 0, cellsY = 0;  // the variant grid
@@ -587,6 +597,7 @@ struct Actor {
         // In place of `animation`: the pose the actor was in as the clip started, held still. A Sim
         // has one at most.
         bool frozen = false;
+        bool keptOnly = false;  // see LayeredClip::keptOnly
     };
     std::vector<Clip> clips;
     std::string basePose;  // the pose it starts in, under its first clips (see standingPose), empty for none
@@ -683,6 +694,8 @@ struct ObjectLighting {
     std::array<float, 3> textureLight{1, 1, 1};
     // When set, the flat colour mirror glass shows in place of its own (object catalog pictures).
     std::optional<std::array<float, 3>> glassColor;
+    // Lit by the neighborhood's night lighting state, which picks the materials shown at night.
+    bool night = false;
     bool operator==(const ObjectLighting&) const = default;
 };
 
@@ -813,5 +826,20 @@ struct Scene {
     // A lot's lit ground for bounce light (not in the original game), none when it is off.
     std::shared_ptr<const LitGround> litGround;
 };
+
+// Whether the GPU draws an image from its DXT levels: whole blocks and every level down to 1 x 1.
+[[nodiscard]] bool drawnFromBlocks(const Image& image);
+
+// Makes the smaller DXT levels of the images whose file stores fewer than all of them (only the
+// largest is kept then), as the game makes them, on several threads. An image whose levels can't be
+// made keeps its largest level only and is drawn from its pixels.
+void makeBlockLevels(Scene& scene);
+// The same for one image, on the calling thread.
+void makeBlockLevels(Image& image);
+
+// Frees the decoded pixels of the images from `first` up to `end` that the GPU draws from their
+// DXT levels. Call it only once they are uploaded. The levels stay, for the bounce light. Returns
+// the bytes freed.
+std::size_t dropPixelsDrawnFromBlocks(Scene& scene, std::size_t first = 0, std::size_t end = static_cast<std::size_t>(-1));
 
 } // namespace ts2::scene

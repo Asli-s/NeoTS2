@@ -16,7 +16,7 @@
 namespace app {
 
 // The lots households live on (the neighborhood's families with a lot and members, not the game's
-// own families from id 0x7FE0 up).
+// own families from id 32000 up).
 std::vector<std::uint32_t> livedInLots(const std::filesystem::path& folder);
 
 // How many neighborhood tiles the ground around a lot reaches in lot view: the newest product's
@@ -42,15 +42,15 @@ struct NeighborhoodTimes {
 // always sets. Snow and weather bits stay clear.
 std::uint32_t neighborhoodEffectState(bool night);
 
-// A neighborhood's id from its identity record, none when it can't be read.
-std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& folder);
+// A neighborhood's id from the identity record in its own package, none when it can't be read.
+std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& hoodPackage);
 
-// Adds a neighborhood (its folder in the user's Neighborhoods) to the scene with the install's paint
+// Adds a neighborhood (its own package, see scene::addNeighborhood) to the scene with the install's paint
 // rules, lighting, road materials, imposter lift and object catalog, and its decorations' ground decals.
 // `variantSeed` fixes the ground's texture variants and decal picks. It is lit by day or night as saved,
 // and `times` gets both looks. Imposters take the High pictures kept in `highImposters` when given.
 ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& builder, const std::filesystem::path& install,
-                                                     const std::filesystem::path& folder, ts2::content::EffectsFiles& effects,
+                                                     const std::filesystem::path& hoodPackage, ts2::content::EffectsFiles& effects,
                                                      std::optional<std::uint32_t> variantSeed = std::nullopt,
                                                      NeighborhoodTimes* times = nullptr, const std::filesystem::path& highImposters = {});
 
@@ -58,11 +58,15 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
 // at night, from how the light map lights flat ground (see scene::PaintedTerrain::seaLight).
 float seaLight(const NeighborhoodTimes& times);
 
-// Adds to `plumbobs` the effect the game shows over each lot a household lives on: the green
-// plumbob (fxNeighborhoodPlumbob), or EP3_NhoodPlumbobNoGlow while the household is away. An
+// Adds to `plumbobs` the effects the game shows over lots: over a lot a household lives on, the
+// green plumbob (fxNeighborhoodPlumbob), or EP3_NhoodPlumbobNoGlow while the household is away. An
 // apartment building shows EP8_NhoodApartment while a family is at home in it, else
-// EP8_NhoodApartmentNoGlow. Lots without an imposter get none.
+// EP8_NhoodApartmentNoGlow. Each lot with an imposter gets both effects of its kind, and
+// showPlumbobs picks the one shown. Lots without an imposter get none.
 void addPlumbobs(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects, const std::filesystem::path& folder,
                  const ts2::scene::NeighborhoodSceneStats& stats, ts2::scene::NeighborhoodPlumbobs& plumbobs);
+// Shows the effect each lot's households call for now, read from the neighborhood's families, and
+// hides the rest.
+void showPlumbobs(const std::filesystem::path& folder, const ts2::scene::NeighborhoodSceneStats& stats, ts2::scene::NeighborhoodPlumbobs& plumbobs);
 
 } // namespace app

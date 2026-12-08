@@ -239,14 +239,21 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
 
     // These searches walk the game's object list, where a multi-tile object's parts stand before
     // its lead. So a loop that goes on from a part's lead, like "College - Dorm Room - Is Sim X's?",
-    // ends. The person, species and object type searches keep their own lists, whose order is not
-    // known yet.
+    // ends. The person and species searches walk the game's list of Sims instead, so going on from
+    // an object that isn't a Sim, as "CT - Idle Greet" does, finds nothing. The object type searches
+    // keep their own lists, whose order is not known yet.
     const bool walksObjectList = searchType == kSearchObject || searchType == kSearchNonPerson ||
                                  searchType == kSearchCategoryInParam0 || searchType == kSearchCategoryInTemp0 ||
                                  searchType == kSearchObjectInRoomInTemp0 || searchType == kSearchHauntable;
+    const bool walksPersonList = searchType == kSearchPerson || searchType == kSearchAnySpecies ||
+                                 searchType == kSearchNonHuman || searchType == kSearchSpecies1Or2 ||
+                                 searchType == kSearchSpecies1 || searchType == kSearchSpecies2 ||
+                                 searchType == kSearchSpecies3;
     const auto accepted = [&](const SimObject& s) { return matches(s) && passesFilters(s); };
     const std::int16_t from = read(targetOwner, targetData, f);
-    SimObject* next = walksObjectList ? world().nextInList(from, accepted) : world().nextAfter(from, accepted);
+    SimObject* next = walksObjectList ? world().nextInList(from, accepted)
+                      : walksPersonList ? world().nextPerson(from, accepted)
+                                        : world().nextAfter(from, accepted);
     if (next == nullptr) {
         write(targetOwner, targetData, f, 0);
         return false;

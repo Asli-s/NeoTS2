@@ -1232,6 +1232,7 @@ void slotGoalsMeasureFromTheContainersSlot() {
     sitter.x = sofa.x;
     sitter.y = sofa.y;
     sitter.data[2] = sofa.id;
+    sitter.data[3] = 0;  // its first slot
     const auto base = ts2::sim::slotGoalBase(world, code, sitter);
     CHECK(base.x == 6 * 65536 + 32768 && base.y == 5 * 65536 + 32768 && base.id == sitter.id);
     sitter.data[2] = 0;

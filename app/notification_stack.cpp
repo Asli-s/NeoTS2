@@ -3,6 +3,7 @@
 #include "content/ui_meters.hpp"
 #include "content/ui_queue.hpp"
 #include "diag/log.hpp"
+#include "ui/edge_upscale.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -86,8 +87,8 @@ void NotificationStack::fill(ts2::ui::Screen& screen, Bubble& b, const ts2::sim:
     const bool withShadow = hasPicture && simLayout && n.neighbor != 0;
     if (hasPicture) {
         const int thumb = screen.find(holder, kThumb);
-        screen.setImage(thumb, (simLayout || extraIsOther) && n.neighbor != 0 ? ts2::content::scaled(*pixels, static_cast<std::uint32_t>(screen.width(thumb)),
-                                                                                     static_cast<std::uint32_t>(screen.height(thumb)))
+        screen.setImage(thumb, (simLayout || extraIsOther) && n.neighbor != 0 ? ts2::ui::fitForWindow(*pixels, static_cast<std::uint32_t>(screen.width(thumb)),
+                                                                                      static_cast<std::uint32_t>(screen.height(thumb)), screen.uiSize())
                                                             : *pixels);
         screen.setTip(picture, n.neighbor != 0 ? look.neighborName(n.neighbor) : look.objectName(n.objectType));
     }
@@ -95,7 +96,8 @@ void NotificationStack::fill(ts2::ui::Screen& screen, Bubble& b, const ts2::sim:
         const auto lines = screen.childTexts(screen.find(holder, kPictureConstants));
         const int dx = ts2::content::uiConstant(lines, "kShadowOffsetX").value_or(5), dy = ts2::content::uiConstant(lines, "kShadowOffsetY").value_or(5);
         const auto moved = ts2::content::placed(ts2::content::portraitSilhouette(*pixels), pixels->width, pixels->height, dx, dy);
-        screen.setImage(shadow, ts2::content::scaled(moved, static_cast<std::uint32_t>(screen.width(shadow)), static_cast<std::uint32_t>(screen.height(shadow))));
+        screen.setImage(shadow, ts2::ui::fitForWindow(moved, static_cast<std::uint32_t>(screen.width(shadow)), static_cast<std::uint32_t>(screen.height(shadow)),
+                                                      screen.uiSize()));
     }
     screen.setVisible(shadow, withShadow);
     screen.setVisible(picture, hasPicture);

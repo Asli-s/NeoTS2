@@ -54,9 +54,15 @@ struct LoadedSimulation {
 };
 
 // A lot's simulation. Its sim is null (saying why) when it can't be built.
+// A move-in is a family from the family bin and what it pays for the lot (see LotSimulation::moveIn).
+struct MoveIn {
+    std::uint32_t family = 0;
+    std::int32_t cost = 0;
+};
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                                 std::optional<std::uint32_t> seed = std::nullopt,
-                                std::optional<std::int16_t> lastNeighborhood = std::nullopt);
+                                std::optional<std::int16_t> lastNeighborhood = std::nullopt,
+                                std::optional<MoveIn> moveIn = std::nullopt);
 
 // A lot's Sims driven by their own scripts: the lot's simulation, run in step with real time, and
 // each Sim's actor playing the animation its scripts started last (its idle loop until then).
@@ -85,8 +91,9 @@ public:
     // The speed clock's time in ms, which runs at the game speed and stops while paused.
     std::int64_t speedClockMs() const { return pacer_.clock().timeMs(); }
 
-    // The Sim clock as the live panel shows it, and the household's funds.
-    std::string clockText() { return ts2::sim::clockText(sim_->globals()); }
+    // The Sim clock as the live panel shows it, with the days' short names (Monday first), and the
+    // household's funds.
+    std::string clockText(std::span<const std::string> days) { return ts2::sim::clockText(sim_->globals(), days); }
     std::int32_t funds() { return ts2::sim::funds(sim_->globals()); }
     // The selected Sim's Aspiration person data (0 when no Sim is selected).
     std::int16_t aspiration();
@@ -109,6 +116,10 @@ public:
     // The portrait of an NPC without a character file (Rod Humble, the Grim Reaper): the picture for
     // its life stage in its object type's group, read once. Nullopt when there is none.
     [[nodiscard]] std::optional<ts2::tga::Pixels> npcPortrait(std::int16_t neighbor);
+    // The portrait of a Sim known only by its character file's object, such as a family's
+    // ancestor in a premade neighborhood's story: the one life stage portrait its file holds.
+    // Nothing when it has none, or more than one (which the game shows then is not known yet).
+    [[nodiscard]] std::optional<ts2::tga::Pixels> characterObjectPortrait(std::uint32_t guid);
     // A Sim that got its new age's body since last asked, to draw its portrait again, as the game
     // keeps a portrait for each life stage. Nullopt when there is none.
     std::optional<std::int16_t> takeAgedSim();
@@ -146,6 +157,9 @@ public:
         std::int16_t title = 0;
     };
     SimName simName(std::int16_t sim);
+    // A Sim's bio: as edited in Simology while playing, else its character file's (its catalog
+    // strings' second entry). Empty for none.
+    std::string bio(std::int16_t sim);
     // Changes whenever a first name is given while playing (see World::namesVersion).
     std::uint32_t namesVersion() const { return sim_->world().namesVersion(); }
     // An object's catalog name (its catalog strings' first line). Empty when unknown.
@@ -194,8 +208,54 @@ public:
     std::optional<std::int16_t> inventoryValue(std::int16_t sim, std::uint32_t guid);
     // All values of the token of `guid` in a Sim's own inventory. Empty when it has none.
     std::vector<std::int16_t> inventoryValues(std::int16_t sim, std::uint32_t guid);
+    // Whether the Sim's own inventory holds a token of `guid`, found as Manage Inventory finds one
+    // with no flags asked: not marked 0x04 and of category 0.
+    bool hasInventoryToken(std::int16_t sim, std::uint32_t guid);
+    // The values of every token of `guid` in a Sim's own inventory, in inventory order.
+    std::vector<std::vector<std::int16_t>> inventoryTokenValues(std::int16_t sim, std::uint32_t guid);
+    // A Sim's family friends as the job panel counts them: its family's, or its own mutual friends
+    // without a family.
+    std::int16_t familyFriends(std::int16_t sim);
+    // A Sim's mutual friends (neighbor data field 5).
+    std::int16_t mutualFriends(std::int16_t sim) { return sim_->world().mutualFriends(neighborId(sim)); }
+    // The inventory panel's click on an object type of a Sim's own inventory: the object made from
+    // the last shown token of `guid`, out of the world, for the hand. Its archive's objects when the
+    // token names one, else a new object of the type. A token made into an object before, since the
+    // panel last tidied up, gives that object again. None when nothing could be made.
+    std::optional<std::uint32_t> inventoryTake(std::int16_t sim, std::uint32_t guid);
+    // The hand put down an object inventoryTake() made: its token is marked for deletion (flag 4).
+    // Returns whether it was such an object.
+    bool inventoryPlaced(std::uint32_t object);
+    // Undo took such an object back: its token is shown again (flag 4 cleared, flag 1 set).
+    void inventoryUnplaced(std::uint32_t object);
+    // Whether a Sim may put `object` into its own inventory, with what its slots hold: none is a Sim,
+    // and each passes its own "CT - Can Be Put In Personal Inventory" when it has one, then the global
+    // "CT - Can Be Put In Personal Inventory Global Check", given the Sim's neighbor id.
+    bool inventoryAccepts(std::int16_t sim, std::uint32_t object);
+    // Puts `object`, which the hand let go of out of the world, into a Sim's own inventory. One made
+    // from a token since the panel last tidied up gets that token back. Otherwise it gets a new
+    // token (flag 1) naming a new archive of the Sim's character file, and it and what its slots hold
+    // are kept aside until a save writes the archive. Returns whether it went in.
+    bool inventoryPutIn(std::int16_t sim, std::uint32_t object);
+    // An aspiration reward (OBJD field 0x28 bit 0x400) put down from the inventory panel costs the
+    // Sim its value in reward points: person data 0xA1 drops by the value in tens, rounded down, and
+    // stays within 0 to 32767. The value is the object's worth as a sale counts it. With `refund`, as
+    // undo takes the reward back, the points are given back the same way. Returns whether `object` was
+    // such a reward.
+    bool spendRewardPoints(std::int16_t sim, std::uint32_t object, bool refund = false);
+    // What an object sells for, as the game reckons it for selling and for reward points. None for
+    // an object not on the lot.
+    std::optional<int> saleValue(std::uint32_t object);
+    // Whether an object is an aspiration reward (OBJD field 0x28 bit 0x400).
+    bool isAspirationReward(std::uint32_t object);
+    // The inventory panel tidies up as its list closes: tokens marked for deletion leave the
+    // inventories, and objects made from tokens that aren't in the world are deleted.
+    void inventoryCommit();
     // Whether a Sim's own inventory has a counted token of `guid` (a career reward it has earned).
     bool hasCountedToken(std::int16_t sim, std::uint32_t guid);
+    // A career reward of type `guid` put down uses up one of the Sim's counted tokens of it, and
+    // `giveBack`, as undo takes the reward back, adds one again (kind 0, count 1).
+    void useCareerReward(std::int16_t sim, std::uint32_t guid, bool giveBack);
     // A Sim's aspiration score (person data 0xA0). 0 for a Sim that is gone.
     std::int16_t aspirationScore(std::int16_t sim);
     // Whether the mouse can use an object or a Sim (the selected Sim itself too): one on which the
@@ -354,6 +414,11 @@ public:
     // Brings back an object handKeep() put aside and adds `fundsChange` as handKeep() does. False
     // once the object is gone for good.
     bool handRestore(std::uint32_t object, std::int32_t fundsChange);
+    // Whether `object` is on the lot, in the world or out of it, and not deleted.
+    bool handHas(std::uint32_t object) {
+        const auto* o = lotObject(object);
+        return o != nullptr && !o->removed;
+    }
     // A new object of type `guid` for Buy mode's hand, made out of the world and started as the game
     // starts a new object. A multi-tile master makes all its parts and gives their lead. None for a type
     // that isn't known.
@@ -743,8 +808,16 @@ private:
     // The states each Sim's looks took as it was last posed, told at the next update.
     std::map<std::int16_t, std::vector<ts2::sim::LookController::Change>> lookChanges_;
     // The pictures each character file holds, by instance, as of the file's write time.
-    std::map<std::filesystem::path, std::pair<std::filesystem::file_time_type, std::set<std::uint32_t>>> filePictures_;
+    // A character file's pictures as last read: when it was written, its image instances, and its
+    // first portrait in the file's order (0 for none).
+    struct FilePictures {
+        std::filesystem::file_time_type written;
+        std::set<std::uint32_t> images;
+        std::uint32_t firstPortrait = 0;
+    };
+    std::map<std::filesystem::path, FilePictures> filePictures_;
     std::map<std::int16_t, std::optional<ts2::tga::Pixels>> npcPortraits_;  // by neighbor, once read
+    std::map<std::uint32_t, std::optional<ts2::tga::Pixels>> characterObjectPortraits_;  // by object type, once read
     std::vector<std::int16_t> agedSims_;  // see takeAgedSim
     std::optional<std::array<float, 3>> cameraEye_;
     ts2::scene::Transform lotFrame_;  // the lot's place in the scene
@@ -834,6 +907,9 @@ private:
     // The type (GUID) of the object each id was drawn for, the lot's objects and those created since.
     // A freed id goes to the next object created, which may be of another type.
     std::map<std::int16_t, std::uint32_t> drawnTypes_;
+    // The lot's objects that loaded outside the world, which the lot's scene leaves out. Each is drawn
+    // as a created object once a script brings it in: a lot nobody lives on keeps its plumbobs there.
+    std::set<std::int16_t> outsideWorld_;
     // The model scripts had given each created object when it was drawn (see SimObject::model). An
     // object a script gives another model is drawn again, a lot object too.
     std::map<std::int16_t, std::string> drawnModels_;
@@ -897,6 +973,19 @@ private:
         std::int16_t container = -1;
     };
     HandSlotMemory handSlotMemory_;  // see handSlotAt
+    // The objects inventoryTake() made since the last inventoryCommit(), with their tokens.
+    struct MadeFromToken {
+        std::weak_ptr<ts2::sim::InventoryToken> token;
+        std::int16_t neighbor = 0;  // whose inventory it is in
+        std::uint32_t object = 0;
+    };
+    std::vector<MadeFromToken> madeFromTokens_;
+    // The object the hand holds as an archive lists it: the GUID it is archived by and its parts. None
+    // when its parts don't match its type's.
+    std::optional<ts2::sim::World::PendingObject> inventoryObject(std::uint32_t object);
+    // What putting `object` into a Sim's inventory archives: it, then each object its parts' slots
+    // hold. None when the Sim may not put it away.
+    std::optional<std::vector<ts2::sim::World::PendingObject>> inventoryObjects(std::int16_t sim, std::uint32_t object);
     std::map<std::uint32_t, std::uint32_t> stairTesters_;  // see stairPieceBlocked
     std::set<std::int16_t> handSold_;  // sold objects Buy mode's undo could still bring back
     std::map<std::int16_t, std::vector<std::int16_t>> handKeptWith_;  // what each put aside object took with it

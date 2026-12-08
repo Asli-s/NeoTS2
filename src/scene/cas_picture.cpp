@@ -331,4 +331,26 @@ std::optional<PictureView> objectPictureView(Assets& assets, const std::string& 
     }
 }
 
+std::optional<PictureView> modelPictureView(Assets& assets, const std::string& model, std::array<float, 3> low, std::array<float, 3> high) {
+    if (const auto cres = assets.byName(kCres, model)) {
+        try {
+            for (const auto& list : sg::parseDataLists(*cres)) {
+                if (list.name != "thumbnailExtension" || list.items.empty() || list.items.front().name.empty()) {
+                    continue;
+                }
+                std::string camera = list.items.front().name;
+                if (!lower(camera).ends_with("_cres")) {
+                    camera += "_cres";
+                }
+                if (auto view = objectPictureView(assets, camera)) {
+                    return view;
+                }
+            }
+        } catch (const std::exception&) {
+            // A model whose lists can't be read gets the usual camera.
+        }
+    }
+    return objectPictureView(assets, low, high);
+}
+
 } // namespace ts2::scene

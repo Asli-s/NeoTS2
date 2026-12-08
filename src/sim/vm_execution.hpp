@@ -28,6 +28,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -238,6 +239,7 @@ constexpr std::uint16_t kChangeOutfitOpcode = 0x0079;
 constexpr std::uint16_t kAgeOpcode = 0x0075;
 constexpr std::uint16_t kDialogOpcode = 0x0024;
 constexpr std::uint16_t kCameraControlOpcode = 0x0023;
+constexpr std::uint16_t kUiEffectOpcode = 0x0022;
 // Dialog types (byte 5).
 constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModifyNotification = 0x0A,
                        kAppendNotification = 0x1C, kTutorialTasks = 0x12, kTutorialNext = 0x16, kTutorialNextModal = 0x19,
@@ -763,6 +765,7 @@ public:
     std::optional<bool> changeAppearanceDialog(Frame& f);
     std::optional<bool> messageDialog(const bhav::Instruction& in, Frame& f, std::int16_t& answerTemp);
     bool textNotification(const bhav::Instruction& in, Frame& f, std::int16_t& id);
+    bool uiEffect(const bhav::Instruction& in, Frame& f);
     // The picture a notification's text names, a neighbor's Sim or an object type (0 for none).
     struct TokenPicture {
         std::int16_t neighbor = 0;
@@ -783,6 +786,8 @@ public:
     bool createObject(const bhav::Instruction& in, Frame& f);
     bool createParts(const ObjectType& master, std::uint8_t placement, std::uint8_t flags);
     std::int16_t restoreArchive(std::uint32_t archiveId, std::span<const std::int16_t> params);
+    std::int16_t settleRestored(const std::vector<std::vector<SimObject*>>& objects, const std::map<std::int16_t, std::int16_t>& newIds,
+                                std::span<const std::int16_t> params);
     // The rooms `sim` can reach from its own room (see reachableRooms), the portals' check trees run on it.
     std::set<std::int16_t> accessibleRooms(SimObject& sim);
     std::int16_t createOutOfWorld(std::uint32_t guid);

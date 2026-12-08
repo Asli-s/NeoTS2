@@ -33,12 +33,14 @@
 #include "content/lighting_state.hpp"
 #include "content/lot.hpp"
 #include "content/material_scripts.hpp"
+#include "content/neighborhood.hpp"
 #include "content/save_folder.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
 #include "diagnostics.hpp"
 #include "formats/hash.hpp"
 #include "formats/nhood_paint_rules.hpp"
+#include "formats/str.hpp"
 #include "menu.hpp"
 #include "message_box.hpp"
 #include "open_renderer.hpp"
@@ -50,6 +52,7 @@
 #include "orbit.hpp"
 #include "pose_numbers.hpp"
 #include "paths/game_folders.hpp"
+#include "paths/languages.hpp"
 #include "paths/names.hpp"
 #include "paths/save_folders.hpp"
 #include "render/make_renderer.hpp"
@@ -57,6 +60,7 @@
 #include "scene/builder.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/neighborhood_scene.hpp"
+#include "scene/composite_blocks.hpp"
 #include "scene/sim_subdivide.hpp"
 #include "scene/lit_ground.hpp"
 #include "scene/view.hpp"
@@ -363,9 +367,16 @@ int main(int argc, char** argv) {
     }
     if (argc >= 3 && std::string_view(argv[2]) == "--menu") {
         MenuOptions menu;
+        // The game's own language unless the launcher names one.
+        std::uint8_t language = 1;
+        if (const auto recorded = ts2::paths::recordedLanguage()) {
+            language = ts2::paths::languageFromRecord(*recorded);
+        }
         for (int i = 3; i < argc; ++i) {
             const std::string_view arg = argv[i];
-            if (arg == "--shot" && i + 1 < argc) {
+            if (arg == "--language" && i + 1 < argc) {
+                language = static_cast<std::uint8_t>(std::clamp(std::stoi(argv[++i]), 0, 255));
+            } else if (arg == "--shot" && i + 1 < argc) {
                 menu.shot = utf8Path(argv[++i]);
             } else if (arg == "--hover" && i + 2 < argc) {
                 menu.hoverX = std::stoi(argv[i + 1]);
@@ -375,6 +386,8 @@ int main(int argc, char** argv) {
                 menu.preview = std::stoi(argv[++i]);
             } else if (arg == "--play" && i + 1 < argc) {
                 menu.play = std::stoi(argv[++i]);
+            } else if (arg == "--college" && i + 1 < argc) {
+                menu.college = argv[++i];
             } else if (arg == "--bin" && i + 1 < argc) {
                 menu.bin = argv[++i];
             } else if (arg == "--lot" && i + 1 < argc) {
@@ -453,6 +466,7 @@ int main(int argc, char** argv) {
                 menu.smoothLotSkirts = true;
             } else if (arg == "--soft-skin-light") {
                 menu.softSkinLight = true;
+                ts2::scene::setSkinInComposites(true);
             } else if (arg == "--smooth-sims") {
                 ts2::scene::setSmoothSims(true);
             } else if (arg == "--bounce-light") {
@@ -479,6 +493,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        ts2::str::setTextLanguage(language != 0 ? language : 1);
         if (!ts2::platform::init()) {
             ts2::diag::error(std::string("SDL: ") + ts2::platform::lastError());
             return 1;
@@ -587,7 +602,7 @@ int main(int argc, char** argv) {
         ts2::scene::NeighborhoodSceneStats hoodStats;
         if (hood) {
             ts2::content::EffectsFiles effects(utf8Path(argv[1]));
-            hoodStats = app::buildNeighborhood(builder, utf8Path(argv[1]), utf8Path(argv[2]), effects, options.seed);
+            hoodStats = app::buildNeighborhood(builder, utf8Path(argv[1]), ts2::content::neighborhoodPackage(utf8Path(argv[2])), effects, options.seed);
             ts2::diag::info(std::format("neighborhood {} x {} tiles, {}, sea level {:.2f}, {} lots ({} imposters), {} plants ({} shown), {} decorations ({} shown)",
                                         hoodStats.width, hoodStats.height, hoodStats.terrainType, hoodStats.seaLevel, hoodStats.lots,
                                         hoodStats.imposters, hoodStats.plants, hoodStats.plantsShown, hoodStats.decorations,
@@ -725,6 +740,7 @@ int main(int argc, char** argv) {
                 }
                 view.facing = orbit.facing();
                 view.eyeHeight = orbit.camera().eye[2];
+                view.eye = std::array<float, 2>{orbit.camera().eye[0], orbit.camera().eye[1]};
                 renderer.show(ts2::scene::visibleInstances(scene, view));
                 auto camera = orbit.camera();
                 if (options.fov > 0) {
@@ -816,6 +832,7 @@ int main(int argc, char** argv) {
 
                 view.facing = orbit.facing();
                 view.eyeHeight = orbit.camera().eye[2];
+                view.eye = std::array<float, 2>{orbit.camera().eye[0], orbit.camera().eye[1]};
                 renderer.show(ts2::scene::visibleInstances(scene, view));
                 if (life) {
                     life->setCamera(orbit.camera().eye);
@@ -824,6 +841,9 @@ int main(int argc, char** argv) {
                 app::animateActors(scene, life ? life->seconds() : static_cast<double>(now - started) / 1e9, renderer, pose);
                 renderer.setTime(static_cast<float>(static_cast<double>(now) / 1e9));
                 if (!renderer.draw(orbit.camera())) {
+                    if (renderer.deviceLost()) {
+                        running = false;
+                    }
                     ts2::platform::delayMs(16);
                 }
             }

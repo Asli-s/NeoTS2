@@ -91,7 +91,8 @@ struct ObjectsRecord {
     std::vector<PlacedRecord> decorations;
 };
 
-// Empty for another version of the record, a list or an entry, or bytes cut short or left over.
+// Reads version 0xCB, or the shipped neighborhoods' 0x6F, which is laid out the same. Empty for another
+// version of the record, a list or an entry, or bytes cut short or left over.
 std::optional<ObjectsRecord> readObjectsRecord(std::span<const std::uint8_t> data);
 
 // Throws std::runtime_error for a list too long to write.

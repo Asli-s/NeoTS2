@@ -70,6 +70,12 @@ void DescriptionBox::attach(ts2::ui::Screen& screen, int box, std::size_t maxCha
     scroll_.attach(screen, bar, kImages, kTrackImage, kThumbImage);
 }
 
+void DescriptionBox::replaceText(ts2::ui::Screen& screen, const std::string& text) {
+    text_ = text;
+    caret_ = anchor_ = text_.size();
+    show(screen);
+}
+
 void DescriptionBox::setText(ts2::ui::Screen& screen, const std::string& text) {
     text_ = text;
     caret_ = anchor_ = text_.size();
@@ -79,6 +85,16 @@ void DescriptionBox::setText(ts2::ui::Screen& screen, const std::string& text) {
     }
     selecting_ = timing_ = false;
     screen.setTopLine(box_, 0);
+    show(screen);
+}
+
+void DescriptionBox::selectAll(ts2::ui::Screen& screen) {
+    if (!focused_) {
+        focused_ = true;
+        ts2::platform::startTextInput();
+    }
+    anchor_ = 0;
+    caret_ = text_.size();
     show(screen);
 }
 
@@ -271,6 +287,12 @@ void DescriptionBox::key(ts2::ui::Screen& screen, ts2::platform::Key key, bool s
         }
         break;
     case Key::Escape: anchor_ = caret_; break;
+    case Key::Return:
+        if (lineBreaks_) {
+            type(screen, "\n");
+            return;
+        }
+        break;
     // A move key without Shift leaves no selection, the caret where the key took it.
     case Key::Left:
     case Key::Right:

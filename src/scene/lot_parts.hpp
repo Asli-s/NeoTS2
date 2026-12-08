@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ts2::scene {
@@ -256,12 +257,17 @@ struct ThickWall {
     bool clear = false;
     bool toRoof = false;   // an attic wall: up to the roof over it (see WallCeiling)
     bool roomLeft = false, roomRight = false;  // a room, not outdoors, on that side
+    // Indoors on that side by the game's room layer 0, which counts balconies and decks as outdoors.
+    // Cutaway decides by it.
+    bool indoorLeft = false, indoorRight = false;
     std::string left, right;
     std::string leftCovering, rightCovering;  // each side's covering, without door and window holes
     WallCeiling ceiling;
     std::string leftMask, rightMask;  // wall masks of doors and windows in this wall
     std::array<float, 2> leftA{}, leftB{}, rightA{}, rightB{};
-    std::array<bool, 2> joined{};  // another thick wall meets it at (x0, y0), at (x1, y1)
+    bool halfWall = false;
+    // Another thick wall meets it at (x0, y0), at (x1, y1). Half walls don't count for a full wall.
+    std::array<bool, 2> joined{};
 };
 
 // The top of the space where three or more walls meet, which no wall's own top covers: the point
@@ -307,6 +313,27 @@ std::optional<float> savedHeight(const content::Lot& lot, const content::LotObje
 // Wall masks by lowercase model name, from material names "<model>_<east>_<south>_<level>_<face>_wallmask".
 std::map<std::string, std::vector<WallMask>> wallMasks(const std::vector<std::string>& materialNames);
 
+// The faces a wall mask may cut, as its name gives them.
+inline constexpr std::array<std::string_view, 8> kWallMaskFaces{"n", "ne", "e", "se", "s", "sw", "w", "nw"};
+
+// The material name the game looks up for a door or window's wall mask, without "_txmt": its model,
+// then the tile's offset from the lead tile in the object's own frame, its storey above the lead's
+// and the face, as "<model>_1e_0_0_n_wallmask". A model named with its group ("##0x1c050000!...")
+// keeps it, so the mask is looked up in that group. Custom content has no name list to find these.
+std::string wallMaskName(const std::string& model, const WallMask& tile);
+
+// A lot's multi-tile objects' other parts by the id of their lead.
+std::map<std::uint32_t, std::vector<const content::LotObject*>> partsByLead(Assets& assets, const content::Lot& lot);
+
+// The tiles of an object standing at `place`, as offsets from it in its own frame (east, south,
+// storey): its own first, then those of its other `parts`.
+std::vector<WallMask> objectTiles(const content::Lot& lot, const content::LotObject& lead,
+                                  const std::vector<const content::LotObject*>& parts, const Transform& place);
+
+// A door or window's wall masks found by name, each of `tiles` tried with every face. Empty when its
+// model has none.
+std::vector<WallMask> wallMasksByName(Assets& assets, const std::string& model, const std::vector<WallMask>& tiles);
+
 // A wall face a door or window cuts. `left` is the wall graph's left side, which faces (dy, -dx).
 struct WallCut {
     std::size_t wall = 0;
@@ -336,6 +363,12 @@ std::vector<std::array<float, 2>> doorwayEdges(int definitionType, std::int16_t 
 // Joins the walls meeting at each wall graph point: going around the point, each wall's side line
 // ends where it meets the facing side line of the next wall (mitred corners, T and cross joins).
 std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls);
+
+// The hub's upright face across each wall's end, facing along that wall, as four points: bottom
+// left, bottom right, top right, top left as seen from the wall. A standing wall hides its face.
+// With the wall cut down, the face closes the gap it leaves between the walls still standing, as the
+// game's join shows the wall top's colour there.
+std::vector<std::array<std::array<float, 3>, 4>> hubEndFaces(const WallHub& hub);
 
 // A lot's ground as drawn, kept to move its points (see moveLotGround). The terrain and ground grid
 // meshes share `columns` by `rows` points, `steps` to a tile, then the points cut cells add.

@@ -1,5 +1,7 @@
 #include "sim/lot_save_detail.hpp"
 #include "formats/lot_records.hpp"
+#include "formats/hash.hpp"
+#include "formats/object_archive.hpp"
 #include "formats/objd.hpp"
 
 #include <algorithm>
@@ -9,6 +11,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace ts2::sim {
@@ -281,23 +284,23 @@ xobj::SavedObject readSaved(const dbpf::StoredResource& resource, std::uint32_t 
 }
 
 std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& loaded, const SimObject& object,
-                                                     const TypeOwners& owners) {
+                                                     const TypeOwners& owners, bool archived) {
     std::vector<xobj::StackFrame> frames;
     const auto& was = loaded.tail ? loaded.tail->stack : std::vector<xobj::StackFrame>{};
     for (std::size_t at = 0; at < object.thread.frames.size(); ++at) {
         const Frame& frame = object.thread.frames[at];
         const auto owner = owners.indexByGroup.find(frame.codeOwner);
-        if (owner == owners.indexByGroup.end()) {
+        if (owner == owners.indexByGroup.end() && !archived) {
             return std::nullopt;
         }
         // The fields the lot's loader does not read keep what the frame at this depth was saved
         // with, since nothing in the running lot says what they should be.
         xobj::StackFrame out = at < was.size() ? was[at] : xobj::StackFrame{};
         const auto was_ = owners.groupByIndex.find(out.codeOwner);
-        const bool keepsOwner = at < was.size() && was_ != owners.groupByIndex.end() && was_->second == frame.codeOwner;
+        const bool keepsOwner = at < was.size() && (archived || (was_ != owners.groupByIndex.end() && was_->second == frame.codeOwner));
         // Only the frame saved at this depth running the same tree is this one, carried on.
         const bool continues = keepsOwner && static_cast<std::uint16_t>(out.treeId) == frame.instance;
-        out.codeOwner = keepsOwner ? out.codeOwner : owner->second;
+        out.codeOwner = archived ? std::int16_t{0} : keepsOwner ? out.codeOwner : owner->second;
         out.treeId = static_cast<std::int16_t>(frame.instance);
         out.node = frame.pc;
         // A frame saves as many parameters and locals as its tree declares, as the game writes nearly
@@ -491,6 +494,164 @@ void addNewObjects(SaveState& save) {
         }
         return false;
     });
+}
+
+void buildPendingArchives(SaveState& save) {
+    if (!save.types) {
+        return;
+    }
+    // One part's saved state, as the archive writes it. A multi-tile object's part on the lot carries a
+    // material block, which the archive leaves out.
+    const auto partState = [&](const SimObject& object) -> std::optional<archive::Part> {
+        const objt::Entry* entry = nullptr;
+        for (const std::vector<objt::Entry>* list : {&std::as_const(save.types->entries), &save.owners.archivedTypes}) {
+            for (const objt::Entry& e : *list) {
+                if (entry == nullptr && e.guid == object.definition.guid()) {
+                    entry = &e;
+                }
+            }
+        }
+        const auto kind = entry ? resourceKind(wantedType(*entry)) : std::nullopt;
+        if (!kind || *kind == xobj::RecordKind::Person) {
+            return std::nullopt;
+        }
+        // The record it was loaded with, when the loaded map lists it at its id with its type, else one
+        // to start from as for a new object.
+        const auto listed = save.typeByObject.find(object.id);
+        const bool loadedWith = listed != save.typeByObject.end() && listed->second == static_cast<std::int32_t>(entry->index);
+        const dbpf::ResourceKey key{wantedType(*entry), 0xFFFFFFFF, static_cast<std::uint32_t>(object.id), 0};
+        const auto at = std::find_if(save.package.resources.begin(), save.package.resources.end(),
+                                     [&](const dbpf::StoredResource& r) { return r.key == key; });
+        std::optional<xobj::SavedObject> base;
+        if (loadedWith && at != save.package.resources.end()) {
+            base = readSaved(*at, save.version, *kind);
+        } else if (const auto from = recordToStartFrom(save, object, *entry, at, *kind)) {
+            base = asTemplate(*from);
+        } else {
+            return std::nullopt;
+        }
+        archive::Part part;
+        part.state = objectRecord(*base, object, save.owners, &save.counters);
+        if (part.state.tail) {
+            if (auto frames = stackOf(*base, object, save.owners, true)) {
+                part.state.tail->stack = std::move(*frames);
+            }
+        }
+        return part;
+    };
+    // The lead part's scene as an archive keeps it: only the object part, whatever the lot saves the
+    // object with, as in every archive the game writes. An object out of the world stands at the
+    // origin there, still turned as it faces. One made since the lot loaded and not drawn lists its
+    // model's joints at rest.
+    const auto sceneOf = [&](const SimObject& lead) -> std::optional<cobject::Record> {
+        const dbpf::ResourceKey key{types::kSceneObject, 0xFFFFFFFF, static_cast<std::uint32_t>(lead.id), 0};
+        const auto scene = std::find_if(save.package.resources.begin(), save.package.resources.end(),
+                                        [&](const dbpf::StoredResource& r) { return r.key == key; });
+        const auto listed = save.typeByObject.find(lead.id);
+        const auto type = std::find_if(save.types->entries.begin(), save.types->entries.end(),
+                                       [&](const objt::Entry& e) { return e.guid == lead.definition.guid(); });
+        const bool loadedWith = listed != save.typeByObject.end() && type != save.types->entries.end() &&
+                                listed->second == static_cast<std::int32_t>(type->index);
+        cobject::Record out;
+        if (loadedWith && scene != save.package.resources.end()) {
+            auto loaded = cobject::readRecord(bodyOf(*scene));
+            if (!loaded) {
+                return std::nullopt;
+            }
+            out.object = currentScene(save, std::move(*loaded), lead, save.anyAnimation).object;
+        } else {
+            if (!sceneChainOf(lead) || !save.owners.modelName) {
+                return std::nullopt;
+            }
+            const std::string model = save.owners.modelName(lead);
+            out.object = newObjectSceneRecord(cobject::Chain::Object, model, {}, lead, save.world, save.world.clockMs(), save.anyAnimation,
+                                              save.owners, &save.clipHandles)
+                             .object;
+            if (out.object.joints.size() == 1 && save.owners.modelJoints) {
+                if (auto rest = save.owners.modelJoints(model)) {
+                    out.object.joints.insert(out.object.joints.end(), rest->begin(), rest->end());
+                }
+            }
+        }
+        if (lead.x == kOffLot) {
+            std::fill_n(out.object.place.begin(), 3, cobject::Word{0});
+            if (!out.object.joints.empty()) {
+                std::fill_n(out.object.joints.front().place.begin(), 3, cobject::Word{0});
+            }
+        }
+        return out;
+    };
+    // One object's archived form, none when it can't be written. Its number is the count of parts of
+    // a multi-tile object and 0 for another.
+    const auto archived = [&](const World::PendingArchive& put, const World::PendingObject& pending) -> std::optional<archive::Object> {
+        const auto stateOf = [&](std::int16_t id) -> const SimObject* {
+            const auto it = std::find_if(put.state.begin(), put.state.end(), [&](const SimObject& o) { return o.id == id; });
+            return it != put.state.end() ? &*it : nullptr;
+        };
+        const SimObject* lead = pending.parts.empty() ? nullptr : stateOf(pending.parts.front());
+        if (lead == nullptr) {
+            return std::nullopt;
+        }
+        archive::Object out;
+        out.guid = pending.guid;
+        out.value = lead->definition.guid() != pending.guid ? static_cast<std::uint32_t>(pending.parts.size()) : 0;
+        try {
+            for (const std::int16_t id : pending.parts) {
+                const SimObject* part = stateOf(id);
+                auto state = part ? partState(*part) : std::nullopt;
+                if (!state) {
+                    return std::nullopt;
+                }
+                out.parts.push_back(std::move(*state));
+            }
+            auto scene = sceneOf(*lead);
+            if (!scene) {
+                return std::nullopt;
+            }
+            out.scene = std::move(*scene);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        return out;
+    };
+    for (const World::PendingArchive& pending : save.world.pendingArchives()) {
+        archive::Record record;
+        bool whole = !pending.objects.empty();
+        for (const World::PendingObject& object : pending.objects) {
+            auto made = archived(pending, object);
+            if (!made) {
+                whole = false;
+                break;
+            }
+            record.objects.push_back(std::move(*made));
+        }
+        // Each material whose name starts with "#" ("#0x<group>!<name>") adds the keys of its TXMT and TXTR,
+        // named after the material, object by object and in the scene record's order. The game also
+        // copies the lot's own materials among them into the archive's file, which isn't done yet.
+        for (const archive::Object& o : record.objects) {
+            for (const cobject::NodeMaterials& node : o.scene.object.materials) {
+                for (const auto& [material, subset] : node.subsets) {
+                    if (material.empty() || material[0] != '#') {
+                        continue;
+                    }
+                    const std::size_t bang = material.find('!');
+                    const std::string name = bang != std::string::npos ? material.substr(bang + 1) : material;
+                    for (const auto& [type, suffix] : {std::pair{archive::kMaterialKey, "_txmt"}, std::pair{archive::kTextureKey, "_txtr"}}) {
+                        const hash::ScenegraphKey key = hash::scenegraphKey(name + suffix);
+                        record.keys.push_back({type, key.instance, key.instanceHigh});
+                    }
+                }
+            }
+        }
+        try {
+            if (whole) {
+                save.counts.archives.push_back({pending.id, pending.owner, archive::writeRecord(record)});
+                continue;
+            }
+        } catch (const std::exception&) {
+        }
+        ++save.counts.archivesLeftOut;
+    }
 }
 
 } // namespace lot_save_detail

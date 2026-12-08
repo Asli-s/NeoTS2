@@ -3,7 +3,9 @@
 #include "test_support.hpp"
 
 #include "content/ui_data.hpp"
+#include "ui/edge_upscale.hpp"
 #include "ui/font_metrics.hpp"
+#include "ui/line_breaks.hpp"
 #include "ui/fonts.hpp"
 #include "ui/screen.hpp"
 
@@ -311,6 +313,14 @@ void seeThroughWindowsLetTheMouseThrough() {
         const bool through = std::string_view(flag) != "winflag_alphablend";
         CHECK(rig.screen.mouseWindow(60, 10) == picture);
         CHECK((rig.screen.buttonAt(10, 10) == button) == through);
+        // The same once the pixels went to the GPU.
+        bool taken = false;
+        for (std::size_t t = 0; t < rig.screen.textures().size(); ++t) {
+            taken = !rig.screen.takePixels(static_cast<int>(t)).rgba.empty() || taken;
+        }
+        CHECK(taken && std::all_of(rig.screen.textures().begin(), rig.screen.textures().end(), [](const auto& t) { return t.rgba.empty(); }));
+        CHECK(rig.screen.mouseWindow(60, 10) == picture);
+        CHECK((rig.screen.buttonAt(10, 10) == button) == through);
     }
 }
 
@@ -372,10 +382,67 @@ void tiledImagesRepeat() {
     CHECK(quads[2].x0 == 42 && quads[2].x1 == 50 && std::abs(quads[2].u1 * 21 - 8) < 1e-4f && quads[2].v1 == 1);
 }
 
+// An enlarged picture is twice as wide and tall, keeps a flat colour flat and a clear area clear,
+// and takes on only the picture's own colours or halfway mixes of two of them.
+void edgeEnlargingKeepsFlatAreas() {
+    using ts2::tga::Pixels;
+    CHECK(ts2::ui::edgeUpscale2x(Pixels{}).rgba.empty());
+    CHECK(ts2::ui::edgeUpscale2x(Pixels{2, 2, {1, 2, 3}}).rgba.empty());  // too few bytes
+    Pixels flat{3, 2, {}};
+    for (int i = 0; i < 6; ++i) {
+        flat.rgba.insert(flat.rgba.end(), {40, 80, 120, 255});
+    }
+    const Pixels big = ts2::ui::edgeUpscale2x(flat);
+    CHECK(big.width == 6 && big.height == 4 && big.rgba.size() == 6u * 4 * 4);
+    bool same = true;
+    for (std::size_t i = 0; i + 3 < big.rgba.size(); i += 4) {
+        same = same && big.rgba[i] == 40 && big.rgba[i + 1] == 80 && big.rgba[i + 2] == 120 && big.rgba[i + 3] == 255;
+    }
+    CHECK(same);
+    // A dark staircase on a clear ground: the clear texels far from it stay clear, and every texel
+    // is dark, clear or halfway.
+    Pixels stairs{6, 6, std::vector<std::uint8_t>(6 * 6 * 4, 0)};
+    for (int y = 0; y < 6; ++y) {
+        for (int x = 0; x <= y; ++x) {
+            stairs.rgba[static_cast<std::size_t>(y * 6 + x) * 4 + 3] = 255;
+        }
+    }
+    const Pixels smooth = ts2::ui::edgeUpscale2x(stairs);
+    CHECK(smooth.width == 12 && smooth.height == 12);
+    CHECK(smooth.rgba[(0 * 12 + 11) * 4 + 3] == 0);
+    bool known = true, mixed = false;
+    for (std::size_t i = 3; i < smooth.rgba.size(); i += 4) {
+        known = known && (smooth.rgba[i] == 0 || smooth.rgba[i] == 128 || smooth.rgba[i] == 255);
+        mixed = mixed || smooth.rgba[i] == 128;
+    }
+    CHECK(known);
+    CHECK(mixed);  // the staircase's corners are smoothed
+}
+
+// Lines break where the game's text engine breaks them, in every language.
+void linesBreakAsTheGame() {
+    using ts2::ui::lineBreaks;
+    using Breaks = std::vector<std::size_t>;
+    CHECK(lineBreaks("one two  three") == Breaks({4, 9}));  // spaces stay with the word before
+    CHECK(lineBreaks("well-known") == Breaks({5}));
+    CHECK(lineBreaks("end.") == Breaks{});
+    CHECK(lineBreaks("\xE6\x97\xA5\xE6\x9C\xAC") == Breaks({3}));      // between ideographs
+    CHECK(lineBreaks("\xE6\x97\xA5\xE3\x80\x82") == Breaks{});         // never before the full stop
+    CHECK(lineBreaks("$\xE6\x97\xA5") == Breaks{});                    // never after a currency sign
+    CHECK(lineBreaks("a\xE6\x97\xA5" "b") == Breaks({1, 4}));
+    CHECK(lineBreaks("\xEA\xB0\x80\xEA\xB0\x80 \xEA\xB0\x80") == Breaks({7}));  // Hangul only at spaces
+    CHECK(lineBreaks("\xE0\xB8\x81\xE2\x80\x8B\xE0\xB8\x82") == Breaks({6}));   // Thai at zero-width spaces
+    CHECK(lineBreaks("\xE0\xB9\x86\xE0\xB8\x81") == Breaks({3}));               // after Thai's repeat mark
+    CHECK(lineBreaks("a\nb") == Breaks({1}));
+    CHECK(lineBreaks("\xFF\xFE ab") == Breaks({3}));  // broken bytes count one each
+    CHECK(ts2::ui::withoutTrailingSpaces("ab \xE2\x80\x8B ") == "ab" && ts2::ui::withoutTrailingSpaces("   ").empty());
+}
+
 } // namespace
 
 std::vector<Test> textLayoutTests() {
     return {
+        {"lines break as the game", linesBreakAsTheGame},
         {"text lines sit on the game baseline", textLinesSitOnTheGameBaseline},
         {"text lines step and centre one by one", textLinesStepAndCentreOneByOne},
         {"text boxes keep their lines", textBoxesKeepTheirLines},
@@ -390,5 +457,6 @@ std::vector<Test> textLayoutTests() {
         {"tiled images repeat", tiledImagesRepeat},
         {"windows keep the mouse as in the game", windowsKeepTheMouseAsInTheGame},
         {"see-through windows let the mouse through", seeThroughWindowsLetTheMouseThrough},
+        {"edge enlarging keeps flat areas", edgeEnlargingKeepsFlatAreas},
     };
 }

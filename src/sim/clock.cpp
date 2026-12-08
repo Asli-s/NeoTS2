@@ -1,8 +1,8 @@
 #include "sim/clock.hpp"
 
-#include <algorithm>
+#include "content/ui_text.hpp"
 
-#include <cstdio>
+#include <algorithm>
 
 namespace ts2::sim {
 
@@ -88,16 +88,12 @@ int weekday(std::span<const std::int16_t> g) {
     return static_cast<int>(((days % 7) + 7) % 7);
 }
 
-std::string clockText(std::span<const std::int16_t> g) {
+std::string clockText(std::span<const std::int16_t> g, std::span<const std::string> days) {
     if (g.size() <= global::kYear) {
         return {};
     }
-    constexpr const char* kDays[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
-    const int hour = g[global::kHour];
-    const int twelve = hour % 12 == 0 ? 12 : hour % 12;
-    char text[32];
-    std::snprintf(text, sizeof(text), "%s %d:%02d %s", kDays[weekday(g)], twelve, g[global::kMinute], hour < 12 ? "am" : "pm");
-    return text;
+    const auto day = static_cast<std::size_t>(weekday(g));
+    return (day < days.size() ? days[day] : std::string()) + " " + content::timeText(g[global::kHour], g[global::kMinute]);
 }
 
 std::int32_t funds(std::span<const std::int16_t> g) {

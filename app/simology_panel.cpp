@@ -35,7 +35,8 @@ void SimologyPanel::attach(ts2::ui::Screen& screen, int content) {
     showPage(kPersonalityTab);
 }
 
-void SimologyPanel::show(std::int16_t lifeStage, std::span<const std::int16_t> personData, std::span<const std::int16_t> secretLots) {
+void SimologyPanel::show(std::int16_t lifeStage, std::span<const std::int16_t> personData, std::span<const std::int16_t> secretLots,
+                         const PersonalityPage::Sim& sim) {
     if (screen_ == nullptr) {
         return;
     }
@@ -47,9 +48,9 @@ void SimologyPanel::show(std::int16_t lifeStage, std::span<const std::int16_t> p
         // An open chemistry page that turns off goes back to the personality.
         showPage(page_ == kChemistryTab && !chemistry ? kPersonalityTab : page_);
     }
-    personality_.show(personData);
+    personality_.show(personData, sim);
     interests_.show(personData);
-    hobbies_.show(personData, secretLots);
+    hobbies_.show(personData, secretLots, sim.firstName);
     chemistryPage_.show(personData);
 }
 
@@ -57,7 +58,7 @@ bool SimologyPanel::clicked(int window) {
     if (screen_ == nullptr) {
         return false;
     }
-    if (memories_.clicked(window) || interests_.clicked(window)) {
+    if (memories_.clicked(window) || interests_.clicked(window) || personality_.clicked(window)) {
         return true;
     }
     if (screen_->parent(window) != content_) {

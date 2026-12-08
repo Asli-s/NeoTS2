@@ -5,6 +5,7 @@
 #include "settings/launcher_settings.hpp"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -42,6 +43,12 @@ struct LauncherState {
     bool softSkinLight = false;       // see LauncherSettings::softSkinLight
     bool smoothSims = false;          // see LauncherSettings::smoothSims
     bool noGameTips = false;          // see LauncherSettings::noGameTips
+    std::string language;             // see LauncherSettings::language
+    std::uint8_t gameLanguage = 1;    // the language the game itself would use, found once at start
+    // The languages the chosen install is translated into and those the chosen save folder has fan
+    // translations for, found again when another install or save folder is chosen.
+    std::filesystem::path languagesOf, translationsOf;
+    std::vector<std::uint8_t> languages;
     std::array<char, 128> newFolderName{};  // what the player types for a new save folder (UTF-8)
     std::string newFolderProblem;           // why the last one couldn't be made
     PickedFolder picked;

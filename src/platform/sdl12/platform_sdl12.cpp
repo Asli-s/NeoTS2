@@ -28,6 +28,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::E, SDLK_e},
     {Key::G, SDLK_g},
     {Key::H, SDLK_h},
+    {Key::I, SDLK_i},
     {Key::J, SDLK_j},
     {Key::L, SDLK_l},
     {Key::P, SDLK_p},
@@ -401,6 +402,14 @@ Window* mouseFocus() {
 
 bool firstWindowMinimized() {
     return gWindow != nullptr && gWindow->minimized();
+}
+
+bool firstWindowFocused() {
+    return gWindow != nullptr && (SDL_GetAppState() & SDL_APPINPUTFOCUS) != 0;
+}
+
+bool firstWindowUnseen() {
+    return firstWindowMinimized();
 }
 
 void waitForEvent(int ms) {

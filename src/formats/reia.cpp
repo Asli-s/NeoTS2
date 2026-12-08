@@ -1,5 +1,6 @@
 #include "formats/reia.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace ts2::reia {
@@ -33,7 +34,8 @@ void addPixel(std::vector<std::uint8_t>& rgba, std::size_t at, std::span<const s
 }
 
 // Decodes one changed block from data[p], moving p past it: runs of pixels until all 1024 are
-// added. False when the data is broken.
+// added. A run that goes past the block's last pixel is cut there, as the game does. False when
+// the data is broken.
 bool decodeBlock(std::span<const std::uint8_t> data, std::size_t& p, tga::Pixels& picture, std::uint32_t bx,
                  std::uint32_t by) {
     std::uint32_t n = 0;
@@ -46,10 +48,11 @@ bool decodeBlock(std::span<const std::uint8_t> data, std::size_t& p, tga::Pixels
         const bool written = c < 0x80;
         const std::uint32_t count = written ? c + 1u : 257u - c;
         const std::size_t bytes = kPixelBytes * (written ? count : 1);
-        if (n + count > kBlockPixels || bytes > data.size() - p) {
+        if (bytes > data.size() - p) {
             return false;
         }
-        for (std::uint32_t k = 0; k < count; ++k, ++n) {
+        const std::uint32_t used = std::min(count, kBlockPixels - n);
+        for (std::uint32_t k = 0; k < used; ++k, ++n) {
             const auto pixel = data.subspan(p + (written ? kPixelBytes * k : 0), kPixelBytes);
             addPixel(picture.rgba, pixelOffset(picture, bx, by, n), pixel);
         }
@@ -85,15 +88,18 @@ Video parse(std::span<const std::uint8_t> file) {
 }
 
 bool decodeFrame(const Video& video, std::size_t frame, tga::Pixels& picture) {
-    if (frame >= video.frames.size() || video.width == 0 || video.height == 0 || video.width % kBlock ||
-        video.height % kBlock || video.width > kMaxSide || video.height > kMaxSide) {
+    if (frame >= video.frames.size() || video.width == 0 || video.height == 0 || video.width > kMaxSide ||
+        video.height > kMaxSide) {
         return false;
     }
-    // A picture of another size (or none yet) starts over as black.
-    const std::size_t bytes = static_cast<std::size_t>(video.width) * video.height * 4;
-    if (picture.width != video.width || picture.height != video.height || picture.rgba.size() != bytes) {
-        picture.width = video.width;
-        picture.height = video.height;
+    // The picture covers whole blocks, so a side that isn't a multiple of 32 is rounded up. A
+    // picture of another size (or none yet) starts over as black.
+    const std::uint32_t width = (video.width + kBlock - 1) / kBlock * kBlock;
+    const std::uint32_t height = (video.height + kBlock - 1) / kBlock * kBlock;
+    const std::size_t bytes = static_cast<std::size_t>(width) * height * 4;
+    if (picture.width != width || picture.height != height || picture.rgba.size() != bytes) {
+        picture.width = width;
+        picture.height = height;
         picture.rgba.assign(bytes, 0);
         for (std::size_t i = 3; i < bytes; i += 4) {
             picture.rgba[i] = 255;
@@ -101,8 +107,8 @@ bool decodeFrame(const Video& video, std::size_t frame, tga::Pixels& picture) {
     }
     const auto data = video.frames[frame];
     std::size_t p = 0;
-    for (std::uint32_t by = 0; by < video.height / kBlock; ++by) {
-        for (std::uint32_t bx = 0; bx < video.width / kBlock; ++bx) {
+    for (std::uint32_t by = 0; by < height / kBlock; ++by) {
+        for (std::uint32_t bx = 0; bx < width / kBlock; ++bx) {
             if (p >= data.size()) {
                 return false;
             }
@@ -112,7 +118,7 @@ bool decodeFrame(const Video& video, std::size_t frame, tga::Pixels& picture) {
             }
         }
     }
-    return p == data.size();
+    return true;
 }
 
 } // namespace ts2::reia

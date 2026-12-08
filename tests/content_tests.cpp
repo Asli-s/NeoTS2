@@ -17,13 +17,17 @@
 #include "content/terrain_edit.hpp"
 #include "content/wall_manager.hpp"
 #include "content/downloads.hpp"
+#include "content/nhood_catalog.hpp"
 #include "content/resource_index.hpp"
 #include "content/save_folder.hpp"
 #include "content/save_writer.hpp"
 #include "content/graphics_options.hpp"
+#include "content/story_album.hpp"
 #include "content/user_props.hpp"
 #include "content/ui_queue.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/long_path.hpp"
+#include "formats/propset.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/index_code_source.hpp"
 #include "parse_float.hpp"
@@ -32,6 +36,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <tuple>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -47,6 +52,10 @@ void buildScriptsReadPatternsAndWallStyles() {
     ts2::content::BuildScripts b;
     b.addPatterns("# comment\r\nwallPattern \"deckredwood\"\r\nmaterial \"wall_deckRedwoodAlpha_base\"\r\nnotInCatalog\r\n", true);
     b.addPatterns("floorPattern \"sidewalk\"\nmaterial \"floor_sidewalk\"\n", false);
+    b.addPatterns("wallPattern \"Blank\"\nmaterial \"wall_wallBoard\"\nnotInCatalog\ncrapScore 0.1\ndefault\n", true);
+    CHECK(b.defaultWallPattern == "blank" && b.defaultFloorPattern.empty());
+    b.addPatterns("floorPattern \"floor_plywoodFoundation\"\nmaterial \"floor_plywoodFoundation\"\nnotInCatalog\ndefault\n", false);
+    CHECK(b.defaultFloorPattern == "floor_plywoodfoundation" && b.defaultWallPattern == "blank");
     b.addWallStyles("wall 16\ndefaultPattern \"deckRedwood\"\nwallThickness none\nverticalSpan floorToFloorBasedCeiling\n"
                     "wall 4\nnotRendered\nwall 1\nwallThickness standard\nwall 3\nverticalSpan floorToRoof\n"
                     "wall 301\nstageWall\nwall 23\nverticalSpan floorToFloor\n");
@@ -547,6 +556,8 @@ void sharedPackagesActLikeAddedOnes() {
             CHECK(got[i].entry.key == expected[i].entry.key);
             CHECK(shared.read(got[i]) == added.read(expected[i]));
             CHECK(shared.packagePath(got[i].package) == added.packagePath(expected[i].package));
+            const std::size_t number = shared.packageNumber(got[i].package);
+            CHECK(number < shared.packageCount() && shared.packagePath(number) == shared.packagePath(got[i].package));
             const auto* found = shared.find(got[i].entry.key);
             CHECK(found != nullptr && shared.read(*found) == shared.read(got[i]));
         }
@@ -716,6 +727,103 @@ void downloadsLoadInTheGamesOrder() {
     fs::remove_all(root, ignored);
 }
 
+// A Downloads package on a path past Windows' old limit of 260 characters is found and read, and
+// its path keeps the form players know.
+void downloadsOnLongPathsLoad() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-longpath-test-" + std::to_string(std::random_device{}()));
+    fs::path folder = root / "Downloads";
+    while (folder.string().size() < 300) {
+        folder /= std::string(40, 'd');
+    }
+    std::error_code ignored;
+    fs::create_directories(ts2::files::longPath(folder), ignored);
+    const auto bytes = testres::package({{{0x53545223, 0x7FA7DC7C, 0x99, 0}, {7}}});
+    std::ofstream(ts2::files::longPath(folder / "deep.package"), std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+
+    const auto packages = ts2::content::downloadPackages(root);
+    CHECK(packages.size() == 1);
+    if (packages.size() == 1) {
+        CHECK(packages[0].filename() == "deep.package" && packages[0].string().size() > 300 && packages[0].string().rfind("\\\\?\\", 0) != 0);
+    }
+    ts2::content::useDownloads(packages);
+    ts2::content::ResourceIndex index;
+    CHECK(ts2::content::addDownloads(index) == 1);
+    const auto* found = index.find({0x53545223, 0x7FA7DC7C, 0x99, 0});
+    CHECK(found != nullptr && index.read(*found) == std::vector<std::uint8_t>{7});
+    ts2::content::useDownloads({});
+    fs::remove_all(ts2::files::longPath(root), ignored);
+}
+
+// A custom neighborhood decoration in Downloads keeps its catalog entry in its own package, in
+// group 0xFFFFFFFF, and the game places it by that entry's guid. Its model name has a group in it.
+void downloadsAddNeighborhoodDecorations() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-hood-decor-test-" + std::to_string(std::random_device{}()));
+    fs::create_directories(root / "Downloads" / "Hood");
+    auto entry = [](std::uint32_t guid, const char* model) {
+        return ts2::propset::writeBinary({{ts2::propset::kStringType, "type", 0, "canh", {}},
+                                          {ts2::propset::kUintType, "guid", guid, {}, {}},
+                                          {ts2::propset::kStringType, "modelname", 0, model, {}},
+                                          {ts2::propset::kStringType, "sort", 0, "landmark", {}}});
+    };
+    auto write = [&](const char* name, std::uint32_t guid, const char* model) {
+        const auto bytes = testres::package({{{0x6D619378, 0xFFFFFFFF, 0x4FB4782F, 0}, entry(guid, model)}});
+        std::ofstream(root / "Downloads" / "Hood" / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    // Two packages with the same key, as real ones have, each keep their own entry.
+    write("dutch.package", 0x7AC2A2D1, "##0x1C050000!dutch01-neighborhoodbuildingres1");
+    write("duarn.package", 0x2DB0CF51, "##0x1C050000!duarn01-neighborhoodbuildingres1");
+
+    ts2::content::useDownloads(ts2::content::downloadPackages(root));
+    const auto types = ts2::content::neighborhoodObjectTypes({});
+    const auto dutch = types.find(0x7AC2A2D1);
+    CHECK(dutch != types.end() && dutch->second.model == "##0x1C050000!dutch01-neighborhoodbuildingres1" && dutch->second.sort == "landmark");
+    CHECK(types.contains(0x2DB0CF51));
+
+    ts2::content::useDownloads({});
+    CHECK(ts2::content::neighborhoodObjectTypes({}).empty());
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
+// The decorations bin lists the newest product's entries first, each guid once where it comes
+// first, and leaves out entries hidden from the catalog and entries with a sort it doesn't know.
+void decorationCatalogOrder() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-decor-order-test-" + std::to_string(std::random_device{}()));
+    auto entry = [](std::uint32_t guid, const char* name, const char* sort, std::uint32_t shown) {
+        return ts2::propset::writeBinary({{ts2::propset::kStringType, "name", 0, name, {}},
+                                          {ts2::propset::kUintType, "guid", guid, {}, {}},
+                                          {ts2::propset::kUintType, "showincatalog", shown, {}, {}},
+                                          {ts2::propset::kStringType, "sort", 0, sort, {}}});
+    };
+    auto pack = [&](const fs::path& folder, const std::vector<testres::Resource>& entries) {
+        fs::create_directories(root / folder / "TSData" / "Res" / "Objects");
+        std::ofstream(root / folder / "TSData" / "Res" / "Objects" / "objects.package").put('\0');
+        const fs::path catalog = root / folder / "TSData" / "Res" / "Catalog" / "CANHObjects";
+        fs::create_directories(catalog);
+        const auto bytes = testres::package(entries);
+        std::ofstream(catalog / "catcanhobjects.bundle.package", std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    constexpr std::uint32_t kEntry = 0x6D619378;
+    pack("Double Deluxe/Base", {{{kEntry, 1, 1, 0}, entry(1, "Birch", "flora", 1)},
+                                {{kEntry, 1, 2, 0}, entry(2, "Police Car", "misc", 0)},
+                                {{kEntry, 1, 3, 0}, entry(3, "Old Ginko", "flora", 1)},
+                                {{kEntry, 1, 4, 0}, entry(5, "Unknown", "nonsense", 1)}});
+    pack("Apartment Life", {{{kEntry, 1, 5, 0}, entry(4, "Pond", "FLORA", 1)}, {{kEntry, 1, 6, 0}, entry(3, "Ginko", "flora", 1)}});
+
+    std::vector<std::string> listed;
+    for (const auto& e : ts2::content::decorationCatalog(ts2::content::findProducts(root))) {
+        listed.push_back(std::to_string(e.guid) + " " + std::to_string(e.sort) + " " + e.name);
+    }
+    CHECK((listed == std::vector<std::string>{"4 0 Pond", "3 0 Ginko", "1 0 Birch"}));
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
 void installedPacksAreFound() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "neots2-install-test";
@@ -761,6 +869,15 @@ void installedPacksAreFound() {
         std::ofstream(root / folder / "TSData" / "Sys" / sound).put('\0');
     }
     CHECK(codes() == "ep4 sp6 sp9 ");
+    fs::remove_all(root);
+    const fs::path assets = fs::path("Super Collection.app") / "Contents" / "Assets";
+    pack(assets);
+    CHECK(codes() == "base ");
+    CHECK(ts2::content::findProducts(root / assets).at(0).code == "base");
+    fs::remove_all(root);
+    pack(fs::path("Old.app") / "Contents" / "Home");
+    CHECK(codes() == "base ");
+    fs::remove_all(root);
 
     // Catalog bundles with objects (the Holiday packs' H05/H06) belong to their product.
     // globalcatbin and the localized bins are not object sources.
@@ -1399,14 +1516,16 @@ void simsRunTheirTemplatesTrees() {
 }
 
 void portraitImageIsTheLifeStageFlag() {
-    CHECK(ts2::content::portraitImage(1) == 0x20u);   // baby
-    CHECK(ts2::content::portraitImage(2) == 0x01u);   // toddler
-    CHECK(ts2::content::portraitImage(3) == 0x02u);   // child
-    CHECK(ts2::content::portraitImage(16) == 0x04u);  // teen
-    CHECK(ts2::content::portraitImage(19) == 0x08u);  // adult
-    CHECK(ts2::content::portraitImage(51) == 0x10u);  // elder
-    CHECK(!ts2::content::portraitImage(0));
-    CHECK(!ts2::content::portraitImage(-1));
+    CHECK(ts2::content::portraitImage(1, false) == 0x20u);   // baby
+    CHECK(ts2::content::portraitImage(2, false) == 0x01u);   // toddler
+    CHECK(ts2::content::portraitImage(3, false) == 0x02u);   // child
+    CHECK(ts2::content::portraitImage(16, false) == 0x04u);  // teen
+    CHECK(ts2::content::portraitImage(19, false) == 0x08u);  // adult
+    CHECK(ts2::content::portraitImage(51, false) == 0x10u);  // elder
+    CHECK(!ts2::content::portraitImage(0, false));
+    CHECK(!ts2::content::portraitImage(-1, false));
+    CHECK(ts2::content::portraitImage(19, true) == 0x40u);  // young adult
+    CHECK(ts2::content::portraitImage(16, true) == 0x04u);
 }
 
 // Rows the game showed for Dina's needs (whole motives) and the two Calientes' moods.
@@ -1578,6 +1697,19 @@ void livePanelTextsAsTheGame() {
     CHECK(groupedNumber(1000) == "1,000" && groupedNumber(-250) == "-250" && groupedNumber(0) == "0");
     CHECK(hourText(0) == "12 am" && hourText(9) == "9 am" && hourText(12) == "12 pm" && hourText(13) == "1 pm");
     CHECK(hourText(25) == "1 am" && hourText(-1) == "11 pm");
+    CHECK(timeText(15, 22) == "3:22 pm" && timeText(0, 5) == "12:05 am" && timeText(24, 60) == "12:00 am");
+    // Other languages, as the game's own rules write them. The spaces are no-break spaces.
+    constexpr std::uint8_t kUk = 2, kFrench = 3, kItalian = 5, kDanish = 8, kNorwegian = 10, kFinnish = 11, kHungarian = 28;
+    CHECK(timeText(9, 5, kItalian) == "09:05" && hourText(9, kItalian) == "09:00" && timeText(9, 5, kUk) == "09:05");
+    CHECK(timeText(9, 5, kFinnish) == "9.05" && hourText(21, kHungarian) == "21.00" && timeText(9, 5, kDanish) == "09.05");
+    CHECK(timeText(18, 29, 0xFF) == "18:29");
+    CHECK(moneyText(1234, kItalian) == "\xC2\xA7\xC2\xA0" "1.234" && moneyText(-1234, kItalian) == "-\xC2\xA7\xC2\xA0" "1.234");
+    CHECK(moneyText(1234567, kFrench) == "1\xC2\xA0" "234\xC2\xA0" "567\xC2\xA0\xC2\xA7");
+    CHECK(moneyText(-1234, kDanish) == "\xC2\xA7\xC2\xA0-1.234" && moneyText(-1234, kNorwegian) == "-1\xC2\xA0" "234\xC2\xA7");
+    CHECK(moneyText(1234, kUk) == "\xC2\xA7" "1,234" && groupedNumber(-1234, kItalian) == "-1.234");
+    CHECK(fullName("Bella", "Goth") == "Bella Goth" && fullName("", "Goth") == "Goth" && fullName("Bella", "", 15) == "Bella");
+    CHECK(fullName("Bella", "Goth", 15) == "Goth Bella" && fullName("Bella", "Goth", 18) == "GothBella");
+    CHECK(fullName("Bella", "Goth", 17) == "Goth\xC2\xB7" "Bella" && fullName("Bella", "Goth", 13) == "Bella Goth");
     CHECK(formatted("%s to %s", {"9 am", "3 pm"}) == "9 am to 3 pm");
     CHECK(formatted("GPA %d.%d", {"3"}) == "GPA 3.");
     CHECK(formatted("100%", {}) == "100%");
@@ -1872,6 +2004,54 @@ void userOptionsAreSavedKeepingTheRestOfTheFile() {
     CHECK(!ts2::content::setUserString(xml, "SoundOutputMode", "<x>") && !ts2::content::setUserString(broken, "a", "b"));
 }
 
+void visitedNeighborhoodsAndStoryAlbumsAreReadAsTheGameWritesThem() {
+    std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<cGZPropertySetString>\r\n"
+                      "  <AnyStringSet key=\"visitedNeighborhoods\" type=\"0xad9a861e\">\r\n    <Element>N001_Neighborhood</Element>\r\n  </AnyStringSet>\r\n"
+                      "  <AnyStringSet key=\"visitedNeighborhoodsNoCollege\" type=\"0xad9a861e\"/>\r\n</cGZPropertySetString>\r\n";
+    CHECK(ts2::content::stringSet(xml, "visitedNeighborhoods") == std::vector<std::string>{"N001_Neighborhood"});
+    CHECK(ts2::content::stringSet(xml, "visitedNeighborhoodsNoCollege").empty());
+    CHECK(ts2::content::addToStringSet(xml, "visitedNeighborhoods", "N003_University001"));
+    CHECK(xml.find("    <Element>N001_Neighborhood</Element>\r\n    <Element>N003_University001</Element>\r\n  </AnyStringSet>") != std::string::npos);
+    // An empty list, written as one tag, and a missing one are made as the game writes them.
+    CHECK(ts2::content::addToStringSet(xml, "visitedNeighborhoodsNoCollege", "N003_Neighborhood"));
+    CHECK(ts2::content::stringSet(xml, "visitedNeighborhoodsNoCollege") == std::vector<std::string>{"N003_Neighborhood"});
+    CHECK(ts2::content::addToStringSet(xml, "visitedNeighborhoodsNoDowntown", "N002_Neighborhood"));
+    CHECK(xml.find("  <AnyStringSet key=\"visitedNeighborhoodsNoDowntown\" type=\"0xad9a861e\">\r\n    <Element>N002_Neighborhood</Element>\r\n  </AnyStringSet>\r\n</cGZ") !=
+          std::string::npos);
+    CHECK(!ts2::content::addToStringSet(xml, "visitedNeighborhoods", "<x>"));
+    // An album's pages: the snapshot beside the entry file and the text resource of a shipped album.
+    const std::string album = "<StoryCreator><ExchangeMetadata><Album><ID>0x00000026</ID>"
+                              "<Entry><Snapshot>snapshot_00000026_2ecf5b4e.jpg</Snapshot><Text><![CDATA[]]></Text>"
+                              "<TextResourceId>0x00cb000b</TextResourceId></Entry>"  // a text resource id, leakcheck: ok
+                              "<Entry><Snapshot>../x.jpg</Snapshot><Text><![CDATA[Mine]]></Text></Entry>"
+                              "<Entry><Snapshot>b.jpg</Snapshot><Text><![CDATA[Mine]]></Text><TextResourceId>0x00000000</TextResourceId></Entry>"
+                              "</Album></ExchangeMetadata></StoryCreator>";
+    const auto pages = ts2::content::parseStoryAlbum(album, "Storytelling");
+    CHECK(pages.size() == 2);
+    CHECK(pages[0].picture == std::filesystem::path("Storytelling") / "snapshot_00000026_2ecf5b4e.jpg" && pages[0].text.empty() &&
+          pages[0].textResource == 0x00cb000b);  // leakcheck: ok
+    CHECK(pages[1].text == "Mine" && pages[1].textResource == 0);
+
+    // A neighborhood's albums in the save folder's Storytelling folder: entry files and pictures of
+    // those numbers only.
+    const std::filesystem::path stories = std::filesystem::temp_directory_path() / ("neots2-albums-test-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(stories);
+    for (const char* name : {"webentry_00000002.xml", "WebEntry_2D7B3372.xml", "snapshot_2d7b3372_4d7d86a8.jpg", "thumbnail_2d7b3372_4d7d86a8.jpg",
+                             "webentry_00000003.xml", "snapshot_00000003_0de3054c.jpg", "webentry_00000002.album", "snapshot_2d7b3372.jpg"}) {
+        std::ofstream(stories / name) << "x";
+    }
+    std::vector<std::string> found;
+    for (const auto& f : ts2::content::storyAlbumFiles(stories, {2, 0x2d7b3372, 0})) {
+        found.push_back(f.filename().string());
+    }
+    std::sort(found.begin(), found.end());
+    const std::vector<std::string> expected{"WebEntry_2D7B3372.xml", "snapshot_2d7b3372_4d7d86a8.jpg", "thumbnail_2d7b3372_4d7d86a8.jpg",
+                                            "webentry_00000002.xml"};
+    CHECK(found == expected);
+    std::error_code removed;
+    std::filesystem::remove_all(stories, removed);
+}
+
 namespace saves {
 
 namespace fs = std::filesystem;
@@ -1953,6 +2133,127 @@ void saveWriterReplacesItsTargets() {
     CHECK(saves::bytesOf(f.sim) == f.newSim);
     CHECK(saves::bytesOf(newSim) == f.oldSim);
     CHECK(!saves::workFilesLeft(f.saves));
+}
+
+// A save can delete a package (a bulldozed lot's) along with the packages it replaces. Failing at
+// any move puts the deleted package back, and so does the next start after a crash part way.
+void saveWriterDeletesAPackage() {
+    {
+        saves::Folder f;
+        {
+            const ts2::paths::SaveFolderLock lock(f.saves);
+            ts2::content::SaveWriter writer(lock);
+            writer.add(f.sim, f.newSim, ts2::content::SaveTarget::Replace);
+            writer.remove(f.lot);
+            writer.commit();
+        }
+        CHECK(!fs::exists(f.lot));
+        CHECK(saves::bytesOf(f.sim) == f.newSim);
+        CHECK(!saves::workFilesLeft(f.saves));
+    }
+    for (int failAt = 1; failAt <= 3; ++failAt) {
+        saves::Folder f;
+        bool failed = false;
+        {
+            const ts2::paths::SaveFolderLock lock(f.saves);
+            ts2::content::SaveWriter writer(lock);
+            writer.add(f.sim, f.newSim, ts2::content::SaveTarget::Replace);
+            writer.remove(f.lot);
+            writer.failAtMoveForTests(failAt);
+            try {
+                writer.commit();
+            } catch (const ts2::content::SaveError&) {
+                failed = true;
+            }
+        }
+        CHECK(failed);
+        CHECK(saves::bytesOf(f.lot) == f.oldLot && saves::bytesOf(f.sim) == f.oldSim);
+        CHECK(!saves::workFilesLeft(f.saves));
+    }
+    {  // stopped after the lot was moved aside, before the journal was marked done
+        saves::Folder f;
+        fs::rename(f.lot, ts2::content::oldPackagePath(f.lot));
+        saves::put(ts2::content::saveJournalPath(f.saves), "NeoTS2 save journal 1\ndelete N001/Lots/N001_Lot1.package\nend\n");
+        const ts2::paths::SaveFolderLock lock(f.saves);
+        const auto r = ts2::content::recoverInterruptedSave(lock);
+        CHECK(r.problem.empty() && r.restored == 1);
+        CHECK(saves::bytesOf(f.lot) == f.oldLot && !saves::workFilesLeft(f.saves));
+    }
+    {  // a missing package, or one given to add, is refused
+        saves::Folder f;
+        const ts2::paths::SaveFolderLock lock(f.saves);
+        ts2::content::SaveWriter writer(lock);
+        int refused = 0;
+        try {
+            writer.remove(f.saves / "Neighborhoods/N001/Lots/N001_Lot2.package");
+        } catch (const ts2::content::SaveError&) {
+            ++refused;
+        }
+        try {
+            writer.add(f.lot, f.newLot, ts2::content::SaveTarget::Delete);
+        } catch (const ts2::content::SaveError&) {
+            ++refused;
+        }
+        CHECK(refused == 2);
+    }
+}
+
+// A save can delete a package straight inside the save folder's LotCatalog (a placed catalog lot's),
+// and the next start after a crash part way puts it back. It can't write there, or delete deeper.
+void saveWriterDeletesALotCatalogPackage() {
+    {
+        saves::Folder f;
+        const fs::path catalog = f.saves / "LotCatalog/cx_00000025.package";
+        fs::create_directories(catalog.parent_path());
+        saves::put(catalog, f.oldLot);
+        {
+            const ts2::paths::SaveFolderLock lock(f.saves);
+            ts2::content::SaveWriter writer(lock);
+            writer.add(f.sim, f.newSim, ts2::content::SaveTarget::Replace);
+            writer.remove(catalog);
+            writer.commit();
+        }
+        CHECK(!fs::exists(catalog) && saves::bytesOf(f.sim) == f.newSim);
+        CHECK(!saves::workFilesLeft(f.saves));
+    }
+    {  // stopped after the catalog package was moved aside
+        saves::Folder f;
+        const fs::path catalog = f.saves / "LotCatalog/cx_00000025.package";
+        fs::create_directories(catalog.parent_path());
+        saves::put(ts2::content::oldPackagePath(catalog), f.oldLot);
+        saves::put(ts2::content::saveJournalPath(f.saves), "NeoTS2 save journal 1\ndelete-catalog cx_00000025.package\nend\n");
+        const ts2::paths::SaveFolderLock lock(f.saves);
+        const auto r = ts2::content::recoverInterruptedSave(lock);
+        CHECK(r.problem.empty() && r.restored == 1);
+        CHECK(saves::bytesOf(catalog) == f.oldLot && !saves::workFilesLeft(f.saves));
+    }
+    {  // a catalog line naming a folder is not one NeoTS2 wrote
+        saves::Folder f;
+        saves::put(ts2::content::saveJournalPath(f.saves), "NeoTS2 save journal 1\ndelete-catalog a/cx_00000025.package\nend\n");
+        const ts2::paths::SaveFolderLock lock(f.saves);
+        CHECK(!ts2::content::recoverInterruptedSave(lock).problem.empty());
+    }
+    {
+        saves::Folder f;
+        const fs::path catalog = f.saves / "LotCatalog/cx_00000025.package";
+        const fs::path deeper = f.saves / "LotCatalog/a/cx_00000026.package";
+        fs::create_directories(deeper.parent_path());
+        saves::put(catalog, f.oldLot);
+        saves::put(deeper, f.oldLot);
+        const ts2::paths::SaveFolderLock lock(f.saves);
+        ts2::content::SaveWriter writer(lock);
+        int refused = 0;
+        for (const auto& attempt : {std::function<void()>([&] { writer.add(catalog, f.newLot, ts2::content::SaveTarget::Replace); }),
+                                    std::function<void()>([&] { writer.add(f.saves / "LotCatalog/cx_1.package", f.newLot, ts2::content::SaveTarget::Create); }),
+                                    std::function<void()>([&] { writer.remove(deeper); })}) {
+            try {
+                attempt();
+            } catch (const ts2::content::SaveError&) {
+                ++refused;
+            }
+        }
+        CHECK(refused == 3);
+    }
 }
 
 // A package another program holds open can't be moved aside on Windows. The save is undone and says
@@ -2284,6 +2585,42 @@ void aReplacedPackageKeepsTheLoadOrder() {
     index.refreshPackage(first);
     const auto* found = index.find({0x1, 0x5, 9, 0});
     CHECK(found != nullptr && index.read(*found) == (std::vector<std::uint8_t>{2, 2}));
+    std::filesystem::remove_all(folder, error);
+}
+
+// Thousands of resources, most of them then dropped by a package read again, still find every
+// one that is left and none that went.
+void manyResourcesStayFoundAfterDrops() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "neots2-many-resources";
+    std::filesystem::remove_all(folder);
+    const std::filesystem::path file = folder / "many.package";
+    constexpr std::uint32_t kCount = 5000;
+    std::vector<testres::Resource> all, kept;
+    for (std::uint32_t i = 0; i < kCount; ++i) {
+        all.push_back({{0x1, 0x5, i, i % 7}, {static_cast<std::uint8_t>(i)}});
+        if (i % 3 == 0) {
+            kept.push_back(all.back());
+        }
+    }
+    testres::writeFile(file, testres::package(all));
+    ts2::content::ResourceIndex index;
+    index.addPackage(file);
+    bool found = true;
+    for (std::uint32_t i = 0; i < kCount; ++i) {
+        found = found && index.find({0x1, 0x5, i, i % 7}) != nullptr;
+    }
+    CHECK(found && index.resources().size() == kCount);
+    std::error_code error;
+    std::filesystem::rename(file, folder / "old.package", error);
+    CHECK(!error);
+    testres::writeFile(file, testres::package(kept));
+    index.refreshPackage(file);
+    bool right = true;
+    for (std::uint32_t i = 0; i < kCount; ++i) {
+        const auto* resource = index.find({0x1, 0x5, i, i % 7});
+        right = right && (i % 3 == 0 ? resource != nullptr && index.read(*resource) == std::vector<std::uint8_t>{static_cast<std::uint8_t>(i)} : resource == nullptr);
+    }
+    CHECK(right && index.resources().size() == kept.size());
     std::filesystem::remove_all(folder, error);
 }
 
@@ -2829,6 +3166,7 @@ void wallsClosingALoopMakeARoom() {
 std::vector<Test> contentTests() {
     return {
         {"a replaced package keeps the load order", aReplacedPackageKeepsTheLoadOrder},
+        {"many resources stay found after drops", manyResourcesStayFoundAfterDrops},
         {"walls closing a loop make a room", wallsClosingALoopMakeARoom},
         {"floors take their patterns", floorsTakeTheirPatterns},
         {"floors level the corners round them", floorsLevelTheCornersRoundThem},
@@ -2840,6 +3178,8 @@ std::vector<Test> contentTests() {
         {"save writer replaces its targets", saveWriterReplacesItsTargets},
         {"save writer refuses wrong targets", saveWriterRefusesWrongTargets},
         {"save writer says when another program holds a package", saveWriterSaysWhenAnotherProgramHoldsAPackage},
+        {"save writer deletes a package", saveWriterDeletesAPackage},
+        {"save writer deletes a LotCatalog package", saveWriterDeletesALotCatalogPackage},
         {"save writer undoes a failed save", saveWriterUndoesAFailedSave},
         {"interrupted saves are undone", interruptedSavesAreUndone},
         {"Animate Sim uses its age's list", animateSimUsesItsAgesList},
@@ -2847,10 +3187,14 @@ std::vector<Test> contentTests() {
         {"graphics option buttons pick the game settings", graphicsOptionButtonsPickTheGamesSettings},
         {"NeoTS2 settings keep to their own file", neoTs2SettingsKeepToTheirOwnFile},
         {"user options are saved keeping the rest of the file", userOptionsAreSavedKeepingTheRestOfTheFile},
+        {"visited neighborhoods and story albums are read as the game writes them", visitedNeighborhoodsAndStoryAlbumsAreReadAsTheGameWritesThem},
         {"Graphics Rules options give their settings' properties", graphicsRulesOptionsGiveTheirSettingsProps},
         {"Installed packs are found", installedPacksAreFound},
         {"Catalog bundles win over object packages", catalogBundlesWinOverObjectPackages},
         {"Downloads load in the game's order", downloadsLoadInTheGamesOrder},
+        {"Downloads on long paths load", downloadsOnLongPathsLoad},
+        {"Downloads add neighborhood decorations", downloadsAddNeighborhoodDecorations},
+        {"Decorations bin catalog order", decorationCatalogOrder},
         {"Shared packages act like added ones", sharedPackagesActLikeAddedOnes},
         {"Objects' daylight matches the game", objectDaylightMatchesTheGame},
         {"Light files are read as the game reads them", lightFilesAreReadAsTheGame},

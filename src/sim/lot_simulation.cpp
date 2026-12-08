@@ -3,6 +3,7 @@
 #include "content/downloads.hpp"
 #include "sim/forget_object.hpp"
 #include "sim/global_objects.hpp"
+#include "sim/ground_click.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/object_model.hpp"
 
@@ -131,6 +132,16 @@ std::function<bool(std::size_t)> definitionPackages(const content::ResourceIndex
     return [listed = std::move(listed)](std::size_t package) { return package < listed.size() && listed[package]; };
 }
 
+std::function<bool(std::size_t)> objectTypePackages(const content::ResourceIndex& index, const std::filesystem::path& install) {
+    std::vector<bool> characters(index.packageCount(), false);
+    for (std::size_t i = 0; i < characters.size(); ++i) {
+        characters[i] = index.packagePath(i).parent_path().filename() == "Characters";
+    }
+    return [listed = definitionPackages(index, install), characters = std::move(characters)](std::size_t package) {
+        return listed(package) || (package < characters.size() && characters[package]);
+    };
+}
+
 LotSimulation::LotSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                              std::function<void(const StepInfo&)> onLoadStep, std::optional<std::uint32_t> seed,
                              std::optional<std::int16_t> lastNeighborhood,
@@ -139,6 +150,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     vm_.onInteractionStart = [this](const SimObject& sim, const QueuedInteraction& started) { logInteractionStart(sim, started); };
     code_.setDefinitionPackages(definitionPackages(index_, install));
+    code_.setTypePackages(objectTypePackages(index_, install));
     code_.setOverridePackages(overridePackagesOf(index_, install));
     // Read in the background from the start, so that a birth doesn't stop the game to read it.
     const auto catalog = std::async(std::launch::async, [install] {
@@ -179,8 +191,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     products_ = content::findProducts(install);
     buildScripts_ = content::loadBuildScripts(products_);
     takeLotShape(saved);
-    world_.setNeighborRemap(saved.neighborRemap ? std::optional(saved.neighborRemap->neighborIds) : std::nullopt,
-                            saved.unreadNeighborRemap);
+    world_.setNeighborRemap(saved.neighborRemap ? std::optional(saved.neighborRemap->neighborIds) : std::nullopt);
     std::copy_n(saved.globals.begin(), std::min(saved.globals.size(), vm_.globals.size()), vm_.globals.begin());
     // A lot saved without a random state starts from the clock, as the game seeds its generator.
     vm_.rng.seed(saved.randomState ? *saved.randomState : seed ? *seed : clockSeed());
@@ -198,6 +209,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             const std::string text = content::loadWantTuning(*tuning);
             defs->categories = content::parseWantCategories(text);
             defs->aspirationLevels = content::parseAspirationLevels(text);
+            defs->lifetimeGoals = content::parseLifetimeGoals(text);
             if (const auto influence = content::parseInfluenceCurve(text)) {
                 defs->influenceLevels = influence->inverse();
             }
@@ -211,38 +223,92 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     if (std::filesystem::exists(hood)) {
         const content::Neighborhood loaded = content::loadNeighborhood(hood);
         findHousehold(loaded, lot);
-        world_.setNeighborhood(savedNeighborhood(loaded, code_, content::neighborhoodRecords(content::neighborhoodOfLot(lot).parent_path()),
-                                                 world_.wantDefinitions()));
-        // Global 0x28, the current neighborhood's id, is what scripts ask NeighborhoodManager about.
-        constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
-        if (loaded.identity && kCurrentNeighborhoodGlobal < vm_.globals.size()) {
-            vm_.globals[kCurrentNeighborhoodGlobal] = static_cast<std::int16_t>(loaded.identity->id);
+        const auto records = content::neighborhoodRecords(content::neighborhoodOfLot(lot).parent_path());
+        world_.setNeighborhood(savedNeighborhood(loaded, code_, records, world_.wantDefinitions()));
+        linkSimsToNeighbors(world_);
+        // Globals 0x28 and 0x36 are the id and type of the neighborhood that places the lot: a
+        // sub-neighborhood's for one of its lots, so that "Lot - Is College Lot?" sees type 2 on a
+        // college's lots. Scripts ask NeighborhoodManager about the id.
+        constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28, kNeighborhoodTypeGlobal = 0x36;
+        const auto number = content::lotNumber(lot);
+        const auto placing = number ? world_.placedLotNeighborhood(*number) : std::nullopt;
+        const nhoodid::NeighborhoodId* current = loaded.identity ? &*loaded.identity : nullptr;
+        if (placing) {
+            if (const auto it = std::ranges::find(records, *placing, &nhoodid::NeighborhoodId::id); it != records.end()) {
+                current = &*it;
+            }
         }
-        if (const auto number = content::lotNumber(lot)) {
+        if (current != nullptr && kNeighborhoodTypeGlobal < vm_.globals.size()) {
+            vm_.globals[kCurrentNeighborhoodGlobal] = static_cast<std::int16_t>(current->id);
+            vm_.globals[kNeighborhoodTypeGlobal] = static_cast<std::int16_t>(current->type);
+        }
+        if (number) {
             world_.setLotNumber(*number);
         }
-        if (const auto number = content::lotNumber(lot); number && loaded.lotTypes.contains(*number)) {
+        if (number && loaded.lotTypes.contains(*number)) {
             world_.setLotType(loaded.lotTypes.at(*number));
         }
-        if (const auto number = content::lotNumber(lot); number && loaded.lotShapes.contains(*number)) {
+        // Global 9, Current Family, is the lot's household (see World::lotHousehold), or 0, whatever
+        // the lot saved. The lot's scripts make that family's missing Sims as it loads, so a stale value
+        // from a shipped college lot would bring another family to the mailbox. Which family a lot of
+        // type 5 takes is not known yet, so it keeps the saved value.
+        constexpr std::size_t kCurrentFamilyGlobal = 0x09;
+        constexpr std::uint32_t kLotTypeKeptFamily = 5;
+        if (number && (!loaded.lotTypes.contains(*number) || loaded.lotTypes.at(*number) != kLotTypeKeptFamily)) {
+            vm_.globals[kCurrentFamilyGlobal] = static_cast<std::int16_t>(world_.lotHousehold().value_or(0));
+        }
+        if (number && loaded.lotShapes.contains(*number)) {
             const auto& shape = loaded.lotShapes.at(*number);
             world_.setLotShape({shape.beachSide});
         }
         world_.weather() = loaded.weather.value_or(weather::Weather{});
+        if (placing) {
+            if (const auto it = loaded.subNeighborhoodWeather.find(*placing); it != loaded.subNeighborhoodWeather.end()) {
+                world_.weather() = it->second;
+            }
+        }
         findCharacterFiles();
         world_.setHasCharacterFile([this](std::int16_t neighbor) { return characterFile(neighbor).has_value(); });
-        world_.setArchiveReader([hood, package = std::shared_ptr<dbpf::Package>{}](std::uint32_t id) mutable -> std::optional<std::vector<std::uint8_t>> {
+        world_.setArchiveCounterReader([this](std::int16_t owner) -> std::optional<std::uint32_t> {
             try {
-                if (!package) {
-                    package = std::make_shared<dbpf::Package>(hood);
-                }
-                for (const auto& e : package->entries()) {
-                    if (e.key.type == archive::kType && e.key.instance == id) {
-                        return package->read(e);
+                if (const auto file = characterFile(owner)) {
+                    dbpf::Package character(*file);
+                    for (const auto& e : character.entries()) {
+                        if (e.key.type == archive::kCounterType && e.key.instance == 0) {
+                            const auto bytes = character.read(e);
+                            if (bytes.size() >= 8) {
+                                return static_cast<std::uint32_t>(bytes[4] | bytes[5] << 8 | bytes[6] << 16 | static_cast<std::uint32_t>(bytes[7]) << 24);
+                            }
+                        }
                     }
                 }
             } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("simulation: the neighborhood's object archives can't be read: ") + ex.what());
+                diag::warnOnce(std::string("simulation: a character file's archive counter can't be read: ") + ex.what());
+            }
+            return std::nullopt;
+        });
+        world_.setArchiveReader([this, hood, package = std::shared_ptr<dbpf::Package>{}](std::uint32_t id, std::int16_t owner) mutable
+                                -> std::optional<std::vector<std::uint8_t>> {
+            const auto find = [id](dbpf::Package& in) -> std::optional<std::vector<std::uint8_t>> {
+                for (const auto& e : in.entries()) {
+                    if (e.key.type == archive::kType && e.key.instance == id) {
+                        return in.read(e);
+                    }
+                }
+                return std::nullopt;
+            };
+            try {
+                if (const auto file = owner > 0 ? characterFile(owner) : std::nullopt) {
+                    if (dbpf::Package character(*file); auto bytes = find(character)) {
+                        return bytes;
+                    }
+                }
+                if (!package) {
+                    package = std::make_shared<dbpf::Package>(hood);
+                }
+                return find(*package);
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("simulation: object archives can't be read: ") + ex.what());
             }
             return std::nullopt;
         });
@@ -259,6 +325,18 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     vm_.onStep = std::move(onLoadStep);
     makeGlobalObjects(world_, code_, vm_);
     startObjects();
+    if (!saved.importSignatures.empty()) {
+        imported_ = true;
+        constexpr std::uint32_t kTemplateSignature = 2;
+        runImportLot(std::ranges::find(saved.importSignatures, kTemplateSignature) != saved.importSignatures.end());
+    }
+    if (movingIn_) {
+        startMoveIn(*movingIn_);
+    }
+    // What the load deleted is gone before Live mode starts, so the ids of the lot's unknown objects
+    // are free for its tool and the first tick.
+    forgetRemoved();
+    purgeRemoved();
     vm_.onStep = nullptr;
     world_.nextAfter(0, [&](const SimObject& o) {
         if (!fromSave.contains(o.id)) {
@@ -1432,6 +1510,88 @@ void LotSimulation::startObjects() {
     purgeRemoved();
 }
 
+void LotSimulation::countOutingMinute() {
+    constexpr std::size_t kOutingMinutes = 0xBD;
+    world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [](SimObject& o) {
+        if (o.isPerson() && kOutingMinutes < o.personData.size() && o.personData[kOutingMinutes] > 0) {
+            --o.personData[kOutingMinutes];
+        }
+        return false;
+    });
+}
+
+void LotSimulation::countCollegeHour() {
+    // Global 0x36 holds the type of the neighborhood that places the lot, 2 for a college.
+    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36, kCollegeHours = 0xAC;
+    constexpr std::int16_t kCollege = 2, kLowest = -10;
+    if (vm_.globals[kNeighborhoodTypeGlobal] != kCollege) {
+        return;
+    }
+    for (const std::int16_t id : selectionOrder(world_, code_)) {
+        SimObject* sim = world_.find(id);
+        if (sim != nullptr && sim->isPerson() && kCollegeHours < sim->personData.size() && sim->personData[kCollegeHours] > kLowest) {
+            --sim->personData[kCollegeHours];
+        }
+    }
+}
+
+void LotSimulation::runImportLot(bool fromTemplate) {
+    runTreeOnEveryObject("import lot", {static_cast<std::int16_t>(fromTemplate ? 1 : 0), 0, 0, 0});
+}
+
+void LotSimulation::runTreeOnEveryObject(const std::string& name, std::array<std::int16_t, 4> args) {
+    std::vector<std::int16_t> ids;
+    world_.nextAfter(0, [&](const SimObject& o) {
+        ids.push_back(o.id);
+        return false;
+    });
+    for (const std::int16_t id : ids) {
+        SimObject* me = world_.find(id);
+        const ObjectType* type = me != nullptr ? code_.objectType(me->definition.guid()) : nullptr;
+        if (type == nullptr) {
+            continue;
+        }
+        std::optional<std::uint16_t> tree;
+        for (const std::uint32_t group : {type->group, code_.semiGlobalGroup(type->group), kGlobalGroup}) {
+            if ((tree = code_.behaviorByName(group, name))) {
+                break;
+            }
+        }
+        if (tree) {
+            note(vm_.runEvent(*me, type->group, *tree, 0, args), id);
+        }
+    }
+    purgeRemoved();
+}
+
+void LotSimulation::moveIn(std::uint32_t family, std::int32_t cost) {
+    world_.moveFamilyIn(family);
+    // Wraps as 32-bit arithmetic does, so broken funds or costs can't overflow.
+    const auto funds = static_cast<std::uint32_t>(world_.familyFunds(family).value_or(0));
+    world_.setFamilyFunds(family, static_cast<std::int32_t>(funds - static_cast<std::uint32_t>(cost)));
+    movingIn_ = family;
+}
+
+void LotSimulation::startMoveIn(std::uint32_t family) {
+    constexpr std::size_t kCurrentFamily = 0x09, kDaysRunning = 0x1C, kDaysPerMonth = 0x1D;
+    constexpr std::int16_t kMonthDays = 30;  // the game's clock sets global 0x1D to 30 whenever it sets the time
+    constexpr float kDefaultStartHour = 7;   // the game's own value when the tuning lacks one
+    vm_.globals[kCurrentFamily] = static_cast<std::int16_t>(family);
+    setFunds(vm_.globals, world_.familyFunds(family).value_or(0));
+    const fcns::Tunings* tunings = code_.familyTunings();
+    const float startHour = tunings != nullptr ? tunings->find("new family start hour").value_or(kDefaultStartHour) : kDefaultStartHour;
+    // An hour outside the day, as a broken tuning file could give, leaves the hour as it is, as the game's clock does.
+    if (startHour >= 0 && startHour < 24) {
+        vm_.globals[global::kHour] = static_cast<std::int16_t>(startHour);
+    }
+    vm_.globals[global::kMinute] = 0;
+    vm_.globals[kDaysPerMonth] = kMonthDays;
+    updateTimeOfDay(vm_.globals);
+    vm_.globals[kDaysRunning] = 0;
+    vm_.globals[global::kPaused] = 0;
+    runTreeOnEveryObject("reset lot", {});
+}
+
 void LotSimulation::runPlacement(std::int16_t id) {
     constexpr std::uint16_t kPlacement = 9, kRoomChanged = 7;  // OBJf entries
     runObjectFunction(id, kPlacement);
@@ -1940,7 +2100,14 @@ void LotSimulation::tick() {
     }
     // The wants manager steps once a tick. Where in the tick the game steps it is not known yet.
     stepWants({world_, code_, vm_, installedPacks_});
+    const std::int16_t hour = vm_.globals[global::kHour], minute = vm_.globals[global::kMinute];
     advanceClock(vm_.globals);
+    if (vm_.globals[global::kMinute] != minute) {
+        countOutingMinute();
+    }
+    if (vm_.globals[global::kHour] != hour) {
+        countCollegeHour();
+    }
     removeSlotContents(world_, vm_.resetSim);
     forgetRemoved();
     purgeRemoved();
@@ -1948,6 +2115,20 @@ void LotSimulation::tick() {
     markShownNames(world_, vm_.globals);
     world_.countTick();
     ++ticks_;
+}
+
+void LotSimulation::setLiveTool(bool on) {
+    if (on && liveToolDestination_ == 0) {
+        if (const SimObject* made = vm_.create(destination::kGoHere)) {
+            liveToolDestination_ = made->id;
+        }
+    } else if (!on && liveToolDestination_ != 0) {
+        // A script may have deleted the destination and its id gone to a new object.
+        if (SimObject* held = world_.find(liveToolDestination_); held != nullptr && held->definition.guid() == destination::kGoHere) {
+            world_.remove(*held);
+        }
+        liveToolDestination_ = 0;
+    }
 }
 
 void LotSimulation::pausedPass() {

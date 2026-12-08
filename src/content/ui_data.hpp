@@ -14,10 +14,21 @@
 
 namespace ts2::content {
 
+// A shared UI or text package and the group its resources in group 0xFFFFFFFF are filed under.
+struct UiPackage {
+    std::filesystem::path path;
+    std::optional<std::uint32_t> localGroup;
+};
+
+// Every product's shared ui.package and text packages, in the order they load: a later one's
+// resource replaces an earlier one's.
+std::vector<UiPackage> uiPackages(const std::filesystem::path& install);
+
 // The game's user interface data, all products loaded in release order (a later product's resource
 // replaces an earlier one's): the UI scripts and their images (TSData/Res/UI/ui.package) and the
 // text packages their captions come from (TSData/Res/Text, each filed under the group named after
-// it, e.g. Neighborhood 0x7F3A262A).
+// it, e.g. Neighborhood 0x7F3A262A). The images with text in them come in the game's language
+// from TSData/Res/Locale/<language>/UI/ui.package, which wins over every product's shared one.
 class UiData {
 public:
     explicit UiData(const std::filesystem::path& install);
@@ -26,13 +37,18 @@ public:
     [[nodiscard]] std::optional<std::vector<ui::Window>> script(std::uint32_t group, std::uint32_t instance);
     // An image a script names as {group, instance}, empty when it is missing or unreadable.
     [[nodiscard]] std::optional<tga::Pixels> image(std::uint32_t group, std::uint32_t instance);
+    // A resource's bytes as stored, such as a loading screen's Reia video (type 0 in the images'
+    // group). Empty when it is missing.
+    std::vector<std::uint8_t> bytes(std::uint32_t type, std::uint32_t group, std::uint32_t instance);
     // The text a script names as captionres={group, value}: string (value & 0xFFFF), counted from
     // 1, of string table (value >> 16) in the text package with that group, in `language` (1 is US
-    // English). Empty when there is none.
-    std::string text(std::uint32_t group, std::uint32_t value, std::uint8_t language = 1);
-    // Every string of string table `instance` in the text package with that group, in `language`
-    // (US English when the table has none of it). Empty when there is no such table.
-    std::vector<std::string> texts(std::uint32_t group, std::uint32_t instance, std::uint8_t language = 1);
+    // English), or US English's when that language has none or an empty one there. Empty when
+    // there is none.
+    std::string text(std::uint32_t group, std::uint32_t value, std::uint8_t language = str::textLanguage());
+    // Every string of string table `instance` in the text package with that group, in `language`,
+    // each one US English's where that language has none or an empty one. Empty when there is no
+    // such table.
+    std::vector<std::string> texts(std::uint32_t group, std::uint32_t instance, std::uint8_t language = str::textLanguage());
 
     // The same strings in every language the table has, by language - 1, as the table holds their
     // bytes. A language it lacks has an empty list. Empty when there is no such table.

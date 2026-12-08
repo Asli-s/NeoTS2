@@ -2,6 +2,7 @@
 #include "test_support.hpp"
 
 #include "content/lot.hpp"
+#include "formats/guid_table.hpp"
 #include "formats/camera_config.hpp"
 #include "formats/cobject.hpp"
 #include "formats/cobject_record.hpp"
@@ -10,10 +11,12 @@
 #include "formats/cursor.hpp"
 #include "formats/dbpf_append.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/dxt_mips.hpp"
 #include "formats/texture_float.hpp"
 #include "formats/effects.hpp"
 #include "formats/lot_description.hpp"
 #include "formats/objm.hpp"
+#include "formats/pe_version.hpp"
 #include "formats/qfs.hpp"
 #include "formats/nhood_objects.hpp"
 #include "formats/nhood_terrain.hpp"
@@ -27,6 +30,7 @@
 #include "formats/famt.hpp"
 #include "formats/ngbh.hpp"
 #include "formats/swaf.hpp"
+#include "formats/po.hpp"
 #include "formats/str.hpp"
 #include "formats/object_archive.hpp"
 #include "formats/propset.hpp"
@@ -133,6 +137,52 @@ void wallLayerReadsCoveringsPerSide() {
 // A package's name map: each resource's group, instance and name.
 // The game's DXT writer gives these bytes for these blocks: smooth colours with four alpha levels,
 // DXT1 with clear pixels, and alpha reaching fully clear and fully solid.
+// A small 32-bit image with one section holding a version resource.
+std::vector<std::uint8_t> versionedImage(std::array<std::uint16_t, 4> version) {
+    std::vector<std::uint8_t> f(0x400, 0);
+    const auto put16 = [&](std::size_t at, std::uint32_t v) { f[at] = static_cast<std::uint8_t>(v); f[at + 1] = static_cast<std::uint8_t>(v >> 8); };
+    const auto put32 = [&](std::size_t at, std::uint32_t v) { put16(at, v); put16(at + 2, v >> 16); };
+    put16(0, 0x5A4D);
+    put32(0x3C, 0x40);
+    put32(0x40, 0x00004550);
+    put16(0x46, 1);       // one section
+    put16(0x54, 0xE0);    // optional header size
+    put16(0x58, 0x10B);   // 32-bit
+    put32(0x58 + 96 + 16, 0x1000);  // resource table address
+    put32(0x58 + 96 + 20, 0x100);
+    const std::size_t section = 0x58 + 0xE0;
+    put32(section + 12, 0x1000);
+    put32(section + 16, 0x200);
+    put32(section + 20, 0x200);
+    const std::size_t res = 0x200;
+    put16(res + 14, 1);
+    put32(res + 16, 16);
+    put32(res + 20, 0x80000018);
+    put16(res + 0x18 + 14, 1);
+    put32(res + 0x18 + 16, 1);
+    put32(res + 0x18 + 20, 0x80000030);
+    put16(res + 0x30 + 14, 1);
+    put32(res + 0x30 + 16, 0x409);
+    put32(res + 0x30 + 20, 0x48);
+    put32(res + 0x48, 0x1058);
+    put32(res + 0x4C, 92);
+    put32(res + 0x58 + 40, 0xFEEF04BD);
+    put32(res + 0x58 + 48, static_cast<std::uint32_t>(version[0]) << 16 | version[1]);
+    put32(res + 0x58 + 52, static_cast<std::uint32_t>(version[2]) << 16 | version[3]);
+    return f;
+}
+
+void programFileVersionIsRead() {
+    const auto image = versionedImage({1, 17, 0, 66});
+    const auto version = ts2::pe::fileVersion(image);
+    CHECK(version && ts2::pe::versionText(*version) == "1.17.0.66");
+    // A file cut short or without the image's marks has none.
+    CHECK(!ts2::pe::fileVersion(std::span(image).first(0x280)));
+    auto broken = image;
+    broken[0] = 0;
+    CHECK(!ts2::pe::fileVersion(broken));
+}
+
 void dxtBlocksAreWrittenAsTheGameWritesThem() {
     using ts2::texfloat::FloatBlock;
     const auto block = [](int kind) {
@@ -198,6 +248,45 @@ void dxtBlocksAreReadAsTheGameReadsThem() {
         filled[static_cast<std::size_t>(i)] = {static_cast<float>(y * 2 + x) / 3.0f, 0.0f, 0.0f, 1.0f};
     }
     CHECK(ts2::texfloat::writeImage(small, 2, 2, ts2::texfloat::kDxt1) == ts2::texfloat::writeBlock(ts2::texfloat::kDxt1, filled));
+}
+
+// The mip maker's own decoding gives these pixels (blue in the low byte): DXT1 with the smaller
+// colour first has three colours and transparent black, DXT3 and DXT5 always have four colours.
+void dxtMipMakerDecodesAsTheGame() {
+    using Pixels = ts2::dxtmips::Pixels;
+    const std::vector<std::uint8_t> dxt1{0x10, 0x42, 0x1F, 0xF8, 0xE4, 0x1B, 0x4E, 0xB1};
+    CHECK(ts2::dxtmips::decode(dxt1, 4, 4, 4) ==
+          (Pixels{0xFF424184, 0xFFFF00FF, 0xFFA121C2, 0x00000000, 0x00000000, 0xFFA121C2, 0xFFFF00FF, 0xFF424184,
+                  0xFFA121C2, 0x00000000, 0xFF424184, 0xFFFF00FF, 0xFFFF00FF, 0xFF424184, 0x00000000, 0xFFA121C2}));
+    const std::vector<std::uint8_t> dxt3{0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE,
+                                         0x1F, 0xF8, 0x10, 0x42, 0xE4, 0x1B, 0x4E, 0xB1};
+    CHECK(ts2::dxtmips::decode(dxt3, 4, 4, 5) ==
+          (Pixels{0x00FF00FF, 0x11424184, 0x22C016D6, 0x33812BAD, 0x44812BAD, 0x55C016D6, 0x66424184, 0x77FF00FF,  // pixel colours, leakcheck: ok
+                  0x88C016D6, 0x99812BAD, 0xAAFF00FF, 0xBB424184, 0xCC424184, 0xDDFF00FF, 0xEE812BAD, 0xFFC016D6}));
+    const std::vector<std::uint8_t> dxt5{0x20, 0xC0, 0x24, 0x49, 0x92, 0xB6, 0x6D, 0xDB,
+                                         0x1F, 0xF8, 0x10, 0x42, 0xE4, 0x1B, 0x4E, 0xB1};
+    CHECK(ts2::dxtmips::decode(dxt5, 4, 4, 8) ==
+          (Pixels{0x80FF00FF, 0x80424184, 0x80C016D6, 0x80812BAD, 0x80812BAD, 0x80C016D6, 0x80424184, 0x80FF00FF,
+                  0x00C016D6, 0x00812BAD, 0x00FF00FF, 0x00424184, 0x00424184, 0x00FF00FF, 0x00812BAD, 0x00C016D6}));  // pixel colours, leakcheck: ok
+    CHECK(ts2::dxtmips::decode(std::span(dxt5).first(15), 4, 4, 8).empty());
+    CHECK(ts2::dxtmips::decode(dxt5, 4, 4, 1).empty());
+}
+
+// The mip maker's shrink of a 4 x 2 image gives these two pixels, and a one-level 8 x 4 texture
+// gets its three smaller levels, each compressed again in its own format.
+void dxtMipMakerMakesTheMissingLevels() {
+    const std::vector<std::uint32_t> pixels{0x00000000, 0xFFFFFFFF, 0x10203040, 0x80808080,
+                                            0x01020304, 0xFF00FF00, 0x7F7F7F7F, 0x00FF00FF};  // pixel colours, leakcheck: ok
+    CHECK(ts2::dxtmips::halve(pixels, 4, 2, 4) == (std::vector<std::uint32_t>{0x894B8C4D, 0x5C806488}));
+    CHECK(ts2::dxtmips::halve(pixels, 4, 2, 5).empty());
+    std::vector<std::uint8_t> largest(32);
+    for (std::size_t i = 0; i < largest.size(); ++i) {
+        largest[i] = static_cast<std::uint8_t>(i * 37 + 11);
+    }
+    const auto levels = ts2::dxtmips::smallerLevels(largest, 8, 4, 4);
+    CHECK(levels.size() == 3 && levels[0].size() == 8 && levels[1].size() == 8 && levels[2].size() == 8);
+    CHECK(ts2::dxtmips::smallerLevels(largest, 8, 6, 4).empty());
+    CHECK(ts2::dxtmips::smallerLevels(std::span(largest).first(15), 8, 4, 4).empty());
 }
 
 // Raw textures read each byte as a fraction of 255 (blue, green, red, alpha in the file), and store
@@ -321,6 +410,35 @@ void lotValueAddsTheGamesParts() {
     CHECK(state.globals.size() == 60 && state.globals[54] == 54 && state.globals[55] == 0 && state.globals[59] == 0);
 }
 
+// A template lot's GUID table: a GUID moves along its pairs, each used once, so a loop ends.
+void guidTableMapsAsTheGameLooksUp() {
+    std::vector<std::uint8_t> data(64, 0);
+    const auto put = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) {
+            data.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        }
+    };
+    put(0x47746162);
+    put(0x55);
+    put(0);
+    put(3);
+    for (const std::uint32_t v : {0xEECB72E0u, 0x18206EB3u, 0x18206EB3u, 0x11111111u, 0x11111111u, 0x18206EB3u}) {
+        put(v);
+    }
+    const auto pairs = ts2::guid_table::parse(data);
+    CHECK(pairs.size() == 3);
+    CHECK(ts2::guid_table::map(pairs, 0xEECB72E0u) == 0x18206EB3u);
+    CHECK(ts2::guid_table::map(pairs, 0x22222222u) == 0x22222222u);
+    data[64 + 12] = 0xFF;
+    bool threw = false;
+    try {
+        ts2::guid_table::parse(data);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 // A lot's neighbor remap tables: only table 6 is kept, its last value for a repeated key wins.
 void neighborRemapKeepsTableSix() {
     std::vector<std::uint8_t> d;
@@ -341,14 +459,51 @@ void neighborRemapKeepsTableSix() {
 
     const std::vector<std::uint8_t> versionOne{1, 0, 0, 0, 0, 0, 0, 0};
     CHECK(ts2::neighbor_remap::parse(versionOne).neighborIds.empty());
+    // Cut short, the missing numbers read as 0, as the game reads them.
     d.resize(d.size() - 8);
-    bool refused = false;
-    try {
-        ts2::neighbor_remap::parse(d);
-    } catch (const std::exception&) {
-        refused = true;
+    const auto cut = ts2::neighbor_remap::parse(d);
+    CHECK(cut.neighborIds.size() == 2 && cut.neighborIds.at(1) == 0 && cut.neighborIds.at(0x38) == 0x151);
+    d.resize(d.size() - 12);
+    const auto cutInPairs = ts2::neighbor_remap::parse(d);
+    CHECK(cutInPairs.neighborIds.size() == 2 && cutInPairs.neighborIds.at(1) == 7 && cutInPairs.neighborIds.at(0) == 0);
+}
+
+// A lot exported with its household: its tables lack the lot and household tables. Written again, the
+// pair tables keep the game's hash map order, and table 6 is what the remap looks up.
+void exportedLotTablesKeepTheGameOrder() {
+    ts2::neighbor_remap::Tables t;
+    t.sims = {0x54, 0x56, 0x57, 0x58, 0x59};
+    t.simGuids = {{0x54, 0x11F1177B}, {0x56, 0xD1F1177D}, {0x57, 0x31F1177E}, {0x58, 0x71F1177F}, {0x59, 0xF1F11884}};
+    t.neighborIds = {{0x56, 0x302}, {0x59, 0x303}, {0x54, 0x304}, {0x57, 0x305}, {0x58, 0x306}};
+    t.guids = {{0xD1F1177D, 0x38206CEF}, {0xF1F11884, 0xD8206CF0}, {0x11F1177B, 0xD8206CF1}, {0x31F1177E, 0x78206CF2}, {0x71F1177F, 0xF8206CF3}};
+    const std::vector<std::uint8_t> d = ts2::neighbor_remap::writeExport(t);
+    // As the game wrote them, placing a lot with these five Sims.
+    std::vector<std::uint8_t> expected;
+    for (const std::uint32_t v : {2u, 5u, 0x54u, 0x56u, 0x57u, 0x58u, 0x59u, 0u,
+                                  5u, 0x54u, 0x11F1177Bu, 0x56u, 0xD1F1177Du, 0x57u, 0x31F1177Eu, 0x58u, 0x71F1177Fu, 0x59u, 0xF1F11884u,
+                                  5u, 0x54u, 0x304u, 0x56u, 0x302u, 0x57u, 0x305u, 0x58u, 0x306u, 0x59u, 0x303u,
+                                  5u, 0x11F1177Bu, 0xD8206CF1u, 0xF1F11884u, 0xD8206CF0u, 0xD1F1177Du, 0x38206CEFu, 0x31F1177Eu, 0x78206CF2u,
+                                  0x71F1177Fu, 0xF8206CF3u}) {
+        for (int i = 0; i < 4; ++i) {
+            expected.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        }
     }
-    CHECK(refused);
+    CHECK(d == expected);
+    const auto back = ts2::neighbor_remap::readExport(d);
+    CHECK(back && back->sims == t.sims && back->neighborIds.size() == 5 && back->guids.size() == 5);
+    const auto remap = ts2::neighbor_remap::parseExport(d);
+    CHECK(remap.neighborIds.size() == 5 && remap.neighborIds.at(0x54) == 0x304);
+
+    // Only version 2 is read whole, and bytes cut short or left over are refused.
+    std::vector<std::uint8_t> versionOne = d;
+    versionOne[0] = 1;
+    CHECK(!ts2::neighbor_remap::readExport(versionOne));
+    std::vector<std::uint8_t> longer = d;
+    longer.push_back(0);
+    CHECK(!ts2::neighbor_remap::readExport(longer));
+    CHECK(!ts2::neighbor_remap::readExport(std::span(d).first(d.size() - 4)));
+    const auto cut = ts2::neighbor_remap::parseExport(std::span(d).first(60));
+    CHECK(cut.version == 2 && cut.neighborIds.empty());
 }
 
 // A saved object's place, posed joints and playing animations: the cObject place and joints, then the
@@ -1060,6 +1215,7 @@ void weatherRecordReadsItsValues() {
     const auto w = ts2::weather::parse(d);
     CHECK(w.values[ts2::weather::Weather::kSeason] == 1 && w.values[ts2::weather::Weather::kSeasonDaysStandard] == 3 &&
           w.values[ts2::weather::Weather::kPondFrozenState] == 11);
+    CHECK(w.version == 3 && w.name == "hi" && ts2::weather::write(w) == d);
     CHECK(ts2::weather::parse(std::vector<std::uint8_t>{0, 0, 0, 0}).values[ts2::weather::Weather::kSeason] == 1);
     bool threw = false;
     try {
@@ -1070,8 +1226,9 @@ void weatherRecordReadsItsValues() {
     CHECK(threw);
 }
 
-// A neighborhood's identity record: version 10 as Strangetown's university saves it, and version 7,
-// which takes the rest from the type and gives the default seasons.
+// A neighborhood's identity record: version 10 as Strangetown's university saves it, version 7,
+// which takes the rest from the type and gives the default seasons, and version 3 as Veronaville
+// ships it, which has no type and is primary.
 void neighborhoodIdIsRead() {
     const std::vector<std::uint8_t> university = {
         0x0a, 0, 0, 0, 4, 0, 0, 0, 'N', '0', '0', '2', 0x1b, 0, 0, 0, 2, 0, 0, 0, 4, 0, 0, 0, 'U', '0', '0', '1',
@@ -1083,6 +1240,8 @@ void neighborhoodIdIsRead() {
                                              5, 0, 0, 0, 0, 0, 0, 0};
     const auto o = ts2::nhoodid::parse(older);
     CHECK(o.id == 9 && o.type == 3 && o.pack == 2 && (o.seasons == std::array<std::int32_t, 4>{1, 2, 3, 0}));
+    const auto v = ts2::nhoodid::parse(std::vector<std::uint8_t>{3, 0, 0, 0, 4, 0, 0, 0, 'N', '0', '0', '3', 3, 0, 0, 0});
+    CHECK(v.prefix == "N003" && v.id == 3 && v.type == 1 && v.pack == 0 && v.night == 0);
     bool threw = false;
     try {
         ts2::nhoodid::parse(std::vector<std::uint8_t>{0x0a, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x7F});
@@ -2406,6 +2565,14 @@ void packageImagesRefuseMistakes() {
     bytes[bytes.size() / 2] ^= 0x55;  // a byte damaged on the way to the disk
     CHECK(refused([&] { ts2::dbpf::verifyImage(bytes, image); }));
     CHECK(refused([&] { ts2::dbpf::readImage(std::vector<std::uint8_t>(40, 0)); }));
+
+    // A version 1.1 file passes only as a game file kept in place, such as a template lot's copy.
+    std::vector<std::uint8_t> older = ts2::dbpf::writeImage(image);
+    older[8] = 1;
+    CHECK(refused([&] { ts2::dbpf::verifyImage(older, image); }));
+    ts2::dbpf::verifyImage(older, image, ts2::dbpf::PackageLayout::KeptInPlace);
+    older[8] = 0;
+    CHECK(refused([&] { ts2::dbpf::verifyImage(older, image, ts2::dbpf::PackageLayout::KeptInPlace); }));
 }
 
 // A simulator state record of the version the game writes reads back to every byte, and its fields
@@ -2537,9 +2704,22 @@ void lotInfoRecordsWriteBack() {
     CHECK(record->width == 3 && record->depth == 5 && record->roadSides == 2 && record->ownFacing == 1 && record->flags == 0x2023);
     CHECK(record->name == "Test Lot" && record->description == description && record->values.size() == 2);
 
+    // A version 8 record holds 8 of the rest's bytes, so this one is longer than its fields.
     auto older = bytes;
     older[64] = 8;
     CHECK(!ts2::nhood::readLotInfo(older));
+    // A version 6 record (a lived-in catalog house's) ends at its values. Written again it is
+    // version 11 with the rest 0.
+    auto six = std::vector<std::uint8_t>(bytes.begin(), bytes.end() - 22);
+    six[64] = 6;
+    const auto sixRecord = ts2::nhood::readLotInfo(six);
+    CHECK(sixRecord && sixRecord->name == "Test Lot" && sixRecord->values.size() == 2);
+    auto upgraded = six;
+    upgraded[64] = 11;
+    upgraded.insert(upgraded.end(), 22, 0);
+    CHECK(sixRecord && ts2::nhood::writeLotInfo(*sixRecord) == upgraded);
+    six[64] = 5;
+    CHECK(!ts2::nhood::readLotInfo(six));
     auto longer = bytes;
     longer.push_back(0);
     CHECK(!ts2::nhood::readLotInfo(longer));
@@ -2810,6 +2990,13 @@ void smallLotRecordsWriteBack() {
     const auto objectsAgain = ts2::nhood::readObjectsRecord(ts2::nhood::writeObjectsRecord(hoodObjects));
     CHECK(objectsAgain && objectsAgain->roads[0].parts.size() == 1 && objectsAgain->bridges[0].rotation[3] == 0.5f &&
           ts2::nhood::writeObjectsRecord(*objectsAgain) == ts2::nhood::writeObjectsRecord(hoodObjects));
+    // A shipped neighborhood's version 0x6F reads the same and is written back as 0xCB.
+    std::vector<std::uint8_t> shippedObjects = ts2::nhood::writeObjectsRecord(hoodObjects);
+    shippedObjects[0] = 0x6F;
+    const auto shippedAgain = ts2::nhood::readObjectsRecord(shippedObjects);
+    CHECK(shippedAgain && ts2::nhood::writeObjectsRecord(*shippedAgain) == ts2::nhood::writeObjectsRecord(hoodObjects));
+    shippedObjects[0] = 0x6E;
+    CHECK(!ts2::nhood::readObjectsRecord(shippedObjects));
 
     ts2::archive::Record archive;
     archive.keys = {{0x49596978, 2, 0}};
@@ -2847,6 +3034,16 @@ void smallLotRecordsWriteBack() {
     const auto strAgain = ts2::str::readRecord(strBytes);
     CHECK(strAgain && strAgain->name == "Sim" && strAgain->entries.size() == 5 && strAgain->entries[2].description == "d");
     CHECK(ts2::str::parse(strBytes).forLanguage(1).size() == 2);
+    // A language shows its own text where it has a non-empty one, else US English's at that place.
+    ts2::str::StringTable shown;
+    shown.entries = {{1, "Play", ""}, {1, "Quit", ""}, {1, "Help", ""}, {5, "Gioca", ""}, {5, "", ""}};
+    const auto italian = shown.inLanguage(5);
+    CHECK(italian.size() == 3 && italian[0]->value == "Gioca" && italian[1]->value == "Quit" && italian[2]->value == "Help");
+    const auto missing = shown.inLanguage(3);
+    CHECK(missing.size() == 3 && missing[0]->value == "Play");
+    shown.entries.push_back({5, "Extra", ""});
+    shown.entries.push_back({5, "Altro", ""});
+    CHECK(shown.inLanguage(5).size() == 4 && shown.inLanguage(5)[3]->value == "Altro");
     auto strOutOfOrder = strRecord;
     std::swap(strOutOfOrder.entries[0], strOutOfOrder.entries[4]);
     bool strRefused = false;
@@ -3474,8 +3671,70 @@ void savedObjectsWriteBack() {
     CHECK(refused);
 }
 
+// PO files keep every byte of a text through a write and a read, and read what editors write.
+void poFilesRoundTrip() {
+    std::vector<ts2::po::Message> messages(3);
+    messages[0].source = "Say \"hi\"\n\tto $NameLocal:0\\";
+    messages[0].translation = "\xC4\xB0yi \"g\xC3\xBCnler\"\x01";
+    messages[0].notes = {"Used at STR# 0x7F3A262A 0x00000081 #24", "two\nlines"};
+    messages[0].references = {"Base/TSData/Res/Text/Neighborhood.package"};
+    messages[1].context = "STR# 0x7F3A262A 0x00000081 #3";
+    messages[1].source = "For Sale";
+    messages[1].fuzzy = true;
+    messages[2].source = "";  // only the header may have no source
+    const std::string text = ts2::po::write(messages, "tr");
+    CHECK(text.find("\"Language: tr\\n\"") != std::string::npos);
+    const auto back = ts2::po::read(text);
+    CHECK(back.size() == 2);
+    if (back.size() == 2) {
+        CHECK(back[0].source == messages[0].source && back[0].translation == messages[0].translation);
+        CHECK(back[0].notes.size() == 2 && back[0].notes[1] == "two lines" && back[0].references == messages[0].references);
+        CHECK(back[1].context == messages[1].context && back[1].fuzzy && back[1].translation.empty());
+    }
+    // Strings split over lines, as editors wrap them, and obsolete messages left out.
+    const auto wrapped = ts2::po::read("\xEF\xBB\xBFmsgid \"\"\nmsgstr \"\"\n\"Language: tr\\n\"\n\nmsgid \"\"\n\"Choose a \"\n\"Neighborhood\"\n"
+                                       "msgstr \"Mahalle \"\n\"Se\xC3\xA7in\"\n\n#~ msgid \"Old\"\n#~ msgstr \"Eski\"\n");
+    CHECK(wrapped.size() == 1 && wrapped[0].source == "Choose a Neighborhood" && wrapped[0].translation == "Mahalle Se\xC3\xA7in");
+    for (const char* broken : {"msgid \"open\n", "msgid \"a\" x\n", "msgid \"\\q\"\n", "msgid \"a\"\nmsgid_plural \"b\"\n", "\"lost\"\n", "msgfoo \"a\"\n"}) {
+        bool refused = false;
+        try {
+            ts2::po::read(broken);
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        CHECK(refused);
+    }
+}
+
+// A translated language takes a place for each of US English's texts, in the game's language order,
+// with US English's text where no translation is given.
+void stringTablesTakeATranslation() {
+    ts2::str::StringTable table;
+    table.name = "Neighborhood";
+    table.entries = {{1, "For Sale", "note"}, {1, "Play", ""}, {5, "In vendita", ""}, {34, "draft", ""}, {34, "old", ""}, {34, "extra", ""}};
+    const std::vector<std::optional<std::string>> given{std::nullopt, "Oyna"};
+    const auto record = ts2::str::withLanguage(table, 34, given);
+    const auto bytes = ts2::str::writeRecord(record);
+    const auto back = ts2::str::parse(bytes);
+    const auto turkish = back.inLanguage(34);
+    CHECK(turkish.size() == 2 && turkish[0]->value == "For Sale" && turkish[0]->description == "note" && turkish[1]->value == "Oyna");
+    CHECK(back.forLanguage(34).size() == 2 && back.forLanguage(5).size() == 1 && back.forLanguage(1).size() == 2);
+    // Turkish (34) goes after US English and Italian (5), in the game's language order.
+    CHECK(record.entries.size() == 5 && record.entries[2].language == 5 && record.entries[3].language == 34);
+    bool refused = false;
+    try {
+        ts2::str::withLanguage(ts2::str::StringTable{}, 34, given);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
+    CHECK(ts2::str::asUtf8("Sims\x99") == "Sims\xE2\x84\xA2" && ts2::str::asUtf8("\xC4\xB0yi") == "\xC4\xB0yi");
+}
+
 std::vector<Test> formatTests() {
     return {
+        {"po files round trip", poFilesRoundTrip},
+        {"string tables take a translation", stringTablesTakeATranslation},
         {"saved objects write back", savedObjectsWriteBack},
         {"object map records write back", objectMapRecordsWriteBack},
         {"saved camera records write back", savedCameraRecordsWriteBack},
@@ -3514,8 +3773,11 @@ std::vector<Test> formatTests() {
         {"pattern map reads names by id", patternMapReadsNamesById},
         {"pattern map reads long names", patternMapReadsLongNames},
         {"name map reads names", nameMapReadsNames},
+        {"a program's file version is read", programFileVersionIsRead},
         {"DXT blocks are written as the game writes them", dxtBlocksAreWrittenAsTheGameWritesThem},
         {"DXT blocks are read as the game reads them", dxtBlocksAreReadAsTheGameReadsThem},
+        {"the DXT mip maker decodes as the game", dxtMipMakerDecodesAsTheGame},
+        {"the DXT mip maker makes the missing levels", dxtMipMakerMakesTheMissingLevels},
         {"raw textures are read and stored as the game does", rawTexturesAreReadAndStoredAsTheGameDoes},
         {"terrain resources parse", terrainResourcesParse},
         {"lot grids with variable tiles parse", lotGridsWithVariableTilesParse},
@@ -3538,6 +3800,8 @@ std::vector<Test> formatTests() {
         {"scene records write as they read", sceneRecordsWrite},
         {"fence post layer reads posts", fencePostLayerReadsPosts},
         {"neighbor remap keeps table 6", neighborRemapKeepsTableSix},
+        {"exported lot tables keep the game order", exportedLotTablesKeepTheGameOrder},
+        {"guid table maps as the game looks up", guidTableMapsAsTheGameLooksUp},
         {"wall layer reads coverings per side", wallLayerReadsCoveringsPerSide},
         {"wants and fears parse", wantsAndFearsParse},
         {"old want codes read as GUIDs", oldWantCodesReadAsGuids},

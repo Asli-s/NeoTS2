@@ -424,7 +424,7 @@ std::vector<std::uint8_t> writeDnaIndex(const std::vector<std::uint32_t>& instan
 
 namespace {
 constexpr std::uint32_t kShortRecordVersion = 0xCB;
-constexpr std::uint32_t kKeyedListsVersion = 0x55;
+constexpr std::uint32_t kKeyedListsVersion = 0x55, kKeyedListsOldVersion = 0x54;
 } // namespace
 
 std::optional<std::uint16_t> readShortRecord(std::span<const std::uint8_t> data) {
@@ -450,7 +450,12 @@ std::vector<std::uint8_t> writeShortRecord(std::uint16_t value) {
 std::optional<KeyedLists> readKeyedLists(std::span<const std::uint8_t> data) {
     return attempt(data, [](Reader& r) {
         r.expect(kKeyedListsType);
-        r.expect(kKeyedListsVersion);
+        // Versions 0x54 and 0x4F (older neighborhood templates, the University ones 0x4F) are laid out
+        // the same.
+        constexpr Word kUniversityVersion = 0x4F;
+        if (const Word version = r.word(); version != kKeyedListsVersion && version != kKeyedListsOldVersion && version != kUniversityVersion) {
+            throw std::runtime_error("lot records: another version");
+        }
         r.expect(0);
         KeyedLists k;
         for (std::size_t n = r.count(8); n > 0; --n) {
@@ -480,24 +485,35 @@ std::vector<std::uint8_t> writeKeyedLists(const KeyedLists& lists) {
 }
 
 namespace {
-constexpr std::uint32_t kNeighborhoodInfoVersion = 10;
+constexpr std::uint32_t kNeighborhoodInfoVersion = 10, kNeighborhoodInfoOldVersion = 9, kNeighborhoodInfoTemplateVersion = 5;
 } // namespace
 
 std::optional<NeighborhoodInfo> readNeighborhoodInfo(std::span<const std::uint8_t> data) {
     try {
         Reader r(data, Reader::NoName{});
-        r.expect(kNeighborhoodInfoVersion);
+        // Version 9 (older neighborhood templates) lacks the four bytes at the end. Version 5 (the
+        // University templates) ends after the linked id.
+        const Word version = r.word();
+        if (version != kNeighborhoodInfoVersion && version != kNeighborhoodInfoOldVersion && version != kNeighborhoodInfoTemplateVersion) {
+            return std::nullopt;
+        }
         NeighborhoodInfo n;
         n.id = r.fullText();
         n.value1 = r.i32();
         n.value2 = r.word();
         n.linked = r.fullText();
+        if (version == kNeighborhoodInfoTemplateVersion) {
+            r.end();
+            return n;
+        }
         n.value3 = r.word();
         n.products = r.word();
         n.value4 = r.word();
         n.value5 = r.word();
-        for (std::uint8_t& b : n.bytes) {
-            b = r.u8();
+        if (version == kNeighborhoodInfoVersion) {
+            for (std::uint8_t& b : n.bytes) {
+                b = r.u8();
+            }
         }
         r.end();
         return n;

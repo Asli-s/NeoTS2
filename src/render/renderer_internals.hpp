@@ -5,6 +5,7 @@
 
 #include "render/image_levels.hpp"
 #include "render/renderer.hpp"
+#include "render/upload_pass.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -53,6 +54,8 @@ constexpr float kOverSurfaceBias = 2.0f;
 // (Material::wireframeBehind), nudged by kBehindBias steps and kBehindSlope times the face's slope.
 constexpr int kWireframeBehind = 10;
 constexpr float kBehindBias = -2.0f, kBehindSlope = -1.0f;
+// The scene pipelines' kind that blends over without testing or writing depth (Material::depthTestOff).
+constexpr int kNoDepthTest = 11;
 constexpr float kLinesSlope = 1.0f;
 constexpr std::uint32_t kSpriteFloats = 8;  // position, texture coordinates, color
 
@@ -79,6 +82,21 @@ constexpr const char* kGraphicsApi = "Vulkan";
 
 inline std::runtime_error sdlError(const char* what) {
     return std::runtime_error(std::string(what) + ": " + SDL_GetError());
+}
+
+// Waits for a fence by asking it, not with SDL's wait, which holds the device's submit lock while it
+// waits and so holds up every other submit, the frames' too. True once the fence is done, false when
+// it isn't within `seconds`, as from a GPU that stopped answering.
+inline bool waitForFence(SDL_GPUDevice* device, SDL_GPUFence* fence, double seconds = 10.0) {
+    constexpr Uint64 kPollNs = 100'000;
+    const Uint64 until = SDL_GetTicksNS() + static_cast<Uint64>(seconds * 1e9);
+    while (!SDL_QueryGPUFence(device, fence)) {
+        if (SDL_GetTicksNS() > until) {
+            return false;
+        }
+        SDL_DelayNS(kPollNs);
+    }
+    return true;
 }
 
 // The resource SDL made. Throws when it couldn't (out of video memory) rather than uploading into null.
@@ -119,85 +137,6 @@ SDL_GPUTransferBuffer* filledUpload(SDL_GPUDevice* device, const void* data, Uin
 // Room for `size` bytes in an upload buffer kept between frames, to write and then unmap. Null when
 // the GPU is out of memory. The old contents are gone.
 void* mapStream(SDL_GPUDevice* device, StreamUpload& stream, Uint32 size);
-
-// A copy pass for uploading many pictures and buffers. If the upload stops with an error before
-// end(), the pass is closed and its command buffer cancelled. The upload buffers are released
-// either way.
-class UploadPass {
-public:
-    UploadPass(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd) : device_(device), cmd_(cmd), copy_(SDL_BeginGPUCopyPass(cmd)) {}
-    UploadPass(const UploadPass&) = delete;
-    UploadPass& operator=(const UploadPass&) = delete;
-    ~UploadPass() {
-        unmap();
-        if (copy_) {
-            SDL_EndGPUCopyPass(copy_);
-            SDL_CancelGPUCommandBuffer(cmd_);
-        }
-        for (auto* t : transfers_) {
-            SDL_ReleaseGPUTransferBuffer(device_, t);
-        }
-    }
-
-    SDL_GPUCopyPass* copy() const { return copy_; }
-
-    // A copy of `size` bytes in an upload buffer. A null buffer when the GPU is out of memory. Small
-    // pieces share big buffers: making one takes as long as copying a few hundred kilobytes.
-    SDL_GPUTransferBufferLocation stage(const void* data, Uint32 size) {
-        constexpr Uint32 kShared = 32u << 20;
-        constexpr Uint32 kAlign = 512;  // where Direct3D 12 can copy a texture from
-        if (size > kShared / 4) {
-            SDL_GPUTransferBuffer* own = filledUpload(device_, data, size);
-            if (own) {
-                transfers_.push_back(own);
-            }
-            return {own, 0};
-        }
-        Uint32 at = (used_ + kAlign - 1) / kAlign * kAlign;
-        if (mapped_ == nullptr || at + size > kShared) {
-            unmap();
-            SDL_GPUTransferBufferCreateInfo info{};
-            info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-            info.size = kShared;
-            shared_ = SDL_CreateGPUTransferBuffer(device_, &info);
-            if (shared_ == nullptr) {
-                return {nullptr, 0};
-            }
-            transfers_.push_back(shared_);
-            mapped_ = static_cast<std::uint8_t*>(SDL_MapGPUTransferBuffer(device_, shared_, false));
-            if (mapped_ == nullptr) {
-                return {nullptr, 0};
-            }
-            at = 0;
-        }
-        std::memcpy(mapped_ + at, data, size);
-        used_ = at + size;
-        return {shared_, at};
-    }
-
-    // Closes the copy pass. The caller submits the command buffer.
-    void end() {
-        unmap();
-        SDL_EndGPUCopyPass(copy_);
-        copy_ = nullptr;
-    }
-
-private:
-    void unmap() {
-        if (mapped_) {
-            SDL_UnmapGPUTransferBuffer(device_, shared_);
-            mapped_ = nullptr;
-        }
-    }
-
-    SDL_GPUDevice* device_;
-    SDL_GPUCommandBuffer* cmd_;
-    SDL_GPUCopyPass* copy_;
-    std::vector<SDL_GPUTransferBuffer*> transfers_;
-    SDL_GPUTransferBuffer* shared_ = nullptr;  // the one being filled
-    std::uint8_t* mapped_ = nullptr;
-    Uint32 used_ = 0;
-};
 
 // Defined in renderer_upload.cpp, as is filledUpload.
 

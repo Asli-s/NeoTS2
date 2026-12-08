@@ -7,15 +7,15 @@ namespace app {
 namespace {
 
 constexpr std::uint32_t kImages = 0x499DB772;
-constexpr int kMax = 1000;
 
 } // namespace
 
-MeterBar::MeterBar(ts2::ui::Screen& screen, int fill, std::uint32_t picture, bool vertical)
-    : screen_(&screen), fill_(fill), vertical_(vertical) {
+MeterBar::MeterBar(ts2::ui::Screen& screen, int fill, std::uint32_t picture, bool vertical, int top, bool fromRight)
+    : screen_(&screen), fill_(fill), top_(top), vertical_(vertical), fromRight_(fromRight) {
     if (fill >= 0) {
         width_ = screen.width(fill);
         height_ = screen.height(fill);
+        x_ = screen.x(fill);
     }
     picture_ = screen.data().image(kImages, picture).value_or(ts2::tga::Pixels{});
 }
@@ -24,7 +24,7 @@ void MeterBar::show(int value, int steps) {
     if (screen_ == nullptr || fill_ < 0) {
         return;
     }
-    const int pixels = ts2::content::barPixels(value, 0, kMax, steps, vertical_ ? height_ : width_);
+    const int pixels = ts2::content::barPixels(value, 0, top_, steps, vertical_ ? height_ : width_);
     if (pixels == pixels_) {
         return;
     }
@@ -40,6 +40,11 @@ void MeterBar::show(int value, int steps) {
         screen_->setImage(fill_, ts2::content::placed(picture_, w, p, 0, pixels - height_));
         screen_->move(fill_, 0, height_ - pixels);
         screen_->resize(fill_, width_, pixels);
+    } else if (fromRight_) {
+        // The fill shows the picture's right columns, at the bar's right.
+        screen_->setImage(fill_, ts2::content::placed(picture_, p, h, pixels - width_, 0));
+        screen_->move(fill_, x_ + width_ - pixels, screen_->y(fill_));
+        screen_->resize(fill_, pixels, height_);
     } else {
         // The fill shows the picture's left columns, from the bar's left.
         screen_->setImage(fill_, ts2::content::placed(picture_, p, h, 0, 0));

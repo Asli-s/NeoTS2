@@ -2,12 +2,15 @@
 
 #include "content/install.hpp"
 #include "diag/log.hpp"
+#include "formats/str.hpp"
+#include "paths/languages.hpp"
 
 #include "ui/font_metrics.hpp"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_FONT_FORMATS_H
+#include FT_TRUETYPE_TABLES_H
 
 #include <algorithm>
 #include <array>
@@ -99,6 +102,10 @@ std::vector<std::string> fields(const std::string& value) {
     return out;
 }
 
+// The zero-width space and the byte order mark take no room and draw nothing, as in the game. Thai
+// text splits its words with zero-width spaces.
+bool takesNoRoom(char32_t c) { return c == 0x200B || c == 0xFEFF; }
+
 // Code points of a UTF-8 string.
 std::vector<char32_t> codePoints(const std::string& s) {
     std::vector<char32_t> out;
@@ -152,17 +159,25 @@ struct Fonts::Impl {
     struct Face {
         std::vector<std::uint8_t> data;  // FreeType reads from it while the face is open
         FT_Face face = nullptr;
+        // The game's font file a closed face is read from again when a style first draws with it.
+        // Most of the game's fonts are for other languages, a few megabytes each.
+        fs::path mxf;
         std::string family, fullName;  // the full name: family and style ("HelveticaNeueLT Std Medium")
         bool bold = false;
         // Type 1 faces: the ascender and descender the game's font engine measures them by (the
         // top of 'f' and the bottom of 'g', else 750 and -250, as the game's fonts carry no values
-        // of their own). Other faces are measured by FreeType.
+        // of their own). TrueType faces: the ascender, descender and line gap of their horizontal
+        // header (hhea), in font units. Other faces are measured by FreeType.
         bool typeOne = false;
-        int ascender = 750, descender = -250;
-        ~Face() {
+        bool trueType = false;
+        int ascender = 750, descender = -250, lineGap = 0, unitsPerEm = 1000;
+        ~Face() { close(); }
+        void close() {
             if (face) {
                 FT_Done_Face(face);
+                face = nullptr;
             }
+            std::vector<std::uint8_t>{}.swap(data);
         }
     };
     std::vector<std::unique_ptr<Face>> faces;
@@ -197,10 +212,29 @@ struct Fonts::Impl {
         return nullptr;
     }
 
+    // Reads a closed face's file again. False when it can't be read any more.
+    bool open(Face& f) {
+        if (f.face) {
+            return true;
+        }
+        if (f.mxf.empty()) {
+            return false;
+        }
+        f.data = decodeMxf(readFile(f.mxf));
+        if (f.data.empty() || FT_New_Memory_Face(library, f.data.data(), static_cast<FT_Long>(f.data.size()), 0, &f.face) != 0) {
+            diag::warnOnce("fonts: a font can't be read again: " + utf8(f.mxf.filename()));
+            f.face = nullptr;
+            f.mxf.clear();
+            f.close();
+            return false;
+        }
+        return true;
+    }
+
     // The face a style draws with, set to its size.
     FT_Face pick(const FontStyle& style, int& size) {
         Face* best = find(style);
-        if (!best) {
+        if (!best || !open(*best)) {
             return nullptr;
         }
         size = style.size;
@@ -337,8 +371,9 @@ struct Fonts::Impl {
 
     std::vector<FontStyle> read;  // every style line in the order read, until the fonts are shared
 
-    // Opens a font file's contents (Type 1 or TrueType). Unreadable data is left out.
-    void addFace(std::vector<std::uint8_t> data) {
+    // Opens a font file's contents (Type 1 or TrueType). Unreadable data is left out. With `mxf`,
+    // the game's file it came from, the face closes again once its names and measures are read.
+    void addFace(std::vector<std::uint8_t> data, const fs::path& mxf = {}) {
         auto face = std::make_unique<Face>();
         face->data = std::move(data);
         if (face->data.empty() ||
@@ -353,6 +388,18 @@ struct Fonts::Impl {
             face->typeOne = true;
             face->ascender = outlineExtreme(face->face, U'f', true).value_or(750);
             face->descender = outlineExtreme(face->face, U'g', false).value_or(-250);
+        } else if (format && std::string_view(format) == "TrueType") {
+            if (const auto* header = static_cast<const TT_HoriHeader*>(FT_Get_Sfnt_Table(face->face, FT_SFNT_HHEA))) {
+                face->trueType = true;
+                face->ascender = header->Ascender;
+                face->descender = header->Descender;
+                face->lineGap = header->Line_Gap;
+                face->unitsPerEm = face->face->units_per_EM;
+            }
+        }
+        if (!mxf.empty()) {
+            face->mxf = mxf;
+            face->close();
         }
         faces.push_back(std::move(face));
     }
@@ -369,23 +416,44 @@ struct Fonts::Impl {
 
 Fonts::Fonts(const fs::path& install) : impl_(std::make_unique<Impl>()) {
     FT_Init_FreeType(&impl_->library);
-    std::set<fs::path> seen;
-    for (const auto& product : content::findProducts(install)) {
-        for (const auto& objects : product.objectPackages) {
-            fs::path res = objects.parent_path();
-            while (res.has_relative_path() && lower(utf8(res.filename())) != "res") {
-                res = res.parent_path();
+    const auto products = content::findProducts(install);
+    const auto resFolder = [](const fs::path& objects) {
+        fs::path res = objects.parent_path();
+        while (res.has_relative_path() && lower(utf8(res.filename())) != "res") {
+            res = res.parent_path();
+        }
+        return res;
+    };
+    // Languages whose text the shared styles' faces can't show (Japanese, Korean, both Chinese and
+    // Thai) have styles of their own in TSData/Res/Locale/<language>/UI/Fonts. The newest pack's
+    // file is used alone in place of the shared ones.
+    fs::path localStyles;
+    if (const std::string_view language = paths::languageName(str::textLanguage()); !language.empty()) {
+        for (const auto& product : products) {
+            for (const auto& objects : product.objectPackages) {
+                const fs::path ini = resFolder(objects) / "Locale" / std::string(language) / "UI" / "Fonts" / "FontStyle.ini";
+                if (fs::is_regular_file(ini)) {
+                    localStyles = ini;
+                }
             }
-            const fs::path folder = res / "UI" / "Fonts";
+        }
+    }
+    if (std::ifstream ini(localStyles); !localStyles.empty() && ini) {
+        impl_->readStyles(ini);
+    }
+    std::set<fs::path> seen;
+    for (const auto& product : products) {
+        for (const auto& objects : product.objectPackages) {
+            const fs::path folder = resFolder(objects) / "UI" / "Fonts";
             if (!fs::is_directory(folder) || !seen.insert(folder).second) {
                 continue;
             }
-            if (std::ifstream ini(folder / "FontStyle.ini"); ini) {
+            if (std::ifstream ini(folder / "FontStyle.ini"); localStyles.empty() && ini) {
                 impl_->readStyles(ini);
             }
             for (const auto& item : fs::directory_iterator(folder)) {
                 if (lower(utf8(item.path().extension())) == ".mxf") {
-                    impl_->addFace(decodeMxf(readFile(item.path())));
+                    impl_->addFace(decodeMxf(readFile(item.path())), item.path());
                 }
             }
         }
@@ -441,6 +509,28 @@ const FontStyle& Fonts::style(const std::string& nameOrGuid) const {
     return s == impl_->styles.end() ? impl_->fallback : s->second;
 }
 
+std::string Fonts::scaledStyle(const std::string& nameOrGuid, float factor) {
+    // Larger than any text the game draws, so a broken window size can't ask for huge glyphs.
+    constexpr float kMostFactor = 8;
+    factor = std::clamp(factor, 1.0f, kMostFactor);
+    const int percent = static_cast<int>(factor * 100 + 0.5f);
+    if (percent == 100) {
+        return nameOrGuid;
+    }
+    // A FontStyle.ini line ends a style's name at its first '=', so no game style has this name.
+    const std::string name = lower(nameOrGuid) + "=x" + std::to_string(percent);
+    if (impl_->styles.find(name) == impl_->styles.end()) {
+        FontStyle s = style(nameOrGuid);
+        const float f = static_cast<float>(percent) / 100;
+        s.size = static_cast<int>(static_cast<float>(s.size) * f + 0.5f);
+        s.lineSpacing = static_cast<int>(static_cast<float>(s.lineSpacing) * f);
+        s.charSpacing = static_cast<int>(static_cast<float>(s.charSpacing) * f);
+        s.guid = 0;
+        impl_->styles[name] = s;
+    }
+    return name;
+}
+
 int Fonts::width(const FontStyle& style, const std::string& utf8) {
     int size = 0;
     FT_Face face = impl_->pick(style, size);
@@ -452,7 +542,7 @@ int Fonts::width(const FontStyle& style, const std::string& utf8) {
         if (w > kMaxPen) {
             break;
         }
-        if (FT_Load_Char(face, c, FT_LOAD_DEFAULT) == 0) {
+        if (!takesNoRoom(c) && FT_Load_Char(face, c, FT_LOAD_DEFAULT) == 0) {
             w += face->glyph->advance.x;
         }
     }
@@ -480,6 +570,9 @@ int Fonts::ascent(const FontStyle& style) {
 
 std::optional<LineMetrics> Fonts::gameLine(const FontStyle& style) {
     const Impl::Face* face = impl_->find(style);
+    if (face && face->trueType) {
+        return trueTypeLine(face->ascender, face->descender, face->lineGap, face->unitsPerEm, style.size);
+    }
     if (!face || !face->typeOne) {
         return std::nullopt;
     }
@@ -490,14 +583,55 @@ int Fonts::lineHeight(const FontStyle& style) {
     return std::max(1, style.size + style.lineSpacing);
 }
 
-TextImage Fonts::draw(const FontStyle& style, const std::string& utf8) {
+int sharpPixels(int n, float sharpness) {
+    return static_cast<int>(std::lround(static_cast<float>(n) * sharpness));
+}
+
+namespace {
+
+// Puts the glyph just loaded into a picture of white texels with its top left at (x0, y0), keeping
+// the higher coverage where glyphs overlap.
+void putGlyph(const FT_Bitmap& b, int x0, int y0, tga::Pixels& into) {
+    // Rows run upward in memory when the pitch is negative.
+    const std::size_t stride = static_cast<std::size_t>(b.pitch < 0 ? -b.pitch : b.pitch);
+    auto row = [&](unsigned y) { return b.pitch < 0 ? (b.rows - 1 - y) * stride : y * stride; };
+    for (unsigned y = 0; y < b.rows; ++y) {
+        for (unsigned x = 0; x < b.width; ++x) {
+            const int px = x0 + static_cast<int>(x), py = y0 + static_cast<int>(y);
+            if (px < 0 || py < 0 || px >= static_cast<int>(into.width) || py >= static_cast<int>(into.height)) {
+                continue;
+            }
+            auto& a = into.rgba[(static_cast<std::size_t>(py) * into.width + static_cast<std::size_t>(px)) * 4 + 3];
+            a = std::max<std::uint8_t>(a, b.buffer[row(y) + x]);
+        }
+    }
+}
+
+tga::Pixels whitePicture(std::uint32_t width, std::uint32_t height) {
+    tga::Pixels out;
+    out.width = width;
+    out.height = height;
+    out.rgba.assign(static_cast<std::size_t>(width) * height * 4, 0);
+    for (std::size_t i = 0; i < out.rgba.size(); i += 4) {
+        out.rgba[i] = out.rgba[i + 1] = out.rgba[i + 2] = 255;
+    }
+    return out;
+}
+
+} // namespace
+
+TextImage Fonts::draw(const FontStyle& style, const std::string& utf8, float sharpness) {
     TextImage out;
     int size = 0;
     FT_Face face = impl_->pick(style, size);
     if (!face || utf8.empty()) {
         return out;
     }
-    const int ascent = ascentOf(face, style);
+    // A narrowed style's glyphs keep their full height, so the picture holds the ascender at that
+    // height. Marks above Thai letters reach up to it.
+    FontStyle fullHeight = style;
+    fullHeight.xScale = std::max(1.0f, style.xScale);
+    const int ascent = std::max(ascentOf(face, style), ascentOf(face, fullHeight));
     const int descent = static_cast<int>(-face->size->metrics.descender / 64);
     const int w = width(style, utf8);
     // A broken face can measure a line of no height. A line is cut at the largest picture the
@@ -506,41 +640,42 @@ TextImage Fonts::draw(const FontStyle& style, const std::string& utf8) {
         return out;
     }
     out.baseline = ascent;
-    out.pixels.width = static_cast<std::uint32_t>(std::min(w + 2, kMaxTextImage));
-    out.pixels.height = static_cast<std::uint32_t>(std::min(ascent + descent + 1, kMaxTextImage));
-    out.pixels.rgba.assign(static_cast<std::size_t>(out.pixels.width) * out.pixels.height * 4, 0);
-    for (std::size_t i = 0; i < out.pixels.rgba.size(); i += 4) {
-        out.pixels.rgba[i] = out.pixels.rgba[i + 1] = out.pixels.rgba[i + 2] = 255;
-    }
+    out.pixels = whitePicture(static_cast<std::uint32_t>(std::min(w + 2, kMaxTextImage)),
+                              static_cast<std::uint32_t>(std::min(ascent + descent + 1, kMaxTextImage)));
+    // Where each glyph starts, in 1/64 pixels, for the sharp picture.
+    std::vector<std::pair<char32_t, std::int64_t>> placed;
     std::int64_t pen = 0;
     for (const char32_t c : codePoints(utf8)) {
         if (pen / 64 > std::int64_t{out.pixels.width} + size) {
             break;  // the rest of the line falls outside the picture, even a glyph reaching back
         }
-        if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
+        if (takesNoRoom(c) || FT_Load_Char(face, c, FT_LOAD_RENDER) != 0) {
             continue;
         }
+        placed.emplace_back(c, pen);
         const FT_Bitmap& b = face->glyph->bitmap;
-        if (b.pixel_mode != FT_PIXEL_MODE_GRAY) {  // only 8-bit coverage is read below
-            pen += face->glyph->advance.x;
-            continue;
-        }
-        // Rows run upward in memory when the pitch is negative.
-        const std::size_t stride = static_cast<std::size_t>(b.pitch < 0 ? -b.pitch : b.pitch);
-        auto row = [&](unsigned y) { return b.pitch < 0 ? (b.rows - 1 - y) * stride : y * stride; };
-        const int x0 = static_cast<int>(pen / 64) + face->glyph->bitmap_left;
-        const int y0 = ascent - face->glyph->bitmap_top;
-        for (unsigned y = 0; y < b.rows; ++y) {
-            for (unsigned x = 0; x < b.width; ++x) {
-                const int px = x0 + static_cast<int>(x), py = y0 + static_cast<int>(y);
-                if (px < 0 || py < 0 || px >= static_cast<int>(out.pixels.width) || py >= static_cast<int>(out.pixels.height)) {
-                    continue;
-                }
-                auto& a = out.pixels.rgba[(static_cast<std::size_t>(py) * out.pixels.width + static_cast<std::size_t>(px)) * 4 + 3];
-                a = std::max<std::uint8_t>(a, b.buffer[row(y) + x]);
-            }
+        if (b.pixel_mode == FT_PIXEL_MODE_GRAY) {  // only 8-bit coverage is read
+            putGlyph(b, static_cast<int>(pen / 64) + face->glyph->bitmap_left, ascent - face->glyph->bitmap_top, out.pixels);
         }
         pen += face->glyph->advance.x;
+    }
+    // Sharper than 4 times would only make larger pictures than any UI Size asks for.
+    constexpr float kMostSharpness = 4;
+    sharpness = std::min(sharpness, kMostSharpness);
+    if (sharpness <= 1) {
+        return out;
+    }
+    out.sharp = whitePicture(static_cast<std::uint32_t>(std::min(sharpPixels(static_cast<int>(out.pixels.width), sharpness), kMaxTextImage)),
+                             static_cast<std::uint32_t>(std::min(sharpPixels(static_cast<int>(out.pixels.height), sharpness), kMaxTextImage)));
+    FT_Set_Char_Size(face, static_cast<FT_F26Dot6>(std::lround(static_cast<float>(style.size) * style.xScale * sharpness * 64)),
+                     static_cast<FT_F26Dot6>(std::lround(static_cast<float>(style.size) * sharpness * 64)), 72, 72);
+    const int sharpAscent = sharpPixels(ascent, sharpness);
+    for (const auto& [c, at] : placed) {
+        if (FT_Load_Char(face, c, FT_LOAD_RENDER) != 0 || face->glyph->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY) {
+            continue;
+        }
+        const int x0 = static_cast<int>(std::lround(static_cast<double>(at) * sharpness / 64)) + face->glyph->bitmap_left;
+        putGlyph(face->glyph->bitmap, x0, sharpAscent - face->glyph->bitmap_top, out.sharp);
     }
     return out;
 }

@@ -10,8 +10,9 @@ namespace ts2::nhood {
 
 // A neighborhood's terrain (resource 0xABCB5DA4 in <hood>_Neighborhood.package): its size in tiles,
 // a level (312.5 in Pleasantview: the sea), the terrain type naming its paints ("Temperate",
-// "Desert", ...) and, one per tile corner row by row, the corner heights and a byte (0 everywhere in
-// Pleasantview, meaning not known).
+// "Desert", ...) and, one per tile corner row by row, the corner heights and a byte. The game makes
+// the bytes zero every time it loads a terrain, so every terrain it writes has them zero. Some packs'
+// neighborhood templates hold 3 under some lots. What they mean is not known yet.
 struct Terrain {
     std::uint32_t version = 0;
     std::uint32_t width = 0, height = 0;  // tiles

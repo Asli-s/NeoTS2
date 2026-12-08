@@ -43,13 +43,13 @@ void remappedNeighborIdComesFromTheRemapTable() {
         return temps[1];
     };
     CHECK(remapped(12) == -1);
-    w.world.setNeighborRemap(ts2::sim::World::NeighborRemap{{12, 0x151}, {0xFFFFFFFF, 3}, {7, 0x12345}}, false);
+    w.world.setNeighborRemap(ts2::sim::World::NeighborRemap{{12, 0x151}, {0xFFFFFFFF, 3}, {7, 0x12345}});
     CHECK(remapped(12) == 0x151);
     CHECK(remapped(-1) == 3);
     CHECK(remapped(7) == 0x2345);
     CHECK(remapped(13) == -1);
-    w.world.setNeighborRemap(std::nullopt, true);
-    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Unsupported);
+    w.world.setNeighborRemap(std::nullopt);
+    CHECK(remapped(12) == -1);
 }
 
 // Generic call 0x20: temp 1 = 1 when the object in temp 3 has a whole outfit in the category in
@@ -2915,6 +2915,19 @@ void wantTuningLevelsFollowTheGamesLoader() {
     CHECK(twice.at(3)[3] == 100 && twice.at(3)[5] == 900);
 }
 
+// The lifetime wants of the want tuning by aspiration flag, in the file's order. An aspiration the game doesn't
+// name and a want outside an aspiration are left out.
+void wantTuningLifetimeGoalsByAspiration() {
+    const auto goals = ts2::content::parseLifetimeGoals(
+        "<lifetimeGoals><aspiration name=\"Family\"><want guid=\"0x4da6a0e0\"/> <!-- Get Engaged -->"
+        "<want guid=\"0x0d9acdd3\"/></aspiration><want guid=\"0x11\"/>"
+        "<aspiration name=\"Nobody\"><want guid=\"0x22\"/></aspiration>"
+        "<aspiration name=\"GrilledCheese\"><want guid=\"bad\"/><want guid=\"0x33\"/></aspiration></lifetimeGoals>");
+    CHECK(goals.size() == 2);
+    CHECK((goals.at(2) == std::vector<std::uint32_t>{0x4da6a0e0, 0x0d9acdd3}));
+    CHECK((goals.at(0x100) == std::vector<std::uint32_t>{0x33}));
+}
+
 // The game's sort puts the best scores first and keeps its own order for equal scores. Twenty equal scores come out
 // in the reverse order, as the first split swaps the two ends inwards and the insertion sort leaves equals alone.
 // Ranges of 16 or fewer keep the order of equal scores.
@@ -3239,6 +3252,7 @@ std::vector<Test> vmInteractionTests() {
         {"Want Satisfy gives points and runs its feedback", wantSatisfyGivesPointsAndRunsItsFeedback},
         {"aspiration bands follow the levels", aspirationBandsFollowTheLevels},
         {"Want tuning levels follow the game's loader", wantTuningLevelsFollowTheGamesLoader},
+        {"Want tuning lifetime goals by aspiration", wantTuningLifetimeGoalsByAspiration},
         {"The game's sort keeps its order of equal scores", gameSortKeepsTheGamesOrderOfEqualScores},
         {"The game's quicksort keeps its order of equal scores", gameQsortKeepsTheGamesOrderOfEqualScores},
         {"check tree kinds find trees that change the line", checkTreeKindsFindTreesThatChangeTheLine},

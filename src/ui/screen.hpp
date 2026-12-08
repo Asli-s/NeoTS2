@@ -6,8 +6,10 @@
 #include "ui/world_tip.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <map>
 #include <optional>
 #include <string>
@@ -24,6 +26,7 @@ struct Quad {
     std::array<float, 4> color{1, 1, 1, 1};
     // The edges it shares with another piece of the same picture: 1 left, 2 top, 4 right, 8 bottom.
     std::uint8_t joined = 0;
+    bool moving = false;  // a video's frame
 };
 
 // The windows on screen, built from UI scripts: what each draws (its image, its frame of a
@@ -58,8 +61,9 @@ public:
     // Buttons in the same group (0 or more) act as one: the mouse over any of them lights them all,
     // and a press on one let go over another clicks it. -1 takes the button out of its group.
     void setButtonGroup(int window, int group);
-    // Only the buttons of this window and the windows inside it respond to the mouse (-1: all).
-    void setModal(int window) { modal_ = window; }
+    // Only the buttons of this window and the windows inside it respond to the mouse (-1: all). A
+    // tip showing for a window outside it goes away.
+    void setModal(int window);
     int modal() const { return modal_; }
     void setText(int window, const std::string& text);
     // A text box's selection (bytes `begin` to `end` of its text, shown in its highlight colour, none
@@ -80,7 +84,14 @@ public:
     // The place in a wrapped text box's text nearest to screen (x, y), as it is scrolled.
     std::size_t textIndexAt(int window, int x, int y);
     void setTextColor(int window, const std::array<float, 4>& color);
-    void setImage(int window, tga::Pixels pixels);  // drawn over the window's whole area
+    // Drawn over the window's whole area. A moving picture (a video's frame) is enlarged on the GPU
+    // by following its edges when the UI Size is above 100%. A still picture is smoothed the same
+    // way in the background once it has stayed the same for a moment.
+    void setImage(int window, tga::Pixels pixels, bool moving = false);
+    // Gives the window the UI image (group, instance) as a script naming it would, magenta made
+    // transparent in a window that keys it out. False, with the window unchanged, when there's no
+    // such image.
+    bool setImage(int window, std::uint32_t group, std::uint32_t instance);
     // Shows only the part of the window's image from (left, top) to (right, bottom) in pixels,
     // stretched over the window's area. An empty part shows the whole image again.
     void setImagePart(int window, const std::array<int, 4>& part);
@@ -94,6 +105,10 @@ public:
     void setCovers(int window, bool covers);
     // Multiplies the window's image by a colour (its alpha fades it).
     void setImageColor(int window, const std::array<float, 4>& color);
+    // Draws the window and everything in it at `opacity` (0 to 1), as a window with fade effects
+    // fades. Each piece is faded on its own, so overlapping pieces show through each other while
+    // partly faded.
+    void setOpacity(int window, float opacity);
     // Textures added or changed since the last call (a window's own picture or text keeps its
     // texture when it changes).
     std::vector<int> takeChangedTextures();
@@ -179,6 +194,11 @@ public:
 
     // The screen's size, which tooltips stay inside (0: no limits).
     void setSize(int width, int height) { size_ = {width, height}; }
+    // How many window pixels a UI pixel takes when the UI is enlarged (UI Size). Text is then also
+    // drawn that much sharper for the GPU, laid out as before, and the game's UI pictures are
+    // enlarged by following their edges (see edgeUpscale2x) instead of shown as blocks of pixels.
+    void setTextSharpness(float sharpness);
+    float uiSize() const { return textSharpness_; }
     std::array<int, 2> size() const { return size_; }
 
     // What to draw. A tooltip shows once the mouse has rested on a button for a while (at `seconds`).
@@ -186,6 +206,11 @@ public:
     // The same into `out`, emptied first, so a caller can keep its storage between frames.
     void quads(double seconds, std::vector<Quad>& out) const;
     const std::vector<tga::Pixels>& textures() const { return textures_; }
+    // Hands over a texture's pixels for the GPU. The screen keeps the texture's size and which of
+    // its texels are visible, all that a mouse test reads after that.
+    tga::Pixels takePixels(int texture);
+    // The size of the sharper copy the GPU gets for a text texture, or 0 x 0 when it has none.
+    std::array<std::uint32_t, 2> sharpSize(int texture) const;
 
 private:
     enum class Kind { Generic, Bitmap, Button, Text, TextEdit, Rect, Other };
@@ -201,9 +226,11 @@ private:
         bool visible = true;
         int image = -1;                  // texture
         bool ownImage = false;           // the texture is this window's own (not a shared UI image)
+        bool moving = false;             // its own image is a video's frame
         std::array<int, 4> imageRect{};  // part of the image shown (imagerect), when set
         std::array<int, 4> part{};       // part of the image stretched over the window (setImagePart), when set
         std::array<float, 4> imageColor{1, 1, 1, 1};
+        float opacity = 1;
         bool edge = false;               // the image is stretched around its border (edgeimage)
         bool tiled = false;              // the image repeats across the window from its top left (see setTiled)
         int edgeMargin = 0;              // the corners' size in pixels when set, a third of the image otherwise
@@ -215,6 +242,9 @@ private:
         // winflag_mousetrans lets it through where nothing it draws shows, when its buffer has a key
         // colour (winflag_pbufftrans) or winflag_premulalpha.
         bool enabled = true, ignoresMouse = false, container = false, overChildren = false, seeThrough = false;
+        // A caption box (button class 0x4ca92f03, such as Simology's trait names) takes the mouse only
+        // over its caption: one line high and the text's width, placed as the caption is drawn.
+        bool captionHit = false;
         // Drawn through a buffer whose magenta (255, 0, 255) shows through (winflag_pbufftrans), as
         // is everything inside it.
         bool keyed = false;
@@ -222,6 +252,7 @@ private:
         bool buffered = false;
         bool inBuffer = false;  // it or a window it is in is buffered
         bool covers = false;    // see setCovers
+        bool blends = true;     // winflag_alphablend is not "no"
         bool toggle = false;             // a toggle button (style=toggle): pressed frame only while checked
         bool autosize = false;           // a button sized to its caption (autosize)
         bool checkBox = false;           // a check box or radio button (style=checkbox, radiobtn or radiocheck)
@@ -238,9 +269,13 @@ private:
         std::array<int, 4> gutters{};  // left, top, right, bottom
         bool wrapped = false, showCaption = true;
         bool wrapCaption = false;  // a button's caption measured as wrapped lines (wrapcaption)
-        // A button caption's lines as the game's font engine measures them (Type 1 faces), and how
+        // A button caption's lines as the game's font engine measures them (Type 1 and TrueType faces), and how
         // many lines it has. The caption is then placed as the game places it.
         std::optional<LineMetrics> captionLine;
+        // A text box's first baseline below its top gutter, the font's line spacing plus its ascent
+        // as the game's font engine measures them, where known.
+        std::optional<int> editBaseline;
+        int captionWidth = 0;  // a button caption's widest line, without trailing spaces
         int lines = 1;
         bool paint = true;  // a generic window draws its image
         int textImage = -1;
@@ -250,12 +285,13 @@ private:
         int tipImage = -1, tipTop = 0, tipWidth = 0, tipHeight = 0;
         bool tipTimeout = true;  // the tip hides after a while (tipstimeout)
         int baseline = 0;
-        // A text window in a Type 1 font: each line's width without trailing spaces (empty for
+        // A text window in a Type 1 or TrueType font: each line's width without trailing spaces (empty for
         // other text), the height of a line's band in the text image, and, for it and a button
-        // caption in a Type 1 font, the step between lines and the first baseline's distance below
-        // the top of the text, all as the game measures them.
+        // caption in such a font, the step between lines and the first baseline's distance below
+        // the top of the text, all as the game measures them. `fontHeight` is the font's line
+        // height without its spacing.
         std::vector<int> lineWidths;
-        int band = 0, lineStep = 0, firstBaseline = 0;
+        int band = 0, lineStep = 0, firstBaseline = 0, fontHeight = 0;
         ButtonState state = ButtonState::Normal;
         bool checked = false;
         // A text box: its selection in bytes, its caret's byte, and their colours (highlightcolor,
@@ -270,15 +306,31 @@ private:
     };
 
     int add(const ui::Window& w, int parent);
-    int texture(tga::Pixels pixels);
+    // `sharp` is a larger copy the GPU gets in place of the pixels: text (see TextImage), shown one
+    // texel to a window pixel, or with `text` false an enlarged picture, stretched as the pixels are.
+    int texture(tga::Pixels pixels, tga::Pixels sharp = {}, bool text = true);
+    // A UI image's pixels as the screen uses them, or nothing when there's no such image.
+    std::optional<tga::Pixels> uiPixels(std::uint32_t group, std::uint32_t instance, bool keyed);
+    // Starts making the enlarged copy of a UI picture the GPU gets in the background, when the UI is
+    // enlarged. The picture shows as it is until the copy is taken in (see takeSmoothed).
+    void startSmoothing(int texture, const tga::Pixels& pixels);
+    // Takes in the enlarged copies made so far, for pictures that haven't changed meanwhile.
+    void takeSmoothed();
+    // Makes the smoothed copies of every UI image read so far again, after the UI's size changed.
+    void resmoothPictures();
+    // The texture of a UI image, read once and shared, or -1 when there's no such image.
+    int uiImage(std::uint32_t group, std::uint32_t instance, bool keyed);
     // Gives a texture new pixels in place, with the same clear texel fix as texture().
-    void replaceTexture(int texture, tga::Pixels pixels);
+    void replaceTexture(int texture, tga::Pixels pixels, tga::Pixels sharp = {}, bool text = true);
     void release(int texture);
     void layoutText(int window);
     std::vector<std::string> wrapLines(const Window& w, const FontStyle& style) const;
     std::vector<std::string> wrapAt(const std::string& text, const FontStyle& style, int room) const;
-    // Where each line of a wrapped text box's text starts, breaking between words as wrapAt does.
+    // Where each line of a wrapped text box's text starts, breaking lines as wrapAt does.
     std::vector<std::size_t> wrapStarts(const Window& w, const FontStyle& style) const;
+    // Where each line of `text` starts when it is broken into lines `room` pixels wide in a style,
+    // as the game breaks them (see lineBreaks): 0, then each line's first byte.
+    std::vector<std::size_t> breakLines(const std::string& text, const FontStyle& style, int room) const;
     void emitLines(const Window& w, float x0, float y0, std::vector<Quad>& out) const;
     // Draws a window's tooltip text into an image, if it has a tip and none is drawn yet.
     void drawTip(Window& window);
@@ -296,7 +348,8 @@ private:
         TextImage text;
         int baseline = 0;
     };
-    static tga::Pixels stackLines(const std::vector<PlacedLine>& placed, int& above);
+    // The lines' sharp pictures go into `sharp` the same way, `sharpness` times larger.
+    static tga::Pixels stackLines(const std::vector<PlacedLine>& placed, int& above, float sharpness, tga::Pixels& sharp);
     // A tip's frame, w by h at (x, y), and its text image with its baseline at `baselineY`. The frame
     // is a dark blue border and a see-through beige inside on all but its last 2 columns and 3 rows,
     // which hold a soft shadow.
@@ -315,6 +368,7 @@ private:
     bool shownHolds(int window, int x, int y, bool ignoring) const;
     // Whether anything `window` draws, itself or inside it, shows at (x, y).
     bool drawnAt(int window, int x, int y) const;
+    bool overCaption(int window, int x, int y) const;
     // The window the mouse at (x, y) goes to among `windows` and those inside them, or -1.
     int mouseWindowIn(const std::vector<int>& windows, int x, int y) const;
     std::array<int, 2> origin(int window) const;
@@ -333,6 +387,26 @@ private:
     std::vector<Window> windows_;
     std::vector<int> roots_;
     std::vector<tga::Pixels> textures_;
+    std::vector<tga::Pixels> sharp_;  // by texture, the copy the GPU gets instead, or empty
+    std::vector<std::array<std::uint32_t, 2>> sharpSize_;  // by texture, the size of that copy, kept once handed over
+    float textSharpness_ = 1;
+    std::vector<std::uint32_t> textureVersion_;  // by texture, counted up each time it changes
+    struct Smoothing {
+        int texture = -1;
+        std::uint32_t version = 0;
+        std::future<tga::Pixels> copy;
+    };
+    std::vector<Smoothing> smoothing_;
+    // Pictures set by the game's code, smoothed once they have stayed the same for a moment, so a
+    // picture changed every frame (a meter, an animation) isn't enlarged over and over.
+    struct Still {
+        std::uint32_t version = 0;
+        std::chrono::steady_clock::time_point set;
+        tga::Pixels pixels;
+    };
+    std::map<int, Still> stills_;
+    // By texture, whether each texel is visible, kept once its pixels were handed over.
+    std::vector<std::vector<bool>> visible_;
     std::map<std::uint64_t, int> images_;  // texture by image key
     std::map<std::uint64_t, int> keyedImages_;  // the same with their magenta made transparent
     int pressed_ = -1;
@@ -355,6 +429,17 @@ private:
     void layWorldTip();
     double hoverSince_ = 0;
     int tipPopup_ = -1;  // the hovered window's tip popup, while one is loaded
+    int tipPopupOwner_ = -1;    // the window whose tip the popup shows
+    double tipPopupSince_ = 0;  // when the mouse came to that window
+    // A tip popup fading out after the mouse left its window: from the opacity it had then, at
+    // `since`, down to nothing.
+    struct {
+        int window = -1;
+        double since = 0;
+        float from = 0;
+    } fadingTip_;
+    // Hides the tip popup, fading it out from where its own fade has reached at `seconds`.
+    void fadeOutTipPopup(double seconds);
     int white_ = -1;          // a white texture for plain colors
     std::vector<int> changed_;
     std::vector<int> freeWindows_, freeTextures_;  // slots of removed windows and their pictures, for reuse

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "formats/dbpf_writer.hpp"
 #include "paths/save_folders.hpp"
 
 #include <cstdint>
@@ -16,12 +17,14 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-// What a save does to its target file: replace the package there, or make a new one.
-enum class SaveTarget { Replace, Create };
+// What a save does to its target file: replace the package there, make a new one, or delete the one
+// there (a bulldozed lot's package).
+enum class SaveTarget { Replace, Create, Delete };
 
 // Writes the packages of one save into a save folder, so that either every one of them is replaced
 // or none is. It never writes outside the folder's Neighborhoods, only to .package files, and only
-// while NeoTS2 holds the folder's lock.
+// while NeoTS2 holds the folder's lock. The one thing it does elsewhere is delete packages straight
+// inside the folder's LotCatalog, as placing a lived-in catalog lot takes its files out of the bin.
 //
 // Each new package is checked before it is written, written beside its target, flushed to the disk
 // and read back. Only when all of them are there does a journal beside the save folder list the set,
@@ -32,11 +35,17 @@ class SaveWriter {
 public:
     explicit SaveWriter(const paths::SaveFolderLock& lock);
 
-    // Adds a package to the save. `bytes` must be a whole package as dbpf::writeImage makes it.
+    // Adds a package to the save. `bytes` must be a whole package made as `layout` says.
     // Throws SaveError when the target can't take part: outside the Neighborhoods folder, not a
     // .package file, missing for Replace or present for Create, already in this save, or when the
     // package fails its check.
-    void add(const std::filesystem::path& target, std::vector<std::uint8_t> bytes, SaveTarget kind);
+    void add(const std::filesystem::path& target, std::vector<std::uint8_t> bytes, SaveTarget kind,
+             dbpf::PackageLayout layout = dbpf::PackageLayout::Rewritten);
+
+    // Adds an existing package the save deletes, in the Neighborhoods folder or straight inside the
+    // LotCatalog folder. It is moved aside with the other targets, so an undone save puts it back.
+    // Throws SaveError as add does.
+    void remove(const std::filesystem::path& target);
 
     // Writes the save. Throws SaveError when it can't, with every target as it was before.
     void commit();
@@ -51,6 +60,8 @@ private:
         SaveTarget kind = SaveTarget::Replace;
     };
 
+    // The target as the save names it, once it passes add's checks for `kind`.
+    std::filesystem::path checkedTarget(const std::filesystem::path& target, SaveTarget kind) const;
     void move(const std::filesystem::path& from, const std::filesystem::path& to);
     void undo(std::size_t count);
 

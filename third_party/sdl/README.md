@@ -1,4 +1,4 @@
-# SDL 3.4.16 with a Direct3D 12 fix
+# SDL 3.4.16 with Direct3D 12 fixes
 
 NeoTS2 needs SDL 3.4.16 with [d3d12-descriptor-heap.patch](d3d12-descriptor-heap.patch) applied. Builds made with
 the stock SDL release, and the SDL3.dll shipped with them, are affected by this bug.
@@ -18,7 +18,21 @@ descriptors fits. The patch:
 - before each draw, starts new heaps if the draw's descriptors might not fit in the current ones, and writes all of
   that draw's bindings into the new heaps. Without this, a heap could change halfway through a draw.
 
-Drop the patch once an SDL release includes a fix.
+The patch also lets SDL recover from failed submits and resizes, which in stock 3.4.16 freeze or crash the game:
+
+- Three error paths return without releasing SDL's submit lock: a failed command list close in `D3D12_Submit`, and a
+  failed fence event in `D3D12_Wait` and `D3D12_WaitForFences`. The next `SDL_SubmitGPUCommandBuffer` then waited
+  forever.
+- Every early error return of `D3D12_Submit` skipped giving back the swapchain buffers the frame acquired, so the
+  window's next resize failed.
+- A failed resize freed the swapchain textures and was retried the next frame, freeing them again.
+- A command list that failed to close was never handed back to SDL's pool, so every texture and buffer it used
+  stayed in memory for good. It now also logs whether Direct3D removed the device or refused only that list.
+
+With the fixes the calls fail instead, and NeoTS2 logs SDL's reason. SDL builds with this part are marked
+`NEOTS2_D3D12_SUBMIT_UNLOCK` in `SDL_version.h`, and CMake warns when it's missing.
+
+Drop the patch once an SDL release includes these fixes.
 
 ## Building
 

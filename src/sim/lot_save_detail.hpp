@@ -5,6 +5,7 @@
 #include "formats/cobject_record.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/guid_table.hpp"
 #include "formats/objm.hpp"
 #include "formats/objt.hpp"
 #include "formats/qfs.hpp"
@@ -14,6 +15,7 @@
 #include "sim/world.hpp"
 
 #include <cstdint>
+#include <exception>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -68,14 +70,30 @@ inline std::optional<objm::MapRecord> mapOf(const dbpf::PackageImage& package) {
     return std::nullopt;
 }
 
-// The lot's object type table, which the object map names its objects through.
+// The lot's object type table, which the object map names its objects through. A lot copied from a
+// template names its Sims' types by their template GUIDs. Each GUID is taken through the lot's GUID
+// table, as a load reads the types, so the save writes the copies' GUIDs as the game's save does. A
+// GUID table that can't be read leaves the GUIDs as they are, as a load does.
 inline std::optional<objt::ObjectTypeTable> typesOf(const dbpf::PackageImage& package) {
+    std::optional<objt::ObjectTypeTable> table;
+    guid_table::Pairs guids;
     for (const dbpf::StoredResource& resource : package.resources) {
-        if (resource.key.type == types::kObjectTypeTable) {
-            return objt::parse(bodyOf(resource));
+        if (resource.key.type == types::kObjectTypeTable && !table) {
+            table = objt::parse(bodyOf(resource));
+        } else if (resource.key.type == types::kGuidTable && resource.key.instance == 1) {
+            try {
+                guids = guid_table::parse(bodyOf(resource));
+            } catch (const std::exception&) {
+                guids.clear();
+            }
         }
     }
-    return std::nullopt;
+    if (table) {
+        for (objt::Entry& entry : table->entries) {
+            entry.guid = guid_table::map(guids, entry.guid);
+        }
+    }
+    return table;
 }
 
 // The handles a save gives its Sims' clips, which the game finds a clip by. An overlay's is
@@ -147,15 +165,22 @@ xobj::SavedObject asTemplate(const xobj::SavedObject& record);
 xobj::SavedObject readSaved(const dbpf::StoredResource& resource, std::uint32_t version, xobj::RecordKind kind);
 
 // The frames an object's scripts are suspended in, as the record keeps them. Empty when a frame's
-// code has no entry in the lot's object type table, which is how a frame names its owner.
+// code has no entry in the lot's object type table, which is how a frame names its owner. In an
+// object archive (`archived`) every frame names owner 0, as a lot's table means nothing there.
 std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& loaded, const SimObject& object,
-                                                     const TypeOwners& owners);
+                                                     const TypeOwners& owners, bool archived = false);
 
 // Gives each object made since the lot loaded a record of its own, started from a record of its
 // type, or for an ordinary object with none, from the record the game writes for an object just
 // made. An object whose type the lot's table does not hold is left out, as the object map has no
 // way to name it either. Needs `save.types`.
 void addNewObjects(SaveState& save);
+
+// Builds the archive of each set of objects put away in an inventory and kept aside since the lot
+// loaded (World::pendingArchives), into save.counts.archives: each object's saved state and scene
+// record as this save would write them, kept or started from a record of its type as for an object
+// on the lot.
+void buildPendingArchives(SaveState& save);
 
 // A Sim's interactions as it has them now. Each keeps the saved interaction it was loaded from,
 // found by its id, with that one's number. One made since starts as madeInteraction gives it and
@@ -170,6 +195,11 @@ void saveQueue(xobj::PersonState& state, const SimObject& sim, SaveCounters& cou
 // The blank interaction the game saves for a Sim with nothing in that place: no number, actor,
 // target, line or tree, no picture, flags 16, and an id of its own that is also its link.
 xobj::SavedInteraction blankInteraction(std::uint16_t id);
+
+// The scene record of an object the lot was loaded with, as the save writes it from `loaded`, the
+// record it was loaded with: its model as a script last set it, a Sim's place and drawn pose, an
+// object's drawn joints and morphs, and where an object moved since stands now.
+cobject::Record currentScene(SaveState& save, cobject::Record loaded, const SimObject& object, const cobject::Animation* anyAnimation);
 
 // The object's scene record as the game saves it from a running lot: the clips and overlays it is
 // playing, each carrying how far into it the object has got. An animation it has stopped playing is

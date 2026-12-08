@@ -1,0 +1,78 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace ts2::paths {
+class SaveFolderLock;
+}
+namespace ts2::scene {
+class Assets;
+}
+
+namespace app {
+
+// The game's texts a first load takes, read where the interface data is.
+struct FirstLoadTexts {
+    std::vector<std::string> packTitles;  // UIText "EP Titles", by pack number
+    // Live's name tables by instance (0x96 and on): their US English texts, and their texts by
+    // language - 1.
+    std::map<std::uint16_t, std::vector<std::string>> names;
+    std::map<std::uint16_t, std::vector<std::vector<std::string>>> languageNames;
+};
+
+// Gives the neighborhood in `hoodFolder` the sub-neighborhoods of the installed packs it lacks, as
+// the game does the first time it opens it (see sim::makeFirstLoad), and saves them with its other
+// changed files in one save. Returns the pack whose Welcome dialog shows after the load, 0 for
+// none. Without the save folder's lock, or when the setup fails, nothing is written and the reason
+// is logged.
+std::uint32_t setUpFirstLoad(const std::filesystem::path& install, const std::filesystem::path& user, const std::filesystem::path& hoodFolder,
+                             const ts2::paths::SaveFolderLock* lock, ts2::scene::Assets& assets, const FirstLoadTexts& texts, std::uint32_t seed);
+
+// Moves the story albums of the neighborhood package `hoodPackage` from the save folder's
+// Storytelling folder into its neighborhood folder's, as the game does when it loads a neighborhood:
+// the neighborhood's own album (its number) and each of its families' (FAMI's album number). A file
+// the neighborhood folder already has stays where it is. Without the save folder's lock nothing moves.
+void moveStoryAlbums(const std::filesystem::path& user, const std::filesystem::path& hoodPackage, const ts2::paths::SaveFolderLock* lock);
+
+// New GUID counts for FirstLoadDraws::guidCounts, taken from the run's one count (sim::takeGuidCounts).
+std::function<std::uint32_t(std::uint32_t counts)> guidCountDraws();
+
+// The installed packs record (sim::installedPacksRecord) the game writes into a package it saves:
+// the install's newest pack's title from `packTitles` and its program's version. Empty when either
+// can't be read.
+std::vector<std::uint8_t> installedPacksRecordOf(const std::filesystem::path& install, const std::vector<std::string>& packTitles);
+
+// A University template Create a College lists: its name and description (language 1's) and its
+// picture's file.
+struct CollegeTemplate {
+    std::string id, name, description;
+    std::filesystem::path picture;
+};
+
+// The University templates of the install in its order, without those the neighborhood in
+// `hoodFolder` already has a college of, as Create a College lists them.
+std::vector<CollegeTemplate> collegeTemplates(const std::filesystem::path& install, const std::filesystem::path& hoodFolder);
+
+// A sub-neighborhood as a chooser shows it: its name and description (language 1's) and its
+// picture's file.
+struct NamedNeighborhood {
+    std::string name, description;
+    std::filesystem::path picture;
+};
+
+// The colleges of the neighborhood in `hoodFolder` (its <hood>_University files), in the game's
+// order.
+std::vector<NamedNeighborhood> neighborhoodColleges(const std::filesystem::path& hoodFolder);
+
+// Makes a college of the neighborhood from each template in `ids`, as Create a College's Play does,
+// and saves it (see setUpFirstLoad). Returns why it failed, empty when it was made.
+std::string addColleges(const std::filesystem::path& install, const std::filesystem::path& user, const std::filesystem::path& hoodFolder,
+                        const ts2::paths::SaveFolderLock* lock, ts2::scene::Assets& assets, const FirstLoadTexts& texts, std::uint32_t seed,
+                        const std::vector<std::string>& ids);
+
+} // namespace app

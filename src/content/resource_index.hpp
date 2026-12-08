@@ -9,7 +9,6 @@
 #include <mutex>
 #include <optional>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace ts2::content {
@@ -25,6 +24,36 @@ public:
         std::size_t entriesSeen = 0;
         std::size_t overridden = 0;
     };
+
+private:
+    // Finds a resource by its key: an open hash table of places in a resource list, about 8 bytes
+    // per resource where a map takes about 80. The key of each place is read from the list, so a
+    // resource's key must not change while the table holds it.
+    class KeyTable {
+    public:
+        static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+
+        // The place of the resource with this key, or kNone.
+        std::size_t find(const dbpf::ResourceKey& key, std::span<const Resource> resources) const;
+        bool contains(const dbpf::ResourceKey& key, std::span<const Resource> resources) const {
+            return find(key, resources) != kNone;
+        }
+        // Files `place` under its resource's key, which the table must not hold yet.
+        void add(std::size_t place, std::span<const Resource> resources);
+        void erase(const dbpf::ResourceKey& key, std::span<const Resource> resources);
+        // Makes room for `count` resources in all.
+        void reserve(std::size_t count, std::span<const Resource> resources);
+
+    private:
+        std::size_t slotOf(const dbpf::ResourceKey& key) const;
+        void rebuild(std::size_t slots, std::span<const Resource> resources);
+
+        std::vector<std::uint32_t> slots_;  // places in the list, a power of two of them
+        std::size_t count_ = 0;
+        int shift_ = 64;
+    };
+
+public:
 
     // Every resource of an index in a stable order, each once. Valid until something is added.
     class ResourceList {
@@ -64,7 +93,7 @@ public:
         std::vector<std::filesystem::path> paths_;
         std::vector<std::uintmax_t> sizes_;
         std::vector<Resource> resources_;
-        std::unordered_map<dbpf::ResourceKey, std::size_t, dbpf::ResourceKeyHash> byKey_;
+        KeyTable byKey_;
         Stats stats_;
     };
 
@@ -95,6 +124,9 @@ public:
 
     std::size_t packageCount() const { return packages_.size() + (shared_ ? shared_->packageCount() : 0); }
     const std::filesystem::path& packagePath(std::size_t package) const;
+    // A resource's package number as packagePath counts packages, from 0 to packageCount() - 1.
+    // The shared packages come after the index's own.
+    std::size_t packageNumber(std::size_t package) const;
     const Stats& stats() const { return stats_; }
 
 private:
@@ -109,7 +141,7 @@ private:
     std::vector<std::filesystem::path> paths_;
     std::vector<std::optional<std::uint32_t>> localGroups_;
     std::vector<Resource> resources_;
-    std::unordered_map<dbpf::ResourceKey, std::size_t, dbpf::ResourceKeyHash> byKey_;
+    KeyTable byKey_;
     Stats stats_;
     std::shared_ptr<const SharedPackages> shared_;
     // This index's own resources from here on were added after the shared ones.

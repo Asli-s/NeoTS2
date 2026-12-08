@@ -44,12 +44,13 @@ public:
     [[nodiscard]] bool draw(const Camera& camera) override;
     [[nodiscard]] bool drawToFile(const Camera& camera, unsigned width, unsigned height, const std::filesystem::path& path) override;
     [[nodiscard]] std::optional<scene::Image> drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
-                                                                   std::optional<scene::ObjectLighting> lighting) override;
+                                                                   std::optional<scene::ObjectLighting> lighting, bool gameAlpha = false) override;
     std::string backend() const override { return "opengl"; }
     std::string device() const override;
     void benchmark(const Camera& camera, unsigned width, unsigned height, int frames) override;
     void addMaterials(const scene::Scene& scene) override;
     void addMeshes(const scene::Scene& scene) override;
+    std::size_t imagesUploaded() const override;
     void replaceMeshes(const scene::Scene& scene, const std::vector<std::size_t>& indexes) override;
     void setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade = false) override;
     void setImagePixels(int index, const scene::Image& image) override;
@@ -57,6 +58,7 @@ public:
     void setLightMapFadeFrom(const std::map<int, scene::Image>& images) override;
     void setSkybox(const std::vector<scene::Image>& faces) override;
     void setTerrainLightMap(const scene::Image& lightMap) override;
+    void setTerrainGround(const scene::PaintedTerrain& t) override;
     void setNeighborhoodSky(const std::vector<scene::Image>& faces) override;
     void setSurroundings(const scene::Scene& scene) override;
 

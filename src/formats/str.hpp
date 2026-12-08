@@ -22,9 +22,22 @@ struct StringTable {
     std::vector<Entry> entries;
 
     std::vector<const Entry*> forLanguage(std::uint8_t language) const;
+    // The texts the game shows in `language`, by place: the language's own text, or US English's at
+    // that place when the language has none there or an empty one. As long as the longer of the two.
+    std::vector<const Entry*> inLanguage(std::uint8_t language) const;
 };
 
+// The language the game's text is shown in, as a string table numbers it (1 is US English, 5 is
+// Italian). The game picks it once at start. A change later reaches only text read after it.
+std::uint8_t textLanguage();
+// Language 0 or 255 means US English, as in the game.
+void setTextLanguage(std::uint8_t language);
+
 StringTable parse(std::span<const std::uint8_t> data);
+
+// A text as UTF-8. Most of the game's texts are UTF-8 already, but some keep Windows-1252 bytes
+// (0x99 for the trademark sign), and a text that isn't valid UTF-8 is read as Windows-1252.
+std::string asUtf8(const std::string& s);
 
 // Every byte of a string table (STR#, CTSS catalog strings, TTAs) as the game writes it, to be
 // written back. The game always writes format 0xFFFD: the name padded with zero bytes to 64, then
@@ -45,5 +58,12 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data);
 // Throws std::runtime_error for a name over 64 bytes, a name or text holding a zero byte, entries
 // out of the game's order, or more entries than 65,535.
 std::vector<std::uint8_t> writeRecord(const Record& record);
+
+// A record of the table's entries in the game's language order, with `language`'s texts made anew:
+// one for each of US English's places, the text given for that place where there is one, else US
+// English's own, each with US English's description. A language missing a place shows US English
+// there in the game, so untranslated places keep it either way. The name is cut to the 64 bytes the
+// game writes. Throws std::runtime_error for a table without US English text, or for US English.
+Record withLanguage(const StringTable& table, std::uint8_t language, std::span<const std::optional<std::string>> texts);
 
 } // namespace ts2::str

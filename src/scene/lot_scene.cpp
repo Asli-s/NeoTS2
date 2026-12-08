@@ -158,6 +158,50 @@ bool isExtraTile(Assets& assets, const content::LotObject& object) {
            object.state.data[lotscene::kLeadTileData] > 0 && object.state.data[lotscene::kLeadTileData] != static_cast<std::int32_t>(object.id);
 }
 
+std::map<std::uint32_t, std::vector<const content::LotObject*>> partsByLead(Assets& assets, const content::Lot& lot) {
+    std::map<std::uint32_t, std::vector<const content::LotObject*>> parts;
+    for (const auto& o : lot.objects) {
+        if (isExtraTile(assets, o)) {
+            parts[static_cast<std::uint32_t>(o.state.data[lotscene::kLeadTileData])].push_back(&o);
+        }
+    }
+    return parts;
+}
+
+std::vector<WallMask> objectTiles(const content::Lot& lot, const content::LotObject& lead,
+                                  const std::vector<const content::LotObject*>& parts, const Transform& place) {
+    std::vector<WallMask> tiles{{}};
+    const Transform toObject = place.rigidInverse();
+    const int leadLevel = content::gridLevel(lot, lead.state.header.value1);
+    for (const auto* part : parts) {
+        float at[3] = {part->state.header.location[1], part->state.header.location[0], 0};
+        toObject.apply(at, true);
+        // A part saved far off its lead (a broken file) names no tile of it.
+        if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || std::fabs(at[0]) > 64 || std::fabs(at[1]) > 64) {
+            continue;
+        }
+        // The object's front is +y, and a mask name counts tiles south as positive.
+        tiles.push_back({static_cast<int>(std::lround(at[0])), static_cast<int>(-std::lround(at[1])),
+                         content::gridLevel(lot, part->state.header.value1) - leadLevel, {}, {}});
+    }
+    return tiles;
+}
+
+std::vector<WallMask> wallMasksByName(Assets& assets, const std::string& model, const std::vector<WallMask>& tiles) {
+    constexpr std::uint32_t kTxmt = 0x49596978;
+    std::vector<WallMask> found;
+    for (auto tile : tiles) {
+        for (const auto face : kWallMaskFaces) {
+            tile.face = face;
+            tile.material = wallMaskName(model, tile);
+            if (assets.byName(kTxmt, tile.material + "_txmt")) {
+                found.push_back(tile);
+            }
+        }
+    }
+    return found;
+}
+
 bool surfaceOpen(const array3d::Array3D& surface, int level, float x, float y) {
     if (surface.elementSize != 4 || !(x >= 0) || !(y >= 0) || x >= static_cast<float>(surface.width) || y >= static_cast<float>(surface.height)) {
         return false;
@@ -353,6 +397,48 @@ void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps
     b_.scene().lotWalls = std::move(kept);
 }
 
+namespace {
+
+// The region of the game's room layer 0 each room of the lot's room graph lies in, read off the
+// edges both graphs have a wall on. Region 0 is outdoors, balconies and decks too.
+std::map<std::int32_t, std::int32_t> layerRegions(const content::Lot& lot) {
+    std::map<std::int32_t, std::int32_t> regions;
+    const auto layer = lot.layerGraphs.find(content::kLayerGraphInstances[0]);
+    if (!lot.roomGraph || layer == lot.layerGraphs.end()) {
+        return regions;
+    }
+    using Edge = std::array<long, 5>;
+    auto edge = [](const wallgraph::Point& a, const wallgraph::Point& b) {
+        return Edge{a.level, std::lround(a.x * 2), std::lround(a.y * 2), std::lround(b.x * 2), std::lround(b.y * 2)};
+    };
+    // Each layer wall's regions by its edge, both ways round, left region first.
+    std::map<Edge, std::array<std::int32_t, 2>> sides;
+    const wallgraph::PointIndex layerPoint(layer->second);
+    for (const auto& w : layer->second.walls) {
+        const auto* a = layerPoint(w.from);
+        const auto* b = layerPoint(w.to);
+        if (a != nullptr && b != nullptr) {
+            sides[edge(*a, *b)] = {w.leftRoom, w.rightRoom};
+            sides[edge(*b, *a)] = {w.rightRoom, w.leftRoom};
+        }
+    }
+    const wallgraph::PointIndex roomPoint(*lot.roomGraph);
+    for (const auto& w : lot.roomGraph->walls) {
+        const auto* a = roomPoint(w.from);
+        const auto* b = roomPoint(w.to);
+        if (a == nullptr || b == nullptr) {
+            continue;
+        }
+        if (const auto it = sides.find(edge(*a, *b)); it != sides.end()) {
+            regions.emplace(w.leftRoom, it->second[0]);
+            regions.emplace(w.rightRoom, it->second[1]);
+        }
+    }
+    return regions;
+}
+
+} // namespace
+
 void LotSceneBuilder::collectWalls() {
     if (!lot_.roomGraph) {
         return;
@@ -371,11 +457,12 @@ void LotSceneBuilder::collectWalls() {
     auto onLot = [](const wallgraph::Point* p) { return p->x >= -1 && p->x <= 257 && p->y >= -1 && p->y <= 257; };
     // A door or window leaves out the rail of a fence in its edge, so a gate stands in an open gap.
     // The fence itself stays, for routing too.
-    // Each doorway edge and the objects standing in it.
-    std::map<EdgeKey, std::vector<std::uint32_t>> doorways;
+    // Each doorway edge and the objects standing in it. A gate's parts on both sides of the fence name
+    // the same edge, and it counts once.
+    std::map<EdgeKey, std::set<std::uint32_t>> doorways;
     if (doorways_ != nullptr) {
         for (const auto& d : *doorways_) {
-            doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].push_back(d.object);
+            doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].insert(d.object);
         }
     } else {
         for (const auto& o : lot_.objects) {
@@ -388,7 +475,7 @@ void LotSceneBuilder::collectWalls() {
             const auto object = static_cast<std::uint32_t>(lead > 0 ? lead : o.id);
             for (const auto& d : doorwaysOf(lot_, definition->field(objd::field::kType), o.state.data[kWallPlacementData], h.location[1],
                                             h.location[0], h.value1, o.state.data[kFacingData], object)) {
-                doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].push_back(d.object);
+                doorways[edgeKey(d.x, d.y, d.x, d.y, d.level)].insert(d.object);
             }
         }
     }
@@ -396,6 +483,12 @@ void LotSceneBuilder::collectWalls() {
     std::map<std::tuple<std::uint32_t, int, float, float>, int> railEnds;
     hiddenPosts_.clear();
     const wallgraph::PointIndex pointById(rooms);
+    const auto regions = layerRegions(lot_);
+    // A room the layer graph doesn't place counts as indoors unless it is room 0.
+    auto indoor = [&](std::int32_t room) {
+        const auto it = regions.find(room);
+        return it != regions.end() ? it->second > 0 : room != 0;
+    };
     for (const auto& w : rooms.walls) {
         const auto* a = pointById(w.from);
         const auto* b = pointById(w.to);
@@ -457,6 +550,7 @@ void LotSceneBuilder::collectWalls() {
             t.q.top1 = t.q.bottom1 + kHalfWallHeight;
             t.coveringFromBottom = true;
             t.flatOutdoorLight = true;
+            t.halfWall = true;
         }
         t.coveredEnds = true;
         t.points = {w.from, w.to};
@@ -465,6 +559,8 @@ void LotSceneBuilder::collectWalls() {
         // Room 0 is the outdoors, on every level.
         t.roomLeft = w.leftRoom != 0;
         t.roomRight = w.rightRoom != 0;
+        t.indoorLeft = indoor(w.leftRoom);
+        t.indoorRight = indoor(w.rightRoom);
         if (style != styles.end()) {
             if (!style->second.rendered) {
                 continue;
@@ -484,16 +580,14 @@ void LotSceneBuilder::collectWalls() {
         t.q.bottom1 -= kWallDrop;
         t.q.top0 -= kWallDrop;
         t.q.top1 -= kWallDrop;
-        // Each side shows its own covering. A side whose covering has no material (the inside
-        // of a foundation) is not drawn.
         auto side = [&](std::uint16_t id) {
             const auto pattern = lot_.wallPatterns.find(id);
             if (pattern == lot_.wallPatterns.end()) {
                 return std::string();
             }
-            const std::string material = assets_.patternMaterial(pattern->second.name, true);
-            if (b_.material(material) < 0) {
-                return std::string();
+            const std::string material = patternMaterial(pattern->second.name, true);
+            if (material.empty()) {
+                return material;
             }
             // The pool's own walls show its caustics (the game names their material "PoolWall").
             return style != styles.end() && style->first == kPoolEdgeStyle ? b_.poolWallMaterial(material) : material;
@@ -508,9 +602,21 @@ void LotSceneBuilder::collectWalls() {
     wallBase_ = static_cast<int>(b_.scene().walls.size());
     for (std::size_t i = 0; i < walls_.size(); ++i) {
         const auto& t = walls_[i];
-        b_.scene().walls.push_back({t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level, t.roomLeft, t.roomRight, t.cuttable, t.toRoof});
+        b_.scene().walls.push_back({t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level, t.indoorLeft, t.indoorRight, t.cuttable, t.toRoof});
         wallAt_[edgeKey(t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level)] = i;
     }
+}
+
+// A pattern the game doesn't have, such as removed custom content, shows the scripts' default
+// pattern, as in the game (wallboard for walls, plywood for floors). A pattern it has but with no
+// material (the inside of a foundation) is not drawn.
+std::string LotSceneBuilder::patternMaterial(const std::string& name, bool wall) {
+    std::string material = assets_.patternMaterial(name, wall);
+    if (b_.material(material) < 0 && !assets_.knowsPattern(name, wall)) {
+        const auto& scripts = assets_.buildScripts();
+        material = assets_.patternMaterial(wall ? scripts.defaultWallPattern : scripts.defaultFloorPattern, wall);
+    }
+    return b_.material(material) >= 0 ? material : std::string();
 }
 
 // A stage's (split-level platform's) sides are walls of their own graph, 0.1 thick, from just under
@@ -533,8 +639,10 @@ void LotSceneBuilder::collectStageSides() {
     const std::string fallback = assets_.patternMaterial(style->second.defaultPattern, true);
     auto side = [&](std::uint16_t id) {
         const auto pattern = lot_.stageWallPatterns.find(id);
-        const std::string material = id != 0 && pattern != lot_.stageWallPatterns.end() ? assets_.patternMaterial(pattern->second.name, true) : fallback;
-        return b_.material(material) >= 0 ? material : std::string();
+        if (id != 0 && pattern != lot_.stageWallPatterns.end()) {
+            return patternMaterial(pattern->second.name, true);
+        }
+        return b_.material(fallback) >= 0 ? fallback : std::string();
     };
     // Points off the lot (or not numbers, in a broken file) make no side.
     auto onLot = [](const wallgraph::Point* p) { return p->x >= -1 && p->x <= 257 && p->y >= -1 && p->y <= 257; };
@@ -558,7 +666,7 @@ void LotSceneBuilder::collectStageSides() {
         t.coveringFromBottom = true;
         t.cuttable = style->second.cutAway;
         t.clear = !style->second.blocksLight;
-        t.roomLeft = t.roomRight = true;
+        t.roomLeft = t.roomRight = t.indoorLeft = t.indoorRight = true;
         const auto covering = coverings.find(w.id);
         t.left = t.leftCovering = side(covering != coverings.end() ? covering->second->left : 0);
         t.right = t.rightCovering = side(covering != coverings.end() ? covering->second->right : 0);
@@ -566,8 +674,26 @@ void LotSceneBuilder::collectStageSides() {
     }
 }
 
+// A post is not drawn where a wall that stops light (wall graph 7) meets its corner, so a fence ending
+// at a wall shows no post there. Fences and half walls are never in that graph. The lot still keeps
+// the post, as the game does.
 void LotSceneBuilder::placeFencePosts() {
+    constexpr std::uint32_t kLightBlockingGraph = 7;
+    std::set<std::tuple<int, float, float>> atWalls;
+    if (const auto graph = lot_.wallLayers.find(kLightBlockingGraph); graph != lot_.wallLayers.end()) {
+        const wallgraph::PointIndex pointById(graph->second);
+        for (const auto& w : graph->second.walls) {
+            for (const auto* p : {pointById(w.from), pointById(w.to)}) {
+                if (p != nullptr) {
+                    atWalls.insert({content::gridIndex(lot_, p->level), p->x, p->y});
+                }
+            }
+        }
+    }
     for (const auto& post : lot_.fencePosts) {
+        if (atWalls.contains({content::gridIndex(lot_, post.level), post.x, post.y})) {
+            continue;
+        }
         // A post of a fence arch's style is the arch's own post, upright and never lifted on a stage.
         const auto* fence = assets_.fence(post.fence);
         const auto* arch = fence == nullptr ? assets_.buildScripts().arch(post.fence) : nullptr;
@@ -725,13 +851,22 @@ void LotSceneBuilder::cutWalls() {
         return;
     }
     const auto masks = wallMasks(assets_.materialNames());
+    const auto parts = partsByLead(assets_, lot_);
     for (const auto& o : shown_) {
         const auto list = masks.find(lower(o.model));
+        std::vector<WallMask> named;
         if (list == masks.end()) {
-            tieToWalls(o);
-            continue;
+            // Custom content lists no material names, so its masks are found by name.
+            static const std::vector<const content::LotObject*> kNoParts;
+            const auto more = parts.find(o.object->id);
+            named = wallMasksByName(assets_, o.model, objectTiles(lot_, *o.object, more != parts.end() ? more->second : kNoParts, o.world));
+            if (named.empty()) {
+                tieToWalls(o);
+                continue;
+            }
         }
-        for (const auto& cut : wallCuts(walls_, list->second, o.world, content::gridLevel(lot_, o.object->state.header.value1))) {
+        for (const auto& cut : wallCuts(walls_, list != masks.end() ? list->second : named, o.world,
+                                        content::gridLevel(lot_, o.object->state.header.value1))) {
             ThickWall& w = walls_[cut.wall];
             (cut.left ? w.leftMask : w.rightMask) = cut.material;
             b_.scene().instances[o.instance].walls.push_back(wallBase_ + static_cast<int>(cut.wall));
@@ -832,6 +967,20 @@ void LotSceneBuilder::drawWalls() {
                 for (const auto& p : {std::array<float, 3>{hub.x, hub.y, top}, std::array<float, 3>{c0[0], c0[1], top},
                                       std::array<float, 3>{c1[0], c1[1], top}}) {
                     addVertex(surfaces[wallTop_], p, {0, 0, 1}, {p[0], p[1]});
+                }
+            }
+            if (!cut) {
+                for (const auto& f : hubEndFaces(hub)) {
+                    const float ex = f[1][0] - f[0][0], ey = f[1][1] - f[0][1];
+                    const float len = std::sqrt(ex * ex + ey * ey);
+                    if (!(len > 0)) {
+                        continue;
+                    }
+                    const std::array<float, 3> normal{ey / len, -ex / len, 0};
+                    for (const std::size_t k : {0, 1, 2, 0, 2, 3}) {
+                        const float along = k == 1 || k == 2 ? len : 0.0f;
+                        addVertex(surfaces[wallTop_], f[k], normal, {along, f[k][2]});
+                    }
                 }
             }
             if (auto* instance = b_.place(b_.addMesh("wall hub", std::move(surfaces)), "wall hub", Transform{}, Part::WallHub,

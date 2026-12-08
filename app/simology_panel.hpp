@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -37,11 +38,28 @@ public:
         if (showsMemories()) {
             memories_.mouseAt(x, y);
         }
+        hobbies_.mouseAt(x, y);
+        personality_.mouseAt(x, y);
     }
+    void mouseButton(int x, int y, bool down) {
+        if (showsMemories()) {
+            memories_.mouseButton(x, y, down);
+        }
+    }
+    void tickPopup() {
+        memories_.tickPopup();
+        hobbies_.tickPopup();
+        personality_.tickPopups();
+    }
+    // The bio popup's text box while it shows, for the mouse and the keyboard.
+    DescriptionBox* textBox() { return personality_.textBox(); }
+    // The bio as edited since the last call, with whose it is.
+    std::optional<std::pair<std::int16_t, std::string>> takeBioEdit() { return personality_.takeBioEdit(); }
 
-    // Shows a Sim: its life stage (person data 0x3A), person data and the hobbies whose Secret Lot
-    // it has found.
-    void show(std::int16_t lifeStage, std::span<const std::int16_t> personData, std::span<const std::int16_t> secretLots);
+    // Shows a Sim: its life stage (person data 0x3A), person data, the hobbies whose Secret Lot it
+    // has found, and its neighbor, first name and bio.
+    void show(std::int16_t lifeStage, std::span<const std::int16_t> personData, std::span<const std::int16_t> secretLots,
+              const PersonalityPage::Sim& sim);
 
 private:
     void showPage(std::uint32_t button);

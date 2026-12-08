@@ -25,7 +25,9 @@ struct Video {
 Video parse(std::span<const std::uint8_t> file);
 
 // Adds a frame to the picture so far (RGBA rows from the top, black when it is not yet sized by the
-// video). False when the frame is broken. Frames build on each other, so they go in order.
+// video). The picture's sides are the video's rounded up to a multiple of 32, and only its top left
+// width x height is the video. False when the frame is broken. Frames build on each other, so they
+// go in order.
 [[nodiscard]] bool decodeFrame(const Video& video, std::size_t frame, tga::Pixels& picture);
 
 } // namespace ts2::reia

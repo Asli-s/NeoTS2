@@ -1,6 +1,7 @@
 #pragma once
 
 #include "formats/tga.hpp"
+#include "popup_fade.hpp"
 #include "ui/animated_bitmap.hpp"
 #include "ui/screen.hpp"
 
@@ -68,6 +69,8 @@ public:
     void mouseAt(int x, int y);
     // Closes the popup and the highlight.
     void hidePopup();
+    // Moves the popup's fade on. Call it every frame.
+    void tickPopup() { popupFade_.tick(); }
 
 private:
     struct Slot {
@@ -105,6 +108,7 @@ private:
     ts2::ui::Screen* screen_ = nullptr;
     int content_ = -1;
     int popup_ = -1;
+    PopupFade popupFade_;
     std::optional<Want> popupWant_;  // the clicked want: what the popup shows
     std::vector<Want> wants_, fears_;  // as last shown
     std::vector<Layout> layouts_;

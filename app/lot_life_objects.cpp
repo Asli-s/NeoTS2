@@ -3,6 +3,7 @@
 #include "lot_life_clips.hpp"
 
 #include "diag/log.hpp"
+#include "scene/lot_parts.hpp"
 #include "scene/object_lights.hpp"
 #include "sim/object_model.hpp"
 
@@ -121,10 +122,11 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         if (placed.object > static_cast<std::uint32_t>(INT16_MAX) || placed.instance >= scene.instances.size()) {
             continue;
         }
-        // An object the lot keeps until it unloads is still drawn, but not one Buy mode's hand sold.
+        // An object the lot keeps until it unloads is still drawn, but not one Buy mode's hand sold or
+        // one kept for an inventory's archive.
         const auto* object = sim_->world().findIncludingRemoved(static_cast<std::int16_t>(placed.object));
         ObjectPlace now;
-        if (object == nullptr || (object->removed && !object->keptUntilUnload) || handSold_.contains(object->id)) {
+        if (object == nullptr || (object->removed && (!object->keptUntilUnload || object->keptForArchive)) || handSold_.contains(object->id)) {
             now.gone = true;
         } else {
             now = {object->x, object->y, object->level, object->data[kDirectionField], object->data[kContainerField], object->data[kSlotField], false};
@@ -491,11 +493,13 @@ void LotLife::animateObjects(ts2::scene::Scene& scene) {
                 kept.atMs = clipMs(*replaced, kept.animation->animation->duration, replaced->startMs + replaced->lengthMs);
             }
         }
+        // The replaced clip is gone in the game. Its last pose stays only on joints no other clip moves.
         if (replacedDone && !rootMoves) {
             if (auto bound = animations_.bound(actor->rig, replaced->name, replaced->flipped); bound && bound->animation) {
                 auto& held = actor->clips.emplace_back();
                 held.animation = std::move(bound);
                 held.layer = own->layer;
+                held.keptOnly = true;
                 held.start = replaced->startMs / 1000.0;
                 held.end = held.start;
                 held.fadeIn = held.fadeOut = false;
@@ -785,6 +789,19 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             createdFor_.reset();
         }
     }
+    for (auto it = outsideWorld_.begin(); it != outsideWorld_.end();) {
+        const auto* object = world.find(*it);
+        const auto drawn = drawnTypes_.find(*it);
+        if (object == nullptr || object->removed || drawn == drawnTypes_.end() || drawn->second != object->definition.guid()) {
+            it = outsideWorld_.erase(it);
+        } else if (object->data[kContainerField] > 0 || (object->x != ts2::sim::kOffLot && object->y != ts2::sim::kOffLot)) {
+            drawnTypes_.erase(*it);
+            createdFor_.reset();
+            it = outsideWorld_.erase(it);
+        } else {
+            ++it;
+        }
+    }
     // Objects only change this way when the world's objects version does, and this runs every frame.
     const bool objectsSame = createdFor_ == world.objectsVersion();
     if (!objectsSame) {
@@ -907,6 +924,11 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         }
         regroup_.erase(o.id);
         const std::string model = modelName(assets_, o);
+        // A group a script set before the new model takes the object's hole mask with it, as Change
+        // Material does, so a counter top under a sink keeps its hole when the counter changes model.
+        for (auto& m : scriptShown) {
+            m.material = ts2::scene::withSavedCutout(m.material, ts2::scene::lower(m.group), masks);
+        }
         auto built = kept;
         built.insert(built.end(), scriptShown.begin(), scriptShown.end());
         ts2::scene::Instance instance;
@@ -990,31 +1012,7 @@ std::optional<LotLife::ObjectPicture> LotLife::addModelPicture(ts2::scene::Scene
         return std::nullopt;
     }
     const auto& [low, high] = *box;
-    // A model may name its own picture camera in its "thumbnailExtension" data list. Otherwise the
-    // camera fits its box.
-    std::optional<ts2::scene::PictureView> view;
-    constexpr std::uint32_t kModelType = 0xE519C933;  // CRES
-    if (const auto cres = assets_.byName(kModelType, model + "_cres")) {
-        try {
-            for (const auto& list : ts2::scenegraph::parseDataLists(*cres)) {
-                if (list.name != "thumbnailExtension") {
-                    continue;
-                }
-                if (!list.items.empty() && !list.items.front().name.empty()) {
-                    std::string camera = list.items.front().name;
-                    if (!ts2::scene::lower(camera).ends_with("_cres")) {
-                        camera += "_cres";
-                    }
-                    view = ts2::scene::objectPictureView(assets_, camera);
-                }
-            }
-        } catch (const std::exception&) {
-            // A model whose lists can't be read gets the usual camera.
-        }
-    }
-    if (!view) {
-        view = ts2::scene::objectPictureView(assets_, low, high);
-    }
+    auto view = ts2::scene::modelPictureView(assets_, model + "_cres", low, high);
     if (!view) {
         return std::nullopt;
     }

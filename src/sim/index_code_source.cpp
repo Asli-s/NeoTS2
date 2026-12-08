@@ -227,14 +227,18 @@ const ObjectType* IndexCodeSource::objectType(std::uint32_t guid) {
             if (r.entry.key.type != types::kObjectDefinition) {
                 continue;
             }
-            if (overridePackages_ && overridePackages_(r.package)) {
+            const std::size_t package = index_.packageNumber(r.package);
+            if (overridePackages_ && overridePackages_(package)) {
                 overrides.push_back(&r);
+                continue;
+            }
+            if (typePackages_ && !typePackages_(package)) {
                 continue;
             }
             try {
                 objd::ObjectDefinition definition = objd::parse(index_.read(r));
                 const std::uint32_t id = definition.guid();
-                definitionSources_.emplace_back(id, r.package);
+                definitionSources_.emplace_back(id, package);
                 ObjectType type = readType(r, std::move(definition), nullptr);
                 if (type.definition.field(objd::field::kType) == kPersonType) {
                     constexpr std::size_t kOriginalGuidLow = 0x46, kOriginalGuidHigh = 0x47;
@@ -326,20 +330,30 @@ std::vector<std::pair<dbpf::ResourceKey, std::vector<std::uint8_t>>> IndexCodeSo
 }
 
 const fcns::Tunings* IndexCodeSource::tunings() {
-    constexpr std::uint32_t kTunings = 0x46434E53;
     constexpr std::uint32_t kAutonomyTunings = 2;
-    if (!tunings_) {
+    return tuningsAt(kAutonomyTunings);
+}
+
+const fcns::Tunings* IndexCodeSource::familyTunings() {
+    constexpr std::uint32_t kFamilyTunings = 4;
+    return tuningsAt(kFamilyTunings);
+}
+
+const fcns::Tunings* IndexCodeSource::tuningsAt(std::uint32_t instance) {
+    constexpr std::uint32_t kTunings = 0x46434E53;
+    auto it = tunings_.find(instance);
+    if (it == tunings_.end()) {
         std::optional<fcns::Tunings> found;
-        if (const auto* r = index_.find({kTunings, kGlobalGroup, kAutonomyTunings, 0})) {
+        if (const auto* r = index_.find({kTunings, kGlobalGroup, instance, 0})) {
             try {
                 found = fcns::parse(index_.read(*r));
             } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("autonomy: the tuning file can't be read: ") + ex.what());
+                diag::warnOnce("tunings: tuning file " + std::to_string(instance) + " can't be read: " + ex.what());
             }
         }
-        tunings_ = std::move(found);
+        it = tunings_.emplace(instance, std::move(found)).first;
     }
-    return *tunings_ ? &**tunings_ : nullptr;
+    return it->second ? &*it->second : nullptr;
 }
 
 const std::vector<slot::Entry>& IndexCodeSource::globalSlots() {
@@ -407,7 +421,10 @@ const std::vector<std::string>& IndexCodeSource::strings(std::uint32_t type, std
         if (const auto* r = index_.find({type, group, instance, 0})) {
             try {
                 const str::StringTable table = str::parse(index_.read(*r));
-                for (const str::Entry* entry : table.forLanguage(kUsEnglish)) {
+                // Texts in the game's language. Which language the game reads descriptions in is
+                // not known yet, so they stay US English.
+                const auto entries = descriptions ? table.forLanguage(kUsEnglish) : table.inLanguage(str::textLanguage());
+                for (const str::Entry* entry : entries) {
                     values.push_back(descriptions ? entry->description : entry->value);
                 }
             } catch (const std::exception& ex) {

@@ -8,6 +8,7 @@
 #include "formats/saved_camera.hpp"
 #include "formats/simi.hpp"
 #include "formats/xobj.hpp"
+#include "sim/data_tables.hpp"
 #include "sim/find_best_interaction.hpp"
 
 #include <array>
@@ -61,6 +62,9 @@ struct TypeOwners {
     // Entries for types of objects made since the lot loaded that its table does not hold, which a
     // save adds to the end of the table (see addNewTypes).
     std::vector<objt::Entry> newTypes;
+    // Types of objects put away in Sims' inventories since the lot loaded that the table doesn't hold.
+    // Only their archives use them, so the table never gets them, and their index is past any it can hold.
+    std::vector<objt::Entry> archivedTypes;
     // Objects the lot made as it loaded rather than in play (see LotSimulation::madeAsLoaded).
     std::unordered_set<std::int16_t> madeAsLoaded;
     // The game's autonomy tunings, for the attenuation it saves with a new interaction.
@@ -83,6 +87,9 @@ struct TypeOwners {
     // its parent joint. Without it, or with nothing for a Sim, the Sim's joints keep the pose they
     // were loaded with.
     std::function<std::optional<std::vector<cobject::PosedJoint>>(std::int16_t)> drawnJoints;
+    // A model's joints at rest, by model name, in the same form. An archived object that isn't drawn
+    // lists these.
+    std::function<std::optional<std::vector<cobject::PosedJoint>>(const std::string&)> modelJoints;
     // An object's model morphs and the weights they are drawn at now, by object id, in the order the
     // game's record lists them (an eaten cake slice). Without it, or with nothing for an object, its
     // record keeps the weights it was loaded with.
@@ -94,6 +101,10 @@ struct TypeOwners {
     // it the record lists the object's whole relationship table.
     std::function<std::vector<std::uint32_t>(const SimObject&)> relationshipList;
 };
+
+// Script data tables (0x3053CF74) as the game writes them for an object or a neighbor: the tables
+// and each table's pairs in the order the game's hash maps list them.
+datatables::DataTables savedDataTables(const DataTables& tables);
 
 // The objects `object` saves relationships towards: those in its relationship table it holds
 // variables towards. One a failed lookup left empty is left out, as the game's saves hold none.
@@ -139,6 +150,14 @@ bool canSaveLot(const dbpf::PackageImage& package);
 // type is added only when its character file is written (writtenNewSims).
 void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, TypeOwners& owners);
 
+// An object archive (0x4F6FD33D) the save built for objects put away in a Sim's own inventory, for
+// the Sim's character file: its id, the neighbor whose file keeps it, and its bytes.
+struct WrittenArchive {
+    std::uint32_t id = 0;
+    std::int16_t owner = 0;
+    std::vector<std::uint8_t> bytes;
+};
+
 // What a save put into a lot's package, for the log and the tests.
 struct LotSaveCounts {
     int simulator = 0;   // simulator records written
@@ -150,6 +169,8 @@ struct LotSaveCounts {
     int scenes = 0;      // objects whose scene record was written
     int objectsAdded = 0;  // objects made since the load given a record of their own
     int relationships = 0; // relationship records written, one for each object an object lists
+    int dataTables = 0;         // objects whose script data tables were written
+    int dataTablesRemoved = 0;  // data table records taken out, their objects holding no tables
     // New objects left out: the lot's table holds no entry for their type, there is no record to
     // start theirs from, or their record does not write.
     int objectsUnnamed = 0;
@@ -159,6 +180,9 @@ struct LotSaveCounts {
     int objectsFresh = 0;  // new objects with no record of their type to start from, given an object just made's
     int keptAsLoaded = 0;  // resources written back as the lot was loaded with them
     std::uint16_t lastLinkId = 0;  // the simulator's id counter once the save gave out its ids
+    // The archives of objects put away since the lot loaded. One whose objects don't write is left out.
+    std::vector<WrittenArchive> archives;
+    int archivesLeftOut = 0;
 };
 
 // Where a standing Sim is in its scene record: its position with the lot's x and y swapped (the
@@ -185,6 +209,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
                              std::function<std::optional<cobject::Place>(std::int16_t)> drawnPlace = {},
                              std::function<std::optional<std::vector<cobject::PosedJoint>>(std::int16_t)> drawnJoints = {},
                              std::function<std::vector<xobj::Effect>(std::int16_t)> runningEffects = {},
-                             std::function<std::optional<std::vector<cobject::NamedWeight>>(std::int16_t)> drawnMorphs = {});
+                             std::function<std::optional<std::vector<cobject::NamedWeight>>(std::int16_t)> drawnMorphs = {},
+                             std::function<std::optional<std::vector<cobject::PosedJoint>>(const std::string&)> modelJoints = {});
 
 } // namespace ts2::sim

@@ -512,7 +512,7 @@ void LotSceneBuilder::drawFloors() {
                     if (surface != lot_.grids.end() && surfaceQuarterOpen(surface->second, level, x, y, 3 - q)) {
                         continue;
                     }
-                    const int material = b_.material(assets_.patternMaterial(pattern->second.name, false));
+                    const int material = b_.material(patternMaterial(pattern->second.name, false));
                     patterns.insert(material);
                     const bool stage = onStage(level, x, y, 3 - q);
                     auto& s = stage ? stageSurfaces[material] : surfaces[material];

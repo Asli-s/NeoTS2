@@ -473,6 +473,32 @@ SavedObject parse(std::span<const std::uint8_t> data, std::uint32_t version, Rec
     return o;
 }
 
+std::optional<RecordPlaces> placesOf(std::span<const std::uint8_t> data, std::uint32_t version) {
+    constexpr std::uint32_t kFloatLocation = 0x67;
+    constexpr std::size_t kNameSize = 64, kReservedSize = 16;
+    if (version < kFloatLocation) {
+        return std::nullopt;
+    }
+    try {
+        BinaryReader r(data);
+        r.skip(kNameSize);
+        Header header;
+        readHeader(r, version, header);
+        readCountedShorts(r);
+        if (version > 0x79) {
+            readCountedShorts(r);
+        }
+        readShorts(r, kTempCount);
+        RecordPlaces places{kNameSize + kReservedSize, data.size() - r.remaining()};
+        if (r.remaining() < dataCountForVersion(version) * 2) {
+            return std::nullopt;
+        }
+        return places;
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
 std::optional<SavedObject> upgraded(SavedObject object) {
     if (object.version >= kWrittenVersion || object.version < kFirstDecodedTailVersion || !object.tail) {
         return std::nullopt;
@@ -797,12 +823,12 @@ std::vector<std::uint8_t> write(const SavedObject& o, RecordKind kind) {
     return w.out;
 }
 
-SavedObject parseArchived(std::span<const std::uint8_t> data, RecordKind kind, std::size_t& consumed) {
-    if (kind == RecordKind::Person) {
+SavedObject parseArchived(std::span<const std::uint8_t> data, std::uint32_t version, RecordKind kind, std::size_t& consumed) {
+    if (kind == RecordKind::Person || version < kFirstDecodedTailVersion || version > kWrittenVersion) {
         throw std::runtime_error("XOBJ: archived record of unknown length");
     }
     BinaryReader r(data);
-    SavedObject o = readObject(r, kWrittenVersion, kind, false, true);
+    SavedObject o = readObject(r, version, kind, false, true);
     consumed = data.size() - r.remaining();
     return o;
 }

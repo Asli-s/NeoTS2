@@ -94,8 +94,7 @@ public:
         FamilyPicture out;
         out.camera = camera();
         for (const auto& e : entries_) {
-            // simMark_10 is in no game package, so a Sim given slot 10 is left out, as the game leaves it.
-            if (e.slot >= 1 && e.slot <= 9 && !e.animation.empty()) {
+            if (e.slot >= 1 && !e.animation.empty()) {
                 out.sims.push_back({e.sim.id, e.slot, e.animation});
             }
         }
@@ -490,6 +489,7 @@ private:
     }
 
     // The camera by household size: F for a few standing Sims with children, D for big households.
+    // A household with pets takes H when it is all pets, G when a Sim stands in slot 9 or 10, else D.
     std::string camera() {
         static constexpr const char* kBySize[11] = {"E", "A", "A", "A", "B", "C", "D", "D", "D", "G", "G"};
         const std::size_t n = entries_.size();
@@ -501,12 +501,8 @@ private:
         } else if (petCount() == n) {
             letter = "H";
         } else {
-            letter = "D";
-            fail("a household with pets, whose camera choice is not known yet");
-        }
-        // Cameras G and H are in no game package.
-        if (letter == "G" || letter == "H") {
-            fail("camera " + letter + ", which no game package holds");
+            const bool farSlot = std::any_of(entries_.begin(), entries_.end(), [](const Entry& e) { return e.slot == 9 || e.slot == 10; });
+            letter = farSlot ? "G" : "D";
         }
         return letter;
     }

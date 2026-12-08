@@ -37,6 +37,7 @@ Neighborhood parse(std::span<const std::uint8_t> data);
 
 constexpr std::uint32_t kType = 0x4E474248;
 constexpr std::uint32_t kWrittenVersion = 0xCB;
+constexpr std::uint32_t kSameLayoutVersion = 0xC2;  // an older version readRecord also reads
 constexpr std::uint32_t kInventoryVersion = 0xBE;
 
 // Every byte of a version 0xCB neighborhood record, as the game writes it, to be written back: the
@@ -55,9 +56,14 @@ struct Record {
     std::uint32_t value3 = 0;  // not known yet
 };
 
-// Empty for another type or version, an inventory of another version, a key outside 16 bits, or
-// bytes cut short or left over.
+// Reads versions 0xCB and kSameLayoutVersion. Empty for another type or version, an inventory of
+// another version, a key outside 16 bits, or bytes cut short or left over. writeRecord writes 0xCB.
 std::optional<Record> readRecord(std::span<const std::uint8_t> data);
+
+// Reads a record of a version from 0x6F (the shipped neighborhoods') up to, not including,
+// kSameLayoutVersion into the layout writeRecord writes. The game writes such a record again at
+// 0xCB when it loads it. Value 3, which 0x6F lacks, is 0. Empty as readRecord is.
+std::optional<Record> readOlderRecord(std::span<const std::uint8_t> data);
 
 // Throws std::runtime_error for a list or text too long to write.
 std::vector<std::uint8_t> writeRecord(const Record& record);
@@ -76,5 +82,12 @@ std::optional<Inventory> readGameWideRecord(std::span<const std::uint8_t> data);
 
 // Writes the record at kGameWideVersion. Throws std::runtime_error for a list too long to write.
 std::vector<std::uint8_t> writeGameWideRecord(const Inventory& inventory);
+
+// A Sim's inventory as a lot exported with its household keeps it (resource 0xCDB8BDC4, at the Sim's
+// neighbor id in the lot): the object save version, then the inventory as the neighborhood record
+// stores one, its tokens laid out as that version saves them. Empty for an inventory of another
+// version, or bytes cut short or left over. The tokens are as stored, with no properties added.
+constexpr std::uint32_t kLotSimInventoryType = 0xCDB8BDC4;
+std::optional<Inventory> readLotSimInventory(std::span<const std::uint8_t> data);
 
 } // namespace ts2::ngbh

@@ -26,9 +26,10 @@ constexpr std::uint32_t kFillPicture = 0xAB200480;
 constexpr int kSteps = 10;
 
 // The topics in the game's order: person data 0x7C (Politics) to 0x8D (Sci-Fi), named by entries
-// 1 to 18 of Live text table 0x8C.
+// 1 to 18 of Live text table 0x8C. The same entries of table 0x8F are their tips, each naming the
+// topic's picture and its popup.
 constexpr std::size_t kFirstInterest = 0x7C, kTopics = 18;
-constexpr std::uint32_t kLiveText = 0x7F96C284, kNames = 0x8C;
+constexpr std::uint32_t kLiveText = 0x7F96C284, kNames = 0x8C, kTips = 0x8F;
 
 } // namespace
 
@@ -135,10 +136,13 @@ void InterestsPage::layout() {
         }
         if (item.topic != static_cast<int>(topic)) {
             item.topic = static_cast<int>(topic);
-            const std::string name = s.data().text(kLiveText, kNames << 16 | static_cast<std::uint32_t>(topic + 1));
+            const auto line = static_cast<std::uint32_t>(topic + 1);
             const int button = s.find(item.window, kName);
-            s.setText(button, name);
-            s.setTip(button, name);
+            s.setText(button, s.data().text(kLiveText, kNames << 16 | line));
+            // The whole item shows the popup, its bar too.
+            const std::string tip = s.data().text(kLiveText, kTips << 16 | line);
+            s.setTip(button, tip);
+            s.setTip(item.window, tip);
         }
         item.bar.show(values_[topic], kSteps);
     }

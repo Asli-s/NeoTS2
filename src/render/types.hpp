@@ -36,6 +36,7 @@ struct Sprite {
     float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
     int texture = -1;
     float color[4] = {1, 1, 1, 1};
+    bool moving = false;  // a video's frame, enlarged by following its edges (see ui.frag)
 };
 
 // A run of particle corners drawn with one texture and one way of drawing.

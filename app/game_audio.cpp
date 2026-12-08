@@ -209,12 +209,12 @@ void Game::undoHand(bool redo) {
 
 void Game::paidHand(const app::BuyHand::Paid& paid) {
     using What = app::BuyHand::Paid::What;
-    if (paid.what == What::PutDown || paid.what == What::Bought) {
+    if (paid.what == What::PutDown || paid.what == What::Bought || paid.what == What::Placed) {
         recutPending_ = true;
     }
     if (paid.what == What::Refused) {
         refusedHand(paid);
-    } else if (paid.what == What::PutDown) {
+    } else if (paid.what == What::PutDown || paid.what == What::Placed) {
         if (audio_) {
             (void)audio_->playUiId(paid.sound);
         }
@@ -264,7 +264,9 @@ void Game::settleHand(bool keepHistory, bool asEscape) {
         return;
     }
     if (buyHand_.carrying()) {
-        if (asEscape || buyHand_.badSpot() || buyHand_.buying()) {
+        // What the game does with an inventory item or a reward not put down yet as its panel
+        // closes is not known yet. It is let go of as Esc does.
+        if (asEscape || buyHand_.badSpot() || buyHand_.buying() || buyHand_.takingOut()) {
             buyHand_.cancel(*lotLife_);
         } else {
             buyHand_.click(*lotLife_, 0);

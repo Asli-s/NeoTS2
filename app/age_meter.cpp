@@ -3,6 +3,7 @@
 #include "content/ui_meters.hpp"
 #include "content/ui_text.hpp"
 
+#include <algorithm>
 #include <string>
 
 namespace app {
@@ -21,6 +22,10 @@ constexpr std::uint32_t kProgressBar = 1, kFill = 3;
 // The stage figure's glow and the bar's, beside the bar (the bar's fill is also numbered 3).
 constexpr std::uint32_t kGlow = 2, kBarGlow = 3;
 constexpr std::uint32_t kFillPicture = 0x000B1180;
+// The college timer: its container, the four years' windows and the one after graduation, and its
+// tooltip button. A year holds its first and second semesters' bars, normal and on probation.
+constexpr std::uint32_t kCollegeTimer = 0x2E9AF849, kFirstYear = 0xEE9AF901, kAfterGraduation = 0xEE9AF905, kCollegeTooltip = 0xEE9758C0;
+constexpr std::uint32_t kFirstSemester = 0x101, kFirstOnProbation = 0x102, kSecondSemester = 0x201, kSecondOnProbation = 0x202;
 
 } // namespace
 
@@ -29,6 +34,10 @@ void AgeMeter::attach(ts2::ui::Screen& screen, int panel) { attach(screen, panel
 void AgeMeter::attach(ts2::ui::Screen& screen, int panel, std::span<const std::uint32_t> stageWindows) {
     screen_ = &screen;
     const int ages = screen.find(panel, kAges);
+    ages_ = ages;
+    college_ = screen.find(panel, kCollegeTimer);
+    collegeTip_ = screen.find(college_, kCollegeTooltip);
+    collegeShown_.reset();
     tooltip_ = screen.find(ages, kTooltip);
     stages_.clear();
     for (const std::uint32_t id : stageWindows) {
@@ -57,6 +66,7 @@ void AgeMeter::showStage(std::uint32_t stageWindow, int lived, int length, const
     if (screen_ == nullptr) {
         return;
     }
+    showContainer(false);
     if (tip.entry != tip_.entry || tip.days != tip_.days) {
         tip_ = tip;
         const std::string text = tip.entry != 0 ? screen_->data().text(kLiveText, kAgeTexts << 16 | tip.entry) : std::string();
@@ -83,6 +93,69 @@ void AgeMeter::showStage(std::uint32_t stageWindow, int lived, int length, const
     }
     stage_ = stageWindow;
     filled_ = filled;
+}
+
+void AgeMeter::showContainer(bool college) {
+    if (college != collegeShown_.has_value() || college_ < 0) {
+        screen_->setVisible(college_, college);
+        screen_->setVisible(ages_, !college);
+    }
+    if (!college) {
+        collegeShown_.reset();
+    }
+}
+
+// A semester bar fills from the left, `value` of `length` hours.
+void AgeMeter::setBar(int bar, int value, int length) {
+    const int fill = screen_->find(bar, kFill);
+    if (fill < 0) {
+        return;
+    }
+    const int width = screen_->width(bar), height = screen_->height(fill);
+    const int filled = length > 0 ? width * std::clamp(value, 0, length) / length : 0;
+    screen_->setVisible(fill, filled > 0);
+    if (filled > 0) {
+        screen_->resize(fill, filled, height);
+        screen_->setImagePart(fill, {0, 0, filled, height});
+    }
+}
+
+void AgeMeter::showCollege(const College& college) {
+    if (screen_ == nullptr || college_ < 0) {
+        return;
+    }
+    showContainer(true);
+    if (collegeShown_ == college) {
+        return;
+    }
+    collegeShown_ = college;
+    for (int year = 1; year <= 4; ++year) {
+        screen_->setVisible(screen_->find(college_, kFirstYear + static_cast<std::uint32_t>(year - 1)), year == college.year && !college.graduated);
+    }
+    const int after = screen_->find(college_, kAfterGraduation);
+    screen_->setVisible(after, college.graduated);
+    screen_->setTip(collegeTip_, college.tip);
+    if (college.graduated) {
+        const int length = college.stayHours;
+        setBar(screen_->find(after, kFirstSemester), length - std::clamp(college.hoursLeft, 0, length), length);
+        return;
+    }
+    // The current semester fills as its hours run out. The year's first semester shows full once
+    // the second has begun, and the second empty until then. On probation the current semester's
+    // bar takes the probation picture.
+    const int year = screen_->find(college_, kFirstYear + static_cast<std::uint32_t>(std::clamp(college.year, 1, 4) - 1));
+    const int length = college.semesterHours;
+    const int gone = length - std::clamp(college.hoursLeft, 0, length);
+    const bool first = (college.semester & 1) != 0;
+    const bool firstProbation = college.probation && first, secondProbation = college.probation && !first;
+    const int firstBar = screen_->find(year, firstProbation ? kFirstOnProbation : kFirstSemester);
+    const int secondBar = screen_->find(year, secondProbation ? kSecondOnProbation : kSecondSemester);
+    screen_->setVisible(screen_->find(year, kFirstOnProbation), firstProbation);
+    screen_->setVisible(screen_->find(year, kFirstSemester), !firstProbation);
+    screen_->setVisible(screen_->find(year, kSecondOnProbation), secondProbation);
+    screen_->setVisible(screen_->find(year, kSecondSemester), !secondProbation);
+    setBar(firstBar, first ? gone : length, length);
+    setBar(secondBar, first ? 0 : gone, length);
 }
 
 } // namespace app

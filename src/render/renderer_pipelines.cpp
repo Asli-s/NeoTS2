@@ -45,26 +45,27 @@ SDL_GPUShader* loadShader(SDL_GPUDevice* device, const std::filesystem::path& fo
     return s;
 }
 
-// The scene's vertex layout: positions, normals and the rest in one buffer, and a skinned
-// primitive's joints, weights, place in the morph data and eye coordinates in a second.
-void sceneVertexLayout(SDL_GPUVertexBufferDescription (&buffers)[2], SDL_GPUVertexAttribute (&attributes)[11]) {
-    buffers[0].slot = 0;
-    buffers[0].pitch = kVertexFloats * sizeof(float);
-    buffers[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-    buffers[1].slot = 1;
-    buffers[1].pitch = kSkinBytes;
-    buffers[1].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+// The scene's vertex layout: each vertex's base part in slot 0, its extra part (light-map
+// coordinates, color and tangent) in slot 1, and a skinned primitive's joints, weights, place in the
+// morph data and eye coordinates in slot 2. The first seven attributes are the unskinned ones.
+void sceneVertexLayout(SDL_GPUVertexBufferDescription (&buffers)[3], SDL_GPUVertexAttribute (&attributes)[11]) {
+    const Uint32 pitches[3] = {kGpuVertexBytes, kGpuExtraBytes, kSkinBytes};
+    for (Uint32 i = 0; i < 3; ++i) {
+        buffers[i].slot = i;
+        buffers[i].pitch = pitches[i];
+        buffers[i].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    }
     attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
-    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 3 * sizeof(float)};
-    attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 6 * sizeof(float)};
-    attributes[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 8 * sizeof(float)};
-    attributes[4] = {6, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 9 * sizeof(float)};
-    attributes[5] = {7, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 11 * sizeof(float)};
-    attributes[6] = {8, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 14 * sizeof(float)};
-    attributes[7] = {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, 0};
-    attributes[8] = {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 4};
-    attributes[9] = {9, 1, SDL_GPU_VERTEXELEMENTFORMAT_UINT, 4 + 4 * sizeof(float)};
-    attributes[10] = {10, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, kSkinEyeOffset};
+    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, kGpuNormalOffset};
+    attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, kGpuUvOffset};
+    attributes[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, kGpuAlphaOffset};
+    attributes[4] = {6, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, kGpuLightUvOffset};
+    attributes[5] = {7, 1, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, kGpuColorOffset};
+    attributes[6] = {8, 1, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, kGpuTangentOffset};
+    attributes[7] = {4, 2, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, 0};
+    attributes[8] = {5, 2, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 4};
+    attributes[9] = {9, 2, SDL_GPU_VERTEXELEMENTFORMAT_UINT, 4 + 4 * sizeof(float)};
+    attributes[10] = {10, 2, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, kSkinEyeOffset};
 }
 
 SDL_GPUSampleCount sampleCount(int samples) {
@@ -185,12 +186,12 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
     for (int clip = 0; clip < (samples > 1 || gameAlpha ? 1 : 2); ++clip)
     for (int skinned = 0; skinned < 2; ++skinned)
     for (int twoSided = 0; twoSided < 2; ++twoSided) {
-        for (int blend = 0; blend <= kWireframeBehind; ++blend) {
+        for (int blend = 0; blend <= kNoDepthTest; ++blend) {
             const bool lines = blend == kWireframe || blend == kWireframeBehind;
             if (blend == kOpaqueOverDepth && !(clip == 0 && samples <= 1 && !gameAlpha)) {
                 continue;
             }
-            SDL_GPUVertexBufferDescription buffers[2]{};
+            SDL_GPUVertexBufferDescription buffers[3]{};
             SDL_GPUVertexAttribute attributes[11]{};
             sceneVertexLayout(buffers, attributes);
 
@@ -224,7 +225,7 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
             info.vertex_shader = skinned ? skinnedVertex : vertex;
             info.fragment_shader = fragment;
             info.vertex_input_state.vertex_buffer_descriptions = buffers;
-            info.vertex_input_state.num_vertex_buffers = skinned ? 2 : 1;
+            info.vertex_input_state.num_vertex_buffers = skinned ? 3 : 2;
             info.vertex_input_state.vertex_attributes = attributes;
             info.vertex_input_state.num_vertex_attributes = skinned ? 11 : 7;
             info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
@@ -232,7 +233,7 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
             info.rasterizer_state.cull_mode = twoSided || lines ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK;
             info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
             info.rasterizer_state.enable_depth_clip = clip != 0;
-            info.depth_stencil_state.enable_depth_test = true;
+            info.depth_stencil_state.enable_depth_test = blend != kNoDepthTest;
             info.depth_stencil_state.enable_depth_write = blend == 0 || blend == 4 || blend == kDepthOnly || blend == kOverSurface;
             // Depth runs from 1 at the near plane to 0 at the far one, so a larger depth is nearer.
             if (blend == kOverSurface || blend == kWireframe) {
@@ -636,7 +637,7 @@ void SdlGpuRenderer::makeWaterPipeline(const std::filesystem::path& shaders, Pas
 void SdlGpuRenderer::makePondPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
     SDL_GPUShader* vertex = loadShader(device_, shaders, "pond.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
     SDL_GPUShader* fragment = loadShader(device_, shaders, "pond.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
-    SDL_GPUVertexBufferDescription buffers[2]{};
+    SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUColorTargetDescription color{};
@@ -679,7 +680,7 @@ void SdlGpuRenderer::makePondPipeline(const std::filesystem::path& shaders, Pass
 void SdlGpuRenderer::makePoolPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool gameAlpha) {
     SDL_GPUShader* vertex = loadShader(device_, shaders, "pool.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
     SDL_GPUShader* fragment = loadShader(device_, shaders, "pool.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
-    SDL_GPUVertexBufferDescription buffers[2]{};
+    SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUColorTargetDescription color{};
@@ -723,7 +724,7 @@ void SdlGpuRenderer::makePoolPipeline(const std::filesystem::path& shaders, Pass
 void SdlGpuRenderer::makeMirrorPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
     SDL_GPUShader* vertex = loadShader(device_, shaders, "mirror.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
     SDL_GPUShader* fragment = loadShader(device_, shaders, "mirror.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
-    SDL_GPUVertexBufferDescription buffers[2]{};
+    SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUColorTargetDescription color{};
@@ -760,7 +761,7 @@ void SdlGpuRenderer::makeMirrorPipeline(const std::filesystem::path& shaders, Pa
 void SdlGpuRenderer::makeSeaPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
     SDL_GPUShader* vertex = loadShader(device_, shaders, "sea.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
     SDL_GPUShader* fragment = loadShader(device_, shaders, "sea.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
-    SDL_GPUVertexBufferDescription buffers[2]{};
+    SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUColorTargetDescription color{};
@@ -814,7 +815,7 @@ void SdlGpuRenderer::makeOcclusionPipelines() {
     SDL_GPUShader* bounceFragment = loadShader(device_, shaders, "bounce.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1, 3);
     SDL_GPUShader* bounceUpFragment = loadShader(device_, shaders, "bounce_up.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0);
 
-    SDL_GPUVertexBufferDescription buffers[2]{};
+    SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUColorTargetDescription normals{};
@@ -827,7 +828,7 @@ void SdlGpuRenderer::makeOcclusionPipelines() {
             info.target_info.color_target_descriptions = &normals;
             info.target_info.num_color_targets = 1;
             info.vertex_input_state.vertex_buffer_descriptions = buffers;
-            info.vertex_input_state.num_vertex_buffers = skinned ? 2 : 1;
+            info.vertex_input_state.num_vertex_buffers = skinned ? 3 : 2;
             info.vertex_input_state.vertex_attributes = attributes;
             info.vertex_input_state.num_vertex_attributes = skinned ? 11 : 7;
             info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
@@ -906,7 +907,7 @@ void SdlGpuRenderer::makeCausticsPipelines(const std::filesystem::path& shaders)
     SDL_GPUShader* depthFragment = loadShader(device_, shaders, "pool_shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
     SDL_GPUColorTargetDescription depth{};
     depth.format = kDepth;
-    SDL_GPUVertexBufferDescription buffers[2]{};
+    SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     for (int skinned = 0; skinned < 2; ++skinned) {
@@ -914,7 +915,7 @@ void SdlGpuRenderer::makeCausticsPipelines(const std::filesystem::path& shaders)
         info.vertex_shader = skinned ? skinnedVertex : vertex;
         info.fragment_shader = depthFragment;
         info.vertex_input_state.vertex_buffer_descriptions = buffers;
-        info.vertex_input_state.num_vertex_buffers = skinned ? 2 : 1;
+        info.vertex_input_state.num_vertex_buffers = skinned ? 3 : 2;
         info.vertex_input_state.vertex_attributes = attributes;
         info.vertex_input_state.num_vertex_attributes = skinned ? 11 : 7;
         info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
@@ -965,14 +966,14 @@ void SdlGpuRenderer::makeShadowPipelines(const std::filesystem::path& shaders) {
     SDL_GPUShader* blurFragment = loadShader(device_, shaders, "shadow_blur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
     SDL_GPUColorTargetDescription color{};
     color.format = kFormat;
-    SDL_GPUVertexBufferDescription buffers[2]{};
+    SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader = casterVertex;
     info.fragment_shader = casterFragment;
     info.vertex_input_state.vertex_buffer_descriptions = buffers;
-    info.vertex_input_state.num_vertex_buffers = 2;
+    info.vertex_input_state.num_vertex_buffers = 3;
     info.vertex_input_state.vertex_attributes = attributes;
     info.vertex_input_state.num_vertex_attributes = 11;
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
@@ -1034,14 +1035,14 @@ void SdlGpuRenderer::makeObjectShadowPipelines(const std::filesystem::path& shad
     SDL_GPUShader* blurFragment = loadShader(device_, shaders, "object_blur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
     SDL_GPUColorTargetDescription color{};
     color.format = kFormat;
-    SDL_GPUVertexBufferDescription buffers[2]{};
+    SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader = casterVertex;
     info.fragment_shader = casterFragment;
     info.vertex_input_state.vertex_buffer_descriptions = buffers;
-    info.vertex_input_state.num_vertex_buffers = 1;
+    info.vertex_input_state.num_vertex_buffers = 2;
     info.vertex_input_state.vertex_attributes = attributes;
     info.vertex_input_state.num_vertex_attributes = 7;
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;

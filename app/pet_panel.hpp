@@ -2,7 +2,9 @@
 
 #include "age_meter.hpp"
 #include "mood_meter.hpp"
+#include "mood_popup.hpp"
 #include "needs_panel.hpp"
+#include "popup_fade.hpp"
 #include "relationships_panel.hpp"
 #include "ui/screen.hpp"
 
@@ -23,6 +25,18 @@ public:
 
     // `panel` is the loaded pet panel script's root window.
     void attach(ts2::ui::Screen& screen, int panel);
+    // Moves the panel's fades and its Mood Meter popup on. Call it every frame.
+    void tick() {
+        endCapSubFade_.tick();
+        moodPopup_.update();
+        moodPopup_.tick();
+        relationships_.tick();
+    }
+    // The mouse is at (x, y) in screen pixels.
+    void mouseMoved(int x, int y) {
+        moodPopup_.mouseAt(x, y);
+        relationships_.mouseAt(x, y);
+    }
 
     // Handles a click on one of the panel's own buttons. Returns whether it was one.
     bool clicked(int window);
@@ -49,6 +63,7 @@ public:
     void setRelationships(std::vector<RelationshipsPanel::Person> people, std::int16_t species) {
         relationships_.show(std::move(people), species);
     }
+    bool takeFamilyTreeClicked() { return relationships_.takeFamilyTreeClicked(); }
 
 private:
     void layout();
@@ -56,6 +71,9 @@ private:
 
     ts2::ui::Screen* screen_ = nullptr;
     int panel_ = -1;
+    // The end cap shown with a sub-panel open. Its script turns fade effects on, so it fades in and out.
+    PopupFade endCapSubFade_;
+    MoodPopup moodPopup_;
     // The sub-panels' contents, by Sub after None.
     std::array<int, 4> contents_{-1, -1, -1, -1};
     Sub sub_ = Sub::None;

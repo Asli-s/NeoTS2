@@ -4,8 +4,14 @@
 #include "menu.hpp"
 #include "baby_name_dialog.hpp"
 #include "audio/system.hpp"
+#include "lifetime_benefits_dialog.hpp"
+#include "secondary_aspiration_dialog.hpp"
+#include "family_tree_dialog.hpp"
 #include "phone_book_dialog.hpp"
 #include "type_picker_dialog.hpp"
+#include "college_dialogs.hpp"
+#include "sub_hood_chooser.hpp"
+#include "first_load.hpp"
 #include "change_appearance_dialog.hpp"
 #include "description_box.hpp"
 #include "cheat_console.hpp"
@@ -23,6 +29,7 @@
 #include "platform_area.hpp"
 #include "wall_tool.hpp"
 #include "floor_tool.hpp"
+#include "loading_screen.hpp"
 #include "lot_life.hpp"
 #include "tv_stations.hpp"
 #include "lot_light.hpp"
@@ -33,6 +40,9 @@
 #include "orbit.hpp"
 #include "quit_box.hpp"
 #include "saving_popup.hpp"
+#include "story_album_dialog.hpp"
+#include "ui/accelerators.hpp"
+#include "welcome_dialog.hpp"
 #include "portraits.hpp"
 
 #include "content/cameras.hpp"
@@ -45,6 +55,9 @@
 #include "formats/cobject_record.hpp"
 #include "ui/animated_bitmap.hpp"
 #include "imposter_baker.hpp"
+#include "decoration_tool.hpp"
+#include "move_lot_tool.hpp"
+#include "place_lot_dialog.hpp"
 #include "render/frame_plan.hpp"
 #include "scene/imposters.hpp"
 #include "scene/object_effects.hpp"
@@ -82,6 +95,12 @@
 
 namespace app {
 
+// Builds, on a thread of its own, the Sims of a neighborhood's households whose family picture is
+// missing, so their pictures are ready before the family bin or a lot card opens.
+struct FamilyPictureWorker;
+std::shared_ptr<FamilyPictureWorker> startFamilyPictureWorker(const std::filesystem::path& install, const std::filesystem::path& folder,
+                                                              std::vector<std::uint32_t> families);
+
 // The game in its window: the main menu, a neighborhood opened from it, and a lot entered from
 // that neighborhood.
 class Game {
@@ -110,6 +129,11 @@ private:
         app::NeighborhoodTimes times;  // its look by day and by night
         std::unique_ptr<ts2::content::EffectsFiles> effects;  // what its decorations play
         std::optional<std::int32_t> id;                        // its neighborhood id
+        std::uint32_t welcomePack = 0;  // the pack whose Welcome dialog its first load shows, 0 for none
+        // On its first visit, its story album's pages, which then open (none: not its first visit).
+        std::optional<std::vector<ts2::content::StoryPage>> storyAlbum;
+        // The worker building its households' family pictures that are missing, started as it is built.
+        std::shared_ptr<FamilyPictureWorker> pictures;
     };
 
     // What the ground around a lot is built from, kept so that a new View Distance can build it again
@@ -203,15 +227,30 @@ private:
     void showPlumbob();
     void pickMenuSims();
     void setUpTiles();
+    void readVideos();
+    void dropVideos();
     void showPage();
     void showPreview();
     void playVideos();
     void menuClicked(int window, std::uint32_t id);
 
     // The neighborhood.
-    void openNeighborhood();
-    // Builds the neighborhood in `folder` in the background.
-    std::future<Built> startNeighborhoodBuild(const std::filesystem::path& folder);
+    // A college to open in place of a neighborhood's own package: its <hood>_University package and name.
+    struct CollegePick {
+        std::filesystem::path package;
+        std::string name;
+    };
+    // Builds the chosen neighborhood, or `college` of it, in the background. It shows once built.
+    void openNeighborhood(std::optional<CollegePick> college = std::nullopt);
+    // The preview's College button: the chooser of the chosen neighborhood's colleges.
+    void openSubHoodChooser();
+    void subHoodAnswer(const app::SubHoodChooser::Answer& answer);
+    // Opens a college of the open neighborhood (its <hood>_University package) in the neighborhood
+    // view, as the college preview's Play does.
+    void openCollege(const std::filesystem::path& package, const std::string& name);
+    // Builds the neighborhood whose own package is `hoodPackage` in the background (see
+    // scene::addNeighborhood). Its folder is the package's.
+    std::future<Built> startNeighborhoodBuild(const std::filesystem::path& hoodPackage);
     void showNeighborhood(Built built);
     // Builds the open neighborhood's scene again for a new Water choice, and swaps it in once built,
     // keeping the camera, the panels and the time of day.
@@ -263,13 +302,15 @@ private:
     void answerMessage(std::uint8_t button);
     void closeMessage();
     std::optional<ts2::tga::Pixels> framedPicture(const std::optional<ts2::tga::Pixels>& picture);
-    // Whether one of the game's dialogs is open over the lot: the quit box, an object error, the
-    // naming dialog, the phone book, the type picker, the appearance editor, a message box or the
-    // "Saving Lot" box.
+    // Whether one of the game's dialogs is open over the lot or the neighborhood: the quit box, an
+    // object error, the naming dialog, the phone book, the type picker, the appearance editor, a
+    // message box, the "Saving Lot" box, a pack's Welcome dialog, the college dialogs, a placed
+    // lot's naming or the move-in question. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
                changeAppearance_.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
-               lotUi_.designDialog().isOpen();
+               lotUi_.designDialog().isOpen() || welcome_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || lifetimeBenefits_.isOpen() ||
+               secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen();
     }
     // Typing goes on in the naming dialog after the cheat window closes over it.
     void keepBabyNameTyping() {
@@ -281,7 +322,124 @@ private:
     void closeChooser();
     void lotClicked(float x, float y);
     // The message a click on a lot for sale shows while no bin is open.
-    void showForSaleMessage();
+    void showEmptyLotMessage(std::uint32_t lot);
+    // The Bulldoze tool's click on a lot: the game's message why it can't be bulldozed, or its
+    // question whether to bulldoze it.
+    void bulldozeClicked(std::uint32_t lot);
+    // The question answered: Yes bulldozes the lot behind the "Bulldozing Lot" box.
+    void answerBulldoze(bool yes);
+    // Bulldozes the lot the question was answered Yes for, once the box has been drawn.
+    void runShownBulldoze();
+    // A click on a lot while a household is chosen in the family bin: the game's question whether to
+    // move it in, with the cost. A lot it can't move into takes no click, as in the game.
+    void moveInClicked(std::uint32_t lot);
+    // The question answered: Yes enters the lot with the household moving in.
+    void answerMoveIn(bool yes);
+    // A click while the college chooser or Create a College shows.
+    void collegeClicked(int window);
+    std::vector<app::CollegeDialogs::College> chooserColleges();
+    void collegeAnswer(const app::CollegeDialogs::Answer& answer);
+    // Once a college is made, makes the next one Play asked for. After the last, the top bar's
+    // University button shows them and the last one made opens.
+    void finishCollege();
+    void makeNextCollege();
+    app::FirstLoadTexts firstLoadTexts();
+    // The lots bin's Move or Rotate Lot tool (game_move_lot.cpp). A release over a movable lot
+    // picks it up, the carried lot follows the tile under the mouse, a press and drag turns it, and a
+    // release places it where it fits.
+    // `ray` is the camera's ray through the mouse, `under` the lot there (0 for none).
+    void moveLotMouse(const ts2::platform::Event& e, float x, float y, const std::array<float, 3>& ray, std::uint32_t under);
+    // The tool's cursor each frame over the neighborhood, `lot` the lot under the mouse (0 for none).
+    void showMoveLot(bool overPanels, std::uint32_t lot);
+    void pickUpLot(std::uint32_t lot);
+    // Where the carried lot would go now: checks the spot, moves its imposter and shows its ghost.
+    void carryLot();
+    void putLotBack();
+    // Places the carried lot and saves the neighborhood on another thread, its imposter left where
+    // it was dropped. finishLotPlacing shows the lot placed once it is saved.
+    void placeCarriedLot();
+    void finishLotPlacing();
+    // Shows a placed lot in the neighborhood's scene without building it again (see the function).
+    // False when the scene can't take the change in place.
+    bool showPlacedLot(std::int32_t lot, app::MoveLotTool::Placed& placed);
+    // Moves a lot's imposter and its objects to `to`, from where they rest.
+    void moveCarriedImposter(std::int32_t lot, const ts2::scene::Transform& to);
+    // The same for a lot whose last move is `moved`, which becomes `to`.
+    void moveImposter(std::int32_t lot, const ts2::scene::Transform& to, ts2::scene::Transform& moved);
+    // Shows the placing ghost over `rect`: its house part, its road rows along `roadSides` and the
+    // front arrow on the `facing` side, in the good or bad look.
+    void showLotGhost(const ts2::sim::TileRect& rect, const std::array<bool, 4>& roadSides, std::uint8_t facing, bool ok);
+    // The lots bin's placing of a new lot (game_place_lot.cpp): a house from the lot catalog or an
+    // empty lot of a bin size follows the tile under the mouse, a press and drag turns it, and a
+    // release where it fits asks for its name (and an empty lot's type) and places and saves it.
+    void startPlacingLot(const app::NeighborhoodUi::PlaceChoice& choice);
+    void placeLotMouse(const ts2::platform::Event& e, float x, float y, const std::array<float, 3>& ray, bool overPanels);
+    // Where the carried new lot would go now: checks the spot and shows its ghost.
+    void carryNewLot();
+    // Lets go of the carried new lot (another tool was chosen, or it was placed).
+    void stopPlacingLot();
+    // Adds the carried house's imposter, from its catalog package, to the neighborhood's, or takes
+    // it out again.
+    void showNewLotImposter(bool show);
+    void answerPlaceLotDialog(app::PlaceLotDialog::Answer answer);
+    // Places the dropped new lot under `name` and saves it on another thread, ending the tool.
+    void savePlacedLot(const std::string& name, std::uint8_t type);
+    // Checks the save of a placed new lot and shows the neighborhood with it.
+    void finishNewLot();
+    // A lot never entered gets built from its lot template as the game builds it on first entry, into
+    // its own file so that it loads as any other lot. Leaving it unsaved puts the file back as it was.
+    void buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& file);
+    void restoreUnsavedNewLot();
+    // The decorations bin's tool (game_decorations.cpp): the decoration `guid` is held and follows
+    // the ground under the mouse, a press and drag turns it, and a release where it may stand places
+    // it and holds a new copy. Where it may not, it shows red and a release tells why. With `guid` 0
+    // it is the Hand Tool, which picks up placed ones.
+    void startDecorating(std::uint32_t guid);
+    void decorationMouse(const ts2::platform::Event& e, const std::array<float, 3>& ray, bool overPanels);
+    // Decoration `guid`'s model, `name`, added to the neighborhood's scene the first time it is asked
+    // for. Null when it can't be read.
+    const app::DecorationTool::Model* decorationModel(std::uint32_t guid, const std::string& name);
+    // The decorations bin picture of decoration `guid` with model `name`, drawn as the game draws one
+    // its cache lacks and filed in the user folder's cache. Nullopt when it can't be drawn.
+    std::optional<ts2::tga::Pixels> drawDecorationPicture(std::uint32_t guid, const std::string& name);
+    // Adds a new copy of the chosen decoration to the neighborhood's scene and holds it.
+    void holdDecoration();
+    // The Hand Tool's placed plant or decoration under the mouse ray, -1 for none.
+    int decorationUnderMouse(const std::array<float, 3>& ray);
+    // Which list (true for the plants) and entry of the neighborhood's objects an instance draws.
+    std::optional<std::pair<bool, std::size_t>> placedRecordOf(std::size_t instance);
+    void pickUpDecoration(std::size_t instance);
+    // Delete: removes a picked-up decoration from the neighborhood, or lets go of a held copy, and
+    // the bin's decoration with it.
+    void deleteHeldDecoration();
+    // Moves the held decoration to the last ground point and turn, and shows whether it may stand there.
+    void moveHeldDecoration();
+    void placeHeldDecoration();
+    // The Eyedropper: a click on a placed plant or decoration holds a new copy of it.
+    void startEyedropper();
+    // Tints the Eyedropper's plant or decoration under the mouse (-1 for none) and lets go of the last one.
+    void eyedropDecoration(int instance);
+    // Takes back the last placing or move (`back`), or does again the last one taken back.
+    void stepDecorationHistory(bool back);
+    // Shows the instance of a history step where `record` says, or hides it when `record` is null.
+    void showDecorationStep(std::size_t instance, const ts2::nhood::PlacedRecord* record);
+    // Lets go of the held decoration: a new copy leaves the neighborhood, a picked-up one goes back.
+    void stopDecorating();
+    // Writes the decorations placed, moved and deleted since the last save into the neighborhood's
+    // package. The game writes them when a lot is left. On Main Menu or when another neighborhood
+    // or college opens it keeps them, and they are written here then.
+    void saveDecorations();
+    // Forgets the decorations' models, the neighborhood read and its unsaved decorations, when the
+    // neighborhood's scene is built again or another opens. Changes whose save failed are kept for
+    // the same neighborhood's next save.
+    void forgetDecorating();
+    // Shows the Bulldoze tool's highlight over `lot` (0 for none).
+    void highlightLot(std::uint32_t lot);
+    // Which of the neighborhood's instances show now. Hidden are the lot highlights not shown, effect
+    // models no effect takes and a bulldozed lot's imposter objects.
+    std::vector<std::uint8_t> hoodShown();
+    // Shows the neighborhood's instances as hoodShown says.
+    void showHoodInstances();
     void showLotCard(std::uint32_t lot);
     // Where a lot's centre is on screen, in UI units, at its height less 2 as the game projects it.
     std::optional<std::array<int, 2>> lotCentreOnUi(std::uint32_t lot) const;
@@ -289,7 +447,8 @@ private:
     void placePlumbobs(std::uint64_t now);
 
     // The lot.
-    void enterLot(std::uint32_t id);
+    // With `moveIn`, a household from the family bin moves into the lot as it loads.
+    void enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn = std::nullopt);
     // Writes the lot being played back to its package, as a save does. The message says why it
     // could not be written, and is empty when it was.
     std::string saveLot();
@@ -306,18 +465,25 @@ private:
     std::optional<std::vector<ts2::cobject::PosedJoint>> drawnSimJoints(std::int16_t sim) const;
     void showLot(LotBuilt& built);
     void leaveLot();
+    // Leaves the lot for the neighborhood, then for `hood` when it is another one.
+    void leaveLotFor(std::optional<std::size_t> hood);
     // The game's request to go to a neighborhood from a lot (Neighborhood, Return, a pick in the
     // chooser): it asks to save first when the lot has something to save, and Cancel stays.
     // `hood` is the neighborhood to open (an index into hoods_), none for the one the lot is in.
     void askToLeave(std::optional<std::size_t> hood);
     void leaveFor(std::optional<std::size_t> hood);
     std::optional<std::size_t> leaveTo_;  // where the open leave question goes on Yes or No
+    std::optional<CollegePick> leaveToCollege_;  // and the college of it to open, picked in the preview's chooser
     std::size_t openHood_ = 0;            // the neighborhood shown, as an index into hoods_
     // The ids of the neighborhood shown and of the one shown before it, as the game keeps them for
     // global 0x2B. -1 until a neighborhood shows.
     std::int16_t currentHoodId_ = -1;
     std::int16_t lastHoodId_ = -1;
-    app::LotUi::Action lotKey(const ts2::platform::Event& e);
+    // What a key gives by the game's key tables for where the player is: the lot's tables (the
+    // object tools' first while the hand holds an object) or the neighborhood's, then the one shared
+    // by most game modes. None for a key they don't bind.
+    std::optional<ts2::ui::Accelerators::Binding> keyBinding(const ts2::platform::Event& e) const;
+    app::LotUi::Action lotKey(const ts2::ui::Accelerators::Binding& binding);
     void lotAction(app::LotUi::Action action);
     void trackSim(std::int16_t sim);
     bool centreOnSim(std::int16_t sim);
@@ -357,6 +523,19 @@ private:
     void playKeySound(app::LotUi::Action action, bool wasPaused);
     // Sells what Buy mode's hand holds, with the game's sale sound and money text.
     void sellHeld();
+    void deleteInInventoryHand();
+    // Opens the lifetime aspiration benefits dialog for the selected Sim, and gives its answer.
+    void openLifetimeBenefits();
+    void answerLifetimeBenefits(bool accepted);
+    // Opens the secondary aspiration chooser over the benefits dialog, and gives its answer.
+    void openSecondaryAspiration();
+    // The Relationships panel's Family Tree for the selected Sim, and a click on it.
+    void openFamilyTree();
+    void familyTreeClicked(int window);
+    void closeFamilyTree();
+    void answerSecondaryAspiration(bool accepted);
+    // Gives a click to the open benefits dialog or the chooser over it.
+    void lifetimeBenefitsClicked(int window);
     // Undoes (or redoes) Buy mode's last change, with the game's sound.
     void undoHand(bool redo);
     // The sound and money text of a purchase the hand made, or the error sound when it couldn't pay.
@@ -458,6 +637,8 @@ private:
     bool wasLiveMode_ = true;  // live mode was shown last frame
     bool wasBuyOrBuild_ = false;  // Buy or Build mode was shown last frame
     app::LotUi::Mode handMode_ = app::LotUi::Mode::Live;  // the lot mode the hand was last updated in
+    std::uint32_t inventoryOffer_ = 0;  // the held object the inventory panel offers to take, or 0
+    bool inventoryKey_ = false;         // I was pressed, to put the held object into the inventory
     // The Design tool's dialog answered: Accept gives the object the colours picked and takes the cost,
     // which undo gives back.
     void answerDesign(bool accepted);
@@ -477,6 +658,45 @@ private:
     // The household's FamilyThumbnails package with its picture put in, for the save. Nullopt when
     // there is no picture or package to write.
     std::optional<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> familyPictureFile();
+    // Gives each neighborhood folder without a family pictures package an empty one, as the game does
+    // at the main menu. The base game's neighborhoods ship without one.
+    void makeFamilyPicturePackages();
+    // Draws and saves the family picture of the household on a lot whose card opens without one, as
+    // the game does when the card opens. Each household is tried once per neighborhood.
+    void drawMissingFamilyPicture(std::uint32_t lot);
+    // Draws and saves the family pictures the households in the open family bin are missing, and
+    // gives them to their tiles. The game has them all drawn by the time the bin shows.
+    void drawMissingBinPictures();
+    // Draws the given households' missing family pictures (each tried once per neighborhood) and
+    // saves them all in one write. Returns the pictures as saved.
+    std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> drawMissingFamilyPictures(const std::vector<std::uint32_t>& families);
+    // Draws the portraits of the Sims in an apartment lot's card whose character files hold none for
+    // their life stage, as the game draws them, and gives them to the card. Each Sim is tried once
+    // per neighborhood. Nothing is saved.
+    void drawMissingTenantPortraits(std::uint32_t lot);
+    // A household's family picture drawn in the neighborhood view from its saved records. Nullopt,
+    // with the reason logged, when it can't be drawn.
+    std::optional<ts2::tga::Pixels> drawHoodFamilyPicture(std::uint32_t family);
+    // Takes the worker building the open neighborhood's missing family pictures (null for none).
+    void startFamilyPictures(std::shared_ptr<FamilyPictureWorker> worker);
+    // Draws one household the worker built, kept until its picture is saved. Called each frame.
+    void drawPreparedFamilyPicture();
+    // Moves what the worker built into the neighborhood's scene once it is done, waiting for it
+    // when `wait` is set.
+    void takePreparedPictures(bool wait);
+    // Lets go of the images the worker's Sims brought into the neighborhood's scene once every
+    // household it built is drawn.
+    void releasePreparedImages();
+    struct HoodPictures;
+    std::shared_ptr<HoodPictures> hoodPictures_;  // what drawing them needs, read on first use per neighborhood
+    // Pictures drawn for a neighborhood's households and not saved yet, kept by its folder while
+    // another neighborhood is open, so they aren't drawn again on coming back. Play drops them.
+    std::map<std::filesystem::path, std::map<std::uint32_t, ts2::tga::Pixels>> unsavedHoodPictures_;
+    // Keeps the shown neighborhood's unsaved pictures in unsavedHoodPictures_ before it goes.
+    void keepUnsavedHoodPictures();
+    // The households of the neighborhood in `folder` with a picture drawn and not saved yet, kept or
+    // held by the one open. A college shares its main neighborhood's folder.
+    std::set<std::uint32_t> unsavedPictureFamilies(const std::filesystem::path& folder) const;
     std::optional<ts2::tga::Pixels> drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
                                                 const std::vector<std::string>& faceFamilies, const std::string& tone, unsigned width,
                                                 unsigned height, float turn);
@@ -518,9 +738,10 @@ private:
 
     // Every screen.
     // A neighborhood, a lot or the lot's Sims are still loading. The game covers this time with its
-    // loading screens, which show the hourglass and take no clicks. The engine has no loading screens
-    // yet and keeps the last screen up instead, so it shows the hourglass and drops clicks itself.
-    bool loadingScene() const { return building_.valid() || lotBuilding_.valid() || loading(lotSimBuilding_); }
+    // loading screens, which show the hourglass and take no clicks. The engine has only the
+    // neighborhood's loading screen yet and keeps the last screen up for the others, so it shows the
+    // hourglass and drops clicks itself.
+    bool loadingScene() const { return building_.valid() || hoodShownNext_.has_value() || lotBuilding_.valid() || loading(lotSimBuilding_); }
     bool blockedWhileLoading(const ts2::platform::Event& e);
     void tickGraphicsOptions(std::uint64_t ms);
     void applyGraphicsOptions();
@@ -530,6 +751,9 @@ private:
     void takeWindowSize(bool force = false);
     void paceFrame();
     void applyFrameLimit();
+    // Whether this pass draws nothing because the window isn't the one in use (In Background).
+    // It then waits until the next frame is due, or the system has an event.
+    bool restInBackground();
     app::GraphicsOptionsPanel& openGraphicsOptions() { return inLot_ ? lotUi_.graphicsOptions() : hoodUi_.graphicsOptions(); }
     app::AudioOptionsPanel& openAudioOptions() { return inLot_ ? lotUi_.audioOptions() : hoodUi_.audioOptions(); }
     void applyAudioOptions();
@@ -540,6 +764,8 @@ private:
     int refreshesPerFrame_ = 0;
     double refreshRate_ = 0;  // the screen's, when refreshesPerFrame_ was picked
     int clockRate_ = 0;       // frames a second the clock keeps to when not waiting for the screen, 0 for none
+    int backgroundRate_ = 30;           // In Background's frames a second, 0 for no limit
+    std::uint64_t backgroundDueNs_ = 0;  // when the next frame is drawn while in the background
     void startFromOptions();
     void handleEvent(const ts2::platform::Event& e);
     void mouseEvent(const ts2::platform::Event& e);
@@ -561,6 +787,9 @@ private:
     void leftClickPanel(int x, int y);
 
     ts2::content::UiData& data_;
+    // The game's key tables: the neighborhood's, the lot's, the object tools' and the one shared by
+    // most game modes.
+    ts2::ui::Accelerators hoodKeys_, lotKeys_, objectKeys_, mostModesKeys_;
     ts2::render::IRenderer& renderer_;
     const std::filesystem::path install_;
     const MenuOptions& options_;
@@ -581,7 +810,12 @@ private:
     // Whether the neighborhood's scene was built with other water than chosen now.
     bool hoodWaterStale() const { return hoodSea_ != realisticSea_ || hoodPonds_ != realisticPonds_; }
     std::future<Built> hoodRefreshing_;    // the neighborhood's scene built again (see refreshNeighborhood)
-    std::filesystem::path hoodRefreshFolder_;
+    std::filesystem::path hoodRefreshPackage_;  // the package of the neighborhood being built again
+    // A save on the lot being played wrote the neighborhood, so its family bin and lot cards are
+    // read again, to show once the lot is left.
+    bool hoodSavedInLot_ = false;
+    std::future<app::NeighborhoodUi::Content> householdsReading_;
+    std::filesystem::path householdsPackage_;  // the package whose households are being read
     int uiWidth_, uiHeight_;
     ts2::ui::Screen screen_;
     int menu_ = -1;
@@ -590,6 +824,7 @@ private:
     std::uint32_t installedPacks_ = 0;     // as nGameState.IsEPInstalled tests them
     std::vector<std::string> subHoodTips_;  // the preview's sub-neighborhood buttons' tips, "%s" for the name
     app::DescriptionBox description_;       // the preview's description
+    app::SubHoodChooser subHoods_;          // the chooser the preview's College button opens
 
     // The main menu's neighborhood tiles, kPerPage to a page.
     std::vector<ts2::content::NeighborhoodEntry> hoods_;
@@ -601,6 +836,7 @@ private:
     std::uint64_t plumbobStart_ = 0;  // in ms
     std::vector<std::shared_future<std::vector<std::uint8_t>>> videos_;
     std::vector<Playing> playing_;
+    bool videosComing_ = false;  // read again, and the page starts once they are in
     int page_ = 0;
     int pages_ = 1;
     std::uint64_t pageShown_ = 0;
@@ -608,6 +844,7 @@ private:
     // The game's 3D assets, read in the background from the start so a neighborhood opens quickly.
     std::shared_future<std::shared_ptr<ts2::scene::Assets>> assets_;
     std::future<Built> building_;
+    std::optional<Built> hoodShownNext_;  // shown when the loading video has ended
     bool inNeighborhood_ = false;
     // The neighborhood kept while a lot is shown, to go back to it (its GPU scene too). Then the lot
     // being built, then shown.
@@ -620,7 +857,18 @@ private:
     int shownSaveFrames_ = 0;  // frames until the shown save runs, 0 for none
     app::BabyNameDialog babyNames_;  // the game's "Set Baby Name" dialog
     app::PhoneBookDialog phoneBook_;  // the game's Personal Phonebook
+    app::LifetimeBenefitsDialog lifetimeBenefits_;
+    app::SecondaryAspirationDialog secondaryAspiration_;
+    app::FamilyTreeDialog familyTree_;
+    std::map<int, std::optional<ts2::tga::Pixels>> lifetimePictures_;  // the dialog's benefit pictures by index
+    std::vector<std::string> lifetimeBenefitLines_;  // STR# 0x95 of the benefits' controller
     app::TypePickerDialog typePicker_;  // the game's object type picker ("Call Sim Options")
+    app::CollegeDialogs colleges_;      // the college chooser and Create a College
+    std::future<std::string> collegeMaking_;  // the colleges Play makes, and why they failed
+    std::filesystem::path collegeFolder_;     // the neighborhood they are made in
+    std::vector<std::pair<std::string, std::string>> collegesToMake_;  // the templates still to make, id and name
+    std::vector<std::filesystem::path> collegesBefore_;  // the pictures of its colleges before the one being made
+    std::optional<std::pair<std::filesystem::path, std::string>> madeCollege_;  // the last made, package and name
     app::ChangeAppearanceDialog changeAppearance_;  // the game's appearance editor (mirrors, dressers)
     ts2::sim::CheatProperties cheats_;  // what the cheat window's boolProp set
     app::CheatConsole cheatConsole_{cheats_};
@@ -628,9 +876,36 @@ private:
     app::DialogBox errorBox_;  // the game's "Object Error" dialog
     app::DialogBox messageBox_;  // the game's message box that scripts ask with (Dialog types 0, 1, 2 and 4)
     app::DialogBox hoodMessage_;  // a message over the neighborhood, with OK
+    app::LoadingScreen loadingScreen_;  // while a neighborhood loads
+    app::WelcomeDialog welcome_;  // a pack's Welcome dialog after a neighborhood's first load
+    app::StoryAlbumDialog storyAlbum_;  // the neighborhood's story album on its first visit
+    // The pack whose Welcome dialog the next neighborhood shown opens, 0 for none. A first load's
+    // last pack sub-neighborhood and a college made by Create a College set it. It lasts until the
+    // game quits, as the game keeps it in a setting it doesn't save ("neighborhoodEPJustInstalled").
+    std::uint32_t packJustInstalled_ = 0;
+    app::DialogBox bulldozeAsk_;  // the Bulldoze tool's "Are you sure you want to bulldoze the lot" box
+    app::SavingPopup bulldozingPopup_{app::SavingPopup::kBulldozingLot};  // shown while a lot is bulldozed
+    std::uint32_t bulldozeLot_ = 0;  // the lot the open box or the shown bulldoze is for
+    app::DialogBox moveInAsk_;  // "Move %s family into this lot?" with the cost
+    std::uint32_t moveInLot_ = 0;  // the lot the open move-in question is for
+    app::MoveIn moveIn_;           // and the household and cost it asks about
+    int bulldozeFrames_ = 0;  // frames until the shown bulldoze runs, 0 for none
+    std::uint32_t bulldozedLot_ = 0;  // a lot bulldozed whose neighborhood is being read again without it
+    std::uint32_t highlightedLot_ = 0;  // the lot whose highlight shows (under the mouse), 0 for none
+    app::MoveLotTool moveLot_;
+    app::PlaceLotTool placeLot_;
+    app::DecorationTool decorating_;
+    app::PlaceLotDialog placeLotDialog_;
+    // The next id a new lot may take (see sim::newLotId). The game starts it at 1 each run.
+    std::int32_t nextLotId_ = 1;
+    // The file of the lot being played as it was before its first entry built it, until it is saved.
+    std::optional<std::vector<std::uint8_t>> unsavedNewLot_;
+    // The installed packs record every lot save writes, made at the first save.
+    std::vector<std::uint8_t> installedPacksRecord_;
     std::optional<bool> pausedBeforeErrorBox_;  // the game stops while it is open
     std::optional<bool> pausedBeforeBabyNames_;  // the game pauses while it is open
     std::optional<bool> pausedBeforePhoneBook_;  // and while the Personal Phonebook is open
+    std::optional<bool> pausedBeforeFamilyTree_;  // and while the Family Tree is open
     std::optional<bool> pausedBeforeTypePicker_;  // and the object type picker
     std::optional<bool> pausedBeforeChangeAppearance_;  // and the appearance editor
     std::optional<std::int16_t> changeAppearanceSim_;   // the Sim the open appearance editor shows
@@ -702,6 +977,12 @@ private:
     // few a frame (SDL destroys what is given back in the next frame, which took 50 ms for all).
     std::future<void> lotFreeing_;
     ts2::render::IRenderer::Prepared lotLeft_;
+    // The neighborhood isn't drawn on a lot, so its GPU copy is freed the same way while the lot
+    // shows (half a GB with much custom content). Leaving the lot uploads it again from hood_.scene
+    // first, with the lot paused, and then leaves for leavingFor_.
+    ts2::render::IRenderer::Prepared hoodLeft_;
+    std::future<ts2::render::IRenderer::Prepared> hoodPreparing_;
+    std::optional<std::optional<std::size_t>> leavingFor_;
     ts2::scene::ScenePose lotPose_;
     std::int16_t trackedSim_ = 0;  // the Sim the camera tracks while orbit_ has a subject
     std::vector<std::uint8_t> lotVisible_;  // the lot's instances shown this frame, for RayTrace
@@ -777,8 +1058,8 @@ private:
     // `ray` is the camera's ray through the mouse, while it is over the lot.
     void updateWallTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
     void wallButton(bool down);
-    // The wall tool's own keys, true when `key` was one.
-    bool wallKey(ts2::platform::Key key);
+    // The wall tool's own key commands, true when `command` was one.
+    bool wallKey(std::uint32_t command);
     void stopWallTool();
     // Starts the marker effect `name` at the corner, in place of the one shown.
     void showWallMarker(const std::string& name);
@@ -1123,6 +1404,7 @@ private:
     // aside or while the hand holds it where it can't go), and the walls are drawn again.
     void recutWalls();
     std::optional<std::map<std::string, std::vector<ts2::scene::WallMask>>> wallMasks_;  // see recutWalls, by model
+    std::set<std::string> noNamedMasks_;  // models with no wall mask found by name either
     bool recutPending_ = false;  // recutWalls once the lot's scene shows the hand's change
     bool carriedLastFrame_ = false;  // the hand held something last frame
     // The wall faces each door and window cut at the last recutWalls, by object id: its instance,
@@ -1173,6 +1455,8 @@ private:
     void showWorldTip(const std::string& text, const std::array<float, 3>& point);
     void refusedHand(const app::BuyHand::Paid& paid);
     void hideWorldTip();
+    // The balloon hides 3 s after it showed and points at its spot as the camera moves.
+    void moveWorldTip(std::uint64_t now);
     // The live-mode panels over the lot. The options menu pauses the game while it's open.
     app::LotUi lotUi_;
     // The pie menu of the object clicked. The object stays highlighted while it is open.
@@ -1217,6 +1501,8 @@ private:
     app::Cursors cursors_{install_, data_};
     std::string openName_;
     std::filesystem::path openFolder_;
+    // The open neighborhood's own package: the main neighborhood's, or a college's in its folder.
+    std::filesystem::path openPackage_;
     std::filesystem::path lotFile_;  // the package of the lot being played
     bool lotSaved_ = false;  // the lot has been saved once for --save-lot
     std::size_t chosen_ = 0;
@@ -1228,6 +1514,7 @@ private:
     // frame: panels load many pictures they keep hidden, and making a GPU texture for each at
     // once took a third of a second.
     std::vector<ts2::scene::Image> staged_;
+    std::size_t pixelsKeptFrom_ = 0;  // the first lot image that may still keep pixels already on the GPU
     std::set<int> unsent_;
     // When the neighborhood and lot being loaded were asked for, for their load times in the log.
     std::uint64_t hoodLoadStarted_ = 0, lotLoadStarted_ = 0;

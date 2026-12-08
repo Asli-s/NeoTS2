@@ -207,9 +207,13 @@ void putCount(std::vector<std::uint8_t>& out, std::size_t n) {
     putU32(out, static_cast<std::uint32_t>(n));
 }
 
+// The oldest lot info version read: the first with the name and description.
+constexpr std::uint16_t kOldestLotInfoVersion = 6;
+
 // The lot info block from its version on, the same in both packages but for the text lengths.
 bool readInfoBlock(BinaryReader& r, LotInfoRecord& out, Lengths lengths) {
-    if (r.u16() != kLotInfoWrittenVersion) {
+    const std::uint16_t version = r.u16();
+    if (version < kOldestLotInfoVersion || version > kLotInfoWrittenVersion) {
         return false;
     }
     out.width = r.u32();
@@ -225,7 +229,14 @@ bool readInfoBlock(BinaryReader& r, LotInfoRecord& out, Lengths lengths) {
     for (std::uint32_t& v : out.values) {
         v = r.u32();
     }
-    const auto rest = r.bytes(out.rest.size());
+    // Versions 7 to 11 each add fields to the rest: 4, 4, 9, 4 and 1 bytes. An older record leaves
+    // the ones it lacks 0, as the game writes them when it saves the record again.
+    constexpr std::array<std::size_t, 5> kAdded{4, 4, 9, 4, 1};
+    std::size_t kept = 0;
+    for (std::uint16_t v = 7; v <= version; ++v) {
+        kept += kAdded[v - 7];
+    }
+    const auto rest = r.bytes(kept);
     std::copy(rest.begin(), rest.end(), out.rest.begin());
     return true;
 }
@@ -299,6 +310,64 @@ std::optional<LotDescriptionRecord> readLotDescriptionRecord(std::span<const std
         for (std::size_t n = r.i32Count(4); n > 0; --n) {
             const std::uint16_t room = r.u16();
             out.roomLights.emplace_back(room, r.u16());
+        }
+        if (r.remaining() != 0) {
+            return std::nullopt;
+        }
+        return out;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<LotDescriptionRecord> readOlderLotDescriptionRecord(std::span<const std::uint8_t> data) {
+    // Version 0x0E with a version 8 info block (Free Time's template), or version 0x0D with a version
+    // 6 one (the University templates').
+    constexpr std::uint16_t kFreeTimeVersion = 0x0E, kFreeTimeInfoVersion = 8, kUniversityVersion = 0x0D, kUniversityInfoVersion = 6;
+    // A version 8 info block ends with a float and a number, which version 6 lacks. The 14 bytes
+    // version 11 adds after them (an apartment count, two rents, a number and a byte) stay zero.
+    constexpr std::size_t kFreeTimeRestBytes = 8;
+    try {
+        BinaryReader r(data);
+        LotDescriptionRecord out;
+        const std::uint16_t version = r.u16();
+        const std::uint16_t infoVersion = r.u16();
+        const bool university = version == kUniversityVersion && infoVersion == kUniversityInfoVersion;
+        if (!university && (version != kFreeTimeVersion || infoVersion != kFreeTimeInfoVersion)) {
+            return std::nullopt;
+        }
+        LotInfoRecord& own = out.own;
+        own.width = r.u32();
+        own.depth = r.u32();
+        own.type = r.u8();
+        own.roadSides = r.u8();
+        own.ownFacing = r.u8();
+        own.flags = r.u32();
+        if (!readText(r, own.name, Lengths::Full) || !readText(r, own.description, Lengths::Full)) {
+            return std::nullopt;
+        }
+        own.values.resize(r.u32Count(4));
+        for (std::uint32_t& v : own.values) {
+            v = r.u32();
+        }
+        if (!university) {
+            const auto rest = r.bytes(kFreeTimeRestBytes);
+            std::copy(rest.begin(), rest.end(), own.rest.begin());
+        }
+        out.x = r.u32();
+        out.y = r.u32();
+        out.elevation = r.u32();
+        out.id = r.i32();
+        out.facing = r.u8();
+        if (!readText(r, out.texture, Lengths::Full)) {
+            return std::nullopt;
+        }
+        // The byte after the texture. The game reads and drops it in version 0x0D and writes it as 0.
+        if (const std::uint8_t dropped = r.u8(); !university && dropped != 0) {
+            return std::nullopt;
+        }
+        if (!university) {
+            out.owner = r.i32();
         }
         if (r.remaining() != 0) {
             return std::nullopt;

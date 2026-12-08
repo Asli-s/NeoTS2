@@ -193,6 +193,14 @@ std::map<std::string, std::vector<WallMask>> wallMasks(const std::vector<std::st
     return masks;
 }
 
+std::string wallMaskName(const std::string& model, const WallMask& tile) {
+    auto offset = [](int n, char positive, char negative) {
+        return n == 0 ? std::string("0") : std::to_string(n < 0 ? -n : n) + (n < 0 ? negative : positive);
+    };
+    return model + "_" + offset(tile.east, 'e', 'w') + "_" + offset(tile.south, 's', 'n') + "_" + std::to_string(tile.level) + "_" +
+           tile.face + "_wallmask";
+}
+
 std::vector<WallCut> wallCuts(const std::vector<ThickWall>& walls, const std::vector<WallMask>& masks, const Transform& place, int level) {
     std::vector<WallCut> cuts;
     // Wall segment middles, doubled so they are whole numbers.
@@ -241,53 +249,78 @@ std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls) {
         int end;
         float dx, dy, angle;
     };
-    for (const auto& [point, list] : atPoint) {
-        std::vector<Arm> arms;
-        for (const auto& [i, end] : list) {
-            const auto& q = walls[i].q;
-            float dx = q.x1 - q.x0, dy = q.y1 - q.y0;
-            const float len = std::sqrt(dx * dx + dy * dy);
-            if (!(len > 0)) {
-                continue;
+    // Full walls meet only each other, so a half wall at their corner doesn't open it. A half wall meets
+    // every wall there.
+    for (const auto& [point, all] : atPoint) {
+        for (const bool halfWalls : {false, true}) {
+            std::vector<std::pair<std::size_t, int>> list;
+            for (const auto& arm : all) {
+                if (halfWalls || !walls[arm.first].halfWall) {
+                    list.push_back(arm);
+                }
             }
-            dx = (end == 0 ? dx : -dx) / len;
-            dy = (end == 0 ? dy : -dy) / len;
-            arms.push_back({i, end, dx, dy, std::atan2(dy, dx)});
-        }
-        std::sort(arms.begin(), arms.end(), [](const Arm& x, const Arm& y) { return x.angle < y.angle; });
-        WallHub hub;
-        for (std::size_t k = 0; k < arms.size(); ++k) {
-            const Arm& a = arms[k];
-            const Arm& next = arms[(k + 1) % arms.size()];
-            const Arm& prev = arms[(k + arms.size() - 1) % arms.size()];
-            ThickWall& w = walls[a.wall];
-            const float h = w.halfThickness;
-            w.joined[static_cast<std::size_t>(a.end)] = arms.size() > 1;
-            const float px = a.end == 0 ? w.q.x0 : w.q.x1, py = a.end == 0 ? w.q.y0 : w.q.y1;
-            // The counterclockwise side of an arm is the wall's right side at its start and its
-            // left side at its end.
-            const auto ccw = meet(px, py, a.dx, a.dy, -a.dy, a.dx, next.dx, next.dy, next.dy, -next.dx, h);
-            const auto cw = meet(px, py, a.dx, a.dy, a.dy, -a.dx, prev.dx, prev.dy, -prev.dy, prev.dx, h);
-            if (a.end == 0) {
-                w.rightA = ccw;
-                w.leftA = cw;
-            } else {
-                w.leftB = ccw;
-                w.rightB = cw;
+            std::vector<Arm> arms;
+            for (const auto& [i, end] : list) {
+                const auto& q = walls[i].q;
+                float dx = q.x1 - q.x0, dy = q.y1 - q.y0;
+                const float len = std::sqrt(dx * dx + dy * dy);
+                if (!(len > 0)) {
+                    continue;
+                }
+                dx = (end == 0 ? dx : -dx) / len;
+                dy = (end == 0 ? dy : -dy) / len;
+                arms.push_back({i, end, dx, dy, std::atan2(dy, dx)});
             }
-            hub.x = px;
-            hub.y = py;
-            hub.top = a.end == 0 ? w.q.top0 : w.q.top1;
-            hub.bottom = a.end == 0 ? w.q.bottom0 : w.q.bottom1;
-            hub.walls.push_back(a.wall);
-            hub.corners.push_back(cw);
-            hub.corners.push_back(ccw);
-        }
-        if (arms.size() >= 3) {
-            hubs.push_back(std::move(hub));
+            std::sort(arms.begin(), arms.end(), [](const Arm& x, const Arm& y) { return x.angle < y.angle; });
+            WallHub hub;
+            for (std::size_t k = 0; k < arms.size(); ++k) {
+                const Arm& a = arms[k];
+                const Arm& next = arms[(k + 1) % arms.size()];
+                const Arm& prev = arms[(k + arms.size() - 1) % arms.size()];
+                ThickWall& w = walls[a.wall];
+                if (w.halfWall != halfWalls) {
+                    continue;
+                }
+                const float h = w.halfThickness;
+                w.joined[static_cast<std::size_t>(a.end)] = arms.size() > 1;
+                const float px = a.end == 0 ? w.q.x0 : w.q.x1, py = a.end == 0 ? w.q.y0 : w.q.y1;
+                // The counterclockwise side of an arm is the wall's right side at its start and its
+                // left side at its end.
+                const auto ccw = meet(px, py, a.dx, a.dy, -a.dy, a.dx, next.dx, next.dy, next.dy, -next.dx, h);
+                const auto cw = meet(px, py, a.dx, a.dy, a.dy, -a.dx, prev.dx, prev.dy, -prev.dy, prev.dx, h);
+                if (a.end == 0) {
+                    w.rightA = ccw;
+                    w.leftA = cw;
+                } else {
+                    w.leftB = ccw;
+                    w.rightB = cw;
+                }
+                hub.x = px;
+                hub.y = py;
+                hub.top = a.end == 0 ? w.q.top0 : w.q.top1;
+                hub.bottom = a.end == 0 ? w.q.bottom0 : w.q.bottom1;
+                hub.walls.push_back(a.wall);
+                hub.corners.push_back(cw);
+                hub.corners.push_back(ccw);
+            }
+            // A hub of half walls is only for a corner of half walls alone.
+            if (hub.walls.size() >= 3 && hub.walls.size() == arms.size()) {
+                hubs.push_back(std::move(hub));
+            }
         }
     }
     return hubs;
+}
+
+std::vector<std::array<std::array<float, 3>, 4>> hubEndFaces(const WallHub& hub) {
+    std::vector<std::array<std::array<float, 3>, 4>> faces;
+    // Each wall gives the hub its clockwise and counterclockwise end corners, in that order.
+    for (std::size_t k = 0; k + 1 < hub.corners.size(); k += 2) {
+        const auto& cw = hub.corners[k];
+        const auto& ccw = hub.corners[k + 1];
+        faces.push_back({{{cw[0], cw[1], hub.bottom}, {ccw[0], ccw[1], hub.bottom}, {ccw[0], ccw[1], hub.top}, {cw[0], cw[1], hub.top}}});
+    }
+    return faces;
 }
 
 float WallCeiling::at(float x, float y, float top) const {

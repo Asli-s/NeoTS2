@@ -64,7 +64,7 @@ void CatalogGrid::attach(ts2::ui::Screen& screen, int catalog) {
     }
     auto& s = screen;
     popup_ = s.load(kScripts, kPopup, 0, 0);
-    s.setVisible(popup_, false);
+    popupFade_.attach(s, popup_);
     popupLeastHeight_ = s.height(popup_);
     const int button = s.find(popup_, kPopupButton);
     buttonMargin_ = popupLeastHeight_ - (s.y(button) + s.height(button));
@@ -346,7 +346,7 @@ void CatalogGrid::showDescription(const Description& description) {
         s.setImage(picture, *description.picture);
     }
     placeDescription();
-    s.setVisible(popup_, true);
+    popupFade_.show(true);
     s.raise(popup_);
 }
 
@@ -429,11 +429,18 @@ bool CatalogGrid::clickedPopup(int window) {
 void CatalogGrid::closeDescription() {
     chosen_.reset();
     if (screen_ != nullptr && popup_ >= 0) {
-        screen_->setVisible(popup_, false);
+        popupFade_.show(false);
         for (const int slot : slots_[expanded_ ? 1 : 0]) {
             screen_->setChecked(screen_->find(slot, kCellButton), false);
         }
     }
+}
+
+void CatalogGrid::remove() {
+    if (screen_ != nullptr && popup_ >= 0) {
+        screen_->remove(popup_);
+    }
+    *this = CatalogGrid{};
 }
 
 void CatalogGrid::mouseAt(int x, int y) {
@@ -441,7 +448,7 @@ void CatalogGrid::mouseAt(int x, int y) {
         bars_[expanded_ ? 1 : 0].mouseMove(*screen_, x, y);
         followBar();
     }
-    if (screen_ == nullptr || popup_ < 0 || !screen_->visible(popup_)) {
+    if (screen_ == nullptr || !popupFade_.shown()) {
         return;
     }
     const auto over = [&](int window) {
@@ -456,7 +463,7 @@ void CatalogGrid::mouseAt(int x, int y) {
         return x >= left && y >= top && x < left + screen_->width(window) && y < top + screen_->height(window);
     };
     if (!over(popup_) && !over(catalog_)) {
-        screen_->setVisible(popup_, false);
+        popupFade_.show(false);
     }
 }
 
@@ -476,6 +483,7 @@ void CatalogGrid::mouseButton(int x, int y, bool down) {
 }
 
 void CatalogGrid::tick() {
+    popupFade_.tick();
     if (screen_ != nullptr && catalog_ >= 0 && bars_[expanded_ ? 1 : 0].tick(*screen_, ts2::platform::ticksNs() / 1'000'000)) {
         followBar();
     }

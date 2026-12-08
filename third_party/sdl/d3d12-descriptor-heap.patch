@@ -1,6 +1,23 @@
+--- a/include/SDL3/SDL_version.h
++++ b/include/SDL3/SDL_version.h
+@@ -64,6 +64,14 @@ extern "C" {
+  */
+ #define SDL_MICRO_VERSION   16
+ 
++/* This SDL carries NeoTS2's Direct3D 12 descriptor heap fix (SDL issue 16369). */
++#define NEOTS2_D3D12_HEAP_FIX 1
++
++/* It also recovers from failed Direct3D 12 submits and resizes: the submit lock and swapchain buffers are
++ * released, a command buffer that fails to close goes back to the pool and logs whether the device was removed,
++ * and a retried resize frees nothing twice. */
++#define NEOTS2_D3D12_SUBMIT_UNLOCK 1
++
+ /**
+  * This macro turns the version numbers into a numeric value.
+  *
 --- a/src/gpu/d3d12/SDL_gpu_d3d12.c
 +++ b/src/gpu/d3d12/SDL_gpu_d3d12.c
-@@ -5040,8 +5040,8 @@
+@@ -5040,8 +5040,8 @@ static void D3D12_INTERNAL_WriteGPUDescriptors(
      D3D12DescriptorHeap *heap;
      D3D12_CPU_DESCRIPTOR_HANDLE gpuHeapCpuHandle;
  
@@ -11,7 +28,7 @@
          D3D12_INTERNAL_SetGPUDescriptorHeaps(commandBuffer);
      }
  
-@@ -5068,6 +5068,25 @@
+@@ -5068,6 +5068,25 @@ static void D3D12_INTERNAL_WriteGPUDescriptors(
      }
  }
  
@@ -37,7 +54,7 @@
  static void D3D12_INTERNAL_BindGraphicsResources(
      D3D12CommandBuffer *commandBuffer)
  {
-@@ -5078,6 +5097,21 @@
+@@ -5078,6 +5097,21 @@ static void D3D12_INTERNAL_BindGraphicsResources(
          D3D12_INTERNAL_SetGPUDescriptorHeaps(commandBuffer);
      }
  
@@ -59,15 +76,104 @@
      D3D12_CPU_DESCRIPTOR_HANDLE cpuHandles[MAX_TEXTURE_SAMPLERS_PER_STAGE];
      D3D12_GPU_DESCRIPTOR_HANDLE gpuDescriptorHandle;
      D3D12_VERTEX_BUFFER_VIEW vertexBufferViews[MAX_VERTEX_BUFFERS];
---- a/include/SDL3/SDL_version.h
-+++ b/include/SDL3/SDL_version.h
-@@ -64,6 +64,9 @@
-  */
- #define SDL_MICRO_VERSION   16
+@@ -6914,6 +6948,9 @@ static bool D3D12_INTERNAL_ResizeSwapchain(
  
-+/* This SDL carries NeoTS2's Direct3D 12 descriptor heap fix (SDL issue 16369). */
-+#define NEOTS2_D3D12_HEAP_FIX 1
+     // Release views and clean up
+     for (Uint32 i = 0; i < windowData->swapchainTextureCount; i += 1) {
++        if (windowData->textureContainers[i].activeTexture == NULL) {
++            continue; /* NeoTS2 patch: freed by a resize that failed */
++        }
+         D3D12_INTERNAL_ReleaseStagingDescriptorHandle(
+             &windowData->textureContainers[i].activeTexture->srvHandle);
+         D3D12_INTERNAL_ReleaseStagingDescriptorHandle(
+@@ -6923,6 +6960,8 @@ static bool D3D12_INTERNAL_ResizeSwapchain(
+         SDL_free(windowData->textureContainers[i].activeTexture->subresources);
+         SDL_free(windowData->textureContainers[i].activeTexture);
+         SDL_free(windowData->textureContainers[i].textures);
++        windowData->textureContainers[i].activeTexture = NULL; /* NeoTS2 patch: a retry after a failed resize must not free them again */
++        windowData->textureContainers[i].textures = NULL;
+     }
+ 
+     // Resize the swapchain
+@@ -7957,6 +7996,19 @@ static bool D3D12_INTERNAL_CleanCommandBuffer(
+     return true;
+ }
+ 
++/* NeoTS2 patch: gives back the swapchain buffers a command buffer acquired, as presenting does. A submit
++ * that fails before presenting calls it, or the window could never be resized again. */
++static void D3D12_INTERNAL_ReleasePresentBuffers(D3D12CommandBuffer *commandBuffer)
++{
++#if !(defined(SDL_PLATFORM_XBOXONE) || defined(SDL_PLATFORM_XBOXSERIES))
++    for (Uint32 i = 0; i < commandBuffer->presentDataCount; i += 1) {
++        D3D12PresentData *presentData = &commandBuffer->presentDatas[i];
++        ID3D12Resource_Release(presentData->windowData->textureContainers[presentData->swapchainImageIndex].activeTexture->resource);
++    }
++#endif
++    commandBuffer->presentDataCount = 0;
++}
 +
- /**
-  * This macro turns the version numbers into a numeric value.
-  *
+ static bool D3D12_Submit(
+     SDL_GPUCommandBuffer *commandBuffer)
+ {
+@@ -8010,6 +8062,17 @@ static bool D3D12_Submit(
+ 
+     // Notify the command buffer that we have completed recording
+     res = ID3D12GraphicsCommandList_Close(d3d12CommandBuffer->graphicsCommandList);
++    if (FAILED(res)) {
++        /* NeoTS2 patch: say whether the device was lost or only this command list refused. */
++        const HRESULT removed = ID3D12Device_GetDeviceRemovedReason(renderer->device);
++        SDL_LogError(SDL_LOG_CATEGORY_GPU, "D3D12 command list refused (0x%08lX), the device %s (0x%08lX)", (unsigned long)res,
++                     removed == S_OK ? "is still working" : "was removed", (unsigned long)removed);
++        D3D12_INTERNAL_ReleasePresentBuffers(d3d12CommandBuffer);
++        /* NeoTS2 patch: return the command buffer to the pool and drop its references, as a cancel does, or what it used is never freed. */
++        d3d12CommandBuffer->autoReleaseFence = false;
++        D3D12_INTERNAL_CleanCommandBuffer(renderer, d3d12CommandBuffer, true);
++        SDL_UnlockMutex(renderer->submitLock); /* NeoTS2 patch: release the lock on this error, or the next submit waits forever. */
++    }
+     CHECK_D3D12_ERROR_AND_RETURN("Failed to close command list!", false);
+ 
+     res = ID3D12GraphicsCommandList_QueryInterface(
+@@ -8017,6 +8080,7 @@ static bool D3D12_Submit(
+         D3D_GUID(D3D_IID_ID3D12CommandList),
+         (void **)&commandLists[0]);
+     if (FAILED(res)) {
++        D3D12_INTERNAL_ReleasePresentBuffers(d3d12CommandBuffer); /* NeoTS2 patch */
+         SDL_UnlockMutex(renderer->submitLock);
+         CHECK_D3D12_ERROR_AND_RETURN("Failed to convert command list!", false);
+     }
+@@ -8032,6 +8096,7 @@ static bool D3D12_Submit(
+     // Acquire a fence and set it to the in-flight fence
+     d3d12CommandBuffer->inFlightFence = D3D12_INTERNAL_AcquireFence(renderer);
+     if (!d3d12CommandBuffer->inFlightFence) {
++        D3D12_INTERNAL_ReleasePresentBuffers(d3d12CommandBuffer); /* NeoTS2 patch */
+         SDL_UnlockMutex(renderer->submitLock);
+         return false;
+     }
+@@ -8042,6 +8107,7 @@ static bool D3D12_Submit(
+         d3d12CommandBuffer->inFlightFence->handle,
+         D3D12_FENCE_SIGNAL_VALUE);
+     if (FAILED(res)) {
++        D3D12_INTERNAL_ReleasePresentBuffers(d3d12CommandBuffer); /* NeoTS2 patch */
+         SDL_UnlockMutex(renderer->submitLock);
+         CHECK_D3D12_ERROR_AND_RETURN("Failed to enqueue fence signal!", false);
+     }
+@@ -8190,6 +8256,9 @@ static bool D3D12_Wait(
+                 fence->handle,
+                 D3D12_FENCE_SIGNAL_VALUE,
+                 fence->event);
++            if (FAILED(res)) {
++                SDL_UnlockMutex(renderer->submitLock); /* NeoTS2 patch: release the lock on this error, or the next submit waits forever. */
++            }
+             CHECK_D3D12_ERROR_AND_RETURN("Setting fence event failed", false);
+ 
+             DWORD waitResult = WaitForSingleObject(fence->event, INFINITE);
+@@ -8238,6 +8307,9 @@ static bool D3D12_WaitForFences(
+             fence->handle,
+             D3D12_FENCE_SIGNAL_VALUE,
+             fence->event);
++        if (FAILED(res)) {
++            SDL_UnlockMutex(renderer->submitLock); /* NeoTS2 patch: release the lock on this error, or the next submit waits forever. */
++        }
+         CHECK_D3D12_ERROR_AND_RETURN("Setting fence event failed", false);
+ 
+         events[i] = fence->event;

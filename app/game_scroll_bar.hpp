@@ -67,6 +67,10 @@ public:
         return std::max(trackImage ? static_cast<int>(trackImage->width) : 0, thumbImage ? static_cast<int>(thumbImage->width) / kFrames : 0);
     }
 
+    // Keeps the bar shown while everything fits, its track empty, as a dialog's bar that is always
+    // there shows it.
+    void setAlwaysShown(bool always) { alwaysShown_ = always; }
+
     // `rows` rows with `shown` of them shown from row `first`, which is kept within the range.
     void set(ts2::ui::Screen& screen, int rows, int shown, int first) {
         rows_ = rows;
@@ -80,7 +84,7 @@ public:
     // The part of the bar at screen (x, y): none off it or while it is hidden.
     enum class Part : std::uint8_t { None, PageUp, PageDown, Thumb };
     Part hit(const ts2::ui::Screen& screen, int x, int y) const {
-        if (bar_ < 0 || !visibleOnScreen(screen)) {
+        if (bar_ < 0 || !visibleOnScreen(screen) || rows_ <= shown_ || shown_ <= 0) {
             return Part::None;
         }
         const auto [bx, by] = corner(screen);
@@ -210,8 +214,14 @@ private:
             return;
         }
         const bool scrolls = rows_ > shown_ && shown_ > 0;
-        screen.setVisible(bar_, scrolls);
+        screen.setVisible(bar_, scrolls || alwaysShown_);
+        for (const int part : thumb_) {
+            screen.setVisible(part, scrolls);
+        }
         if (!scrolls) {
+            if (alwaysShown_) {
+                layTrack(screen);
+            }
             return;
         }
         layTrack(screen);
@@ -226,7 +236,7 @@ private:
 
     int bar_ = -1;
     std::array<int, 3> track_{-1, -1, -1}, thumb_{-1, -1, -1};  // first cap, stretched middle, last cap
-    bool flat_ = false;
+    bool flat_ = false, alwaysShown_ = false;
     int trackLength_ = 0, trackAcross_ = 0, trackCap_ = 0;  // the track picture's size along and across the bar
     int thumbLong_ = 0, thumbCap_ = 0, thumbFrame_ = 0;     // the thumb picture's length along the bar, cap and frame width
     int thumbLength_ = 0, thumbOffset_ = 0;

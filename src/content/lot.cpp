@@ -3,6 +3,7 @@
 #include "formats/binary_reader.hpp"
 #include "formats/cobject.hpp"
 #include "formats/dbpf.hpp"
+#include "formats/guid_table.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/scenegraph.hpp"
@@ -211,6 +212,8 @@ Lot loadLot(const std::filesystem::path& path) {
     bool haveMap = false;
     std::map<std::uint32_t, std::vector<const dbpf::IndexEntry*>> records;
     std::map<std::uint32_t, bool> personSceneRecords;  // whether each read scene record is a Sim's
+    guid_table::Pairs guids;
+    bool exportedRemap = false;
     for (const auto& e : package.entries()) {
         if (e.key.type == types::kObjectTypeTable) {
             lot.types = objt::parse(package.read(e));
@@ -377,13 +380,27 @@ Lot loadLot(const std::filesystem::path& path) {
             } catch (const std::exception& ex) {
                 lot.problems.push_back({e.key.instance, std::string("roofs: ") + ex.what()});
             }
+        } else if (e.key.type == types::kGuidTable && e.key.instance == 1) {
+            try {
+                guids = guid_table::parse(package.read(e));
+            } catch (const std::exception& ex) {
+                lot.problems.push_back({e.key.instance, std::string("guid table: ") + ex.what()});
+            }
+        } else if (e.key.type == types::kImportSignature) {
+            lot.importSignatures.push_back(e.key.instance);
         } else if (e.key.type == types::kNeighborRemapOther && e.key.instance == 2) {
-            lot.unreadNeighborRemap = true;
-        } else if (e.key.type == types::kNeighborRemap && e.key.instance == 2) {
+            // The game looks for these tables first, so they win over the others. One that can't be
+            // read at all, such as data that doesn't decompress, leaves the others in use.
+            try {
+                lot.neighborRemap = neighbor_remap::parseExport(package.read(e));
+                exportedRemap = true;
+            } catch (const std::exception& ex) {
+                lot.problems.push_back({e.key.instance, std::string("neighbor remap: ") + ex.what()});
+            }
+        } else if (e.key.type == types::kNeighborRemap && e.key.instance == 2 && !exportedRemap) {
             try {
                 lot.neighborRemap = neighbor_remap::parse(package.read(e));
             } catch (const std::exception& ex) {
-                lot.unreadNeighborRemap = true;
                 lot.problems.push_back({e.key.instance, std::string("neighbor remap: ") + ex.what()});
             }
         } else if (e.key.type == types::kSavedObject || e.key.type == types::kSavedObjectWithMaterial ||
@@ -401,6 +418,11 @@ Lot loadLot(const std::filesystem::path& path) {
     }
     if (!haveTypes || !haveMap) {
         throw std::runtime_error("lot: missing object type table or object map");
+    }
+    // A lot copied from a template holds its Sims under their template GUIDs. The game takes each
+    // object type's GUID through the lot's GUID table as it reads the types, so they load as the copies.
+    for (objt::Entry& type : lot.types.entries) {
+        type.guid = guid_table::map(guids, type.guid);
     }
 
     for (const auto& [id, candidates] : records) {

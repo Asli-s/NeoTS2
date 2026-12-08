@@ -7,10 +7,12 @@
 #include "buy_panel.hpp"
 #include "design_dialog.hpp"
 #include "live_panel.hpp"
+#include "season_indicator.hpp"
 #include "pet_panel.hpp"
 #include "lot_life.hpp"
 #include "notification_stack.hpp"
 #include "pause_frame.hpp"
+#include "popup_fade.hpp"
 
 #include "queue_panel.hpp"
 #include "skewer.hpp"
@@ -159,6 +161,8 @@ public:
     // A left button press or release: releasing it on the queue icon it was pressed on cancels
     // that interaction of the selected Sim.
     void mouseButton(int x, int y, bool down, LotLife& life);
+    // Simology's bio text box while its popup shows, for the mouse and the keyboard.
+    DescriptionBox* textBox() { return panel_.textBox(); }
     // Shows the wall mode in use on the puck's wall button.
     void showWallMode(int mode);
     // Greys the puck's storey buttons when the view can't go further that way.
@@ -172,6 +176,40 @@ public:
     Action modeKey(Mode mode);
     Mode mode() const { return mode_; }
     bool liveMode() const { return mode_ == Mode::Live; }
+    // Whether live mode's inventory and rewards panel is open, which gives the lot Buy mode's hand.
+    bool inventoryHand() const { return liveMode() && panel_.sub() == LivePanel::Sub::Rewards; }
+    // Whether the lot has Buy mode's hand: in Buy and Build mode, and in live mode's inventory panel.
+    bool handMode() const { return buyOrBuild() || inventoryHand(); }
+    // A thumbnail of the inventory panel that was clicked, taken once.
+    std::optional<RewardsPanel::Picked> takeRewardPicked() { return panel_.takeRewardPicked(); }
+    bool rewardsInventoryTab() const { return panel_.rewardsInventoryTab(); }
+    void setInventoryHolding(bool holding) { panel_.setInventoryHolding(holding); }
+    bool takeInventoryHandClicked() { return panel_.takeInventoryHandClicked(); }
+    bool takeInventoryDeleteClicked() { return panel_.takeInventoryDeleteClicked(); }
+    bool takeLifetimeTreeClicked() { return panel_.takeLifetimeTreeClicked(); }
+    // Either Relationships panel's Family Tree button, the Sim's or the pet's.
+    bool takeFamilyTreeClicked() { return panel_.takeFamilyTreeClicked() | petPanel_.takeFamilyTreeClicked(); }
+    // A neighbor's portrait for the family tree, whole: a household Sim's as drawn, anyone else's from
+    // its character file once read. Null until it is ready.
+    const ts2::tga::Pixels* familyTreePicture(LotLife& life, std::int16_t neighbor) {
+        familyTreePictures_.collect();
+        return targetPicture(familyTreePictures_, life, neighbor);
+    }
+    void clearFamilyTreePictures() { familyTreePictures_.clear(); }
+    std::optional<bool> takeInventoryHistoryClicked() { return panel_.takeInventoryHistoryClicked(); }
+    void setInventoryHistory(bool undo, bool redo) { panel_.setInventoryHistory(undo, redo); }
+    // The inventory panel's offer to take `object`, the hand's: its catalog name and picture.
+    void offerToInventory(LotLife& life, std::uint32_t guid);
+    // Opens the item popup for `object`, made from the clicked thumbnail `slot` of the inventory or
+    // rewards: its catalog name with its worth unless it is an aspiration reward, its catalog
+    // description, the first name of the Sim who gave it (object data 0x63) and its picture.
+    void showInventoryItem(LotLife& life, std::uint32_t object, int slot);
+    void withdrawInventoryOffer() {
+        panel_.rewards().hideAdd();
+        offered_ = 0;
+    }
+    bool inventoryOffered() { return panel_.rewards().adding(); }
+    bool takeInventoryOfferClicked() { return panel_.rewards().takeAddClicked(); }
     // Buy and Build mode share the hand, the tools, the views and the undo history.
     bool buyOrBuild() const { return mode_ == Mode::Buy || mode_ == Mode::Build; }
     void setMode(Mode mode);
@@ -318,6 +356,11 @@ public:
     void showHousehold(std::vector<Skewer::Member> members);
     // Puts a household Sim's newly drawn portrait on its thumbnail and the live panel.
     void setPortrait(std::int16_t sim, const ts2::tga::Pixels& portrait);
+    // A household Sim's portrait as drawn, null before it is.
+    const ts2::tga::Pixels* portrait(std::int16_t sim) const {
+        const auto it = portraits_.find(sim);
+        return it != portraits_.end() ? &it->second : nullptr;
+    }
     // The neighbors outside the household whose pictures are wanted but whose characters hold none,
     // and whose Sims are on the lot to be drawn, as the game draws a portrait then.
     const std::vector<std::int16_t>& portraitsWanted() const { return portraitsWanted_; }
@@ -328,6 +371,13 @@ public:
     // done. The game puts the last name first in some languages.
     std::string fullName(LotLife& life, std::int16_t sim) const;
     AspirationPopup::Content aspirationPopupContent(LotLife& life, std::int16_t sim);
+    LtaPopup::Content ltaPopupContent(LotLife& life, std::int16_t sim);
+    MajorPopup::Content majorPopupContent(LotLife& life, std::int16_t sim);
+    InfluencePopup::Content influencePopupContent(LotLife& life, std::int16_t sim);
+    // The Sims that are contacts of the selected Sim without being friends or best friends.
+    int contactsNotFriends(LotLife& life, std::int16_t sim);
+    JobPanel::Friends jobFriends(LotLife& life, std::int16_t sim);
+    std::optional<AgeMeter::College> collegeTimer(LotLife& life, std::int16_t sim);
     // Shows the lot's life: the clock, speed and funds, the selected Sim (its aspiration and needs)
     // and every household Sim's mood.
     void showLife(LotLife& life);
@@ -370,6 +420,12 @@ private:
     // object's usual one (0: none).
     const ts2::tga::Pixels* objectPicture(LotLife& life, std::uint32_t guid, std::uint32_t width, std::uint32_t height = 0,
                                           std::uint32_t named = 0);
+    // The portrait of a Sim known only by its object (see LotLife::characterObjectPortrait) at
+    // `size`, else the object's picture.
+    const ts2::tga::Pixels* characterObjectPicture(LotLife& life, std::uint32_t guid, std::uint32_t size);
+    // The same picture with more of its detail when the UI is enlarged, for a window that stretches
+    // it to its size. The usual picture when it has no more detail to show.
+    const ts2::tga::Pixels* sharpObjectPicture(LotLife& life, std::uint32_t guid, std::uint32_t width, std::uint32_t height = 0);
     // The icon of the career a career reward comes from. Null when none.
     const ts2::tga::Pixels* careerIcon(LotLife& life, std::uint32_t guid);
     // An object's picture at its own size, the image `named` when not 0.
@@ -424,6 +480,7 @@ private:
     std::vector<MemoriesPage::Memory> panelMemories(LotLife& life, std::int16_t sim);
     // The selected Sim's relationships as the relationships panel lists them.
     std::vector<RelationshipsPanel::Person> panelRelationships(LotLife& life, std::int16_t sim);
+    void showSeasons(LotLife& life);
     // The middle of a neighbor's portrait at the size `pictures` makes, made once. Null when it has none.
     const ts2::tga::Pixels* targetPicture(ts2::content::TargetPictures& pictures, LotLife& life, std::int16_t neighbor);
     int top(int window) const;
@@ -434,10 +491,17 @@ private:
     int width_, height_;
     bool testingCheats_ = false;
     int puck_ = -1, live_ = -1, options_ = -1;
+    // The puck's Live button in use: the script has a version for colleges, and the type
+    // conditions of the neighborhood the lot is in choose one.
+    int liveButton_ = -1;
+    std::int32_t puckHoodType_ = -1;
+    void showNeighborhoodType(std::int32_t type);
     int buy_ = -1, build_ = -1;  // the Buy and Build mode panels
     int held_ = -1;              // the held object's panel (UI script 0x49060007)
     std::uint32_t heldObject_ = 0, heldFilled_ = 0;  // the object held, and the one the panel tells of
     bool heldInBuild_ = false;
+    std::uint32_t offered_ = 0;  // the object type the inventory's offer shows
+    bool offerStale_ = false;    // its picture was drawn after the offer was filled
     bool canUndo_ = false, canRedo_ = false;
     std::optional<std::uint32_t> bought_;  // see takeBought
     CatalogGrid* boughtFrom_ = nullptr;  // the catalog bought_ was clicked in
@@ -465,6 +529,7 @@ private:
     int version_ = -1;  // the version text, -1 when it isn't shown
     int loaded_ = 0;  // parts of the panels loaded (see load), 2 when all are
     int funds_ = -1, wallMenu_ = -1, clock_ = -1;
+    PopupFade wallMenuFade_;
     // The pause, normal, high and ultra speed buttons, set each frame.
     std::array<int, 4> speedButtons_{-1, -1, -1, -1};
     // The pets' live panel has its own clock and speed buttons.
@@ -480,6 +545,7 @@ private:
     void showHoodStrip(bool show);
     LivePanel panel_;
     PetPanel petPanel_;
+    SeasonIndicator seasons_, petSeasons_;  // the season meters of the Sims' and pets' panels
     OptionsMenu optionsMenu_{screen_};
     GameOptionsPanel gameOptions_{screen_, optionsMenu_};
     GraphicsOptionsPanel graphicsOptions_{screen_, optionsMenu_};
@@ -509,6 +575,7 @@ private:
     std::map<std::int16_t, ts2::tga::Pixels> portraits_;
     // Portraits drawn for neighbors outside the household (see portraitsWanted), and those waiting.
     std::map<std::int16_t, std::optional<ts2::tga::Pixels>> drawnPortraits_;
+    std::map<std::pair<std::uint32_t, int>, std::optional<ts2::tga::Pixels>> characterPictures_;  // by object type and UI Size
     std::vector<std::int16_t> portraitsWanted_;
     int portraitShown_ = -1;
     PortraitWindows portraitWindows_;
@@ -525,6 +592,7 @@ private:
     ts2::content::TargetPictures targets_;
     // Relationship thumbnails' pictures, at their portrait window's size.
     ts2::content::TargetPictures relationshipPictures_{ts2::content::readCharacterPortrait, 56};
+    ts2::content::TargetPictures familyTreePictures_{ts2::content::readCharacterPortrait, 0};
     // Memory objects' pictures by group (nullopt: none).
     std::map<std::uint32_t, std::optional<ts2::tga::Pixels>> memoryPictures_;
     // Portraits of the Sims memories are about, at the memory popup's portrait size.

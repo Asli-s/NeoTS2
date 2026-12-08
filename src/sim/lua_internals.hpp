@@ -154,6 +154,7 @@ int objectManagerVerifyNeighborId(lua_State* L);
 int objectManagerIsValidObjectGuid(lua_State* L);
 int objectManagerGetObjectGuidFromObjectId(lua_State* L);
 int objectManagerGetDirectionToObject(lua_State* L);
+int objectManagerGetDistanceBetweenObjects(lua_State* L);
 int objectManagerGetObjectIdFromGuid(lua_State* L);
 int objectManagerGetPersonIdFromGuid(lua_State* L);
 int objectManagerGetPersonIds(lua_State* L);

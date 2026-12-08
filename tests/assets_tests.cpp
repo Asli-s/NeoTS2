@@ -3,6 +3,7 @@
 #include "test_resources.hpp"
 
 #include "formats/dbpf.hpp"
+#include "formats/dxt_mips.hpp"
 #include "formats/texture_float.hpp"
 #include "formats/objd.hpp"
 #include "formats/propset.hpp"
@@ -87,7 +88,8 @@ void assetsFindResourcesByName() {
 }
 
 // A DXT texture drawn unchanged keeps the file's levels, largest first and down to 1 x 1, beside its
-// decoded pixels. A plain texture, a raw one or one whose levels stop early keeps none.
+// decoded pixels. One whose levels stop early keeps only its largest, and makeBlockLevels gives it
+// the game's smaller ones in place of the stored ones. A plain texture or a raw one keeps none.
 void assetsKeepDxtLevelsAsStored() {
     std::vector<std::vector<std::uint8_t>> levels;
     for (std::uint32_t side = 8; side >= 1; side /= 2) {
@@ -104,7 +106,16 @@ void assetsKeepDxtLevelsAsStored() {
         const auto plain = assets.texture("dxt");
         CHECK(plain && plain->blockLevels.empty() && plain->rgba == stored->rgba);
         const auto cut = assets.textureAsStored("short");
-        CHECK(cut && cut->blockFormat == 0 && cut->blockLevels.empty());
+        CHECK(cut && cut->blockFormat == 4 && cut->blockLevels.size() == 1 && cut->blockLevels[0] == levels[0]);
+        CHECK(cut && !ts2::scene::drawnFromBlocks(*cut));
+        ts2::scene::Scene scene;
+        scene.images.push_back(*cut);
+        scene.images.push_back(*stored);
+        ts2::scene::makeBlockLevels(scene);
+        const auto made = ts2::dxtmips::smallerLevels(levels[0], 8, 8, 4);
+        const auto& done = scene.images[0].blockLevels;
+        CHECK(done.size() == 4 && done[0] == levels[0] && std::equal(made.begin(), made.end(), done.begin() + 1) && done[1] != levels[1]);
+        CHECK(ts2::scene::drawnFromBlocks(scene.images[0]) && scene.images[1].blockLevels == levels);
         const auto raw = assets.textureAsStored("square_texture");
         CHECK(raw && raw->blockFormat == 0 && raw->blockLevels.empty());
     }
@@ -132,6 +143,66 @@ void aShrunkDxtLayerIsCompressedAgain() {
         CHECK(shrunk && shrunk->width == 4 && shrunk->height == 4 && shrunk->rgba == again);
         const auto drawn = assets.texture("layer");
         CHECK(drawn && ts2::scene::triangleShrink(*drawn, 4, 4).rgba != again);
+    }
+    std::filesystem::remove_all(root);
+}
+
+// A custom neighborhood bridge: its NeighborhoodBuildingMaterial and NeighborhoodGlowMaterial show by
+// day or at night by their
+// showOnDay and takes the texture its texMaterial names, found through its own texture list in its
+// group. Its deck names a road texture under its own group that only a replacement in the game's
+// group 0x1C0532FA holds, and the game finds it there.
+void neighborhoodBuildingMaterialsShowByDayOrNight() {
+    const std::vector<std::uint8_t> pixels{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    auto resources = testres::squareModel("plain");
+    auto night = testres::keyOf(testres::kTxtr, "bridge-night_txtr");
+    night.group = 0x1C050000;
+    resources.push_back({night, testres::texture("bridge-night_txtr", 2, 2, pixels)});
+    resources.push_back({testres::keyOf(testres::kTxtr, "road_txtr"), testres::texture("road_txtr", 2, 2, pixels)});
+    resources.push_back({testres::keyOf(testres::kTxmt, "structure_night_txmt"),
+                         testres::material("structure_night_txmt", "NeighborhoodBuildingMaterial",
+                                           {{"stdMatBaseTextureName", "##0x1C050000!bridge-night_txtr"},
+                                            {"texMaterial", "bridge-night"},
+                                            {"showOnDay", "false"}},
+                                           {"##0x1C050000!bridge-night"})});
+    resources.push_back({testres::keyOf(testres::kTxmt, "structure_day_txmt"),
+                         testres::material("structure_day_txmt", "NeighborhoodBuildingMaterial",
+                                           {{"texMaterial", "bridge-night"}, {"showOnDay", "true"}})});
+    resources.push_back({testres::keyOf(testres::kTxmt, "glow_txmt"),
+                         testres::material("glow_txmt", "NeighborhoodGlowMaterial",
+                                           {{"texMaterial", "bridge-night"}, {"showOnDay", "false"}, {"stdMatAlphaBlendMode", "additive"}},
+                                           {"##0x1C050000!bridge-night"})});
+    resources.push_back({testres::keyOf(testres::kTxmt, "windows_glow_txmt"),
+                         testres::material("windows_glow_txmt", "NeighborhoodGlowMaterial",
+                                           {{"texMaterial", "bridge-night"}, {"showOnDay", "false"}, {"stdMatAlphaBlendMode", "none"}},
+                                           {"##0x1C050000!bridge-night"})});
+    resources.push_back({testres::keyOf(testres::kTxmt, "deck_txmt"),
+                         testres::material("deck_txmt", "StandardMaterial",
+                                           {{"stdMatBaseTextureName", "##0x1C050000!road"}, {"stdMatBaseTextureEnabled", "true"}})});
+    const auto root = testres::gameFolder("neots2-hood-building-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        using Shown = ts2::scene::Material::Shown;
+        const auto& materials = builder.scene().materials;
+        const int atNight = builder.material("structure_night");
+        CHECK(atNight >= 0 && materials[static_cast<std::size_t>(atNight)].shown == Shown::AtNight &&
+              materials[static_cast<std::size_t>(atNight)].bareAtNight && materials[static_cast<std::size_t>(atNight)].image >= 0);
+        // Without its group in its texture list, the plain name finds nothing in the game's group.
+        const int byDay = builder.material("structure_day");
+        CHECK(byDay >= 0 && materials[static_cast<std::size_t>(byDay)].shown == Shown::ByDay && materials[static_cast<std::size_t>(byDay)].image < 0);
+        // Custom glows take the same rule, kept additive as their files ask. One whose file asks for
+        // no blending is still cut by its texture's alpha.
+        const int glow = builder.material("glow");
+        CHECK(glow >= 0 && materials[static_cast<std::size_t>(glow)].shown == Shown::AtNight &&
+              materials[static_cast<std::size_t>(glow)].alpha == ts2::scene::AlphaMode::Add && materials[static_cast<std::size_t>(glow)].image >= 0);
+        const int windows = builder.material("windows_glow");
+        CHECK(windows >= 0 && materials[static_cast<std::size_t>(windows)].alpha == ts2::scene::AlphaMode::Blend);
+        const int deck = builder.material("deck");
+        CHECK(deck >= 0 && materials[static_cast<std::size_t>(deck)].shown == Shown::Always && materials[static_cast<std::size_t>(deck)].image >= 0);
+        CHECK(assets.textureByName("##0x1C050000!road").has_value());
+        CHECK(!assets.textureByName("##0x1C050000!nothing").has_value());
+        CHECK(!assets.textureByName("bridge-night").has_value());
     }
     std::filesystem::remove_all(root);
 }
@@ -293,7 +364,8 @@ void terrainKeepsItsDetailTexture() {
 
 // A character file names its own models with the group of the game session that saved it (0x6F...).
 // Those names find the file's own resources while it is in use, and nothing once it is released or
-// for a Sim kept in an object group.
+// for a Sim kept in an object group. A Sim copied from a template names a group no file has, which
+// finds the file's own resources too.
 void characterFilesFindTheirSessionGroupNames() {
     const auto root = testres::gameFolder("neots2-character-group-test", {});
     auto own = testres::squareModel("face");
@@ -309,12 +381,14 @@ void characterFilesFindTheirSessionGroupNames() {
         {
             const ts2::scene::Assets::CharacterInUse inUse(assets, file);
             CHECK(assets.byName(testres::kCres, name).has_value());
-            CHECK(!assets.byName(testres::kCres, "#0x1c0532fa!face_cres").has_value());  // other groups as written
+            CHECK(assets.byName(testres::kCres, "#0x7f3c3025!face_cres").has_value());
         }
+        CHECK(!assets.byName(testres::kCres, "#0x7f3c3025!face_cres").has_value());
         CHECK(!assets.byName(testres::kCres, name).has_value());
         {
             const ts2::scene::Assets::CharacterInUse inUse(assets, 0x7F000001u);
             CHECK(!assets.byName(testres::kCres, name).has_value());
+            CHECK(!assets.byName(testres::kCres, "#0x7f3c3025!face_cres").has_value());
         }
     }
     std::filesystem::remove_all(root);
@@ -360,7 +434,7 @@ std::string groupMaterial(const std::map<std::pair<std::size_t, std::size_t>, st
 // Clothes are drawn over the skin as the game builds them: groups by subset name, a bottom's taken
 // as the top's, each name one composite of the skin under it, a PlantSim's plant skin, then its own
 // SimSkin materials. A group with no texture leaves its layer out, so it shows the skin, and a group
-// that isn't SimSkin keeps its material.
+// that isn't SimSkin keeps its material. A hair's scalp follows the same rule.
 void clothesAreDrawnOverTheSkinByGroup() {
     std::vector<testres::Resource> resources;
     const std::vector<std::uint8_t> pixel{255, 255, 255, 255};
@@ -418,10 +492,92 @@ void clothesAreDrawnOverTheSkinByGroup() {
         };
         const auto withDefault = ts2::scene::clothesComposites(builder, assets, sets, fallback);
         CHECK(groupMaterial(withDefault, 0, 0) == "_plant_cloth" && groupMaterial(withDefault, 0, 1).empty() && asked == 1);
-        // The hair's scalp still lies over the bald head and plant head.
+        // A hair's scalp lies over the bald head and plant head by the same rule. A custom scalp
+        // with no texture shows the bald head's skin, and a scalp that isn't SimSkin keeps its material.
         look.skinHair = "skin";
         look.plantHead = "plant";
         CHECK(ts2::scene::hairOverScalp(builder, assets, look, "cloth") == "_skin_plant_cloth");
+        CHECK(ts2::scene::hairOverScalp(builder, assets, look, "bare") == "_skin_plant_bare");
+        const int scalp = builder.material("_skin_plant_bare");
+        CHECK(scalp >= 0 && builder.scene().materials[static_cast<std::size_t>(scalp)].image >= 0);
+        CHECK(ts2::scene::hairOverScalp(builder, assets, look, "glass") == "glass");
+    }
+    std::filesystem::remove_all(root);
+}
+
+// A human outfit is dressed as the game dresses it: a body when the category has one, a top and
+// bottom when it has both. A part set that can't be found is replaced by the catalog's default part
+// (flags 4), a missing list takes the bare skin outfit's, and a top and bottom are worn only together.
+// A list whose parts all leave out the outfit's category is also replaced by the default part.
+void outfitsFallBackToDefaultParts() {
+    using namespace ts2::scene;
+    namespace ps = ts2::propset;
+    constexpr std::uint32_t kGzps = 0xEBCF3E27, k3idr = 0xAC506764, kGroup = 0x2C17B74A;
+    std::vector<testres::Resource> models, skins;
+    // Part `instance` with model `model`: its property set and reference list.
+    const auto part = [&](std::uint32_t instance, const std::string& model, std::uint32_t parts, std::uint32_t category, std::uint32_t flags) {
+        for (auto& r : testres::squareModel(model)) {
+            models.push_back(std::move(r));
+        }
+        const std::vector<ps::Property> props{{ps::kUintType, "age", 4, {}, {}},           {ps::kUintType, "gender", 2, {}, {}},
+                                              {ps::kUintType, "species", 1, {}, {}},       {ps::kUintType, "outfit", parts, {}, {}},
+                                              {ps::kUintType, "category", category, {}, {}}, {ps::kUintType, "flags", flags, {}, {}},
+                                              {ps::kUintType, "resourcekeyidx", 0, {}, {}}, {ps::kUintType, "numoverrides", 0, {}, {}}};
+        skins.push_back({{kGzps, kGroup, instance, 0}, ps::writeBinary(props)});
+        const auto cres = testres::keyOf(0xE519C933, model + "_cres");
+        std::vector<std::uint8_t> refs;
+        for (const std::uint32_t w : {0xDEADBEEFu, 2u, 1u, cres.type, cres.group, cres.instance, cres.instanceHigh}) {
+            for (int b = 0; b < 4; ++b) {
+                refs.push_back(static_cast<std::uint8_t>(w >> (8 * b)));
+            }
+        }
+        skins.push_back({{k3idr, kGroup, instance, 0}, refs});
+        return sg::Link{kGzps, kGroup, instance, 0};
+    };
+    constexpr std::uint32_t kPajamas = 0x10, kSkin = 0x80;
+    const sg::Link hair = part(1, "hair", kHairPart, kPajamas, 0);
+    const sg::Link top = part(2, "top", kTopPart, kPajamas, 0);
+    const sg::Link body = part(3, "defaultbody", kBodyPart, kPajamas, 4);
+    const sg::Link bareBottom = part(4, "barebottom", kBottomPart, kSkin, 0);
+    const sg::Link everydayBody = part(5, "everydaybody", kBodyPart, 1, 0);
+    const sg::Link deleted{kGzps, kGroup, 99, 0};
+    const auto root = testres::gameFolder("neots2-default-parts-test", models);
+    testres::writeFile(root / "base" / "TSData" / "Res" / "Catalog" / "Skins" / "Skins.package", testres::package(skins));
+    {
+        Assets assets(root);
+        const auto dressed = [&](const std::map<std::uint32_t, std::vector<sg::Link>>& lists) {
+            AgeData data;
+            data.properties = {{"age", "4"}, {"gender", "2"}, {"species", "1"}, {"activecat", "16"}};
+            data.lists = lists;
+            data.lists[kPajamas << 16 | kHairPart] = {hair};
+            std::vector<sg::Link> worn;
+            for (const auto& p : simLook(assets, data, kPajamas).parts) {
+                worn.push_back(p.modelKey.value_or(sg::Link{}));
+            }
+            return worn;
+        };
+        const auto modelOf = [](const std::string& model) { return testres::keyOf(0xE519C933, model + "_cres"); };
+        const auto sameModels = [&](const std::vector<sg::Link>& worn, const std::vector<std::string>& models) {
+            if (worn.size() != models.size()) {
+                return false;
+            }
+            for (std::size_t i = 0; i < worn.size(); ++i) {
+                if (worn[i].instance != modelOf(models[i]).instance) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        // A deleted top finds no default top, so neither top nor bottom is worn, and no body either.
+        CHECK(sameModels(dressed({{kPajamas << 16 | kTopPart, {deleted}}, {kPajamas << 16 | kBottomPart, {deleted}}}), {"hair"}));
+        // A deleted body is replaced by the default body.
+        CHECK(sameModels(dressed({{kPajamas << 16 | kBodyPart, {deleted}}}), {"hair", "defaultbody"}));
+        // An everyday body on the pajama list isn't put on, so the default body is worn in its place.
+        CHECK(sameModels(dressed({{kPajamas << 16 | kBodyPart, {everydayBody}}}), {"hair", "defaultbody"}));
+        // A missing bottom list takes the bare skin's bottom, and an empty one wears no bottom.
+        CHECK(sameModels(dressed({{kPajamas << 16 | kTopPart, {top}}, {kSkin << 16 | kBottomPart, {bareBottom}}}), {"hair", "top", "barebottom"}));
+        CHECK(sameModels(dressed({{kPajamas << 16 | kTopPart, {top}}, {kPajamas << 16 | kBottomPart, {}}, {kSkin << 16 | kBottomPart, {bareBottom}}}),
+                         {"hair", "top"}));
     }
     std::filesystem::remove_all(root);
 }
@@ -1615,12 +1771,14 @@ std::vector<Test> assetTests() {
         {"a wall mask stays its own texture", aWallMaskStaysItsOwnTexture},
         {"terrain keeps its detail texture", terrainKeepsItsDetailTexture},
         {"a model is found at its key", aModelIsFoundAtItsKey},
+        {"neighborhood building materials show by day or night", neighborhoodBuildingMaterialsShowByDayOrNight},
         {"a part set draws a group its shape leaves out", aPartSetDrawsAGroupItsShapeLeavesOut},
         {"a null group is built with a script material", aNullGroupIsBuiltWithAScriptMaterial},
         {"a hair part draws its strands as SimHair", aHairPartDrawsItsStrandsAsSimHair},
         {"character files find their session group names", characterFilesFindTheirSessionGroupNames},
         {"outfit answers stay on other assets", outfitAnswersStayOnOtherAssets},
         {"clothes are drawn over the skin by group", clothesAreDrawnOverTheSkinByGroup},
+        {"outfits fall back to default parts", outfitsFallBackToDefaultParts},
         {"sims wear the last hair, top, bottom and body", simsWearTheLastHairTopBottomAndBody},
         {"catalog queries match as the game's", catalogQueriesMatchAsTheGames},
         {"outfits wear their version of a picked hair", outfitsWearTheirVersionOfAPickedHair},

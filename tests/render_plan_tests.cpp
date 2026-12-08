@@ -3,9 +3,12 @@
 #include "test_support.hpp"
 #include "render/frame_plan.hpp"
 #include "render/mesh_pack.hpp"
+#include "render/system_cards.hpp"
 #include "render/terrain_mesh.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <random>
 
@@ -26,7 +29,7 @@ public:
     bool draw(const Camera&) override { return true; }
     void setWaitForScreen(bool) override {}
     bool drawToFile(const Camera&, unsigned, unsigned, const std::filesystem::path&) override { return true; }
-    std::optional<scene::Image> drawInstancesToImage(const Camera&, unsigned, unsigned, std::optional<scene::ObjectLighting>) override { return {}; }
+    std::optional<scene::Image> drawInstancesToImage(const Camera&, unsigned, unsigned, std::optional<scene::ObjectLighting>, bool) override { return {}; }
     std::string backend() const override { return "none"; }
     std::string device() const override { return "none"; }
     void benchmark(const Camera&, unsigned, unsigned, int) override {}
@@ -634,6 +637,55 @@ void packedMeshesAreLaidOutInTheSharedBuffers() {
     CHECK(first.anyCullable && first.low[0] == -1 && first.high[2] == 1);
 }
 
+// The GPU vertex keeps position, texture and light-map coordinates and alpha as they are, colors as
+// their bytes, and normals and tangents as half floats rounded to the nearest. Primitives without a
+// light map, color or tangent share one run of extra parts.
+void gpuVerticesPackAsTheyRead() {
+    using namespace ts2::render;
+    CHECK(halfFloat(1.0f) == 0x3C00 && halfFloat(-2.0f) == 0xC000 && halfFloat(0.0f) == 0 && halfFloat(65504.0f) == 0x7BFF);
+    CHECK(halfFloat(1e6f) == 0x7C00 && halfFloat(5.960464477539063e-08f) == 0x0001 && halfFloat(1.0f + 1.0f / 4096) == 0x3C00);
+    CHECK(halfFloat(1.0f + 3.0f / 4096) == 0x3C01 && halfFloat(1.0f + 6.0f / 4096) == 0x3C02 && halfFloat(0.3333333f) == 0x3555);
+    std::vector<float> v(kVertexFloats);
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        v[i] = static_cast<float>(i) * 0.25f - 1.0f;
+    }
+    v[11] = 128.0f / 255, v[12] = 1.0f, v[13] = 0.0f;
+    std::uint8_t base[kGpuVertexBytes], extra[kGpuExtraBytes];
+    gpuBase(v.data(), base);
+    gpuExtra(v.data(), extra);
+    float f[3];
+    std::memcpy(f, base, sizeof f);
+    CHECK(f[0] == v[0] && f[2] == v[2]);
+    std::memcpy(f, base + kGpuUvOffset, sizeof f);
+    CHECK(f[0] == v[6] && f[1] == v[7] && f[2] == v[8]);
+    std::memcpy(f, extra + kGpuLightUvOffset, 2 * sizeof(float));
+    CHECK(f[0] == v[9] && f[1] == v[10]);
+    CHECK(extra[kGpuColorOffset] == 128 && extra[kGpuColorOffset + 1] == 255 && extra[kGpuColorOffset + 2] == 0 && extra[kGpuColorOffset + 3] == 255);
+    std::uint16_t h[4];
+    std::memcpy(h, base + kGpuNormalOffset, sizeof h);
+    CHECK(h[0] == halfFloat(v[3]) && h[2] == halfFloat(v[5]) && h[3] == 0);
+    std::memcpy(h, extra + kGpuTangentOffset, sizeof h);
+    CHECK(h[0] == halfFloat(v[14]) && h[2] == halfFloat(v[16]));
+
+    // Three primitives of 2, 3 and 1 vertices: only the second has a vertex with a color.
+    std::vector<float> all(6 * kVertexFloats, 0.0f);
+    for (std::size_t i = 0; i < 6; ++i) {
+        std::fill_n(&all[i * kVertexFloats + 11], 3, 1.0f);
+    }
+    all[3 * kVertexFloats + 12] = 0.5f;
+    CHECK(!hasExtra(&all[0]) && hasExtra(&all[3 * kVertexFloats]));
+    GpuPrimitive a, b, c;
+    a.firstVertex = 0, a.vertices = 2;
+    b.firstVertex = 2, b.vertices = 3;
+    c.firstVertex = 5, c.vertices = 1;
+    GpuPrimitive* const list[3] = {&a, &b, &c};
+    const auto streams = gpuStreams(all, list);
+    CHECK(streams.base.size() == 6 * kGpuVertexBytes);
+    CHECK(b.ownExtras && b.firstExtra == 0 && !a.ownExtras && !c.ownExtras && a.firstExtra == 3 && c.firstExtra == 3);
+    CHECK(streams.extras.size() == 5 * kGpuExtraBytes);
+    CHECK(streams.extras[1 * kGpuExtraBytes + kGpuColorOffset + 1] == 128 && streams.extras[3 * kGpuExtraBytes + kGpuColorOffset] == 255);
+}
+
 // A vertex's curvature is the mean over its edges of how far the normals at their ends differ over
 // the edge's length.
 void vertexCurvatureIsTheNormalsTurnPerLength() {
@@ -660,6 +712,39 @@ void vertexCurvatureIsTheNormalsTurnPerLength() {
     CHECK(split.size() == 6 && split[1] == split[3] && split[2] == split[4] && split[1] > 0);
 }
 
+// Linux's card list is read from its folders: cards in number order, their outputs and folders
+// without a driver left out, and a broken memory file read as nothing.
+void systemCardsAreReadFromTheirFolders() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-cards-test-" + std::to_string(std::random_device{}()));
+    const auto write = [&](const fs::path& file, const std::string& text) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << text;
+    };
+    write(root / "card1" / "device" / "uevent", "DRIVER=amdgpu\nPCI_CLASS=30000\nPCI_ID=1002:73FF\n");
+    write(root / "card1" / "device" / "boot_vga", "1\n");
+    write(root / "card1" / "device" / "mem_info_vram_total", "8573157376\n");
+    write(root / "card1" / "device" / "mem_info_vram_used", "536870912\n");
+    write(root / "card0" / "device" / "uevent", "DRIVER=i915\nPCI_ID=8086:5916\n");
+    write(root / "card0" / "device" / "mem_info_vram_total", "lots\n");
+    write(root / "card0-HDMI-A-1" / "device" / "uevent", "DRIVER=i915\n");
+    write(root / "card2" / "device" / "uevent", "PCI_ID=10DE:1C8D\n");
+    write(root / "renderD128" / "device" / "uevent", "DRIVER=amdgpu\n");
+
+    const auto cards = ts2::render::systemCards(root);
+    CHECK(cards.size() == 2);
+    if (cards.size() == 2) {
+        CHECK(cards[0].name == "card0" && cards[0].driver == "i915" && cards[0].vendor == 0x8086 && cards[0].device == 0x5916);
+        CHECK(!cards[0].bootDisplay && cards[0].memory == 0);
+        CHECK(cards[1].name == "card1" && cards[1].driver == "amdgpu" && cards[1].vendor == 0x1002 && cards[1].device == 0x73ff);
+        CHECK(cards[1].bootDisplay && cards[1].memory == 8573157376u && cards[1].memoryUsed == 536870912u);
+        CHECK(ts2::render::describe(cards[1]) == "card1: PCI 1002:73ff, driver amdgpu, boot display, 8.0 GB of video memory, 512 MB in use");
+    }
+    CHECK(ts2::render::systemCards(root / "missing").empty());
+    std::error_code ignored;
+    fs::remove_all(root, ignored);
+}
+
 } // namespace
 
 std::vector<Test> renderPlanTests() {
@@ -667,6 +752,7 @@ std::vector<Test> renderPlanTests() {
         {"Boxes are tested against the view", boxesAgainstTheView},
         {"An imposter part's box holds its positions", imposterPartBoxes},
         {"A pool mirrors the view in its plane", aPoolMirrorsTheViewInItsPlane},
+        {"GPU vertices pack as they read", gpuVerticesPackAsTheyRead},
         {"A vertex's curvature is how far the normals turn per length", vertexCurvatureIsTheNormalsTurnPerLength},
         {"A pool's mirror image is drawn only where read", aPoolMirrorIsDrawnOnlyWhereRead},
         {"A mirror's glass keeps its plane", aMirrorGlassKeepsItsPlane},
@@ -687,5 +773,6 @@ std::vector<Test> renderPlanTests() {
         {"Blended groups draw by their sort numbers", blendedGroupsDrawByTheirSortNumbers},
         {"Tied blended groups draw the later group first", tiedBlendedGroupsDrawTheLaterGroupFirst},
         {"Packed meshes share their buffers", packedMeshesAreLaidOutInTheSharedBuffers},
+        {"Linux's graphics cards are read from their folders", systemCardsAreReadFromTheirFolders},
     };
 }

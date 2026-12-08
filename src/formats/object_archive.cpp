@@ -96,35 +96,55 @@ void writePairs(BinaryWriter& w, const std::vector<Value>& pairs, int depth) {
 
 } // namespace
 
+// The game reads archives of older versions too, as the shipped Sims' character files hold: the keys
+// came with version 2, the list of GUIDs with 3 and the named values with 4. The parts are read at
+// the archive's own object version and moved to the version the game writes, as its save does.
 std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
     try {
         BinaryReader r(data);
-        if (r.u32() != kWrittenVersion || r.u32() != xobj::kWrittenVersion) {
+        const std::uint32_t version = r.u32(), objectVersion = r.u32();
+        if (version < 1 || version > kWrittenVersion) {
             return std::nullopt;
         }
         Record record;
-        record.keys.resize(r.u32Count(12));
-        for (Key& k : record.keys) {
-            k.type = r.u32();
-            k.instance = r.u32();
-            k.instanceHigh = r.u32();
+        if (version >= 2) {
+            record.keys.resize(r.u32Count(12));
+            for (Key& k : record.keys) {
+                k.type = r.u32();
+                k.instance = r.u32();
+                k.instanceHigh = r.u32();
+            }
         }
-        // An object takes at least its GUID in the list and again before its parts.
+        // An object takes at least its GUID and its value before its parts.
         record.objects.resize(r.u32Count(8));
-        for (Object& o : record.objects) {
-            o.guid = r.u32();
+        if (version >= 3) {
+            for (Object& o : record.objects) {
+                o.guid = r.u32();
+            }
         }
         for (Object& o : record.objects) {
-            if (r.u32() != o.guid) {
+            const std::uint32_t guid = r.u32();
+            if (version >= 3 && guid != o.guid) {
                 return std::nullopt;
             }
+            o.guid = guid;
             o.value = r.u32();
             // A part starts with four zero floats, the scene state with its class tag.
             while (r.remaining() >= 4 && BinaryReader(data.subspan(r.position())).u32() == 0) {
                 Part& part = o.parts.emplace_back();
                 std::size_t consumed = 0;
-                part.state = xobj::parseArchived(data.subspan(r.position()), xobj::RecordKind::Object, consumed);
+                part.state = xobj::parseArchived(data.subspan(r.position()), objectVersion, xobj::RecordKind::Object, consumed);
                 r.bytes(consumed);
+                if (objectVersion != xobj::kWrittenVersion) {
+                    auto moved = xobj::upgraded(std::move(part.state));
+                    if (!moved) {
+                        return std::nullopt;
+                    }
+                    part.state = std::move(*moved);
+                }
+                if (version < 4) {
+                    continue;
+                }
                 if (r.u32() != kValuesVersion) {
                     return std::nullopt;
                 }
@@ -144,7 +164,12 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
             o.scene = std::move(*scene);
             r.bytes(consumed);
         }
-        if (r.remaining() != 0 || writeRecord(record) != std::vector<std::uint8_t>(data.begin(), data.end())) {
+        if (r.remaining() != 0) {
+            return std::nullopt;
+        }
+        // A record of the versions the game writes must write back as it was read.
+        if (version == kWrittenVersion && objectVersion == xobj::kWrittenVersion &&
+            writeRecord(record) != std::vector<std::uint8_t>(data.begin(), data.end())) {
             return std::nullopt;
         }
         return record;

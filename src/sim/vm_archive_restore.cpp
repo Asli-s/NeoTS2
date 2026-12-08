@@ -37,8 +37,9 @@ std::vector<SimObject*> makeArchived(World& world, CodeSource& code, const Objec
 
 } // namespace
 
-// Restores the objects of the neighborhood's object archive `archive`, as the game does when a token
-// that names an archive is made into an object again. Each archived object is made from its type
+// Restores the objects of the object archive `archive`, as the game does when a token that names an
+// archive is made into an object again. An archive put away this session and not saved yet gives
+// back its own objects. Otherwise each archived object is made from its type
 // (a multi-tile one with all its parts, its saved parts loaded into them in order) and given its
 // saved state. Ids it saved are then mapped to the new ones: its own id and lead, its container
 // (object data 0x02, 0x5A and 0x5F) and what its slots hold, an id not in the archive becoming 0.
@@ -46,7 +47,31 @@ std::vector<SimObject*> makeArchived(World& world, CodeSource& code, const Objec
 // (OBJf entry 2) with `params`. The first object, outside any container, faces direction 2 last.
 // Returns its id, 0 when the archive is missing or its first object can't be made.
 std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const std::int16_t> params) {
-    const auto bytes = archiveId >= 1 ? world().archive(archiveId) : std::nullopt;
+    // The Load functions' second and third values are the inventory's kind and owner. A neighbor's
+    // own inventory (kind 3) keeps its archives in the Sim's character file.
+    constexpr std::int16_t kNeighborInventory = 3;
+    const std::int16_t owner = params.size() > 2 && params[1] == kNeighborInventory ? params[2] : 0;
+    // It stays waiting until the inventory's commit, which hides its objects again when they weren't
+    // put down.
+    if (const World::PendingArchive* pending = world().findPendingArchive(archiveId, owner)) {
+        std::vector<std::vector<SimObject*>> kept;
+        std::map<std::int16_t, std::int16_t> sameIds;
+        for (const World::PendingObject& object : pending->objects) {
+            std::vector<SimObject*> parts;
+            for (const std::int16_t id : object.parts) {
+                if (SimObject* part = world().findIncludingRemoved(id)) {
+                    world().restoreKept(*part);
+                    parts.push_back(part);
+                    sameIds[id] = id;
+                }
+            }
+            if (!parts.empty()) {
+                kept.push_back(std::move(parts));
+            }
+        }
+        return kept.empty() ? 0 : settleRestored(kept, sameIds, params);
+    }
+    const auto bytes = archiveId >= 1 ? world().archive(archiveId, owner) : std::nullopt;
     const auto record = bytes ? archive::readRecord(*bytes) : std::nullopt;
     if (!record || record->objects.empty()) {
         return 0;
@@ -73,6 +98,13 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
         }
         objects.push_back(std::move(parts));
     }
+    return settleRestored(objects, newIds, params);
+}
+
+// Maps the restored objects' saved ids through `newIds` and settles them, as restoreArchive
+// describes. Returns the first object's id.
+std::int16_t Execution::settleRestored(const std::vector<std::vector<SimObject*>>& objects, const std::map<std::int16_t, std::int16_t>& newIds,
+                                       std::span<const std::int16_t> params) {
     const auto remapped = [&](std::int16_t saved) {
         const auto it = newIds.find(saved);
         return it != newIds.end() ? it->second : std::int16_t{0};

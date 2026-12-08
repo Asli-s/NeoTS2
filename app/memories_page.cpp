@@ -1,12 +1,37 @@
 #include "memories_page.hpp"
 
 #include "content/ui_meters.hpp"
+#include "platform/platform.hpp"
+#include "ui/edge_upscale.hpp"
 
 #include <algorithm>
 
 namespace app {
 
 namespace {
+
+// The popup portrait window's own picture, the rounded shape the portrait is cut to as the
+// relationship cards' portraits are. Empty when the script has none.
+ts2::tga::Pixels popupPortraitShape(ts2::ui::Screen& s, std::uint32_t scripts, std::uint32_t popup, std::uint32_t frame, std::uint32_t portrait) {
+    const auto script = s.data().script(scripts, popup);
+    if (!script || script->empty()) {
+        return {};
+    }
+    const auto byId = [](const std::vector<ts2::ui::Window>& windows, std::uint32_t id) {
+        return std::find_if(windows.begin(), windows.end(), [&](const ts2::ui::Window& w) { return w.number("id") == id; });
+    };
+    const auto& top = script->front().children;
+    const auto f = byId(top, frame);
+    if (f == top.end()) {
+        return {};
+    }
+    const auto p = byId(f->children, portrait);
+    const auto image = p != f->children.end() ? p->list("image") : std::vector<std::int64_t>{};
+    if (image.size() < 2) {
+        return {};
+    }
+    return s.data().image(static_cast<std::uint32_t>(image[image.size() - 2]), static_cast<std::uint32_t>(image.back())).value_or(ts2::tga::Pixels{});
+}
 
 constexpr std::uint32_t kScripts = 0xA99D8A11;
 constexpr std::uint32_t kThumbnailScript = 0x4906500A;
@@ -46,9 +71,11 @@ void MemoriesPage::attach(ts2::ui::Screen& screen, int page) {
     page_ = page;
     makeThumbnails(screen.find(screen.find(page, kCollapsed), kCollapsedArea), kCollapsedRows, collapsed_);
     makeThumbnails(screen.find(screen.find(page, kExpanded), kExpandedArea), kExpandedRows, expandedThumbs_);
-    // The scroll bar shows where the page is among several. Paging is by the buttons for now.
-    for (const std::uint32_t bar : kScrollBars) {
-        screen.setVisible(screen.find(page, bar), false);
+    // The scroll bars lie flat and use the script's pictures. Each shows only while there is more
+    // than one page, one step a page.
+    constexpr std::uint32_t kBarImages = 0x499DB772, kBarTrack = 0xAB201675, kBarThumb = 0xAB201670;
+    for (std::size_t h = 0; h < 2; ++h) {
+        bars_[h].attach(screen, screen.find(screen.find(page, h == 0 ? kCollapsed : kExpanded), kScrollBars[h]), kBarImages, kBarTrack, kBarThumb, true);
     }
     layout();
 }
@@ -177,7 +204,37 @@ void MemoriesPage::layout() {
     const std::size_t at = expanded_ ? 1 : 0;
     s.setVisible(s.find(half, kPrevious[at]), pageNumber_ != 0);
     s.setVisible(s.find(half, kNext[at]), first + pageSize < memories_.size());
+    const int pages = memories_.size() < pageSize ? 0 : static_cast<int>((memories_.size() + pageSize - 1) / pageSize);
+    bars_[at].set(s, pages, 1, pageNumber_);
     showPopup();
+}
+
+void MemoriesPage::mouseButton(int x, int y, bool down) {
+    if (screen_ == nullptr) {
+        return;
+    }
+    auto& bar = bars_[expanded_ ? 1 : 0];
+    if (down) {
+        bar.mouseDown(*screen_, x, y, ts2::platform::ticksNs() / 1'000'000);
+    } else {
+        bar.mouseUp(*screen_, x, y);
+    }
+    followBar();
+}
+
+void MemoriesPage::tickPopup() {
+    popupFade_.tick();
+    if (screen_ != nullptr && bars_[expanded_ ? 1 : 0].tick(*screen_, ts2::platform::ticksNs() / 1'000'000)) {
+        followBar();
+    }
+}
+
+void MemoriesPage::followBar() {
+    const int value = bars_[expanded_ ? 1 : 0].value();
+    if (value != pageNumber_) {
+        pageNumber_ = value;
+        layout();
+    }
 }
 
 std::array<int, 2> MemoriesPage::placeInPage(int window) const {
@@ -190,7 +247,12 @@ std::array<int, 2> MemoriesPage::placeInPage(int window) const {
 }
 
 void MemoriesPage::mouseAt(int x, int y) {
-    if (screen_ == nullptr || popup_ < 0 || !screen_->visible(popup_)) {
+    if (screen_ == nullptr) {
+        return;
+    }
+    bars_[expanded_ ? 1 : 0].mouseMove(*screen_, x, y);
+    followBar();
+    if (!popupFade_.shown()) {
         return;
     }
     // The popup's hover area is the block of the open half's thumbnails (322 x 52 collapsed).
@@ -202,7 +264,7 @@ void MemoriesPage::mouseAt(int x, int y) {
     const int right = last[0] + screen_->width(thumbs.back().window), bottom = last[1] + screen_->height(thumbs.back().window);
     if (x < first[0] || y < first[1] || x >= right || y >= bottom) {
         popupOpen_ = false;
-        screen_->setVisible(popup_, false);
+        popupFade_.show(false);
     }
 }
 
@@ -218,7 +280,7 @@ std::array<int, 2> MemoriesPage::screenPlace(int window) const {
 void MemoriesPage::showPopup() {
     auto& s = *screen_;
     if (!selected_ || !popupOpen_ || *selected_ >= memories_.size()) {
-        s.setVisible(popup_, false);
+        popupFade_.show(false);
         return;
     }
     if (popup_ < 0) {
@@ -227,6 +289,8 @@ void MemoriesPage::showPopup() {
             return;
         }
         s.setWrapped(s.find(popup_, kPopupDescription), true);
+        popupFade_.attach(s, popup_);
+        portraitShape_ = popupPortraitShape(s, kScripts, kPopupScript, kPopupPortraitFrame, kPopupPortrait);
     }
     const Memory& m = memories_[*selected_];
     auto part = [&](std::uint32_t id) { return s.find(popup_, id); };
@@ -247,7 +311,7 @@ void MemoriesPage::showPopup() {
     const int portrait = part(kPopupPortrait);
     s.setVisible(portrait, m.subjectPicture != nullptr);
     if (m.subjectPicture) {
-        s.setImage(portrait, *m.subjectPicture);
+        s.setImage(portrait, portraitShape_.width > 0 ? ts2::ui::cutToShape(*m.subjectPicture, portraitShape_, s.uiSize()) : *m.subjectPicture);
     }
     const int description = part(kPopupDescription);
     s.move(description, s.x(description), bottom);
@@ -268,7 +332,7 @@ void MemoriesPage::showPopup() {
     const int pointer = part(kPopupPointer);
     s.move(pointer, (width - barWidth) / 2, height - kPointerGap);
     s.resize(pointer, barWidth, s.height(pointer));
-    s.setVisible(popup_, true);
+    popupFade_.show(true);
 }
 
 } // namespace app

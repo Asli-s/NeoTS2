@@ -43,8 +43,21 @@ LineMetrics typeOneLine(int ascender, int descender, int unitsPerEm, int size) {
     ascender = std::clamp(ascender, -32767, 32767);
     descender = std::clamp(descender, -32767, 32767);
     unitsPerEm = std::clamp(unitsPerEm, 1, 32767);
+    LineMetrics out = trueTypeLine(ascender, descender, std::clamp(unitsPerEm - (ascender - descender), 0, 32767), unitsPerEm, size);
+    // Type 1 lines are one pixel taller than measured, and one more past 28.
+    ++out.height;
+    if (out.height > 28) {
+        ++out.height;
+    }
+    return out;
+}
+
+LineMetrics trueTypeLine(int ascender, int descender, int lineGap, int unitsPerEm, int size) {
+    ascender = std::clamp(ascender, -32767, 32767);
+    descender = std::clamp(descender, -32767, 32767);
+    lineGap = std::clamp(lineGap, -32767, 32767);
+    unitsPerEm = std::clamp(unitsPerEm, 1, 32767);
     size = std::clamp(size, 1, 2048);
-    const std::int32_t lineGap = std::clamp(unitsPerEm - (ascender - descender), 0, 32767);
     constexpr std::int32_t kOne = 65536;
     const std::int32_t scale = fixedDiv(size * kOne, unitsPerEm * kOne);
     const std::int64_t above = fixedMul(ascender * kOne, scale);
@@ -54,11 +67,6 @@ LineMetrics typeOneLine(int ascender, int descender, int unitsPerEm, int size) {
     LineMetrics out;
     out.ascent = static_cast<int>(std::clamp<std::int64_t>((gap + above) / kOne, -4096, 4096));
     out.height = static_cast<int>(std::clamp<std::int64_t>((gap - below + above) / kOne, 1, 4096));
-    // Type 1 lines are one pixel taller than measured, and one more past 28.
-    ++out.height;
-    if (out.height > 28) {
-        ++out.height;
-    }
     return out;
 }
 

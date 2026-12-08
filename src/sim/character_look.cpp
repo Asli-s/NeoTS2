@@ -101,39 +101,6 @@ bool isListProperty(const std::string& name) {
            std::isdigit(static_cast<unsigned char>(name[2]));
 }
 
-// Takes the resources `drop` names out of a package image, the compression directory keeping its
-// place among the entries and the data that stay.
-template <typename Drop>
-void removeResources(dbpf::PackageImage& package, const Drop& drop) {
-    std::vector<std::size_t> renumber(package.resources.size());
-    std::vector<dbpf::StoredResource> remaining;
-    std::size_t indexPosition = package.directoryIndexPosition;
-    for (std::size_t i = 0; i < package.resources.size(); ++i) {
-        const bool dropped = drop(package.resources[i].key);
-        renumber[i] = dropped ? SIZE_MAX : remaining.size();
-        if (!dropped) {
-            remaining.push_back(std::move(package.resources[i]));
-        } else if (i < package.directoryIndexPosition) {
-            --indexPosition;
-        }
-    }
-    package.resources = std::move(remaining);
-    package.directoryIndexPosition = indexPosition;
-    std::vector<std::size_t> order;
-    std::size_t dataPosition = package.directoryDataPosition;
-    for (std::size_t at = 0; at < package.dataOrder.size(); ++at) {
-        const std::size_t i = package.dataOrder[at];
-        if (i < renumber.size() && renumber[i] != SIZE_MAX) {
-            order.push_back(renumber[i]);
-        } else if (at < package.directoryDataPosition) {
-            --dataPosition;
-        }
-    }
-    package.dataOrder = std::move(order);
-    package.directoryDataPosition = dataPosition;
-    std::erase_if(package.directoryOrder, drop);
-}
-
 // std::find over 16-byte keys stops newer Visual Studio libraries from compiling, so keys are
 // compared one by one.
 std::vector<dbpf::ResourceKey>::iterator findKey(std::vector<dbpf::ResourceKey>& keys, const dbpf::ResourceKey& key) {
@@ -263,7 +230,7 @@ std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> charac
     const auto stale = [&](const dbpf::ResourceKey& key) {
         return age != 0 && key.type == kPortraitType && key.group == kOwnGroup && key.instanceHigh == 0 && (key.instance == age || key.instance == age << 8);
     };
-    removeResources(package, stale);
+    dbpf::removeResources(package, stale);
     return dbpf::writeImage(package);
 }
 
@@ -439,7 +406,7 @@ std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFil
     }
     keep.erase(oldMaterialKey);
     keep.insert(materialKey);
-    removeResources(package, [&](const dbpf::ResourceKey& key) {
+    dbpf::removeResources(package, [&](const dbpf::ResourceKey& key) {
         return std::find(kRebuiltTypes.begin(), kRebuiltTypes.end(), key.type) != kRebuiltTypes.end() && !keep.contains(key);
     });
     return dbpf::writeImage(package);

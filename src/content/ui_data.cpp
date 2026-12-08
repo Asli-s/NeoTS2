@@ -7,6 +7,7 @@
 #include "formats/image.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
+#include "paths/languages.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -17,6 +18,8 @@ namespace ts2::content {
 namespace {
 
 namespace fs = std::filesystem;
+
+constexpr std::uint8_t kUsEnglish = 1;
 
 std::string lower(std::string s) {
     for (char& c : s) {
@@ -40,48 +43,10 @@ std::optional<fs::path> resFolder(const fs::path& objects) {
     return std::nullopt;
 }
 
-// Most strings are UTF-8, but some keep a Windows-1252 byte (0x99 for the trademark sign).
-std::string asUtf8(const std::string& s) {
-    bool valid = true;
-    for (std::size_t i = 0; i < s.size() && valid;) {
-        const auto c = static_cast<unsigned char>(s[i]);
-        const std::size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
-        if (n == 0 || i + n > s.size()) {
-            valid = false;
-            break;
-        }
-        for (std::size_t k = 1; k < n; ++k) {
-            valid = valid && (static_cast<unsigned char>(s[i + k]) & 0xC0) == 0x80;
-        }
-        i += n;
-    }
-    if (valid) {
-        return s;
-    }
-    static constexpr char32_t k1252[32] = {0x20AC, 0x81, 0x201A, 0x192, 0x201E, 0x2026, 0x2020, 0x2021, 0x2C6, 0x2030, 0x160,
-                                           0x2039, 0x152, 0x8D, 0x17D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
-                                           0x2013, 0x2014, 0x2DC, 0x2122, 0x161, 0x203A, 0x153, 0x9D, 0x17E, 0x178};
-    std::string out;
-    for (const char ch : s) {
-        const auto c = static_cast<unsigned char>(ch);
-        const char32_t cp = c >= 0x80 && c < 0xA0 ? k1252[c - 0x80] : c;
-        if (cp < 0x80) {
-            out += static_cast<char>(cp);
-        } else if (cp < 0x800) {
-            out += static_cast<char>(0xC0 | (cp >> 6));
-            out += static_cast<char>(0x80 | (cp & 0x3F));
-        } else {
-            out += static_cast<char>(0xE0 | (cp >> 12));
-            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-            out += static_cast<char>(0x80 | (cp & 0x3F));
-        }
-    }
-    return out;
-}
-
 } // namespace
 
-UiData::UiData(const fs::path& install) {
+std::vector<UiPackage> uiPackages(const fs::path& install) {
+    std::vector<UiPackage> out;
     std::set<fs::path> seen;
     for (const auto& product : findProducts(install)) {
         for (const auto& objects : product.objectPackages) {
@@ -91,7 +56,7 @@ UiData::UiData(const fs::path& install) {
             }
             const fs::path ui = *res / "UI" / "ui.package";
             if (fs::exists(ui)) {
-                index_.addPackage(ui);
+                out.push_back({ui, std::nullopt});
             }
             // A stuff pack keeps some text tables in StuffPack/Text, such as Kitchen & Bath's Build
             // table 310. Which copy the game reads where both folders hold a table is not known yet,
@@ -108,7 +73,29 @@ UiData::UiData(const fs::path& install) {
                 }
                 std::sort(packages.begin(), packages.end());
                 for (const auto& p : packages) {
-                    index_.addPackage(p, hash::groupId(utf8(p.stem())));
+                    out.push_back({p, hash::groupId(utf8(p.stem()))});
+                }
+            }
+        }
+    }
+    return out;
+}
+
+UiData::UiData(const fs::path& install) {
+    for (const auto& p : uiPackages(install)) {
+        index_.addPackage(p.path, p.localGroup);
+    }
+    // Each product's pictures with text in them, in the game's language, win over the shared ones
+    // of every product. Products without that language's folder add nothing.
+    std::set<fs::path> seen;
+    const std::string_view language = paths::languageName(str::textLanguage());
+    for (const auto& product : findProducts(install)) {
+        for (const auto& objects : product.objectPackages) {
+            const auto res = resFolder(objects);
+            if (!language.empty() && res && seen.insert(*res).second) {
+                const fs::path ui = *res / "Locale" / std::string(language) / "UI" / "ui.package";
+                if (fs::exists(ui)) {
+                    index_.addPackage(ui);
                 }
             }
         }
@@ -133,6 +120,11 @@ std::optional<tga::Pixels> UiData::image(std::uint32_t group, std::uint32_t inst
     return image::decode(index_.read(*r));
 }
 
+std::vector<std::uint8_t> UiData::bytes(std::uint32_t type, std::uint32_t group, std::uint32_t instance) {
+    const auto* r = index_.find({type, group, instance, 0});
+    return r ? index_.read(*r) : std::vector<std::uint8_t>{};
+}
+
 std::vector<std::string> UiData::texts(std::uint32_t group, std::uint32_t instance, std::uint8_t language) {
     const auto* r = index_.find({types::kStringTable, group, instance, 0});
     if (!r) {
@@ -143,13 +135,9 @@ std::vector<std::string> UiData::texts(std::uint32_t group, std::uint32_t instan
     if (known == tables_.end()) {
         known = tables_.emplace(key, str::parse(index_.read(*r))).first;
     }
-    const auto& table = known->second;
-    const bool has = std::any_of(table.entries.begin(), table.entries.end(), [&](const str::Entry& e) { return e.language == language; });
     std::vector<std::string> out;
-    for (const auto& e : table.entries) {
-        if (e.language == (has ? language : 1)) {
-            out.push_back(asUtf8(e.value));
-        }
+    for (const str::Entry* e : known->second.inLanguage(language)) {
+        out.push_back(str::asUtf8(e->value));
     }
     return out;
 }
@@ -190,18 +178,23 @@ std::string UiData::text(std::uint32_t group, std::uint32_t value, std::uint8_t 
     if (known == tables_.end()) {
         known = tables_.emplace(key, str::parse(index_.read(*r))).first;
     }
-    const auto& table = known->second;
-    // The table's own language when it has any, US English otherwise. Found in place, as captions are
-    // asked for every frame.
-    const bool has = std::any_of(table.entries.begin(), table.entries.end(), [&](const str::Entry& e) { return e.language == language; });
-    const std::uint8_t used = has ? language : 1;
-    std::uint32_t seen = 0;
-    for (const auto& e : table.entries) {
-        if (e.language == used && ++seen == n) {
-            return asUtf8(e.value);
+    // Found in place, as captions are asked for every frame.
+    const auto nth = [&](std::uint8_t wanted) -> const str::Entry* {
+        std::uint32_t seen = 0;
+        for (const auto& e : known->second.entries) {
+            if (e.language == wanted && ++seen == n) {
+                return &e;
+            }
+        }
+        return nullptr;
+    };
+    const str::Entry* own = nth(language);
+    if (own == nullptr || (own->value.empty() && language != kUsEnglish)) {
+        if (const str::Entry* english = nth(kUsEnglish)) {
+            return str::asUtf8(english->value);
         }
     }
-    return {};
+    return own == nullptr ? std::string{} : str::asUtf8(own->value);
 }
 
 } // namespace ts2::content

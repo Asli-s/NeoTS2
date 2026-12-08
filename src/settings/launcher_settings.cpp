@@ -31,6 +31,14 @@ std::optional<fs::path> pathFrom(std::string_view text) {
     return path;
 }
 
+// The game's language names are short and spelled in plain letters and spaces.
+bool isLanguageName(std::string_view text) {
+    constexpr std::size_t kMaxName = 64;
+    return !text.empty() && text.size() <= kMaxName && std::all_of(text.begin(), text.end(), [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == ' ';
+    });
+}
+
 void addOnce(std::vector<fs::path>& list, const fs::path& path) {
     if (list.size() < kMaxAdded && std::find(list.begin(), list.end(), path) == list.end()) {
         list.push_back(path);
@@ -99,6 +107,13 @@ std::optional<LauncherSettings> parseLauncherSettings(std::string_view text) {
             settings.noGameTips = line.substr(equals + 1) == "on";
             continue;
         }
+        if (key == "language") {
+            const std::string_view value = line.substr(equals + 1);
+            if (isLanguageName(value)) {
+                settings.language = value;
+            }
+            continue;
+        }
         const auto path = pathFrom(line.substr(equals + 1));
         if (!path) {
             continue;
@@ -159,6 +174,9 @@ std::string formatLauncherSettings(const LauncherSettings& settings) {
     }
     if (settings.noGameTips) {
         out += "no-game-tips=on\n";
+    }
+    if (isLanguageName(settings.language)) {
+        out.append("language=").append(settings.language).append("\n");
     }
     for (std::size_t i = 0; i < settings.addedInstalls.size() && i < kMaxAdded; ++i) {
         line("added-install", settings.addedInstalls[i]);

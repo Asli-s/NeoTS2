@@ -4,6 +4,7 @@
 #include "content/ui_text.hpp"
 #include "dialog_fills.hpp"
 #include "names.hpp"
+#include "ui/edge_upscale.hpp"
 
 #include <algorithm>
 #include <array>
@@ -184,7 +185,7 @@ void PhoneBookDialog::showPicture(ts2::ui::Screen& screen, std::size_t entry) {
     }
     screen.setVisible(portrait, e.picture != nullptr);
     if (e.picture != nullptr) {
-        screen.setImage(portrait, shape_.width > 0 ? ts2::content::masked(ts2::content::scaled(*e.picture, shape_.width, shape_.height), shape_)
+        screen.setImage(portrait, shape_.width > 0 ? ts2::ui::cutToShape(*e.picture, shape_, screen.uiSize())
                                                    : *e.picture);
     }
 }
@@ -285,7 +286,7 @@ void PhoneBookDialog::showPicked(ts2::ui::Screen& screen) {
     screen.setVisible(portrait, e.picture != nullptr);
     if (e.picture != nullptr) {
         const ts2::tga::Pixels shape = screen.data().image(kImages, kPickedShape).value_or(ts2::tga::Pixels{});
-        screen.setImage(portrait, shape.width > 0 ? ts2::content::masked(ts2::content::scaled(*e.picture, shape.width, shape.height), shape) : *e.picture);
+        screen.setImage(portrait, shape.width > 0 ? ts2::ui::cutToShape(*e.picture, shape, screen.uiSize()) : *e.picture);
     }
 }
 

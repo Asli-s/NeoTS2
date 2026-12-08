@@ -4,6 +4,8 @@
 #include "../app/click_gate.hpp"
 #include "../app/placement_errors.hpp"
 
+#include "content/college_marks.hpp"
+#include "ui/accelerators.hpp"
 #include "ui/animated_bitmap.hpp"
 #include "ui/drag_arrow.hpp"
 #include "ui/scroll_bar.hpp"
@@ -538,6 +540,19 @@ void typeOneLinesAsTheGameMeasures() {
     CHECK(broken.height >= 1 && broken.height <= 4098 && broken.ascent >= -4096 && broken.ascent <= 4096);
 }
 
+// A TrueType font is measured from its horizontal header, with no extra pixel: the Thai font
+// Phantok (ascender 3539, descender -1577, no line gap, 4096 units per em).
+void trueTypeLinesAsTheGameMeasures() {
+    const auto name = ts2::ui::trueTypeLine(3539, -1577, 0, 4096, 48);
+    CHECK(name.ascent == 41 && name.height == 59);
+    const auto body = ts2::ui::trueTypeLine(3539, -1577, 0, 4096, 14);
+    CHECK(body.ascent == 12 && body.height == 17);
+    // A line gap goes above the ascender. Each step rounds down, so 18 pixels come out as 17.
+    CHECK(ts2::ui::trueTypeLine(800, -200, 1000, 1000, 10).ascent == 17);
+    const auto broken = ts2::ui::trueTypeLine(-40000, 40000, 40000, -5, 100000);
+    CHECK(broken.height >= 1 && broken.height <= 4096 && broken.ascent >= -4096 && broken.ascent <= 4096);
+}
+
 } // namespace
 
 // The drag arrow keeps its picture unturned, and a quarter turn moves column 5, row 2 to column 2,
@@ -614,9 +629,77 @@ void scrollBarStepsAsTheGame() {
     CHECK(bar.lastPosition() == 0 && bar.position() == 0 && bar.thumbTop() == 16 && !bar.press(5, 4000));
 }
 
+// The live panel's college marks: the GPA from the grade and its range, letter grades, honors and
+// the class performance meter's gates, with MajorGlobals' and the Art major's shipped values.
+void collegeMarksAreReadAsTheGame() {
+    using namespace ts2::content;
+    const GpaRange range = gpaRange("0,4");
+    CHECK(range.min == 0 && range.max == 4 && range.pass == -1);
+    CHECK(gpaRange("1,3,2").pass == 2);
+    // The passing point lies outside "0,4", so the GPA runs straight from 0 to 4.0 over 0..1000.
+    CHECK(!gpaTenths(0, false, 424, range));
+    CHECK(gpaTenths(0, true, 424, range) == 0);
+    CHECK(gpaTenths(24, false, 424, range) == 0 && gpaTenths(25, false, 424, range) == 1);
+    CHECK(gpaTenths(424, false, 424, range) == 16 && gpaTenths(1000, false, 424, range) == 40 && gpaTenths(2000, false, 424, range) == 40);
+    // With a passing point inside the range, each side of the passing grade runs to it.
+    CHECK(gpaTenths(424, false, 424, gpaRange("0,4,2")) == 20 && gpaTenths(212, false, 424, gpaRange("0,4,2")) == 10);
+    const std::int16_t letters[] = {1000, 975, 925, 825, 750, 675, 575, 500, 425, 325, 250, 175};
+    CHECK(letterGrade(1000, letters) == 13 && letterGradeText(13) == 6);
+    CHECK(letterGrade(424, letters) == 4 && letterGradeText(4) == 0x0F);
+    CHECK(letterGrade(174, letters) == 0 && letterGradeText(0) == 0x12);
+    const std::int16_t honorValues[] = {925, 975, 1000, 1000};
+    CHECK(honors(924, honorValues) == 0 && honors(925, honorValues) == 1 && honors(980, honorValues) == 2 && honors(1000, honorValues) == 3);
+    CHECK(gatesOpened(0) == 1 && gatesOpened(0x0800) == 2 && gatesOpened(0x0100) == 9 && gatesOpened(0x0F00) == 16);
+    const int early[] = {250, 500, 750, 1000, 0, 0, 0, 0, 0}, late[] = {300, 650, 1000, 0, 0, 0, 0, 0, 0}, none[] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(gateCount(early) == 4 && gateCount(late) == 3 && gateCount(none) == 0);
+    const CollegeTimerText exam = collegeTimerText(0, false), hour = collegeTimerText(1, true), hours = collegeTimerText(5, false);
+    CHECK(exam.entry == 0x1E && !exam.withHours && hour.entry == 0x12 && hour.withHours && hours.entry == 0x0F);
+    // A 3 x 3 picture stretched to 5 x 5 keeps its corners and repeats its middle.
+    ts2::tga::Pixels small{3, 3, std::vector<std::uint8_t>(36, 0)};
+    for (std::uint8_t i = 0; i < 9; ++i) {
+        small.rgba[i * 4u] = i;
+    }
+    const auto big = thirdsStretched(small, 5, 5);
+    CHECK(big.width == 5 && big.rgba[0] == 0 && big.rgba[4 * 4] == 2 && big.rgba[(2 * 5 + 2) * 4] == 4 && big.rgba[(4 * 5 + 4) * 4] == 8);
+}
+
+// Lines from the game's key tables read as the game reads them: Escape is Cancel, a key bound with
+// Shift needs Shift, "all ... up" binds the release with any modifiers, a key named "=" is read
+// before the second "=", and a commented-out binding is left out.
+void keyTablesAreReadAsTheGame() {
+    using ts2::ui::Accelerators;
+    using ts2::ui::virtualKeyOf;
+    const auto keys = Accelerators::parse(";; Accelerator Key defintions for most game modes\r\n"
+                                          "Escape                 = 0x8ca297e2 \"Cancel\"\r\n"
+                                          "Control Z              = 0x0ca297f4 \"Undo\"\r\n"
+                                          "=                      = 0x6d41f7ab   \"Start Zoom in\"\r\n"
+                                          "Shift =                = 0x6d41f7ab   \"Start Zoom in\"\r\n"
+                                          "all = up               = 0xed409660   \"Stop Zoom in\"\r\n"
+                                          "PageDown               = 0x6ca29b91 -1 \"Previous Floor\"\r\n"
+                                          ";;F9                   = 0x3099b5f2 5 \"Build Business\"\r\n"
+                                          "F1                     = 0x6d1abe6f 1 \"Show Families Panel\"\r\n"
+                                          "Escape                 = 0x11111111 \"Second binding\"\r\n");
+    const auto cancel = keys.find(0x1B, false, false, false);
+    CHECK(cancel && cancel->command == 0x8CA297E2);  // the first binding of a key wins
+    CHECK(!keys.find(0x1B, true, false, false));
+    CHECK(keys.find('Z', false, true, false) && !keys.find('Z', false, false, false));
+    CHECK(keys.find(0xBB, false, false, false) && keys.find(0xBB, true, false, false));
+    const auto stop = keys.find(0xBB, true, true, true, true);
+    CHECK(stop && stop->command == 0xED409660);
+    const auto floor = keys.find(0x22, false, false, false);
+    CHECK(floor && floor->param == -1);
+    const auto families = keys.find(0x70, false, false, false);
+    CHECK(families && families->param == 1);
+    CHECK(!keys.find(0x78, false, false, false));
+    CHECK(virtualKeyOf("PageUp") == 0x21u && virtualKeyOf("NumPad+") == 0x6Bu && virtualKeyOf("NumPad0") == 0x60u);
+    CHECK(virtualKeyOf("F10") == 0x79u && virtualKeyOf("a") == static_cast<std::uint32_t>('A') && virtualKeyOf("`") == 0xC0u);
+    CHECK(virtualKeyOf("Return") == 0x0Du && virtualKeyOf("Delete") == 0x2Eu && !virtualKeyOf("nonsense"));
+}
+
 std::vector<Test> uiAndDiagTests() {
     return {
         {"the drag arrow turns about its middle", dragArrowTurnsAboutItsMiddle},
+        {"college marks are read as the game", collegeMarksAreReadAsTheGame},
         {"animated bitmaps play as the game's", animatedBitmapsPlayAsTheGame},
         {"the scroll bar steps as the game's", scrollBarStepsAsTheGame},
         {"pie items go round the centre", pieItemsGoRoundTheCentre},
@@ -624,10 +707,12 @@ std::vector<Test> uiAndDiagTests() {
         {"clicks are dropped while loading", clicksAreDroppedWhileLoading},
         {"pie pages hold eleven and More", piePagesHoldElevenAndMore},
         {"tips are placed as the game", tipsArePlacedAsTheGame},
+        {"key tables are read as the game", keyTablesAreReadAsTheGame},
         {"world tips are laid out as the game", worldTipsAreLaidOutAsTheGame},
         {"placement errors read as the game", placementErrorsReadAsTheGame},
         {"tip texts split as the game", tipTextsSplitAsTheGame},
         {"type 1 lines as the game measures", typeOneLinesAsTheGameMeasures},
+        {"truetype lines as the game measures", trueTypeLinesAsTheGameMeasures},
         {"ui scripts parse", uiScriptsParse},
         {"log keeps its lines and files", logKeepsItsLinesAndFiles},
         {"crash reports say what happened", crashReportsSayWhatHappened},

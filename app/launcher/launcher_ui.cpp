@@ -2,6 +2,7 @@
 
 #include "launcher/game_start.hpp"
 #include "launcher/running_games.hpp"
+#include "paths/languages.hpp"
 #include "paths/names.hpp"
 #include "paths/new_save_folder.hpp"
 #include "paths/save_folders.hpp"
@@ -145,6 +146,7 @@ settings::LauncherSettings chosenSettings(const LauncherState& state) {
     out.softSkinLight = state.softSkinLight;
     out.smoothSims = state.smoothSims;
     out.noGameTips = state.noGameTips;
+    out.language = state.language;
     return out;
 }
 
@@ -520,6 +522,12 @@ void drawSaveFolders(LauncherState& state, SDL_Window* window, const LauncherFon
     drawNewSaveFolder(state);
 }
 
+// The language picked, or the game's own until one is.
+std::uint8_t chosenLanguage(const LauncherState& state) {
+    const std::uint8_t picked = paths::languageNamed(state.language);
+    return picked != 0 ? picked : state.gameLanguage;
+}
+
 // True when a game and one of its save folders are chosen.
 bool chosen(const LauncherState& state) {
     return state.install >= 0 && static_cast<std::size_t>(state.install) < state.installs.size() && state.saveFolder >= 0 &&
@@ -542,7 +550,7 @@ void startPlaying(LauncherState& state, bool addNeighborhoods) {
         return;
     }
     state.game = startGame(install.root, folder, addNeighborhoods, builtRenderer(state.renderer), state.smoothFollow, state.smoothLotSkirts,
-                           state.softSkinLight, state.smoothSims, state.noGameTips, state.message);
+                           state.softSkinLight, state.smoothSims, state.noGameTips, chosenLanguage(state), state.message);
     state.folderNotes.clear();
 }
 
@@ -716,6 +724,10 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     state.softSkinLight = remembered.softSkinLight;
     state.smoothSims = remembered.smoothSims;
     state.noGameTips = remembered.noGameTips;
+    state.language = remembered.language;
+    if (const auto recorded = paths::recordedLanguage()) {
+        state.gameLanguage = std::max<std::uint8_t>(paths::languageFromRecord(*recorded), 1);
+    }
     state.remembered = chosenSettings(state);
 }
 
@@ -765,6 +777,46 @@ void drawRenderer(LauncherState& state, const LauncherFonts& fonts) {
         }
         ImGui::EndCombo();
     }
+}
+
+// The language the game's text is shown in: the game's own, one the install is translated into, or
+// one the save folder has a fan translation for.
+void drawLanguage(LauncherState& state, const LauncherFonts& fonts) {
+    heading(fonts, "Language");
+    if (state.install >= 0 && static_cast<std::size_t>(state.install) < state.installs.size()) {
+        const paths::GameInstall& install = state.installs[static_cast<std::size_t>(state.install)];
+        const fs::path folder = state.saveFolder >= 0 && static_cast<std::size_t>(state.saveFolder) < install.saveFolders.size()
+                                    ? install.saveFolders[static_cast<std::size_t>(state.saveFolder)]
+                                    : fs::path();
+        if (state.languagesOf != install.root || state.translationsOf != folder) {
+            state.languagesOf = install.root;
+            state.translationsOf = folder;
+            state.languages = paths::installLanguages(install.root);
+            if (!folder.empty()) {
+                for (const std::uint8_t language : paths::translationLanguages(folder)) {
+                    if (std::find(state.languages.begin(), state.languages.end(), language) == state.languages.end()) {
+                        state.languages.push_back(language);
+                    }
+                }
+                std::sort(state.languages.begin(), state.languages.end());
+            }
+        }
+    }
+    // Until the player picks one, the game's own language is the one chosen.
+    const std::string current = state.language.empty() ? std::string(paths::languageName(chosenLanguage(state))) : state.language;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
+    if (ImGui::BeginCombo("##language", current.c_str())) {
+        for (const std::uint8_t language : state.languages) {
+            const std::string name(paths::languageName(language));
+            if (ImGui::Selectable(name.c_str(), current == name)) {
+                state.language = name;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("Try to keep the same language for a save. Changing it can leave some text in the old language.");
+    ImGui::PopStyleColor();
 }
 
 // Choices that change the game from the original, all off unless the player turns them on.
@@ -818,6 +870,8 @@ bool drawSections(LauncherState& state, SDL_Window* window, const LauncherFonts&
     };
     const auto options = [&] {
         ImGui::BeginGroup();
+        drawLanguage(state, fonts);
+        ImGui::Spacing();
         drawRenderer(state, fonts);
         ImGui::Spacing();
         drawChanges(state, fonts);

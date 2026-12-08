@@ -15,6 +15,23 @@ namespace ts2::render {
 
 constexpr std::uint32_t kVertexFloats = 17;  // position, normal, texture coordinates, alpha, light-map coordinates, color, tangent
 
+// The same vertex as the SDL GPU renderer stores it, in two streams. Every vertex has the base part
+// (32 bytes): position, normal as half floats (x, y, z, 0), texture coordinates and alpha. The extra
+// part (20 bytes) holds light-map coordinates, the color as four bytes (red, green, blue, 255) and the
+// tangent as half floats. Colors come from the mesh files' bytes, so they come back exactly. Most
+// primitives have no light map, color or tangent: they share one run of extra parts with the values
+// they would have (see gpuStreams), so theirs take no room.
+constexpr std::uint32_t kGpuVertexBytes = 32, kGpuExtraBytes = 20;
+constexpr std::uint32_t kGpuNormalOffset = 12, kGpuUvOffset = 20, kGpuAlphaOffset = 28;
+constexpr std::uint32_t kGpuLightUvOffset = 0, kGpuColorOffset = 8, kGpuTangentOffset = 12;
+// A float as a half float, rounded to the nearest (ties to even).
+std::uint16_t halfFloat(float f);
+// One vertex of kVertexFloats floats as its two parts.
+void gpuBase(const float* vertex, std::uint8_t* out);
+void gpuExtra(const float* vertex, std::uint8_t* out);
+// Whether a vertex's extra part differs from the one a vertex without a light map, color and tangent has.
+bool hasExtra(const float* vertex);
+
 // Four joints, four weights, the vertex's place in the morph data (kNoMorphVertex for none) and its
 // eye coordinates (see scene::Primitive::eyeUvs, 0 for none).
 constexpr std::uint32_t kSkinBytes = 4 + 4 * sizeof(float) + sizeof(std::uint32_t) + 2 * sizeof(float);
@@ -35,6 +52,9 @@ struct GpuPrimitive {
     unsigned count = 0;     // indices
     unsigned vertices = 0;  // vertices, which the indices count from 0
     int material = -1;
+    // Its first extra part in the set's extra stream (see gpuStreams), and whether those are its own.
+    std::uint32_t firstExtra = 0;
+    bool ownExtras = false;
     bool lightMapped = false;  // has light-map coordinates
     bool tangents = false;     // has tangents (and texture coordinates), for normal maps
     std::size_t source = 0;    // its index among the scene mesh's primitives
@@ -68,6 +88,17 @@ struct MeshData {
     std::vector<float> morphs;  // the morphing vertices' deltas (see kMorphVertexFloats)
     bool tooBig = false;  // some primitives were left out (a buffer's size is 32-bit)
 };
+
+// A set's vertices laid out for the SDL GPU renderer (see kGpuVertexBytes).
+struct GpuStreams {
+    std::vector<std::uint8_t> base, extras;
+};
+// Lays out `vertices` (MeshData::vertices) as the two streams. Each of `primitives` (all those drawn
+// from these vertices) gets its own extra parts when any of its vertices needs them, and otherwise
+// points at the shared run at the end, which is as long as the longest of them.
+GpuStreams gpuStreams(std::span<const float> vertices, std::span<GpuPrimitive* const> primitives);
+// The primitives of `meshes`, leaving out the meshes `skip` marks.
+std::vector<GpuPrimitive*> primitivesOf(std::vector<GpuMesh>& meshes, const std::vector<bool>* skip = nullptr);
 
 // The plane a primitive's triangles lie in, as GpuPrimitive::plane, its normal toward the side their
 // corners run counterclockwise seen from. None when they have no area or don't lie flat.

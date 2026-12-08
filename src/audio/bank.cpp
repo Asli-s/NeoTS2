@@ -6,6 +6,7 @@
 #include "formats/propset.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
+#include "paths/languages.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -119,6 +120,27 @@ std::vector<fs::path> soundPackageOrder(const fs::path& installRoot) {
     std::vector<std::map<std::string, fs::path>> packages;
     std::vector<fs::path> out;
     std::set<fs::path> taken;
+    // Sound in the game's language, such as songs sung in it, wins over the shared sound.
+    const std::string_view language = paths::languageName(str::textLanguage());
+    for (const auto& product : products) {
+        const fs::path data = dataFolder(product);
+        if (data.empty() || language.empty()) {
+            continue;
+        }
+        std::vector<fs::path> local;
+        std::error_code error;
+        for (const auto& item : fs::directory_iterator(data / "Res" / "Locale" / std::string(language) / "Sound", error)) {
+            if (item.is_regular_file() && lower(item.path().extension().string()) == ".package") {
+                local.push_back(item.path());
+            }
+        }
+        std::sort(local.begin(), local.end());
+        for (const auto& path : local) {
+            if (taken.insert(path).second) {
+                out.push_back(path);
+            }
+        }
+    }
     for (const auto& product : products) {
         const fs::path data = dataFolder(product);
         packages.push_back(data.empty() ? std::map<std::string, fs::path>{} : productPackages(data));

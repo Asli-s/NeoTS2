@@ -2,6 +2,7 @@
 
 #include "sim/find_location.hpp"
 #include "sim/snap.hpp"
+#include "sim/vm_execution.hpp"
 
 #include <algorithm>
 #include <array>
@@ -214,6 +215,11 @@ void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& 
             sim.personData[index] = 0;
         }
     }
+    // The reset makes an empty interaction current, so the current object (person data 0x50) is 0, and
+    // with nothing running or queued the sub-queue's person data (0x66, 0x67 and the rest) are 0 too.
+    // Kept, they would name an object that is gone, and later one that takes its id.
+    sim.personData[vm_detail::kCurrentObjectPersonData] = 0;
+    vm_detail::noteSubQueue(sim);
     restartMain(sim, type, code);
     notePausedRun(sim);
 }

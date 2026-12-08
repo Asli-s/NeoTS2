@@ -27,7 +27,7 @@ std::optional<std::string> exactUtf8(const std::filesystem::path& path) {
 
 SDL_Process* startGame(const std::filesystem::path& install, const std::filesystem::path& saveFolder, bool addNeighborhoods,
                        const std::string& renderer, bool smoothFollow, bool smoothLotSkirts, bool softSkinLight,
-                       bool smoothSims, bool noGameTips, std::string& error) {
+                       bool smoothSims, bool noGameTips, std::uint8_t language, std::string& error) {
     const char* base = SDL_GetBasePath();
     const auto baseFolder = base ? paths::pathFromUtf8(base) : std::nullopt;
     if (!baseFolder) {
@@ -75,6 +75,12 @@ SDL_Process* startGame(const std::filesystem::path& install, const std::filesyst
     }
     if (noGameTips) {
         args.push_back("--no-game-tips");
+    }
+    // Without one, the game takes its own language.
+    const std::string languageText = std::to_string(language);
+    if (language != 0) {
+        args.push_back("--language");
+        args.push_back(languageText.c_str());
     }
     args.push_back(nullptr);
     SDL_Process* process = SDL_CreateProcess(args.data(), false);

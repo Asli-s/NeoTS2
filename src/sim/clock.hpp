@@ -52,8 +52,9 @@ void updateTimeOfDay(std::span<std::int16_t> globals);
 // (the game shows it). It is the date's when the global is out of range.
 int weekday(std::span<const std::int16_t> globals);
 
-// The clock as the live panel shows it, e.g. "Mon 3:22 pm".
-std::string clockText(std::span<const std::int16_t> globals);
+// The clock as the live panel shows it: the day's short name from `days` (Monday first), a space
+// and the time in the game's language, e.g. "Mon 3:22 pm".
+std::string clockText(std::span<const std::int16_t> globals, std::span<const std::string> days);
 
 // Sets the Game Edition global to the low 16 bits of the installed packs (content::installedPacksMask)
 // and global 0x3A to the high 16 bits, as the game does each time a lot opens, after the lot's saved

@@ -1,9 +1,104 @@
 #include "scene/scene.hpp"
 
+#include "formats/dxt_mips.hpp"
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <iterator>
+#include <new>
+#include <system_error>
+#include <thread>
 
 namespace ts2::scene {
+
+namespace {
+
+bool dxt(const Image& image) {
+    return image.blockFormat == kDxt1 || image.blockFormat == kDxt3 || image.blockFormat == kDxt5;
+}
+
+std::size_t fullLevels(std::uint32_t width, std::uint32_t height) {
+    std::size_t n = 1;
+    while (width > 1 || height > 1) {
+        width = std::max(1u, width / 2);
+        height = std::max(1u, height / 2);
+        ++n;
+    }
+    return n;
+}
+
+} // namespace
+
+bool drawnFromBlocks(const Image& image) {
+    return dxt(image) && image.width % 4 == 0 && image.height % 4 == 0 && image.width > 0 && image.height > 0 &&
+           image.blockLevels.size() == fullLevels(image.width, image.height);
+}
+
+namespace {
+
+bool levelsMissing(const Image& image) {
+    return dxt(image) && image.blockLevels.size() == 1 && fullLevels(image.width, image.height) > 1;
+}
+
+} // namespace
+
+void makeBlockLevels(Image& image) {
+    if (!levelsMissing(image)) {
+        return;
+    }
+    try {
+        auto made = dxtmips::smallerLevels(image.blockLevels.front(), image.width, image.height, image.blockFormat);
+        std::move(made.begin(), made.end(), std::back_inserter(image.blockLevels));
+    } catch (const std::exception&) {
+        // Left with its largest level, the image is drawn from its pixels.
+    }
+}
+
+void makeBlockLevels(Scene& scene) {
+    std::vector<Image*> waiting;
+    for (auto& image : scene.images) {
+        if (levelsMissing(image)) {
+            waiting.push_back(&image);
+        }
+    }
+    if (waiting.empty()) {
+        return;
+    }
+    std::atomic<std::size_t> next{0};
+    const auto work = [&] {
+        for (std::size_t i = next++; i < waiting.size(); i = next++) {
+            makeBlockLevels(*waiting[i]);
+        }
+    };
+    const std::size_t threads = std::min<std::size_t>(waiting.size(), std::max(1u, std::thread::hardware_concurrency()));
+    std::vector<std::thread> helpers;
+    for (std::size_t t = 1; t < threads; ++t) {
+        try {
+            helpers.emplace_back(work);
+        } catch (const std::system_error&) {
+            break;
+        }
+    }
+    work();
+    for (auto& h : helpers) {
+        h.join();
+    }
+}
+
+std::size_t dropPixelsDrawnFromBlocks(Scene& scene, std::size_t first, std::size_t end) {
+    std::size_t freed = 0;
+    end = std::min(end, scene.images.size());
+    for (std::size_t i = first; i < end; ++i) {
+        auto& image = scene.images[i];
+        if (!drawnFromBlocks(image) || image.rgba.empty()) {
+            continue;
+        }
+        freed += image.rgba.size();
+        std::vector<std::uint8_t>{}.swap(image.rgba);
+    }
+    return freed;
+}
 
 Transform Transform::of(const std::array<float, 3>& t, const std::array<float, 4>& q) {
     const float x = q[0], y = q[1], z = q[2], w = q[3];

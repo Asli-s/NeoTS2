@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -60,9 +61,10 @@ public:
     [[nodiscard]] bool uploaded() override;
     void setSprites(const std::vector<std::pair<int, const scene::Image*>>& images) override;
     [[nodiscard]] bool draw(const Camera& camera) override;
+    [[nodiscard]] bool deviceLost() const override { return deviceLost_; }
     [[nodiscard]] bool drawToFile(const Camera& camera, unsigned width, unsigned height, const std::filesystem::path& path) override;
     [[nodiscard]] std::optional<scene::Image> drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
-                                                                   std::optional<scene::ObjectLighting> lighting) override;
+                                                                   std::optional<scene::ObjectLighting> lighting, bool gameAlpha = false) override;
     [[nodiscard]] bool makePreparedLevels(Prepared& scene, std::size_t textures) override;
     void releasePictureTargets() override;
     [[nodiscard]] Pictures startPreparedImages(Prepared& scene, const std::vector<PreparedShot>& shots) override;
@@ -72,6 +74,7 @@ public:
     void benchmark(const Camera& camera, unsigned width, unsigned height, int frames) override;
     void addMaterials(const scene::Scene& scene) override;
     void addMeshes(const scene::Scene& scene) override;
+    std::size_t imagesUploaded() const override;
     void replaceMeshes(const scene::Scene& scene, const std::vector<std::size_t>& indexes) override;
     void updateMeshVertices(const scene::Scene& scene, std::size_t mesh, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& runs) override;
     [[nodiscard]] Addition prepareAddition(const scene::Scene& add, const std::vector<int>& shared) const override;
@@ -83,6 +86,7 @@ public:
     void setLightMapFadeFrom(const std::map<int, scene::Image>& images) override;
     void setSkybox(const std::vector<scene::Image>& faces) override;
     void setTerrainLightMap(const scene::Image& lightMap) override;
+    void setTerrainGround(const scene::PaintedTerrain& t) override;
     void setSeaLight(float light) override;
     void setNeighborhoodSky(const std::vector<scene::Image>& faces) override;
     void setSurroundings(const scene::Scene& scene) override;
@@ -105,12 +109,17 @@ private:
     // meshes added later (see addMeshes).
     struct MeshBuffers {
         SDL_GPUBuffer* vertices = nullptr;
+        SDL_GPUBuffer* extras = nullptr;  // the vertices' extra parts (see gpuStreams)
         SDL_GPUBuffer* indices = nullptr;
         SDL_GPUBuffer* skin = nullptr;
         SDL_GPUBuffer* morphs = nullptr;  // the morphing vertices' deltas (see MeshData::morphs), none without
         // Bytes the vertex and index buffers hold, 0 for a set replaceMeshes didn't make.
-        std::uint32_t vertexCapacity = 0, indexCapacity = 0;
+        std::uint32_t vertexCapacity = 0, extraCapacity = 0, indexCapacity = 0;
+        // All of the set's buffers, to free them.
+        std::array<SDL_GPUBuffer**, 5> all() { return {&vertices, &extras, &indices, &skin, &morphs}; }
     };
+    // Binds a primitive's vertices, extra parts and, when skinned, its skin data from `buffers`.
+    static void bindVertices(SDL_GPURenderPass* pass, const MeshBuffers& buffers, const GpuPrimitive& p, bool skinned);
     // Binds what a skinned draw from `buffers` reads besides its vertices: the joint matrices and
     // morph weights, and the set's morph deltas (a stand-in when it has none).
     void bindSkinStorage(SDL_GPURenderPass* pass, const MeshBuffers& buffers);
@@ -127,8 +136,8 @@ private:
         // Opaque and alpha-tested surfaces write depth, blended ones don't, except a Sim's blended hair
         // and the Build mode previews. Opaque over depth is only made with one sample, depth clamped
         // and without the game's alpha blending.
-        SDL_GPUGraphicsPipeline* scene[2][11] = {};
-        SDL_GPUGraphicsPipeline* skinnedScene[2][11] = {};  // the same for skinned primitives
+        SDL_GPUGraphicsPipeline* scene[2][12] = {};
+        SDL_GPUGraphicsPipeline* skinnedScene[2][12] = {};  // the same for skinned primitives
         std::array<SDL_GPUGraphicsPipeline*, 8> particles{};  // by effects::ParticleBlock::Draw
         SDL_GPUGraphicsPipeline* sprite = nullptr;
         SDL_GPUGraphicsPipeline* terrain = nullptr;
@@ -245,6 +254,16 @@ public:
     void setKeepFrames(bool on) override;
     [[nodiscard]] bool showAgain() override;
 private:
+    // Submits a command buffer, logging SDL's reason when it fails. False (null for the fence version)
+    // when it failed. Safe from the worker threads that prepare uploads.
+    bool submit(SDL_GPUCommandBuffer* cmd) const;
+    SDL_GPUFence* submitWithFence(SDL_GPUCommandBuffer* cmd) const;
+    // Counts the window frames that failed in a row, to their swapchain or their submit, and takes a
+    // long run of them as a lost device (see deviceLost). Only the main thread's frames count, so
+    // uploads that still work can't hide frames that keep failing.
+    void noteFrame(bool worked);
+    int failedFrames_ = 0;
+    bool deviceLost_ = false;
     SDL_GPUDevice* device_ = nullptr;
     // A depth buffer, remade only when the size drawn at changes: one for the window (and shots),
     // one for portraits, so drawing a portrait doesn't remake the window's.
@@ -277,8 +296,8 @@ private:
     SDL_GPUSampler* sampler_ = nullptr;
     SDL_GPUSampler* clampedSampler_ = nullptr;  // sampler_, clamped at the edges
     // The scene's pipelines clipping depth instead of clamping it, for the pools' reflection.
-    SDL_GPUGraphicsPipeline* clippedPipelines_[2][11] = {};
-    SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][11] = {};
+    SDL_GPUGraphicsPipeline* clippedPipelines_[2][12] = {};
+    SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][12] = {};
     SDL_GPUBuffer* jointBuffer_ = nullptr;
     SDL_GPUBuffer* noMorphs_ = nullptr;  // bound in place of a mesh set's morph deltas when it has none  // jointData_ on the GPU
     std::size_t jointCapacity_ = 0;  // floats the buffer holds
@@ -426,6 +445,13 @@ private:
         // Fills it from a scene. Textures that still need their smaller levels made are added to
         // `withMips` (made on the main thread, see upload).
         void upload(SDL_GPUDevice* device, const scene::Scene& scene, std::vector<SDL_GPUTexture*>& withMips);
+        struct UploadCount {
+            std::size_t copies = 0, refused = 0;
+        };
+        // One try at upload, `copiesPerSubmit` copies at a time (0: all at once). Returns how many copies
+        // were recorded and how many the GPU refused one at a time. Throws UploadRefused when a larger
+        // batch is refused.
+        UploadCount uploadParts(SDL_GPUDevice* device, const scene::Scene& scene, std::vector<SDL_GPUTexture*>& withMips, std::uint32_t copiesPerSubmit);
         // The steps upload fills it in, in one copy pass (renderer_upload.cpp).
         struct Copy;
         void uploadImages(Copy& c, const scene::Scene& scene);
@@ -544,6 +570,31 @@ private:
         };
         std::vector<Target> targets;
     };
+    // A mesh's geometry as packed for the GPU, told apart by two hashes of its bytes and its sizes.
+    struct GeometryKey {
+        std::uint64_t a = 0, b = 0;
+        std::uint64_t sizes = 0;
+        bool operator==(const GeometryKey&) const = default;
+    };
+    struct GeometryKeyHash {
+        std::size_t operator()(const GeometryKey& k) const { return static_cast<std::size_t>(k.a); }
+    };
+    // Where an added mesh's primitives lie: their buffer set, and each one's first vertex, index
+    // and extra part.
+    struct GeometryStart {
+        std::uint32_t firstVertex = 0, firstIndex = 0, firstExtra = 0;
+        bool ownExtras = false;
+    };
+    struct SharedGeometry {
+        std::uint32_t set = 0;
+        std::vector<GeometryStart> starts;
+    };
+    // The geometry added scenes (neighbor houses) brought to the drawn scene, so the same object in
+    // another house draws from it instead of a copy. Added scenes' meshes never change once added.
+    // Read on the threads that prepare additions.
+    mutable std::mutex geometryLock_;
+    std::unordered_map<GeometryKey, SharedGeometry, GeometryKeyHash> geometry_;
+    std::uint64_t geometryScene_ = 1;  // changes with every scene swapped in, which empties geometry_
     struct GpuAddition final : AdditionBase {
         ~GpuAddition() override { release(); }
         void release();
@@ -551,7 +602,12 @@ private:
         std::vector<SDL_GPUTexture*> textures, cubes;
         std::vector<SDL_GPUTexture*> withMips;  // their smaller levels are made in addPrepared
         MeshBuffers buffers;
-        std::vector<GpuMesh> meshes;  // their primitives name the scene's materials from 0 and buffer set 0
+        // Their primitives name the scene's materials from 0, and buffer set 0 unless `shared` says
+        // they draw from geometry already on the GPU.
+        std::vector<GpuMesh> meshes;
+        std::vector<bool> shared;
+        std::vector<std::optional<GeometryKey>> keys;  // the others' geometry, for later additions to share
+        std::uint64_t scene = 0;      // the drawn scene the shared ones belong to (see geometryScene_)
         std::size_t materials = 0;    // how many materials the scene brought
     };
     struct GpuPrepared final : PreparedBase {

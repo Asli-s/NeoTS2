@@ -302,9 +302,10 @@ void Game::startImposterBaker(bool high) {
 }
 
 // Moves the imposters' baking on between neighborhood frames, showing each lot as it is done. It
-// waits while a lot is being built, as that build reads the neighborhood's scene on another thread.
+// waits while a lot is being built, as that build reads the neighborhood's scene on another thread,
+// and while the Move or Rotate Lot tool carries or places a lot, whose imposter it has moved.
 void Game::stepImposterBaker() {
-    if (!imposterBaker_ || !hood_.scene.terrain || lotBuilding_.valid()) {
+    if (!imposterBaker_ || !hood_.scene.terrain || lotBuilding_.valid() || moveLot_.lot != 0 || moveLot_.placing != 0 || placeLot_.hood || placeLot_.placing != 0) {
         return;
     }
     auto baked = imposterBaker_->step(app::ImposterBaker::kStepBudget);
@@ -466,7 +467,9 @@ void Game::buildNextNeighborHouse(std::size_t w) {
     const ts2::render::IRenderer* uploader = renderer_.capabilities().threadedPrepare && !relight ? &renderer_ : nullptr;
     worker.building = std::async(std::launch::async, [install = install_, assets = worker.assets, file, id, w, shared = sharedImages_, uploader,
                                                    poolStylePonds = realisticPonds_, hood = skirtSource_ && skirtSource_->hood && skirtSource_->hood->terrain ? &*skirtSource_->hood->terrain : nullptr, place = next->place,
-                                                   taken = tilesTakenFrom(*next), state, relight]() mutable {
+                                                   taken = tilesTakenFrom(*next), state, relight,
+                                                   // Keeps the terrain `hood` points into while a lot left meanwhile frees its own.
+                                                   keepHood = skirtSource_]() mutable {
         NeighborBuilt built;
         built.id = id;
         built.worker = w;
@@ -482,6 +485,10 @@ void Game::buildNextNeighborHouse(std::size_t w) {
             built.scene = neighborHouse(*built.assets, file, state, built.imageKeys, poolStylePonds, hood, place, taken);
             built.imageAt = sharedImageIndexes(built.imageKeys, shared, built.scene.images.size());
             if (uploader != nullptr) {
+                {
+                    ts2::diag::Timer timer("house: make texture levels");
+                    ts2::scene::makeBlockLevels(built.scene);
+                }
                 ts2::diag::Timer timer("house: prepare upload");
                 built.gpu = uploader->prepareAddition(built.scene, built.imageAt);
             }

@@ -207,7 +207,7 @@ bool GlRenderer::drawToFile(const Camera& camera, unsigned width, unsigned heigh
 }
 
 std::optional<scene::Image> GlRenderer::drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
-                                                             std::optional<scene::ObjectLighting> lighting) {
+                                                             std::optional<scene::ObjectLighting> lighting, bool gameAlpha) {
     // Back to the scene's own drawing afterwards, even if drawing throws.
     struct Restore {
         GlRenderer& r;
@@ -218,6 +218,8 @@ std::optional<scene::Image> GlRenderer::drawInstancesToImage(const Camera& camer
             }
             r.instancesOnly_ = false;
             r.ownLights_ = false;
+            r.gameAlpha_ = false;
+            r.state_.reset();
         }
     } restore{*this, {}};
     if (lighting) {
@@ -225,6 +227,8 @@ std::optional<scene::Image> GlRenderer::drawInstancesToImage(const Camera& camer
         ownLights_ = true;
     }
     instancesOnly_ = true;
+    gameAlpha_ = gameAlpha;
+    state_.reset();
     scene::Image image;
     const bool drawn = drawOffscreen(camera, width, height, image);
     return drawn ? std::optional<scene::Image>(std::move(image)) : std::nullopt;

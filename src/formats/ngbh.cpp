@@ -11,6 +11,8 @@ namespace ts2::ngbh {
 namespace {
 
 constexpr std::uint32_t kMaxCount = 100000;
+constexpr std::uint32_t kFirstOlderVersion = 0x6F;  // the oldest the game's shipped neighborhoods hold
+constexpr std::uint32_t kFirstVersionWithValue3 = 0x70;
 
 std::size_t count(BinaryReader& r) {
     const std::int32_t n = r.i32();
@@ -113,7 +115,7 @@ std::optional<Inventory> readStoredInventory(BinaryReader& r, std::uint32_t vers
     return inv;
 }
 
-bool readKeyed(BinaryReader& r, std::vector<std::pair<std::int16_t, Inventory>>& out) {
+bool readKeyed(BinaryReader& r, std::vector<std::pair<std::int16_t, Inventory>>& out, std::uint32_t version = kWrittenVersion) {
     // An entry takes at least 16 bytes: its key, then an empty inventory.
     for (std::size_t n = r.u32Count(16); n > 0; --n) {
         const std::int32_t key = r.i32();
@@ -121,7 +123,7 @@ bool readKeyed(BinaryReader& r, std::vector<std::pair<std::int16_t, Inventory>>&
         if (key != static_cast<std::int16_t>(key)) {
             return false;
         }
-        auto inv = readStoredInventory(r);
+        auto inv = readStoredInventory(r, version);
         if (!inv) {
             return false;
         }
@@ -153,7 +155,13 @@ void writeKeyed(BinaryWriter& w, const std::vector<std::pair<std::int16_t, Inven
 std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
     try {
         BinaryReader r(data);
-        if (r.u32() != kType || r.u32() != kWrittenVersion) {
+        if (r.u32() != kType) {
+            return std::nullopt;
+        }
+        // A version 0xC2 record (the Pets neighborhood template's) is laid out as a 0xCB one, its
+        // tokens as that version saves them.
+        const std::uint32_t version = r.u32();
+        if (version != kWrittenVersion && version != kSameLayoutVersion) {
             return std::nullopt;
         }
         Record record;
@@ -165,13 +173,67 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
         for (std::int16_t& v : record.values) {
             v = r.i16();
         }
-        auto global = readStoredInventory(r);
-        if (!global || !readKeyed(r, record.lots) || !readKeyed(r, record.families) || !readKeyed(r, record.neighbors)) {
+        auto global = readStoredInventory(r, version);
+        if (!global || !readKeyed(r, record.lots, version) || !readKeyed(r, record.families, version) || !readKeyed(r, record.neighbors, version)) {
             return std::nullopt;
         }
         record.global = std::move(*global);
         record.flag = r.u8();
         record.value3 = r.u32();
+        if (r.remaining() != 0) {
+            return std::nullopt;
+        }
+        return record;
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<Record> readOlderRecord(std::span<const std::uint8_t> data) {
+    try {
+        BinaryReader r(data);
+        if (r.u32() != kType) {
+            return std::nullopt;
+        }
+        const std::uint32_t version = r.u32();
+        if (version < kFirstOlderVersion || version >= kSameLayoutVersion) {
+            return std::nullopt;
+        }
+        Record record;
+        record.value0 = r.u32();
+        record.value1 = r.u32();
+        record.value2 = r.u32();
+        const auto terrain = r.bytes(r.u32());
+        record.terrain.assign(terrain.begin(), terrain.end());
+        for (std::int16_t& v : record.values) {
+            v = r.i16();
+        }
+        // Inventories before version 0xBE have no version of their own, and are written back at it.
+        const auto inventory = [&] {
+            Inventory inv = readInventory(r, version);
+            if (version <= 0xBD) {
+                inv.version = kInventoryVersion;
+            }
+            return inv;
+        };
+        const auto keyed = [&](std::vector<std::pair<std::int16_t, Inventory>>& out) {
+            for (std::size_t n = count(r); n > 0; --n) {
+                const std::int32_t key = r.i32();
+                if (key != static_cast<std::int16_t>(key)) {
+                    return false;
+                }
+                out.emplace_back(static_cast<std::int16_t>(key), inventory());
+            }
+            return true;
+        };
+        record.global = inventory();
+        if (!keyed(record.lots) || !keyed(record.families) || !keyed(record.neighbors)) {
+            return std::nullopt;
+        }
+        record.flag = r.u8();
+        if (version >= kFirstVersionWithValue3) {
+            record.value3 = r.u32();
+        }
         if (r.remaining() != 0) {
             return std::nullopt;
         }
@@ -208,6 +270,20 @@ std::optional<Inventory> readGameWideRecord(std::span<const std::uint8_t> data) 
             return std::nullopt;
         }
         auto inventory = readStoredInventory(r, kGameWideVersion);
+        if (!inventory || r.remaining() != 0) {
+            return std::nullopt;
+        }
+        return inventory;
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<Inventory> readLotSimInventory(std::span<const std::uint8_t> data) {
+    try {
+        BinaryReader r(data);
+        const std::uint32_t version = r.u32();
+        auto inventory = readStoredInventory(r, version);
         if (!inventory || r.remaining() != 0) {
             return std::nullopt;
         }

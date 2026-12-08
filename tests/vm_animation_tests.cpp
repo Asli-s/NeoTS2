@@ -624,18 +624,20 @@ void animateSimEventsReachTheirTree() {
         return name == "a2o-book-get" ? book : none;
     });
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
-    sim.thread.stackObjectId = 2;
+    const std::int16_t first = world.create(kObjectGroup, typed(kFridgeGuid)).id;
+    const std::int16_t second = world.create(kObjectGroup, typed(kFridgeGuid)).id;
+    sim.thread.stackObjectId = first;
     Vm vm(code, {}, &world);
     int stops = 0;
     const auto tell = [&] { ts2::sim::tellAnimateSimEvents(world, vm, sim.id, [&](const ts2::sim::RunResult&) { ++stops; }, world.clockMs()); };
     CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::Sleeping);
-    sim.thread.stackObjectId = 3;
+    sim.thread.stackObjectId = second;
     world.advanceClock(100);
     tell();
     CHECK(sim.data[0x20] == 0);
     world.advanceClock(150);
     tell();
-    CHECK(sim.data[0x20] == 2 && sim.data[0x21] == 2 && sim.data[0x22] == 25 && sim.thread.temps[5] == 0);
+    CHECK(sim.data[0x20] == 2 && sim.data[0x21] == first && sim.data[0x22] == 25 && sim.thread.temps[5] == 0);
     tell();
     CHECK(sim.data[0x20] == 2);
     world.advanceClock(800);
@@ -643,6 +645,19 @@ void animateSimEventsReachTheirTree() {
     CHECK(sim.data[0x20] == 2 + 5 + 9997 + 9998 + 9999 && sim.data[0x22] == 100 && stops == 0);
     // The Animate Sim still ends with its clip.
     CHECK(vm.resume(sim).outcome == Outcome::True && !sim.animation);
+
+    // Once the stack object the clip started with is deleted, its tree hears nothing more, its end
+    // included.
+    sim.data[0x20] = 0;
+    sim.thread.stackObjectId = first;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::Sleeping);
+    world.advanceClock(250);
+    tell();
+    CHECK(sim.data[0x20] == 2);
+    world.remove(*world.find(first));
+    world.advanceClock(800);
+    tell();
+    CHECK(sim.data[0x20] == 2 && stops == 0);
 }
 
 // Animate Sim clips' end events as the game tells them: a clip with no fade out (byte 2 flag 0x40)

@@ -82,14 +82,26 @@ void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
 
 bool SdlGpuRenderer::draw(const Camera& camera) {
     keptShown_ = false;
+    if (deviceLost_) {
+        return false;
+    }
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
     if (cmd == nullptr) {
+        noteFrame(false);
         return false;
     }
     SDL_GPUTexture* target = nullptr;
     Uint32 width = 0, height = 0;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &target, &width, &height) || target == nullptr) {
-        SDL_SubmitGPUCommandBuffer(cmd);
+    // A swapchain that can't be had is a failed frame. One that gives no texture (a minimized window)
+    // is not.
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &target, &width, &height)) {
+        diag::warnOnce(std::string("renderer: the window's picture couldn't be had: ") + SDL_GetError());
+        SDL_CancelGPUCommandBuffer(cmd);
+        noteFrame(false);
+        return false;
+    }
+    if (target == nullptr) {
+        submit(cmd);
         return false;
     }
     SDL_GPUTexture* kept = keepFrames_ ? keptTarget(width, height) : nullptr;
@@ -98,7 +110,7 @@ bool SdlGpuRenderer::draw(const Camera& camera) {
     if (keptShown_) {
         showKept(cmd, target);
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    noteFrame(submit(cmd));
     return drawn;
 }
 
@@ -112,12 +124,19 @@ bool SdlGpuRenderer::showAgain() {
     }
     SDL_GPUTexture* target = nullptr;
     Uint32 width = 0, height = 0;
-    const bool shown = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &target, &width, &height) && target != nullptr &&
-                       width == kept_.width && height == kept_.height;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window_, &target, &width, &height)) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        noteFrame(false);
+        return false;
+    }
+    const bool shown = target != nullptr && width == kept_.width && height == kept_.height;
     if (shown) {
         showKept(cmd, target);
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    const bool submitted = submit(cmd);
+    if (target != nullptr) {
+        noteFrame(submitted);
+    }
     return shown;
 }
 
@@ -168,7 +187,7 @@ bool SdlGpuRenderer::drawToFile(const Camera& camera, unsigned width, unsigned h
 }
 
 std::optional<scene::Image> SdlGpuRenderer::drawInstancesToImage(const Camera& camera, unsigned width, unsigned height,
-                                                           std::optional<scene::ObjectLighting> lighting) {
+                                                           std::optional<scene::ObjectLighting> lighting, bool gameAlpha) {
     // Back to the scene's own drawing afterwards, even if drawing throws.
     struct Restore {
         SdlGpuRenderer& r;
@@ -179,6 +198,7 @@ std::optional<scene::Image> SdlGpuRenderer::drawInstancesToImage(const Camera& c
             }
             r.instancesOnly_ = false;
             r.ownLights_ = false;
+            r.gameAlpha_ = false;
         }
     } restore{*this, {}};
     if (lighting) {
@@ -186,20 +206,28 @@ std::optional<scene::Image> SdlGpuRenderer::drawInstancesToImage(const Camera& c
         ownLights_ = true;
     }
     instancesOnly_ = true;
+    gameAlpha_ = gameAlpha;
     scene::Image image;
     const bool drawn = drawOffscreen(camera, width, height, image);
     return drawn ? std::optional<scene::Image>(std::move(image)) : std::nullopt;
 }
 
 SdlGpuRenderer::GpuPictures::~GpuPictures() {
-    // The GPU is done with a buffer once the fence is, so one let go earlier waits for it here.
+    // The GPU is done with a buffer once the fence is, so one let go earlier waits for it here. Buffers
+    // the GPU may still be writing (no fence, or one that never came) are released instead of kept for
+    // the next pictures: SDL frees them once the GPU is done.
+    const bool done = fence != nullptr && waitForFence(device, fence);
     if (fence != nullptr) {
-        SDL_WaitForGPUFences(device, true, &fence, 1);
         SDL_ReleaseGPUFence(device, fence);
     }
     for (auto& t : targets) {
-        if (t.transfer != nullptr) {
+        if (t.transfer == nullptr) {
+            continue;
+        }
+        if (done) {
             pool->giveBack(t.side, t.transfer);
+        } else {
+            SDL_ReleaseGPUTransferBuffer(device, t.transfer);
         }
     }
 }
@@ -271,7 +299,7 @@ bool SdlGpuRenderer::makePreparedLevels(Prepared& prepared, std::size_t textures
         SDL_GenerateMipmapsForGPUTexture(cmd, p->withMips[p->withMips.size() - 1 - i]);
     }
     p->withMips.resize(p->withMips.size() - count);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit(cmd);
     return p->withMips.empty();
 }
 
@@ -388,11 +416,9 @@ IRenderer::Pictures SdlGpuRenderer::startPreparedImages(Prepared& prepared, cons
         SDL_CancelGPUCommandBuffer(cmd);
         throw;
     }
-    pictures->fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    pictures->fence = submitWithFence(cmd);
     if (pictures->fence == nullptr) {
-        // Its buffers go back for the next pictures only once the GPU is done with them.
-        SDL_WaitForGPUIdle(device_);
-        return {};
+        return {};  // its buffers are released, not kept, as no fence tells when the GPU is done with them
     }
     return pictures;
 }
@@ -475,14 +501,19 @@ bool SdlGpuRenderer::drawOffscreen(const Camera& camera, unsigned width, unsigne
     to.rows_per_layer = height;
     SDL_DownloadFromGPUTexture(copy, &from, &to);
     SDL_EndGPUCopyPass(copy);
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    SDL_GPUFence* fence = submitWithFence(cmd);
     if (fence == nullptr) {
         SDL_ReleaseGPUTransferBuffer(device_, transfer);
         SDL_ReleaseGPUTexture(device_, target);
         return false;
     }
-    SDL_WaitForGPUFences(device_, true, &fence, 1);
+    const bool done = waitForFence(device_, fence);
     SDL_ReleaseGPUFence(device_, fence);
+    if (!done) {
+        SDL_ReleaseGPUTransferBuffer(device_, transfer);
+        SDL_ReleaseGPUTexture(device_, target);
+        return false;
+    }
 
     const auto* pixels = static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(device_, transfer, false));
     if (pixels != nullptr) {
@@ -586,7 +617,8 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
         std::copy(litGroundArea_.begin(), litGroundArea_.begin() + 12, &shadows.litGroundToLot[0][0]);
         std::copy(litGroundArea_.begin() + 12, litGroundArea_.end(), &shadows.litGround[0][0]);
     }
-    if (gpu_ && gpu_->terrainVertices) {
+    // A picture of some instances stands apart from the neighborhood, so its water doesn't darken or haze them.
+    if (gpu_ && gpu_->terrainVertices && !instancesOnly_) {
         std::copy(gpu_->underwater.begin(), gpu_->underwater.end(), shadows.underwater);
         shadows.seaLevel[0] = gpu_->seaLevel;
         shadows.seaLevel[1] = gpu_->seaDepth ? gpu_->seaDepthSize[0] : 0;
@@ -721,7 +753,7 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     depth.store_op = instancesOnly_ ? SDL_GPU_STOREOP_DONT_CARE : SDL_GPU_STOREOP_STORE;
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    drawing_ = smooth ? &smooth_ : picturing_ ? &picture_ : &single_;
+    drawing_ = smooth ? &smooth_ : picturing_ || gameAlpha_ ? &picture_ : &single_;
     f.pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
     // The sky behind everything, as the game's skybox screen effects draw it: a lot's own, or in the
     // neighborhood the sky its sky effect gives, which its water reflects too.
@@ -978,6 +1010,13 @@ void SdlGpuRenderer::drawMirrorImages(const Frame& f, std::initializer_list<std:
     }
 }
 
+// Each stream is bound where the primitive's own part starts, so draws give no first vertex.
+void SdlGpuRenderer::bindVertices(SDL_GPURenderPass* pass, const MeshBuffers& buffers, const GpuPrimitive& p, bool skinned) {
+    const SDL_GPUBufferBinding streams[3] = {
+        {buffers.vertices, p.firstVertex * kGpuVertexBytes}, {buffers.extras, p.firstExtra * kGpuExtraBytes}, {buffers.skin, p.firstSkin}};
+    SDL_BindGPUVertexBuffers(pass, 0, streams, skinned ? 3 : 2);
+}
+
 // A mirror's glass over its mirror image (see mirror.frag.hlsl).
 void SdlGpuRenderer::drawMirrorGlass(const Frame& f, const Draw& d, int target) {
     const MeshBuffers& buffers = gpu_->meshBuffers[d.primitive->buffers];
@@ -986,10 +1025,9 @@ void SdlGpuRenderer::drawMirrorGlass(const Frame& f, const Draw& d, int target) 
     SDL_PushGPUVertexUniformData(f.cmd, 0, &u, sizeof(u));
     const SDL_GPUTextureSamplerBinding image{mirrorTargets_[static_cast<std::size_t>(target)].color, clampedSampler_};
     SDL_BindGPUFragmentSamplers(f.pass, 0, &image, 1);
-    const SDL_GPUBufferBinding vertices{buffers.vertices, 0};
-    SDL_BindGPUVertexBuffers(f.pass, 0, &vertices, 1);
     const auto& p = *d.primitive;
-    SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, static_cast<Sint32>(p.firstVertex), 0);
+    bindVertices(f.pass, buffers, p, false);
+    SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
 }
 
 bool SdlGpuRenderer::drawPoolCaustics(const Frame& f, const Draw& pool, ShadowUniforms& shadows, bool passes) {
@@ -1066,16 +1104,12 @@ bool SdlGpuRenderer::drawPoolCaustics(const Frame& f, const Draw& pool, ShadowUn
             u.jointBase = static_cast<std::uint32_t>(jointBase_[static_cast<std::size_t>(d.instance - instances_.data())]);
             u.morphRow = morphRow(static_cast<std::size_t>(d.instance - instances_.data()));
             SDL_PushGPUVertexUniformData(f.cmd, 0, &u, sizeof(u));
-            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kVertexFloats * static_cast<Uint32>(sizeof(float))},
-                                                      {buffers.skin, p.firstSkin}};
-            SDL_BindGPUVertexBuffers(pass, 0, vertices, 2);
             bindSkinStorage(pass, buffers);
         } else {
             SDL_PushGPUVertexUniformData(f.cmd, 0, &u.frame, sizeof(u.frame));
-            const SDL_GPUBufferBinding vertices{buffers.vertices, 0};
-            SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
         }
-        SDL_DrawGPUIndexedPrimitives(pass, p.count, 1, p.firstIndex, skinned ? 0 : static_cast<Sint32>(p.firstVertex), 0);
+        bindVertices(pass, buffers, p, skinned);
+        SDL_DrawGPUIndexedPrimitives(pass, p.count, 1, p.firstIndex, 0, 0);
     }
     SDL_EndGPURenderPass(pass);
 
@@ -1094,10 +1128,9 @@ void SdlGpuRenderer::drawPoolSurface(const Frame& f, const Draw& d) {
     const SDL_GPUTextureSamplerBinding samplers[2] = {{poolReflection_.color, clampedSampler_},
                                                       {textureFor({TextureRef::Kind::Image, d.material->normalMap}), sampler_}};
     SDL_BindGPUFragmentSamplers(f.pass, 0, samplers, 2);
-    const SDL_GPUBufferBinding vertices{buffers.vertices, 0};
-    SDL_BindGPUVertexBuffers(f.pass, 0, &vertices, 1);
     const auto& p = *d.primitive;
-    SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, static_cast<Sint32>(p.firstVertex), 0);
+    bindVertices(f.pass, buffers, p, false);
+    SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
 }
 
 // A beach lot's sea over its mirror image (see sea.vert.hlsl).
@@ -1132,10 +1165,9 @@ void SdlGpuRenderer::drawSkirtSea(const Frame& f, const Draw& d) {
     const SDL_GPUTextureSamplerBinding samplers[2] = {{seaFromWater_ ? reflection_ : seaReflection_.color, clampedSampler_},
                                                       {textureFor({TextureRef::Kind::Image, d.material->normalMap}), sampler_}};
     SDL_BindGPUFragmentSamplers(f.pass, 0, samplers, 2);
-    const SDL_GPUBufferBinding vertices{buffers.vertices, 0};
-    SDL_BindGPUVertexBuffers(f.pass, 0, &vertices, 1);
     const auto& p = *d.primitive;
-    SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, static_cast<Sint32>(p.firstVertex), 0);
+    bindVertices(f.pass, buffers, p, false);
+    SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
 }
 
 // The water in a lot's ponds (see pond.vert.hlsl).
@@ -1150,10 +1182,9 @@ void SdlGpuRenderer::drawPondWater(const Frame& f, const Draw& d) {
                                                       {textureFor({TextureRef::Kind::Image, m.ripples[0]}), sampler_},
                                                       {textureFor({TextureRef::Kind::Image, m.ripples[1]}), sampler_}};
     SDL_BindGPUFragmentSamplers(f.pass, 0, samplers, 3);
-    const SDL_GPUBufferBinding vertices{buffers.vertices, 0};
-    SDL_BindGPUVertexBuffers(f.pass, 0, &vertices, 1);
     const auto& p = *d.primitive;
-    SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, static_cast<Sint32>(p.firstVertex), 0);
+    bindVertices(f.pass, buffers, p, false);
+    SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
 }
 
 // A sky cube map behind everything, looked up by each pixel's ray (see skyCamera).
@@ -1247,6 +1278,7 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
         }
         const bool skinned = d.primitive->skinned;
         const int kind = m && m->wireframe                     ? (m->wireframeBehind ? kWireframeBehind : kWireframe)
+                         : m && m->depthTestOff && blend         ? kNoDepthTest
                          : m && m->overSurface && blend          ? kOverSurface
                          : overDepth                             ? kOpaqueOverDepth
                          : d.instance->refusedLook && blend      ? 2
@@ -1305,25 +1337,18 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
             SDL_BindGPUFragmentStorageBuffers(f.pass, 0, storage, 2);
             boundSamplers = samplers;
         }
-        // A skinned primitive's two vertex streams start where its own part of each buffer does. The
-        // others share one binding, with the first vertex given to the draw.
         const auto& p = *d.primitive;
+        bindVertices(f.pass, buffers, p, skinned);
         if (skinned) {
-            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kVertexFloats * static_cast<Uint32>(sizeof(float))},
-                                                      {buffers.skin, p.firstSkin}};
-            SDL_BindGPUVertexBuffers(f.pass, 0, vertices, 2);
             bindSkinStorage(f.pass, buffers);
-        } else {
-            const SDL_GPUBufferBinding vertices{buffers.vertices, 0};
-            SDL_BindGPUVertexBuffers(f.pass, 0, &vertices, 1);
         }
         // Shape-coloured surfaces may first write their depth alone (see FramePlan::writesDepthFirst).
         if (blend == 1 && FramePlan::writesDepthFirst(d)) {
             SDL_BindGPUGraphicsPipeline(f.pass, set[m && m->doubleSided ? 1 : 0][kDepthOnly]);
-            SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, skinned ? 0 : static_cast<Sint32>(p.firstVertex), 0);
+            SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
             SDL_BindGPUGraphicsPipeline(f.pass, pipeline);
         }
-        SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, skinned ? 0 : static_cast<Sint32>(p.firstVertex), 0);
+        SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
     }
 }
 
@@ -1388,9 +1413,7 @@ std::size_t SdlGpuRenderer::drawShadows(const Frame& f) {
             const SDL_GPUBufferBinding indices{buffers.indices, 0};
             SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
             const auto& p = *d.primitive;
-            const SDL_GPUBufferBinding vertices[2] = {{buffers.vertices, p.firstVertex * kVertexFloats * static_cast<Uint32>(sizeof(float))},
-                                                      {buffers.skin, p.firstSkin}};
-            SDL_BindGPUVertexBuffers(pass, 0, vertices, 2);
+            bindVertices(pass, buffers, p, true);
             bindSkinStorage(pass, buffers);
             SDL_DrawGPUIndexedPrimitives(pass, p.count, 1, p.firstIndex, 0, 0);
         }
@@ -1504,7 +1527,7 @@ void SdlGpuRenderer::drawSprites(const Frame& f) {
     for (std::size_t i = 0; i < sprites_.size();) {
         const int t = sprites_[i].texture;
         std::size_t j = i;
-        while (j < sprites_.size() && sprites_[j].texture == t) {
+        while (j < sprites_.size() && sprites_[j].texture == t && sprites_[j].moving == sprites_[i].moving) {
             ++j;
         }
         const bool has = t >= 0 && static_cast<std::size_t>(t) < spriteTextures_.size() && spriteTextures_[static_cast<std::size_t>(t)];
@@ -1515,7 +1538,7 @@ void SdlGpuRenderer::drawSprites(const Frame& f) {
         SDL_GPUTextureSamplerBinding binding{has ? spriteTextures_[static_cast<std::size_t>(t)] : gpu_->white, spriteSampler_};
         SDL_BindGPUFragmentSamplers(f.pass, 0, &binding, 1);
         const auto size = has ? spriteSizes_[static_cast<std::size_t>(t)] : std::array<unsigned, 2>{1, 1};
-        const float picture[4] = {static_cast<float>(size[0]), static_cast<float>(size[1]), spriteScale_, 0};
+        const float picture[4] = {static_cast<float>(size[0]), static_cast<float>(size[1]), spriteScale_, sprites_[i].moving ? 1.0f : 0.0f};
         SDL_PushGPUFragmentUniformData(f.cmd, 0, picture, sizeof(picture));
         SDL_DrawGPUPrimitives(f.pass, static_cast<Uint32>((j - i) * 6), 1, static_cast<Uint32>(i * 6), 0);
         i = j;

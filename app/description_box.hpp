@@ -30,8 +30,16 @@ public:
     // Shows `text` from its first line, with no caret until the box is clicked.
     void setText(ts2::ui::Screen& screen, const std::string& text);
     const std::string& text() const { return text_; }
+    // Replaces the text and puts the caret after it, keeping the keyboard.
+    void replaceText(ts2::ui::Screen& screen, const std::string& text);
     bool focused() const { return focused_; }
+    // Takes the keyboard with the whole text selected, as a dialog shows its name box.
+    void selectAll(ts2::ui::Screen& screen);
+    // Sets the most characters the box takes.
+    void setMaxCharacters(std::size_t maxCharacters) { maxCharacters_ = maxCharacters; }
     void unfocus(ts2::ui::Screen& screen);
+    // Enter starts a new line, as in the game's Sim and household bios and lot descriptions.
+    void takeLineBreaks(bool take) { lineBreaks_ = take; }
 
     // A left press at screen (x, y) at time `ms`, `shift` when Shift is held: on the bar, or in the
     // box (which then takes the keyboard). True when it was either.
@@ -68,6 +76,7 @@ private:
     GameScrollBar scroll_;
     std::size_t maxCharacters_ = 0;
     bool singleLine_ = false;
+    bool lineBreaks_ = false;
     std::string text_;
     std::size_t caret_ = 0, anchor_ = 0;  // in bytes, the selection runs from the anchor to the caret
     bool focused_ = false;

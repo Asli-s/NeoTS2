@@ -28,9 +28,12 @@ public:
     const ObjectType* addMadeObjectType(ObjectType type) override;
     bool setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value) override;
     const std::vector<std::uint32_t>& objectTypeGuids() override;
-    // Only the definitions read from packages `listed` accepts (by package number in the index) are
+    // Only the definitions read from packages `listed` accepts (numbered as packagePath counts them) are
     // in objectDefinitionGuids. Without it every type is.
     void setDefinitionPackages(std::function<bool(std::size_t package)> listed) { definitionPackages_ = std::move(listed); }
+    // Only the definitions read from packages `listed` accepts are object types. Without it every
+    // package's are. Set before the first type is read.
+    void setTypePackages(std::function<bool(std::size_t package)> listed) { typePackages_ = std::move(listed); }
     std::vector<std::uint32_t> objectDefinitionGuids() override;
     // The object definitions of packages `overrides` accepts replace, once all others are read, the
     // definition of the same GUID, with the code of their own group, as the game's Overrides folder
@@ -52,6 +55,7 @@ public:
                                                                   std::uint16_t instance) override;
     const std::vector<objf::Function>* objectFunctions(const ObjectType& type) override;
     const fcns::Tunings* tunings() override;
+    const fcns::Tunings* familyTunings() override;
     const std::vector<slot::Entry>& globalSlots() override;
 
     const std::unordered_map<std::uint32_t, std::uint32_t>& semiGlobalGroups() const {
@@ -75,6 +79,7 @@ private:
     std::vector<std::uint32_t> objectTypeGuids_;
     std::vector<std::pair<std::uint32_t, std::size_t>> definitionSources_;  // each definition read: GUID, package
     std::function<bool(std::size_t)> definitionPackages_;
+    std::function<bool(std::size_t)> typePackages_;
     std::function<bool(std::size_t)> overridePackages_;
     // The type of the definition `r` holds, with its slots, and its place among the multi-tile
     // masters and parts. `replacing` is the type it replaces, whose part entry it takes over.
@@ -102,7 +107,8 @@ private:
     std::map<std::uint32_t, std::optional<std::map<std::string, std::string>>> ageData_;
     std::unordered_map<std::uint32_t, std::unordered_map<std::string, std::uint16_t>> behaviorNames_;
     bool behaviorNamesLoaded_ = false;
-    std::optional<std::optional<fcns::Tunings>> tunings_;
+    const fcns::Tunings* tuningsAt(std::uint32_t instance);
+    std::map<std::uint32_t, std::optional<fcns::Tunings>> tunings_;  // by FCNS instance, read once
     std::optional<std::vector<slot::Entry>> globalSlots_;
 };
 

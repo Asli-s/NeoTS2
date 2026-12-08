@@ -134,8 +134,11 @@ std::optional<KeyedLists> readKeyedLists(std::span<const std::uint8_t> data);
 std::vector<std::uint8_t> writeKeyedLists(const KeyedLists& lists);
 
 // The neighborhood's 0xAC8A7A2E record (version 10, no zero bytes first, texts with 32-bit lengths as
-// the neighborhood package writes them): the neighborhood's id ("N001"), a number, another id (empty
-// or a linked neighborhood's, "P001"), the installed products mask and numbers not known yet.
+// the neighborhood package writes them): the neighborhood's id ("N001"), its number (unique in the
+// save folder), its type (1 main, 2 university, 3 downtown, 4 suburb, 5 to 7 vacation), the template
+// a sub-neighborhood was made from ("P001", empty for a main one), the newest pack of the game that
+// wrote it, the pack it came with and numbers not known yet. readNeighborhoodInfo also reads version
+// 9, which has no bytes at the end.
 constexpr std::uint32_t kNeighborhoodInfoType = 0xAC8A7A2E;
 struct NeighborhoodInfo {
     std::string id;
@@ -143,7 +146,7 @@ struct NeighborhoodInfo {
     Word value2 = 0;
     std::string linked;
     Word value3 = 0;
-    Word products = 0;  // a bit per installed pack, as the game found them when it saved
+    Word products = 0;  // the newest pack of the game that wrote it (17, Mansion & Garden Stuff, for the Ultimate Collection)
     Word value4 = 0;
     Word value5 = 0;
     std::array<std::uint8_t, 4> bytes{};

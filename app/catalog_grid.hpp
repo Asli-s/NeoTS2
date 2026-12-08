@@ -2,6 +2,7 @@
 
 #include "formats/tga.hpp"
 #include "game_scroll_bar.hpp"
+#include "popup_fade.hpp"
 #include "swatch_strip.hpp"
 #include "ui/screen.hpp"
 
@@ -74,12 +75,15 @@ public:
     // New pictures for the colour strips of the description shown, its colours chosen kept.
     void showStripPictures(const std::vector<Strip>& strips);
     void closeDescription();
+    // Removes the description popup, a window of its own, and lets go of the catalog's windows.
+    void remove();
     // The mouse is at screen (x, y): the description popup hides once the mouse is over neither it
     // nor the catalog. The chosen item stays chosen.
     void mouseAt(int x, int y);
     // The left button went down (or up) at screen (x, y), for the scroll bar under the pages.
     void mouseButton(int x, int y, bool down);
-    // Called each frame: a press held on the scroll bar's track keeps paging.
+    // Called each frame: a press held on the scroll bar's track keeps paging, and the description
+    // popup's fade moves on.
     void tick();
     // The colour chosen in each strip of the description shown.
     std::vector<std::size_t> chosenColours() const;
@@ -125,6 +129,7 @@ private:
     GameScrollBar bars_[2];
     std::vector<std::uint32_t> items_;
     int popup_ = -1;  // the description popup (UI script 0x49063003)
+    PopupFade popupFade_;
     SwatchStrip strips_[2];
     std::size_t stripCount_ = 0;  // the strips the description shown has
     bool folderButton_ = false;   // see Description::folderButton

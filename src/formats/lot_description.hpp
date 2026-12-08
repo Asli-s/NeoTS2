@@ -60,8 +60,8 @@ LotDescription parseLotDescription(std::span<const std::uint8_t> data);
 constexpr std::uint32_t kLotInfoType = 0x6C589723;
 constexpr std::uint16_t kLotInfoWrittenVersion = 11;
 
-// Every byte of a version 11 lot info record, to be written back. Fields whose meaning is not known
-// yet are kept as their bytes.
+// Every byte of a lot info record, to be written back at version 11. Fields whose meaning is not
+// known yet are kept as their bytes.
 struct LotInfoRecord {
     std::array<std::uint8_t, 64> header{};
     std::uint32_t width = 0, depth = 0;  // tiles
@@ -75,8 +75,11 @@ struct LotInfoRecord {
     std::array<std::uint8_t, 22> rest{};
 };
 
-// Reads a version 11 record. Empty for any other version, a record cut short or longer than its
-// fields, or a text length not written the shortest way (as the game writes them).
+// Reads a record of version 6 (the first with the name and description) to 11, the fields an older
+// one lacks left 0, as the game saves it again. The lived-in houses of a fresh lot catalog are of
+// version 6.
+// Empty for any other version, a record cut short or longer than its fields, or a text length not
+// written the shortest way (as the game writes them).
 std::optional<LotInfoRecord> readLotInfo(std::span<const std::uint8_t> data);
 
 std::vector<std::uint8_t> writeLotInfo(const LotInfoRecord& record);
@@ -105,6 +108,12 @@ struct LotDescriptionRecord {
 // Empty for any other version, a record cut short or longer than its fields, or a byte the game
 // writes as 0 that is not.
 std::optional<LotDescriptionRecord> readLotDescriptionRecord(std::span<const std::uint8_t> data);
+
+// Reads a version 0x0E description with a version 8 lot info block (the Free Time neighborhood
+// template's) or a version 0x0D one with a version 6 block (the University templates') as the game
+// upgrades one: the fields the later versions add are zero or empty. Empty for any other version, as
+// readLotDescriptionRecord.
+std::optional<LotDescriptionRecord> readOlderLotDescriptionRecord(std::span<const std::uint8_t> data);
 
 // Throws std::runtime_error for a list or text too long to write.
 std::vector<std::uint8_t> writeLotDescriptionRecord(const LotDescriptionRecord& record);

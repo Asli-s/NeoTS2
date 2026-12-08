@@ -269,6 +269,26 @@ LotLife::SimName LotLife::simName(std::int16_t sim) {
     return name;
 }
 
+std::string LotLife::bio(std::int16_t sim) {
+    constexpr std::uint16_t kBioLine = 1;
+    auto& world = sim_->world();
+    const auto* object = world.find(sim);
+    if (object == nullptr) {
+        return {};
+    }
+    const std::int16_t neighbor = world.neighborIdOf(*object);
+    if (auto edited = world.neighborBio(neighbor)) {
+        return *edited;
+    }
+    const auto* n = world.neighbor(neighbor);
+    const auto* type = sim_->code().objectType(n != nullptr ? n->guid : object->definition.guid());
+    if (type == nullptr) {
+        return {};
+    }
+    const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
+    return sim_->code().catalogString(type->group, set, kBioLine).value_or("");
+}
+
 std::string LotLife::objectName(std::uint32_t guid) {
     auto& code = sim_->code();
     const auto* type = code.objectType(guid);
@@ -401,6 +421,144 @@ std::vector<LotLife::InventoryObject> LotLife::inventoryObjects(std::int16_t sim
     return out;
 }
 
+std::optional<std::uint32_t> LotLife::inventoryTake(std::int16_t sim, std::uint32_t guid) {
+    const std::int16_t neighbor = neighborId(sim);
+    auto* inventory = neighbor ? sim_->world().inventory(ts2::sim::InventoryKind::Neighbor, neighbor) : nullptr;
+    if (inventory == nullptr) {
+        return std::nullopt;
+    }
+    constexpr std::uint16_t kShown = 0x1, kMemory = 0x2, kDeleted = 0x4;
+    const auto& tokens = inventory->singular;
+    for (std::size_t i = tokens.size(); i-- > 0;) {
+        const auto& token = tokens[i];
+        if (!token || token->guid != guid || (token->flags & (kShown | kMemory | kDeleted)) != kShown) {
+            continue;
+        }
+        for (const auto& made : madeFromTokens_) {
+            if (made.token.lock() == token && lotObject(made.object) != nullptr) {
+                return made.object;
+            }
+        }
+        // The Load functions get 1, the inventory's kind and owner, and the token's index.
+        const std::array<std::int16_t, 4> params{1, static_cast<std::int16_t>(ts2::sim::InventoryKind::Neighbor), neighbor,
+                                                 static_cast<std::int16_t>(i)};
+        const std::shared_ptr<ts2::sim::InventoryToken> held = token;
+        const std::int16_t id = sim_->vm().objectFromToken(held->guid, held->value2, params);
+        if (id == 0 || lotObject(static_cast<std::uint32_t>(id)) == nullptr) {
+            return std::nullopt;
+        }
+        madeFromTokens_.push_back({held, neighbor, static_cast<std::uint32_t>(id)});
+        return static_cast<std::uint32_t>(id);
+    }
+    return std::nullopt;
+}
+
+bool LotLife::inventoryPlaced(std::uint32_t object) {
+    constexpr std::uint16_t kDeleted = 0x4;
+    for (const auto& made : madeFromTokens_) {
+        if (made.object == object) {
+            if (const auto token = made.token.lock()) {
+                token->flags |= kDeleted;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+void LotLife::inventoryUnplaced(std::uint32_t object) {
+    constexpr std::uint16_t kShown = 0x1, kDeleted = 0x4;
+    for (const auto& made : madeFromTokens_) {
+        if (made.object == object) {
+            if (const auto token = made.token.lock()) {
+                token->flags = static_cast<std::uint16_t>((token->flags & ~kDeleted) | kShown);
+            }
+            return;
+        }
+    }
+}
+
+std::optional<int> LotLife::saleValue(std::uint32_t object) {
+    // Nothing with bit 0x2 of object data 0x6A, data 0x69 with bit 0x1, else the current value
+    // (data 0x29), halved while data 0x0F is set.
+    constexpr std::size_t kWorthFlags = 0x6A, kSetWorth = 0x69, kCurrentValue = 0x29, kHalved = 0x0F;
+    const auto* o = lotObject(object);
+    if (o == nullptr) {
+        return std::nullopt;
+    }
+    int worth = (o->data[kWorthFlags] & 0x2) != 0 ? 0 : (o->data[kWorthFlags] & 0x1) != 0 ? o->data[kSetWorth] : o->data[kCurrentValue];
+    if (o->data[kHalved] != 0) {
+        worth /= 2;
+    }
+    return worth;
+}
+
+bool LotLife::isAspirationReward(std::uint32_t object) {
+    constexpr std::size_t kRewardKind = 0x28;  // OBJD field
+    constexpr std::uint16_t kAspirationReward = 0x400;
+    const auto* o = lotObject(object);
+    return o != nullptr && (o->definition.field(kRewardKind) & kAspirationReward) != 0;
+}
+
+bool LotLife::spendRewardPoints(std::int16_t sim, std::uint32_t object, bool refund) {
+    constexpr std::size_t kRewardPoints = 0xA1;  // person data
+    auto* person = sim_->world().find(sim);
+    const auto worth = saleValue(object);
+    if (!worth || !isAspirationReward(object) || person == nullptr || person->personData.size() <= kRewardPoints) {
+        return false;
+    }
+    auto& points = person->personData[kRewardPoints];
+    const int change = (refund ? -*worth : *worth) / 10;
+    points = static_cast<std::int16_t>(std::clamp(points - change, 0, 0x7FFF));
+    return true;
+}
+
+void LotLife::inventoryCommit() {
+    constexpr std::uint16_t kDeleted = 0x4;
+    std::set<std::int16_t> owners;
+    // An object whose token was marked was put down in the world. The rest never were.
+    for (const auto& made : madeFromTokens_) {
+        owners.insert(made.neighbor);
+        const auto* object = lotObject(made.object);
+        const auto token = made.token.lock();
+        if (object == nullptr || object->removed || (token && (token->flags & kDeleted) != 0)) {
+            continue;
+        }
+        // An archive not saved yet keeps the objects themselves, so they are put away again.
+        const auto* pending = token ? sim_->world().findPendingArchive(token->value2, made.neighbor) : nullptr;
+        if (pending != nullptr) {
+            for (const auto& kept : pending->objects) {
+                for (const std::int16_t id : kept.parts) {
+                    if (auto* part = sim_->world().find(id)) {
+                        sim_->world().keepSold(*part);
+                    }
+                }
+            }
+            continue;
+        }
+        // The game runs the object's "CT - Handle Delete For Personal Inventory" instead, when it has
+        // one, which isn't done yet.
+        handDrop(made.object);
+    }
+    // The marked tokens leave, and the next save deletes the archives they name from the Sim's
+    // character file.
+    for (const std::int16_t owner : owners) {
+        if (auto* inventory = sim_->world().inventory(ts2::sim::InventoryKind::Neighbor, owner)) {
+            std::erase_if(inventory->singular, [&](const auto& t) {
+                if (!t || (t->flags & kDeleted) == 0) {
+                    return false;
+                }
+                if (t->value2 != 0) {
+                    sim_->world().deleteArchive(t->value2, owner);
+                    sim_->world().takePendingArchive(t->value2, owner);
+                }
+                return true;
+            });
+        }
+    }
+    madeFromTokens_.clear();
+}
+
 std::optional<std::int16_t> LotLife::inventoryValue(std::int16_t sim, std::uint32_t guid) {
     const auto* inventory = ownInventory(sim);
     if (inventory == nullptr) {
@@ -431,10 +589,78 @@ std::vector<std::int16_t> LotLife::inventoryValues(std::int16_t sim, std::uint32
     return {};
 }
 
+bool LotLife::hasInventoryToken(std::int16_t sim, std::uint32_t guid) {
+    const auto* inventory = ownInventory(sim);
+    if (inventory == nullptr) {
+        return false;
+    }
+    for (const auto* list : {&inventory->singular, &inventory->counted}) {
+        for (const auto& token : *list) {
+            if (token->guid == guid && (token->flags & 0x04) == 0 && token->category == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::int16_t LotLife::familyFriends(std::int16_t sim) {
+    constexpr std::size_t kFamily = 0x3D;
+    const auto data = personData(sim);
+    const auto family = static_cast<std::uint32_t>(static_cast<std::uint16_t>(kFamily < data.size() ? data[kFamily] : 0));
+    auto& world = sim_->world();
+    return world.hasFamily(family) ? world.familyFriends(family) : mutualFriends(sim);
+}
+
+std::vector<std::vector<std::int16_t>> LotLife::inventoryTokenValues(std::int16_t sim, std::uint32_t guid) {
+    std::vector<std::vector<std::int16_t>> out;
+    const auto* inventory = ownInventory(sim);
+    if (inventory == nullptr) {
+        return out;
+    }
+    for (const auto* list : {&inventory->singular, &inventory->counted}) {
+        for (const auto& token : *list) {
+            if (token->guid == guid) {
+                out.push_back(token->properties);
+            }
+        }
+    }
+    return out;
+}
+
 bool LotLife::hasCountedToken(std::int16_t sim, std::uint32_t guid) {
     const auto* inventory = ownInventory(sim);
     return inventory != nullptr &&
            std::any_of(inventory->counted.begin(), inventory->counted.end(), [&](const auto& token) { return token->guid == guid; });
+}
+
+void LotLife::useCareerReward(std::int16_t sim, std::uint32_t guid, bool giveBack) {
+    const std::int16_t neighbor = neighborId(sim);
+    auto* inventory = neighbor ? sim_->world().inventory(ts2::sim::InventoryKind::Neighbor, neighbor) : nullptr;
+    if (inventory == nullptr) {
+        return;
+    }
+    // A counted token's count is its first property.
+    auto& tokens = inventory->counted;
+    const auto token = std::find_if(tokens.begin(), tokens.end(), [&](const auto& t) { return t && t->guid == guid; });
+    if (giveBack) {
+        if (token != tokens.end()) {
+            auto& count = (*token)->properties;
+            if (count.empty()) {
+                count.push_back(0);
+            }
+            count[0] = static_cast<std::int16_t>(std::min(count[0] + 1, 0x7FFF));
+        } else {
+            tokens.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{guid, 0, 0, 0, 0, {1, 0}}));
+        }
+    } else if (token != tokens.end()) {
+        auto& count = (*token)->properties;
+        if (!count.empty() && count[0] > 1) {
+            --count[0];
+        } else {
+            tokens.erase(token);
+        }
+    }
 }
 
 std::vector<LotLife::Memory> LotLife::memories(std::int16_t sim) {
@@ -485,6 +711,10 @@ std::vector<LotLife::Memory> LotLife::memories(std::int16_t sim) {
             m.subjectNeighbor = world.neighborIdWithGuid(m.subject);
             female = m.subjectNeighbor != 0 && world.neighborPersonValue(m.subjectNeighbor, ts2::sim::kGenderPersonData) == 1;
             m.subjectFullName = catalog(*subject, 0, false) + " " + catalog(*subject, 2, false);
+        } else if (subject != nullptr) {
+            // Some shipped Sims' objects aren't of the person type, as a stray Nervous Subject's in
+            // Strangetown isn't. When a neighbor has that GUID, its portrait still shows.
+            m.subjectNeighbor = world.neighborIdWithGuid(m.subject);
         }
         const std::string subjectName = subject ? catalog(*subject, 0, false) : "";
         m.name = putSubject(catalog(*type, 0, female), subjectName);
@@ -514,9 +744,21 @@ int LotLife::mood(std::int16_t sim) {
     return object ? ts2::sim::wholeMotive(*object, ts2::sim::motive::kMood) : 0;
 }
 
+namespace {
+// The image in a Sim's character file that pictures the Sim at its life stage, from its person data.
+template <typename PersonData> std::optional<std::uint32_t> portraitImageOf(const PersonData& personData) {
+    constexpr std::size_t kYoungAdultPersonData = 0xAF;
+    if (personData.size() <= ts2::sim::kLifeStagePersonData) {
+        return std::nullopt;
+    }
+    const bool youngAdult = personData.size() > kYoungAdultPersonData && personData[kYoungAdultPersonData] != 0;
+    return ts2::content::portraitImage(personData[ts2::sim::kLifeStagePersonData], youngAdult);
+}
+} // namespace
+
 std::optional<ts2::tga::Pixels> LotLife::portrait(std::int16_t sim) {
     const auto* object = sim_->world().find(sim);
-    const auto image = object ? ts2::content::portraitImage(object->personData[ts2::sim::kLifeStagePersonData]) : std::nullopt;
+    const auto image = object ? portraitImageOf(object->personData) : std::nullopt;
     const auto data = image ? sim_->simImage(sim, *image) : std::vector<std::uint8_t>{};
     return data.empty() ? std::nullopt : ts2::image::decode(data);
 }
@@ -526,13 +768,22 @@ std::int16_t LotLife::neighborId(std::int16_t sim) {
     return object ? sim_->world().neighborIdOf(*object) : 0;
 }
 
+// A Sim's portrait is the one for its life stage. A dead Sim's is the first portrait its character
+// file holds instead, whatever its life stage says, so a file left holding several (some shipped
+// ones do) shows the one the game shows. So is that of a Sim whose person data names no life stage,
+// as shipped Knut Futa's in Strangetown is.
 std::optional<LotLife::PortraitFile> LotLife::neighborPortrait(std::int16_t neighbor) {
+    constexpr std::size_t kDeadPersonData = 0x44;
+    // Portraits are images whose instance is a life stage's flag. Their silhouettes are the flag
+    // moved up 8 bits.
+    constexpr std::uint32_t kPortraitInstances = 0xFF;
     const auto* n = sim_->world().neighbor(neighbor);
-    if (n == nullptr || n->personData.size() <= ts2::sim::kLifeStagePersonData) {
+    if (n == nullptr || n->personData.size() <= std::max(ts2::sim::kLifeStagePersonData, kDeadPersonData)) {
         return std::nullopt;
     }
-    const auto image = ts2::content::portraitImage(n->personData[ts2::sim::kLifeStagePersonData]);
-    auto file = image ? sim_->characterFile(neighbor) : std::nullopt;
+    const bool dead = (n->personData[kDeadPersonData] & 1) != 0;
+    const auto image = portraitImageOf(n->personData);
+    auto file = sim_->characterFile(neighbor);
     if (!file) {
         return std::nullopt;
     }
@@ -540,20 +791,26 @@ std::optional<LotLife::PortraitFile> LotLife::neighborPortrait(std::int16_t neig
     const auto written = std::filesystem::last_write_time(*file, ec);
     const bool read = filePictures_.contains(*file);
     auto& known = filePictures_[*file];
-    if (!read || ec || known.first != written) {
-        known = {written, {}};
+    if (!read || ec || known.written != written) {
+        known = {written, {}, 0};
         try {
             const ts2::dbpf::Package package(*file);
             for (const auto& e : package.entries()) {
                 if (e.key.type == ts2::types::kImage) {
-                    known.second.insert(e.key.instance);
+                    known.images.insert(e.key.instance);
+                    if (known.firstPortrait == 0 && e.key.instance != 0 && (e.key.instance & ~kPortraitInstances) == 0) {
+                        known.firstPortrait = e.key.instance;
+                    }
                 }
             }
         } catch (const std::exception& ex) {
             ts2::diag::warnOnce(std::string("portraits: a character file that can't be read has none: ") + ex.what());
         }
     }
-    return known.second.contains(*image) ? std::optional<PortraitFile>(PortraitFile{std::move(*file), *image}) : std::nullopt;
+    if (dead || !image) {
+        return known.firstPortrait != 0 ? std::optional<PortraitFile>(PortraitFile{std::move(*file), known.firstPortrait}) : std::nullopt;
+    }
+    return known.images.contains(*image) ? std::optional<PortraitFile>(PortraitFile{std::move(*file), *image}) : std::nullopt;
 }
 
 std::optional<ts2::tga::Pixels> LotLife::npcPortrait(std::int16_t neighbor) {
@@ -565,12 +822,35 @@ std::optional<ts2::tga::Pixels> LotLife::npcPortrait(std::int16_t neighbor) {
         return known->second;
     }
     auto& portrait = npcPortraits_[neighbor];
-    const auto image = ts2::content::portraitImage(n->personData[ts2::sim::kLifeStagePersonData]);
+    const auto image = portraitImageOf(n->personData);
     const auto* type = sim_->code().objectType(n->guid);
     if (image && type != nullptr) {
         const ts2::scene::Assets::CharacterInUse inUse(assets_, type->group);
         const auto bytes = assets_.byKey({ts2::types::kImage, type->group, *image, 0});
         portrait = bytes ? ts2::image::decode(*bytes, ts2::content::kMaxPortraitSide) : std::nullopt;
+    }
+    return portrait;
+}
+
+std::optional<ts2::tga::Pixels> LotLife::characterObjectPortrait(std::uint32_t guid) {
+    if (const auto known = characterObjectPortraits_.find(guid); known != characterObjectPortraits_.end()) {
+        return known->second;
+    }
+    auto& portrait = characterObjectPortraits_[guid];
+    const auto* type = sim_->code().objectType(guid);
+    if (type == nullptr) {
+        return portrait;
+    }
+    constexpr std::int16_t kLifeStages[] = {1, 2, 3, 16, 19, 51};
+    int count = 0;
+    for (const std::int16_t stage : kLifeStages) {
+        if (auto image = sim_->code().image(type->group, *ts2::content::portraitImage(stage, false), ts2::content::kMaxPortraitSide)) {
+            portrait = std::move(image);
+            ++count;
+        }
+    }
+    if (count != 1) {
+        portrait.reset();
     }
     return portrait;
 }

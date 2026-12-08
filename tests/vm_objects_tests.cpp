@@ -181,6 +181,25 @@ void aSimResetMovesASeatedSimOutOfItsSlot() {
     CHECK(chair.slots[0] == 0 && sim.data[2] == 0 && sim.tile && !(sim.tile->x == 3 && sim.tile->y == 4) && sim.data[1] == 3);
 }
 
+// A Sim reset leaves no object named as the current or running interaction's, so an id the
+// interaction's object had can't point at another object later.
+void aSimResetForgetsItsInteractionObject() {
+    SmallWorld w;
+    ts2::sim::SimObject& sim = *w.world.find(5);
+    MemoryCodeSource code;
+    ts2::sim::ObjectType type;
+    type.definition = sim.definition;
+    ts2::sim::SimRandom rng{1};
+    sim.personData[0x15] = 5;
+    sim.personData[0x50] = 596;
+    sim.personData[0x66] = 5;
+    sim.personData[0x67] = 596;
+    sim.personData[0x9D] = 0;
+    ts2::sim::resetSim(w.world, sim, type, code, rng);
+    CHECK(sim.personData[0x50] == 0 && sim.personData[0x66] == 0 && sim.personData[0x67] == 0);
+    CHECK(sim.personData[0x4B] == 0 && sim.personData[0x4E] == 0 && sim.personData[0x1A] == 0);
+}
+
 // A Sim who goes takes its head slot holder with it, and what the holder holds goes too. A Sim in
 // an NPC template's slot is taken out and reset instead.
 void removedObjectsTakeWhatTheirSlotsHold() {
@@ -1201,6 +1220,16 @@ void testObjectTypeMatchesAPartsMaster() {
     CHECK(vm.run(me, kObjectGroup, 0x1000).outcome == Outcome::True);
     me.thread.stackObjectId = seat.id;
     CHECK(vm.run(me, kObjectGroup, 0x1001).outcome == Outcome::False);
+}
+
+// GUID counts taken anywhere in a run never repeat: a batch of 100 holds them all, and a lot's
+// next count comes after it.
+void testGuidCountsAreSharedByTheRun() {
+    const std::uint32_t batch = ts2::sim::takeGuidCounts(100);
+    const std::uint32_t single = ts2::sim::takeGuidCounts(1);
+    CHECK(((single - batch) & 0x1FFFFFFF) >= 100);
+    SmallWorld w;
+    CHECK(((w.world.nextGuidCount() - single) & 0x1FFFFFFF) >= 1);
 }
 
 void testObjectTypeOnMissingObjectIsFalse() {
@@ -4144,6 +4173,7 @@ std::vector<Test> vmObjectTests() {
         {"outside is region 0 in layer 0", outsideIsRegionZeroInLayerZero},
         {"Find Location For centres a Sim on its tile", findLocationForCentresASimOnItsTile},
         {"a Sim reset moves a seated Sim out of its slot", aSimResetMovesASeatedSimOutOfItsSlot},
+        {"a Sim reset forgets its interaction object", aSimResetForgetsItsInteractionObject},
         {"removed objects take what their slots hold", removedObjectsTakeWhatTheirSlotsHold},
         {"Find Location For starts in front of the reference", findLocationForStartsInFrontOfTheReference},
         {"Find Location For walks the reference's line", findLocationForWalksTheReferencesLine},
@@ -4250,6 +4280,7 @@ std::vector<Test> vmObjectTests() {
         {"A SimObject keeps what only Sims use on the heap", aSimObjectKeepsWhatOnlySimsUseOnTheHeap},
         {"Test Object Type compares GUIDs", testObjectTypeComparesGuids},
         {"Test Object Type matches a part's master", testObjectTypeMatchesAPartsMaster},
+        {"GUID counts are shared by the run", testGuidCountsAreSharedByTheRun},
         {"Test Object Type on missing object is false", testObjectTypeOnMissingObjectIsFalse},
         {"Test Object Type can ask whether a GUID exists", testObjectTypeCanAskWhetherAGuidExists},
     };

@@ -1,6 +1,7 @@
 #include "scene/builder.hpp"
 
 #include "diag/log.hpp"
+#include "scene/composite_blocks.hpp"
 #include "scene/sim_subdivide.hpp"
 #include "scene/texture_blend.hpp"
 
@@ -532,6 +533,48 @@ int SceneBuilder::material(const std::string& name, bool hair) {
         out.alpha = AlphaMode::Blend;
         out.layer = stdLayer * 18 + 17;
         out.takesShapeColor = false;
+        return addMaterial(key, std::move(out));
+    }
+    // A neighborhood building, as the "Shaders for neighborhood" script draws it: shown only by day
+    // or only at night by its showOnDay, with the texture its texMaterial names. By day it is lit with
+    // an ambient and diffuse of 0.8, at night it is its bare texture. Custom content's
+    // NeighborhoodGlowMaterial, which no game script defines, carries the same showOnDay and
+    // texMaterial, and the game shows it the same way (MO-14).
+    if (m.type == "NeighborhoodBuildingMaterial" || m.type == "NeighborhoodGlowMaterial") {
+        const std::string day = lower(property(m, "showOnDay"));
+        out.shown = day == "true" || day == "1"    ? Material::Shown::ByDay
+                    : day == "false" || day == "0" ? Material::Shown::AtNight
+                                                   : Material::Shown::Always;
+        out.bareAtNight = true;
+        out.color = {0.8f, 0.8f, 0.8f, 1};
+        std::string texture = property(m, "texMaterial");
+        if (texture.empty()) {
+            texture = property(m, "stdMatBaseTextureName");
+        } else if (texture.starts_with('!')) {
+            // A leading '!' names the game's group, as the game's name reader takes it.
+            texture.erase(0, 1);
+        }
+        // Custom buildings name it without its group, which the material's own texture list keeps.
+        for (const auto& listed : m.textures) {
+            const auto bang = listed.find('!');
+            if (listed.starts_with('#') && bang != std::string::npos && lower(listed.substr(bang + 1)) == lower(texture)) {
+                texture = listed;
+                break;
+            }
+        }
+        if (!texture.empty()) {
+            out.image = image(texture);
+            baseTextures_[key] = texture;
+        }
+        // The script sets no alpha state of its own. Custom night materials shape their light pools
+        // by alpha and ask to be blended, so the material's own alpha settings are kept.
+        readAlpha(m, out);
+        // A glow is cut by its texture's alpha even when its file asks for no blending. Some custom
+        // glows keep areas at alpha 0 that the game never shows.
+        if (m.type == "NeighborhoodGlowMaterial" && out.alpha == AlphaMode::Opaque) {
+            out.alpha = AlphaMode::Blend;
+        }
+        readLayer(m, out);
         return addMaterial(key, std::move(out));
     }
     const auto c = diffuse(m);
@@ -1130,6 +1173,11 @@ int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_
             height = height == 0 ? size->second : std::min(height, size->second);
         }
     }
+    if (skinLayers == 0 && !skinInComposites()) {
+        if (auto blocks = blockComposite(layers, width, height)) {
+            return images_[key] = addImage(std::move(*blocks));
+        }
+    }
     std::optional<Image> out;
     for (std::size_t n = 0; n < layers.size(); ++n) {
         const auto& l = layers[n];
@@ -1161,6 +1209,43 @@ int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_
     return images_[key] = out ? addImage(std::move(*out)) : -1;
 }
 
+std::optional<Image> SceneBuilder::blockComposite(const std::vector<ImageLayer>& layers, std::uint32_t width, std::uint32_t height) {
+    if (width == 0 || height == 0) {
+        return std::nullopt;
+    }
+    BlockComposite composite;
+    bool started = false;
+    for (const auto& l : layers) {
+        const auto layer = assets_.layerAsStored(l.texture, width, height);
+        if (!layer) {
+            continue;
+        }
+        if (!started) {
+            if (!composite.start(*layer)) {
+                return std::nullopt;
+            }
+            started = true;
+        } else if (l.mask.empty() || lower(l.mask) == lower(l.texture)) {
+            composite.draw(*layer);
+        } else if (const auto mask = assets_.layerAsStored(l.mask, width, height)) {
+            composite.drawThroughMask(*layer, *mask, l.amount);
+        }
+    }
+    if (!started) {
+        return std::nullopt;
+    }
+    auto bytes = composite.dxt1();
+    try {
+        Image image{width, height, sg::decodeRgba(bytes, width, height, kDxt1)};
+        image.blockFormat = kDxt1;
+        image.blockLevels.push_back(std::move(bytes));
+        return image;
+    } catch (const std::exception& ex) {
+        assets_.warnings.push_back(std::string("composite: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
 int SceneBuilder::layeredMaterial(const std::string& name, const std::string& material, const std::vector<std::string>& under,
                                   const std::vector<std::string>& over, std::size_t skinLayers) {
     const std::string key = lower(name);
@@ -1183,7 +1268,7 @@ int SceneBuilder::layeredMaterial(const std::string& name, const std::string& ma
             layers.push_back({t, {}, 255});
         }
         // A face keeps its whole skin, and a see-through material needs its alpha for itself.
-        const bool skinMask = skinLayers > 0 && m.skin != SkinCover::Whole && m.alpha == AlphaMode::Opaque;
+        const bool skinMask = skinInComposites() && skinLayers > 0 && m.skin != SkinCover::Whole && m.alpha == AlphaMode::Opaque;
         if (const int composite = layeredImage(layers, skinMask ? std::min(skinLayers, under.size()) : 0); composite >= 0) {
             m.image = composite;
             if (skinMask) {
@@ -1210,7 +1295,7 @@ int SceneBuilder::compositeMaterial(const std::string& name, const std::string& 
     for (const auto& t : textures) {
         layers.push_back({t, {}, 255});
     }
-    const bool skinMask = skinLayers > 0 && m.skin != SkinCover::Whole && m.alpha == AlphaMode::Opaque;
+    const bool skinMask = skinInComposites() && skinLayers > 0 && m.skin != SkinCover::Whole && m.alpha == AlphaMode::Opaque;
     if (const int composite = layeredImage(layers, skinMask ? std::min(skinLayers, textures.size()) : 0); composite >= 0) {
         m.image = composite;
         if (skinMask) {

@@ -6,6 +6,7 @@
 #include "test_support.hpp"
 
 #include "../app/object_materials.hpp"
+#include "scene/composite_blocks.hpp"
 #include "scene/rig_layers.hpp"
 #include "scene/sim_builder.hpp"
 #include "scene/neighborhood_scene.hpp"
@@ -1675,6 +1676,19 @@ void atticWallsReachTheRoofsUnderside() {
     CHECK(ceiling.at(5, 0, 6) == 7.5f);
 }
 
+// A custom window lists no material names, so its wall masks are looked up by the names the game
+// builds: model, tile offset, storey and face. They read back as the same masks, its group kept.
+void wallMaskNamesAreBuiltAsTheGameBuildsThem() {
+    const std::string model = "##0x1c050000!window-[meb-10.6.2021-a2b17]";
+    CHECK(ts2::scene::wallMaskName(model, {0, 0, 0, "n", {}}) == model + "_0_0_0_n_wallmask");
+    CHECK(ts2::scene::wallMaskName("Balkopat", {1, -1, 1, "s", {}}) == "Balkopat_1e_1n_1_s_wallmask");
+    CHECK(ts2::scene::wallMaskName("door", {-2, 1, 0, "nw", {}}) == "door_2w_1s_0_nw_wallmask");
+    const auto masks = ts2::scene::wallMasks({ts2::scene::wallMaskName("door", {-2, 1, 0, "nw", {}}) + "_txmt"});
+    const auto door = masks.find("door");
+    CHECK(door != masks.end() && door->second.size() == 1 && door->second[0].east == -2 && door->second[0].south == 1 &&
+          door->second[0].face == "nw");
+}
+
 // A gable wall on G001 lot 39 has its own top at 9.75 and the roof's underside rising from 9.58 to
 // 10.58 along it: its two pieces split where the underside passes 9.75, so neither sticks out past
 // the roof. Tops that stay on one side, or touch it, need no split.
@@ -1938,8 +1952,39 @@ void sceneGridRoofsMatchTheGame() {
     CHECK(addRoundRoof(none, steep, 0, RoofLook{}, 256, 256) && none.empty());
 }
 
-// Cutaway cuts a wall on the storey looked at when a room lies behind it as the camera looks, and a
-// wall seen edge-on only between two rooms. Walls down cuts every wall that may be cut.
+// Where a wall meets a straight run (a T join), the hub has an upright face across each wall's end,
+// facing along that wall, its full height. It closes the gap a cut wall leaves in the run.
+void wallHubsCloseTheEndsOfCutWalls() {
+    using namespace ts2::scene;
+    std::vector<ThickWall> walls(3);
+    walls[0].q = {0, 0, 1, 0, 0, 3, 0, 3};
+    walls[0].points = {1, 2};
+    walls[1].q = {1, 0, 2, 0, 0, 3, 0, 3};
+    walls[1].points = {2, 3};
+    walls[2].q = {1, 0, 1, 1, 0, 3, 0, 3};
+    walls[2].points = {2, 4};
+    const auto hubs = joinWalls(walls);
+    CHECK(hubs.size() == 1);
+    if (hubs.size() != 1) {
+        return;
+    }
+    const auto faces = hubEndFaces(hubs[0]);
+    CHECK(faces.size() == 3);
+    const float h = kWallThickness / 2;
+    for (std::size_t k = 0; k < faces.size() && k < hubs[0].walls.size(); ++k) {
+        const auto& f = faces[k];
+        const auto& q = walls[hubs[0].walls[k]].q;
+        // Along the wall, away from the hub.
+        const float ax = q.x0 == 1 && q.y0 == 0 ? q.x1 - q.x0 : q.x0 - q.x1;
+        const float ay = q.x0 == 1 && q.y0 == 0 ? q.y1 - q.y0 : q.y0 - q.y1;
+        const float ex = f[1][0] - f[0][0], ey = f[1][1] - f[0][1];
+        CHECK(std::fabs(ey * ax - ex * ay - 2 * h) < 1e-4f);  // facing along the wall, the wall's thickness wide
+        CHECK(f[0][2] == 0 && f[1][2] == 0 && f[2][2] == 3 && f[3][2] == 3);
+    }
+}
+
+// Cutaway cuts a wall on the storey looked at between two rooms, and one with a room on one side when
+// the camera is on its outdoor side, as the game does. Walls down cuts every wall that may be cut.
 void sceneCutawayCutsWallsInFrontOfRooms() {
     using namespace ts2::scene;
     WallInfo outer;  // along +x, and its left side, toward -y, is the room
@@ -1958,6 +2003,20 @@ void sceneCutawayCutsWallsInFrontOfRooms() {
     WallInfo inner = outer;
     inner.roomRight = true;
     CHECK(cutDown(inner, view));
+    view.facing = {0, 1};  // between two rooms, whichever way the camera looks
+    CHECK(cutDown(inner, view));
+    WallInfo outside = outer;
+    outside.roomLeft = false;
+    CHECK(!cutDown(outside, view));
+    // The camera's place decides, not the way it looks: from outside (+y), even looking along the wall.
+    view.facing = {1, 0};
+    view.eye = std::array<float, 2>{-3, 4};
+    CHECK(cutDown(outer, view));
+    view.eye = std::array<float, 2>{-3, -4};
+    CHECK(!cutDown(outer, view));
+    view.eye = std::array<float, 2>{-3, 0};  // on the wall's line
+    CHECK(!cutDown(outer, view));
+    view.eye.reset();
     view.walls = WallView::Down;
     CHECK(cutDown(outer, view));
     view.level = 2;
@@ -3548,6 +3607,46 @@ void compositeLayersBlendAsTheGame() {
     CHECK(under.rgba[0] == 99 && under.rgba[1] == 75 && under.rgba[2] == 128 && under.rgba[3] == 255);
 }
 
+// A composite stays DXT1 blocks as the game keeps them: blocks no layer blends into keep their bytes,
+// a four-colour DXT1 layer block replaces the composite's, and a DXT3 or DXT5 colour half is turned
+// round so it shows its own colours. Layers the game doesn't draw unmasked (24-bit) change nothing.
+void compositeBlocksFollowTheGame() {
+    using ts2::scene::StoredLevel;
+    const std::vector<std::uint8_t> base{0x00, 0xF8, 0x1F, 0x00, 0x1B, 0xE4, 0x1B, 0xE4};  // red over blue, four colours
+    ts2::scene::BlockComposite c;
+    CHECK(c.start(StoredLevel{4, 4, 4, base}));
+    CHECK(c.dxt1() == base);
+    c.draw(StoredLevel{4, 4, 2, std::vector<std::uint8_t>(48, 0x80)});
+    CHECK(c.dxt1() == base);
+    // An all-transparent three-colour block leaves the composite alone, a four-colour one replaces it.
+    c.draw(StoredLevel{4, 4, 4, {0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}});
+    CHECK(c.dxt1() == base);
+    const std::vector<std::uint8_t> green{0xE0, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    c.draw(StoredLevel{4, 4, 4, green});
+    CHECK(c.dxt1() == green);
+    // A DXT5 skin with its smaller colour first.
+    const std::vector<std::uint8_t> dxt5{0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0x1F, 0x00, 0x00, 0xF8, 0x1B, 0xE4, 0x1B, 0xE4};
+    ts2::scene::BlockComposite skin;
+    CHECK(skin.start(StoredLevel{4, 4, 8, dxt5}));
+    const auto turned = skin.dxt1();
+    CHECK(turned.size() == 8 && turned[0] == 0x00 && turned[1] == 0xF8 && turned[2] == 0x1F && turned[3] == 0x00);
+    CHECK(ts2::scenegraph::decodeRgba(turned, 4, 4, 4) == ts2::scenegraph::decodeRgba(dxt5, 4, 4, 8));
+    // A black mask block hides the layer, a 32-bit base is compressed again.
+    ts2::scene::BlockComposite masked;
+    CHECK(masked.start(StoredLevel{4, 4, 4, base}));
+    masked.drawThroughMask(StoredLevel{4, 4, 4, green}, StoredLevel{4, 4, 4, std::vector<std::uint8_t>(8, 0)}, 255);
+    CHECK(masked.dxt1() == base);
+    std::vector<std::uint8_t> red;
+    for (int i = 0; i < 16; ++i) {
+        red.insert(red.end(), {0x00, 0x00, 0xFF, 0xFF});
+    }
+    ts2::scene::BlockComposite raw;
+    CHECK(raw.start(StoredLevel{4, 4, 1, red}));
+    const auto pixels = ts2::scenegraph::decodeRgba(raw.dxt1(), 4, 4, 4);
+    CHECK(pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 255 && pixels[60] == 255);
+    CHECK(!raw.start(StoredLevel{6, 4, 1, red}));
+}
+
 // A masked layer (a pet's coat patch) covers by its mask's green channel, scaled by its amount below
 // 255, and a layer pixel that is all zero is left out.
 void compositeMaskedLayersBlendAsTheGame() {
@@ -4304,6 +4403,32 @@ void hoodDriftRefusesUnusableEffects() {
     CHECK(!ts2::scene::HoodDrift::load(missing, 1));
 }
 
+void pixelsDrawnFromBlocksAreFreed() {
+    using ts2::scene::Image;
+    ts2::scene::Scene scene;
+    Image dxt{4, 4, std::vector<std::uint8_t>(64, 1)};
+    dxt.blockFormat = ts2::scene::kDxt1;
+    dxt.blockLevels = {std::vector<std::uint8_t>(8, 2), std::vector<std::uint8_t>(8, 2), std::vector<std::uint8_t>(8, 2)};
+    Image odd = dxt;  // 6 x 6 is not whole blocks, so the GPU draws its pixels
+    odd.width = odd.height = 6;
+    odd.rgba.assign(144, 1);
+    Image plain{4, 4, std::vector<std::uint8_t>(64, 3)};
+    Image cut = dxt;  // levels stopping before 1 x 1 aren't drawn from
+    cut.blockLevels.resize(1);
+    scene.images = {dxt, odd, plain, cut};
+    CHECK(ts2::scene::dropPixelsDrawnFromBlocks(scene) == 64);
+    CHECK(scene.images[0].rgba.empty() && scene.images[0].blockLevels.size() == 3 && scene.images[0].width == 4);
+    CHECK(scene.images[1].rgba.size() == 144);
+    CHECK(scene.images[2].rgba.size() == 64);
+    CHECK(scene.images[3].rgba.size() == 64);
+    CHECK(ts2::scene::dropPixelsDrawnFromBlocks(scene) == 0);
+    // Only the images in the range given go, so ones not uploaded yet keep theirs.
+    scene.images = {dxt, dxt, dxt};
+    CHECK(ts2::scene::dropPixelsDrawnFromBlocks(scene, 1, 2) == 64);
+    CHECK(scene.images[0].rgba.size() == 64 && scene.images[1].rgba.empty() && scene.images[2].rgba.size() == 64);
+    CHECK(ts2::scene::dropPixelsDrawnFromBlocks(scene, 2, 9) == 64);
+}
+
 void sceneRaysMeetWhatIsDrawn() {
     using ts2::scene::SceneRays;
     auto upright = [](float halfWidth, float height) {  // a quad in the x = 0 plane
@@ -4397,6 +4522,7 @@ std::vector<Test> sceneTests() {
         {"smoothing keeps flat surfaces and borders", smoothingKeepsFlatSurfacesAndBorders},
         {"smoothing keeps hard edges sharp", smoothingKeepsHardEdgesSharp},
         {"lit ground holds the light sent up", litGroundHoldsTheLightSentUp},
+        {"composite blocks follow the game", compositeBlocksFollowTheGame},
         {"composite layers blend as the game", compositeLayersBlendAsTheGame},
         {"Stretched rig scales joint translations", stretchedRigScalesJointTranslations},
         {"Worn parts adjust joints", partsAdjustJoints},
@@ -4424,11 +4550,13 @@ std::vector<Test> sceneTests() {
         {"scene greenhouse roof pieces match the game", sceneGreenhouseRoofPiecesMatchTheGame},
         {"scene grid roofs match the game", sceneGridRoofsMatchTheGame},
         {"scene cutaway cuts walls in front of rooms", sceneCutawayCutsWallsInFrontOfRooms},
+        {"wall hubs close the ends of cut walls", wallHubsCloseTheEndsOfCutWalls},
         {"objects treated as windows hide with their walls", objectsTreatedAsWindowsHideWithTheirWalls},
         {"doors and windows stand in their wall edges", doorsAndWindowsStandInTheirWallEdges},
         {"objects against a wall take its floor height", objectsAgainstAWallTakeItsFloorHeight},
         {"objects keep their saved height", objectsKeepTheirSavedHeight},
         {"gable walls split where the roof crosses their top", gableWallsSplitWhereTheRoofCrossesTheirTop},
+        {"wall mask names are built as the game builds them", wallMaskNamesAreBuiltAsTheGameBuildsThem},
         {"scene views show storeys, walls and roofs", sceneViewsShowStoreysWallsAndRoofs},
         {"floor undersides show from below with Toggle Ceiling", floorUndersidesShowFromBelowWithToggleCeiling},
         {"a saved cutout stays on its mesh group", savedCutoutStaysOnItsGroup},
@@ -4501,5 +4629,6 @@ std::vector<Test> sceneTests() {
         {"neighborhood drift sways along its curve", hoodDriftSwaysAlongItsCurve},
         {"neighborhood drift wanders within its pulls", hoodDriftWandersWithinItsPulls},
         {"neighborhood drift refuses unusable effects", hoodDriftRefusesUnusableEffects},
+        {"pixels drawn from DXT levels are freed after upload", pixelsDrawnFromBlocksAreFreed},
     };
 }

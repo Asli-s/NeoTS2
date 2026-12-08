@@ -139,7 +139,8 @@ inline std::vector<std::uint8_t> blockTexture(const std::string& name, std::uint
 
 // A material (TXMT) of a type with name-value properties.
 inline std::vector<std::uint8_t> material(const std::string& name, const std::string& type,
-                                          const std::vector<std::pair<std::string, std::string>>& properties) {
+                                          const std::vector<std::pair<std::string, std::string>>& properties,
+                                          const std::vector<std::string>& textures = {}) {
     Bytes b;
     container(b, {}, {kTxmt});
     blockHeader(b, "cMaterialDefinition", 11);
@@ -151,7 +152,10 @@ inline std::vector<std::uint8_t> material(const std::string& name, const std::st
         b.text(key);
         b.text(value);
     }
-    b.u32(0);  // texture names
+    b.u32(static_cast<std::uint32_t>(textures.size()));
+    for (const auto& t : textures) {
+        b.text(t);
+    }
     return b.out;
 }
 

@@ -1,5 +1,6 @@
 // Prints a UI script's windows as a tree: kind, id, area, caption (from its string resource when
-// it names one), image size (or missing) and font.
+// it names one), image size (or missing) and font. With --all, every attribute as written follows each
+// window.
 #include "content/ui_data.hpp"
 
 #include <cstdio>
@@ -8,6 +9,8 @@
 #include <string>
 
 namespace {
+
+bool all = false;
 
 void print(ts2::content::UiData& ui, const ts2::ui::Window& w, int depth) {
     std::string line(static_cast<std::size_t>(depth) * 2, ' ');
@@ -42,6 +45,11 @@ void print(ts2::content::UiData& ui, const ts2::ui::Window& w, int depth) {
         line += " font " + w.text("font");
     }
     std::printf("%s\n", line.c_str());
+    if (all) {
+        for (const auto& [name, value] : w.attributes) {
+            std::printf("%*s  %s=%s\n", depth * 2, "", name.c_str(), value.c_str());
+        }
+    }
     for (const auto& c : w.children) {
         print(ui, c, depth + 1);
     }
@@ -50,8 +58,9 @@ void print(ts2::content::UiData& ui, const ts2::ui::Window& w, int depth) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 4) {
-        std::fprintf(stderr, "Usage: uidump <sims2-install-folder> <group> <instance>\n");
+    all = argc == 5 && std::string(argv[4]) == "--all";
+    if (argc != 4 && !all) {
+        std::fprintf(stderr, "Usage: uidump <sims2-install-folder> <group> <instance> [--all]\n");
         return 2;
     }
     try {
