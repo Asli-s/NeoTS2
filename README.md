@@ -42,14 +42,16 @@ NeoTS2 is in early development and is not yet a complete engine. Currently worki
 1. Back up your save folder in Documents\EA Games, or create a new one from the launcher.
 2. Download the latest release from the [Releases page](https://github.com/Asli-s/NeoTS2/releases):
    - **Windows:** extract the zip and run `neots2-launcher.exe`.
-   - **macOS (Apple Silicon):** move `NeoTS2.app` to Applications and open it.
+   - **macOS (Apple Silicon, macOS 13.3 or newer):** move `NeoTS2.app` to Applications and open
+     it from there. Intel Macs are not supported.
    - **Linux (x86_64):** extract the archive and run `./neots2-launcher`. A Vulkan driver is required.
 3. Select your game installation and save folder, then click **Play**.
 
 The macOS and Linux builds are new and have had little testing. Bug reports are welcome.
 
 NeoTS2 is not code-signed yet. On Windows, click **More info** and then **Run anyway**. On macOS,
-Control-click the app and choose **Open**.
+Control-click the app and choose **Open**. On macOS 15 and newer, open it once, then click
+**Open Anyway** in System Settings > Privacy & Security.
 
 The launcher does not change save folders that already contain files. It only sets up new or
 empty folders, and asks before adding the default neighborhoods. Saving in the game writes to the

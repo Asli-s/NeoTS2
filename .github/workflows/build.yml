@@ -59,11 +59,16 @@ jobs:
           - name: Linux, GCC
             os: ubuntu-latest
             jobs: 4
+          # The oldest macOS the app supports (cmake/macos/Info.plist.in), so code that needs a newer
+          # one fails here.
           - name: macOS, Apple Silicon
             os: macos-15
             jobs: 3
+            macos: "13.3"
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos }}
     steps:
       - uses: actions/checkout@v4
       - name: Configure

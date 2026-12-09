@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <string>
+#include <string_view>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -134,6 +136,19 @@ std::filesystem::path settingsFile() {
         SDL_free(data);
     }
     return file;
+}
+
+// On macOS, a warning when the app runs from the temporary copy macOS makes of an app opened
+// where it was downloaded or unzipped. Empty elsewhere.
+std::string temporaryCopyWarning() {
+#ifdef __APPLE__
+    const char* base = SDL_GetBasePath();
+    if (base != nullptr && std::string_view(base).find("/AppTranslocation/") != std::string_view::npos) {
+        return "macOS is running NeoTS2 from a temporary copy because the app hasn't been moved since it was "
+               "downloaded. Quit, move NeoTS2 to your Applications folder and open it from there.";
+    }
+#endif
+    return {};
 }
 
 // The display's scale where the window is (1.5 at 150%).
@@ -260,6 +275,9 @@ int main(int, char**) {
     const auto loaded = ts2::settings::loadLauncherSettings(state.settingsFile);
     ts2::launcher::findInstalls(state, loaded.settings);
     state.message = loaded.problem;
+    if (const std::string warning = temporaryCopyWarning(); !warning.empty()) {
+        state.message = state.message.empty() ? warning : warning + " " + state.message;
+    }
 
     // ImGui works out a window's size over its first two frames, and the columns' widths in a third.
     constexpr int kLayoutFrames = 3;

@@ -8,8 +8,8 @@ if [ ! -f "$build/neots2" ] || [ ! -f "$build/neots2-launcher" ]; then
     echo "Build neots2 and neots2-launcher first: cmake --build $build --target neots2 neots2-launcher" >&2
     exit 1
 fi
-if ! command -v brew >/dev/null || ! command -v install_name_tool >/dev/null || ! command -v codesign >/dev/null; then
-    echo "This script needs Homebrew and the macOS command-line tools." >&2
+if ! command -v install_name_tool >/dev/null || ! command -v codesign >/dev/null; then
+    echo "This script needs the macOS command-line tools." >&2
     exit 1
 fi
 
@@ -33,50 +33,75 @@ cp "$build"/shaders/*.msl "$resources/shaders"
 cp "$source/app/icon/neots2.icns" "$resources/neots2.icns"
 sed "s/@NEOTS2_VERSION@/$version/g" "$source/cmake/macos/Info.plist.in" > "$app/Contents/Info.plist"
 
-homebrew=$(brew --prefix)
+# With crash reports (NEOTS2_CRASHPAD) the crash catcher's program goes beside the game.
+crashpad=no
+set -- "$resources/neots2" "$macos/neots2-launcher"
+if [ -f "$build/crashpad_handler" ]; then
+    crashpad=yes
+    cp "$build/crashpad_handler" "$resources"
+    set -- "$@" "$resources/crashpad_handler"
+fi
+
+# Homebrew libraries the programs use are shipped in Frameworks. Release builds link SDL and
+# FreeType in and ship none. Homebrew libraries name each other by full path or by @rpath, which
+# is looked for beside the library that uses it, then in Homebrew's lib folder.
+homebrew=$(brew --prefix 2>/dev/null) || homebrew=/opt/homebrew
+homebrew_library() {
+    case "$1" in
+        "$homebrew"/*.dylib)
+            echo "$1"
+            ;;
+        @rpath/*.dylib)
+            for folder in "$(dirname "$2")" "$homebrew/lib"; do
+                if [ -f "$folder/$(basename "$1")" ]; then
+                    echo "$folder/$(basename "$1")"
+                    return
+                fi
+            done
+            ;;
+    esac
+}
 copy_dependencies() {
     otool -L "$1" | tail -n +2 | awk '{print $1}' | while IFS= read -r library; do
+        found=$(homebrew_library "$library" "$1")
+        if [ -n "$found" ] && [ ! -f "$frameworks/$(basename "$found")" ]; then
+            cp "$found" "$frameworks/$(basename "$found")"
+            copy_dependencies "$found"
+        fi
+    done
+}
+for binary in "$@"; do
+    copy_dependencies "$binary"
+done
+for library in "$frameworks"/*.dylib; do
+    if [ -f "$library" ]; then
+        set -- "$@" "$library"
+    fi
+done
+for binary in "$@"; do
+    otool -L "$binary" | tail -n +2 | awk '{print $1}' | while IFS= read -r library; do
         case "$library" in
-            "$homebrew"/*.dylib)
-                bundled="$frameworks/$(basename "$library")"
-                if [ ! -f "$bundled" ]; then
-                    cp "$library" "$bundled"
-                    copy_dependencies "$library"
+            "$homebrew"/*.dylib | @rpath/*.dylib)
+                if [ -f "$frameworks/$(basename "$library")" ]; then
+                    install_name_tool -change "$library" "@executable_path/../Frameworks/$(basename "$library")" "$binary"
                 fi
                 ;;
         esac
     done
-}
-copy_dependencies "$resources/neots2"
-copy_dependencies "$macos/neots2-launcher"
-
-for binary in "$resources/neots2" "$macos/neots2-launcher" "$frameworks"/*.dylib; do
-    otool -L "$binary" | tail -n +2 | awk '{print $1}' | while IFS= read -r library; do
-        case "$library" in
-            "$homebrew"/*.dylib)
-                install_name_tool -change "$library" "@executable_path/../Frameworks/$(basename "$library")" "$binary"
-                ;;
-        esac
-    done
-done
-for library in "$frameworks"/*.dylib; do
-    install_name_tool -id "@executable_path/../Frameworks/$(basename "$library")" "$library"
+    case "$binary" in
+        *.dylib) install_name_tool -id "@executable_path/../Frameworks/$(basename "$binary")" "$binary" ;;
+    esac
 done
 
-# With crash reports (NEOTS2_CRASHPAD): the crash catcher's program goes beside the game, and the
-# dSYM symbols for BugSplat are kept in symbols/ beside the app (upload them with BugSplat's
-# symbol-upload) before the shipped programs are stripped. Their ids still match.
-crashpad=no
-if [ -f "$build/crashpad_handler" ]; then
-    crashpad=yes
-    cp "$build/crashpad_handler" "$resources"
+# The dSYM symbols for BugSplat are kept in symbols/ beside the app before the programs are
+# stripped. Their ids still match.
+if [ "$crashpad" = yes ]; then
     rm -rf "$build/symbols"
     mkdir -p "$build/symbols"
     for program in neots2 crashpad_handler; do
         dsymutil "$resources/$program" -o "$build/symbols/$program.dSYM"
         strip -S "$resources/$program"
     done
-    codesign --force --sign - "$resources/crashpad_handler"
 fi
 
 # NeoTS2's license and every library's, as their licenses ask when they are shipped.
@@ -110,7 +135,48 @@ notice() {
     fi
 } > "$resources/THIRD-PARTY-NOTICES.txt"
 
-codesign --force --sign - "$resources/neots2" "$macos/neots2-launcher" "$frameworks"/*.dylib
+# A Mac without Homebrew has only the system's libraries and the ones in the app. Any other would
+# stop a program before it starts.
+unshipped=$(for binary in "$@"; do
+    otool -L "$binary" | tail -n +2 | awk -v binary="$(basename "$binary")" \
+        '$1 !~ /^(\/usr\/lib\/|\/System\/|@executable_path\/\.\.\/Frameworks\/)/ { print binary ": " $1 }'
+done)
+if [ -n "$unshipped" ]; then
+    echo "These libraries are loaded but not shipped in the app:" >&2
+    echo "$unshipped" >&2
+    exit 1
+fi
+
+# Every program and library must run on the macOS that Info.plist promises. NEOTS2_ANY_MACOS=1
+# allows an app for this Mac only.
+minimum=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
+too_new=$(for binary in "$@"; do
+    otool -l "$binary" | awk -v binary="$(basename "$binary")" -v minimum="$minimum" '
+        function newer(a, b,    x, y, i) {
+            split(a, x, ".")
+            split(b, y, ".")
+            for (i = 1; i <= 3; i++) {
+                if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0
+            }
+            return 0
+        }
+        $2 == "LC_BUILD_VERSION" || $2 == "LC_VERSION_MIN_MACOSX" { load = 1; next }
+        load && ($1 == "minos" || $1 == "version") {
+            if (newer($2, minimum)) print binary ": macOS " $2
+            load = 0
+        }'
+done)
+if [ -n "$too_new" ]; then
+    echo "Info.plist promises macOS $minimum, but these need a newer one:" >&2
+    echo "$too_new" >&2
+    if [ "${NEOTS2_ANY_MACOS:-0}" != 1 ]; then
+        exit 1
+    fi
+fi
+
+for binary in "$@"; do
+    codesign --force --sign - "$binary"
+done
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 

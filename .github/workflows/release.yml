@@ -29,7 +29,7 @@ jobs:
         with:
           # A release build names its commit and checks it against the release tags.
           fetch-depth: 0
-      # SDL 3.4.16 with our Direct3D 12 fix (see third_party/sdl/README.md), and FreeType for the UI
+      # SDL 3.4.22 with our Direct3D 12 fix (see third_party/sdl/README.md), and FreeType for the UI
       # fonts. Each source download is checked against the hash of the one our releases were built from.
       - name: Build SDL 3 and FreeType
         timeout-minutes: 30
@@ -73,9 +73,9 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "$exe $($arguments -join ' ') failed ($LASTEXITCODE)" }
           }
 
-          Get-Source "https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz" `
-              "7322236cd12090c3eb40b9728be4d49c76f66ad17d04369584d4ecad5cf77c68"
-          $sdl = Join-Path $deps "SDL3-3.4.16"
+          Get-Source "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz" `
+              "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
+          $sdl = Join-Path $deps "SDL3-3.4.22"
           Invoke-Native git @("-C", $sdl, "apply", "$env:GITHUB_WORKSPACE\third_party\sdl\d3d12-descriptor-heap.patch")
           Invoke-Native cmake @("-S", $sdl, "-B", "$sdl\build", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
               "-DSDL_SHARED=ON", "-DSDL_STATIC=OFF", "-DSDL_TESTS=OFF", "-DSDL_TEST_LIBRARY=OFF", "-DSDL_EXAMPLES=OFF",
@@ -163,7 +163,7 @@ jobs:
       # Ubuntu 24.04 has no SDL 3 package, so it is built here, the same version the Windows download ships.
       - name: Build SDL 3
         run: |
-          git clone --depth 1 --branch release-3.4.16 https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/sdl"
+          git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/sdl"
           cmake -S "$RUNNER_TEMP/sdl" -B "$RUNNER_TEMP/sdl/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3"
           cmake --build "$RUNNER_TEMP/sdl/build"
@@ -209,15 +209,55 @@ jobs:
     if: github.repository == 'Asli-s/NeoTS2'
     name: macOS, Apple Silicon
     runs-on: macos-15
+    # The oldest macOS the app supports (cmake/macos/Info.plist.in). Everything is built for it.
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.3"
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Install the build tools
-        run: brew install cmake sdl3 shaderc spirv-cross freetype
+        run: brew install cmake shaderc spirv-cross
+      # The same SDL and FreeType as the Windows build, linked into the programs. Homebrew's copies
+      # need the build machine's macOS and bring more libraries.
+      - name: Build SDL 3 and FreeType
+        timeout-minutes: 30
+        run: |
+          deps="$RUNNER_TEMP/deps"
+          mkdir -p "$deps"
+          get_source() {
+              sha256=$1
+              shift
+              for url in "$@"; do
+                  file="$deps/$(basename "$url")"
+                  if curl -fsSL --retry 3 -o "$file" "$url" && echo "$sha256  $file" | shasum -a 256 -c -; then
+                      tar -xf "$file" -C "$deps"
+                      return
+                  fi
+                  rm -f "$file"
+              done
+              echo "Couldn't download $(basename "$1") with SHA-256 $sha256."
+              exit 1
+          }
+          get_source 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427 \
+              https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+          cmake -S "$deps/SDL3-3.4.22" -B "$deps/sdl-build" -DCMAKE_BUILD_TYPE=Release \
+              -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_EXAMPLES=OFF \
+              -DCMAKE_INSTALL_PREFIX="$deps/sdl3"
+          cmake --build "$deps/sdl-build" --parallel 3
+          cmake --install "$deps/sdl-build"
+          get_source 0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289 \
+              https://downloads.sourceforge.net/project/freetype/freetype2/2.13.3/freetype-2.13.3.tar.xz \
+              https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz
+          cmake -S "$deps/freetype-2.13.3" -B "$deps/freetype-build" -DCMAKE_BUILD_TYPE=Release \
+              -DFT_DISABLE_ZLIB=TRUE -DFT_DISABLE_BZIP2=TRUE -DFT_DISABLE_PNG=TRUE -DFT_DISABLE_HARFBUZZ=TRUE \
+              -DFT_DISABLE_BROTLI=TRUE -DCMAKE_INSTALL_PREFIX="$deps/freetype"
+          cmake --build "$deps/freetype-build" --parallel 3
+          cmake --install "$deps/freetype-build"
       - name: Build
         run: |
-          cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release -DNEOTS2_RELEASE=ON
+          cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release -DNEOTS2_RELEASE=ON \
+              "-DSDL3_DIR=$RUNNER_TEMP/deps/sdl3/lib/cmake/SDL3" "-Dfreetype_DIR=$RUNNER_TEMP/deps/freetype/lib/cmake/freetype"
           cmake --build build-macos --target neots2 neots2-launcher vm_tests --parallel 3
       - name: Test
         run: build-macos/vm_tests
