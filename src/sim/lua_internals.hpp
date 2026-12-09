@@ -106,6 +106,7 @@ int roundFloat(lua_State* L);
 // Messages, game properties, installed packs and businesses (lua_game_state.cpp).
 int postMessage(lua_State* L);
 int invalidateSimThumbnail(lua_State* L);
+int addActionString(lua_State* L);
 int subscribeMessage(lua_State* L);
 int getProperty(lua_State* L);
 int setProperty(lua_State* L);
@@ -289,6 +290,10 @@ int cachedNeighborFullName(lua_State* L);
 
 // Floors, tiles, locations, weather and the camera (lua_world.cpp).
 int hasSolidFloor(lua_State* L);
+
+// Sound (lua_world.cpp).
+int getCustomStationNames(lua_State* L);
+int startSound(lua_State* L);
 int hasSolidGround(lua_State* L);
 int hasStage(lua_State* L);
 int getNumWallSections(lua_State* L);

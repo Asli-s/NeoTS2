@@ -1,9 +1,11 @@
 #pragma once
 
+#include "audio/mix.hpp"
 #include "audio/track.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -30,5 +32,16 @@ private:
     std::size_t last_ = 0;
     std::mt19937 random_;
 };
+
+
+// Where a stereo plays, and whether it is playing a station now: what a wall speaker picks from.
+struct WallSource {
+    std::optional<Vec3> position;
+    bool playing = false;
+};
+
+// The index of the playing stereo nearest to a wall speaker, none when no stereo is playing. A stereo
+// with no place is the farthest, and a tie goes to the earlier one.
+std::optional<std::size_t> nearestSource(const std::optional<Vec3>& speaker, const std::vector<WallSource>& stereos);
 
 } // namespace ts2::audio

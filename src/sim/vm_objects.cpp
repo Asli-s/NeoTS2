@@ -1122,6 +1122,9 @@ bool Execution::luaScript(const bhav::Instruction& in, Frame& f) {
     call.globals = globals_.data();
     call.globalCount = globals_.size();
     call.testedLine = testedLine;
+    if (offered != nullptr) {
+        call.offerAction = [this](const std::string& text, const std::array<std::int16_t, 4>& params) { offerAction(text, params); };
+    }
     // What a tree run from the script can't run yet stops the caller as itself, not as a script error.
     std::optional<Stop> treeStop;
     call.runTree = [this, &treeStop](const std::string& tree, std::int16_t stack, std::span<const std::int16_t> args, std::uint32_t codeGuid) {

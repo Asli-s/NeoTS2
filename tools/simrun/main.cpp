@@ -668,9 +668,91 @@ int printInteractionTable(ResourceIndex& index, std::uint32_t group, std::uint16
     return 0;
 }
 
-int runOne(ResourceIndex& index, std::uint32_t group, std::uint16_t instance,
-           const std::vector<std::int16_t>& args, bool trace) {
+// Every object type with a pie-menu line whose check tree is `test`: its name, group, table and the
+// line. The game puts the custom stations' line on a type of its own, made once per station.
+int findTest(ResourceIndex& index, std::uint16_t test) {    ts2::sim::IndexCodeSource code(index);
+    std::size_t found = 0;
+    for (const std::uint32_t guid : code.objectDefinitionGuids()) {
+        const auto* type = code.objectType(guid);
+        if (type == nullptr) {
+            continue;
+        }
+        std::uint16_t tableId = type->definition.field(ts2::objd::field::kInteractionTableId);
+        std::uint32_t group = type->group;
+        if (tableId == 0xFFFF) {
+            const auto* master = code.multiTileMaster(*type);
+            tableId = master ? master->definition.field(ts2::objd::field::kInteractionTableId) : 0;
+        }
+        if (tableId == 0 || tableId >= 0x8000) {
+            continue;
+        }
+        auto table = code.interactionTable(group, tableId);
+        if (!table) {
+            group = code.semiGlobalGroup(type->group);
+            table = code.interactionTable(group, tableId);
+        }
+        if (!table) {
+            continue;
+        }
+        for (std::size_t i = 0; i < table->interactions.size(); ++i) {
+            const auto& line = table->interactions[i];
+            if (line.test != test) {
+                continue;
+            }
+            const auto text = code.interactionString(group, tableId, line.stringIndex);
+            std::printf("%08X test 0x%04X %s (group 0x%08X table 0x%04X line %zu \"%s\" action 0x%04X flags 0x%08X)\n", guid, line.test,
+                        type->definition.name.c_str(), group, tableId, i, text ? text->c_str() : "-", line.action, line.flags);
+            ++found;
+        }
+    }
+    std::printf("%zu lines test 0x%04X\n", found, test);
+    return 0;
+}
+
+// Types whose pie-menu lines' text contains `text`, with their check tree. What a feature's line is
+// on, and whether every object type that should have it does.
+int findLine(ResourceIndex& index, const std::string& text) {
     ts2::sim::IndexCodeSource code(index);
+    std::size_t found = 0;
+    for (const std::uint32_t guid : code.objectDefinitionGuids()) {
+        const auto* type = code.objectType(guid);
+        if (type == nullptr) {
+            continue;
+        }
+        std::uint16_t tableId = type->definition.field(ts2::objd::field::kInteractionTableId);
+        std::uint32_t group = type->group;
+        if (tableId == 0xFFFF) {
+            const auto* master = code.multiTileMaster(*type);
+            tableId = master ? master->definition.field(ts2::objd::field::kInteractionTableId) : 0;
+        }
+        if (tableId == 0 || tableId >= 0x8000) {
+            continue;
+        }
+        auto table = code.interactionTable(group, tableId);
+        if (!table) {
+            group = code.semiGlobalGroup(type->group);
+            table = code.interactionTable(group, tableId);
+        }
+        if (!table) {
+            continue;
+        }
+        for (std::size_t i = 0; i < table->interactions.size(); ++i) {
+            const auto line = code.interactionString(group, tableId, table->interactions[i].stringIndex);
+            if (!line || line->find(text) == std::string::npos) {
+                continue;
+            }
+            std::printf("%08X %s (group 0x%08X table 0x%04X line %zu \"%s\" test 0x%04X action 0x%04X)\n", guid,
+                        type->definition.name.c_str(), group, tableId, i, line->c_str(), table->interactions[i].test,
+                        table->interactions[i].action);
+            ++found;
+        }
+    }
+    std::printf("%zu lines hold \"%s\"\n", found, text.c_str());
+    return 0;
+}
+
+int runOne(ResourceIndex& index, std::uint32_t group, std::uint16_t instance,
+           const std::vector<std::int16_t>& args, bool trace) {    ts2::sim::IndexCodeSource code(index);
     const auto primitives = editorTable(index, kPrimitiveNames);
     const auto owners = editorTable(index, kDataOwners);
 
@@ -1632,7 +1714,7 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
            std::optional<std::array<float, 3>> groundAt, bool portals, std::optional<std::array<float, 4>> groundLater,
            const std::vector<std::array<float, 5>>& goHere, std::optional<std::uint32_t> seed,
            const std::vector<std::array<float, 3>>& motives, std::optional<std::array<float, 2>> camera,
-           const std::vector<std::array<int, 4>>& queueAlso) {
+           const std::vector<std::array<int, 4>>& queueAlso, const std::vector<std::string>& customStations) {
     const auto primitives = editorTable(index, kPrimitiveNames);
     const auto owners = editorTable(index, kDataOwners);
     const auto genericCalls = editorTable(index, kGenericSimsCalls);
@@ -1664,6 +1746,10 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         sim.world().setBabyFirstNames(babyNames->first, babyNames->second);
     }
     auto& world = sim.world();
+    // The player's custom stations, as the app gets them from the audio system (--custom-stations).
+    if (!customStations.empty()) {
+        world.setCustomStationNames([customStations] { return customStations; });
+    }
     std::optional<ts2::content::UiData> ui;
     if (showMessages) {
         ui.emplace(install);
@@ -5905,13 +5991,15 @@ int main(int argc, char** argv) {
                      "  simrun <install-folder> --progress [--hood <folder>] [--json <file>]\n"
                      "  simrun <install-folder | file.package> --run <group> <instance> [args...] [--trace]\n"
                      "  simrun <install-folder | file.package> --guid <hex-guid> [...]\n"
-                     "  simrun <install-folder> --lot <lot.package> [ticks [--trace-tick <tick>] [--trace-object <id>] [--on-screen] [--pie <sim> [--pie-trace <object>]] [--queue <sim> <object> <choice> [--queue-at <tick>] [--queue-again <tick>] [--cancel <tick>]] [--queue-also <sim> <object> <choice> <tick>]... [--ground <x> <y> <level> [--ground-later <tick> <x> <y> <level>]] [--go-here <sim> <tick> <x> <y> <level>]... [--portals] [--downloads <save folder>] [--seed <n>] [--motive <sim> <motive> <value>]... [--camera <x> <y>]]\n"
+                     "  simrun <install-folder> --lot <lot.package> [ticks [--trace-tick <tick>] [--trace-object <id>] [--on-screen] [--pie <sim> [--pie-trace <object>]] [--custom-stations <name,name>] [--queue <sim> <object> <choice> [--queue-at <tick>] [--queue-again <tick>] [--cancel <tick>]] [--queue-also <sim> <object> <choice> <tick>]... [--ground <x> <y> <level> [--ground-later <tick> <x> <y> <level>]] [--go-here <sim> <tick> <x> <y> <level>]... [--portals] [--downloads <save folder>] [--seed <n>] [--motive <sim> <motive> <value>]... [--camera <x> <y>]]\n"
                      "  simrun <install-folder> --loco <clip>...\n"
                      "  simrun <install-folder> --wall-types <lot.package>\n"
                      "  simrun <install-folder> --wall-list <lot.package>\n"
                      "  simrun <install-folder> --wall-sides <lot.package>\n"
                      "  simrun <install-folder | file.package> --strings <group> <instance>\n"
                      "  simrun <install-folder | file.package> --ttab <group> <instance>\n"
+                     "  simrun <install-folder> --find-test <check tree>\n"
+                     "  simrun <install-folder> --find-line <text>\n"
                      "  simrun <file.package> --datatables-check\n");
         return 1;
     }
@@ -5984,6 +6072,7 @@ int main(int argc, char** argv) {
             std::vector<std::array<float, 3>> motives;
             std::optional<std::array<float, 2>> camera;
             std::vector<std::array<int, 4>> queueAlso;
+            std::vector<std::string> customStations;
             for (int i = 5; i < argc; ++i) {
                 if (std::string_view(argv[i]) == "--trace-tick" && i + 1 < argc) {
                     traceTick = std::stoul(argv[++i]);
@@ -6003,6 +6092,16 @@ int main(int argc, char** argv) {
                     pieSim = static_cast<std::int16_t>(std::stoi(argv[++i]));
                 } else if (std::string_view(argv[i]) == "--pie-trace" && i + 1 < argc) {
                     pieTrace = static_cast<std::int16_t>(std::stoi(argv[++i]));
+                } else if (std::string_view(argv[i]) == "--custom-stations" && i + 1 < argc) {
+                    const std::string list = argv[++i];
+                    std::size_t at = 0;
+                    while (at <= list.size()) {
+                        const std::size_t end = std::min(list.find(',', at), list.size());
+                        if (end > at) {
+                            customStations.push_back(list.substr(at, end - at));
+                        }
+                        at = end + 1;
+                    }
                 } else if (std::string_view(argv[i]) == "--queue" && i + 3 < argc) {
                     queueChoice = std::array<int, 3>{std::stoi(argv[i + 1]), std::stoi(argv[i + 2]), std::stoi(argv[i + 3])};
                     i += 3;
@@ -6065,7 +6164,8 @@ int main(int argc, char** argv) {
                 }
             }
             return runLot(index, std::filesystem::path(argv[1]), std::filesystem::path(argv[3]), ticks, traceTick, traceObject, onScreen,
-                          personData, overlays, motion, pieSim, pieTrace, queueChoice, queueTick, queueAgainTick, cancelTick, groundAt, portals, groundLater, goHere, seed, motives, camera, queueAlso);
+                          personData, overlays, motion, pieSim, pieTrace, queueChoice, queueTick, queueAgainTick, cancelTick, groundAt, portals, groundLater, goHere, seed, motives, camera, queueAlso,
+                          customStations);
         }
         if (mode == "--outside" && argc >= 4) {
             return printOutside(std::filesystem::path(argv[3]));
@@ -6101,6 +6201,12 @@ int main(int argc, char** argv) {
         if (mode == "--ttab" && argc >= 5) {
             return printInteractionTable(index, static_cast<std::uint32_t>(std::stoul(argv[3], nullptr, 0)),
                                          static_cast<std::uint16_t>(std::stoul(argv[4], nullptr, 0)));
+        }
+        if (mode == "--find-test" && argc >= 4) {
+            return findTest(index, static_cast<std::uint16_t>(std::stoul(argv[3], nullptr, 0)));
+        }
+        if (mode == "--find-line" && argc >= 4) {
+            return findLine(index, argv[3]);
         }
         if (mode == "--check-face-shape" && argc >= 7) {
             // simrun <install> --check-face-shape <child> <parentA> <packageB> <groupB> region=A|B...

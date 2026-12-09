@@ -134,6 +134,8 @@ constexpr Function kFunctions[] = {
     {"GetRunningOnObjectId", getRunningOnObjectId},
     {"GetObjectName", getObjectName},
     {"GetObjectGroupID", getObjectGroupId},
+    {"GetCustomStationNames", getCustomStationNames},
+    {"StartSound", startSound},
     {"GetObjectAttribute", getObjectAttribute},
     {"SetObjectAttribute", setObjectAttribute},
     {"GetObjectSemiAttribute", getObjectSemiAttribute},
@@ -164,7 +166,7 @@ constexpr const char* kNotYetImplemented[] = {
     "KissingPointsUnlock", "KissingPointsNumLeft", "ObjectError", "ObjectAssert",
     "GetCatalogName", "GetCatalogDescription",
     "GetMasterSelector",
-    "OverrideTreeTable", "GetCustomStationNames", "StartSound",
+    "OverrideTreeTable",
 };
 
 // The world-facing parts of the API.
@@ -237,8 +239,8 @@ const ScriptClass kClasses[] = {
      {},
      {}},
     {"nUI", false, nullptr,
-     {{"InvalidateSimThumbnail", invalidateSimThumbnail}},
-     {"ShowTextNotification", "DebugTNS", "OpenProgressDialog", "CloseProgressDialog", "ShowProgressDialogControl", "UpdateSimChooserUI", "AddActionString", "UpdateSkewerAndPortrait"},
+     {{"InvalidateSimThumbnail", invalidateSimThumbnail}, {"AddActionString", addActionString}},
+     {"ShowTextNotification", "DebugTNS", "OpenProgressDialog", "CloseProgressDialog", "ShowProgressDialogControl", "UpdateSimChooserUI", "UpdateSkewerAndPortrait"},
      {}},
     {"nMessaging", false, nullptr,
      {{"PostMessage", postMessage}, {"SubscribeMessage", subscribeMessage},

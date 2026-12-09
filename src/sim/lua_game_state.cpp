@@ -41,6 +41,17 @@ int postMessage(lua_State* L) {
     return 0;
 }
 
+// nUI.AddActionString(text, param0, param1, param2, param3): offers a line to the pie menu that runs
+// the tested interaction with those params. It does nothing outside a check tree that offers lines.
+int addActionString(lua_State* L) {
+    const char* text = lua_tostring(L, 1);
+    const auto& offer = call(L).offerAction;
+    if (text != nullptr && offer) {
+        offer(text, {argShort(L, 2), argShort(L, 3), argShort(L, 4), argShort(L, 5)});
+    }
+    return 0;
+}
+
 // nUI.InvalidateSimThumbnail(GUID): the game drops a Sim's pictures from the neighborhood's thumbnail
 // cache so they are made again, and returns true when it did. The engine keeps no such cache, so it
 // returns false. The trees that call it go on the same way either way.

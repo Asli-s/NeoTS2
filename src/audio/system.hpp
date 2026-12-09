@@ -82,6 +82,9 @@ public:
     // The stations a music category draws on (a mode such as "buy" lists several, a station only itself), and
     // with no category every station a stereo plays. Empty until indexing is done.
     [[nodiscard]] std::vector<std::string> musicStations(std::string_view category);
+    // The names of the player's own stations, from Music/customstation.xml (read when the music folder is
+    // set). Each plays on a stereo with the event "stereo_<name>".
+    [[nodiscard]] std::vector<std::string> customStationNames() const;
     // A station's name as the player reads it, empty when the titles have none.
     [[nodiscard]] std::string musicTitle(std::string_view station);
     // The station's songs in the order the packages list them, with their titles. Empty until indexing is done.

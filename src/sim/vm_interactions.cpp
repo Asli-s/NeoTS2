@@ -17,6 +17,18 @@ void Execution::offerAction(const std::string& name, std::uint16_t flags, const 
     line.disabled = (flags & 0x100)   ? OfferedAction::Disabled::Propagating
                     : (flags & 0x200) ? OfferedAction::Disabled::NonPropagating
                                       : OfferedAction::Disabled::No;
+    pushOffered(std::move(line));
+}
+
+// A line a script offers, with the four params it names (nUI.AddActionString).
+void Execution::offerAction(const std::string& name, const std::array<std::int16_t, 4>& params) {
+    OfferedAction line;
+    line.name = name;
+    line.params = params;
+    pushOffered(std::move(line));
+}
+
+void Execution::pushOffered(OfferedAction line) {
     if (candidateIcon != nullptr) {
         line.icon = *candidateIcon;
     }

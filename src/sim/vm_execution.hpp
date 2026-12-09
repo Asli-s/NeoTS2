@@ -1000,6 +1000,8 @@ public:
     // Interactions: action strings, Find Best Object/Interaction, Idle for Input, Push Interaction
     // (vm_interactions.cpp).
     void offerAction(const std::string& name, std::uint16_t flags, const Frame& f);
+    void offerAction(const std::string& name, const std::array<std::int16_t, 4>& params);
+    void pushOffered(OfferedAction line);
     bool actionString(const bhav::Instruction& in, Frame& f);
     void setActionIcon(SimObject& self, std::uint16_t flags, std::int16_t object, std::uint32_t guid, std::uint32_t index);
     std::optional<NamedCall> functionalTree(const bhav::Instruction& in, const Frame& f);

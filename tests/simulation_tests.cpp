@@ -447,6 +447,78 @@ void clockAdvancesAndReads() {
     CHECK(g[gl::kGameEdition] == 0x1003 && g[gl::kGameEditionHigh] == 0);
 }
 
+// The custom station scripts' functions: the station names (nil when the game has none), a sound
+// started on an object, and a string of the game's interface text.
+void luaCustomStationFunctions() {
+    ts2::sim::World world;
+    auto& stereo = world.create(kObjectGroup, typed(0x52525252, 0));
+    MemoryCodeSource code;
+    code.addStrings(12345, 0xBB41, {"first", "Switch To .../Custom Station .../"});
+    std::vector<ts2::sim::SoundEvent> heard;
+    world.setSoundEvents([&](const ts2::sim::SoundEvent& event) { heard.push_back(event); });
+    ts2::sim::LuaRuntime runtime;
+    runtime.load({}, {compileScript("Names", "local n = GetCustomStationNames() SetScriptReturnValue(n == nil)"),
+                      compileScript("Names2", "local n = GetCustomStationNames() SetScriptReturnValue(n[1] == 'Mine' and n[2] == 'Two' and n[3] == nil)"),
+                      compileScript("Start", "StartSound(GetPrimitiveParameter(0), 'stereo_' .. 'Mine')"),
+                      compileScript("Text", "SetScriptReturnValue(GetString(-17599, 2, 12345) == 'Switch To .../Custom Station .../' and GetString(-17599, 3) == '' and GetString(-17599, 0) == '')")});
+    CHECK(runtime.problems.empty());
+    const auto run = [&](const char* name) {
+        ts2::sim::ScriptCall c;
+        c.world = &world;
+        c.code = &code;
+        c.hasParams = true;
+        c.params = {stereo.id, 0, 0};
+        const bool ended = runtime.run(name, c);
+        return ended && c.returnValue;
+    };
+    CHECK(run("Names"));
+    world.setCustomStationNames([] { return std::vector<std::string>{"Mine", "Two"}; });
+    CHECK(run("Names2") && !run("Names"));
+    CHECK(run("Start") && heard.size() == 1 && heard[0].name == "stereo_Mine" && heard[0].source == stereo.id && !heard[0].stop);
+    CHECK(run("Text"));
+}
+
+// A check tree's script offers one pie menu line per custom station, as the game's own does: the line's
+// text is the menu path with the station's name, and its first param says which station it starts.
+void luaOffersCustomStationLines() {
+    ts2::sim::World world;
+    MemoryCodeSource code;
+    std::vector<std::string> interfaceText(80);
+    interfaceText[73] = "Switch To .../Custom Station .../";
+    code.addStrings(2141707388, 0xBB41, interfaceText);
+    world.setCustomStationNames([] { return std::vector<std::string>{"Mine", "Two"}; });
+    ts2::sim::LuaRuntime runtime;
+    runtime.load({}, {compileScript("Offer",
+                                    "local names = GetCustomStationNames()\n"
+                                    "local param = GetPrimitiveParameter(0) - 1000\n"
+                                    "local text = GetString(-17599, 74, 2141707388)\n"
+                                    "SetScriptReturnValue(false)\n"
+                                    "for i, name in ipairs(names) do\n"
+                                    "  if i == param then SetScriptReturnValue(true) nUI.AddActionString(text .. name, i + 1000, 0, 0, 0) end\n"
+                                    "end"),
+                      compileScript("Loose", "nUI.AddActionString('x', 1, 2, 3, 4)")});
+    CHECK(runtime.problems.empty());
+    std::vector<std::pair<std::string, std::array<std::int16_t, 4>>> offered;
+    const auto run = [&](const char* name, int param, bool offering) {
+        ts2::sim::ScriptCall c;
+        c.world = &world;
+        c.code = &code;
+        c.hasParams = true;
+        c.params = {static_cast<std::int16_t>(param), 0, 0};
+        if (offering) {
+            c.offerAction = [&](const std::string& text, const std::array<std::int16_t, 4>& params) { offered.emplace_back(text, params); };
+        }
+        return runtime.run(name, c) && c.returnValue;
+    };
+    const std::array<std::int16_t, 4> second{1002, 0, 0, 0}, loose{1, 2, 3, 4};
+    CHECK(run("Offer", 1002, true));
+    CHECK(offered.size() == 1 && offered[0].first == "Switch To .../Custom Station .../Two" && offered[0].second == second);
+    CHECK(!run("Offer", 1003, true) && offered.size() == 1);
+    // Outside a check tree that offers lines it does nothing, and does not stop the script.
+    CHECK(run("Loose", 0, false) && offered.size() == 1);
+    CHECK(run("Loose", 0, true) && offered.size() == 2 && offered[1].second == loose);
+}
+
 // A script stuck in an endless loop is stopped instead of freezing the game, and scripts run
 // normally afterwards.
 void luaEndlessLoopIsStopped() {
@@ -3742,6 +3814,8 @@ std::vector<Test> simulationTests() {
         {"type signatures sum the call graph", typeSignaturesSumTheCallGraph},
         {"reset objects start over", resetObjectsStartOver},
         {"saved joints pose model bones", savedJointsPoseModelBones},
+        {"Lua custom station functions", luaCustomStationFunctions},
+        {"Lua offers custom station lines", luaOffersCustomStationLines},
         {"Lua endless loop is stopped", luaEndlessLoopIsStopped},
         {"Lua memory is capped", luaMemoryIsCapped},
         {"Lua error without text is reported", luaErrorWithoutTextIsReported},

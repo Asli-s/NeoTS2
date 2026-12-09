@@ -1748,6 +1748,10 @@ public:
     using SoundEvents = std::function<void(const SoundEvent&)>;
     void setSoundEvents(SoundEvents events) { soundEvents_ = std::move(events); }
     const SoundEvents& soundEvents() const { return soundEvents_; }
+    // The names of the player's own radio stations, as GetCustomStationNames gives them to scripts.
+    using CustomStationNames = std::function<std::vector<std::string>()>;
+    void setCustomStationNames(CustomStationNames names) { customStationNames_ = std::move(names); }
+    const CustomStationNames& customStationNames() const { return customStationNames_; }
     // Stops every sound of one object: Stop All Sounds (0x30).
     using SoundStopAll = std::function<void(std::int16_t source)>;
     void setSoundStopAll(SoundStopAll stop) { soundStopAll_ = std::move(stop); }
@@ -2108,6 +2112,7 @@ private:
     AnimationCarries animationCarries_;
     AnimationMovesSkeleton animationMovesSkeleton_;
     SoundEvents soundEvents_;
+    CustomStationNames customStationNames_;
     TvLinks tvLinks_;
     SoundStopAll soundStopAll_;
     EffectCommands effectCommands_;

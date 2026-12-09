@@ -269,8 +269,52 @@ void Bank::addSongs(std::uint32_t package, std::span<const dbpf::IndexEntry> ent
         const SampleKey own{static_cast<std::uint32_t>(0xFE000000u | songCount_++), kSongHigh};
         samples_[mapKey(own.instance, own.instanceHigh)] = Location{package, entry};
         songIds_[mapKey(own.instance, own.instanceHigh)] = entry.key.instance;
+        songsByIds_.try_emplace(mapKey(entry.key.instance, entry.key.instanceHigh), own);
         songs_[entry.key.group].push_back(own);
     }
+}
+
+void Bank::addFolderSongs(const fs::path& root) {
+    constexpr std::uint32_t kSongHigh = 0x4D555349;
+    constexpr std::uintmax_t kMaxSongBytes = 128u << 20;
+    std::error_code error;
+    for (const auto& folder : fs::directory_iterator(root, error)) {
+        if (!folder.is_directory(error)) {
+            continue;
+        }
+        std::vector<fs::path> files;
+        for (const auto& file : fs::directory_iterator(folder.path(), error)) {
+            std::string extension = file.path().extension().string();
+            std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
+            if (extension == ".mp3" && file.is_regular_file(error) && file.file_size(error) <= kMaxSongBytes) {
+                files.push_back(file.path());
+            }
+        }
+        // The directory's order is the file system's, so a station would play in another order on each machine.
+        std::sort(files.begin(), files.end());
+        const std::string station = folder.path().filename().string();
+        const std::uint32_t group = soundKey(station).instance;
+        for (const fs::path& file : files) {
+            const std::string title = file.stem().string();
+            const SoundKey id = soundKey(title);
+            const SampleKey own{static_cast<std::uint32_t>(0xFE000000u | songCount_++), kSongHigh};
+            files_[mapKey(own.instance, own.instanceHigh)] = file;
+            songIds_[mapKey(own.instance, own.instanceHigh)] = id.instance;
+            songsByIds_.try_emplace(mapKey(id.instance, id.instanceHigh), own);
+            fileTitles_.try_emplace(id.instance, title);
+            songs_[group].push_back(own);
+        }
+        const std::string lowered = lower(station);
+        if (!files.empty() && std::none_of(categories_.begin(), categories_.end(), [&](const Category& c) { return lower(c.first) == lowered; })) {
+            categories_.emplace_back(station, std::vector<std::string>{station});
+            folderStations_.push_back(station);
+        }
+    }
+}
+
+std::optional<SampleKey> Bank::findSong(std::uint32_t id1, std::uint32_t id2) const {
+    const auto it = songsByIds_.find(mapKey(id1, id2));
+    return it == songsByIds_.end() ? std::nullopt : std::optional<SampleKey>(it->second);
 }
 
 std::uint32_t Bank::songId(SampleKey song) const {
@@ -279,8 +323,11 @@ std::uint32_t Bank::songId(SampleKey song) const {
 }
 
 std::string Bank::songTitle(std::uint32_t id, std::uint8_t language) const {
-    const std::string* title = titles_.title(id, language);
-    return title == nullptr ? std::string() : *title;
+    if (const std::string* title = titles_.title(id, language)) {
+        return *title;
+    }
+    const auto own = fileTitles_.find(id);
+    return own == fileTitles_.end() ? std::string() : own->second;
 }
 
 // Every package that lists categories adds its own, so the lists are joined, not replaced. They keep
@@ -372,6 +419,10 @@ std::span<const SampleKey> Bank::samples(const Track& track) const {
 }
 
 std::vector<std::uint8_t> Bank::readSample(SampleKey key) {
+    if (const auto file = files_.find(mapKey(key.instance, key.instanceHigh)); file != files_.end()) {
+        std::ifstream in(file->second, std::ios::binary);
+        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
     const auto it = samples_.find(mapKey(key.instance, key.instanceHigh));
     return it == samples_.end() ? std::vector<std::uint8_t>{} : read(it->second);
 }

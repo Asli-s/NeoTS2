@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -71,6 +72,14 @@ public:
     [[nodiscard]] std::size_t trackCount() const { return tracks_.size(); }
     // The songs of a music category (the name `musiccategories` lists), each readable with readSample.
     [[nodiscard]] std::span<const SampleKey> songs(std::string_view category) const;
+    // The song whose key halves are these (see CustomSong), none when no installed song has them.
+    [[nodiscard]] std::optional<SampleKey> findSong(std::uint32_t id1, std::uint32_t id2) const;
+    // Each folder of `root` that holds .mp3 files is a station of that name, and its files are the songs,
+    // titled by the file name. Call once the packages are loaded.
+    void addFolderSongs(const std::filesystem::path& root);
+    // The stations the player's own Music folders make, in the order they were read, without the
+    // categories the installed packs list.
+    [[nodiscard]] const std::vector<std::string>& folderStations() const { return folderStations_; }
     // The id a song is known by in titles and settings files, 0 for a key that is not a song.
     [[nodiscard]] std::uint32_t songId(SampleKey song) const;
     // The title of a song in a language (the default language's when there is none), empty when unknown.
@@ -101,7 +110,11 @@ private:
     // Songs by their group, which is the hash of the category name.
     std::unordered_map<std::uint32_t, std::vector<SampleKey>> songs_;
     std::unordered_map<std::uint64_t, std::uint32_t> songIds_;  // by a song's own key
+    std::unordered_map<std::uint64_t, SampleKey> songsByIds_;  // by the song's two key halves, the first one seen
     SongTitles titles_;
+    std::unordered_map<std::uint64_t, std::filesystem::path> files_;  // the player's songs, by their own key
+    std::unordered_map<std::uint32_t, std::string> fileTitles_;       // and their titles, by song id
+    std::vector<std::string> folderStations_;                        // the player's stations from Music folders
     std::vector<Category> categories_;
     std::unordered_map<std::uint64_t, std::uint32_t> eventMasks_;
     AliasMap aliases_;
