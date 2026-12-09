@@ -37,18 +37,21 @@ SampleKey Playlist::take() {
     return song;
 }
 
+namespace {
 
-std::optional<std::size_t> nearestSource(const std::optional<Vec3>& speaker, const std::vector<WallSource>& stereos) {
+// The nearest playing stereo whose place `wanted` accepts.
+template <typename Wanted>
+std::optional<std::size_t> nearestOf(const WallPlace& speaker, const std::vector<WallSource>& stereos, Wanted wanted) {
     std::optional<std::size_t> best;
     float bestDistance = 0;
     for (std::size_t i = 0; i < stereos.size(); ++i) {
-        if (!stereos[i].playing) {
+        if (!stereos[i].playing || !wanted(stereos[i].place)) {
             continue;
         }
         float distance = std::numeric_limits<float>::max();
-        if (speaker && stereos[i].position) {
-            const Vec3& a = *speaker;
-            const Vec3& b = *stereos[i].position;
+        if (speaker.position && stereos[i].place.position) {
+            const Vec3& a = *speaker.position;
+            const Vec3& b = *stereos[i].place.position;
             distance = (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
         }
         if (!best || distance < bestDistance) {
@@ -57,6 +60,18 @@ std::optional<std::size_t> nearestSource(const std::optional<Vec3>& speaker, con
         }
     }
     return best;
+}
+
+} // namespace
+
+std::optional<std::size_t> nearestSource(const WallPlace& speaker, const std::vector<WallSource>& stereos) {
+    if (const auto sameRoom = nearestOf(speaker, stereos, [&](const WallPlace& at) { return speaker.room && at.room == speaker.room; })) {
+        return sameRoom;
+    }
+    if (const auto sameLevel = nearestOf(speaker, stereos, [&](const WallPlace& at) { return speaker.level && at.level == speaker.level; })) {
+        return sameLevel;
+    }
+    return nearestOf(speaker, stereos, [](const WallPlace&) { return true; });
 }
 
 } // namespace ts2::audio

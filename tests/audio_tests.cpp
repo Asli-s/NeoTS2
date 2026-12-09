@@ -398,45 +398,56 @@ void customStationsAreFoundByNameAndPlayTheirInstalledSongs() {
     CHECK(customStationSongs(stations[1], find).empty());
 }
 
-void aFolderOfMp3sIsAStationOfItsFiles() {
+// The player's own songs: only a folder's mp3 files, in name order, with the id the game gives them.
+void aFolderGivesItsMp3FilesAsThePlayersSongs() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "neots2-folder-songs-test";
     fs::remove_all(root);
-    fs::create_directories(root / "Road Trip");
-    fs::create_directories(root / "Empty");
-    for (const char* name : {"b side.MP3", "A Song.mp3", "notes.txt", "clip.wav"}) {
-        std::ofstream(root / "Road Trip" / name) << "x";
+    fs::create_directories(root / "pop");
+    // A name outside the system's code page must not stop the scan.
+    const fs::path odd = fs::path(u8"\u591c\u306b.mp3");
+    for (const fs::path& name : {fs::path("b side.MP3"), fs::path("A Song.mp3"), fs::path("notes.txt"), fs::path("clip.wav"), odd}) {
+        std::ofstream(root / "pop" / name) << "x";
     }
+    const auto files = folderSongFiles(root / "pop");
+    CHECK(files.size() == 3);
+    CHECK(files.size() == 3 && files[0].filename() == "A Song.mp3" && files[1].filename() == "b side.MP3");
+    CHECK(folderSongFiles(root / "missing").empty());
+    // The ids the game wrote for two songs of these names: the name is hashed as written, not in
+    // lowercase.
+    CHECK(playerSongId("TesT soNg A") == 0xFFE7F282 && playerSongId("TesT soNg B") == 0xFFEB6B74);
+    CHECK(playerSongId("test song a") != 0xFFE7F282);
+    // A folder that is not one of the game's music categories is not a station, and adds no songs.
     Bank bank;
     bank.addFolderSongs(root);
-    const auto songs = bank.songs("Road Trip");
-    // Only the mp3 files, in name order, each titled by its file name and found by the id of that title.
-    CHECK(songs.size() == 2);
-    CHECK(bank.songTitle(bank.songId(songs[0]), 0) == "A Song" && bank.songTitle(bank.songId(songs[1]), 0) == "b side");
-    const SoundKey id = soundKey("a song");
-    const auto found = bank.findSong(id.instance, id.instanceHigh);
-    CHECK(found && found->instance == songs[0].instance);
-    CHECK(bank.readSample(songs[0]).size() == 1);
-    CHECK(bank.categories().size() == 1 && bank.categories()[0].first == "Road Trip");
-    // The folder is a custom station too, so the stereo's menu offers a line for it.
-    CHECK(bank.folderStations().size() == 1 && bank.folderStations()[0] == "Road Trip");
-    CHECK(bank.songs("Empty").empty());
+    CHECK(bank.songs("pop").empty() && bank.categories().empty());
+    bank.addFolderSongs(root / "missing");
     fs::remove_all(root);
 }
 
+// The game looks in the speaker's room first, then on its storey, then anywhere, and takes the nearest.
 void aWallSpeakerPicksTheNearestPlayingStereo() {
-    const Vec3 speaker{0, 0, 0};
+    const auto at = [](float x, float y, float z, std::optional<int> room = std::nullopt, std::optional<int> level = std::nullopt) {
+        return WallPlace{Vec3{x, y, z}, room, level};
+    };
+    const WallPlace speaker = at(0, 0, 0, 4, 1);
     CHECK(!nearestSource(speaker, {}));
-    CHECK(!nearestSource(speaker, {{Vec3{1, 0, 0}, false}}));
+    CHECK(!nearestSource(speaker, {{at(1, 0, 0, 4, 1), false}}));
     // The nearer stereo wins, and one that isn't playing is passed over.
-    CHECK(nearestSource(speaker, {{Vec3{5, 0, 0}, true}, {Vec3{2, 0, 0}, true}, {Vec3{1, 0, 0}, false}}) == 1);
-    // A floor above counts as distance, and a tie goes to the earlier stereo.
-    CHECK(nearestSource(speaker, {{Vec3{0, 0, 3}, true}, {Vec3{2, 0, 0}, true}}) == 1);
-    CHECK(nearestSource(speaker, {{Vec3{2, 0, 0}, true}, {Vec3{0, 2, 0}, true}}) == 0);
+    CHECK(nearestSource(speaker, {{at(5, 0, 0), true}, {at(2, 0, 0), true}, {at(1, 0, 0), false}}) == 1);
+    // A stereo in the speaker's room wins over a nearer one in another room, and the nearest in the room is taken.
+    CHECK(nearestSource(speaker, {{at(1, 0, 0, 5, 1), true}, {at(9, 0, 0, 4, 1), true}, {at(6, 0, 0, 4, 1), true}}) == 2);
+    // With none in the room, one on the speaker's storey wins over a nearer one on another.
+    CHECK(nearestSource(speaker, {{at(0, 0, 3, 7, 2), true}, {at(8, 0, 0, 5, 1), true}}) == 1);
+    // With none on the storey, the nearest of all, and a tie goes to the earlier stereo.
+    CHECK(nearestSource(speaker, {{at(0, 0, 6, 7, 3), true}, {at(0, 0, 3, 8, 2), true}}) == 1);
+    CHECK(nearestSource(speaker, {{at(2, 0, 0), true}, {at(0, 2, 0), true}}) == 0);
+    // A room or storey that is not known matches none.
+    CHECK(nearestSource(at(0, 0, 0), {{at(5, 0, 0), true}, {at(2, 0, 0), true}}) == 1);
     // A stereo with no place is the farthest, but still chosen when it is the only one.
-    CHECK(nearestSource(speaker, {{std::nullopt, true}, {Vec3{9, 0, 0}, true}}) == 1);
-    CHECK(nearestSource(speaker, {{std::nullopt, true}}) == 0);
-    CHECK(nearestSource(std::nullopt, {{Vec3{1, 0, 0}, true}, {Vec3{2, 0, 0}, true}}) == 0);
+    CHECK(nearestSource(speaker, {{WallPlace{}, true}, {at(9, 0, 0), true}}) == 1);
+    CHECK(nearestSource(speaker, {{WallPlace{}, true}}) == 0);
+    CHECK(nearestSource(WallPlace{}, {{at(1, 0, 0), true}, {at(2, 0, 0), true}}) == 0);
 }
 
 void oneSoundPausesAndFadesOut() {
@@ -785,7 +796,7 @@ std::vector<Test> audioTests() {
         {"song titles are found by the hash of the default text", songTitlesAreFoundByTheHashOfTheDefaultText},
         {"a playlist plays every song before repeating", playlistPlaysEverySongBeforeRepeatingAndNeverTwiceInARow},
         {"custom stations are found by name and play their installed songs", customStationsAreFoundByNameAndPlayTheirInstalledSongs},
-        {"a folder of mp3s is a station of its files", aFolderOfMp3sIsAStationOfItsFiles},
+        {"a folder gives its mp3 files as the player's songs", aFolderGivesItsMp3FilesAsThePlayersSongs},
         {"a wall speaker picks the nearest playing stereo", aWallSpeakerPicksTheNearestPlayingStereo},
         {"one sound pauses and fades out", oneSoundPausesAndFadesOut},
         {"SPX reads its header and rejects bad resources", spxReadsItsHeaderAndRejectsBadResources},

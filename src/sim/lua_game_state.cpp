@@ -43,13 +43,16 @@ int postMessage(lua_State* L) {
 
 // nUI.AddActionString(text, param0, param1, param2, param3): offers a line to the pie menu that runs
 // the tested interaction with those params. It does nothing outside a check tree that offers lines.
+// Returns whether the line was offered, as the game's does.
 int addActionString(lua_State* L) {
     const char* text = lua_tostring(L, 1);
     const auto& offer = call(L).offerAction;
-    if (text != nullptr && offer) {
+    const bool offered = text != nullptr && offer;
+    if (offered) {
         offer(text, {argShort(L, 2), argShort(L, 3), argShort(L, 4), argShort(L, 5)});
     }
-    return 0;
+    lua_pushboolean(L, offered);
+    return 1;
 }
 
 // nUI.InvalidateSimThumbnail(GUID): the game drops a Sim's pictures from the neighborhood's thumbnail

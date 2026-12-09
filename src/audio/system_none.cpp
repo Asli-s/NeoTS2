@@ -29,6 +29,7 @@ void System::startMusic(std::string_view) {}
 void System::pauseMusic(std::string_view) {}
 void System::fadeOutMusic(std::string_view, double) {}
 void System::setMusicFolder(const std::filesystem::path&) {}
+void System::updateStationRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t)>&) {}
 std::vector<std::string> System::customStationNames() const {
     return {};
 }

@@ -13,12 +13,6 @@ constexpr std::uint32_t kVisitorsMay = 0x1;
 constexpr std::uint32_t kDebugOnly = 0x80;
 // The game's own Force Error line: its id (-2, which no table line has) and its global tree.
 constexpr std::uint16_t kForceErrorLine = 0xFFFE, kForceErrorTree = 0x02DA;
-// The custom stations' line in the stereos' group: the action tree that starts one, and the check
-// tree that offers a line per station the player has. Every shipped stereo but one leaves the line
-// out of its own table, though the trees are there for all of them.
-constexpr std::uint16_t kCustomStationTree = 0x205A, kCustomStationTest = 0x205B;
-constexpr std::uint32_t kCustomStationFlags = 0x00000C50;  // as the one shipped line has them
-constexpr std::uint32_t kCustomStationText = 23;           // "Custom Station Switch To" in that line's table
 // The line names its own queue icon (an object type and picture).
 constexpr std::uint32_t kOwnIcon = 0x00400000;  // a flag bit, leakcheck: ok
 constexpr std::uint32_t kNested = 0x8000;
@@ -161,42 +155,6 @@ ObjectInteractions interactionsOf(CodeSource& code, const SimObject& object) {
     return {code.interactionTable(semiGlobal, tableId), semiGlobal, tableId};
 }
 
-// The custom stations' line for a table that leaves it out (every shipped stereo but one does, though
-// the group has its trees): the line the one table that has it carries, offered only when the player
-// has stations, since its check tree asks the world for their names.
-std::optional<ttab::Interaction> customStationLine(CodeSource& code, const World* world, const SimObject& object,
-                                                   const ttab::InteractionTable& table) {
-    if (world == nullptr || !world->customStationNames() || world->customStationNames()().empty()) {
-        return std::nullopt;
-    }
-    const bool listed = std::any_of(table.interactions.begin(), table.interactions.end(),
-                                    [](const ttab::Interaction& line) { return line.action == kCustomStationTree; });
-    const std::uint32_t group = code.semiGlobalGroup(object.group);
-    if (listed || code.behavior(group, kCustomStationTree) == nullptr || code.behavior(group, kCustomStationTest) == nullptr) {
-        return std::nullopt;
-    }
-    ttab::Interaction line;
-    line.action = kCustomStationTree;
-    line.test = kCustomStationTest;
-    line.flags = kCustomStationFlags;
-    line.stringIndex = kCustomStationText;
-    return line;
-}
-
-// The table an object offers, with the custom stations' line added for a stereo whose own table leaves
-// it out. Both the menu and the choice taken from it must see the same lines.
-ObjectInteractions interactionsWithCustomStations(CodeSource& code, const World* world, const SimObject& object) {
-    ObjectInteractions found = interactionsOf(code, object);
-    if (found.table != nullptr) {
-        if (auto line = customStationLine(code, world, object, *found.table)) {
-            auto copy = std::make_shared<ttab::InteractionTable>(*found.table);
-            copy->interactions.push_back(std::move(*line));
-            found.table = std::move(copy);
-        }
-    }
-    return found;
-}
-
 bool takesSubInteractions(CodeSource& code, const World& world, const SimObject& sim) {
     const SimObject* object = sim.running ? world.find(sim.running->object) : nullptr;
     const auto table = object != nullptr ? interactionsOf(code, *object).table : nullptr;
@@ -206,7 +164,7 @@ bool takesSubInteractions(CodeSource& code, const World& world, const SimObject&
 
 std::optional<QueuedInteraction> queuedChoice(CodeSource& code, const World& world, const SimObject& object,
                                               const PieChoice& choice) {
-    const auto found = interactionsWithCustomStations(code, &world, object);
+    const auto found = interactionsOf(code, object);
     const ttab::Interaction* line = found.table ? ttab::find(*found.table, choice.interaction) : nullptr;
     if (line == nullptr && choice.tree == 0) {
         return std::nullopt;
@@ -285,10 +243,7 @@ std::string interactionName(CodeSource& code, const SimObject& object, std::uint
 
 PieMenu pieMenu(Vm& vm, CodeSource& code, SimObject& sim, SimObject& object, const PieMenuOptions& options) {
     PieMenu menu;
-    const auto interactions = interactionsWithCustomStations(code, vm.world(), object);
-    const ttab::InteractionTable* table = interactions.table.get();
-    const std::uint32_t tableGroup = interactions.group;
-    const std::uint16_t tableId = interactions.instance;
+    const auto [table, tableGroup, tableId] = interactionsOf(code, object);
     if (table == nullptr || objectOffersNothing(object)) {
         return menu;
     }

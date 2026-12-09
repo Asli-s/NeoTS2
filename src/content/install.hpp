@@ -23,6 +23,11 @@ std::vector<Product> findProducts(const std::filesystem::path& installRoot);
 // over the object packages' in the game. The Holiday snowman's group is also the Pets car emitter's in every later pack.
 std::vector<std::filesystem::path> objectLoadOrder(const std::vector<Product>& products);
 
+// The object packages the game reads: the newest objects.package snapshot only, then the stuff
+// packs' SPObjects.package files and the catalog bundles. Resources only an older snapshot holds
+// don't exist for the game, such as the stereos' own interaction tables.
+std::vector<std::filesystem::path> gameObjectPackages(const std::vector<Product>& products);
+
 // The game's mask of installed products (what scripts test with
 // nGameState.IsEPInstalled): one bit per product in the order of the game's "EPsInstalled" registry
 // list. The base game is bit 0, EP1 bit 1 and Mansion & Garden bit 17. Bit 12 is always set.

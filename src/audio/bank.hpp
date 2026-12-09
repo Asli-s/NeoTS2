@@ -45,6 +45,12 @@ void addSegment(KeyMap& map, std::uint32_t package, std::span<const dbpf::IndexE
 // every other package in a TSData/Res/Sound folder, newest pack first and by name.
 std::vector<std::filesystem::path> soundPackageOrder(const std::filesystem::path& installRoot);
 
+// A player's song id: the hash of its file name without the extension, case kept. The game's own
+// songs are hashed in lowercase.
+std::uint32_t playerSongId(std::string_view name);
+// A folder's .mp3 files in name order, at most 4096 and none over 128 MB.
+std::vector<std::filesystem::path> folderSongFiles(const std::filesystem::path& folder);
+
 class Bank {
 public:
     struct Track {
@@ -74,12 +80,10 @@ public:
     [[nodiscard]] std::span<const SampleKey> songs(std::string_view category) const;
     // The song whose key halves are these (see CustomSong), none when no installed song has them.
     [[nodiscard]] std::optional<SampleKey> findSong(std::uint32_t id1, std::uint32_t id2) const;
-    // Each folder of `root` that holds .mp3 files is a station of that name, and its files are the songs,
-    // titled by the file name. Call once the packages are loaded.
+    // Adds the .mp3 files in each folder of `root` named after a music category, titled by file name.
+    // Call once the packages are loaded. findSong can't find these, as their second key half is not
+    // known yet.
     void addFolderSongs(const std::filesystem::path& root);
-    // The stations the player's own Music folders make, in the order they were read, without the
-    // categories the installed packs list.
-    [[nodiscard]] const std::vector<std::string>& folderStations() const { return folderStations_; }
     // The id a song is known by in titles and settings files, 0 for a key that is not a song.
     [[nodiscard]] std::uint32_t songId(SampleKey song) const;
     // The title of a song in a language (the default language's when there is none), empty when unknown.
@@ -114,7 +118,6 @@ private:
     SongTitles titles_;
     std::unordered_map<std::uint64_t, std::filesystem::path> files_;  // the player's songs, by their own key
     std::unordered_map<std::uint32_t, std::string> fileTitles_;       // and their titles, by song id
-    std::vector<std::string> folderStations_;                        // the player's stations from Music folders
     std::vector<Category> categories_;
     std::unordered_map<std::uint64_t, std::uint32_t> eventMasks_;
     AliasMap aliases_;

@@ -234,14 +234,11 @@ struct System::Impl {
         Playlist playlist;
         std::uint32_t id = 0;
         double retryAtMs = 0;
-        // The song and the count of songs a stereo has started, which a wall speaker follows.
-        SampleKey song;
-        std::uint32_t songsStarted = 0;
-        // A wall speaker has no station: it plays what the nearest stereo plays, from that stereo's
-        // next song on, so the two stay in step. `followed` is the stereo and song count it has seen.
+        // A wall speaker, which no other speaker picks.
         bool wall = false;
-        std::int16_t followedObject = 0;
-        std::uint32_t followedSongs = 0;
+        // The object's room and storey now, by which a wall speaker picks its stereo.
+        std::optional<int> room;
+        std::optional<int> level;
     };
     std::vector<StereoPlay> stereos;
     // The songs decoded ahead, which the cache trim keeps.
@@ -268,9 +265,8 @@ struct System::Impl {
     void syncMixer(const std::vector<Manager::Output>& outputs);
     void updateMusic();
     void updateStereos();
-    void startStereo(const Event& event);
+    void startStation(const Event& event, const std::string& station, bool wall);
     void startWallSpeaker(const Event& event);
-    void updateWallSpeakers();
     std::uint32_t startTrack(const Request& request, std::string_view name);
     static void SDLCALL feed(void* userdata, SDL_AudioStream* stream, int additional, int total);
 };
@@ -666,9 +662,7 @@ void System::Impl::updateMusic() {
     }
 }
 
-void System::Impl::startStereo(const Event& event) {
-    // The station is what follows "stereo_".
-    const std::string station = event.name.substr(7);
+void System::Impl::startStation(const Event& event, const std::string& station, bool wall) {
     const std::vector<SampleKey> songs = playableSongs(station);
     if (songs.empty()) {
         diag::warnOnce("audio: no songs to play for station " + station);
@@ -695,83 +689,28 @@ void System::Impl::startStereo(const Event& event) {
         request.hipass = 3500;
     }
     const std::uint32_t seed = static_cast<std::uint32_t>(std::hash<std::string>{}(station)) ^ static_cast<std::uint32_t>(event.object);
-    stereos.push_back({request, lowerCase(station), Playlist(songs, seed), 0, 0, {}, 0, false, 0, 0});
+    stereos.push_back({request, lowerCase(station), Playlist(songs, seed), 0, 0, wall, event.room, event.level});
 }
 
+// A wall speaker plays the station of the stereo nearestSource picks, with songs of its own, as in
+// the game. The stereo's script turns the speaker off with it. With no stereo playing it stays silent.
 void System::Impl::startWallSpeaker(const Event& event) {
-    std::erase_if(stereos, [&](const StereoPlay& play) {
-        if (play.request.object != event.object) {
-            return false;
-        }
-        manager.stop(play.id);
-        return true;
-    });
-    Request request;
-    request.track = soundKey(event.name);
-    request.event = request.track;
-    request.object = event.object;
-    request.group = Group::Stereo;
-    request.position = event.position;
-    StereoPlay speaker{request, {}, Playlist({}), 0, 0, {}, 0, true, 0, 0};
-    stereos.push_back(std::move(speaker));
-}
-
-// Each wall speaker follows the nearest stereo that has a station: it waits for that stereo's next
-// song, then plays the same one, and goes quiet when no stereo is left.
-void System::Impl::updateWallSpeakers() {
     std::vector<WallSource> sources;
     std::vector<const StereoPlay*> owners;
     for (const StereoPlay& play : stereos) {
         if (!play.wall) {
-            sources.push_back({play.request.position, true});
+            sources.push_back({{play.request.position, play.room, play.level}, true});
             owners.push_back(&play);
         }
     }
-    const Tuning& tuning = bank.tuning();
-    TrackSettings settings;
-    settings.positional = true;
-    settings.minDistance = tuning.musicMinDistance;
-    settings.maxDistance = tuning.musicMaxDistance;
-    settings.volume = tuning.musicVolume;
-    settings.priority = tuning.musicPriority;
-    settings.fadeOutMs = tuning.musicFadeOutMs;
-    settings.keepPlaying = true;
-    for (StereoPlay& speaker : stereos) {
-        if (!speaker.wall) {
-            continue;
-        }
-        if (speaker.id != 0 && !manager.playing(speaker.id)) {
-            speaker.id = 0;
-        }
-        const auto pick = nearestSource(speaker.request.position, sources);
-        if (!pick) {
-            manager.stop(speaker.id);
-            speaker.id = 0;
-            speaker.followedObject = 0;
-            continue;
-        }
-        const StereoPlay& source = *owners[*pick];
-        // The first song it sees is the one playing, which it can't join in the middle.
-        if (speaker.followedObject != source.request.object) {
-            speaker.followedObject = source.request.object;
-            speaker.followedSongs = source.songsStarted;
-            continue;
-        }
-        if (source.songsStarted == speaker.followedSongs || source.id == 0) {
-            continue;
-        }
-        speaker.followedSongs = source.songsStarted;
-        speaker.request.lopass = source.request.lopass;
-        speaker.request.hipass = source.request.hipass;
-        manager.stop(speaker.id);
-        speaker.id = 0;
-        const SampleKey song = source.song;
-        if (const auto id = manager.start(speaker.request, settings, std::span<const SampleKey>(&song, 1), nowMs())) {
-            speaker.id = *id;
-            diag::info("audio: wall speaker on object " + std::to_string(speaker.request.object) + " plays the song of object " +
-                       std::to_string(source.request.object));
-        }
+    const auto pick = nearestSource({event.position, event.room, event.level}, sources);
+    if (!pick) {
+        return;
     }
+    const std::string station = owners[*pick]->station;
+    diag::info("audio: wall speaker on object " + std::to_string(event.object) + " plays the station of object " +
+               std::to_string(owners[*pick]->request.object));
+    startStation(event, station, true);
 }
 
 void System::Impl::updateStereos() {
@@ -784,11 +723,7 @@ void System::Impl::updateStereos() {
     settings.priority = tuning.musicPriority;
     settings.fadeOutMs = tuning.musicFadeOutMs;
     settings.keepPlaying = true;
-    updateWallSpeakers();
     for (StereoPlay& play : stereos) {
-        if (play.wall) {
-            continue;
-        }
         if (play.id != 0 && !manager.playing(play.id)) {
             diag::info("audio: stereo on object " + std::to_string(play.request.object) + " has stopped its song");
             play.id = 0;
@@ -803,8 +738,6 @@ void System::Impl::updateStereos() {
         if (const auto id = manager.start(play.request, settings, std::span<const SampleKey>(&song, 1), nowMs())) {
             play.playlist.take();
             play.id = *id;
-            play.song = song;
-            ++play.songsStarted;
             diag::info("audio: stereo on object " + std::to_string(play.request.object) + " plays a song" +
                        (play.request.lopass > 0 ? " (cheap)" : ""));
             askDecode(song);
@@ -857,10 +790,6 @@ std::vector<std::string> System::customStationNames() const {
     std::vector<std::string> names;
     for (const CustomStation& station : impl_->customStations) {
         names.push_back(station.name);
-    }
-    // The player's Music folders are stations too, and the stereo's script offers a line for each name.
-    for (const std::string& folder : impl_->bank.folderStations()) {
-        names.push_back(folder);
     }
     return names;
 }
@@ -953,8 +882,9 @@ void System::play(const Event& event) {
         impl_->startWallSpeaker(event);
         return;
     }
+    // The station is what follows "stereo_".
     if (name.starts_with("stereo_")) {
-        impl_->startStereo(event);
+        impl_->startStation(event, event.name.substr(7), false);
         return;
     }
     const std::uint32_t mask = eventMask(name, impl_->bank.listedMask(name));
@@ -1025,6 +955,15 @@ void System::updatePositions(const std::function<std::optional<Vec3>(std::int16_
             if (const auto at = positionOf(play.request.object)) {
                 play.request.position = *at;
             }
+        }
+    }
+}
+
+void System::updateStationRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t)>& roomOf) {
+    for (Impl::StereoPlay& play : impl_->stereos) {
+        if (const auto at = roomOf(play.request.object)) {
+            play.room = at->first;
+            play.level = at->second;
         }
     }
 }

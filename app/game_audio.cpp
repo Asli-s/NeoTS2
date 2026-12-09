@@ -19,6 +19,7 @@ namespace {
 
 constexpr std::uint16_t kSoundInfo = 0x94;  // STR# 0x94, the object's sound strings
 constexpr std::size_t kHiddenFlags = 0x22;  // object data 0x22, bit 0x02 silences the object
+constexpr std::size_t kRoom = 0x1D;         // object data 0x1D, the room the object is in
 
 std::optional<std::string> soundInfo(ts2::sim::CodeSource& code, std::uint32_t group, std::size_t index) {
     auto value = code.string(group, kSoundInfo, index);
@@ -133,6 +134,10 @@ void Game::onSoundEvent(const ts2::sim::SoundEvent& event) {
     if (!event.stop) {
         sound.inputs = nameInputs(lotLife_->simulation(), event.source);
         sound.position = soundPlace(event.source);
+        if (const ts2::sim::SimObject* object = lotLife_->simulation().world().find(event.source)) {
+            sound.room = object->data[kRoom];
+            sound.level = object->level;
+        }
     }
     audio_->play(sound);
 }
@@ -563,6 +568,12 @@ void Game::updateAudio() {
                 return std::nullopt;
             }
             return soundPlace(id);
+        });
+        audio_->updateStationRooms([&world](std::int16_t id) -> std::optional<ts2::audio::System::RoomAndLevel> {
+            if (const ts2::sim::SimObject* object = world.find(id)) {
+                return ts2::audio::System::RoomAndLevel{object->data[kRoom], object->level};
+            }
+            return std::nullopt;
         });
     }
     audio_->update();

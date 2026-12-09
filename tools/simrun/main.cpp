@@ -196,7 +196,7 @@ std::string labelFor(const std::vector<std::string>& labels, const std::string& 
 
 void loadSource(ResourceIndex& index, const std::filesystem::path& source) {
     if (std::filesystem::is_directory(source)) {
-        for (const auto& path : ts2::content::objectLoadOrder(ts2::content::findProducts(source))) {
+        for (const auto& path : ts2::content::gameObjectPackages(ts2::content::findProducts(source))) {
             index.addPackage(path);
         }
     } else {
@@ -669,8 +669,9 @@ int printInteractionTable(ResourceIndex& index, std::uint32_t group, std::uint16
 }
 
 // Every object type with a pie-menu line whose check tree is `test`: its name, group, table and the
-// line. The game puts the custom stations' line on a type of its own, made once per station.
-int findTest(ResourceIndex& index, std::uint16_t test) {    ts2::sim::IndexCodeSource code(index);
+// line.
+int findTest(ResourceIndex& index, std::uint16_t test) {
+    ts2::sim::IndexCodeSource code(index);
     std::size_t found = 0;
     for (const std::uint32_t guid : code.objectDefinitionGuids()) {
         const auto* type = code.objectType(guid);
@@ -752,7 +753,8 @@ int findLine(ResourceIndex& index, const std::string& text) {
 }
 
 int runOne(ResourceIndex& index, std::uint32_t group, std::uint16_t instance,
-           const std::vector<std::int16_t>& args, bool trace) {    ts2::sim::IndexCodeSource code(index);
+           const std::vector<std::int16_t>& args, bool trace) {
+    ts2::sim::IndexCodeSource code(index);
     const auto primitives = editorTable(index, kPrimitiveNames);
     const auto owners = editorTable(index, kDataOwners);
 
@@ -1730,9 +1732,14 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
     }
     ts2::scene::Assets assets(install);
     ts2::scene::OutfitProperties outfits(assets);
-    ts2::sim::LotSimulation sim(install, lotPath, traceLoad, seed, lastHood, [&outfits](ts2::sim::LotSimulation& s) {
+    ts2::sim::LotSimulation sim(install, lotPath, traceLoad, seed, lastHood, [&outfits, &customStations](ts2::sim::LotSimulation& s) {
         if (moveIn) {
             s.moveIn(moveIn->first, moveIn->second);
+        }
+        // The player's custom stations, as the app gets them from the audio system (--custom-stations).
+        // Before the load, as a stereo saved on one starts it again then.
+        if (!customStations.empty()) {
+            s.world().setCustomStationNames([customStations] { return customStations; });
         }
         s.world().setOutfitProperty([&outfits, &s](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) -> std::optional<std::int16_t> {
             if (const auto file = s.characterFile(neighbor)) {
@@ -1746,10 +1753,6 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         sim.world().setBabyFirstNames(babyNames->first, babyNames->second);
     }
     auto& world = sim.world();
-    // The player's custom stations, as the app gets them from the audio system (--custom-stations).
-    if (!customStations.empty()) {
-        world.setCustomStationNames([customStations] { return customStations; });
-    }
     std::optional<ts2::content::UiData> ui;
     if (showMessages) {
         ui.emplace(install);

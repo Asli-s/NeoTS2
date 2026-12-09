@@ -3,6 +3,7 @@
 #include "audio/audio_config.hpp"
 #include "content/install.hpp"
 #include "diag/log.hpp"
+#include "formats/hash.hpp"
 #include "formats/propset.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
@@ -47,6 +48,12 @@ std::string lower(std::string_view text) {
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
     return out;
+}
+
+// path::string() throws on Windows for a name outside the system's code page.
+std::string utf8Name(const fs::path& path) {
+    const auto text = path.u8string();
+    return {text.begin(), text.end()};
 }
 
 // A product's TSData folder: the parent chain of one of its object packages up to TSData.
@@ -274,40 +281,50 @@ void Bank::addSongs(std::uint32_t package, std::span<const dbpf::IndexEntry> ent
     }
 }
 
+std::uint32_t playerSongId(std::string_view name) {
+    return 0xFF000000u | hash::crc24(name);
+}
+
+std::vector<fs::path> folderSongFiles(const fs::path& folder) {
+    // Limits so a strange folder can't fill memory.
+    constexpr std::uintmax_t kMaxSongBytes = 128u << 20;
+    constexpr std::size_t kMaxFolderSongs = 4096;
+    std::vector<fs::path> files;
+    std::error_code error;
+    for (fs::directory_iterator it(folder, error), end; !error && it != end && files.size() < kMaxFolderSongs; it.increment(error)) {
+        std::error_code fileError;
+        if (lower(utf8Name(it->path().extension())) == ".mp3" && it->is_regular_file(fileError) &&
+            it->file_size(fileError) <= kMaxSongBytes) {
+            files.push_back(it->path());
+        }
+    }
+    // The directory's order is the file system's, so a station would play in another order on each machine.
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
 void Bank::addFolderSongs(const fs::path& root) {
     constexpr std::uint32_t kSongHigh = 0x4D555349;
-    constexpr std::uintmax_t kMaxSongBytes = 128u << 20;
     std::error_code error;
-    for (const auto& folder : fs::directory_iterator(root, error)) {
-        if (!folder.is_directory(error)) {
+    for (fs::directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
+        std::error_code folderError;
+        if (!it->is_directory(folderError)) {
             continue;
         }
-        std::vector<fs::path> files;
-        for (const auto& file : fs::directory_iterator(folder.path(), error)) {
-            std::string extension = file.path().extension().string();
-            std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
-            if (extension == ".mp3" && file.is_regular_file(error) && file.file_size(error) <= kMaxSongBytes) {
-                files.push_back(file.path());
-            }
+        // Only a folder named after a music category is a station.
+        const std::string station = lower(utf8Name(it->path().filename()));
+        if (std::none_of(categories_.begin(), categories_.end(), [&](const Category& c) { return lower(c.first) == station; })) {
+            continue;
         }
-        // The directory's order is the file system's, so a station would play in another order on each machine.
-        std::sort(files.begin(), files.end());
-        const std::string station = folder.path().filename().string();
         const std::uint32_t group = soundKey(station).instance;
-        for (const fs::path& file : files) {
-            const std::string title = file.stem().string();
-            const SoundKey id = soundKey(title);
+        for (const fs::path& file : folderSongFiles(it->path())) {
+            const std::string title = utf8Name(file.stem());
+            const std::uint32_t id = playerSongId(title);
             const SampleKey own{static_cast<std::uint32_t>(0xFE000000u | songCount_++), kSongHigh};
             files_[mapKey(own.instance, own.instanceHigh)] = file;
-            songIds_[mapKey(own.instance, own.instanceHigh)] = id.instance;
-            songsByIds_.try_emplace(mapKey(id.instance, id.instanceHigh), own);
-            fileTitles_.try_emplace(id.instance, title);
+            songIds_[mapKey(own.instance, own.instanceHigh)] = id;
+            fileTitles_.try_emplace(id, title);
             songs_[group].push_back(own);
-        }
-        const std::string lowered = lower(station);
-        if (!files.empty() && std::none_of(categories_.begin(), categories_.end(), [&](const Category& c) { return lower(c.first) == lowered; })) {
-            categories_.emplace_back(station, std::vector<std::string>{station});
-            folderStations_.push_back(station);
         }
     }
 }

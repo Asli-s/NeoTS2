@@ -617,10 +617,11 @@ std::optional<bool> Execution::changeAppearanceDialog(Frame& f) {
 // semi-global group with byte 8 bit 0, or from the globals with bit 6. So a career's chance card,
 // run by the careers' semi-global code, shows the career object's own texts. Byte 8 bits 1-5 take
 // the text, the buttons and the title from temps 0-4 instead. A text that is missing leaves the
-// button its usual caption. Tokens are filled in every text. Byte 7 bits 1-3 at 0 show a picture:
+// button its usual caption. Tokens are filled in every text. Byte 7 bits 1-3 pick the picture: 0
 // what the text's tokens name, else the stack object (a Sim's portrait, a multi-tile object's
-// lead). The first button is true and the others false. For type 2 the second puts 0 and the third
-// 1 in the temp byte 7 names.
+// lead), 2 the portrait of the neighbor whose id the stack object id holds, others none. The first
+// button is true and the others false. For type 2 the second puts 0 and the third 1 in the temp
+// byte 7 names.
 std::optional<bool> Execution::messageDialog(const bhav::Instruction& in, Frame& f, std::int16_t& answerTemp) {
     const auto& o = in.operands;
     const std::uint8_t type = o[5];
@@ -658,8 +659,12 @@ std::optional<bool> Execution::messageDialog(const bhav::Instruction& in, Frame&
     }
     request.title = text(number(0x10, o[6]));
     request.message = text(number(0x02, static_cast<std::uint16_t>(o[13] | o[14] << 8)));
-    constexpr std::uint8_t kPictureMode = 0x0E;
-    if ((o[7] & kPictureMode) == 0) {
+    constexpr std::uint8_t kPictureMode = 0x0E, kNeighborPicture = 0x04;
+    if ((o[7] & kPictureMode) == kNeighborPicture) {
+        if (world().neighbor(stackObject()) != nullptr) {
+            request.pictureNeighbor = stackObject();
+        }
+    } else if ((o[7] & kPictureMode) == 0) {
         if (picture.neighbor == 0 && picture.objectType == 0) {
             if (const SimObject* stack = world().find(stackObject())) {
                 picture = pictureOf(*stack);

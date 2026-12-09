@@ -33,15 +33,21 @@ private:
     std::mt19937 random_;
 };
 
-
-// Where a stereo plays, and whether it is playing a station now: what a wall speaker picks from.
-struct WallSource {
+// Where a stereo or wall speaker is. An unknown room or storey matches no other.
+struct WallPlace {
     std::optional<Vec3> position;
+    std::optional<int> room;
+    std::optional<int> level;
+};
+
+struct WallSource {
+    WallPlace place;
     bool playing = false;
 };
 
-// The index of the playing stereo nearest to a wall speaker, none when no stereo is playing. A stereo
-// with no place is the farthest, and a tie goes to the earlier one.
-std::optional<std::size_t> nearestSource(const std::optional<Vec3>& speaker, const std::vector<WallSource>& stereos);
+// The stereo a wall speaker plays, as the game picks it: the nearest playing one in the speaker's
+// room, else on its storey, else anywhere. None when none plays. A stereo with no place counts as
+// farthest, and a tie goes to the earlier one.
+std::optional<std::size_t> nearestSource(const WallPlace& speaker, const std::vector<WallSource>& stereos);
 
 } // namespace ts2::audio

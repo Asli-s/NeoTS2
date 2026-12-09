@@ -331,6 +331,20 @@ std::vector<fs::path> objectLoadOrder(const std::vector<Product>& products) {
     return order;
 }
 
+std::vector<fs::path> gameObjectPackages(const std::vector<Product>& products) {
+    std::vector<fs::path> order = objectLoadOrder(products);
+    std::size_t snapshots = 0;
+    for (const auto& path : order) {
+        const std::string name = lower(utf8(path.filename()));
+        snapshots += name == "objects.package" ? 1 : 0;
+    }
+    // The snapshots come first, the newest last among them.
+    if (snapshots > 1) {
+        order.erase(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(snapshots - 1));
+    }
+    return order;
+}
+
 std::vector<fs::path> overridePackages(const std::vector<Product>& products) {
     std::optional<fs::path> folder;
     int order = -1;

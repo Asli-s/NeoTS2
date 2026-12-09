@@ -29,6 +29,12 @@ void Execution::offerAction(const std::string& name, const std::array<std::int16
 }
 
 void Execution::pushOffered(OfferedAction line) {
+    // No menu holds this many lines. The limit keeps a broken script that offers lines in a loop from
+    // filling memory.
+    constexpr std::size_t kMaxOfferedLines = 1024;
+    if (offered->size() >= kMaxOfferedLines) {
+        return;
+    }
     if (candidateIcon != nullptr) {
         line.icon = *candidateIcon;
     }

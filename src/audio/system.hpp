@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ts2::audio {
@@ -32,6 +33,9 @@ struct Event {
     bool stop = false;
     NameInputs inputs;
     std::optional<Vec3> position;  // the object's place, none for no place
+    // The object's room (object data 0x1D) and storey, none when not known.
+    std::optional<int> room;
+    std::optional<int> level;
 };
 
 class System {
@@ -65,6 +69,10 @@ public:
     // Moves each playing object sound to where `positionOf` says its object is now. Objects it
     // has no place for keep their last.
     void updatePositions(const std::function<std::optional<Vec3>(std::int16_t object)>& positionOf);
+    // Once a frame: the room (object data 0x1D) and storey of each object playing a station, by which
+    // wall speakers pick their stereo. None keeps the last.
+    using RoomAndLevel = std::pair<int, int>;
+    void updateStationRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t object)>& roomOf);
     // Once a frame: applies the rules, hands decoded samples to the mixer and drops ended sounds.
     void update();
 
@@ -83,7 +91,8 @@ public:
     // with no category every station a stereo plays. Empty until indexing is done.
     [[nodiscard]] std::vector<std::string> musicStations(std::string_view category);
     // The names of the player's own stations, from Music/customstation.xml (read when the music folder is
-    // set). Each plays on a stereo with the event "stereo_<name>".
+    // set), in the order the player made them. A stereo saves its station as 1000 plus the place in this
+    // list, from 1. Each plays on a stereo with the event "stereo_<name>".
     [[nodiscard]] std::vector<std::string> customStationNames() const;
     // A station's name as the player reads it, empty when the titles have none.
     [[nodiscard]] std::string musicTitle(std::string_view station);

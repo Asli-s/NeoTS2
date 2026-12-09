@@ -437,15 +437,14 @@ int isCameraIndoors(lua_State* L) {
     return 1;
 }
 
-// GetCustomStationNames(): the player's own stations' names in a table from 1, or nil when the game
-// has none to give.
+// GetCustomStationNames(): the player's own stations' names in a table from 1. With none the table
+// is empty, not nil, as the stereo's start script indexes it without a check.
 int getCustomStationNames(lua_State* L) {
     const World* world = call(L).world;
-    if (world == nullptr || !world->customStationNames()) {
-        lua_pushnil(L);
-        return 1;
+    std::vector<std::string> names;
+    if (world != nullptr && world->customStationNames()) {
+        names = world->customStationNames()();
     }
-    const std::vector<std::string> names = world->customStationNames()();
     lua_newtable(L);
     for (std::size_t i = 0; i < names.size(); ++i) {
         lua_pushstring(L, names[i].c_str());
@@ -454,14 +453,16 @@ int getCustomStationNames(lua_State* L) {
     return 1;
 }
 
-// StartSound(object, name) starts a sound event on an object, as Play Sound Event does.
+// StartSound(object, name) starts a sound event on an object as Play Sound Event does. Returns true.
+// Whether the game keeps a hidden object silent here is not known yet.
 int startSound(lua_State* L) {
     const char* name = lua_tostring(L, 2);
     const World* world = call(L).world;
     if (name != nullptr && world != nullptr && world->soundEvents()) {
         world->soundEvents()({name, objectOrError(L, argShort(L, 1)).id, false});
     }
-    return 0;
+    lua_pushboolean(L, 1);
+    return 1;
 }
 
 } // namespace ts2::sim::lua_detail
