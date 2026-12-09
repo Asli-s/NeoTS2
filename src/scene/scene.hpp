@@ -788,6 +788,9 @@ struct Scene {
     // the height grid's value at the tile's low corner, in lot coordinates. Nothing for a tile
     // without a floor or off the lot.
     std::function<std::optional<float>(int level, int x, int y)> floorCorner;
+    // Whether a lot tile's quarter (in the floor grid's order) on a level (as Instance::level counts
+    // them) is on a stage, a split-level platform.
+    std::function<bool(int level, int x, int y, std::size_t quarter)> stageQuarter;
     // The level (see Instance::level) of a lot's ground storey.
     int groundLevel = 0;
     // The level the lot's saved world bounds reach, where the view stops going up. -1 when unknown.
@@ -836,6 +839,26 @@ struct Scene {
 void makeBlockLevels(Scene& scene);
 // The same for one image, on the calling thread.
 void makeBlockLevels(Image& image);
+
+constexpr std::uint32_t kSmallestKeptSide = 64;
+// Leaves out up to `levels` of an image's largest mip levels, each quartering its memory, but never
+// below kSmallestKeptSide on either side. Only an image that brings every level it keeps, as DXT
+// blocks or pixels, loses any. Returns how many levels it lost.
+int leaveOutLargestLevels(Image& image, int levels);
+
+// Compresses an image's pixels to DXT5 with every smaller level down to 1 x 1, each a 2 x 2 average
+// of the level above. The pixels stay, for a GPU that can't sample DXT5. Only an image whose sides
+// are whole blocks and which has no DXT levels yet is compressed. Returns whether it was.
+bool compressWithLevels(Image& image);
+
+// Drops the points no triangle of a primitive uses and renumbers the corners, saving memory. Only a
+// primitive without skin, morphs or eye coordinates, whose point lists all match its point count and
+// whose corners all name a point, is changed. Returns whether it was.
+bool dropUnusedPoints(Primitive& primitive);
+
+// For each of a scene's images, whether its instances draw with it: as a light map or incidence map, or
+// through the materials of their meshes' primitives.
+[[nodiscard]] std::vector<bool> imagesUsed(const Scene& scene);
 
 // Frees the decoded pixels of the images from `first` up to `end` that the GPU draws from their
 // DXT levels. Call it only once they are uploaded. The levels stay, for the bounce light. Returns

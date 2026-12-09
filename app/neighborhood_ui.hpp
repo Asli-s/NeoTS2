@@ -270,6 +270,11 @@ private:
     void applyScriptTypes(int window, std::uint32_t instance);
     // Sets up a strip in `holder` for its items and shows its first page collapsed.
     void openStrip(Strip& strip, int holder, std::vector<BinItem> items, bool lots);
+    // Puts new items in a strip already open, on its first page and one row, keeping the row shapes
+    // openStrip read from the script before any layout resized the rows.
+    void refillStrip(Strip& strip, std::vector<BinItem> items);
+    // Fits the items' pictures to the bin's tile shape (see openStrip).
+    void tilePictures(std::vector<BinItem>& items);
     // The lot bin's views (Lots & Houses, Empty Lots, Beach Lots, Specialty Lots) and the Lots & Houses
     // filter (all, occupied, unoccupied), as the bin's tabs and filter buttons pick them.
     enum class LotView { Lots, EmptyLots, BeachLots, Specialty };

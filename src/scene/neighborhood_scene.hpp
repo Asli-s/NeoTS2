@@ -89,6 +89,20 @@ struct NeighborhoodSceneStats {
 // built, turned with it).
 std::array<std::int64_t, 4> effectTiles(const nhood::LotDescription& lot);
 
+// A lot's footprint as addNeighborhood places it, before its imposter and highlights are added.
+LotFootprint lotFootprint(const nhood::LotDescription& lot);
+
+// A lot placed in an already built neighborhood scene, made as addNeighborhood makes each lot. Its
+// imposter's parts go into `parts` (for replaceImposter). The models its imposter carries and its
+// highlight, or a placeholder when it has no imposter, go into `builder`'s scene, and the footprint
+// numbers them there. `ground` is the neighborhood's ground with the lot placed.
+struct AddedLot {
+    LotFootprint footprint;
+    std::optional<NeighborhoodSceneStats::ImposterLot> imposter;  // none when it shows no imposter
+};
+AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const PaintedTerrain& ground, const std::filesystem::path& file,
+                      const nhood::LotDescription& lot, float imposterZOffset, std::vector<std::string>& warnings);
+
 // Adds a neighborhood's terrain, painted by NeighborhoodTerrain.ini's rules, and its water from its
 // own package: <hood>_Neighborhood.package, or a sub-neighborhood's such as <hood>_University001.package.
 // Its lots' packages are in the Lots folder beside it. Lots show as imposters lifted by

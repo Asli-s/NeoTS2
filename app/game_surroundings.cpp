@@ -4,17 +4,25 @@
 
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
+#include "render/gpu_report.hpp"
 #include "scene/instance_merge.hpp"
 #include "scene/lot_light_maps.hpp"
 #include "scene/lot_scene.hpp"
+#include "scene/object_lights.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
 #include <map>
+#include <numeric>
+#include <set>
 
 namespace {
+
+// A neighbor's house is built in two parts. The interior, the objects standing inside, is built only
+// once the camera comes near.
+enum class HousePart { Shell, Interior };
 
 // For each of `count` images by their keys (see SceneBuilder::imageKeys), the shared image it can use
 // instead, -1 for none.
@@ -142,14 +150,39 @@ void keepGroundOff(ts2::scene::Scene& scene, const ts2::scene::Transform& place,
     }
 }
 
-// Builds a neighbor's lot as it looks from outside, lit as the played lot is: its light maps in lighting
-// state `state` with its lamps off, and its objects and roofs by the played lot's outdoor lights. It keeps
-// what shows with its walls up and its roofs on, and takes no part in the lot's views. Its ponds are drawn
-// like pools with `poolStylePonds` (Water), as the played lot's are. Its ground keeps off the tiles in
-// `taken` (see keepGroundOff).
+// Whether a lot object stands in a room other than the outside (region 0 of the first room layer).
+// Doors and windows stand in walls and belong to the shell.
+bool inside(const ts2::scene::Scene& scene, const ts2::scene::Instance& instance, int groundLevel) {
+    using namespace ts2::scene;
+    if (instance.part != Part::Object || instance.lightGroup != LightGroup::Props || !scene.roomAt) {
+        return false;
+    }
+    const int storey = objectlights::lightStorey(scene.floorHeight, instance.transform, instance.level - groundLevel);
+    return scene.roomAt(storey, instance.transform.m[3], instance.transform.m[7]) != 0;
+}
+
+// Empties the images and keys nothing in the scene draws with, so they are never uploaded or shared.
+void leaveOutUnusedImages(ts2::scene::Scene& scene, std::vector<std::string>& imageKeys) {
+    const std::vector<bool> used = ts2::scene::imagesUsed(scene);
+    for (std::size_t i = 0; i < used.size(); ++i) {
+        if (!used[i]) {
+            scene.images[i] = ts2::scene::Image{};
+            if (i < imageKeys.size()) {
+                imageKeys[i].clear();
+            }
+        }
+    }
+}
+
+// Builds a neighbor's lot as seen from outside, lit as the played lot is: light maps in lighting state
+// `state` with lamps off, objects and roofs by the played lot's outdoor lights. It keeps what shows with
+// walls up and roofs on. `standing` is the house's lot in the neighborhood and `band` takes its shadow
+// around it (see lightLot). Ponds are drawn like pools with `poolStylePonds`. Its ground keeps off
+// `taken` (see keepGroundOff). `part` picks the shell or the interior.
 ts2::scene::Scene neighborHouse(ts2::scene::Assets& assets, const std::filesystem::path& file, const std::string& state,
                                 std::vector<std::string>& imageKeys, bool poolStylePonds, const ts2::scene::PaintedTerrain* hood,
-                                const ts2::scene::Transform& place, const std::vector<std::array<float, 4>>& taken) {
+                                const ts2::scene::Transform& place, const std::vector<std::array<float, 4>>& taken, HousePart part,
+                                const app::LotStanding& standing, app::LotShadowBand* band) {
     using namespace ts2::scene;
     SceneBuilder builder(assets);
     builder.setPoolStylePonds(poolStylePonds);
@@ -163,7 +196,7 @@ ts2::scene::Scene neighborHouse(ts2::scene::Assets& assets, const std::filesyste
     }
     {
         ts2::diag::Timer timer("house: light");
-        app::lightLot(assets, builder.scene(), lot, file, state, false);
+        app::lightLot(assets, builder.scene(), lot, file, state, false, &standing, band);
     }
     imageKeys = builder.imageKeys();
     Scene scene = std::move(builder.scene());
@@ -171,14 +204,24 @@ ts2::scene::Scene neighborHouse(ts2::scene::Assets& assets, const std::filesyste
         closeGroundEdge(scene, *hood, place);
     }
     keepGroundOff(scene, place, taken);
+    // A terrain paint copies all the ground's points but covers only part. The house is never
+    // painted again, so each paint keeps only the points it draws.
+    for (const auto& instance : scene.instances) {
+        if (instance.name == "terrain" && instance.mesh >= 0 && static_cast<std::size_t>(instance.mesh) < scene.meshes.size()) {
+            for (Primitive& p : scene.meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
+                dropUnusedPoints(p);
+            }
+        }
+    }
     View view;
     view.level = everyLevel(scene);
     view.walls = WallView::Up;
     const auto visible = visibleInstances(scene, view);
+    const int groundLevel = ts2::content::groundGridLevel(lot);
     std::vector<Instance> kept;
     kept.reserve(scene.instances.size());
     for (std::size_t i = 0; i < scene.instances.size(); ++i) {
-        if (visible[i]) {
+        if (visible[i] && inside(scene, scene.instances[i], groundLevel) == (part == HousePart::Interior)) {
             Instance& instance = scene.instances[i];
             // Seen from outside, its objects and roofs are lit as outdoors, not by their rooms.
             if (instance.part == Part::Object || instance.part == Part::Roof || instance.litOutdoors) {
@@ -204,7 +247,62 @@ ts2::scene::Scene neighborHouse(ts2::scene::Assets& assets, const std::filesyste
     constexpr float kMergeCell = 16;
     ts2::diag::Timer timer("house: merge");
     mergeAlike(scene, kMergeCell);
+    leaveOutUnusedImages(scene, imageKeys);
     return scene;
+}
+
+// How many of its largest texture levels a neighbor's house leaves out, by its distance in tiles from
+// the played lot.
+int houseLevelsLeftOut(const ts2::scene::LotFootprint& played, const ts2::scene::LotFootprint& house) {
+    constexpr float kAllLevelsTiles = 8, kOneLevelLessTiles = 24;
+    const float dx = std::max({0.0f, house.x0 - played.x1, played.x0 - house.x1});
+    const float dy = std::max({0.0f, house.y0 - played.y1, played.y0 - house.y1});
+    const float gap = std::sqrt(dx * dx + dy * dy);
+    return gap < kAllLevelsTiles ? 0 : gap < kOneLevelLessTiles ? 1 : 2;
+}
+
+// Leaves out the largest levels of a house's own file textures. Light maps and images the lot already
+// shares keep full size. An image that lost levels gets its own key, so it is shared only with houses
+// that lost as many.
+void leaveOutHouseLevels(ts2::scene::Scene& scene, std::vector<std::string>& imageKeys, const std::map<std::string, int>& shared, int levels) {
+    std::set<int> lightMaps;
+    for (const auto& instance : scene.instances) {
+        lightMaps.insert(instance.lightMap);
+        lightMaps.insert(instance.incidenceMap);
+    }
+    for (std::size_t i = 0; i < scene.images.size() && i < imageKeys.size(); ++i) {
+        if (imageKeys[i].empty() || shared.contains(imageKeys[i]) || lightMaps.contains(static_cast<int>(i))) {
+            continue;
+        }
+        if (const int lost = ts2::scene::leaveOutLargestLevels(scene.images[i], levels); lost > 0) {
+            imageKeys[i] += std::format("#less{}", lost);
+        }
+    }
+}
+
+// Compresses a house's light and incidence maps to DXT5 with all their levels, a quarter of the video
+// memory of plain pixels.
+void compressLightMaps(ts2::scene::Scene& scene) {
+    std::set<int> lightMaps;
+    for (const auto& instance : scene.instances) {
+        lightMaps.insert(instance.lightMap);
+        lightMaps.insert(instance.incidenceMap);
+    }
+    for (const int i : lightMaps) {
+        if (i >= 0 && static_cast<std::size_t>(i) < scene.images.size()) {
+            ts2::scene::compressWithLevels(scene.images[static_cast<std::size_t>(i)]);
+        }
+    }
+}
+
+// The distance along the ground from a point to the nearest point of a box, 0 inside it.
+float distanceToBox(const std::array<float, 2>& p, const ts2::scene::propfade::Box& box) {
+    float sum = 0;
+    for (std::size_t c = 0; c < 2; ++c) {
+        const float gap = std::max({0.0f, box.low[c] - p[c], p[c] - box.high[c]});
+        sum += gap * gap;
+    }
+    return std::sqrt(sum);
 }
 
 } // namespace
@@ -236,6 +334,9 @@ std::vector<std::uint8_t> Game::lotShown() const {
         }
     }
     for (const NeighborHouse& house : neighborHouses_) {
+        if (!lotViewOptions_.realHouses || house.interior != NeighborHouse::Interior::Shown) {
+            hide(house.interiorPlace.first, house.interiorPlace.count);
+        }
         if (!lotViewOptions_.realHouses) {
             hide(house.first, house.count);
             continue;
@@ -414,7 +515,36 @@ void Game::showNeighborHouses() {
     renderer_.setNeighborGrounds(neighborGrounds_);
 }
 
+// The house nearest the camera whose interior is wanted and not built yet, when one is near enough.
+Game::NeighborHouse* Game::interiorToBuild(const std::function<bool(std::uint32_t)>& building) {
+    if (!houseFocus_) {
+        return nullptr;
+    }
+    NeighborHouse* nearest = nullptr;
+    float nearestDistance = kInteriorReach;
+    for (NeighborHouse& house : neighborHouses_) {
+        const auto state = house.interior;
+        if ((state != NeighborHouse::Interior::None && state != NeighborHouse::Interior::Freed) || building(house.id)) {
+            continue;
+        }
+        if (const float d = distanceToBox(*houseFocus_, house.box); d < nearestDistance) {
+            nearest = &house;
+            nearestDistance = d;
+        }
+    }
+    return nearest;
+}
+
+// Called once a frame. One waiting house part is added each frame.
 void Game::buildNextNeighborHouse() {
+    houseAddedThisFrame_ = false;
+    if (!inLot_) {
+        housesWaiting_.clear();
+    } else if (!housesWaiting_.empty()) {
+        NeighborBuilt next = std::move(housesWaiting_.front());
+        housesWaiting_.pop_front();
+        addNeighborHouse(std::move(next));
+    }
     for (std::size_t w = 0; w < houseWorkers_.size(); ++w) {
         buildNextNeighborHouse(w);
     }
@@ -439,11 +569,13 @@ void Game::buildNextNeighborHouse(std::size_t w) {
         }
     }
     const auto building = [&](std::uint32_t lot) {
-        return std::any_of(houseWorkers_.begin(), houseWorkers_.end(), [&](const HouseWorker& other) { return other.building.valid() && other.lot == lot; });
+        return std::any_of(houseWorkers_.begin(), houseWorkers_.end(), [&](const HouseWorker& other) { return other.building.valid() && other.lot == lot; }) ||
+               std::any_of(housesWaiting_.begin(), housesWaiting_.end(), [&](const NeighborBuilt& b) { return b.id == lot; });
     };
     const std::string state = lotDaylight_ ? lotDaylight_->state() : std::string("day");
     const ts2::scene::LotFootprint* next = nullptr;
-    bool relight = false;
+    bool relight = false, interior = false;
+    std::optional<std::vector<int>> imageAtBefore;
     if (const auto first = std::find_if_not(neighborsToBuild_.rbegin(), neighborsToBuild_.rend(), [&](const auto& f) { return building(f.id); });
         first != neighborsToBuild_.rend()) {
         next = &*first;
@@ -457,6 +589,16 @@ void Game::buildNextNeighborHouse(std::size_t w) {
         }
     }
     if (next == nullptr) {
+        if (NeighborHouse* house = interiorToBuild(building)) {
+            if (house->interior == NeighborHouse::Interior::Freed) {
+                imageAtBefore = house->interiorPlace.imageAt;
+            }
+            house->interior = NeighborHouse::Interior::Building;
+            next = &house->footprint;
+            interior = true;
+        }
+    }
+    if (next == nullptr) {
         return;
     }
     const std::uint32_t id = next->id;
@@ -467,7 +609,8 @@ void Game::buildNextNeighborHouse(std::size_t w) {
     const ts2::render::IRenderer* uploader = renderer_.capabilities().threadedPrepare && !relight ? &renderer_ : nullptr;
     worker.building = std::async(std::launch::async, [install = install_, assets = worker.assets, file, id, w, shared = sharedImages_, uploader,
                                                    poolStylePonds = realisticPonds_, hood = skirtSource_ && skirtSource_->hood && skirtSource_->hood->terrain ? &*skirtSource_->hood->terrain : nullptr, place = next->place,
-                                                   taken = tilesTakenFrom(*next), state, relight,
+                                                   taken = tilesTakenFrom(*next), state, relight, interior, imageAtBefore, casters = lotCasters_,
+                                                   levelsLeftOut = skirtSource_ ? houseLevelsLeftOut(skirtSource_->footprint, *next) : 0,
                                                    // Keeps the terrain `hood` points into while a lot left meanwhile frees its own.
                                                    keepHood = skirtSource_]() mutable {
         NeighborBuilt built;
@@ -475,6 +618,7 @@ void Game::buildNextNeighborHouse(std::size_t w) {
         built.worker = w;
         built.state = state;
         built.relight = relight;
+        built.interior = interior;
         try {
             ts2::diag::Timer whole("house: whole");
             if (!assets) {
@@ -482,15 +626,21 @@ void Game::buildNextNeighborHouse(std::size_t w) {
                 assets = std::make_shared<ts2::scene::Assets>(install);
             }
             built.assets = std::move(assets);
-            built.scene = neighborHouse(*built.assets, file, state, built.imageKeys, poolStylePonds, hood, place, taken);
-            built.imageAt = sharedImageIndexes(built.imageKeys, shared, built.scene.images.size());
+            built.scene = neighborHouse(*built.assets, file, state, built.imageKeys, poolStylePonds, hood, place, taken,
+                                        interior ? HousePart::Interior : HousePart::Shell, {id, place, casters}, interior ? nullptr : &built.band);
+            compressLightMaps(built.scene);
             if (uploader != nullptr) {
-                {
-                    ts2::diag::Timer timer("house: make texture levels");
-                    ts2::scene::makeBlockLevels(built.scene);
+                ts2::diag::Timer timer("house: make texture levels");
+                ts2::scene::makeBlockLevels(built.scene);
+                if (levelsLeftOut > 0) {
+                    leaveOutHouseLevels(built.scene, built.imageKeys, shared, levelsLeftOut);
                 }
+            }
+            built.imageAt = imageAtBefore ? *imageAtBefore : sharedImageIndexes(built.imageKeys, shared, built.scene.images.size());
+            built.imageAtBefore = imageAtBefore;
+            if (uploader != nullptr && built.imageAt.size() == built.scene.images.size()) {
                 ts2::diag::Timer timer("house: prepare upload");
-                built.gpu = uploader->prepareAddition(built.scene, built.imageAt);
+                built.gpu = uploader->prepareAddition(built.scene, built.imageAt, interior);
             }
         } catch (const std::exception& ex) {
             ts2::diag::error(std::format("couldn't build neighbor's house, lot {}: {}", id, ex.what()));
@@ -500,31 +650,24 @@ void Game::buildNextNeighborHouse(std::size_t w) {
     });
 }
 
-void Game::addNeighborHouse(NeighborBuilt built) {
-    if (built.worker < houseWorkers_.size()) {
-        houseWorkers_[built.worker].assets = std::move(built.assets);
-    }
-    if (built.relight) {
-        relightNeighborHouse(std::move(built));
-        return;
-    }
-    const auto where = std::find_if(neighborsToBuild_.begin(), neighborsToBuild_.end(), [&](const ts2::scene::LotFootprint& f) { return f.id == built.id; });
-    if (!inLot_ || where == neighborsToBuild_.end()) {
-        return;
-    }
-    const ts2::scene::LotFootprint footprint = *where;
-    neighborsToBuild_.erase(where);
-    if (built.failed) {
-        return;
-    }
-    NeighborHouse house;
-    house.id = footprint.id;
-    house.first = lot_.instances.size();
-    house.count = built.scene.instances.size();
+// Adds a built house part to the lot's scene, uploaded, and returns where it went. With `shareImages`
+// (a shell) its images can serve houses built after it. An interior's never do, so it can be freed
+// alone. `lightMaps` gets its light maps' indexes, in the house and in the lot.
+Game::HousePartPlace Game::appendHousePart(NeighborBuilt& built, const ts2::scene::Transform& place, bool shareImages,
+                                           std::vector<std::pair<std::size_t, std::size_t>>* lightMaps) {
+    HousePartPlace at;
+    at.first = lot_.instances.size();
+    at.count = built.scene.instances.size();
     // Anything the lot gained before goes up first, so the house's prepared upload lines up.
     renderer_.addMaterials(lot_);
     renderer_.addMeshes(lot_);
     const std::size_t firstImage = lot_.images.size(), firstMesh = lot_.meshes.size();
+    at.firstMesh = firstMesh;
+    at.meshes = built.scene.meshes.size();
+    at.firstMaterial = lot_.materials.size();
+    at.materials = built.scene.materials.size();
+    at.firstCube = lot_.envCubes.size();
+    at.cubes = built.scene.envCubes.size();
     // A house built beside another uploaded its own copies of the images the other added meanwhile.
     // Those copies are freed and the house shares the other's.
     const std::vector<int> imageAt = sharedImageIndexes(built.imageKeys, sharedImages_, built.scene.images.size());
@@ -540,30 +683,31 @@ void Game::addNeighborHouse(NeighborBuilt built) {
         }
         renderer_.leaveOutPrepared(built.gpu, nowShared);
     }
-    const std::size_t shared = static_cast<std::size_t>(std::count_if(imageAt.begin(), imageAt.end(), [](int i) { return i >= 0; }));
-    std::set<int> lightMaps;
+    at.imageAt = imageAt;
+    std::set<int> lightMapImages;
     for (const auto& instance : built.scene.instances) {
         for (const int image : {instance.lightMap, instance.incidenceMap}) {
             if (image >= 0) {
-                lightMaps.insert(image);
+                lightMapImages.insert(image);
             }
         }
     }
     // The images moved in keep their order, so the ones not shared are numbered from firstImage on.
     for (std::size_t i = 0, next = firstImage; i < imageAt.size(); ++i) {
         if (imageAt[i] < 0) {
-            if (lightMaps.contains(static_cast<int>(i))) {
-                house.lightMaps.emplace_back(i, next);
+            if (lightMaps != nullptr && lightMapImages.contains(static_cast<int>(i))) {
+                lightMaps->emplace_back(i, next);
             }
-            if (i < built.imageKeys.size() && !built.imageKeys[i].empty()) {
+            if (shareImages && i < built.imageKeys.size() && !built.imageKeys[i].empty()) {
                 sharedImages_.emplace(built.imageKeys[i], static_cast<int>(next));
             }
+            at.ownImages.push_back(static_cast<int>(next));
             ++next;
         }
     }
-    app::appendScene(lot_, std::move(built.scene), footprint.place, &imageAt);
+    app::appendScene(lot_, std::move(built.scene), place, &imageAt);
     renderer_.addPrepared(lot_, std::move(built.gpu));
-    for (std::size_t i = house.first; i < house.first + house.count; ++i) {
+    for (std::size_t i = at.first; i < at.first + at.count; ++i) {
         renderer_.setInstance(lot_, i);
     }
     // The pictures and meshes now on the GPU are never read again, unlike the lot's own light maps and
@@ -583,8 +727,45 @@ void Game::addNeighborHouse(NeighborBuilt built) {
             p = std::move(empty);
         }
     }
+    return at;
+}
+
+void Game::addNeighborHouse(NeighborBuilt built) {
+    if (built.worker < houseWorkers_.size() && built.assets) {
+        houseWorkers_[built.worker].assets = std::move(built.assets);
+    }
+    // A house part takes a few milliseconds to add, a large one over ten, so only one goes in a frame.
+    if (houseAddedThisFrame_) {
+        housesWaiting_.push_back(std::move(built));
+        return;
+    }
+    houseAddedThisFrame_ = true;
+    if (built.relight) {
+        relightNeighborHouse(std::move(built));
+        return;
+    }
+    if (built.interior) {
+        addHouseInterior(std::move(built));
+        return;
+    }
+    const auto where = std::find_if(neighborsToBuild_.begin(), neighborsToBuild_.end(), [&](const ts2::scene::LotFootprint& f) { return f.id == built.id; });
+    if (!inLot_ || where == neighborsToBuild_.end()) {
+        return;
+    }
+    const ts2::scene::LotFootprint footprint = *where;
+    neighborsToBuild_.erase(where);
+    if (built.failed) {
+        return;
+    }
+    NeighborHouse house;
+    house.id = footprint.id;
+    const HousePartPlace at = appendHousePart(built, footprint.place, true, &house.lightMaps);
+    house.first = at.first;
+    house.count = at.count;
+    const auto shared = std::count_if(at.imageAt.begin(), at.imageAt.end(), [](int i) { return i >= 0; });
     house.footprint = footprint;
     house.state = built.state;
+    house.band = std::move(built.band);
     house.ground = {footprint.x0, footprint.x1, footprint.y0, footprint.y1};
     const ts2::scene::Transform toLot = lotPlace_.rigidInverse();
     float low[3] = {footprint.x0, footprint.y0, footprint.z}, high[3] = {footprint.x1, footprint.y1, footprint.top};
@@ -595,9 +776,26 @@ void Game::addNeighborHouse(NeighborBuilt built) {
         house.box.high[c] = std::max(low[c], high[c]);
     }
     neighborHouses_.push_back(house);
+    redrawStreetShadow();
     showNeighborHouses();
     renderer_.show(lotShown());
-    ts2::diag::info(std::format("lot view: lot {} shows as a real house ({} instances, {} images shared)", footprint.id, house.count, shared));
+    const std::string memory = ts2::render::videoMemoryText();
+    ts2::diag::info(std::format("lot view: lot {} shows as a real house ({} instances, {} images shared{})", footprint.id, house.count, shared,
+                                memory.empty() ? "" : ", video memory: " + memory));
+}
+
+void Game::redrawStreetShadow() {
+    if (streetShadow_ < 0 || static_cast<std::size_t>(streetShadow_) >= lot_.images.size() || !streetArea_.valid()) {
+        return;
+    }
+    ts2::scene::Image picture = app::emptyStreetShadow(streetArea_);
+    for (const NeighborHouse& house : neighborHouses_) {
+        app::stampStreetShadow(picture, streetArea_, house.band, house.footprint.place);
+    }
+    lot_.images[static_cast<std::size_t>(streetShadow_)] = std::move(picture);
+    renderer_.setImages(lot_, {streetShadow_});
+    // The renderer keeps it now.
+    lot_.images[static_cast<std::size_t>(streetShadow_)].rgba = {};
 }
 
 // A house built again in the lot's lighting state now: its new light maps take the place of the old ones,
@@ -612,6 +810,8 @@ void Game::relightNeighborHouse(NeighborBuilt built) {
     if (built.failed) {
         return;
     }
+    house->band = std::move(built.band);
+    redrawStreetShadow();
     std::vector<int> changed;
     for (const auto& [own, inLot] : house->lightMaps) {
         if (own < built.scene.images.size() && inLot < lot_.images.size()) {
@@ -628,22 +828,109 @@ void Game::relightNeighborHouse(NeighborBuilt built) {
     }
 }
 
-// A house between the camera and the lot fades as its imposter would.
+// A house between the camera and the lot fades as its imposter would. An interior just added fades in.
 void Game::fadeNeighborHouses(const std::array<float, 3>& eye) {
     namespace propfade = ts2::scene::propfade;
+    // Interiors go by the point the camera looks at, which zooming leaves where it is.
+    float focus[3] = {orbit_.target[0], orbit_.target[1], orbit_.target[2]};
+    lotPlace_.rigidInverse().apply(focus, true);
+    houseFocus_ = std::array<float, 2>{focus[0], focus[1]};
     const float fade = lotViewOptions_.fadeSquared;
     const auto reach = fade > 0 ? propfade::reach(eye, lot_.lotSize) : std::nullopt;
+    const std::uint64_t now = ts2::platform::ticksNs();
+    const auto colorOf = [](float alpha) { return alpha == 1.0f ? std::nullopt : std::optional(std::array<float, 4>{1, 1, 1, alpha}); };
+    const auto setColor = [&](std::size_t first, std::size_t count, float alpha) {
+        for (std::size_t i = first; i < first + count && i < lot_.instances.size(); ++i) {
+            lot_.instances[i].shapeColor = colorOf(alpha);
+            renderer_.setShapeColor(i, colorOf(alpha));
+        }
+    };
+    constexpr double kInteriorFadeNs = 0.5e9;
     for (NeighborHouse& house : neighborHouses_) {
         const float alpha = reach ? propfade::imposterAlpha(house.box, eye, *reach, fade) : 1.0f;
-        if (alpha == house.alpha) {
+        const bool interior = house.interior == NeighborHouse::Interior::Shown;
+        const float shown = !interior ? 1.0f : static_cast<float>(std::min(1.0, static_cast<double>(now - house.interiorAddedNs) / kInteriorFadeNs));
+        const bool changed = alpha != house.alpha;
+        if (changed) {
+            house.alpha = alpha;
+            setColor(house.first, house.count, alpha);
+        }
+        if (interior && (changed || shown != house.interiorShown)) {
+            house.interiorShown = shown;
+            setColor(house.interiorPlace.first, house.interiorPlace.count, alpha * shown);
+        }
+    }
+    freeFarInteriors();
+}
+
+// Adds a house's interior, or puts it back where it was freed.
+void Game::addHouseInterior(NeighborBuilt built) {
+    using Interior = NeighborHouse::Interior;
+    const auto house = std::find_if(neighborHouses_.begin(), neighborHouses_.end(), [&](const NeighborHouse& h) { return h.id == built.id; });
+    if (!inLot_ || house == neighborHouses_.end()) {
+        return;
+    }
+    if (built.failed || built.scene.instances.empty()) {
+        house->interior = Interior::Failed;
+        return;
+    }
+    if (house->interiorPlace.count > 0) {
+        refillHouseInterior(*house, std::move(built));
+    } else {
+        house->interiorPlace = appendHousePart(built, house->footprint.place, false, nullptr);
+    }
+    if (house->interior == Interior::Failed) {
+        return;
+    }
+    house->interior = Interior::Shown;
+    house->interiorShown = 0;
+    house->interiorAddedNs = ts2::platform::ticksNs();
+    const HousePartPlace& at = house->interiorPlace;
+    for (std::size_t i = at.first; i < at.first + at.count && i < lot_.instances.size(); ++i) {
+        lot_.instances[i].shapeColor = std::array<float, 4>{1, 1, 1, 0};
+        renderer_.setShapeColor(i, lot_.instances[i].shapeColor);
+    }
+    renderer_.show(lotShown());
+    const std::string memory = ts2::render::videoMemoryText();
+    ts2::diag::info(std::format("lot view: lot {}'s interior added ({} instances{})", built.id, at.count,
+                                memory.empty() ? "" : ", video memory: " + memory));
+}
+
+// Puts an interior built again into the places its first one left. It must come out as the first did,
+// or it is left out for good.
+void Game::refillHouseInterior(NeighborHouse& house, NeighborBuilt built) {
+    const HousePartPlace& at = house.interiorPlace;
+    const bool same = built.scene.instances.size() == at.count && built.scene.meshes.size() == at.meshes &&
+                      built.scene.materials.size() == at.materials && built.scene.envCubes.size() == at.cubes && built.gpu;
+    if (!same || !renderer_.refillPrepared(std::move(built.gpu), at.firstMesh, at.firstMaterial, at.ownImages, at.firstCube)) {
+        ts2::diag::warning(std::format("lot view: lot {}'s interior came out differently and stays left out", house.id));
+        house.interior = NeighborHouse::Interior::Failed;
+    }
+}
+
+void Game::freeFarInteriors() {
+    if (!houseFocus_) {
+        return;
+    }
+    bool freed = false;
+    for (NeighborHouse& house : neighborHouses_) {
+        if (house.interior != NeighborHouse::Interior::Shown || distanceToBox(*houseFocus_, house.box) <= kInteriorLeave) {
             continue;
         }
-        house.alpha = alpha;
-        const std::optional<std::array<float, 4>> color = alpha == 1.0f ? std::nullopt : std::optional(std::array<float, 4>{1, 1, 1, alpha});
-        for (std::size_t i = house.first; i < house.first + house.count && i < lot_.instances.size(); ++i) {
-            lot_.instances[i].shapeColor = color;
-            renderer_.setShapeColor(i, color);
+        const HousePartPlace& at = house.interiorPlace;
+        std::vector<std::size_t> meshes(at.meshes);
+        std::iota(meshes.begin(), meshes.end(), at.firstMesh);
+        std::vector<int> cubes(at.cubes);
+        std::iota(cubes.begin(), cubes.end(), static_cast<int>(at.firstCube));
+        if (renderer_.releaseUploaded(meshes, at.ownImages, cubes)) {
+            house.interior = NeighborHouse::Interior::Freed;
+            freed = true;
+            const std::string memory = ts2::render::videoMemoryText();
+            ts2::diag::info(std::format("lot view: lot {}'s interior freed{}", house.id, memory.empty() ? "" : ", video memory: " + memory));
         }
+    }
+    if (freed) {
+        renderer_.show(lotShown());
     }
 }
 
@@ -693,7 +980,7 @@ void Game::addSurroundings(SurroundingsBuilt built) {
     ts2::scene::lotlightmaps::linkSkirtLamps(lot_, lotPlace_);
     // Lit for the time of day the lot is lit for now, as the rest of its skirt.
     const bool day = !lotDaylight_ || ts2::content::stateTime(lotDaylight_->state()) != ts2::content::StateTime::Night;
-    ts2::scene::lightLotSkirt(lot_, day);
+    ts2::scene::lightLotSkirt(lot_, lotDaylight_ ? lotDaylight_->state() : std::string("day"));
     ts2::scene::poolwater::lightPoolWater(lot_, day);
     renderer_.addMaterials(lot_);
     renderer_.addMeshes(lot_);

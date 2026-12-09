@@ -3,6 +3,7 @@
 #include "render/math.hpp"
 #include "content/covering_catalog.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/dxt_mips.hpp"
 #include "test_support.hpp"
 
 #include "../app/object_materials.hpp"
@@ -23,6 +24,7 @@
 #include "scene/terrain_water.hpp"
 #include "scene/curved_pool.hpp"
 #include "scene/lot_parts.hpp"
+#include "scene/lot_scene.hpp"
 #include "scene/instance_merge.hpp"
 #include "scene/imposter_bake.hpp"
 #include "scene/imposter_cache.hpp"
@@ -30,6 +32,7 @@
 #include "scene/lit_ground.hpp"
 #include "scene/rig.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -4295,6 +4298,60 @@ void imposterPagesFinishAsTheGamesDo() {
     CHECK(at("terrainLmap", 12, 240, 0) == 200 && at("terrainLmap", 41, 250, 3) == 0 && at("terrainLmap", 0, 250, 0) == 0);
 }
 
+// A rug lies on the floor under it, lit by that floor's light map from the lot's position, and a
+// stage quarter lifts it. Laid again after a move, it writes over its own mesh and keeps its material.
+void rugsLieOnTheFloorLight() {
+    using namespace ts2::scene;
+    Scene scene;
+    scene.groundLevel = 0;
+    scene.floorHeight = [](int, float x, float) { return x * 0.5f; };
+    scene.stageQuarter = [](int, int x, int y, std::size_t quarter) { return x == 3 && y == 2 && quarter == 3; };
+    scene.lightMaps.emplace();
+    Image map;
+    map.width = 8 * 10;
+    map.height = 8 * 20;
+    scene.images.push_back(map);
+    scene.lightMaps->floors = {0};
+    Material own;
+    own.name = "rug texture";
+    own.unlit = true;
+    scene.materials = {own, Material{}};
+    Mesh texinfo;
+    texinfo.name = "rugtexinfo";
+    Primitive p;
+    p.material = 1;
+    // One tile's low-y quarter, around the object's origin at a tile centre.
+    p.positions = {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0, 0, 0};
+    p.uvs = {0, 0, 1, 0, 0.5f, 0.5f};
+    p.indices = {0, 1, 2};
+    texinfo.primitives.push_back(p);
+    Mesh ownMesh;
+    ownMesh.primitives.push_back(p);
+    ownMesh.primitives[0].material = 0;
+    scene.meshes = {texinfo, ownMesh};
+    Instance rug;
+    rug.mesh = 1;
+    CHECK(layRug(scene, rug, 0, 0, 1, Transform::at(2.5f, 2.5f, 0, 0), false));
+    CHECK(rug.mesh == 2 && rug.lightMap == 0 && rug.lightMapOnly && std::abs(rug.lightMapGain - 1.6f) < 1e-6f);
+    const Primitive& laid = scene.meshes[2].primitives[0];
+    const Material& m = scene.materials[static_cast<std::size_t>(laid.material)];
+    CHECK(m.name == "rug texture rug" && m.alpha == AlphaMode::Blend && !m.unlit && m.layer == -2 && m.clamp);
+    // The vertex at (2, 2): the floor's height there, over its light map at x / 10 and y / 20.
+    CHECK(std::abs(laid.positions[2] - (1.0f + 2 * kFloorLift)) < 1e-5f);
+    CHECK(std::abs(laid.lightUvs[0] - 0.2f) < 1e-6f && std::abs(laid.lightUvs[1] - 0.1f) < 1e-6f);
+    CHECK(scene.meshes[2].pickRead && scene.meshes[2].pick.size() == 1 && scene.meshes[2].pick[0].material == -1);
+    // Moved one tile along x onto a stage quarter: the same mesh, raised, the material found again.
+    const std::size_t materials = scene.materials.size();
+    CHECK(layRug(scene, rug, 0, 0, 1, Transform::at(3.5f, 2.5f, 0, 0), true));
+    const Primitive& moved = scene.meshes[2].primitives[0];
+    CHECK(rug.mesh == 2 && scene.meshes.size() == 3 && scene.materials.size() == materials);
+    CHECK(std::abs(moved.positions[2] - (1.5f + 2 * kFloorLift + kStageHeight)) < 1e-5f);
+    CHECK(std::abs(moved.lightUvs[0] - 0.3f) < 1e-6f);
+    // A level with no floor light map leaves the rug as it is.
+    rug.level = 1;
+    CHECK(!layRug(scene, rug, 0, 0, 1, Transform::at(2.5f, 2.5f, 0, 0), true) && rug.mesh == 2);
+}
+
 // The sway follows the camera block's curve over its 600 s, in radians, and then holds.
 // Instances drawn alike join into one per square, placed as they were. Blended surfaces and
 // instances lit by another light set keep apart.
@@ -4427,6 +4484,130 @@ void pixelsDrawnFromBlocksAreFreed() {
     CHECK(ts2::scene::dropPixelsDrawnFromBlocks(scene, 1, 2) == 64);
     CHECK(scene.images[0].rgba.size() == 64 && scene.images[1].rgba.empty() && scene.images[2].rgba.size() == 64);
     CHECK(ts2::scene::dropPixelsDrawnFromBlocks(scene, 2, 9) == 64);
+}
+
+// Far houses leave out their largest texture levels, but never below the smallest side kept, and only
+// when every level kept is there.
+void largestLevelsAreLeftOut() {
+    using ts2::scene::Image;
+    const auto blocks = [](std::uint32_t side) {
+        Image image{side, side, {}};
+        image.blockFormat = ts2::scene::kDxt1;
+        for (std::uint32_t s = side;; s /= 2) {
+            const std::size_t across = std::max(1u, s / 4);
+            image.blockLevels.emplace_back(across * across * 8, static_cast<std::uint8_t>(s & 0xFF));
+            if (s == 1) {
+                break;
+            }
+        }
+        return image;
+    };
+    Image big = blocks(256);
+    CHECK(ts2::scene::leaveOutLargestLevels(big, 3) == 2);
+    CHECK(big.width == 64 && big.height == 64 && big.blockLevels.size() == 7 && big.blockLevels[0].size() == 16 * 16 * 8);
+    CHECK(ts2::scene::drawnFromBlocks(big));
+    Image small = blocks(64);
+    CHECK(ts2::scene::leaveOutLargestLevels(small, 2) == 0 && small.width == 64);
+    Image cut = blocks(256);
+    cut.blockLevels.resize(1);  // levels missing: kept whole
+    CHECK(ts2::scene::leaveOutLargestLevels(cut, 2) == 0 && cut.width == 256);
+    Image pixels{128, 128, std::vector<std::uint8_t>(128 * 128 * 4, 1)};
+    for (std::uint32_t s = 64; s >= 1; s /= 2) {
+        pixels.smallerLevels.emplace_back(std::size_t{s} * s * 4, static_cast<std::uint8_t>(s));
+    }
+    CHECK(ts2::scene::leaveOutLargestLevels(pixels, 2) == 1);
+    CHECK(pixels.width == 64 && pixels.rgba.size() == 64 * 64 * 4 && pixels.rgba[0] == 64 && pixels.smallerLevels.size() == 6);
+    Image made{128, 128, std::vector<std::uint8_t>(128 * 128 * 4, 1)};  // the renderer makes its levels
+    CHECK(ts2::scene::leaveOutLargestLevels(made, 1) == 0 && made.width == 128);
+    Image broken = pixels;
+    broken.width = broken.height = 128;
+    broken.rgba.assign(128 * 128 * 4, 1);
+    broken.smallerLevels[0].resize(5);  // a level of the wrong size
+    CHECK(ts2::scene::leaveOutLargestLevels(broken, 1) == 0 && broken.width == 128);
+}
+
+// A house's light map, three tiles by one at 8 texels a tile, compressed to DXT5 with all its levels.
+void lightMapsAreCompressedWithLevels() {
+    using ts2::scene::Image;
+    std::vector<std::uint8_t> rgba;
+    for (int i = 0; i < 24 * 8; ++i) {
+        rgba.insert(rgba.end(), {255, 0, 255, 128});
+    }
+    Image light{24, 8, rgba};
+    CHECK(ts2::scene::compressWithLevels(light));
+    CHECK(light.blockFormat == ts2::scene::kDxt5 && ts2::scene::drawnFromBlocks(light) && light.rgba == rgba);
+    // 24 x 8, 12 x 4, 6 x 2, 3 x 1 and 1 x 1, in whole blocks of 16 bytes.
+    const std::vector<std::size_t> sizes{6 * 2 * 16, 3 * 16, 2 * 16, 16, 16};
+    CHECK(light.blockLevels.size() == sizes.size());
+    for (std::size_t i = 0; i < sizes.size() && i < light.blockLevels.size(); ++i) {
+        CHECK(light.blockLevels[i].size() == sizes[i]);
+    }
+    for (std::uint32_t level = 0; level < light.blockLevels.size(); ++level) {
+        const std::uint32_t w = std::max(1u, 24u >> level), h = std::max(1u, 8u >> level);
+        const auto texels = ts2::dxtmips::decode(light.blockLevels[level], (w + 3) / 4 * 4, (h + 3) / 4 * 4, ts2::scene::kDxt5);
+        CHECK(!texels.empty() && std::all_of(texels.begin(), texels.end(), [](std::uint32_t t) { return t == 0x80FF00FFu; }));
+    }
+    CHECK(!ts2::scene::compressWithLevels(light));  // already compressed
+    Image ragged{6, 4, std::vector<std::uint8_t>(6 * 4 * 4, 9)};
+    CHECK(!ts2::scene::compressWithLevels(ragged) && ragged.blockLevels.empty());
+    Image shortPixels{8, 8, std::vector<std::uint8_t>(10, 9)};
+    CHECK(!ts2::scene::compressWithLevels(shortPixels));
+}
+
+// A paint over one corner of a 3 x 1 strip of ground keeps only the points it draws.
+void unusedPointsAreDropped() {
+    ts2::scene::Primitive paint;
+    for (int x = 0; x < 4; ++x) {
+        for (int y = 0; y < 2; ++y) {
+            paint.positions.insert(paint.positions.end(), {float(x), float(y), 0});
+            paint.normals.insert(paint.normals.end(), {0, 0, 1});
+            paint.uvs.insert(paint.uvs.end(), {float(x) / 20, float(y) / 20});
+            paint.lightUvs.insert(paint.lightUvs.end(), {float(x) / 3, float(y)});
+            paint.alphas.push_back(float(x * 2 + y) / 10);
+        }
+    }
+    paint.indices = {4, 6, 7, 4, 7, 5};  // the cell from x 2 to 3
+    CHECK(ts2::scene::dropUnusedPoints(paint));
+    CHECK(paint.positions.size() == 12 && paint.normals.size() == 12 && paint.uvs.size() == 8 && paint.lightUvs.size() == 8 && paint.alphas.size() == 4);
+    CHECK((paint.indices == std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3}));
+    // Point 4 (x 2, y 0) is first now, point 7 (x 3, y 1) third, each with its own values.
+    CHECK(paint.positions[0] == 2 && paint.positions[1] == 0 && paint.alphas[0] == 0.4f);
+    CHECK(paint.positions[6] == 3 && paint.positions[7] == 1 && paint.alphas[2] == 0.7f && paint.lightUvs[4] == 1);
+    CHECK(!ts2::scene::dropUnusedPoints(paint));  // every point is used now
+    ts2::scene::Primitive broken = paint;
+    broken.indices.push_back(9);  // names a point it doesn't have
+    CHECK(!ts2::scene::dropUnusedPoints(broken) && broken.positions.size() == 12);
+    ts2::scene::Primitive skinned = paint;
+    skinned.positions.insert(skinned.positions.end(), {5, 5, 5});
+    skinned.joints = {0, 0};
+    CHECK(!ts2::scene::dropUnusedPoints(skinned));
+}
+
+// A scene's images used by its instances, through their materials or as light maps, and no others.
+void usedImagesAreFound() {
+    ts2::scene::Scene scene;
+    scene.images.resize(7);
+    ts2::scene::Material sofa;
+    sofa.image = 0;
+    sofa.normalMap = 1;
+    ts2::scene::Material unused;
+    unused.image = 2;
+    scene.materials = {sofa, unused};
+    ts2::scene::Primitive p;
+    p.material = 0;
+    ts2::scene::Mesh mesh;
+    mesh.primitives = {p};
+    scene.meshes = {mesh, mesh};
+    scene.meshes[1].primitives[0].material = 1;  // no instance draws this mesh
+    ts2::scene::Instance instance;
+    instance.mesh = 0;
+    instance.lightMap = 3;
+    instance.incidenceMap = 4;
+    ts2::scene::Instance broken;
+    broken.mesh = 9;  // names no mesh
+    broken.lightMap = 70;
+    scene.instances = {instance, broken};
+    CHECK((ts2::scene::imagesUsed(scene) == std::vector<bool>{true, true, false, true, true, false, false}));
 }
 
 void sceneRaysMeetWhatIsDrawn() {
@@ -4622,6 +4803,7 @@ std::vector<Test> sceneTests() {
         {"neighborhood drift starts after rest and wait", hoodDriftStartsAfterRestAndWait},
         {"neighborhood drift restarts from the camera", hoodDriftInterruptRestartsFromTheCamera},
         {"instances drawn alike join", alikeInstancesJoin},
+        {"rugs lie on the floor's light", rugsLieOnTheFloorLight},
         {"imposter shots follow the game layout", imposterShotsFollowTheGameLayout},
         {"imposter layers take the game's parts", imposterLayersTakeTheGamesParts},
         {"imposter pages finish as the game's do", imposterPagesFinishAsTheGamesDo},
@@ -4630,5 +4812,9 @@ std::vector<Test> sceneTests() {
         {"neighborhood drift wanders within its pulls", hoodDriftWandersWithinItsPulls},
         {"neighborhood drift refuses unusable effects", hoodDriftRefusesUnusableEffects},
         {"pixels drawn from DXT levels are freed after upload", pixelsDrawnFromBlocksAreFreed},
+        {"far houses leave out their largest texture levels", largestLevelsAreLeftOut},
+        {"house light maps are compressed with all their levels", lightMapsAreCompressedWithLevels},
+        {"a primitive drops the points it doesn't draw", unusedPointsAreDropped},
+        {"a scene finds the images its instances draw with", usedImagesAreFound},
     };
 }

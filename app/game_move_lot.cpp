@@ -105,10 +105,7 @@ std::vector<ts2::nhood::RoadTile> sceneRoads(const ts2::nhood::ObjectsRecord& ob
     return roads;
 }
 
-namespace {
-
-// The plants and decorations a placing moved or took away, from the lists before and after it. A
-// placing only takes entries out and changes heights, so the lists are walked side by side.
+// A placing only takes entries out and changes heights, so the lists are walked side by side.
 void plantChanges(const std::vector<ts2::nhood::PlacedRecord>& before, const std::vector<ts2::nhood::PlacedRecord>& after,
                   std::vector<app::MoveLotTool::Placed::Plant>& out) {
     std::size_t j = 0;
@@ -124,13 +121,27 @@ void plantChanges(const std::vector<ts2::nhood::PlacedRecord>& before, const std
     }
 }
 
-} // namespace
+void Game::turnCarriedLot(int param) {
+    const bool busy = neighborhoodCovered() || dialogOpen() || hoodRefreshing_.valid() || lotBuilding_.valid() || loading(lotSimBuilding_) ||
+                      moveLot_.saved.valid() || moveLot_.writing.valid() || placeLot_.saved.valid();
+    if (busy) {
+        return;
+    }
+    const auto step = static_cast<std::uint8_t>(param <= 0 ? 3 : 1);
+    if (placeLot_.carrying()) {
+        placeLot_.spot.facing = static_cast<std::uint8_t>((placeLot_.spot.facing + step) & 3);
+        carryNewLot();
+    } else if (moveLot_.lot != 0) {
+        moveLot_.spot.facing = static_cast<std::uint8_t>((moveLot_.spot.facing + step) & 3);
+        carryLot();
+    }
+}
 
 void Game::moveLotMouse(const ts2::platform::Event& e, float x, float y, const std::array<float, 3>& ray, std::uint32_t under) {
     auto& tool = moveLot_;
     const auto [ux, uy] = toUi(x, y);
     const bool free = !neighborhoodCovered() && !dialogOpen() && !bulldozeAsk_.isOpen() && !bulldozingPopup_.isOpen() && !hoodRefreshing_.valid() &&
-                      !lotBuilding_.valid() && !loading(lotSimBuilding_) && !tool.saved.valid();
+                      !lotBuilding_.valid() && !loading(lotSimBuilding_) && !tool.saved.valid() && !tool.writing.valid();
     const auto ground = [&]() -> std::optional<std::array<float, 3>> {
         if (!hood_.scene.terrain) {
             return std::nullopt;
@@ -259,6 +270,7 @@ bool readHoodOnce(app::MoveLotTool& tool, const std::filesystem::path& file, ts2
 
 void Game::pickUpLot(std::uint32_t lot) {
     auto& tool = moveLot_;
+    saveDecorations();
     std::string why;
     readHoodOnce(tool, openPackage_, tool.package, tool.hood, why);
     if (tool.hood && !tool.hood->lots.contains(static_cast<std::int32_t>(lot))) {
@@ -441,7 +453,9 @@ void Game::placeCarriedLot() {
         built.paintIds = ground->paintIds;
         built.roads = ground->roads;
     }
-    tool.saved = std::async(std::launch::async, [lock = options_.lock, file = openPackage_, data = tool.data.get(), lot = tool.lot, spot = tool.spot,
+    // The game writes a moved lot's neighborhood only at its next save. This writes the package once
+    // the lot is shown placed (see finishLotPlacing).
+    tool.saved = std::async(std::launch::async, [file = openPackage_, data = tool.data.get(), lot = tool.lot, spot = tool.spot,
                                                  hood = std::move(*tool.hood), package = std::move(tool.package), built = std::move(built),
                                                  light = hood_.times.now().terrain, night = hood_.times.atNight]() mutable {
         app::MoveLotTool::Placed out;
@@ -450,20 +464,13 @@ void Game::placeCarriedLot() {
             const auto decorations = hood.objects.decorations;
             ts2::sim::placeLot(hood, lot, spot, catalogRules(data->catalog));
             ts2::sim::writeMoveHood(hood, package);
-            ts2::content::SaveWriter writer(*lock);
-            writer.add(file, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
-            writer.commit();
             if (data->paints && built.columns > 0) {
                 out.ground = ts2::scene::repaintGround(built, sceneTerrain(hood.terrain), sceneRoads(hood.objects), *data->paints, light);
                 out.night = night;
             }
             plantChanges(flora, hood.objects.flora, out.plants);
             plantChanges(decorations, hood.objects.decorations, out.plants);
-            std::error_code ec;
-            const auto written = std::filesystem::last_write_time(file, ec);
-            if (!ec) {
-                out.read = app::MoveLotTool::ReadHood{file, written, std::move(package), std::move(hood)};
-            }
+            out.read = app::MoveLotTool::ReadHood{file, {}, std::move(package), std::move(hood)};
         } catch (const std::exception& ex) {
             out.problem = ex.what();
         }
@@ -480,6 +487,21 @@ void Game::placeCarriedLot() {
 
 void Game::finishLotPlacing() {
     auto& tool = moveLot_;
+    // When writing the moved neighborhood failed, it is read again from its file, so the view shows
+    // what is saved.
+    if (tool.writing.valid() && tool.writing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        if (const std::string problem = tool.writing.get(); !problem.empty()) {
+            ts2::diag::error("the moved lot could not be saved: " + problem);
+            tool.read.reset();
+            refreshNeighborhood();
+        } else if (tool.read) {
+            std::error_code ec;
+            tool.read->written = std::filesystem::last_write_time(tool.read->file, ec);
+            if (ec) {
+                tool.read.reset();
+            }
+        }
+    }
     // A lot being built reads the neighborhood's scene on another thread, so the placing waits for it.
     if (!tool.saved.valid() || tool.saved.wait_for(std::chrono::seconds(0)) != std::future_status::ready || lotBuilding_.valid()) {
         return;
@@ -493,23 +515,37 @@ void Game::finishLotPlacing() {
     }
     ts2::diag::info(std::format("moved lot {}", lot));
     tool.movable.clear();
-    if (!showPlacedLot(lot, placed)) {
-        ts2::diag::info("the neighborhood is built again to show the placed lot");
-        refreshNeighborhood();
-    }
+    const bool shown = showPlacedLot(lot, placed);
     tool.read = std::move(placed.read);
+    if (!tool.read || options_.lock == nullptr) {
+        return;
+    }
+    tool.writing = std::async(std::launch::async, [lock = options_.lock, file = tool.read->file, package = tool.read->package]() {
+        try {
+            ts2::content::SaveWriter writer(*lock);
+            writer.add(file, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
+            writer.commit();
+            return std::string();
+        } catch (const std::exception& ex) {
+            return std::string(ex.what());
+        }
+    });
+    if (!shown) {
+        // The neighborhood built again reads the file, so it is written first.
+        tool.writing.wait();
+        finishLotPlacing();
+        if (!hoodRefreshing_.valid()) {
+            ts2::diag::info("the neighborhood is built again to show the placed lot");
+            refreshNeighborhood();
+        }
+    }
 }
 
-// The game changes the neighborhood view in place when a lot is placed, so this does too: the ground
-// painted again with its roads, the plants that moved or went, and the moved lots' imposter,
-// highlight, plumbob and place.
-bool Game::showPlacedLot(std::int32_t lot, app::MoveLotTool::Placed& placed) {
-    auto& tool = moveLot_;
+bool Game::showPlacedGround(app::MoveLotTool::Placed& placed) {
     auto& scene = hood_.scene;
     if (!placed.ground || !placed.read || !scene.terrain || placed.ground->waterTiles != scene.terrain->waterTiles) {
         return false;
     }
-    const auto& hood = placed.read->hood;
     const auto translation = [](const ts2::scene::Transform& t) { return std::array<float, 3>{t.m[3], t.m[7], t.m[11]}; };
     // A decoration that plays effects would need them moved too, which only a new build does.
     for (const auto& plant : placed.plants) {
@@ -533,7 +569,48 @@ bool Game::showPlacedLot(std::int32_t lot, app::MoveLotTool::Placed& placed) {
             }
         }
     }
-    // The lots it moved, with their descriptions as the scene reads them.
+    // The ground, lit as the neighborhood is now.
+    auto& ground = *scene.terrain;
+    auto& repaint = *placed.ground;
+    ground.heights = std::move(repaint.heights);
+    ground.normals = std::move(repaint.normals);
+    ground.alphas = std::move(repaint.alphas);
+    ground.roads = std::move(repaint.roads);
+    ground.lightMap = placed.night == hood_.times.atNight
+                          ? std::move(repaint.lightMap)
+                          : ts2::scene::neighborhoodLightMap(ground.columns, ground.rows, ground.heights, ground.normals, ground.tileSize,
+                                                             hood_.times.now().terrain);
+    renderer_.setTerrainGround(ground);
+    for (const auto& [i, plant] : plants) {
+        auto& instance = scene.instances[i];
+        if (!plant->z) {
+            instance.hidden = true;
+            continue;
+        }
+        instance.transform.m[11] = *plant->z;
+        renderer_.setPlace(i, instance.transform);
+    }
+    placed.ground.reset();
+    // The decorations bin's tool goes on from the neighborhood as saved, so the Hand Tool finds the
+    // plants that are left.
+    if (decorating_.hood) {
+        decorating_.hood = placed.read->hood;
+        decorating_.package = placed.read->package;
+    }
+    decorating_.pickerInstances = 0;
+    return true;
+}
+
+// Changes the neighborhood view in place, as the game does: the ground and roads repainted, the
+// plants moved or removed, and the moved lots' imposters, highlights, plumbobs and places.
+bool Game::showPlacedLot(std::int32_t lot, app::MoveLotTool::Placed& placed) {
+    auto& tool = moveLot_;
+    auto& scene = hood_.scene;
+    if (!placed.read || !scene.terrain) {
+        return false;
+    }
+    const auto& hood = placed.read->hood;
+    // The moved lots' descriptions, as the scene reads them.
     std::vector<std::pair<std::size_t, ts2::nhood::LotDescription>> lots;
     std::set<std::int32_t> moved = hood.changedLots;
     moved.insert(lot);
@@ -553,29 +630,10 @@ bool Game::showPlacedLot(std::int32_t lot, app::MoveLotTool::Placed& placed) {
         }
     }
 
-    // The ground, lit as the neighborhood is now.
-    auto& ground = *scene.terrain;
-    auto& repaint = *placed.ground;
-    ground.heights = std::move(repaint.heights);
-    ground.normals = std::move(repaint.normals);
-    ground.alphas = std::move(repaint.alphas);
-    ground.roads = std::move(repaint.roads);
-    ground.lightMap = placed.night == hood_.times.atNight
-                          ? std::move(repaint.lightMap)
-                          : ts2::scene::neighborhoodLightMap(ground.columns, ground.rows, ground.heights, ground.normals, ground.tileSize,
-                                                             hood_.times.now().terrain);
-    renderer_.setTerrainGround(ground);
-
-    for (const auto& [i, plant] : plants) {
-        auto& instance = scene.instances[i];
-        if (!plant->z) {
-            instance.hidden = true;
-            continue;
-        }
-        instance.transform.m[11] = *plant->z;
-        renderer_.setPlace(i, instance.transform);
+    if (!showPlacedGround(placed)) {
+        return false;
     }
-
+    auto& ground = *scene.terrain;
     for (const auto& [index, lotInfo] : lots) {
         auto& f = hood_.stats.lotFootprints[index];
         const ts2::scene::LotFootprint before = f;
@@ -596,11 +654,10 @@ bool Game::showPlacedLot(std::int32_t lot, app::MoveLotTool::Placed& placed) {
         f.effectAnchor = {static_cast<float>(rect[0] + rect[2]) * kTile / 2, static_cast<float>(rect[1] + rect[3]) * kTile / 2, f.top + 2};
         hood_.plumbobs.move(before.effectAnchor, f.effectAnchor);
         if (f.hasImposter) {
-            if (static_cast<std::int32_t>(f.id) != lot) {
-                tool.moved = {};
-            }
-            moveCarriedImposter(static_cast<std::int32_t>(f.id), f.place * before.place.rigidInverse());
-            tool.moved = {};
+            // Only the carried lot's imposter moved while carried. Another starts where the scene has it.
+            ts2::scene::Transform notCarried;
+            const bool carried = static_cast<std::int32_t>(f.id) == lot;
+            moveImposter(static_cast<std::int32_t>(f.id), f.place * before.place.rigidInverse(), carried ? tool.moved : notCarried);
         }
         for (const int instance : {f.highlight, f.placeholder}) {
             if (instance < 0 || static_cast<std::size_t>(instance) >= scene.instances.size()) {
@@ -621,6 +678,7 @@ bool Game::showPlacedLot(std::int32_t lot, app::MoveLotTool::Placed& placed) {
             }
         }
     }
+    tool.moved = {};
     // A baker under way holds the lots as they were.
     if (imposterBaker_) {
         startImposterBaker(highImposters_);

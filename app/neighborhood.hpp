@@ -68,5 +68,8 @@ void addPlumbobs(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& 
 // Shows the effect each lot's households call for now, read from the neighborhood's families, and
 // hides the rest.
 void showPlumbobs(const std::filesystem::path& folder, const ts2::scene::NeighborhoodSceneStats& stats, ts2::scene::NeighborhoodPlumbobs& plumbobs);
+// Adds the effects addPlumbobs gives one lot, for a lot placed after the neighborhood was built.
+void addLotPlumbobs(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects, const ts2::scene::LotFootprint& lot,
+                    ts2::scene::NeighborhoodPlumbobs& plumbobs);
 
 } // namespace app

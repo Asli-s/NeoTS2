@@ -63,10 +63,20 @@ struct MoveLotTool {
             std::optional<float> z;  // its new height, none when it was taken away
         };
         std::vector<Plant> plants;
+        // A new lot's parts, made to be added to the scene shown (see ts2::scene::addPlacedLot).
+        struct Added {
+            ts2::scene::PaintedTerrain parts;
+            ts2::scene::Scene scene;
+            ts2::scene::AddedLot lot;
+        };
+        std::optional<Added> added;
     };
     // The lot being placed, and its placing.
     std::int32_t placing = 0;
     std::future<Placed> saved;
+    // A moved lot's neighborhood being written after it is shown. Gives the problem met, empty when
+    // saved. `read` holds what it writes.
+    std::future<std::string> writing;
     std::uint32_t cursor = 0;  // the cursor the tool shows over the neighborhood
     std::map<std::uint32_t, bool> movable;  // by lot id: whether its package is there to move it
     ts2::dbpf::PackageImage package;  // the neighborhood's package as read at the pick-up
@@ -121,6 +131,10 @@ ts2::sim::CatalogRules catalogRules(const std::map<std::uint32_t, ts2::content::
 // The neighborhood's terrain and roads as a placing left them, as the neighborhood scene reads them.
 ts2::nhood::Terrain sceneTerrain(const ts2::nhood::TerrainRecord& r);
 std::vector<ts2::nhood::RoadTile> sceneRoads(const ts2::nhood::ObjectsRecord& objects);
+
+// The plants and decorations a placing moved or removed, from the lists before and after it.
+void plantChanges(const std::vector<ts2::nhood::PlacedRecord>& before, const std::vector<ts2::nhood::PlacedRecord>& after,
+                  std::vector<MoveLotTool::Placed::Plant>& out);
 
 // The quarter turn a drag from (x0, y0) to (x1, y1) in the world asks for, as the game rounds it.
 // None while the drag is shorter than 16 (x and y distance added).

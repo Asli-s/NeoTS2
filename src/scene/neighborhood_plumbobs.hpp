@@ -41,6 +41,9 @@ public:
     // the others. Every effect added shows until this is called.
     void show(const std::function<bool(const std::array<float, 3>& anchor, const std::string& effect)>& shown);
 
+    // Takes in `more`'s effects, whose instances start at `instanceOffset` in the scene.
+    void append(NeighborhoodPlumbobs&& more, std::size_t instanceOffset);
+
     bool empty() const { return parts_.empty(); }
 
 private:

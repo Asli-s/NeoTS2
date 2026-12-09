@@ -244,6 +244,16 @@ void addPlumbobs(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& 
     showPlumbobs(folder, stats, plumbobs);
 }
 
+void addLotPlumbobs(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects, const ts2::scene::LotFootprint& lot,
+                    ts2::scene::NeighborhoodPlumbobs& plumbobs) {
+    if (!lot.hasImposter) {
+        return;
+    }
+    const std::vector<std::array<float, 3>> at{lot.effectAnchor};
+    addLotEffect(builder, effects, plumbobs, lot.apartments ? kApartmentIcon : kPlumbob, at);
+    addLotEffect(builder, effects, plumbobs, lot.apartments ? kDarkApartmentIcon : kDarkPlumbob, at);
+}
+
 void showPlumbobs(const std::filesystem::path& folder, const ts2::scene::NeighborhoodSceneStats& stats, ts2::scene::NeighborhoodPlumbobs& plumbobs) {
     const auto lived = livedInLots(folder);
     const auto currentLots = currentLotsByHome(folder);

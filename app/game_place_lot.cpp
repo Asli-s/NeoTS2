@@ -1,5 +1,7 @@
 #include "game.hpp"
 #include "first_load.hpp"
+#include "lot_view.hpp"
+#include "neighborhood.hpp"
 
 #include "content/save_writer.hpp"
 #include "diag/log.hpp"
@@ -148,6 +150,7 @@ void Game::startPlacingLot(const app::NeighborhoodUi::PlaceChoice& choice) {
     if (!moveLot_.data.valid()) {
         showMoveLot(false, 0);
     }
+    saveDecorations();
     std::string why;
     std::optional<ts2::sim::MoveHood> hood;
     ts2::dbpf::PackageImage package;
@@ -222,7 +225,7 @@ void Game::placeLotMouse(const ts2::platform::Event& e, float x, float y, const 
         return;
     }
     const bool free = !neighborhoodCovered() && !dialogOpen() && !placeLotDialog_.isOpen() && !hoodRefreshing_.valid() && !lotBuilding_.valid() &&
-                      !loading(lotSimBuilding_) && !tool.saved.valid() && !moveLot_.saved.valid();
+                      !loading(lotSimBuilding_) && !tool.saved.valid() && !moveLot_.saved.valid() && !moveLot_.writing.valid();
     const auto ground = [&]() -> std::optional<std::array<float, 3>> {
         if (!hood_.scene.terrain) {
             return std::nullopt;
@@ -444,7 +447,18 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
     }
 
     tool.placing = tool.id;
-    tool.saved = std::async(std::launch::async, [lock = options_.lock, hoodFolder = openFolder_, hoodFile = openPackage_,
+    // What the ground is repainted from, as for a moved lot.
+    ts2::scene::PaintedTerrain built;
+    if (const auto& ground = hood_.scene.terrain) {
+        built.columns = ground->columns;
+        built.rows = ground->rows;
+        built.alphaSize = ground->alphaSize;
+        built.paintIds = ground->paintIds;
+        built.roads = ground->roads;
+    }
+    tool.saved = std::async(std::launch::async, [built = std::move(built), light = hood_.times.now().terrain, night = hood_.times.atNight,
+                                                 assets = assets_, imposterZOffset = hood_.stats.imposterZOffset,
+                                                 lock = options_.lock, hoodFolder = openFolder_, hoodFile = openPackage_,
                                                  lotFile = lotFileOf(openFolder_, tool.id), data = moveLot_.data.get(), id = tool.id, spot = tool.spot,
                                                  size = tool.size, catalogLot = tool.catalogLot, household = tool.household,
                                                  objects = std::move(tool.householdObjects), name, type, hood = std::move(*tool.hood),
@@ -452,6 +466,8 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
         app::MoveLotTool::Placed out;
         try {
             const auto rules = catalogRules(data->catalog);
+            const auto flora = hood.objects.flora;
+            const auto decorations = hood.objects.decorations;
             // The lot's texture comes from the ground's paints under it before it is placed.
             std::string texture;
             if (data->paints) {
@@ -523,6 +539,29 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
                 writer.remove(file);
             }
             writer.commit();
+            // The placed lot is shown without building the neighborhood again.
+            if (data->paints && built.columns > 0 && assets.valid()) {
+                out.ground = ts2::scene::repaintGround(built, sceneTerrain(hood.terrain), sceneRoads(hood.objects), *data->paints, light);
+                out.night = night;
+                plantChanges(flora, hood.objects.flora, out.plants);
+                plantChanges(decorations, hood.objects.decorations, out.plants);
+            }
+            if (out.ground) {
+                ts2::scene::PaintedTerrain ground;
+                ground.columns = built.columns;
+                ground.rows = built.rows;
+                ground.heights = out.ground->heights;
+                ground.normals = out.ground->normals;
+                const auto description = ts2::nhood::parseLotDescription(ts2::nhood::writeLotDescriptionRecord(hood.lots.at(id)));
+                ts2::scene::SceneBuilder builder(*assets.get());
+                std::vector<std::string> warnings;
+                auto& added = out.added.emplace();
+                added.lot = ts2::scene::addPlacedLot(builder, added.parts, ground, lotFile, description, imposterZOffset, warnings);
+                added.scene = std::move(builder.scene());
+                for (const auto& w : warnings) {
+                    ts2::diag::warning(ts2::paths::utf8Text(lotFile.filename()) + ": " + w);
+                }
+            }
             hood.newLots.clear();
             std::error_code ec;
             const auto written = std::filesystem::last_write_time(hoodFile, ec);
@@ -559,9 +598,59 @@ void Game::finishNewLot() {
     ts2::diag::info(std::format("placed new lot {}", lot));
     nextLotId_ = tool.nextId;
     moveLot_.movable.clear();
+    if (!showNewLot(placed)) {
+        ts2::diag::info("the neighborhood is built again to show the new lot");
+        refreshNeighborhood();
+    }
     moveLot_.read = std::move(placed.read);
-    // A new lot needs its imposter, highlight and card, which a new build of the neighborhood makes.
-    refreshNeighborhood();
+}
+
+bool Game::showNewLot(app::MoveLotTool::Placed& placed) {
+    auto& scene = hood_.scene;
+    if (!placed.added || !scene.terrain || !assets_.valid() || !showPlacedGround(placed)) {
+        return false;
+    }
+    auto& added = *placed.added;
+    // The carried house's imposter gives way to the lot's own.
+    if (ts2::scene::replaceImposter(*scene.terrain, added.lot.footprint.id, std::move(added.parts))) {
+        renderer_.setSurroundings(scene);
+    } else {
+        renderer_.addImposters(scene);
+    }
+    placeLot_.imposterShown = false;
+    auto footprint = added.lot.footprint;
+    const auto first = static_cast<int>(scene.instances.size());
+    for (int* instance : {&footprint.highlight, &footprint.placeholder}) {
+        if (*instance >= 0) {
+            *instance += first;
+        }
+    }
+    app::appendScene(scene, std::move(added.scene), ts2::scene::Transform{});
+    // Its plumbob, as every lot with an imposter has.
+    if (hood_.effects) {
+        ts2::scene::SceneBuilder builder(*assets_.get());
+        ts2::scene::NeighborhoodPlumbobs plumbobs;
+        app::addLotPlumbobs(builder, *hood_.effects, footprint, plumbobs);
+        const std::size_t at = scene.instances.size();
+        app::appendScene(scene, std::move(builder.scene()), ts2::scene::Transform{});
+        hood_.plumbobs.append(std::move(plumbobs), at);
+    }
+    renderer_.addMaterials(scene);
+    renderer_.addMeshes(scene);
+    for (auto i = static_cast<std::size_t>(first); i < scene.instances.size(); ++i) {
+        renderer_.setInstance(scene, i);
+    }
+    ++hood_.stats.lots;
+    if (added.lot.imposter) {
+        ++hood_.stats.imposters;
+        hood_.stats.imposterLots.push_back(std::move(*added.lot.imposter));
+    }
+    hood_.stats.lotFootprints.push_back(std::move(footprint));
+    // The households and lot cards are read again, which also shows the new lot's plumbob.
+    hoodSavedInLot_ = true;
+    startImposterBaker(hoodHighImposters());
+    showHoodInstances();
+    return true;
 }
 
 void Game::buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& file) {

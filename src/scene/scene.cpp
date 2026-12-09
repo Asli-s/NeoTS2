@@ -1,8 +1,10 @@
 #include "scene/scene.hpp"
 
+#include "formats/dxt_encode.hpp"
 #include "formats/dxt_mips.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <iterator>
@@ -84,6 +86,156 @@ void makeBlockLevels(Scene& scene) {
     for (auto& h : helpers) {
         h.join();
     }
+}
+
+int leaveOutLargestLevels(Image& image, int levels) {
+    int n = 0;
+    while (n < levels && (image.width >> (n + 1)) >= kSmallestKeptSide && (image.height >> (n + 1)) >= kSmallestKeptSide) {
+        ++n;
+    }
+    if (n == 0) {
+        return 0;
+    }
+    const auto count = static_cast<std::size_t>(n);
+    const bool blocks = !image.blockLevels.empty();
+    if (blocks && !drawnFromBlocks(image)) {
+        return 0;
+    }
+    if (!image.rgba.empty()) {
+        // The pixels must already hold the level kept, at its size, or the image keeps every level.
+        const std::size_t keptBytes = std::size_t{image.width >> n} * (image.height >> n) * 4;
+        if (image.smallerLevels.size() < count || image.smallerLevels[count - 1].size() != keptBytes) {
+            return 0;
+        }
+        image.rgba = std::move(image.smallerLevels[count - 1]);
+        image.smallerLevels.erase(image.smallerLevels.begin(), image.smallerLevels.begin() + n);
+    } else if (!blocks) {
+        return 0;
+    }
+    if (blocks) {
+        image.blockLevels.erase(image.blockLevels.begin(), image.blockLevels.begin() + n);
+    }
+    image.width >>= n;
+    image.height >>= n;
+    return n;
+}
+
+namespace {
+
+// The next smaller level of 8-bit RGBA pixels, each side halved and rounded down but at least 1.
+std::vector<std::uint8_t> halved(const std::vector<std::uint8_t>& rgba, std::uint32_t width, std::uint32_t height) {
+    const std::uint32_t w = std::max(1u, width / 2), h = std::max(1u, height / 2);
+    std::vector<std::uint8_t> out(std::size_t{w} * h * 4);
+    for (std::uint32_t y = 0; y < h; ++y) {
+        const std::uint32_t y0 = std::min(2 * y, height - 1), y1 = std::min(2 * y + 1, height - 1);
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const std::uint32_t x0 = std::min(2 * x, width - 1), x1 = std::min(2 * x + 1, width - 1);
+            for (std::size_t c = 0; c < 4; ++c) {
+                const auto at = [&](std::uint32_t sx, std::uint32_t sy) { return unsigned{rgba[(std::size_t{sy} * width + sx) * 4 + c]}; };
+                out[(std::size_t{y} * w + x) * 4 + c] = static_cast<std::uint8_t>((at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4);
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+bool compressWithLevels(Image& image) {
+    if (image.width == 0 || image.height == 0 || image.width % 4 != 0 || image.height % 4 != 0 || !image.blockLevels.empty() ||
+        image.rgba.size() != std::size_t{image.width} * image.height * 4) {
+        return false;
+    }
+    std::vector<std::vector<std::uint8_t>> levels;
+    std::vector<std::uint8_t> pixels = image.rgba;
+    std::uint32_t w = image.width, h = image.height;
+    while (true) {
+        auto blocks = dxt::compressDxt5(pixels, w, h);
+        if (blocks.empty()) {
+            return false;
+        }
+        levels.push_back(std::move(blocks));
+        if (w == 1 && h == 1) {
+            break;
+        }
+        pixels = halved(pixels, w, h);
+        w = std::max(1u, w / 2);
+        h = std::max(1u, h / 2);
+    }
+    image.blockFormat = kDxt5;
+    image.blockLevels = std::move(levels);
+    return true;
+}
+
+bool dropUnusedPoints(Primitive& primitive) {
+    Primitive& p = primitive;
+    if (!p.joints.empty() || !p.weights.empty() || !p.positionDeltas.empty() || !p.normalDeltas.empty() || !p.morphs.empty() ||
+        !p.eyeUvs.empty() || p.positions.size() % 3 != 0) {
+        return false;
+    }
+    const std::size_t points = p.positions.size() / 3;
+    const std::array<std::pair<std::vector<float>*, std::size_t>, 7> lists{
+        {{&p.positions, 3}, {&p.normals, 3}, {&p.uvs, 2}, {&p.alphas, 1}, {&p.tangents, 3}, {&p.colors, 3}, {&p.lightUvs, 2}}};
+    for (const auto& [list, stride] : lists) {
+        if (!list->empty() && list->size() != points * stride) {
+            return false;
+        }
+    }
+    constexpr std::uint32_t kUnused = 0xFFFFFFFFu;
+    std::vector<std::uint32_t> renumbered(points, kUnused);
+    std::uint32_t kept = 0;
+    for (const std::uint32_t i : p.indices) {
+        if (i >= points) {
+            return false;
+        }
+        if (renumbered[i] == kUnused) {
+            renumbered[i] = kept++;
+        }
+    }
+    if (kept == points) {
+        return false;
+    }
+    for (const auto& [list, stride] : lists) {
+        if (list->empty()) {
+            continue;
+        }
+        std::vector<float> out(std::size_t{kept} * stride);
+        for (std::size_t i = 0; i < points; ++i) {
+            if (renumbered[i] != kUnused) {
+                std::copy_n(list->begin() + static_cast<std::ptrdiff_t>(i * stride), stride, out.begin() + static_cast<std::ptrdiff_t>(renumbered[i] * stride));
+            }
+        }
+        *list = std::move(out);
+    }
+    for (std::uint32_t& i : p.indices) {
+        i = renumbered[i];
+    }
+    return true;
+}
+
+std::vector<bool> imagesUsed(const Scene& scene) {
+    std::vector<bool> used(scene.images.size(), false);
+    const auto use = [&](int i) {
+        if (i >= 0 && static_cast<std::size_t>(i) < used.size()) {
+            used[static_cast<std::size_t>(i)] = true;
+        }
+    };
+    for (const auto& instance : scene.instances) {
+        use(instance.lightMap);
+        use(instance.incidenceMap);
+        if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
+            continue;
+        }
+        for (const auto& p : scene.meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
+            if (p.material >= 0 && static_cast<std::size_t>(p.material) < scene.materials.size()) {
+                const auto& m = scene.materials[static_cast<std::size_t>(p.material)];
+                for (const int i : {m.image, m.mask, m.detail, m.normalMap, m.causticsImage}) {
+                    use(i);
+                }
+            }
+        }
+    }
+    return used;
 }
 
 std::size_t dropPixelsDrawnFromBlocks(Scene& scene, std::size_t first, std::size_t end) {

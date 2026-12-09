@@ -94,6 +94,7 @@ constexpr std::size_t kLotInfoTypeOffset = 64 + 2 + 4 + 4;
 // (8 and 9), in any other types 2 (dorms), 3, 4, 6, 7 and 10.
 constexpr std::array<std::uint8_t, 6> kLeftOutLotTypes{2, 3, 4, 6, 7, 10};
 constexpr std::array<std::uint8_t, 2> kCollegeLeftOutLotTypes{8, 9};
+constexpr std::uint8_t kSecretSocietyLot = 4;
 // A strip of tiles: its row, the row's parts, and the tile each item shows in.
 constexpr std::uint32_t kStripRow = 0x00001000, kStripLeftCap = 0x00001001, kStripMiddle = 0x00001002, kStripRightCap = 0x00001003,
                         kStripBack = 0x00001004, kStripNext = 0x00001005, kStripArea = 0x00001006, kStripScroll = 0x00001008,
@@ -942,8 +943,9 @@ std::vector<NeighborhoodUi::BinItem> catalogLots(const fs::path& user) {
 
 // The specialty lots: every pack's lot templates whose names end in "_Permanent"
 // (TSData/Res/LotTemplates in each pack folder, which lies one or two folders below the install).
-// Lots of a type the neighborhood's kind leaves out aren't listed.
-std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install, bool college) {
+// Lots of a type the neighborhood's kind leaves out aren't listed. A college lists its secret society
+// lots only while it has none placed (`secretSocietyPlaced`), so it never gets a second one.
+std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install, bool college, bool secretSocietyPlaced) {
     // A pack folder holds a few dozen entries. These caps guard against a wrong install folder.
     constexpr int kMaxFolders = 200, kMaxTemplates = 1000;
     std::vector<fs::path> folders;
@@ -975,7 +977,8 @@ std::vector<NeighborhoodUi::BinItem> specialtyLots(const fs::path& install, bool
     for (const auto& file : files) {
         auto item = readLotItem(file);
         const std::span<const std::uint8_t> leftOut = college ? std::span<const std::uint8_t>(kCollegeLeftOutLotTypes) : kLeftOutLotTypes;
-        if (!item || std::find(leftOut.begin(), leftOut.end(), item->type) != leftOut.end()) {
+        if (!item || std::find(leftOut.begin(), leftOut.end(), item->type) != leftOut.end() ||
+            (item->type == kSecretSocietyLot && secretSocietyPlaced)) {
             continue;
         }
         item->file = file;
@@ -1040,8 +1043,11 @@ NeighborhoodUi::Content NeighborhoodUi::read(const fs::path& hoodPackage, const 
             ts2::diag::warnOnce(std::string("neighborhood: the family friends can't be counted: ") + ex.what());
         }
     }
-    return {std::move(families), catalogLots(user), specialtyLots(install, type == kUniversity), livedInLots(folder), lotCards(folder, hoodPackage),
-            type, DecorationBin::read(user, install)};
+    auto cards = lotCards(folder, hoodPackage);
+    const bool secretSocietyPlaced =
+        std::ranges::any_of(cards, [](const auto& card) { return card.second.lotType == kSecretSocietyLot; });
+    return {std::move(families), catalogLots(user), specialtyLots(install, type == kUniversity, secretSocietyPlaced), livedInLots(folder),
+            std::move(cards), type, DecorationBin::read(user, install)};
 }
 
 void NeighborhoodUi::showSubNeighborhoodChoosers(const fs::path& folder) {
@@ -1260,6 +1266,13 @@ void NeighborhoodUi::setSize(int width, int height) {
     for (const int window : {puck_, families_, lots_, options_, decorations_.window()}) {
         if (window >= 0) {
             screen_.move(window, screen_.x(window), screen_.y(window) + down);
+        }
+    }
+    // A strip holds as many columns as fit before the screen's right edge, so a new width or UI
+    // scale lays its tiles out again.
+    for (Strip* strip : {&familyStrip_, &lotStrip_, &specialtyStrip_}) {
+        if (strip->rows[0] >= 0 || strip->rows[1] >= 0) {
+            layoutStrip(*strip);
         }
     }
 }
@@ -1882,9 +1895,7 @@ void NeighborhoodUi::setFamilyPicture(std::uint32_t family, const ts2::tga::Pixe
     }
 }
 
-void NeighborhoodUi::openStrip(Strip& strip, int holder, std::vector<BinItem> items, bool lots) {
-    strip = {};
-    strip.rows = {screen_.find(holder, kStripRow), screen_.find(holder, kTallStrip)};
+void NeighborhoodUi::tilePictures(std::vector<BinItem>& items) {
     // Each picture is scaled to the tile picture window's shape and cut to it once, so the corners
     // stay inside the tile's frame. Each keeps its whole picture too, for its description popup.
     const auto tileShape = data_.image(kTileShapeGroup, kTileShape);
@@ -1894,6 +1905,12 @@ void NeighborhoodUi::openStrip(Strip& strip, int holder, std::vector<BinItem> it
             item.picture = ts2::content::masked(ts2::content::scaled(item.picture, tileShape->width, tileShape->height), *tileShape);
         }
     }
+}
+
+void NeighborhoodUi::openStrip(Strip& strip, int holder, std::vector<BinItem> items, bool lots) {
+    strip = {};
+    strip.rows = {screen_.find(holder, kStripRow), screen_.find(holder, kTallStrip)};
+    tilePictures(items);
     strip.items = std::move(items);
     strip.lots = lots;
     for (int r = 0; r < 2; ++r) {
@@ -1927,6 +1944,14 @@ void NeighborhoodUi::openStrip(Strip& strip, int holder, std::vector<BinItem> it
             strip.bars[r].attach(screen_, screen_.find(strip.rows[r], kStripScroll + (r == 1 ? kTallStripStep : 0)), kBarImages, kBarTrack, kBarThumb, true);
         }
     }
+    layoutStrip(strip);
+}
+
+void NeighborhoodUi::refillStrip(Strip& strip, std::vector<BinItem> items) {
+    tilePictures(items);
+    strip.items = std::move(items);
+    strip.expanded = false;
+    strip.page = 0;
     layoutStrip(strip);
 }
 
@@ -2472,13 +2497,30 @@ void NeighborhoodUi::takeHouseholds(Content content) {
     if (pendingStrip_ == &familyStrip_) {
         pendingTile_ = -1;
     }
-    for (const int tile : familyStrip_.tiles) {
-        screen_.remove(tile);
-    }
     occupied_ = std::move(content.occupied);
     cards_ = std::move(content.cards);
     tagLot_ = 0;  // a tag already shown is drawn again from its new card
-    openStrip(familyStrip_, screen_.find(families_, kFamilyStripHolder), std::move(content.families), false);
+    refillStrip(familyStrip_, std::move(content.families));
+    // A house placed with its household leaves the lot catalog, so its tiles are read again when
+    // the catalog's files changed.
+    const bool catalogChanged = !std::ranges::equal(catalog_, content.catalogLots, {}, &BinItem::file, &BinItem::file);
+    if (lots_ >= 0 && catalogChanged) {
+        if (chosenStrip_ == &lotStrip_) {
+            chooseTile(nullptr, 0);
+        }
+        tilePictures(content.catalogLots);
+        catalog_ = std::move(content.catalogLots);
+        filterLots(lotFilter_);
+    }
+    // A college's secret society lots leave the specialty lots once one is placed.
+    if (lots_ >= 0 && !std::ranges::equal(specialtyStrip_.items, content.specialtyLots, {}, &BinItem::file, &BinItem::file)) {
+        if (chosenStrip_ == &specialtyStrip_) {
+            chooseTile(nullptr, 0);
+        }
+        tilePictures(content.specialtyLots);
+        specialtyStrip_.items = std::move(content.specialtyLots);
+        layoutStrip(specialtyStrip_);
+    }
 }
 
 void NeighborhoodUi::chooseTile(const Strip* strip, std::size_t item) {

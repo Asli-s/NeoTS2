@@ -83,6 +83,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -175,6 +176,16 @@ private:
         bool failed = false;  // its imposter stays, and it isn't tried again
         std::string state;  // the lighting state it was lit in
         bool relight = false;  // built again only for its light maps (see relightNeighborHouse)
+        bool interior = false;  // only the objects inside its house (see addHouseInterior)
+        app::LotShadowBand band;  // its sun shadow around its lot
+        // For an interior built again: the lot's images its first build used.
+        std::optional<std::vector<int>> imageAtBefore;
+    };
+    // Where a part of a neighbor's house went in the lot's scene. imageAt gives the lot's image used
+    // for each of its images, -1 for none.
+    struct HousePartPlace {
+        std::size_t first = 0, count = 0, firstMesh = 0, meshes = 0, firstMaterial = 0, materials = 0, firstCube = 0, cubes = 0;
+        std::vector<int> ownImages, imageAt;
     };
 
     // A lot built in the background, then shown.
@@ -199,6 +210,9 @@ private:
         // The lot's own images by what they were made from (see SceneBuilder::imageKeys), from firstImage on.
         std::vector<std::string> imageKeys;
         std::size_t firstImage = 0;
+        // With Real Houses: the streets' shadow image and where it lies.
+        int streetShadow = -1;
+        app::StreetShadowArea streetArea;
     };
 
     // A neighborhood tile's moving picture.
@@ -290,7 +304,7 @@ private:
     // age and gender, over a clear background. Nullopt when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawHairPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& hair);
     // The catalog picture the game draws of object type `guid` when it has none of its own.
-    std::optional<ts2::tga::Pixels> drawObjectPicture(std::uint32_t guid);
+    std::optional<ts2::tga::Pixels> drawObjectPicture(std::uint32_t guid, std::uint32_t named = 0);
     // The picture the game draws of a colour choice it hasn't cached: `model` drawn in the colours
     // given as (material, subset).
     std::optional<ts2::tga::Pixels> drawColourPicture(const std::string& model, const std::vector<std::pair<std::string, std::string>>& colours);
@@ -355,13 +369,22 @@ private:
     // Where the carried lot would go now: checks the spot, moves its imposter and shows its ghost.
     void carryLot();
     void putLotBack();
-    // Places the carried lot and saves the neighborhood on another thread, its imposter left where
-    // it was dropped. finishLotPlacing shows the lot placed once it is saved.
+    // Turns the carried lot a quarter by the object tools' Rotate command ("," +1, "." -1), as the
+    // game's lot tools do.
+    void turnCarriedLot(int param);
+    // Places the carried lot on another thread. finishLotPlacing then shows it placed and saves the
+    // neighborhood on another thread.
     void placeCarriedLot();
     void finishLotPlacing();
     // Shows a placed lot in the neighborhood's scene without building it again (see the function).
     // False when the scene can't take the change in place.
     bool showPlacedLot(std::int32_t lot, app::MoveLotTool::Placed& placed);
+    // Repaints a placing's ground and moves or removes its plants. False, with nothing changed, when
+    // only a new build can show it.
+    bool showPlacedGround(app::MoveLotTool::Placed& placed);
+    // Adds a new lot to the neighborhood's scene in place, as the game does. False when only a new
+    // build can show it.
+    bool showNewLot(app::MoveLotTool::Placed& placed);
     // Moves a lot's imposter and its objects to `to`, from where they rest.
     void moveCarriedImposter(std::int32_t lot, const ts2::scene::Transform& to);
     // The same for a lot whose last move is `moved`, which becomes `to`.
@@ -426,8 +449,9 @@ private:
     // Lets go of the held decoration: a new copy leaves the neighborhood, a picked-up one goes back.
     void stopDecorating();
     // Writes the decorations placed, moved and deleted since the last save into the neighborhood's
-    // package. The game writes them when a lot is left. On Main Menu or when another neighborhood
-    // or college opens it keeps them, and they are written here then.
+    // package. The game writes them when a lot is left and keeps them through Main Menu or another
+    // neighborhood opening, so they are written then too. They are also written before a lot is
+    // placed, moved or bulldozed, as those saves read and write the package.
     void saveDecorations();
     // Forgets the decorations' models, the neighborhood read and its unsaved decorations, when the
     // neighborhood's scene is built again or another opens. Changes whose save failed are kept for
@@ -471,6 +495,8 @@ private:
     // chooser): it asks to save first when the lot has something to save, and Cancel stays.
     // `hood` is the neighborhood to open (an index into hoods_), none for the one the lot is in.
     void askToLeave(std::optional<std::size_t> hood);
+    // Acts on a script's Exit Lot (Generic Sims Call 0x00) once the tick is done.
+    void updateExitLot();
     void leaveFor(std::optional<std::size_t> hood);
     std::optional<std::size_t> leaveTo_;  // where the open leave question goes on Yes or No
     std::optional<CollegePick> leaveToCollege_;  // and the college of it to open, picked in the preview's chooser
@@ -652,6 +678,8 @@ private:
     void redrawPortrait(std::uint64_t now);
     void drawNeighborPortrait(std::uint64_t now);
     std::optional<ts2::tga::Pixels> drawSimPortrait(std::int16_t sim, std::mt19937& random);
+    // Draws the portrait of a picture Sim put on the lot, then takes it out again.
+    std::optional<ts2::tga::Pixels> drawPictureSimPortrait(const ts2::scene::Actor& actor, std::mt19937& random);
     // The household's family picture, drawn as the game draws it at a save. Nullopt, with the reason
     // logged, when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawFamilyPicture();
@@ -725,6 +753,10 @@ private:
     void buildNextNeighborHouse(std::size_t worker);
     void addNeighborHouse(NeighborBuilt built);
     void relightNeighborHouse(NeighborBuilt built);
+    void addHouseInterior(NeighborBuilt built);
+    HousePartPlace appendHousePart(NeighborBuilt& built, const ts2::scene::Transform& place, bool shareImages,
+                                   std::vector<std::pair<std::size_t, std::size_t>>* lightMaps);
+    void freeFarInteriors();
     void fadeNeighborHouses(const std::array<float, 3>& eye);
     // Shows the surroundings built for this View Distance, building them first when there are none.
     void showMargin(int margin);
@@ -757,11 +789,17 @@ private:
     app::GraphicsOptionsPanel& openGraphicsOptions() { return inLot_ ? lotUi_.graphicsOptions() : hoodUi_.graphicsOptions(); }
     app::AudioOptionsPanel& openAudioOptions() { return inLot_ ? lotUi_.audioOptions() : hoodUi_.audioOptions(); }
     void applyAudioOptions();
+    bool showHeldFrame();
+    std::uint64_t frameTime(std::uint64_t clock) const;
     std::uint64_t frameDueNs_ = 0;  // when the next frame may start under a frame rate limit
     int frameLimit_ = 0;
     // Under a frame rate limit that divides the screen's refresh rate, how many refreshes each frame
     // shows for. 0 when the limit is kept by the clock instead.
     int refreshesPerFrame_ = 0;
+    // Whether each frame is held for its own refresh by the system's refresh count (see paceFrame).
+    // `frameRefresh_` is the count the current frame began at, 0 before the first.
+    bool heldFrames_ = false;
+    std::uint64_t frameRefresh_ = 0;
     double refreshRate_ = 0;  // the screen's, when refreshesPerFrame_ was picked
     int clockRate_ = 0;       // frames a second the clock keeps to when not waiting for the screen, 0 for none
     int backgroundRate_ = 30;           // In Background's frames a second, 0 for no limit
@@ -811,8 +849,8 @@ private:
     bool hoodWaterStale() const { return hoodSea_ != realisticSea_ || hoodPonds_ != realisticPonds_; }
     std::future<Built> hoodRefreshing_;    // the neighborhood's scene built again (see refreshNeighborhood)
     std::filesystem::path hoodRefreshPackage_;  // the package of the neighborhood being built again
-    // A save on the lot being played wrote the neighborhood, so its family bin and lot cards are
-    // read again, to show once the lot is left.
+    // A lot save or a lot placed from the lots bin wrote the neighborhood, so its family bin, lot
+    // catalog and lot cards are read again.
     bool hoodSavedInLot_ = false;
     std::future<app::NeighborhoodUi::Content> householdsReading_;
     std::filesystem::path householdsPackage_;  // the package whose households are being read
@@ -1013,15 +1051,40 @@ private:
         std::size_t first = 0, count = 0;
         ts2::scene::LotFootprint footprint;
         std::string state;  // the lighting state its light maps are lit in
+        app::LotShadowBand band;  // its sun shadow around its lot, in that state
         // Its light maps and incidence maps: their indexes in the house as built and in the lot's scene.
         std::vector<std::pair<std::size_t, std::size_t>> lightMaps;
         std::array<float, 4> ground{};  // its lot in the neighborhood: x0, x1, y0, y1
         ts2::scene::propfade::Box box;  // in the lot's coordinates, for the Fade Distance
         float alpha = 1;
+        // Its interior is built when the camera comes near, freed when it goes far, and built again
+        // into the same places when it comes back.
+        enum class Interior : std::uint8_t { None, Building, Shown, Freed, Failed };
+        Interior interior = Interior::None;
+        HousePartPlace interiorPlace;
+        float interiorShown = 0;  // how far the interior has faded in, 0 to 1
+        std::uint64_t interiorAddedNs = 0;
     };
     std::vector<NeighborHouse> neighborHouses_;
+    std::deque<NeighborBuilt> housesWaiting_;  // built, waiting to be added
+    bool houseAddedThisFrame_ = false;
+    std::optional<std::array<float, 2>> houseFocus_;  // the camera's look-at point last frame, in lot coordinates
+    // Tiles along the ground from the camera's look-at point to a house: its interior is built within
+    // the first and freed past the second.
+    static constexpr float kInteriorReach = 40, kInteriorLeave = 70;
+    NeighborHouse* interiorToBuild(const std::function<bool(std::uint32_t)>& building);
+    void refillHouseInterior(NeighborHouse& house, NeighborBuilt built);
     std::vector<std::array<float, 4>> neighborGrounds_;  // their lots in the neighborhood
     std::vector<ts2::scene::LotFootprint> neighborsToBuild_;  // the farthest first
+    // With the neighborhood's sun and Real Houses: the building heights of the shown lot and its
+    // neighbors (see LotCasters). Null otherwise.
+    std::shared_ptr<app::LotCasters> lotCasters_;
+    // The neighbors' sun shadows around the lot (see street_shadow.hpp): its image in the scene
+    // (-1 for none) and where it lies.
+    int streetShadow_ = -1;
+    app::StreetShadowArea streetArea_;
+    // Redraws it from the houses shown, after one was added or lit again.
+    void redrawStreetShadow();
     // Houses are built two at a time. Each worker has its own copy of the game's packages, opened
     // while the lot loads as opening takes a second, and builds one house at a time.
     struct HouseWorker {

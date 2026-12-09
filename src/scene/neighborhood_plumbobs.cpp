@@ -264,6 +264,19 @@ void NeighborhoodPlumbobs::move(const std::array<float, 3>& from, const std::arr
     }
 }
 
+void NeighborhoodPlumbobs::append(NeighborhoodPlumbobs&& more, std::size_t instanceOffset) {
+    const std::size_t blocks = blocks_.size(), effects = effects_.size();
+    blocks_.insert(blocks_.end(), std::make_move_iterator(more.blocks_.begin()), std::make_move_iterator(more.blocks_.end()));
+    effects_.insert(effects_.end(), std::make_move_iterator(more.effects_.begin()), std::make_move_iterator(more.effects_.end()));
+    for (Part part : more.parts_) {
+        part.instance += instanceOffset;
+        part.block += blocks;
+        part.effect += effects;
+        parts_.push_back(part);
+    }
+    more = {};
+}
+
 void NeighborhoodPlumbobs::show(const std::function<bool(const std::array<float, 3>& anchor, const std::string& effect)>& shown) {
     for (auto& part : parts_) {
         part.shown = shown(part.anchor, effects_[part.effect]);
