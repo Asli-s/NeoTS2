@@ -33,14 +33,14 @@ struct SDL_GPUFence;
 
 namespace ts2::render {
 
-// Draws a Scene with the GPU through SDL (Direct3D 12 or Vulkan): opaque surfaces first, then
-// alpha-tested ones, then blended ones. Shaders are loaded from files in `shaderFolder`.
 // An upload buffer for data sent every frame, see mapStream.
 struct StreamUpload {
     SDL_GPUTransferBuffer* buffer = nullptr;
     std::uint32_t capacity = 0;  // bytes
 };
 
+// Draws a Scene with the GPU through SDL (Direct3D 12 or Vulkan): opaque surfaces first, then
+// alpha-tested ones, then blended ones. Shaders are loaded from files in `shaderFolder`.
 class SdlGpuRenderer final : public RendererState, private ResourceQuery {
 public:
     SdlGpuRenderer(SDL_Window* window, const std::filesystem::path& shaderFolder);
@@ -49,7 +49,8 @@ public:
     using IRenderer::upload;
     [[nodiscard]] Capabilities capabilities() const override {
         Capabilities out;
-        out.mostSmoothEdgeSamples = mostSmoothEdgeSamples();
+        out.mostSmoothEdgeSamples = mostSmoothSamples_;
+        out.keptFrames = true;
         return out;
     }
     void setSmoothEdges(int samples) override;
@@ -77,9 +78,12 @@ public:
     std::size_t imagesUploaded() const override;
     void replaceMeshes(const scene::Scene& scene, const std::vector<std::size_t>& indexes) override;
     void updateMeshVertices(const scene::Scene& scene, std::size_t mesh, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& runs) override;
-    [[nodiscard]] Addition prepareAddition(const scene::Scene& add, const std::vector<int>& shared) const override;
+    [[nodiscard]] Addition prepareAddition(const scene::Scene& add, const std::vector<int>& shared, bool removable) const override;
     void leaveOutPrepared(Addition& addition, const std::vector<std::size_t>& positions) const override;
     void addPrepared(const scene::Scene& scene, Addition addition) override;
+    bool releaseUploaded(const std::vector<std::size_t>& meshes, const std::vector<int>& images, const std::vector<int>& cubes) override;
+    bool refillPrepared(Addition addition, std::size_t firstMesh, std::size_t firstMaterial, const std::vector<int>& images,
+                        std::size_t firstCube) override;
     void setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade = false) override;
     void setImagePixels(int index, const scene::Image& image) override;
     void setLightMapFade(float fade) override;
@@ -161,7 +165,8 @@ private:
     // Fills `out` for targets of `samples` samples. Throws when one can't be made.
     void makePassPipelines(PassPipelines& out, int samples);
     void releasePassPipelines(PassPipelines& pipelines);
-    int mostSmoothEdgeSamples() const;
+    // The most samples setSmoothEdges can use on this card, 1 for none.
+    int askMostSmoothEdgeSamples() const;
     // With `gameAlpha`, blending takes the colour's factors for alpha too, as Direct3D 9 blends
     // without a separate alpha blend, and no depth-clipped pipelines are made.
     void makeScenePipelines(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool gameAlpha = false);
@@ -175,7 +180,7 @@ private:
     void makeWaterPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
     void makePoolPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool gameAlpha = false);
     void makeSeaPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
-    void makePondPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
+    void makePondPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool gameAlpha = false);
     void makeMirrorPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples);
     void makeCausticsPipelines(const std::filesystem::path& shaders);
     void makeShadowPipelines(const std::filesystem::path& shaders);
@@ -187,6 +192,25 @@ private:
     [[nodiscard]] bool render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, unsigned width, unsigned height, const Camera& camera);
     // The steps render records a frame in, and what they share (renderer_draw.cpp).
     struct Frame;
+    // The steps of render (see each in renderer_draw.cpp).
+    ShadowUniforms frameShadows(Frame& f);
+    void drawPictureCaustics(const Frame& f, ShadowUniforms& shadows);
+    void drawWaterMirrors(const Frame& f, const Draw* pool, const Draw* sea, const std::vector<Draw>& blended);
+    bool drawOcclusionPasses(const Frame& f, const std::vector<Draw>& opaque, std::vector<DrawUniforms>& opaqueUniforms, ShadowUniforms& shadows,
+                             bool smooth);
+    // A frame's draw lists, and the opaque list's uniforms when occlusion made them.
+    struct FrameLists {
+        const std::vector<Draw>& opaque;
+        const std::vector<Draw>& layers;
+        const std::vector<Draw>& blended;
+        const std::vector<DrawUniforms>& opaqueUniforms;
+    };
+    // Whether the main view uses the smooth-edge targets, occlusion, and occlusion's depth to start from.
+    struct MainPass {
+        bool smooth = false, occluded = false, overDepth = false;
+    };
+    void drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTexture* depthTexture, const Camera& camera, const FrameLists& lists,
+                      ShadowUniforms& shadows, const MainPass& how);
     [[nodiscard]] bool reflectionReady(unsigned width, unsigned height);
     void drawReflection(const Frame& f);
     void drawSky(const Frame& f, SDL_GPURenderPass* on, SDL_GPUTexture* cube, const std::array<float, 12>& camera);
@@ -253,6 +277,7 @@ public:
     [[nodiscard]] double screenRefreshRate() const override;
     void setKeepFrames(bool on) override;
     [[nodiscard]] bool showAgain() override;
+    [[nodiscard]] bool drawKept(const Camera& camera) override;
 private:
     // Submits a command buffer, logging SDL's reason when it fails. False (null for the fence version)
     // when it failed. Safe from the worker threads that prepare uploads.
@@ -284,6 +309,7 @@ private:
     DepthBuffer kept_;
     bool keepFrames_ = false, keptShown_ = false;
     int smoothSamples_ = 1;  // of the main view: 1, or 2, 4 or 8 when smoothing edges
+    int mostSmoothSamples_ = 1;  // asked once when the renderer is made
     std::filesystem::path shaderFolder_;
     // Mirror images, shots of Sims and everything else keep one sample. The main view's pass uses
     // `smooth_` when it has more, and `drawing_` is the set of the pass being recorded.
@@ -298,8 +324,8 @@ private:
     // The scene's pipelines clipping depth instead of clamping it, for the pools' reflection.
     SDL_GPUGraphicsPipeline* clippedPipelines_[2][12] = {};
     SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][12] = {};
-    SDL_GPUBuffer* jointBuffer_ = nullptr;
-    SDL_GPUBuffer* noMorphs_ = nullptr;  // bound in place of a mesh set's morph deltas when it has none  // jointData_ on the GPU
+    SDL_GPUBuffer* jointBuffer_ = nullptr;  // jointData_ on the GPU
+    SDL_GPUBuffer* noMorphs_ = nullptr;  // bound in place of a mesh set's morph deltas when it has none
     std::size_t jointCapacity_ = 0;  // floats the buffer holds
     StreamUpload jointUpload_;
 
@@ -529,7 +555,6 @@ private:
     std::unique_ptr<SceneGpu> gpu_ = std::make_unique<SceneGpu>();
     SDL_GPUFence* uploadFence_ = nullptr;  // until the last upload is done
 
-    // A scene uploaded but not drawn yet (see prepare).
     // Buffers pictures of prepared scenes are read back into, kept by the side of the square they
     // hold for the next pictures (see startPreparedImages). Pictures may be let go on any thread.
     struct TransferPool {
@@ -610,6 +635,7 @@ private:
         std::uint64_t scene = 0;      // the drawn scene the shared ones belong to (see geometryScene_)
         std::size_t materials = 0;    // how many materials the scene brought
     };
+    // A scene uploaded but not drawn yet (see prepare).
     struct GpuPrepared final : PreparedBase {
         ~GpuPrepared() override { release(); }
         void releaseSome(std::size_t textures) override;

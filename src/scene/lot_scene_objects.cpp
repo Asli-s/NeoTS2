@@ -280,6 +280,7 @@ void LotSceneBuilder::placeObjects() {
                 instance->shadowMesh = b_.model(shown_[i].model, {});
             }
             instance->shadowFacing = static_cast<std::uint8_t>((2 - shown_[i].object->state.data[kFacingData]) & 7);
+            drawRug(*instance, shown_[i]);
         }
         ++stats_.objects;
     }
@@ -300,6 +301,21 @@ objectshadow::Facts LotSceneBuilder::shadowFactsOf(const content::LotObject& obj
         f.hasShadowGroups = std::ranges::any_of(primitives, [](const Primitive& p) { return objectshadow::isShadowGroup(p.group); });
     }
     return f;
+}
+
+// A rug draws its texinfo model (see layRug). One without a texinfo model keeps its own model.
+void LotSceneBuilder::drawRug(Instance& instance, const Shown& shown) {
+    if (instance.objectType != kRugType || instance.mesh < 0) {
+        return;
+    }
+    const int texinfo = b_.model(shown.model + "texinfo", shown.overrides);
+    if (texinfo < 0) {
+        return;
+    }
+    makeFloorLightMaps();
+    const auto& ownParts = b_.scene().meshes[static_cast<std::size_t>(instance.mesh)].primitives;
+    const int texture = ownParts.empty() ? -1 : ownParts.front().material;
+    layRug(b_.scene(), instance, texinfo, texture, instance.mesh, instance.transform, false);
 }
 
 // Doors and windows are tested where their parts stand in their wall. Stairs never are.
@@ -448,3 +464,125 @@ std::array<float, 3> LotSceneBuilder::heightRange(int mesh) const {
 }
 
 } // namespace ts2::scene::lotscene
+
+namespace ts2::scene {
+
+bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own, const Transform& inLot, bool replace) {
+    const auto meshCount = static_cast<int>(scene.meshes.size());
+    if (!scene.lightMaps || !scene.floorHeight || texinfo < 0 || texinfo >= meshCount || own >= meshCount || instance.level < 0 ||
+        static_cast<std::size_t>(instance.level) >= scene.lightMaps->floors.size() || (replace && (instance.mesh < 0 || instance.mesh >= meshCount))) {
+        return false;
+    }
+    const int lightMap = scene.lightMaps->floors[static_cast<std::size_t>(instance.level)];
+    if (lightMap < 0 || static_cast<std::size_t>(lightMap) >= scene.images.size()) {
+        return false;
+    }
+    // The floor light maps hold 8 texels a tile, over the floor grid.
+    const float mapWidth = static_cast<float>(scene.images[static_cast<std::size_t>(lightMap)].width / 8);
+    const float mapHeight = static_cast<float>(scene.images[static_cast<std::size_t>(lightMap)].height / 8);
+    if (!(mapWidth > 0) || !(mapHeight > 0)) {
+        return false;
+    }
+    const int level = instance.level;
+    const bool ground = level == scene.groundLevel;
+    const int storey = level - scene.groundLevel + 1;
+    const Transform toModel = inLot.rigidInverse();
+    Mesh rug = scene.meshes[static_cast<std::size_t>(texinfo)];
+    rug.name = scene.meshes[static_cast<std::size_t>(texinfo)].name + " rug";
+    for (Primitive& p : rug.primitives) {
+        const std::size_t count = p.positions.size() / 3;
+        std::vector<float> world(p.positions.begin(), p.positions.begin() + static_cast<std::ptrdiff_t>(count * 3));
+        for (std::size_t v = 0; v < count; ++v) {
+            inLot.apply(&world[v * 3], true);
+        }
+        const std::vector<float> placed = world;
+        p.lightUvs.assign(count * 2, 0);
+        // Each vertex takes the light-map place of the tile under its triangle's centre, and that
+        // tile quarter's stage height. Above the ground each tile keeps to its own texels, as floors
+        // there do. The game nudges rugs toward the camera, but here that loses to the floor's depth
+        // at a slant, so rugs lie as far above the floor as the floor lies above its corners.
+        auto lay = [&](std::size_t v, float tileX, float tileY, float lift) {
+            if (v >= count) {
+                return;
+            }
+            float* at = &world[v * 3];
+            if (ground) {
+                p.lightUvs[v * 2] = at[0] / mapWidth;
+                p.lightUvs[v * 2 + 1] = at[1] / mapHeight;
+                at[2] = scene.floorHeight(storey, at[0], at[1]) + 2 * kFloorLift + lift;
+            } else {
+                const float fx = std::clamp(at[0] - tileX, 0.0f, 1.0f), fy = std::clamp(at[1] - tileY, 0.0f, 1.0f);
+                p.lightUvs[v * 2] = (tileX + (0.5f + 7 * fx) / 8) / mapWidth;
+                p.lightUvs[v * 2 + 1] = (tileY + (0.5f + 7 * fy) / 8) / mapHeight;
+                at[2] = placed[v * 3 + 2] + 2 * kFloorLift + lift;
+            }
+        };
+        const std::size_t corners = p.indices.empty() ? count : p.indices.size();
+        auto vertexAt = [&](std::size_t k) { return p.indices.empty() ? k : static_cast<std::size_t>(p.indices[k]); };
+        for (std::size_t k = 0; k + 2 < corners; k += 3) {
+            float cx = 0, cy = 0;
+            for (std::size_t c = 0; c < 3; ++c) {
+                const std::size_t v = vertexAt(k + c);
+                if (v < count) {
+                    cx += world[v * 3] / 3;
+                    cy += world[v * 3 + 1] / 3;
+                }
+            }
+            // The quarter is the triangle from the tile's nearest edge to its centre: low x, high y,
+            // high x, low y in the floor grid's order.
+            const float tileX = std::floor(cx), tileY = std::floor(cy);
+            const float dx = cx - tileX - 0.5f, dy = cy - tileY - 0.5f;
+            const std::size_t quarter = std::abs(dx) > std::abs(dy) ? (dx < 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+            const bool stage = scene.stageQuarter && std::abs(tileX) < 1.0e6f && std::abs(tileY) < 1.0e6f &&
+                               scene.stageQuarter(level, static_cast<int>(tileX), static_cast<int>(tileY), quarter);
+            for (std::size_t c = 0; c < 3; ++c) {
+                lay(vertexAt(k + c), tileX, tileY, stage ? kStageHeight : 0.0f);
+            }
+        }
+        for (std::size_t v = 0; v < count; ++v) {
+            toModel.apply(&world[v * 3], true);
+            std::copy_n(&world[v * 3], 3, &p.positions[v * 3]);
+        }
+        // The texture is the own model's first part's, whatever the texinfo model's material names.
+        const int source = texture >= 0 && static_cast<std::size_t>(texture) < scene.materials.size() ? texture : p.material;
+        if (source < 0 || static_cast<std::size_t>(source) >= scene.materials.size()) {
+            continue;
+        }
+        const std::string name = scene.materials[static_cast<std::size_t>(source)].name + " rug";
+        const auto made = std::find_if(scene.materials.begin(), scene.materials.end(), [&](const Material& m) { return m.name == name; });
+        if (made != scene.materials.end()) {
+            p.material = static_cast<int>(made - scene.materials.begin());
+            continue;
+        }
+        Material m = scene.materials[static_cast<std::size_t>(source)];
+        m.name = name;
+        m.alpha = AlphaMode::Blend;
+        m.clamp = true;
+        m.unlit = false;
+        m.takesTextureLight = false;
+        m.layer = -2;
+        scene.materials.push_back(std::move(m));
+        p.material = static_cast<int>(scene.materials.size()) - 1;
+    }
+    // It is clicked as its own model is.
+    if (own >= 0) {
+        const Mesh& ownMesh = scene.meshes[static_cast<std::size_t>(own)];
+        rug.pick = ownMesh.pickRead ? ownMesh.pick : ownMesh.primitives;
+        for (Primitive& p : rug.pick) {
+            p.material = -1;
+        }
+        rug.pickRead = true;
+    }
+    if (replace) {
+        scene.meshes[static_cast<std::size_t>(instance.mesh)] = std::move(rug);
+    } else {
+        scene.meshes.push_back(std::move(rug));
+        instance.mesh = static_cast<int>(scene.meshes.size()) - 1;
+    }
+    instance.lightMap = lightMap;
+    instance.lightMapGain = 1.6f;
+    instance.lightMapOnly = true;
+    return true;
+}
+
+} // namespace ts2::scene

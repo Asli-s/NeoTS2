@@ -418,6 +418,14 @@ void waitForEvent(int ms) {
     SDL_Delay(static_cast<Uint32>(ms));
 }
 
+std::optional<ScreenRefreshes> screenRefreshes() {
+    return std::nullopt;
+}
+
+bool waitForScreenRefresh() {
+    return false;
+}
+
 void* glProcAddress(const char* name) {
     return SDL_GL_GetProcAddress(name);
 }

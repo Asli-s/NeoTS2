@@ -316,6 +316,36 @@ GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> mater
             constexpr std::size_t streams = scene::Primitive::kMorphStreams;
             const bool morphed = p.morphs.size() == n * streams && p.positionDeltas.size() == n * streams * 3 &&
                                  p.normalDeltas.size() == n * streams * 3 && !mesh.morphs.empty();
+            g.skinBounded = true;
+            g.morphLow = g.low;
+            g.morphHigh = g.high;
+            for (std::size_t i = 0; i < n; ++i) {
+                float sum = 0;
+                for (std::size_t k = 0; k < 4; ++k) {
+                    const float w = p.weights[i * 4 + k];
+                    const std::uint8_t j = p.joints[i * 4 + k];
+                    if (!std::isfinite(w) || w < 0) {
+                        g.skinBounded = false;
+                    } else if (j != 255 && w > 0) {
+                        sum += w;
+                        g.mostJoint = std::max(g.mostJoint, j);
+                    }
+                }
+                g.skinBounded = g.skinBounded && sum <= 1.0001f;
+                std::array<float, 3> lo{}, hi{};
+                for (std::size_t s = i * streams; morphed && s < (i + 1) * streams; ++s) {
+                    if (p.morphs[s] < mesh.morphs.size()) {
+                        for (std::size_t k = 0; k < 3; ++k) {
+                            lo[k] += std::min(0.0f, p.positionDeltas[s * 3 + k]);
+                            hi[k] += std::max(0.0f, p.positionDeltas[s * 3 + k]);
+                        }
+                    }
+                }
+                for (std::size_t k = 0; k < 3; ++k) {
+                    g.morphLow[k] = std::min(g.morphLow[k], p.positions[i * 3 + k] + lo[k]);
+                    g.morphHigh[k] = std::max(g.morphHigh[k], p.positions[i * 3 + k] + hi[k]);
+                }
+            }
             for (std::size_t i = 0; i < n; ++i) {
                 std::uint8_t* at = &data.skin[g.firstSkin + i * kSkinBytes];
                 std::memcpy(at, &p.joints[i * 4], 4);

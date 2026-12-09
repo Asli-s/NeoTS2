@@ -114,6 +114,23 @@ bool SdlGpuRenderer::draw(const Camera& camera) {
     return drawn;
 }
 
+bool SdlGpuRenderer::drawKept(const Camera& camera) {
+    keptShown_ = false;
+    int width = 0, height = 0;
+    if (deviceLost_ || !keepFrames_ || !SDL_GetWindowSizeInPixels(window_, &width, &height) || width <= 0 || height <= 0) {
+        return false;
+    }
+    SDL_GPUTexture* kept = keptTarget(static_cast<unsigned>(width), static_cast<unsigned>(height));
+    SDL_GPUCommandBuffer* cmd = kept ? SDL_AcquireGPUCommandBuffer(device_) : nullptr;
+    if (cmd == nullptr) {
+        noteFrame(false);
+        return false;
+    }
+    keptShown_ = render(cmd, kept, static_cast<unsigned>(width), static_cast<unsigned>(height), camera);
+    noteFrame(submit(cmd));
+    return keptShown_;
+}
+
 bool SdlGpuRenderer::showAgain() {
     if (!keptShown_) {
         return false;
@@ -141,24 +158,66 @@ bool SdlGpuRenderer::showAgain() {
 }
 
 // A target of the window's size and format that can be copied from. Null when it can't be made.
-SDL_GPUTexture* SdlGpuRenderer::keptTarget(unsigned width, unsigned height) {
-    if (kept_.texture == nullptr || kept_.width != width || kept_.height != height) {
-        if (kept_.texture) {
-            SDL_ReleaseGPUTexture(device_, kept_.texture);
+namespace {
+
+// A one-level render target. Null when it can't be made (out of video memory).
+SDL_GPUTexture* makeTarget(SDL_GPUDevice* device, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, unsigned width, unsigned height,
+                           SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1) {
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = format;
+    info.usage = usage;
+    info.width = width;
+    info.height = height;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    info.sample_count = samples;
+    return SDL_CreateGPUTexture(device, &info);
+}
+
+// `buffer`'s texture, made again when the size changed. Null when it can't be made, to be tried again
+// next frame. `Buffer` holds a texture and the size it was made at.
+template <class Buffer>
+SDL_GPUTexture* sized(SDL_GPUDevice* device, Buffer& buffer, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, unsigned width,
+                      unsigned height, SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1) {
+    if (buffer.texture == nullptr || buffer.width != width || buffer.height != height) {
+        if (buffer.texture) {
+            SDL_ReleaseGPUTexture(device, buffer.texture);
         }
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_2D;
-        info.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-        info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        info.width = width;
-        info.height = height;
-        info.layer_count_or_depth = 1;
-        info.num_levels = 1;
-        kept_.texture = SDL_CreateGPUTexture(device_, &info);
-        kept_.width = kept_.texture ? width : 0;
-        kept_.height = kept_.texture ? height : 0;
+        buffer.texture = makeTarget(device, format, usage, width, height, samples);
+        buffer.width = buffer.texture ? width : 0;
+        buffer.height = buffer.texture ? height : 0;
     }
-    return kept_.texture;
+    return buffer.texture;
+}
+
+// A sampleable colour texture of the window's format and its depth texture, made again when the size
+// changed. False when either couldn't be made, to be tried again next frame.
+bool sizedPair(SDL_GPUDevice* device, SDL_GPUTextureFormat format, SDL_GPUTexture*& color, SDL_GPUTexture*& depth, unsigned& madeWidth,
+               unsigned& madeHeight, unsigned width, unsigned height) {
+    if (color == nullptr || depth == nullptr || madeWidth != width || madeHeight != height) {
+        for (auto** t : {&color, &depth}) {
+            if (*t) {
+                SDL_ReleaseGPUTexture(device, *t);
+                *t = nullptr;
+            }
+        }
+        madeWidth = madeHeight = 0;
+        color = makeTarget(device, format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, width, height);
+        depth = makeTarget(device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, width, height);
+        if (color && depth) {
+            madeWidth = width;
+            madeHeight = height;
+        }
+    }
+    return color && depth;
+}
+
+} // namespace
+
+SDL_GPUTexture* SdlGpuRenderer::keptTarget(unsigned width, unsigned height) {
+    return sized(device_, kept_, SDL_GetGPUSwapchainTextureFormat(device_, window_), SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+                 width, height);
 }
 
 void SdlGpuRenderer::showKept(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* screen) {
@@ -533,45 +592,14 @@ bool SdlGpuRenderer::drawOffscreen(const Camera& camera, unsigned width, unsigne
 }
 
 SDL_GPUTexture* SdlGpuRenderer::depthFor(DepthBuffer& depth, unsigned width, unsigned height) {
-    if (depth.texture == nullptr || depth.width != width || depth.height != height) {
-        if (depth.texture) {
-            SDL_ReleaseGPUTexture(device_, depth.texture);
-        }
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_2D;
-        info.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-        info.width = width;
-        info.height = height;
-        info.layer_count_or_depth = 1;
-        info.num_levels = 1;
-        depth.texture = SDL_CreateGPUTexture(device_, &info);
-        depth.width = depth.texture ? width : 0;
-        depth.height = depth.texture ? height : 0;
-    }
-    return depth.texture;
+    return sized(device_, depth, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, width, height);
 }
 
 // A multisampled target for the main view. Null when it can't be made (out of video memory).
 SDL_GPUTexture* SdlGpuRenderer::smoothTarget(DepthBuffer& buffer, bool isDepth, unsigned width, unsigned height) {
-    if (buffer.texture == nullptr || buffer.width != width || buffer.height != height) {
-        if (buffer.texture) {
-            SDL_ReleaseGPUTexture(device_, buffer.texture);
-        }
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_2D;
-        info.format = isDepth ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT : SDL_GetGPUSwapchainTextureFormat(device_, window_);
-        info.usage = isDepth ? SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET : SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-        info.width = width;
-        info.height = height;
-        info.layer_count_or_depth = 1;
-        info.num_levels = 1;
-        info.sample_count = smoothSamples_ >= 8 ? SDL_GPU_SAMPLECOUNT_8 : smoothSamples_ >= 4 ? SDL_GPU_SAMPLECOUNT_4 : SDL_GPU_SAMPLECOUNT_2;
-        buffer.texture = SDL_CreateGPUTexture(device_, &info);
-        buffer.width = buffer.texture ? width : 0;
-        buffer.height = buffer.texture ? height : 0;
-    }
-    return buffer.texture;
+    const SDL_GPUSampleCount samples = smoothSamples_ >= 8 ? SDL_GPU_SAMPLECOUNT_8 : smoothSamples_ >= 4 ? SDL_GPU_SAMPLECOUNT_4 : SDL_GPU_SAMPLECOUNT_2;
+    return isDepth ? sized(device_, buffer, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, width, height, samples)
+                   : sized(device_, buffer, SDL_GetGPUSwapchainTextureFormat(device_, window_), SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, width, height, samples);
 }
 
 bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, unsigned width, unsigned height,
@@ -603,7 +631,58 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     f.extras = drawScene_ && !instancesOnly_;
     f.water = f.extras && gpu_->terrainIndexCount > 0 && gpu_->waterIndexCount > 0 && reflectionReady(width, height);
 
-    // The shadows' data stays with the command buffer for every scene draw after it.
+    ShadowUniforms shadows = frameShadows(f);
+
+    if (picturePools_ != nullptr) {
+        drawPictureCaustics(f, shadows);
+    }
+    // Kept between frames to reuse their storage.
+    thread_local std::vector<Draw> opaque, layers, blended;
+    opaque.clear();
+    layers.clear();
+    blended.clear();
+    if (!picturing_ && !instancesOnly_) {
+        FramePlan::refreshInstanceBlocks(*this, *this);
+    }
+    FramePlan::collectDraws(*this, *this, f, opaque, layers, blended);
+    const Draw* pool = f.extras || picturePools_ != nullptr ? FramePlan::poolWater(blended) : nullptr;
+    const Draw* sea = f.extras ? FramePlan::skirtSea(blended) : nullptr;
+    // A beach sea with the pools' caustics (not in the original game) plays them where no pool does.
+    const Draw* caustics = pool != nullptr ? pool : sea != nullptr && sea->material->causticsImage >= 0 ? sea : nullptr;
+    if (picturePools_ == nullptr) {
+        poolCaustics_ = caustics != nullptr && drawPoolCaustics(f, *caustics, shadows);
+        // A picture drawn next draws its own again.
+        pictureCausticsScene_ = poolCaustics_ ? 0 : pictureCausticsScene_;
+    }
+    SDL_PushGPUFragmentUniformData(cmd, 1, &shadows, sizeof(shadows));
+    if (f.water) {
+        drawReflection(f);
+    }
+    drawWaterMirrors(f, pool, sea, blended);
+    // Mirror images only with the Reflections option on, as in the game. A lot picture's mirrors show
+    // grey (see scene::kMirrorPictureGrey).
+    shownGlasses_.clear();
+    if (f.extras && reflections_ && !picturing_ && picturePools_ == nullptr && single_.mirror != nullptr) {
+        drawMirrorImages(f, {opaque, layers});
+    }
+
+    // Bounce light is darkened in corners even with the Ambient Occlusion option off.
+    if (f.extras && bounceOcclusion_ != (occlusionStrength_ <= 0 && shadows_.litGround != nullptr)) {
+        bounceOcclusion_ = !bounceOcclusion_;
+        syncOcclusionPipelines();
+    }
+    const bool occluded = f.extras && occlusionReady(width, height);
+    // Made once for both passes when occlusion draws the opaque surfaces too.
+    thread_local std::vector<DrawUniforms> opaqueUniforms;
+    opaqueUniforms.clear();
+    const bool overDepth = occluded && drawOcclusionPasses(f, opaque, opaqueUniforms, shadows, smooth);
+
+    drawMainPass(f, target, depthTexture, camera, {opaque, layers, blended, opaqueUniforms}, shadows, {smooth, occluded, overDepth});
+    return true;
+}
+
+// The frame's shadow data, which stays with the command buffer for every scene draw after it.
+ShadowUniforms SdlGpuRenderer::frameShadows(Frame& f) {
     if (f.extras) {
         updateObjectShadows(f);
         updateLitGround(f);
@@ -629,51 +708,35 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
             std::copy(gpu_->underwaterRows[r].begin(), gpu_->underwaterRows[r].end(), shadows.underwaterGradient[r]);
         }
     }
+    return shadows;
+}
 
-    // The draw lists are kept between frames, so they reuse their storage.
-    // A picture's pools light their floors and walls with their caustics whether or not the shot shows
-    // their water, as the game's bake draws them. Draws take the caustics as they are collected, and
-    // the caustics need only the water's instance and material.
-    if (picturePools_ != nullptr) {
-        poolCaustics_ = false;
-        const auto& meshes = gpu_->meshes;
-        for (std::size_t i = 0; i < instances_.size() && i < picturePools_->size() && !poolCaustics_; ++i) {
-            const auto& instance = instances_[i];
-            if (!instance.poolWater || !(*picturePools_)[i] || instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size()) {
-                continue;
-            }
-            for (const auto& primitive : meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
-                if (primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < materials_.size() &&
-                    materials_[static_cast<std::size_t>(primitive.material)].poolSurface) {
-                    const Draw water{&primitive, &instance, &materials_[static_cast<std::size_t>(primitive.material)], 0, 0, 1};
-                    poolCaustics_ = drawPoolCaustics(f, water, shadows, pictureCausticsScene_ != pictureScene_);
-                    pictureCausticsScene_ = poolCaustics_ ? pictureScene_ : pictureCausticsScene_;
-                    break;
-                }
+// A picture's pools light floors and walls with their caustics even when the shot doesn't show the
+// water, as the game's bake does. The caustics need only the water's instance and material.
+void SdlGpuRenderer::drawPictureCaustics(const Frame& f, ShadowUniforms& shadows) {
+    poolCaustics_ = false;
+    const auto& meshes = gpu_->meshes;
+    for (std::size_t i = 0; i < instances_.size() && i < picturePools_->size() && !poolCaustics_; ++i) {
+        const auto& instance = instances_[i];
+        if (!instance.poolWater || !(*picturePools_)[i] || instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size()) {
+            continue;
+        }
+        for (const auto& primitive : meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
+            if (primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < materials_.size() &&
+                materials_[static_cast<std::size_t>(primitive.material)].poolSurface) {
+                const Draw water{&primitive, &instance, &materials_[static_cast<std::size_t>(primitive.material)], 0, 0, 1};
+                poolCaustics_ = drawPoolCaustics(f, water, shadows, pictureCausticsScene_ != pictureScene_);
+                pictureCausticsScene_ = poolCaustics_ ? pictureScene_ : pictureCausticsScene_;
+                break;
             }
         }
     }
-    thread_local std::vector<Draw> opaque, layers, blended;
-    opaque.clear();
-    layers.clear();
-    blended.clear();
-    FramePlan::collectDraws(*this, *this, f, opaque, layers, blended);
-    const Draw* pool = f.extras || picturePools_ != nullptr ? FramePlan::poolWater(blended) : nullptr;
-    const Draw* sea = f.extras ? FramePlan::skirtSea(blended) : nullptr;
-    // A beach sea drawn with the pools' caustics (not in the original game) plays them where no
-    // pool does.
-    const Draw* caustics = pool != nullptr ? pool : sea != nullptr && sea->material->causticsImage >= 0 ? sea : nullptr;
-    if (picturePools_ == nullptr) {
-        poolCaustics_ = caustics != nullptr && drawPoolCaustics(f, *caustics, shadows);
-        // A picture drawn next draws its own again.
-        pictureCausticsScene_ = poolCaustics_ ? 0 : pictureCausticsScene_;
-    }
-    SDL_PushGPUFragmentUniformData(cmd, 1, &shadows, sizeof(shadows));
-    if (f.water) {
-        drawReflection(f);
-    }
+}
+
+// The mirror images the pools' water and the beach sea show, drawn before the main view.
+void SdlGpuRenderer::drawWaterMirrors(const Frame& f, const Draw* pool, const Draw* sea, const std::vector<Draw>& blended) {
     poolReflected_ = false;
-    if (pool != nullptr && single_.pool != nullptr && mirrorReady(poolReflection_, width, height)) {
+    if (pool != nullptr && single_.pool != nullptr && mirrorReady(poolReflection_, f.width, f.height)) {
         const float mirrorHeight = pool->instance->transform.m[11] + pool->primitive->low[2] - kPoolMirrorDrop;
         if (picturePools_ != nullptr) {
             // A picture's mirror image shows the sky and the lot with its walls up over the whole
@@ -683,7 +746,7 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
             visible_ = std::move(shown);
         } else if (reflections_) {
             drawMirror(f, {0, 0, 1, -mirrorHeight}, pool->instance->poolMirrorKeep, poolReflection_, Mirrored::Pool,
-                       poolMirrorArea(f, blended, width, height));
+                       poolMirrorArea(f, blended, f.width, f.height));
         } else {
             clearMirror(f, poolReflection_);
         }
@@ -696,65 +759,58 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     const bool hoodSea = gpu_ && gpu_->poolStyleSea;
     seaFromWater_ = hoodSea && f.water && reflections_ && sea != nullptr && single_.sea != nullptr;
     seaReflected_ = seaFromWater_;
-    if (!hoodSea && reflections_ && seaReflections_ && sea != nullptr && single_.sea != nullptr && mirrorReady(seaReflection_, width, height)) {
+    if (!hoodSea && reflections_ && seaReflections_ && sea != nullptr && single_.sea != nullptr && mirrorReady(seaReflection_, f.width, f.height)) {
         drawMirror(f, {0, 0, 1, -(sea->instance->transform.m[11] + sea->primitive->low[2])}, 0, seaReflection_, Mirrored::Sea, {-1, 1, -1, 1});
         seaReflected_ = true;
     }
-    // The mirrors' images, only with the Reflections option on as the game's. A lot picture's mirrors
-    // show grey (see scene::kMirrorPictureGrey).
-    shownGlasses_.clear();
-    if (f.extras && reflections_ && !picturing_ && picturePools_ == nullptr && single_.mirror != nullptr) {
-        drawMirrorImages(f, {opaque, layers});
-    }
+}
 
-    // Bounce light is darkened in corners even with the Ambient Occlusion option off.
-    if (f.extras && bounceOcclusion_ != (occlusionStrength_ <= 0 && shadows_.litGround != nullptr)) {
-        bounceOcclusion_ = !bounceOcclusion_;
-        syncOcclusionPipelines();
+// Occlusion's depth pass and its blur, and the objects' bounce light after it. True when the main
+// view can start from that pass's depth.
+bool SdlGpuRenderer::drawOcclusionPasses(const Frame& f, const std::vector<Draw>& opaque, std::vector<DrawUniforms>& opaqueUniforms,
+                                         ShadowUniforms& shadows, bool smooth) {
+    opaqueUniforms.reserve(opaque.size());
+    for (const Draw& d : opaque) {
+        opaqueUniforms.push_back(FramePlan::uniformsFor(*this, *this, f, d, 0));
     }
-    const bool occluded = f.extras && occlusionReady(width, height);
-    // The opaque surfaces' uniforms are made once for both passes when occlusion draws them too.
-    thread_local std::vector<DrawUniforms> opaqueUniforms;
-    opaqueUniforms.clear();
-    bool overDepth = false;
-    if (occluded) {
-        opaqueUniforms.reserve(opaque.size());
-        for (const Draw& d : opaque) {
-            opaqueUniforms.push_back(FramePlan::uniformsFor(*this, *this, f, d, 0));
-        }
-        drawOcclusion(f, opaque, opaqueUniforms);
-        occlusionBound_ = occlusion_.blurred;
-        if (drawObjectBounce(f)) {
-            occlusionBound_ = occlusion_.bounceView;
-            shadows.ambientOcclusion[2] = 1;
-        }
-        // With one sample the main view starts from occlusion's depth. That needs every opaque surface
-        // to leave the same pixels there as in the main view, which the water surfaces drawn their own
-        // way and the ground cut away under neighbors' real houses don't.
-        overDepth = !smooth && !picturing_ && pictureDepth_ == nullptr && shadows.neighborGrounds[0] == 0 &&
-                    std::none_of(opaque.begin(), opaque.end(), [](const Draw& d) {
-                        return d.material && (d.material->pondWater || d.material->poolSurface || d.material->skirtSea);
-                    });
-        shadows.ambientOcclusion[occlusionStrength_ > 0 ? 0 : 1] = 1;
-        SDL_PushGPUFragmentUniformData(cmd, 1, &shadows, sizeof(shadows));
+    drawOcclusion(f, opaque, opaqueUniforms);
+    occlusionBound_ = occlusion_.blurred;
+    if (drawObjectBounce(f)) {
+        occlusionBound_ = occlusion_.bounceView;
+        shadows.ambientOcclusion[2] = 1;
     }
+    // With one sample the main view starts from occlusion's depth. That needs every opaque surface to
+    // leave the same pixels as in the main view, which water and the ground cut away under neighbors'
+    // houses don't.
+    const bool overDepth = !smooth && !picturing_ && pictureDepth_ == nullptr && shadows.neighborGrounds[0] == 0 &&
+                std::none_of(opaque.begin(), opaque.end(), [](const Draw& d) {
+                    return d.material && (d.material->pondWater || d.material->poolSurface || d.material->skirtSea);
+                });
+    shadows.ambientOcclusion[occlusionStrength_ > 0 ? 0 : 1] = 1;
+    SDL_PushGPUFragmentUniformData(f.cmd, 1, &shadows, sizeof(shadows));
+    return overDepth;
+}
 
+// The main view: the sky, the opaque surfaces, the neighborhood's ground, the layered and blended
+// surfaces, and the UI's sprites over them.
+void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTexture* depthTexture, const Camera& camera, const FrameLists& lists,
+                                  ShadowUniforms& shadows, const MainPass& how) {
     SDL_GPUColorTargetInfo color{};
-    color.texture = smooth ? smoothColor_.texture : target;
-    color.resolve_texture = smooth ? target : nullptr;
+    color.texture = how.smooth ? smoothColor_.texture : target;
+    color.resolve_texture = how.smooth ? target : nullptr;
     color.clear_color = instancesOnly_ ? SDL_FColor{0, 0, 0, 0} : SDL_FColor{clear_[0], clear_[1], clear_[2], 1.0f};
     color.load_op = SDL_GPU_LOADOP_CLEAR;
-    color.store_op = smooth ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
+    color.store_op = how.smooth ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
     SDL_GPUDepthStencilTargetInfo depth{};
-    depth.texture = overDepth ? occlusion_.depth : depthTexture;
+    depth.texture = how.overDepth ? occlusion_.depth : depthTexture;
     depth.clear_depth = 0;
-    depth.load_op = overDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
+    depth.load_op = how.overDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
     // The main view's depth stays in its buffer after the pass, for tools that read it, such as ReShade.
     depth.store_op = instancesOnly_ ? SDL_GPU_STOREOP_DONT_CARE : SDL_GPU_STOREOP_STORE;
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    drawing_ = smooth ? &smooth_ : picturing_ || gameAlpha_ ? &picture_ : &single_;
-    f.pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
+    drawing_ = how.smooth ? &smooth_ : picturing_ || gameAlpha_ ? &picture_ : &single_;
+    f.pass = SDL_BeginGPURenderPass(f.cmd, &color, 1, &depth);
     // The sky behind everything, as the game's skybox screen effects draw it: a lot's own, or in the
     // neighborhood the sky its sky effect gives, which its water reflects too.
     SDL_GPUTexture* const sky = gpu_->skybox != nullptr ? gpu_->skybox : gpu_->terrainIndexCount > 0 ? gpu_->skyCube : nullptr;
@@ -762,7 +818,7 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
         drawSky(f, f.pass, sky, skyCamera(f, 1));
     }
 
-    drawList(f, opaque, 0, opaqueUniforms, overDepth);
+    drawList(f, lists.opaque, 0, lists.opaqueUniforms, how.overDepth);
     if (f.extras && gpu_->terrainVertices) {
         if (gpu_->terrainIndexCount > 0) {
             drawTerrain(f, f.pass, f.viewProjection, false);
@@ -770,56 +826,32 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
         if (gpu_->roadIndexCount > 0) {
             drawRoads(f);
         }
-        drawImposters(cmd, f.pass, f.viewProjection);
+        drawImposters(f.cmd, f.pass, f.viewProjection);
     }
-    drawList(f, layers, 1);
+    drawList(f, lists.layers, 1);
     // What is blended over the surfaces wasn't in the occlusion's depth pass.
-    if (occluded) {
+    if (how.occluded) {
         shadows.ambientOcclusion[0] = shadows.ambientOcclusion[1] = shadows.ambientOcclusion[2] = 0;
-        SDL_PushGPUFragmentUniformData(cmd, 1, &shadows, sizeof(shadows));
+        SDL_PushGPUFragmentUniformData(f.cmd, 1, &shadows, sizeof(shadows));
     }
-    if (f.water && !hoodSea) {
+    if (f.water && !(gpu_ && gpu_->poolStyleSea)) {
         drawWater(f);
     }
     if (f.extras) {
-        drawBlended(f, blended);
+        drawBlended(f, lists.blended);
     } else {
-        drawList(f, blended, 1);
+        drawList(f, lists.blended, 1);
     }
     if (!instancesOnly_ && !sprites_.empty() && spriteVertices_) {
         drawSprites(f);
     }
     SDL_EndGPURenderPass(f.pass);
-    return true;
 }
 
 // Makes the water's reflection textures at the size drawn at. False when they couldn't be made (out of
 // video memory), to be tried again next frame.
 bool SdlGpuRenderer::reflectionReady(unsigned width, unsigned height) {
-    if (reflection_ == nullptr || reflectionDepth_ == nullptr || reflectionWidth_ != width || reflectionHeight_ != height) {
-        for (auto** t : {&reflection_, &reflectionDepth_}) {
-            if (*t) {
-                SDL_ReleaseGPUTexture(device_, *t);
-            }
-        }
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_2D;
-        info.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-        info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        info.width = width;
-        info.height = height;
-        info.layer_count_or_depth = 1;
-        info.num_levels = 1;
-        reflection_ = SDL_CreateGPUTexture(device_, &info);
-        info.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-        reflectionDepth_ = SDL_CreateGPUTexture(device_, &info);
-        if (reflection_ && reflectionDepth_) {
-            reflectionWidth_ = width;
-            reflectionHeight_ = height;
-        }
-    }
-    return reflection_ && reflectionDepth_;
+    return sizedPair(device_, SDL_GetGPUSwapchainTextureFormat(device_, window_), reflection_, reflectionDepth_, reflectionWidth_, reflectionHeight_, width, height);
 }
 
 // The neighborhood water's reflection. With the Reflections option off the game's water shows only
@@ -848,32 +880,7 @@ void SdlGpuRenderer::drawReflection(const Frame& f) {
 
 // Makes a mirror image's textures at the size drawn at.
 bool SdlGpuRenderer::mirrorReady(MirrorTarget& target, unsigned width, unsigned height) {
-    if (target.color == nullptr || target.depth == nullptr || target.width != width || target.height != height) {
-        for (auto** t : {&target.color, &target.depth}) {
-            if (*t) {
-                SDL_ReleaseGPUTexture(device_, *t);
-                *t = nullptr;
-            }
-        }
-        target.width = target.height = 0;
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_2D;
-        info.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-        info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        info.width = width;
-        info.height = height;
-        info.layer_count_or_depth = 1;
-        info.num_levels = 1;
-        target.color = SDL_CreateGPUTexture(device_, &info);
-        info.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-        target.depth = SDL_CreateGPUTexture(device_, &info);
-        if (target.color && target.depth) {
-            target.width = width;
-            target.height = height;
-        }
-    }
-    return target.color && target.depth;
+    return sizedPair(device_, SDL_GetGPUSwapchainTextureFormat(device_, window_), target.color, target.depth, target.width, target.height, width, height);
 }
 
 // A mirror image with nothing in it, for water with the Reflections option off.
@@ -1173,7 +1180,10 @@ void SdlGpuRenderer::drawSkirtSea(const Frame& f, const Draw& d) {
 // The water in a lot's ponds (see pond.vert.hlsl).
 void SdlGpuRenderer::drawPondWater(const Frame& f, const Draw& d) {
     const MeshBuffers& buffers = gpu_->meshBuffers[d.primitive->buffers];
-    const PondUniforms u = FramePlan::pondUniformsFor(*this, f, d);
+    PondUniforms u = FramePlan::pondUniformsFor(*this, f, d);
+    // A picture keeps its alpha, so it takes the game's two passes one after the other (see pond.frag.hlsl).
+    const bool passes = drawing_ == &picture_;
+    u.light[3] = passes ? 2.f : 1.f;
     SDL_BindGPUGraphicsPipeline(f.pass, drawing_->pond);
     SDL_PushGPUVertexUniformData(f.cmd, 0, &u, sizeof(u));
     SDL_PushGPUFragmentUniformData(f.cmd, 0, u.light, sizeof(u.light));
@@ -1185,6 +1195,11 @@ void SdlGpuRenderer::drawPondWater(const Frame& f, const Draw& d) {
     const auto& p = *d.primitive;
     bindVertices(f.pass, buffers, p, false);
     SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
+    if (passes) {
+        u.light[3] = 3;
+        SDL_PushGPUFragmentUniformData(f.cmd, 0, u.light, sizeof(u.light));
+        SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
+    }
 }
 
 // A sky cube map behind everything, looked up by each pixel's ray (see skyCamera).

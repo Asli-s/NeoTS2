@@ -24,6 +24,14 @@
 #include <tuple>
 #include <vector>
 
+namespace ts2::scene {
+
+// Whether a tile quarter (in the floor grid's order) on a grid level is on a stage, a split-level
+// platform: region 4 of the platform region grid `regions`.
+bool onStage(const array3d::Array3D& regions, std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter);
+
+} // namespace ts2::scene
+
 namespace ts2::scene::lotscene {
 
 // A placed object, before objects held in slots are moved onto their container's slot.
@@ -111,6 +119,7 @@ private:
     void placeObjects();
     objectshadow::Facts shadowFactsOf(const content::LotObject& object, const std::string& model, int mesh);
     SunTest sunTestOf(const content::LotObject& object);
+    void drawRug(Instance& instance, const Shown& shown);
     void placeSims();
     void holdBySim(const content::LotObject& sim, const std::filesystem::path& characterFile, Actor& actor,
                    const std::vector<Transform>& world);
@@ -119,6 +128,7 @@ private:
     // The terrain and the floors (lot_scene_floors.cpp).
     void drawTerrain();
     void drawFloors();
+    bool onStage(std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) const;
     void drawUpperGrids();
 
     // Pool and pond water (lot_scene_water.cpp).

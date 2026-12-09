@@ -86,7 +86,9 @@ inline std::runtime_error sdlError(const char* what) {
 
 // Waits for a fence by asking it, not with SDL's wait, which holds the device's submit lock while it
 // waits and so holds up every other submit, the frames' too. True once the fence is done, false when
-// it isn't within `seconds`, as from a GPU that stopped answering.
+// it isn't within `seconds`, as from a GPU that stopped answering. Once it is done, SDL's wait returns
+// at once and frees what finished command buffers held. Asking alone frees nothing, so pictures drawn
+// one after another would keep their memory until the GPU ran out.
 inline bool waitForFence(SDL_GPUDevice* device, SDL_GPUFence* fence, double seconds = 10.0) {
     constexpr Uint64 kPollNs = 100'000;
     const Uint64 until = SDL_GetTicksNS() + static_cast<Uint64>(seconds * 1e9);
@@ -96,6 +98,7 @@ inline bool waitForFence(SDL_GPUDevice* device, SDL_GPUFence* fence, double seco
         }
         SDL_DelayNS(kPollNs);
     }
+    SDL_WaitForGPUFences(device, true, &fence, 1);
     return true;
 }
 
@@ -145,6 +148,7 @@ SDL_GPUBuffer* filledBuffer(SDL_GPUDevice* device, UploadPass& pass, SDL_GPUBuff
 
 // A texture of a complete image, with mip levels unless `mips` is false. Those the GPU still has
 // to make (SDL_GenerateMipmapsForGPUTexture, after the copy pass) go into `withMips`.
+// An image drawn from its DXT levels always brings all of them.
 SDL_GPUTexture* uploadTexture(SDL_GPUDevice* device, UploadPass& pass, const scene::Image& image, bool mips,
                               std::vector<SDL_GPUTexture*>& withMips);
 

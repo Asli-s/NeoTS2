@@ -3,6 +3,7 @@
 #include "content/lighting_state.hpp"
 #include "diag/log.hpp"
 #include "lot_life.hpp"
+#include "scene/object_lights.hpp"
 #include "sim/clock.hpp"
 
 #include <algorithm>
@@ -101,17 +102,26 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
         }
     }
     const auto& world = life.simulation().world();
-    auto strengthOf = [&world](std::uint32_t id) {
+    // A saved lamp shines only while the object with its id is still of its type. The id of one
+    // gone, or never loaded, goes to the next object created, such as a social interaction's.
+    auto strengthOf = [&world](std::uint32_t id, std::uint32_t guid) {
         const auto* object = id <= 0x7FFF ? world.find(static_cast<std::int16_t>(id)) : nullptr;
-        return object ? object->lightStrength : 0.0f;
+        return object && object->definition.guid() == guid ? object->lightStrength : 0.0f;
     };
     const bool lampsChanged = !lampsRead_ || std::any_of(lamps_.begin(), lamps_.end(), [&](const auto& lamp) {
-        return strengthOf(lamp.first) != lamp.second;
+        return strengthOf(lamp.object, lamp.guid) != lamp.strength;
     });
     std::string wanted = state_;
-    if (globals.size() > ts2::sim::global::kTimeOfDay && globals[ts2::sim::global::kTimeOfDay] != timeOfDay_) {
+    // By day the season in the neighborhood's weather record picks the state. Without Seasons there
+    // is none. Whether the sky is overcast is not known yet.
+    const auto& weather = world.weather();
+    const std::optional<int> season = weather.version > 0 ? std::optional<int>(weather.values[ts2::weather::Weather::kSeason]) : std::nullopt;
+    if (globals.size() > ts2::sim::global::kTimeOfDay && (globals[ts2::sim::global::kTimeOfDay] != timeOfDay_ || season != season_)) {
         timeOfDay_ = globals[ts2::sim::global::kTimeOfDay];
-        if (auto byClock = ts2::content::lotLightingState(assets.lighting(), timeOfDay_); !byClock.empty()) {
+        season_ = season;
+        ts2::content::LightingConditions conditions;
+        conditions.season = season;
+        if (auto byClock = ts2::content::lotLightingState(assets.lighting(), timeOfDay_, conditions); !byClock.empty()) {
             wanted = std::move(byClock);
         }
     }
@@ -127,11 +137,11 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     lamps_.clear();
     lampsRead_ = true;
     try {
-        light = gatherLotLight(assets, base_, wanted, [&](std::uint32_t id) {
-            const float strength = strengthOf(id);
-            lamps_.emplace_back(id, strength);
+        light = gatherLotLight(assets, base_, wanted, [&](std::uint32_t id, std::uint32_t guid) {
+            const float strength = strengthOf(id, guid);
+            lamps_.push_back({id, guid, strength});
             return strength;
-        }, [&world](std::int16_t room) { return world.roomLightPercent(room); });
+        }, [&world](std::int16_t room) { return world.roomLightPercent(room); }, skyShown_);
     } catch (const std::exception& ex) {
         ts2::diag::error(std::format("lot light: reading the lot's lights for {} failed: {}", wanted, ex.what()));
     }
@@ -249,11 +259,16 @@ void LotDaylight::put(LotLight& light, ts2::scene::Scene& scene, ts2::render::IR
     renderer.setLightMapFade(0);
     if (put.sky) {
         renderer.setSkybox(scene.skybox);
+        skyShown_ = lotLightSky(light);
     }
     for (const std::size_t instance : put.instances) {
         renderer.setLights(scene, instance);
     }
     life.relightAll(scene);
+    // The old light sets are unused once everything is lit again.
+    if (ts2::scene::objectlights::dropUnusedLightSets(scene)) {
+        renderer.replaceLightSets(scene);
+    }
     startObjectBounce(scene);
     // A fade still running ends where it was going, so the lights don't add up.
     from_ = fade_ < 1 ? to_ : scene.objectLighting.value_or(ts2::scene::ObjectLighting{});

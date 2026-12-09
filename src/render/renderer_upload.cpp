@@ -131,7 +131,7 @@ bool blackWithAlpha(const scene::Image& image, bool own) {
 
 SDL_GPUTexture* uploadTexture(SDL_GPUDevice* device, UploadPass& pass, const scene::Image& image, bool mips,
                               std::vector<SDL_GPUTexture*>& withMips) {
-    if (const SDL_GPUTextureFormat format = mips && scene::drawnFromBlocks(image) ? blockFormat(device, image) : SDL_GPU_TEXTUREFORMAT_INVALID;
+    if (const SDL_GPUTextureFormat format = scene::drawnFromBlocks(image) ? blockFormat(device, image) : SDL_GPU_TEXTUREFORMAT_INVALID;
         format != SDL_GPU_TEXTUREFORMAT_INVALID) {
         return uploadBlocks(device, pass, image, format);
     }
@@ -404,6 +404,26 @@ struct SdlGpuRenderer::SceneGpu::Copy {
         }
         return tex.keep();
     }
+    // A texture array of whole images with their mip levels. Each must be the first one's size, and a
+    // broken one or one of another size is drawn white.
+    SDL_GPUTexture* images(const scene::SharedImages& given) {
+        const scene::Image& first = !given.empty() && complete(given.front()) ? given.front() : whiteImage;
+        std::vector<std::uint8_t> blank;
+        const auto texels = [&](Uint32 l) {
+            if (l < given.size() && complete(given[l]) && given[l].width == first.width && given[l].height == first.height) {
+                return given[l].rgba.data();
+            }
+            blank.assign(static_cast<std::size_t>(first.width) * first.height * 4, 255);
+            return static_cast<const std::uint8_t*>(blank.data());
+        };
+        const Uint32 levels = static_cast<Uint32>(std::floor(std::log2(std::max(first.width, first.height)))) + 1;
+        SDL_GPUTexture* filled = array(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, first.width, first.height,
+                                       static_cast<Uint32>(std::max<std::size_t>(given.size(), 1)), levels, 4, texels);
+        if (levels > 1) {
+            withMips.push_back(filled);
+        }
+        return filled;
+    }
     // A plain 2D texture, with or without mip levels. White when the image is broken.
     SDL_GPUTexture* plain(const scene::Image& given, bool mips) {
         const scene::Image& image = complete(given) ? given : whiteImage;
@@ -588,23 +608,7 @@ void SdlGpuRenderer::SceneGpu::uploadTerrainGrid(Copy& c, const scene::PaintedTe
 
 // The terrain's paints, where each shows, its light map and its underwater gradient.
 void SdlGpuRenderer::SceneGpu::uploadTerrainTextures(Copy& c, const scene::PaintedTerrain& t) {
-    // The paint textures share one array, so each must be the first one's size. Others are drawn white.
-    const auto& first = complete(t.textures.front()) ? t.textures.front() : c.whiteImage;
-    std::vector<std::uint8_t> blank;
-    auto layer = [&](Uint32 l) {
-        const auto& image = t.textures[l];
-        if (complete(image) && image.width == first.width && image.height == first.height) {
-            return image.rgba.data();
-        }
-        blank.assign(static_cast<std::size_t>(first.width) * first.height * 4, 255);
-        return static_cast<const std::uint8_t*>(blank.data());
-    };
-    const Uint32 levels = static_cast<Uint32>(std::floor(std::log2(std::max(first.width, first.height)))) + 1;
-    terrainPaints = c.array(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, first.width, first.height, static_cast<Uint32>(t.textures.size()),
-                            levels, 4, layer);
-    if (levels > 1) {
-        c.withMips.push_back(terrainPaints);
-    }
+    terrainPaints = c.images(t.textures);
     const Uint32 paints = static_cast<Uint32>(t.paints());
     const std::size_t map = static_cast<std::size_t>(t.alphaSize) * t.alphaSize;
     terrainAlphas = c.array(SDL_GPU_TEXTUREFORMAT_R8_UNORM, t.alphaSize, t.alphaSize, paints, 1, 1,
@@ -690,7 +694,9 @@ SDL_GPUTexture* SdlGpuRenderer::SceneGpu::uploadSkyCube(Copy& c, const std::vect
         to.d = 1;
         c.layer(sky[l].rgba.data(), sky[l].rgba.size(), to, info.format, "sky face");
     }
-    c.withMips.push_back(skyCube.get());
+    if (skyLevels > 1) {
+        c.withMips.push_back(skyCube.get());
+    }
     return skyCube.keep();
 }
 
@@ -702,18 +708,10 @@ void SdlGpuRenderer::SceneGpu::uploadRoads(Copy& c, const scene::PaintedTerrain&
     roadVertices = c.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, rv.data(), static_cast<Uint32>(rv.size() * sizeof(float)));
     roadIndices = c.buffer(SDL_GPU_BUFFERUSAGE_INDEX, ri.data(), static_cast<Uint32>(ri.size() * sizeof(std::uint32_t)));
     roadIndexCount = static_cast<unsigned>(ri.size());
-    const auto& road = t.roadTextures.front();
-    const Uint32 roadLevels = static_cast<Uint32>(std::floor(std::log2(std::max(road.width, road.height)))) + 1;
-    roadTextures = c.array(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, road.width, road.height, static_cast<Uint32>(t.roadTextures.size()),
-                           roadLevels, 4, [&](Uint32 l) { return t.roadTextures[l].rgba.data(); });
-    if (roadLevels > 1) {
-        c.withMips.push_back(roadTextures);
-    }
+    roadTextures = c.images(t.roadTextures);
     lightMapSize = t.lightMapScale * t.tileSize;
 }
 
-// The lot imposters: all parts in one buffer, each drawn with its own texture. Textures already
-// uploaded are kept.
 SDL_GPUTexture* SdlGpuRenderer::SceneGpu::uploadImposterTexture(Copy& c, const scene::Image& image) {
     // High's pictures bring only their DXT5 blocks, a level each.
     if (const SDL_GPUTextureFormat format = image.rgba.empty() && image.blockLevels.size() == 1 ? blockFormat(c.device, image) : SDL_GPU_TEXTUREFORMAT_INVALID;
@@ -724,6 +722,8 @@ SDL_GPUTexture* SdlGpuRenderer::SceneGpu::uploadImposterTexture(Copy& c, const s
     return c.plain(withPixels(image, decoded), false);
 }
 
+// The lot imposters: all parts in one buffer, each drawn with its own texture. Textures already
+// uploaded are kept.
 void SdlGpuRenderer::SceneGpu::uploadImposters(Copy& c, const scene::PaintedTerrain& t) {
     for (std::size_t i = imposterTextures.size(); i < t.imposterTextures.size(); ++i) {
         imposterTextures.push_back(uploadImposterTexture(c, t.imposterTextures[i]));

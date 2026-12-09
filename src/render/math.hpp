@@ -89,7 +89,7 @@ struct Mat4 {
         return r;
     }
 
-    // Perspective projection to depth 0 (near) .. 1 (far), right-handed view space looking down -z.
+    // Perspective projection, right-handed view space looking down -z.
     // Depth runs from 1 at the near plane to 0 at the far one (reversed), which keeps a float depth
     // buffer about as precise far away as close by.
     static Mat4 perspective(float fovY, float aspect, float nearZ, float farZ) {

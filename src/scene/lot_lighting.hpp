@@ -57,6 +57,8 @@ enum Group { kObjects, kSims, kPortals };
 // The settings of `state` (with the light files' global values where the state leaves them out).
 // Nullopt when there is no such state.
 [[nodiscard]] std::optional<Settings> settingsFor(const content::Lighting& lighting, const std::string& state);
+// The same for a given state, such as one whose lights were turned.
+[[nodiscard]] Settings settingsFor(const content::Lighting& lighting, const content::Lighting::State& state);
 
 struct Inputs {
     // The whole lot. Levels count from its ground storey (0), the storey below it (a pool's) is -1.

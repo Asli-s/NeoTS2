@@ -96,6 +96,77 @@ Inputs around(const Inputs& in, int margin) {
 }
 
 Grid build(const Inputs& in, const std::array<float, 3>& sun) {
+    Grid g = heights(in, sun);
+    sweep(g, sun);
+    return g;
+}
+
+void sweep(Grid& g, const std::array<float, 3>& sun) {
+    if (g.width > 0 && g.height > 0) {
+        g.shadow = sunShadow(g.heights, static_cast<std::uint32_t>(g.width), static_cast<std::uint32_t>(g.height), sun, kCell);
+    }
+}
+
+void addCasters(Grid& g, int margin, const std::vector<Caster>& casters) {
+    const int edge = margin * kSamplesPerTile;
+    if (margin <= 0 || g.width <= 2 * edge || g.height <= 2 * edge ||
+        g.heights.size() != static_cast<std::size_t>(g.width) * static_cast<std::size_t>(g.height) || g.ground.size() != g.heights.size()) {
+        return;
+    }
+    for (const Caster& caster : casters) {
+        if (!caster.grid) continue;
+        const Grid& from = *caster.grid;
+        // Only a grid no larger than a lot may be, with all its samples.
+        const std::size_t samples = static_cast<std::size_t>(std::max(from.width, 0)) * static_cast<std::size_t>(std::max(from.height, 0));
+        if (from.width <= 0 || from.height <= 0 || from.width > kMaxTiles * kSamplesPerTile || from.height > kMaxTiles * kSamplesPerTile ||
+            from.heights.size() != samples || from.ground.size() != samples) {
+            continue;
+        }
+        const auto& m = caster.place;
+        if (!std::all_of(m.begin(), m.end(), [](float v) { return std::isfinite(v) && std::abs(v) < 1e6f; })) continue;
+        for (int r = 0; r < from.height; ++r) {
+            for (int c = 0; c < from.width; ++c) {
+                const float x = (static_cast<float>(c) + 0.5f) * kCell, y = (static_cast<float>(r) + 0.5f) * kCell;
+                const int tc = static_cast<int>(std::floor((m[0] * x + m[1] * y + m[3]) * kSamplesPerTile)) + edge;
+                const int tr = static_cast<int>(std::floor((m[4] * x + m[5] * y + m[7]) * kSamplesPerTile)) + edge;
+                if (tc < 0 || tr < 0 || tc >= g.width || tr >= g.height) continue;
+                if (tc >= edge && tr >= edge && tc < g.width - edge && tr < g.height - edge) continue;
+                const std::size_t s = static_cast<std::size_t>(r) * static_cast<std::size_t>(from.width) + static_cast<std::size_t>(c);
+                if (!(from.heights[s] > kNone) || !(from.ground[s] > kNone)) continue;
+                const std::size_t t = static_cast<std::size_t>(tr) * static_cast<std::size_t>(g.width) + static_cast<std::size_t>(tc);
+                g.heights[t] = from.heights[s] + m[11];
+                g.ground[t] = from.ground[s] + m[11];
+            }
+        }
+    }
+}
+
+Grid inner(const Grid& g, int margin, int keep) {
+    Grid out;
+    const int cut = (margin - keep) * kSamplesPerTile;
+    if (keep < 0 || cut < 0 || g.width <= 2 * cut || g.height <= 2 * cut) {
+        return out;
+    }
+    out.width = g.width - 2 * cut;
+    out.height = g.height - 2 * cut;
+    const std::size_t all = static_cast<std::size_t>(g.width) * static_cast<std::size_t>(g.height);
+    const auto part = [&](const std::vector<float>& from) {
+        std::vector<float> to;
+        if (from.size() != all) return to;
+        to.reserve(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height));
+        for (int r = 0; r < out.height; ++r) {
+            const auto row = from.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(r + cut) * static_cast<std::size_t>(g.width) + static_cast<std::size_t>(cut));
+            to.insert(to.end(), row, row + out.width);
+        }
+        return to;
+    };
+    out.heights = part(g.heights);
+    out.ground = part(g.ground);
+    out.shadow = part(g.shadow);
+    return out;
+}
+
+Grid heights(const Inputs& in, const std::array<float, 3>& sun) {
     Grid g;
     if (in.width <= 0 || in.height <= 0 || in.width > kMaxTiles || in.height > kMaxTiles || in.levels <= 0 || in.levels > 16 || !in.corner) {
         if (in.width > kMaxTiles || in.height > kMaxTiles || in.levels > 16) {
@@ -245,7 +316,6 @@ Grid build(const Inputs& in, const std::array<float, 3>& sun) {
         }
     }
 
-    g.shadow = sunShadow(g.heights, static_cast<std::uint32_t>(g.width), static_cast<std::uint32_t>(g.height), sun, kCell);
     return g;
 }
 

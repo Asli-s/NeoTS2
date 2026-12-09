@@ -25,9 +25,24 @@ std::vector<std::uint8_t> readFile(const std::filesystem::path& path) {
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
+// A compiled shader, released once its pipelines are made or making them throws. Pipelines keep what
+// they need of it.
+class Shader {
+public:
+    Shader(SDL_GPUDevice* device, SDL_GPUShader* shader) : device_(device), shader_(shader) {}
+    Shader(const Shader&) = delete;
+    Shader& operator=(const Shader&) = delete;
+    ~Shader() { SDL_ReleaseGPUShader(device_, shader_); }
+    operator SDL_GPUShader*() const { return shader_; }
+
+private:
+    SDL_GPUDevice* device_;
+    SDL_GPUShader* shader_;
+};
+
 // A compiled shader from the shader folder, named without its extension. Throws when it can't be read or made.
-SDL_GPUShader* loadShader(SDL_GPUDevice* device, const std::filesystem::path& folder, const char* file, SDL_GPUShaderStage stage,
-                          Uint32 samplers, Uint32 uniforms = 1, Uint32 storageBuffers = 0) {
+Shader loadShader(SDL_GPUDevice* device, const std::filesystem::path& folder, const char* file, SDL_GPUShaderStage stage,
+                  Uint32 samplers, Uint32 uniforms = 1, Uint32 storageBuffers = 0) {
     const auto code = readFile(folder / (std::string(file) + kShaderExtension));
     SDL_GPUShaderCreateInfo info{};
     info.code_size = code.size();
@@ -38,11 +53,48 @@ SDL_GPUShader* loadShader(SDL_GPUDevice* device, const std::filesystem::path& fo
     info.num_samplers = samplers;
     info.num_uniform_buffers = uniforms;
     info.num_storage_buffers = storageBuffers;
-    SDL_GPUShader* s = SDL_CreateGPUShader(device, &info);
-    if (s == nullptr) {
-        throw sdlError(file);
-    }
-    return s;
+    return {device, made(SDL_CreateGPUShader(device, &info), file)};
+}
+
+// Blending on: colour and alpha are each source times its factor plus destination times its factor.
+SDL_GPUColorTargetBlendState blendBy(SDL_GPUBlendFactor source, SDL_GPUBlendFactor destination, SDL_GPUBlendFactor sourceAlpha,
+                                     SDL_GPUBlendFactor destinationAlpha) {
+    SDL_GPUColorTargetBlendState blend{};
+    blend.enable_blend = true;
+    blend.src_color_blendfactor = source;
+    blend.dst_color_blendfactor = destination;
+    blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    blend.src_alpha_blendfactor = sourceAlpha;
+    blend.dst_alpha_blendfactor = destinationAlpha;
+    blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    return blend;
+}
+
+// The settings most pipelines share: filled triangles, both sides drawn, a 32-bit float depth target
+// tested and written where the nearer (larger) depth wins, and one colour target. Each pipeline then
+// sets only what differs.
+SDL_GPUGraphicsPipelineCreateInfo pipelineInfo(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexBufferDescription* buffers,
+                                               Uint32 bufferCount, const SDL_GPUVertexAttribute* attributes, Uint32 attributeCount,
+                                               const SDL_GPUColorTargetDescription* color, SDL_GPUSampleCount samples) {
+    SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.vertex_shader = vertex;
+    info.fragment_shader = fragment;
+    info.vertex_input_state.vertex_buffer_descriptions = buffers;
+    info.vertex_input_state.num_vertex_buffers = bufferCount;
+    info.vertex_input_state.vertex_attributes = attributes;
+    info.vertex_input_state.num_vertex_attributes = attributeCount;
+    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    info.depth_stencil_state.enable_depth_test = true;
+    info.depth_stencil_state.enable_depth_write = true;
+    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+    info.target_info.color_target_descriptions = color;
+    info.target_info.num_color_targets = 1;
+    info.multisample_state.sample_count = samples;
+    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    info.target_info.has_depth_stencil_target = true;
+    return info;
 }
 
 // The scene's vertex layout: each vertex's base part in slot 0, its extra part (light-map
@@ -83,10 +135,12 @@ void SdlGpuRenderer::create(const std::filesystem::path& shaderFolder) {
         throw sdlError("GPU buffer");
     }
     shaderFolder_ = shaderFolder;
+    mostSmoothSamples_ = askMostSmoothEdgeSamples();
     makeSamplers();
     makePassPipelines(single_, 1);
     makeScenePipelines(shaderFolder_, picture_, 1, true);
     makePoolPipeline(shaderFolder_, picture_, 1, true);
+    makePondPipeline(shaderFolder_, picture_, 1, true);
     makeCausticsPipelines(shaderFolder);
     makeShadowPipelines(shaderFolder);
     SDL_GPUTextureCreateInfo blank{};
@@ -137,7 +191,7 @@ void SdlGpuRenderer::releasePassPipelines(PassPipelines& pipelines) {
     pipelines = {};
 }
 
-int SdlGpuRenderer::mostSmoothEdgeSamples() const {
+int SdlGpuRenderer::askMostSmoothEdgeSamples() const {
     const SDL_GPUTextureFormat color = SDL_GetGPUSwapchainTextureFormat(device_, window_);
     int most = 1;
     for (const int samples : {2, 4, 8}) {
@@ -150,7 +204,7 @@ int SdlGpuRenderer::mostSmoothEdgeSamples() const {
 
 void SdlGpuRenderer::setSmoothEdges(int samples) {
     // A card with fewer samples than a saved choice takes what it has.
-    const int most = std::min(samples, mostSmoothEdgeSamples());
+    const int most = std::min(samples, mostSmoothSamples_);
     const int wanted = most >= 8 ? 8 : most >= 4 ? 4 : most >= 2 ? 2 : 1;
     if (wanted == smoothSamples_) {
         return;
@@ -178,9 +232,9 @@ void SdlGpuRenderer::setSmoothEdges(int samples) {
 // The scene's pipelines, by skinned, two-sided and blending, and again clipping depth for the pools'
 // reflection (see poolMirror).
 void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool gameAlpha) {
-    SDL_GPUShader* vertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    SDL_GPUShader* skinnedVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
-    SDL_GPUShader* fragment = loadShader(device_, shaders, "scene.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 2, 2);
+    const Shader vertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader skinnedVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
+    const Shader fragment = loadShader(device_, shaders, "scene.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 2, 2);
 
     // Only a mirror image clips depth, and those are always drawn with one sample.
     for (int clip = 0; clip < (samples > 1 || gameAlpha ? 1 : 2); ++clip)
@@ -221,14 +275,7 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
                 }
             }
 
-            SDL_GPUGraphicsPipelineCreateInfo info{};
-            info.vertex_shader = skinned ? skinnedVertex : vertex;
-            info.fragment_shader = fragment;
-            info.vertex_input_state.vertex_buffer_descriptions = buffers;
-            info.vertex_input_state.num_vertex_buffers = skinned ? 3 : 2;
-            info.vertex_input_state.vertex_attributes = attributes;
-            info.vertex_input_state.num_vertex_attributes = skinned ? 11 : 7;
-            info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(skinned ? skinnedVertex : vertex, fragment, buffers, skinned ? 3 : 2, attributes, skinned ? 11 : 7, &color, sampleCount(samples));
             info.rasterizer_state.fill_mode = lines ? SDL_GPU_FILLMODE_LINE : SDL_GPU_FILLMODE_FILL;
             info.rasterizer_state.cull_mode = twoSided || lines ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK;
             info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
@@ -245,12 +292,6 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
                 info.rasterizer_state.depth_bias_constant_factor = kBehindBias;
                 info.rasterizer_state.depth_bias_slope_factor = kBehindSlope;
             }
-            info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-            info.target_info.color_target_descriptions = &color;
-            info.target_info.num_color_targets = 1;
-            info.multisample_state.sample_count = sampleCount(samples);
-            info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-            info.target_info.has_depth_stencil_target = true;
             auto& pipeline = (clip ? (skinned ? clippedSkinnedPipelines_ : clippedPipelines_) : (skinned ? out.skinnedScene : out.scene))[twoSided][blend];
             pipeline = SDL_CreateGPUGraphicsPipeline(device_, &info);
             if (pipeline == nullptr) {
@@ -258,17 +299,14 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
             }
         }
     }
-    SDL_ReleaseGPUShader(device_, vertex);
-    SDL_ReleaseGPUShader(device_, skinnedVertex);
-    SDL_ReleaseGPUShader(device_, fragment);
 }
 
 // Particles, one pipeline for each way the effect script's draw keyword asks for. Depth runs from 1 at the
 // near plane to 0 at the far one, so the game's inverted test keeps what is farther than the depth drawn.
 void SdlGpuRenderer::makeParticlePipelines(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
     using Block = effects::ParticleBlock;
-    SDL_GPUShader* vertex = loadShader(device_, shaders, "particle.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    SDL_GPUShader* fragment = loadShader(device_, shaders, "particle.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    const Shader vertex = loadShader(device_, shaders, "particle.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader fragment = loadShader(device_, shaders, "particle.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
     SDL_GPUVertexBufferDescription buffer{};
     buffer.slot = 0;
     buffer.pitch = sizeof(scene::ParticleVertex);
@@ -297,78 +335,41 @@ void SdlGpuRenderer::makeParticlePipelines(const std::filesystem::path& shaders,
             color.blend_state.src_alpha_blendfactor = added ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE;
             color.blend_state.dst_alpha_blendfactor = added ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
         }
-        SDL_GPUGraphicsPipelineCreateInfo info{};
-        info.vertex_shader = vertex;
-        info.fragment_shader = fragment;
-        info.vertex_input_state.vertex_buffer_descriptions = &buffer;
-        info.vertex_input_state.num_vertex_buffers = 1;
-        info.vertex_input_state.vertex_attributes = attributes;
-        info.vertex_input_state.num_vertex_attributes = 3;
-        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(vertex, fragment, &buffer, 1, attributes, 3, &color, sampleCount(samples));
         info.rasterizer_state.enable_depth_clip = true;
         info.depth_stencil_state.enable_depth_test = !ignores;
         info.depth_stencil_state.enable_depth_write = draw == Block::DepthDecal;
         info.depth_stencil_state.compare_op = inverted ? SDL_GPU_COMPAREOP_LESS : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-        info.target_info.color_target_descriptions = &color;
-        info.target_info.num_color_targets = 1;
-        info.multisample_state.sample_count = sampleCount(samples);
-        info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        info.target_info.has_depth_stencil_target = true;
         out.particles[static_cast<std::size_t>(draw)] = SDL_CreateGPUGraphicsPipeline(device_, &info);
         if (out.particles[static_cast<std::size_t>(draw)] == nullptr) {
-            SDL_ReleaseGPUShader(device_, vertex);
-            SDL_ReleaseGPUShader(device_, fragment);
             throw sdlError("particle pipeline");
         }
     }
-    SDL_ReleaseGPUShader(device_, vertex);
-    SDL_ReleaseGPUShader(device_, fragment);
 }
 
 // Sprites: blended over everything, without depth.
 void SdlGpuRenderer::makeSpritePipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
-        SDL_GPUShader* spriteVertex = loadShader(device_, shaders, "ui.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-        SDL_GPUShader* spriteFragment = loadShader(device_, shaders, "ui.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
-        SDL_GPUVertexBufferDescription buffer{};
-        buffer.slot = 0;
-        buffer.pitch = kSpriteFloats * sizeof(float);
-        buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attributes[3]{};
-        attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0};
-        attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 2 * sizeof(float)};
-        attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 4 * sizeof(float)};
-        SDL_GPUColorTargetDescription color{};
-        color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-        color.blend_state.enable_blend = true;
-        color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-        color.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-        color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-        color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        color.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-        color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        SDL_GPUGraphicsPipelineCreateInfo info{};
-        info.vertex_shader = spriteVertex;
-        info.fragment_shader = spriteFragment;
-        info.vertex_input_state.vertex_buffer_descriptions = &buffer;
-        info.vertex_input_state.num_vertex_buffers = 1;
-        info.vertex_input_state.vertex_attributes = attributes;
-        info.vertex_input_state.num_vertex_attributes = 3;
-        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        info.target_info.color_target_descriptions = &color;
-        info.target_info.num_color_targets = 1;
-        info.multisample_state.sample_count = sampleCount(samples);
-        info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        info.target_info.has_depth_stencil_target = true;
-        out.sprite = SDL_CreateGPUGraphicsPipeline(device_, &info);
-        SDL_ReleaseGPUShader(device_, spriteVertex);
-        SDL_ReleaseGPUShader(device_, spriteFragment);
-        if (out.sprite == nullptr) {
-            throw sdlError("sprite pipeline");
-        }
+    const Shader spriteVertex = loadShader(device_, shaders, "ui.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader spriteFragment = loadShader(device_, shaders, "ui.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    SDL_GPUVertexBufferDescription buffer{};
+    buffer.slot = 0;
+    buffer.pitch = kSpriteFloats * sizeof(float);
+    buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    SDL_GPUVertexAttribute attributes[3]{};
+    attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0};
+    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 2 * sizeof(float)};
+    attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 4 * sizeof(float)};
+    SDL_GPUColorTargetDescription color{};
+    color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+    color.blend_state = blendBy(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(spriteVertex, spriteFragment, &buffer, 1, attributes, 3, &color, sampleCount(samples));
+    info.depth_stencil_state.enable_depth_test = false;
+    info.depth_stencil_state.enable_depth_write = false;
+    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_INVALID;
+    out.sprite = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    if (out.sprite == nullptr) {
+        throw sdlError("sprite pipeline");
+    }
 }
 
 // The samplers of scene textures: repeating, and clamped at the edges.
@@ -383,12 +384,12 @@ void SdlGpuRenderer::makeSamplers() {
     sampler.max_lod = 1000;
     sampler.enable_anisotropy = true;
     sampler.max_anisotropy = 8;
-    sampler_ = SDL_CreateGPUSampler(device_, &sampler);
+    sampler_ = made(SDL_CreateGPUSampler(device_, &sampler), "GPU sampler");
     // The same, clamped at the edges (materials whose textures don't repeat).
     sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    clampedSampler_ = SDL_CreateGPUSampler(device_, &sampler);
+    clampedSampler_ = made(SDL_CreateGPUSampler(device_, &sampler), "GPU sampler");
     // Sprites, drawn whole.
     SDL_GPUSamplerCreateInfo clamped{};
     clamped.min_filter = SDL_GPU_FILTER_LINEAR;
@@ -397,11 +398,11 @@ void SdlGpuRenderer::makeSamplers() {
     clamped.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     clamped.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     clamped.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-    spriteSampler_ = SDL_CreateGPUSampler(device_, &clamped);
+    spriteSampler_ = made(SDL_CreateGPUSampler(device_, &clamped), "GPU sampler");
     // Road textures, the same with mip levels.
     clamped.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
     clamped.max_lod = 1000;
-    clampedMips_ = SDL_CreateGPUSampler(device_, &clamped);
+    clampedMips_ = made(SDL_CreateGPUSampler(device_, &clamped), "GPU sampler");
     // Imposter walls and slices.
     SDL_GPUSamplerCreateInfo point{};
     point.min_filter = SDL_GPU_FILTER_NEAREST;
@@ -410,266 +411,150 @@ void SdlGpuRenderer::makeSamplers() {
     point.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
     point.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
     point.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-    pointSampler_ = SDL_CreateGPUSampler(device_, &point);
+    pointSampler_ = made(SDL_CreateGPUSampler(device_, &point), "GPU sampler");
 }
 
 // Neighborhood terrain: opaque, both sides (as the game draws it).
 void SdlGpuRenderer::makeTerrainPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
-        SDL_GPUShader* terrainVertex = loadShader(device_, shaders, "terrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-        SDL_GPUShader* terrainFragment = loadShader(device_, shaders, "terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 5);
-        SDL_GPUVertexBufferDescription buffer{};
-        buffer.slot = 0;
-        buffer.pitch = 8 * sizeof(float);
-        buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attributes[3]{};
-        attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
-        attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 3 * sizeof(float)};
-        attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 6 * sizeof(float)};
-        SDL_GPUColorTargetDescription color{};
-        color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-        SDL_GPUGraphicsPipelineCreateInfo info{};
-        info.vertex_shader = terrainVertex;
-        info.fragment_shader = terrainFragment;
-        info.vertex_input_state.vertex_buffer_descriptions = &buffer;
-        info.vertex_input_state.num_vertex_buffers = 1;
-        info.vertex_input_state.vertex_attributes = attributes;
-        info.vertex_input_state.num_vertex_attributes = 3;
-        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        info.depth_stencil_state.enable_depth_test = true;
-        info.depth_stencil_state.enable_depth_write = true;
-        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-        info.target_info.color_target_descriptions = &color;
-        info.target_info.num_color_targets = 1;
-        info.multisample_state.sample_count = sampleCount(samples);
-        info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        info.target_info.has_depth_stencil_target = true;
-        out.terrain = SDL_CreateGPUGraphicsPipeline(device_, &info);
-        SDL_ReleaseGPUShader(device_, terrainVertex);
-        SDL_ReleaseGPUShader(device_, terrainFragment);
-        if (out.terrain == nullptr) {
-            throw sdlError("terrain pipeline");
-        }
+    const Shader terrainVertex = loadShader(device_, shaders, "terrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader terrainFragment = loadShader(device_, shaders, "terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 5);
+    SDL_GPUVertexBufferDescription buffer{};
+    buffer.slot = 0;
+    buffer.pitch = 8 * sizeof(float);
+    buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    SDL_GPUVertexAttribute attributes[3]{};
+    attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
+    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 3 * sizeof(float)};
+    attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 6 * sizeof(float)};
+    SDL_GPUColorTargetDescription color{};
+    color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(terrainVertex, terrainFragment, &buffer, 1, attributes, 3, &color, sampleCount(samples));
+    out.terrain = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    if (out.terrain == nullptr) {
+        throw sdlError("terrain pipeline");
+    }
 }
 
 // Neighborhood roads: blended over the terrain they lie on.
 void SdlGpuRenderer::makeRoadPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
-        SDL_GPUShader* roadVertex = loadShader(device_, shaders, "road.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-        SDL_GPUShader* roadFragment = loadShader(device_, shaders, "road.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
-        SDL_GPUVertexBufferDescription buffer{};
-        buffer.slot = 0;
-        buffer.pitch = 6 * sizeof(float);
-        buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attributes[3]{};
-        attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
-        attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 3 * sizeof(float)};
-        attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 5 * sizeof(float)};
-        SDL_GPUColorTargetDescription color{};
-        color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-        color.blend_state.enable_blend = true;
-        color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-        color.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-        color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-        color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        color.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-        color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        SDL_GPUGraphicsPipelineCreateInfo info{};
-        info.vertex_shader = roadVertex;
-        info.fragment_shader = roadFragment;
-        info.vertex_input_state.vertex_buffer_descriptions = &buffer;
-        info.vertex_input_state.num_vertex_buffers = 1;
-        info.vertex_input_state.vertex_attributes = attributes;
-        info.vertex_input_state.num_vertex_attributes = 3;
-        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        info.depth_stencil_state.enable_depth_test = true;
-        info.depth_stencil_state.enable_depth_write = true;
-        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-        info.target_info.color_target_descriptions = &color;
-        info.target_info.num_color_targets = 1;
-        info.multisample_state.sample_count = sampleCount(samples);
-        info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        info.target_info.has_depth_stencil_target = true;
-        out.road = SDL_CreateGPUGraphicsPipeline(device_, &info);
-        SDL_ReleaseGPUShader(device_, roadVertex);
-        SDL_ReleaseGPUShader(device_, roadFragment);
-        if (out.road == nullptr) {
-            throw sdlError("road pipeline");
-        }
+    const Shader roadVertex = loadShader(device_, shaders, "road.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader roadFragment = loadShader(device_, shaders, "road.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
+    SDL_GPUVertexBufferDescription buffer{};
+    buffer.slot = 0;
+    buffer.pitch = 6 * sizeof(float);
+    buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    SDL_GPUVertexAttribute attributes[3]{};
+    attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
+    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 3 * sizeof(float)};
+    attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 5 * sizeof(float)};
+    SDL_GPUColorTargetDescription color{};
+    color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+    color.blend_state = blendBy(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(roadVertex, roadFragment, &buffer, 1, attributes, 3, &color, sampleCount(samples));
+    out.road = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    if (out.road == nullptr) {
+        throw sdlError("road pipeline");
+    }
 }
 
 // Neighborhood lot imposters: one vertex layout, four ways of blending.
 void SdlGpuRenderer::makeImposterPipelines(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
-        SDL_GPUShader* imposterVertex = loadShader(device_, shaders, "imposter.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-        SDL_GPUShader* imposterFragment = loadShader(device_, shaders, "imposter.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
-        SDL_GPUVertexBufferDescription buffer{};
-        buffer.slot = 0;
-        buffer.pitch = 7 * sizeof(float);
-        buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attributes[3]{};
-        attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
-        attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 3 * sizeof(float)};
-        attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 5 * sizeof(float)};
-        auto make = [&](bool blend, SDL_GPUBlendFactor source, bool depthWrite, bool cull) {
-            SDL_GPUColorTargetDescription color{};
-            color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-            color.blend_state.enable_blend = blend;
-            color.blend_state.src_color_blendfactor = source;
-            color.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-            color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            color.blend_state.src_alpha_blendfactor = source;
-            color.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-            color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-            SDL_GPUGraphicsPipelineCreateInfo info{};
-            info.vertex_shader = imposterVertex;
-            info.fragment_shader = imposterFragment;
-            info.vertex_input_state.vertex_buffer_descriptions = &buffer;
-            info.vertex_input_state.num_vertex_buffers = 1;
-            info.vertex_input_state.vertex_attributes = attributes;
-            info.vertex_input_state.num_vertex_attributes = 3;
-            info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-            info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-            info.rasterizer_state.cull_mode = cull ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
-            info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-            info.depth_stencil_state.enable_depth_test = true;
-            info.depth_stencil_state.enable_depth_write = depthWrite;
-            info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-            info.target_info.color_target_descriptions = &color;
-            info.target_info.num_color_targets = 1;
-            info.multisample_state.sample_count = sampleCount(samples);
-            info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-            info.target_info.has_depth_stencil_target = true;
-            SDL_GPUGraphicsPipeline* p = SDL_CreateGPUGraphicsPipeline(device_, &info);
-            if (p == nullptr) {
-                throw sdlError("imposter pipeline");
-            }
-            return p;
-        };
-        // Terrain: its light map multiplies what is under it, then its texture (alpha premultiplied)
-        // goes over. Neither writes depth. Walls and slices: premultiplied, writing depth. Roofs:
-        // opaque and two-sided. A fading imposter's walls and roofs blend by their alpha without
-        // writing depth, as the game's imposter scripts draw them with a shape colour.
-        out.imposterLight = make(true, SDL_GPU_BLENDFACTOR_DST_COLOR, false, true);
-        out.imposterTerrain = make(true, SDL_GPU_BLENDFACTOR_ONE, false, true);
-        out.imposterWall = make(true, SDL_GPU_BLENDFACTOR_ONE, true, true);
-        out.imposterRoof = make(false, SDL_GPU_BLENDFACTOR_ONE, true, false);
-        out.imposterFadedWall = make(true, SDL_GPU_BLENDFACTOR_SRC_ALPHA, false, true);
-        out.imposterFadedRoof = make(true, SDL_GPU_BLENDFACTOR_SRC_ALPHA, false, false);
-        SDL_ReleaseGPUShader(device_, imposterVertex);
-        SDL_ReleaseGPUShader(device_, imposterFragment);
+    const Shader imposterVertex = loadShader(device_, shaders, "imposter.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader imposterFragment = loadShader(device_, shaders, "imposter.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    SDL_GPUVertexBufferDescription buffer{};
+    buffer.slot = 0;
+    buffer.pitch = 7 * sizeof(float);
+    buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    SDL_GPUVertexAttribute attributes[3]{};
+    attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
+    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 3 * sizeof(float)};
+    attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 5 * sizeof(float)};
+    auto make = [&](bool blend, SDL_GPUBlendFactor source, bool depthWrite, bool cull) {
+        SDL_GPUColorTargetDescription color{};
+        color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+        color.blend_state = blendBy(source, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, source, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+        color.blend_state.enable_blend = blend;
+        SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(imposterVertex, imposterFragment, &buffer, 1, attributes, 3, &color, sampleCount(samples));
+        info.rasterizer_state.cull_mode = cull ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
+        info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        info.depth_stencil_state.enable_depth_write = depthWrite;
+        SDL_GPUGraphicsPipeline* p = SDL_CreateGPUGraphicsPipeline(device_, &info);
+        if (p == nullptr) {
+            throw sdlError("imposter pipeline");
+        }
+        return p;
+    };
+    // Terrain: its light map multiplies what is under it, then its texture (alpha premultiplied)
+    // goes over. Neither writes depth. Walls and slices: premultiplied, writing depth. Roofs:
+    // opaque and two-sided. A fading imposter's walls and roofs blend by their alpha without
+    // writing depth, as the game's imposter scripts draw them with a shape colour.
+    out.imposterLight = make(true, SDL_GPU_BLENDFACTOR_DST_COLOR, false, true);
+    out.imposterTerrain = make(true, SDL_GPU_BLENDFACTOR_ONE, false, true);
+    out.imposterWall = make(true, SDL_GPU_BLENDFACTOR_ONE, true, true);
+    out.imposterRoof = make(false, SDL_GPU_BLENDFACTOR_ONE, true, false);
+    out.imposterFadedWall = make(true, SDL_GPU_BLENDFACTOR_SRC_ALPHA, false, true);
+    out.imposterFadedRoof = make(true, SDL_GPU_BLENDFACTOR_SRC_ALPHA, false, false);
 }
 
 // The sky seen in the neighborhood water: behind everything, no depth.
 void SdlGpuRenderer::makeSkyPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
-        SDL_GPUShader* skyVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-        SDL_GPUShader* skyFragment = loadShader(device_, shaders, "sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
-        SDL_GPUColorTargetDescription color{};
-        color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-        SDL_GPUGraphicsPipelineCreateInfo info{};
-        info.vertex_shader = skyVertex;
-        info.fragment_shader = skyFragment;
-        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        info.target_info.color_target_descriptions = &color;
-        info.target_info.num_color_targets = 1;
-        info.multisample_state.sample_count = sampleCount(samples);
-        info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        info.target_info.has_depth_stencil_target = true;
-        out.sky = SDL_CreateGPUGraphicsPipeline(device_, &info);
-        SDL_ReleaseGPUShader(device_, skyVertex);
-        SDL_ReleaseGPUShader(device_, skyFragment);
-        if (out.sky == nullptr) {
-            throw sdlError("sky pipeline");
-        }
+    const Shader skyVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    const Shader skyFragment = loadShader(device_, shaders, "sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    SDL_GPUColorTargetDescription color{};
+    color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(skyVertex, skyFragment, nullptr, 0, nullptr, 0, &color, sampleCount(samples));
+    info.depth_stencil_state.enable_depth_test = false;
+    info.depth_stencil_state.enable_depth_write = false;
+    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_INVALID;
+    out.sky = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    if (out.sky == nullptr) {
+        throw sdlError("sky pipeline");
+    }
 }
 
 // The neighborhood water sheet: blended over what is below, testing depth without writing it.
 void SdlGpuRenderer::makeWaterPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
-        SDL_GPUShader* waterVertex = loadShader(device_, shaders, "water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-        SDL_GPUShader* waterFragment = loadShader(device_, shaders, "water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
-        SDL_GPUVertexBufferDescription buffer{};
-        buffer.slot = 0;
-        buffer.pitch = 5 * sizeof(float);
-        buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attributes[2]{};
-        attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
-        attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 3 * sizeof(float)};
-        SDL_GPUColorTargetDescription color{};
-        color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-        color.blend_state.enable_blend = true;
-        color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-        color.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-        color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-        color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        color.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-        color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        SDL_GPUGraphicsPipelineCreateInfo info{};
-        info.vertex_shader = waterVertex;
-        info.fragment_shader = waterFragment;
-        info.vertex_input_state.vertex_buffer_descriptions = &buffer;
-        info.vertex_input_state.num_vertex_buffers = 1;
-        info.vertex_input_state.vertex_attributes = attributes;
-        info.vertex_input_state.num_vertex_attributes = 2;
-        info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        info.depth_stencil_state.enable_depth_test = true;
-        info.depth_stencil_state.enable_depth_write = false;
-        info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-        info.target_info.color_target_descriptions = &color;
-        info.target_info.num_color_targets = 1;
-        info.multisample_state.sample_count = sampleCount(samples);
-        info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        info.target_info.has_depth_stencil_target = true;
-        out.water = SDL_CreateGPUGraphicsPipeline(device_, &info);
-        SDL_ReleaseGPUShader(device_, waterVertex);
-        SDL_ReleaseGPUShader(device_, waterFragment);
-        if (out.water == nullptr) {
-            throw sdlError("water pipeline");
-        }
+    const Shader waterVertex = loadShader(device_, shaders, "water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader waterFragment = loadShader(device_, shaders, "water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
+    SDL_GPUVertexBufferDescription buffer{};
+    buffer.slot = 0;
+    buffer.pitch = 5 * sizeof(float);
+    buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    SDL_GPUVertexAttribute attributes[2]{};
+    attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
+    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 3 * sizeof(float)};
+    SDL_GPUColorTargetDescription color{};
+    color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+    color.blend_state = blendBy(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(waterVertex, waterFragment, &buffer, 1, attributes, 2, &color, sampleCount(samples));
+    info.depth_stencil_state.enable_depth_write = false;
+    out.water = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    if (out.water == nullptr) {
+        throw sdlError("water pipeline");
+    }
 }
 
 // The water in a lot's ponds: the scene's positions, normals, texture coordinates and alphas,
 // blended (premultiplied) over what is below and writing depth, as the game's first water pass does.
-void SdlGpuRenderer::makePondPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
-    SDL_GPUShader* vertex = loadShader(device_, shaders, "pond.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    SDL_GPUShader* fragment = loadShader(device_, shaders, "pond.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+void SdlGpuRenderer::makePondPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool gameAlpha) {
+    const Shader vertex = loadShader(device_, shaders, "pond.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader fragment = loadShader(device_, shaders, "pond.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUColorTargetDescription color{};
     color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
     color.blend_state.enable_blend = true;
-    color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    // With `gameAlpha` each of the game's two passes is drawn by itself, blended by its alpha.
+    const SDL_GPUBlendFactor source = gameAlpha ? SDL_GPU_BLENDFACTOR_SRC_ALPHA : SDL_GPU_BLENDFACTOR_ONE;
+    color.blend_state.src_color_blendfactor = source;
     color.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-    color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    color.blend_state.src_alpha_blendfactor = source;
     color.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = vertex;
-    info.fragment_shader = fragment;
-    info.vertex_input_state.vertex_buffer_descriptions = buffers;
-    info.vertex_input_state.num_vertex_buffers = 1;
-    info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 4;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    info.depth_stencil_state.enable_depth_test = true;
-    info.depth_stencil_state.enable_depth_write = true;
-    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-    info.target_info.color_target_descriptions = &color;
-    info.target_info.num_color_targets = 1;
-    info.multisample_state.sample_count = sampleCount(samples);
-    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    info.target_info.has_depth_stencil_target = true;
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(vertex, fragment, buffers, 1, attributes, 4, &color, sampleCount(samples));
     out.pond = SDL_CreateGPUGraphicsPipeline(device_, &info);
-    SDL_ReleaseGPUShader(device_, vertex);
-    SDL_ReleaseGPUShader(device_, fragment);
     if (out.pond == nullptr) {
         throw sdlError("pond pipeline");
     }
@@ -678,42 +563,19 @@ void SdlGpuRenderer::makePondPipeline(const std::filesystem::path& shaders, Pass
 // A pool's water surface: the scene's positions and normals, blended over what is below, testing
 // depth without writing it, as the game's pool water material does.
 void SdlGpuRenderer::makePoolPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool gameAlpha) {
-    SDL_GPUShader* vertex = loadShader(device_, shaders, "pool.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    SDL_GPUShader* fragment = loadShader(device_, shaders, "pool.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
+    const Shader vertex = loadShader(device_, shaders, "pool.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader fragment = loadShader(device_, shaders, "pool.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
     SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUColorTargetDescription color{};
     color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-    color.blend_state.enable_blend = true;
-    color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-    color.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-    color.blend_state.src_alpha_blendfactor = gameAlpha ? SDL_GPU_BLENDFACTOR_SRC_ALPHA : SDL_GPU_BLENDFACTOR_ONE;
-    color.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = vertex;
-    info.fragment_shader = fragment;
-    info.vertex_input_state.vertex_buffer_descriptions = buffers;
-    info.vertex_input_state.num_vertex_buffers = 1;
-    info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 2;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    color.blend_state = blendBy(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, gameAlpha ? SDL_GPU_BLENDFACTOR_SRC_ALPHA : SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(vertex, fragment, buffers, 1, attributes, 2, &color, sampleCount(samples));
     info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-    info.depth_stencil_state.enable_depth_test = true;
     info.depth_stencil_state.enable_depth_write = false;
-    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-    info.target_info.color_target_descriptions = &color;
-    info.target_info.num_color_targets = 1;
-    info.multisample_state.sample_count = sampleCount(samples);
-    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    info.target_info.has_depth_stencil_target = true;
     out.pool = SDL_CreateGPUGraphicsPipeline(device_, &info);
-    SDL_ReleaseGPUShader(device_, vertex);
-    SDL_ReleaseGPUShader(device_, fragment);
     if (out.pool == nullptr) {
         throw sdlError("pool pipeline");
     }
@@ -722,35 +584,17 @@ void SdlGpuRenderer::makePoolPipeline(const std::filesystem::path& shaders, Pass
 // A mirror's glass: the scene's positions, opaque, testing and writing depth as the scene's opaque
 // surfaces do.
 void SdlGpuRenderer::makeMirrorPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
-    SDL_GPUShader* vertex = loadShader(device_, shaders, "mirror.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    SDL_GPUShader* fragment = loadShader(device_, shaders, "mirror.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
+    const Shader vertex = loadShader(device_, shaders, "mirror.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader fragment = loadShader(device_, shaders, "mirror.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
     SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUColorTargetDescription color{};
     color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = vertex;
-    info.fragment_shader = fragment;
-    info.vertex_input_state.vertex_buffer_descriptions = buffers;
-    info.vertex_input_state.num_vertex_buffers = 1;
-    info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 1;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(vertex, fragment, buffers, 1, attributes, 1, &color, sampleCount(samples));
     info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-    info.depth_stencil_state.enable_depth_test = true;
-    info.depth_stencil_state.enable_depth_write = true;
-    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-    info.target_info.color_target_descriptions = &color;
-    info.target_info.num_color_targets = 1;
-    info.multisample_state.sample_count = sampleCount(samples);
-    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    info.target_info.has_depth_stencil_target = true;
     out.mirror = SDL_CreateGPUGraphicsPipeline(device_, &info);
-    SDL_ReleaseGPUShader(device_, vertex);
-    SDL_ReleaseGPUShader(device_, fragment);
     if (out.mirror == nullptr) {
         throw sdlError("mirror pipeline");
     }
@@ -759,42 +603,19 @@ void SdlGpuRenderer::makeMirrorPipeline(const std::filesystem::path& shaders, Pa
 // A beach lot's sea: the scene's positions, normals, texture coordinates and alphas, blended over
 // what is below, testing depth without writing it, as the game's lotSkirtSea material does.
 void SdlGpuRenderer::makeSeaPipeline(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
-    SDL_GPUShader* vertex = loadShader(device_, shaders, "sea.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    SDL_GPUShader* fragment = loadShader(device_, shaders, "sea.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
+    const Shader vertex = loadShader(device_, shaders, "sea.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader fragment = loadShader(device_, shaders, "sea.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
     SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
     SDL_GPUColorTargetDescription color{};
     color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-    color.blend_state.enable_blend = true;
-    color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-    color.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-    color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    color.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = vertex;
-    info.fragment_shader = fragment;
-    info.vertex_input_state.vertex_buffer_descriptions = buffers;
-    info.vertex_input_state.num_vertex_buffers = 1;
-    info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 4;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    color.blend_state = blendBy(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(vertex, fragment, buffers, 1, attributes, 4, &color, sampleCount(samples));
     info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-    info.depth_stencil_state.enable_depth_test = true;
     info.depth_stencil_state.enable_depth_write = false;
-    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-    info.target_info.color_target_descriptions = &color;
-    info.target_info.num_color_targets = 1;
-    info.multisample_state.sample_count = sampleCount(samples);
-    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    info.target_info.has_depth_stencil_target = true;
     out.sea = SDL_CreateGPUGraphicsPipeline(device_, &info);
-    SDL_ReleaseGPUShader(device_, vertex);
-    SDL_ReleaseGPUShader(device_, fragment);
     if (out.sea == nullptr) {
         throw sdlError("sea pipeline");
     }
@@ -803,17 +624,17 @@ void SdlGpuRenderer::makeSeaPipeline(const std::filesystem::path& shaders, PassP
 // Ambient occlusion: its depth pass, then how open each pixel is and its blur, over the whole target.
 void SdlGpuRenderer::makeOcclusionPipelines() {
     const std::filesystem::path& shaders = shaderFolder_;
-    SDL_GPUShader* vertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    SDL_GPUShader* skinnedVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
-    SDL_GPUShader* depthFragment = loadShader(device_, shaders, "ao_depth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
-    SDL_GPUShader* solidFragment = loadShader(device_, shaders, "ao_solid.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-    SDL_GPUShader* screenVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-    SDL_GPUShader* occlusionFragment = loadShader(device_, shaders, "ao.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
-    SDL_GPUShader* blurFragment = loadShader(device_, shaders, "ao_blur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
-    SDL_GPUShader* upsampleFragment = loadShader(device_, shaders, "ao_upsample.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0);
-    SDL_GPUShader* halfDepthFragment = loadShader(device_, shaders, "ao_halfdepth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
-    SDL_GPUShader* bounceFragment = loadShader(device_, shaders, "bounce.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1, 3);
-    SDL_GPUShader* bounceUpFragment = loadShader(device_, shaders, "bounce_up.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0);
+    const Shader vertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader skinnedVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
+    const Shader depthFragment = loadShader(device_, shaders, "ao_depth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
+    const Shader solidFragment = loadShader(device_, shaders, "ao_solid.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+    const Shader screenVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    const Shader occlusionFragment = loadShader(device_, shaders, "ao.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
+    const Shader blurFragment = loadShader(device_, shaders, "ao_blur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
+    const Shader upsampleFragment = loadShader(device_, shaders, "ao_upsample.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0);
+    const Shader halfDepthFragment = loadShader(device_, shaders, "ao_halfdepth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
+    const Shader bounceFragment = loadShader(device_, shaders, "bounce.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1, 3);
+    const Shader bounceUpFragment = loadShader(device_, shaders, "bounce_up.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0);
 
     SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
@@ -822,24 +643,9 @@ void SdlGpuRenderer::makeOcclusionPipelines() {
     normals.format = kOcclusionNormalFormat;
     for (int skinned = 0; skinned < 2; ++skinned) {
         for (int twoSided = 0; twoSided < 2; ++twoSided) {
-            SDL_GPUGraphicsPipelineCreateInfo info{};
-            info.vertex_shader = skinned ? skinnedVertex : vertex;
-            info.fragment_shader = depthFragment;
-            info.target_info.color_target_descriptions = &normals;
-            info.target_info.num_color_targets = 1;
-            info.vertex_input_state.vertex_buffer_descriptions = buffers;
-            info.vertex_input_state.num_vertex_buffers = skinned ? 3 : 2;
-            info.vertex_input_state.vertex_attributes = attributes;
-            info.vertex_input_state.num_vertex_attributes = skinned ? 11 : 7;
-            info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-            info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(skinned ? skinnedVertex : vertex, depthFragment, buffers, skinned ? 3 : 2, attributes, skinned ? 11 : 7, &normals, SDL_GPU_SAMPLECOUNT_1);
             info.rasterizer_state.cull_mode = twoSided ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK;
             info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-            info.depth_stencil_state.enable_depth_test = true;
-            info.depth_stencil_state.enable_depth_write = true;
-            info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-            info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-            info.target_info.has_depth_stencil_target = true;
             occlusion_.depthPipelines[skinned][twoSided] = SDL_CreateGPUGraphicsPipeline(device_, &info);
             info.fragment_shader = solidFragment;
             occlusion_.solidPipelines[skinned][twoSided] = SDL_CreateGPUGraphicsPipeline(device_, &info);
@@ -847,14 +653,12 @@ void SdlGpuRenderer::makeOcclusionPipelines() {
     }
     SDL_GPUColorTargetDescription color{};
     color.format = kOcclusionFormat;
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = screenVertex;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    info.target_info.color_target_descriptions = &color;
-    info.target_info.num_color_targets = 1;
-    info.fragment_shader = occlusionFragment;
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(screenVertex, occlusionFragment, nullptr, 0, nullptr, 0, &color, SDL_GPU_SAMPLECOUNT_1);
+    info.depth_stencil_state.enable_depth_test = false;
+    info.depth_stencil_state.enable_depth_write = false;
+    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_INVALID;
+    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+    info.target_info.has_depth_stencil_target = false;
     occlusion_.occlusionPipeline = SDL_CreateGPUGraphicsPipeline(device_, &info);
     info.fragment_shader = blurFragment;
     occlusion_.blurPipeline = SDL_CreateGPUGraphicsPipeline(device_, &info);
@@ -868,10 +672,6 @@ void SdlGpuRenderer::makeOcclusionPipelines() {
     occlusion_.bouncePipeline = SDL_CreateGPUGraphicsPipeline(device_, &info);
     info.fragment_shader = bounceUpFragment;
     occlusion_.bounceUpPipeline = SDL_CreateGPUGraphicsPipeline(device_, &info);
-    for (auto* s : {vertex, skinnedVertex, depthFragment, solidFragment, screenVertex, occlusionFragment, blurFragment, upsampleFragment, halfDepthFragment, bounceFragment,
-                    bounceUpFragment}) {
-        SDL_ReleaseGPUShader(device_, s);
-    }
     bool all = occlusion_.occlusionPipeline != nullptr && occlusion_.blurPipeline != nullptr && occlusion_.upsamplePipeline != nullptr &&
                occlusion_.halfDepthPipeline != nullptr && occlusion_.bouncePipeline != nullptr && occlusion_.bounceUpPipeline != nullptr;
     for (auto* rows : {occlusion_.depthPipelines, occlusion_.solidPipelines}) {
@@ -888,23 +688,21 @@ void SdlGpuRenderer::makeOcclusionPipelines() {
 // depth along the sun wins.
 void SdlGpuRenderer::makeCausticsPipelines(const std::filesystem::path& shaders) {
     constexpr SDL_GPUTextureFormat kTile = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, kDepth = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-    SDL_GPUShader* tileVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-    SDL_GPUShader* tileFragment = loadShader(device_, shaders, "caustics.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    const Shader tileVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    const Shader tileFragment = loadShader(device_, shaders, "caustics.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
     SDL_GPUColorTargetDescription tile{};
     tile.format = kTile;
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = tileVertex;
-    info.fragment_shader = tileFragment;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    info.target_info.color_target_descriptions = &tile;
-    info.target_info.num_color_targets = 1;
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(tileVertex, tileFragment, nullptr, 0, nullptr, 0, &tile, SDL_GPU_SAMPLECOUNT_1);
+    info.depth_stencil_state.enable_depth_test = false;
+    info.depth_stencil_state.enable_depth_write = false;
+    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_INVALID;
+    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+    info.target_info.has_depth_stencil_target = false;
     causticsPipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &info);
 
-    SDL_GPUShader* vertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    SDL_GPUShader* skinnedVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
-    SDL_GPUShader* depthFragment = loadShader(device_, shaders, "pool_shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+    const Shader vertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader skinnedVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
+    const Shader depthFragment = loadShader(device_, shaders, "pool_shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
     SDL_GPUColorTargetDescription depth{};
     depth.format = kDepth;
     SDL_GPUVertexBufferDescription buffers[3]{};
@@ -930,9 +728,6 @@ void SdlGpuRenderer::makeCausticsPipelines(const std::filesystem::path& shaders)
         info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
         info.target_info.has_depth_stencil_target = true;
         (skinned ? poolShadowSkinnedPipeline_ : poolShadowPipeline_) = SDL_CreateGPUGraphicsPipeline(device_, &info);
-    }
-    for (auto* s : {tileVertex, tileFragment, vertex, skinnedVertex, depthFragment}) {
-        SDL_ReleaseGPUShader(device_, s);
     }
     if (causticsPipeline_ == nullptr || poolShadowPipeline_ == nullptr || poolShadowSkinnedPipeline_ == nullptr) {
         throw sdlError("caustics pipeline");
@@ -960,27 +755,21 @@ void SdlGpuRenderer::makeCausticsPipelines(const std::filesystem::path& shaders)
 // into a second atlas. The atlases are made once.
 void SdlGpuRenderer::makeShadowPipelines(const std::filesystem::path& shaders) {
     constexpr SDL_GPUTextureFormat kFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    SDL_GPUShader* casterVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
-    SDL_GPUShader* casterFragment = loadShader(device_, shaders, "shadow_caster.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-    SDL_GPUShader* blurVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-    SDL_GPUShader* blurFragment = loadShader(device_, shaders, "shadow_blur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    const Shader casterVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
+    const Shader casterFragment = loadShader(device_, shaders, "shadow_caster.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+    const Shader blurVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    const Shader blurFragment = loadShader(device_, shaders, "shadow_blur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
     SDL_GPUColorTargetDescription color{};
     color.format = kFormat;
     SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = casterVertex;
-    info.fragment_shader = casterFragment;
-    info.vertex_input_state.vertex_buffer_descriptions = buffers;
-    info.vertex_input_state.num_vertex_buffers = 3;
-    info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 11;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    info.target_info.color_target_descriptions = &color;
-    info.target_info.num_color_targets = 1;
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(casterVertex, casterFragment, buffers, 3, attributes, 11, &color, SDL_GPU_SAMPLECOUNT_1);
+    info.depth_stencil_state.enable_depth_test = false;
+    info.depth_stencil_state.enable_depth_write = false;
+    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_INVALID;
+    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+    info.target_info.has_depth_stencil_target = false;
     shadowCasterPipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &info);
     info = {};
     info.vertex_shader = blurVertex;
@@ -991,9 +780,6 @@ void SdlGpuRenderer::makeShadowPipelines(const std::filesystem::path& shaders) {
     info.target_info.color_target_descriptions = &color;
     info.target_info.num_color_targets = 1;
     shadowBlurPipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &info);
-    for (auto* s : {casterVertex, casterFragment, blurVertex, blurFragment}) {
-        SDL_ReleaseGPUShader(device_, s);
-    }
     if (shadowCasterPipeline_ == nullptr || shadowBlurPipeline_ == nullptr) {
         throw sdlError("shadow pipeline");
     }
@@ -1029,27 +815,21 @@ void SdlGpuRenderer::makeShadowPipelines(const std::filesystem::path& shaders) {
 // blurred into the atlas, and the list and grid the scene's fragment shader reads.
 void SdlGpuRenderer::makeObjectShadowPipelines(const std::filesystem::path& shaders) {
     constexpr SDL_GPUTextureFormat kFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    SDL_GPUShader* casterVertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    SDL_GPUShader* casterFragment = loadShader(device_, shaders, "shadow_caster.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-    SDL_GPUShader* blurVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-    SDL_GPUShader* blurFragment = loadShader(device_, shaders, "object_blur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+    const Shader casterVertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
+    const Shader casterFragment = loadShader(device_, shaders, "shadow_caster.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
+    const Shader blurVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    const Shader blurFragment = loadShader(device_, shaders, "object_blur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
     SDL_GPUColorTargetDescription color{};
     color.format = kFormat;
     SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
     sceneVertexLayout(buffers, attributes);
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = casterVertex;
-    info.fragment_shader = casterFragment;
-    info.vertex_input_state.vertex_buffer_descriptions = buffers;
-    info.vertex_input_state.num_vertex_buffers = 2;
-    info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 7;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    info.target_info.color_target_descriptions = &color;
-    info.target_info.num_color_targets = 1;
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(casterVertex, casterFragment, buffers, 2, attributes, 7, &color, SDL_GPU_SAMPLECOUNT_1);
+    info.depth_stencil_state.enable_depth_test = false;
+    info.depth_stencil_state.enable_depth_write = false;
+    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_INVALID;
+    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+    info.target_info.has_depth_stencil_target = false;
     objectCasterPipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &info);
     info = {};
     info.vertex_shader = blurVertex;
@@ -1060,9 +840,6 @@ void SdlGpuRenderer::makeObjectShadowPipelines(const std::filesystem::path& shad
     info.target_info.color_target_descriptions = &color;
     info.target_info.num_color_targets = 1;
     objectBlurPipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &info);
-    for (auto* s : {casterVertex, casterFragment, blurVertex, blurFragment}) {
-        SDL_ReleaseGPUShader(device_, s);
-    }
     if (objectCasterPipeline_ == nullptr || objectBlurPipeline_ == nullptr) {
         throw sdlError("object shadow pipeline");
     }

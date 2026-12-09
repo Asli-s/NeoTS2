@@ -257,6 +257,11 @@ void setLotHeights(Scene& scene, const content::Lot& lot) {
         return lotscene::floatingHeight(water.get(), placement, storey == 1, x, y, floor).value_or(floor);
     };
     scene.groundLevel = groundLevel;
+    scene.stageQuarter = nullptr;
+    if (const auto regions = lot.grids.find(content::kPlatformRegionGridInstance); regions != lot.grids.end()) {
+        const auto grid = std::make_shared<const array3d::Array3D>(regions->second);
+        scene.stageQuarter = [grid](int level, int x, int y, std::size_t quarter) { return onStage(*grid, level, x, y, quarter); };
+    }
     scene.boundsTopLevel = content::topGridLevel(lot);
     if (const auto floors = lot.grids.find(content::kFloorGridInstance); floors != lot.grids.end() && floors->second.elementSize == 8) {
         const auto grid = std::make_shared<const std::remove_cvref_t<decltype(floors->second)>>(floors->second);

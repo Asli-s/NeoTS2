@@ -61,11 +61,16 @@ struct GpuPrimitive {
     bool shadowGroup = false;  // one of the model's ground or wall shadow groups (see scene::objectshadow)
     int alphaSort = -1;  // see scene::Primitive::alphaSort
     int groupIndex = -1;  // see scene::Primitive::groupIndex
-    // The box around its vertices in model space. Skinned primitives move out of it, so they are
-    // never culled.
+    // The box around its vertices in model space. Skinned primitives move out of it (see skinBounded).
     std::array<float, 3> low{}, high{};
     bool hasBox = false;  // the box is finite
     bool cullable = false;
+    // For a skinned primitive: the box its vertices stay in with morph weights from 0 to 1, and the
+    // highest joint it reads. skinBounded means its joint weights are never negative and sum to at
+    // most 1, so each posed vertex lies within the box's copies under its joints and the model origin.
+    std::array<float, 3> morphLow{}, morphHigh{};
+    std::uint8_t mostJoint = 0;
+    bool skinBounded = false;
     // A mirror's glass (see scene::Material::mirror) that lies flat: its plane in model space as a
     // unit normal toward its front and an offset, a point p lying on it where dot(normal, p) + offset
     // is 0. A skinned glass, which moves out of its plane, is never one.
@@ -109,10 +114,10 @@ std::optional<std::array<float, 4>> flatPlane(const scene::Primitive& p);
 // fingers) bend most. Empty when the primitive has no normals. Soft skin light uses it.
 std::vector<float> vertexCurvature(const scene::Primitive& p);
 
-// Appends a mesh's primitives to `data`, the set of mesh buffers numbered `buffers`.
 // Writes vertex `i` of a primitive as the GPU takes it (kVertexFloats floats at `v`), as packMesh does
 // for a primitive that isn't a skinned Sim surface.
 void packVertex(const scene::Primitive& p, std::size_t i, float* v);
+// Appends a mesh's primitives to `data`, the set of mesh buffers numbered `buffers`.
 GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> materials, std::uint32_t buffers, MeshData& data);
 
 } // namespace ts2::render

@@ -92,6 +92,24 @@ Inputs around(const Inputs& in, int margin);
 // `sun` points toward the sun, normalized. Lots larger than 256 tiles a side give nothing.
 Grid build(const Inputs& in, const std::array<float, 3>& sun);
 
+// The same in two steps, for a shadow that other lots' buildings take part in (not in the original
+// game, whose shadow stops at the lot's edge): the heights alone, then the shadow swept over them.
+Grid heights(const Inputs& in, const std::array<float, 3>& sun);
+void sweep(Grid& grid, const std::array<float, 3>& sun);
+
+// Another lot's heights. `place` takes that lot's tiles to this lot's, as the rows of a 3 x 4 matrix.
+struct Caster {
+    std::shared_ptr<const Grid> grid;
+    std::array<float, 12> place{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+};
+// Lays each caster's heights and ground over the samples around the lot in `grid`, which was made
+// with `margin` tiles around the lot (see around). The lot's own samples are left as they are. Lots
+// stand a whole number of quarter turns from each other, so samples fall on samples.
+void addCasters(Grid& grid, int margin, const std::vector<Caster>& casters);
+
+// The middle of a grid made with `margin` tiles around a lot, with `keep` of them left on each side.
+Grid inner(const Grid& grid, int margin, int keep);
+
 // How much of the sun reaches a point under a shadow `depth` deep (the shadow's height above it):
 // all of it at or above the shadow, fading out over `zone` (hmSunLightTransitionZone) below it.
 float sunVisible(float depth, float zone);

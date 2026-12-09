@@ -217,7 +217,9 @@ private:
     void drawImposters(const FrameView& f);
     // A draw's state: how it blends, whether it tests and writes depth (and how), and what it writes.
     struct State {
-        int blend = 0;  // 0 none, 1 over, 2 add, 3 imposter light (multiply), 4 premultiplied over, 5 sum, 6 colour added
+        // 0 none, 1 over, 2 add, 3 imposter light (multiply), 4 premultiplied over, 5 sum, 6 colour added,
+        // 7 multiply, 8 added to what is there times its alpha
+        int blend = 0;
         bool cull = false;
         bool lines = false;   // the triangles' edges alone
         bool nearer = false;  // depth nudged nearer, to show over the surface under it
@@ -264,7 +266,6 @@ private:
     GLuint skyVertices_ = 0;  // the corners of the sky's triangle
     GLuint streamVertices_ = 0;  // a posed skinned primitive's vertices
     GLuint spriteVertices_ = 0;
-    std::size_t streamCapacity_ = 0, spriteCapacity_ = 0;  // bytes
 
     std::vector<Texture> spriteTextures_;
     std::vector<float> scratch_;  // what is sent to a streaming buffer

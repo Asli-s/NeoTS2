@@ -190,6 +190,7 @@ void SdlGpuRenderer::updateMeshVertices(const scene::Scene& scene, std::size_t m
     std::vector<Piece> pieces;
     std::vector<std::uint8_t> bytes;
     float vertex[kVertexFloats];
+    bool grown = false;
     for (auto& g : packed.primitives) {
         if (g.source >= source.primitives.size() || g.buffers >= gpu_->meshBuffers.size() || gpu_->meshBuffers[g.buffers].vertices == nullptr) {
             continue;
@@ -218,11 +219,16 @@ void SdlGpuRenderer::updateMeshVertices(const scene::Scene& scene, std::size_t m
                     replaceMeshes(scene, {mesh});
                     return;
                 }
-                // The culling box grows to take in the moved points.
+                // This part's and the whole mesh's culling boxes grow to the moved points.
                 for (std::size_t k = 0; k < 3; ++k) {
                     const float c = p.positions[(first + i) * 3 + k];
                     g.low[k] = std::min(g.low[k], c);
                     g.high[k] = std::max(g.high[k], c);
+                    if (c < packed.low[k] || c > packed.high[k]) {
+                        packed.low[k] = std::min(packed.low[k], c);
+                        packed.high[k] = std::max(packed.high[k], c);
+                        grown = true;
+                    }
                 }
             }
             pieces.push_back({buffers.vertices, (g.firstVertex + first) * kGpuVertexBytes, count * kGpuVertexBytes, static_cast<Uint32>(at)});
@@ -230,6 +236,10 @@ void SdlGpuRenderer::updateMeshVertices(const scene::Scene& scene, std::size_t m
                 pieces.push_back({buffers.extras, (g.firstExtra + first) * kGpuExtraBytes, count * kGpuExtraBytes, static_cast<Uint32>(extrasAt)});
             }
         }
+    }
+    if (grown) {
+        // The instance blocks hold the old box.
+        meshesChanged();
     }
     if (pieces.empty()) {
         return;
@@ -376,6 +386,7 @@ void SdlGpuRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<
     for (std::size_t k = 0; k < replaced.size(); ++k) {
         gpu_->meshes[replaced[k]] = std::move(packed[k]);
     }
+    meshesChanged();
     // Sets no mesh draws from are released. SDL frees them once the frames using them are done.
     std::vector<bool> used = std::move(usedElsewhere);
     used.resize(gpu_->meshBuffers.size(), false);
@@ -432,7 +443,7 @@ void hashBytes(std::span<const std::byte> bytes, std::uint64_t& a, std::uint64_t
 
 } // namespace
 
-IRenderer::Addition SdlGpuRenderer::prepareAddition(const scene::Scene& add, const std::vector<int>& shared) const {
+IRenderer::Addition SdlGpuRenderer::prepareAddition(const scene::Scene& add, const std::vector<int>& shared, bool removable) const {
     auto a = std::make_unique<GpuAddition>();
     a->device = device_;
     a->materials = add.materials.size();
@@ -472,7 +483,7 @@ IRenderer::Addition SdlGpuRenderer::prepareAddition(const scene::Scene& add, con
                     p.ownExtras = start.ownExtras;
                 }
                 reused = true;
-            } else {
+            } else if (!removable) {
                 key = k;
             }
         }
@@ -599,6 +610,109 @@ void SdlGpuRenderer::addPrepared(const scene::Scene& scene, Addition addition) {
         }
         a->withMips.clear();
     }
+}
+
+bool SdlGpuRenderer::releaseUploaded(const std::vector<std::size_t>& meshes, const std::vector<int>& images, const std::vector<int>& cubes) {
+    if (!gpu_) {
+        return false;
+    }
+    std::vector<std::uint32_t> sets;
+    for (const std::size_t m : meshes) {
+        if (m < gpu_->meshes.size()) {
+            for (const auto& p : gpu_->meshes[m].primitives) {
+                sets.push_back(p.buffers);
+            }
+            gpu_->meshes[m] = GpuMesh{};
+        }
+    }
+    meshesChanged();
+    // A set is freed once no mesh draws from it. SDL frees the buffers once the frames using them are done.
+    std::sort(sets.begin(), sets.end());
+    sets.erase(std::unique(sets.begin(), sets.end()), sets.end());
+    for (const auto& mesh : gpu_->meshes) {
+        for (const auto& p : mesh.primitives) {
+            if (const auto at = std::lower_bound(sets.begin(), sets.end(), p.buffers); at != sets.end() && *at == p.buffers) {
+                sets.erase(at);
+            }
+        }
+    }
+    for (const std::uint32_t set : sets) {
+        if (set < gpu_->meshBuffers.size()) {
+            for (auto** b : gpu_->meshBuffers[set].all()) {
+                if (*b) {
+                    SDL_ReleaseGPUBuffer(device_, *b);
+                    *b = nullptr;
+                }
+            }
+        }
+    }
+    const auto release = [&](std::vector<SDL_GPUTexture*>& textures, int i) {
+        if (i >= 0 && static_cast<std::size_t>(i) < textures.size()) {
+            if (SDL_GPUTexture* t = std::exchange(textures[static_cast<std::size_t>(i)], nullptr)) {
+                SDL_ReleaseGPUTexture(device_, t);
+            }
+        }
+    };
+    for (const int i : images) {
+        release(gpu_->textures, i);
+    }
+    for (const int i : cubes) {
+        release(gpu_->envCubes, i);
+    }
+    return true;
+}
+
+bool SdlGpuRenderer::refillPrepared(Addition addition, std::size_t firstMesh, std::size_t firstMaterial, const std::vector<int>& images,
+                                    std::size_t firstCube) {
+    auto* a = dynamic_cast<GpuAddition*>(addition.get());
+    const auto inRange = [&](int i) { return i >= 0 && static_cast<std::size_t>(i) < gpu_->textures.size(); };
+    const bool fits = a != nullptr && gpu_ && a->device == device_ && firstMesh + a->meshes.size() <= gpu_->meshes.size() &&
+                      firstMaterial + a->materials <= materials_.size() && a->textures.size() == images.size() &&
+                      std::all_of(images.begin(), images.end(), inRange) && firstCube + a->cubes.size() <= gpu_->envCubes.size() &&
+                      (std::none_of(a->shared.begin(), a->shared.end(), [](bool b) { return b; }) || a->scene == geometryScene_);
+    if (!fits) {
+        return false;
+    }
+    const auto put = [&](std::vector<SDL_GPUTexture*>& textures, std::size_t i, SDL_GPUTexture* t) {
+        if (SDL_GPUTexture* old = std::exchange(textures[i], t)) {
+            SDL_ReleaseGPUTexture(device_, old);
+        }
+    };
+    for (std::size_t k = 0; k < images.size(); ++k) {
+        put(gpu_->textures, static_cast<std::size_t>(images[k]), a->textures[k]);
+    }
+    for (std::size_t k = 0; k < a->cubes.size(); ++k) {
+        put(gpu_->envCubes, firstCube + k, a->cubes[k]);
+    }
+    a->textures.clear();
+    a->cubes.clear();
+    const auto set = static_cast<std::uint32_t>(gpu_->meshBuffers.size());
+    gpu_->meshBuffers.push_back(a->buffers);
+    a->buffers = {};
+    for (std::size_t m = 0; m < a->meshes.size(); ++m) {
+        const bool reused = m < a->shared.size() && a->shared[m];
+        for (auto& p : a->meshes[m].primitives) {
+            if (!reused) {
+                p.buffers = set;
+            }
+            if (p.material >= 0) {
+                p.material += static_cast<int>(firstMaterial);
+            }
+        }
+        gpu_->meshes[firstMesh + m] = std::move(a->meshes[m]);
+    }
+    meshesChanged();
+    a->meshes.clear();
+    if (!a->withMips.empty()) {
+        if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_)) {
+            for (auto* t : a->withMips) {
+                SDL_GenerateMipmapsForGPUTexture(cmd, t);
+            }
+            submit(cmd);
+        }
+        a->withMips.clear();
+    }
+    return true;
 }
 
 void SdlGpuRenderer::setImages(const scene::Scene& scene, const std::vector<int>& indexes, bool fade) {

@@ -61,8 +61,18 @@ void rebuildLotFloors(SceneBuilder& builder, const content::Lot& lot, const Ligh
 // Moves the lot ground's points (see Scene::lotGround) to the lot's corner heights and returns the
 // meshes changed. With `runs`, also the moved vertices as (first, count) runs, the same in each mesh.
 std::vector<std::size_t> moveLotGround(Scene& scene, const content::Lot& lot, std::vector<std::pair<std::uint32_t, std::uint32_t>>* runs = nullptr);
-// Sets the scene's floorHeight, objectHeight and floorCorner from the lot as it is now.
+// Sets the scene's floorHeight, objectHeight, floorCorner and stageQuarter from the lot as it is now.
 void setLotHeights(Scene& scene, const content::Lot& lot);
+
+// The object definition type (field 0x09) of rugs.
+constexpr std::uint16_t kRugType = 0x13;
+// Lays a rug as the game draws rugs: its texinfo model (mesh `texinfo`) on the floor, its texture
+// (material `texture`, the own model's first part's) times the floor light map times 1.6 (the rug
+// material's doubled 0.8 diffuse), at most 1. It blends over the floor before other blended surfaces
+// without writing depth. `inLot` is the rug's place in the lot, and `own` the own model's mesh, which
+// it is clicked as but isn't drawn. With `replace` the rug overwrites the instance's mesh, else it is
+// added. Sets the instance's mesh and light map. False, changing nothing, when there is no floor light map for the instance's level.
+bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own, const Transform& inLot, bool replace);
 
 // How the game lights objects outdoors in a lighting state: the skylight as the ambient, then the
 // sun, fill and sky lights, each as strength * (colour - skylight) per channel. Sims also get the

@@ -61,11 +61,18 @@ private:
 
     std::shared_ptr<LotLightBase> base_;
     std::string state_;  // the state the lot is lit with, or being lit with
+    std::string skyShown_;  // the skybox put in last (lotLightSky)
     ts2::scene::Transform place_;
     int timeOfDay_ = -1;
+    // The season the state was picked for, none without Seasons.
+    std::optional<int> season_;
     // Each object with lights of its own and how strongly they shone when the light was gathered.
     // Empty and not read until the lot's scripts have run.
-    std::vector<std::pair<std::uint32_t, float>> lamps_;
+    struct Lamp {
+        std::uint32_t object = 0, guid = 0;
+        float strength = 0;
+    };
+    std::vector<Lamp> lamps_;
     bool lampsRead_ = false;
     bool again_ = false;
     std::uint64_t roomLightsVersion_ = 0;  // the world's room light version last lit

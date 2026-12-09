@@ -42,6 +42,8 @@ struct LauncherState {
     bool smoothLotSkirts = false;     // see LauncherSettings::smoothLotSkirts
     bool softSkinLight = false;       // see LauncherSettings::softSkinLight
     bool smoothSims = false;          // see LauncherSettings::smoothSims
+    bool neighborhoodSun = false;     // see LauncherSettings::neighborhoodSun
+    bool lampsAllAround = false;      // see LauncherSettings::lampsAllAround
     bool noGameTips = false;          // see LauncherSettings::noGameTips
     std::string language;             // see LauncherSettings::language
     std::uint8_t gameLanguage = 1;    // the language the game itself would use, found once at start

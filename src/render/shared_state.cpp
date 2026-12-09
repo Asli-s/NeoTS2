@@ -31,6 +31,11 @@ void RendererState::setJoints(std::size_t instance, const std::vector<scene::Tra
         out += 12;
     }
     jointsChanged_ = true;
+    // Its box is of the old pose until the next frame makes the boxes again, so a picture drawn before
+    // then (a portrait) must not cull by it.
+    if (instance < skinBoxes_.size()) {
+        skinBoxes_[instance].valid = false;
+    }
 }
 
 void RendererState::setMorphWeights(std::size_t instance, const std::vector<float>& weights) {
@@ -71,6 +76,7 @@ std::uint32_t RendererState::morphRow(std::size_t instance) const {
 void RendererState::setPlace(std::size_t instance, const scene::Transform& transform) {
     if (instance < instances_.size()) {
         instances_[instance].transform = transform;
+        instanceChanged(instance);
     }
 }
 
@@ -99,6 +105,7 @@ void RendererState::setInstance(const scene::Scene& scene, std::size_t index) {
     } else {
         instances_[index] = instance;
     }
+    instanceChanged(index);
     if (index < instanceMaterials_.size()) {
         instanceMaterials_[index].clear();
     }
@@ -119,6 +126,14 @@ void RendererState::setLights(const scene::Scene& scene, std::size_t index) {
     }
 }
 
+void RendererState::replaceLightSets(const scene::Scene& scene) {
+    lightSets_ = scene.lightSets;
+    for (std::size_t i = 0; i < instances_.size() && i < scene.instances.size(); ++i) {
+        instances_[i].lightSet = scene.instances[i].lightSet;
+        instances_[i].partLightSets = scene.instances[i].partLightSets;
+    }
+}
+
 void RendererState::addLightSets(const scene::Scene& scene) {
     if (scene.lightSets.size() > lightSets_.size()) {
         lightSets_.insert(lightSets_.end(), scene.lightSets.begin() + static_cast<std::ptrdiff_t>(lightSets_.size()), scene.lightSets.end());
@@ -135,6 +150,10 @@ void RendererState::copyScene(PreparedBase& to, const scene::Scene& scene) {
 void RendererState::lendScene(PreparedBase& prepared, InstanceState& kept) {
     std::swap(materials_, prepared.materials);
     std::swap(instances_, prepared.instances);
+    std::swap(instanceBlocks_, kept.instanceBlocks);
+    std::swap(skinBoxes_, kept.skinBoxes);
+    std::swap(blockMeshes_, kept.blockMeshes);
+    std::swap(blockMeshCount_, kept.blockMeshCount);
     std::swap(objectLighting_, prepared.objectLighting);
     std::swap(lightSets_, prepared.lightSets);
     std::swap(visible_, kept.visible);
@@ -160,6 +179,8 @@ void RendererState::lendScene(PreparedBase& prepared, InstanceState& kept) {
 void RendererState::swapScene(PreparedBase& prepared) {
     std::swap(materials_, prepared.materials);
     std::swap(instances_, prepared.instances);
+    instanceBlocks_.clear();
+    skinBoxes_.clear();
     instanceMaterials_.clear();
     std::swap(objectLighting_, prepared.objectLighting);
     std::swap(lightSets_, prepared.lightSets);

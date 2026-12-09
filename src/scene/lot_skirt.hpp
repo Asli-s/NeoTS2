@@ -27,7 +27,8 @@ LotGroundLook lotGroundLook(const content::Lot& lot);
 // lot view's road textures (`roadTextures`, by material "lotSkirtRoad_<terrain type>_<piece>"). Boundary
 // points take the lot's ground height (level `groundLevel` of `lotHeights`) as the game's do, so the two
 // meet. Added in world coordinates with the sea (`bounds`: the lot's own, for its beach). With smooth lot
-// skirts, `look` is blended onto the skirt beside the lot.
+// skirts, the skirt's ground is drawn with `look`'s canvas in place of the neighborhood's texture and
+// its paints are blended onto the skirt beside the lot.
 void addLotSkirt(SceneBuilder& builder, const PaintedTerrain& terrain, const LotFootprint& lot, int margin,
                  const std::string& terrainType, const std::map<std::string, std::string>& roadTextures,
                  const Heights* lotHeights = nullptr, int groundLevel = 0, const content::WorldBounds* bounds = nullptr,
@@ -64,10 +65,9 @@ void addNeighborhoodPonds(SceneBuilder& builder, const PaintedTerrain& terrain, 
 // and `smoothLotSkirts` are as for addLotSkirt.
 void bakeSeaDepth(PaintedTerrain& terrain, const LotFootprint& lot, const Heights* lotHeights, int groundLevel, bool smoothLotSkirts);
 
-// Sets the skirt's colour scales for day or night, as the game's lot skirt materials pick them
-// (summer by day, as the engine knows no seasons or clouds yet), and its sea's tint. Returns the
-// instances changed.
-std::vector<std::size_t> lightLotSkirt(Scene& scene, bool day);
+// Sets the skirt's colour scales for lighting state `state`, as the game's lot skirt materials pick
+// them by day or night, season and clouds, and its sea's tint. Returns the instances changed.
+std::vector<std::size_t> lightLotSkirt(Scene& scene, const std::string& state);
 
 // The skirt's area: neighborhood tiles [x0, x1) x [y0, y1).
 struct SkirtArea {

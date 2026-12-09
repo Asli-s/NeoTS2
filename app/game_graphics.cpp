@@ -69,11 +69,11 @@ void Game::applyDisplayOptions() {
     renderer_.setTerrainTiles(app::GraphicsOptionsPanel::terrainTiles(display.terrainDetail));
 }
 
-// Picks how frames are paced under the Frame Rate chosen. Half and Third (of the screen's rate), and a rate that
-// divides the screen's refresh rate (60 on a 120 Hz screen), wait for the screen and show each frame for
-// the same number of refreshes, so frames stay evenly apart. A frame timed by the clock alone reaches the
-// screen at a different point of its refresh each time, and stays up for one refresh or three. Any
-// other rate is kept by the clock.
+// Picks how frames are paced under the Frame Rate chosen. Half, Third and a rate that divides the
+// screen's (60 on a 120 Hz screen) wait for the screen and show each frame for the same number of
+// refreshes. Where the system counts refreshes, each frame is held for its own (see showHeldFrame).
+// Elsewhere the clock keeps the share, and a frame may stay up a refresh more or less. Any other rate
+// is kept by the clock alone.
 void Game::applyFrameLimit() {
     using Panel = app::GraphicsOptionsPanel;
     refreshRate_ = renderer_.screenRefreshRate();
@@ -96,7 +96,12 @@ void Game::applyFrameLimit() {
         }
     }
     renderer_.setWaitForScreen(frameLimit_ == Panel::kWaitForScreen || refreshesPerFrame_ > 0);
-    renderer_.setKeepFrames(refreshesPerFrame_ > 1);
+    // The system's count must be this screen's. It isn't on a second screen of another rate.
+    const auto counted = ts2::platform::screenRefreshes();
+    heldFrames_ = refreshesPerFrame_ > 1 && renderer_.capabilities().keptFrames && counted &&
+                  std::abs(counted->rate - refreshRate_) < 0.02 * refreshRate_;
+    renderer_.setKeepFrames(heldFrames_);
+    frameRefresh_ = 0;
 }
 
 bool Game::restInBackground() {
@@ -119,6 +124,61 @@ bool Game::restInBackground() {
     return true;
 }
 
+// Shows the frame drawn with drawKept for its share of refreshes. It goes out just after the refresh
+// before the one it is due at, so each frame gets all its refreshes to be made in and lands on the
+// same beat. False when the system stopped counting refreshes. The frame is then shown at once and
+// the clock paces from here on.
+bool Game::showHeldFrame() {
+    const auto counted = ts2::platform::screenRefreshes();
+    if (!counted) {
+        (void)renderer_.showAgain();
+        heldFrames_ = false;
+        renderer_.setKeepFrames(false);
+        return false;
+    }
+    const auto share = static_cast<std::uint64_t>(refreshesPerFrame_);
+    const std::uint64_t began = frameRefresh_ != 0 ? frameRefresh_ : counted->count;
+    // The system's count can read one behind just after a refresh, so the waits are counted here.
+    std::uint64_t now = std::max(began, counted->count);
+    // False when the system can't wait any more.
+    const auto waitFor = [&](std::uint64_t refresh) {
+        while (now < refresh) {
+            if (!ts2::platform::waitForScreenRefresh()) {
+                return false;
+            }
+            ++now;
+        }
+        return true;
+    };
+    const bool waited = waitFor(began + share - 1);
+    (void)renderer_.showAgain();
+    heldFrames_ = waited && waitFor(began + share);
+    if (!heldFrames_) {
+        renderer_.setKeepFrames(false);
+    }
+    frameRefresh_ = now;
+    return true;
+}
+
+// The time a frame's motion is worked out for. A frame that waits for the screen stays up for whole
+// refreshes, so the time since the last frame is rounded to whole refreshes and motion stays even.
+// In the background the loop also wakes for events, so the clock is taken as it is. The time never
+// goes back, as a step back would read as a long frame.
+std::uint64_t Game::frameTime(std::uint64_t clock) const {
+    if (clock <= lastFrame_) {
+        return lastFrame_;
+    }
+    const bool waitsForScreen = (frameLimit_ == app::GraphicsOptionsPanel::kWaitForScreen || refreshesPerFrame_ > 0) && backgroundDueNs_ == 0;
+    // A gap this long is a pause, not a frame.
+    constexpr std::uint64_t kLongestFrameNs = 250'000'000;
+    if (!waitsForScreen || refreshRate_ <= 0 || clock - lastFrame_ > kLongestFrameNs) {
+        return clock;
+    }
+    const double refresh = 1e9 / refreshRate_;
+    const double refreshes = std::max(1.0, std::round(static_cast<double>(clock - lastFrame_) / refresh));
+    return lastFrame_ + static_cast<std::uint64_t>(refreshes * refresh);
+}
+
 // Waits out what is left of the frame under a frame rate limit.
 void Game::paceFrame() {
     if (frameLimit_ == app::GraphicsOptionsPanel::kWaitForScreen || frameLimit_ == app::GraphicsOptionsPanel::kNoLimit) {
@@ -128,17 +188,14 @@ void Game::paceFrame() {
     if (renderer_.screenRefreshRate() != refreshRate_) {
         applyFrameLimit();
     }
-    if (refreshesPerFrame_ > 0) {
-        bool shown = true;
-        for (int i = 1; i < refreshesPerFrame_ && shown; ++i) {
-            shown = renderer_.showAgain();
-        }
-        if (shown) {
-            frameDueNs_ = 0;
-            return;
-        }
+    if (heldFrames_ && showHeldFrame()) {
+        frameDueNs_ = 0;
+        return;
     }
-    if (clockRate_ <= 0) {
+    // A frame for every refresh is paced by the wait for the screen alone.
+    const double rate = refreshesPerFrame_ > 1 ? refreshRate_ / refreshesPerFrame_ : refreshesPerFrame_ == 1 ? 0 : clockRate_;
+    if (rate <= 0) {
+        frameDueNs_ = 0;
         return;
     }
     const std::uint64_t now = ts2::platform::ticksNs();
@@ -151,7 +208,7 @@ void Game::paceFrame() {
         while (ts2::platform::ticksNs() < frameDueNs_) {
         }
     }
-    frameDueNs_ = std::max(frameDueNs_, now) + 1'000'000'000ull / static_cast<std::uint64_t>(clockRate_);
+    frameDueNs_ = std::max(frameDueNs_, now) + static_cast<std::uint64_t>(1e9 / rate);
 }
 
 // Graphic Effects: which of an effect's versions play, and how many particles they try to stay under.

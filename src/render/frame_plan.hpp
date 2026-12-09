@@ -71,6 +71,7 @@ struct FragmentUniforms {
     float skinLight[4];        // x: 1 to light it as skin (see IRenderer::setSoftSkinLight), y: 1 when its texture's alpha is how much is skin, z: 1 for an alien's
     float highlight[4];        // x: 1 for a highlighted floor tile, 2 for a wall tile (0: none), y: its grey (see TileHighlight)
     float highlightToTile[2][4];  // the scene to the tile's u and v, 0 to 1 across it
+    float streetShadow[2][4];     // see IRenderer::setStreetShadow
 };
 
 // The shaders' constant buffers pack in 16-byte rows, so these must match them field for field.
@@ -387,6 +388,10 @@ struct DrawUniforms {
 };
 
 struct FramePlan {
+    // Makes the instance boxes that are missing or out of date (see RendererState::instanceBlocks_).
+    static void refreshInstanceBlocks(RendererState& state, const ResourceQuery& resources);
+    // Makes this frame's boxes around posed Sims (see RendererState::skinBoxes_).
+    static void refreshSkinBoxes(RendererState& state, const std::vector<GpuMesh>& meshes);
     // The shown instances' primitives in view, split by how they are drawn (opaque, layered, blended)
     // and in the game's order: by layer, and blended surfaces of a layer from the farthest to the nearest.
     static void collectDraws(const RendererState& state, const ResourceQuery& resources, const FrameView& f, std::vector<Draw>& opaque,
@@ -412,7 +417,7 @@ struct FramePlan {
     static const Draw* poolWater(const std::vector<Draw>& blended);
     // A beach lot's sea's uniforms (see scene::Material::skirtSea).
     static SeaUniforms seaUniformsFor(const RendererState& state, const FrameView& f, const Draw& d);
-    // The first beach sea in `blended`, nullptr for none.
+    // The first beach sea in `blended` that lights the pools' caustics, else the first beach sea.
     static const Draw* skirtSea(const std::vector<Draw>& blended);
     // What casts the pools' shadow for their caustics, as the game draws it: lot objects and Sims, and
     // the pool's own floor and walls, wherever they reach the sun's view `clip`.

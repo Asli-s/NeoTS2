@@ -438,7 +438,7 @@ void GlRenderer::drawParticles(const FrameView& f, const ParticleBatch& batch) {
     gl_.DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(batch.vertices));
 }
 
-// Records and draws one frame into the framebuffer bound now. False when it couldn't.
+// Draws one frame into the framebuffer bound now.
 bool GlRenderer::render(unsigned width, unsigned height, const Camera& camera) {
     diag::Timer timer("record frame");
     collectGarbage();
@@ -468,8 +468,10 @@ bool GlRenderer::render(unsigned width, unsigned height, const Camera& camera) {
 
     // The sky, the terrain, roads and imposters. A portrait shows its
     // instances alone, over a transparent background.
-    if (extras && gpu_->skybox.id != 0) {
-        drawSky(f, gpu_->skybox, 1);
+    // The lot's own sky, or in the neighborhood the sky its water reflects.
+    const Texture& sky = gpu_->skybox.id != 0 || gpu_->terrainIndexCount == 0 ? gpu_->skybox : gpu_->skyCube;
+    if (extras && sky.id != 0 && camera.orthographic[1] <= camera.orthographic[0]) {
+        drawSky(f, sky, 1);
     }
     std::vector<Draw> opaque, layers, blended;
     FramePlan::collectDraws(*this, *this, f, opaque, layers, blended);

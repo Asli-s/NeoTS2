@@ -1,9 +1,11 @@
 #include "scene/object_lights.hpp"
 
 #include "scene/object_sun.hpp"
+#include "scene/position_box.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -92,8 +94,17 @@ void setCone(ObjectLighting::Light& light, const std::array<float, 3>& axis, flo
 
 } // namespace
 
+namespace {
+std::atomic<bool> gLampsAllAround{false};
+} // namespace
+
+void setLampsAllAround(bool on) { gLampsAllAround = on; }
+
+bool lampsAllAround() { return gLampsAllAround; }
+
 std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float cutoff) {
     std::vector<PointLight> out;
+    const bool allAround = lampsAllAround();
     for (const auto& lamp : lamps) {
         PointLight p;
         p.room = lamp.room;
@@ -103,7 +114,7 @@ std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>&
         p.light.falloff = lamp.falloff;
         p.light.range = rangeOf(lamp.color, lamp.falloff, cutoff);
         p.strength = 0.25f * length(lamp.color);
-        if (lamp.spot) {
+        if (lamp.spot && !allAround) {
             if (!(length(lamp.axis) > 0)) {
                 continue;
             }
@@ -156,12 +167,7 @@ Corners boxCorners(const Primitive& primitive, const Transform& transform) {
     std::array<float, 3> low = primitive.origin, high = primitive.origin;
     if (primitive.positions.size() >= 3) {
         low = high = {primitive.positions[0], primitive.positions[1], primitive.positions[2]};
-        for (std::size_t i = 0; i + 2 < primitive.positions.size(); i += 3) {
-            for (std::size_t k = 0; k < 3; ++k) {
-                low[k] = std::min(low[k], primitive.positions[i + k]);
-                high[k] = std::max(high[k], primitive.positions[i + k]);
-            }
-        }
+        growBox(primitive.positions, low, high);
     }
     Corners out{};
     for (int c = 0; c < 8; ++c) {
@@ -435,6 +441,45 @@ void light(Scene& scene, const std::map<std::int16_t, lotlighting::Room>& rooms,
             instance.partLightSets.clear();
         }
     }
+}
+
+bool dropUnusedLightSets(Scene& scene) {
+    const std::size_t count = scene.lightSets.size();
+    std::vector<int> renumbered(count, -1);
+    auto mark = [&](int set) {
+        if (set >= 0 && static_cast<std::size_t>(set) < count) {
+            renumbered[static_cast<std::size_t>(set)] = 0;
+        }
+    };
+    for (const auto& instance : scene.instances) {
+        mark(instance.lightSet);
+        for (const int set : instance.partLightSets) {
+            mark(set);
+        }
+    }
+    int kept = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (renumbered[i] == 0) {
+            if (static_cast<std::size_t>(kept) != i) {
+                scene.lightSets[static_cast<std::size_t>(kept)] = std::move(scene.lightSets[i]);
+            }
+            renumbered[i] = kept++;
+        }
+    }
+    if (static_cast<std::size_t>(kept) == count) {
+        return false;
+    }
+    scene.lightSets.resize(static_cast<std::size_t>(kept));
+    auto renumber = [&](int& set) {
+        set = set >= 0 && static_cast<std::size_t>(set) < count ? renumbered[static_cast<std::size_t>(set)] : -1;
+    };
+    for (auto& instance : scene.instances) {
+        renumber(instance.lightSet);
+        for (int& set : instance.partLightSets) {
+            renumber(set);
+        }
+    }
+    return true;
 }
 
 } // namespace ts2::scene::objectlights

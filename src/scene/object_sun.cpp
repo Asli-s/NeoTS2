@@ -1,5 +1,7 @@
 #include "scene/object_sun.hpp"
 
+#include "scene/position_box.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -20,12 +22,7 @@ std::optional<Box> placedBox(const Mesh& mesh, const Transform& transform) {
     constexpr float kFar = std::numeric_limits<float>::max();
     Box local{{kFar, kFar, kFar}, {-kFar, -kFar, -kFar}};
     for (const auto& p : mesh.primitives) {
-        for (std::size_t i = 0; i + 2 < p.positions.size(); i += 3) {
-            for (std::size_t k = 0; k < 3; ++k) {
-                local.low[k] = std::min(local.low[k], p.positions[i + k]);
-                local.high[k] = std::max(local.high[k], p.positions[i + k]);
-            }
-        }
+        growBox(p.positions, local.low, local.high);
     }
     if (!(local.low[0] <= local.high[0] && local.low[1] <= local.high[1] && local.low[2] <= local.high[2])) {
         return std::nullopt;

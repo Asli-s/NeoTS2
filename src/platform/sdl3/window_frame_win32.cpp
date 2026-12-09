@@ -28,4 +28,17 @@ HiddenFrame hiddenFrame(SDL_Window* window) {
     return frame;
 }
 
+std::optional<CountedRefreshes> countedRefreshes() {
+    DWM_TIMING_INFO info{};
+    info.cbSize = sizeof info;
+    if (DwmGetCompositionTimingInfo(nullptr, &info) != S_OK || info.rateRefresh.uiDenominator == 0) {
+        return std::nullopt;
+    }
+    return CountedRefreshes{info.cRefresh, static_cast<double>(info.rateRefresh.uiNumerator) / info.rateRefresh.uiDenominator};
+}
+
+bool waitForRefresh() {
+    return DwmFlush() == S_OK;
+}
+
 } // namespace ts2::platform

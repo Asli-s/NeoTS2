@@ -71,6 +71,7 @@ cbuffer Material : register(b0, space3) {
     float4 skinLight;       // x: 1 to light it as skin lit softly, y: 1 when the texture's alpha is how much of it is skin, z: 1 for an alien's
     float4 highlight;       // x: 1 for a highlighted floor tile, 2 for a wall tile (0: none), y: its grey
     float4 highlightToTile[2];  // the scene to the tile's u and v, 0 to 1 across it
+    float4 streetShadow[2];     // rows giving a lot skirt's coordinates in the neighbors' house shadow (skirtLamps[2].y 1 when there is one)
 };
 
 #ifndef GL2
@@ -688,7 +689,17 @@ float4 shade(Input input) {
             if (lightMapFade < 1) {
                 map = lerp(lightMapFromTexture.Sample(lightMapFromSampler, at), map, lightMapFade);
             }
-            light = saturate(light - (1 - map.a) * input.skirtSun + map.rgb * skirtLamps[2].x);
+            // The neighbors' houses shade it too (not in the original game), from their own picture
+            // in the incidence map's place.
+            float sunThrough = map.a;
+            if (skirtLamps[2].y > 0) {
+                const float2 street = float2(dot(streetShadow[0], w), dot(streetShadow[1], w));
+                sunThrough = min(sunThrough, incidenceTexture.Sample(incidenceSampler, street).a);
+            }
+            light = saturate(light - (1 - sunThrough) * input.skirtSun + map.rgb * skirtLamps[2].x);
+            // The Sims' and lot objects' shadows from the sun go on past the lot's edge too, fading
+            // where the buildings already shade the sun (the game's stop at the edge).
+            light *= simShadow(input.world, sunThrough);
         }
         light = max(light + groundBounce(input.world, input.front ? input.normal : -input.normal, input.position.xy), 0);
 #endif

@@ -4,6 +4,7 @@
 
 #include "diag/log.hpp"
 #include "scene/lot_parts.hpp"
+#include "scene/lot_scene.hpp"
 #include "scene/object_lights.hpp"
 #include "sim/object_model.hpp"
 
@@ -217,6 +218,9 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         clipBases_.erase(placed.instance);
         moved_.emplace_back(placed.instance, place);
         relight(scene, placed.instance, placed.lotFrame.rigidInverse() * place, now.level - 1);
+        if (!now.gone && now.container <= 0 && object != nullptr) {
+            relayRug(scene, placed, *object, placed.lotFrame.rigidInverse() * place);
+        }
         // In a container not placed yet (a tray made in the same step as its food), it has no place to
         // choose its shadow from, so it chooses once the container is placed.
         const bool hasPlace = std::any_of(place.m.begin(), place.m.begin() + 11, [](float v) { return v != 0.0f; });
@@ -265,6 +269,40 @@ void LotLife::shadeCreated(ts2::scene::Scene& scene, std::size_t index, const ts
     }
     // A shadow it had before a Sim took it gives way to this one.
     heldShadows_.erase(index);
+}
+
+// Lays a placed or moved rug again on the floor and in the light where it stands (see scene::layRug).
+// The first laying adds a mesh of its own, later ones write over it.
+void LotLife::relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object,
+                       const ts2::scene::Transform& inLot) {
+    if (object.definition.field(ts2::objd::field::kType) != ts2::scene::kRugType || placed.model.empty() ||
+        placed.instance >= scene.instances.size()) {
+        return;
+    }
+    auto& parts = rugParts_[placed.instance];
+    if (parts.object != placed.object || parts.model != placed.model) {
+        parts = {placed.object, placed.model, -1, -1, -1};
+        parts.own = objectMaterials_.model(placed.model, placed.overrides, scene);
+        parts.texinfo = objectMaterials_.model(placed.model + "texinfo", placed.overrides, scene);
+        if (parts.own >= 0 && static_cast<std::size_t>(parts.own) < scene.meshes.size() &&
+            !scene.meshes[static_cast<std::size_t>(parts.own)].primitives.empty()) {
+            parts.texture = scene.meshes[static_cast<std::size_t>(parts.own)].primitives.front().material;
+        }
+    }
+    if (parts.texinfo < 0) {
+        return;
+    }
+    auto& instance = scene.instances[placed.instance];
+    // A laid rug's own mesh is its texinfo model's name plus " rug". The own model's mesh is shared.
+    const bool laid = instance.mesh >= 0 && static_cast<std::size_t>(instance.mesh) < scene.meshes.size() &&
+                      instance.mesh != parts.own && scene.meshes[static_cast<std::size_t>(instance.mesh)].name.ends_with(" rug");
+    if (!ts2::scene::layRug(scene, instance, parts.texinfo, parts.texture, parts.own, inLot, laid)) {
+        return;
+    }
+    if (laid) {
+        changedMeshes_.push_back(static_cast<std::size_t>(instance.mesh));
+    }
+    changedInstances_.push_back(placed.instance);
 }
 
 // Where container slot `slot` of a multi-tile part without a model of its own holds what is in it:
@@ -982,13 +1020,13 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
     createdFor_ = world.objectsVersion();
 }
 
-std::optional<LotLife::ObjectPicture> LotLife::addObjectPicture(ts2::scene::Scene& scene, std::uint32_t guid) {
+std::optional<LotLife::ObjectPicture> LotLife::addObjectPicture(ts2::scene::Scene& scene, std::uint32_t guid, std::uint32_t named) {
     constexpr std::uint32_t kModelNames = 0x85;
     const auto* type = sim_->code().objectType(guid);
     if (type == nullptr) {
         return std::nullopt;
     }
-    const std::uint16_t row = type->definition.field(ts2::objd::field::kDefaultModel);
+    const std::uint32_t row = named != 0 ? named : type->definition.field(ts2::objd::field::kDefaultModel);
     const auto name = row != 0 ? assets_.objectString(type->group, kModelNames, row) : std::nullopt;
     if (!name) {
         return std::nullopt;

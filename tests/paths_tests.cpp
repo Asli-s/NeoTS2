@@ -297,6 +297,18 @@ void launcherSettingsRoundTrip() {
     smoother.smoothSims = true;
     const auto keptSmoother = parseLauncherSettings(formatLauncherSettings(smoother));
     CHECK(keptSmoother && keptSmoother->smoothSims && !keptSmoother->softSkinLight);
+    // So is the neighborhood's sun.
+    CHECK(drawn && !drawn->neighborhoodSun);
+    LauncherSettings oneSun;
+    oneSun.neighborhoodSun = true;
+    const auto keptSun = parseLauncherSettings(formatLauncherSettings(oneSun));
+    CHECK(keptSun && keptSun->neighborhoodSun && !keptSun->smoothSims);
+    // So are lamps lighting all around.
+    CHECK(drawn && !drawn->lampsAllAround);
+    LauncherSettings allAround;
+    allAround.lampsAllAround = true;
+    const auto keptLamps = parseLauncherSettings(formatLauncherSettings(allAround));
+    CHECK(keptLamps && keptLamps->lampsAllAround && !keptLamps->neighborhoodSun);
     // The language is kept by its name, and only names in plain letters are read.
     LauncherSettings italian;
     italian.language = "Italian";

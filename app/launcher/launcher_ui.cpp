@@ -145,6 +145,8 @@ settings::LauncherSettings chosenSettings(const LauncherState& state) {
     out.smoothLotSkirts = state.smoothLotSkirts;
     out.softSkinLight = state.softSkinLight;
     out.smoothSims = state.smoothSims;
+    out.neighborhoodSun = state.neighborhoodSun;
+    out.lampsAllAround = state.lampsAllAround;
     out.noGameTips = state.noGameTips;
     out.language = state.language;
     return out;
@@ -550,7 +552,7 @@ void startPlaying(LauncherState& state, bool addNeighborhoods) {
         return;
     }
     state.game = startGame(install.root, folder, addNeighborhoods, builtRenderer(state.renderer), state.smoothFollow, state.smoothLotSkirts,
-                           state.softSkinLight, state.smoothSims, state.noGameTips, chosenLanguage(state), state.message);
+                           state.softSkinLight, state.smoothSims, state.neighborhoodSun, state.lampsAllAround, state.noGameTips, chosenLanguage(state), state.message);
     state.folderNotes.clear();
 }
 
@@ -723,6 +725,8 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     state.smoothLotSkirts = remembered.smoothLotSkirts;
     state.softSkinLight = remembered.softSkinLight;
     state.smoothSims = remembered.smoothSims;
+    state.neighborhoodSun = remembered.neighborhoodSun;
+    state.lampsAllAround = remembered.lampsAllAround;
     state.noGameTips = remembered.noGameTips;
     state.language = remembered.language;
     if (const auto recorded = paths::recordedLanguage()) {
@@ -828,7 +832,8 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
     }
     ImGui::Checkbox("Smooth lot skirts (experimental)", &state.smoothLotSkirts);
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Joins each lot to the ground around it without the game's thin seams along its edges.");
+        ImGui::SetTooltip("Joins each lot to the ground around it without the game's thin seams along its edges, "
+                          "and gives that ground the lot's own ground texture.");
     }
     ImGui::Checkbox("Soft skin light (experimental)", &state.softSkinLight);
     if (ImGui::IsItemHovered()) {
@@ -837,6 +842,16 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
     ImGui::Checkbox("Smoother Sims (experimental)", &state.smoothSims);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Rounder, less blocky Sims.");
+    }
+    ImGui::Checkbox("One sun for the neighborhood (experimental)", &state.neighborhoodSun);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("The game lights each lot by its own front, so houses turned differently cast shadows different ways. "
+                          "This makes shadows fall the same way on every lot.");
+    }
+    ImGui::Checkbox("Lamps light all around (experimental)", &state.lampsAllAround);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("In the game a spot lamp lights the ground around it but only the things inside its narrow beam, so a "
+                          "bush in a pool of garden light stays dark. This lets lamps light the things around them as they light the ground.");
     }
     ImGui::Checkbox("No Game Tips", &state.noGameTips);
     if (ImGui::IsItemHovered()) {

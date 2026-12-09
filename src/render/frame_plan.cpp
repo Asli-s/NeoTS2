@@ -353,6 +353,144 @@ std::array<float, 12> mirroredSkyCamera(const FrameView& f) {
     return sky;
 }
 
+void FramePlan::refreshInstanceBlocks(RendererState& s, const ResourceQuery& q) {
+    const auto& meshes = q.meshes();
+    if (s.blockMeshes_ != meshes.data() || s.blockMeshCount_ != meshes.size()) {
+        s.instanceBlocks_.clear();
+        s.blockMeshes_ = meshes.data();
+        s.blockMeshCount_ = meshes.size();
+    }
+    const std::size_t n = RendererState::kInstanceBlock;
+    s.instanceBlocks_.resize((s.instances_.size() + n - 1) / n);
+    for (std::size_t b = 0; b < s.instanceBlocks_.size(); ++b) {
+        auto& block = s.instanceBlocks_[b];
+        if (!block.dirty) {
+            continue;
+        }
+        block = {};
+        block.dirty = false;
+        block.cullable = true;
+        bool any = false;
+        for (std::size_t i = b * n; i < std::min((b + 1) * n, s.instances_.size()); ++i) {
+            const auto& instance = s.instances_[i];
+            if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size()) {
+                continue;
+            }
+            const GpuMesh& mesh = meshes[static_cast<std::size_t>(instance.mesh)];
+            if (mesh.primitives.empty()) {
+                continue;
+            }
+            const bool allCullable = mesh.anyCullable && std::all_of(mesh.primitives.begin(), mesh.primitives.end(), [](const auto& p) { return p.cullable; });
+            if (!allCullable) {
+                block.cullable = false;
+                break;
+            }
+            // The world box around the mesh box's placed corners.
+            const auto& t = instance.transform.m;
+            for (int c = 0; c < 8; ++c) {
+                const float x = c & 1 ? mesh.high[0] : mesh.low[0], y = c & 2 ? mesh.high[1] : mesh.low[1], z = c & 4 ? mesh.high[2] : mesh.low[2];
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const float v = t[k * 4] * x + t[k * 4 + 1] * y + t[k * 4 + 2] * z + t[k * 4 + 3];
+                    block.low[k] = any ? std::min(block.low[k], v) : v;
+                    block.high[k] = any ? std::max(block.high[k], v) : v;
+                }
+                any = true;
+            }
+        }
+        if (!any) {
+            block.cullable = false;
+        }
+        // A little room, so rounding never leaves out an instance its own test would keep.
+        for (std::size_t k = 0; block.cullable && k < 3; ++k) {
+            const float room = 0.001f * (block.high[k] - block.low[k]) + 0.01f;
+            block.low[k] -= room;
+            block.high[k] += room;
+        }
+    }
+    refreshSkinBoxes(s, meshes);
+}
+
+void FramePlan::refreshSkinBoxes(RendererState& s, const std::vector<GpuMesh>& meshes) {
+    s.skinBoxes_.resize(s.instances_.size());
+    for (std::size_t i = 0; i < s.instances_.size(); ++i) {
+        auto& box = s.skinBoxes_[i];
+        box = {};
+        const auto& instance = s.instances_[i];
+        if (i >= s.jointBase_.size() || s.jointBase_[i] < 0 || instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size()) {
+            continue;
+        }
+        const int jointCount = s.jointCount_[i];
+        const auto jointStart = static_cast<std::size_t>(s.jointBase_[i]) * 12;
+        if (jointCount <= 0 || jointStart + static_cast<std::size_t>(jointCount) * 12 > s.jointData_.size()) {
+            continue;
+        }
+        // The rest box around every skinned part with its morphs, if all can be bounded.
+        std::array<float, 3> low{}, high{};
+        bool any = false, bounded = true;
+        for (const auto& p : meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
+            if (!p.skinned) {
+                continue;
+            }
+            if (!p.skinBounded || !p.hasBox || p.mostJoint >= jointCount) {
+                bounded = false;
+                break;
+            }
+            for (std::size_t k = 0; k < 3; ++k) {
+                low[k] = any ? std::min(low[k], p.morphLow[k]) : p.morphLow[k];
+                high[k] = any ? std::max(high[k], p.morphHigh[k]) : p.morphHigh[k];
+            }
+            any = true;
+        }
+        if (!bounded || !any) {
+            continue;
+        }
+        // Morph weights outside 0 to 1 push vertices past the morph box.
+        if (i < s.morphBase_.size() && s.morphBase_[i] >= 0) {
+            const auto start = static_cast<std::size_t>(s.morphBase_[i]) * 12;
+            const auto room = static_cast<std::size_t>(s.morphRoom_[i]);
+            if (start + room > s.jointData_.size() ||
+                std::any_of(s.jointData_.begin() + static_cast<std::ptrdiff_t>(start), s.jointData_.begin() + static_cast<std::ptrdiff_t>(start + room),
+                            [](float w) { return !(w >= 0 && w <= 1); })) {
+                continue;
+            }
+        }
+        // Each joint's copy of the rest box, and the model origin for weights that add up to less than 1.
+        std::array<float, 3> posedLow{}, posedHigh{};
+        for (int j = 0; j < jointCount; ++j) {
+            const float* m = &s.jointData_[jointStart + static_cast<std::size_t>(j) * 12];
+            for (int c = 0; c < 8; ++c) {
+                const float x = c & 1 ? high[0] : low[0], y = c & 2 ? high[1] : low[1], z = c & 4 ? high[2] : low[2];
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const float v = m[k * 4] * x + m[k * 4 + 1] * y + m[k * 4 + 2] * z + m[k * 4 + 3];
+                    posedLow[k] = std::min(posedLow[k], v);
+                    posedHigh[k] = std::max(posedHigh[k], v);
+                }
+            }
+        }
+        const auto& t = instance.transform.m;
+        bool first = true;
+        for (int c = 0; c < 8; ++c) {
+            const float x = c & 1 ? posedHigh[0] : posedLow[0], y = c & 2 ? posedHigh[1] : posedLow[1], z = c & 4 ? posedHigh[2] : posedLow[2];
+            for (std::size_t k = 0; k < 3; ++k) {
+                const float v = t[k * 4] * x + t[k * 4 + 1] * y + t[k * 4 + 2] * z + t[k * 4 + 3];
+                box.low[k] = first ? v : std::min(box.low[k], v);
+                box.high[k] = first ? v : std::max(box.high[k], v);
+            }
+            first = false;
+        }
+        if (!std::all_of(box.low.begin(), box.low.end(), [](float v) { return std::isfinite(v); }) ||
+            !std::all_of(box.high.begin(), box.high.end(), [](float v) { return std::isfinite(v); })) {
+            continue;
+        }
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float room = 0.001f * (box.high[k] - box.low[k]) + 0.01f;
+            box.low[k] -= room;
+            box.high[k] += room;
+        }
+        box.valid = true;
+    }
+}
+
 void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, const FrameView& f, std::vector<Draw>& opaque,
                              std::vector<Draw>& layers, std::vector<Draw>& blended) {
     thread_local std::vector<float> depths;
@@ -361,7 +499,16 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
     const bool objectShadows = s.capabilities().projectedShadows;
     // A picture of some instances draws them even while the window shows only the UI.
     const bool drawn = s.drawScene_ || s.instancesOnly_;
+    const bool blocksReady = s.instanceBlocks_.size() * RendererState::kInstanceBlock >= s.instances_.size() &&
+                             s.blockMeshes_ == meshes.data() && s.blockMeshCount_ == meshes.size();
     for (std::size_t i = 0; drawn && i < s.instances_.size(); ++i) {
+        if (blocksReady && i % RendererState::kInstanceBlock == 0) {
+            const auto& block = s.instanceBlocks_[i / RendererState::kInstanceBlock];
+            if (block.cullable && !block.dirty && boxOutside(f.viewProjection, block.low, block.high)) {
+                i += RendererState::kInstanceBlock - 1;
+                continue;
+            }
+        }
         const auto& instance = s.instances_[i];
         if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size() || (i < s.visible_.size() && !s.visible_[i])) {
             continue;
@@ -371,9 +518,10 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
         const Mat4 clip = f.viewProjection * model;
         const GpuMesh& mesh = meshes[static_cast<std::size_t>(instance.mesh)];
         const InView meshInView = mesh.anyCullable ? boxInView(clip, mesh.low, mesh.high) : InView::Inside;
+        const bool skinOutside = i < s.skinBoxes_.size() && s.skinBoxes_[i].valid && boxOutside(f.viewProjection, s.skinBoxes_[i].low, s.skinBoxes_[i].high);
         const std::size_t firstBlended = blended.size();
         for (const auto& p : mesh.primitives) {
-            if (p.skinned && (i >= s.jointBase_.size() || s.jointBase_[i] < 0 || !q.skinReady(p.buffers))) {
+            if (p.skinned && (skinOutside || i >= s.jointBase_.size() || s.jointBase_[i] < 0 || !q.skinReady(p.buffers))) {
                 continue;
             }
             if (p.cullable && meshInView != InView::Inside &&
@@ -713,6 +861,17 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
             std::copy(d.instance->skirtLampMap[r].begin(), d.instance->skirtLampMap[r].end(), fu.skirtLamps[r]);
         }
         fu.skirtLamps[2][0] = d.instance->skirtLampGain;
+        // It takes the projected shadows of the ground storey, as the lot's terrain does.
+        fu.shadowReceiver[0] = 1;
+        fu.shadowReceiver[1] = static_cast<float>(s.shadows_.groundLevel);
+        fu.shadowReceiver[2] = 1;
+        if (s.streetShadow_ >= 0 && q.hasImage(s.streetShadow_)) {
+            incidence = {TextureRef::Kind::Image, s.streetShadow_};
+            for (std::size_t r = 0; r < 2; ++r) {
+                std::copy(s.streetShadowRows_[r].begin(), s.streetShadowRows_[r].end(), fu.streetShadow[r]);
+            }
+            fu.skirtLamps[2][1] = 1;
+        }
     }
     fu.pixelLightCount = static_cast<float>(vu.frame.pixelLights[0]);
     fu.normalMapped = normalMap >= 0 ? 1.0f : 0.0f;
@@ -993,12 +1152,18 @@ SeaUniforms FramePlan::seaUniformsFor(const RendererState& s, const FrameView& f
 }
 
 const Draw* FramePlan::skirtSea(const std::vector<Draw>& blended) {
+    // Lot ponds share the pool-style sea's material but have no caustics box. The list is sorted by
+    // distance, so the first could be a pond as the camera moves.
+    const Draw* found = nullptr;
     for (const auto& d : blended) {
         if (d.material && d.material->skirtSea && d.primitive->hasBox) {
-            return &d;
+            if (d.instance->poolWater) {
+                return &d;
+            }
+            found = found ? found : &d;
         }
     }
-    return nullptr;
+    return found;
 }
 
 void FramePlan::poolCasters(const RendererState& s, const ResourceQuery& q, const Mat4& clip, std::vector<Draw>& out) {

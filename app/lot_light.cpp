@@ -31,6 +31,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -59,6 +60,8 @@ struct LotLightBase {
     // From the ground storey up, for the lamps, windows and doors (none stand below it).
     ts2::content::Lot fromGround;
     std::filesystem::path package;
+    // The lamps, windows and doors in `fromGround`, read at the first gather.
+    std::shared_ptr<const ts2::scene::lotlightobjects::Objects> lightObjects;
     std::shared_ptr<const ts2::sim::RoomMap> rooms;
     std::function<std::int16_t(int level, float x, float y)> roomAt;
     std::set<std::uint32_t> clearWalls;  // wall styles that let light through (see makeBase)
@@ -79,6 +82,11 @@ struct LotLightBase {
     ts2::scene::lotlightmaps::GroundNormals groundNormals;
     // The lot scene's light maps before any light was put in them (fill keeps what it does not reach).
     ts2::scene::Scene maps;
+    // With the neighborhood's sun on: from the neighborhood's directions to the lot's, and where the
+    // lot stands.
+    std::optional<ts2::scene::Transform> fromNeighborhood;
+    LotStanding standing;
+    ts2::content::PagodaTuning pagodas;
 };
 
 struct LotLight {
@@ -87,7 +95,8 @@ struct LotLight {
     ts2::scene::lotlighting::Settings settings;
     ts2::scene::lotlightobjects::Found found;
     ts2::scene::ObjectLighting outdoor;
-    std::vector<ts2::scene::Image> sky;  // the skybox's six faces
+    std::vector<ts2::scene::Image> sky;  // the skybox's six faces, none when the scene shows it already
+    std::string skyName;
     std::array<float, 3> environment{1, 1, 1};
     float zone = 1, rangeCutoff = 0.275f;
     // Worked out:
@@ -97,12 +106,20 @@ struct LotLight {
     ts2::scene::Scene maps;  // the base's light maps with this light in them
     std::shared_ptr<const ts2::scene::LitGround> litGround;  // with bounce light on
     bool done = false;
+    bool bandWanted = false;  // the shadow around the lot is wanted even without a skirt lamp map
 };
 
 namespace {
 
 // Read beside the game's thread, where light is worked out.
-std::atomic<bool> gSunShadow{true}, gPortals{true};
+std::atomic<bool> gSunShadow{true}, gPortals{true}, gNeighborhoodSun{false};
+
+ts2::content::Lighting::State turnedLights(ts2::content::Lighting::State state, const ts2::scene::Transform& turn) {
+    for (auto& [name, light] : state.lights) {
+        turn.apply(light.direction.data(), false);
+    }
+    return state;
+}
 
 // The state's projected shadows, their sun line turned by `place`.
 ts2::scene::Scene::ShadowLook shadowLook(const LotLight& light, const ts2::scene::Transform& place) {
@@ -111,6 +128,35 @@ ts2::scene::Scene::ShadowLook shadowLook(const LotLight& light, const ts2::scene
     place.apply(look.toSun.data(), false);
     look.shade = ts2::scene::simshadows::shade(light.settings.day, light.settings.projectiveShadowStrength);
     return look;
+}
+
+// How much sun reaches the ground on the lot and `margin` tiles around it, each texel the average of
+// the shadow samples it covers.
+LotShadowBand shadowBand(const ts2::scene::lotshadow::Grid& around, int margin, float zone) {
+    using namespace ts2::scene;
+    LotShadowBand band;
+    constexpr int kStep = lotshadow::kSamplesPerTile / LotShadowBand::kTexels;
+    const std::size_t samples = static_cast<std::size_t>(std::max(around.width, 0)) * static_cast<std::size_t>(std::max(around.height, 0));
+    if (around.width < kStep || around.height < kStep || around.shadow.size() != samples || around.ground.size() != samples) {
+        return band;
+    }
+    band.margin = margin;
+    band.width = around.width / kStep;
+    band.height = around.height / kStep;
+    band.sun.reserve(static_cast<std::size_t>(band.width) * static_cast<std::size_t>(band.height));
+    for (int y = 0; y < band.height; ++y) {
+        for (int x = 0; x < band.width; ++x) {
+            float sum = 0;
+            for (int j = 0; j < kStep; ++j) {
+                for (int i = 0; i < kStep; ++i) {
+                    const std::size_t s = static_cast<std::size_t>(y * kStep + j) * static_cast<std::size_t>(around.width) + static_cast<std::size_t>(x * kStep + i);
+                    sum += lotshadow::sunVisible(around.shadow[s] - around.ground[s], zone);
+                }
+            }
+            band.sun.push_back(static_cast<std::uint8_t>(std::clamp(std::lround(255.0f * sum / (kStep * kStep)), 0L, 255L)));
+        }
+    }
+    return band;
 }
 
 // Each lot object's shadow, now that the room it stands in is known.
@@ -161,9 +207,34 @@ void workOut(LotLight& l, ts2::scene::Scene& target) {
     // The buildings' sun shadow over the lot.
     const auto& shadowIn = base.shadowIn;
     const auto& sunDir = l.settings.outdoor.lights.empty() ? std::array<float, 3>{0, 0, 1} : l.settings.outdoor.lights.front().direction;
-    l.shadow = gSunShadow.load() ? std::make_shared<const lotshadow::Grid>(lotshadow::build(shadowIn, sunDir)) : std::make_shared<const lotshadow::Grid>();
-    if (gSunShadow.load() && target.lightMaps && target.lightMaps->skirtLamps >= 0) {
-        l.shadowAround = lotshadow::build(lotshadow::around(shadowIn, lotlighting::aroundMargin(shadowIn.width, shadowIn.height)), sunDir);
+    const bool skirtShadow = gSunShadow.load() && ((target.lightMaps && target.lightMaps->skirtLamps >= 0) || l.bandWanted);
+    const int aroundMargin = lotlighting::aroundMargin(shadowIn.width, shadowIn.height);
+    // With the neighborhood's sun, nearby lots and this one shadow each other: the shadow is swept
+    // over this lot and its surroundings with their heights laid in.
+    std::array<float, 3> sunInHood = sunDir;
+    base.standing.place.apply(sunInHood.data(), false);
+    const auto& casters = base.standing.casters;
+    constexpr int kMaxTiles = 256;
+    const int wideMargin = std::max(aroundMargin, std::min(LotCasters::kReach, (kMaxTiles - std::max(shadowIn.width, shadowIn.height)) / 2));
+    const auto nearby = casters && base.fromNeighborhood && gSunShadow.load() && wideMargin > 0
+                          ? casters->nearLot(base.standing.id, sunInHood, base.pagodas)
+                          : std::vector<lotshadow::Caster>();
+    if (!nearby.empty()) {
+        auto wide = lotshadow::heights(lotshadow::around(shadowIn, wideMargin), sunDir);
+        lotshadow::addCasters(wide, wideMargin, nearby);
+        lotshadow::sweep(wide, sunDir);
+        l.shadow = std::make_shared<const lotshadow::Grid>(lotshadow::inner(wide, wideMargin, 0));
+        if (skirtShadow) {
+            l.shadowAround = lotshadow::inner(wide, wideMargin, aroundMargin);
+        }
+    } else {
+        l.shadow = gSunShadow.load() ? std::make_shared<const lotshadow::Grid>(lotshadow::build(shadowIn, sunDir)) : std::make_shared<const lotshadow::Grid>();
+        if (skirtShadow) {
+            l.shadowAround = lotshadow::build(lotshadow::around(shadowIn, aroundMargin), sunDir);
+        }
+    }
+    if (casters && base.fromNeighborhood && l.shadow->width > 0) {
+        casters->keep(base.standing.id, sunInHood, l.shadow);
     }
     const auto floorGrid = lot.grids.find(ts2::content::kFloorGridInstance);
     const int ground = ts2::content::groundGridLevel(lot);
@@ -457,9 +528,13 @@ void setLotLightOptions(const LotLightOptions& options) {
     gPortals = options.portals;
 }
 
+void setNeighborhoodSun(bool on) { gNeighborhoodSun = on; }
+
+bool neighborhoodSun() { return gNeighborhoodSun; }
+
 std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared_ptr<LotLightBase> base, const std::string& stateName,
-                                         const std::function<float(std::uint32_t object)>& strength,
-                                         const std::function<std::int16_t(std::int16_t room)>& roomPercent) {
+                                         const std::function<float(std::uint32_t object, std::uint32_t guid)>& strength,
+                                         const std::function<std::int16_t(std::int16_t room)>& roomPercent, const std::string& shownSky) {
     using namespace ts2::scene;
     if (!base) {
         return nullptr;
@@ -467,22 +542,32 @@ std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared
     const auto& lighting = assets.lighting();
     auto out = std::make_shared<LotLight>();
     const auto* state = ts2::content::findState(lighting, stateName, &out->state);
-    auto settings = state ? lotlighting::settingsFor(lighting, out->state) : std::nullopt;
-    if (!settings) {
+    if (state == nullptr) {
         return nullptr;
     }
-    out->settings = std::move(*settings);
+    std::optional<ts2::content::Lighting::State> turned;
+    if (base->fromNeighborhood) {
+        state = &turned.emplace(turnedLights(*state, *base->fromNeighborhood));
+    }
+    out->settings = lotlighting::settingsFor(lighting, *state);
     lotlightobjects::Queries queries;
     queries.roomAt = base->roomAt;
-    queries.strength = strength ? strength : [](std::uint32_t) { return 0.0f; };
+    queries.strength = strength ? strength : [](std::uint32_t, std::uint32_t) { return 0.0f; };
     queries.roomLit = [description = &base->description, roomPercent](std::int16_t room) {
         return (roomPercent ? roomPercent(room) : description->roomLightPercent(room)) >= 100;
     };
-    out->found = lotlightobjects::gather(assets, base->fromGround, base->package, *state, queries);
+    if (!base->lightObjects) {
+        base->lightObjects = lotlightobjects::read(assets, base->fromGround, base->package);
+    }
+    out->found = lotlightobjects::gather(assets, base->fromGround, *base->lightObjects, *state, queries);
     out->outdoor = outdoorLighting(*state);
     out->outdoor.textureLight = state->environment;
     out->environment = state->environment;
-    out->sky = assets.textureFaces(ts2::content::lotSkybox(ts2::content::stateTime(out->state)));
+    const auto sky = ts2::content::lotSkybox(ts2::content::stateTime(out->state));
+    out->skyName = sky + (assets.realisticSky() ? " (realistic)" : "");
+    if (out->skyName != shownSky) {
+        out->sky = assets.textureFaces(sky);
+    }
     out->zone = lighting.number("hmSunLightTransitionZone", 1);
     out->rangeCutoff = lighting.number("lightRangeCutoff", 0.275f);
     out->base = std::move(base);
@@ -512,17 +597,27 @@ void withObjectBounce(ts2::scene::Scene& scene, const ts2::scene::Transform& toL
 } // namespace
 
 std::shared_ptr<LotLightBase> lightLot(ts2::scene::Assets& assets, ts2::scene::Scene& scene, const ts2::content::Lot& saved,
-                                       const std::filesystem::path& lotPackage, const std::string& state, bool skirt) {
+                                       const std::filesystem::path& lotPackage, const std::string& state, bool skirt,
+                                       const LotStanding* standing, LotShadowBand* band) {
     using namespace ts2::scene;
     if (skirt) {
         lotlightmaps::addSkirtLamps(scene);
     }
     auto base = makeBase(assets, scene, saved, lotPackage);
+    if (base && standing != nullptr && neighborhoodSun()) {
+        base->fromNeighborhood = standing->place.rigidInverse();
+        base->standing = *standing;
+        base->pagodas = assets.pagodaTuning();
+    }
     const auto light = gatherLotLight(assets, base, state);
     if (!light) {
         return nullptr;
     }
+    light->bandWanted = band != nullptr;
     workOut(*light, scene);
+    if (band != nullptr) {
+        *band = shadowBand(light->shadowAround, lotlighting::aroundMargin(base->shadowIn.width, base->shadowIn.height), light->zone);
+    }
     scene.litGround = light->litGround;
     scene.objectLighting = light->outdoor;
     if (!light->sky.empty()) {
@@ -542,7 +637,13 @@ std::shared_ptr<LotLightBase> lightLot(ts2::scene::Assets& assets, ts2::scene::S
 
 std::shared_ptr<LotLightBase> lotLightChanged(ts2::scene::Assets& assets, const LotLightBase& was, const ts2::scene::Scene& scene,
                                               const ts2::content::Lot& lot) {
-    return makeBase(assets, scene, lot, was.package, &was);
+    auto base = makeBase(assets, scene, lot, was.package, &was);
+    if (base) {
+        base->fromNeighborhood = was.fromNeighborhood;
+        base->standing = was.standing;
+        base->pagodas = was.pagodas;
+    }
+    return base;
 }
 
 PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2::scene::Transform& place, std::map<int, ts2::scene::Image>* replaced) {
@@ -679,7 +780,7 @@ PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2:
         }
     }
     const bool day = ts2::content::stateTime(light.state) != ts2::content::StateTime::Night;
-    for (const std::size_t i : lightLotSkirt(scene, day)) {
+    for (const std::size_t i : lightLotSkirt(scene, light.state)) {
         out.instances.push_back(i);
     }
     for (const std::size_t i : ts2::scene::poolwater::lightPoolWater(scene, day)) {
@@ -695,6 +796,8 @@ ts2::scene::ObjectLighting outdoorLotLight(const LotLight& light, const ts2::sce
 }
 
 const std::string& lotLightState(const LotLight& light) { return light.state; }
+
+const std::string& lotLightSky(const LotLight& light) { return light.skyName; }
 
 const std::array<float, 3>& lotLightEnvironment(const LotLight& light) { return light.environment; }
 

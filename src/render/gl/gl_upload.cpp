@@ -362,10 +362,11 @@ std::unique_ptr<GlRenderer::SceneGpu> GlRenderer::uploadShared(const scene::Scen
         window_->makeCurrent(nullptr);
     }
     {
+        // Told while the lock is held, as the renderer may be destroyed once it sees no context busy.
         std::lock_guard lock(poolLock_);
         mine->busy = false;
+        poolFree_.notify_all();
     }
-    poolFree_.notify_all();
     return gpu;
 }
 
@@ -454,24 +455,41 @@ void GlRenderer::replaceMeshes(const scene::Scene& scene, const std::vector<std:
     if (replaced.empty()) {
         return;
     }
-    const auto set = static_cast<std::uint32_t>(gpu_->meshBuffers.size());
+    // Which buffer sets a mesh still draws from.
+    const auto usedSets = [&] {
+        std::vector<bool> used(gpu_->meshBuffers.size(), false);
+        for (const auto& mesh : gpu_->meshes) {
+            for (const auto& p : mesh.primitives) {
+                if (p.buffers < used.size()) {
+                    used[p.buffers] = true;
+                }
+            }
+        }
+        return used;
+    };
+    // An emptied set is reused, so the list doesn't grow with every change.
+    std::size_t slot = gpu_->meshBuffers.size();
+    const std::vector<bool> taken = usedSets();
+    for (std::size_t s = 0; s < gpu_->meshBuffers.size(); ++s) {
+        if (!taken[s] && gpu_->meshBuffers[s].vertices == 0 && gpu_->meshBuffers[s].indices == 0) {
+            slot = s;
+            break;
+        }
+    }
+    const auto set = static_cast<std::uint32_t>(slot);
     MeshData data;
     std::vector<GpuMesh> packed;
     for (const std::size_t i : replaced) {
         packed.push_back(packMesh(scene.meshes[i], scene.materials, set, data));
     }
-    gpu_->meshBuffers.push_back(uploadMeshBuffers(data));
+    if (slot == gpu_->meshBuffers.size()) {
+        gpu_->meshBuffers.emplace_back();
+    }
+    gpu_->meshBuffers[slot] = uploadMeshBuffers(data);
     for (std::size_t k = 0; k < replaced.size(); ++k) {
         gpu_->meshes[replaced[k]] = std::move(packed[k]);
     }
-    std::vector<bool> used(gpu_->meshBuffers.size(), false);
-    for (const auto& mesh : gpu_->meshes) {
-        for (const auto& p : mesh.primitives) {
-            if (p.buffers < used.size()) {
-                used[p.buffers] = true;
-            }
-        }
-    }
+    const std::vector<bool> used = usedSets();
     std::lock_guard lock(graveyard_->lock);
     for (std::size_t s = 0; s < gpu_->meshBuffers.size(); ++s) {
         auto& b = gpu_->meshBuffers[s];

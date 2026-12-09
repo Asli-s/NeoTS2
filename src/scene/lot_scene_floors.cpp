@@ -116,7 +116,25 @@ void keepUnderFloors(const content::Lot& lot, const Heights& heights, int level,
 
 } // namespace
 
+bool onStage(const array3d::Array3D& regions, std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) {
+    constexpr std::int32_t kStage = 4;
+    if (regions.elementSize != 16 || !regions.contains(level, x, y)) {
+        return false;
+    }
+    const auto cell = regions.at(level, x, y);
+    std::int32_t region = -1;
+    if (cell.size() == 16 && quarter < 4) {
+        std::memcpy(&region, cell.data() + quarter * sizeof region, sizeof region);
+    }
+    return region == kStage;
+}
+
 namespace lotscene {
+
+bool LotSceneBuilder::onStage(std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) const {
+    const auto regions = lot_.grids.find(content::kPlatformRegionGridInstance);
+    return regions != lot_.grids.end() && scene::onStage(regions->second, level, x, y, quarter);
+}
 
 // The terrain: a grid of four points to a tile (as the paint strengths are kept), between the
 // height grid's corners. Like the game, the canvas texture repeats every 20 tiles and its detail
@@ -454,21 +472,6 @@ void LotSceneBuilder::drawFloors() {
     const float mapWidth = static_cast<float>(g.width), mapHeight = static_cast<float>(g.height);
     const int ground = content::groundGridLevel(lot_);
     const auto surface = lot_.grids.find(content::kSurfaceGridInstance);
-    // A quarter on a stage (a split-level platform, region 4) is its own instance: imposters
-    // draw it with the floors above the ground.
-    const auto regions = lot_.grids.find(content::kPlatformRegionGridInstance);
-    const auto onStage = [&](std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) {
-        constexpr std::int32_t kStage = 4;
-        if (regions == lot_.grids.end() || regions->second.elementSize != 16) {
-            return false;
-        }
-        const auto cell = regions->second.at(level, x, y);
-        std::int32_t region = -1;
-        if (cell.size() == 16 && quarter < 4) {
-            std::memcpy(&region, cell.data() + quarter * sizeof region, sizeof region);
-        }
-        return region == kStage;
-    };
     auto lightUv = [&](std::int32_t level, float tileX, float tileY, float fx, float fy) {
         if (level == ground) {
             return std::array<float, 2>{(tileX + fx) / mapWidth, (tileY + fy) / mapHeight};
@@ -514,6 +517,7 @@ void LotSceneBuilder::drawFloors() {
                     }
                     const int material = b_.material(patternMaterial(pattern->second.name, false));
                     patterns.insert(material);
+                    // A quarter on a stage is its own instance: imposters draw it with the floors above the ground.
                     const bool stage = onStage(level, x, y, 3 - q);
                     auto& s = stage ? stageSurfaces[material] : surfaces[material];
                     const std::size_t n = (q + 1) % 4;

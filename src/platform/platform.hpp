@@ -167,6 +167,14 @@ struct DisplayMode {
 [[nodiscard]] std::vector<DisplayMode> firstWindowDisplayModes();
 // Waits until the system has an event for the game, at most `ms` milliseconds.
 void waitForEvent(int ms);
+// The system's count of screen refreshes and their rate a second. Nullopt where it doesn't count them.
+struct ScreenRefreshes {
+    std::uint64_t count = 0;
+    double rate = 0;
+};
+[[nodiscard]] std::optional<ScreenRefreshes> screenRefreshes();
+// Waits for the screen's next refresh. False, at once, where the system can't.
+bool waitForScreenRefresh();
 // An OpenGL function of the current context, null if there is none by that name.
 [[nodiscard]] void* glProcAddress(const char* name);
 

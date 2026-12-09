@@ -7,8 +7,13 @@
 #include "scene/object_shadow_picture.hpp"
 #include "scene/sim_shadows.hpp"
 #include "scene/family_picture_shadow.hpp"
+#include "scene/parallel.hpp"
+#include "scene/position_box.hpp"
+#include "scene/texture_blend.hpp"
 
+#include <cmath>
 #include <limits>
+#include <random>
 
 namespace {
 
@@ -39,6 +44,85 @@ void neighborhoodLightMapLooksUpNormals() {
     }
     map = ts2::scene::neighborhoodLightMap(cols, rows, heights, normals, 10, light);
     CHECK(map.rgba[(0 * 4 + 3) * 4] != 90);
+}
+
+void blendsInBandsMatchWholeBlends() {
+    // Blending a picture in bands, as composites are blended on several cores, gives the same
+    // picture as blending it whole, for every blend and band edges that split no pixel evenly.
+    using namespace ts2::scene;
+    std::mt19937 random(11);
+    auto picture = [&] {
+        Image image{37, 23, std::vector<std::uint8_t>(37 * 23 * 4)};
+        for (auto& v : image.rgba) v = static_cast<std::uint8_t>(random() % 4 == 0 ? 0 : random());
+        return image;
+    };
+    const Image base = picture(), layer = picture(), mask = picture();
+    Image whole = base, banded = base;
+    textureblend::drawOver(whole, layer);
+    textureblend::drawThroughMask(whole, layer, mask, 200);
+    textureblend::coverAlpha(whole, layer, &mask, 200);
+    textureblend::coverAlpha(whole, layer, nullptr, 255);
+    const std::size_t pixels = base.rgba.size() / 4, band = 100;
+    forEachIndex((pixels + band - 1) / band, [&](std::size_t b) {
+        const textureblend::PixelRange range{b * band, std::min(pixels, (b + 1) * band)};
+        textureblend::drawOver(banded, layer, range);
+        textureblend::drawThroughMask(banded, layer, mask, 200, range);
+        textureblend::coverAlpha(banded, layer, &mask, 200, range);
+        textureblend::coverAlpha(banded, layer, nullptr, 255, range);
+    });
+    CHECK(banded.rgba == whole.rgba);
+    // A range past the picture blends nothing.
+    Image untouched = base;
+    textureblend::drawOver(untouched, layer, {pixels, pixels + 5});
+    CHECK(untouched.rgba == base.rgba);
+}
+
+void unusedLightSetsAreDropped() {
+    using namespace ts2::scene;
+    Scene scene;
+    for (int i = 0; i < 6; ++i) {
+        ObjectLighting set;
+        set.ambient = {static_cast<float>(i), 0, 0};
+        scene.lightSets.push_back(set);
+    }
+    scene.instances.resize(4);
+    scene.instances[0].lightSet = 4;
+    scene.instances[1].partLightSets = {1, 4, -1, 9};
+    scene.instances[2].lightSet = 6;  // past the sets: drawn with the daylight
+    CHECK(objectlights::dropUnusedLightSets(scene));
+    CHECK(scene.lightSets.size() == 2 && scene.lightSets[0].ambient[0] == 1 && scene.lightSets[1].ambient[0] == 4);
+    CHECK(scene.instances[0].lightSet == 1 && scene.instances[2].lightSet == -1 && scene.instances[3].lightSet == -1);
+    CHECK((scene.instances[1].partLightSets == std::vector<int>{0, 1, -1, -1}));
+    CHECK(!objectlights::dropUnusedLightSets(scene));
+}
+
+void positionBoxesMatchOneVertexAtATime() {
+    // Every length from none to past a few blocks, with stray floats past the last whole vertex,
+    // and a not-a-number in some, first or later.
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> any(-50.0f, 50.0f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (std::size_t count = 0; count < 40; ++count) {
+        for (int nanAt : {-1, 0, 5, 17}) {
+            std::vector<float> positions(count);
+            for (auto& v : positions) v = any(random);
+            if (nanAt >= 0 && static_cast<std::size_t>(nanAt) < count) positions[static_cast<std::size_t>(nanAt)] = nan;
+            std::array<float, 3> low{1, 2, 3}, high{1, 2, 3};
+            if (count >= 3) low = high = {positions[0], positions[1], positions[2]};
+            auto wantLow = low, wantHigh = high;
+            for (std::size_t i = 0; i + 2 < positions.size(); i += 3) {
+                for (std::size_t k = 0; k < 3; ++k) {
+                    wantLow[k] = std::min(wantLow[k], positions[i + k]);
+                    wantHigh[k] = std::max(wantHigh[k], positions[i + k]);
+                }
+            }
+            ts2::scene::growBox(positions, low, high);
+            for (std::size_t k = 0; k < 3; ++k) {
+                CHECK((std::isnan(low[k]) && std::isnan(wantLow[k])) || low[k] == wantLow[k]);
+                CHECK((std::isnan(high[k]) && std::isnan(wantHigh[k])) || high[k] == wantHigh[k]);
+            }
+        }
+    }
 }
 
 void objectsGetTheSunTheBuildingsLeaveThem() {
@@ -1209,12 +1293,19 @@ void lotLightingStateFollowsTheClock() {
     scene.instances[1].part = ts2::scene::Part::Skirt;
     scene.instances[1].skirtRoad = true;
     scene.instances[2].part = ts2::scene::Part::Object;
-    CHECK((ts2::scene::lightLotSkirt(scene, true).empty()));
-    CHECK((ts2::scene::lightLotSkirt(scene, false) == std::vector<std::size_t>{0, 1}));
+    CHECK((ts2::scene::lightLotSkirt(scene, "day").empty()));
+    CHECK((ts2::scene::lightLotSkirt(scene, "night") == std::vector<std::size_t>{0, 1}));
     CHECK((scene.instances[0].skirtScale == std::array<float, 3>{0.96f, 0.96f, 0.96f}));
     CHECK((scene.instances[1].skirtScale == std::array<float, 3>{0.83f, 0.83f, 0.94f}));
     CHECK((scene.instances[2].skirtScale == std::array<float, 3>{1, 1, 1}));
-    CHECK((ts2::scene::lightLotSkirt(scene, true).size() == 2 && scene.instances[1].skirtScale[2] == 1));
+    CHECK((ts2::scene::lightLotSkirt(scene, "day").size() == 2 && scene.instances[1].skirtScale[2] == 1));
+    // By day each season has its scales, the ground's and the roads', and an overcast sky winter's.
+    CHECK((ts2::scene::lightLotSkirt(scene, "Autumn").size() == 2));
+    CHECK((scene.instances[0].skirtScale == std::array<float, 3>{1, 0.95f, 0.95f} && scene.instances[1].skirtScale == std::array<float, 3>{0.975f, 0.82f, 0.9f}));
+    CHECK((ts2::scene::lightLotSkirt(scene, "Spring").size() == 2 && scene.instances[0].skirtScale == std::array<float, 3>{1, 1, 0.98f}));
+    CHECK((ts2::scene::lightLotSkirt(scene, "Winter").size() == 2 && scene.instances[1].skirtScale == std::array<float, 3>{0.81f, 0.85f, 1}));
+    CHECK((ts2::scene::lightLotSkirt(scene, "Overcast").empty()));
+    CHECK((ts2::scene::lightLotSkirt(scene, "day").size() == 2));
 }
 
 void lotSunShadowIsCastAsTheGame() {
@@ -1240,6 +1331,32 @@ void lotSunShadowIsCastAsTheGame() {
     CHECK(wide.width == 96 && wide.height == 96);
     CHECK(wide.shadowAt(3.9f, 5.6f) > 0.0f && std::abs(wide.shadowAt(5.5f, 5.6f) - g.shadowAt(1.5f, 1.6f)) < 1e-5f);
     CHECK(lotshadow::around(in, 0).width == 0);
+    // Another lot's heights laid around a lot (not in the original game): the same lot standing four
+    // tiles toward the sun and a unit higher casts its wall's shadow onto an empty lot.
+    {
+        lotshadow::Inputs empty = in;
+        empty.walls.clear();
+        const auto caster = std::make_shared<const lotshadow::Grid>(lotshadow::heights(in, sun));
+        CHECK(caster->shadow.empty() && caster->heights == g.heights);
+        auto merged = lotshadow::heights(lotshadow::around(empty, 4), sun);
+        lotshadow::addCasters(merged, 4, {{caster, {1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 1}}});
+        CHECK(merged.heights[static_cast<std::size_t>((32 + 12) * 96 + 32 + 32 + 15)] == 4.0f && merged.groundAt(32 + 32 + 15, 32 + 12) == 1.0f);
+        lotshadow::sweep(merged, sun);
+        const auto own = lotshadow::inner(merged, 4, 0);
+        CHECK(own.width == 32 && own.height == 32 && own.shadowAt(3.9f, 1.6f) > 0.5f);
+        CHECK(lotshadow::build(empty, sun).shadowAt(3.9f, 1.6f) <= 0.0f);
+        const auto some = lotshadow::inner(merged, 4, 2);
+        CHECK(some.width == 64 && std::abs(some.shadowAt(5.9f, 3.6f) - own.shadowAt(3.9f, 1.6f)) < 1e-6f);
+        // The lot's own samples stay its own, whatever a caster lays there, and a broken caster or
+        // one far away changes nothing.
+        auto same = lotshadow::heights(lotshadow::around(empty, 4), sun);
+        const auto before = same.heights;
+        auto broken = std::make_shared<lotshadow::Grid>(*caster);
+        broken->heights.resize(3);
+        lotshadow::addCasters(same, 4, {{caster, {}}, {broken, {1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 1}}, {caster, {1, 0, 0, 900, 0, 1, 0, 0, 0, 0, 1, 0}}, {nullptr, {}}});
+        CHECK(same.heights == before);
+        CHECK(lotshadow::inner(merged, 2, 4).width == 0);
+    }
     // Under the shadow the sun fades over a unit. Above it, all of it.
     CHECK(lotshadow::sunVisible(-1, 1) == 1 && lotshadow::sunVisible(0.25f, 1) == 0.75f && lotshadow::sunVisible(2, 1) == 0);
     // The topmost floor over a quarter is its height, and the ground stays below.
@@ -1807,6 +1924,9 @@ std::vector<Test> lightingTests() {
         {"Indoor light stays safe on bad data", indoorLightStaysSafeOnBadData},
         {"neighborhood light map looks up normals", neighborhoodLightMapLooksUpNormals},
         {"only wall shadows are hidden on lots", onlyWallShadowsAreHiddenOnLots},
+        {"position boxes match one vertex at a time", positionBoxesMatchOneVertexAtATime},
+        {"unused light sets are dropped", unusedLightSetsAreDropped},
+        {"blends in bands match whole blends", blendsInBandsMatchWholeBlends},
         {"objects get the sun the buildings leave them", objectsGetTheSunTheBuildingsLeaveThem},
         {"objects in rooms get their room's lights", objectsInRoomsGetTheirRoomsLights},
         {"door and window parts in rooms get the floor light under them", doorAndWindowPartsInRoomsGetTheFloorLightUnderThem},

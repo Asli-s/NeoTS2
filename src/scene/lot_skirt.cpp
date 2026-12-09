@@ -1,5 +1,6 @@
 #include "scene/lot_skirt.hpp"
 
+#include "content/lighting_state.hpp"
 #include "content/lot.hpp"
 #include "scene/lot_light_maps.hpp"
 #include "scene/lot_parts.hpp"
@@ -8,10 +9,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -523,9 +526,32 @@ float blendCorners(const std::array<float, 4>& v, float fx, float fy) {
 // The ground: two triangles a tile, its texture once a tile (from the tile's grid position).
 // Tiles touching the fading rings are blended, the rest opaque. Returns the ground's material, or
 // -1 without its texture.
-int addSkirtGround(SceneBuilder& builder, const SkirtGround& g) {
+// With smooth lot skirts the lot's ground textures lie on the skirt as on the lot: the canvas once
+// every kLookRepeat tiles, its detail texture kLookDetailRepeats times across it, shaded alike.
+constexpr float kLookRepeat = 20, kLookShade = 0.9f;
+constexpr int kLookDetailRepeats = 5;
+
+// The ground around the lot. With `canvas` (smooth lot skirts, not in the original game) it takes the
+// lot's canvas texture, laid as on the lot, so lots and the ground between them look alike. Its
+// lighting stays the skirt's. Returns its material.
+int addSkirtGround(SceneBuilder& builder, const SkirtGround& g, const std::string* canvas, bool* canvasDrawn) {
     Surfaces ground;
-    const int material = builder.textureMaterial(g.lot.texture);
+    int material = builder.textureMaterial(g.lot.texture);
+    const int look = canvas != nullptr && !canvas->empty() && material >= 0 ? builder.terrainMaterial(*canvas, kLookDetailRepeats, kLookShade, false) : -1;
+    if (look >= 0) {
+        Material copy = builder.scene().materials[static_cast<std::size_t>(material)];
+        const Material& source = builder.scene().materials[static_cast<std::size_t>(look)];
+        copy.image = source.image;
+        copy.terrain = source.terrain;
+        copy.detail = source.detail;
+        copy.detailRepeats = source.detailRepeats;
+        copy.name = source.name + " (skirt ground)";
+        builder.scene().materials.push_back(std::move(copy));
+        material = static_cast<int>(builder.scene().materials.size() - 1);
+    }
+    if (canvasDrawn != nullptr) {
+        *canvasDrawn = look >= 0;
+    }
     int faded = -1;
     if (material >= 0) {
         builder.scene().materials[static_cast<std::size_t>(material)].layer = kSkirtLayer;
@@ -572,7 +598,13 @@ int addSkirtGround(SceneBuilder& builder, const SkirtGround& g) {
                     }
                 }
                 p.normals.insert(p.normals.end(), n.begin(), n.end());
-                p.uvs.insert(p.uvs.end(), {static_cast<float>(x) + fx, static_cast<float>(y) + fy});
+                if (look >= 0) {
+                    float l[3] = {wx, wy, 0};
+                    g.toLot.apply(l, true);
+                    p.uvs.insert(p.uvs.end(), {l[0] / kLookRepeat, l[1] / kLookRepeat});
+                } else {
+                    p.uvs.insert(p.uvs.end(), {static_cast<float>(x) + fx, static_cast<float>(y) + fy});
+                }
                 if (!solid) {
                     p.alphas.push_back(blendCorners(fades, fx, fy));
                 }
@@ -668,13 +700,14 @@ void addSkirtSand(SceneBuilder& builder, const SkirtGround& g) {
 // lot's edge, along the edge over as far each way as the distance out, so it meets the lot's own
 // paint at the edge and a patch there spreads and fades instead of being drawn out in streaks. The
 // lot's saved strength maps hold 0 along their last row and column, which are left out. `material`
-// is the skirt ground's, whose lighting the blend keeps.
-void addLotGroundBlend(SceneBuilder& builder, const SkirtGround& g, const LotGroundLook& look, int material) {
-    constexpr float kBlend = 4, kRepeat = 20, kShade = 0.9f, kLift = 0.01f;
+// is the skirt ground's, whose lighting the blend keeps. With `canvasDrawn` the skirt's ground is
+// the canvas already, and only the paints are laid.
+void addLotGroundBlend(SceneBuilder& builder, const SkirtGround& g, const LotGroundLook& look, int material, bool canvasDrawn) {
+    constexpr float kBlend = 4, kRepeat = kLookRepeat, kShade = kLookShade, kLift = 0.01f;
     // Paints fade out over 2 tiles, sooner than the canvas, so a patch at the edge doesn't spread far
     // over ground the lot doesn't hold.
     constexpr float kPaintBlend = 2;
-    constexpr int kDetailRepeats = 5;
+    constexpr int kDetailRepeats = kLookDetailRepeats;
     // Lit as the skirt's own ground is, with the lot's texture.
     auto blended = [&](int m, int layer) {
         if (m < 0 || material < 0) {
@@ -693,7 +726,7 @@ void addLotGroundBlend(SceneBuilder& builder, const SkirtGround& g, const LotGro
         return static_cast<int>(builder.scene().materials.size() - 1);
     };
     // Over the skirt's ground and sand, the canvas first, then each paint.
-    std::vector<int> layers{blended(builder.terrainMaterial(look.canvas, kDetailRepeats, kShade, false), kSkirtLayer + 4)};
+    std::vector<int> layers{canvasDrawn ? -1 : blended(builder.terrainMaterial(look.canvas, kDetailRepeats, kShade, false), kSkirtLayer + 4)};
     for (std::size_t n = 0; n < look.paints.size(); ++n) {
         layers.push_back(blended(builder.terrainMaterial(look.paints[n].first, kDetailRepeats, kShade, true), kSkirtLayer + 5 + static_cast<int>(n)));
     }
@@ -887,11 +920,12 @@ void addLotSkirt(SceneBuilder& builder, const PaintedTerrain& terrain, const Lot
         return;
     }
     const SkirtGround g(terrain, lot, lotSkirtArea(terrain, lot, margin), lotHeights, groundLevel, builder.smoothLotSkirts());
-    const int material = addSkirtGround(builder, g);
-    addSkirtSand(builder, g);
     const bool blendLot = g.joinLot && look != nullptr;
+    bool canvasDrawn = false;
+    const int material = addSkirtGround(builder, g, blendLot ? &look->canvas : nullptr, &canvasDrawn);
+    addSkirtSand(builder, g);
     if (blendLot && !look->canvas.empty()) {
-        addLotGroundBlend(builder, g, *look, material);
+        addLotGroundBlend(builder, g, *look, material, canvasDrawn);
     }
     const auto surfaceAt = [&](float x, float y) { return g.surfaceAt(x, y); };
     const auto seaCells = addSkirtSea(builder, terrain, lot, g.area, bounds, [&](int x, int y) { return g.corner(x, y)[2]; }, surfaceAt);
@@ -1118,12 +1152,25 @@ void addNeighborhoodPonds(SceneBuilder& builder, const PaintedTerrain& terrain, 
     }
 }
 
-std::vector<std::size_t> lightLotSkirt(Scene& scene, bool day) {
-    // From the game's "Shaders for lot skirt" material script: by day the summer scale (seasons and
-    // clouds pick others), at night a grey for the ground and a blue grey for the roads.
-    constexpr std::array<float, 3> kDay{1, 1, 1};
+std::vector<std::size_t> lightLotSkirt(Scene& scene, const std::string& state) {
+    // From the game's "Shaders for lot skirt" material script: by day a scale for the season, one
+    // for the ground and one for the roads, and winter's under a cloudy sky. At night a grey for the
+    // ground and a blue grey for the roads. The season and the clouds are the ones that picked the
+    // lighting state, so they are read from its name: "day" is summer.
+    struct Scales {
+        std::array<float, 3> ground, roads;
+    };
+    constexpr Scales kSummer{{1, 1, 1}, {1, 1, 1}};
+    constexpr Scales kSpring{{1, 1, 0.98f}, {0.99f, 1, 0.94f}};
+    constexpr Scales kAutumn{{1, 0.95f, 0.95f}, {0.975f, 0.82f, 0.9f}};
+    constexpr Scales kWinter{{0.965f, 0.965f, 1}, {0.81f, 0.85f, 1}};
     constexpr std::array<float, 3> kNightGround{0.96f, 0.96f, 0.96f};
     constexpr std::array<float, 3> kNightRoads{0.83f, 0.83f, 0.94f};
+    const bool day = content::stateTime(state) != content::StateTime::Night;
+    std::string name = state;
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const auto named = [&](std::string_view season) { return name.starts_with(season); };
+    const Scales& season = named("spring") ? kSpring : named("autumn") ? kAutumn : named("winter") || named("overcast") ? kWinter : kSummer;
     // Its sand passes: one scale by day, and at night a blue for the sand by the water and a grey
     // for the deep water's sand.
     constexpr std::array<float, 4> kSandDay{0.965f, 0.965f, 1, 1};
@@ -1150,7 +1197,7 @@ std::vector<std::size_t> lightLotSkirt(Scene& scene, bool day) {
         if (instance.part != Part::Skirt) {
             continue;
         }
-        const auto& scale = day ? kDay : instance.skirtRoad ? kNightRoads : kNightGround;
+        const auto& scale = day ? (instance.skirtRoad ? season.roads : season.ground) : instance.skirtRoad ? kNightRoads : kNightGround;
         if (instance.skirtScale != scale) {
             instance.skirtScale = scale;
             changed.push_back(i);

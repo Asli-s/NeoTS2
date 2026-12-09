@@ -11,6 +11,8 @@
 //          [--smooth-lot-skirts (lots joined to the ground around them without seams, not in the original game)]
 //          [--soft-skin-light (Sims' skin lit softly and warmly where light falls off, not in the original game)]
 //          [--smooth-sims (Sims' bodies and faces built smoother, not in the original game)]
+//          [--neighborhood-sun (every lot's shadows fall the same way in a neighborhood, not in the original game)]
+//          [--lamps-all-around (lamps' spot lights light things all around them, not in the original game)]
 //          [--bounce-light (light bounced up from the ground and floors, not in the original game)]
 //          [--ui-scale 100|125|150|175|200 (the UI drawn larger, in percent, not in the original game)]
 //   neots2 <install folder> --play-sound <name> [<name> ...]   play tracks and exit
@@ -48,6 +50,7 @@
 #include "lot_life.hpp"
 #include "lot_daylight.hpp"
 #include "lot_light.hpp"
+#include "scene/object_lights.hpp"
 #include "lot_view.hpp"
 #include "orbit.hpp"
 #include "pose_numbers.hpp"
@@ -323,6 +326,8 @@ bool parseOptions(int argc, char** argv, Options& o) {
             o.poolStylePonds = true;
         } else if (arg == "--bounce-light") {
             ts2::scene::litground::setOn(true);
+        } else if (arg == "--lamps-all-around") {
+            ts2::scene::objectlights::setLampsAllAround(true);
         } else if (arg == "--bumps" && i + 1 < argc && std::string_view(argv[i + 1]) == "off") {
             o.bumpMapping = false;
             ++i;
@@ -469,6 +474,10 @@ int main(int argc, char** argv) {
                 ts2::scene::setSkinInComposites(true);
             } else if (arg == "--smooth-sims") {
                 ts2::scene::setSmoothSims(true);
+            } else if (arg == "--neighborhood-sun") {
+                app::setNeighborhoodSun(true);
+            } else if (arg == "--lamps-all-around") {
+                ts2::scene::objectlights::setLampsAllAround(true);
             } else if (arg == "--bounce-light") {
                 ts2::scene::litground::setOn(true);
             } else if (arg == "--timings") {

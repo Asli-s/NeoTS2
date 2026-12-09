@@ -233,7 +233,10 @@ std::optional<Settings> settingsFor(const content::Lighting& l, const std::strin
     if (it == l.states.end()) {
         return std::nullopt;
     }
-    const auto& st = it->second;
+    return settingsFor(l, it->second);
+}
+
+Settings settingsFor(const content::Lighting& l, const content::Lighting::State& st) {
     Settings s;
     s.insideFloorAmbient = diffusionNumber(l, st, "insideFloorAmbient", "insideFloorAmbient", 0);
     // The game takes only these from a state. The outside ambients always come from the global settings.

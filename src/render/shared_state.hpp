@@ -38,6 +38,7 @@ public:
     void setMaterials(std::size_t instance, std::vector<int> materials) override;
     void setInstance(const scene::Scene& scene, std::size_t index) override;
     void setLights(const scene::Scene& scene, std::size_t index) override;
+    void replaceLightSets(const scene::Scene& scene) override;
     void setImposterLight(const std::array<float, 3>& light) override { imposterLight_ = light; }
     void setNeighborGrounds(const std::vector<std::array<float, 4>>& lots) override { neighborGrounds_ = lots; }
     void setImpostersShown(bool shown) override { impostersShown_ = shown; }
@@ -61,6 +62,10 @@ public:
     void setBumpMapping(bool on) override { bumpMapping_ = on; }
     void setFloorAndWallNormalMapping(bool on) override { floorAndWallNormalMapping_ = on; }
     void setSoftSkinLight(bool on) override { softSkinLight_ = on; }
+    void setStreetShadow(int image, const std::array<std::array<float, 4>, 2>& rows) override {
+        streetShadow_ = image;
+        streetShadowRows_ = rows;
+    }
     void setShadows(Shadows shadows) override {
         shadows_ = std::move(shadows);
         if (!shadowOptions_.sims) {
@@ -97,6 +102,19 @@ protected:
     static void copyScene(PreparedBase& to, const scene::Scene& scene);
     // Swaps the drawn scene's share with a prepared one's, and starts the instances' state over.
     void swapScene(PreparedBase& prepared);
+    // A world box around a run of kInstanceBlock instances, so a pass skips a run out of view at once.
+    // A run holding a Sim or a primitive without a box is never skipped.
+    struct InstanceBlock {
+        std::array<float, 3> low{}, high{};
+        bool cullable = false;
+        bool dirty = true;
+    };
+    // A posed Sim's world box this frame, so a pass skips its skinned parts out of view. Not valid
+    // when some part can't be bounded (see GpuPrimitive::skinBounded).
+    struct SkinBox {
+        std::array<float, 3> low{}, high{};
+        bool valid = false;
+    };
     // What the drawn scene keeps of its instances beside its share: which are shown, and how they are
     // posed and shadowed.
     struct InstanceState {
@@ -106,6 +124,10 @@ protected:
         std::vector<std::array<float, 4>> eyes;
         std::vector<float> jointData;
         Shadows shadows;
+        std::vector<InstanceBlock> instanceBlocks;
+        std::vector<SkinBox> skinBoxes;
+        const void* blockMeshes = nullptr;
+        std::size_t blockMeshCount = 0;
     };
     // Swaps the drawn scene's share and instance state with a prepared scene's share and `kept`, so
     // that the prepared scene is drawn for a moment. Doing it again puts both back as they were.
@@ -113,6 +135,18 @@ protected:
 
     std::vector<scene::Material> materials_;
     std::vector<scene::Instance> instances_;
+    static constexpr std::size_t kInstanceBlock = 64;
+    std::vector<InstanceBlock> instanceBlocks_;
+    std::vector<SkinBox> skinBoxes_;  // by instance, made each frame
+    const void* blockMeshes_ = nullptr;  // the mesh list the boxes were made from
+    std::size_t blockMeshCount_ = 0;
+    void instanceChanged(std::size_t index) {
+        if (index / kInstanceBlock < instanceBlocks_.size()) {
+            instanceBlocks_[index / kInstanceBlock].dirty = true;
+        }
+    }
+    // For a mesh replaced in place, which changes the boxes of every instance that uses it.
+    void meshesChanged() { instanceBlocks_.clear(); }
     std::vector<std::vector<int>> instanceMaterials_;  // see setMaterials
     std::optional<scene::ObjectLighting> objectLighting_;
     std::array<float, 3> imposterLight_{1, 1, 1};
@@ -148,6 +182,8 @@ protected:
     bool bumpMapping_ = true;
     bool floorAndWallNormalMapping_ = true;
     bool softSkinLight_ = false;
+    int streetShadow_ = -1;
+    std::array<std::array<float, 4>, 2> streetShadowRows_{};
     std::uint32_t highlightObject_ = 0;
     float highlightAmbient_ = 0;
     std::optional<TileHighlight> tileHighlight_;

@@ -205,8 +205,9 @@ void Game::startLotEffects() {
 // The game plays the effect "lotfx" as a lot opens, at the lot's corner and turned with the lot. Its
 // day group (state bit 0 set, by day and in the evening) shows the sun with its two coronas, and its
 // night group (at night and in the morning) the moon, the stars and a comet. Its weather parts wait
-// for weather bits this engine doesn't set yet. In the game the lot skirt's boundary walls hide most
-// of it, which this engine leaves out (see addSkirtGround).
+// for weather bits this engine doesn't set yet. The game's skirt boundary walls hide most of it, and
+// this engine has none (see addSkirtGround). With the neighborhood's sun on it is not turned, so the
+// sun stands where the light comes from.
 void Game::startLotSky() {
     constexpr std::string_view kLotSky = "lotfx";
     lotSkyEffect_ = lotEffectPlayer_->create(kLotSky);
@@ -215,7 +216,9 @@ void Game::startLotSky() {
     }
     const auto& m = lotPlace_.m;
     ts2::scene::EmitterPlace place;
-    place.rotation = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
+    if (!app::neighborhoodSun()) {
+        place.rotation = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
+    }
     place.position = {m[3], m[7], m[11]};
     lotSkyEffect_->place(place);
     lotSkyEffect_->start(false);

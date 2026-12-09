@@ -77,10 +77,85 @@ const Model* modelOf(Assets& assets, std::map<std::string, std::optional<Model>>
     return &*slot;
 }
 
+using Edges = std::set<std::tuple<int, int, int, int, int>>;
+
 } // namespace
+
+struct Objects {
+    struct Lit {
+        std::uint32_t id = 0;
+        std::uint32_t guid = 0;  // its type's
+        int kind = -1;   // the object definition's type
+        int level = 0;   // the object's level, 1 at the ground
+        std::vector<lamplights::LightNode> nodes;
+        const Model* model = nullptr;  // one of `models`
+    };
+    std::map<std::string, std::optional<Model>> models;
+    std::vector<Lit> lit;
+    Edges edges;  // wall edges by level, both ways round, for the portals
+};
+
+std::shared_ptr<const Objects> read(Assets& assets, const content::Lot& lot, const std::filesystem::path& lotPackage) {
+    auto out = std::make_shared<Objects>();
+    if (!lot.grids.contains(content::kFloorGridInstance)) {
+        return out;
+    }
+    const Heights heights(lot);
+    for (const auto& w : wallruns::wallsOf(lot, nullptr)) {
+        const int dx = (w.x1 > w.x0) - (w.x1 < w.x0), dy = (w.y1 > w.y0) - (w.y1 < w.y0);
+        const int n = std::max(std::abs(w.x1 - w.x0), std::abs(w.y1 - w.y0));
+        for (int i = 0; i < n; ++i) {
+            const int ax = w.x0 + i * dx, ay = w.y0 + i * dy;
+            out->edges.insert({w.level, ax, ay, ax + dx, ay + dy});
+            out->edges.insert({w.level, ax + dx, ay + dy, ax, ay});
+        }
+    }
+    dbpf::Package package{lotPackage};
+    std::map<std::uint32_t, const dbpf::IndexEntry*> records;
+    for (const auto& e : package.entries()) {
+        if (e.key.type == types::kSceneObject) records[e.key.instance] = &e;
+    }
+    for (const auto& object : lot.objects) {
+        const auto rec = records.find(object.id);
+        if (rec == records.end() || isExtraTile(assets, object)) {
+            continue;
+        }
+        sg::SceneObject so;
+        try {
+            so = sg::parseSceneObject(package.read(*rec->second));
+        } catch (const std::exception&) {
+            continue;
+        }
+        const Model* model = so.model.empty() ? nullptr : modelOf(assets, out->models, so.model);
+        if (!model) {
+            continue;
+        }
+        const auto& h = object.state.header;
+        const float x = h.location[1], y = h.location[0];
+        if (!(x >= 0 && y >= 0 && x <= 256 && y <= 256)) {
+            continue;
+        }
+        const auto [floorX, floorY] = floorPoint(x, y, object.state.data[1], object.state.data[0x0D]);
+        const float z = savedHeight(lot, object).value_or(heights.blended(content::gridLevel(lot, h.value1), floorX, floorY) + h.value3);
+        const auto saved = lot.savedJoints.find(object.id);
+        auto nodes = lamplights::lightNodes(model->tree, {{x, y, z}, lamplights::facingRotation(object.state.data[1])},
+                                            saved != lot.savedJoints.end() ? std::span<const cobject::SavedJoint>(saved->second)
+                                                                           : std::span<const cobject::SavedJoint>{});
+        if (nodes.empty()) {
+            continue;
+        }
+        const auto* objd = object.type ? assets.objectDefinition(object.type->guid) : nullptr;
+        out->lit.push_back({object.id, object.type ? object.type->guid : 0u, objd ? objd->field(objd::field::kType) : -1, h.value1, std::move(nodes), model});
+    }
+    return out;
+}
 
 Found gather(Assets& assets, const content::Lot& lot, const std::filesystem::path& lotPackage, const content::Lighting::State& state,
              const Queries& queries) {
+    return gather(assets, lot, *read(assets, lot, lotPackage), state, queries);
+}
+
+Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, const content::Lighting::State& state, const Queries& queries) {
     Found out;
     const auto floors = lot.grids.find(content::kFloorGridInstance);
     if (floors == lot.grids.end()) {
@@ -99,17 +174,7 @@ Found gather(Assets& assets, const content::Lot& lot, const std::filesystem::pat
     lamps.tileOnLot = [&](int x, int y, int level) { return x >= 0 && y >= 0 && level >= 0 && x < width && y < height && level < levels; };
     lamps.roomAt = roomAt;
 
-    // Wall edges by level, both ways round, for the portals.
-    std::set<std::tuple<int, int, int, int, int>> edges;
-    for (const auto& w : wallruns::wallsOf(lot, nullptr)) {
-        const int dx = (w.x1 > w.x0) - (w.x1 < w.x0), dy = (w.y1 > w.y0) - (w.y1 < w.y0);
-        const int n = std::max(std::abs(w.x1 - w.x0), std::abs(w.y1 - w.y0));
-        for (int i = 0; i < n; ++i) {
-            const int ax = w.x0 + i * dx, ay = w.y0 + i * dy;
-            edges.insert({w.level, ax, ay, ax + dx, ay + dy});
-            edges.insert({w.level, ax + dx, ay + dy, ax, ay});
-        }
-    }
+    const auto& edges = objects.edges;
     auto ints = [](const portalrecords::Edge& e) {
         return std::array<int, 4>{static_cast<int>(std::lround(e.x0)), static_cast<int>(std::lround(e.y0)), static_cast<int>(std::lround(e.x1)),
                                   static_cast<int>(std::lround(e.y1))};
@@ -131,46 +196,13 @@ Found gather(Assets& assets, const content::Lot& lot, const std::filesystem::pat
     const auto inside = state.modifiers.find("insideObjects"), outside = state.modifiers.find("outsideObjects");
     const content::Lighting::Modifier none{};
 
-    dbpf::Package package{lotPackage};
-    std::map<std::uint32_t, const dbpf::IndexEntry*> records;
-    for (const auto& e : package.entries()) {
-        if (e.key.type == types::kSceneObject) records[e.key.instance] = &e;
-    }
-    std::map<std::string, std::optional<Model>> models;
-    for (const auto& object : lot.objects) {
-        const auto rec = records.find(object.id);
-        if (rec == records.end() || isExtraTile(assets, object)) {
-            continue;
-        }
-        sg::SceneObject so;
-        try {
-            so = sg::parseSceneObject(package.read(*rec->second));
-        } catch (const std::exception&) {
-            continue;
-        }
-        const Model* model = so.model.empty() ? nullptr : modelOf(assets, models, so.model);
-        if (!model) {
-            continue;
-        }
-        const auto& h = object.state.header;
-        const float x = h.location[1], y = h.location[0];
-        if (!(x >= 0 && y >= 0 && x <= 256 && y <= 256)) {
-            continue;
-        }
-        const auto [floorX, floorY] = floorPoint(x, y, object.state.data[1], object.state.data[0x0D]);
-        const float z = savedHeight(lot, object).value_or(heights.blended(content::gridLevel(lot, h.value1), floorX, floorY) + h.value3);
-        const auto saved = lot.savedJoints.find(object.id);
-        const auto nodes = lamplights::lightNodes(model->tree, {{x, y, z}, lamplights::facingRotation(object.state.data[1])},
-                                                  saved != lot.savedJoints.end() ? std::span<const cobject::SavedJoint>(saved->second)
-                                                                                 : std::span<const cobject::SavedJoint>{});
-        if (nodes.empty()) {
-            continue;
-        }
-        const auto* objd = object.type ? assets.objectDefinition(object.type->guid) : nullptr;
-        const int kind = objd ? objd->field(objd::field::kType) : -1;
+    for (const auto& lit : objects.lit) {
+        const int kind = lit.kind;
+        const auto& nodes = lit.nodes;
+        const Model* model = lit.model;
 
         if (kind != kDoorKind && kind != kWindowKind) {
-            const float strength = queries.strength ? queries.strength(object.id) : 1.0f;
+            const float strength = queries.strength ? queries.strength(lit.id, lit.guid) : 1.0f;
             for (const auto& node : nodes) {
                 const auto& p = node.place.position;
                 const auto room = roomAt(p[0], p[1], lamplights::levelAt(lamps, p[0], p[1], p[2]));
@@ -233,7 +265,7 @@ Found gather(Assets& assets, const content::Lot& lot, const std::filesystem::pat
             po.lights.push_back(pl);
         }
         // The wall edge nearest the first light, on the object's level.
-        const int level = h.value1 - 1;
+        const int level = lit.level - 1;
         const auto& p0 = nodes[0].place.position;
         float best = 1e9f;
         for (const auto& [l, ax, ay, bx, by] : edges) {

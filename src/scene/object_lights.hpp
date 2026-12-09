@@ -48,6 +48,12 @@ struct PointLight {
 // their light falls to `rangeCutoff`. Lights too weak to reach anything are left out.
 std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float rangeCutoff);
 
+// Whether a lamp's spot light lights things all around it, as its floor light does, not only in its
+// cone (not in the original game, where a garden light lights the ground under a bush but not the
+// bush). Off by default. Doors' and windows' light keeps its cone.
+void setLampsAllAround(bool on);
+bool lampsAllAround();
+
 // Gives every lot object in a room the lights the room gives its group in place of daylight, doors' and
 // windows' parts by the room their node stands in (Instance::partLightSets). Each part also gets the
 // point lights of the windows and doors lighting its room (`portals`) and of its lamps, reaching to where
@@ -81,5 +87,10 @@ int lightStorey(const std::function<float(int, float, float)>& floorHeight, cons
 // Sim-only lights. `roomAt` is kept, so it must hold what it uses.
 ThingLights thingLights(std::map<std::int16_t, lotlighting::Room> rooms, ObjectLighting outdoor, const std::vector<lotlighting::PortalLight>& portals,
                         const std::vector<LampLight>& lamps, float rangeCutoff, RoomAt roomAt);
+
+// Drops the light sets no instance uses and renumbers the instances' sets. A number past the sets
+// becomes -1, which draws the same daylight. Sets are only added as things are lit again, so without
+// this they fill up. False when every set is in use.
+bool dropUnusedLightSets(Scene& scene);
 
 } // namespace ts2::scene::objectlights

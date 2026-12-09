@@ -49,6 +49,7 @@ struct Capabilities {
     bool projectedShadows = true;          // Sims' projected shadows (setShadows)
     int maxTextureSize = 8192;
     int mostSmoothEdgeSamples = 1;         // what setSmoothEdges can do on this card, 1 for nothing
+    bool keptFrames = false;               // frames can be drawn first and shown later (drawKept)
 };
 
 class IRenderer {
@@ -232,10 +233,12 @@ public:
     // Uploads the images, cubes and meshes `add` brings, leaving out the images that `shared` names
     // one of the drawn scene's for (an index of 0 or more). A renderer whose
     // capabilities().threadedPrepare is set can do it on another thread. Null when it can't upload
-    // ahead.
-    [[nodiscard]] virtual Addition prepareAddition(const scene::Scene& add, const std::vector<int>& shared) const {
+    // ahead. A `removable` addition's meshes are never shared with later ones, so releaseUploaded
+    // can free them.
+    [[nodiscard]] virtual Addition prepareAddition(const scene::Scene& add, const std::vector<int>& shared, bool removable) const {
         (void)add;
         (void)shared;
+        (void)removable;
         return {};
     }
     // Frees images uploaded ahead that the drawn scene has come to share since, so the addition holds
@@ -252,11 +255,35 @@ public:
         addMaterials(scene);
         addMeshes(scene);
     }
+    // Frees the GPU copies of these meshes, images and cubes, which must come from removable additions
+    // and be drawn by nothing shown. Their places stay empty for refillPrepared. False when the
+    // renderer can't free them.
+    virtual bool releaseUploaded(const std::vector<std::size_t>& meshes, const std::vector<int>& images, const std::vector<int>& cubes) {
+        (void)meshes;
+        (void)images;
+        (void)cubes;
+        return false;
+    }
+    // Puts a re-prepared removable addition in the places releaseUploaded emptied: meshes from
+    // `firstMesh`, naming materials from `firstMaterial`, images at `images` in order and cubes from
+    // `firstCube`. False, changing nothing, when the addition doesn't fit them.
+    virtual bool refillPrepared(Addition addition, std::size_t firstMesh, std::size_t firstMaterial, const std::vector<int>& images,
+                                std::size_t firstCube) {
+        (void)addition;
+        (void)firstMesh;
+        (void)firstMaterial;
+        (void)images;
+        (void)firstCube;
+        return false;
+    }
     // Replaces an uploaded instance with the scene's, or adds it as the next one. Its materials are
     // its mesh's own again. Light sets the scene has gained are taken too.
     virtual void setInstance(const scene::Scene& scene, std::size_t index) = 0;
     // Lights an uploaded instance with the light sets and sun the scene's has now.
     virtual void setLights(const scene::Scene& scene, std::size_t index) = 0;
+    // Replaces the uploaded light sets and every instance's set numbers with the scene's, after the
+    // scene dropped sets it no longer uses.
+    virtual void replaceLightSets(const scene::Scene& scene) = 0;
     // Uploads the scene's images at these indexes again, in place of the uploaded ones, without
     // smaller levels (as light maps are drawn). With `fade`, light maps are drawn fading from the
     // ones they replace (see setLightMapFade).
@@ -368,6 +395,12 @@ public:
     // Shows the frame drawn last again, waiting for the screen as a frame does. False when there is
     // no kept frame of the window's size, or the window can't be drawn to (minimized).
     [[nodiscard]] virtual bool showAgain() { return false; }
+    // Draws a frame into the kept picture only, for showAgain to show, so the GPU can work on it until
+    // the refresh. False when frames aren't kept or it couldn't be drawn.
+    [[nodiscard]] virtual bool drawKept(const Camera& camera) {
+        (void)camera;
+        return false;
+    }
     // Whether materials with a normal map are drawn with it (the game's bumpMapping, on at its High
     // Material Detail). On by default.
     virtual void setBumpMapping(bool on) = 0;
@@ -377,6 +410,10 @@ public:
     // Not in the original game: Sims' skin lit softly, its light reaching a little past where the
     // surface turns from the light, warmed as light through skin is. Off by default.
     virtual void setSoftSkinLight(bool on) = 0;
+    // Not in the original game: the picture the lot skirt takes the neighbors' houses' shadow from.
+    // `image`'s alpha is how much sun gets through, and `rows` map a scene point to its coordinates.
+    // -1 for none, the default.
+    virtual void setStreetShadow(int image, const std::array<std::array<float, 4>, 2>& rows) = 0;
     // The Sims' projected shadows drawn from the next frame on (the game's, with its Shadows option
     // at High). None by default.
     virtual void setShadows(Shadows shadows) = 0;
