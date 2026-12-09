@@ -878,6 +878,15 @@ void installedPacksAreFound() {
     pack(fs::path("Old.app") / "Contents" / "Home");
     CHECK(codes() == "base ");
     fs::remove_all(root);
+    // The Mac App Store edition keeps its packs in Contents/Assets/Expansion Packs, each named by its folder.
+    pack(assets);
+    for (const char* folder : {"Bon Voyage", "Family Fun Stuff", "Glamour Life Stuff", "Nightlife", "Open for Business", "Pets",
+                               "Seasons", "University"}) {
+        pack(assets / "Expansion Packs" / folder);
+    }
+    CHECK(codes() == "base ep1 ep2 ep3 sp1 sp2 ep4 ep5 ep6 ");
+    CHECK(ts2::content::findProducts(root / "Super Collection.app").size() == 9);
+    fs::remove_all(root);
 
     // Catalog bundles with objects (the Holiday packs' H05/H06) belong to their product.
     // globalcatbin and the localized bins are not object sources.

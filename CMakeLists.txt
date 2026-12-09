@@ -311,6 +311,7 @@ add_library(ts2content
     src/content/lot_build_save.cpp
     src/content/family_friends.cpp
     src/content/neighborhood.cpp
+    src/content/household_wardrobes.cpp
     src/content/genetics_catalog.cpp
     src/content/recolour_catalog.cpp
     src/content/wants.cpp
@@ -701,11 +702,15 @@ else()
     endif()
     # Without our Direct3D 12 patch (third_party/sdl/README.md), SDL can crash the graphics driver on large scenes.
     # The patch marks the SDL it went into with NEOTS2_D3D12_HEAP_FIX in SDL_version.h, and its newer version also with
-    # NEOTS2_D3D12_SUBMIT_UNLOCK (without it, a failed submit freezes the app).
+    # NEOTS2_D3D12_SUBMIT_UNLOCK (without it, a failed submit freezes the app), NEOTS2_D3D12_HEAP_GUARD (without it,
+    # running out of video memory crashes the app) and NEOTS2_D3D12_BLOCK_COPY (without it, Windows 10 refuses the
+    # uploads of compressed textures' smallest mips).
     option(NEOTS2_ALLOW_ANY_SDL3 "Build the Windows app with an SDL 3 that lacks our Direct3D 12 patch" OFF)
     if(platform_name STREQUAL "sdl3" AND WIN32)
         set(sdl3_patched OFF)
         set(sdl3_unlocks OFF)
+        set(sdl3_guards OFF)
+        set(sdl3_block_copies OFF)
         if(TARGET SDL3::Headers)
             get_target_property(sdl3_includes SDL3::Headers INTERFACE_INCLUDE_DIRECTORIES)
             foreach(dir IN LISTS sdl3_includes)
@@ -718,6 +723,14 @@ else()
                     if(sdl3_unlock_marker)
                         set(sdl3_unlocks ON)
                     endif()
+                    file(STRINGS "${dir}/SDL3/SDL_version.h" sdl3_guard_marker REGEX "^#define NEOTS2_D3D12_HEAP_GUARD 1")
+                    if(sdl3_guard_marker)
+                        set(sdl3_guards ON)
+                    endif()
+                    file(STRINGS "${dir}/SDL3/SDL_version.h" sdl3_block_marker REGEX "^#define NEOTS2_D3D12_BLOCK_COPY 1")
+                    if(sdl3_block_marker)
+                        set(sdl3_block_copies ON)
+                    endif()
                 endif()
             endforeach()
         endif()
@@ -728,12 +741,14 @@ else()
             else()
                 message(FATAL_ERROR "SDL ${SDL3_VERSION} in ${SDL3_DIR} lacks third_party/sdl/d3d12-descriptor-heap.patch. "
                     "Without it, NeoTS2 on Windows can crash the graphics driver on large scenes. "
-                    "See third_party/sdl/README.md to build SDL 3.4.16 with the patch, and set SDL3_DIR "
+                    "See third_party/sdl/README.md to build SDL 3.4.22 with the patch, and set SDL3_DIR "
                     "to its cmake folder. To build anyway, set -DNEOTS2_ALLOW_ANY_SDL3=ON.")
             endif()
-        elseif(NOT sdl3_unlocks)
+        elseif(NOT sdl3_unlocks OR NOT sdl3_guards OR NOT sdl3_block_copies)
             message(WARNING "SDL ${SDL3_VERSION} in ${SDL3_DIR} has an older third_party/sdl/d3d12-descriptor-heap.patch. "
-                "This build can freeze after a graphics error. Build SDL again with the current patch.")
+                "This build can freeze after a graphics error, crash when video memory runs out, or lose small "
+                "texture mips on Windows 10. "
+                "Build SDL again with the current patch.")
         endif()
     endif()
     # Auto takes SDL 1.2 on a Mac only: elsewhere SDL 1.2 is there for other reasons, and it is asked for by name.
@@ -940,7 +955,7 @@ else()
         target_link_libraries(vm_tests PRIVATE ts2ui)
         target_compile_definitions(vm_tests PRIVATE NEOTS2_TEXT_LAYOUT_TESTS)
 
-        add_executable(neots2 app/main.cpp app/menu.cpp app/game_tv.cpp app/tv_stations.cpp app/game_audio.cpp app/game_effects.cpp app/game_move_lot.cpp app/game_place_lot.cpp app/game_decorations.cpp app/move_lot_tool.cpp app/game_surroundings.cpp app/game_graphics.cpp app/neighborhood.cpp app/neighborhood_ui.cpp app/lot_life.cpp app/lot_life_clips.cpp app/lot_life_effects.cpp app/lot_life_panels.cpp app/lot_life_objects.cpp app/lot_life_sims.cpp app/lot_life_hand.cpp app/buy_hand.cpp app/money_text.cpp app/cost_labels.cpp app/wall_tool.cpp app/game_walls.cpp app/game_floors.cpp app/game_platforms.cpp app/game_platform_tool.cpp app/game_level_tool.cpp app/game_sculpt_tool.cpp app/platform_area.cpp app/game_paint.cpp app/game_stairs.cpp app/floor_tool.cpp app/lot_wall_rebuild.cpp app/lot_floor_rebuild.cpp app/pose_numbers.cpp app/object_materials.cpp app/sim_loader.cpp app/lot_light.cpp app/imposter_baker.cpp app/lot_daylight.cpp app/route_sources.cpp app/lot_ui.cpp app/game_options_panel.cpp app/graphics_options_panel.cpp app/audio_options_panel.cpp app/options_list.cpp app/list_box_rows.cpp app/live_panel.cpp app/pet_panel.cpp app/job_panel.cpp app/college_page.cpp app/memories_page.cpp app/age_meter.cpp app/season_indicator.cpp app/queue_panel.cpp app/pie_menu_ui.cpp app/mood_meter.cpp app/aspiration_bars.cpp app/aspiration_popup.cpp app/hover_popup.cpp app/click_popup.cpp app/reputation_popup.cpp app/bio_popup.cpp app/hobby_popup.cpp app/major_popup.cpp app/influence_popup.cpp app/lta_popup.cpp app/mood_popup.cpp app/popup_fade.cpp app/popup_layout.cpp app/pause_frame.cpp app/baby_name_dialog.cpp app/phone_book_dialog.cpp app/benefit_popup.cpp app/lifetime_benefits_dialog.cpp app/secondary_aspiration_dialog.cpp app/family_tree_dialog.cpp app/type_picker_dialog.cpp app/college_dialogs.cpp app/story_album_dialog.cpp app/sub_hood_chooser.cpp app/change_appearance_dialog.cpp app/notification_stack.cpp app/dialog_fills.cpp app/description_box.cpp app/place_lot_dialog.cpp app/cheat_console.cpp app/needs_panel.cpp app/personality_page.cpp app/relationships_panel.cpp app/rewards_panel.cpp app/catalog_grid.cpp app/decoration_bin.cpp app/buy_panel.cpp app/build_panel.cpp app/simology_panel.cpp app/interests_page.cpp app/hobbies_page.cpp app/chemistry_page.cpp app/meter_bar.cpp app/skewer.cpp app/wants_panel.cpp app/portraits.cpp app/family_picture_save.cpp app/cursors.cpp app/swatch_strip.cpp app/design_dialog.cpp app/placement_errors.cpp app/first_load.cpp app/loading_screen.cpp
+        add_executable(neots2 app/main.cpp app/menu.cpp app/game_tv.cpp app/tv_stations.cpp app/game_audio.cpp app/game_effects.cpp app/game_move_lot.cpp app/game_place_lot.cpp app/game_decorations.cpp app/move_lot_tool.cpp app/game_surroundings.cpp app/game_graphics.cpp app/neighborhood.cpp app/neighborhood_ui.cpp app/lot_life.cpp app/lot_life_clips.cpp app/lot_life_effects.cpp app/lot_life_panels.cpp app/lot_life_objects.cpp app/lot_life_sims.cpp app/lot_life_hand.cpp app/buy_hand.cpp app/money_text.cpp app/cost_labels.cpp app/wall_tool.cpp app/game_walls.cpp app/game_floors.cpp app/game_platforms.cpp app/game_platform_tool.cpp app/game_level_tool.cpp app/game_sculpt_tool.cpp app/platform_area.cpp app/game_paint.cpp app/game_stairs.cpp app/floor_tool.cpp app/lot_wall_rebuild.cpp app/lot_floor_rebuild.cpp app/pose_numbers.cpp app/object_materials.cpp app/sim_loader.cpp app/lot_light.cpp app/lot_casters.cpp app/street_shadow.cpp app/imposter_baker.cpp app/lot_daylight.cpp app/route_sources.cpp app/lot_ui.cpp app/game_options_panel.cpp app/graphics_options_panel.cpp app/audio_options_panel.cpp app/options_list.cpp app/list_box_rows.cpp app/live_panel.cpp app/pet_panel.cpp app/job_panel.cpp app/college_page.cpp app/memories_page.cpp app/age_meter.cpp app/season_indicator.cpp app/queue_panel.cpp app/pie_menu_ui.cpp app/mood_meter.cpp app/aspiration_bars.cpp app/aspiration_popup.cpp app/hover_popup.cpp app/click_popup.cpp app/reputation_popup.cpp app/bio_popup.cpp app/hobby_popup.cpp app/major_popup.cpp app/influence_popup.cpp app/lta_popup.cpp app/mood_popup.cpp app/popup_fade.cpp app/popup_layout.cpp app/pause_frame.cpp app/baby_name_dialog.cpp app/phone_book_dialog.cpp app/benefit_popup.cpp app/lifetime_benefits_dialog.cpp app/secondary_aspiration_dialog.cpp app/family_tree_dialog.cpp app/type_picker_dialog.cpp app/college_dialogs.cpp app/story_album_dialog.cpp app/sub_hood_chooser.cpp app/change_appearance_dialog.cpp app/notification_stack.cpp app/dialog_fills.cpp app/description_box.cpp app/place_lot_dialog.cpp app/cheat_console.cpp app/needs_panel.cpp app/personality_page.cpp app/relationships_panel.cpp app/rewards_panel.cpp app/catalog_grid.cpp app/decoration_bin.cpp app/buy_panel.cpp app/build_panel.cpp app/simology_panel.cpp app/interests_page.cpp app/hobbies_page.cpp app/chemistry_page.cpp app/meter_bar.cpp app/skewer.cpp app/wants_panel.cpp app/portraits.cpp app/family_picture_save.cpp app/cursors.cpp app/swatch_strip.cpp app/design_dialog.cpp app/placement_errors.cpp app/first_load.cpp app/loading_screen.cpp
                        app/diagnostics.cpp app/crash_handler.cpp app/crash_dialog.cpp app/unexpected_exit.cpp app/report_upload.cpp app/message_box.cpp app/open_renderer.cpp)
         target_link_libraries(neots2 PRIVATE ts2render ts2ui ts2sim ts2diag project_warnings)
         # Audio output needs SDL 3; the SDL 1.2 build keeps the same interface silent.
