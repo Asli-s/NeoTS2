@@ -107,13 +107,13 @@ SimFrame simFrame(const ts2::sim::SimObject& sim, double nowMs) {
     return f;
 }
 
-// How high a Sim stands at (x, y) on its level: on the floor, 0.75 above it on a stage, or, swimming
-// (person data 0x40), at the pool water's surface, which the swim clips hang the body below. The
+// How high a Sim stands at (x, y) on its level: on the floor, 0.75 above it on a stage, or at a pool's
+// water surface, which the swim clips hang the body below. The pool's region decides it, not whether
+// the Sim swims, so a Sim snapped in for a dive stands there as the clip falls to the surface. The
 // scene's x is the lot's y.
-float standHeight(const ts2::scene::Actor& actor, const ts2::sim::World& world, const ts2::sim::SimObject& sim, std::int32_t level, float x,
-                  float y) {
+float standHeight(const ts2::scene::Actor& actor, const ts2::sim::World& world, std::int32_t level, float x, float y) {
     constexpr std::int32_t kLevelBelowGround = 0;
-    if (sim.personData[ts2::sim::kSwimmingPersonData] != 0) {
+    if (world.standsInPool(level - 1, x, y)) {
         return ts2::scene::poolwater::surfaceHeight(actor.floorHeight(kLevelBelowGround, x, y));
     }
     return actor.floorHeight(level, x, y) + world.standingLift(level - 1, x, y);
@@ -198,7 +198,7 @@ void placeSim(ts2::scene::Actor& actor, const ts2::sim::World& world, const ts2:
     }
     const float x = frame.y;  // the lot's x and y are the position's y and x
     const float y = frame.x;
-    actor.place = actor.lotFrame * ts2::scene::Transform::at(x, y, standHeight(actor, world, sim, sim.level, x, y), ts2::sim::drawnHeading(frame.heading));
+    actor.place = actor.lotFrame * ts2::scene::Transform::at(x, y, standHeight(actor, world, sim.level, x, y), ts2::sim::drawnHeading(frame.heading));
 }
 
 // A Sim and what it holds are on the storey the simulation has the Sim on (1 = ground), so a view
@@ -260,13 +260,17 @@ void LotLife::OwnAnimations::noteStarts(const ts2::sim::SimObject& object, const
 }
 
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
-                                std::optional<std::uint32_t> seed, std::optional<std::int16_t> lastNeighborhood, std::optional<MoveIn> moveIn) {
+                                std::optional<std::uint32_t> seed, std::optional<std::int16_t> lastNeighborhood, std::optional<MoveIn> moveIn,
+                                std::vector<std::string> customStations) {
     LoadedSimulation loaded;
     loaded.looks = std::make_shared<LoadLooks>();
-    const auto lookup = [install, looks = loaded.looks, moveIn](ts2::sim::LotSimulation& sim) {
+    const auto lookup = [install, looks = loaded.looks, moveIn, customStations = std::move(customStations)](ts2::sim::LotSimulation& sim) {
         if (moveIn) {
             sim.moveIn(moveIn->family, moveIn->cost);
         }
+        // A stereo saved on a custom station starts it again as the lot loads, and falls back to a
+        // station of the game's when the saved one is not among the names.
+        sim.world().setCustomStationNames([customStations] { return customStations; });
         sim.world().setOutfitProperty([install, looks, &sim](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) {
             if (!looks->outfits) {
                 looks->assets = std::make_unique<ts2::scene::Assets>(install);
@@ -658,6 +662,9 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
             }
         }
     }
+    wearLookToggles(scene);
+    wearHairOverrides(scene);
+    wearSkinChanges(scene);
     wearChangedOutfits(scene);
     // Objects the simulation moved go to their new places first: a Sim riding in one (a carpool
     // passenger) is placed by its slot, as the car stands now.
@@ -847,7 +854,7 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
         if (actor.floorHeight) {
             const auto at = own.tail->path.at(walked);
             const float heading = at.heading && !own.tail->plan.keepsFacing ? *at.heading : own.tailHeading;
-            tailPlace = actor.lotFrame * ts2::scene::Transform::at(at.y, at.x, standHeight(actor, sim_->world(), object, own.tail->level, at.y, at.x), heading);
+            tailPlace = actor.lotFrame * ts2::scene::Transform::at(at.y, at.x, standHeight(actor, sim_->world(), own.tail->level, at.y, at.x), heading);
         }
     }
     const auto* tailPoses = own.tail ? &tailPoses_ : nullptr;

@@ -8,6 +8,7 @@
 #include "formats/hash.hpp"
 #include "formats/image.hpp"
 #include "formats/objd.hpp"
+#include "formats/person_slots.hpp"
 #include "formats/propset.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/slot.hpp"
@@ -151,10 +152,31 @@ const std::vector<std::uint32_t>& IndexCodeSource::objectTypeGuids() {
 
 std::vector<std::uint32_t> IndexCodeSource::objectDefinitionGuids() {
     objectType(0);  // reads the object types the first time
+    std::vector<DefinitionSource> listed;
+    for (const DefinitionSource& source : definitionSources_) {
+        if (!definitionPackages_ || definitionPackages_(source.package)) {
+            listed.push_back(source);
+        }
+    }
+    const auto rank = [this](std::size_t package) { return definitionRank_ ? definitionRank_(package) : 0; };
+    std::ranges::stable_sort(listed, [&](const DefinitionSource& a, const DefinitionSource& b) {
+        if (a.package == b.package) {
+            return a.offset < b.offset;
+        }
+        const int ra = rank(a.package), rb = rank(b.package);
+        return ra != rb ? ra < rb : a.package > b.package;
+    });
     std::vector<std::uint32_t> guids;
     std::unordered_set<std::uint32_t> seen;
-    for (const auto& [guid, package] : definitionSources_) {
-        if ((!definitionPackages_ || definitionPackages_(package)) && seen.insert(guid).second) {
+    for (const DefinitionSource& source : listed) {
+        if (seen.insert(source.guid).second) {
+            guids.push_back(source.guid);
+        }
+    }
+    // An override takes its definition out of the list and adds it again at the end.
+    for (const std::uint32_t guid : overriddenGuids_) {
+        if (const auto it = std::ranges::find(guids, guid); it != guids.end()) {
+            guids.erase(it);
             guids.push_back(guid);
         }
     }
@@ -177,32 +199,70 @@ const ObjectType* IndexCodeSource::addMadeObjectType(ObjectType type) {
     return added ? &it->second : nullptr;
 }
 
+namespace {
+
+// The SLOT `slotsId` of `group`, none when it is missing or can't be read.
+std::optional<slot::Slots> readSlots(content::ResourceIndex& index, std::uint32_t group, std::uint16_t slotsId) {
+    if (slotsId == 0) {
+        return std::nullopt;
+    }
+    const auto* s = index.find({types::kSlots, group, slotsId, 0});
+    if (s == nullptr) {
+        return std::nullopt;
+    }
+    try {
+        return slot::parse(index.read(*s));
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("objects: slots that can't be read are left out: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
+void setSlots(ObjectType& type, const slot::Slots& slots) {
+    type.containerSlots = slots.containerCount();
+    type.routingSlots.clear();
+    type.containerSlotEntries.clear();
+    type.targetSlots.clear();
+    for (const auto& entry : slots.entries) {
+        if (entry.type == slot::kRoutingSlot) {
+            type.routingSlots.push_back(entry);
+        } else if (entry.type == slot::kContainerSlot) {
+            type.containerSlotEntries.push_back(entry);
+            slot::settleContainerSlot(type.containerSlotEntries.back());
+        } else if (entry.type == slot::kTargetSlot) {
+            type.targetSlots.push_back(entry);
+        }
+    }
+}
+
+} // namespace
+
+void IndexCodeSource::takeOriginalSlots() {
+    for (auto& [guid, type] : objectTypes_) {
+        if (type.definition.field(objd::field::kType) != kPersonType) {
+            continue;
+        }
+        const auto original = objectTypes_.find(objd::originalGuid(type.definition));
+        if (original == objectTypes_.end() || original->first == guid) {
+            continue;
+        }
+        const std::uint16_t slotsId = type.definition.field(objd::field::kSlotsId);
+        const auto own = readSlots(index_, type.group, slotsId);
+        if (!own) {
+            continue;
+        }
+        const auto from = readSlots(index_, original->second.group, slotsId);
+        if (from && objd::takesOriginalSlots(type.definition, own->entries.size(), original->second.definition, from->entries.size())) {
+            setSlots(type, *from);
+        }
+    }
+}
+
 ObjectType IndexCodeSource::readType(const content::ResourceIndex::Resource& r, objd::ObjectDefinition definition, const ObjectType* replacing) {
     const std::uint32_t id = definition.guid();
-    std::size_t containerSlots = 0;
-    std::vector<slot::Entry> routingSlots;
-    std::vector<slot::Entry> containerEntries;
-    std::vector<slot::Entry> targetSlots;
-    const auto slotsId = definition.field(objd::field::kSlotsId);
-    if (slotsId != 0) {
-        if (const auto* s = index_.find({types::kSlots, r.entry.key.group, slotsId, 0})) {
-            try {
-                const slot::Slots slots = slot::parse(index_.read(*s));
-                containerSlots = slots.containerCount();
-                for (const auto& entry : slots.entries) {
-                    if (entry.type == slot::kRoutingSlot) {
-                        routingSlots.push_back(entry);
-                    } else if (entry.type == slot::kContainerSlot) {
-                        containerEntries.push_back(entry);
-                        slot::settleContainerSlot(containerEntries.back());
-                    } else if (entry.type == slot::kTargetSlot) {
-                        targetSlots.push_back(entry);
-                    }
-                }
-            } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("objects: slots that can't be read are left out: ") + ex.what());
-            }
-        }
+    ObjectType slotted;
+    if (const auto slots = readSlots(index_, r.entry.key.group, definition.field(objd::field::kSlotsId))) {
+        setSlots(slotted, *slots);
     }
     if (const std::uint16_t oldId = replacing ? replacing->definition.field(objd::field::kMultiTileMasterId) : 0; oldId != 0) {
         if (const auto old = multiTilePartGuids_.find(static_cast<std::uint64_t>(replacing->group) << 16 | oldId); old != multiTilePartGuids_.end()) {
@@ -216,7 +276,8 @@ ObjectType IndexCodeSource::readType(const content::ResourceIndex::Resource& r, 
         multiTilePartGuids_[static_cast<std::uint64_t>(r.entry.key.group) << 16 | multiTileId].push_back(id);
     }
     return ObjectType{r.entry.key.group, std::move(definition), static_cast<std::uint16_t>(r.entry.key.instance),
-                      containerSlots, std::move(routingSlots), std::move(containerEntries), std::move(targetSlots)};
+                      slotted.containerSlots, std::move(slotted.routingSlots), std::move(slotted.containerSlotEntries),
+                      std::move(slotted.targetSlots)};
 }
 
 const ObjectType* IndexCodeSource::objectType(std::uint32_t guid) {
@@ -238,7 +299,7 @@ const ObjectType* IndexCodeSource::objectType(std::uint32_t guid) {
             try {
                 objd::ObjectDefinition definition = objd::parse(index_.read(r));
                 const std::uint32_t id = definition.guid();
-                definitionSources_.emplace_back(id, package);
+                definitionSources_.push_back({id, package, r.entry.offset});
                 ObjectType type = readType(r, std::move(definition), nullptr);
                 if (type.definition.field(objd::field::kType) == kPersonType) {
                     constexpr std::size_t kOriginalGuidLow = 0x46, kOriginalGuidHigh = 0x47;
@@ -253,17 +314,25 @@ const ObjectType* IndexCodeSource::objectType(std::uint32_t guid) {
                 diag::warnOnce(std::string("objects: an object definition that can't be read is left out: ") + ex.what());
             }
         }
+        // The game reads each override package's definitions in the order their data sits in it.
+        std::ranges::stable_sort(overrides, [this](const content::ResourceIndex::Resource* a, const content::ResourceIndex::Resource* b) {
+            const std::size_t pa = index_.packageNumber(a->package), pb = index_.packageNumber(b->package);
+            return pa != pb ? pa < pb : a->entry.offset < b->entry.offset;
+        });
         for (const auto* r : overrides) {
             try {
                 objd::ObjectDefinition definition = objd::parse(index_.read(*r));
-                const auto replaced = objectTypes_.find(definition.guid());
+                const std::uint32_t id = definition.guid();
+                const auto replaced = objectTypes_.find(id);
                 if (replaced != objectTypes_.end()) {
                     replaced->second = readType(*r, std::move(definition), &replaced->second);
+                    overriddenGuids_.push_back(id);
                 }
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("objects: an override object definition that can't be read is left out: ") + ex.what());
             }
         }
+        takeOriginalSlots();
     }
     const auto it = objectTypes_.find(guid);
     return it != objectTypes_.end() ? &it->second : nullptr;

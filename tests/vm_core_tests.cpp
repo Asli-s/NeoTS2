@@ -667,6 +667,35 @@ void setMotiveChangeKeepsChanges() {
     CHECK(vm.run(chair, 0x1000).outcome == Outcome::Unsupported);
 }
 
+// An Expression that writes a motive works on the float, as the game does: a sofa's comfort step
+// "stack obj's motive Comfort += temp 0" keeps the fraction a motive change added, so lounging
+// can reach the comfort its loop waits for.
+void expressionKeepsMotiveFractions() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kMyMotives, 6, op::kAdd, owner::kLiteral, 2, T, E)}));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kMyMotives, 6, op::kIncrementAndLess, owner::kLiteral, 58, T, F)}));
+    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kMyMotives, 6, op::kMultiply, owner::kLiteral, 3, T, E)}));
+    code.add(kObjectGroup, 0x1003, bhav({expr(owner::kMyMotives, 6, op::kDivide, owner::kLiteral, 2, T, E)}));
+    code.add(kObjectGroup, 0x1004, bhav({expr(owner::kMyMotives, 6, op::kSetFlag, owner::kLiteral, 1, T, E)}));
+    code.add(kObjectGroup, 0x1005, bhav({expr(owner::kMyMotives, 6, op::kDecrementAndGreater, owner::kLiteral, static_cast<std::uint16_t>(-100), T, F)}));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    sim.motives[6] = 57.75f;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.motives[6] == 59.75f);
+    // 60.75 cut toward zero is 60, not less than 58.
+    CHECK(vm.run(sim, 0x1001).outcome == Outcome::False && sim.motives[6] == 60.75f);
+    // 182.25 is kept at 100.
+    CHECK(vm.run(sim, 0x1002).outcome == Outcome::True && sim.motives[6] == 100.0f);
+    sim.motives[6] = 57.5f;
+    CHECK(vm.run(sim, 0x1003).outcome == Outcome::True && sim.motives[6] == 28.75f);
+    const RunResult flag = vm.run(sim, 0x1004);
+    CHECK(flag.outcome == Outcome::Error && flag.reason == "operator needs a whole-number destination");
+    // -100.5 compares as -100, then is kept at -100.
+    sim.motives[6] = -99.5f;
+    CHECK(vm.run(sim, 0x1005).outcome == Outcome::False && sim.motives[6] == -100.0f);
+}
+
 void setToNextWithoutTargetFlagUsesStackObject() {
     MemoryCodeSource code;
     addSmallWorldTypes(code);
@@ -1217,6 +1246,7 @@ std::vector<Test> vmCoreTests() {
         {"scoped arguments beyond callee arg count are ignored", scopedArgumentsBeyondCalleeArgCountAreIgnored},
         {"call argument form is picked by byte 12 bits", callArgumentFormIsPickedByByte12Bits},
         {"Set Motive Change keeps changes", setMotiveChangeKeepsChanges},
+        {"Expression keeps motive fractions", expressionKeepsMotiveFractions},
         {"neighbor person data reads and writes", neighborPersonDataReadsAndWrites},
         {"Get Direction To measures towards the stack object", getDirectionToMeasuresTowardsStackObject},
         {"Set to Next without target flag uses stack object", setToNextWithoutTargetFlagUsesStackObject},

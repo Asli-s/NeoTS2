@@ -62,7 +62,10 @@ SimObject* groundDestination(Vm& vm, World& world, const SimObject* sim, GroundP
         return nullptr;
     }
     const GroundPoint at = clearOfWalls(world.walls(), point);
-    SimObject* made = vm.create(destination::kGoHere);
+    // The platform grid runs along an object's y and x. Fishing water and beaches have destinations
+    // of their own that are not ported yet.
+    const bool swim = world.inPoolWater(point.level - 1, point.y, point.x);
+    SimObject* made = vm.create(swim ? destination::kSwimHere : destination::kGoHere);
     if (made == nullptr) {
         return nullptr;
     }

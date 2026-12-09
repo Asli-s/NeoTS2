@@ -7,6 +7,7 @@
 #include "formats/objt.hpp"
 #include "formats/stringmap.hpp"
 #include "formats/fencepostlayer.hpp"
+#include "formats/lot_records.hpp"
 #include "formats/neighbor_remap.hpp"
 #include "formats/roofs.hpp"
 #include "formats/terrain.hpp"
@@ -127,6 +128,11 @@ struct Lot {
     // The lot's neighbor id remap tables at instance 2, when it has them: those of a lot placed with
     // its household (kNeighborRemapOther), which the game looks for first, else kNeighborRemap.
     std::optional<neighbor_remap::NeighborRemap> neighborRemap;
+    // Routes of Sims saved part way through a walk, by Sim id (the routing aggregate's instance).
+    std::map<std::uint32_t, lotrecords::RouteObject> savedRoutes;
+    // The pause along those routes asked for by Generic Sims Call 0x43: the caller's id, then the
+    // caller's temps 1 to 3.
+    std::map<std::uint32_t, std::array<std::uint16_t, 4>> savedRoutePauses;
     // The instances of the lot's import signatures (kImportSignature). The game runs every object's
     // "import lot" tree as a lot that has one loads.
     std::vector<std::uint32_t> importSignatures;

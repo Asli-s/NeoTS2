@@ -14,6 +14,7 @@
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/walk_plan.hpp"
+#include <array>
 #include <map>
 #include <random>
 
@@ -207,6 +208,52 @@ void walksRunThePreRouteTreeFirst() {
             CHECK(outcome == Outcome::False && !sim.walking);
         }
     }
+}
+
+// A walk saved part way through, its frame marked as the saved route's, picks up again on load
+// without the pre-route tree.
+void savedWalksPickUpWithoutThePreRouteTree() {
+    Instruction go;
+    go.opcode = 0x002D;
+    go.trueTarget = T;
+    go.falseTarget = F;
+    go.operands[2] = 1;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1100, bhav({go}));
+    code.add(kObjectGroup, 0x1200, bhav({expr(owner::kMyPersonData, 0xF0, op::kAssign, owner::kLiteral, 1, T, E)}, 7));
+    std::vector<ts2::objf::Function> functions(0x30);
+    functions[0x25].action = 0x1200;
+    code.addFunctions(kObjectGroup, functions);
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    code.addObjectType(kObjectGroup, typed(kChairGuid), {slot});
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    sim.x = sim.y = 5 << 16;
+    chair.x = 5 << 16;
+    chair.y = 7 << 16;
+    ts2::sim::SlotRoute planned;
+    planned.points = {{5.0f, 5.0f}, {5.0f, 7.3f}};
+    world.setSlotRouter([&](const ts2::sim::SimObject&, const ts2::sim::SimObject&, const ts2::slot::Entry&,
+                            const std::vector<std::optional<ts2::sim::ModelBone>>&) { return planned; });
+    ts2::sim::Frame frame;
+    frame.code = code.behavior(kObjectGroup, 0x1100);
+    frame.group = frame.codeOwner = kObjectGroup;
+    frame.instance = 0x1100;
+    frame.params.assign(4, 0);
+    frame.stackObjectId = chair.id;
+    frame.runningOnId = sim.id;
+    frame.resumesRoute = true;
+    frame.resumedPause = std::array<std::int16_t, 4>{chair.id, 4, 5, 6};
+    sim.thread.frames.push_back(frame);
+    sim.thread.codeGroup = kObjectGroup;
+    Vm vm(code, {}, &world);
+    CHECK(vm.resume(sim).outcome == Outcome::Sleeping && sim.walking && sim.walking->started && sim.personData[0xF0] == 0);
+    CHECK(!sim.thread.frames.empty() && !sim.thread.frames.back().resumesRoute && !sim.thread.frames.back().resumedPause);
+    // The pause along its route it was asked for before the save is asked for again.
+    CHECK(sim.walking && sim.walking->pause && sim.walking->pause->caller == chair.id && sim.walking->pause->words == (std::array<std::int16_t, 3>{4, 5, 6}));
 }
 
 // Before setting off, the goal check (OBJf 0x27) of the object the walking tree runs on runs on the
@@ -643,6 +690,110 @@ void interruptedWalksStopSoon() {
     // Still to be interrupted when the next route starts: it isn't planned.
     sim.personData[0x3E] = 0;
     CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::False && sim.personData[0x3E] == 3 && !sim.walking);
+}
+
+// A pause asked for along a route (Generic Sims Call 0x43) tells the walk to stop soon. Once the stop
+// has played out, "CT - Handle Pause Along Route" runs on the Sim with the caller as stack object and
+// the three words then 0s. The route is then planned again from where the Sim stands and walked to
+// its end.
+void walksPauseAlongTheirRoute() {
+    Instruction go;
+    go.opcode = 0x002D;
+    go.trueTarget = T;
+    go.falseTarget = F;
+    go.operands[2] = 1;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1100, bhav({go}));
+    const auto keep = [](std::uint16_t field, std::uint8_t from, std::uint16_t data, std::uint16_t next) {
+        return expr(owner::kMyPersonData, field, op::kAssign, from, data, next, E);
+    };
+    Behavior pauseTree = bhav({keep(0xE0, owner::kStackObjectId, 0, 1), keep(0xE1, owner::kParam, 0, 2), keep(0xE2, owner::kParam, 2, 3),
+                               keep(0xE3, owner::kParam, 3, 4), sleepFor(1, T)}, 5);
+    pauseTree.name = "CT - Handle Pause Along Route";
+    code.add(ts2::sim::kGlobalGroup, 0x0422, std::move(pauseTree));
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kRoutingSlot;
+    code.addObjectType(kObjectGroup, typed(kChairGuid), {slot});
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    sim.x = sim.y = 5 << 16;
+    chair.x = 5 << 16;
+    chair.y = 16 << 16;
+    sim.thread.stackObjectId = chair.id;
+    sim.personData[0x3A] = 30;
+    sim.personData[0x41] = 1;
+    sim.data[1] = 4;
+    int plans = 0;
+    world.setSlotRouter([&](const ts2::sim::SimObject& walker, const ts2::sim::SimObject&, const ts2::slot::Entry&,
+                            const std::vector<std::optional<ts2::sim::ModelBone>>&) {
+        ++plans;
+        ts2::sim::SlotRoute planned;
+        planned.points = {{static_cast<float>(walker.x) / 65536.0f, static_cast<float>(walker.y) / 65536.0f}, {5.0f, 15.0f}};
+        return planned;
+    });
+    const std::map<std::string, ts2::sim::LocoClip> clips{
+        {"a-female-walk-alt0-normal", {"a-female-walk-alt0-normal", 1000, 1.0f, 0, 0, 0.001f, 0}},
+        {"a-turnAndGo-alt-0", {"a-turnAndGo-alt-0", 750, 0.75f, 0.5f, 0, 0.001f, 0}},
+        {"a-turnAndStop-alt-0", {"a-turnAndStop-alt-0", 500, 0.25f, 0.5f, 0, 0.0005f, 0}}};
+    world.setAnimationLengths([&](const std::string& name) -> std::optional<float> {
+        const auto it = clips.find(name);
+        return it != clips.end() ? std::optional<float>(it->second.lengthMs) : std::nullopt;
+    });
+    world.setLocoClips([&](const std::string& name) -> std::optional<ts2::sim::LocoClip> {
+        const auto it = clips.find(name);
+        return it != clips.end() ? std::optional<ts2::sim::LocoClip>(it->second) : std::nullopt;
+    });
+    Vm vm(code, {}, &world);
+
+    CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::Sleeping && sim.walking && plans == 1);
+    world.advanceClock(4000);
+    CHECK(vm.resume(sim).outcome == Outcome::Sleeping);
+    const float y0 = static_cast<float>(sim.y) / 65536.0f;
+    CHECK(y0 > 5.5f && y0 < 14.0f);
+    sim.walking->pause = ts2::sim::Walking::Pause{chair.id, {7, 2, 9}};
+    CHECK(vm.resume(sim).outcome == Outcome::Sleeping && sim.walking && sim.walking->stopsSoon && sim.walking->pause &&
+          sim.walking->block.step == ts2::sim::RouteBlock::Step::None && sim.personData[0xE0] == 0);
+    CHECK(sim.walking->plan.length < (y0 - 5.0f) + 0.5f + 0.25f + 0.01f);
+    for (int tick = 0; tick < 60 && sim.walking && sim.walking->block.step != ts2::sim::RouteBlock::Step::Pause; ++tick) {
+        world.advanceClock(50);
+        CHECK(vm.resume(sim).outcome == Outcome::Sleeping);
+    }
+    CHECK(sim.walking && sim.walking->block.step == ts2::sim::RouteBlock::Step::Pause && !sim.walking->pause && plans == 1);
+    CHECK(sim.personData[0xE0] == chair.id && sim.personData[0xE1] == 7 && sim.personData[0xE2] == 9 && sim.personData[0xE3] == 0);
+    // The tree's sleep is over: the route goes on from where the stop ended.
+    world.advanceClock(1000);
+    CHECK(vm.resume(sim).outcome == Outcome::Sleeping && sim.walking && !sim.walking->stopsSoon && plans == 2 &&
+          sim.walking->block.step == ts2::sim::RouteBlock::Step::None);
+    const float y1 = static_cast<float>(sim.y) / 65536.0f;
+    CHECK(y1 > y0 && y1 < y0 + 0.8f);
+    auto outcome = Outcome::Sleeping;
+    for (int tick = 0; tick < 400 && outcome == Outcome::Sleeping; ++tick) {
+        world.advanceClock(50);
+        outcome = vm.resume(sim).outcome;
+    }
+    CHECK(outcome == Outcome::True && std::abs(static_cast<float>(sim.y) / 65536.0f - 15.0f) < 0.01f);
+
+    // A pause asked for close to the goal still runs, and the route still ends at the goal.
+    sim.x = sim.y = 5 << 16;
+    sim.data[1] = 4;
+    sim.personData[0xE1] = 0;
+    plans = 0;
+    CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::Sleeping && sim.walking);
+    outcome = Outcome::Sleeping;
+    for (int tick = 0; tick < 400 && outcome == Outcome::Sleeping && sim.walking && static_cast<float>(sim.y) / 65536.0f < 14.7f; ++tick) {
+        world.advanceClock(20);
+        outcome = vm.resume(sim).outcome;
+    }
+    CHECK(outcome == Outcome::Sleeping && sim.walking);
+    sim.walking->pause = ts2::sim::Walking::Pause{chair.id, {7, 0, 0}};
+    for (int tick = 0; tick < 400 && outcome == Outcome::Sleeping; ++tick) {
+        world.advanceClock(50);
+        outcome = vm.resume(sim).outcome;
+    }
+    CHECK(outcome == Outcome::True && sim.personData[0xE1] == 7 && !sim.walking &&
+          std::abs(static_cast<float>(sim.y) / 65536.0f - 15.0f) < 0.01f);
 }
 
 // A Sim is drawn at the compass direction nearest its heading, as the game turns its drawn place
@@ -1496,6 +1647,8 @@ std::vector<Test> vmWalkingTests() {
         {"walks end with the post-route tree", walksEndWithThePostRouteTree},
         {"walks start and stop with their clips", walksStartAndStopWithTheirClips},
         {"interrupted walks stop soon", interruptedWalksStopSoon},
+        {"saved walks pick up without the pre-route tree", savedWalksPickUpWithoutThePreRouteTree},
+        {"walks pause along their route", walksPauseAlongTheirRoute},
         {"walks begun right after one keep its foot", walksBegunRightAfterOneKeepItsFoot},
         {"Sims are drawn at the nearest eighth", simsAreDrawnAtTheNearestEighth},
         {"Turn Body Towards turns with its clip", turnBodyTowardsTurnsWithItsClip},

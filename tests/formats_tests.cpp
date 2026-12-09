@@ -2819,6 +2819,39 @@ void smallLotRecordsWriteBack() {
     broken.push_back(0);
     CHECK(!readHouse(broken));
 
+    // A route in progress as a game save holds it: Sim 0x8D walking to a slot the primitive made by
+    // object 0x11B, run by node 3 of tree 0x1009.
+    const std::vector<std::uint8_t> routeBytes{0x03, 0x00, 0x00, 0x00, 0x8D, 0x00, 0x1B, 0x01, 0x8D, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x01, 0xFD, 0x94, 0x00, 0x01, 0x00, 0x37, 0x58, 0xC8, 0x3D, 0xEE, 0x31, 0x9A, 0x3E, 0xE8, 0xA3, 0x91, 0x3F, 0xF9, 0x28, 0xEE, 0x3F, 0xAF, 0x99, 0x01, 0x00, 0x09, 0x10, 0x1B, 0x01, 0x8D, 0x00, 0x03, 0x00};
+    const auto route = readRouteObject(routeBytes);
+    CHECK(route && route->sim == 0x8D && route->target == 0x11B && route->other == 0x8D && route->slot == -1 &&
+          route->madeSlot.size() == 11 && route->helper == 0x94 && route->flagA == 1 && route->flagB == 0 && route->time == 0x199AF &&
+          route->tree == 0x1009 && route->owner == 0x11B && route->owner2 == 0x8D && route->node == 3);
+    auto shortRoute = routeBytes;
+    shortRoute.pop_back();
+    CHECK(!readRouteObject(shortRoute));
+    // Written back byte for byte. A made slot needs its 11 bytes, and another slot none.
+    CHECK(route && writeRouteObject(*route) == routeBytes);
+    if (route) {
+        const auto refused = [](const RouteObject& r) {
+            try {
+                writeRouteObject(r);
+            } catch (const std::runtime_error&) {
+                return true;
+            }
+            return false;
+        };
+        auto noBytes = *route;
+        noBytes.madeSlot.clear();
+        CHECK(refused(noBytes));
+        auto entry = *route;
+        entry.slot = 2;
+        CHECK(refused(entry));
+        entry.madeSlot.clear();
+        const auto written = writeRouteObject(entry);
+        const auto back = readRouteObject(written);
+        CHECK(written.size() == routeBytes.size() - 11 && back && back->slot == 2 && back->madeSlot.empty() && back->node == 3);
+    }
+
     RoutingAggregate aggregate;
     aggregate.packed = 0x10015;
     aggregate.list = {0x15};

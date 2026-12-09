@@ -15,8 +15,8 @@ struct SimObject;
 
 // The model an object made during play shows, as the game picks it: the one a script gave it by
 // changing its graphic (see SimObject::model), else the row of its model names (string table 0x85,
-// read through `modelNames`) that its object data 0 gives, or its definition's field 0x48 when that
-// is 0. Row 0 means no model. Empty for none.
+// read through `modelNames`) that its object data 0 gives, or its definition's field 0x48 when data
+// 0 is 0 or gives an empty row. Row 0 means no model. Empty for none.
 [[nodiscard]] std::string createdModelName(const SimObject& object,
                                            const std::function<std::optional<std::string>(std::size_t row)>& modelNames);
 

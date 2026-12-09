@@ -288,10 +288,11 @@ constexpr std::uint8_t kArraySortAscending = 13;
 
 // Generic Sims Calls with no effect on simulation state: camera, UI, preloading and 3D sync. 0x1C
 // floats the money a transaction moved (temp 0 x temp 2) over the object in temp 1 (UI message 0xD6).
-// 0x25, which the lot load curtain calls once it is ready to rise, only sends the interface a message
-// (what the interface does with it is not known yet).
+// 0x48 (budget transaction trees) floats temp 0 x 10000 + temp 1 over the object in temp 2 the same
+// way. 0x25 (the lot load curtain, ready to rise) only sends the interface a message, whose effect
+// is not known yet.
 constexpr std::uint8_t kNoOpGenericCalls[] = {
-    0x01, 0x02, 0x03, 0x12, 0x18, 0x1C, 0x1E, 0x1F, 0x25, 0x28, 0x29, 0x2A, 0x2C, 0x33,
+    0x01, 0x02, 0x03, 0x12, 0x18, 0x1C, 0x1E, 0x1F, 0x25, 0x28, 0x29, 0x2A, 0x2C, 0x33, 0x48,
 };
 // Generic call 0x1D waits for the character of the neighbor in temp 0 to load (see loadCharacter).
 constexpr std::uint8_t kLoadCharacterGenericCall = 0x1D;
@@ -304,11 +305,19 @@ constexpr std::uint8_t kUpdateFootprintGenericCall = 0x21;
 constexpr std::uint8_t kInitObjectGenericCall = 0x41;
 constexpr std::uint8_t kOkToIdleHereGenericCall = 0x2B;
 constexpr std::uint8_t kWallInFrontGenericCall = 0x34;
-// Generic call 0x2F clears a Sim's hair override (what its hair shows under a hat). Always true.
+// Generic call 0x2E gives the Sim a hair override (baldness, bad hair) worn in place of its own in
+// the outfits that hair is made for. 0x2F takes it off.
+constexpr std::uint8_t kSetHairOverrideGenericCall = 0x2E;
 constexpr std::uint8_t kClearHairOverrideGenericCall = 0x2F;
-// Generic call 0x3C sets a Sim's skin: with temp 0 = 0 to the Sim's own, which it already wears, so
-// nothing changes and it is true. Other skins are named by a text resource (not kept yet).
+// Generic call 0x3C sets a Sim's skin: its own from its DNA for temp 0 = 0, else one a text names
+// (alien or zombie skin).
 constexpr std::uint8_t kSetSkinGenericCall = 0x3C;
+constexpr std::uint8_t kLookToggleGenericCall = 0x4E;
+// Generic calls 0x36-0x3A on the want slots of the neighbor in temp 0: 0x36 adds a want slot, 0x37
+// a fear slot, 0x38 a hold. 0x39 sets the game's 4 wants, 3 fears and 1 hold. 0x3A reads the three
+// counts into temps 1-3.
+constexpr std::uint8_t kAddWantSlotGenericCall = 0x36;
+constexpr std::uint8_t kReadWantSlotsGenericCall = 0x3A;
 constexpr std::uint8_t kAddToFamilyGenericCall = 0x04;
 constexpr std::uint8_t kRemoveFromFamilyGenericCall = 0x06;
 constexpr std::uint8_t kUnlinkCharacterGenericCall = 0x26;
@@ -322,6 +331,21 @@ constexpr std::uint8_t kAbortInteractionsGenericCall = 0x0D;
 // Generic call 0x1B "Count Community Lots": temp 0 becomes the number of the neighborhood's lots
 // whose description says type 1, a community lot. Always true.
 constexpr std::uint8_t kCountCommunityLotsGenericCall = 0x1B;
+// Generic call 0x00 "Exit Lot" leaves the lot for the neighborhood whose id is in temp 0, in the
+// shipped scripts the lot's own (see World::requestExitLot). Always true.
+constexpr std::uint8_t kExitLotGenericCall = 0x00;
+// Generic call 0x51 (the beach collectibles' dig loop) gives the family of the Sim in temp 0
+// entries temp 1 and temp 2 (none for -1) of the cosmetics collection 0xB343967F. Always false.
+// Where the family keeps them is not known yet, so nothing is given (PR-70).
+constexpr std::uint8_t kGiveCosmeticsGenericCall = 0x51;
+// Generic call 0x43 asks the Sim of the neighbor in temp 0 to pause along its route (see
+// Execution::pauseOnRoute). True only while that Sim is walking a route.
+constexpr std::uint8_t kPauseAlongRouteGenericCall = 0x43;
+// Generic call 0x2D "Copy Last Name": the stack object's Sim takes the surname of the Sim in temp 0.
+constexpr std::uint8_t kCopyLastNameGenericCall = 0x2D;
+// Generic call 0x23 "Get Zoning Type": temp 1 becomes the lot type of the placed lot in temp 0 (0
+// residential, 1 community, 2 dorm and so on), or -1 for no such lot. Always true.
+constexpr std::uint8_t kZoningTypeGenericCall = 0x23;
 // Generic call 0x30 "Get Remapped Neighbor Id": temp 1 becomes what the lot's neighbor id remap
 // table maps the neighbor id in temp 0 to (its low 16 bits), or -1. Always true.
 constexpr std::uint8_t kRemappedNeighborIdGenericCall = 0x30;
@@ -709,6 +733,8 @@ public:
     std::int16_t& neighborPersonData(std::uint16_t data);
     void write(std::uint8_t owner, std::uint16_t data, Frame& f, std::int16_t value);
     bool expression(const bhav::Instruction& in, Frame& f);
+    float* motiveDestination(std::uint8_t owner, std::uint16_t data);
+    bool motiveExpression(const bhav::ExpressionOperands& x, float& level, std::int16_t value);
     void showGraphic(SimObject& object);
     void playHandOffClip(const Reaching& reach);
     void runHandOffTrees(const Reaching& reach, bool moved);
@@ -723,6 +749,14 @@ public:
     bool setSelectedSim();
     bool lotDistance();
     bool familyFunds();
+    bool toggleSpecialOutfit();
+    std::string stackObjectTableText();
+    bool setHairOverride();
+    bool setSkin();
+    bool pauseAlongRoute();
+    bool clearHairOverride();
+    void queueHairOverride(std::optional<std::string> guid);
+    bool wantSlotsCall(std::uint8_t call);
     bool unlinkCharacter();
     bool fitsWithFootprint();
     bool outfitsInformation();
@@ -738,6 +772,7 @@ public:
     std::optional<std::int16_t> makeChild(std::int16_t parent1, std::int16_t parent2, std::optional<std::uint32_t> templateGuid);
     // A neighbor's surname: the one it took while playing, else its character's (catalog string 2).
     std::string neighborSurname(std::int16_t neighbor);
+    bool copyLastName();
     std::optional<Genome> parentGenes(std::int16_t neighbor);
     static std::int16_t newCharacterAge(int flag);
     bool relationship(const bhav::Instruction& in, Frame& f);
@@ -985,6 +1020,8 @@ public:
     void standAfterWalk(SimObject& sim, double now);
     void stopWalk(SimObject& sim, Walking& walk, double now);
     void interruptWalk(SimObject& sim, Walking& walk, double now);
+    void stopWalkSoon(SimObject& sim, Walking& walk, double now);
+    WalkStep pauseOnRoute(SimObject& sim, Walking& walk);
     WalkStep routeInterrupted(SimObject& sim);
     bool settleAfterStop(SimObject& sim, Walking& walk, double now);
     TurnStep turnBodyTowards(const bhav::Instruction& in, Frame& f);

@@ -223,6 +223,32 @@ std::optional<xobj::SavedObject> recordToStartFrom(SaveState& save, const SimObj
     return from;
 }
 
+// A Sim's route in progress for its routing aggregate, saved as the game saves a route that has
+// passed its pre-route tree and not taken a step yet: no helper object, the first flag set, and the
+// walk numbers and time zero. The walk restarts from where the Sim stands on load anyway. Empty when
+// the Sim isn't walking, or walks to a slot the routing primitive made, whose bytes aren't known.
+std::optional<lotrecords::RouteObject> routeInProgress(const SimObject& sim) {
+    constexpr std::int16_t kFirstGlobalSlot = 1000;
+    if (!sim.walking || !sim.walking->started || sim.walking->turnOnly || sim.walking->slotNumber < 0) {
+        return std::nullopt;
+    }
+    const Walking& walk = *sim.walking;
+    if (walk.frame >= sim.thread.frames.size()) {
+        return std::nullopt;
+    }
+    const Frame& frame = sim.thread.frames[walk.frame];
+    lotrecords::RouteObject route;
+    route.sim = route.other = static_cast<std::int16_t>(sim.id);
+    route.target = walk.slotOwner;
+    route.slot = static_cast<std::int16_t>(walk.slotGlobal ? walk.slotNumber + kFirstGlobalSlot : walk.slotNumber);
+    route.flagA = 1;
+    route.tree = walk.tree;
+    route.owner = frame.stackObjectId;
+    route.owner2 = frame.runningOnId;
+    route.node = walk.pc;
+    return route;
+}
+
 } // namespace
 
 namespace lot_save_detail {
@@ -315,7 +341,9 @@ std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& lo
         }
         out.objectId = frame.stackObjectId;
         out.value2 = frame.runningOnId;
-        out.value3 = frame.idleStarted ? 1 : 0;
+        // The game's saves mark a routing primitive with a saved route as waiting.
+        const bool routes = object.walking && object.walking->frame == at && routeInProgress(object);
+        out.value3 = frame.idleStarted || routes ? 1 : 0;
         frames.push_back(std::move(out));
     }
     return frames;
@@ -651,6 +679,34 @@ void buildPendingArchives(SaveState& save) {
         } catch (const std::exception&) {
         }
         ++save.counts.archivesLeftOut;
+    }
+}
+
+void writeRoutingAggregates(SaveState& save) {
+    for (dbpf::StoredResource& resource : save.package.resources) {
+        if (resource.key.type != lotrecords::kRoutingAggregateType) {
+            continue;
+        }
+        const auto id = static_cast<std::int32_t>(resource.key.instance);
+        const SimObject* sim = id > 0 && id <= 0x7FFF ? save.world.find(static_cast<std::int16_t>(id)) : nullptr;
+        if (sim == nullptr || !sim->isPerson() || save.keptStacks.contains(id)) {
+            continue;
+        }
+        auto aggregate = lotrecords::readRoutingAggregate(bodyOf(resource));
+        if (!aggregate) {
+            continue;
+        }
+        const auto route = routeInProgress(*sim);
+        aggregate->objects = route ? 1 : 0;
+        aggregate->objectBytes = route ? lotrecords::writeRouteObject(*route) : std::vector<std::uint8_t>{};
+        aggregate->extra.reset();
+        if (route && sim->walking->pause) {
+            const Walking::Pause& pause = *sim->walking->pause;
+            aggregate->extra = std::array<std::uint16_t, 4>{static_cast<std::uint16_t>(pause.caller), static_cast<std::uint16_t>(pause.words[0]),
+                                                            static_cast<std::uint16_t>(pause.words[1]), static_cast<std::uint16_t>(pause.words[2])};
+        }
+        resource = dbpf::storeResource(resource.key, lotrecords::writeRoutingAggregate(*aggregate));
+        save.counts.routes += route ? 1 : 0;
     }
 }
 

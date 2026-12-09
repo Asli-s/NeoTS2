@@ -1,6 +1,7 @@
 #include "scene/catalog_bins.hpp"
 
 #include "content/downloads.hpp"
+#include "content/household_wardrobes.hpp"
 #include "content/resource_index.hpp"
 #include "diag/log.hpp"
 #include "formats/propset.hpp"
@@ -97,16 +98,16 @@ std::vector<std::filesystem::path> catalogBinPackages(const std::vector<content:
     return packages;
 }
 
-// The keys are named through the reference list (objectidx, binidx, iconidx), or in older binary
-// indexes written out in fields of their own. An icon key of type 0 names none.
+// The icon is named through the reference list (iconidx), or in older binary indexes by fields of
+// its own, like the keys. An icon key of type 0 names none.
 std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std::string>& p, const std::vector<scenegraph::Link>& links) {
+    const auto keys = content::binaryIndexKeys(p, links);
+    if (!keys) {
+        return std::nullopt;
+    }
     const auto icon = [](const scenegraph::Link& key) { return key.type != 0 ? std::optional(key) : std::nullopt; };
+    CatalogBinEntry entry{keys->object, keys->collection, signedNumber(p, "sortindex"), std::nullopt};
     if (p.contains("objectidx") && p.contains("binidx")) {
-        const std::uint32_t object = propset::number(p, "objectidx"), bin = propset::number(p, "binidx");
-        if (object >= links.size() || bin >= links.size()) {
-            return std::nullopt;
-        }
-        CatalogBinEntry entry{links[object], links[bin], signedNumber(p, "sortindex"), std::nullopt};
         if (p.contains("iconidx")) {
             if (const std::uint32_t at = propset::number(p, "iconidx"); at < links.size()) {
                 entry.icon = icon(links[at]);
@@ -114,14 +115,8 @@ std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std:
         }
         return entry;
     }
-    const auto key = [&](const char* type, const char* group, const char* instance) {
-        return scenegraph::Link{propset::number(p, type), propset::number(p, group), propset::number(p, instance), 0};
-    };
-    if (p.contains("objectid") && p.contains("binid")) {
-        return CatalogBinEntry{key("objectrestypeid", "objectgroupid", "objectid"), key("binrestypeid", "bingroupid", "binid"),
-                               signedNumber(p, "sortindex"), icon(key("iconrestypeid", "icongroupid", "iconid"))};
-    }
-    return std::nullopt;
+    entry.icon = icon({propset::number(p, "iconrestypeid"), propset::number(p, "icongroupid"), propset::number(p, "iconid"), 0});
+    return entry;
 }
 
 namespace {
@@ -283,6 +278,39 @@ std::vector<const CatalogPart*> builderOverlays(const std::vector<const CatalogP
     for (const auto* p : binned) {
         if ((p->key.type == kTextureOverlay || p->key.type == kMeshOverlay) && (query.age & p->age) && (query.gender & p->gender) &&
             (query.species & p->species) && !(p->flags & 1) && (!tone || noTone(p->hairTone) || p->hairTone == *tone)) {
+            out.push_back(p);
+        }
+    }
+    return out;
+}
+
+std::vector<const CatalogPart*> specialOutfitParts(const CatalogBins& bins, const OutfitCatalog& catalog, const scenegraph::Link& collection,
+                                                   const SpecialOutfitSim& sim) {
+    const auto sameKey = [](const scenegraph::Link& a, const scenegraph::Link& b) {
+        return a.type == b.type && a.group == b.group && a.instance == b.instance && a.instanceHigh == b.instanceHigh;
+    };
+    const bool special = std::any_of(bins.collections.begin(), bins.collections.end(), [&](const CatalogCollection& c) {
+        return sameKey(c.key, collection) && c.kind == kSpecialOutfitKind;
+    });
+    if (!special) {
+        return {};
+    }
+    const std::string skin = catalogGuid(sim.skinTone), hair = catalogGuid(sim.hairTone);
+    std::vector<const CatalogPart*> out;
+    for (const auto& package : bins.packages) {
+        for (const auto& entry : package) {
+            if (!sameKey(entry.bin, collection)) {
+                continue;
+            }
+            const CatalogPart* p = findPart(catalog, entry.object);
+            if (p == nullptr || std::find(out.begin(), out.end(), p) != out.end()) {
+                continue;
+            }
+            if (!(sim.age & p->age) || !(sim.gender & p->gender) || !(sim.species & p->species) ||
+                (sim.allowedParts != 0 && p->parts != 0 && !(sim.allowedParts & p->parts)) ||
+                (!noTone(p->skinTone) && p->skinTone != skin) || (!noTone(p->hairTone) && p->hairTone != hair)) {
+                continue;
+            }
             out.push_back(p);
         }
     }

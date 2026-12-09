@@ -101,13 +101,14 @@ std::int16_t Execution::roomField(std::int16_t roomId, std::uint16_t field) {
     case kRoomLevel:   return static_cast<std::int16_t>(room->level + 1);
     case kRoomArea:    return static_cast<std::int16_t>(room->area());
     case kRoomPool: {
-        // The game asks the region kind of one of the room's tiles. A room is all pool or none.
+        // The game asks the region kind of one of the room's tiles. A room is all pool or none. A pool's
+        // rooms are on the level below the ground.
         const auto& grid = world().outside();
         for (std::int32_t x = 0; x < grid.width(); ++x) {
             for (std::int32_t y = 0; y < grid.height(); ++y) {
                 for (int q = 0; q < 4; ++q) {
                     if (world().rooms().quarterRoom(room->level, x, y, q) == roomId) {
-                        return grid.pool(room->level, x, y, q) ? 1 : 0;
+                        return world().poolQuarter(room->level, x, y, q) ? 1 : 0;
                     }
                 }
             }
@@ -385,9 +386,52 @@ void Execution::assign32(const bhav::ExpressionOperands& x, Frame& f) {
     write(x.lhsOwner, lhsNext, f, read(x.rhsOwner, rhsNext, f));
 }
 
+// The motive a motive owner names, else null.
+float* Execution::motiveDestination(std::uint8_t owner, std::uint16_t data) {
+    switch (owner) {
+    case owner::kMyMotives:               return &motive(me(), data);
+    case owner::kStackObjectMotives:      return &motive(stackData(), data);
+    case owner::kStackObjectMotiveByTemp: return &motive(stackData(), slotAt(thread_.temps, data, "temp"));
+    default:                              return nullptr;
+    }
+}
+
+// The game writes a motive as a float, so fractions are kept. The result is kept within -100..100.
+// Increment and decrement compare the result cut toward zero, before it is kept in range. The
+// bitwise operators, modulo and Abs are an error on a motive.
+bool Execution::motiveExpression(const bhav::ExpressionOperands& x, float& level, std::int16_t value) {
+    const float v = value;
+    bool result = true;
+    switch (x.op) {
+    case op::kAdd:                 level = v + level; break;
+    case op::kSubtract:            level = level - v; break;
+    case op::kAssign:              level = v; break;
+    case op::kMultiply:            level = v * level; break;
+    case op::kDivide:              level = level / v; break;
+    case op::kIncrementAndLess:    level = level + 1.0f; result = static_cast<std::int16_t>(level) < value; break;
+    case op::kDecrementAndGreater: level = level - 1.0f; result = static_cast<std::int16_t>(level) > value; break;
+    default:
+        throw Stop{Outcome::Error, "operator needs a whole-number destination", hex(x.op, 2)};
+    }
+    level = !(level >= kMotiveMin) ? kMotiveMin : level > kMotiveMax ? kMotiveMax : level;
+    return result;
+}
+
 // Expression doesn't use operand byte 4 or bytes 8-15.
 bool Execution::expression(const bhav::Instruction& in, Frame& f) {
     const auto x = bhav::decodeExpression(in);
+    const bool writes = x.op != op::kGreater && x.op != op::kLess && x.op != op::kEquals && x.op != op::kGreaterOrEqual &&
+                        x.op != op::kLessOrEqual && x.op != op::kNotEqual && x.op != op::kIsFlagSet;
+    const bool onMotive = x.lhsOwner == owner::kMyMotives || x.lhsOwner == owner::kStackObjectMotives ||
+                          x.lhsOwner == owner::kStackObjectMotiveByTemp;
+    if (writes && onMotive && x.op <= op::kAssign32) {
+        // The right side is read first, and dividing by zero fails before the motive is looked up.
+        const std::int16_t value = read(x.rhsOwner, x.rhsData, f);
+        if (x.op == op::kDivide && value == 0) {
+            throw Stop{Outcome::Error, "division by zero", ""};
+        }
+        return motiveExpression(x, *motiveDestination(x.lhsOwner, x.lhsData), value);
+    }
     auto lhs = [&] { return read(x.lhsOwner, x.lhsData, f); };
     auto rhs = [&] { return read(x.rhsOwner, x.rhsData, f); };
     auto set = [&](int value) {

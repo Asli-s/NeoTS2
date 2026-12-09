@@ -62,7 +62,8 @@ struct MoveIn {
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                                 std::optional<std::uint32_t> seed = std::nullopt,
                                 std::optional<std::int16_t> lastNeighborhood = std::nullopt,
-                                std::optional<MoveIn> moveIn = std::nullopt);
+                                std::optional<MoveIn> moveIn = std::nullopt,
+                                std::vector<std::string> customStations = {});
 
 // A lot's Sims driven by their own scripts: the lot's simulation, run in step with real time, and
 // each Sim's actor playing the animation its scripts started last (its idle loop until then).
@@ -622,14 +623,15 @@ public:
         ts2::scene::HairSlots slots;
         std::filesystem::path characterFile;
         std::int16_t neighbor = 0;
+        std::uint32_t family = 0;  // person data 0x3D
     };
     AppearanceHairs appearanceHairs(std::int16_t simId);
     // The hairs offered a Sim like `sim` in hair colour `tone` instead. With `onlyTone`, hairs of no
     // colour of their own are left out.
     std::vector<ts2::scenegraph::Link> appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone);
     // Which of the appearance editor's tabs a Sim like `sim` is offered, in the dialog's tab order
-    // (app::ChangeAppearanceDialog::Tab): a face overlay tab when the cosmetics bins hold an overlay
-    // of its kinds for the Sim.
+    // (app::ChangeAppearanceDialog::Tab): a face overlay tab when the cosmetics bins hold one of its
+    // kinds for the Sim, and jewelry when the family's wardrobe owns a piece.
     std::array<bool, 8> appearanceTabs(const AppearanceHairs& sim);
     // A face overlay row's choices (a family each, in the order shown) for a Sim like `sim` with hair
     // colour `hairTone`: the Sim builder's overlay search kept to overlays of `subtypes`, and of `bins`
@@ -674,14 +676,14 @@ public:
     // drew nothing. Nullopt when it can't be built. Take it out again with removePictureSim.
     std::optional<ts2::scene::Actor> addHairPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
                                                        const ts2::scenegraph::Link& hair);
-    // Puts the model of object type `guid` into `scene` at the origin without shadows, to draw its
-    // catalog picture. Nullopt when it has no model or the light rig can't be read. Take it out with
-    // removeObjectPicture.
+    // Puts the model of object type `guid` (its list 0x85 entry `named`, else its own) into `scene`
+    // at the origin without shadows, for its catalog picture. Nullopt when it has no model or the
+    // light rig can't be read. Take it out with removeObjectPicture.
     struct ObjectPicture {
         std::size_t instance = 0;
         ts2::scene::PictureView view;
     };
-    std::optional<ObjectPicture> addObjectPicture(ts2::scene::Scene& scene, std::uint32_t guid);
+    std::optional<ObjectPicture> addObjectPicture(ts2::scene::Scene& scene, std::uint32_t guid, std::uint32_t named = 0);
     // The same for model `model` with material overrides `overrides`, as a colour choice's picture is drawn.
     std::optional<ObjectPicture> addModelPicture(ts2::scene::Scene& scene, const std::string& model,
                                                  const std::vector<ts2::scenegraph::MaterialOverride>& overrides);
@@ -699,8 +701,8 @@ public:
     // out again with removePictureSim.
     std::optional<ts2::scene::Actor> addEverydaySim(ts2::scene::Scene& scene, std::int16_t simId);
     // A copy of neighbor `neighbor` in its everyday outfit, built from its character file at `place`
-    // out of the lot's actors, for the family picture. It needs no Sim on the lot. Nullopt when it
-    // can't be built. Take it out again with removePictureSim.
+    // out of the lot's actors, for the family picture or a portrait. It needs no Sim on the lot.
+    // Nullopt when it can't be built. Take it out again with removePictureSim.
     std::optional<ts2::scene::Actor> addFamilyPictureSim(ts2::scene::Scene& scene, std::int16_t neighbor, const ts2::scene::Transform& place);
     // How the lot's household stands in its family picture, nullopt without a household.
     std::optional<ts2::sim::FamilyPicture> familyPicture() const;
@@ -739,6 +741,8 @@ private:
     void shadeHeld(ts2::scene::Scene& scene);
     void shapeColors(ts2::scene::Scene& scene);
     void shadeCreated(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, std::int16_t direction);
+    void relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object,
+                  const ts2::scene::Transform& inLot);
     void lookHeads(ts2::scene::Scene& scene, double nowMs);
     // What a Sim's current look aims at on the lot, worked out where the simulation may be read.
     struct LookAim {
@@ -765,6 +769,25 @@ private:
     // Whether a new Sim waits for the loader still, to be drawn once built.
     bool simLoading(const ts2::sim::SimObject& sim) const;
     void wearChangedOutfits(ts2::scene::Scene& scene);
+    // Puts on a Sim an outfit the worker made, when it is still the one the Sim wears next.
+    void wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim& dressed);
+    // Outfits asked of the worker so far, and each Sim's latest one not yet worn.
+    std::uint64_t outfitsAsked_ = 0;
+    std::map<std::int16_t, std::uint64_t> latestOutfit_;
+    // Applies the special outfit looks scripts put on or took off (Generic Sims Call 0x4E), as the
+    // game does: each fitting part of the collection joins or leaves the age data lists of its outfit
+    // categories (taking off removes one copy), each face overlay joins or leaves the face, and the
+    // Sim wears its outfit again. A toggle waits while the catalogs load.
+    void wearLookToggles(ts2::scene::Scene& scene);
+    // Applies the hair overrides scripts gave or took off (Generic Sims Calls 0x2E and 0x2F), as the
+    // game does: of the catalog's hairs fitting the Sim's age, gender, species and tones, the last of
+    // the override's family for each outfit category becomes that category's override. Taking it off
+    // empties them all. The Sim then wears its outfit again. An override waits while the catalog loads.
+    void wearHairOverrides(ts2::scene::Scene& scene);
+    // Applies the skins scripts gave (Generic Sims Call 0x3C), as the game does: the skin goes into
+    // the age data, the bare skin outfit is picked anew, the face is built again with the Sim's
+    // overlays, and the Sim wears its outfit again. A change waits while the catalog loads.
+    void wearSkinChanges(ts2::scene::Scene& scene);
     void buildNewAges(ts2::scene::Scene& scene);
     std::optional<std::set<std::uint32_t>> buildAgeData(const ts2::sim::SimObject& sim, std::uint32_t age);
     // The age data of the object of `guid`, each with its parts, in instance order (an outfit object's).
@@ -936,6 +959,9 @@ private:
     std::map<std::int16_t, PickedFace> pickedFaces_;
     // Draws `look`'s face anew from `families` over the skin of face material `material`.
     void wearFace(ts2::scene::SimLook& look, const std::string& material, const std::vector<std::string>& families);
+    // The same on any thread, with the catalog given.
+    static void wearFaceOn(ts2::scene::Assets& assets, const ts2::scene::OutfitCatalog& catalog, ts2::scene::SimLook& look,
+                           const std::string& material, const std::vector<std::string>& families);
     void wearPickedFace(std::int16_t neighbor, ts2::scene::SimLook& look);
     std::optional<ts2::sim::FaceOverlays> savedFace(const ts2::scene::AgeData& data, const std::vector<std::string>& families);
     const std::vector<const ts2::scene::CatalogPart*>& cosmetics();
@@ -1010,6 +1036,14 @@ private:
     bool toolTilesChanged_ = false;
     void placeToolTiles(ts2::scene::Scene& scene);
     std::vector<std::size_t> changedMeshes_;
+    // Each rug instance's meshes (see relayRug): its texinfo model (-1 for none), its texture's
+    // material and its own model, found once for the object and model it draws.
+    struct RugParts {
+        std::uint32_t object = 0;
+        std::string model;
+        int texinfo = -1, texture = -1, own = -1;
+    };
+    std::map<std::size_t, RugParts> rugParts_;
 };
 
 } // namespace app

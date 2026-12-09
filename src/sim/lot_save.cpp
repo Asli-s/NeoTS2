@@ -59,11 +59,12 @@ namespace {
 
 // A Sim made this run whose character file this save doesn't write would be left out of the
 // neighborhood, so the game would load a Sim on the lot with nothing behind it. Throws when the lot
-// holds one.
+// holds one. An NPC whose neighbor was made for its type needs no character file.
 void refuseNewSims(const World& world, const std::set<std::int16_t>& written) {
     world.nextAfter(0, [&](const SimObject& object) {
         const std::int16_t neighbor = world.neighborIdOf(object);
-        if (object.isPerson() && world.addedNeighbors().contains(neighbor) && !written.contains(neighbor)) {
+        const SavedNeighbor* made = world.addedNeighbors().contains(neighbor) ? world.neighbor(neighbor) : nullptr;
+        if (object.isPerson() && made != nullptr && !made->forType && !written.contains(neighbor)) {
             throw std::runtime_error("a Sim made since the lot loaded other than a newborn cannot be saved yet, as NeoTS2 "
                                      "does not write its character file yet");
         }
@@ -240,6 +241,7 @@ std::optional<std::vector<std::uint8_t>> rewrittenObject(SaveState& save, const 
         if (loaded.tail && !listed.object->thread.frames.empty() && !stackOf(loaded, *listed.object, save.owners)) {
             ++save.counts.stacksKept;
             save.stale.insert(listed.entry->guid);
+            save.keptStacks.insert(static_cast<std::int32_t>(resource.key.instance));
         }
         std::vector<std::uint8_t> written = xobj::write(ours, *kind);
         ++save.counts.objects;
@@ -524,6 +526,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
     rewriteLoadedRecords(save, globals, tickRandomState, view, anyAnimation ? &*anyAnimation : nullptr);
     if (save.types) {
         addNewObjects(save);
+        writeRoutingAggregates(save);
         buildPendingArchives(save);
         writeRelationships(save);
         writeDataTables(save);

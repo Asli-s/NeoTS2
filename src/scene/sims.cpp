@@ -5,6 +5,7 @@
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/objd.hpp"
+#include "formats/person_slots.hpp"
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
 #include "formats/resource_types.hpp"
@@ -306,8 +307,9 @@ PickedList defaultPart(Assets& assets, const SimLook& look, const std::map<std::
 
 // The list a human outfit wears for one part, as the game picks it: the category's own list, else
 // the bare skin outfit's list for that part, else (only for the face of category 0x400) the everyday
-// face. A list that isn't found as it stands, or a missing one for a part other than accessories,
-// is replaced by the default part.
+// face. The category's own list is its override list (a hair override's) when the age data has
+// one, and the other two never are. A list not found as it stands, or a missing one for a part
+// other than accessories, is replaced by the default part.
 PickedList pickList(Assets& assets, const AgeData& data, SimLook& look, std::uint32_t category, std::uint32_t kind) {
     constexpr std::uint32_t kAccessoryPart = 0x20;
     constexpr std::uint32_t kFaceFromEveryday = 0x400;
@@ -316,14 +318,18 @@ PickedList pickList(Assets& assets, const AgeData& data, SimLook& look, std::uin
         return it != data.lists.end() ? &it->second : nullptr;
     };
     PickedList out;
-    const std::vector<sg::Link>* list = find(category << 16 | kind);
+    const std::vector<sg::Link>* own = find(category << 16 | kind << 8);  // age data's key for an override list
+    if (own == nullptr) {
+        own = find(category << 16 | kind);
+    }
+    const std::vector<sg::Link>* list = own;
     if (list == nullptr) {
         list = find(kSkinCategory << 16 | kind);
     }
     if (list == nullptr && kind == kFacePart && category == kFaceFromEveryday) {
         list = find(1u << 16 | kFacePart);
     }
-    out.addsSkin = list != nullptr && list != find(category << 16 | kind);
+    out.addsSkin = list != nullptr && list != own;
     if (list == nullptr) {
         return kind == kAccessoryPart ? out : defaultPart(assets, look, data.properties, category, kind);
     }
@@ -1246,6 +1252,29 @@ namespace {
 constexpr std::uint32_t kTemplatePersonGuid = 0x7FD96B54;
 constexpr std::uint32_t kBoneNames = 0x90;
 
+// The SLOT a Sim of type `definition` uses: `own`, or the SLOT of the type it was cloned from when
+// the game takes that one (see objd::takesOriginalSlots).
+slot::Slots personSlots(Assets& assets, const objd::ObjectDefinition& definition, slot::Slots own) {
+    const std::uint32_t originalGuid = objd::originalGuid(definition);
+    const auto group = originalGuid != 0 ? assets.objectGroup(originalGuid) : std::nullopt;
+    const objd::ObjectDefinition* original = group ? assets.objectDefinition(originalGuid) : nullptr;
+    if (original == nullptr) {
+        return own;
+    }
+    const auto bytes = assets.byKey({types::kSlots, *group, definition.field(objd::field::kSlotsId), 0});
+    if (!bytes) {
+        return own;
+    }
+    try {
+        slot::Slots from = slot::parse(*bytes);
+        if (objd::takesOriginalSlots(definition, own.entries.size(), *original, from.entries.size())) {
+            return from;
+        }
+    } catch (const std::exception&) {
+    }
+    return own;
+}
+
 // The bones (lowercase) a Sim's SLOT entries sit at, named by its "Model - Bones" strings: each
 // container slot's by slot, or with `targeting` each targeting slot's. A container slot names a bone
 // only when its flag word has 0x20000, as the game reads it. Any other gets none and holds what is
@@ -1294,7 +1323,8 @@ std::vector<std::string> simSlotBones(Assets& assets, const std::filesystem::pat
         if (definition == nullptr) {
             return {};
         }
-        const std::uint32_t slotsId = objd::parse(package.read(*definition)).field(objd::field::kSlotsId);
+        const objd::ObjectDefinition parsedDefinition = objd::parse(package.read(*definition));
+        const std::uint32_t slotsId = parsedDefinition.field(objd::field::kSlotsId);
         const dbpf::IndexEntry *slots = nullptr, *names = nullptr;
         for (const auto& e : package.entries()) {
             if (e.key.type == types::kSlots && e.key.instance == slotsId) {
@@ -1309,7 +1339,7 @@ std::vector<std::string> simSlotBones(Assets& assets, const std::filesystem::pat
         if (slots == nullptr || (names == nullptr && !templateGroup)) {
             return {};
         }
-        const auto parsed = slot::parse(package.read(*slots));
+        const auto parsed = personSlots(assets, parsedDefinition, slot::parse(package.read(*slots)));
         std::vector<std::string> entries;
         if (names != nullptr) {
             const auto table = str::parse(package.read(*names));
@@ -1338,7 +1368,8 @@ std::vector<std::string> npcSlotBones(Assets& assets, std::uint32_t guid, bool t
         return {};
     }
     try {
-        return slotBonesOf(slot::parse(*slots), entries, targeting);
+        const objd::ObjectDefinition own = *definition;
+        return slotBonesOf(personSlots(assets, own, slot::parse(*slots)), entries, targeting);
     } catch (const std::exception&) {
         return {};
     }

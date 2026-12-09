@@ -39,8 +39,14 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
 // Links each loaded Sim to the neighbor with its GUID, as the game does when a Sim loads: the Sim
 // takes the neighbor's id (person data 0x1F) and a set list of the neighbor's person data. This is
 // what gives the Sims of a lot placed with its household their neighborhood ids. A Sim with no
-// neighbor keeps what it was saved with. The game makes it a neighbor, which is not ported yet.
+// neighbor keeps what it was saved with.
 void linkSimsToNeighbors(World& world);
+
+// Gives each person type (OBJD type 2) without a neighbor a new one, as the game does at each
+// neighborhood load, so an NPC a script makes later (Rod Humble) has a neighbor id. Ids are given
+// in our definition order (the game's order is not known yet). The neighbor holds only life stage
+// 19 (person data 0x3A), as the game's do.
+void addTypeNeighbors(World& world, CodeSource& code);
 
 // Gives an object of `type` the state it was saved with, as the game's object reader loads it:
 // attributes, semi-attributes, object data, temps, token, arrays, material names, slots, effects

@@ -1,5 +1,6 @@
 #include "type_picker_dialog.hpp"
 
+#include "content/ui_text.hpp"
 #include "dialog_fills.hpp"
 #include "names.hpp"
 
@@ -26,7 +27,7 @@ constexpr std::array<float, 4> kRowColor{5 / 255.0f, 6 / 255.0f, 113 / 255.0f, 1
 } // namespace
 
 bool TypePickerDialog::open(ts2::ui::Screen& screen, int width, int height, const std::string& title, const std::string& caption,
-                            std::vector<Option> options, const ts2::tga::Pixels* icon) {
+                            std::vector<Option> options) {
     close(screen);
     root_ = screen.load(kScripts, kScript, 0, 0);
     if (root_ < 0) {
@@ -37,10 +38,7 @@ bool TypePickerDialog::open(ts2::ui::Screen& screen, int width, int height, cons
     std::stable_sort(options_.begin(), options_.end(), [](const Option& a, const Option& b) { return compareNames(a.name, b.name) < 0; });
     paintFills(screen, root_, kScripts, kScript);
     screen.setText(screen.find(root_, kTitle), title);
-    screen.setText(screen.find(root_, kCaption), caption);
-    if (icon != nullptr && icon->width > 0) {
-        screen.setImage(screen.find(root_, kIcon), *icon);
-    }
+    caption_ = caption;
     const int list = screen.find(root_, kList);
     list_.attach(screen, list, kRowHeight, kBar);
     const int rowWidth = list_.width();
@@ -74,11 +72,21 @@ void TypePickerDialog::close(ts2::ui::Screen& screen) {
     options_.clear();
     rows_.clear();
     picked_ = 0;
+    caption_.clear();
 }
 
 void TypePickerDialog::showPicked(ts2::ui::Screen& screen) {
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         screen.setTextColor(rows_[i], i == picked_ ? kPickedRowColor : kRowColor);
+    }
+    const Option* picked = picked_ < options_.size() ? &options_[picked_] : nullptr;
+    screen.setText(screen.find(root_, kCaption), picked ? ts2::content::formatted(caption_, {picked->name}) : std::string{});
+    // What the game shows for a type without a picture is not known yet (UI-57), so the icon is hidden.
+    const int icon = screen.find(root_, kIcon);
+    const bool hasIcon = picked != nullptr && picked->icon && picked->icon->width > 0;
+    screen.setVisible(icon, hasIcon);
+    if (hasIcon) {
+        screen.setImage(icon, *picked->icon);
     }
 }
 

@@ -822,6 +822,39 @@ void binnedPartsFollowTheGamesOrder() {
     CHECK((keys(builderParts(binned, q)) == std::vector<std::uint32_t>{5, 4, 3, 2, 1}));
 }
 
+// A special outfit collection gives the parts and face overlays filed under it that fit the Sim: age,
+// gender and species share a bit, parts share a bit with the allowed parts, and a named skin tone is
+// the Sim's. Hidden parts count, and any other kind of collection gives nothing.
+void specialOutfitCollectionsFitTheSim() {
+    using namespace ts2::scene;
+    constexpr std::uint32_t kXtol = 0x2C1FD8A1, kGzps = 0xEBCF3E27, kColl = 0x6C4F359D;
+    const std::string tone1 = "00000001-0000-0000-0000-000000000000", tone2 = "00000002-0000-0000-0000-000000000000";
+    OutfitCatalog catalog;
+    catalog.parts = {catalogPart({kGzps, 1, 1, 0}, {{"age", "8"}, {"gender", "3"}, {"parts", "1"}, {"flags", "1"}}),
+                     catalogPart({kGzps, 1, 2, 0}, {{"age", "4"}, {"gender", "3"}, {"parts", "1"}}),
+                     catalogPart({kGzps, 1, 3, 0}, {{"age", "8"}, {"gender", "3"}, {"parts", "4"}}),
+                     catalogPart({kGzps, 1, 4, 0}, {{"age", "8"}, {"gender", "3"}, {"species", "2"}})};
+    catalog.faceOverlays = {catalogPart({kXtol, 1, 5, 0}, {{"age", "8"}, {"gender", "3"}, {"skintone", tone1}}),
+                            catalogPart({kXtol, 1, 6, 0}, {{"age", "8"}, {"gender", "3"}, {"skintone", tone2}})};
+    CatalogBins bins;
+    bins.collections = {{{kColl, 7, 1, 0}, kSpecialOutfitKind, 0, 1}, {{kColl, 7, 2, 0}, kClothingKind, 0, 1}};
+    const sg::Link special{kColl, 7, 1, 0}, clothing{kColl, 7, 2, 0};
+    bins.packages = {{{{kGzps, 1, 1, 0}, special, 0}, {{kGzps, 1, 2, 0}, special, 1}, {{kGzps, 1, 3, 0}, special, 2},
+                      {{kGzps, 1, 4, 0}, special, 3}, {{kXtol, 1, 5, 0}, special, 4}, {{kXtol, 1, 6, 0}, special, 5},
+                      {{kGzps, 1, 1, 0}, special, 6}, {{kGzps, 1, 1, 0}, clothing, 0}}};
+    SpecialOutfitSim sim;
+    sim.age = 8;
+    sim.gender = 2;
+    sim.allowedParts = 1;
+    sim.skinTone = tone1;
+    std::vector<std::uint32_t> keys;
+    for (const auto* p : specialOutfitParts(bins, catalog, special, sim)) {
+        keys.push_back(p->key.instance);
+    }
+    CHECK((keys == std::vector<std::uint32_t>{1, 5}));
+    CHECK(specialOutfitParts(bins, catalog, clothing, sim).empty());
+}
+
 // The cosmetics bins list face overlays, and the overlay search keeps those of the Sim's age and
 // gender, not hidden, of its hair colour or of none.
 void cosmeticsBinsListFaceOverlays() {
@@ -1787,6 +1820,7 @@ std::vector<Test> assetTests() {
         {"game sort leaves ties as the game", gameSortLeavesTiesAsTheGame},
         {"binned parts follow the game's order", binnedPartsFollowTheGamesOrder},
         {"cosmetics bins list face overlays", cosmeticsBinsListFaceOverlays},
+        {"special outfit collections fit the Sim", specialOutfitCollectionsFitTheSim},
         {"teens age into adults", teensAgeIntoAdults},
         {"working copies drop a body beside separates", workingCopiesDropABodyBesideSeparates},
         {"made Sims wear their uniform", madeSimsWearTheirUniform},

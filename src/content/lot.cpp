@@ -281,6 +281,15 @@ Lot loadLot(const std::filesystem::path& path) {
                 unreadableLayers.push_back(e.key.instance);
                 lot.problems.push_back({e.key.instance, std::string("wall graph: ") + ex.what()});
             }
+        } else if (e.key.type == lotrecords::kRoutingAggregateType) {
+            if (const auto aggregate = lotrecords::readRoutingAggregate(package.read(e)); aggregate && aggregate->objects == 1) {
+                if (auto route = lotrecords::readRouteObject(aggregate->objectBytes)) {
+                    lot.savedRoutes.insert_or_assign(e.key.instance, std::move(*route));
+                    if (aggregate->extra) {
+                        lot.savedRoutePauses.insert_or_assign(e.key.instance, *aggregate->extra);
+                    }
+                }
+            }
         } else if (e.key.type == types::kSceneObject) {
             try {
                 const auto data = package.read(e);

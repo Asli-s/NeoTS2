@@ -14,6 +14,7 @@ constexpr std::int16_t kUnknownReason = 1, kBlockedByPerson = 14, kBlockedByObje
 constexpr std::uint16_t kFailureFeedbackTree = 0x018E, kBlockedAnimationTree = 0x01BB, kAskToMoveAnimationTree = 0x01BC,
                         kWaitingAnimationTree = 0x01BD;
 constexpr const char* kRouteBlockedTree = "CT - Route Blocked";
+constexpr const char* kPauseAlongRouteTree = "CT - Handle Pause Along Route";
 // Bit 0x2 of person data 0x9F lets any Sim ask it to move (the bit's name is not known yet).
 constexpr std::size_t kAskablePersonData = 0x9F;
 constexpr std::int16_t kAlwaysAskable = 0x02;
@@ -185,6 +186,7 @@ Execution::BlockedStep Execution::blockedTreeReturned(SimObject& sim, Walking& w
     switch (b.step) {
     case RouteBlock::Step::None:
     case RouteBlock::Step::Animation:
+    case RouteBlock::Step::Pause:
         b.step = RouteBlock::Step::None;
         return {true, {}};
     case RouteBlock::Step::AskToMove:
@@ -277,6 +279,27 @@ Execution::BlockedStep Execution::lastResort(SimObject& sim, Walking& walk) {
         }
     }
     return routeFailed(sim, walk, kBlockedByPerson, b.blocker);
+}
+
+// Runs the pause Generic Sims Call 0x43 asked for once my walk is over: "CT - Handle Pause Along
+// Route", found as Run Tree by Name finds it, on my stack. Its stack object is the caller, or me when
+// the caller is gone, and its params are the three words then 0s. Afterwards the route is planned
+// again from where I stand, unless I was interrupted. Without the tree that happens next tick.
+Execution::WalkStep Execution::pauseOnRoute(SimObject& sim, Walking& walk) {
+    const Walking::Pause pause = *walk.pause;
+    walk.pause.reset();
+    const std::int16_t stackObject = world().find(pause.caller) != nullptr ? pause.caller : sim.id;
+    for (const std::uint32_t group : {sim.group, code_.semiGlobalGroup(sim.group), kGlobalGroup}) {
+        if (const auto tree = code_.behaviorByName(group, kPauseAlongRouteTree)) {
+            if (auto step = blockedTree(walk, RouteBlock::Step::Pause, group, *tree, stackObject, pause.words)) {
+                return std::move(*step);
+            }
+            break;
+        }
+    }
+    walk.block.step = RouteBlock::Step::Pause;
+    walk.block.returned.reset();
+    return WalkStep{WalkStep::Kind::Wait};
 }
 
 void Execution::releaseWait(RouteBlock& block) {

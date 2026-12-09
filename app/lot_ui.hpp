@@ -104,10 +104,11 @@ public:
     // A balloon's portrait of a Sim, cut to the balloon's shape. None until its character file is read, and none at all
     // for a Sim without a portrait.
     std::optional<ts2::tga::Pixels> balloonPortrait(LotLife& life, std::int16_t neighbor);
-    // A catalog picture to draw because none is cached: an object type's (`guid`), or else a colour
-    // choice's (`model` with `material` on `subset`), filed under object group `group` and `key`.
+    // A catalog picture to draw because none is cached: an object type's (`guid`, its model at list
+    // 0x85 entry `named` when that isn't 0), or else a colour choice's (`model` with `material` on
+    // `subset`), filed under object group `group` and `key`.
     struct PictureToDraw {
-        std::uint32_t guid = 0;
+        std::uint32_t guid = 0, named = 0;
         std::string model, subset, material;
         std::uint32_t group = 0, key = 0;
         // A description picture in more than one colour: the further colours (material, subset). It
@@ -396,6 +397,16 @@ public:
     std::optional<ts2::tga::Pixels> messagePicture(LotLife& life, std::int16_t neighbor, std::uint32_t objectType);
 
 private:
+    // jobFriends for the live panel, counted again once a simulation tick and once a second while
+    // paused, as counting walks every neighbor's relationships.
+    JobPanel::Friends shownJobFriends(LotLife& life, std::int16_t sim);
+    struct KeptJobFriends {
+        const LotLife* life = nullptr;
+        std::int16_t sim = 0;
+        std::uint64_t tick = 0, atNs = 0;
+        JobPanel::Friends friends;
+    };
+    KeptJobFriends keptJobFriends_;
     // Sets the Sims' names as the tips of their thumbnails and the live panel's portrait.
     void showNames(LotLife& life, std::int16_t sim);
     // The Sims' live panel and the pets' for the selected Sim and pet.
@@ -605,6 +616,9 @@ private:
     std::map<std::uint32_t, PictureToDraw> picturesToDraw_;  // objects asked for that the game would draw, by GUID
     std::set<std::uint32_t> redraw_;  // GUIDs of objects whose cached picture is drawn again
     std::map<std::uint32_t, std::optional<ts2::tga::Pixels>> drawnPictures_;  // by GUID, at their own size
+    // An object's other models asked for and drawn (see objectImage), by group and key.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, PictureToDraw> modelsToDraw_;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::optional<ts2::tga::Pixels>> drawnModels_;
     std::map<std::pair<std::uint32_t, std::uint32_t>, PictureToDraw> coloursToDraw_;  // by group and key
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::optional<ts2::tga::Pixels>> drawnColours_;  // by group and key
     std::map<const CatalogGrid*, std::uint32_t> described_;  // the item each catalog's description shows

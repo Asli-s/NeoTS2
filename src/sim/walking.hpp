@@ -3,6 +3,7 @@
 #include "sim/walk_path.hpp"
 #include "sim/walk_plan.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -61,7 +62,8 @@ inline float distanceLeft(const std::vector<std::pair<float, float>>& points, st
 // after a block keeps it.
 struct RouteBlock {
     // The tree or wait a blocked walk is in.
-    enum class Step { None, Animation, AskToMove, RouteBlocked, Feedback };
+    // Pause: "CT - Handle Pause Along Route" runs (see Generic Sims Call 0x43), or the tree was missing.
+    enum class Step { None, Animation, AskToMove, RouteBlocked, Feedback, Pause };
     Step step = Step::None;
     std::optional<bool> returned;  // what the tree pushed for `step` returned, unset while it runs
     std::uint16_t tries = 0;       // blocks in a row by the same blocker
@@ -154,6 +156,14 @@ struct Walking {
     // route it stepped aside from, which goes on once the step-aside is over.
     std::int16_t aside = 0;
     std::optional<RouteBlock> outerBlock;
+    // A pause asked for by Generic Sims Call 0x43: the object that asked, the three words its pause
+    // tree gets, and whether this walk was told to stop soon for it.
+    struct Pause {
+        std::int16_t caller = 0;
+        std::array<std::int16_t, 3> words{};
+        bool stopAsked = false;
+    };
+    std::optional<Pause> pause;
 };
 
 // Ends a step-aside: the route it stepped aside from takes up its own blocked-route state again.

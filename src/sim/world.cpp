@@ -12,6 +12,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 
 namespace ts2::sim {
 
@@ -220,6 +221,21 @@ void World::removeOne(SimObject& object) {
             ++removedCount_;
         }
     }
+}
+
+std::int16_t World::firstWithGuid(std::uint32_t guid, bool person) const {
+    if (firstWithGuidVersion_ != objectsVersion_) {
+        firstWithGuid_.clear();
+        firstWithGuidVersion_ = objectsVersion_;
+    }
+    const auto [cached, added] = firstWithGuid_.try_emplace({guid, person}, std::int16_t{0});
+    if (added) {
+        const SimObject* o = nextAfter(INT16_MIN, [&](const SimObject& s) {
+            return s.definition.guid() == guid && (!person || s.isPerson());
+        });
+        cached->second = o != nullptr ? o->id : std::int16_t{0};
+    }
+    return cached->second;
 }
 
 void World::keepSold(SimObject& object) {
@@ -439,15 +455,49 @@ int World::pointQuarter(double fx, double fy) {
     return fx <= fy ? (fx + fy < 1 ? 0 : 1) : (fx + fy < 1 ? 3 : 2);
 }
 
-float World::standingLift(int level, double x, double y) const {
+// The platform grid's region kind under (x, y) on `level`, none off the grid.
+std::optional<std::int32_t> World::standingRegion(int level, double x, double y) const {
     // Points far outside any lot are refused before they become tile numbers.
     constexpr double kFarthest = 1e6;
     if (!platformRegion_ || !std::isfinite(x) || !std::isfinite(y) || x < 0 || y < 0 || x > kFarthest || y > kFarthest) {
-        return 0.0f;
+        return std::nullopt;
     }
     const double tx = std::floor(x), ty = std::floor(y);
-    const auto region = platformRegion_(level, static_cast<int>(tx), static_cast<int>(ty), pointQuarter(x - tx, y - ty));
-    return region == kStagePlatformRegion ? kStageLift : 0.0f;
+    return platformRegion_(level, static_cast<int>(tx), static_cast<int>(ty), pointQuarter(x - tx, y - ty));
+}
+
+float World::standingLift(int level, double x, double y) const {
+    return standingRegion(level, x, y) == kStagePlatformRegion ? kStageLift : 0.0f;
+}
+
+bool World::standsInPool(int level, double x, double y) const {
+    const auto region = standingRegion(level, x, y);
+    return region == kPoolPlatformRegion || region == kOtherPoolPlatformRegion;
+}
+
+bool World::poolQuarter(int level, int x, int y, int quarter) const {
+    if (!platformRegion_ || x < 0 || y < 0) {
+        return false;
+    }
+    const auto region = platformRegion_(level, x, y, quarter);
+    return region == kPoolPlatformRegion || region == kOtherPoolPlatformRegion;
+}
+
+bool World::inPoolWater(int level, double x, double y) const {
+    constexpr double kCornerReach = 1.85;
+    if (!standsInPool(level, x, y)) {
+        return false;
+    }
+    for (const auto& c : roundedPoolCorners_) {
+        if (x < c.x - 1 || x > c.x + 1 || y < c.y - 1 || y > c.y + 1) {
+            continue;
+        }
+        // The quarter circle's centre, the block's inner corner.
+        const int cx = c.direction == 2 || c.direction == 4 ? c.x + 1 : c.x - 1;
+        const int cy = c.direction == 4 || c.direction == 6 ? c.y + 1 : c.y - 1;
+        return std::hypot(x - cx, y - cy) < kCornerReach;
+    }
+    return true;
 }
 
 bool World::neighborsAreFriends(std::int16_t a, std::int16_t b) const {
@@ -553,6 +603,31 @@ void World::addFamilyMember(std::uint32_t family, std::uint32_t guid) {
     auto& members = ownNeighborhood().familyMembers[family];
     if (std::ranges::find(members, guid) == members.end()) {
         members.push_back(guid);
+    }
+}
+
+namespace {
+
+auto keyTie(const scenegraph::Link& k) {
+    return std::tie(k.type, k.group, k.instance, k.instanceHigh);
+}
+
+} // namespace
+
+bool World::familyWardrobeHas(std::uint32_t family, const scenegraph::Link& key) const {
+    const auto it = familyWardrobes_.find(family);
+    return it != familyWardrobes_.end() && std::ranges::binary_search(it->second, keyTie(key), {}, keyTie);
+}
+
+void World::addToFamilyWardrobe(std::uint32_t family, const scenegraph::Link& key) {
+    constexpr std::uint32_t kFirstFamily = 1, kLastFamily = 31999;
+    if (family < kFirstFamily || family > kLastFamily) {
+        return;
+    }
+    auto& owned = familyWardrobes_[family];
+    const auto at = std::ranges::lower_bound(owned, keyTie(key), {}, keyTie);
+    if (at == owned.end() || keyTie(*at) != keyTie(key)) {
+        owned.insert(at, key);
     }
 }
 

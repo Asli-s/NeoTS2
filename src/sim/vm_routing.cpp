@@ -3,6 +3,7 @@
 #include "sim/turn.hpp"
 
 #include <limits>
+#include <utility>
 
 namespace ts2::sim::vm_detail {
 
@@ -137,13 +138,21 @@ Execution::WalkStep Execution::goToRoutingSlot(const bhav::Instruction& in, Fram
     }
     Walking& walk = *sim.walking;
     const double now = world().clockMs();
-    // Waiting on a Sim asked to move, or after the blocked animation, an interruption ends the route.
+    // An interruption ends the route while waiting on a Sim asked to move, or after the blocked
+    // animation or a pause.
     if (walk.block.step != RouteBlock::Step::None) {
-        const bool waits = walk.block.step == RouteBlock::Step::AskToMove || walk.block.step == RouteBlock::Step::Animation;
+        const bool waits = walk.block.step == RouteBlock::Step::AskToMove || walk.block.step == RouteBlock::Step::Animation ||
+                           walk.block.step == RouteBlock::Step::Pause;
         if (waits && interruptPending(sim)) {
             return routeInterrupted(sim);
         }
-        return nextAfterBlock(sim, walk, call, blockedTreeReturned(sim, walk), now);
+        // A pause at the end of the route has nothing left to plan, and the route ends as it would have.
+        const bool pausedAtEnd = walk.block.step == RouteBlock::Step::Pause && walk.arrived && walk.aside == 0 && !walk.ahead &&
+                                 !(distanceLeft(walk.route.points, 1, tiles(sim.x), tiles(sim.y)) > 0);
+        if (!pausedAtEnd) {
+            return nextAfterBlock(sim, walk, call, blockedTreeReturned(sim, walk), now);
+        }
+        walk.block.step = RouteBlock::Step::None;
     }
     if (walk.climbing) {
         if (auto step = afterStair(sim, walk, call, now)) {
@@ -276,6 +285,9 @@ Execution::WalkStep Execution::slotRouteMissing(SimObject& sim, Walking& walk, c
 // there, or none when the walk can set off at once (nothing to wait for).
 std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, SlotRouteCall& call, bool nested) {
     const Frame& f = call.f;
+    // A route saved part way through its walk picks up again without the pre-route tree.
+    const bool resumes = std::exchange(call.f.resumesRoute, false);
+    const auto resumedPause = std::exchange(call.f.resumedPause, std::nullopt);
     // While I should be interrupted (see interruptPending) no route is planned: it ends interrupted.
     if (interruptPending(sim)) {
         return routeInterrupted(sim);
@@ -315,13 +327,16 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
         sim.walking = std::move(walk);
         return WalkStep{WalkStep::Kind::Wait};
     }
+    if (resumedPause) {
+        walk.pause = Walking::Pause{(*resumedPause)[0], {(*resumedPause)[1], (*resumedPause)[2], (*resumedPause)[3]}};
+    }
     rememberSims(walk);
     sim.walking = std::move(walk);
     // My pre-route tree runs first (it stops my idles and decides whether I run), given the
     // object, the slot as named and its number (-1 for a global slot), and the route's length
     // rounded to a tile. What the game passes as the third value (0 or 1) and why the fourth
     // is sometimes another object isn't known yet. 0 and the object are passed.
-    if (auto pre = routeTree(sim, kPreRouteEntry)) {
+    if (auto pre = resumes ? std::nullopt : routeTree(sim, kPreRouteEntry)) {
         WalkStep step{WalkStep::Kind::PreRoute};
         step.group = pre->group;
         step.instance = pre->instance;
@@ -546,6 +561,15 @@ std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walk
             return nextAfterBlock(sim, walk, call, routeBlocked(sim, walk, ahead), now);
         }
     }
+    // A pause stops the walk soon, once, as an interruption does. It runs when the walk is over, or
+    // at once when the Sim can't move.
+    if (walk.pause && !walk.interrupted && !walk.pause->stopAsked && alongPlan(walk)) {
+        walk.pause->stopAsked = true;
+        stopWalkSoon(sim, walk, now);
+    }
+    if (walk.pause && !walk.interrupted && walk.stopped) {
+        return pauseOnRoute(sim, walk);
+    }
     if (!walk.arrived) {
         std::int16_t blocker = 0;
         const bool there = walkTo(sim, walk, now, blocker);
@@ -562,6 +586,9 @@ std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walk
             return WalkStep{WalkStep::Kind::Wait};
         }
         return routeInterrupted(sim);
+    }
+    if (walk.pause) {
+        return pauseOnRoute(sim, walk);
     }
     if (walk.turnAfter) {
         walk.turn = Walking::Turn{walk.endHeading, *walk.turnAfter};
@@ -984,6 +1011,10 @@ static void doorsAlong(Walking& walk, float loopSpeed) {
 // path and from the path's way at its end into the facing I end in.
 void Execution::planWalkFor(const SimObject& sim, Walking& walk) {
     walk.stopped = false;
+    walk.stopsSoon = false;
+    if (walk.pause) {
+        walk.pause->stopAsked = false;
+    }
     const auto& points = walk.route.points;
     const float facing = sim.heading ? *sim.heading : compassHeading(sim.data[kDirectionField]);
     float in = facing;
@@ -1236,9 +1267,13 @@ void Execution::stopWalk(SimObject& sim, Walking& walk, double now) {
 // plays out first (what the game does with it is not known yet).
 void Execution::interruptWalk(SimObject& sim, Walking& walk, double now) {
     walk.interrupted = true;
-    if (!alongPlan(walk)) {
-        return;
+    if (alongPlan(walk)) {
+        stopWalkSoon(sim, walk, now);
     }
+}
+
+// Tells a walk along its plan to stop soon (see stopSoon). One that isn't moving stops where I stand.
+void Execution::stopWalkSoon(SimObject& sim, Walking& walk, double now) {
     const auto& scale = world().simScale();
     const std::int16_t stage = sim.personData[kLifeStagePersonData], gender = sim.personData[kGenderPersonData];
     const auto set = pushedWalkSet(sim);

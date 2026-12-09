@@ -1,5 +1,7 @@
 // The simulation around the VM: motives and mood, type signatures, resets, rooms, the clock and Lua limits.
 #include "test_support.hpp"
+#include "test_resources.hpp"
+#include "content/household_wardrobes.hpp"
 
 #include "sim/animation.hpp"
 #include "sim/ground_click.hpp"
@@ -447,7 +449,7 @@ void clockAdvancesAndReads() {
     CHECK(g[gl::kGameEdition] == 0x1003 && g[gl::kGameEditionHigh] == 0);
 }
 
-// The custom station scripts' functions: the station names (nil when the game has none), a sound
+// The custom station scripts' functions: the station names (an empty table when the game has none), a sound
 // started on an object, and a string of the game's interface text.
 void luaCustomStationFunctions() {
     ts2::sim::World world;
@@ -457,9 +459,9 @@ void luaCustomStationFunctions() {
     std::vector<ts2::sim::SoundEvent> heard;
     world.setSoundEvents([&](const ts2::sim::SoundEvent& event) { heard.push_back(event); });
     ts2::sim::LuaRuntime runtime;
-    runtime.load({}, {compileScript("Names", "local n = GetCustomStationNames() SetScriptReturnValue(n == nil)"),
+    runtime.load({}, {compileScript("Names", "local n = GetCustomStationNames() SetScriptReturnValue(n ~= nil and n[1] == nil)"),
                       compileScript("Names2", "local n = GetCustomStationNames() SetScriptReturnValue(n[1] == 'Mine' and n[2] == 'Two' and n[3] == nil)"),
-                      compileScript("Start", "StartSound(GetPrimitiveParameter(0), 'stereo_' .. 'Mine')"),
+                      compileScript("Start", "SetScriptReturnValue(StartSound(GetPrimitiveParameter(0), 'stereo_' .. 'Mine'))"),
                       compileScript("Text", "SetScriptReturnValue(GetString(-17599, 2, 12345) == 'Switch To .../Custom Station .../' and GetString(-17599, 3) == '' and GetString(-17599, 0) == '')")});
     CHECK(runtime.problems.empty());
     const auto run = [&](const char* name) {
@@ -478,8 +480,9 @@ void luaCustomStationFunctions() {
     CHECK(run("Text"));
 }
 
-// A check tree's script offers one pie menu line per custom station, as the game's own does: the line's
-// text is the menu path with the station's name, and its first param says which station it starts.
+// A check tree's script offers a pie menu line for each custom station but the one playing, as the
+// game's own does: the line's text is the menu path with the station's name, and its first param says
+// which station it starts.
 void luaOffersCustomStationLines() {
     ts2::sim::World world;
     MemoryCodeSource code;
@@ -494,9 +497,9 @@ void luaOffersCustomStationLines() {
                                     "local text = GetString(-17599, 74, 2141707388)\n"
                                     "SetScriptReturnValue(false)\n"
                                     "for i, name in ipairs(names) do\n"
-                                    "  if i == param then SetScriptReturnValue(true) nUI.AddActionString(text .. name, i + 1000, 0, 0, 0) end\n"
+                                    "  if i ~= param then SetScriptReturnValue(true) nUI.AddActionString(text .. name, i + 1000, 0, 0, 0) end\n"
                                     "end"),
-                      compileScript("Loose", "nUI.AddActionString('x', 1, 2, 3, 4)")});
+                      compileScript("Loose", "SetScriptReturnValue(nUI.AddActionString('x', 1, 2, 3, 4))")});
     CHECK(runtime.problems.empty());
     std::vector<std::pair<std::string, std::array<std::int16_t, 4>>> offered;
     const auto run = [&](const char* name, int param, bool offering) {
@@ -510,13 +513,15 @@ void luaOffersCustomStationLines() {
         }
         return runtime.run(name, c) && c.returnValue;
     };
-    const std::array<std::int16_t, 4> second{1002, 0, 0, 0}, loose{1, 2, 3, 4};
-    CHECK(run("Offer", 1002, true));
+    const std::array<std::int16_t, 4> first{1001, 0, 0, 0}, second{1002, 0, 0, 0}, loose{1, 2, 3, 4};
+    // With the first station playing only the second is offered.
+    CHECK(run("Offer", 1001, true));
     CHECK(offered.size() == 1 && offered[0].first == "Switch To .../Custom Station .../Two" && offered[0].second == second);
-    CHECK(!run("Offer", 1003, true) && offered.size() == 1);
-    // Outside a check tree that offers lines it does nothing, and does not stop the script.
-    CHECK(run("Loose", 0, false) && offered.size() == 1);
-    CHECK(run("Loose", 0, true) && offered.size() == 2 && offered[1].second == loose);
+    // With a built-in station playing both are.
+    CHECK(run("Offer", 3, true) && offered.size() == 3 && offered[1].second == first && offered[2].second == second);
+    // Outside a check tree that offers lines it does nothing and returns false, and does not stop the script.
+    CHECK(!run("Loose", 0, false) && offered.size() == 3);
+    CHECK(run("Loose", 0, true) && offered.size() == 4 && offered[3].second == loose);
 }
 
 // A script stuck in an endless loop is stopped instead of freezing the game, and scripts run
@@ -1595,6 +1600,31 @@ void interactionIdsComeFromTheSimulatorCounter() {
     CHECK(sim.running->linkId == 1 && globals[0x24] == 3);
 }
 
+// Each person type with no neighbor gets one, in the order of the definition list, as the game's
+// neighborhood load gives them: the next free id, life stage 19 and nothing else. Other types and
+// a person type with a neighbor get none.
+void personTypesWithoutANeighborGetOne() {
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(0x745B11D1, ts2::sim::kPersonType));
+    code.addObjectType(kObjectGroup, typed(0x13269F2D, ts2::sim::kPersonType));
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    code.addObjectType(kObjectGroup, typed(0x22222222));
+    code.definitionGuids = {0x745B11D1, 0x22222222, 0x51515151, 0x13269F2D, 0x745B11D1};
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {1, 2};
+    hood->neighbors[1].guid = 0x51515151;
+    hood->neighbors[2].guid = 0x33333333;
+    hood->nextNeighborId = std::int16_t{2};
+    world.setNeighborhood(hood);
+    ts2::sim::addTypeNeighbors(world, code);
+    CHECK(world.neighbors()->size() == 4 && world.neighborIdWithGuid(0x745B11D1) == 3 && world.neighborIdWithGuid(0x13269F2D) == 4);
+    const ts2::sim::SavedNeighbor* made = world.neighbor(3);
+    CHECK(made != nullptr && made->forType && made->personData.size() == 231 && made->personData[0x3A] == 19 &&
+          std::count(made->personData.begin(), made->personData.end(), 0) == 230);
+    CHECK(world.addedNeighbors().contains(3) && world.neighborIdWithGuid(0x22222222) == 0);
+}
+
 // A save refuses while a Sim made this run is on the lot, as only the lot is written and the game
 // would load that Sim with no neighbor behind it. A Sim the neighborhood had saves.
 // A save writes each Sim on the lot into its description in the neighborhood: the person data the
@@ -1796,6 +1826,76 @@ void movedLotsFollowTheGameRules() {
     // The old spot's far corner goes flat, the new one takes the lot's height.
     CHECK(hood.terrain.heights[4 * 17 + 8] == 99.9375f);
     CHECK(hood.terrain.heights[10 * 17 + 8] == 100.9375f);
+}
+
+// A household's wardrobe is every binary index naming its collection, each object once in key
+// order. Entries naming a missing collection, and collections of special households, count for
+// nothing. Older binary indexes name their keys in fields of their own.
+void householdWardrobesReadAsTheGame() {
+    using ts2::scenegraph::Link;
+    constexpr std::uint32_t kGroup = 0xFFFFFFFF, kOutfit = 0xEBCF3E27, kMeshOverlay = 0x0C1FE246;
+    const auto refs = [](const std::vector<Link>& links) {
+        testres::Bytes b;
+        b.u32(0xDEADBEEF);
+        b.u32(2);
+        b.u32(static_cast<std::uint32_t>(links.size()));
+        for (const auto& l : links) {
+            b.u32(l.type);
+            b.u32(l.group);
+            b.u32(l.instance);
+            b.u32(l.instanceHigh);
+        }
+        return b.out;
+    };
+    const auto uintProperty = [](const std::string& name, std::uint32_t value) {
+        ts2::propset::Property p;
+        p.name = name;
+        p.word = value;
+        return p;
+    };
+    std::vector<testres::Resource> resources;
+    std::uint32_t next = 0x100;
+    const auto entry = [&](const Link& collection, const Link& object) {
+        resources.push_back({{ts2::content::kBinaryIndexType, kGroup, next, 0},
+                             ts2::propset::writeBinary({uintProperty("binidx", 1), uintProperty("objectidx", 2), uintProperty("sortindex", 0)})});
+        resources.push_back({{0xAC506764, kGroup, next, 0}, refs({{}, collection, object})});
+        ++next;
+    };
+    const Link household3{ts2::content::kCollectionType, kGroup, 3, 0}, special{ts2::content::kCollectionType, kGroup, 32767, 0};
+    resources.push_back({household3, ts2::propset::writeBinary({})});
+    resources.push_back({special, ts2::propset::writeBinary({})});
+    resources.push_back({{ts2::content::kCollectionType, kGroup, 4, 0}, ts2::propset::writeBinary({})});
+    const Link jewelry{kMeshOverlay, 0x2C17B74A, 0xF359E494, 0}, top{kOutfit, 0x2C17B74A, 0x6CB41F68, 0}, shoes{kOutfit, 0x2C17B74A, 0x0C216932, 0};
+    entry(household3, top);
+    entry(household3, jewelry);
+    entry(household3, top);
+    entry(special, shoes);
+    entry({ts2::content::kCollectionType, kGroup, 5, 0}, shoes);
+    resources.push_back({{ts2::content::kBinaryIndexType, kGroup, next, 0},
+                         ts2::propset::writeBinary({uintProperty("binid", 3), uintProperty("bingroupid", kGroup),
+                                                    uintProperty("binrestypeid", ts2::content::kCollectionType), uintProperty("objectid", shoes.instance),
+                                                    uintProperty("objectgroupid", shoes.group), uintProperty("objectrestypeid", kOutfit)})});
+    resources.push_back({{0xAC506764, kGroup, next, 0}, refs({})});
+    const auto bytes = testres::package(resources);
+    ts2::dbpf::Package package{std::span<const std::uint8_t>(bytes)};
+    const auto wardrobes = ts2::content::readHouseholdWardrobes(package);
+    const auto same = [](const Link& a, const Link& b) {
+        return a.type == b.type && a.group == b.group && a.instance == b.instance && a.instanceHigh == b.instanceHigh;
+    };
+    CHECK(wardrobes.size() == 2 && wardrobes.contains(3) && wardrobes.contains(4) && wardrobes.at(4).empty());
+    const auto& owned = wardrobes.at(3);
+    CHECK(owned.size() == 3 && same(owned[0], jewelry) && same(owned[1], shoes) && same(owned[2], top));
+
+    // A family's wardrobe gains what it doesn't own yet, for ordinary families only.
+    ts2::sim::World world;
+    world.setFamilyWardrobes(wardrobes);
+    const Link dug{kMeshOverlay, 0x2C17B74A, 0x134371A1, 0};
+    CHECK(world.familyWardrobeHas(3, jewelry) && !world.familyWardrobeHas(3, dug) && !world.familyWardrobeHas(5, shoes));
+    world.addToFamilyWardrobe(3, dug);
+    world.addToFamilyWardrobe(3, dug);
+    world.addToFamilyWardrobe(32767, dug);
+    world.addToFamilyWardrobe(0, dug);
+    CHECK(world.familyWardrobeHas(3, dug) && world.familyWardrobeHas(3, top) && !world.familyWardrobeHas(32767, dug) && !world.familyWardrobeHas(0, dug));
 }
 
 // A decoration's bounds are its model's box turned counter-clockwise and moved to its place, and
@@ -2158,9 +2258,9 @@ void aMadeSimsNameTextHoldsEveryLanguage() {
     CHECK(names->entries[3].language == 2 && names->entries[3].value == "Britta" && names->entries[5].value == "Scheuer");
 }
 
-// An edited bio replaces line 1 of the US English names only, as the game's save does. The names
-// and the other languages stay.
-void anEditedBioReplacesTheUsEnglishLine() {
+// An edited bio or surname goes into the character file's names as the game's save commits them:
+// in an English game line 1 or 2 of the US English names only, the other languages kept.
+void editedNamesAreCommittedInTheGamesLanguage() {
     std::vector<std::uint8_t> definition(64 + 2 * 0x6C, 0);
     definition[64 + 2 * 0x29] = 0xD0;
     definition[64 + 2 * 0x29 + 1] = 0x07;
@@ -2172,7 +2272,7 @@ void anEditedBioReplacesTheUsEnglishLine() {
     package.resources.push_back(ts2::dbpf::storeResource({ts2::types::kCatalogString, 0xFFFFFFFF, 0x7D0, 0}, ts2::str::writeRecord(names)));
     package.dataOrder = {0, 1};
     const std::vector<std::uint8_t> file = ts2::dbpf::writeImage(package);
-    const ts2::dbpf::PackageImage saved = ts2::dbpf::readImage(ts2::sim::rewriteBio(file, "Old bio.\nNEW"));
+    const ts2::dbpf::PackageImage saved = ts2::dbpf::readImage(ts2::sim::rewriteBio(file, "Old bio.\nNEW", 1));
     CHECK(saved.resources.size() == 2);
     const auto& r = saved.resources[1];
     const auto read = ts2::str::readRecord(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
@@ -2182,12 +2282,34 @@ void anEditedBioReplacesTheUsEnglishLine() {
         CHECK(read->entries[i].language == names.entries[i].language && read->entries[i].value == names.entries[i].value &&
               read->entries[i].description == names.entries[i].description);
     }
+    // A surname goes into line 2 the same way.
+    const auto namesAfter = [](const std::vector<std::uint8_t>& bytes) {
+        const ts2::dbpf::PackageImage image = ts2::dbpf::readImage(bytes);
+        const auto& n = image.resources[1];
+        return ts2::str::readRecord(n.compressed ? ts2::qfs::decompress(n.bytes) : n.bytes);
+    };
+    const auto values = [](const std::optional<ts2::str::Record>& r) {
+        std::vector<std::string> v;
+        for (const auto& e : r ? r->entries : std::vector<ts2::str::Entry>{}) {
+            v.push_back(std::to_string(e.language) + ":" + e.value);
+        }
+        return v;
+    };
+    CHECK((values(namesAfter(ts2::sim::rewriteSurname(file, "Goth", 1))) ==
+           std::vector<std::string>{"1:Don", "1:Old bio.", "1:Goth", "3:Don", "3:Vieille bio.", "3:Lothario"}));
+    // In another language the game's commit writes that language's three lines, and US English's
+    // with the same texts.
+    CHECK((values(namesAfter(ts2::sim::rewriteSurname(file, "Goth", 3))) ==
+           std::vector<std::string>{"1:Don", "1:Vieille bio.", "1:Goth", "3:Don", "3:Vieille bio.", "3:Goth"}));
+    // A language without names starts as a copy of US English's, in the game's language order.
+    CHECK((values(namesAfter(ts2::sim::rewriteSurname(file, "Goth", 5))) ==
+           std::vector<std::string>{"1:Don", "1:Old bio.", "1:Goth", "3:Don", "3:Vieille bio.", "3:Lothario", "5:Don", "5:Old bio.", "5:Goth"}));
     // A file whose names have no bio line is refused rather than given one.
     names.entries.resize(1);
     package.resources[1] = ts2::dbpf::storeResource({ts2::types::kCatalogString, 0xFFFFFFFF, 0x7D0, 0}, ts2::str::writeRecord(names));
     bool refused = false;
     try {
-        ts2::sim::rewriteBio(ts2::dbpf::writeImage(package), "x");
+        ts2::sim::rewriteBio(ts2::dbpf::writeImage(package), "x", 1);
     } catch (const std::runtime_error&) {
         refused = true;
     }
@@ -2685,6 +2807,80 @@ void savesKeepMorphWeights() {
     CHECK(other.blends[1].weight == word(1.0f) && other.blends[0].weight == word(0.5f));
 }
 
+// A save writes each Sim's routing aggregate as the Sim is now. A walking Sim's holds its route as the
+// game saves one that has not yet taken a step, with the pause along it the Sim was asked for. A Sim
+// no longer walking loses the route it was loaded with. The aggregate's other values stay as loaded.
+void savesWriteRoutesInProgress() {
+    ts2::sim::World world;
+    auto& walker = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& idler = world.create(kObjectGroup, typed(0x52525252, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(0x53535353));
+    ts2::sim::Frame below, walking;
+    walking.instance = 0x1016;
+    walking.pc = 4;
+    walking.stackObjectId = chair.id;
+    walking.runningOnId = chair.id;
+    walker.thread.frames = {below, walking};
+    ts2::sim::Walking walk{1, kObjectGroup, 0x1016, 4, {}};
+    walk.started = true;
+    walk.slotOwner = chair.id;
+    walk.slotNumber = 0;
+    walk.slotGlobal = true;
+    walk.pause = ts2::sim::Walking::Pause{idler.id, {7, -1, 9}};
+    walker.walking = walk;
+
+    ts2::lotrecords::RoutingAggregate loaded;
+    loaded.packed = 0x10015;
+    loaded.list = {0x15};
+    ts2::lotrecords::RouteObject old;
+    old.sim = old.other = idler.id;
+    old.target = chair.id;
+    old.slot = 3;
+    old.tree = 0x1002;
+    loaded.objects = 1;
+    loaded.objectBytes = ts2::lotrecords::writeRouteObject(old);
+    loaded.extra = std::array<std::uint16_t, 4>{1, 2, 3, 4};
+    ts2::dbpf::PackageImage package;
+    for (const auto* sim : {&walker, &idler}) {
+        package.resources.push_back(ts2::dbpf::storeResource({0xBC66BAEC, 0xFFFFFFFF, static_cast<std::uint32_t>(sim->id), 0},
+                                                             ts2::lotrecords::writeRoutingAggregate(sim == &idler ? loaded : ts2::lotrecords::RoutingAggregate{})));
+        package.dataOrder.push_back(package.resources.size() - 1);
+    }
+    ts2::sim::TypeOwners owners;
+    ts2::sim::lot_save_detail::SaveState save{package, world, owners};
+    ts2::sim::lot_save_detail::writeRoutingAggregates(save);
+    CHECK(save.counts.routes == 1);
+
+    const auto walkerAggregate = ts2::lotrecords::readRoutingAggregate(ts2::sim::lot_save_detail::bodyOf(package.resources[0]));
+    CHECK(walkerAggregate && walkerAggregate->objects == 1 && walkerAggregate->extra &&
+          *walkerAggregate->extra == (std::array<std::uint16_t, 4>{static_cast<std::uint16_t>(idler.id), 7, 0xFFFF, 9}));
+    const auto route = walkerAggregate ? ts2::lotrecords::readRouteObject(walkerAggregate->objectBytes) : std::nullopt;
+    CHECK(route && route->sim == walker.id && route->other == walker.id && route->target == chair.id && route->slot == 1000 &&
+          route->helper == 0 && route->flagA == 1 && route->flagB == 0 && route->walk == (std::array<float, 4>{}) && route->time == 0 &&
+          route->tree == 0x1016 && route->owner == chair.id && route->owner2 == chair.id && route->node == 4);
+
+    const auto idlerAggregate = ts2::lotrecords::readRoutingAggregate(ts2::sim::lot_save_detail::bodyOf(package.resources[1]));
+    CHECK(idlerAggregate && idlerAggregate->objects == 0 && idlerAggregate->objectBytes.empty() && !idlerAggregate->extra &&
+          idlerAggregate->packed == 0x10015 && idlerAggregate->list == std::vector<std::uint16_t>{0x15});
+
+    // The routing primitive's frame is saved waiting on the route, as the game's saves mark it.
+    ts2::xobj::SavedObject loadedRecord;
+    loadedRecord.tail.emplace();
+    ts2::sim::TypeOwners withGroup;
+    withGroup.indexByGroup[0] = 5;
+    const auto stack = ts2::sim::lot_save_detail::stackOf(loadedRecord, walker, withGroup);
+    CHECK(stack && stack->size() == 2 && (*stack)[0].value3 == 0 && (*stack)[1].value3 == 1);
+
+    // A walk to a slot the routing primitive made saves no route, its slot's bytes not being known.
+    walker.walking->slotNumber = -1;
+    walker.walking->slotGlobal = false;
+    ts2::sim::lot_save_detail::writeRoutingAggregates(save);
+    const auto madeAggregate = ts2::lotrecords::readRoutingAggregate(ts2::sim::lot_save_detail::bodyOf(package.resources[0]));
+    CHECK(madeAggregate && madeAggregate->objects == 0 && !madeAggregate->extra);
+    const auto madeStack = ts2::sim::lot_save_detail::stackOf(loadedRecord, walker, withGroup);
+    CHECK(madeStack && madeStack->size() == 2 && (*madeStack)[1].value3 == 0);
+}
+
 // An object made during play gets the scene record class the game gives its type: a Sim's is
 // cPerson, a plain object's comes from OBJD field 0x63 (a painting's cObject, a book's cAnimatable).
 // Its record names its model with the materials its scripts set, and a book held in a hand is saved
@@ -3060,6 +3256,13 @@ void savingALotRefusesSimsMadeThisRun() {
         }
         return false;
     };
+    CHECK(!refused());
+    // An NPC whose neighbor was made for its type has no character file to write.
+    ts2::sim::SavedNeighbor npc;
+    npc.guid = 0x53535353;
+    npc.forType = true;
+    CHECK(world.addNeighbor(npc).has_value());
+    world.create(kObjectGroup, typed(0x53535353, ts2::sim::kPersonType));
     CHECK(!refused());
     ts2::sim::SavedNeighbor baby;
     baby.guid = 0x52525252;
@@ -3755,6 +3958,7 @@ std::vector<Test> simulationTests() {
         {"saving a lot keeps interaction ids apart", savingALotKeepsInteractionIdsApart},
         {"interaction ids come from the simulator counter", interactionIdsComeFromTheSimulatorCounter},
         {"saving a lot writes the Sims' descriptions", savingALotWritesTheSimsDescriptions},
+        {"person types without a neighbor get one", personTypesWithoutANeighborGetOne},
         {"saving a lot writes the changed inventories", savingALotWritesTheChangedInventories},
         {"saving a college lot splits its records", savingACollegeLotSplitsItsRecords},
         {"saving a lot writes the weather", savingALotWritesTheWeather},
@@ -3765,7 +3969,7 @@ std::vector<Test> simulationTests() {
         {"saving a lot writes a newborn's neighborhood records", savingALotWritesANewbornsNeighborhoodRecords},
         {"new character files start from their template", newCharacterFilesStartFromTheirTemplate},
         {"a made Sim's name text holds every language", aMadeSimsNameTextHoldsEveryLanguage},
-        {"an edited bio replaces the US English line", anEditedBioReplacesTheUsEnglishLine},
+        {"edited names are committed in the game's language", editedNamesAreCommittedInTheGamesLanguage},
         {"a name row is taken in every language", aNameRowIsTakenInEveryLanguage},
         {"made look records list each part once", madeLookRecordsListEachPartOnce},
         {"newborn look records cover every age", newbornLookRecordsCoverEveryAge},
@@ -3778,6 +3982,7 @@ std::vector<Test> simulationTests() {
         {"a clip under the latest is saved before it", aClipUnderTheLatestIsSavedBeforeIt},
         {"a new object gets the game's scene record", aNewObjectGetsTheGamesSceneRecord},
         {"saves keep morph weights", savesKeepMorphWeights},
+        {"saves write routes in progress", savesWriteRoutesInProgress},
         {"newborn brow family follows the draw", newbornBrowFamilyFollowsTheDraw},
         {"newborn file needs the catalog", newbornFileNeedsTheCatalog},
         {"saving a lot writes a newborn from another Sim", savingALotWritesANewbornFromAnotherSim},
@@ -3826,5 +4031,6 @@ std::vector<Test> simulationTests() {
         {"moved lots follow the game's rules", movedLotsFollowTheGameRules},
         {"decorations place by the game's rules", decorationsPlaceByTheGameRules},
         {"lifetime benefit costs follow the game", lifetimeBenefitCostsFollowTheGame},
+        {"household wardrobes read as the game", householdWardrobesReadAsTheGame},
     };
 }

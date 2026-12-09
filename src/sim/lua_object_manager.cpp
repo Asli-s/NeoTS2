@@ -54,10 +54,7 @@ int firstOfType(lua_State* L, bool person) {
     if (c.code == nullptr || c.code->objectType(guid) == nullptr) {
         return gameError(L, kErrorBadGuid);
     }
-    const SimObject* o = c.world ? c.world->nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& s) {
-        return s.definition.guid() == guid && (!person || s.isPerson());
-    }) : nullptr;
-    lua_pushnumber(L, o ? o->id : 0);
+    lua_pushnumber(L, c.world ? c.world->firstWithGuid(guid, person) : 0);
     return 1;
 }
 

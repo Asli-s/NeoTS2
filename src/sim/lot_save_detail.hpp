@@ -131,6 +131,8 @@ struct SaveState {
     std::unordered_set<std::int32_t> done;
     // Types with an object whose stack or record stays as it was loaded (see typeTableRecord).
     std::unordered_set<std::uint32_t> stale;
+    // Objects whose stack stays as it was loaded, by id.
+    std::unordered_set<std::int32_t> keptStacks;
     SaveCounters counters;
     // An animation of one of the lot's Sims, for an object whose record holds none to build from.
     const cobject::Animation* anyAnimation = nullptr;
@@ -175,6 +177,10 @@ std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& lo
 // made. An object whose type the lot's table does not hold is left out, as the object map has no
 // way to name it either. Needs `save.types`.
 void addNewObjects(SaveState& save);
+
+// Writes each Sim's routing aggregate with its route in progress and pause as they are now, and the
+// other values as loaded. A Sim whose stack stays as loaded keeps its aggregate as loaded.
+void writeRoutingAggregates(SaveState& save);
 
 // Builds the archive of each set of objects put away in an inventory and kept aside since the lot
 // loaded (World::pendingArchives), into save.counts.archives: each object's saved state and scene

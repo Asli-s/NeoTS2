@@ -129,6 +129,12 @@ Assets::Assets(const fs::path& install) : scripts_(content::loadBuildScripts(con
     readCatalog();
 }
 
+Assets::Character& Assets::character() const {
+    // Kept by thread and by Assets. Each CharacterInUse puts back what was in use before it.
+    thread_local std::map<const Assets*, Character> byAssets;
+    return byAssets[this];
+}
+
 void Assets::addDownloads() {
     content::addDownloads(objects_);
     content::addDownloads(catalog_);
@@ -148,6 +154,7 @@ void Assets::addDownloads() {
 }
 
 std::optional<std::vector<std::uint8_t>> Assets::byName(std::uint32_t type, const std::string& name) {
+    const std::lock_guard lock(mutex_);
     // A group named as "#0x...!" or "##0x...!", the form most custom content uses. What follows the
     // first '!' is the name, even when it names another group itself.
     const std::size_t digits = name.starts_with("##0x") ? 4 : name.starts_with("#0x") ? 3 : 0;
@@ -161,24 +168,25 @@ std::optional<std::vector<std::uint8_t>> Assets::byName(std::uint32_t type, cons
         // A 0x6F group is the number the game gave a package in the session that saved the file,
         // so it means nothing later. Inside a character file it names the file's own resources, and
         // for an NPC kept in the object packages its object's group (Rod Humble's face mesh).
-        const bool sessionGroup = (*group >> 24) == 0x6F && localGroup_;
-        auto found = byKey({type, sessionGroup ? *localGroup_ : *group, key.instance, key.instanceHigh});
+        const bool sessionGroup = (*group >> 24) == 0x6F && character().localGroup;
+        auto found = byKey({type, sessionGroup ? *character().localGroup : *group, key.instance, key.instanceHigh});
         // A Sim copied from a template names the group of the Maxis file it was made in (a college
         // Sim's face is "#0x7f3c3025!age7_0", the group of N005_User00000), which no file has. The
         // game still draws its face, so a group that holds nothing falls back to the file's own.
-        if (!found && !sessionGroup && localGroup_ && !characterGroup_) {
-            found = byKey({type, *localGroup_, key.instance, key.instanceHigh});
+        if (!found && !sessionGroup && character().localGroup && !character().characterGroup) {
+            found = byKey({type, *character().localGroup, key.instance, key.instanceHigh});
         }
         return found;
     }
     const auto key = hash::scenegraphKey(name);
-    if (auto found = byKey({type, sg::kScenegraphGroup, key.instance, key.instanceHigh}); found || !localGroup_) {
+    if (auto found = byKey({type, sg::kScenegraphGroup, key.instance, key.instanceHigh}); found || !character().localGroup) {
         return found;
     }
-    return byKey({type, *localGroup_, key.instance, key.instanceHigh});
+    return byKey({type, *character().localGroup, key.instance, key.instanceHigh});
 }
 
 std::optional<std::vector<std::uint8_t>> Assets::textureByName(const std::string& name) {
+    const std::lock_guard lock(mutex_);
     if (auto found = byName(kTxtr, name + "_txtr")) {
         return found;
     }
@@ -191,27 +199,31 @@ std::optional<std::vector<std::uint8_t>> Assets::textureByName(const std::string
 }
 
 void Assets::useCharacterFile(const fs::path& file) {
-    characterGroup_.reset();
+    const std::lock_guard lock(mutex_);
+    character().characterGroup.reset();
     if (file.empty()) {
-        localGroup_.reset();
+        character().localGroup.reset();
         return;
     }
-    localGroup_ = content::localGroupFor(file);
+    character().localGroup = content::localGroupFor(file);
     if (added_.insert(file).second) {
-        models_.addPackage(file, *localGroup_);
+        models_.addPackage(file, *character().localGroup);
     }
 }
 
 void Assets::refreshCharacterFile(const fs::path& file) {
+    const std::lock_guard lock(mutex_);
     models_.refreshPackage(file);
 }
 
 void Assets::useCharacterGroup(std::uint32_t group) {
-    localGroup_ = group;
-    characterGroup_ = group;
+    const std::lock_guard lock(mutex_);
+    character().localGroup = group;
+    character().characterGroup = group;
 }
 
 std::vector<fs::path> Assets::skinPackages() const {
+    const std::lock_guard lock(mutex_);
     std::vector<fs::path> all;
     for (const auto& folder : skinFolders_) {
         std::error_code ec;
@@ -238,10 +250,12 @@ void Assets::readSkins() {
 }
 
 void Assets::forEachSkinResource(std::uint32_t type, const std::function<void(const std::vector<std::uint8_t>&)>& visit) {
+    const std::lock_guard lock(mutex_);
     forEachSkinResource(type, [&](const sg::Link&, const std::vector<std::uint8_t>& bytes) { visit(bytes); });
 }
 
 void Assets::forEachSkinResource(std::uint32_t type, const std::function<void(const sg::Link&, const std::vector<std::uint8_t>&)>& visit) {
+    const std::lock_guard lock(mutex_);
     readSkins();
     for (const auto& r : skins_.resources()) {
         if (r.entry.key.type != type) {
@@ -256,8 +270,9 @@ void Assets::forEachSkinResource(std::uint32_t type, const std::function<void(co
 }
 
 std::optional<std::vector<std::uint8_t>> Assets::skinResource(const sg::Link& link) {
+    const std::lock_guard lock(mutex_);
     // An NPC's age data names its own outfit parts by its object's group (Rod Humble's face).
-    if (link.group == kLocalGroup || link.group == characterGroup_) {
+    if (link.group == kLocalGroup || link.group == character().characterGroup) {
         return byKey(link);
     }
     readSkins();
@@ -269,9 +284,10 @@ std::optional<std::vector<std::uint8_t>> Assets::skinResource(const sg::Link& li
 }
 
 std::optional<std::vector<std::uint8_t>> Assets::byKey(const sg::Link& link) {
+    const std::lock_guard lock(mutex_);
     dbpf::ResourceKey key;
     key.type = link.type;
-    key.group = link.group == kLocalGroup && localGroup_ ? *localGroup_ : link.group;
+    key.group = link.group == kLocalGroup && character().localGroup ? *character().localGroup : link.group;
     key.instance = link.instance;
     key.instanceHigh = link.instanceHigh;
     const auto* r = models_.find(key);
@@ -415,11 +431,13 @@ bool powerOfTwo(std::uint32_t n) {
 } // namespace
 
 std::optional<Image> Assets::texture(const std::string& name) {
+    const std::lock_guard lock(mutex_);
     auto t = TextureLevels::read(*this, name);
     return t ? t->decode(0) : std::nullopt;
 }
 
 std::optional<Image> Assets::textureAsStored(const std::string& name) {
+    const std::lock_guard lock(mutex_);
     auto t = TextureLevels::read(*this, name);
     if (!t) {
         return std::nullopt;
@@ -434,6 +452,7 @@ std::optional<Image> Assets::textureAsStored(const std::string& name) {
 }
 
 const OutfitCatalog& Assets::outfitCatalog() {
+    const std::lock_guard lock(mutex_);
     std::call_once(outfitCatalogOnce_, [this] {
         outfitCatalog_ = std::make_shared<const OutfitCatalog>(readOutfitCatalog(skinCatalog_, skinCatalogProducts_));
     });
@@ -441,6 +460,7 @@ const OutfitCatalog& Assets::outfitCatalog() {
 }
 
 std::optional<std::pair<std::uint32_t, std::uint32_t>> Assets::textureSize(const std::string& name) {
+    const std::lock_guard lock(mutex_);
     const auto t = TextureLevels::read(*this, name);
     if (!t) {
         return std::nullopt;
@@ -577,71 +597,127 @@ Image triangleShrink(const Image& image, std::uint32_t width, std::uint32_t heig
     return out;
 }
 
-std::optional<StoredLevel> Assets::layerAsStored(const std::string& name, std::uint32_t width, std::uint32_t height) {
-    auto t = TextureLevels::read(*this, name);
-    if (!t) {
-        return std::nullopt;
-    }
+namespace {
+
+// The level of `t` a composite layer of this size is made from.
+LayerSource layerSource(TextureLevels& t, const std::string& name, std::uint32_t width, std::uint32_t height) {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> levels;
-    for (std::size_t level = 0; level < t->count(); ++level) {
-        levels.emplace_back(t->width(level), t->height(level));
+    for (std::size_t level = 0; level < t.count(); ++level) {
+        levels.emplace_back(t.width(level), t.height(level));
     }
-    const auto level = compositeLayerLevel(levels, width, height);
-    if (!level) {
+    LayerSource out;
+    out.name = name;
+    if (const auto level = compositeLayerLevel(levels, width, height)) {
+        out.width = t.width(*level);
+        out.height = t.height(*level);
+        out.format = t.format();
+        out.bytes = t.levelBytes(*level);
+    }
+    return out;
+}
+
+} // namespace
+
+std::optional<StoredLevel> layerStored(const LayerSource& source, std::uint32_t width, std::uint32_t height) {
+    if (source.bytes.empty()) {
         return std::nullopt;
     }
-    const std::uint32_t fromWidth = t->width(*level), fromHeight = t->height(*level);
-    const std::uint32_t format = t->format();
-    if (fromWidth == width && fromHeight == height) {
-        auto bytes = t->levelBytes(*level);
-        if (bytes.empty()) {
-            return std::nullopt;
-        }
-        return StoredLevel{width, height, format, std::move(bytes)};
+    if (source.width == width && source.height == height) {
+        return StoredLevel{width, height, source.format, source.bytes};
     }
-    if (!texfloat::readsFormat(format)) {
+    if (!texfloat::readsFormat(source.format)) {
         return std::nullopt;
     }
     // The game reads the layer in floats, shrinks it and stores it again in its own format.
-    const auto shrunk = triangleShrink(texfloat::readImage(t->levelBytes(*level), fromWidth, fromHeight, format),
-                                       fromWidth, fromHeight, width, height);
-    auto bytes = shrunk.empty() ? std::vector<std::uint8_t>{} : texfloat::writeImage(shrunk, width, height, format);
+    const auto shrunk = triangleShrink(texfloat::readImage(source.bytes, source.width, source.height, source.format),
+                                       source.width, source.height, width, height);
+    auto bytes = shrunk.empty() ? std::vector<std::uint8_t>{} : texfloat::writeImage(shrunk, width, height, source.format);
     if (bytes.empty()) {
         return std::nullopt;
     }
-    return StoredLevel{width, height, format, std::move(bytes)};
+    return StoredLevel{width, height, source.format, std::move(bytes)};
 }
 
-std::optional<Image> Assets::texture(const std::string& name, std::uint32_t width, std::uint32_t height) {
-    if (auto stored = layerAsStored(name, width, height)) {
+std::optional<Image> layerImage(const LayerSource& source, std::uint32_t width, std::uint32_t height, std::vector<std::string>& warnings) {
+    if (source.bytes.empty()) {
+        return std::nullopt;
+    }
+    const bool exact = source.width == width && source.height == height;
+    if (exact || texfloat::readsFormat(source.format)) {
+        const auto shrunk = exact ? std::nullopt : layerStored(source, width, height);
+        if (!exact && !shrunk) {
+            return std::nullopt;
+        }
         try {
-            return Image{width, height, sg::decodeRgba(stored->bytes, width, height, stored->format)};
+            return Image{width, height, sg::decodeRgba(exact ? source.bytes : shrunk->bytes, width, height, source.format)};
         } catch (const std::exception& ex) {
-            warnings.push_back("texture " + name + ": " + ex.what());
+            warnings.push_back("texture " + source.name + ": " + ex.what());
             return std::nullopt;
         }
     }
     // A larger level of a format texfloat doesn't read is shrunk in 8 bits.
-    auto t = TextureLevels::read(*this, name);
-    if (!t) {
+    std::optional<Image> image;
+    try {
+        image = Image{source.width, source.height, sg::decodeRgba(source.bytes, source.width, source.height, source.format)};
+    } catch (const std::exception& ex) {
+        warnings.push_back("texture " + source.name + ": " + ex.what());
         return std::nullopt;
     }
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> levels;
-    for (std::size_t level = 0; level < t->count(); ++level) {
-        levels.emplace_back(t->width(level), t->height(level));
-    }
-    const auto level = compositeLayerLevel(levels, width, height);
-    if (!level || texfloat::readsFormat(t->format())) {
-        return std::nullopt;
-    }
-    auto image = t->decode(*level);
-    if (image && (image->width != width || image->height != height)) {
+    if (image->width != width || image->height != height) {
         image = triangleShrink(*image, width, height);
     }
     return image;
 }
 
+CompositeSources Assets::compositeSources(const std::vector<std::string>& names, std::size_t sized) {
+    const std::lock_guard lock(mutex_);
+    std::vector<std::optional<TextureLevels>> read;
+    read.reserve(names.size());
+    CompositeSources out;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        read.push_back(TextureLevels::read(*this, names[i]));
+        if (i < sized && read.back()) {
+            const std::uint32_t w = read.back()->width(0), h = read.back()->height(0);
+            out.width = out.width == 0 ? w : std::min(out.width, w);
+            out.height = out.height == 0 ? h : std::min(out.height, h);
+        }
+    }
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        LayerSource source;
+        source.name = names[i];
+        if (read[i] && out.width > 0 && out.height > 0) {
+            source = layerSource(*read[i], names[i], out.width, out.height);
+        }
+        out.layers.push_back(std::move(source));
+    }
+    return out;
+}
+
+std::optional<StoredLevel> Assets::layerAsStored(const std::string& name, std::uint32_t width, std::uint32_t height) {
+    const std::lock_guard lock(mutex_);
+    auto t = TextureLevels::read(*this, name);
+    if (!t) {
+        return std::nullopt;
+    }
+    return layerStored(layerSource(*t, name, width, height), width, height);
+}
+
+std::optional<Image> Assets::texture(const std::string& name, std::uint32_t width, std::uint32_t height) {
+    const std::lock_guard lock(mutex_);
+    auto t = TextureLevels::read(*this, name);
+    if (!t) {
+        return std::nullopt;
+    }
+    std::vector<std::string> problems;
+    auto image = layerImage(layerSource(*t, name, width, height), width, height, problems);
+    for (auto& problem : problems) {
+        warnings.push_back(std::move(problem));
+    }
+    return image;
+}
+
 std::optional<Image> Assets::normalMap(const std::string& name) {
+    const std::lock_guard lock(mutex_);
     auto t = TextureLevels::read(*this, name);
     if (!t) {
         return std::nullopt;
@@ -678,6 +754,7 @@ std::optional<Image> Assets::normalMap(const std::string& name) {
 }
 
 std::vector<Image> Assets::textureFaces(const std::string& name) {
+    const std::lock_guard lock(mutex_);
     std::vector<Image> out;
     try {
         const auto data = textureByName(name);
@@ -739,17 +816,20 @@ void Assets::readObjectTypes() {
 }
 
 const objd::ObjectDefinition* Assets::objectDefinition(std::uint32_t guid) {
+    const std::lock_guard lock(mutex_);
     readObjectTypes();
     const auto type = objectTypes_.find(guid);
     return type == objectTypes_.end() ? nullptr : &type->second.definition;
 }
 
 std::string Assets::slotBone(std::uint32_t guid, std::size_t slot) {
+    const std::lock_guard lock(mutex_);
     const auto& bones = slotBones(guid);
     return slot < bones.size() ? bones[slot] : std::string();
 }
 
 const std::vector<std::string>& Assets::slotBones(std::uint32_t guid) {
+    const std::lock_guard lock(mutex_);
     if (const auto it = slotBones_.find(guid); it != slotBones_.end()) {
         return it->second;
     }
@@ -784,6 +864,7 @@ const std::vector<std::string>& Assets::slotBones(std::uint32_t guid) {
 }
 
 std::optional<std::string> Assets::objectString(std::uint32_t group, std::uint32_t table, std::size_t entry) {
+    const std::lock_guard lock(mutex_);
     const auto* strings = objects_.find({types::kStringTable, group, table, 0});
     if (strings == nullptr) {
         return std::nullopt;
@@ -798,6 +879,7 @@ std::optional<std::string> Assets::objectString(std::uint32_t group, std::uint32
 }
 
 std::vector<std::string> Assets::objectStrings(std::uint32_t group, std::uint32_t table) {
+    const std::lock_guard lock(mutex_);
     std::vector<std::string> values;
     const auto* strings = objects_.find({types::kStringTable, group, table, 0});
     if (strings == nullptr) {
@@ -815,6 +897,7 @@ std::vector<std::string> Assets::objectStrings(std::uint32_t group, std::uint32_
 }
 
 void Assets::setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value) {
+    const std::lock_guard lock(mutex_);
     readObjectTypes();
     if (const auto type = objectTypes_.find(guid); type != objectTypes_.end()) {
         type->second.definition.setScriptField(field, value);
@@ -823,6 +906,7 @@ void Assets::setDefinitionField(std::uint32_t guid, std::size_t field, std::uint
 }
 
 std::optional<std::uint32_t> Assets::objectGroup(std::uint32_t guid) {
+    const std::lock_guard lock(mutex_);
     readObjectTypes();
     const auto type = objectTypes_.find(guid);
     return type == objectTypes_.end() ? std::nullopt : std::optional<std::uint32_t>(type->second.group);
@@ -837,6 +921,7 @@ bool isGuidName(const std::string& name) {
 } // namespace
 
 std::string Assets::patternMaterial(const std::string& name, bool wall) const {
+    const std::lock_guard lock(mutex_);
     const auto& scripted = wall ? scripts_.wallPatterns : scripts_.floorPatterns;
     if (const auto it = scripted.find(lower(name)); it != scripted.end()) {
         return it->second;
@@ -851,11 +936,13 @@ std::string Assets::patternMaterial(const std::string& name, bool wall) const {
 }
 
 bool Assets::knowsPattern(const std::string& name, bool wall) const {
+    const std::lock_guard lock(mutex_);
     const auto& scripted = wall ? scripts_.wallPatterns : scripts_.floorPatterns;
     return scripted.contains(lower(name)) || (isGuidName(name) && patternsByGuid_.contains(*number(name, 16)));
 }
 
 std::optional<Image> Assets::patternTexture(const std::string& name, bool wall) {
+    const std::lock_guard lock(mutex_);
     const auto data = byName(kTxmt, patternMaterial(name, wall) + "_txmt");
     if (!data) {
         return std::nullopt;
@@ -871,6 +958,7 @@ std::optional<Image> Assets::patternTexture(const std::string& name, bool wall) 
 }
 
 std::vector<Assets::DesignSubset> Assets::designSubsets(const std::string& model) {
+    const std::lock_guard lock(mutex_);
     constexpr std::size_t kMostSubsets = 2, kMostNodes = 256;
     std::vector<DesignSubset> out;
     const auto cres = byName(kCres, model + "_cres");
@@ -958,11 +1046,13 @@ std::vector<Assets::DesignSubset> Assets::designSubsets(const std::string& model
 }
 
 const Assets::Fence* Assets::fence(std::uint32_t guid) const {
+    const std::lock_guard lock(mutex_);
     const auto it = fences_.find(guid);
     return it != fences_.end() ? &it->second : nullptr;
 }
 
 const Assets::RoofPattern* Assets::roofPattern(std::uint32_t guid) const {
+    const std::lock_guard lock(mutex_);
     const auto it = roofPatterns_.find(guid);
     return it != roofPatterns_.end() ? &it->second : nullptr;
 }

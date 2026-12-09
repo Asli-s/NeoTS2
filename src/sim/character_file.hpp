@@ -59,10 +59,14 @@ std::vector<std::string> inEveryLanguage(const std::vector<std::vector<std::stri
 dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, const NewCharacter& character,
                                        std::span<const std::uint8_t> installedPacks);
 
-// A character file with the Sim's bio replaced, as the game's save writes an edited one: line 1 of
-// the US English names (the catalog strings the object definition names), every other line and
-// language kept. Throws std::runtime_error when the file has no such line or can't be read.
-std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile, const std::string& bio);
+// A character file with the Sim's bio replaced, as the game's save writes it. The game commits first
+// name, bio and surname together, as shown in `language` (1 US English), into that language and
+// into US English. Other languages are kept. Throws std::runtime_error when the US English names
+// lack the line or the file can't be read.
+std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile, const std::string& bio, std::uint8_t language);
+
+// The same for the surname, as the game's save writes one a script changed.
+std::vector<std::uint8_t> rewriteSurname(std::span<const std::uint8_t> characterFile, const std::string& surname, std::uint8_t language);
 
 // A character file with the object archives `deleted` taken out, then `archives` (0x4F6FD33D, by id)
 // put in over any of the same id, and its archive counter (0x0F9F0C21) set to `lastId` when given,

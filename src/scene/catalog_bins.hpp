@@ -103,4 +103,19 @@ struct OverlayQuery {
 
 std::vector<const CatalogPart*> builderOverlays(const std::vector<const CatalogPart*>& binned, const OverlayQuery& query);
 
+// The Sim a special outfit collection is matched to: its age, gender and species flags, the parts
+// its age data allows ("allowedparts", 0 for any), and its skin and hair tones.
+struct SpecialOutfitSim {
+    std::uint32_t age = 0, gender = 0, species = 1, allowedParts = 0;
+    std::string skinTone, hairTone;
+};
+
+// The parts and face overlays a special outfit collection gives `sim`, as the game finds them when a
+// script puts such a look on or off (Seasons' frost and sunburn). Each is filed by a binary index
+// under `collection` whose age, gender and species share a bit with the Sim's, whose parts share a
+// bit with the allowed parts when both name some, and whose skin and hair tones, if named, are the
+// Sim's. Hidden parts count. None when `collection` isn't a special outfit collection.
+std::vector<const CatalogPart*> specialOutfitParts(const CatalogBins& bins, const OutfitCatalog& catalog, const scenegraph::Link& collection,
+                                                   const SpecialOutfitSim& sim);
+
 } // namespace ts2::scene

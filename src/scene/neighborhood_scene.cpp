@@ -453,39 +453,8 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     std::map<std::uint8_t, int> highlightMaterials, placeholderMaterials;
     std::vector<std::uint8_t> lotTypes;  // each footprint's lot type
     for (const auto& lot : lots) {
-        // The tiles it covers: its width along x unless placed a quarter turn from how it was built.
-        const bool turned = ((static_cast<unsigned>(lot.facing) - lot.ownFacing) & 1) != 0;
-        const float w = static_cast<float>(turned ? lot.depth : lot.width), d = static_cast<float>(turned ? lot.width : lot.depth);
-        // The lot itself goes where its imposter does (without the imposter's lift): turned by its
-        // placed facing less the one it was built with, then moved onto its tiles.
-        const unsigned k = (static_cast<unsigned>(lot.facing) - lot.ownFacing + 4) & 3;
-        const float lw = static_cast<float>(lot.width), ld = static_cast<float>(lot.depth);
-        const float offsets[4][2] = {{0, 0}, {0, lw}, {lw, ld}, {ld, 0}};
-        const Transform place = Transform::at((static_cast<float>(lot.x) + offsets[k][0]) * kTile, (static_cast<float>(lot.y) + offsets[k][1]) * kTile,
-                                              lot.elevation, -static_cast<float>(k) * 1.5707963267948966f);
-        stats.lotFootprints.push_back({lot.id, static_cast<float>(lot.x) * kTile, static_cast<float>(lot.y) * kTile,
-                                       (static_cast<float>(lot.x) + w) * kTile, (static_cast<float>(lot.y) + d) * kTile, lot.elevation,
-                                       lot.elevation, place, lot.texture});
-        constexpr std::uint32_t kBeachLot = 0x80;
-        if ((lot.flags & kBeachLot) != 0) {
-            stats.lotFootprints.back().beachSide = lot.ownFacing;
-        }
-        const auto rect = effectTiles(lot);
-        stats.lotFootprints.back().highlightTiles = rect;
-        stats.lotFootprints.back().effectAnchor = {static_cast<float>(rect[0] + rect[2]) * kTile / 2,
-                                                   static_cast<float>(rect[1] + rect[3]) * kTile / 2, lot.elevation + kEffectAboveLot};
+        stats.lotFootprints.push_back(lotFootprint(lot));
         lotTypes.push_back(lot.type);
-        constexpr std::uint8_t kApartmentLot = 9;
-        if (lot.type == kApartmentLot) {
-            stats.lotFootprints.back().building = lot.building;
-        }
-        constexpr std::uint8_t kApartmentBuilding = 8;
-        if (lot.type == kApartmentBuilding) {
-            auto& apartments = stats.lotFootprints.back().apartments.emplace();
-            for (const auto& tenant : lot.tenants) {
-                apartments.push_back(tenant.lot);
-            }
-        }
         // An apartment's own lot (description flag 0x10) shows no imposter: its building's stands there.
         constexpr std::uint32_t kApartmentFlag = 0x10;
         const auto file = neighborhood / "Lots" / (hood + "_Lot" + std::to_string(lot.id) + ".package");
@@ -500,7 +469,12 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                     pictures = readImposterCache(imposterCacheFile(highImposters, file), *key);
                 }
             }
-            if (addImposter(out, file, lot, imposterZOffset, assets.warnings, &top, pictures ? &*pictures : nullptr, &imposterObjects)) {
+            std::vector<std::string> problems;
+            const bool added = addImposter(out, file, lot, imposterZOffset, problems, &top, pictures ? &*pictures : nullptr, &imposterObjects);
+            for (auto& problem : problems) {
+                assets.warnings.push_back(std::move(problem));
+            }
+            if (added) {
                 ++stats.imposters;
                 stats.imposterLots.push_back({lot, file, pictures.has_value()});
                 stats.lotFootprints.back().hasImposter = true;
@@ -649,6 +623,83 @@ std::optional<GroundRepaint> repaintGround(const PaintedTerrain& built, const nh
     out.lightMap = neighborhoodLightMap(t.columns, t.rows, t.heights, painted.normals, kTile, light);
     out.waterTiles = waterTilesOf(t);
     return out;
+}
+
+LotFootprint lotFootprint(const nhood::LotDescription& lot) {
+    // The tiles it covers: its width along x unless placed a quarter turn from how it was built.
+    const bool turned = ((static_cast<unsigned>(lot.facing) - lot.ownFacing) & 1) != 0;
+    const float w = static_cast<float>(turned ? lot.depth : lot.width), d = static_cast<float>(turned ? lot.width : lot.depth);
+    // The lot goes where its imposter does (without the imposter's lift): turned by its placed facing
+    // less its built facing, then moved onto its tiles.
+    const unsigned k = (static_cast<unsigned>(lot.facing) - lot.ownFacing + 4) & 3;
+    const float lw = static_cast<float>(lot.width), ld = static_cast<float>(lot.depth);
+    const float offsets[4][2] = {{0, 0}, {0, lw}, {lw, ld}, {ld, 0}};
+    const Transform place = Transform::at((static_cast<float>(lot.x) + offsets[k][0]) * kTile, (static_cast<float>(lot.y) + offsets[k][1]) * kTile,
+                                          lot.elevation, -static_cast<float>(k) * 1.5707963267948966f);
+    LotFootprint f{lot.id, static_cast<float>(lot.x) * kTile, static_cast<float>(lot.y) * kTile, (static_cast<float>(lot.x) + w) * kTile,
+                   (static_cast<float>(lot.y) + d) * kTile, lot.elevation, lot.elevation, place, lot.texture};
+    constexpr std::uint32_t kBeachLot = 0x80;
+    if ((lot.flags & kBeachLot) != 0) {
+        f.beachSide = lot.ownFacing;
+    }
+    const auto rect = effectTiles(lot);
+    f.highlightTiles = rect;
+    f.effectAnchor = {static_cast<float>(rect[0] + rect[2]) * kTile / 2, static_cast<float>(rect[1] + rect[3]) * kTile / 2, lot.elevation + kEffectAboveLot};
+    constexpr std::uint8_t kApartmentLot = 9;
+    if (lot.type == kApartmentLot) {
+        f.building = lot.building;
+    }
+    constexpr std::uint8_t kApartmentBuilding = 8;
+    if (lot.type == kApartmentBuilding) {
+        auto& apartments = f.apartments.emplace();
+        for (const auto& tenant : lot.tenants) {
+            apartments.push_back(tenant.lot);
+        }
+    }
+    return f;
+}
+
+AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const PaintedTerrain& ground, const std::filesystem::path& file,
+                      const nhood::LotDescription& lot, float imposterZOffset, std::vector<std::string>& warnings) {
+    AddedLot added{lotFootprint(lot), std::nullopt};
+    auto& f = added.footprint;
+    std::vector<ImposterObject> objects;
+    // An apartment's own lot shows no imposter, as in addNeighborhood.
+    constexpr std::uint32_t kApartmentFlag = 0x10;
+    std::map<std::uint8_t, int> placeholderMaterials, highlightMaterials;
+    if ((lot.flags & kApartmentFlag) == 0 && std::filesystem::is_regular_file(file)) {
+        try {
+            float top = -std::numeric_limits<float>::infinity();
+            if (addImposter(parts, file, lot, imposterZOffset, warnings, &top, nullptr, &objects)) {
+                f.hasImposter = true;
+                added.imposter = NeighborhoodSceneStats::ImposterLot{lot, file, false};
+                if (std::isfinite(top)) {
+                    f.top = top;
+                    f.effectAnchor[2] = top + kEffectAboveLot;
+                }
+            } else {
+                f.placeholder = addLotHighlight(builder, ground, f, placeholderMaterial(builder, placeholderMaterials, lot.type), 0);
+            }
+        } catch (const std::exception& ex) {
+            warnings.push_back(file.filename().string() + ": " + ex.what());
+        }
+    }
+    // The highlight follows the imposter's ground, so it is made over the ground with the imposter in.
+    PaintedTerrain with;
+    with.columns = ground.columns;
+    with.rows = ground.rows;
+    with.heights = ground.heights;
+    with.normals = ground.normals;
+    with.imposters = parts.imposters;
+    f.highlight = addLotHighlight(builder, with, f, highlightMaterial(builder, highlightMaterials, lot.type), kGroundHighlightLift);
+    for (const auto& object : objects) {
+        const int mesh = builder.model(object.model, object.overrides);
+        if (Instance* placed = builder.place(mesh, object.model, object.place)) {
+            placed->litOutdoors = true;
+            placed->imposterLot = lot.id;
+        }
+    }
+    return added;
 }
 
 Mesh lotHighlightMesh(const PaintedTerrain& ground, const LotFootprint& lot, int material, bool placeholder) {

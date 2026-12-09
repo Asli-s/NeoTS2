@@ -177,6 +177,7 @@ struct LotSaveCounts {
     int objectsRemade = 0;   // objects left out, the lot making them again as it loads
     int objectsKept = 0;   // objects left as loaded, having gone from the lot
     int stacksKept = 0;    // objects whose stack was left as loaded, a frame's code having no entry
+    int routes = 0;        // routes in progress written into Sims' routing aggregates
     int objectsFresh = 0;  // new objects with no record of their type to start from, given an object just made's
     int keptAsLoaded = 0;  // resources written back as the lot was loaded with them
     std::uint16_t lastLinkId = 0;  // the simulator's id counter once the save gave out its ids

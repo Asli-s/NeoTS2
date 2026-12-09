@@ -22,9 +22,15 @@ std::string createdModelName(const SimObject& object, const std::function<std::o
     if (!object.model.empty()) {
         return drawnModelName(object.model);
     }
+    // A new object starts with its definition's model. A graphic with an empty row doesn't change it
+    // (see Execution::showGraphic). Books share an Init that sets graphic 1, and a diary's row 1 is empty.
+    const auto defaultRow = object.definition.field(objd::field::kDefaultModel);
     const auto own = static_cast<std::uint16_t>(object.data[0]);
-    const std::uint16_t row = own != 0 ? own : object.definition.field(objd::field::kDefaultModel);
-    const auto name = row != 0 ? modelNames(row) : std::nullopt;
+    const std::uint16_t row = own != 0 ? own : defaultRow;
+    auto name = row != 0 ? modelNames(row) : std::nullopt;
+    if ((!name || name->empty()) && row != defaultRow && defaultRow != 0) {
+        name = modelNames(defaultRow);
+    }
     return name ? drawnModelName(*name) : std::string{};
 }
 

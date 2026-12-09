@@ -15,6 +15,7 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <unordered_set>
 
 namespace ts2::sim {
 
@@ -227,6 +228,22 @@ std::optional<std::string> restoreStack(const content::Lot& lot, const content::
         if (wait < waits.size() && waits[wait] > 0 && top.code->instructions[top.pc].opcode == vm_detail::kSleepOpcode) {
             object.thread.pendingResult = true;
             object.thread.sleepTicks = waits[wait] + 1;
+        }
+        // A Sim saved part way through a walk picks up the route of the frame its save names.
+        if (const auto route = lot.savedRoutes.find(object.id); route != lot.savedRoutes.end()) {
+            for (auto f = frames.rbegin(); f != frames.rend(); ++f) {
+                const std::uint16_t opcode = f->code->instructions[f->pc].opcode;
+                if (f->instance == route->second.tree && f->pc == route->second.node &&
+                    (opcode == vm_detail::kGoToRoutingSlotOpcode || opcode == vm_detail::kGoToRelativePositionOpcode)) {
+                    f->resumesRoute = true;
+                    if (const auto pause = lot.savedRoutePauses.find(object.id); pause != lot.savedRoutePauses.end()) {
+                        f->resumedPause.emplace();
+                        std::transform(pause->second.begin(), pause->second.end(), f->resumedPause->begin(),
+                                       [](std::uint16_t w) { return static_cast<std::int16_t>(w); });
+                    }
+                    break;
+                }
+            }
         }
         object.thread.frames = std::move(frames);
         object.thread.stackObjectId = saved.state.tail->stack.front().objectId;
@@ -618,6 +635,34 @@ constexpr std::array<std::uint8_t, 169> kNeighborPersonData = {
     221, 222, 223, 224, 225, 226, 227, 228, 230};
 
 } // namespace
+
+void addTypeNeighbors(World& world, CodeSource& code) {
+    constexpr std::int16_t kTypeNeighborLifeStage = 19;
+    const std::set<std::int16_t>* ids = world.neighbors();
+    if (ids == nullptr) {
+        return;
+    }
+    std::unordered_set<std::uint32_t> withNeighbor;
+    for (const std::int16_t id : *ids) {
+        if (const SavedNeighbor* n = world.neighbor(id)) {
+            withNeighbor.insert(n->guid);
+        }
+    }
+    for (const std::uint32_t guid : code.objectDefinitionGuids()) {
+        const ObjectType* type = code.objectType(guid);
+        if (type == nullptr || type->definition.field(objd::field::kType) != kPersonType || !withNeighbor.insert(guid).second) {
+            continue;
+        }
+        SavedNeighbor made;
+        made.guid = guid;
+        made.personData.assign(kNeighborPersonDataCount, 0);
+        made.personData[kLifeStagePersonData] = kTypeNeighborLifeStage;
+        made.forType = true;
+        if (!world.addNeighbor(std::move(made))) {
+            return;
+        }
+    }
+}
 
 void linkSimsToNeighbors(World& world) {
     constexpr std::size_t kNeighborIdPersonData = 0x1F;

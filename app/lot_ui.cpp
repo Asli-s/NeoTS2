@@ -1,5 +1,6 @@
 #include "lot_ui.hpp"
 
+#include "platform/platform.hpp"
 #include "content/build_scripts.hpp"
 #include "content/catalog_sort.hpp"
 #include "content/college_marks.hpp"
@@ -941,7 +942,8 @@ const ts2::tga::Pixels* LotUi::targetPicture(ts2::content::TargetPictures& pictu
     if (!pictures.known(neighbor)) {
         // A household Sim on the lot has its fresh portrait. Anyone else has its character file's,
         // read in the background (asked for again next frame while too many are loading), or an
-        // NPC without one its object's own.
+        // NPC without one its object's own. A file without the portrait of the Sim's life stage gets
+        // one drawn.
         const auto drawn = std::find_if(portraits_.begin(), portraits_.end(), [&](const auto& p) { return life.neighborId(p.first) == neighbor; });
         if (drawn != portraits_.end()) {
             pictures.make(neighbor, drawn->second);
@@ -955,7 +957,7 @@ const ts2::tga::Pixels* LotUi::targetPicture(ts2::content::TargetPictures& pictu
             pictures.make(neighbor, drawnHere->second.value_or(ts2::tga::Pixels{}));
         } else if (life.simulation().world().nextAfter(0, [&](const ts2::sim::SimObject& o) {
                        return o.isPerson() && life.simulation().world().neighborIdOf(o) == neighbor;
-                   }) != nullptr) {
+                   }) != nullptr || life.simulation().characterFile(neighbor)) {
             // Asked for again once it is drawn.
             if (std::ranges::find(portraitsWanted_, neighbor) == portraitsWanted_.end()) {
                 portraitsWanted_.push_back(neighbor);
@@ -1107,22 +1109,40 @@ std::optional<ts2::tga::Pixels> LotUi::objectImage(LotLife& life, std::uint32_t 
     if (!objectThumbnails_) {
         objectThumbnails_.emplace(objectThumbnailsFile_);
     }
+    const auto name = code.string(type->group, kModelNames, model);
     if (named != 0) {
-        const auto name = code.string(type->group, kModelNames, named);
-        return name ? objectThumbnails_->picture(type->group, *name, kMaxPictureSide) : std::nullopt;
+        const auto namedModel = code.string(type->group, kModelNames, named);
+        if (!namedModel) {
+            return std::nullopt;
+        }
+        // A named picture of the object's own model is drawn as the unnamed one is. Another model,
+        // as a part-eaten pizza slice's, is drawn and cached under its own name.
+        const auto key = ts2::content::ObjectThumbnails::key(type->group, *namedModel);
+        if (!name || !key || key != ts2::content::ObjectThumbnails::key(type->group, *name)) {
+            if (!key) {
+                return objectThumbnails_->picture(type->group, *namedModel, kMaxPictureSide);
+            }
+            if (const auto drawn = drawnModels_.find({type->group, *key}); drawn != drawnModels_.end()) {
+                return drawn->second;
+            }
+            image = objectThumbnails_->picture(type->group, *namedModel, kMaxPictureSide);
+            if (!image) {
+                modelsToDraw_.try_emplace({type->group, *key}, PictureToDraw{guid, named, {}, {}, {}, type->group, *key});
+            }
+            return image;
+        }
     }
     // A picture drawn this run is newer than the cache's, and one asked to be drawn again skips it.
     if (const auto drawn = drawnPictures_.find(guid); drawn != drawnPictures_.end()) {
         return drawn->second;
     }
-    const auto name = code.string(type->group, kModelNames, model);
     if (name && !redraw_.contains(guid)) {
         image = objectThumbnails_->picture(type->group, *name, kMaxPictureSide);
     }
     // The game draws the picture of an object that has neither, and keeps it in the cache.
     if (!image) {
         const auto key = name ? ts2::content::ObjectThumbnails::key(type->group, *name) : std::nullopt;
-        picturesToDraw_.try_emplace(guid, PictureToDraw{guid, {}, {}, {}, type->group, key.value_or(0)});
+        picturesToDraw_.try_emplace(guid, PictureToDraw{guid, 0, {}, {}, {}, type->group, key.value_or(0)});
     }
     return image;
 }
@@ -1142,6 +1162,11 @@ std::optional<LotUi::PictureToDraw> LotUi::pictureToDraw() {
         picturesToDraw_.erase(picturesToDraw_.begin());
         return asked;
     }
+    if (!modelsToDraw_.empty()) {
+        auto asked = std::move(modelsToDraw_.begin()->second);
+        modelsToDraw_.erase(modelsToDraw_.begin());
+        return asked;
+    }
     if (!coloursToDraw_.empty()) {
         auto asked = std::move(coloursToDraw_.begin()->second);
         coloursToDraw_.erase(coloursToDraw_.begin());
@@ -1159,6 +1184,16 @@ void LotUi::setDrawnPicture(const PictureToDraw& asked, std::optional<ts2::tga::
         return;
     }
     // Its sizes made before it was drawn are made again.
+    if (asked.guid != 0 && asked.named != 0) {
+        if (picture && objectThumbnails_) {
+            objectThumbnails_->store(asked.group, asked.key, *picture);
+        }
+        drawnModels_[{asked.group, asked.key}] = std::move(picture);
+        std::erase_if(objectPictures_, [](const auto& entry) { return std::get<2>(entry.first) != 0; });
+        heldFilled_ = 0;
+        wantsPending_ = true;
+        return;
+    }
     if (asked.guid != 0) {
         redraw_.erase(asked.guid);
         if (picture && asked.key != 0 && objectThumbnails_) {
@@ -1167,9 +1202,9 @@ void LotUi::setDrawnPicture(const PictureToDraw& asked, std::optional<ts2::tga::
         drawnPictures_[asked.guid] = std::move(picture);
         std::erase_if(objectPictures_, [&](const auto& entry) { return std::get<0>(entry.first) == asked.guid; });
         drawnNow_.insert(asked.guid);
-        // The held object's panel and the inventory's offer, filled while its picture waited to be drawn,
-        // are filled again.
+        // The held object's panel, the inventory's offer and the wants are filled again with the picture.
         heldFilled_ = 0;
+        wantsPending_ = true;
         offerStale_ = offerStale_ || asked.guid == offered_;
         return;
     }
@@ -2181,7 +2216,7 @@ const ts2::tga::Pixels* LotUi::colourPicture(std::uint32_t group, const std::str
                 made = fitted(*drawn->second, width, height);
             }
         } else {
-            coloursToDraw_.try_emplace({group, key}, PictureToDraw{0, model, subset, material, group, key});
+            coloursToDraw_.try_emplace({group, key}, PictureToDraw{0, 0, model, subset, material, group, key});
         }
         it = colourPictures_.emplace(std::tuple{group, key, width << 16 | height}, std::move(made)).first;
     }
@@ -2814,6 +2849,16 @@ int LotUi::contactsNotFriends(LotLife& life, std::int16_t sim) {
     return count;
 }
 
+JobPanel::Friends LotUi::shownJobFriends(LotLife& life, std::int16_t sim) {
+    constexpr std::uint64_t kPausedRefreshNs = 1'000'000'000;
+    const std::uint64_t tick = life.simulation().world().ticks(), now = ts2::platform::ticksNs();
+    KeptJobFriends& kept = keptJobFriends_;
+    if (kept.life != &life || kept.sim != sim || kept.tick != tick || now - kept.atNs >= kPausedRefreshNs) {
+        kept = {&life, sim, tick, now, jobFriends(life, sim)};
+    }
+    return kept.friends;
+}
+
 // The family friends a job's promotion counts. Those the Sim has are its family friends and its
 // contacts that aren't friends. The next level needs its career's constants 0x1003 entry, one more for
 // each Secret Network token saying so, and fewer for each token saying one less friend: one for a
@@ -3302,7 +3347,7 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     if (college && person(kHoursLeft) <= 5) {
         student.finalText = college->tip;
     }
-    panel_.setJob(life.personData(sim), life.simulation().globals(), life.simulation().code(), jobFriends(life, sim), student);
+    panel_.setJob(life.personData(sim), life.simulation().globals(), life.simulation().code(), shownJobFriends(life, sim), student);
     if (panel_.sub() == LivePanel::Sub::Job) {
         int badges = 0;
         for (const std::uint32_t token : kBadgeTokens) {

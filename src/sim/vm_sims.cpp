@@ -1,5 +1,6 @@
 #include "sim/vm_execution.hpp"
 #include "sim/character_file.hpp"
+#include "sim/idle_spot.hpp"
 #include "sim/selection.hpp"
 #include "sim/want_refill.hpp"
 
@@ -7,6 +8,7 @@
 
 #include <array>
 #include <bit>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -85,8 +87,11 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         thread_.temps[1] = static_cast<std::int16_t>(*room);
         return true;
     }
-    if (call == kClearHairOverrideGenericCall && me().isPerson()) {
-        return true;
+    if (call == kSetHairOverrideGenericCall) {
+        return setHairOverride();
+    }
+    if (call == kClearHairOverrideGenericCall) {
+        return clearHairOverride();
     }
     if (call == kRecalcWantsGenericCall) {
         const std::int16_t mode = thread_.temps[0];
@@ -148,6 +153,18 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         thread_.temps[0] = world().communityLotCount();
         return true;
     }
+    if (call == kExitLotGenericCall) {
+        world().requestExitLot(static_cast<std::uint16_t>(thread_.temps[0]));
+        return true;
+    }
+    if (call == kCopyLastNameGenericCall) {
+        return copyLastName();
+    }
+    if (call == kZoningTypeGenericCall) {
+        const auto type = world().placedLotType(thread_.temps[0]);
+        thread_.temps[1] = type ? static_cast<std::int16_t>(*type) : std::int16_t{-1};
+        return true;
+    }
     if (call == kFitsWithFootprintGenericCall) {
         return fitsWithFootprint();
     }
@@ -172,8 +189,21 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     if (call == kFamilyFundsGenericCall) {
         return familyFunds();
     }
-    if (call == kSetSkinGenericCall && (!me().isPerson() || thread_.temps[0] == 0)) {
-        return me().isPerson();
+    if (call == kLookToggleGenericCall) {
+        return toggleSpecialOutfit();
+    }
+    if (call >= kAddWantSlotGenericCall && call <= kReadWantSlotsGenericCall) {
+        return wantSlotsCall(call);
+    }
+    if (call == kSetSkinGenericCall) {
+        return setSkin();
+    }
+    if (call == kPauseAlongRouteGenericCall) {
+        return pauseAlongRoute();
+    }
+    if (call == kGiveCosmeticsGenericCall) {
+        diag::warnOnce("Generic Sims Call 0x51: the dug-up cosmetics aren't given to the family yet (PR-70)");
+        return false;
     }
     throw Stop{Outcome::Unsupported, "Generic Sims Call not implemented", hex(call, 2)};
 }
@@ -407,6 +437,188 @@ std::int32_t scaledFunds(std::int32_t value, std::int16_t percent) {
 }
 
 } // namespace
+
+// Puts a special outfit collection's look on me (Seasons' frost, sunburn or rosy cheeks) or takes it
+// off: the collection's instance in temps 1 (high) and 0 (low), on when temp 2 isn't 0. The game
+// returns whether the collection gave the look a part, but every shipped caller ignores it, so ours
+// is true. Not a Sim is error 0x1C.
+bool Execution::toggleSpecialOutfit() {
+    constexpr std::size_t kMostPending = 16;  // a script toggling in a loop between two frames
+    SimObject& self = me();
+    if (!self.isPerson()) {
+        throw Stop{Outcome::Error, "special outfit look on an object that isn't a Sim", std::to_string(self.id)};
+    }
+    const auto collection = static_cast<std::uint32_t>(static_cast<std::uint16_t>(thread_.temps[1])) << 16 |
+                            static_cast<std::uint16_t>(thread_.temps[0]);
+    if (self.lookToggles.size() >= kMostPending) {
+        self.lookToggles.erase(self.lookToggles.begin());
+    }
+    self.lookToggles.push_back({collection, thread_.temps[2] != 0});
+    return true;
+}
+
+// The text Generic Sims Calls 0x2E and 0x3C name a GUID with: entry temp 1 of string table temp 0,
+// looked up in the stack object's own group, then its semi-global group, then (when temp 3 isn't 0
+// or there is no stack object) the global group. Empty when none has it.
+std::string Execution::stackObjectTableText() {
+    const SimObject* source = world().find(stackObject());
+    const ObjectType* type = source != nullptr ? code_.objectType(source->definition.guid()) : nullptr;
+    const auto instance = static_cast<std::uint16_t>(thread_.temps[0]);
+    const auto entry = static_cast<std::uint16_t>(thread_.temps[1] + 1);  // the game's text keys count from 1
+    const auto text = [&](std::uint32_t group) -> std::string {
+        if (group == 0 || entry == 0) {
+            return {};
+        }
+        return code_.string(group, instance, entry - 1u).value_or(std::string());
+    };
+    std::string found;
+    if (type != nullptr) {
+        found = text(type->group);
+        if (found.empty()) {
+            found = text(code_.semiGlobalGroup(type->group));
+        }
+    }
+    if (found.empty() && (thread_.temps[3] != 0 || source == nullptr)) {
+        found = text(kGlobalGroup);
+    }
+    return found;
+}
+
+// Generic Sims Call 0x2E: the Sim takes the hair whose family GUID is the stack object's table text,
+// in every outfit category the hair covers. No text is false. An object is an error.
+bool Execution::setHairOverride() {
+    std::string guid = stackObjectTableText();
+    if (guid.empty()) {
+        return false;
+    }
+    queueHairOverride(std::move(guid));
+    return true;
+}
+
+// Generic Sims Call 0x3C: the Sim's skin becomes the GUID the stack object's table text names, or
+// for temp 0 = 0 its own: DNA gene 6's dominant value, else gene 2's. No text or the all-zero GUID
+// is false. A Sim without a character file is true and keeps its skin. An object is false.
+bool Execution::setSkin() {
+    SimObject& self = me();
+    if (!self.isPerson()) {
+        return false;
+    }
+    const std::int16_t neighbor = world().neighborIdOf(self);
+    const auto& hasCharacterFile = world().hasCharacterFile();
+    if (neighbor == 0 || !hasCharacterFile || !hasCharacterFile(neighbor)) {
+        return true;
+    }
+    std::string text;
+    if (thread_.temps[0] != 0) {
+        text = stackObjectTableText();
+    } else if (const SavedNeighbor* saved = world().neighbor(neighbor)) {
+        for (const std::uint32_t gene : {kSkinGene, kSkinAllelesGene}) {
+            if (const auto it = saved->genes.find(gene); it != saved->genes.end() && !it->second.dominant.empty()) {
+                text = it->second.dominant;
+                break;
+            }
+        }
+    }
+    // The game reads a GUID text as its hex digits, dashes and braces left out.
+    std::string digits;
+    for (const char c : text) {
+        if (std::isxdigit(static_cast<unsigned char>(c)) && digits.size() < 32) {
+            digits += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+    }
+    if (digits.find_first_not_of('0') == std::string::npos) {
+        return false;
+    }
+    digits.resize(32, '0');
+    constexpr std::size_t kMostPending = 16;  // a script changing skins in a loop between two frames
+    if (self.skinChanges.size() >= kMostPending) {
+        self.skinChanges.erase(self.skinChanges.begin());
+    }
+    self.skinChanges.push_back(digits.substr(0, 8) + '-' + digits.substr(8, 4) + '-' + digits.substr(12, 4) + '-' +
+                               digits.substr(16, 4) + '-' + digits.substr(20));
+    return true;
+}
+
+// Generic Sims Call 0x43. A neighbor id that isn't a neighbor is error 0x37, and a neighbor whose
+// Sim isn't on the lot error 0x1C. A walking Sim keeps me and temps 1-3 for its pause, in place of
+// any pause it was asked for before.
+bool Execution::pauseAlongRoute() {
+    const std::int16_t neighbor = thread_.temps[0];
+    const SavedNeighbor* saved = world().neighbor(neighbor);
+    if (saved == nullptr) {
+        throw Stop{Outcome::Error, "neighbor not found", std::to_string(neighbor)};
+    }
+    const std::uint32_t guid = saved->guid;
+    SimObject* sim = world().nextAfter(std::numeric_limits<std::int16_t>::min(),
+                                       [guid](const SimObject& o) { return o.definition.guid() == guid; });
+    if (sim == nullptr) {
+        throw Stop{Outcome::Error, "the neighbor's Sim isn't on the lot", std::to_string(neighbor)};
+    }
+    if (!routing(*sim)) {
+        return false;
+    }
+    sim->walking->pause = Walking::Pause{me().id, {thread_.temps[1], thread_.temps[2], thread_.temps[3]}};
+    return true;
+}
+
+// Queues a hair override (none takes it off) for the scene to put on the Sim.
+void Execution::queueHairOverride(std::optional<std::string> guid) {
+    constexpr std::size_t kMostPending = 16;  // a script toggling in a loop between two frames
+    SimObject& self = me();
+    if (!self.isPerson()) {
+        throw Stop{Outcome::Error, "hair override on an object that isn't a Sim", std::to_string(self.id)};
+    }
+    if (self.hairOverrides.size() >= kMostPending) {
+        self.hairOverrides.erase(self.hairOverrides.begin());
+    }
+    self.hairOverrides.push_back(std::move(guid));
+}
+
+// Generic Sims Call 0x2F: the Sim's hair override comes off and its own hair shows again. True.
+bool Execution::clearHairOverride() {
+    queueHairOverride(std::nullopt);
+    return true;
+}
+
+// Generic calls 0x36-0x3A on the want slots of the neighbor in temp 0. A slot count is the length of
+// the neighbor's list. A list that grows queues the neighbor for new wants. No such neighbor is
+// error 0x37. Always true.
+bool Execution::wantSlotsCall(std::uint8_t call) {
+    constexpr std::uint8_t kAddFear = 0x37, kAddHold = 0x38, kDefaults = 0x39;
+    constexpr int kSlotsRefillLevel = 3;
+    const std::int16_t neighbor = thread_.temps[0];
+    const auto* ids = world().neighbors();
+    if (ids == nullptr || !ids->contains(neighbor)) {
+        throw Stop{Outcome::Error, "neighbor not found", std::to_string(neighbor)};
+    }
+    auto& wants = world().neighborWants(neighbor);
+    auto& fears = world().neighborFears(neighbor);
+    swaf::Slots slots{static_cast<std::uint32_t>(wants.size()), static_cast<std::uint32_t>(fears.size()), world().wantSlots(neighbor).holds};
+    if (call == kReadWantSlotsGenericCall) {
+        thread_.temps[1] = static_cast<std::int16_t>(slots.wants);
+        thread_.temps[2] = static_cast<std::int16_t>(slots.fears);
+        thread_.temps[3] = static_cast<std::int16_t>(slots.holds);
+        return true;
+    }
+    const swaf::Slots before = slots;
+    if (call == kAddWantSlotGenericCall) {
+        ++slots.wants;
+    } else if (call == kAddFear) {
+        ++slots.fears;
+    } else if (call == kAddHold) {
+        ++slots.holds;
+    } else if (call == kDefaults) {
+        slots = swaf::Slots{};
+    }
+    world().setWantSlots(neighbor, slots);
+    if (call != kAddHold && (slots.wants > before.wants || slots.fears > before.fears)) {
+        if (!world().wantsState().queue.contains(neighbor)) {
+            world().wantsState().savedLists[neighbor] = {world().neighborWants(neighbor), world().neighborFears(neighbor)};
+        }
+        queueWantRefill(world(), neighbor, kSlotsRefillLevel);
+    }
+    return true;
+}
 
 // The funds of the family in temp 0 (-2 for the one with the lowest id from 1 to 0x7CFF), scaled by
 // the percent in temp 4. Temp 1 = 0 reads them into temps 2 and 3 (ten thousands, then the rest).
@@ -773,6 +985,25 @@ std::optional<std::int16_t> Execution::makeChild(std::int16_t parent1, std::int1
         world().setNeighborSurname(*id, surname);
     }
     return id;
+}
+
+// Generic Sims Call 0x2D. A missing stack object or object in temp 0 is an error, and the call is
+// otherwise true. Unlike Lua's setSurname it works on any Sim, a character file of its own or not.
+bool Execution::copyLastName() {
+    const SimObject* to = world().find(stackObject());
+    if (to == nullptr) {
+        throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
+    }
+    const SimObject* from = world().find(thread_.temps[0]);
+    if (from == nullptr) {
+        throw Stop{Outcome::Error, "object in temp 0 does not exist", std::to_string(thread_.temps[0])};
+    }
+    const std::int16_t toId = world().neighborIdOf(*to), fromId = world().neighborIdOf(*from);
+    if (toId == 0 || fromId == 0) {
+        throw Stop{Outcome::Unsupported, "Copy Last Name for an object that isn't a Sim not implemented", ""};
+    }
+    world().renameSurname(toId, neighborSurname(fromId));
+    return true;
 }
 
 std::string Execution::neighborSurname(std::int16_t neighbor) {

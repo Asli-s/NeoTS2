@@ -12,18 +12,174 @@
 
 namespace {
 
-// Generic call 0x3C with temp 0 = 0 gives a Sim its own skin: nothing changes and it is true.
-void setSkinToTheSimsOwnIsTrue() {
+// Generic call 0x3C queues a skin for the scene: with temp 0 = 0 the Sim's own from DNA gene 6, else
+// gene 2, otherwise the stack object's table text. No text or the all-zero GUID is false. A Sim
+// without a character file is true with nothing queued, and an object is false.
+void setSkinQueuesTheSkinForTheScene() {
     MemoryCodeSource code;
     Instruction setSkin = call(0x0001, T, F);
     setSkin.operands[0] = 0x3C;
     code.add(kObjectGroup, 0x1000, bhav({setSkin}));
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    code.addStrings(kObjectGroup, 0x303A, {"", "{6BAF064A-85AD-4E37-8D81-A987E9F8DA46}", "00000000-0000-0000-0000-000000000000"});
+    SmallWorld w;  // Sims 5 and 7 are of type 0x51515151, object 2 a fridge
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {3};
+    hood->neighbors[3].guid = 0x51515151;
+    hood->neighbors[3].genes[ts2::sim::kSkinAllelesGene] = {"00000004-0000-0000-0000-000000000000", "00000001-0000-0000-0000-000000000000"};
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    auto& sim = *w.world.find(5);
+    auto& temps = sim.thread.temps;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.skinChanges.empty());  // no character file
+    w.world.setHasCharacterFile([](std::int16_t) { return true; });
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    hood->neighbors[3].genes[ts2::sim::kSkinGene] = {"00000002-0000-0000-0000-000000000000", ""};
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    sim.thread.stackObjectId = 2;
+    temps[0] = 0x303A;
+    temps[1] = 1;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    temps[1] = 2;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False);
+    temps[1] = 0;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False);
+    CHECK((sim.skinChanges == std::vector<std::string>{"00000004-0000-0000-0000-000000000000", "00000002-0000-0000-0000-000000000000",
+                                                       "6baf064a-85ad-4e37-8d81-a987e9f8da46"}));
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::False);
+}
+
+// Generic call 0x4E queues a special outfit look for the scene to put on a Sim or take off: the
+// collection's instance from temps 1 and 0, on when temp 2 isn't 0. An object that isn't a Sim is an error.
+void specialOutfitLookIsQueuedForTheScene() {
+    MemoryCodeSource code;
+    Instruction toggle = call(0x0001, T, F);
+    toggle.operands[0] = 0x4E;
+    code.add(kObjectGroup, 0x1000, bhav({toggle}));
     SmallWorld w;
     Vm vm(code, {}, &w.world);
-    CHECK(vm.run(*w.world.find(5), 0x1000).outcome == Outcome::True);
+    auto& sim = *w.world.find(5);
+    sim.thread.temps[0] = static_cast<std::int16_t>(0x96BA);
+    sim.thread.temps[1] = static_cast<std::int16_t>(0xD242);
+    sim.thread.temps[2] = 1;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    sim.thread.temps[2] = 0;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    CHECK(sim.lookToggles.size() == 2 && sim.lookToggles[0].collection == 0xD24296BA && sim.lookToggles[0].on && !sim.lookToggles[1].on);
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
+    CHECK(w.controller->lookToggles.empty());
+}
+
+// Generic call 0x48 only floats a transaction's money over an object for the interface: true, for a
+// missing object too.
+void transactionMoneyFloatIsTrue() {
+    MemoryCodeSource code;
+    Instruction floatMoney = call(0x0001, T, F);
+    floatMoney.operands[0] = 0x48;
+    code.add(kObjectGroup, 0x1000, bhav({floatMoney}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto& temps = w.controller->thread.temps;
+    temps[1] = 250;
+    temps[2] = 2;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    temps[2] = 99;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+}
+
+// Generic call 0x43 is true only while the Sim of the neighbor in temp 0 walks a route, which then
+// keeps the caller and temps 1-3 for its pause. An unknown neighbor is an error, and so is one whose
+// Sim isn't on the lot.
+void pauseAlongRouteAsksAWalkingSim() {
+    MemoryCodeSource code;
+    Instruction pause = call(0x0001, T, F);
+    pause.operands[0] = 0x43;
+    code.add(kObjectGroup, 0x1000, bhav({pause}));
+    SmallWorld w;  // Sims 5 and 7 are of type 0x51515151
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {3, 4};
+    hood->neighbors[3].guid = 0x51515151;
+    hood->neighbors[4].guid = 0x52;
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    auto& temps = w.controller->thread.temps;
+    temps[0] = 3;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::False);
-    w.world.find(5)->thread.temps[0] = 7;
-    CHECK(vm.run(*w.world.find(5), 0x1000).outcome == Outcome::Unsupported);
+    auto& walker = *w.world.find(5);
+    walker.thread.frames.push_back({});
+    walker.thread.frames.back().group = kObjectGroup;
+    walker.thread.frames.back().instance = 0x1001;
+    walker.thread.frames.back().pc = 2;
+    walker.walking.emplace();
+    walker.walking->group = kObjectGroup;
+    walker.walking->tree = 0x1001;
+    walker.walking->pc = 2;
+    temps[1] = 11;
+    temps[3] = 13;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    CHECK(walker.walking->pause && walker.walking->pause->caller == w.controller->id && walker.walking->pause->words[0] == 11 &&
+          walker.walking->pause->words[2] == 13);
+    temps[0] = 4;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
+    temps[0] = 9;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
+}
+
+// Generic call 0x51 (dug-up cosmetics) is always false, as the game's is.
+void giveCosmeticsIsFalse() {
+    MemoryCodeSource code;
+    Instruction give = call(0x0001, T, F);
+    give.operands[0] = 0x51;
+    code.add(kObjectGroup, 0x1000, bhav({give}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto& sim = *w.world.find(5);
+    sim.thread.temps[0] = 5;
+    sim.thread.temps[1] = 3;
+    sim.thread.temps[2] = -1;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False);
+}
+
+// Generic call 0x2E queues the hair named by entry temp 1 of string table temp 0, found in the stack
+// object's group, its semi-global group, then (temp 3 set or no stack object) the global group.
+// Generic call 0x2F queues taking it off. An object that isn't a Sim is an error once text is found.
+void hairOverrideIsQueuedForTheScene() {
+    MemoryCodeSource code;
+    Instruction set = call(0x0001, T, F);
+    set.operands[0] = 0x2E;
+    Instruction clear = call(0x0001, T, F);
+    clear.operands[0] = 0x2F;
+    code.add(kObjectGroup, 0x1000, bhav({set}));
+    code.add(kObjectGroup, 0x1001, bhav({clear}));
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    code.addStrings(kObjectGroup, 0x3039, {"own 0", "own 1"});
+    code.addStrings(kSemiGroup, 0x3039, {"", "", "", "", "", "semi 5"});
+    code.addStrings(ts2::sim::kGlobalGroup, 0x3039, {"", "", "", "", "", "", "", "global 7"});
+    SmallWorld w;  // object 2 is a fridge, 5 a Sim
+    Vm vm(code, {}, &w.world);
+    auto& sim = *w.world.find(5);
+    auto& temps = sim.thread.temps;
+    const auto run = [&](std::int16_t stack, std::int16_t entry, std::int16_t global, std::uint16_t tree = 0x1000) {
+        sim.thread.stackObjectId = stack;
+        temps[0] = 0x3039;
+        temps[1] = entry;
+        temps[3] = global;
+        return vm.run(sim, tree).outcome;
+    };
+    CHECK(run(2, 1, 0) == Outcome::True);
+    CHECK(run(2, 5, 0) == Outcome::True);
+    CHECK(run(2, 7, 0) == Outcome::False);
+    CHECK(run(2, 7, 1) == Outcome::True);
+    CHECK(run(99, 7, 0) == Outcome::True);
+    CHECK(run(99, 9, 1) == Outcome::False);
+    CHECK(run(2, 0, 0, 0x1001) == Outcome::True);
+    CHECK((sim.hairOverrides == std::vector<std::optional<std::string>>{"own 1", "semi 5", "global 7", "global 7", std::nullopt}));
+    w.controller->thread.stackObjectId = 2;
+    w.controller->thread.temps[0] = 0x3039;
+    w.controller->thread.temps[1] = 0;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
+    CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::Error);
+    CHECK(w.controller->hairOverrides.empty());
 }
 
 // Generic call 0x30 maps the neighbor id in temp 0 through the lot's remap table into temp 1, -1
@@ -197,6 +353,86 @@ void recalcWantsAndDebugCarryOn() {
     w.controller->thread.temps[1] = 4;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
     CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::True);
+}
+
+// Generic calls 0x36-0x3A change and read the want slots of the neighbor in temp 0. A slot count is
+// the list's length, a list that grows queues the neighbor for new wants, and 0x39 sets 4, 3 and 1.
+void wantSlotCallsChangeTheLists() {
+    MemoryCodeSource code;
+    for (std::uint8_t c = 0x36; c <= 0x3A; ++c) {
+        Instruction slots = call(0x0001, T, F);
+        slots.operands[0] = c;
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x1000 + c - 0x36), bhav({slots}));
+    }
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {3};
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    auto& temps = w.controller->thread.temps;
+    temps[0] = 3;
+    const auto run = [&](std::uint16_t tree) { return vm.run(*w.controller, tree).outcome; };
+    CHECK(run(0x1004) == Outcome::True && temps[1] == 4 && temps[2] == 3 && temps[3] == 1);
+    CHECK(run(0x1000) == Outcome::True && run(0x1001) == Outcome::True && run(0x1002) == Outcome::True);
+    CHECK(w.world.neighborWants(3).size() == 5 && w.world.neighborFears(3).size() == 4 && w.world.wantSlots(3).holds == 2);
+    CHECK(w.world.wantsState().queue.contains(3) && w.world.wantSlotsChanged(3));
+    temps[0] = 3;
+    CHECK(run(0x1004) == Outcome::True && temps[1] == 5 && temps[2] == 4 && temps[3] == 2);
+    CHECK(run(0x1003) == Outcome::True && w.world.neighborWants(3).size() == 4 && w.world.wantSlots(3).holds == 1);
+    temps[0] = 9;
+    CHECK(run(0x1000) == Outcome::Error);
+}
+
+// Generic call 0x00 asks the app to leave the lot for the neighborhood in temp 0 and is true.
+void exitLotAsksToLeave() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({call(0x0001, T, F)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    w.controller->thread.temps[0] = 7;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    CHECK(w.world.takeExitLot() == std::optional<std::uint16_t>{std::uint16_t{7}} && !w.world.takeExitLot());
+}
+
+// Generic call 0x2D gives the stack object's Sim the surname of the Sim in temp 0, saved later.
+void copyLastNameGivesTheSurname() {
+    MemoryCodeSource code;
+    Instruction copy = call(0x0001, T, F);
+    copy.operands[0] = 0x2D;
+    code.add(kObjectGroup, 0x1000, bhav({copy}));
+    SmallWorld w;  // Sims 5 and 7 are of type 0x51515151
+    const std::int16_t other = w.world.create(kObjectGroup, typed(0x52, ts2::sim::kPersonType)).id;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {3, 4};
+    hood->neighbors[3].guid = 0x51515151;
+    hood->neighbors[4].guid = 0x52;
+    w.world.setNeighborhood(hood);
+    w.world.setNeighborSurname(4, "Goth");
+    Vm vm(code, {}, &w.world);
+    w.controller->thread.stackObjectId = 5;
+    w.controller->thread.temps[0] = other;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    CHECK(w.world.neighborSurname(3) == std::optional<std::string>{"Goth"} && w.world.renamedSurnames().contains(3));
+    w.controller->thread.temps[0] = 99;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
+}
+
+// Generic call 0x23 gives the lot description's type of a placed lot, -1 for a lot not placed.
+void zoningTypeReadsThePlacedLotsType() {
+    MemoryCodeSource code;
+    Instruction zoning = call(0x0001, T, F);
+    zoning.operands[0] = 0x23;
+    code.add(kObjectGroup, 0x1000, bhav({zoning}));
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->lotTypes = {{10, std::uint8_t{0}}, {29, std::uint8_t{2}}};
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    auto& temps = w.controller->thread.temps;
+    temps[0] = 29;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && temps[1] == 2);
+    temps[0] = 11;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && temps[1] == -1);
 }
 
 // Generic call 0x17 ends the family tie between the neighbors in temps 0 and 1: each loses its first
@@ -2254,58 +2490,6 @@ void pieMenuOffersWhatChecksAllow() {
     CHECK(ts2::sim::pieMenu(vm, code, sim, chair).choices.empty());
 }
 
-// A stereo whose table leaves out the custom stations' line offers it all the same once the player has
-// stations, from the trees every stereo's group has; without stations, or with the line already in the
-// table, it adds nothing.
-void pieMenuAddsTheCustomStationLine() {
-    MemoryCodeSource code;
-    auto plain = typed(0x23000001);
-    plain.fields[ts2::objd::field::kInteractionTableId] = 0x80;
-    auto listed = typed(0x23000002);
-    listed.fields[ts2::objd::field::kInteractionTableId] = 0x81;
-    ts2::ttab::InteractionTable table;
-    table.interactions.resize(1);
-    table.interactions[0].action = 0x1000;
-    table.interactions[0].flags = 0x40;
-    code.addInteractionTable(kObjectGroup, 0x80, table);
-    std::vector<std::string> texts(24);
-    texts[0] = "Turn On";
-    texts[23] = "Custom Station Switch To";
-    code.addInteractionStrings(kObjectGroup, 0x80, texts);
-    ts2::ttab::InteractionTable ours = table;
-    ours.interactions.push_back({.action = 0x205A, .test = 0x205B, .flags = 0x40});
-    code.addInteractionTable(kObjectGroup, 0x81, ours);
-    code.addInteractionStrings(kObjectGroup, 0x81, {"Turn On"});
-    // The stereo group's custom stations trees: the check passes, the action has nothing to do.
-    code.add(kSemiGroup, 0x205B, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 1, T, E)}));
-    code.add(kSemiGroup, 0x205A, bhav({}));
-
-    ts2::sim::World world;
-    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
-    auto& stereo = world.create(kObjectGroup, plain);
-    auto& mine = world.create(kObjectGroup, listed);
-    sim.personData[0x3A] = 30;
-    Vm vm(code, {}, &world);
-    const auto menuOf = [&](ts2::sim::SimObject& object) {
-        return ts2::sim::pieMenu(vm, code, sim, object);
-    };
-    // No stations, or none listed: only the table's own line.
-    CHECK(menuOf(stereo).choices.size() == 1);
-    world.setCustomStationNames([] { return std::vector<std::string>{}; });
-    CHECK(menuOf(stereo).choices.size() == 1);
-    world.setCustomStationNames([] { return std::vector<std::string>{"Mine"}; });
-    const auto menu = menuOf(stereo);
-    CHECK(menu.choices.size() == 2);
-    if (menu.choices.size() == 2) {
-        CHECK(menu.choices[1].interaction == 23 && menu.choices[1].name == "Custom Station Switch To");
-        // The choice queues the line's action tree, so picking it in the menu starts a station.
-        const auto queued = ts2::sim::queuedChoice(code, world, stereo, menu.choices[1]);
-        CHECK(queued && queued->action == 0x205A && queued->index == 23);
-    }
-    // The table that has the line keeps just its own.
-    CHECK(menuOf(mine).choices.size() == 2);
-}
-
 // The cheat window's commands as the game's cheat system runs them: names without case, boolProp with
 // true, on, false or off, help listing the commands not hidden, and "Unknown command" for any other.
 void cheatWindowRunsTheGamesCommands() {
@@ -3234,7 +3418,16 @@ void motivesAreClampedAndNeedAPerson() {
 
 std::vector<Test> vmInteractionTests() {
     return {
-        {"set skin to the Sim's own is true", setSkinToTheSimsOwnIsTrue},
+        {"Set Skin queues the skin for the scene", setSkinQueuesTheSkinForTheScene},
+        {"special outfit look is queued for the scene", specialOutfitLookIsQueuedForTheScene},
+        {"want slot calls change the lists", wantSlotCallsChangeTheLists},
+        {"zoning type reads the placed lot's type", zoningTypeReadsThePlacedLotsType},
+        {"exit lot asks to leave", exitLotAsksToLeave},
+        {"copy last name gives the surname", copyLastNameGivesTheSurname},
+        {"hair override is queued for the scene", hairOverrideIsQueuedForTheScene},
+        {"transaction money float is true", transactionMoneyFloatIsTrue},
+        {"Give Cosmetics is false", giveCosmeticsIsFalse},
+        {"Pause Along Route asks a walking Sim", pauseAlongRouteAsksAWalkingSim},
         {"recalc wants and Debug carry on", recalcWantsAndDebugCarryOn},
         {"Remove Family Tie ends the tie both ways", removeFamilyTieEndsTheTieBothWays},
         {"Unlink Character deletes its Sims", unlinkCharacterDeletesItsSims},
@@ -3283,7 +3476,6 @@ std::vector<Test> vmInteractionTests() {
         {"Run Functional Tree puts the object in use", runFunctionalTreePutsTheObjectInUse},
         {"Add/Change the Action String sets text and icon", actionStringSetsTextAndIcon},
         {"pie menu offers what checks allow", pieMenuOffersWhatChecksAllow},
-{"pie menu adds the custom station line", pieMenuAddsTheCustomStationLine},
         {"cheat window runs the game's commands", cheatWindowRunsTheGamesCommands},
         {"lot cheats set every Sim's motives and fields, and the hour", lotCheatsSetEverySim},
         {"debug lines start from Shift-clicked objects", debugLinesStartFromShiftClickedObjects},

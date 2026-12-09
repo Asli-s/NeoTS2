@@ -169,17 +169,11 @@ OutsideGrid::OutsideGrid(const content::Lot& lot, const RoomMap& regions) {
         diag::warnOnce("outside grid: tiles past 256 and levels past 16 are left out");
     }
     bytes_.assign(static_cast<std::size_t>(width_) * height_ * levels_, 0);
-    pools_.assign(bytes_.size(), 0);
     for (std::int32_t level = 0; level < levels_; ++level) {
         for (std::int32_t x = 0; x < width_; ++x) {
             for (std::int32_t y = 0; y < height_; ++y) {
                 const std::size_t at = (static_cast<std::size_t>(level) * width_ + x) * height_ + y;
                 auto& byte = bytes_[at];
-                for (std::size_t q = 0; q < kQuarters.size(); ++q) {
-                    if (b.poolBelow(level + 1, x, y, q)) {
-                        pools_[at] = static_cast<std::uint8_t>(pools_[at] | 1u << q);
-                    }
-                }
                 for (std::size_t q = 0; q < kQuarters.size(); ++q) {
                     const float px = static_cast<float>(x) + 0.5f + kQuarters[q].dx;
                     const float py = static_cast<float>(y) + 0.5f + kQuarters[q].dy;
@@ -208,12 +202,6 @@ std::uint8_t OutsideGrid::tile(std::int32_t level, std::int32_t x, std::int32_t 
     return bytes_[(static_cast<std::size_t>(level) * width_ + x) * height_ + y];
 }
 
-bool OutsideGrid::pool(std::int32_t level, std::int32_t x, std::int32_t y, int quarter) const {
-    if (level < 0 || x < 0 || y < 0 || level >= levels_ || x >= width_ || y >= height_ || quarter < 0 || quarter > 3) {
-        return false;
-    }
-    return (pools_[(static_cast<std::size_t>(level) * width_ + x) * height_ + y] >> quarter & 1u) != 0;
-}
 
 std::optional<bool> OutsideGrid::open(std::int32_t level, float x, float y) const {
     if (!(x >= 0 && y >= 0 && x < static_cast<float>(width_) && y < static_cast<float>(height_)) || level < 0 || level >= levels_) {

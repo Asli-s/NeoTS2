@@ -3592,6 +3592,36 @@ void semiGlobalMessageBoxTakesTheOwnersTexts() {
     CHECK((asked->buttons == std::vector<std::string>{"Work late", "Go home", "Ignore"}));
 }
 
+// The phone's "Hey $NeighborLocal:1, is $NeighborLocal:0 available to talk?" box (byte 7 0x04)
+// shows the portrait of the neighbor whose neighbor id the stack object id holds, the caller. With
+// byte 7 0x02 it shows no picture, and an id no neighbor has shows none either.
+void messageBoxShowsTheStackNeighborsPortrait() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x01, 0x04)}));
+    code.add(kObjectGroup, 0x1001, bhav({dialog(0x01, 0x02)}));
+    code.addStrings(kObjectGroup, 0x12D, {"Hello?"});
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[9].guid = 0x51515151;
+    w.world.setNeighborhood(hood);
+    w.world.setAsksMessages(true);
+    Vm vm(code, {}, &w.world);
+    // The picture asked for, -1 for no box. Each box is answered so the next can show.
+    auto picture = [&](std::uint16_t tree, std::int16_t stack) {
+        w.controller->thread = {};
+        w.controller->thread.stackObjectId = stack;
+        CHECK(vm.run(*w.controller, tree).outcome == Outcome::Sleeping);
+        const auto* box = w.world.messageAsked();
+        const int neighbor = box != nullptr && box->pictureType == 0 ? box->pictureNeighbor : -1;
+        w.world.answerMessage(0);
+        CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+        return neighbor;
+    };
+    CHECK(picture(0x1000, 9) == 9);
+    CHECK(picture(0x1001, 9) == 0);
+    CHECK(picture(0x1000, 99) == 0);
+}
+
 // New objects lead themselves (object data 0x13), as every saved single-tile object does, so code
 // that takes "stack obj's lead tile object ID" as the stack object (CT - Intersect IDs) keeps it.
 void newObjectsLeadThemselves() {
@@ -3776,6 +3806,23 @@ void graphicWritesChangeTheModel() {
     // nullModel is a model that draws nothing.
     CHECK(vm.run(food, 0x1003).outcome == Outcome::True && food.model == "nullModel");
     CHECK(ts2::sim::createdModelName(food, names).empty());
+}
+
+// A diary is made with its definition's model (OBJD 0x48, row 3 "Book"). The Init all books share
+// sets its graphic to 1, an empty row of its model names, which keeps that model.
+void emptyGraphicRowKeepsTheMadeModel() {
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x85, {"", "", "", "Book"});
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kMyData, 0, op::kAssign, owner::kLiteral, 1, T, E)}));
+    auto definition = typed(kFridgeGuid);
+    definition.fields[ts2::objd::field::kDefaultModel] = 3;
+    ts2::sim::World world;
+    auto& diary = world.create(kObjectGroup, definition);
+    Vm vm(code, {}, &world);
+    const auto names = [&](std::size_t row) { return code.string(kObjectGroup, 0x85, row); };
+    CHECK(ts2::sim::createdModelName(diary, names) == "Book");
+    CHECK(vm.run(diary, 0x1000).outcome == Outcome::True && diary.data[0] == 1 && diary.model.empty());
+    CHECK(ts2::sim::createdModelName(diary, names) == "Book");
 }
 
 // A loaded object keeps the attributes its record saved, as many as it saved. One whose type changed
@@ -4259,6 +4306,7 @@ std::vector<Test> vmObjectTests() {
         {"change appearance waits for the answer", changeAppearanceWaitsForTheAnswer},
         {"message box waits for a button", messageBoxWaitsForAButton},
         {"semi-global message box takes the owner's texts", semiGlobalMessageBoxTakesTheOwnersTexts},
+        {"message box shows the stack neighbor's portrait", messageBoxShowsTheStackNeighborsPortrait},
         {"baby genes follow the game's rules", babyGenesFollowTheGameRules},
         {"baby personality follows the game's rules", babyPersonalityFollowsTheGameRules},
         {"made Sims take their sign's personality", madeSimsTakeTheirSignsPersonality},
@@ -4273,6 +4321,7 @@ std::vector<Test> vmObjectTests() {
         {"Removed objects keep their data until purge", removedObjectsKeepTheirDataUntilPurge},
         {"Hidden Flags hide the model", hiddenFlagsHideTheModel},
         {"graphic writes change the model", graphicWritesChangeTheModel},
+        {"an empty graphic row keeps the made model", emptyGraphicRowKeepsTheMadeModel},
         {"loaded Placeholders and TemplatePersons are kept until unload", loadedPlaceholdersAreKeptUntilUnload},
         {"loaded objects keep their saved attributes", loadedObjectsKeepTheirSavedAttributes},
         {"a saved Idle for Input runs again after its interaction", savedIdleForInputRunsAgainAfterItsInteraction},

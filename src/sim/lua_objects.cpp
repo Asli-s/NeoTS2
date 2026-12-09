@@ -196,6 +196,7 @@ int setObjectDefinitionField(lua_State* L) {
             return false;
         });
         c.world->noteDefinitionFieldChange({guid, static_cast<std::size_t>(field), value});
+        c.world->definitionWritten();
     }
     return 0;
 }

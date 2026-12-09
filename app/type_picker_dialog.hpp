@@ -12,19 +12,21 @@
 namespace app {
 
 // The game's object type picker (Dialog type 0x34, UI script 0x8C159243, "Call Sim Options" after a
-// call's Sim is picked): a title, a caption beside an icon, and a list of object types by catalog
-// name, sorted A-Z with the first picked, then OK and Cancel.
+// call's Sim is picked, and the Service and Delivery Phonebooks): a title, a caption beside an icon,
+// and a list of object types by catalog name, sorted A-Z with the first picked, then OK and Cancel.
+// The caption's %s and the icon follow the picked type.
 class TypePickerDialog {
 public:
     struct Option {
         std::uint32_t guid = 0;
         std::string name;  // its catalog name
+        std::optional<ts2::tga::Pixels> icon;  // the type's picture 1, shown beside the caption while picked
     };
 
-    // Shows the dialog over everything, in the middle of a `width` x `height` screen. `icon` replaces
-    // the script's picture beside the caption when given. False when the script is missing.
+    // Shows the dialog over everything, in the middle of a `width` x `height` screen. `caption` holds
+    // %s for the picked type's name. False when the script is missing.
     bool open(ts2::ui::Screen& screen, int width, int height, const std::string& title, const std::string& caption,
-              std::vector<Option> options, const ts2::tga::Pixels* icon);
+              std::vector<Option> options);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
     // A released button or a click on a row. True when the dialog is answered: then `answer` is the
@@ -42,6 +44,7 @@ private:
     std::vector<int> rows_;        // one per option
     ListBoxRows list_;
     std::size_t picked_ = 0;
+    std::string caption_;
 };
 
 } // namespace app

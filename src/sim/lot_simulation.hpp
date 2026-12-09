@@ -41,6 +41,9 @@ namespace ts2::sim {
 // bundles. Definitions only in older snapshots, and the neighborhood's characters, are not among
 // them. Downloads are counted in. Whether the game counts them is not known yet.
 std::function<bool(std::size_t)> definitionPackages(const content::ResourceIndex& index, const std::filesystem::path& install);
+// Each package's rank in the game's list of definitions, lowest first: catalog bundles, the objects
+// package, the stuff packs' objects, then any other package.
+std::function<int(std::size_t)> definitionRanks(const content::ResourceIndex& index);
 // The packages whose object definitions are object types: those of the list of definitions and the
 // neighborhood's characters. A type only older snapshots define is unknown to the game, so a lot's
 // object of that type loads as a missing type (the old phone services and phone work objects).

@@ -295,8 +295,10 @@ private:
     // layers still shows, 255 where nothing covers them.
     int layeredImage(const std::vector<ImageLayer>& layers, std::size_t skinLayers = 0);
     // The same made as the game makes it, a DXT1 picture (see BlockComposite). Empty when the game
-    // wouldn't start one from the bottom layer, which is then drawn in 8-bit colour.
-    std::optional<Image> blockComposite(const std::vector<ImageLayer>& layers, std::uint32_t width, std::uint32_t height);
+    // wouldn't start one from the bottom layer, which is then drawn in 8-bit colour. `sources` holds
+    // the layers' textures and then their masks, `maskOf` each layer's mask there (-1 for none).
+    std::optional<Image> blockComposite(const std::vector<ImageLayer>& layers, const CompositeSources& sources,
+                                        const std::vector<int>& maskOf);
     // A wall covering's material with `maskTexture` as its wall mask (see maskedMaterial). -1 when
     // either is missing.
     int cutMaterial(const std::string& name, const std::string& covering, const std::string& maskTexture, bool mirrored);

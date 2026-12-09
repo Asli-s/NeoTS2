@@ -30,6 +30,9 @@ struct StringTable {
 // The language the game's text is shown in, as a string table numbers it (1 is US English, 5 is
 // Italian). The game picks it once at start. A change later reaches only text read after it.
 std::uint8_t textLanguage();
+
+// Where the game sorts a language among the others in a string table, lowest first.
+int languageOrder(std::uint8_t language);
 // Language 0 or 255 means US English, as in the game.
 void setTextLanguage(std::uint8_t language);
 

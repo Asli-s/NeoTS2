@@ -7,13 +7,17 @@
 #include "scene/sim_builder.hpp"
 #include "sim/world.hpp"
 
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -31,6 +35,9 @@ float clipMs(const ts2::sim::PlayingAnimation& playing, double length, double no
 class ObjectMaterials {
 public:
     explicit ObjectMaterials(ts2::scene::Assets& assets) : assets_(assets), builder_(assets), simRigs_(assets) {}
+    ObjectMaterials(const ObjectMaterials&) = delete;
+    ObjectMaterials& operator=(const ObjectMaterials&) = delete;
+    ~ObjectMaterials();
 
     // The scene mesh of a game model (e.g. "puddle_cres"), added with its materials on first use.
     // -1 when it has nothing to draw.
@@ -48,6 +55,33 @@ public:
     // (instances drawing nothing, left by removed Sims).
     ts2::scene::Actor sim(const ts2::scene::SimLook& look, const std::string& name, const ts2::scene::Transform& at, int level,
                           const std::string& animation, ts2::scene::Scene& scene, std::vector<std::size_t>& reuse);
+    // A Sim's new outfit to make on the worker: `look` is made there and the Sim built in it at `at`
+    // on `level`. `id` tells it from the Sim's other outfits asked for. `characterFile` holds its head
+    // and face, so it stays in use until the Sim is built.
+    struct OutfitJob {
+        std::int16_t sim = 0;
+        std::uint64_t id = 0;
+        std::filesystem::path characterFile;
+        std::function<ts2::scene::SimLook()> look;
+        std::string name;
+        ts2::scene::Transform at;
+        int level = 0;
+    };
+    // An outfit made and the Sim in it. No parts when the look has none or failed, with `error`
+    // saying why.
+    struct DressedSim {
+        std::int16_t sim = 0;
+        std::uint64_t id = 0;
+        ts2::scene::SimLook look;
+        ts2::scene::Actor actor;
+        std::string error;
+    };
+    // Makes outfits on a worker thread in the order asked. `look` may read Assets, which threads
+    // share, and must hold copies of all else it uses.
+    void dressLater(OutfitJob job);
+    // An outfit the worker has made, moved into the scene as sim() moves its parts. Empty while none
+    // is ready.
+    std::optional<DressedSim> takeDressed(ts2::scene::Scene& scene, std::vector<std::size_t>& reuse);
     // The rig of an object's model, at rest as the lot saved its joints. Empty when the model has none.
     std::shared_ptr<const ts2::scene::Rig> objectRig(const std::string& model, const std::vector<ts2::cobject::SavedJoint>& saved);
     // A model's morphs as its scene record lists their weights (see SceneBuilder::savedMorphNames),
@@ -105,6 +139,19 @@ private:
     // game has no such material.
     int material(const std::string& name, ts2::scene::Scene& scene);
     int stationMaterial(const std::string& name, ts2::scene::Scene& scene);
+    // A builder whose contents move into the scene, with maps from its indexes to the scene's.
+    struct Transfer {
+        ts2::scene::SceneBuilder* builder;
+        std::map<int, int>* images;
+        std::map<int, int>* envCubes;
+        std::map<int, int>* materials;
+        std::map<int, int>* meshes;
+    };
+    Transfer mainTransfer() { return {&builder_, &images_, &envCubes_, &builderMaterials_, &simMeshes_}; }
+    int image(Transfer& into, int builderImage, ts2::scene::Scene& scene);
+    int envCube(Transfer& into, int builderCube, ts2::scene::Scene& scene);
+    int builderMaterial(Transfer& into, int index, ts2::scene::Scene& scene);
+    void moveSim(Transfer& into, std::size_t first, ts2::scene::Actor& actor, ts2::scene::Scene& scene, std::vector<std::size_t>& reuse);
     int image(int builderImage, ts2::scene::Scene& scene);
     int envCube(int builderCube, ts2::scene::Scene& scene);
     // The scene's copy of one of the builder's materials.
@@ -125,6 +172,29 @@ private:
     std::map<std::string, int> skinnedModels_;       // lower-case name and materials -> scene mesh
     std::vector<std::pair<std::size_t, std::vector<int>>> changed_;
     std::function<bool(const std::string&)> isStation_;
+    // The outfit worker: its own builder and rigs, so the game's thread never waits on it.
+    struct Dressed {
+        std::int16_t sim = 0;
+        std::uint64_t id = 0;
+        std::size_t first = 0;  // its first instance in the worker's builder
+        ts2::scene::SimLook look;
+        ts2::scene::Actor actor;
+        std::string error;
+    };
+    struct Dresser {
+        explicit Dresser(ts2::scene::Assets& assets) : builder(assets), rigs(assets) {}
+        ts2::scene::SceneBuilder builder;
+        ts2::scene::RigLibrary rigs;
+        std::map<int, int> images, envCubes, materials, meshes;
+        std::mutex mutex;
+        std::condition_variable wake;
+        std::vector<OutfitJob> jobs;
+        std::optional<Dressed> done;
+        bool stop = false;
+        std::thread thread;
+    };
+    std::unique_ptr<Dresser> dresser_;
+    void dressJobs();
     std::map<std::string, int> stationImages_;  // lower-case station name -> scene image
 };
 

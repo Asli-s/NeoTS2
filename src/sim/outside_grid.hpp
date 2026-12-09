@@ -23,8 +23,6 @@ public:
     [[nodiscard]] std::optional<bool> open(std::int32_t level, float x, float y) const;
     // The tile's byte, 0 off the grid.
     std::uint8_t tile(std::int32_t level, std::int32_t x, std::int32_t y) const;
-    // Whether quarter `quarter` of the tile on `level` is pool water (its region kind 3 or 5).
-    bool pool(std::int32_t level, std::int32_t x, std::int32_t y, int quarter) const;
     std::int32_t width() const { return width_; }
     std::int32_t height() const { return height_; }
     std::int32_t levels() const { return levels_; }
@@ -32,7 +30,6 @@ public:
 private:
     std::int32_t width_ = 0, height_ = 0, levels_ = 0;
     std::vector<std::uint8_t> bytes_;
-    std::vector<std::uint8_t> pools_;  // per tile, a bit per quarter
 };
 
 } // namespace ts2::sim

@@ -34,6 +34,26 @@ struct StoredLevel {
     std::vector<std::uint8_t> bytes;
 };
 
+// A composite layer's texture level, as compositeLayerLevel picks it. No bytes when the texture or a
+// level for the composite's size is missing.
+struct LayerSource {
+    std::string name;
+    std::uint32_t width = 0, height = 0, format = 0;  // the level's
+    std::vector<std::uint8_t> bytes;
+};
+
+struct CompositeSources {
+    std::uint32_t width = 0, height = 0;  // the composite's, 0 x 0 when no sized layer is found
+    std::vector<LayerSource> layers;      // one for each name, in order
+};
+
+// A layer at the composite's size, as Assets::texture(name, width, height) makes it and
+// Assets::layerAsStored keeps it. These read no files, so any thread can call them. Problems with
+// the layer's data go into `warnings`.
+[[nodiscard]] std::optional<Image> layerImage(const LayerSource& source, std::uint32_t width, std::uint32_t height,
+                                              std::vector<std::string>& warnings);
+[[nodiscard]] std::optional<StoredLevel> layerStored(const LayerSource& source, std::uint32_t width, std::uint32_t height);
+
 // The mip level (of `levels`, each one's width and height, 0 the largest) the game takes a composite
 // layer of size `wanted` from: the one whose area is nearest, the first of equals. When it isn't
 // that size it is shrunk to it, which needs both its sides to reach the wanted ones by halving
@@ -58,6 +78,30 @@ struct FilterTap {
 // the formats texfloat reads go through texfloat::readImage and texfloat::writeImage instead. How
 // the game reads and stores the others (bump heights, 16-bit) is not known yet.
 [[nodiscard]] Image triangleShrink(const Image& image, std::uint32_t width, std::uint32_t height);
+
+// Problems met reading the game's files. Any thread may add one, but only single-threaded tools
+// should read them back.
+class Warnings {
+public:
+    void push_back(std::string warning) {
+        const std::lock_guard lock(mutex_);
+        list_.push_back(std::move(warning));
+    }
+    void clear() {
+        const std::lock_guard lock(mutex_);
+        list_.clear();
+    }
+    bool empty() const {
+        const std::lock_guard lock(mutex_);
+        return list_.empty();
+    }
+    std::vector<std::string>::const_iterator begin() const { return list_.begin(); }
+    std::vector<std::string>::const_iterator end() const { return list_.end(); }
+
+private:
+    mutable std::mutex mutex_;
+    std::vector<std::string> list_;
+};
 
 // The game's 3D and build-catalog assets of an installation, all products loaded in order:
 // models, materials and textures (Sims3D), object definitions (for slots), the build catalog
@@ -95,13 +139,14 @@ public:
         CharacterInUse(const CharacterInUse&) = delete;
         CharacterInUse& operator=(const CharacterInUse&) = delete;
         ~CharacterInUse() {
-            assets_.localGroup_ = localGroup_;
-            assets_.characterGroup_ = characterGroup_;
+            auto& in = assets_.character();
+            in.localGroup = localGroup_;
+            in.characterGroup = characterGroup_;
         }
 
     private:
         explicit CharacterInUse(Assets& assets)
-            : assets_(assets), localGroup_(assets.localGroup_), characterGroup_(assets.characterGroup_) {}
+            : assets_(assets), localGroup_(assets.character().localGroup), characterGroup_(assets.character().characterGroup) {}
 
         Assets& assets_;
         std::optional<std::uint32_t> localGroup_, characterGroup_;
@@ -141,6 +186,9 @@ public:
     // The same layer kept in the texture's own format (a shrunk one stored again in it, as the game
     // does). Empty also for a larger level of a format texfloat doesn't read.
     [[nodiscard]] std::optional<StoredLevel> layerAsStored(const std::string& name, std::uint32_t width, std::uint32_t height);
+    // A composite's layers, each texture read once. As in the game, its size is the smallest of the
+    // first `sized` names' largest levels, and every layer is read for that size.
+    [[nodiscard]] CompositeSources compositeSources(const std::vector<std::string>& names, std::size_t sized);
     // The normal map the game makes of a bump map (see bumpNormals), with each mip level made from
     // the file's level of that size. A texture of another format is decoded as it is. Empty when it
     // is missing or unreadable.
@@ -150,6 +198,7 @@ public:
     std::vector<Image> textureFaces(const std::string& name);
     // Whether the skies read from now on are the Realistic ones, not in the original game.
     void setRealisticSky(bool on) { realisticSky_ = on; }
+    bool realisticSky() const { return realisticSky_; }
 
     // The game's lighting settings (Lights/Lighting.txt of every product).
     const content::Lighting& lighting() const { return lighting_; }
@@ -222,7 +271,7 @@ public:
     const content::BuildScripts& buildScripts() const { return scripts_; }
 
     // Problems met while loading (missing textures, unreadable files), for tools to report.
-    std::vector<std::string> warnings;
+    Warnings warnings;
 
 private:
     std::atomic<bool> realisticSky_ = false;
@@ -243,8 +292,15 @@ private:
     std::vector<std::filesystem::path> catalogBins_;
     bool skinsRead_ = false;
     void readSkins();
-    std::optional<std::uint32_t> localGroup_;  // the character file in use
-    std::optional<std::uint32_t> characterGroup_;  // the object group in use as a character
+    // The character file and the object group in use as a character. Each thread has its own, so a
+    // Sim can be dressed beside the game's thread.
+    struct Character {
+        std::optional<std::uint32_t> localGroup, characterGroup;
+    };
+    Character& character() const;
+    // Taken by every call that reads the game's files or their caches, so threads may share one
+    // Assets. Recursive, as calls take it again inside each other.
+    mutable std::recursive_mutex mutex_;
     std::set<std::filesystem::path> added_;
     std::vector<std::string> materialNames_;
     // Adds the save folder's Downloads over the install's objects, models and catalog.

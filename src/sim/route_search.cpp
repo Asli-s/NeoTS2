@@ -94,26 +94,30 @@ public:
     Search(std::span<const RouteLevel> levels, std::span<const RoutePortal> portals, float aimX, float aimY,
            std::span<const RouteDoorState> doors, RouteRandom& jitter, RouteRandom& heuristic, const RouteIntersects& intersects)
         : levels_(levels.begin(), levels.end()), portals_(portals.begin(), portals.end()), aimX_(aimX), aimY_(aimY), jitter_(jitter),
-          heuristic_(heuristic), intersects_(intersects) {
-        // The levels' cells, one after another.
+          heuristic_(heuristic), buffers_(buffers()), nodes_(buffers_.nodes), extra_(buffers_.extra), intersects_(intersects),
+          base_(buffers_.base), cellLevel_(buffers_.cellLevel) {
+        // A search reaches only a few of a lot's tens of thousands of cells, so each cell's node is
+        // set up when the search first comes to it (see node), in tables kept between searches.
+        cellLevel_.clear();
         for (std::size_t l = 0; l < levels_.size(); ++l) {
             offsets_.push_back(cells_);
             if (levels_[l].grid == nullptr) {
                 continue;
             }
-            for (const Cell& c : levels_[l].grid->cells()) {
-                const RouteRect r = c.rect();
-                Node n;
-                n.x = (r.x0 + r.x1) / 2;
-                n.y = (r.y0 + r.y1) / 2;
-                n.level = static_cast<int>(l);
-                nodes_.push_back(n);
-                cellLevel_.push_back(static_cast<int>(l));
-            }
-            cells_ += static_cast<int>(levels_[l].grid->cells().size());
+            const std::size_t count = levels_[l].grid->cells().size();
+            cellLevel_.insert(cellLevel_.end(), count, static_cast<int>(l));
+            cells_ += static_cast<int>(count);
         }
-        extra_.resize(static_cast<std::size_t>(cells_));
-        base_.resize(static_cast<std::size_t>(cells_));
+        const auto cells = static_cast<std::size_t>(cells_);
+        nodes_.resize(cells);
+        extra_.resize(std::max(extra_.size(), cells));
+        base_.resize(std::max(base_.size(), cells));
+        buffers_.stamp.resize(std::max(buffers_.stamp.size(), cells), 0);
+        if (++buffers_.generation == 0) {
+            std::fill(buffers_.stamp.begin(), buffers_.stamp.end(), 0);
+            buffers_.generation = 1;
+        }
+        generation_ = buffers_.generation;
         for (const RouteDoorState& d : doors) {
             RouteDoorState& state = doors_[d.owner];
             state = d;
@@ -173,8 +177,24 @@ private:
         return leaf < 0 ? -1 : leaf + offsets_[static_cast<std::size_t>(level)];
     }
     void addPortals();
-    bool startLike(int n) const { return nodes_[static_cast<std::size_t>(n)].kind != Kind::Cell; }
-    Node& node(int n) { return nodes_[static_cast<std::size_t>(n)]; }
+    bool startLike(int n) const { return !isCell(n); }
+    bool reached(int cell) const { return buffers_.stamp[static_cast<std::size_t>(cell)] == generation_; }
+    // A cell's node is set up afresh the first time each search asks for it.
+    Node& node(int n) {
+        const auto at = static_cast<std::size_t>(n);
+        if (isCell(n) && !reached(n)) {
+            const RouteRect r = cellOf(n).rect();
+            Node fresh;
+            fresh.x = (r.x0 + r.x1) / 2;
+            fresh.y = (r.y0 + r.y1) / 2;
+            fresh.level = cellLevel_[at];
+            nodes_[at] = fresh;
+            extra_[at].clear();
+            base_[at].reset();
+            buffers_.stamp[at] = generation_;
+        }
+        return nodes_[at];
+    }
 
     Passage passage(int cell);
     double nodeCost(int n);
@@ -196,21 +216,37 @@ private:
     std::vector<RouteLevel> levels_;
     std::vector<RoutePortal> portals_;
     std::vector<int> offsets_;    // each level's first cell
-    std::vector<int> cellLevel_;  // each cell's level
+    // Per node and cell tables, kept between searches on a thread. A cell's entries count only once
+    // its stamp is the search's generation.
+    struct Buffers {
+        std::vector<Node> nodes;
+        std::vector<std::vector<int>> extra;
+        std::vector<std::optional<RouteGrid::Passage>> base;
+        std::vector<int> cellLevel;
+        std::vector<std::uint32_t> stamp;
+        std::uint32_t generation = 0;
+    };
+    static Buffers& buffers() {
+        thread_local Buffers kept;
+        return kept;
+    }
     std::map<int, std::vector<int>> portalCells_;  // the cells each portal end links with
     float aimX_, aimY_;
     RouteRandom& jitter_;
     RouteRandom& heuristic_;
     int cells_ = 0;
-    std::vector<Node> nodes_;
-    std::vector<std::vector<int>> extra_;  // starts and goals linked to each cell, after its leaf links
+    Buffers& buffers_;
+    std::uint32_t generation_ = 0;
+    std::vector<Node>& nodes_;
+    std::vector<std::vector<int>>& extra_;  // starts and goals linked to each cell, after its leaf links
     // The open nodes as a heap of (f, order, node), lowest first. A node moved or taken out leaves its
     // old entry behind, skipped when it comes up (its order no longer matches).
     std::vector<std::tuple<double, double, int>> open_;
     double front_ = 0, back_ = 0;
     std::map<std::uint32_t, RouteDoorState> doors_;
     const RouteIntersects& intersects_;
-    std::vector<std::optional<RouteGrid::Passage>> base_;  // each cell's type and cost, taken once per search
+    std::vector<std::optional<RouteGrid::Passage>>& base_;  // each cell's type and cost, taken once per search
+    std::vector<int>& cellLevel_;
     int escape_ = 0;  // while 2 or more: the Sim stands in a blocked cell and may cross cells of up to this type
     bool plainHeuristic_ = false;
 };
@@ -234,6 +270,7 @@ Search::Passage Search::passage(int cell) {
 // takes it once per search, when the cell is first costed: a side made active later only counts in
 // cells costed after that.
 RouteGrid::Passage Search::basePassage(int cell) {
+    node(cell);
     auto& known = base_[static_cast<std::size_t>(cell)];
     if (known) {
         return *known;
@@ -301,8 +338,10 @@ void Search::forEachLink(int n, auto&& f) const {
         for (const int m : levels_[level].links->of[localOf(n)]) {
             f(m + offsets_[level]);
         }
-        for (const int m : extra_[static_cast<std::size_t>(n)]) {
-            f(m);
+        if (reached(n)) {
+            for (const int m : extra_[static_cast<std::size_t>(n)]) {
+                f(m);
+            }
         }
         return;
     }
@@ -331,6 +370,7 @@ bool Search::linked(int a, int b) const {
 
 void Search::attach(int n, int cell) {
     node(n).cell = cell;
+    node(cell);
     extra_[static_cast<std::size_t>(cell)].push_back(n);
 }
 
@@ -893,6 +933,7 @@ void Search::addPortals() {
                 const int cell = leafAt(p.level[side], p.x[side] + dx, p.y[side] + dy);
                 if (cell >= 0 && std::find(cells.begin(), cells.end(), cell) == cells.end()) {
                     cells.push_back(cell);
+                    node(cell);
                     extra_[static_cast<std::size_t>(cell)].push_back(n);
                 }
             }

@@ -328,10 +328,14 @@ int saveWants(dbpf::PackageImage& hood, const World& world, const std::set<std::
         const swaf::Slots slots = world.wantSlots(id);
         const swaf::Want* lifetime = world.lifetimeWant(id);
         record.extra = loaded ? loaded->extra : older && lifetime != nullptr ? std::optional(*lifetime) : std::nullopt;
-        record.maxWants = loaded ? loaded->maxWants : slots.wants;
-        record.maxFears = loaded ? loaded->maxFears : slots.fears;
+        // Slots a script set this run are written as they are now. Others keep the record's own.
+        const bool keep = loaded && !world.wantSlotsChanged(id);
+        record.maxWants = keep ? loaded->maxWants : slots.wants;
+        record.maxFears = keep ? loaded->maxFears : slots.fears;
         // The game keeps the number of extra holds here, one fewer than the holds.
-        record.lastValue = loaded ? loaded->lastValue : older ? static_cast<std::int16_t>(slots.holds - 1) : 0;
+        record.lastValue = keep                        ? loaded->lastValue
+                           : older || world.wantSlotsChanged(id) ? static_cast<std::int16_t>(slots.holds - 1)
+                                                                 : 0;
         record.wants = filledPlaces(world.wantsNow(id, false));
         record.fears = filledPlaces(world.wantsNow(id, true));
         record.historyValue = history.time;

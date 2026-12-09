@@ -89,4 +89,9 @@ const AgeData* pickOutfit(const std::vector<AgeData>& outfits, std::uint32_t age
 // isn't put on yet.
 std::vector<std::string> putOn(AgeData& data, const AgeData& outfit);
 
+// Picks the bare skin outfit (category 0x80) anew for the Sim's skin tone, as the game does after a
+// skin change: per part, the catalog's first that matches the Sim's fitness, else the last of fitness
+// 0, else the first. Pets keep theirs.
+void defaultSkinOutfits(AgeData& data, const OutfitCatalog& catalog);
+
 } // namespace ts2::scene

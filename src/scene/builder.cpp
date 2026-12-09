@@ -2,6 +2,7 @@
 
 #include "diag/log.hpp"
 #include "scene/composite_blocks.hpp"
+#include "scene/parallel.hpp"
 #include "scene/sim_subdivide.hpp"
 #include "scene/texture_blend.hpp"
 
@@ -326,14 +327,17 @@ int SceneBuilder::skinnedModel(const std::string& name, const std::vector<sg::Ma
     // Not in the original game: the Smoother Sims option smooths Sims' opaque surfaces, once as the
     // mesh is made, since Sims wearing the same part share it. Hair and see-through parts keep theirs.
     if (smoothSims() && !hair && mesh >= 0) {
+        std::vector<Primitive*> smoothed;
         for (auto& p : scene_.meshes[static_cast<std::size_t>(mesh)].primitives) {
             const Material* m = p.material >= 0 && static_cast<std::size_t>(p.material) < scene_.materials.size()
                                     ? &scene_.materials[static_cast<std::size_t>(p.material)]
                                     : nullptr;
             if (m && m->simLighting && m->alpha == AlphaMode::Opaque) {
-                smoothSubdivide(p);
+                smoothed.push_back(&p);
             }
         }
+        // Each part is smoothed on its own, so all are smoothed in parallel.
+        forEachIndex(smoothed.size(), [&](std::size_t i) { smoothSubdivide(*smoothed[i]); });
     }
     return mesh;
 }
@@ -1165,58 +1169,122 @@ int SceneBuilder::layeredImage(const std::vector<ImageLayer>& layers, std::size_
         return it->second;
     }
     // As the game composites: at the smallest layer's width and height, each layer taken from its
-    // own mip level of that size rather than stretched.
-    std::uint32_t width = 0, height = 0;
+    // own mip level of that size rather than stretched. Each texture is read once, and the layers
+    // are made and blended in parallel with the same result.
+    std::vector<std::string> names;
     for (const auto& l : layers) {
-        if (const auto size = assets_.textureSize(l.texture)) {
-            width = width == 0 ? size->first : std::min(width, size->first);
-            height = height == 0 ? size->second : std::min(height, size->second);
+        names.push_back(l.texture);
+    }
+    std::vector<int> maskOf(layers.size(), -1);
+    for (std::size_t n = 0; n < layers.size(); ++n) {
+        if (!layers[n].mask.empty()) {
+            maskOf[n] = static_cast<int>(names.size());
+            names.push_back(layers[n].mask);
         }
     }
+    const auto sources = assets_.compositeSources(names, layers.size());
+    const std::uint32_t width = sources.width, height = sources.height;
     if (skinLayers == 0 && !skinInComposites()) {
-        if (auto blocks = blockComposite(layers, width, height)) {
+        if (auto blocks = blockComposite(layers, sources, maskOf)) {
             return images_[key] = addImage(std::move(*blocks));
         }
     }
-    std::optional<Image> out;
-    for (std::size_t n = 0; n < layers.size(); ++n) {
-        const auto& l = layers[n];
-        const bool skin = n < skinLayers;
-        const auto layer = width > 0 && height > 0 ? assets_.texture(l.texture, width, height) : std::nullopt;
-        if (!layer) {
-            continue;
+    std::vector<std::optional<Image>> made(names.size());
+    if (width > 0 && height > 0) {
+        std::vector<std::vector<std::string>> warned(names.size());
+        const auto keepWarnings = [&] {
+            for (auto& w : warned) {
+                for (auto& warning : w) {
+                    assets_.warnings.push_back(std::move(warning));
+                }
+            }
+        };
+        // A mask is made only for a layer drawn over another.
+        const auto make = [&](std::size_t i) { made[i] = layerImage(sources.layers[i], width, height, warned[i]); };
+        try {
+            forEachIndex(layers.size(), make);
+            std::vector<std::size_t> masks;
+            bool under = false;
+            for (std::size_t n = 0; n < layers.size(); ++n) {
+                if (made[n] && maskOf[n] >= 0 && under) {
+                    masks.push_back(static_cast<std::size_t>(maskOf[n]));
+                }
+                under = under || made[n];
+            }
+            forEachIndex(masks.size(), [&](std::size_t m) { make(masks[m]); });
+        } catch (...) {
+            keepWarnings();
+            throw;
         }
-        if (!out) {
-            out = *layer;
-            const std::uint8_t shows = skinLayers == 0 || skin ? 255 : 0;
+        keepWarnings();
+    }
+    std::optional<Image> out;
+    std::size_t next = layers.size();
+    for (std::size_t n = 0; n < layers.size(); ++n) {
+        if (made[n]) {
+            out = std::move(*made[n]);
+            const std::uint8_t shows = skinLayers == 0 || n < skinLayers ? 255 : 0;
             for (std::size_t i = 3; i < out->rgba.size(); i += 4) {
                 out->rgba[i] = shows;
             }
-            continue;
-        }
-        if (l.mask.empty()) {
-            textureblend::drawOver(*out, *layer);
-            if (skinLayers > 0 && !skin) {
-                textureblend::coverAlpha(*out, *layer, nullptr, 255);
-            }
-        } else if (const auto mask = assets_.texture(l.mask, width, height)) {
-            textureblend::drawThroughMask(*out, *layer, *mask, l.amount);
-            if (skinLayers > 0 && !skin) {
-                textureblend::coverAlpha(*out, *layer, &*mask, l.amount);
-            }
+            next = n + 1;
+            break;
         }
     }
-    return images_[key] = out ? addImage(std::move(*out)) : -1;
+    if (!out) {
+        return images_[key] = -1;
+    }
+    // Pixels blend independently, so bands are blended in parallel.
+    constexpr std::size_t kBandPixels = 1 << 16;
+    const std::size_t pixels = out->rgba.size() / 4;
+    forEachIndex((pixels + kBandPixels - 1) / kBandPixels, [&](std::size_t band) {
+        const textureblend::PixelRange range{band * kBandPixels, std::min(pixels, (band + 1) * kBandPixels)};
+        for (std::size_t n = next; n < layers.size(); ++n) {
+            if (!made[n]) {
+                continue;
+            }
+            const auto& layer = *made[n];
+            const bool cover = skinLayers > 0 && n >= skinLayers;
+            if (maskOf[n] < 0) {
+                textureblend::drawOver(*out, layer, range);
+                if (cover) {
+                    textureblend::coverAlpha(*out, layer, nullptr, 255, range);
+                }
+            } else if (const auto& mask = made[static_cast<std::size_t>(maskOf[n])]) {
+                textureblend::drawThroughMask(*out, layer, *mask, layers[n].amount, range);
+                if (cover) {
+                    textureblend::coverAlpha(*out, layer, &*mask, layers[n].amount, range);
+                }
+            }
+        }
+    });
+    return images_[key] = addImage(std::move(*out));
 }
 
-std::optional<Image> SceneBuilder::blockComposite(const std::vector<ImageLayer>& layers, std::uint32_t width, std::uint32_t height) {
+std::optional<Image> SceneBuilder::blockComposite(const std::vector<ImageLayer>& layers, const CompositeSources& sources,
+                                                  const std::vector<int>& maskOf) {
+    const std::uint32_t width = sources.width, height = sources.height;
     if (width == 0 || height == 0) {
         return std::nullopt;
     }
+    // A layer's mask is made only when the layer is drawn over another and the mask differs from its
+    // texture.
+    std::vector<std::optional<StoredLevel>> stored(sources.layers.size());
+    forEachIndex(layers.size(), [&](std::size_t n) { stored[n] = layerStored(sources.layers[n], width, height); });
+    std::vector<std::size_t> masks;
+    bool under = false;
+    for (std::size_t n = 0; n < layers.size(); ++n) {
+        if (stored[n] && under && maskOf[n] >= 0 && lower(layers[n].mask) != lower(layers[n].texture)) {
+            masks.push_back(static_cast<std::size_t>(maskOf[n]));
+        }
+        under = under || stored[n];
+    }
+    forEachIndex(masks.size(), [&](std::size_t m) { stored[masks[m]] = layerStored(sources.layers[masks[m]], width, height); });
     BlockComposite composite;
     bool started = false;
-    for (const auto& l : layers) {
-        const auto layer = assets_.layerAsStored(l.texture, width, height);
+    for (std::size_t n = 0; n < layers.size(); ++n) {
+        const auto& l = layers[n];
+        const auto& layer = stored[n];
         if (!layer) {
             continue;
         }
@@ -1227,7 +1295,7 @@ std::optional<Image> SceneBuilder::blockComposite(const std::vector<ImageLayer>&
             started = true;
         } else if (l.mask.empty() || lower(l.mask) == lower(l.texture)) {
             composite.draw(*layer);
-        } else if (const auto mask = assets_.layerAsStored(l.mask, width, height)) {
+        } else if (const auto& mask = stored[static_cast<std::size_t>(maskOf[n])]) {
             composite.drawThroughMask(*layer, *mask, l.amount);
         }
     }

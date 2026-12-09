@@ -237,14 +237,10 @@ std::optional<std::array<int, 2>> screenPixel(const ts2::render::Camera& c, int 
 }
 
 // The live-mode cursor for what is under the mouse: a Sim or an object the selected Sim can use,
-// the ground (floor or terrain), pool water (the game's water check gives the usable cursor), or
-// anything else.
+// the ground (floor, terrain or pool water, where a click makes a destination), or anything else.
 std::uint32_t liveCursor(const ts2::scene::Instance* under, bool usable, bool sim) {
     if (usable) {
         return sim ? app::Cursors::kLivePerson : app::Cursors::kLiveObjectAvailable;
-    }
-    if (under && under->object == 0 && under->name == "pool water") {
-        return app::Cursors::kLiveObjectAvailable;
     }
     if (under && under->object == 0 && (under->name == "terrain" || under->part == ts2::scene::Part::Floor)) {
         return app::Cursors::kLiveNothing;
@@ -1274,11 +1270,11 @@ void Game::closePhoneBook() {
 }
 
 // The object type picker (Dialog type 0x34) lists object types by catalog name, "Call Sim Options"
-// among them, and gives the script the type picked. The game pauses while it is open, and closing
-// it puts the pause back as it was.
+// and the Service and Delivery Phonebooks among them, and gives the script the type picked. The game
+// pauses while it is open, and closing it puts the pause back as it was.
 void Game::updateTypePicker() {
     constexpr std::uint16_t kDialogTexts = 0x12D;
-    constexpr std::uint32_t kGroupPicture = 1;  // the caption's icon, the code owner's picture 1 (UI-57)
+    constexpr std::uint32_t kTypePicture = 1;  // the caption's icon, the picked type's picture 1 (UI-57)
     constexpr std::uint32_t kIconSide = 64;
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.typePickerAsked();
@@ -1298,13 +1294,12 @@ void Game::updateTypePicker() {
             continue;
         }
         const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
-        options.push_back({guid, code.catalogString(type->group, set, 0).value_or(std::string{})});
+        options.push_back({guid, code.catalogString(type->group, set, 0).value_or(std::string{}), code.image(type->group, kTypePicture, kIconSide)});
     }
     auto text = [&](std::uint16_t number) {
         return number == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, number - 1u).value_or(std::string{});
     };
-    const auto icon = code.image(asked->textGroup, kGroupPicture, kIconSide);
-    if (typePicker_.open(screen_, uiWidth_, uiHeight_, text(asked->title), text(asked->caption), std::move(options), icon ? &*icon : nullptr)) {
+    if (typePicker_.open(screen_, uiWidth_, uiHeight_, text(asked->title), text(asked->caption), std::move(options))) {
         endCameraDrag();  // the dialog takes the mouse, as the quit box does
         pausedBeforeTypePicker_ = lotLife_->paused();
         lotLife_->setPaused(true);
@@ -1410,8 +1405,8 @@ std::optional<ts2::tga::Pixels> Game::drawHairPicture(std::uint32_t age, std::ui
     return picture;
 }
 
-std::optional<ts2::tga::Pixels> Game::drawObjectPicture(std::uint32_t guid) {
-    return lotLife_ ? drawPicture(lotLife_->addObjectPicture(lot_, guid)) : std::nullopt;
+std::optional<ts2::tga::Pixels> Game::drawObjectPicture(std::uint32_t guid, std::uint32_t named) {
+    return lotLife_ ? drawPicture(lotLife_->addObjectPicture(lot_, guid, named)) : std::nullopt;
 }
 
 std::optional<ts2::tga::Pixels> Game::drawColourPicture(const std::string& model, const std::vector<std::pair<std::string, std::string>>& colours) {
@@ -1622,6 +1617,37 @@ void Game::closeMessage() {
     messageAskedAt_ = 0;
     messageTimeoutNs_ = 0;
     messageBox_.close(screen_);
+}
+
+// A script's Exit Lot goes as the game's leave-lot command does without its save question: a lot
+// that has changed is saved first, then the neighborhood it is in opens. A failed save stays on the
+// lot. The game opens another neighborhood for another id and the main menu for an id it doesn't
+// know, which only the tutorial asks for. Neither is done yet.
+void Game::updateExitLot() {
+    constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
+    const auto id = lotLife_->simulation().world().takeExitLot();
+    if (!id || !inLot_ || afterShownSave_) {
+        return;
+    }
+    const auto globals = lotLife_->simulation().globals();
+    if (globals.size() <= kCurrentNeighborhoodGlobal || static_cast<std::uint16_t>(globals[kCurrentNeighborhoodGlobal]) != *id) {
+        ts2::diag::warnOnce(std::format("Exit Lot to neighborhood {} isn't done yet, only to the one the lot is in", *id));
+        return;
+    }
+    ts2::diag::step("Exit Lot (script)");
+    if (!lotChanged()) {
+        leaveFor(std::nullopt);
+        return;
+    }
+    saveLotShown([this](const std::string& problem) {
+        if (!problem.empty()) {
+            ts2::diag::error("the lot could not be saved: " + problem);
+            return;
+        }
+        if (inLot_) {
+            leaveFor(std::nullopt);
+        }
+    });
 }
 
 void Game::askToLeave(std::optional<std::size_t> hood) {
@@ -1938,7 +1964,9 @@ void Game::runShownBulldoze() {
             std::ifstream in(path, std::ios::binary);
             return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         };
-        // The open neighborhood's own package holds its lots' descriptions, a college's too.
+        // The open neighborhood's own package holds its lots' descriptions, a college's too. Its
+        // decoration changes are written first, so that the neighborhood read again keeps them.
+        saveDecorations();
         const auto hoodFile = openPackage_;
         const std::vector<std::uint8_t> hoodBytes = readFile(hoodFile);
         if (hoodBytes.empty()) {
@@ -2076,7 +2104,9 @@ std::optional<ts2::ui::Accelerators::Binding> Game::keyBinding(const pf::Event& 
         const bool holding = lotLife_ && buyHand_.carrying() && lotUi_.handMode();
         tables = {holding ? &objectKeys_ : nullptr, &lotKeys_, &mostModesKeys_};
     } else if (inNeighborhood_) {
-        tables = {&hoodKeys_, &mostModesKeys_, nullptr};
+        // The lot tools take the object tools' table's Rotate command while they carry a lot.
+        const bool carrying = moveLot_.lot != 0 || placeLot_.carrying();
+        tables = {carrying ? &objectKeys_ : nullptr, &hoodKeys_, &mostModesKeys_};
     }
     for (const ts2::ui::Accelerators* table : tables) {
         if (table == nullptr) {
@@ -2647,7 +2677,7 @@ std::string Game::saveLot() {
         // The file with the bio written in. A bio that can't be written is left out with a warning.
         const auto withBio = [&](std::span<const std::uint8_t> file, const std::string& text) -> std::optional<std::vector<std::uint8_t>> {
             try {
-                std::vector<std::uint8_t> out = ts2::sim::rewriteBio(file, text);
+                std::vector<std::uint8_t> out = ts2::sim::rewriteBio(file, text, ts2::str::textLanguage());
                 ++biosSaved;
                 return out;
             } catch (const std::exception& ex) {
@@ -2701,6 +2731,26 @@ std::string Game::saveLot() {
             }
             if (auto bytes = withBio(character, text)) {
                 characters[*path] = std::move(*bytes);
+            }
+        }
+        // A surname a script changed goes into the Sim's character file the same way. A Sim made this
+        // run has it in its new file already.
+        for (const std::int16_t neighbor : lotLife_->simulation().world().renamedSurnames()) {
+            const auto path = lotLife_->simulation().characterFile(neighbor);
+            const auto surname = lotLife_->simulation().world().neighborSurname(neighbor);
+            if (!path || !surname || std::ranges::any_of(made.files, [&](const auto& f) { return f.path == *path; })) {
+                continue;
+            }
+            const auto kept = characters.find(*path);
+            const std::vector<std::uint8_t> base = kept != characters.end() ? kept->second : readFile(*path);
+            if (base.empty()) {
+                ts2::diag::warning("save: a Sim's surname is left out: its character file could not be read");
+                continue;
+            }
+            try {
+                characters[*path] = ts2::sim::rewriteSurname(base, *surname, ts2::str::textLanguage());
+            } catch (const std::exception& ex) {
+                ts2::diag::warning("save: a Sim's surname is left out: " + std::string(ex.what()));
             }
         }
         // Objects put away in a Sim's inventory go into its character file as archives, with the file's
@@ -2848,8 +2898,9 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
     }
     const ts2::scene::Scene* hoodScene = &hood_.scene;
     const std::string terrainType = hood_.stats.terrainType;
-    lotSimBuilding_ = std::async(std::launch::async, [install = install_, file, last = lastHoodId_, moveIn] {
-        return app::loadSimulation(install, file, std::nullopt, last, moveIn);
+    lotSimBuilding_ = std::async(std::launch::async, [install = install_, file, last = lastHoodId_, moveIn,
+                                                      stations = audio_ ? audio_->customStationNames() : std::vector<std::string>{}]() mutable {
+        return app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations));
     });
     lotUi_.setObjectThumbnails(openFolder_.parent_path().parent_path() / "Thumbnails" / "ObjectThumbnails.package");
     const app::GameOptionsPanel::LotView lotViewOptions = lotUi_.gameOptions().lotView();
@@ -2861,8 +2912,17 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
             });
         }
     }
+    lotCasters_.reset();
+    if (footprint && app::neighborhoodSun() && lotViewOptions.realHouses) {
+        std::vector<app::LotCasters::Lot> lots;
+        for (const ts2::scene::LotFootprint& f : hood_.stats.lotFootprints) {
+            lots.push_back({f.id, openFolder_ / "Lots" / (openFolder_.filename().u8string() + u8"_Lot" + std::u8string(reinterpret_cast<const char8_t*>(std::to_string(f.id).c_str())) + u8".package"),
+                            f.place, f.x0, f.y0, f.x1, f.y1});
+        }
+        lotCasters_ = std::make_shared<app::LotCasters>(std::move(lots));
+    }
     lotBuilding_ = std::async(std::launch::async, [assets = assets_, file, install = install_, footprint, hoodScene, terrainType, &renderer = renderer_,
-                                                 lotViewOptions,
+                                                 lotViewOptions, casters = lotCasters_,
                                                  poolStylePonds = realisticPonds_, poolStyleSea = realisticSea_,
                                                  smoothLotSkirts = options_.smoothLotSkirts, realisticSky = realisticSky_] {
         assets.get()->setRealisticSky(realisticSky);
@@ -2896,7 +2956,8 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
             ts2::scene::addLot(builder, lot, file);
             builder.setFloorAllowed({});
             built.lightState = app::savedLightingState(assets.get()->lighting(), lot);
-            built.light = app::lightLot(*assets.get(), builder.scene(), lot, file, built.lightState);
+            const auto standing = footprint ? std::optional<app::LotStanding>(app::LotStanding{footprint->id, footprint->place, casters}) : std::nullopt;
+            built.light = app::lightLot(*assets.get(), builder.scene(), lot, file, built.lightState, true, standing ? &*standing : nullptr);
             built.imageKeys = builder.imageKeys();
             built.lot = std::move(builder.scene());
             built.content = std::make_shared<ts2::content::Lot>(std::move(lot));
@@ -2948,10 +3009,17 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
             if (built.lot.terrain) {
                 ts2::scene::bakeSeaDepth(*built.lot.terrain, *footprint, lotHeights.get(), groundLevel, smoothLotSkirts);
             }
-            ts2::scene::lightLotSkirt(built.lot, ts2::content::stateTime(built.lightState) != ts2::content::StateTime::Night);
+            ts2::scene::lightLotSkirt(built.lot, built.lightState);
             app::placeCamera(built.camera, *footprint);
             built.place = footprint->place;
             built.camera.minFar = 2000;
+            if (lotViewOptions.realHouses) {
+                built.streetArea = app::streetShadowArea(footprint->x0, footprint->y0, footprint->x1, footprint->y1);
+                if (built.streetArea.valid()) {
+                    built.streetShadow = static_cast<int>(built.lot.images.size());
+                    built.lot.images.push_back(app::emptyStreetShadow(built.streetArea));
+                }
+            }
         }
         ts2::scene::poolwater::lightPoolWater(built.lot, ts2::content::stateTime(built.lightState) != ts2::content::StateTime::Night);
         {
@@ -3078,6 +3146,9 @@ void Game::showLot(LotBuilt& built) {
     orbit_.useRigEasing();
     cameraHeight_ = {};
     lotPlace_ = built.place;
+    streetShadow_ = built.streetShadow;
+    streetArea_ = built.streetArea;
+    renderer_.setStreetShadow(streetShadow_, app::streetShadowRows(streetArea_));
     applyNeighborHouses();
     if (orbit_.rig) {
         orbit_.limitGoal = keepNearLot(orbit_.rig->param("constraintwidth", 0));
@@ -3158,6 +3229,8 @@ void Game::leaveLot() {
         worker = {};
     }
     neighborHouses_.clear();
+    streetShadow_ = -1;
+    renderer_.setStreetShadow(-1, {});
     sharedImages_.clear();
     neighborGrounds_.clear();
     renderer_.setNeighborGrounds(neighborGrounds_);
@@ -3249,6 +3322,9 @@ void Game::refreshNeighborhood() {
     if (building_.valid() || hoodRefreshing_.valid() || !inNeighborhood_) {
         return;
     }
+    // The build reads the package, so decorations placed or deleted since the last save are written
+    // first. Otherwise deleted ones come back in the scene while the tool no longer has them.
+    saveDecorations();
     hoodRefreshPackage_ = openPackage_;
     hoodRefreshing_ = startNeighborhoodBuild(openPackage_);
 }
@@ -3268,6 +3344,12 @@ void Game::showRefreshedNeighborhood(Built built) {
         refreshNeighborhood();
         return;
     }
+    // Decorations changed while it was built are not in it, so they are saved and it is built again.
+    if (!decorating_.unsaved.empty()) {
+        saveDecorations();
+        refreshNeighborhood();
+        return;
+    }
     if (bulldozedLot_ != 0) {
         bulldozedLot_ = 0;
         renderer_.setImpostersLeftOut({});
@@ -3276,8 +3358,6 @@ void Game::showRefreshedNeighborhood(Built built) {
     hoodEffectPlayer_.reset();
     freeImposterBaker();
     const bool atNight = hood_.times.atNight;
-    // The scene was read from the files, so decorations placed since the last save are saved first.
-    saveDecorations();
     forgetDecorating();
     hood_.scene = std::move(built.scene);
     hoodPictures_.reset();
@@ -3539,9 +3619,9 @@ std::optional<ts2::render::Vec3> Game::simRoot(std::int16_t sim, const char* joi
     return std::nullopt;
 }
 
-// A click on the lot where no object is highlighted: on empty floor or ground (not pool water,
-// whose Swim Here destination isn't ported yet) the selected Sim's destination is made there
-// and its pie menu opens. False when nothing opens.
+// A click on the lot where no object is highlighted: on empty floor, ground or pool water the
+// selected Sim's destination is made there and its pie menu opens. The water's point is on the pool's
+// level, below the ground, as the game's Swim Here destination stands. False when nothing opens.
 bool Game::openGroundMenu(float x, float y) {
     const auto ray = screenRay(orbit_.camera(), width_, height_, x, y);
     const auto& eye = orbit_.camera().eye;
@@ -3550,12 +3630,14 @@ bool Game::openGroundMenu(float x, float y) {
         return false;
     }
     const auto& instance = lot_.instances[hit->instance];
-    const bool floor = instance.part == ts2::scene::Part::Floor && instance.name != "pool water";
+    const bool water = instance.name == "pool water";
+    const bool floor = instance.part == ts2::scene::Part::Floor;
     const bool terrain = instance.name == "terrain";
     if (instance.object != 0 || !(floor || terrain)) {
         return false;
     }
-    const int storey = terrain ? 1 : instance.level - lot_.groundLevel + 1;
+    constexpr int kPoolStorey = 0;
+    const int storey = water ? kPoolStorey : terrain ? 1 : instance.level - lot_.groundLevel + 1;
     const std::array<float, 3> at{eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance, eye[2] + ray[2] * hit->distance};
     auto ground = lotLife_->groundPieMenu(at, storey);
     if (ground.choices.empty()) {
@@ -4703,7 +4785,7 @@ void Game::updateLot(std::uint64_t now) {
         if (const auto asked = lotUi_.pictureToDraw()) {
             auto colours = asked->also;
             colours.insert(colours.begin(), {asked->material, asked->subset});
-            lotUi_.setDrawnPicture(*asked, asked->guid != 0 ? drawObjectPicture(asked->guid) : drawColourPicture(asked->model, colours));
+            lotUi_.setDrawnPicture(*asked, asked->guid != 0 ? drawObjectPicture(asked->guid, asked->named) : drawColourPicture(asked->model, colours));
         }
         lotUi_.showNotifications(*lotLife_, static_cast<double>(now - lastFrame_) / 1e9);
         updateBabyNames();
@@ -4711,6 +4793,7 @@ void Game::updateLot(std::uint64_t now) {
         updateTypePicker();
         updateChangeAppearance();
         updateMessage();
+        updateExitLot();
         updateObjectErrors();
         followSimStorey();
     }
@@ -4866,11 +4949,15 @@ std::optional<ts2::tga::Pixels> Game::drawSimPortrait(std::int16_t sim, std::mt1
     if (!actor) {
         return app::drawPortrait(lot_, renderer_, lotLife_->animations(), static_cast<std::uint32_t>(sim), random);
     }
+    return drawPictureSimPortrait(*actor, random);
+}
+
+std::optional<ts2::tga::Pixels> Game::drawPictureSimPortrait(const ts2::scene::Actor& actor, std::mt19937& random) {
     const auto send = [&] {
-        for (const auto& s : actor->skinned) {
+        for (const auto& s : actor.skinned) {
             renderer_.setInstance(lot_, s.instance);
         }
-        for (const auto& h : actor->held) {
+        for (const auto& h : actor.held) {
             renderer_.setInstance(lot_, h.instance);
         }
     };
@@ -4880,25 +4967,29 @@ std::optional<ts2::tga::Pixels> Game::drawSimPortrait(std::int16_t sim, std::mt1
         renderer_.addMaterials(lot_);
         renderer_.addMeshes(lot_);
         send();
-        portrait = app::drawPortrait(lot_, renderer_, lotLife_->animations(), *actor, random);
+        portrait = app::drawPortrait(lot_, renderer_, lotLife_->animations(), actor, random);
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("a Sim's portrait can't be drawn: ") + ex.what());
     }
-    lotLife_->removePictureSim(lot_, *actor);
+    lotLife_->removePictureSim(lot_, actor);
     send();
     return portrait;
 }
 
-// A neighbor outside the household whose character holds no portrait gets one drawn from its Sim
-// on the lot, as the game draws one, one a frame. A Sim not drawn yet waits, and one gone has none.
+// A neighbor outside the household whose character file holds no portrait for its life stage gets
+// one drawn, one a frame: from its Sim on the lot, or else from its character file, as the
+// apartment cards draw theirs. A Sim on the lot not drawn yet waits.
 void Game::drawNeighborPortrait(std::uint64_t now) {
     auto& world = lotLife_->simulation().world();
     const std::vector<std::int16_t> wanted = lotUi_.portraitsWanted();
     for (const std::int16_t neighbor : wanted) {
         const auto* sim = world.nextAfter(0, [&](const ts2::sim::SimObject& o) { return o.isPerson() && world.neighborIdOf(o) == neighbor; });
         if (sim == nullptr) {
-            lotUi_.setDrawnPortrait(neighbor, std::nullopt);
-            continue;
+            const auto actor = lotLife_->addFamilyPictureSim(lot_, neighbor, ts2::scene::Transform{});
+            std::mt19937 poseRandom(static_cast<unsigned>(now));
+            lotUi_.setDrawnPortrait(neighbor, actor ? drawPictureSimPortrait(*actor, poseRandom) : std::nullopt);
+            renderer_.show(lotShown());
+            return;
         }
         const auto id = static_cast<std::uint32_t>(sim->id);
         if (std::none_of(lot_.actors.begin(), lot_.actors.end(), [&](const ts2::scene::Actor& a) { return a.object == id; })) {
@@ -5090,7 +5181,7 @@ void Game::run() {
             }
         }
         buildNextNeighborHouse();
-        const std::uint64_t now = ts2::platform::ticksNs();
+        const std::uint64_t now = frameTime(ts2::platform::ticksNs());
         reportFrame(now);
         if (!inLot_ && !inNeighborhood_) {
             cursors_.show(app::Cursors::kArrow);
@@ -5210,7 +5301,9 @@ void Game::run() {
                 running_ = false;
             }
         } else {
-            const bool drawn = renderer_.draw(inLot_ || inNeighborhood_ ? viewCamera() : ts2::render::Camera{});
+            const ts2::render::Camera camera = inLot_ || inNeighborhood_ ? viewCamera() : ts2::render::Camera{};
+            // Under a frame rate that is a share of the screen's, the frame is shown when its refresh comes (see paceFrame).
+            const bool drawn = heldFrames_ ? renderer_.drawKept(camera) : renderer_.draw(camera);
             if (!windowShown_) {
                 ts2::platform::showFirstWindow();
                 windowShown_ = true;
@@ -5720,6 +5813,12 @@ void Game::handleEvent(const pf::Event& e) {
         // The neighborhood's tables don't bind it, the object tools' table does. Whether the game asks
         // that table here is not known yet.
         deleteHeldDecoration();
+    } else if (e.type == pf::Event::Type::KeyDown && inNeighborhood_ && command == app::command::kRotateObject) {
+        // Whether the game turns the lot again while the key is held is not known yet. It turns once a
+        // press, as a held object in a lot does.
+        if (!e.repeat) {
+            turnCarriedLot(binding->param);
+        }
     } else if (e.type == pf::Event::Type::KeyDown && !e.repeat && inNeighborhood_ && !neighborhoodCovered() &&
                (command == app::command::kEyedropperTool || command == app::command::kHandTool) && !dialogOpen()) {
         // The decorations bin's Eyedropper and Hand Tool, while the bin is open.

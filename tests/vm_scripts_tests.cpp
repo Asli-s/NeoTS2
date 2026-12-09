@@ -1174,6 +1174,26 @@ void aSimStandsHigherOnAStage() {
     CHECK(world.standingLift(1, 1e9, 25.2) == 0.0f);
 }
 
+// A pool's region (kinds 3 and 5) on the level below the ground makes a Sim stand in the pool and a
+// click there pool water, except past 1.85 tiles from the inner corner of a rounded corner whose 2 by 2
+// tiles hold the point.
+void poolWaterIsThePoolsRegion() {
+    ts2::sim::World world;
+    CHECK(!world.inPoolWater(-1, 5.5, 5.5));
+    world.setPlatformRegion([](int level, int x, int y, int) -> std::optional<std::int32_t> {
+        if (level == -1 && x >= 4 && x < 8 && y >= 4 && y < 8) return x == 7 ? 5 : 3;
+        return level >= -1 ? std::optional<std::int32_t>(0) : std::nullopt;
+    });
+    CHECK(world.standsInPool(-1, 5.5, 5.5) && world.standsInPool(-1, 7.5, 5.5) && !world.standsInPool(0, 5.5, 5.5));
+    CHECK(world.poolQuarter(-1, 4, 4, 2) && !world.poolQuarter(-1, 8, 4, 2) && !world.poolQuarter(-1, -1, 4, 2));
+    CHECK(world.inPoolWater(-1, 4.1, 4.1) && !world.inPoolWater(-1, 8.5, 5.5) && !world.inPoolWater(0, 5.5, 5.5));
+    // The corner at (5, 5) facing 4 curves about (6, 6).
+    world.setRoundedPoolCorners({{5, 5, 4}});
+    CHECK(!world.inPoolWater(-1, 4.1, 4.1));
+    CHECK(world.inPoolWater(-1, 5.5, 5.5));
+    CHECK(world.inPoolWater(-1, 7.5, 7.5));
+}
+
 // nWorld.GetNumWallSections gives the lot's room wall count, and GetRoomOnSideOfWall the room on side
 // 0 (the wall's left) or 1 of a wall. Both stop without the lot's walls. The second also stops past the
 // last wall and on a wall the room graph doesn't have, which still counts.
@@ -1514,6 +1534,119 @@ void definitionListKeepsTheListedPackages() {
         CHECK(listed.size() == 2 && std::ranges::find(listed, 0x11111111u) == listed.end());
         CHECK(std::ranges::find(listed, 0x22222222u) != listed.end() && std::ranges::find(listed, 0x33333333u) != listed.end());
         CHECK(code.objectType(0x11111111) != nullptr);
+    }
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+}
+
+// The list of definitions runs as the game's: by the packages' rank, then from the last package back
+// to the first, each package's definitions in the order their data sits in the file, and a definition
+// an override replaced at the end.
+void definitionListFollowsTheGamesOrder() {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / ("neots2-definition-order-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(root);
+    const auto definition = [](std::uint32_t guid) {
+        std::vector<std::uint8_t> bytes(64 + 2 * 0x48, 0);
+        const auto set = [&](std::size_t field, std::uint16_t v) {
+            bytes[64 + 2 * field] = static_cast<std::uint8_t>(v);
+            bytes[64 + 2 * field + 1] = static_cast<std::uint8_t>(v >> 8);
+        };
+        set(ts2::objd::field::kType, 4);
+        set(ts2::objd::field::kGuid1, static_cast<std::uint16_t>(guid));
+        set(ts2::objd::field::kGuid2, static_cast<std::uint16_t>(guid >> 16));
+        return bytes;
+    };
+    std::uint32_t group = 0x7F000500;  // every resource has its own key
+    const auto write = [&](const char* name, std::vector<std::uint32_t> guids, bool dataReversed) {
+        ts2::dbpf::PackageImage image;
+        for (const std::uint32_t guid : guids) {
+            image.resources.push_back(ts2::dbpf::storeResource({ts2::types::kObjectDefinition, group++, 0x80, 0}, definition(guid)));
+            image.dataOrder.push_back(image.dataOrder.size());
+        }
+        if (dataReversed) {
+            std::ranges::reverse(image.dataOrder);
+        }
+        const auto bytes = ts2::dbpf::writeImage(image);
+        std::ofstream(root / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    write("first.package", {0xAAAAAAAA, 0xBBBBBBBB}, true);
+    write("second.package", {0xCCCCCCCC}, false);
+    write("third.package", {0xDDDDDDDD}, false);
+    write("override.package", {0xBBBBBBBB}, false);
+    {
+        ts2::content::ResourceIndex index;
+        for (const char* name : {"first.package", "second.package", "third.package", "override.package"}) {
+            CHECK(index.addPackage(root / name));
+        }
+        ts2::sim::IndexCodeSource code(index);
+        code.setOverridePackages([](std::size_t package) { return package == 3; });
+        CHECK((code.objectDefinitionGuids() == std::vector<std::uint32_t>{0xDDDDDDDD, 0xCCCCCCCC, 0xAAAAAAAA, 0xBBBBBBBB}));
+        code.setDefinitionPackages([](std::size_t package) { return package < 3; }, [](std::size_t package) { return package == 1 ? 0 : 1; });
+        CHECK((code.objectDefinitionGuids() == std::vector<std::uint32_t>{0xCCCCCCCC, 0xDDDDDDDD, 0xAAAAAAAA, 0xBBBBBBBB}));
+    }
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+}
+
+// A Sim whose SLOT has fewer entries than its template's, with OBJD field 0x2C unlike the
+// template's, takes the template's slots, as the game does for character files older than an
+// expansion pack. One whose field 0x2C matches keeps its own.
+void simsTakeTheirTemplatesNewerSlots() {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / ("neots2-template-slots-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(root);
+    constexpr std::uint32_t kTemplate = 0x7FD96B54, kOldSim = 0x11111111, kMatchingSim = 0x22222222;
+    constexpr std::uint16_t kSlotsId = 0x80;
+    const auto definition = [](std::uint32_t guid, std::uint16_t type, std::uint32_t original, std::uint16_t compared) {
+        std::vector<std::uint8_t> bytes(64 + 2 * 0x6C, 0);
+        const auto set = [&](std::size_t field, std::uint16_t v) {
+            bytes[64 + 2 * field] = static_cast<std::uint8_t>(v);
+            bytes[64 + 2 * field + 1] = static_cast<std::uint8_t>(v >> 8);
+        };
+        set(ts2::objd::field::kType, type);
+        set(ts2::objd::field::kGuid1, static_cast<std::uint16_t>(guid));
+        set(ts2::objd::field::kGuid2, static_cast<std::uint16_t>(guid >> 16));
+        set(ts2::objd::field::kSlotsId, kSlotsId);
+        set(0x2C, compared);
+        set(0x46, static_cast<std::uint16_t>(original));
+        set(0x47, static_cast<std::uint16_t>(original >> 16));
+        return bytes;
+    };
+    // A SLOT of `targets` target slots after one container slot.
+    const auto slots = [](std::uint32_t targets) {
+        std::vector<std::uint8_t> bytes(64, 0);
+        const auto put = [&](std::uint32_t v) {
+            for (int i = 0; i < 4; ++i) bytes.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        };
+        for (const std::uint32_t v : {ts2::types::kSlots, 0x47u, 0u, targets + 1}) {
+            put(v);
+        }
+        for (std::uint32_t i = 0; i <= targets; ++i) {
+            std::vector<std::uint8_t> entry(78, 0);
+            entry[0] = i == 0 ? 0 : 4;
+            bytes.insert(bytes.end(), entry.begin(), entry.end());
+        }
+        return bytes;
+    };
+    {
+        std::ofstream out(root / "objects.package", std::ios::binary);
+        ts2::dbpf::PackageWriter writer(out);
+        writer.add({ts2::types::kObjectDefinition, 0x7F000500, 0x80, 0}, definition(kTemplate, 0x10, 0, 0x9D5), false, 0);
+        writer.add({ts2::types::kSlots, 0x7F000500, kSlotsId, 0}, slots(5), false, 0);
+        writer.add({ts2::types::kObjectDefinition, 0x7F000600, 0x80, 0}, definition(kOldSim, 2, kTemplate, 0x2B), false, 0);
+        writer.add({ts2::types::kSlots, 0x7F000600, kSlotsId, 0}, slots(3), false, 0);
+        writer.add({ts2::types::kObjectDefinition, 0x7F000700, 0x80, 0}, definition(kMatchingSim, 2, kTemplate, 0x9D5), false, 0);
+        writer.add({ts2::types::kSlots, 0x7F000700, kSlotsId, 0}, slots(3), false, 0);
+        writer.finish(0);
+    }
+    {
+        ts2::content::ResourceIndex index;
+        CHECK(index.addPackage(root / "objects.package"));
+        ts2::sim::IndexCodeSource code(index);
+        const auto* old = code.objectType(kOldSim);
+        const auto* matching = code.objectType(kMatchingSim);
+        CHECK(old != nullptr && old->targetSlots.size() == 5 && old->containerSlots == 1);
+        CHECK(matching != nullptr && matching->targetSlots.size() == 3);
+        CHECK(code.objectType(kTemplate)->targetSlots.size() == 5);
     }
     std::error_code error;
     std::filesystem::remove_all(root, error);
@@ -2374,12 +2507,15 @@ std::vector<Test> vmScriptTests() {
         {"object definition GUIDs are a table from one", objectDefinitionGuidsAreATableFromOne},
         {"GetString reads a string table line", getStringReadsAStringTableLine},
         {"definition list keeps the listed packages", definitionListKeepsTheListedPackages},
+        {"definition list follows the game's order", definitionListFollowsTheGamesOrder},
+        {"Sims take their template's newer slots", simsTakeTheirTemplatesNewerSlots},
         {"definition packages take any file name", definitionPackagesTakeAnyFileName},
         {"CachedPerson sees queued interactions that advertise a motive", queuedInteractionAdvertisingIsSeen},
         {"CachedPerson reads a queued interaction's object", queuedInteractionObjectIsRead},
         {"nWorld.HasSolidFloor reads the floor quarter", hasSolidFloorReadsTheFloorQuarter},
         {"nWorld.HasStage reads the platform region", hasStageReadsThePlatformRegion},
         {"A Sim stands higher on a stage", aSimStandsHigherOnAStage},
+        {"pool water is the pool's region", poolWaterIsThePoolsRegion},
         {"nWorld.GetNumWallSections is the room wall count", numWallSectionsIsTheRoomWallCount},
         {"nWorld's lot size comes from the world bounds", lotSizeComesFromTheWorldBounds},
         {"ObjectManager lists a multi-tile object's parts", objectManagerListsMultiTileParts},

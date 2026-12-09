@@ -322,6 +322,71 @@ std::vector<std::uint8_t> writeRoutingAggregate(const RoutingAggregate& aggregat
     return w.take();
 }
 
+namespace {
+constexpr std::uint32_t kRouteObjectVersion = 3;
+constexpr std::size_t kMadeSlotBytes = 11;  // a flag, three bytes, a float, three bytes
+} // namespace
+
+std::optional<RouteObject> readRouteObject(std::span<const std::uint8_t> data) {
+    try {
+        BinaryReader r(data);
+        if (r.u32() != kRouteObjectVersion) {
+            return std::nullopt;
+        }
+        RouteObject o;
+        o.sim = r.i16();
+        o.target = r.i16();
+        o.other = r.i16();
+        o.slot = r.i16();
+        if (o.slot < 0) {
+            const auto made = r.bytes(kMadeSlotBytes);
+            o.madeSlot.assign(made.begin(), made.end());
+        }
+        o.helper = r.i16();
+        o.flagA = r.u8();
+        o.flagB = r.u8();
+        for (float& v : o.walk) {
+            v = r.f32();
+        }
+        o.time = r.u32();
+        o.tree = r.u16();
+        o.owner = r.i16();
+        o.owner2 = r.i16();
+        o.node = r.u16();
+        if (r.remaining() != 0) {
+            return std::nullopt;
+        }
+        return o;
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
+std::vector<std::uint8_t> writeRouteObject(const RouteObject& route) {
+    if (route.madeSlot.size() != (route.slot < 0 ? kMadeSlotBytes : 0)) {
+        throw std::runtime_error("route object: made slot bytes that do not match the slot");
+    }
+    BinaryWriter w;
+    w.u32(kRouteObjectVersion);
+    w.u16(static_cast<std::uint16_t>(route.sim));
+    w.u16(static_cast<std::uint16_t>(route.target));
+    w.u16(static_cast<std::uint16_t>(route.other));
+    w.u16(static_cast<std::uint16_t>(route.slot));
+    w.bytes(route.madeSlot);
+    w.u16(static_cast<std::uint16_t>(route.helper));
+    w.u8(route.flagA);
+    w.u8(route.flagB);
+    for (const float v : route.walk) {
+        w.f32(v);
+    }
+    w.u32(route.time);
+    w.u16(route.tree);
+    w.u16(static_cast<std::uint16_t>(route.owner));
+    w.u16(static_cast<std::uint16_t>(route.owner2));
+    w.u16(route.node);
+    return w.take();
+}
+
 std::optional<SgSystem> readSgSystem(std::span<const std::uint8_t> data) {
     return attempt(data, [](Reader& r) {
         r.expect(kSgSystemType);

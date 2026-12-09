@@ -76,9 +76,9 @@ std::vector<std::uint8_t> writeFlagRecord(const FlagRecord& record);
 
 // An object's routing aggregate (cTSRoutingObjectAggregate 0xBC66BAEC, version 6, instance = object
 // id): a packed number, a float, four 16-bit values when a flag is set, a list of 16-bit values, then
-// the objects in it. The game writes each object through the object's own writer, whose layout is
-// not known yet, so they are kept as their bytes. Records of other versions were left by older
-// games. A record with more than one object, which none of the test saves has, is not read.
+// the objects in it, a Sim's routes in progress (see RouteObject). The four values are the pause
+// along the route asked for by Generic Sims Call 0x43: the caller's id, then the caller's temps 1
+// to 3. Other versions come from older games. A record with more than one object is not read.
 constexpr std::uint32_t kRoutingAggregateType = 0xBC66BAEC;
 struct RoutingAggregate {
     Word packed = 0;  // a 16-bit number, with bit 16 set by a flag
@@ -91,6 +91,26 @@ struct RoutingAggregate {
 std::optional<RoutingAggregate> readRoutingAggregate(std::span<const std::uint8_t> data);
 // Throws std::runtime_error for more than one object or object bytes that do not match the count.
 std::vector<std::uint8_t> writeRoutingAggregate(const RoutingAggregate& aggregate);
+
+// A route in progress, the object a routing aggregate holds (version 3). The slot is an entry of the
+// target's SLOT for 0-999, a global slot from 1000, and a slot the primitive made when negative.
+// The walk numbers and time are the walk's state when saved. Tree, owner, owner2 and node place the
+// routing primitive that runs the route (owner2 is the owner again, or the Sim).
+struct RouteObject {
+    std::int16_t sim = 0, target = 0, other = 0;
+    std::int16_t slot = 0;
+    std::vector<std::uint8_t> madeSlot;  // 11 bytes when slot is negative
+    std::int16_t helper = 0;
+    std::uint8_t flagA = 0, flagB = 0;
+    std::array<float, 4> walk{};
+    std::uint32_t time = 0;
+    std::uint16_t tree = 0;
+    std::int16_t owner = 0, owner2 = 0;
+    std::uint16_t node = 0;
+};
+std::optional<RouteObject> readRouteObject(std::span<const std::uint8_t> data);
+// Throws std::runtime_error for a made slot whose bytes are not 11 long, or bytes given for another slot.
+std::vector<std::uint8_t> writeRouteObject(const RouteObject& route);
 
 // The lot's SG system record (cTSSGSystem 0xBA353CE1, version 4): three numbers, then pairs of
 // numbers, one pair per item of the game's list.

@@ -111,12 +111,11 @@ StringTable parse(std::span<const std::uint8_t> data) {
     return t;
 }
 
-namespace {
-
-// Where the game sorts a language among the others.
 int languageOrder(std::uint8_t language) {
     return static_cast<std::int8_t>(static_cast<std::uint8_t>(language - 1));
 }
+
+namespace {
 
 void putText(BinaryWriter& w, const std::string& text) {
     if (text.find('\0') != std::string::npos) {

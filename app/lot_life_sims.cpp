@@ -10,9 +10,11 @@
 #include "scene/newborn_face_shape.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <ctime>
 #include <format>
+#include <future>
 #include <set>
 
 namespace app {
@@ -508,17 +510,15 @@ std::optional<std::int16_t> LotLife::takeAgedSim() {
     return sim;
 }
 
-// A Sim that Change Outfit dressed wears the new outfit at once. Only its parts change: its rig,
-// clips and place stay, as the game keeps the skeleton and the animations playing. The outfit comes
-// from the Sim's working copy of its age data, else its character file, so a Sim without one keeps
-// what it wears.
+// A Sim that Change Outfit dressed wears the new outfit once it is made. Only its parts change: its
+// rig, clips and place stay, as the game keeps the skeleton and the animations playing. The outfit
+// comes from the Sim's working copy of its age data, else its character file, so a Sim without one
+// keeps what it wears.
+// The outfit is made on the outfit worker, so the game's thread never waits for its textures and
+// models. The Sim wears what it had until then, a few frames. A newer outfit for the same Sim
+// replaces one not worn yet.
 void LotLife::wearChangedOutfits(ts2::scene::Scene& scene) {
     auto& world = sim_->world();
-    const auto sameRig = [](const ts2::scene::Rig& a, const ts2::scene::Rig& b) {
-        return a.stretch == b.stretch && std::ranges::equal(a.nodes, b.nodes, [](const auto& x, const auto& y) {
-                   return x.name == y.name && x.parent == y.parent;
-               });
-    };
     for (auto& actor : scene.actors) {
         auto* sim = actor.object != 0 && actor.object <= static_cast<std::uint32_t>(INT16_MAX)
                         ? world.find(static_cast<std::int16_t>(actor.object))
@@ -534,45 +534,93 @@ void LotLife::wearChangedOutfits(ts2::scene::Scene& scene) {
             ts2::diag::warnOnce("Change Outfit: a Sim without a character file keeps what it wears");
             continue;
         }
-        try {
-            const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
-            const auto working = outfitData_.find(neighbor);
-            const auto aged = agedData_.find(neighbor);
-            ts2::scene::SimLook look = working != outfitData_.end() ? ts2::scene::simLook(assets_, working->second, category)
-                                       : aged != agedData_.end()    ? ts2::scene::simLook(assets_, aged->second, category)
-                                                                    : ts2::scene::simLook(assets_, *file, category);
-            wearPickedFace(neighbor, look);
-            for (const auto& problem : look.problems) {
-                ts2::diag::warnOnce(std::format("Sim {}: {}", sim->id, problem));
-            }
-            if (look.parts.empty()) {
-                continue;
-            }
-            ts2::scene::Actor dressed = objectMaterials_.sim(look, std::to_string(sim->id), actor.place, scene.groundLevel + sim->level - 1,
-                                                             std::string(), scene, freeSimInstances_);
-            // The parts' skin follows the new rig's nodes, so they fit only a rig made the same way.
-            const bool fits = dressed.rig && sameRig(*dressed.rig, *actor.rig);
-            auto& gone = fits ? actor.skinned : dressed.skinned;
-            for (const auto& s : gone) {
-                freeSimInstance(scene, s.instance);
-            }
-            if (!fits) {
-                ts2::diag::warnOnce("Change Outfit: an outfit on another skeleton isn't worn yet (PR-62)");
-                continue;
-            }
-            actor.skinned = std::move(dressed.skinned);
-            // The new parts set their joints on the skeleton as it is. Joints they don't name keep
-            // what the outfit before gave them, as the game keeps its skeleton through a change.
-            auto rig = std::make_shared<ts2::scene::Rig>(*actor.rig);
-            ts2::scene::wearPartJoints(*rig, look);
-            actor.rig = std::move(rig);
-            keepSimParts(sim->id, actor, false);
-            // The new parts are lit where the Sim stands as it is posed next.
-            ownAnimations_[actor.object].litLevel = -1;
-        } catch (const std::exception& ex) {
-            ts2::diag::warning(std::format("Sim {} keeps what it wears: the outfit can't be read: {}", sim->id, ex.what()));
+        ObjectMaterials::OutfitJob job;
+        job.sim = sim->id;
+        job.id = ++outfitsAsked_;
+        job.name = std::to_string(sim->id);
+        job.at = actor.place;
+        job.level = scene.groundLevel + sim->level - 1;
+        latestOutfit_[sim->id] = job.id;
+        std::optional<ts2::scene::AgeData> data;
+        if (const auto working = outfitData_.find(neighbor); working != outfitData_.end()) {
+            data = working->second;
+        } else if (const auto aged = agedData_.find(neighbor); aged != agedData_.end()) {
+            data = aged->second;
         }
+        std::optional<PickedFace> face;
+        if (const auto picked = pickedFaces_.find(neighbor); picked != pickedFaces_.end()) {
+            face = picked->second;
+        }
+        job.characterFile = *file;
+        job.look = [&assets = assets_, file = *file, category, data = std::move(data), face = std::move(face), catalog = outfitCatalog_] {
+            ts2::scene::SimLook look = data ? ts2::scene::simLook(assets, *data, category) : ts2::scene::simLook(assets, file, category);
+            if (face) {
+                wearFaceOn(assets, catalog.get(), look, face->material, face->families);
+            }
+            return look;
+        };
+        objectMaterials_.dressLater(std::move(job));
     }
+    while (auto dressed = objectMaterials_.takeDressed(scene, freeSimInstances_)) {
+        wearDressed(scene, *dressed);
+    }
+}
+
+void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim& dressed) {
+    const auto sameRig = [](const ts2::scene::Rig& a, const ts2::scene::Rig& b) {
+        return a.stretch == b.stretch && std::ranges::equal(a.nodes, b.nodes, [](const auto& x, const auto& y) {
+                   return x.name == y.name && x.parent == y.parent;
+               });
+    };
+    const auto actor = std::find_if(scene.actors.begin(), scene.actors.end(),
+                                    [&](const ts2::scene::Actor& a) { return a.object == static_cast<std::uint32_t>(dressed.sim); });
+    const auto* sim = sim_->world().find(dressed.sim);
+    const auto latest = latestOutfit_.find(dressed.sim);
+    const bool current = latest != latestOutfit_.end() && latest->second == dressed.id;
+    if (current) {
+        latestOutfit_.erase(latest);
+    }
+    if (!dressed.error.empty()) {
+        ts2::diag::warning(std::format("Sim {} keeps what it wears: the outfit can't be read: {}", dressed.sim, dressed.error));
+        return;
+    }
+    for (const auto& problem : dressed.look.problems) {
+        ts2::diag::warnOnce(std::format("Sim {}: {}", dressed.sim, problem));
+    }
+    // An outfit the Sim no longer wears next, or one for a Sim gone, is not put on.
+    if (!current || actor == scene.actors.end() || sim == nullptr || !actor->rig) {
+        for (const auto& s : dressed.actor.skinned) {
+            freeSimInstance(scene, s.instance);
+        }
+        return;
+    }
+    if (dressed.look.parts.empty()) {
+        return;
+    }
+    // The parts were placed where the Sim stood when the outfit was asked for.
+    for (const auto& s : dressed.actor.skinned) {
+        scene.instances[s.instance].transform = actor->place;
+        scene.instances[s.instance].level = scene.groundLevel + sim->level - 1;
+    }
+    // The parts' skin follows the new rig's nodes, so they fit only a rig made the same way.
+    const bool fits = dressed.actor.rig && sameRig(*dressed.actor.rig, *actor->rig);
+    auto& gone = fits ? actor->skinned : dressed.actor.skinned;
+    for (const auto& s : gone) {
+        freeSimInstance(scene, s.instance);
+    }
+    if (!fits) {
+        ts2::diag::warnOnce("Change Outfit: an outfit on another skeleton isn't worn yet (PR-62)");
+        return;
+    }
+    actor->skinned = std::move(dressed.actor.skinned);
+    // The new parts set their joints on the skeleton as it is. Joints they don't name keep
+    // what the outfit before gave them, as the game keeps its skeleton through a change.
+    auto rig = std::make_shared<ts2::scene::Rig>(*actor->rig);
+    ts2::scene::wearPartJoints(*rig, dressed.look);
+    actor->rig = std::move(rig);
+    keepSimParts(dressed.sim, *actor, false);
+    // The new parts are lit where the Sim stands as it is posed next.
+    ownAnimations_[actor->object].litLevel = -1;
 }
 
 // The Sim builder's hair search for the appearance editor (UI-63): the clothing bins' hairs for the
@@ -611,6 +659,9 @@ LotLife::AppearanceHairs LotLife::appearanceHairs(std::int16_t simId) {
     out.slots = ts2::scene::hairSlots(*data);
     out.data = std::move(*data);
     out.characterFile = *file;
+    constexpr std::size_t kFamily = 0x3D;
+    const auto person = personData(simId);
+    out.family = kFamily < person.size() ? static_cast<std::uint32_t>(static_cast<std::uint16_t>(person[kFamily])) : 0;
     return out;
 }
 
@@ -661,11 +712,16 @@ void LotLife::wearAppearanceHairs(std::int16_t simId, const ts2::scene::HairSlot
 // The face is built anew over its skin, as the game builds it. A face whose material its model names
 // gets that material as its own, so the new face is drawn over it.
 void LotLife::wearFace(ts2::scene::SimLook& look, const std::string& material, const std::vector<std::string>& families) {
+    wearFaceOn(assets_, outfitCatalog_.get(), look, material, families);
+}
+
+void LotLife::wearFaceOn(ts2::scene::Assets& assets, const ts2::scene::OutfitCatalog& catalog, ts2::scene::SimLook& look,
+                         const std::string& material, const std::vector<std::string>& families) {
     constexpr std::uint32_t kFacePart = 2;
     if (material.empty()) {
         return;
     }
-    look.faceOverlays = ts2::scene::faceOverlayTextures(assets_, outfitCatalog_.get(), look.age, look.gender, look.species, families);
+    look.faceOverlays = ts2::scene::faceOverlayTextures(assets, catalog, look.age, look.gender, look.species, families);
     for (auto& part : look.parts) {
         if (part.part == kFacePart && part.overrides.empty()) {
             part.overrides.push_back({material, "face"});
@@ -711,6 +767,264 @@ void LotLife::wearAppearanceFace(std::int16_t simId, const std::vector<std::stri
     }
     if (sim->personData.size() > kCurrentOutfit) {
         sim->outfitChange = ts2::sim::SimObject::OutfitChange{sim->personData[kCurrentOutfit], std::nullopt};
+    }
+}
+
+void LotLife::wearLookToggles(ts2::scene::Scene& scene) {
+    constexpr std::size_t kCurrentOutfit = 0x08;
+    constexpr std::uint32_t kCollectionType = 0x6C4F359D, kCollectionGroup = 0x4F184AA9, kPartProperties = 0xEBCF3E27;
+    constexpr std::uint32_t kCategoryBits = 0x1FFF;  // the outfit categories the game files a part under
+    const auto ready = [](const auto& future) { return future.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+    auto& world = sim_->world();
+    for (const auto& actor : scene.actors) {
+        auto* sim = actor.object != 0 && actor.object <= static_cast<std::uint32_t>(INT16_MAX)
+                        ? world.find(static_cast<std::int16_t>(actor.object))
+                        : nullptr;
+        if (sim == nullptr || sim->lookToggles.empty()) {
+            continue;
+        }
+        if (!ready(catalogBins_) || !ready(outfitCatalog_)) {
+            return;
+        }
+        const auto toggles = std::move(sim->lookToggles);
+        sim->lookToggles.clear();
+        const std::int16_t neighbor = world.neighborIdOf(*sim);
+        const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        if (!file) {
+            ts2::diag::warnOnce("a special outfit look isn't put on a Sim without a character file");
+            continue;
+        }
+        std::vector<std::string> families;
+        bool faceChanged = false;
+        try {
+            const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
+            auto aged = agedData_.find(neighbor);
+            if (aged == agedData_.end()) {
+                auto own = ts2::scene::characterAgeData(assets_, *file);
+                if (!own) {
+                    continue;
+                }
+                aged = agedData_.insert_or_assign(neighbor, std::move(*own)).first;
+            }
+            AppearanceHairs current;
+            current.neighbor = neighbor;
+            current.data = aged->second;
+            current.characterFile = *file;
+            families = appearanceWornOverlays(current);
+            const auto& p = aged->second.properties;
+            const auto text = [&](const char* name) {
+                const auto it = p.find(name);
+                return it != p.end() ? it->second : std::string();
+            };
+            ts2::scene::SpecialOutfitSim who;
+            who.age = ts2::propset::number(p, "age");
+            who.gender = ts2::propset::number(p, "gender");
+            who.species = ts2::propset::number(p, "species") != 0 ? ts2::propset::number(p, "species") : 1;
+            who.allowedParts = ts2::propset::number(p, "allowedparts");
+            who.skinTone = text("skincolor");
+            who.hairTone = text("haircolor");
+            const auto working = outfitData_.find(neighbor);
+            for (const auto& toggle : toggles) {
+                const ts2::scenegraph::Link collection{kCollectionType, kCollectionGroup, toggle.collection, 0};
+                for (const auto* part : ts2::scene::specialOutfitParts(catalogBins_.get(), outfitCatalog_.get(), collection, who)) {
+                    if (part->key.type != kPartProperties) {
+                        const std::string family = ts2::scene::catalogGuid(part->family);
+                        const auto worn = std::find(families.begin(), families.end(), family);
+                        if (toggle.on && worn == families.end()) {
+                            families.push_back(family);
+                            faceChanged = true;
+                        } else if (!toggle.on && worn != families.end()) {
+                            std::erase(families, family);
+                            faceChanged = true;
+                        }
+                        continue;
+                    }
+                    for (std::uint32_t rest = part->category & kCategoryBits; rest != 0; rest &= rest - 1) {
+                        const std::uint32_t key = (rest & (~rest + 1)) << 16 | (part->parts & 0xFFFF);
+                        const auto edit = [&](ts2::scene::AgeData& data) {
+                            auto& list = data.lists[key];
+                            if (toggle.on) {
+                                list.push_back(part->key);
+                            } else if (const auto it = std::find_if(list.begin(), list.end(), [&](const ts2::scenegraph::Link& l) {
+                                           return l.type == part->key.type && l.group == part->key.group && l.instance == part->key.instance &&
+                                                  l.instanceHigh == part->key.instanceHigh;
+                                       });
+                                       it != list.end()) {
+                                list.erase(it);
+                            }
+                        };
+                        edit(aged->second);
+                        if (working != outfitData_.end()) {
+                            edit(working->second);
+                        }
+                    }
+                }
+            }
+            looksChanged_.insert(neighbor);
+        } catch (const std::exception& ex) {
+            ts2::diag::warning(std::format("Sim {} keeps its look: its age data can't be read: {}", sim->id, ex.what()));
+            continue;
+        }
+        if (faceChanged) {
+            wearAppearanceFace(sim->id, families);
+        }
+        if (sim->personData.size() > kCurrentOutfit) {
+            sim->outfitChange = ts2::sim::SimObject::OutfitChange{sim->personData[kCurrentOutfit], std::nullopt};
+        }
+    }
+}
+
+void LotLife::wearHairOverrides(ts2::scene::Scene& scene) {
+    constexpr std::size_t kCurrentOutfit = 0x08;
+    constexpr std::uint32_t kHairPart = 1, kAllCategories = 0xFFFF, kCategoryCount = 13;
+    const auto overrideKey = [](std::uint32_t bit) { return (1u << bit) << 16 | kHairPart << 8; };  // age data's key
+    auto& world = sim_->world();
+    for (const auto& actor : scene.actors) {
+        auto* sim = actor.object != 0 && actor.object <= static_cast<std::uint32_t>(INT16_MAX)
+                        ? world.find(static_cast<std::int16_t>(actor.object))
+                        : nullptr;
+        if (sim == nullptr || sim->hairOverrides.empty()) {
+            continue;
+        }
+        if (outfitCatalog_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return;
+        }
+        const auto overrides = std::move(sim->hairOverrides);
+        sim->hairOverrides.clear();
+        const std::int16_t neighbor = world.neighborIdOf(*sim);
+        const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        if (!file) {
+            continue;  // only a character file has the age data an override needs
+        }
+        try {
+            const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
+            auto aged = agedData_.find(neighbor);
+            if (aged == agedData_.end()) {
+                auto own = ts2::scene::characterAgeData(assets_, *file);
+                if (!own) {
+                    continue;
+                }
+                aged = agedData_.insert_or_assign(neighbor, std::move(*own)).first;
+            }
+            const auto& p = aged->second.properties;
+            const auto tone = [&](const char* name) -> std::optional<std::string> {
+                const auto it = p.find(name);
+                return it != p.end() && !it->second.empty() ? std::optional<std::string>(it->second) : std::nullopt;
+            };
+            ts2::scene::PartQuery query;
+            query.age = ts2::propset::number(p, "age");
+            query.gender = ts2::propset::number(p, "gender");
+            query.species = ts2::propset::number(p, "species");
+            query.part = kHairPart;
+            query.category = kAllCategories;
+            query.skinTone = tone("skincolor");
+            query.hairTone = tone("haircolor");
+            const auto hairs = ts2::scene::findParts(outfitCatalog_.get(), query);
+            const auto working = outfitData_.find(neighbor);
+            for (const auto& guid : overrides) {
+                std::map<std::uint32_t, ts2::scenegraph::Link> chosen;  // by category bit, the last hair wins
+                if (guid) {
+                    if (hairs.empty()) {
+                        continue;
+                    }
+                    const std::string family = ts2::scene::catalogGuid(*guid);
+                    for (const auto* hair : hairs) {
+                        if (ts2::scene::catalogGuid(hair->family) != family) {
+                            continue;
+                        }
+                        for (std::uint32_t bit = 0; bit < kCategoryCount; ++bit) {
+                            if ((hair->category >> bit & 1) != 0) {
+                                chosen[bit] = hair->key;
+                            }
+                        }
+                    }
+                }
+                const auto edit = [&](ts2::scene::AgeData& data) {
+                    if (!guid) {
+                        for (std::uint32_t bit = 0; bit < kCategoryCount; ++bit) {
+                            data.lists.erase(overrideKey(bit));
+                        }
+                    }
+                    for (const auto& [bit, key] : chosen) {
+                        data.lists[overrideKey(bit)] = {key};
+                    }
+                };
+                edit(aged->second);
+                if (working != outfitData_.end()) {
+                    edit(working->second);
+                }
+            }
+            looksChanged_.insert(neighbor);
+        } catch (const std::exception& ex) {
+            ts2::diag::warning(std::format("Sim {} keeps its hair: its age data can't be read: {}", sim->id, ex.what()));
+            continue;
+        }
+        if (sim->personData.size() > kCurrentOutfit) {
+            sim->outfitChange = ts2::sim::SimObject::OutfitChange{sim->personData[kCurrentOutfit], std::nullopt};
+        }
+    }
+}
+
+void LotLife::wearSkinChanges(ts2::scene::Scene& scene) {
+    auto& world = sim_->world();
+    for (const auto& actor : scene.actors) {
+        auto* sim = actor.object != 0 && actor.object <= static_cast<std::uint32_t>(INT16_MAX)
+                        ? world.find(static_cast<std::int16_t>(actor.object))
+                        : nullptr;
+        if (sim == nullptr || sim->skinChanges.empty()) {
+            continue;
+        }
+        if (outfitCatalog_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return;
+        }
+        const auto skins = std::move(sim->skinChanges);
+        sim->skinChanges.clear();
+        const std::int16_t neighbor = world.neighborIdOf(*sim);
+        const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        if (!file) {
+            continue;
+        }
+        std::vector<std::string> families;
+        bool changed = false;
+        try {
+            const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
+            auto aged = agedData_.find(neighbor);
+            if (aged == agedData_.end()) {
+                auto own = ts2::scene::characterAgeData(assets_, *file);
+                if (!own) {
+                    continue;
+                }
+                aged = agedData_.insert_or_assign(neighbor, std::move(*own)).first;
+            }
+            AppearanceHairs current;
+            current.neighbor = neighbor;
+            current.data = aged->second;
+            current.characterFile = *file;
+            families = appearanceWornOverlays(current);
+            const auto working = outfitData_.find(neighbor);
+            for (const auto& skin : skins) {
+                const auto worn = aged->second.properties.find("skincolor");
+                if (worn != aged->second.properties.end() && ts2::scene::catalogGuid(worn->second) == ts2::scene::catalogGuid(skin)) {
+                    continue;
+                }
+                const auto edit = [&](ts2::scene::AgeData& data) {
+                    data.properties["skincolor"] = skin;
+                    ts2::scene::defaultSkinOutfits(data, outfitCatalog_.get());
+                };
+                edit(aged->second);
+                if (working != outfitData_.end()) {
+                    edit(working->second);
+                }
+                changed = true;
+            }
+        } catch (const std::exception& ex) {
+            ts2::diag::warning(std::format("Sim {} keeps its skin: its age data can't be read: {}", sim->id, ex.what()));
+            continue;
+        }
+        if (changed) {
+            looksChanged_.insert(neighbor);
+            wearAppearanceFace(sim->id, families);
+        }
     }
 }
 
@@ -771,6 +1085,18 @@ std::array<bool, 8> LotLife::appearanceTabs(const AppearanceHairs& sim) {
     const std::array<Kinds, 8> tabs = {{{}, {}, {{2, 6, 7}, {}}, {{5}, {}}, {{4}, {}}, {{1}, {}}, {{0}, {1}}, {{0}, {2}}}};
     std::array<bool, 8> offered{};
     offered[0] = true;
+    // Jewelry: a jewelry bin's mesh overlay the family's wardrobe owns, from the same search with no
+    // hair colour asked.
+    constexpr std::uint32_t kFirstJewelryBin = 0x32, kLastJewelryBin = 0x40, kMeshOverlay = 0x0C1FE246;
+    ts2::scene::OverlayQuery anyTone = query;
+    anyTone.hairTone.reset();
+    const auto& world = sim_->world();
+    for (const auto* o : ts2::scene::builderOverlays(cosmetics(), anyTone)) {
+        if (o->key.type == kMeshOverlay && o->bin >= kFirstJewelryBin && o->bin <= kLastJewelryBin && world.familyWardrobeHas(sim.family, o->key)) {
+            offered[1] = true;
+            break;
+        }
+    }
     for (std::size_t i = 2; i < tabs.size(); ++i) {
         const auto& [subtypes, bins] = tabs[i];
         offered[i] = std::any_of(overlays.begin(), overlays.end(), [&](const ts2::scene::CatalogPart* o) {

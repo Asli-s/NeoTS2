@@ -105,20 +105,25 @@ int ObjectMaterials::stationMaterial(const std::string& name, ts2::scene::Scene&
 }
 
 int ObjectMaterials::builderMaterial(int index, ts2::scene::Scene& scene) {
-    if (index < 0 || static_cast<std::size_t>(index) >= builder_.scene().materials.size()) {
+    auto into = mainTransfer();
+    return builderMaterial(into, index, scene);
+}
+
+int ObjectMaterials::builderMaterial(Transfer& into, int index, ts2::scene::Scene& scene) {
+    if (index < 0 || static_cast<std::size_t>(index) >= into.builder->scene().materials.size()) {
         return -1;
     }
-    if (const auto it = builderMaterials_.find(index); it != builderMaterials_.end()) {
+    if (const auto it = into.materials->find(index); it != into.materials->end()) {
         return it->second;
     }
-    ts2::scene::Material m = builder_.scene().materials[static_cast<std::size_t>(index)];
-    m.image = image(m.image, scene);
-    m.normalMap = image(m.normalMap, scene);
-    m.mask = image(m.mask, scene);
-    m.detail = image(m.detail, scene);
-    m.envCube = envCube(m.envCube, scene);
+    ts2::scene::Material m = into.builder->scene().materials[static_cast<std::size_t>(index)];
+    m.image = image(into, m.image, scene);
+    m.normalMap = image(into, m.normalMap, scene);
+    m.mask = image(into, m.mask, scene);
+    m.detail = image(into, m.detail, scene);
+    m.envCube = envCube(into, m.envCube, scene);
     scene.materials.push_back(std::move(m));
-    return builderMaterials_[index] = static_cast<int>(scene.materials.size() - 1);
+    return (*into.materials)[index] = static_cast<int>(scene.materials.size() - 1);
 }
 
 int ObjectMaterials::model(const std::string& name, ts2::scene::Scene& scene) {
@@ -209,18 +214,27 @@ int ObjectMaterials::skinnedModel(const std::string& name, const std::vector<ts2
 ts2::scene::Actor ObjectMaterials::sim(const ts2::scene::SimLook& look, const std::string& name, const ts2::scene::Transform& at,
                                       int level, const std::string& animation, ts2::scene::Scene& scene,
                                       std::vector<std::size_t>& reuse) {
-    auto& built = builder_.scene();
-    const std::size_t first = built.instances.size();
+    const std::size_t first = builder_.scene().instances.size();
     std::vector<ts2::scene::Transform> world;
     ts2::scene::Actor actor = ts2::scene::buildSim(builder_, simRigs_, look, at, level, name, animation, world);
+    auto into = mainTransfer();
+    moveSim(into, first, actor, scene, reuse);
+    return actor;
+}
+
+// Moves a Sim's instances from `first` on into the scene. Each mesh is copied in once and stays in
+// the builder for the next Sim wearing it.
+void ObjectMaterials::moveSim(Transfer& into, std::size_t first, ts2::scene::Actor& actor, ts2::scene::Scene& scene,
+                              std::vector<std::size_t>& reuse) {
+    auto& built = into.builder->scene();
     std::map<std::size_t, std::size_t> moved;
     for (std::size_t i = first; i < built.instances.size(); ++i) {
         ts2::scene::Instance instance = std::move(built.instances[i]);
-        auto [mesh, added] = simMeshes_.try_emplace(instance.mesh, -1);
+        auto [mesh, added] = into.meshes->try_emplace(instance.mesh, -1);
         if (added) {
             ts2::scene::Mesh copy = built.meshes[static_cast<std::size_t>(instance.mesh)];
             for (auto& p : copy.primitives) {
-                p.material = builderMaterial(p.material, scene);
+                p.material = builderMaterial(into, p.material, scene);
             }
             scene.meshes.push_back(std::move(copy));
             mesh->second = static_cast<int>(scene.meshes.size() - 1);
@@ -240,7 +254,86 @@ ts2::scene::Actor ObjectMaterials::sim(const ts2::scene::SimLook& look, const st
     for (auto& s : actor.skinned) {
         s.instance = moved.at(s.instance);
     }
-    return actor;
+}
+
+ObjectMaterials::~ObjectMaterials() {
+    if (dresser_) {
+        {
+            const std::lock_guard lock(dresser_->mutex);
+            dresser_->stop = true;
+        }
+        dresser_->wake.notify_all();
+        dresser_->thread.join();
+    }
+}
+
+void ObjectMaterials::dressLater(OutfitJob job) {
+    if (!dresser_) {
+        dresser_ = std::make_unique<Dresser>(assets_);
+        dresser_->thread = std::thread([this] { dressJobs(); });
+    }
+    {
+        const std::lock_guard lock(dresser_->mutex);
+        dresser_->jobs.push_back(std::move(job));
+    }
+    dresser_->wake.notify_all();
+}
+
+// The worker's loop: one outfit at a time, each waiting in `done` until the game's thread has moved
+// its instances out of the worker's builder.
+void ObjectMaterials::dressJobs() {
+    Dresser& d = *dresser_;
+    for (;;) {
+        OutfitJob job;
+        {
+            std::unique_lock lock(d.mutex);
+            d.wake.wait(lock, [&] { return d.stop || (!d.jobs.empty() && !d.done); });
+            if (d.stop) {
+                return;
+            }
+            job = std::move(d.jobs.front());
+            d.jobs.erase(d.jobs.begin());
+        }
+        Dressed out;
+        out.sim = job.sim;
+        out.id = job.id;
+        out.first = d.builder.scene().instances.size();
+        try {
+            const ts2::scene::Assets::CharacterInUse inUse(assets_, job.characterFile);
+            out.look = job.look();
+            if (!out.look.parts.empty()) {
+                std::vector<ts2::scene::Transform> world;
+                out.actor = ts2::scene::buildSim(d.builder, d.rigs, out.look, job.at, job.level, job.name, std::string(), world);
+            }
+        } catch (const std::exception& ex) {
+            d.builder.scene().instances.resize(out.first);
+            out.actor = {};
+            out.error = ex.what();
+        }
+        const std::lock_guard lock(d.mutex);
+        d.done = std::move(out);
+    }
+}
+
+std::optional<ObjectMaterials::DressedSim> ObjectMaterials::takeDressed(ts2::scene::Scene& scene, std::vector<std::size_t>& reuse) {
+    if (!dresser_) {
+        return std::nullopt;
+    }
+    Dresser& d = *dresser_;
+    std::optional<Dressed> done;
+    {
+        // The worker starts no outfit while one waits in `done`, so its builder is this thread's here.
+        const std::lock_guard lock(d.mutex);
+        if (!d.done) {
+            return std::nullopt;
+        }
+        Transfer into{&d.builder, &d.images, &d.envCubes, &d.materials, &d.meshes};
+        moveSim(into, d.done->first, d.done->actor, scene, reuse);
+        done = std::move(d.done);
+        d.done.reset();
+    }
+    d.wake.notify_all();
+    return DressedSim{done->sim, done->id, std::move(done->look), std::move(done->actor), std::move(done->error)};
 }
 
 std::shared_ptr<const ts2::scene::Rig> ObjectMaterials::objectRig(const std::string& model, const std::vector<ts2::cobject::SavedJoint>& saved) {
@@ -266,28 +359,38 @@ std::shared_ptr<const ts2::scene::Rig> ObjectMaterials::objectRig(const std::str
 
 // Images move into the scene: the builder only needs their place in its own list.
 int ObjectMaterials::image(int builderImage, ts2::scene::Scene& scene) {
-    auto& images = builder_.scene().images;
+    auto into = mainTransfer();
+    return image(into, builderImage, scene);
+}
+
+int ObjectMaterials::image(Transfer& into, int builderImage, ts2::scene::Scene& scene) {
+    auto& images = into.builder->scene().images;
     if (builderImage < 0 || static_cast<std::size_t>(builderImage) >= images.size()) {
         return -1;
     }
-    if (const auto it = images_.find(builderImage); it != images_.end()) {
+    if (const auto it = into.images->find(builderImage); it != into.images->end()) {
         return it->second;
     }
     scene.images.push_back(std::move(images[static_cast<std::size_t>(builderImage)]));
-    return images_[builderImage] = static_cast<int>(scene.images.size() - 1);
+    return (*into.images)[builderImage] = static_cast<int>(scene.images.size() - 1);
 }
 
 // Environment cubes move into the scene the same way.
 int ObjectMaterials::envCube(int builderCube, ts2::scene::Scene& scene) {
-    auto& cubes = builder_.scene().envCubes;
+    auto into = mainTransfer();
+    return envCube(into, builderCube, scene);
+}
+
+int ObjectMaterials::envCube(Transfer& into, int builderCube, ts2::scene::Scene& scene) {
+    auto& cubes = into.builder->scene().envCubes;
     if (builderCube < 0 || static_cast<std::size_t>(builderCube) >= cubes.size()) {
         return -1;
     }
-    if (const auto it = envCubes_.find(builderCube); it != envCubes_.end()) {
+    if (const auto it = into.envCubes->find(builderCube); it != into.envCubes->end()) {
         return it->second;
     }
     scene.envCubes.push_back(std::move(cubes[static_cast<std::size_t>(builderCube)]));
-    return envCubes_[builderCube] = static_cast<int>(scene.envCubes.size() - 1);
+    return (*into.envCubes)[builderCube] = static_cast<int>(scene.envCubes.size() - 1);
 }
 
 float clipMs(const ts2::sim::PlayingAnimation& playing, double length, double nowMs) {

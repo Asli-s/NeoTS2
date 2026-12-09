@@ -640,9 +640,14 @@ int opcodeSurvey(ResourceIndex& index, std::uint16_t opcode, int filterByte, int
                 return "other instruction";
             };
             ++exits["T: " + describeTarget(in.trueTarget) + ", F: " + describeTarget(in.falseTarget)];
-            if (samples.size() < 12 && (uses % (filterByte >= 0 ? 7 : 97)) == 1) {
-                char line[128];
-                int n = std::snprintf(line, sizeof(line), "%-34.34s ", b.name.c_str());
+            // With a byte filter every use is listed (up to 40), with its tree's key and node.
+            const bool filtered = filterByte >= 0;
+            if (filtered ? samples.size() < 40 : samples.size() < 12 && uses % 97 == 1) {
+                char line[160];
+                int n = filtered ? std::snprintf(line, sizeof(line), "0x%08X 0x%04X node %3zu  ", e.key.group,
+                                                 static_cast<unsigned>(e.key.instance), pc)
+                                 : 0;
+                n += std::snprintf(line + n, sizeof(line) - static_cast<std::size_t>(n), "%-34.34s ", b.name.c_str());
                 for (std::size_t k = 0; k < 16; ++k) {
                     n += std::snprintf(line + n, sizeof(line) - static_cast<std::size_t>(n),
                                        "%02X%s", in.operands[k], k == 7 ? "  " : " ");
@@ -665,7 +670,12 @@ int opcodeSurvey(ResourceIndex& index, std::uint16_t opcode, int filterByte, int
         }
         std::printf("\n");
     }
-    std::printf("\nExits:\n");
+    // Every value of byte 0, which picks the call or mode of most primitives (a Generic Sims Call's number).
+    std::printf("\nByte 0, every value:");
+    for (const auto& [v, n] : byteValues[0]) {
+        std::printf(" %02X(%zu)", v, n);
+    }
+    std::printf("\n\nExits:\n");
     for (const auto& [text, n] : exits) {
         std::printf("  %6zu  %s\n", n, text.c_str());
     }

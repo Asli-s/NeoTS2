@@ -9,6 +9,7 @@
 
 #include "content/build_scripts.hpp"
 #include "content/genetics_catalog.hpp"
+#include "content/household_wardrobes.hpp"
 #include "content/recolour_catalog.hpp"
 #include "content/install.hpp"
 #include "content/lot.hpp"
@@ -74,7 +75,7 @@ content::ResourceIndex loadCode(const std::filesystem::path& install, const std:
     for (const auto& path : content::overridePackages(products)) {
         index.addPackage(path);
     }
-    for (const auto& path : content::objectLoadOrder(products)) {
+    for (const auto& path : content::gameObjectPackages(products)) {
         index.addPackage(path);
     }
     content::addDownloads(index);
@@ -132,6 +133,16 @@ std::function<bool(std::size_t)> definitionPackages(const content::ResourceIndex
     return [listed = std::move(listed)](std::size_t package) { return package < listed.size() && listed[package]; };
 }
 
+// Where other packages (Downloads) stand is not known yet, so they come last.
+std::function<int(std::size_t)> definitionRanks(const content::ResourceIndex& index) {
+    std::vector<int> ranks(index.packageCount(), 3);
+    for (std::size_t i = 0; i < ranks.size(); ++i) {
+        const std::string name = paths::foldedName(index.packagePath(i).filename());
+        ranks[i] = name.ends_with(".bundle.package") ? 0 : name == "objects.package" ? 1 : name == "spobjects.package" ? 2 : 3;
+    }
+    return [ranks = std::move(ranks)](std::size_t package) { return package < ranks.size() ? ranks[package] : 3; };
+}
+
 std::function<bool(std::size_t)> objectTypePackages(const content::ResourceIndex& index, const std::filesystem::path& install) {
     std::vector<bool> characters(index.packageCount(), false);
     for (std::size_t i = 0; i < characters.size(); ++i) {
@@ -149,7 +160,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     : index_(loadCode(install, lot)), code_(index_), vm_(code_, {kMaxStepsPerRun, 64}, &world_),
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     vm_.onInteractionStart = [this](const SimObject& sim, const QueuedInteraction& started) { logInteractionStart(sim, started); };
-    code_.setDefinitionPackages(definitionPackages(index_, install));
+    code_.setDefinitionPackages(definitionPackages(index_, install), definitionRanks(index_));
     code_.setTypePackages(objectTypePackages(index_, install));
     code_.setOverridePackages(overridePackagesOf(index_, install));
     // Read in the background from the start, so that a birth doesn't stop the game to read it.
@@ -225,6 +236,13 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         findHousehold(loaded, lot);
         const auto records = content::neighborhoodRecords(content::neighborhoodOfLot(lot).parent_path());
         world_.setNeighborhood(savedNeighborhood(loaded, code_, records, world_.wantDefinitions()));
+        try {
+            dbpf::Package package{hood};
+            world_.setFamilyWardrobes(content::readHouseholdWardrobes(package));
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("household wardrobes can't be read, every household owns none: ") + ex.what());
+        }
+        addTypeNeighbors(world_, code_);
         linkSimsToNeighbors(world_);
         // Globals 0x28 and 0x36 are the id and type of the neighborhood that places the lot: a
         // sub-neighborhood's for one of its lots, so that "Lot - Is College Lot?" sees type 2 on a
@@ -242,11 +260,16 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             vm_.globals[kCurrentNeighborhoodGlobal] = static_cast<std::int16_t>(current->id);
             vm_.globals[kNeighborhoodTypeGlobal] = static_cast<std::int16_t>(current->type);
         }
+        // The game sets Current House and the lot type from the lot itself after reading the saved
+        // globals. A lot copied in under a new number keeps its old one there until it is saved.
+        constexpr std::size_t kCurrentHouseGlobal = 0x0A, kLotTypeGlobal = 0x29;
         if (number) {
             world_.setLotNumber(*number);
+            vm_.globals[kCurrentHouseGlobal] = static_cast<std::int16_t>(*number);
         }
         if (number && loaded.lotTypes.contains(*number)) {
             world_.setLotType(loaded.lotTypes.at(*number));
+            vm_.globals[kLotTypeGlobal] = static_cast<std::int16_t>(loaded.lotTypes.at(*number));
         }
         // Global 9, Current Family, is the lot's household (see World::lotHousehold), or 0, whatever
         // the lot saved. The lot's scripts make that family's missing Sims as it loads, so a stale value
@@ -439,6 +462,11 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
         });
     }
     world_.setPlatformRegion(platformRegions(lot));
+    std::vector<RoundedPoolCorner> corners;
+    for (const auto& c : lot.curvedPools) {
+        corners.push_back({c.x, c.y, c.direction});
+    }
+    world_.setRoundedPoolCorners(std::move(corners));
     if (const auto heights = lot.grids.find(content::kFloorHeightGridInstance);
         heights != lot.grids.end() && heights->second.elementSize == sizeof(float) && lot.worldBounds) {
         const int ground = content::groundGridLevel(lot);
@@ -1833,8 +1861,10 @@ void LotSimulation::purgeRemoved() {
         }
         // The object is still there while its delete runs these, so its trees can name it.
         o->removed = false;
+        world_.removedFlagChanged();
         note(vm_.runOnce(*o, type->group, (*functions)[entry].action), id);
         o->removed = true;
+        world_.removedFlagChanged();
         return true;
     };
     for (const std::int16_t id : world_.removedIds()) {

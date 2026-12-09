@@ -204,6 +204,13 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         throw Stop{Outcome::Error, "slot number out of range", std::to_string(slot)};
     }
     const slot::Entry& entry = (*slots)[static_cast<std::size_t>(slot)];
+    // A slot at a bone needs the objects' models, which a run without a lot's scene doesn't load.
+    const auto needModels = [&](const slot::Entry& e) {
+        if (isBoneSlot(e) && !world().modelBones()) {
+            throw Stop{Outcome::Unsupported, "Snap at a bone needs the objects' models", std::to_string(slot)};
+        }
+    };
+    needModels(entry);
     const auto target = routingSlotTarget(*owner, entry, isBoneSlot(entry) ? slotBone(*owner, mode == 4 ? nullptr : type, entry) : std::nullopt);
     if (!target) {
         throw Stop{Outcome::Unsupported, "Snap slot's bone not found", std::to_string(slot)};
@@ -215,6 +222,7 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
             throw Stop{Outcome::Error, "slot number out of range", std::to_string(index)};
         }
         const slot::Entry& fromEntry = type->routingSlots[static_cast<std::size_t>(index)];
+        needModels(fromEntry);
         const auto spot = routingSlotTarget(*owner, fromEntry, isBoneSlot(fromEntry) ? slotBone(*owner, type, fromEntry) : std::nullopt);
         if (!spot) {
             throw Stop{Outcome::Unsupported, "Snap slot's bone not found", std::to_string(index)};

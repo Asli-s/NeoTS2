@@ -442,6 +442,40 @@ void setToNextWalksRelationshipFlags() {
     CHECK(next(0) == 9);
     CHECK(next(9) == 12);
     CHECK(next(12) == -1 && w.controller->thread.temps[2] == 0);
+
+    // A record toward someone not in the neighborhood is skipped, and a grown record hides the
+    // saved one, whether it clears the bits or sets them.
+    hood->relationships[{std::int16_t{1}, std::int16_t{7}}] = {0, 0x10};
+    hood->neighborIds.erase(7);
+    w.world.neighborRelationship(1, 9)[1] = 0;
+    CHECK(next(0) == 12);
+    w.world.neighborRelationship(1, 5)[1] = 0x08;
+    CHECK(next(0) == 5);
+    CHECK(next(5) == 12);
+}
+
+// The first object of a type, as scripts look it up by GUID, follows objects that go and
+// definition fields that scripts write.
+void firstObjectWithAGuidFollowsChanges() {
+    SmallWorld w;
+    const std::int16_t fridge = w.world.firstWithGuid(kFridgeGuid, false);
+    CHECK(fridge != 0 && w.world.find(fridge)->definition.guid() == kFridgeGuid);
+    CHECK(w.world.firstWithGuid(kFridgeGuid, true) == 0);
+    CHECK(w.world.firstWithGuid(0x51515151, true) != 0);
+    CHECK(w.world.firstWithGuid(0xDEADBEEF, false) == 0);
+
+    w.world.remove(*w.world.find(fridge));
+    const std::int16_t nextFridge = w.world.firstWithGuid(kFridgeGuid, false);
+    CHECK(nextFridge > fridge);
+
+    const std::int16_t chair = w.world.firstWithGuid(kChairGuid, false);
+    CHECK(chair > fridge && chair < nextFridge);
+    auto& fields = w.world.find(chair)->definition.fields;
+    fields[ts2::objd::field::kGuid1] = static_cast<std::uint16_t>(kFridgeGuid);
+    fields[ts2::objd::field::kGuid2] = static_cast<std::uint16_t>(kFridgeGuid >> 16);
+    w.world.definitionWritten();
+    CHECK(w.world.firstWithGuid(kFridgeGuid, false) == chair);
+    CHECK(w.world.firstWithGuid(kChairGuid, false) == 0);
 }
 
 // Search 0x23: neighbors toward whom temp 0's relationship variable 0 is above temp 1, by id. A
@@ -724,6 +758,7 @@ std::vector<Test> vmSetToNextTests() {
         {"Set to Next walks neighbors by species", setToNextWalksNeighborsBySpecies},
         {"Set to Next walks family ties", setToNextWalksFamilyTies},
         {"Set to Next walks relationship flags", setToNextWalksRelationshipFlags},
+        {"the first object with a GUID follows changes", firstObjectWithAGuidFollowsChanges},
         {"Set to Next walks relationships above a value", setToNextWalksRelationshipsAbove},
         {"Set to Next walks neighbors the panel wouldn't list", setToNextWalksUnlistedNeighbors},
         {"Set to Next finds adjacent objects", setToNextFindsAdjacentObjects},

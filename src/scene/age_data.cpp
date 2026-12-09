@@ -1000,6 +1000,25 @@ std::optional<AgeData> ageUp(const AgeData& old, std::uint32_t age, const std::v
     return AgeUp(old, age, ownParts, catalog, random).run();
 }
 
+namespace {
+
+class SkinOutfits : CatalogDraws {
+public:
+    SkinOutfits(const OutfitCatalog& catalog, OutfitRandom& random) : CatalogDraws(catalog, random, 0) {}
+    void put(AgeData& data) { defaultOutfits(data); }
+};
+
+} // namespace
+
+void defaultSkinOutfits(AgeData& data, const OutfitCatalog& catalog) {
+    constexpr std::uint32_t kPetSpecies = 0xE;  // the species flags of cats, dogs and small dogs
+    if ((propset::number(data.properties, "species") & kPetSpecies) != 0) {
+        return;
+    }
+    OutfitRandom unused(0);  // the skin outfit draws nothing at random
+    SkinOutfits(catalog, unused).put(data);
+}
+
 MadeLook makeLook(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random) {
     return MadeLookDraws(who, outfits, catalog, random).run();
 }

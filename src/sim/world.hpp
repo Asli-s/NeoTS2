@@ -5,6 +5,7 @@
 #include "formats/famt.hpp"
 #include "formats/neighborhood_id.hpp"
 #include "formats/objd.hpp"
+#include "formats/scenegraph.hpp"
 #include "formats/swaf.hpp"
 #include "formats/weather.hpp"
 #include "sim/animation.hpp"
@@ -56,6 +57,14 @@ constexpr std::size_t kLifeStagePersonData = 0x3A;
 // above its storey's.
 constexpr std::int32_t kStagePlatformRegion = 4;
 constexpr float kStageLift = 0.75f;
+// The two platform region kinds of a pool, where a Sim stands at the water's surface. What tells them
+// apart is not known yet.
+constexpr std::int32_t kPoolPlatformRegion = 3, kOtherPoolPlatformRegion = 5;
+// A pool corner rounded with the curved pool tool, on the platform grid's axes (see
+// content::CurvedPoolCorner).
+struct RoundedPoolCorner {
+    std::int32_t x = 0, y = 0, direction = 0;
+};
 constexpr std::size_t kGenderPersonData = 0x41;  // 1 female
 constexpr std::size_t kSwimmingPersonData = 0x40;  // Is Swimming?
 // A neighbor's copy of its person data has exactly this many values in the game.
@@ -97,6 +106,11 @@ struct Frame {
     bool idleStarted = false;
     // The caller runs its instruction again when this frame returns (a turn's or walk's pre-route tree).
     bool callerReruns = false;
+    // The routing primitive at pc was walking when the lot was saved: its route picks up again
+    // without the pre-route tree.
+    bool resumesRoute = false;
+    // The route's pause saved with the lot: the caller's id, then the three words its pause tree gets.
+    std::optional<std::array<std::int16_t, 4>> resumedPause;
     // The Dialog at pc posted a dialog and waits for its answer.
     bool dialogOpen = false;
     // The Make New Character at pc made children and waits for them to be built.
@@ -420,6 +434,20 @@ struct SimObject {
         std::uint32_t categoryFlag() const;
     };
     std::optional<OutfitChange> outfitChange;
+    // Special outfit looks (Seasons' frost, sunburn and rosy cheeks) Generic Sims Call 0x4E toggled
+    // since the scene last dressed the Sim, oldest first. The collection is an instance of type
+    // 0x6C4F359D, group 0x4F184AA9.
+    struct LookToggle {
+        std::uint32_t collection = 0;
+        bool on = false;
+    };
+    std::vector<LookToggle> lookToggles;
+    // Hair overrides Generic Sims Calls 0x2E and 0x2F gave or took off since the scene last dressed the
+    // Sim, oldest first: the hair's family GUID as text, or none to take the override off.
+    std::vector<std::optional<std::string>> hairOverrides;
+    // Skins Generic Sims Call 0x3C gave the Sim since the scene last dressed it, oldest first, each a
+    // GUID as text.
+    std::vector<std::string> skinChanges;
     // The age Age last gave a Sim, for the scene to build its new body: 1 toddler, 2 child, 4 teen,
     // 8 adult, 0x10 elder, 0x40 young adult.
     std::optional<std::uint32_t> newAge;
@@ -604,6 +632,9 @@ struct SavedNeighbor {
         std::uint32_t outfit = 0;
     };
     std::optional<MadeAs> madeAs;
+    // Made at load for a person type without a neighbor (an NPC such as Rod Humble). Its look comes
+    // with the type, so it has no character file.
+    bool forType = false;
     // The neighbors its description lists relationships towards, in the order the game's table
     // holds them after loading it (see relationship_table.hpp).
     std::vector<std::uint32_t> relationshipTable;
@@ -702,6 +733,13 @@ public:
     std::uint64_t objectsVersion() const { return objectsVersion_; }
     void definitionWritten() { ++objectsVersion_; }
     void modelChanged() { ++objectsVersion_; }
+    // For flipping an object's removed flag outside remove() and the other calls here. The Sim kept
+    // for each neighbor stays as it was.
+    void removedFlagChanged() { ++objectsVersion_; }
+    // The id of the first object in id order with the GUID (a Sim only, with `person`) that scripts
+    // can see, 0 when there is none. Scripts ask it inside check trees, so the answers are kept
+    // until objectsVersion() moves.
+    std::int16_t firstWithGuid(std::uint32_t guid, bool person) const;
     void purge();
     // The removed objects purge() has yet to free, by id.
     std::vector<std::int16_t> removedIds() const;
@@ -806,6 +844,17 @@ public:
     // a stage, else 0. The level and point are the platform grid's: level 0 is the ground, one below a
     // Sim's own level, and x and y run along the grid, an object's y and x.
     float standingLift(int level, double x, double y) const;
+    // Whether a Sim at (x, y) on `level` stands in a pool's region, swimming yet or not. Level and point
+    // as for standingLift.
+    bool standsInPool(int level, double x, double y) const;
+    // Whether quarter `quarter` of tile (x, y) on `level` is in a pool's region. Level and tile as for
+    // standingLift, quarters as pointQuarter numbers them.
+    bool poolQuarter(int level, int x, int y, int quarter) const;
+    // Whether a clicked point on `level` is pool water, where a click makes the Swim Here destination:
+    // in a pool's region, and within 1.85 tiles of the inner corner of the first rounded corner whose 2
+    // by 2 tiles hold it, if any. Level and point as for standingLift.
+    bool inPoolWater(int level, double x, double y) const;
+    void setRoundedPoolCorners(std::vector<RoundedPoolCorner> corners) { roundedPoolCorners_ = std::move(corners); }
 
     // The lot's neighbor id remap table (Generic Sims Call 0x30): the neighbor id each id maps to.
     // None when the lot has no remap tables.
@@ -1097,6 +1146,43 @@ public:
     // The relationships made since the neighborhood loaded, which it had no record of, in the order
     // they were made. One a neighbor unlinked since is still listed.
     std::span<const std::pair<std::int16_t, std::int16_t>> neighborRelationshipsAdded() const { return neighborRelationshipsAdded_; }
+    // The first neighbor after `after`, in id order, towards whom `from` holds a record that
+    // `matches(to, values)` accepts, 0 when there is none. A grown record hides the saved one. This
+    // walks only the records of `from`, not every neighbor.
+    template <typename Predicate>
+    std::int16_t nextNeighborRelationship(std::int16_t from, std::int16_t after, Predicate matches) const {
+        using Records = std::map<std::pair<std::int16_t, std::int16_t>, std::vector<std::int32_t>>;
+        static const Records kNone;
+        const Records& saved = hood_ ? hood_->relationships : kNone;
+        if (after == INT16_MAX) {
+            return 0;
+        }
+        const std::pair<std::int16_t, std::int16_t> start{from, static_cast<std::int16_t>(after + 1)};
+        auto grown = neighborRelationships_.lower_bound(start);
+        auto old = saved.lower_bound(start);
+        const auto ends = [from](const Records& records, Records::const_iterator it) {
+            return it == records.end() || it->first.first != from;
+        };
+        while (true) {
+            const bool grownDone = ends(neighborRelationships_, grown), oldDone = ends(saved, old);
+            if (grownDone && oldDone) {
+                return 0;
+            }
+            Records::const_iterator next;
+            if (oldDone || (!grownDone && grown->first.second <= old->first.second)) {
+                if (!oldDone && old->first.second == grown->first.second) {
+                    ++old;
+                }
+                next = grown++;
+            } else {
+                next = old++;
+            }
+            if (matches(next->first.second, next->second)) {
+                return next->first.second;
+            }
+        }
+    }
+
     // The neighbors `from` holds relationship variables towards (saved or grown), in id order.
     std::vector<std::int16_t> neighborRelationshipTargets(std::int16_t from) const {
         std::set<std::int16_t> targets;
@@ -1166,6 +1252,14 @@ public:
     // Takes a Sim's GUID out of a family's members. It lasts for this run only.
     void removeFamilyMember(std::uint32_t family, std::uint32_t guid);
     bool hasFamily(std::uint32_t family) const { return hood_ && hood_->familyLots.contains(family); }
+    // Each household's wardrobe by family id, as content::readHouseholdWardrobes reads it.
+    void setFamilyWardrobes(std::map<std::uint32_t, std::vector<scenegraph::Link>> wardrobes) { familyWardrobes_ = std::move(wardrobes); }
+    // Whether a family's wardrobe owns the outfit or mesh overlay `key`.
+    bool familyWardrobeHas(std::uint32_t family, const scenegraph::Link& key) const;
+    // Gives a family's wardrobe an outfit or mesh overlay, for family ids 1 to 31999 as in the game.
+    // It lasts for this run only, as wardrobes aren't saved yet. An age data key, which the game takes
+    // as all of its outfits, isn't done yet.
+    void addToFamilyWardrobe(std::uint32_t family, const scenegraph::Link& key);
     // The household of the lot being played: of the families whose home is this lot, the one the
     // game lists first, with the highest rank (familyRanks) and then the highest id.
     std::optional<std::uint32_t> lotHousehold() const {
@@ -1483,6 +1577,22 @@ public:
         return {};
     }
 
+    // Sets a neighbor's want and fear slots and hold limit. Each list grows with empty places or loses
+    // its last ones to match. Our limit of 64 stops a script adding slots in a loop from growing the
+    // lists without end.
+    void setWantSlots(std::int16_t id, swaf::Slots slots) {
+        constexpr std::uint32_t kMostSlots = 64;
+        slots.wants = std::min(slots.wants, kMostSlots);
+        slots.fears = std::min(slots.fears, kMostSlots);
+        slots.holds = std::min(slots.holds, kMostSlots);
+        ownNeighborhood().wantSlots[id] = slots;
+        neighborWants(id).resize(slots.wants);
+        neighborFears(id).resize(slots.fears);
+        wantSlotsChanged_.insert(id);
+    }
+    // Whether a neighbor's slots were set this run, so the save writes them.
+    bool wantSlotsChanged(std::int16_t id) const { return wantSlotsChanged_.contains(id); }
+
     // The neighbor whose Sim is this object (matched by GUID), 0 when there is none.
     std::int16_t neighborIdOf(const SimObject& sim) const { return sim.isPerson() ? neighborIdWithGuid(sim.definition.guid()) : 0; }
 
@@ -1665,6 +1775,10 @@ public:
     bool asksMessages() const { return asksMessages_; }
     void askMessage(MessageRequest request) { messages_.ask(std::move(request)); }
     const MessageRequest* messageAsked() const { return messages_.shown(); }
+    // Generic Sims Call 0x00 "Exit Lot" asks to leave the lot for the neighborhood with this id. The
+    // app takes the request and acts on it once the tick is done. A later ask replaces an earlier one.
+    void requestExitLot(std::uint16_t neighborhood) { exitLot_ = neighborhood; }
+    std::optional<std::uint16_t> takeExitLot() { return std::exchange(exitLot_, std::nullopt); }
     // Answers the shown request with the button pressed, counted from 0.
     void answerMessage(std::uint8_t button) { messages_.answer(button); }
     // The asker's answer once given: the button pressed (0 too for an asker with none).
@@ -1725,6 +1839,13 @@ public:
         surnames_[id] = std::move(name);
         ++namesVersion_;
     }
+    // A surname a script gave a Sim while playing (Copy Last Name). Saving the lot writes it into the
+    // Sim's character file when it has one.
+    void renameSurname(std::int16_t id, std::string name) {
+        setNeighborSurname(id, std::move(name));
+        renamedSurnames_.insert(id);
+    }
+    const std::set<std::int16_t>& renamedSurnames() const { return renamedSurnames_; }
     std::optional<std::string> neighborSurname(std::int16_t id) const {
         const auto it = surnames_.find(id);
         return it == surnames_.end() ? std::nullopt : std::optional<std::string>{it->second};
@@ -2049,6 +2170,8 @@ public:
     }
 
 private:
+    std::optional<std::int32_t> standingRegion(int level, double x, double y) const;
+
     std::map<std::int16_t, std::unique_ptr<SimObject>> objects_;
     std::map<std::pair<std::int16_t, std::int16_t>, std::vector<std::int16_t>> relationships_;
     RoomMap rooms_;
@@ -2057,6 +2180,7 @@ private:
     std::vector<WallPiece> roomJoiningWalls_;
     std::shared_ptr<const SavedNeighborhood> hood_;
     std::shared_ptr<SavedNeighborhood> ownHood_;  // hood_ once something was added to it
+    std::map<std::uint32_t, std::vector<scenegraph::Link>> familyWardrobes_;  // each in key order
     SavedNeighborhood& ownNeighborhood();
     std::set<std::int16_t> unlinkedNeighbors_;
     std::uint8_t lotType_ = 0;
@@ -2091,6 +2215,7 @@ private:
     }
     std::map<std::int16_t, std::vector<std::int16_t>> neighborPersonData_;
     std::map<std::int16_t, std::vector<swaf::Want>> neighborWants_, neighborFears_;
+    std::set<std::int16_t> wantSlotsChanged_;
     std::map<std::int16_t, DataTables> neighborDataTables_;
     std::set<std::int16_t> neighborDataTablesChanged_;
     std::map<std::pair<InventoryKind, std::int32_t>, Inventory> inventories_;
@@ -2140,10 +2265,12 @@ private:
     DialogQueue<TypePickerRequest, std::uint32_t> typePickers_;  // answers: the GUID, 0 for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
     DialogQueue<MessageRequest, std::uint8_t> messages_;         // answers: the button, from 0
+    std::optional<std::uint16_t> exitLot_;
     // Shows the first waiting request when none is shown.
     void showNextNames();
     std::map<std::int16_t, std::string> firstNames_;
     std::map<std::int16_t, std::string> surnames_;
+    std::set<std::int16_t> renamedSurnames_;
     std::map<std::int16_t, std::string> bios_;
     std::array<std::string, 2> babyFirstNames_;
     RayQuery rayQuery_;
@@ -2151,6 +2278,7 @@ private:
     FloorPattern floorPattern_;
     LockedTile lockedTile_;
     PlatformRegion platformRegion_;
+    std::vector<RoundedPoolCorner> roundedPoolCorners_;
     TerrainHeight terrainHeight_;
     std::optional<NeighborRemap> neighborRemap_;
     std::optional<std::int64_t> lastGuidCount_;
@@ -2205,6 +2333,8 @@ private:
     // check trees ask it thousands of times a tick, so it's kept until objects are added or removed.
     mutable std::map<std::uint32_t, std::int16_t> simOfNeighbor_;
     std::uint64_t objectsVersion_ = 0;
+    mutable std::map<std::pair<std::uint32_t, bool>, std::int16_t> firstWithGuid_;
+    mutable std::uint64_t firstWithGuidVersion_ = 0;
     void objectsChanged() {
         simOfNeighbor_.clear();
         ++objectsVersion_;

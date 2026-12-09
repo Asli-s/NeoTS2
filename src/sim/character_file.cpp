@@ -6,6 +6,7 @@
 #include "formats/str.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdio>
 #include <optional>
@@ -159,9 +160,71 @@ dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, 
 
 namespace ts2::sim {
 
-std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile, const std::string& bio) {
+namespace {
+
+// Sets name line `nameLine` (0 first name, 1 bio, 2 surname) to `text` as the game commits names.
+// All three lines are written as shown, falling back to US English where `language` has no text,
+// into `language` and into US English too. A language with no lines yet starts as a copy of US
+// English.
+void commitNames(str::Record& record, std::size_t nameLine, const std::string& text, std::uint8_t language) {
     constexpr std::uint8_t kUsEnglish = 1;
-    constexpr std::size_t kBioLine = 1;
+    constexpr std::size_t kLines = 3;
+    const auto linesOf = [&record](std::uint8_t lang) {
+        std::vector<std::size_t> at;
+        for (std::size_t i = 0; i < record.entries.size(); ++i) {
+            if (record.entries[i].language == lang) {
+                at.push_back(i);
+            }
+        }
+        return at;
+    };
+    const std::vector<std::size_t> english = linesOf(kUsEnglish);
+    if (english.size() <= nameLine) {
+        throw std::runtime_error("the character file's names have no such US English line");
+    }
+    std::vector<std::size_t> own = linesOf(language);
+    std::array<std::string, kLines> shown;
+    for (std::size_t i = 0; i < kLines; ++i) {
+        if (i < own.size() && (language == kUsEnglish || !record.entries[own[i]].value.empty())) {
+            shown[i] = record.entries[own[i]].value;
+        } else if (i < english.size()) {
+            shown[i] = record.entries[english[i]].value;
+        }
+    }
+    shown[nameLine] = text;
+    if (own.empty()) {
+        // The copy goes in the game's language order.
+        auto place = record.entries.begin();
+        while (place != record.entries.end() && str::languageOrder(place->language) <= str::languageOrder(language)) {
+            ++place;
+        }
+        std::vector<str::Entry> copy;
+        for (const std::size_t i : english) {
+            copy.push_back(record.entries[i]);
+            copy.back().language = language;
+        }
+        record.entries.insert(place, copy.begin(), copy.end());
+    }
+    const auto write = [&](std::uint8_t lang) {
+        std::vector<std::size_t> at = linesOf(lang);
+        // Lines past the end are added empty, as the game's table adds them.
+        auto end = record.entries.begin() + static_cast<std::ptrdiff_t>(at.back() + 1);
+        while (at.size() < kLines) {
+            end = record.entries.insert(end, str::Entry{lang, "", ""}) + 1;
+            at = linesOf(lang);
+        }
+        for (std::size_t i = 0; i < kLines; ++i) {
+            record.entries[at[i]].value = shown[i];
+        }
+    };
+    write(language);
+    if (language != kUsEnglish) {
+        write(kUsEnglish);
+    }
+}
+
+std::vector<std::uint8_t> rewriteNameLine(std::span<const std::uint8_t> characterFile, std::size_t nameLine, const std::string& text,
+                                          std::uint8_t language) {
     dbpf::PackageImage package = dbpf::readImage(characterFile);
     dbpf::Package reader(characterFile);
     std::optional<std::uint16_t> catalogStrings;
@@ -191,18 +254,21 @@ std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile
         if (!record) {
             throw std::runtime_error("the character file's names can't be read");
         }
-        // The game changes the bio's US English text only, the other languages kept as they were.
-        std::size_t line = 0;
-        for (auto& e : record->entries) {
-            if (e.language == kUsEnglish && line++ == kBioLine) {
-                e.value = bio;
-                resource = dbpf::storeResource(resource.key, str::writeRecord(*record));
-                return dbpf::writeImage(package);
-            }
-        }
-        throw std::runtime_error("the character file's names have no US English bio");
+        commitNames(*record, nameLine, text, language);
+        resource = dbpf::storeResource(resource.key, str::writeRecord(*record));
+        return dbpf::writeImage(package);
     }
     throw std::runtime_error("the character file has no names");
+}
+
+} // namespace
+
+std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile, const std::string& bio, std::uint8_t language) {
+    return rewriteNameLine(characterFile, 1, bio, language);
+}
+
+std::vector<std::uint8_t> rewriteSurname(std::span<const std::uint8_t> characterFile, const std::string& surname, std::uint8_t language) {
+    return rewriteNameLine(characterFile, 2, surname, language);
 }
 
 std::vector<std::uint8_t> withArchives(std::span<const std::uint8_t> characterFile, std::span<const std::uint32_t> deleted,

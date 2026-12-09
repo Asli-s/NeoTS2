@@ -2,6 +2,15 @@
 
 namespace ts2::sim::vm_detail {
 
+namespace {
+
+// Relationship variable `index` of a record, 0 past its end, as World::neighborRelationshipValue reads it.
+std::int16_t variable(const std::vector<std::int32_t>& values, std::size_t index) {
+    return index < values.size() ? static_cast<std::int16_t>(values[index]) : std::int16_t{0};
+}
+
+} // namespace
+
 // Search 0x26 (no Edith name): the next object type, after the one the target counts (from 1), whose
 // OBJD words 0x4B and 0x4C equal temps 0 and 1 (a negative temp matches any): the target then
 // counts it and temps 2 and 3 hold its GUID's low and high halves. The radio finds its stations
@@ -481,14 +490,11 @@ bool Execution::nextFamilyTie(std::uint8_t targetOwner, std::uint16_t targetData
     if (!ids->contains(of)) {
         throw Stop{Outcome::Error, "neighbor not found", std::to_string(of)};
     }
-    for (auto it = ids->upper_bound(read(targetOwner, targetData, f)); it != ids->end(); ++it) {
-        if (*it > 0 && world().neighborRelationshipValue(of, *it, kFamilyTieRelationship) != 0) {
-            write(targetOwner, targetData, f, *it);
-            return true;
-        }
-    }
-    write(targetOwner, targetData, f, 0);
-    return false;
+    const std::int16_t next = world().nextNeighborRelationship(of, read(targetOwner, targetData, f), [&](std::int16_t to, const auto& values) {
+        return to > 0 && ids->contains(to) && variable(values, kFamilyTieRelationship) != 0;
+    });
+    write(targetOwner, targetData, f, next);
+    return next != 0;
 }
 
 // Search 0x24, walked like 0x1C. The search filters don't apply.
@@ -501,15 +507,11 @@ bool Execution::nextWithRelationshipFlags(std::uint8_t targetOwner, std::uint16_
     if (!ids->contains(of)) {
         throw Stop{Outcome::Error, "neighbor not found", std::to_string(of)};
     }
-    for (auto it = ids->upper_bound(read(targetOwner, targetData, f)); it != ids->end(); ++it) {
-        const std::int16_t flags = world().neighborRelationshipValue(of, *it, kRelationshipFlagsVariable);
-        if (*it > 0 && (flags & thread_.temps[1]) != 0) {
-            write(targetOwner, targetData, f, *it);
-            return true;
-        }
-    }
-    write(targetOwner, targetData, f, 0);
-    return false;
+    const std::int16_t next = world().nextNeighborRelationship(of, read(targetOwner, targetData, f), [&](std::int16_t to, const auto& values) {
+        return to > 0 && ids->contains(to) && (variable(values, kRelationshipFlagsVariable) & thread_.temps[1]) != 0;
+    });
+    write(targetOwner, targetData, f, next);
+    return next != 0;
 }
 
 // Set to Next search 0x23, walked like search 0x1C: only the neighbors that A (the neighbor in
@@ -523,15 +525,11 @@ bool Execution::nextWithRelationshipAbove(std::uint8_t targetOwner, std::uint16_
     if (!ids->contains(of)) {
         throw Stop{Outcome::Error, "neighbor not found", std::to_string(of)};
     }
-    for (auto it = ids->upper_bound(read(targetOwner, targetData, f)); it != ids->end(); ++it) {
-        if (*it > 0 && world().neighborRelationshipSize(of, *it) > 0 &&
-            world().neighborRelationshipValue(of, *it, 0) > thread_.temps[1]) {
-            write(targetOwner, targetData, f, *it);
-            return true;
-        }
-    }
-    write(targetOwner, targetData, f, 0);
-    return false;
+    const std::int16_t next = world().nextNeighborRelationship(of, read(targetOwner, targetData, f), [&](std::int16_t to, const auto& values) {
+        return to > 0 && ids->contains(to) && !values.empty() && variable(values, 0) > thread_.temps[1];
+    });
+    write(targetOwner, targetData, f, next);
+    return next != 0;
 }
 
 // Search 0x27: the next neighbor id after the target's, the neighbor in temp 0 left out, toward

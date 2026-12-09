@@ -29,8 +29,14 @@ public:
     bool setDefinitionField(std::uint32_t guid, std::size_t field, std::uint32_t value) override;
     const std::vector<std::uint32_t>& objectTypeGuids() override;
     // Only the definitions read from packages `listed` accepts (numbered as packagePath counts them) are
-    // in objectDefinitionGuids. Without it every type is.
-    void setDefinitionPackages(std::function<bool(std::size_t package)> listed) { definitionPackages_ = std::move(listed); }
+    // in objectDefinitionGuids. Without it every type is. The list goes by `rank` (lowest first, all 0
+    // without one), then from the last package back to the first, as the game puts each new package
+    // at the front of its list. Within a package the definitions go in file order. A definition an
+    // override replaced goes to the end, in the order the overrides were read.
+    void setDefinitionPackages(std::function<bool(std::size_t package)> listed, std::function<int(std::size_t package)> rank = {}) {
+        definitionPackages_ = std::move(listed);
+        definitionRank_ = std::move(rank);
+    }
     // Only the definitions read from packages `listed` accepts are object types. Without it every
     // package's are. Set before the first type is read.
     void setTypePackages(std::function<bool(std::size_t package)> listed) { typePackages_ = std::move(listed); }
@@ -77,13 +83,22 @@ private:
     std::unordered_map<std::uint32_t, std::uint32_t> semiGlobals_;
     std::unordered_map<std::uint32_t, ObjectType> objectTypes_;
     std::vector<std::uint32_t> objectTypeGuids_;
-    std::vector<std::pair<std::uint32_t, std::size_t>> definitionSources_;  // each definition read: GUID, package
+    struct DefinitionSource {
+        std::uint32_t guid = 0;
+        std::size_t package = 0;
+        std::uint32_t offset = 0;  // of its data in the package
+    };
+    std::vector<DefinitionSource> definitionSources_;
+    std::vector<std::uint32_t> overriddenGuids_;  // in the order the overrides were read
     std::function<bool(std::size_t)> definitionPackages_;
+    std::function<int(std::size_t)> definitionRank_;
     std::function<bool(std::size_t)> typePackages_;
     std::function<bool(std::size_t)> overridePackages_;
     // The type of the definition `r` holds, with its slots, and its place among the multi-tile
     // masters and parts. `replacing` is the type it replaces, whose part entry it takes over.
     ObjectType readType(const content::ResourceIndex::Resource& r, objd::ObjectDefinition definition, const ObjectType* replacing);
+    // Gives Sims' types with an older SLOT their template's slots (see objd::takesOriginalSlots).
+    void takeOriginalSlots();
     // Multi-tile masters by (group << 16 | multi-tile id): their GUIDs.
     std::unordered_map<std::uint64_t, std::uint32_t> multiTileMasters_;
     // Their parts' GUIDs by the same key, in the order they were read.

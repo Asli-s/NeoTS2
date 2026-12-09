@@ -30,8 +30,9 @@ struct GroundPoint {
 // in a fixed order, each on the point as the earlier ones left it.
 GroundPoint clearOfWalls(const WallTiles& walls, GroundPoint point);
 
-// Makes the Go Here destination for `sim` at a clicked point and places it there, clear of walls.
-// Null when there is no Sim to send or the point is off the lot.
+// Makes the destination for `sim` at a clicked point and places it there, clear of walls: Swim Here
+// on pool water (see World::inPoolWater), else Go Here. Null when there is no Sim to send or the
+// point is off the lot.
 SimObject* groundDestination(Vm& vm, World& world, const SimObject* sim, GroundPoint point);
 
 } // namespace ts2::sim
