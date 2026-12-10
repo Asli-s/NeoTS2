@@ -38,6 +38,7 @@
 #include "sim/want_refill.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -93,6 +94,19 @@ std::shared_ptr<LuaRuntime> loadScripts(const std::filesystem::path& install, Co
     runtime->installedPacks = content::installedPacksMask(content::findProducts(install));
     runtime->load(loaded.modules, loaded.scripts, &code);
     return runtime;
+}
+
+// What a door's Portal check tree is given when the route planner asks about crossing it from `from`
+// to `to`: the rooms at the two ends, their levels, parts and routing slots, and 0 (planning, where a
+// Sim walking through gives 1). The apartment door's check reads the slots, so it can let a Sim
+// through one way and not the other.
+std::array<std::int16_t, 9> doorWayParams(const World& world, const StairPortal::End& from, const StairPortal::End& to) {
+    constexpr std::int16_t kPlanning = 0;
+    const auto room = [&](const StairPortal::End& end) {
+        return static_cast<std::int16_t>(world.rooms().roomAtPosition(end.level - 1, end.x, end.y));
+    };
+    return {room(from), room(to), static_cast<std::int16_t>(from.level), static_cast<std::int16_t>(to.level), from.part, to.part,
+            static_cast<std::int16_t>(from.slot), static_cast<std::int16_t>(to.slot), kPlanning};
 }
 
 } // namespace
@@ -502,6 +516,7 @@ void LotSimulation::lotChanged(const content::Lot& lot) {
         routeWorld_ = std::move(built);
         world_.takeFootprintChanges();
         routeLinks_.clear();
+        doorWays_.clear();
     }
 }
 
@@ -552,6 +567,7 @@ const RouteWorld* LotSimulation::routeWorld() {
         world_.takeFootprintChanges();  // already as they are now
         lot_.reset();
         routeLinks_.clear();
+        doorWays_.clear();
     } else if (auto changed = world_.takeFootprintChanges(); !changed.empty()) {
         // An object made since the lot loaded routes by its own model too.
         for (const std::int16_t id : changed) {
@@ -564,6 +580,11 @@ const RouteWorld* LotSimulation::routeWorld() {
         }
         for (const int level : routeWorld_->updateObjects(world_, code_, routeSources_->models, changed)) {
             markLinksStale(level);
+        }
+        // A door's ways are found again once any of its parts changed.
+        for (const std::int16_t id : changed) {
+            const SimObject* object = world_.find(id);
+            doorWays_.erase(object != nullptr && object->data[0x13] > 0 ? object->data[0x13] : id);
         }
     }
     return routeWorld_->levels() > 0 ? &*routeWorld_ : nullptr;
@@ -1058,8 +1079,9 @@ std::optional<std::int16_t> LotSimulation::placeTest(const SimObject& sim, float
 // of the Portal function (OBJf entry 15) of the first of `parts` that has the function runs as the
 // Sim, with that part as stack object. False refuses the way. A door's lets residents and greeted
 // visitors through its outside doors. Crossing costs 1 + that part's data 0x35 / 100. The Sim's temps
-// are kept, as the router keeps them around a route. Not yet: the parameters the game passes the tree.
-std::pair<bool, float> LotSimulation::portalCheck(const SimObject& sim, std::initializer_list<std::int16_t> parts) {
+// are kept, as the router keeps them around a route. The tree gets `params` (see doorWayParams).
+std::pair<bool, float> LotSimulation::portalCheck(const SimObject& sim, std::initializer_list<std::int16_t> parts,
+                                                  std::span<const std::int16_t> params) {
     constexpr std::size_t kPortalFunction = 15, kCostField = 0x35;
     for (const std::int16_t id : parts) {
         SimObject* part = world_.find(id);
@@ -1075,7 +1097,7 @@ std::pair<bool, float> LotSimulation::portalCheck(const SimObject& sim, std::ini
             return {false, cost};
         }
         const auto temps = me->thread.temps;
-        const RunResult r = vm_.runEvent(*me, type->group, check, part->id, {});
+        const RunResult r = vm_.runEvent(*me, type->group, check, part->id, params);
         me->thread.temps = temps;
         return {r.outcome != Outcome::True, cost};
     }
@@ -1284,7 +1306,25 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
                 d.extra = 1.0f + 0.01f * o->data[0x35];
                 d.active[0] = (o->data[0x16] & 1) != 0;
                 d.active[1] = (o->data[0x16] & 2) != 0;
-                d.refused[0] = d.refused[1] = portalCheck(sim, {o->id}).first;
+                // Each way through the door is asked about in each direction, from its end there, when
+                // the search first tries to cross it that way.
+                auto known = doorWays_.find(o->id);
+                if (known == doorWays_.end()) {
+                    known = doorWays_.emplace(o->id, doorPortals(world_, code_, *o)).first;
+                }
+                for (const StairPortal& p : known->second) {
+                    RouteDoorState::Way way{{p.from.x, p.from.y, p.to.x, p.to.y}};
+                    const RouteDoor back{p.to.x, p.to.y, p.from.x, p.from.y};
+                    if (std::any_of(d.ways.begin(), d.ways.end(), [&](const auto& w) { return w.door == way.door || w.door == back; })) {
+                        continue;
+                    }
+                    way.ask = [this, &sim, p](int from) {
+                        const StairPortal::End& a = from == 0 ? p.from : p.to;
+                        const StairPortal::End& b = from == 0 ? p.to : p.from;
+                        return portalCheck(sim, {a.part, b.part}, doorWayParams(world_, a, b)).first;
+                    };
+                    d.ways.push_back(std::move(way));
+                }
                 doors.push_back(d);
             }
         }

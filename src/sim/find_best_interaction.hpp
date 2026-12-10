@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -119,6 +120,9 @@ struct InteractionSearch {
     // Global 0x1E, Free Will. Off, a selectable Sim of the household picks nothing (see
     // findBestInteraction).
     bool freeWill = true;
+    // The rooms I can reach from mine, walking through the doors that let me (see
+    // Execution::accessibleRooms). Empty when my room isn't one the game links.
+    std::function<std::set<std::int16_t>()> reachableRooms;
 };
 
 // Which check trees change the interaction they test, and so run before their line is scored: those

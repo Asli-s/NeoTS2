@@ -830,6 +830,26 @@ void routeSearchGoesThroughDoors() {
     locked.refused[0] = true;
     CHECK(!plan(locked));
 
+    // A way's own refusals stand in for the door's: refused only into side 0, the walk from side 0 goes through.
+    RouteDoorState oneWay = locked;
+    oneWay.ways.push_back({door, {false, true}});
+    CHECK(plan(oneWay));
+    oneWay.ways.front().refused[0] = true;
+    CHECK(!plan(oneWay));
+    // A way with `ask` is asked when the search first tries it, once per direction.
+    int asks[2] = {0, 0};
+    RouteDoorState lazy = open;
+    lazy.ways.push_back({door, {}, [&](int from) { ++asks[from]; return from == 1; }});
+    CHECK(plan(lazy));
+    CHECK(asks[0] == 1 && asks[1] <= 1);
+    lazy.ways.front().ask = [](int from) { return from == 0; };
+    CHECK(!plan(lazy));
+    // A broken extra cost closes every way.
+    RouteDoorState broken = open;
+    broken.extra = std::numeric_limits<float>::quiet_NaN();
+    broken.ways.push_back({door, {false, false}});
+    CHECK(!plan(broken));
+
     RouteDoorState swinging = open;
     swinging.active[0] = true;
     const auto costly = plan(swinging);

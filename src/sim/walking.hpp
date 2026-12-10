@@ -133,6 +133,14 @@ struct Walking {
     // tree routes to the same slot, whatever that tree did to the temps.
     std::int16_t slotOwner = 0, slotNumber = 0;
     bool slotGlobal = false;
+    // The slot Go To Relative Position made (slotNumber -1): its routing flags, its distance and the
+    // end facing (-3 any, -2 facing the object, 0-7 a side), as a save writes it.
+    struct MadeSlot {
+        std::uint32_t flags = 0;
+        float distance = 1.0f;
+        std::int8_t facing = -3;
+    };
+    std::optional<MadeSlot> madeSlot;
     // A route over stairs is walked a stretch at a time: `route` holds the stretch to the next stair's
     // entry, `ahead` the route from that stair's exit on (its stairs counted from there), and the
     // route's facing at the goal waits in `goalFacing` until the last stretch.

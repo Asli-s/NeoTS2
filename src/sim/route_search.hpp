@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -55,11 +56,22 @@ struct RouteGoal {
 // A door as one route finds it, by its lead's id: what crossing it costs on top of the floor, which
 // sides count its swing areas (the door's object data 0x16 bits 0 and 1 in the game, and a side the
 // search walks into is added), and which ways this Sim may not go through it (from side 0, from 1).
+// The game asks about each way through a door on its own, so a way listed in `ways` has its own
+// refusals and `refused` covers the rest.
 struct RouteDoorState {
+    struct Way {
+        RouteDoor door;
+        bool refused[2] = {false, false};
+        // When set, whether the way is refused from side 0 or 1 is asked the first time the search
+        // tries to cross it that way, as the game asks, and kept for the rest of the search.
+        std::function<bool(int from)> ask;
+        bool asked[2] = {false, false};
+    };
     std::uint32_t owner = 0;
     float extra = 1;
     bool active[2] = {false, false};
     bool refused[2] = {false, false};
+    std::vector<Way> ways;
 };
 
 // LevelEnd is the last point before a change of level (a stair's entry) and LevelStart the first

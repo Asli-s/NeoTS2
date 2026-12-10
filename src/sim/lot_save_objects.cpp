@@ -225,11 +225,11 @@ std::optional<xobj::SavedObject> recordToStartFrom(SaveState& save, const SimObj
 
 // A Sim's route in progress for its routing aggregate, saved as the game saves a route that has
 // passed its pre-route tree and not taken a step yet: no helper object, the first flag set, and the
-// walk numbers and time zero. The walk restarts from where the Sim stands on load anyway. Empty when
-// the Sim isn't walking, or walks to a slot the routing primitive made, whose bytes aren't known.
+// walk numbers and time zero. The walk restarts from where the Sim stands on load anyway. A slot Go To
+// Relative Position made is saved as slot -1 with its bytes. Empty when the Sim isn't walking.
 std::optional<lotrecords::RouteObject> routeInProgress(const SimObject& sim) {
     constexpr std::int16_t kFirstGlobalSlot = 1000;
-    if (!sim.walking || !sim.walking->started || sim.walking->turnOnly || sim.walking->slotNumber < 0) {
+    if (!sim.walking || !sim.walking->started || sim.walking->turnOnly || (sim.walking->slotNumber < 0 && !sim.walking->madeSlot)) {
         return std::nullopt;
     }
     const Walking& walk = *sim.walking;
@@ -240,7 +240,12 @@ std::optional<lotrecords::RouteObject> routeInProgress(const SimObject& sim) {
     lotrecords::RouteObject route;
     route.sim = route.other = static_cast<std::int16_t>(sim.id);
     route.target = walk.slotOwner;
-    route.slot = static_cast<std::int16_t>(walk.slotGlobal ? walk.slotNumber + kFirstGlobalSlot : walk.slotNumber);
+    if (walk.madeSlot) {
+        route.slot = -1;
+        route.madeSlot = lotrecords::madeSlotBytes(walk.madeSlot->flags, walk.madeSlot->distance, walk.madeSlot->facing);
+    } else {
+        route.slot = static_cast<std::int16_t>(walk.slotGlobal ? walk.slotNumber + kFirstGlobalSlot : walk.slotNumber);
+    }
     route.flagA = 1;
     route.tree = walk.tree;
     route.owner = frame.stackObjectId;

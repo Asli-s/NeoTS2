@@ -124,6 +124,7 @@ public:
             // A broken extra cost (not a finite cost of zero or more) closes the door.
             if (!(std::isfinite(d.extra) && d.extra >= 0)) {
                 state.refused[0] = state.refused[1] = true;
+                state.ways.clear();
             }
         }
     }
@@ -322,7 +323,18 @@ bool Search::crossing(int cell, float fx, float fy, float tx, float ty, double& 
         return false;
     }
     RouteDoorState& state = doors_[d->owner];
-    extra = state.refused[from] ? std::numeric_limits<double>::max() : state.extra;
+    bool refused = state.refused[from];
+    for (RouteDoorState::Way& way : state.ways) {
+        if (way.door == *d->door) {
+            if (way.ask && !way.asked[from]) {
+                way.refused[from] = way.ask(from);
+                way.asked[from] = true;
+            }
+            refused = way.refused[from];
+            break;
+        }
+    }
+    extra = refused ? std::numeric_limits<double>::max() : state.extra;
     if (out != nullptr) {
         out->door = d->owner;
         out->enters = 1 - from;

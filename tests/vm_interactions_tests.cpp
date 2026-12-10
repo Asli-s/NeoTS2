@@ -756,6 +756,59 @@ void findBestInteractionKeepsVisitorsToTheirLines() {
     CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.data[0x14] == 6);
 }
 
+// Find Best Interaction leaves out objects in rooms the Sim can't reach from its own, unless it keeps
+// to one room (operand flag 0x02), where only that room counts.
+void findBestInteractionKeepsToReachableRooms() {
+    constexpr std::uint32_t kSnack = 0x0E0F0E0F;
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x28B, std::vector<std::string>(16, "(-100;0) (100;2000)"));
+    ts2::fcns::Tunings tunings;
+    tunings.values.push_back({"random selection count", 1.0f});
+    code.setTunings(tunings);
+    auto snackType = typed(kSnack);
+    snackType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    code.addObjectType(kObjectGroup, snackType);
+    ts2::ttab::InteractionTable table;
+    ts2::ttab::Interaction line;
+    line.stringIndex = 5;
+    line.action = 0x1005;
+    line.flags = 0x40;
+    line.autonomy = 50;
+    line.attenuationCode = 4;
+    line.motives.assign(1, std::vector<ts2::ttab::MotiveEffect>(16));
+    line.motives[0][7] = {0, 5000, 0};
+    table.interactions.push_back(line);
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    code.add(kObjectGroup, 0x1100, bhav({primitiveCall(0x0003, T, F)}));
+    auto inRoom = primitiveCall(0x0003, T, F);
+    inRoom.operands[3] = 0x02;
+    code.add(kObjectGroup, 0x1101, bhav({inRoom}));
+    const auto g = squareRoom(false);
+    ts2::sim::World world;
+    world.setRooms(ts2::sim::RoomMap(g));
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.personData[0x3A] = 27;
+    sim.personData[0x24] = 100;
+    sim.motives.fill(50);
+    sim.motives[7] = -50;
+    sim.x = sim.y = 10 << 16;
+    sim.data[0x1D] = 5;
+    auto& snack = world.create(kObjectGroup, snackType);
+    snack.x = 11 << 16;
+    snack.y = 10 << 16;
+    snack.data[0x1D] = 0;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::False);
+    world.countTick();
+    world.setRoomJoiningWalls({{g.points[0], g.points[1], 0x12345678}});
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.thread.stackObjectId == snack.id);
+    // Keeping to the room in temp 0: the snack's room, reachable or not.
+    world.setRoomJoiningWalls({});
+    world.countTick();
+    sim.thread.temps[0] = 0;
+    CHECK(vm.run(sim, 0x1101).outcome == Outcome::True && sim.thread.stackObjectId == snack.id);
+}
+
 // A pick autonomy remembers scores times its line's memory multiplier on the same object, so the
 // Sim tries the farther snack next. Once the memory's time is up the nearer one wins again.
 void findBestInteractionRemembersItsPicks() {
@@ -3442,6 +3495,7 @@ std::vector<Test> vmInteractionTests() {
         {"Find Best Interaction picks the happiest near line", findBestInteractionPicksTheHappiestNearLine},
         {"Find Best Interaction works for pets", findBestInteractionWorksForPets},
         {"Find Best Interaction keeps visitors to their lines", findBestInteractionKeepsVisitorsToTheirLines},
+        {"Find Best Interaction keeps to reachable rooms", findBestInteractionKeepsToReachableRooms},
         {"Find Best Interaction remembers its picks", findBestInteractionRemembersItsPicks},
         {"Find Best Interaction weighs the social bias", findBestInteractionWeighsTheSocialBias},
         {"Find Best Interaction weighs offered lines", findBestInteractionWeighsOfferedLines},

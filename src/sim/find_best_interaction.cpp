@@ -180,6 +180,14 @@ private:
     bool option(std::uint8_t bit) const { return (s_.operands[3] & bit) != 0; }
 
     void gather(const Advertisers& ads, std::size_t kind, std::uint16_t mask) {
+        // Unless the search keeps to one room, each pass leaves out objects in rooms I can't reach.
+        // When my own room isn't linked, no room is left out.
+        reachable_.reset();
+        if (!option(0x02) && s_.reachableRooms) {
+            if (auto rooms = s_.reachableRooms(); !rooms.empty()) {
+                reachable_ = std::move(rooms);
+            }
+        }
         for (std::size_t motive = 0; motive < kMotiveCount; ++motive) {
             if ((mask & (1u << motive)) == 0) {
                 continue;
@@ -207,7 +215,10 @@ private:
         if (!placed(object) || inUse(object) || (object.data[kSkipFlagsField] & 5) != 0) {
             return false;
         }
-        return !option(0x02) || object.data[kRoomField] == room_;
+        if (option(0x02)) {
+            return object.data[kRoomField] == room_;
+        }
+        return !reachable_ || reachable_->contains(object.data[kRoomField]);
     }
 
     void consider(SimObject& object, const ttab::InteractionTable& table, const ttab::Interaction& advertising) {
@@ -471,6 +482,7 @@ private:
     };
     std::vector<Offered> offers_;
     std::set<std::pair<std::int16_t, std::uint16_t>> seen_;
+    std::optional<std::set<std::int16_t>> reachable_;  // this pass's rooms I can reach, when known
     int checks_ = 0;
 };
 

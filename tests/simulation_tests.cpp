@@ -2871,14 +2871,24 @@ void savesWriteRoutesInProgress() {
     const auto stack = ts2::sim::lot_save_detail::stackOf(loadedRecord, walker, withGroup);
     CHECK(stack && stack->size() == 2 && (*stack)[0].value3 == 0 && (*stack)[1].value3 == 1);
 
-    // A walk to a slot the routing primitive made saves no route, its slot's bytes not being known.
+    // A walk to the slot Go Here's Go To Relative Position makes (on top of the object, any facing,
+    // failure trees, other levels) saves slot -1 with the bytes the game saved for that walk.
     walker.walking->slotNumber = -1;
     walker.walking->slotGlobal = false;
+    walker.walking->madeSlot = ts2::sim::Walking::MadeSlot{0xC000, 1.0f, -3};
     ts2::sim::lot_save_detail::writeRoutingAggregates(save);
     const auto madeAggregate = ts2::lotrecords::readRoutingAggregate(ts2::sim::lot_save_detail::bodyOf(package.resources[0]));
-    CHECK(madeAggregate && madeAggregate->objects == 0 && !madeAggregate->extra);
-    const auto madeStack = ts2::sim::lot_save_detail::stackOf(loadedRecord, walker, withGroup);
-    CHECK(madeStack && madeStack->size() == 2 && (*madeStack)[1].value3 == 0);
+    const auto madeRoute = madeAggregate ? ts2::lotrecords::readRouteObject(madeAggregate->objectBytes) : std::nullopt;
+    CHECK(madeRoute && madeRoute->slot == -1 &&
+          madeRoute->madeSlot == (std::vector<std::uint8_t>{0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x01, 0xFD}));
+
+    // Without its slot no route is saved, and the frame isn't saved waiting on one.
+    walker.walking->madeSlot.reset();
+    ts2::sim::lot_save_detail::writeRoutingAggregates(save);
+    const auto noneAggregate = ts2::lotrecords::readRoutingAggregate(ts2::sim::lot_save_detail::bodyOf(package.resources[0]));
+    CHECK(noneAggregate && noneAggregate->objects == 0 && !noneAggregate->extra);
+    const auto noneStack = ts2::sim::lot_save_detail::stackOf(loadedRecord, walker, withGroup);
+    CHECK(noneStack && noneStack->size() == 2 && (*noneStack)[1].value3 == 0);
 }
 
 // An object made during play gets the scene record class the game gives its type: a Sim's is

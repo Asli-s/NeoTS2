@@ -127,7 +127,8 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         // one kept for an inventory's archive.
         const auto* object = sim_->world().findIncludingRemoved(static_cast<std::int16_t>(placed.object));
         ObjectPlace now;
-        if (object == nullptr || (object->removed && (!object->keptUntilUnload || object->keptForArchive)) || handSold_.contains(object->id)) {
+        if (object == nullptr || object->isPerson() || (object->removed && (!object->keptUntilUnload || object->keptForArchive)) ||
+            handSold_.contains(object->id)) {
             now.gone = true;
         } else {
             now = {object->x, object->y, object->level, object->data[kDirectionField], object->data[kContainerField], object->data[kSlotField], false};
@@ -833,8 +834,15 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         if (object == nullptr || object->removed || drawn == drawnTypes_.end() || drawn->second != object->definition.guid()) {
             it = outsideWorld_.erase(it);
         } else if (object->data[kContainerField] > 0 || (object->x != ts2::sim::kOffLot && object->y != ts2::sim::kOffLot)) {
-            drawnTypes_.erase(*it);
-            createdFor_.reset();
+            // An object reset as the lot loaded (its type changed since the save) is outside the world
+            // although the lot's scene drew it where it was saved. That drawing follows it, and a second
+            // one would stay behind: a plumbob left on the first selected Sim.
+            const bool sceneDraws = std::any_of(scene.placedObjects.begin(), scene.placedObjects.end(),
+                                                [&](const ts2::scene::PlacedObject& p) { return p.object == static_cast<std::uint32_t>(*it); });
+            if (!sceneDraws) {
+                drawnTypes_.erase(*it);
+                createdFor_.reset();
+            }
             it = outsideWorld_.erase(it);
         } else {
             ++it;
@@ -910,6 +918,11 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         return;
     }
     world.nextAfter(0, [&](const ts2::sim::SimObject& o) {
+        // A Sim made under the id of a lot object that went takes that object's drawing away with it.
+        // It would follow the Sim around otherwise.
+        if (o.isPerson() && !o.removed && drawnTypes_.contains(o.id)) {
+            undraw(o.id);
+        }
         if (o.isPerson() || o.removed) {
             return false;
         }

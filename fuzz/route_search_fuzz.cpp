@@ -8,7 +8,7 @@
 
 // The path search over a route grid made of the input: rectangles of any type and cost (raw floats
 // too: NaN, infinities, huge), some with doors, then starts and goals anywhere, inside obstacles or
-// off the grid, and doors in any state.
+// off the grid, and doors in any state, their ways too.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     using namespace ts2::sim;
     std::size_t at = 0;
@@ -25,6 +25,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     };
 
     RouteGrid grid(8, 8);
+    std::vector<RouteDoor> madeDoors;
     const int items = byte() % 40;
     for (int i = 0; i < items; ++i) {
         RouteItem item;
@@ -36,6 +37,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         item.owner = byte() % 4;
         if (byte() & 1) {
             item.door = RouteDoor{number(), number(), number(), number()};
+            madeDoors.push_back(*item.door);
         }
         if (RouteGrid::accepts(item)) {
             grid.add(item);
@@ -59,6 +61,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         d.active[1] = bits & 2;
         d.refused[0] = bits & 4;
         d.refused[1] = bits & 8;
+        // Ways with refusals of their own, mostly ones the grid's doors have.
+        for (int w = byte() % 3; w > 0; --w) {
+            const std::uint8_t pick = byte();
+            const RouteDoor way = !madeDoors.empty() && pick < 200 ? madeDoors[pick % madeDoors.size()] : RouteDoor{number(), number(), number(), number()};
+            const std::uint8_t refused = byte();
+            d.ways.push_back({way, {(refused & 1) != 0, (refused & 2) != 0}});
+        }
     }
     RouteRandom jitter(byte()), heuristic(byte());
     (void)planRoute(grid, links, starts, goals, number(), number(), doors, jitter, heuristic);

@@ -307,6 +307,10 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
     walk.slotOwner = planned->owner;
     walk.slotNumber = value;
     walk.slotGlobal = global;
+    if (call.relative != nullptr) {
+        walk.madeSlot = Walking::MadeSlot{call.relative->routingFlags, call.relative->maxDistance,
+                                          static_cast<std::int8_t>(call.relative->facing)};
+    }
     walk.fromX = tiles(sim.x);
     walk.fromY = tiles(sim.y);
     cutAtStair(walk);

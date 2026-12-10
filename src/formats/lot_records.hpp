@@ -111,6 +111,11 @@ struct RouteObject {
 std::optional<RouteObject> readRouteObject(std::span<const std::uint8_t> data);
 // Throws std::runtime_error for a made slot whose bytes are not 11 long, or bytes given for another slot.
 std::vector<std::uint8_t> writeRouteObject(const RouteObject& route);
+// The 11 bytes of a slot Go To Relative Position made, from its routing flags (bits 0-7 the sides,
+// 0x4000 failure trees, 0x8000 other levels), its distance and its end facing (-3 any, -2 facing the
+// object, 0-7 a side): the two flags, whether it has no sides (on top of the object), the sides, the
+// distance, whether the facing is "facing the object", whether it is "any", then the facing.
+std::vector<std::uint8_t> madeSlotBytes(std::uint32_t flags, float distance, std::int8_t facing);
 
 // The lot's SG system record (cTSSGSystem 0xBA353CE1, version 4): three numbers, then pairs of
 // numbers, one pair per item of the game's list.

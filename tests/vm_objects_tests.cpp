@@ -117,6 +117,17 @@ void findLocationForCentresASimOnItsTile() {
     CHECK(vm.run(sim, 0x1002).outcome == Outcome::True && held.x == ts2::sim::kOffLot && held.y == ts2::sim::kOffLot && !held.tile);
     CHECK(sim.slots[0] == 0 && held.data[2] == 0 && held.data[3] == -1);
     CHECK(held.data[8] == 0x20 && held.data[0x3E] == 1 && held.data[0x1D] == -1);
+    // A Sim taken out of the world takes what it wears with it, still worn and in no room.
+    held.x = sim.x;
+    held.y = sim.y;
+    held.data[0x1D] = sim.data[0x1D] = 4;
+    sim.slots[0] = held.id;
+    held.data[2] = sim.id;
+    held.data[3] = 0;
+    sim.thread.stackObjectId = sim.id;
+    CHECK(vm.run(sim, 0x1002).outcome == Outcome::True && sim.x == ts2::sim::kOffLot && sim.data[0x1D] == -1);
+    CHECK(sim.slots[0] == held.id && held.data[2] == sim.id && held.x == ts2::sim::kOffLot && held.y == ts2::sim::kOffLot &&
+          held.data[0x1D] == -1);
 }
 
 // Find Location For "on level ground" (flag 0x10) clears bit 0x100 of the placed object's data 0x2A

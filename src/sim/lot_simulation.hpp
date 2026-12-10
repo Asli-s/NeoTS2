@@ -278,6 +278,7 @@ private:
     std::optional<PlacementWalls> placementWalls_;
     std::optional<PlacementRoofs> placementRoofs_;
     std::map<int, RouteLinks> routeLinks_;  // by level, rebuilt when the grids change
+    std::map<std::int16_t, std::vector<StairPortal>> doorWays_;  // by door lead, found again when its parts or the grids change
     void markLinksStale(int level) {
         if (const auto it = routeLinks_.find(level); it != routeLinks_.end()) {
             it->second.stale = true;
@@ -320,7 +321,8 @@ private:
     void runTimers(std::int16_t id);
     void findHousehold(const content::Neighborhood& hood, const std::filesystem::path& lot);
     RouteIntersects intersectionsFor(const SimObject& sim);
-    std::pair<bool, float> portalCheck(const SimObject& sim, std::initializer_list<std::int16_t> parts);
+    std::pair<bool, float> portalCheck(const SimObject& sim, std::initializer_list<std::int16_t> parts,
+                                       std::span<const std::int16_t> params = {});
     void findCharacterFiles();
     void note(const RunResult& r, std::int16_t object);
     std::vector<std::pair<float, float>> placementSpots(const SimObject& placed, const SimObject& owner, const slot::Entry& slot,

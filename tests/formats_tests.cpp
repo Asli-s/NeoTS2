@@ -2829,6 +2829,11 @@ void smallLotRecordsWriteBack() {
     auto shortRoute = routeBytes;
     shortRoute.pop_back();
     CHECK(!readRouteObject(shortRoute));
+    // The made slot's bytes, from the paper delivery's Go To Relative Position: behind the object
+    // (side 4), any facing, distance 1, no failure trees. Facing the object and a side facing too.
+    CHECK(route && madeSlotBytes(0x10, 1.0f, -3) == route->madeSlot);
+    CHECK((madeSlotBytes(0x4055, 2.0f, -2) == std::vector<std::uint8_t>{0x01, 0x00, 0x00, 0x55, 0x00, 0x00, 0x00, 0x40, 0x01, 0x00, 0xFE}));
+    CHECK((madeSlotBytes(0x8000, 1.0f, 6) == std::vector<std::uint8_t>{0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x06}));
     // Written back byte for byte. A made slot needs its 11 bytes, and another slot none.
     CHECK(route && writeRouteObject(*route) == routeBytes);
     if (route) {

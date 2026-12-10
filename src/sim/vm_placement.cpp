@@ -371,6 +371,9 @@ void Execution::takeOutOfWorld(SimObject& object) {
     object.y = kOffLot;
     object.tile.reset();
     world().markFootprintChanged(object.id);
+    // What it holds leaves the world with it, out of every room, as the game saves what a Sim off the
+    // lot wears. An apartment's clean-out would otherwise delete the ring of a Sim it moved away.
+    world().updateRoom(object);
 }
 
 // Takes an object out of the slot it is in, if any.

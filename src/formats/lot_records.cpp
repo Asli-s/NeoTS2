@@ -362,6 +362,20 @@ std::optional<RouteObject> readRouteObject(std::span<const std::uint8_t> data) {
     }
 }
 
+std::vector<std::uint8_t> madeSlotBytes(std::uint32_t flags, float distance, std::int8_t facing) {
+    constexpr std::uint32_t kSides = 0xFF, kFailureTrees = 0x4000, kOtherLevels = 0x8000;
+    BinaryWriter w;
+    w.u8((flags & kFailureTrees) != 0 ? 1 : 0);
+    w.u8((flags & kOtherLevels) != 0 ? 1 : 0);
+    w.u8((flags & kSides) == 0 ? 1 : 0);
+    w.u8(static_cast<std::uint8_t>(flags & kSides));
+    w.f32(distance);
+    w.u8(facing == -2 ? 1 : 0);
+    w.u8(facing == -3 ? 1 : 0);
+    w.u8(static_cast<std::uint8_t>(facing));
+    return w.take();
+}
+
 std::vector<std::uint8_t> writeRouteObject(const RouteObject& route) {
     if (route.madeSlot.size() != (route.slot < 0 ? kMadeSlotBytes : 0)) {
         throw std::runtime_error("route object: made slot bytes that do not match the slot");
