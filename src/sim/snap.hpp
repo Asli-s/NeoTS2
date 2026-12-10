@@ -106,7 +106,7 @@ void moveParts(World& world, const SimObject& moved);
 // passes: every part of a multi-tile object is tested at its own spot, in turn. 2: the spot is off
 // the lot. 0x0C: another object or a Sim is in the way. A placed Sim is tested only with `testSim`,
 // as a walking Sim's place is (see LotSimulation::placeTest), the way Find Location For's search and
-// the Sim reset test it. Snap tests Sims by other rules, which aren't run yet.
+// the Sim reset test it. Snap tests a Sim by its own rules (see World::snapBlocker).
 [[nodiscard]] std::optional<std::int16_t> placementCode(const World& world, const SimObject& object, const SnapTarget& target,
                                                         bool testSim = false);
 

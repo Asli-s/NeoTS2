@@ -549,6 +549,9 @@ void LotSimulation::setRouteSources(RouteSources sources) {
         return type != nullptr && objectInTheWay(placed, *type, x, y, level, direction);
     });
     world_.setStepBlocker([this](const SimObject& sim, float x, float y, std::int32_t level) { return stepBlocker(sim, x, y, level); });
+    world_.setSnapBlocker([this](const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction) {
+        return snapBlocker(sim, x, y, level, direction);
+    });
 }
 
 const RouteWorld* LotSimulation::routeWorld() {
@@ -1069,6 +1072,63 @@ std::optional<std::int16_t> LotSimulation::placeTest(const SimObject& sim, float
     const auto object = objectInTheWayOfSim(*grid, x, y, static_cast<std::uint32_t>(sim.id), intersects, GoalFit::Square);
     if (!object || *object == 0 || *object > static_cast<std::uint32_t>(std::numeric_limits<std::int16_t>::max())) {
         return std::nullopt;
+    }
+    return static_cast<std::int16_t>(*object);
+}
+
+// Snap's placement test for a Sim: the first Sim or object in the way of `sim` at (x, y) on `level`
+// facing `direction`, 0 when the spot is free. Another Sim counts within 0.283 tiles unless a pass
+// flag or "allow intersection" (OBJf entry 5) lets it by. An object counts when its footprint
+// overlaps the Sim's 0.2-tile square, which person data 0x49 grows at an even facing, 1/16 tile per
+// nibble. Sims are tested first, as no file decides the order. The tile rules and awning posts,
+// which name nothing in the way, are left out.
+std::int16_t LotSimulation::snapBlocker(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction) {
+    constexpr float kSimRadius = 0.283f;
+    constexpr std::size_t kContainerField = 2, kFlagsField = 8, kFlags2Field = 0x28, kPlacementFlagsField = 0x2A;
+    constexpr std::size_t kSimFlagsPersonData = 0x44, kSquarePersonData = 0x49;
+    constexpr std::int16_t kMeetsNothing = 0x02, kPassesOthers = 0x08, kSkipsMarked = 0x20;
+    constexpr std::int16_t kPassFlags = 0x14, kSimGroupFlag = 0x1000, kMarkedFlag = 0x01, kMarkedFlag2 = 0x1000;
+    const std::int16_t flags = sim.personData[kSimFlagsPersonData];
+    if (flags & kMeetsNothing) {
+        return 0;
+    }
+    const auto passes = [](const SimObject& o) { return (o.data[kFlagsField] & kPassFlags) || (o.personData[kSimFlagsPersonData] & kPassesOthers); };
+    const RouteIntersects mine = intersectionsFor(sim);
+    const SimObject* other = world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        if (!o.isPerson() || o.removed || o.id == sim.id || o.level != level || o.x == kOffLot || o.data[kContainerField] > 0) {
+            return false;
+        }
+        if (std::hypot(o.x / 65536.0f - x, o.y / 65536.0f - y) >= kSimRadius) {
+            return false;
+        }
+        if (passes(o) || passes(sim) || ((o.data[kPlacementFlagsField] ^ sim.data[kPlacementFlagsField]) & kSimGroupFlag)) {
+            return false;
+        }
+        return !mine(static_cast<std::uint32_t>(o.id)) && !intersectionsFor(o)(static_cast<std::uint32_t>(sim.id));
+    });
+    if (other != nullptr) {
+        return other->id;
+    }
+    const RouteWorld* routes = routeWorld();
+    const RouteGrid* grid = routes != nullptr ? routes->level(level - 1) : nullptr;
+    if (grid == nullptr) {
+        return 0;
+    }
+    SimSquare square;
+    square.direction = direction & 7;
+    if ((direction & 1) == 0) {
+        const auto nibbles = static_cast<std::uint16_t>(sim.personData[kSquarePersonData]);
+        for (int side = 0; side < 4; ++side) {
+            square.grow[static_cast<std::size_t>(side)] = static_cast<float>((nibbles >> (4 * side)) & 0xF) / 16;
+        }
+    }
+    const auto skip = [&](std::uint32_t owner) {
+        const SimObject* o = (flags & kSkipsMarked) ? world_.find(static_cast<std::int16_t>(owner)) : nullptr;
+        return o != nullptr && ((o->data[kFlagsField] & kMarkedFlag) || (o->data[kFlags2Field] & kMarkedFlag2));
+    };
+    const auto object = objectInTheWayOfSim(*grid, x, y, static_cast<std::uint32_t>(sim.id), mine, GoalFit::Square, square, skip);
+    if (!object || *object == 0 || *object > static_cast<std::uint32_t>(std::numeric_limits<std::int16_t>::max())) {
+        return 0;
     }
     return static_cast<std::int16_t>(*object);
 }

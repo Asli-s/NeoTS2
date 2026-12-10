@@ -49,6 +49,30 @@ void setSkinQueuesTheSkinForTheScene() {
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::False);
 }
 
+// Generic call 0x02 makes the stack object my running interaction's queue icon, and changes nothing
+// while I run none. A missing stack object, or me not being a Sim, is an error.
+void setIconCallGivesTheRunningInteractionTheStackObject() {
+    MemoryCodeSource code;
+    Instruction setIcon = call(0x0001, T, F);
+    setIcon.operands[0] = 0x02;
+    code.add(kObjectGroup, 0x1000, bhav({setIcon}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto& sim = *w.world.find(5);
+    sim.thread.stackObjectId = 2;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.actionIconObject == 0);
+    sim.running = ts2::sim::QueuedInteraction{};
+    sim.actionIconGuid = 0x1234;
+    sim.actionIconIndex = 3;
+    sim.thread.stackObjectId = 2;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    CHECK(sim.actionIconObject == 2 && sim.actionIconGuid == 0 && sim.actionIconIndex == 0);
+    sim.thread.stackObjectId = 99;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::Error);
+    w.controller->thread.stackObjectId = 2;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
+}
+
 // Generic call 0x4E queues a special outfit look for the scene to put on a Sim or take off: the
 // collection's instance from temps 1 and 0, on when temp 2 isn't 0. An object that isn't a Sim is an error.
 void specialOutfitLookIsQueuedForTheScene() {
@@ -3520,6 +3544,7 @@ void motivesAreClampedAndNeedAPerson() {
 std::vector<Test> vmInteractionTests() {
     return {
         {"Set Skin queues the skin for the scene", setSkinQueuesTheSkinForTheScene},
+        {"set icon call gives the running interaction the stack object", setIconCallGivesTheRunningInteractionTheStackObject},
         {"special outfit look is queued for the scene", specialOutfitLookIsQueuedForTheScene},
         {"want slot calls change the lists", wantSlotCallsChangeTheLists},
         {"zoning type reads the placed lot's type", zoningTypeReadsThePlacedLotsType},

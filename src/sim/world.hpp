@@ -3,6 +3,7 @@
 #include "content/wants.hpp"
 #include "formats/bhav.hpp"
 #include "formats/famt.hpp"
+#include "formats/lot_records.hpp"
 #include "formats/neighborhood_id.hpp"
 #include "formats/objd.hpp"
 #include "formats/scenegraph.hpp"
@@ -106,9 +107,9 @@ struct Frame {
     bool idleStarted = false;
     // The caller runs its instruction again when this frame returns (a turn's or walk's pre-route tree).
     bool callerReruns = false;
-    // The routing primitive at pc was walking when the lot was saved: its route picks up again
-    // without the pre-route tree.
-    bool resumesRoute = false;
+    // The route the lot saved for the routing primitive at pc, until it runs again. Its walk then picks
+    // up without the pre-route tree, and a save before that writes the route back as it was loaded.
+    std::optional<lotrecords::RouteObject> resumedRoute;
     // The route's pause saved with the lot: the caller's id, then the three words its pause tree gets.
     std::optional<std::array<std::int16_t, 4>> resumedPause;
     // The Dialog at pc posted a dialog and waits for its answer.
@@ -2126,6 +2127,12 @@ public:
     using StepBlocker = std::function<std::int16_t(const SimObject& sim, float x, float y, std::int32_t level)>;
     void setStepBlocker(StepBlocker f) { stepBlocker_ = std::move(f); }
     const StepBlocker& stepBlocker() const { return stepBlocker_; }
+    // The id of the first Sim or object in the way of Snap moving `sim` to (x, y) in tiles on `level`
+    // facing `direction`, 0 when the spot is free. Set by the simulation. Without it Snap moves a Sim
+    // anywhere on the lot.
+    using SnapBlocker = std::function<std::int16_t(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction)>;
+    void setSnapBlocker(SnapBlocker f) { snapBlocker_ = std::move(f); }
+    const SnapBlocker& snapBlocker() const { return snapBlocker_; }
     const AnimationTurns& animationTurns() const { return animationTurns_; }
 
     // The game's Lua state, shared by every world (the game has one).
@@ -2414,6 +2421,7 @@ private:
     AgeDataBuild ageDataBuild_;
     OutfitBuild outfitBuild_;
     StepBlocker stepBlocker_;
+    SnapBlocker snapBlocker_;
     std::size_t removedCount_ = 0;
     std::size_t keptCount_ = 0;  // objects kept until the lot unloads
     std::vector<std::int16_t> newlyKept_;  // see takeNewlyKept

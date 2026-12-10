@@ -2829,7 +2829,8 @@ void savesKeepMorphWeights() {
 
 // A save writes each Sim's routing aggregate as the Sim is now. A walking Sim's holds its route as the
 // game saves one that has not yet taken a step, with the pause along it the Sim was asked for. A Sim
-// no longer walking loses the route it was loaded with. The aggregate's other values stay as loaded.
+// no longer walking loses the route it was loaded with, and one whose loaded route has not picked up
+// yet keeps it. The aggregate's other values stay as loaded.
 void savesWriteRoutesInProgress() {
     ts2::sim::World world;
     auto& walker = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
@@ -2909,6 +2910,20 @@ void savesWriteRoutesInProgress() {
     CHECK(noneAggregate && noneAggregate->objects == 0 && !noneAggregate->extra);
     const auto noneStack = ts2::sim::lot_save_detail::stackOf(loadedRecord, walker, withGroup);
     CHECK(noneStack && noneStack->size() == 2 && (*noneStack)[1].value3 == 0);
+
+    // A route loaded with the lot whose primitive has not run again yet, under a blocked walk's waiting
+    // animation, is saved back as it was loaded, with its pause, and its frame still waiting on it.
+    ts2::sim::Frame waitingAnimation;
+    walker.walking.reset();
+    walker.thread.frames = {below, walking, waitingAnimation};
+    walker.thread.frames[1].resumedRoute = old;
+    walker.thread.frames[1].resumedPause = std::array<std::int16_t, 4>{idler.id, 1, -2, 3};
+    ts2::sim::lot_save_detail::writeRoutingAggregates(save);
+    const auto keptAggregate = ts2::lotrecords::readRoutingAggregate(ts2::sim::lot_save_detail::bodyOf(package.resources[0]));
+    CHECK(keptAggregate && keptAggregate->objects == 1 && keptAggregate->objectBytes == ts2::lotrecords::writeRouteObject(old) &&
+          keptAggregate->extra && *keptAggregate->extra == (std::array<std::uint16_t, 4>{static_cast<std::uint16_t>(idler.id), 1, 0xFFFE, 3}));
+    const auto keptStack = ts2::sim::lot_save_detail::stackOf(loadedRecord, walker, withGroup);
+    CHECK(keptStack && keptStack->size() == 3 && (*keptStack)[1].value3 == 1 && (*keptStack)[2].value3 == 0);
 }
 
 // An object made during play gets the scene record class the game gives its type: a Sim's is

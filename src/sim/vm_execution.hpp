@@ -292,7 +292,7 @@ constexpr std::uint8_t kArraySortAscending = 13;
 // way. 0x25 (the lot load curtain, ready to rise) only sends the interface a message, whose effect
 // is not known yet.
 constexpr std::uint8_t kNoOpGenericCalls[] = {
-    0x01, 0x02, 0x03, 0x12, 0x18, 0x1C, 0x1E, 0x1F, 0x25, 0x29, 0x2A, 0x2C, 0x33, 0x48,
+    0x01, 0x03, 0x12, 0x18, 0x1C, 0x1E, 0x1F, 0x25, 0x29, 0x2A, 0x2C, 0x33, 0x48,
 };
 // Generic call 0x1D waits for the character of the neighbor in temp 0 to load (see loadCharacter).
 constexpr std::uint8_t kLoadCharacterGenericCall = 0x1D;
@@ -378,6 +378,9 @@ constexpr std::uint8_t kRemoveFamilyTieGenericCall = 0x17;
 // Generic Sims Call 0x15 "Add Child to Family Relationship Array": the neighbor in temp 0 becomes the
 // child of the neighbor in temp 1 (World::setFamilyTie). Always true.
 constexpr std::uint8_t kAddChildGenericCall = 0x15;
+// Generic Sims Call 0x02 makes the stack object the queue icon of my running interaction, as the
+// Come And See objects' "Set Icon" shows the thing to come and see (see setIconToStackObject).
+constexpr std::uint8_t kSetIconGenericCall = 0x02;
 // Generic Sims Call 0x19 "Set Selected Sim" gives control (global 3) to the Sim in temp 0 (see
 // setSelectedSim). Always true.
 constexpr std::uint8_t kSetSelectedSimGenericCall = 0x19;
@@ -759,6 +762,7 @@ public:
     bool addToFamily();
     bool removeFromFamily();
     bool setSelectedSim();
+    bool setIconToStackObject();
     bool lotDistance();
     bool familyFunds();
     bool toggleSpecialOutfit();
@@ -913,6 +917,7 @@ public:
                                           const std::vector<std::optional<ModelBone>>& joints, float x, float y);
     bool placeBySlot(const std::array<std::uint8_t, 16>& o, std::int16_t index, SimObject& placed, const SimObject& ref);
     bool snap(const bhav::Instruction& in, Frame& f);
+    bool snapBlocked(SimObject& self, const SnapTarget& target, bool ask);
     void leaveContainer(SimObject& object);
     std::optional<ModelBone> slotBone(const SimObject& object, const ObjectType* type, const slot::Entry& entry);
     bool effectStopStart(const bhav::Instruction& in, Frame& f);
@@ -1014,6 +1019,8 @@ public:
     void endAside(Walking& walk);
     bool stepAside(SimObject& sim, Walking& walk, const SimObject& other);
     bool askedToMove(SimObject& sim, Walking& walk, SimObject& other);
+    bool moveAwayFromHere(SimObject& sim, const SimObject& asker, std::int16_t priority);
+    bool queueMove(SimObject& sim, SimObject& made, std::int16_t priority);
     SimObject* makeDestination(SimObject& mover, const SimObject& other, int mode);
     std::optional<SlotRoute> stepAsideRoute(SimObject& sim, const Walking& walk);
     void rememberSims(Walking& walk);

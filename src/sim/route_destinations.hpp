@@ -17,6 +17,7 @@ class World;
 
 // The routing slot for `mover` making way for `other`, none for other modes:
 //   mode 1  1 to 3 tiles away (best 1), in directions 1, 2, 6 and 7 of the destination's facing.
+//   mode 2  the same, 1 to 6 tiles away, without the wall sides, for a Sim Snap asks to move.
 //   mode 0  a 0.0625 to 0.3 tile sidestep on `other`'s forward diagonal, on the mover's side, ending
 //           facing `other`. None when `other` is off the lot or over 2 tiles away.
 std::optional<slot::Entry> makeWaySlot(int mode, const SimObject& mover, const SimObject& other);

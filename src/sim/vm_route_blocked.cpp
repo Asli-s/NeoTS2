@@ -366,27 +366,50 @@ bool Execution::askedToMove(SimObject& sim, Walking& walk, SimObject& other) {
     if (made == nullptr) {
         return false;
     }
-    const auto table = interactionsOf(code_, *made).table;
+    if (!queueMove(other, *made, static_cast<std::int16_t>(askPriority(sim)))) {
+        return false;
+    }
+    walk.block.waitingOn = other.id;
+    walk.block.waitInteraction = other.queue.back().id;
+    return true;
+}
+
+// Queues the "Move" of destination `made` (number 3 of its table) on `sim` with `priority`. False
+// when the line is missing or the queue is full, and the destination is removed again.
+bool Execution::queueMove(SimObject& sim, SimObject& made, std::int16_t priority) {
+    const auto table = interactionsOf(code_, made).table;
     const ttab::Interaction* move = table != nullptr ? ttab::find(*table, kMoveLine) : nullptr;
-    if (move == nullptr || other.queue.size() >= kMaxQueuedInteractions) {
-        std::erase(other.destinations, made->id);
-        world().remove(*made);
+    if (move == nullptr || sim.queue.size() >= kMaxQueuedInteractions) {
+        std::erase(sim.destinations, made.id);
+        world().remove(made);
         return false;
     }
     QueuedInteraction queued;
-    queued.object = made->id;
-    queued.group = made->group;
+    queued.object = made.id;
+    queued.group = made.group;
     queued.index = static_cast<std::uint16_t>(kMoveLine);
     queued.action = move->action;
-    queued.priority = static_cast<std::int16_t>(askPriority(sim));
+    queued.priority = priority;
     queued.nested = (move->flags & kNestedInteractionFlag) != 0;
     queued.lineFlags = move->flags;
     queued.attenuationCode = move->attenuationCode;
     queued.lineAttenuation = move->attenuation;
-    queueInteraction(other, queued);
-    walk.block.waitingOn = other.id;
-    walk.block.waitInteraction = other.queue.back().id;
+    queueInteraction(sim, queued);
     return true;
+}
+
+// Snap's ask: `sim` moves 1 to 6 tiles away from where it stands (see makeWaySlot mode 2) by the
+// "Move" of a destination made there, queued with `priority`. False when it is already making way,
+// no destination can be made or its queue is full.
+bool Execution::moveAwayFromHere(SimObject& sim, const SimObject& asker, std::int16_t priority) {
+    if (makingWay(world(), sim)) {
+        return false;
+    }
+    SimObject* made = makeDestination(sim, asker, 2);
+    if (made == nullptr) {
+        return false;
+    }
+    return queueMove(sim, *made, priority);
 }
 
 // My own step-aside: a destination where I stand with the sidestep slot (see makeWaySlot) by

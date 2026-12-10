@@ -227,8 +227,21 @@ std::optional<xobj::SavedObject> recordToStartFrom(SaveState& save, const SimObj
 // passed its pre-route tree and not taken a step yet: no helper object, the first flag set, and the
 // walk numbers and time zero. The walk restarts from where the Sim stands on load anyway. A slot Go To
 // Relative Position made is saved as slot -1 with its bytes. Empty when the Sim isn't walking.
+// The frame holding a route loaded with the lot that has not run again yet, or none.
+const Frame* routeToResume(const SimObject& sim) {
+    if (sim.walking) {
+        return nullptr;
+    }
+    const auto& frames = sim.thread.frames;
+    const auto at = std::ranges::find_if(frames, [](const Frame& f) { return f.resumedRoute.has_value(); });
+    return at != frames.end() ? &*at : nullptr;
+}
+
 std::optional<lotrecords::RouteObject> routeInProgress(const SimObject& sim) {
     constexpr std::int16_t kFirstGlobalSlot = 1000;
+    if (const Frame* waiting = routeToResume(sim)) {
+        return waiting->resumedRoute;
+    }
     if (!sim.walking || !sim.walking->started || sim.walking->turnOnly || (sim.walking->slotNumber < 0 && !sim.walking->madeSlot)) {
         return std::nullopt;
     }
@@ -347,7 +360,7 @@ std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& lo
         out.objectId = frame.stackObjectId;
         out.value2 = frame.runningOnId;
         // The game's saves mark a routing primitive with a saved route as waiting.
-        const bool routes = object.walking && object.walking->frame == at && routeInProgress(object);
+        const bool routes = object.walking ? object.walking->frame == at && routeInProgress(object) : frame.resumedRoute.has_value();
         out.value3 = frame.idleStarted || routes ? 1 : 0;
         frames.push_back(std::move(out));
     }
@@ -705,7 +718,11 @@ void writeRoutingAggregates(SaveState& save) {
         aggregate->objects = route ? 1 : 0;
         aggregate->objectBytes = route ? lotrecords::writeRouteObject(*route) : std::vector<std::uint8_t>{};
         aggregate->extra.reset();
-        if (route && sim->walking->pause) {
+        if (const Frame* waiting = routeToResume(*sim); route && waiting && waiting->resumedPause) {
+            const auto& pause = *waiting->resumedPause;
+            aggregate->extra = std::array<std::uint16_t, 4>{static_cast<std::uint16_t>(pause[0]), static_cast<std::uint16_t>(pause[1]),
+                                                            static_cast<std::uint16_t>(pause[2]), static_cast<std::uint16_t>(pause[3])};
+        } else if (route && sim->walking && sim->walking->pause) {
             const Walking::Pause& pause = *sim->walking->pause;
             aggregate->extra = std::array<std::uint16_t, 4>{static_cast<std::uint16_t>(pause.caller), static_cast<std::uint16_t>(pause.words[0]),
                                                             static_cast<std::uint16_t>(pause.words[1]), static_cast<std::uint16_t>(pause.words[2])};

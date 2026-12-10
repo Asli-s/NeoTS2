@@ -286,7 +286,7 @@ Execution::WalkStep Execution::slotRouteMissing(SimObject& sim, Walking& walk, c
 std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, SlotRouteCall& call, bool nested) {
     const Frame& f = call.f;
     // A route saved part way through its walk picks up again without the pre-route tree.
-    const bool resumes = std::exchange(call.f.resumesRoute, false);
+    const bool resumes = std::exchange(call.f.resumedRoute, std::nullopt).has_value();
     const auto resumedPause = std::exchange(call.f.resumedPause, std::nullopt);
     // While I should be interrupted (see interruptPending) no route is planned: it ends interrupted.
     if (interruptPending(sim)) {

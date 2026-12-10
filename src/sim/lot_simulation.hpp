@@ -341,6 +341,7 @@ private:
                                                std::int16_t direction, bool fencesAllowed = false);
     std::int16_t stepBlocker(const SimObject& sim, float x, float y, std::int32_t level);
     std::optional<std::int16_t> placeTest(const SimObject& sim, float x, float y, std::int32_t level, const RouteIntersects& intersects);
+    std::int16_t snapBlocker(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction);
     std::optional<std::int16_t> objectInTheWay(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
                                                std::int16_t direction);
     std::optional<std::int16_t> sameTileRefusal(const SimObject& placed, const SimObject& other, float x, float y, std::int16_t direction);

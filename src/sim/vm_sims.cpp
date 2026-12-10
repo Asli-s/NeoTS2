@@ -198,6 +198,9 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     if (call == kSetSelectedSimGenericCall) {
         return setSelectedSim();
     }
+    if (call == kSetIconGenericCall) {
+        return setIconToStackObject();
+    }
     if (call == kLotDistanceGenericCall) {
         return lotDistance();
     }
@@ -413,6 +416,26 @@ bool Execution::setSelectedSim() {
     }
     if (isSelectable(*sim) && !passedOver(*sim)) {
         selected = id;
+    }
+    return true;
+}
+
+// Generic Sims Call 0x02: the stack object becomes the queue icon of my running interaction, shown
+// by its own picture as any object icon is. Nothing changes while I run none. A missing stack
+// object is error 10, and me not being a person error 0x1C. Always true otherwise.
+bool Execution::setIconToStackObject() {
+    const std::int16_t id = stackObject();
+    if (world().find(id) == nullptr) {
+        throw Stop{Outcome::Error, "reference to tree parameter when no parameter exists", std::to_string(id)};
+    }
+    SimObject& self = me();
+    if (!self.isPerson()) {
+        throw Stop{Outcome::Error, "object referred to must be a person", std::to_string(self.id)};
+    }
+    if (self.running) {
+        self.actionIconObject = id;
+        self.actionIconGuid = 0;
+        self.actionIconIndex = 0;
     }
     return true;
 }

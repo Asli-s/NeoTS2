@@ -172,9 +172,10 @@ bool Execution::placeBySlot(const std::array<std::uint8_t, 16>& o, std::int16_t 
 //   byte 4       0x02 ask a Sim in the way to move, 0x08 slot number in temp 0, 0x10 test only
 //   bytes 10-11  1: check as if I stood at the stack object's routing slot in temp 1
 // False when a check refuses, my object data 0x34 saying why (2 not the same room, 4 off the lot as a
-// car at the lot's edge, 14 something in the way). Moving takes me out of my container (data 2).
+// car at the lot's edge, 14 something in the way, 1 a Sim in the way was asked to move). Moving takes
+// me out of my container (data 2).
 bool Execution::snap(const bhav::Instruction& in, Frame& f) {
-    constexpr std::uint8_t kSlotInTemp0 = 0x08, kTestOnly = 0x10;
+    constexpr std::uint8_t kAskToMove = 0x02, kSlotInTemp0 = 0x08, kTestOnly = 0x10;
     const auto& o = in.operands;
     const auto number = static_cast<std::int16_t>(o[0] | o[1] << 8);
     const auto mode = static_cast<std::int16_t>(o[2] | o[3] << 8);
@@ -247,6 +248,9 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         self.data[kPrimitiveResultField] = static_cast<std::int16_t>(*code + 2);
         return false;
     }
+    if (self.isPerson() && snapBlocked(self, *target, (o[4] & kAskToMove) != 0)) {
+        return false;
+    }
     if ((o[4] & kTestOnly) != 0) {
         return true;
     }
@@ -260,6 +264,26 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         at.facing.reset();
         putAtSpot(self, at);
         turnTo(self, target->facing.value_or(self.data[kDirectionField]));
+    }
+    return true;
+}
+
+// Snap's placement test for me, a Sim, at `target` (see LotSimulation::snapBlocker). True when
+// something is in the way, my data 0x34 then 14, or 1 when it was a Sim and `ask` asked it to move,
+// with my running interaction's priority (at least 1).
+bool Execution::snapBlocked(SimObject& self, const SnapTarget& target, bool ask) {
+    constexpr std::int16_t kInTheWayResult = 0x0C + 2, kAskedResult = 1;
+    const auto& blocker = world().snapBlocker();
+    const std::int16_t facing = target.facing.value_or(self.data[kDirectionField]);
+    const std::int16_t id = blocker ? blocker(self, target.x / 65536.0f, target.y / 65536.0f, target.level, facing) : 0;
+    SimObject* other = id != 0 ? world().find(id) : nullptr;
+    if (other == nullptr) {
+        return false;
+    }
+    self.data[kPrimitiveResultField] = kInTheWayResult;
+    const std::int16_t priority = std::max<std::int16_t>(self.running ? self.running->priority : 0, 1);
+    if (ask && other->isPerson() && moveAwayFromHere(*other, self, priority)) {
+        self.data[kPrimitiveResultField] = kAskedResult;
     }
     return true;
 }

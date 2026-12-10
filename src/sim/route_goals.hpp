@@ -6,6 +6,7 @@
 #include "sim/route_search.hpp"
 #include "sim/world.hpp"
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <span>
@@ -106,9 +107,14 @@ int eighthToward(float dx, float dy);
 // The objects' part of canStandAt for `fit` Square or Clearance: the first object (its lead's id, as
 // items are filed) whose footprint is in the way of a Sim at (x, y), none when the way is clear.
 // Square is the game's test for a Sim's place: its 0.2-tile square, snapped, against the objects'
-// snapped footprints, overlapping strictly.
+// snapped footprints, overlapping strictly. `square` grows that square and `skip` leaves owners out.
+struct SimSquare {
+    std::array<float, 4> grow{};  // tiles added to the -y, -x, +y and +x sides before turning
+    int direction = 0;            // object data 1, 0-7
+};
 std::optional<std::uint32_t> objectInTheWayOfSim(const RouteGrid& grid, float x, float y, std::uint32_t owner,
-                                                 const RouteIntersects& intersects, GoalFit fit);
+                                                 const RouteIntersects& intersects, GoalFit fit, const SimSquare& square = {},
+                                                 const std::function<bool(std::uint32_t owner)>& skip = {});
 
 // The game's rule for a walking Sim's step from (hereX, hereY) to (x, y), given `test`, which
 // returns the first thing in the way of a place (none when it passes). The step is blocked by what

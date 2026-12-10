@@ -245,13 +245,13 @@ void savedWalksPickUpWithoutThePreRouteTree() {
     frame.params.assign(4, 0);
     frame.stackObjectId = chair.id;
     frame.runningOnId = sim.id;
-    frame.resumesRoute = true;
+    frame.resumedRoute = ts2::lotrecords::RouteObject{};
     frame.resumedPause = std::array<std::int16_t, 4>{chair.id, 4, 5, 6};
     sim.thread.frames.push_back(frame);
     sim.thread.codeGroup = kObjectGroup;
     Vm vm(code, {}, &world);
     CHECK(vm.resume(sim).outcome == Outcome::Sleeping && sim.walking && sim.walking->started && sim.personData[0xF0] == 0);
-    CHECK(!sim.thread.frames.empty() && !sim.thread.frames.back().resumesRoute && !sim.thread.frames.back().resumedPause);
+    CHECK(!sim.thread.frames.empty() && !sim.thread.frames.back().resumedRoute && !sim.thread.frames.back().resumedPause);
     // The pause along its route it was asked for before the save is asked for again.
     CHECK(sim.walking && sim.walking->pause && sim.walking->pause->caller == chair.id && sim.walking->pause->words == (std::array<std::int16_t, 3>{4, 5, 6}));
 }
@@ -1366,7 +1366,7 @@ void blockedRoutesByAGoneObjectFailAsUnknown() {
 
 // The sidestep slot: on the forward diagonal of the other Sim on the side the mover stands on,
 // ending toward it, and none from more than 2 tiles. The 1-to-3-tile slot goes to directions 1, 2, 6
-// and 7. A destination goes once nothing the Sim does uses it.
+// and 7, and Snap's 1-to-6-tile one too. A destination goes once nothing the Sim does uses it.
 void makeWaySlotsAndTheirCleanup() {
     ts2::sim::World world;
     auto& other = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
@@ -1385,6 +1385,8 @@ void makeWaySlotsAndTheirCleanup() {
     CHECK(!ts2::sim::makeWaySlot(0, mover, other));
     const auto far = ts2::sim::makeWaySlot(1, mover, other);
     CHECK(far && far->routingFlags == 0x0014A0C6 && far->maxDistance == 3.0f && far->step == 0.25f && far->facing == -3);
+    const auto away = ts2::sim::makeWaySlot(2, mover, other);
+    CHECK(away && away->routingFlags == (0x0014A0C6 | 1u << 11 | 1u << 19 | 1u << 24) && away->minDistance == 1.0f && away->maxDistance == 6.0f && away->optimalDistance == 1.0f);
 
     auto& kept = world.create(kObjectGroup, typed(kChairGuid));
     auto& unused = world.create(kObjectGroup, typed(kChairGuid));
@@ -1520,6 +1522,38 @@ void blockedRoutesShowFeedbackOnlyForTheOnlyRoute() {
     CHECK(!w.a->walking && !w.a->postRoute && w.a->personData[0xF0] == 0 && w.a->personData[0xE5] == 0);
 }
 
+// Snap tests a Sim at its spot: a Sim in the way fails it with 14. With byte 4 bit 0x02 that Sim is
+// asked to move instead: a Go Here destination with the 1-to-6-tile slot is made where it stands and
+// its "Move" is queued on it at my running interaction's priority (at least 1), and Snap fails with
+// 1. A Sim already making way isn't asked again.
+void snapAsksASimInTheWayToMove() {
+    for (const bool ask : {false, true}) {
+        BlockedWalk w;
+        w.b->x = w.chair->x;
+        w.b->y = w.chair->y;
+        w.world.setSnapBlocker([&](const ts2::sim::SimObject& sim, float x, float y, std::int32_t, std::int16_t) -> std::int16_t {
+            return &sim == w.a && std::hypot(w.b->x / 65536.0f - x, w.b->y / 65536.0f - y) < 0.283f ? w.b->id : std::int16_t{0};
+        });
+        Instruction snap = primitiveCall(0x002E, T, F);
+        snap.operands[2] = 3;
+        snap.operands[4] = ask ? 0x02 : 0x00;
+        w.code.add(kObjectGroup, 0x1200, bhav({snap}));
+        CHECK(w.vm->run(*w.a, kObjectGroup, 0x1200).outcome == Outcome::False);
+        CHECK(w.a->x == 5 << 16 && w.a->y == 5 << 16);
+        if (!ask) {
+            CHECK(w.a->data[0x34] == 14 && w.b->queue.empty() && w.b->destinations.empty());
+            continue;
+        }
+        CHECK(w.a->data[0x34] == 1 && w.b->queue.size() == 1 && w.b->queue[0].index == 3 && w.b->queue[0].priority == 1);
+        const ts2::sim::SimObject* made = w.world.find(w.b->queue[0].object);
+        CHECK(made && made->ownRoutingSlot && made->ownRoutingSlot->routingFlags == (0x0014A0C6 | 1u << 11 | 1u << 19 | 1u << 24) && made->x == w.b->x);
+        CHECK(w.b->destinations.size() == 1);
+        // Already making way: no second destination, and Snap tells only that something is in the way.
+        CHECK(w.vm->run(*w.a, kObjectGroup, 0x1200).outcome == Outcome::False);
+        CHECK(w.a->data[0x34] == 14 && w.b->queue.size() == 1 && w.b->destinations.size() == 1);
+    }
+}
+
 // A walking Sim's step, as the game tests it: its square against the objects' footprints. From a
 // clear spot a step into a footprint is blocked by that object. A Sim whose square overlaps a chair
 // where it stands takes every step, even into the table beside it, until it stands clear.
@@ -1540,6 +1574,15 @@ void blockedStepsNeedAClearSpot() {
     CHECK(blockedStep(test, 3.75f, 3.6f, 3.75f, 3.5f) == 0 && blockedStep(test, 3.75f, 4.6f, 3.75f, 3.5f) == 0);
     // Clear of it, the table ahead blocks.
     CHECK(blockedStep(test, 3.75f, 4.6f, 3.75f, 4.1f) == 6);
+    // Snap's square grows by person data 0x49, a side turning with the facing, and may skip objects.
+    SimSquare longer;
+    longer.grow[2] = 0.25f;  // +y
+    CHECK(!objectInTheWayOfSim(grid, 3.75f, 3.0f, 1, {}, GoalFit::Square));
+    CHECK(objectInTheWayOfSim(grid, 3.75f, 3.0f, 1, {}, GoalFit::Square, longer) == 5u);
+    longer.direction = 4;
+    CHECK(!objectInTheWayOfSim(grid, 3.75f, 3.0f, 1, {}, GoalFit::Square, longer));
+    longer.direction = 0;
+    CHECK(!objectInTheWayOfSim(grid, 3.75f, 3.0f, 1, {}, GoalFit::Square, longer, [](std::uint32_t owner) { return owner == 5; }));
 }
 
 // The look-ahead for other Sims blocks a walk well before the step test would: two Sims walking at
@@ -1665,6 +1708,7 @@ std::vector<Test> vmWalkingTests() {
         {"blocked routes ask by priority", blockedRoutesAskByPriority},
         {"blocked routes plan again when the blocker moved since planning", blockedRoutesPlanAgainWhenTheBlockerMovedSincePlanning},
         {"make-way slots and their cleanup", makeWaySlotsAndTheirCleanup},
+        {"Snap asks a Sim in the way to move", snapAsksASimInTheWayToMove},
         {"blocked routes step aside head-on", blockedRoutesStepAsideHeadOn},
         {"walks look ahead for other Sims", walksLookAheadForOtherSims},
         {"blocked steps need a clear spot", blockedStepsNeedAClearSpot},

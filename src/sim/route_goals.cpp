@@ -175,14 +175,17 @@ bool floorAt(const RouteGrid& grid, float x, float y) {
 }
 
 std::optional<std::uint32_t> objectInTheWayOfSim(const RouteGrid& grid, float x, float y, std::uint32_t owner,
-                                                 const RouteIntersects& intersects, GoalFit fit) {
+                                                 const RouteIntersects& intersects, GoalFit fit, const SimSquare& simSquare,
+                                                 const std::function<bool(std::uint32_t owner)>& skip) {
     constexpr float kSimHalfSize = 0.1f;   // a Sim's square, as the game places it at a goal
     constexpr float kClearance = 0.3f;     // how far a wide sweep's goal stays from objects
     constexpr float kSampleStep = 1.0f / 16;  // finer than the smallest leaf, so no leaf is missed
     if (!std::isfinite(x) || !std::isfinite(y)) {
         return std::nullopt;
     }
-    const auto square = placeFootprint({{-kSimHalfSize, -kSimHalfSize, kSimHalfSize, kSimHalfSize}}, x, y, 0);
+    const auto& g = simSquare.grow;
+    const auto square = placeFootprint({{-kSimHalfSize - g[1], -kSimHalfSize - g[0], kSimHalfSize + g[3], kSimHalfSize + g[2]}}, x, y,
+                                       simSquare.direction);
     if (square.empty()) {
         return std::nullopt;
     }
@@ -213,7 +216,7 @@ std::optional<std::uint32_t> objectInTheWayOfSim(const RouteGrid& grid, float x,
             for (const int k : grid.cells()[static_cast<std::size_t>(at)].items) {
                 const RouteItem& item = grid.items()[static_cast<std::size_t>(k)];
                 if (item.kind != RouteItemKind::Object || item.padding || !blocksSim(item, owner, intersects) ||
-                    std::ranges::find(seen, k) != seen.end()) {
+                    std::ranges::find(seen, k) != seen.end() || (skip && skip(item.owner))) {
                     continue;
                 }
                 seen.push_back(k);

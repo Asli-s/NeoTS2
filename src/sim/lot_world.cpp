@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <set>
@@ -229,13 +230,18 @@ std::optional<std::string> restoreStack(const content::Lot& lot, const content::
             object.thread.pendingResult = true;
             object.thread.sleepTicks = waits[wait] + 1;
         }
-        // A Sim saved part way through a walk picks up the route of the frame its save names.
+        // A Sim saved part way through a walk picks up the route of the frame its save names. A tree
+        // above that frame was pushed by the route, a waiting animation for a blocked walk, and the
+        // routing primitive runs again once it returns.
         if (const auto route = lot.savedRoutes.find(object.id); route != lot.savedRoutes.end()) {
             for (auto f = frames.rbegin(); f != frames.rend(); ++f) {
                 const std::uint16_t opcode = f->code->instructions[f->pc].opcode;
                 if (f->instance == route->second.tree && f->pc == route->second.node &&
                     (opcode == vm_detail::kGoToRoutingSlotOpcode || opcode == vm_detail::kGoToRelativePositionOpcode)) {
-                    f->resumesRoute = true;
+                    f->resumedRoute = route->second;
+                    if (f != frames.rbegin()) {
+                        std::prev(f)->callerReruns = true;
+                    }
                     if (const auto pause = lot.savedRoutePauses.find(object.id); pause != lot.savedRoutePauses.end()) {
                         f->resumedPause.emplace();
                         std::transform(pause->second.begin(), pause->second.end(), f->resumedPause->begin(),
