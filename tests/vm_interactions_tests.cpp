@@ -3499,6 +3499,39 @@ void aspirationBandsFollowTheLevels() {
     CHECK(ts2::sim::aspirationBand(levels, 500) == 3 && ts2::sim::aspirationBand(levels, 1999) == 5 && ts2::sim::aspirationBand(levels, 9000) == 5);
 }
 
+// Generic call 0x27 mode 2 sets the Sim's aspiration level and the score it stands for, mode 3 the
+// score in tens and its level. The Therapist ends aspiration failure with mode 2 and -75.
+void recalcWantsSetsTheAspirationScore() {
+    constexpr std::size_t kLifeStage = 0x3A, kLevel = 0xA0, kScore = 0xA2, kHeld = 0xC1;
+    MemoryCodeSource code;
+    Instruction recalc = call(0x0001, T, F);
+    recalc.operands[0] = 0x27;
+    code.add(kObjectGroup, 0x1000, bhav({recalc}));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.personData[kLifeStage] = 20;
+    sim.personData[kScore] = -200;
+    sim.personData[kLevel] = -100;
+    auto defs = std::make_shared<ts2::content::WantDefinitions>();
+    defs->aspirationLevels[ts2::sim::wantAgeCode(20)] = {-2000, -1000, 0, 500, 1000, 1500, 2000};
+    world.setWantDefinitions(defs);
+    Vm vm(code, {}, &world);
+    const auto run = [&](std::int16_t mode, std::int16_t value) {
+        sim.thread.temps[0] = mode;
+        sim.thread.temps[1] = value;
+        return vm.run(sim, 0x1000).outcome;
+    };
+    // -75 is half way from rock bottom (-2000) to -50 (-1000).
+    CHECK(run(2, -75) == Outcome::True && sim.personData[kLevel] == -75 && sim.personData[kScore] == -150);
+    // 1200 is two fifths of the way from 1000 (50) to 1500 (75).
+    CHECK(run(3, 120) == Outcome::True && sim.personData[kScore] == 120 && sim.personData[kLevel] == 60);
+    // A level past 100 is kept at 100 and the score at the highest level.
+    CHECK(run(2, 150) == Outcome::True && sim.personData[kLevel] == 100 && sim.personData[kScore] == 200);
+    // Person data 0xC1 holds the score.
+    sim.personData[kHeld] = 1;
+    CHECK(run(2, -75) == Outcome::True && sim.personData[kLevel] == 100 && sim.personData[kScore] == 200);
+}
+
 void wantSatisfyGivesPointsAndRunsItsFeedback() {
     constexpr std::uint32_t kSimGuid = 0x51515151, kControllerGuid = 0x6D9E58F0, kCheckTreesGuid = 0x8D92DD2E;
     constexpr std::uint32_t kCheckTreesGroup = 0x7F739728, kWant = 0x0EEEEEEE;
@@ -3665,6 +3698,7 @@ std::vector<Test> vmInteractionTests() {
         {"Give Cosmetics is false", giveCosmeticsIsFalse},
         {"Pause Along Route asks a walking Sim", pauseAlongRouteAsksAWalkingSim},
         {"recalc wants and Debug carry on", recalcWantsAndDebugCarryOn},
+        {"recalc wants sets the aspiration score", recalcWantsSetsTheAspirationScore},
         {"Remove Family Tie ends the tie both ways", removeFamilyTieEndsTheTieBothWays},
         {"Unlink Character deletes its Sims", unlinkCharacterDeletesItsSims},
         {"Add Child ties the baby to its parents", addChildTiesTheBabyToItsParents},

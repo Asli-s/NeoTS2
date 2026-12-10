@@ -356,6 +356,41 @@ int overrideTreeTableScript(lua_State* L) {
     return 1;
 }
 
+namespace {
+
+// Pushes catalog string `line` of the object type whose GUID is argument 1, as the game's catalog
+// name object holds it: a missing line keeps the text of the line before it, as the game's reading
+// does. Nil when the type has no catalog strings. A GUID no type has is error 0x7A.
+int pushCatalogLine(lua_State* L, std::size_t line) {
+    ScriptCall& c = call(L);
+    const ObjectType* type = c.code != nullptr ? c.code->objectType(argUnsigned(L, 1)) : nullptr;
+    if (type == nullptr) {
+        return gameError(L, kErrorBadGuid);
+    }
+    const auto set = static_cast<std::uint16_t>(type->definition.field(objd::field::kCatalogStringsId));
+    std::optional<std::string> text = c.code->catalogString(type->group, set, 0);
+    if (!text) {
+        lua_pushnil(L);
+        return 1;
+    }
+    for (std::size_t i = 1; i <= line; ++i) {
+        if (auto next = c.code->catalogString(type->group, set, i)) {
+            text = std::move(next);
+        }
+    }
+    lua_pushstring(L, text->c_str());
+    return 1;
+}
+
+} // namespace
+
+// GetCatalogName(guid): the catalog name of an object type, line 0 of its catalog strings (CTSS).
+int getCatalogName(lua_State* L) { return pushCatalogLine(L, 0); }
+
+// GetCatalogDescription(guid): the catalog description, line 1 of the type's catalog strings, or its
+// name when it has no line 1.
+int getCatalogDescription(lua_State* L) { return pushCatalogLine(L, 1); }
+
 // RunTreeWithGuid(guid, name[, stackObject, args...]) is RunTree with the tree looked up in the code
 // of the object type with that GUID (its own trees, then its semi-global and global ones), still run
 // as the running object. A GUID no type has is error 0x7A.

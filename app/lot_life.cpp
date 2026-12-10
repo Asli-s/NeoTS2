@@ -625,6 +625,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     using ts2::sim::Speed;
     moved_.clear();
     changedInstances_.clear();
+    shownChanged_ = false;
     changedMeshes_.clear();
     relit_.clear();
     shapeColored_.clear();
@@ -682,7 +683,20 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
             poseSim(actor, *object, scene);
         }
     }
+    std::set<std::uint32_t> posed;
+    for (const auto& actor : scene.actors) {
+        posed.insert(actor.object);
+    }
     addCreatedObjects(scene);
+    // A Sim drawn for the first time is posed in the same frame, so it never shows for a frame where
+    // it was made (the Therapist, made out of the world, flashed at the lot's corner).
+    for (auto& actor : scene.actors) {
+        if (actor.object != 0 && !posed.contains(actor.object)) {
+            if (const auto* object = sim_->world().find(static_cast<std::int16_t>(actor.object))) {
+                poseSim(actor, *object, scene);
+            }
+        }
+    }
     placeObjects(scene);
     stretchPosts(scene);
     hideModels(scene);

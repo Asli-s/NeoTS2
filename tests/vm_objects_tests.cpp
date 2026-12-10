@@ -7,6 +7,7 @@
 #include "sim/object_model.hpp"
 #include "sim/object_reset.hpp"
 #include "sim/recolour_rows.hpp"
+#include "sim/selection.hpp"
 #include "sim/snap.hpp"
 #include "test_support.hpp"
 
@@ -2620,6 +2621,34 @@ void createdSimsAreTheirNeighbor() {
     CHECK(npc->personData[0x20] == 644);  // Init saw the id
 }
 
+// A neighbor saved as selectable (Selection Flags, person data 0x9E) and made on another household's
+// lot, as a school friend is, starts with no Selection Flags. One of the lot's household keeps its
+// saved flags.
+void madeGuestsAreNotSelectable() {
+    constexpr std::uint32_t kGuest = 0x0E0E0E0E, kResident = 0x0F0F0F0F, kFamily = 7;
+    constexpr std::size_t kSelectionFlags = 0x9E;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kGuest, ts2::sim::kPersonType));
+    code.addObjectType(kObjectGroup, typed(kResident, ts2::sim::kPersonType));
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->familyLots[kFamily] = 12;
+    hood->familyMembers[kFamily] = {kResident};
+    hood->neighborIds = {20, 21};
+    hood->neighbors[20] = {kGuest, std::vector<std::int16_t>(ts2::sim::kNeighborPersonDataCount, 0)};
+    hood->neighbors[21] = {kResident, std::vector<std::int16_t>(ts2::sim::kNeighborPersonDataCount, 0)};
+    hood->neighbors[20].personData[kSelectionFlags] = 1;
+    hood->neighbors[21].personData[kSelectionFlags] = 1;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(12);
+    Vm vm(code, {}, &world);
+    const ts2::sim::SimObject* guest = vm.create(kGuest);
+    const ts2::sim::SimObject* resident = vm.create(kResident);
+    CHECK(guest != nullptr && guest->personData[0x1F] == 20 && guest->personData[kSelectionFlags] == 0);
+    CHECK(!ts2::sim::isSelectable(*guest));
+    CHECK(resident != nullptr && resident->personData[kSelectionFlags] == 1);
+}
+
 // With flag 0x02, A and B are neighbor ids and the variables are A's saved list towards B.
 void relationshipWithNeighborIdsUsesTheNeighborhood() {
     MemoryCodeSource code;
@@ -4484,6 +4513,7 @@ std::vector<Test> vmObjectTests() {
         {"Relationship with flag 0x08 needs only A", relationshipWithFlag8NeedsOnlyA},
         {"Relationship with neighbor ids uses the neighborhood", relationshipWithNeighborIdsUsesTheNeighborhood},
         {"created Sims are their neighbor", createdSimsAreTheirNeighbor},
+        {"made guests are not selectable", madeGuestsAreNotSelectable},
         {"Change Outfit asks the Sim", changeOutfitAsksTheSim},
         {"Age sets the life stage", ageSetsTheLifeStage},
         {"Relationship between Sims uses their neighbors", relationshipBetweenSimsUsesTheirNeighbors},

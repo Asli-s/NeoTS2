@@ -323,7 +323,7 @@ void luaScriptPrimitiveRunsScripts() {
                   {compileScript("AddToTemp", "SetTemp(1, GetPrimitiveParameter(0) + Offset) "
                                               "SetScriptReturnValue(GetTemp(2) == 5)"),
                    compileScript("Bits", "SetTemp(0, BitwiseOr(SetBit(0, 3), 1)) SetTemp(1, RoundFloat(2.5))"),
-                   compileScript("NeedsObjects", "GetCatalogName(1)"),
+                   compileScript("NeedsObjects", "GetMasterSelector(1)"),
                    compileScript("BadTemp", "SetTemp(9, 1)"),
                    compileScript("Properties", "nGameState.SetProperty('PetsFreeWill', true) "
                                                "nGameState.SetProperty('Count', 2.7) "
@@ -372,7 +372,7 @@ void luaScriptPrimitiveRunsScripts() {
     CHECK(vm.run(object, 0x1001).outcome == Outcome::True && object.thread.temps[0] == 5 &&
           object.thread.temps[1] == 2);
     const RunResult missing = vm.run(object, 0x1002);
-    CHECK(missing.outcome == Outcome::Unsupported && missing.reason == "script function not implemented: GetCatalogName");
+    CHECK(missing.outcome == Outcome::Unsupported && missing.reason == "script function not implemented: GetMasterSelector");
     // A script that raises an object error makes the primitive false and the tree goes on.
     CHECK(scriptRaisesError(world, [&] { return vm.run(object, 0x1003); }));
     CHECK(scriptRaisesError(world, [&] { return vm.run(object, 0x1004); }));
@@ -2426,6 +2426,51 @@ void objectManagerGivesTheDirectionToAnObject() {
     CHECK(scriptRaisesError(world, [&] { return vm.run(me, 0x1001); }));
 }
 
+// GetCatalogName gives line 0 of a type's catalog strings and GetCatalogDescription line 1, or the
+// name when there is no line 1. A type without catalog strings gives nil, and an unknown GUID is an
+// error.
+void catalogNameScriptsReadTheCatalogStrings() {
+    constexpr std::uint32_t kVase = 0x31EF82E6, kSim = 0x51515151, kBare = 0x0E0E0E0E;
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Names", R"(
+        local vase, sim, bare = 837780198, 1364283729, 235802126
+        local ok = GetCatalogName(vase) == "Holiday Hyacinth" and GetCatalogDescription(vase) == "Nordic flowers"
+        ok = ok and GetCatalogName(sim) == "Ann" and GetCatalogDescription(sim) == "Ann"
+        ok = ok and GetCatalogName(bare) == nil and GetCatalogDescription(bare) == nil
+        SetScriptReturnValue(ok)
+    )"), compileScript("BadGuid", "GetCatalogName(1)")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    auto withStrings = [](std::uint32_t guid, std::uint16_t set) {
+        auto d = typed(guid);
+        d.fields[ts2::objd::field::kCatalogStringsId] = set;
+        return d;
+    };
+    code.addObjectType(kObjectGroup, withStrings(kVase, 0x81));
+    code.addObjectType(kObjectGroup, withStrings(kSim, 0x82));
+    code.addObjectType(kObjectGroup, withStrings(kBare, 0x83));
+    code.addCatalogStrings(kObjectGroup, 0x81, {"Holiday Hyacinth", "Nordic flowers"});
+    code.addCatalogStrings(kObjectGroup, 0x82, {"Ann"});
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Names", "BadGuid"});
+    Instruction in;
+    in.opcode = 0x007E;
+    in.operands[4] = 0x01;
+    in.trueTarget = T;
+    in.falseTarget = F;
+    in.operands[0] = 0x30;
+    in.operands[1] = 0x01;
+    for (std::uint8_t i = 1; i <= 2; ++i) {
+        in.operands[2] = i;
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x0FFF + i), bhav({in}));
+    }
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    auto& vase = world.create(kObjectGroup, withStrings(kVase, 0x81));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(vase, 0x1000).outcome == Outcome::True);
+    CHECK(scriptRaisesError(world, [&] { return vm.run(vase, 0x1001); }));
+}
+
 // ObjectManager answers object and neighbor lookups. Id lists come back as Lua arrays in id order,
 // leaving out objects whose data 0x38 has 0x1 or 0x4 set unless the caller asks for them.
 void objectManagerScriptsFindObjects() {
@@ -2448,6 +2493,8 @@ void objectManagerScriptsFindObjects() {
         SetTemp(4, table.getn(people) * 100 + table.getn(dogs) * 10 + table.getn(hood))
         SetTemp(5, om:getObjectIdFromGUID(FridgeGuid) * 10 + om:getPersonIdFromGUID(SimGuid))
         SetTemp(7, table.getn(om:getObjectIds(ObjectManager.kQuery_ByAccessibleRooms, 8)))
+        local related, unknown = om:getNeighborsWithRelationship(3), om:getNeighborsWithRelationship(9)
+        SetTemp(0, table.getn(related) * 100 + related[1] * 10 + table.getn(unknown))
         SetScriptReturnValue(om:verifyObjectId(1) and not om:verifyObjectId(99) and om:verifyNeighborId(8) and
                              not om:verifyNeighborId(9) and om:isValidObjectGUID(FridgeGuid) and
                              not om:isValidObjectGUID(1) and om:getObjectGUIDFromObjectId(1) == FridgeGuid)
@@ -2483,6 +2530,8 @@ void objectManagerScriptsFindObjects() {
     hood->neighbors[8].personData.assign(0xBB, 0);
     hood->neighbors[8].personData[0xBA] = 1;  // a large dog
     world.setNeighborhood(hood);
+    world.neighborRelationship(3, 8).push_back(25);  // 3 knows 8, nobody else
+    world.neighborRelationship(3, 5).push_back(10);  // family-tree-only, never listed
     auto& fridge = world.create(kObjectGroup, typed(kFridgeGuid));         // 1
     auto& hidden = world.create(kObjectGroup, typed(kFridgeGuid));         // 2
     auto& sim = world.create(kObjectGroup, typed(kSimGuid, ts2::sim::kPersonType));  // 3, a large dog
@@ -2499,6 +2548,7 @@ void objectManagerScriptsFindObjects() {
     // The neighbor's Sim stands in no room the lot's room graph has, so it reaches none. An unknown
     // neighbor is an error.
     CHECK(t[7] == 0);
+    CHECK(t[0] == 180);
     CHECK(scriptRaisesError(world, [&] { return vm.run(fridge, 0x1003); }));
 }
 
@@ -2510,6 +2560,7 @@ std::vector<Test> vmScriptTests() {
         {"Manage Inventory takes an object out", manageInventoryTakesAnObjectOut},
         {"CachedNeighbor scripts read the neighbor", cachedNeighborScriptsReadTheNeighbor},
         {"CachedNeighbor full name joins the names", cachedNeighborFullNameJoinsTheNames},
+        {"catalog name scripts read the catalog strings", catalogNameScriptsReadTheCatalogStrings},
         {"object definition GUIDs are a table from one", objectDefinitionGuidsAreATableFromOne},
         {"GetString reads a string table line", getStringReadsAStringTableLine},
         {"definition list keeps the listed packages", definitionListKeepsTheListedPackages},

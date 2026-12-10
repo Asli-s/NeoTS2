@@ -293,6 +293,29 @@ int objectManagerGetNeighborIds(lua_State* L) {
     return 1;
 }
 
+// getNeighborsWithRelationship(neighborId): a table from 1 of the neighbors the neighbor holds a
+// relationship towards, in the order getNeighborIds lists them, family-tree-only ones left out. An
+// unknown neighbor gives an empty table.
+int objectManagerGetNeighborsWithRelationship(lua_State* L) {
+    ScriptCall& c = call(L);
+    const std::int16_t from = argShort(L, 2);
+    lua_newtable(L);
+    const auto* ids = c.world ? c.world->neighbors() : nullptr;
+    if (ids == nullptr || c.world->neighbor(from) == nullptr) {
+        return 1;
+    }
+    int n = 0;
+    for (const std::int16_t id : *ids) {
+        if (isFamilyTreeOnly(c, id) || c.world->neighborRelationshipSize(from, id) == 0) {
+            continue;
+        }
+        lua_pushnumber(L, ++n);
+        lua_pushnumber(L, id);
+        lua_settable(L, -3);
+    }
+    return 1;
+}
+
 namespace {
 
 // Deletes an object and what its slots hold, those first. Slots nest only so deep, so a broken lot

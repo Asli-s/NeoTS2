@@ -761,6 +761,32 @@ std::int32_t aspirationLevel(const std::array<std::int32_t, 7>& levels, std::int
     return std::clamp(static_cast<std::int32_t>(std::lround(value)), -100, 100);
 }
 
+// The game rounds the point between two levels to the nearest whole number, halves to even. Levels
+// from a broken file can be far apart or out of order, so the sum is kept to a range a 32-bit
+// number holds and the bounds are applied one after the other, as the game applies them.
+std::int32_t aspirationScore(const std::array<std::int32_t, 7>& levels, std::int32_t level) {
+    static constexpr std::int32_t kLevels[7] = {-100, -50, 0, 25, 50, 75, 100};
+    constexpr float kFar = 1.0e9f;
+    const std::int32_t l = std::clamp(level, -100, 100);
+    std::size_t band = 0;
+    for (std::size_t k = 1; k <= 5; ++k) {
+        if (l >= kLevels[k]) {
+            band = k;
+        }
+    }
+    const float f = std::clamp(static_cast<float>(l - kLevels[band]) / static_cast<float>(kLevels[band + 1] - kLevels[band]), 0.0f, 1.0f);
+    const auto low = static_cast<float>(levels[band]), high = static_cast<float>(levels[band + 1]);
+    const float score = std::clamp((high - low) * f + low, -kFar, kFar);
+    auto rounded = static_cast<std::int32_t>(std::nearbyint(score));
+    if (rounded < levels.front()) {
+        rounded = levels.front();
+    }
+    if (rounded > levels.back()) {
+        rounded = levels.back();
+    }
+    return std::clamp(rounded, -327680, 327670);
+}
+
 std::int32_t aspirationBand(const std::array<std::int32_t, 7>& levels, std::int32_t score) {
     std::int32_t band = 0;
     for (std::int32_t k = 1; k <= 5; ++k) {

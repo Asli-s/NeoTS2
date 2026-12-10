@@ -163,6 +163,7 @@ int objectManagerGetPersonIdFromGuid(lua_State* L);
 int objectManagerGetPersonIds(lua_State* L);
 int objectManagerGetObjectIds(lua_State* L);
 int objectManagerGetNeighborIds(lua_State* L);
+int objectManagerGetNeighborsWithRelationship(lua_State* L);
 int objectManagerGetObjectDefinitionGuids(lua_State* L);
 bool isFamilyTreeOnly(const ScriptCall& c, std::int16_t id);
 
@@ -229,6 +230,8 @@ int multiplyAdValues(lua_State* L);
 int runTree(lua_State* L);
 int runTreeWithGuid(lua_State* L);
 int overrideTreeTableScript(lua_State* L);
+int getCatalogName(lua_State* L);
+int getCatalogDescription(lua_State* L);
 int getNeighborPersonData(lua_State* L);
 int setNeighborPersonData(lua_State* L);
 int getNeighborRelationship(lua_State* L);

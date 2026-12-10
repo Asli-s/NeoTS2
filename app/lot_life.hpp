@@ -605,6 +605,8 @@ public:
     // The scene's meshes whose shapes changed this frame, to be uploaded again (their instances are
     // among changedInstances).
     const std::vector<std::size_t>& changedMeshes() const { return changedMeshes_; }
+    // Whether the last update hid or showed an instance, so what is shown must be worked out again.
+    bool shownChanged() const { return shownChanged_; }
     // The lot instances the last update lit anew because they moved into other light or shade (see
     // Renderer::setLights).
     const std::vector<std::size_t>& relitInstances() const { return relit_; }
@@ -1044,6 +1046,7 @@ private:
     // The loader's meshes, materials, images and cubes -> the scene's.
     std::map<int, int> loadedMeshes_, loadedMaterials_, loadedImages_, loadedCubes_;
     std::vector<std::size_t> changedInstances_;
+    bool shownChanged_ = false;
     std::vector<std::size_t> relit_;
     std::vector<std::size_t> shapeColored_;
     std::set<std::uint32_t> handRefusedParts_;  // the refused object and its other parts

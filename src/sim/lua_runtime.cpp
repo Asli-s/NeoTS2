@@ -150,6 +150,8 @@ constexpr Function kFunctions[] = {
     {"MultiplyAdValues", multiplyAdValues},
     {"RunTree", runTree},
     {"OverrideTreeTable", overrideTreeTableScript},
+    {"GetCatalogName", getCatalogName},
+    {"GetCatalogDescription", getCatalogDescription},
     {"RunTreeWithGuid", runTreeWithGuid},
     {"GetNeighborPersonData", getNeighborPersonData},
     {"SetNeighborPersonData", setNeighborPersonData},
@@ -165,7 +167,6 @@ constexpr Function kFunctions[] = {
 // Functions the game registers that the engine doesn't implement yet.
 constexpr const char* kNotYetImplemented[] = {
     "KissingPointsUnlock", "KissingPointsNumLeft", "ObjectError", "ObjectAssert",
-    "GetCatalogName", "GetCatalogDescription",
     "GetMasterSelector",
 };
 
@@ -354,9 +355,10 @@ const ScriptClass kClasses[] = {
       {"getPersonIds", objectManagerGetPersonIds},
       {"getObjectIds", objectManagerGetObjectIds},
       {"getNeighborIds", objectManagerGetNeighborIds},
+      {"getNeighborsWithRelationship", objectManagerGetNeighborsWithRelationship},
       {"getObjectDefinitionGUIDs", objectManagerGetObjectDefinitionGuids}},
      {"isWallBetweenObjects",
-      "createNewObject", "getNeighborsWithRelationship", "getLoadBearingRoom"},
+      "createNewObject", "getLoadBearingRoom"},
      {{"kQuery_All", 0}, {"kQuery_ByGUID", 1}, {"kQuery_ForPartsofMultiTileObject", 2}, {"kQuery_ByObjectDataField", 3}, {"kQuery_ByAccessibleRooms", 4}, {"kQuery_ByAccessableRooms", 4}, {"kSpeciesFlag_Human", 1}, {"kSpeciesFlag_DogLarge", 2}, {"kSpeciesFlag_DogSmall", 4}, {"kSpeciesFlag_Cat", 8}, {"kSpeciesMask_All", 0}}},
 };
 

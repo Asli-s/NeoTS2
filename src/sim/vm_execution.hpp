@@ -789,6 +789,7 @@ public:
     std::uint32_t madeCharacterType(const ObjectType& from, std::uint32_t top);
     std::vector<std::int16_t> wantSimList(const std::string& treeName, std::int16_t sim);
     void giveWantPoints(std::int16_t neighbor, std::int32_t points);
+    void setAspirationScore(SimObject& sim, std::int32_t value, bool asLevel);
     void runWantFeedback(const content::WantDefinition& def, std::int16_t neighbor, const swaf::Want& record, bool satisfied, std::int16_t value);
     std::optional<bool> makeNewCharacter(const bhav::Instruction& in, Frame& f);
     void nameNewCharacter(std::int16_t id, const ObjectType& type, int species, int gender);

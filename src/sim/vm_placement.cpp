@@ -119,8 +119,8 @@ std::optional<int> Execution::jointFacing(const SimObject& owner, const slot::En
     return std::nullopt;
 }
 
-// The slot's spots by the reference, best first: the first with a facing the object may take wins.
-// The game would also test that the object fits there, which isn't done yet.
+// The slot's spots by the reference, best first: the first with a facing the object may take and
+// that passes the placement test wins, so a Sim standing on the spot refuses it.
 bool Execution::placeBySlot(const std::array<std::uint8_t, 16>& o, std::int16_t index, SimObject& placed, const SimObject& ref) {
     constexpr std::uint32_t kSlotKindBits = (1u << 21) | (1u << 25);
     const std::vector<slot::Entry>* slots = &code_.globalSlots();
@@ -162,6 +162,9 @@ bool Execution::placeBySlot(const std::array<std::uint8_t, 16>& o, std::int16_t 
             }
         }
         const auto gx = static_cast<std::int32_t>(std::lround(x * 65536.0f)), gy = static_cast<std::int32_t>(std::lround(y * 65536.0f));
+        if (placementCode(world(), placed, SnapTarget{gx, gy, ref.level, static_cast<std::int16_t>(*facing)}, true)) {
+            continue;
+        }
         putAtSpot(placed, SnapTarget{gx, gy, ref.level, std::nullopt});
         turnTo(placed, static_cast<std::int16_t>(*facing));
         return true;

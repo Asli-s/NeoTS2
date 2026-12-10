@@ -361,14 +361,20 @@ void Vm::startCreated(SimObject& created, const ObjectType& type) {
     };
 
     // A new Sim is the neighbor of its GUID: it gets that neighbor's person data and id (person data
-    // 0x1F) before Init runs, which reads them.
+    // 0x1F) before Init runs, which reads them. A neighbor saved as selectable (Selection Flags,
+    // person data 0x9E) is not selectable on another household's lot, so a Sim outside the lot's
+    // household starts with no Selection Flags. A school friend or a visitor from a played household
+    // stays a guest.
     if (created.isPerson() && world_ != nullptr) {
-        constexpr std::size_t kNeighborIdPersonData = 0x1F;
+        constexpr std::size_t kNeighborIdPersonData = 0x1F, kSelectionFlagsPersonData = 0x9E;
         if (const std::int16_t neighborId = world_->neighborIdWithGuid(type.definition.guid()); neighborId != 0) {
             if (const auto* data = world_->livePersonData(neighborId)) {
                 std::copy_n(data->begin(), std::min(data->size(), created.personData.size()), created.personData.begin());
             }
             created.personData[kNeighborIdPersonData] = neighborId;
+            if (!inLotHousehold(created)) {
+                created.personData[kSelectionFlagsPersonData] = 0;
+            }
         }
     }
     resetObject(created, type, code_);
@@ -400,16 +406,23 @@ void Vm::startCreated(SimObject& created, const ObjectType& type) {
 void Vm::markVisitor(SimObject& created) {
     constexpr std::size_t kPersonTypePersonData = 0x20;
     constexpr std::int16_t kVisitor = 1;
-    if (!created.isPerson() || world_ == nullptr || created.personData[kPersonTypePersonData] != 0) {
+    if (!created.isPerson() || world_ == nullptr || created.personData[kPersonTypePersonData] != 0 || inLotHousehold(created)) {
         return;
     }
-    if (const auto household = world_->lotHousehold()) {
-        const auto members = world_->familyMemberGuids(*household);
-        if (std::find(members.begin(), members.end(), created.definition.guid()) != members.end()) {
-            return;
-        }
-    }
     created.personData[kPersonTypePersonData] = kVisitor;
+}
+
+// Whether the family of the lot's household lists this Sim's GUID.
+bool Vm::inLotHousehold(const SimObject& sim) const {
+    if (world_ == nullptr) {
+        return false;
+    }
+    const auto household = world_->lotHousehold();
+    if (!household) {
+        return false;
+    }
+    const auto members = world_->familyMemberGuids(*household);
+    return std::find(members.begin(), members.end(), sim.definition.guid()) != members.end();
 }
 
 // The game starts a multi-tile object it made through its lead, as the lot load does: every part

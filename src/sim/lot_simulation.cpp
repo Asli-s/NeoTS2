@@ -605,7 +605,10 @@ const RouteWorld* LotSimulation::routeWorld() {
 }
 
 // The game plans these as it does a Sim's goals, the placed object in the Sim's place and without
-// the wall tests. Its object is not in its own way.
+// the wall tests. Its object is not in its own way, and objects whose "allow intersection" function
+// lets the placed object through don't block it, as they let a walking Sim through (see
+// intersectionsFor). The Therapist stands on the session marker this way, which lets the
+// patient and the Therapist in.
 std::vector<std::pair<float, float>> LotSimulation::placementSpots(const SimObject& placed, const SimObject& owner, const slot::Entry& slot,
                                                                    std::span<const std::optional<ModelBone>> joints) {
     std::vector<std::pair<float, float>> spots;
@@ -620,7 +623,10 @@ std::vector<std::pair<float, float>> LotSimulation::placementSpots(const SimObje
     goalWorld.walls = &world_.walls();
     goalWorld.placing = true;
     goalWorld.floorCost = [grid](int, float x, float y) { return floorCostAt(*grid, x, y); };
-    goalWorld.canStand = [grid, placedLead](int, float x, float y, std::int16_t, GoalFit) { return canStandAt(*grid, x, y, placedLead); };
+    const RouteIntersects intersects = intersectionsFor(placed);
+    goalWorld.canStand = [grid, placedLead, &intersects](int, float x, float y, std::int16_t, GoalFit fit) {
+        return canStandAt(*grid, x, y, placedLead, intersects, fit);
+    };
     RouteRandom random(++routePlans_ * 2654435761u);
     std::vector<RouteGoal> goals = isBoneSlot(slot)    ? boneSlotGoals(owner, slot, joints, placed, goalWorld, random)
                                    : isPointSlot(slot) ? pointSlotGoal(owner, slot, goalWorld)

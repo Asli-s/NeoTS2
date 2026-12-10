@@ -139,11 +139,17 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
             value = thread_.temps[2];
         }
         // Modes 0 and 10 queue the Sim for new wants, the value (0..3, else 0) saying how much goes.
-        // Mode 10 leaves a neighbor alone when none of its Sims is on the lot. The other modes are
-        // not done.
-        const bool onLot = mode < 10 || world().nextAfter(0, [&](const SimObject& o) { return o.isPerson() && world().neighborIdOf(o) == neighbor; }) != nullptr;
-        if ((mode == 0 || mode == 10) && onLot) {
+        // Modes 2, 3, 12 and 13 set its aspiration score (see setAspirationScore). The modes from 10
+        // leave a neighbor alone when none of its Sims is on the lot. The other modes are not done.
+        SimObject* sim = mode < 10 ? &me() : world().nextAfter(0, [&](const SimObject& o) { return o.isPerson() && world().neighborIdOf(o) == neighbor; });
+        if ((mode == 0 || mode == 10) && sim != nullptr) {
             queueWantRefill(world(), neighbor, value >= 0 && value <= 3 ? value : 0);
+        }
+        if ((mode == 2 || mode == 12) && sim != nullptr) {
+            setAspirationScore(*sim, value, true);
+        }
+        if ((mode == 3 || mode == 13) && sim != nullptr) {
+            setAspirationScore(*sim, value * 10, false);
         }
         return true;
     }
@@ -1725,6 +1731,36 @@ void Execution::giveWantPoints(std::int16_t neighbor, std::int32_t points) {
     } else if (auto* saved = world().neighborPersonData(neighbor)) {
         give(*saved);
     }
+}
+
+// Sets a Sim's aspiration score, unless person data 0xC1 holds it. As a level (asLevel) the value
+// is kept within -100..100 and becomes person data 0xA0, and the score (person data 0xA2, in tens)
+// is the one that level stands for. Otherwise the value is the score in points, kept within
+// -327680..327670, and its level follows. An age without levels gets score 0 for a level and
+// level 0 for a score. The Therapist's session ends with a level of -75, which lifts the Sim out of
+// aspiration failure.
+void Execution::setAspirationScore(SimObject& sim, std::int32_t value, bool asLevel) {
+    constexpr std::size_t kLifeStage = 0x3A, kLevel = 0xA0, kScore = 0xA2, kHeld = 0xC1;
+    auto& values = sim.personData;
+    if (values.size() <= kHeld || values[kHeld] != 0) {
+        return;
+    }
+    const content::WantDefinitions* defs = world().wantDefinitions();
+    const std::array<std::int32_t, 7>* levels = nullptr;
+    if (defs != nullptr) {
+        const auto age = defs->aspirationLevels.find(wantAgeCode(values[kLifeStage]));
+        levels = age != defs->aspirationLevels.end() ? &age->second : nullptr;
+    }
+    std::int32_t level = 0, score = 0;
+    if (asLevel) {
+        level = std::clamp(value, -100, 100);
+        score = levels != nullptr ? aspirationScore(*levels, level) : 0;
+    } else {
+        score = std::clamp(value, -327680, 327670);
+        level = levels != nullptr ? aspirationLevel(*levels, score) : 0;
+    }
+    values[kScore] = static_cast<std::int16_t>(score / 10);
+    values[kLevel] = static_cast<std::int16_t>(level);
 }
 
 // Runs a want's feedbackTree (a "Wants - Check Trees" tree, by name) at once on the lot's "Wants -

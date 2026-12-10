@@ -251,6 +251,7 @@ private:
     // Starts an object made by Create New Object Instance, before the primitive returns.
     void startCreated(SimObject& created, const ObjectType& type);
     void markVisitor(SimObject& created);
+    bool inLotHousehold(const SimObject& sim) const;
     // Starts the parts of a multi-tile object made the same way, lead first.
     void startCreatedParts(std::span<SimObject* const> parts);
     // Every Sim but `object` forgets it at once (Generic Sims Call 0x0D). Resetting a Sim whose code

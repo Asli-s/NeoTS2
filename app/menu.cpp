@@ -5423,6 +5423,12 @@ void Game::drawNeighborPortrait(std::uint64_t now) {
 
 // What the Sims changed on the lot this frame goes to the GPU and the picker.
 void Game::sendLotChanges() {
+    // What is shown was worked out before the update, so a Sim a script hid as it placed it (the
+    // Therapist while another Sim is selected) would be drawn for a frame.
+    if (lotLife_->shownChanged()) {
+        lotVisible_ = lotShown();
+        renderer_.show(lotVisible_);
+    }
     if (!lotLife_->changedInstances().empty()) {
         renderer_.addMaterials(lot_);
         renderer_.addMeshes(lot_);
