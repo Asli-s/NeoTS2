@@ -65,6 +65,7 @@ struct LotLightBase {
     std::shared_ptr<const ts2::sim::RoomMap> rooms;
     std::function<std::int16_t(int level, float x, float y)> roomAt;
     std::set<std::uint32_t> clearWalls;  // wall styles that let light through (see makeBase)
+    std::set<std::uint32_t> halfWalls;   // the lot's wall coverings that are half walls
     // The lot's description in its neighborhood, for each room's saved light percent.
     ts2::nhood::LotDescription description;
     std::shared_ptr<ts2::content::CoveringColors> colors;
@@ -112,7 +113,7 @@ struct LotLight {
 namespace {
 
 // Read beside the game's thread, where light is worked out.
-std::atomic<bool> gSunShadow{true}, gPortals{true}, gNeighborhoodSun{false};
+std::atomic<bool> gSunShadow{true}, gPortals{true}, gNeighborhoodSun{false}, gLampsOn{false};
 
 ts2::content::Lighting::State turnedLights(ts2::content::Lighting::State state, const ts2::scene::Transform& turn) {
     for (auto& [name, light] : state.lights) {
@@ -187,6 +188,9 @@ void workOut(LotLight& l, ts2::scene::Scene& target) {
     }
     // Fences (coverings past 0x10000) and wall styles that don't block light let it through.
     in.blocksLight = [&base](std::uint32_t covering) { return covering < 0x10000 && !base.clearWalls.contains(covering); };
+    if (!base.halfWalls.empty()) {
+        in.halfWall = [&base](std::uint32_t covering) { return base.halfWalls.contains(covering); };
+    }
     in.roomAt = base.roomAt;
     in.quarterRoom = [&](int level, int x, int y, int bit) {
         // The room map's quarters run top (-y), right, bottom, left.
@@ -339,6 +343,11 @@ std::shared_ptr<LotLightBase> makeBase(ts2::scene::Assets& assets, const ts2::sc
     for (const auto& [id, style] : assets.buildScripts().wallStyles) {
         if (!style.blocksLight && id != kPoolEdge) {
             base->clearWalls.insert(id);
+        }
+    }
+    for (const auto& c : base->lot.wallCoverings) {
+        if (const auto* fence = assets.fence(c.type); fence != nullptr && fence->halfWall) {
+            base->halfWalls.insert(c.type);
         }
     }
     base->rooms = std::make_shared<const ts2::sim::RoomMap>(layer->second);
@@ -532,6 +541,8 @@ void setNeighborhoodSun(bool on) { gNeighborhoodSun = on; }
 
 bool neighborhoodSun() { return gNeighborhoodSun; }
 
+void setLampsOnWithoutPlay(bool on) { gLampsOn = on; }
+
 std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared_ptr<LotLightBase> base, const std::string& stateName,
                                          const std::function<float(std::uint32_t object, std::uint32_t guid)>& strength,
                                          const std::function<std::int16_t(std::int16_t room)>& roomPercent, const std::string& shownSky) {
@@ -552,7 +563,7 @@ std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared
     out->settings = lotlighting::settingsFor(lighting, *state);
     lotlightobjects::Queries queries;
     queries.roomAt = base->roomAt;
-    queries.strength = strength ? strength : [](std::uint32_t, std::uint32_t) { return 0.0f; };
+    queries.strength = strength ? strength : [](std::uint32_t, std::uint32_t) { return gLampsOn ? 1.0f : 0.0f; };
     queries.roomLit = [description = &base->description, roomPercent](std::int16_t room) {
         return (roomPercent ? roomPercent(room) : description->roomLightPercent(room)) >= 100;
     };

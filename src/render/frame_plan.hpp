@@ -143,8 +143,10 @@ constexpr std::size_t kMaxObjectPictures = kObjectTilesAcross * kObjectTilesAcro
 // the tile's corner, the picture's share of the atlas and the level, then the rect).
 constexpr int kObjectPlaceTexels = 5;
 constexpr std::size_t kMaxObjectPlaces = 1024;
-// The grid over the lot: up to kObjectGridSlots places per tile, two texels of four each.
-constexpr int kObjectGridSlots = 8;
+// The grid over the lot: up to kObjectGridSlots places per tile, kObjectGridTexels texels of four
+// each. A picture's box spans several tiles, so a tile in a flower bed or by a fence is reached by many.
+constexpr int kObjectGridTexels = 8;
+constexpr int kObjectGridSlots = 4 * kObjectGridTexels;
 constexpr int kMaxObjectGrid = 256;
 // The outdoor floor mask: a texel per lot tile and level, a channel per quarter.
 constexpr int kMaxObjectFloorTiles = 256;

@@ -460,6 +460,38 @@ void floorLightSpreadsAndFades() {
     CHECK(floorLight(g, 0, 0) == 0);
 }
 
+// A spot lamp's beam lights only the floor it falls on, brightest straight under it, and isn't spread.
+void floorLightFollowsASpotBeam() {
+    using namespace ts2::scene::floorlight;
+    ts2::scene::LightSource lamp;
+    lamp.color = {1, 1, 1};
+    lamp.room = 1;
+    lamp.spot = true;
+    // Two tiles above the middle of a 4 by 1 floor's first tile, aimed straight down, a 60 degree cone.
+    lamp.beam.position = {0.5f, 0.5f, 2};
+    lamp.beam.direction = {0, 0, -1};
+    lamp.beam.coneInner = lamp.beam.coneOuter = std::cos(0.5236f);
+    lamp.beam.falloff = 0.25f;
+    auto g = testFloor(4, 1);
+    CHECK(light(g, {lamp}, nullptr));
+    // Under it: 0.05 ambient plus the light at 2.06 tiles (a half's centre is a quarter tile off).
+    const float d2 = 2 * 0.25f * 0.25f + 4;
+    CHECK(std::abs(floorLight(g, 0, 0) - (0.05f + (2 / std::sqrt(d2)) / (1 + 0.25f * d2))) < 1e-5f);
+    // Four tiles along is far outside the cone: ambient only, as the beam isn't spread.
+    CHECK(floorLight(g, 7, 0) == 0.05f);
+    // Aimed up, the floor gets none of it.
+    lamp.beam.direction = {0, 0, 1};
+    g = testFloor(4, 1);
+    CHECK(light(g, {lamp}, nullptr));
+    CHECK(floorLight(g, 0, 0) == 0.05f);
+    // Nor does a floor in another room.
+    lamp.beam.direction = {0, 0, -1};
+    lamp.room = 2;
+    g = testFloor(4, 1);
+    CHECK(light(g, {lamp}, nullptr));
+    CHECK(floorLight(g, 0, 0) == 0.05f);
+}
+
 // One wall face two tiles long along x, looking toward -y, in room 1.
 ts2::scene::walllight::Walls testWall() {
     ts2::scene::walllight::Walls w;
@@ -604,6 +636,31 @@ void wallLightFadesAlongAndUp() {
     resetToAmbient(w);
     CHECK(lightFromSources(w, {behind, elsewhere}, nullptr, changed));
     CHECK(changed.empty() && w.runs[0].segments[0].halves[0][2].r == 0);
+
+    // A spot lamp one tile in front, aimed level at the wall: its beam lights the texels it falls on,
+    // brightest where it hits squarely, and nothing when it is aimed away.
+    w = testWall();
+    changed.clear();
+    resetToAmbient(w);
+    ts2::scene::LightSource spot;
+    spot.color = {1, 1, 1};
+    spot.room = 1;
+    spot.spot = true;
+    spot.beam.position = {0.25f, -1, 1.25f};  // level with row 3, in front of the first half
+    spot.beam.direction = {0, 1, 0};
+    spot.beam.coneInner = spot.beam.coneOuter = std::cos(0.5f);
+    spot.beam.falloff = 1;
+    CHECK(lightFromSources(w, {spot}, nullptr, changed));
+    CHECK(changed.count(0) == 1 && !w.runs[0].lamplit);
+    CHECK(w.runs[0].segments[0].halves[0][3].r == 128);  // squarely at one tile: 1 / (1 + 1)
+    CHECK(w.runs[0].segments[0].halves[0][3].r > w.runs[0].segments[0].halves[1][3].r);
+    CHECK(w.runs[0].segments[1].halves[1][3].r == 0);  // outside the cone
+    w = testWall();
+    changed.clear();
+    resetToAmbient(w);
+    spot.beam.direction = {0, -1, 0};
+    CHECK(lightFromSources(w, {spot}, nullptr, changed));
+    CHECK(changed.empty() && w.runs[0].segments[0].halves[0][3].r == 0);
 
     // The floor in front lights a dark wall at half its share.
     w = testWall();
@@ -1909,6 +1966,7 @@ std::vector<Test> lightingTests() {
         {"Per-pixel lights follow the shader scripts", perPixelLightsFollowTheShaderScripts},
         {"Incidence maps follow the game", incidenceMapsFollowTheGame},
         {"Floor light spreads and fades as the game's", floorLightSpreadsAndFades},
+        {"Floor light follows a spot lamp's beam", floorLightFollowsASpotBeam},
         {"Floor light grid is built as the game builds it", lightGridIsBuiltAsTheGame},
         {"Wall runs are laid out as the game lays them out", wallRunsAreLaidOutAsTheGame},
         {"Wall texels and corners are finished as the game finishes them", wallTexelsAndCornersAreFinishedAsTheGame},

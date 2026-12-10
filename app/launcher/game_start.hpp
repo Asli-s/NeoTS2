@@ -15,6 +15,6 @@ namespace ts2::launcher {
 // language to show text in, or 0 for the game's own.
 SDL_Process* startGame(const std::filesystem::path& install, const std::filesystem::path& saveFolder, bool addNeighborhoods,
                        const std::string& renderer, bool smoothFollow, bool smoothLotSkirts, bool softSkinLight,
-                       bool smoothSims, bool neighborhoodSun, bool lampsAllAround, bool noGameTips, std::uint8_t language, std::string& error);
+                       bool smoothSims, bool neighborhoodSun, bool lightingImprovements, bool noGameTips, std::uint8_t language, std::string& error);
 
 } // namespace ts2::launcher

@@ -27,7 +27,7 @@ std::optional<std::string> exactUtf8(const std::filesystem::path& path) {
 
 SDL_Process* startGame(const std::filesystem::path& install, const std::filesystem::path& saveFolder, bool addNeighborhoods,
                        const std::string& renderer, bool smoothFollow, bool smoothLotSkirts, bool softSkinLight,
-                       bool smoothSims, bool neighborhoodSun, bool lampsAllAround, bool noGameTips, std::uint8_t language, std::string& error) {
+                       bool smoothSims, bool neighborhoodSun, bool lightingImprovements, bool noGameTips, std::uint8_t language, std::string& error) {
     const char* base = SDL_GetBasePath();
     const auto baseFolder = base ? paths::pathFromUtf8(base) : std::nullopt;
     if (!baseFolder) {
@@ -76,8 +76,9 @@ SDL_Process* startGame(const std::filesystem::path& install, const std::filesyst
     if (neighborhoodSun) {
         args.push_back("--neighborhood-sun");
     }
-    if (lampsAllAround) {
-        args.push_back("--lamps-all-around");
+    if (lightingImprovements) {
+        args.push_back("--lights-by-type");
+        args.push_back("--realistic-nights");
     }
     if (noGameTips) {
         args.push_back("--no-game-tips");

@@ -33,9 +33,10 @@ struct LauncherSettings {
     // Every lot's shadows fall the same way in a neighborhood. The original game lights each lot by
     // its own front, so this is off by default.
     bool neighborhoodSun = false;
-    // Lamps' spot lights light things all around them, as their floor light does. The original game
-    // lights only what is in the cone, so this is off by default.
-    bool lampsAllAround = false;
+    // The launcher's "Lighting improvements": a spot lamp lights the floor and walls only inside its
+    // beam, night light is a dim grey moonlight, and rooms with no lamp on are dark. The original game
+    // does none of this, so it is off by default.
+    bool lightingImprovements = false;
     // The game's "Do you want Game Tips?" question is answered No. NeoTS2 can't ask it yet and
     // otherwise answers Yes.
     bool noGameTips = false;

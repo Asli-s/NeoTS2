@@ -363,6 +363,26 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
             }
         }
     }
+    // A half wall's face looking into a room takes the foot of an ordinary wall face's light there.
+    for (const auto& run : light.halfWalls.runs) {
+        for (const auto& seg : run.segments) {
+            const std::array<int, 5> key{run.level, static_cast<int>(std::lround(seg.x0)), static_cast<int>(std::lround(seg.y0)),
+                                         static_cast<int>(std::lround(seg.x1)), static_cast<int>(std::lround(seg.y1))};
+            const auto rect = maps.wallRects.find(key);
+            if (run.room <= 0 || rect == maps.wallRects.end()) continue;
+            const auto& r = rect->second;
+            const lightmaptexels::Size size{r.x1 - r.x0, r.y1 - r.y0};
+            auto texels = lightmaptexels::panelTexels(seg.texels, size, {0, 0, 0}, 0.5f, false, light.halfWalls.falloffScale);
+            if (texels.size() != static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height)) continue;
+            lightmaptexels::addRoomLight(texels, roomAdd(run.room));
+            for (int row = 0; row < size.height; ++row) {
+                for (int x = 0; x < size.width; ++x) {
+                    put(*walls, static_cast<std::size_t>(r.x0 + x), static_cast<std::size_t>(r.y1 - 1 - row),
+                        texels[static_cast<std::size_t>(row * size.width + x)]);
+                }
+            }
+        }
+    }
     for (const auto& key : maps.outdoorFaces) {
         const auto rect = maps.wallRects.find(key);
         const float dx = static_cast<float>(key[3] - key[1]), dy = static_cast<float>(key[4] - key[2]);

@@ -166,6 +166,32 @@ bool lightPass(Result& r, const Settings& s, const std::vector<LightSource>& sou
     return ok;
 }
 
+// Lights the half walls' faces with the lamps, windows and floor light already worked out. They
+// stop no light, so they are not among the lot's wall runs.
+void lightHalfWalls(Result& r, const Inputs& in, const std::vector<LightSource>& sources, const FloorStops& stops,
+                    const wallruns::RoomAt& faceRoom) {
+    if (!in.halfWall) {
+        return;
+    }
+    const auto layout = wallruns::build(wallruns::wallsOf(*in.lot, in.halfWall), faceRoom, wallruns::floorSolidOf(*in.lot));
+    auto& w = r.halfWalls;
+    w.insideAmbient = r.walls.insideAmbient;
+    w.outsideAmbient = r.walls.outsideAmbient;
+    w.falloffScale = r.walls.falloffScale;
+    w.steps = r.walls.steps;
+    w.brightFloor = r.walls.brightFloor;
+    w.darkFloor = r.walls.darkFloor;
+    w.runs = layout.runs;
+    r.complete = walllight::light(
+                     w, sources,
+                     [&](float x, float y, int level) { return stops(level, x, y); },
+                     [&](float x, float y, int level) {
+                         const auto* grid = gridOf(r, level);
+                         return grid ? floorlight::sample(*grid, x, y) : std::array<float, 3>{0, 0, 0};
+                     }) &&
+                 layout.complete && r.complete;
+}
+
 // Lights the ground storey with the ground around the lot added, as open outdoor ground with no
 // walls, and the same grid unlit, so the lamps' and windows' share of the light is known there too.
 void lightAround(Result& r, const Inputs& in, const Settings& s, const std::vector<wallruns::Wall>& walls,
@@ -375,6 +401,7 @@ Result compute(const Inputs& in, const Settings& s) {
     r.walls.runs = r.layout.runs;
     r.complete = lightPass(r, s, sources, stops) && r.complete;
     lightAround(r, in, s, walls, sources, stops);
+    lightHalfWalls(r, in, sources, stops, faceRoom);
     lightcorners::blendWalls(r.walls);
     std::vector<std::vector<lightcorners::Tile>> tiles;
     for (const auto& keys : r.layout.keys) {

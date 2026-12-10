@@ -103,8 +103,8 @@ std::optional<LauncherSettings> parseLauncherSettings(std::string_view text) {
             settings.smoothSims = line.substr(equals + 1) == "on";
             continue;
         }
-        if (key == "lamps-all-around") {
-            settings.lampsAllAround = line.substr(equals + 1) == "on";
+        if (key == "lighting-improvements") {
+            settings.lightingImprovements = line.substr(equals + 1) == "on";
             continue;
         }
         if (key == "neighborhood-sun") {
@@ -183,8 +183,8 @@ std::string formatLauncherSettings(const LauncherSettings& settings) {
     if (settings.neighborhoodSun) {
         out += "neighborhood-sun=on\n";
     }
-    if (settings.lampsAllAround) {
-        out += "lamps-all-around=on\n";
+    if (settings.lightingImprovements) {
+        out += "lighting-improvements=on\n";
     }
     if (settings.noGameTips) {
         out += "no-game-tips=on\n";

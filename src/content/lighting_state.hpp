@@ -2,6 +2,7 @@
 
 #include "content/lighting.hpp"
 
+#include <array>
 #include <optional>
 #include <string>
 
@@ -35,6 +36,16 @@ std::string lotLightingState(const Lighting& lighting, int timeOfDay, const Ligh
 // "evening" their own, and every other state day. A "...NoPortals" state goes with its own.
 enum class StateTime { Morning, Day, Evening, Night };
 StateTime stateTime(const std::string& state);
+
+// Realistic nights, which the original game doesn't have: the light files' night states are read
+// with their blue taken down to a faint moonlight tint, the outdoor light and the fill light on Sims
+// dimmed, and the light given to rooms nothing lights almost gone. Set before the light files are read.
+void setRealisticNights(bool on);
+bool realisticNights();
+// Changes the night states of `lighting` that way.
+void makeNightsRealistic(Lighting& lighting);
+// A night colour of the game's as realistic nights show it outdoors.
+std::array<float, 3> realisticNightColor(const std::array<float, 3>& color);
 
 // The skybox texture behind a lot (the lot sky effects' plain-weather skyboxes). The morning has the
 // night's sky and the evening the day's. Seasons and weather pick other day skies.

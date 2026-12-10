@@ -556,6 +556,7 @@ void LotSceneBuilder::collectWalls() {
             t.coveringFromBottom = true;
             t.flatOutdoorLight = true;
             t.halfWall = true;
+            t.cuttable = false;  // the game keeps half walls whole in the cutaway and walls-down views
         }
         t.coveredEnds = true;
         t.points = {w.from, w.to};

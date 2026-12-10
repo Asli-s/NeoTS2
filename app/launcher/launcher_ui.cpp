@@ -146,7 +146,7 @@ settings::LauncherSettings chosenSettings(const LauncherState& state) {
     out.softSkinLight = state.softSkinLight;
     out.smoothSims = state.smoothSims;
     out.neighborhoodSun = state.neighborhoodSun;
-    out.lampsAllAround = state.lampsAllAround;
+    out.lightingImprovements = state.lightingImprovements;
     out.noGameTips = state.noGameTips;
     out.language = state.language;
     return out;
@@ -552,7 +552,7 @@ void startPlaying(LauncherState& state, bool addNeighborhoods) {
         return;
     }
     state.game = startGame(install.root, folder, addNeighborhoods, builtRenderer(state.renderer), state.smoothFollow, state.smoothLotSkirts,
-                           state.softSkinLight, state.smoothSims, state.neighborhoodSun, state.lampsAllAround, state.noGameTips, chosenLanguage(state), state.message);
+                           state.softSkinLight, state.smoothSims, state.neighborhoodSun, state.lightingImprovements, state.noGameTips, chosenLanguage(state), state.message);
     state.folderNotes.clear();
 }
 
@@ -726,7 +726,7 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     state.softSkinLight = remembered.softSkinLight;
     state.smoothSims = remembered.smoothSims;
     state.neighborhoodSun = remembered.neighborhoodSun;
-    state.lampsAllAround = remembered.lampsAllAround;
+    state.lightingImprovements = remembered.lightingImprovements;
     state.noGameTips = remembered.noGameTips;
     state.language = remembered.language;
     if (const auto recorded = paths::recordedLanguage()) {
@@ -843,15 +843,13 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Rounder, less blocky Sims.");
     }
-    ImGui::Checkbox("One sun for the neighborhood (experimental)", &state.neighborhoodSun);
+    ImGui::Checkbox("One sun direction for all lots (experimental)", &state.neighborhoodSun);
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("The game lights each lot by its own front, so houses turned differently cast shadows different ways. "
-                          "This makes shadows fall the same way on every lot.");
+        ImGui::SetTooltip("Shadows fall the same way on every lot, however the house is turned.");
     }
-    ImGui::Checkbox("Lamps light all around (experimental)", &state.lampsAllAround);
+    ImGui::Checkbox("Lighting improvements (experimental)", &state.lightingImprovements);
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("In the game a spot lamp lights the ground around it but only the things inside its narrow beam, so a "
-                          "bush in a pool of garden light stays dark. This lets lamps light the things around them as they light the ground.");
+        ImGui::SetTooltip("Lights only light where their beam falls. Nights and unlit rooms are darker. Moonlight is less blue.");
     }
     ImGui::Checkbox("No Game Tips", &state.noGameTips);
     if (ImGui::IsItemHovered()) {

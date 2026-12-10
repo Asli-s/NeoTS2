@@ -860,7 +860,7 @@ void SdlGpuRenderer::makeObjectShadowPipelines(const std::filesystem::path& shad
     texture.width = kObjectPlaceTexels;
     texture.height = static_cast<Uint32>(kMaxObjectPlaces);
     objectPlaces_ = SDL_CreateGPUTexture(device_, &texture);
-    texture.width = 2 * kMaxObjectGrid;
+    texture.width = kObjectGridTexels * kMaxObjectGrid;
     texture.height = kMaxObjectGrid;
     objectGrid_ = SDL_CreateGPUTexture(device_, &texture);
     texture.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;

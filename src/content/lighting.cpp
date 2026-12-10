@@ -1,5 +1,7 @@
 #include "content/lighting.hpp"
 
+#include "content/lighting_state.hpp"
+
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/image.hpp"
@@ -388,6 +390,9 @@ Lighting readLighting(const std::vector<Product>& products) {
                 reader.file(file, 0);
             }
         }
+    }
+    if (realisticNights()) {
+        makeNightsRealistic(out);
     }
     return out;
 }

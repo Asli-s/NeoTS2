@@ -66,6 +66,7 @@ struct Inputs {
     std::vector<LightSource> lamps;             // lamps that are on, as the game records them
     std::vector<portalrecords::Built> portals;  // the lot's windows, doors and arches
     wallruns::BlocksLight blocksLight;          // which wall coverings stop light
+    wallruns::BlocksLight halfWall;             // which wall coverings are half walls
     // Rooms and coverings for the room samples (their floor and wall light are filled in here).
     std::function<std::int16_t(int level, int x, int y, int quarter)> quarterRoom;
     std::function<std::int16_t(int level, float x, float y)> roomAt;
@@ -98,6 +99,8 @@ struct Result {
     int lowest = 0;                         // the level of floors[0]: 0 the ground storey, -1 a pool's below it
     walllight::Walls walls;                 // with texels filled
     wallruns::Layout layout;
+    // The half walls' faces, lit as wall faces that stop no light. Their segments are found by place.
+    walllight::Walls halfWalls;
     std::map<std::int16_t, Room> rooms;
     std::vector<PortalLight> portals;
     bool complete = true;                   // false when a pass stopped at its safety limit

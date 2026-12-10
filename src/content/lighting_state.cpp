@@ -1,6 +1,8 @@
 #include "content/lighting_state.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cctype>
 #include <string_view>
 
@@ -49,6 +51,48 @@ const Lighting::State* findState(const Lighting& lighting, const std::string& na
         }
     }
     return nullptr;
+}
+
+namespace {
+std::atomic<bool> gRealisticNights{false};
+
+// A colour at `gain` times its brightness, in a faint moonlight tint.
+std::array<float, 3> moonlit(const std::array<float, 3>& c, float gain) {
+    const float brightness = (0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]) * gain;
+    return {0.80f * brightness, 0.93f * brightness, 1.20f * brightness};
+}
+constexpr float kOutdoor = 0.65f;  // how much of the game's night light outdoors is kept
+} // namespace
+
+std::array<float, 3> realisticNightColor(const std::array<float, 3>& color) { return moonlit(color, kOutdoor); }
+
+void setRealisticNights(bool on) { gRealisticNights = on; }
+
+bool realisticNights() { return gRealisticNights; }
+
+void makeNightsRealistic(Lighting& lighting) {
+    constexpr float kUnlitRoom = 0.2f, kSimFill = 0.3f;
+    for (auto& [name, state] : lighting.states) {
+        if (stateTime(name) != StateTime::Night) {
+            continue;
+        }
+        for (const char* light : {"sun", "sky", "fill1", "fill2"}) {
+            if (const auto found = state.lights.find(light); found != state.lights.end()) {
+                found->second.color = moonlit(found->second.color, kOutdoor);
+            }
+        }
+        // The fill lights only Sims get outdoors, so that a Sim in the dark is dark too.
+        for (const char* light : {"simFill1", "simFill2"}) {
+            if (const auto found = state.lights.find(light); found != state.lights.end()) {
+                found->second.color = moonlit(found->second.color, kSimFill);
+            }
+        }
+        state.skylight = moonlit(state.skylight, kOutdoor);
+        state.environment = moonlit(state.environment, kOutdoor);
+        if (state.unlitRoom) {
+            state.unlitRoom->color = moonlit(state.unlitRoom->color, kUnlitRoom);
+        }
+    }
 }
 
 StateTime stateTime(const std::string& state) {

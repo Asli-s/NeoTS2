@@ -176,8 +176,9 @@ bool objectShadowAt(float3 world, float storey, bool onFloor) {
     if (onFloor && !outdoorFloorAt(world, storey)) {
         return false;
     }
-    [unroll] for (int half = 0; half < 2; ++half) {
-        const float4 slots = objectGridTexture.Load(int3(tile.x * 2 + half, tile.y, 0));
+    // 32 places a tile, eight texels of four (kObjectGridSlots).
+    for (int part = 0; part < 8; ++part) {
+        const float4 slots = objectGridTexture.Load(int3(tile.x * 8 + part, tile.y, 0));
         [unroll] for (int k = 0; k < 4; ++k) {
             const int place = (int)slots[k];
             if (place < 0) {

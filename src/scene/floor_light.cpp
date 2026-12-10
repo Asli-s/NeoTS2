@@ -315,6 +315,51 @@ void spread(Grid& grid, Box box, float falloff, long long& budget) {
     }
 }
 
+// Adds a spot lamp's beam to the floor of its room on its level: each half's light from the lamp
+// at its centre, by distance, cone and the angle it meets the floor at.
+void lightByBeam(Grid& grid, const LightSource& s, long long& budget) {
+    // Where the beam's light falls below a hundredth, or 64 tiles at most, so odd settings stay cheap.
+    constexpr float kFaint = 0.01f, kMaxReach = 64;
+    const auto& b = s.beam;
+    const float strength = std::max({s.color[0], s.color[1], s.color[2]}) * s.floorIntensity;
+    if (!(strength > kFaint) || !std::isfinite(b.position[0]) || !std::isfinite(b.position[1]) || !std::isfinite(b.position[2]) ||
+        std::fabs(b.position[0]) > 1e6f || std::fabs(b.position[1]) > 1e6f) {
+        return;
+    }
+    const float reach = b.falloff > 0 ? std::min(std::sqrt((strength / kFaint - 1) / b.falloff), kMaxReach) : kMaxReach;
+    const int x0 = std::max(static_cast<int>(std::floor((b.position[0] - reach) * 2)), 0);
+    const int y0 = std::max(static_cast<int>(std::floor((b.position[1] - reach) * 2)), 0);
+    const int x1 = std::min(static_cast<int>(std::ceil((b.position[0] + reach) * 2)), grid.columns() - 1);
+    const int y1 = std::min(static_cast<int>(std::ceil((b.position[1] + reach) * 2)), grid.rows() - 1);
+    for (int y = y0; y <= y1 && budget > 0; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            --budget;
+            Cell* cell = grid.at(x, y);
+            if (!cell) {
+                continue;
+            }
+            // From the floor at the half's centre to the lamp.
+            const std::array<float, 3> v{b.position[0] - (static_cast<float>(x) + 0.5f) * 0.5f,
+                                         b.position[1] - (static_cast<float>(y) + 0.5f) * 0.5f, b.position[2]};
+            const float d2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+            if (!(d2 > 1e-8f) || d2 > reach * reach) {
+                continue;
+            }
+            const float share = beamShare(b, v, v[2] / std::sqrt(d2)) * s.floorIntensity;
+            if (!(share > 0)) {
+                continue;
+            }
+            for (auto& half : cell->halves) {
+                if (half.valid && half.room == s.room) {
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        half.light[c] += s.color[c] * share;
+                    }
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 bool Grid::fits() const {
@@ -345,7 +390,7 @@ bool light(Grid& grid, const std::vector<LightSource>& sources, const FloorStops
     long long budget = kMaxCellVisits;
     std::vector<const LightSource*> pending;
     for (const auto& s : sources) {
-        if (budget > 0 && reaches(grid, s, stops, budget)) {
+        if (!s.spot && budget > 0 && reaches(grid, s, stops, budget)) {
             pending.push_back(&s);
         }
     }
@@ -364,6 +409,11 @@ bool light(Grid& grid, const std::vector<LightSource>& sources, const FloorStops
         }
         if (any) {
             spread(grid, lit, first * grid.falloffScale, budget);
+        }
+    }
+    for (const auto& s : sources) {
+        if (s.spot && s.level == grid.level) {
+            lightByBeam(grid, s, budget);
         }
     }
     return budget > 0;

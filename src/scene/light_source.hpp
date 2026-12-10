@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace ts2::scene {
@@ -22,6 +24,34 @@ struct LightSource {
     bool directional = false;
     float angle = 0;
     float directionalMix = 0;
+
+    // A spot lamp lighting the floor by its beam (not in the original game, see
+    // objectlights::lightsByType): it lights only the floor of its room inside its cone, fading
+    // with distance as it fades on things, and isn't spread. Wall faces of its room take it the same way.
+    struct Beam {
+        std::array<float, 3> position{0, 0, 0};  // x, y in tiles, height above its level's floor
+        std::array<float, 3> direction{0, 0, -1};  // the way its light goes, unit length
+        float coneInner = 1, coneOuter = 1;       // cosines of half the cone and of half the cone and its penumbra
+        float falloff = 1;                        // as on things: 1 / (1 + falloff * distance squared)
+    };
+    bool spot = false;
+    Beam beam;
 };
+
+// The share of a spot lamp's colour a surface gets from its beam. `toLamp` goes from the surface to
+// the lamp (tiles, any length but zero) and `facing` is the cosine of the angle between it and the
+// surface's normal.
+inline float beamShare(const LightSource::Beam& beam, const std::array<float, 3>& toLamp, float facing) {
+    const float d2 = toLamp[0] * toLamp[0] + toLamp[1] * toLamp[1] + toLamp[2] * toLamp[2];
+    if (!(d2 > 1e-8f) || !(facing > 0)) {
+        return 0;
+    }
+    const float along = -(toLamp[0] * beam.direction[0] + toLamp[1] * beam.direction[1] + toLamp[2] * beam.direction[2]) / std::sqrt(d2);
+    float cone = along >= beam.coneOuter ? 1.0f : 0.0f;
+    if (along < beam.coneInner && beam.coneInner > beam.coneOuter) {
+        cone = std::clamp((along - beam.coneOuter) / (beam.coneInner - beam.coneOuter), 0.0f, 1.0f);
+    }
+    return facing * cone / (1 + beam.falloff * d2);
+}
 
 } // namespace ts2::scene

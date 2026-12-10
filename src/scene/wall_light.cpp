@@ -252,6 +252,44 @@ bool lightRun(Walls& walls, Run& run, const LightSource& light, const FloorAt& f
     return true;
 }
 
+// A spot lamp's beam on one run of its room and level: each texel of the face takes the beam by its
+// own place on the wall. Returns whether anything brightened.
+bool beamOnRun(Run& run, const LightSource& light) {
+    constexpr float kRowHeight = 0.5f;  // six rows up a wall three tiles high
+    bool changed = false;
+    for (std::size_t i = 0; i < run.segments.size() && i < kMaxSegments; ++i) {
+        Segment& s = run.segments[i];
+        const float dx = s.x1 - s.x0, dy = s.y1 - s.y0;
+        const float length = std::sqrt(dx * dx + dy * dy);
+        if (!(length > 0)) {
+            continue;
+        }
+        // The face looks to the right of its direction.
+        const float nx = dy / length, ny = -dx / length;
+        for (std::size_t half = 0; half < 2; ++half) {
+            const float along = 0.25f + 0.5f * static_cast<float>(half);
+            const float x = s.x0 + dx * along, y = s.y0 + dy * along;
+            for (std::size_t row = 0; row < 6; ++row) {
+                const std::array<float, 3> v{light.beam.position[0] - x, light.beam.position[1] - y,
+                                             light.beam.position[2] - (5.5f - static_cast<float>(row)) * kRowHeight};
+                const float d = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                const float share = d > 0 ? beamShare(light.beam, v, (v[0] * nx + v[1] * ny) / d) * light.wallIntensity : 0.0f;
+                if (share > 0) {
+                    // Added to the light already there, as a beam no brighter than the night's ambient would else not show.
+                    const Pixel add = pack({light.color[0] * share, light.color[1] * share, light.color[2] * share});
+                    Pixel& to = s.halves[half][row];
+                    const Pixel was = to;
+                    to.b = static_cast<std::uint8_t>(std::min(to.b + add.b, 255));
+                    to.g = static_cast<std::uint8_t>(std::min(to.g + add.g, 255));
+                    to.r = static_cast<std::uint8_t>(std::min(to.r + add.r, 255));
+                    changed |= !(to == was);
+                }
+            }
+        }
+    }
+    return changed;
+}
+
 // ---- Spreading ----
 
 struct Spreader {
@@ -418,6 +456,17 @@ void resetToAmbient(Walls& walls) {
 bool lightFromSources(Walls& walls, const std::vector<LightSource>& sources, const FloorAt& floorAt, std::set<int>& changed) {
     long long budget = kMaxLightChecks;
     for (const auto& light : sources) {
+        // A spot lamp lights the faces of its room and level by its beam (see LightSource::beam).
+        if (light.spot) {
+            for (std::size_t i = 0; i < walls.runs.size() && budget > 0; ++i) {
+                Run& run = walls.runs[i];
+                budget -= 1 + static_cast<long long>(std::min(run.segments.size(), kMaxSegments));
+                if (run.room == light.room && run.level == light.level && beamOnRun(run, light)) {
+                    changed.insert(static_cast<int>(i));
+                }
+            }
+            continue;
+        }
         const long long levelsAbove = static_cast<long long>(light.level);
         for (std::size_t i = 0; i < walls.runs.size() && budget > 0; ++i) {
             Run& run = walls.runs[i];

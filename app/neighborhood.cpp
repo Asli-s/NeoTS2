@@ -94,6 +94,15 @@ std::optional<NeighborhoodTime> neighborhoodTime(const ts2::content::Lighting& l
     if (!image) {
         return std::nullopt;
     }
+    if (ts2::content::realisticNights() && ts2::content::stateTime(name) == ts2::content::StateTime::Night) {
+        // The terrain and roads take their night colour from this image, so it is changed as the lights are.
+        for (std::size_t i = 0; i + 3 < image->rgba.size(); i += 4) {
+            const auto c = ts2::content::realisticNightColor({image->rgba[i] / 255.0f, image->rgba[i + 1] / 255.0f, image->rgba[i + 2] / 255.0f});
+            for (std::size_t k = 0; k < 3; ++k) {
+                image->rgba[i + k] = static_cast<std::uint8_t>(std::lround(std::clamp(c[k], 0.0f, 1.0f) * 255.0f));
+            }
+        }
+    }
     time.terrain.lookup = {image->width, image->height, std::move(image->rgba)};
     time.imposters = state->second.environment;
     // The game lights the neighborhood's objects with the state's "NoPortals" copy where there is

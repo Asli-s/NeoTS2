@@ -278,7 +278,7 @@ bool SdlGpuRenderer::uploadObjectPlaces(const Frame& f, const scene::objectshado
     const int x0 = static_cast<int>(std::floor(low[0])), y0 = static_cast<int>(std::floor(low[1]));
     const int width = std::clamp(static_cast<int>(std::floor(high[0])) - x0 + 1, 1, kMaxObjectGrid);
     const int height = std::clamp(static_cast<int>(std::floor(high[1])) - y0 + 1, 1, kMaxObjectGrid);
-    std::vector<float> grid(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 2 * 4, -1.0f);
+    std::vector<float> grid(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * kObjectGridSlots, -1.0f);
     std::vector<int> filled(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0);
     for (std::size_t i = 0; i < rects.size(); ++i) {
         const auto& r = rects[i];
@@ -288,10 +288,10 @@ bool SdlGpuRenderer::uploadObjectPlaces(const Frame& f, const scene::objectshado
             for (int tx = ax; tx <= bx; ++tx) {
                 const std::size_t t = static_cast<std::size_t>(ty) * static_cast<std::size_t>(width) + static_cast<std::size_t>(tx);
                 if (filled[t] >= kObjectGridSlots) {
-                    diag::warnOnce("object shadows: more than 8 objects reaching one tile, the rest cast none there");
+                    diag::warnOnce("object shadows: more than 32 objects reaching one tile, the rest cast none there");
                     continue;
                 }
-                grid[t * 8 + static_cast<std::size_t>(filled[t]++)] = static_cast<float>(i);
+                grid[t * kObjectGridSlots + static_cast<std::size_t>(filled[t]++)] = static_cast<float>(i);
             }
         }
     }
@@ -305,7 +305,7 @@ bool SdlGpuRenderer::uploadObjectPlaces(const Frame& f, const scene::objectshado
         return pass.texture(data.data(), data.size() * sizeof(float), to, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, "object shadow table");
     };
     bool done = upload(objectPlaces_, places, kObjectPlaceTexels, static_cast<Uint32>(rects.size())) &&
-                upload(objectGrid_, grid, static_cast<Uint32>(2 * width), static_cast<Uint32>(height));
+                upload(objectGrid_, grid, static_cast<Uint32>(kObjectGridTexels * width), static_cast<Uint32>(height));
     // The outdoor floor mask, a channel per quarter. A mask too big for its texture (never from the
     // layout) is left out, and every floor takes the pictures.
     const auto& floors = layout.floors;

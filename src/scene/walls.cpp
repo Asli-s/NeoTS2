@@ -443,7 +443,16 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
             for (std::size_t k = first; k < p.positions.size() / 3; ++k) {
                 const std::array<float, 2> c{p.positions[3 * k], p.positions[3 * k + 1]};
                 const float t = std::clamp(left ? along(c) / len : 1 - along(c) / len, 0.0f, 1.0f);
-                const float down = std::clamp((ownTopAt(c) - p.positions[3 * k + 2]) / kLevelHeight, 0.0f, 1.0f);
+                const float below = ownTopAt(c) - p.positions[3 * k + 2];
+                if (w.halfWall) {
+                    // A half wall shows the foot of a wall face's light: 5.2 texels of the 22 between the
+                    // rect's insets, ending 0.2 of a texel past the lower inset, as the game maps it.
+                    const float texel = (r[3] - r[1]) / 22;
+                    const float up = std::clamp(1 - below / kHalfWallHeight, 0.0f, 1.0f);
+                    p.lightUvs.insert(p.lightUvs.end(), {r[0] + t * (r[2] - r[0]), r[3] + texel * (0.2f - 5.2f * up)});
+                    continue;
+                }
+                const float down = std::clamp(below / kLevelHeight, 0.0f, 1.0f);
                 p.lightUvs.insert(p.lightUvs.end(), {r[0] + t * (r[2] - r[0]), r[1] + down * (r[3] - r[1])});
             }
         };

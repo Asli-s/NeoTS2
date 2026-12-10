@@ -95,16 +95,15 @@ void setCone(ObjectLighting::Light& light, const std::array<float, 3>& axis, flo
 } // namespace
 
 namespace {
-std::atomic<bool> gLampsAllAround{false};
+std::atomic<bool> gLightsByType{false};
 } // namespace
 
-void setLampsAllAround(bool on) { gLampsAllAround = on; }
+void setLightsByType(bool on) { gLightsByType = on; }
 
-bool lampsAllAround() { return gLampsAllAround; }
+bool lightsByType() { return gLightsByType; }
 
 std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float cutoff) {
     std::vector<PointLight> out;
-    const bool allAround = lampsAllAround();
     for (const auto& lamp : lamps) {
         PointLight p;
         p.room = lamp.room;
@@ -114,7 +113,7 @@ std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>&
         p.light.falloff = lamp.falloff;
         p.light.range = rangeOf(lamp.color, lamp.falloff, cutoff);
         p.strength = 0.25f * length(lamp.color);
-        if (lamp.spot && !allAround) {
+        if (lamp.spot) {
             if (!(length(lamp.axis) > 0)) {
                 continue;
             }

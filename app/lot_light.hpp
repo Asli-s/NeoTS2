@@ -34,6 +34,8 @@ void setLotLightOptions(const LotLightOptions& options);
 // way. Set once at the start.
 void setNeighborhoodSun(bool on);
 bool neighborhoodSun();
+// A lot shown without its simulation has every lamp off. With this they are all on, for pictures.
+void setLampsOnWithoutPlay(bool on);
 // Where a lot stands in its neighborhood, for the neighborhood's sun. With `casters`, it and the lots
 // near it shadow each other.
 struct LotStanding {

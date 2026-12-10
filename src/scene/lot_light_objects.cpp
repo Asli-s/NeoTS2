@@ -212,7 +212,9 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                 const auto& mod = room != 0 ? (inside != state.modifiers.end() ? inside->second : none)
                                             : (outside != state.modifiers.end() ? outside->second : none);
                 const auto settings = lamplights::scaled(lamplights::settingsFor(lighting.light(node.name)), mod, strength);
+                std::optional<std::size_t> source;
                 if (const auto s = lamplights::sourceFor(settings, node.place, lamps)) {
+                    source = out.lamps.size();
                     out.lamps.push_back(*s);
                 }
                 // Its light on things: the light files' settings over the light resource's, times the
@@ -237,6 +239,30 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                     light.axis = lamplights::turned(node.place.rotation, {0.0f, 0.0f, 1.0f});
                     light.coneAngle = attrs && attrs->coneAngle ? *attrs->coneAngle * kRadians : own->coneAngle;
                     light.conePenumbra = attrs && attrs->conePenumbra ? *attrs->conePenumbra * kRadians : own->conePenumbra;
+                    // With lights following their type a beam with a hard edge fades over half its
+                    // angle more, as whole plants and wall texels would else pop in and out of it.
+                    if (objectlights::lightsByType()) {
+                        constexpr float kWidest = 3.0f;  // radians, under a half turn
+                        light.conePenumbra = std::clamp(std::max(light.conePenumbra, light.coneAngle * 0.5f), 0.0f,
+                                                        std::max(kWidest - light.coneAngle, 0.0f));
+                    }
+                    // The floor and walls take the same beam.
+                    if (source && objectlights::lightsByType()) {
+                        auto& lamp = out.lamps[*source];
+                        const float floor = lamps.floorHeight ? lamps.floorHeight(lamp.level, p[0], p[1]) : 0.0f;
+                        lamp.beam.position = {p[0], p[1], std::isfinite(floor) ? p[2] - floor : p[2]};
+                        lamp.beam.direction = {-light.axis[0], -light.axis[1], -light.axis[2]};
+                        const float length = std::sqrt(light.axis[0] * light.axis[0] + light.axis[1] * light.axis[1] + light.axis[2] * light.axis[2]);
+                        if (length > 0) {
+                            for (auto& c : lamp.beam.direction) {
+                                c /= length;
+                            }
+                        }
+                        lamp.beam.coneInner = std::cos(light.coneAngle / 2);
+                        lamp.beam.coneOuter = std::cos((light.coneAngle + light.conePenumbra) / 2);
+                        lamp.beam.falloff = light.falloff;
+                        lamp.spot = length > 0;
+                    }
                 }
                 out.lampLights.push_back(light);
             }

@@ -48,11 +48,12 @@ struct PointLight {
 // their light falls to `rangeCutoff`. Lights too weak to reach anything are left out.
 std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float rangeCutoff);
 
-// Whether a lamp's spot light lights things all around it, as its floor light does, not only in its
-// cone (not in the original game, where a garden light lights the ground under a bush but not the
-// bush). Off by default. Doors' and windows' light keeps its cone.
-void setLampsAllAround(bool on);
-bool lampsAllAround();
+// Whether a spot lamp lights the floor by its beam as it lights things, only inside its cone (not in
+// the original game, which lights the floor around every lamp evenly, so a garden light's beam on a
+// bush leaves the bush dark in a round pool of light). Off by default. Point lamps and doors' and
+// windows' light keep the game's spread on the floor.
+void setLightsByType(bool on);
+bool lightsByType();
 
 // Gives every lot object in a room the lights the room gives its group in place of daylight, doors' and
 // windows' parts by the room their node stands in (Instance::partLightSets). Each part also gets the
