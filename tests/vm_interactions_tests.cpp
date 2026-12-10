@@ -625,6 +625,54 @@ void multiTilePartsUseTheirMastersTable() {
     CHECK(!ts2::sim::interactionsOf(code, world.create(kObjectGroup, broken)).table);
 }
 
+// OverrideTreeTable gives an object another interaction table, kept in object data 0x6B as
+// kind << 8 | instance. Kind 1 is the semi-global group. A table the group lacks takes the override
+// off. Generic Sims Call 0x47 does the same, but is false while a Sim uses the object. A change makes
+// every other Sim forget the object.
+void treeTableOverrideReplacesTheTable() {
+    constexpr std::uint32_t kLamp = 0x0D0D0D0D;
+    MemoryCodeSource code;
+    auto lampType = typed(kLamp);
+    lampType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    code.addObjectType(kObjectGroup, lampType);
+    ts2::ttab::InteractionTable own, semi;
+    own.interactions.resize(3);
+    semi.interactions.resize(5);
+    code.addInteractionTable(kObjectGroup, 0x80, own);
+    code.addInteractionTable(kSemiGroup, 0x81, semi);
+    ts2::sim::World world;
+    auto& lamp = world.create(kObjectGroup, lampType);
+    CHECK(ts2::sim::overrideTreeTable(code, lamp, 0x81, 1));
+    auto found = ts2::sim::interactionsOf(code, lamp);
+    CHECK(found.table && found.table->interactions.size() == 5 && found.group == kSemiGroup && found.instance == 0x81);
+    CHECK(lamp.data[0x6B] == 0x181);
+    CHECK(!ts2::sim::overrideTreeTable(code, lamp, 0x81, 1));
+    CHECK(ts2::sim::overrideTreeTable(code, lamp, 0x99, 0));
+    CHECK(lamp.data[0x6B] == 0 && ts2::sim::interactionsOf(code, lamp).table->interactions.size() == 3);
+
+    Instruction overrideCall = primitiveCall(0x0001, T, F);
+    overrideCall.operands[0] = 0x47;
+    code.add(kObjectGroup, 0x1000, bhav({overrideCall}));
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.thread.temps[0] = lamp.id;
+    sim.thread.temps[1] = 0x81;
+    sim.thread.temps[2] = 1;
+    lamp.data[0x3E] = 1;  // in use
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False && lamp.data[0x6B] == 0);
+    lamp.data[0x3E] = 0;
+    // Another Sim waiting to use the lamp forgets it once its table changes.
+    auto& other = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    ts2::sim::QueuedInteraction waiting;
+    waiting.object = lamp.id;
+    waiting.id = 7;
+    other.queue.push_back(waiting);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && lamp.data[0x6B] == 0x181);
+    CHECK(other.queue.empty());
+    other.queue.push_back(waiting);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False && other.queue.size() == 1);
+}
+
 // Find Best Interaction scores each advertising line a Sim may use by how much happier it would make
 // it, divided by distance. The best that passes its check is the pick: the stack object, with my
 // object data 0x14 its id. It runs once a tick.
@@ -3633,6 +3681,7 @@ std::vector<Test> vmInteractionTests() {
         {"motives are clamped and need a person", motivesAreClampedAndNeedAPerson},
         {"interaction runs object code in the Sim's thread", interactionRunsObjectCodeInTheSimsThread},
         {"presentation-only Generic Sims Calls continue", presentationOnlyGenericCallsContinue},
+        {"a tree table override replaces the interaction table", treeTableOverrideReplacesTheTable},
         {"other Generic Sims Calls report their id", otherGenericCallsReportTheirId},
     };
 }

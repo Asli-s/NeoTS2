@@ -184,10 +184,6 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
         throw std::runtime_error(std::format("a made Sim's look isn't fully made yet (neighbor {}, made in outfit 0x{:08X}): {}", id,
                                              neighbor->madeAs ? neighbor->madeAs->outfit : 0u, look.problems.front()));
     }
-    const auto* names = simulation.world().neighborLanguageNames(id);
-    if (names == nullptr || names->empty()) {
-        throw std::runtime_error("a made Sim's names in every language aren't known");
-    }
     // Its overlays are its eyebrows, eyes, any facial hair and glasses, as Make New Character picks
     // them. The overlays are the catalog's face overlays, not its parts.
     const auto partOf = [&](std::size_t i) -> const scene::CatalogPart* {
@@ -229,7 +225,17 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
     }
     const std::string browFamily = familyOf(0);
     FileStart start = fileStart(simulation, hoodFolder, folder, id, *neighbor);
-    start.character.languageNames = *names;
+    // A template whose definition field 0x30 is set gives its Sims its own name text.
+    constexpr std::size_t kKeepsName = 0x30;
+    const ObjectType* templateType = simulation.code().objectType(start.character.templateGuid);
+    start.character.keepsTemplateNames = templateType != nullptr && templateType->definition.field(kKeepsName) != 0;
+    if (!start.character.keepsTemplateNames) {
+        const auto* names = simulation.world().neighborLanguageNames(id);
+        if (names == nullptr || names->empty()) {
+            throw std::runtime_error("a made Sim's names in every language aren't known");
+        }
+        start.character.languageNames = *names;
+    }
     MadeLookParts parts;
     parts.data = look.data;
     parts.faceFamily = look.faceFamily;
@@ -262,6 +268,11 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
                 continue;
             }
             const SavedNeighbor* neighbor = simulation.world().neighbor(id);
+            // A neighbor made at load for a person type gets its look from the type and has no
+            // character file, as in the game's neighborhoods.
+            if (neighbor != nullptr && neighbor->forType) {
+                continue;
+            }
             if (neighbor != nullptr && neighbor->madeAs) {
                 const scene::MadeLook* look = madeLook ? madeLook(id) : nullptr;
                 if (look == nullptr || outfits == nullptr) {

@@ -57,7 +57,11 @@ std::uint32_t IndexCodeSource::privateCodeGroup(std::uint32_t group) {
     if (sim == simGroups_.end()) {
         return group;
     }
+    constexpr std::uint16_t kNpcTemplateType = 0x10;
     const ObjectType* original = sim->second != 0 ? objectType(sim->second) : nullptr;
+    if (original != nullptr && original->definition.field(objd::field::kType) != kNpcTemplateType) {
+        return group;
+    }
     if (original != nullptr && groupsWithTrees_.contains(original->group)) {
         return original->group;
     }
@@ -301,7 +305,8 @@ const ObjectType* IndexCodeSource::objectType(std::uint32_t guid) {
                 const std::uint32_t id = definition.guid();
                 definitionSources_.push_back({id, package, r.entry.offset});
                 ObjectType type = readType(r, std::move(definition), nullptr);
-                if (type.definition.field(objd::field::kType) == kPersonType) {
+                if (type.definition.field(objd::field::kType) == kPersonType &&
+                    index_.packagePath(r.package).parent_path().filename() == "Characters") {
                     constexpr std::size_t kOriginalGuidLow = 0x46, kOriginalGuidHigh = 0x47;
                     simGroups_.try_emplace(r.entry.key.group,
                                            type.definition.field(kOriginalGuidLow) |

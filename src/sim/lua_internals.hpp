@@ -228,6 +228,7 @@ int setPersonMotive(lua_State* L);
 int multiplyAdValues(lua_State* L);
 int runTree(lua_State* L);
 int runTreeWithGuid(lua_State* L);
+int overrideTreeTableScript(lua_State* L);
 int getNeighborPersonData(lua_State* L);
 int setNeighborPersonData(lua_State* L);
 int getNeighborRelationship(lua_State* L);

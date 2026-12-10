@@ -1,6 +1,7 @@
 #pragma once
 
 #include "formats/tga.hpp"
+#include "popup_fade.hpp"
 #include "ui/screen.hpp"
 
 #include <algorithm>
@@ -43,6 +44,9 @@ public:
     void setTracked(std::int16_t sim);
     // Colours a Sim's thumbnail background by its mood (-100..100).
     void setMood(std::int16_t sim, int mood);
+    // Shows the platinum background on a Sim's thumbnail while it is platinum (never on a pet's). It
+    // fades in and out after the first call. Call it every frame.
+    void setPlatinum(std::int16_t sim, bool platinum);
     // Shows the icons for where a Sim is away (person data 0x34, the UI icon flags, one icon per bit).
     // `roommate` (person data 0x54 bit 0x800) shows the roommate work icon in place of at work.
     // A pet shows only the first of its flags' icons.
@@ -76,6 +80,8 @@ private:
         int window = -1;
         int background = -1;
         int moodRow = -1;  // the mood gradient row its background shows
+        PopupFade platinum;
+        bool platinumSet = false;  // false until the first setPlatinum, which shows it without a fade
         int awayFlags = -1;  // the UI icon flags its icons show
     };
     std::vector<Thumbnail> thumbnails_;

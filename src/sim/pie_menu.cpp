@@ -137,7 +137,40 @@ bool mayStartLine(const ttab::Interaction& line, const SimObject& sim, const Sim
     return startChecksPass(line, sim, object, parentalControl, autonomy, debugOnly);
 }
 
+namespace {
+
+constexpr std::size_t kTreeTableOverrideField = 0x6B;
+
+std::uint32_t overrideGroup(CodeSource& code, const SimObject& object, std::uint8_t kind) {
+    return kind == 0 ? code.ownCodeGroup(object.group) : kind == 1 ? code.semiGlobalGroup(object.group) : kGlobalGroup;
+}
+
+ObjectInteractions overrideOf(CodeSource& code, const SimObject& object) {
+    const auto value = static_cast<std::uint16_t>(object.data[kTreeTableOverrideField]);
+    const auto instance = static_cast<std::uint8_t>(value & 0xFF);
+    if (instance == 0) {
+        return {};
+    }
+    const std::uint32_t group = overrideGroup(code, object, static_cast<std::uint8_t>(value >> 8));
+    return {code.interactionTable(group, instance), group, instance};
+}
+
+} // namespace
+
+bool overrideTreeTable(CodeSource& code, SimObject& object, std::uint8_t instance, std::uint8_t kind) {
+    const auto before = overrideOf(code, object).table;
+    std::shared_ptr<const ttab::InteractionTable> table;
+    if (instance != 0) {
+        table = code.interactionTable(overrideGroup(code, object, kind), instance);
+    }
+    object.data[kTreeTableOverrideField] = table ? static_cast<std::int16_t>(kind << 8 | instance) : std::int16_t{0};
+    return table != before;
+}
+
 ObjectInteractions interactionsOf(CodeSource& code, const SimObject& object) {
+    if (auto found = overrideOf(code, object); found.table) {
+        return found;
+    }
     std::uint16_t tableId = object.definition.field(objd::field::kInteractionTableId);
     if (tableId == 0xFFFF) {
         const ObjectType* type = code.objectType(object.definition.guid());
@@ -148,8 +181,9 @@ ObjectInteractions interactionsOf(CodeSource& code, const SimObject& object) {
     if (tableId == 0 || tableId >= 0x8000) {
         return {};
     }
-    if (auto table = code.interactionTable(object.group, tableId)) {
-        return {std::move(table), object.group, tableId};
+    const std::uint32_t own = code.ownCodeGroup(object.group);
+    if (auto table = code.interactionTable(own, tableId)) {
+        return {std::move(table), own, tableId};
     }
     const std::uint32_t semiGlobal = code.semiGlobalGroup(object.group);
     return {code.interactionTable(semiGlobal, tableId), semiGlobal, tableId};

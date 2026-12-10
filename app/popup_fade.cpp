@@ -4,15 +4,10 @@
 
 namespace app {
 
-namespace {
-
-constexpr float kFadeMs = 500;
-
-} // namespace
-
-void PopupFade::attach(ts2::ui::Screen& screen, int window) {
+void PopupFade::attach(ts2::ui::Screen& screen, int window, float fadeMs) {
     screen_ = &screen;
     window_ = window;
+    fadeMs_ = fadeMs;
     shown_ = false;
     opacity_ = 0;
     screen.setVisible(window, false);
@@ -50,7 +45,7 @@ void PopupFade::tick() {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
-    const float step = std::chrono::duration<float, std::milli>(now - last_).count() / kFadeMs;
+    const float step = std::chrono::duration<float, std::milli>(now - last_).count() / fadeMs_;
     last_ = now;
     const float target = shown_ ? 1.0f : 0.0f;
     if (opacity_ == target) {

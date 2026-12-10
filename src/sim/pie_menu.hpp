@@ -54,9 +54,10 @@ PieMenu pieMenu(Vm& vm, CodeSource& code, SimObject& sim, SimObject& object, con
 [[nodiscard]] bool mayStartLine(const ttab::Interaction& line, const SimObject& sim, const SimObject& object,
                                 bool parentalControl, bool autonomy, bool debugOnly = false);
 
-// The interaction table an object's menu comes from: the one its definition names (field 7), from
-// its own group, else its semi-global group, returned with the group it was found in and its instance
-// (its texts are the TTAs of the same instance). A multi-tile part whose definition names 0xFFFF uses
+// The interaction table an object's menu comes from: its override (see overrideTreeTable), else the
+// one its definition names (field 7), from the group of its own code (see CodeSource::ownCodeGroup),
+// else its semi-global group. It is returned with the group it was found in and its instance (its
+// texts are the TTAs of the same instance). A multi-tile part whose definition names 0xFFFF uses
 // its master's.
 struct ObjectInteractions {
     std::shared_ptr<const ttab::InteractionTable> table;
@@ -64,6 +65,13 @@ struct ObjectInteractions {
     std::uint16_t instance = 0;
 };
 ObjectInteractions interactionsOf(CodeSource& code, const SimObject& object);
+
+// Gives the object interaction table `instance` in place of its definition's, as OverrideTreeTable
+// does. `kind` picks the group: 0 its own code's, 1 its semi-global one, anything else the global
+// group. Instance 0, or a table the group lacks, takes the override off. Object data 0x6B keeps it
+// as kind << 8 | instance (0 for none), so it is saved with the object. Returns whether the table
+// in use changed.
+bool overrideTreeTable(CodeSource& code, SimObject& object, std::uint8_t instance, std::uint8_t kind);
 
 // Whether `sim`'s running interaction lets sub-interactions (lines with flag 0x8000) wait and be
 // offered: its line has flag 0x4000, as a bed's Relax has.

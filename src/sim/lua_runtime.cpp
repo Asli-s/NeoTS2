@@ -149,6 +149,7 @@ constexpr Function kFunctions[] = {
     {"SetPersonMotive", setPersonMotive},
     {"MultiplyAdValues", multiplyAdValues},
     {"RunTree", runTree},
+    {"OverrideTreeTable", overrideTreeTableScript},
     {"RunTreeWithGuid", runTreeWithGuid},
     {"GetNeighborPersonData", getNeighborPersonData},
     {"SetNeighborPersonData", setNeighborPersonData},
@@ -166,7 +167,6 @@ constexpr const char* kNotYetImplemented[] = {
     "KissingPointsUnlock", "KissingPointsNumLeft", "ObjectError", "ObjectAssert",
     "GetCatalogName", "GetCatalogDescription",
     "GetMasterSelector",
-    "OverrideTreeTable",
 };
 
 // The world-facing parts of the API.

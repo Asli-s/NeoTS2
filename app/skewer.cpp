@@ -28,8 +28,10 @@ constexpr std::uint32_t kImages = 0x499DB772, kMoodGradient = 0xE9100002, kBackg
 constexpr std::uint32_t kFrame = 0x00002000;
 // The frame a Sim's thumbnail shows in place of kFrame while the Sim is away (at work, at school and so on).
 constexpr std::uint32_t kAwayFrame = 0x00003000;
-// The platinum mood background, shown by the script but hidden in the game for a Sim at home.
+// The platinum background, shown while a Sim's aspiration score is 75 or more. It fades in and out
+// over 1.5 s.
 constexpr std::uint32_t kPlatinumBackground = 0x00009000;
+constexpr float kPlatinumFadeMs = 1500;
 // The yellow star marking the Sim the camera tracks.
 constexpr std::uint32_t kTrackedMark = 0x00004000;
 // The away icons, one per bit of the UI icon flags (person data 0x34) from bit 0 up, 0 where a bit has
@@ -175,6 +177,22 @@ void Skewer::setMood(std::int16_t sim, int mood) {
             screen_->setImage(t.background, ts2::content::fillShape(backgroundShape_, ts2::content::pixel(moodGradient_, 0, static_cast<std::uint32_t>(row))));
             t.moodRow = row;
         }
+    }
+}
+
+void Skewer::setPlatinum(std::int16_t sim, bool platinum) {
+    for (Thumbnail& t : thumbnails_) {
+        if (t.sim != sim) {
+            continue;
+        }
+        if (!t.platinumSet) {
+            t.platinum.attach(*screen_, screen_->find(t.window, kPlatinumBackground), kPlatinumFadeMs);
+            t.platinum.show(platinum);
+            t.platinum.jump();
+            t.platinumSet = true;
+        }
+        t.platinum.show(platinum);
+        t.platinum.tick();
     }
 }
 

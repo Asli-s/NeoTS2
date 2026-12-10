@@ -181,7 +181,7 @@ const ts2::scene::MadeLook* LotLife::madeLook(std::int16_t neighbor, const ts2::
         }
     }
     const ts2::scene::NewCharacter who{static_cast<std::uint32_t>(as.age), static_cast<std::uint32_t>(as.gender), as.skin};
-    return &madeLooks_.emplace(neighbor, ts2::scene::makeLook(who, outfits, outfitCatalog_.get(), lookRandom())).first->second;
+    return &madeLooks_.emplace(neighbor, ts2::scene::makeLook(who, outfits, outfitCatalog_.get(), lookRandom(), &hairFamilies_)).first->second;
 }
 
 // A Sim created during play (a visitor) is drawn in what its character file has it wear,
@@ -696,11 +696,11 @@ void LotLife::wearAppearanceHairs(std::int16_t simId, const ts2::scene::HairSlot
             }
             aged = agedData_.insert_or_assign(neighbor, std::move(*own)).first;
         }
-        ts2::scene::wearHairs(aged->second, outfitCatalog_.get(), slots, tone);
+        ts2::scene::wearHairs(aged->second, outfitCatalog_.get(), slots, tone, &hairFamilies_);
         looksChanged_.insert(neighbor);
         looksRebuilt_.insert(neighbor);
         if (const auto working = outfitData_.find(neighbor); working != outfitData_.end()) {
-            ts2::scene::wearHairs(working->second, outfitCatalog_.get(), slots, tone);
+            ts2::scene::wearHairs(working->second, outfitCatalog_.get(), slots, tone, &hairFamilies_);
         }
     } catch (const std::exception& ex) {
         ts2::diag::warning(std::format("Sim {} keeps its hair: its age data can't be read: {}", simId, ex.what()));

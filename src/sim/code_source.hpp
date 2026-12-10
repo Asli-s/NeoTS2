@@ -46,6 +46,9 @@ public:
     virtual const std::vector<std::int16_t>* constants(std::uint32_t group,
                                                        std::uint16_t instance) = 0;
     virtual std::uint32_t semiGlobalGroup(std::uint32_t objectGroup) = 0;
+    // The group an object type's own code (trees, constants, object functions and its interaction
+    // table) is read from. A Sim of a neighborhood's character file reads its template's.
+    virtual std::uint32_t ownCodeGroup(std::uint32_t objectGroup) { return objectGroup; }
     virtual const ObjectType* objectType(std::uint32_t guid) = 0;
 
     // US English entry `index` of string table (STR#) `instance` in `group`, if any.

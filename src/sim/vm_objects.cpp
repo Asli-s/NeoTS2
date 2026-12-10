@@ -1213,6 +1213,11 @@ bool Execution::luaScript(const bhav::Instruction& in, Frame& f) {
             treeStop = stop;
         }
     };
+    call.treeTableChanged = [this](std::int16_t id) {
+        if (SimObject* object = world().find(id)) {
+            treeTableChanged(*object);
+        }
+    };
     call.accessibleRooms = [this, &treeStop](std::int16_t id) -> std::set<std::int16_t> {
         SimObject* sim = world().find(id);
         if (sim == nullptr) {

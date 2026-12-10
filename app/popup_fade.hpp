@@ -11,8 +11,9 @@ namespace app {
 // fades back in from where it was.
 class PopupFade {
 public:
-    // Takes over showing `window`, which starts hidden.
-    void attach(ts2::ui::Screen& screen, int window);
+    // Takes over showing `window`, which starts hidden. A window can set its own fade time, as the
+    // platinum thumbnail background's 1500 ms.
+    void attach(ts2::ui::Screen& screen, int window, float fadeMs = 500);
     void show(bool show);
     // Ends a fade at once, where show last asked.
     void jump();
@@ -26,6 +27,7 @@ private:
     int window_ = -1;
     bool shown_ = false;
     float opacity_ = 0;
+    float fadeMs_ = 500;
     std::chrono::steady_clock::time_point last_;
 };
 

@@ -845,4 +845,20 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
     return true;
 }
 
+void Execution::treeTableChanged(SimObject& object) {
+    if (object.isPerson()) {
+        if (object.running) {
+            dropLinkedInteractions(world(), *object.running, &object, {});
+        }
+        for (QueuedInteraction& waiting : object.queue) {
+            if (!waiting.nested) {
+                dropLinkedInteractions(world(), waiting, &object, {});
+            }
+        }
+    }
+    if (tellSimsObjectGoes) {
+        tellSimsObjectGoes(object.id);
+    }
+}
+
 } // namespace ts2::sim::vm_detail

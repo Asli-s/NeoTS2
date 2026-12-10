@@ -315,6 +315,10 @@ constexpr std::uint8_t kClearHairOverrideGenericCall = 0x2F;
 // Generic call 0x3C sets a Sim's skin: its own from its DNA for temp 0 = 0, else one a text names
 // (alien or zombie skin).
 constexpr std::uint8_t kSetSkinGenericCall = 0x3C;
+// Generic call 0x47 overrides the interaction table of the object in temp 0 with instance temp 1 of
+// the group kind in temp 2 (see overrideTreeTable). False, changing nothing, while a Sim uses the
+// object (object data 0x3E above 0) or when the table in use stays the same.
+constexpr std::uint8_t kOverrideTreeTableGenericCall = 0x47;
 constexpr std::uint8_t kLookToggleGenericCall = 0x4E;
 // Generic calls 0x36-0x3A on the want slots of the neighbor in temp 0: 0x36 adds a want slot, 0x37
 // a fear slot, 0x38 a hold. 0x39 sets the game's 4 wants, 3 fears and 1 hold. 0x3A reads the three
@@ -845,6 +849,10 @@ public:
                                 std::span<const std::int16_t> params);
     // The rooms `sim` can reach from its own room (see reachableRooms), the portals' check trees run on it.
     std::set<std::int16_t> accessibleRooms(SimObject& sim);
+    // What follows a change of the object's interaction table (see overrideTreeTable): a Sim's
+    // running interaction and those in its main queue drop the interactions linked with them, and
+    // every other Sim forgets the object at once, as when it is deleted.
+    void treeTableChanged(SimObject& object);
     std::int16_t createOutOfWorld(std::uint32_t guid);
     void stampBirth(SimObject& created) const;
     void passToMain(SimObject& created, std::uint8_t flags);

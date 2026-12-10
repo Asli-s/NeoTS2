@@ -41,6 +41,28 @@ bool hasClothesFor(const std::set<std::uint32_t>& filled, std::uint32_t category
     return (has(kTop) && has(kBottom)) || has(kBody);
 }
 
+// A title text with the first name put in place of its "%s", as the game formats titled names.
+// The game's titles hold one "%s" at most, and some languages' hold none and stand alone. "%%" is
+// a percent sign.
+std::string withTitle(const std::string& title, const std::string& first) {
+    std::string out;
+    bool placed = false;
+    for (std::size_t i = 0; i < title.size(); ++i) {
+        if (title[i] == '%' && i + 1 < title.size() && (title[i + 1] == 's' || title[i + 1] == '%')) {
+            if (title[i + 1] == '%') {
+                out += '%';
+            } else if (!placed) {
+                out += first;
+                placed = true;
+            }
+            ++i;
+        } else {
+            out += title[i];
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 bool Execution::genericSimsCall(const bhav::Instruction& in) {
@@ -215,6 +237,21 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     }
     if (call == kSetSkinGenericCall) {
         return setSkin();
+    }
+    if (call == kOverrideTreeTableGenericCall) {
+        constexpr std::size_t kUseCountField = 0x3E;
+        SimObject* object = world().find(thread_.temps[0]);
+        if (object == nullptr) {
+            throw Stop{Outcome::Error, "object not found for Generic Sims Call 0x47", std::to_string(thread_.temps[0])};
+        }
+        if (object->data[kUseCountField] > 0) {
+            return false;
+        }
+        const bool changed = overrideTreeTable(code_, *object, static_cast<std::uint8_t>(thread_.temps[1]), static_cast<std::uint8_t>(thread_.temps[2]));
+        if (changed) {
+            treeTableChanged(*object);
+        }
+        return changed;
     }
     if (call == kPauseAlongRouteGenericCall) {
         return pauseAlongRoute();
@@ -793,14 +830,18 @@ std::optional<bool> Execution::makeNewCharacter(const bhav::Instruction& in, Fra
 // A Sim Make New Character makes from a template gets a first name and a surname drawn from the
 // game's name tables by species and gender, first name first, each drawn among the table's US
 // English entries by the character factory's generator. A table missing draws nothing. A template
-// whose definition field 0x30 is set keeps its own first name and gets no surname.
+// whose definition field 0x30 is set keeps its own first name and gets no surname, its character
+// file taking the template's name text.
 //
 // The names are kept in every language as the character file holds them (inEveryLanguage). Two
-// templates put a title before the first name (Prof., Count), which isn't done yet, so their Sims'
-// names are known in US English alone, and so are a Sim's whose name table is missing.
+// templates put a title before the first name: Prof. (Live text 0xCA, row 1 for a man, 2 for a
+// woman) and Count (0xCB, rows 0x13 and 0x14). Each language formats its own first name with its
+// own title text, the US English one where it has none. A Sim's names are known in US English alone
+// when a name table is missing.
 void Execution::nameNewCharacter(std::int16_t id, const ObjectType& type, int species, int gender) {
     constexpr std::size_t kKeepsName = 0x30;
     constexpr std::uint32_t kProfessorTemplate = 0x8EA1056C, kCountTemplate = 0xCF99CB2E;
+    constexpr std::uint16_t kProfessorTitles = 0xCA, kCountTitles = 0xCB;
     if (type.definition.field(kKeepsName) != 0) {
         world().setNeighborSurname(id, "");
         return;
@@ -810,7 +851,7 @@ void Execution::nameNewCharacter(std::int16_t id, const ObjectType& type, int sp
     const std::uint16_t firstNames = human ? (female ? 0x97 : 0x96) : (female ? 0xEB : 0xEA);
     const std::uint16_t surnames = human ? (female ? 0xCC : 0x98) : (female ? 0xED : 0xEC);
     std::vector<std::pair<std::string, std::string>> local(kNameLanguages);
-    bool everyLanguage = type.definition.guid() != kProfessorTemplate && type.definition.guid() != kCountTemplate;
+    bool everyLanguage = true;
     const auto draw = [&](std::uint16_t table, bool first) -> std::optional<std::string> {
         const auto* names = world().nameTable(table);
         if (names == nullptr || names->empty()) {
@@ -828,10 +869,25 @@ void Execution::nameNewCharacter(std::int16_t id, const ObjectType& type, int sp
         }
         return (*names)[pick];
     };
-    if (auto first = draw(firstNames, true)) {
+    std::optional<std::string> first = draw(firstNames, true);
+    std::optional<std::string> last = draw(surnames, false);
+    const std::uint32_t templ = type.definition.guid();
+    if (first && (templ == kProfessorTemplate || templ == kCountTemplate)) {
+        const std::uint16_t table = templ == kProfessorTemplate ? kProfessorTitles : kCountTitles;
+        // Rows are counted from 1, as in the game's string ids.
+        const std::size_t row = (templ == kProfessorTemplate ? (female ? 2 : 1) : (female ? 0x14 : 0x13)) - 1;
+        const auto* lists = world().languageNameTable(table);
+        const std::vector<std::string> titles = lists != nullptr ? inEveryLanguage(*lists, row) : std::vector<std::string>{};
+        // A missing title text formats every name as an empty text, as the game's formatting does.
+        for (std::size_t i = 0; i < kNameLanguages; ++i) {
+            local[i].first = withTitle(i < titles.size() ? titles[i] : std::string(), local[i].first);
+        }
+        first = withTitle(titles.empty() ? std::string() : titles[0], *first);
+    }
+    if (first) {
         world().setNeighborFirstName(id, std::move(*first));
     }
-    if (auto last = draw(surnames, false)) {
+    if (last) {
         world().setNeighborSurname(id, std::move(*last));
     }
     if (everyLanguage) {

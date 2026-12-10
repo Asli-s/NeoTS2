@@ -536,6 +536,58 @@ ts2::content::GeneticsCatalog testGeneticsCatalog() {
     return c;
 }
 
+// A Sim made from the professor or count template has its first name formatted with the title in
+// each language (Live text 0xCA and 0xCB, rows counted from 1), the US English title where a
+// language has none. A template with definition field 0x30 set keeps its name and gets no surname.
+void makeNewCharacterTitlesAndKeptNames() {
+    constexpr std::uint32_t kProfessor = 0x8EA1056C, kCount = 0xCF99CB2E, kWorker = 0x7F118C4F;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kProfessor, 0x10));
+    code.addObjectType(kObjectGroup, typed(kCount, 0x10));
+    auto worker = typed(kWorker, 0x10);
+    worker.fields[0x30] = 1;
+    code.addObjectType(kObjectGroup, worker);
+    Instruction make = primitiveCall(0x0013, T, F);
+    make.operands = {0, 0, 1, 0, 0, 0, 0, 0, 0, 0x08, 0, 0, 0, 0, 2, 0};
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {3};
+    w.world.setNeighborhood(hood);
+    w.controller->arrays.assign(1, {7});
+    w.world.setNameTables({{0x96, {"Ted"}}, {0x97, {"Ann"}}, {0x98, {"Smith"}}, {0xCC, {"Wendland"}}});
+    std::vector<std::string> countTitles(0x12);
+    countTitles.insert(countTitles.end(), {"Count %s", "Contessa %s"});
+    // Swedish (language 9) has a title of its own with no first name in it.
+    w.world.setLanguageNameTables({{0x96, {{"Ted"}}}, {0x97, {{"Ann"}, {}, {"Anne"}}}, {0x98, {{"Smith"}}}, {0xCC, {{"Wendland"}}},
+                                   {0xCA, {{"Prof. %s", "Prof. %s"}, {}, {}, {}, {}, {}, {}, {}, {"Professor", "Professor"}}},
+                                   {0xCB, {countTitles}}});
+    w.world.setGuidClock([] { return std::int64_t{0x37DE4D7E}; });
+    Vm vm(code, {}, &w.world);
+    auto make1 = [&](std::uint32_t templ, std::int16_t gender) {
+        code.add(kObjectGroup, 0x1001, bhav({
+            expr(owner::kLocal, 0, op::kAssign, owner::kLiteral, 0x40, 1, E),
+            expr(owner::kLocal, 1, op::kAssign, owner::kLiteral, static_cast<std::uint16_t>(gender), 2, E),
+            expr(owner::kLocal, 2, op::kAssign, owner::kLiteral, 0, 3, E),
+            expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, static_cast<std::uint16_t>(templ), 4, E),
+            expr(owner::kTemp, 1, op::kAssign, owner::kLiteral, static_cast<std::uint16_t>(templ >> 16), 5, E),
+            expr(owner::kStackObjectId, 0, op::kAssign, owner::kLiteral, 1, 6, E),
+            make,
+        }, 0, 6));
+        CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::True && w.controller->arrays[0].size() == 1);
+        return w.controller->arrays[0][0];
+    };
+    const std::int16_t prof = make1(kProfessor, 1);
+    const auto* names = w.world.neighborLanguageNames(prof);
+    CHECK(w.world.neighborFirstName(prof) == "Prof. Ann" && w.world.neighborSurname(prof) == "Wendland");
+    CHECK(names != nullptr && (*names)[0].first == "Prof. Ann" && (*names)[2].first == "Prof. Anne" && (*names)[8].first == "Professor");
+    const std::int16_t count = make1(kCount, 2);
+    CHECK(w.world.neighborFirstName(count) == "Count Ted");
+    const std::int16_t contessa = make1(kCount, 1);
+    CHECK(w.world.neighborFirstName(contessa) == "Contessa Ann");
+    const std::int16_t kept = make1(kWorker, 1);
+    CHECK(w.world.neighborSurname(kept) == "" && w.world.neighborLanguageNames(kept) == nullptr);
+}
+
 // A baby's genes as the game draws them: hair and eyes take the more dominant colour first, skin
 // shows a catalog skin between the parents' and keeps their alleles in gene 2, an alien skin (0) is
 // shown as passed and leads when its parent's two skins match, and the face regions follow their
@@ -4345,6 +4397,7 @@ std::vector<Test> vmObjectTests() {
         {"Find Location For places by a global slot", findLocationForPlacesByAGlobalSlot},
         {"Find Location For takes the slot number from a param or local", findLocationForTakesTheSlotNumberFromAParamOrLocal},
         {"make new character adds a neighbor", makeNewCharacterAddsANeighbor},
+        {"make new character titles and kept names", makeNewCharacterTitlesAndKeptNames},
         {"make new character makes babies of two parents", makeNewCharacterMakesBabiesOfTwoParents},
         {"add to family 0 joins the lot's household", addToFamilyZeroJoinsTheLotsHousehold},
         {"remove from family passes control", removeFromFamilyPassesControl},

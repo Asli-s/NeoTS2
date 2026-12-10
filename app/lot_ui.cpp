@@ -3212,6 +3212,7 @@ void LotUi::showLife(LotLife& life) {
         const auto memberPersonData = [&](std::size_t index) {
             return index < data.size() ? static_cast<std::uint16_t>(data[index]) : std::uint16_t{0};
         };
+        skewer_.setPlatinum(member, memberPersonData(kSpecies) == 0 && ts2::content::isPlatinum(life.aspirationScore(member)));
         std::uint16_t awayFlags = memberPersonData(kUiIconFlags);
         // A pet with person data 0x54 bit 0x80 shows as run away. Its reinforce behavior icon
         // comes from training data not known yet.

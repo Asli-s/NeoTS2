@@ -76,7 +76,11 @@ struct MadeLook {
 // eyes, facial hair 74 in 100 for males past childhood, glasses 9 in 100, a face template, clothes), then
 // for the skin unless the Sim has its own tone. Last, `outfits` (the outfit object's age data) of exactly
 // its age, gender and species go on what their "validparts" name, a uniform replacing the outfits it lists.
-MadeLook makeLook(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random);
+struct HairFamilies;
+// `families` is the Sim builder's hairs found by family (see HairFamilies), which the look's hair
+// spread reads and adds to.
+MadeLook makeLook(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random,
+                  HairFamilies* families = nullptr);
 
 // The one of an outfit object's age data (`outfits`, in the order listed) a Sim of `age` and
 // `gender` flags wears, as Change Outfit picks it: among those whose age and gender are 0 or share

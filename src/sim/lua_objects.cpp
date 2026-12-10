@@ -323,6 +323,39 @@ int runTree(lua_State* L) {
     return 1;
 }
 
+// OverrideTreeTable(objectId, instance, kind[, force]) gives the object another interaction table
+// (see overrideTreeTable) and returns whether the table in use changed. While a Sim uses the object
+// (object data 0x3E above 0) nothing changes and it is false, unless `force` is true. Forcing it is
+// a script check error when the Sim running the script is one of the object's users.
+int overrideTreeTableScript(lua_State* L) {
+    constexpr std::size_t kUseCountField = 0x3E;
+    ScriptCall& c = call(L);
+    const std::int32_t id = argInt(L, 1);
+    const auto instance = static_cast<std::uint8_t>(argInt(L, 2));
+    const auto kind = static_cast<std::uint8_t>(argInt(L, 3));
+    const bool force = lua_toboolean(L, 4) != 0;
+    SimObject* object = c.world != nullptr && id >= std::numeric_limits<std::int16_t>::min() && id <= std::numeric_limits<std::int16_t>::max()
+                            ? c.world->find(static_cast<std::int16_t>(id))
+                            : nullptr;
+    if (object == nullptr || c.code == nullptr) {
+        return scriptCheckError(L, "Could not find object: %d", id);
+    }
+    const bool inUse = object->data[kUseCountField] > 0;
+    if (inUse && force) {
+        const SimObject* running = c.world->find(c.runningObject);
+        if (running != nullptr && running->isPerson() &&
+            std::ranges::any_of(running->thread.frames, [&](const Frame& f) { return f.inUseList && f.runningOnId == object->id; })) {
+            return scriptCheckError(L, "Cannot override tree table for object %d because person running tree has reference to it!", id);
+        }
+    }
+    const bool changed = (!inUse || force) && overrideTreeTable(*c.code, *object, instance, kind);
+    if (changed && c.treeTableChanged) {
+        c.treeTableChanged(object->id);
+    }
+    lua_pushboolean(L, changed);
+    return 1;
+}
+
 // RunTreeWithGuid(guid, name[, stackObject, args...]) is RunTree with the tree looked up in the code
 // of the object type with that GUID (its own trees, then its semi-global and global ones), still run
 // as the running object. A GUID no type has is error 0x7A.

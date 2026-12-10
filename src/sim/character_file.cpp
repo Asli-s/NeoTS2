@@ -112,6 +112,44 @@ std::vector<std::string> inEveryLanguage(const std::vector<std::vector<std::stri
     return out;
 }
 
+namespace {
+
+// The name text of a Sim that keeps its template's first name: in each of the game's languages the
+// template's lines (the US English ones where it lacks the language), with the third line, the
+// surname, made empty. Lines the template lacks before it are empty.
+std::vector<str::Entry> keptNames(const str::Record& templ) {
+    constexpr std::uint8_t kUsEnglish = 1;
+    const auto linesOf = [&](std::uint8_t language) {
+        std::vector<const str::Entry*> lines;
+        for (const str::Entry& e : templ.entries) {
+            if (e.language == language) {
+                lines.push_back(&e);
+            }
+        }
+        return lines;
+    };
+    const std::vector<const str::Entry*> us = linesOf(kUsEnglish);
+    std::vector<str::Entry> out;
+    for (std::size_t i = 0; i < kNameLanguages; ++i) {
+        const auto language = static_cast<std::uint8_t>(i + 1);
+        std::vector<const str::Entry*> lines = linesOf(language);
+        if (lines.empty()) {
+            lines = us;
+        }
+        constexpr std::size_t kSurnameLine = 2;
+        for (std::size_t line = 0; line < std::max(lines.size(), kSurnameLine + 1); ++line) {
+            if (line == kSurnameLine) {
+                out.push_back({language, "", kNewNameComment});
+            } else {
+                out.push_back(line < lines.size() ? str::Entry{language, lines[line]->value, lines[line]->description} : str::Entry{language, "", ""});
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace
+
 dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, const NewCharacter& character,
                                        std::span<const std::uint8_t> installedPacks) {
     if (character.firstName.empty()) {
@@ -119,8 +157,20 @@ dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, 
     }
     dbpf::PackageImage out;
     std::optional<std::uint16_t> catalogStrings;
+    // The template's own name text gives way to the new Sim's, as the game's files hold one.
+    std::optional<std::uint16_t> templateStrings;
+    const TemplateResource* templateNames = nullptr;
+    for (const TemplateResource& resource : templ) {
+        if (resource.key.type == types::kObjectDefinition && resource.body.size() >= kFieldsStart + 2 * (kCatalogStringsField + 1)) {
+            templateStrings = fieldAt(resource.body, kCatalogStringsField);
+        }
+    }
     for (const TemplateResource& resource : templ) {
         if (resource.key.type == kNameMapType) {
+            continue;
+        }
+        if (resource.key.type == types::kCatalogString && templateStrings && resource.key.instance == *templateStrings) {
+            templateNames = &resource;
             continue;
         }
         const dbpf::ResourceKey key{resource.key.type, kNewGroup, resource.key.instance, resource.key.instanceHigh};
@@ -136,7 +186,13 @@ dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, 
         throw std::runtime_error("character file: template without an object definition");
     }
     str::Record name;
-    if (character.languageNames.empty()) {
+    if (character.keepsTemplateNames) {
+        const std::optional<str::Record> kept = templateNames != nullptr ? str::readRecord(templateNames->body) : std::nullopt;
+        if (!kept) {
+            throw std::runtime_error("character file: template without a name text");
+        }
+        name.entries = keptNames(*kept);
+    } else if (character.languageNames.empty()) {
         name.entries = {{1, character.firstName, kNewNameComment}, {1, "", kNewNameComment}, {1, character.surname, kNewNameComment}};
     }
     // Only the first name and surname lines are given in each language, so the line between them

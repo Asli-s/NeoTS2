@@ -29,6 +29,10 @@ struct NewCharacter {
     // For a Sim Make New Character named, its first name and surname in each language (by language
     // - 1). Empty for a newborn, whose names are written in US English alone.
     std::vector<std::pair<std::string, std::string>> languageNames;
+    // Set for a Sim of a template that keeps its own first name (definition field 0x30). Its name
+    // text then takes the template's own lines in each language, the US English ones where the
+    // template lacks a language, with an empty surname.
+    bool keepsTemplateNames = false;
 };
 
 // The comment every text of a Sim's name gets when the game names a new Sim. Where the game takes

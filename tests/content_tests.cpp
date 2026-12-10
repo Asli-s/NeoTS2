@@ -1463,16 +1463,19 @@ void overridesReplaceDefinitionsOfTheirGuid() {
     std::filesystem::remove_all(root, error);
 }
 
-// A Sim runs the trees of the template it was made from (OBJD 0x46-0x47), for
-// people, pets and NPCs, even when its character file carries trees of its own. TemplatePerson
-// stands in when that template has none. A Sim whose template is missing keeps its own trees.
-// Other objects without trees get none.
+// A Sim of a character file runs the trees of the NPC template (OBJD type 0x10) it was made from
+// (OBJD 0x46-0x47), for people, pets and NPCs, even when its character file carries trees of its
+// own. One made from an ordinary Sim type keeps its own. TemplatePerson stands in when that template
+// has none. A Sim whose template is missing keeps its own trees. A Sim type the game's own packages
+// define (an NPC such as Santa) keeps its own trees and interaction table. Other objects without
+// trees get none.
 void simsRunTheirTemplatesTrees() {
     const std::filesystem::path root = std::filesystem::temp_directory_path() / ("neots2-person-trees-" + std::to_string(std::random_device{}()));
     std::filesystem::create_directories(root);
     constexpr std::uint32_t kTemplate = 0x7FEDFE16, kSim = 0x7F1A1C8E, kChair = 0x7F000123;
     constexpr std::uint32_t kDogTemplate = 0x7F593B25, kDog = 0x7F1A1C8F, kLoneSim = 0x7F1A1C90, kOwnSim = 0x7F1A1C91;
-    constexpr std::uint32_t kTemplatePersonGuid = 0x7FD96B54, kSmallDogGuid = 0x111D8FFF;
+    constexpr std::uint32_t kTemplatePersonGuid = 0x7FD96B54, kSmallDogGuid = 0x111D8FFF, kNpc = 0x7F10F98A;
+    constexpr std::uint32_t kHelper = 0x7F1A1C92;
     const auto definition = [](std::uint32_t guid, std::uint16_t type, std::uint32_t original) {
         std::vector<std::uint8_t> bytes(64 + 2 * 0x48, 0);
         const auto set = [&](std::size_t field, std::uint16_t v) {
@@ -1496,19 +1499,34 @@ void simsRunTheirTemplatesTrees() {
         writer.add({ts2::types::kBehavior, kTemplate, 0x1000, 0}, tree, false, 0);
         writer.add({ts2::types::kObjectDefinition, kDogTemplate, 0x80, 0}, definition(kSmallDogGuid, 16, 0), false, 0);
         writer.add({ts2::types::kBehavior, kDogTemplate, 0x1002, 0}, tree, false, 0);
+        writer.add({ts2::types::kObjectDefinition, kNpc, 0x80, 0}, definition(0xF036D5C3, 2, kTemplatePersonGuid), false, 0);
+        writer.add({ts2::types::kBehavior, kNpc, 0x1003, 0}, tree, false, 0);
+        writer.add({ts2::types::kObjectDefinition, kChair, 0x80, 0}, definition(0x12345678, 4, 0), false, 0);
+        writer.finish(0);
+    }
+    std::filesystem::create_directories(root / "Characters");
+    {
+        std::ofstream out(root / "Characters" / "N001_User00001.package", std::ios::binary);
+        ts2::dbpf::PackageWriter writer(out);
         writer.add({ts2::types::kObjectDefinition, kSim, 0x80, 0}, definition(0xB263764F, 2, kTemplatePersonGuid), false, 0);
         writer.add({ts2::types::kBehavior, kSim, 0x1003, 0}, tree, false, 0);  // a copy the game doesn't run
         writer.add({ts2::types::kObjectDefinition, kOwnSim, 0x80, 0}, definition(0x17DDADE4, 2, 0x12340001), false, 0);
         writer.add({ts2::types::kBehavior, kOwnSim, 0x1003, 0}, tree, false, 0);
         writer.add({ts2::types::kObjectDefinition, kDog, 0x80, 0}, definition(0x17DDADE2, 2, kSmallDogGuid), false, 0);
         writer.add({ts2::types::kObjectDefinition, kLoneSim, 0x80, 0}, definition(0x17DDADE3, 2, 0x12340000), false, 0);
-        writer.add({ts2::types::kObjectDefinition, kChair, 0x80, 0}, definition(0x12345678, 4, 0), false, 0);
+        writer.add({ts2::types::kObjectDefinition, kHelper, 0x80, 0}, definition(0x17DDADE5, 2, 0xF036D5C3), false, 0);
+        writer.add({ts2::types::kBehavior, kHelper, 0x1004, 0}, tree, false, 0);
         writer.finish(0);
     }
     {
         ts2::content::ResourceIndex index;
         CHECK(index.addPackage(root / "objects.package"));
+        CHECK(index.addPackage(root / "Characters" / "N001_User00001.package"));
         ts2::sim::IndexCodeSource code(index);
+        CHECK(code.behavior(kNpc, 0x1003) != nullptr && code.behavior(kNpc, 0x1000) == nullptr);
+        CHECK(code.ownCodeGroup(kNpc) == kNpc && code.ownCodeGroup(kSim) == kTemplate);
+        // Made from an ordinary Sim type, not an NPC template: its own trees.
+        CHECK(code.ownCodeGroup(kHelper) == kHelper && code.behavior(kHelper, 0x1004) != nullptr);
         CHECK(code.behavior(kSim, 0x1000) != nullptr);
         CHECK(code.behavior(kSim, 0x1002) == nullptr);
         CHECK(code.behavior(kDog, 0x1002) != nullptr);

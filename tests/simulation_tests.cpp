@@ -2279,6 +2279,35 @@ void aMadeSimsNameTextHoldsEveryLanguage() {
     CHECK(names->entries[3].language == 2 && names->entries[3].value == "Britta" && names->entries[5].value == "Scheuer");
 }
 
+// A Sim of a template that keeps its name takes the template's name text in place of the
+// template's own, as in the game's Social Worker files: the template's line in each language, its
+// US English line where it lacks one, then an empty line and an empty surname.
+void aKeptNameTakesTheTemplatesNameText() {
+    std::vector<std::uint8_t> definition(64 + 2 * 0x6C, 0);
+    definition[64 + 2 * 0x09] = 0x10;
+    definition[64 + 2 * 0x29] = 0xD0;
+    definition[64 + 2 * 0x29 + 1] = 0x07;
+    definition.insert(definition.end(), {0, 0, 0, 0});
+    ts2::str::Record own;
+    own.entries = {{1, "Social Worker", "us"}, {3, "Travailleur social", "fr"}};
+    const std::vector<ts2::sim::TemplateResource> templ{{{ts2::types::kObjectDefinition, 0x7F118C4F, 0x80, 0}, definition},
+                                                        {{ts2::types::kCatalogString, 0x7F118C4F, 0x7D0, 0}, ts2::str::writeRecord(own)}};
+    ts2::sim::NewCharacter worker;
+    worker.fileName = "E001_User00078";
+    worker.firstName = "Social Worker";
+    worker.keepsTemplateNames = true;
+    const ts2::dbpf::PackageImage made = ts2::sim::newCharacterPackage(templ, worker, std::vector<std::uint8_t>{1});
+    CHECK(made.resources.size() == 3);
+    const auto& r = made.resources[1];
+    const auto names = ts2::str::readRecord(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
+    CHECK(r.key.type == ts2::types::kCatalogString && r.key.group == 0xFFFFFFFF && names && names->entries.size() == 3 * 44);
+    const auto line = [&](std::size_t language, std::size_t n) { return names->entries[3 * (language - 1) + n]; };
+    CHECK(line(1, 0).value == "Social Worker" && line(1, 0).description == "us" && line(1, 1).value.empty() && line(1, 1).description.empty());
+    CHECK(line(1, 2).value.empty() && line(1, 2).description == ts2::sim::kNewNameComment);
+    CHECK(line(2, 0).language == 2 && line(2, 0).value == "Social Worker" && line(3, 0).value == "Travailleur social" && line(3, 0).description == "fr");
+    CHECK(line(44, 0).value == "Social Worker" && line(44, 2).description == ts2::sim::kNewNameComment);
+}
+
 // An edited bio or surname goes into the character file's names as the game's save commits them:
 // in an English game line 1 or 2 of the US English names only, the other languages kept.
 void editedNamesAreCommittedInTheGamesLanguage() {
@@ -4107,6 +4136,7 @@ std::vector<Test> simulationTests() {
         {"saving a lot writes a newborn's neighborhood records", savingALotWritesANewbornsNeighborhoodRecords},
         {"new character files start from their template", newCharacterFilesStartFromTheirTemplate},
         {"a made Sim's name text holds every language", aMadeSimsNameTextHoldsEveryLanguage},
+        {"a kept name takes the template's name text", aKeptNameTakesTheTemplatesNameText},
         {"edited names are committed in the game's language", editedNamesAreCommittedInTheGamesLanguage},
         {"a name row is taken in every language", aNameRowIsTakenInEveryLanguage},
         {"made look records list each part once", madeLookRecordsListEachPartOnce},

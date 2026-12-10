@@ -22,6 +22,7 @@ public:
     const std::vector<std::int16_t>* constants(std::uint32_t group,
                                                std::uint16_t instance) override;
     std::uint32_t semiGlobalGroup(std::uint32_t objectGroup) override;
+    std::uint32_t ownCodeGroup(std::uint32_t objectGroup) override { return privateCodeGroup(objectGroup); }
     const ObjectType* objectType(std::uint32_t guid) override;
     const ObjectType* multiTileMaster(const ObjectType& part) override;
     std::vector<const ObjectType*> multiTileParts(const ObjectType& master) override;
@@ -106,13 +107,16 @@ private:
     std::unordered_map<std::uint64_t, std::optional<std::vector<objf::Function>>> objectFunctions_;
     bool objectTypesLoaded_ = false;
     std::unordered_set<std::uint32_t> groupsWithTrees_;
-    // Groups of Sims' own types, each with the GUID of the template it was made from (OBJD 0x46-0x47).
+    // Groups of the Sim types of neighborhoods' character files (packages in a Characters folder), each
+    // with the GUID of the template it was made from (OBJD 0x46-0x47).
     std::unordered_map<std::uint32_t, std::uint32_t> simGroups_;
     // The group a type's own trees, constants and object functions are read from: its own, or for a
-    // Sim the template it was made from, as the game does. The trees a character file carries are
-    // copies the game doesn't run, even when they are older than the template's. A pet uses its
-    // species template. TemplatePerson stands in when that template has no trees. A Sim whose
-    // template is missing keeps its own trees if it has any.
+    // Sim of a character file made from an NPC template (OBJD type 0x10) that template's, as the game
+    // does. The trees such a character file carries are copies the game doesn't run, even when they
+    // are older than the template's. A pet uses its species template. TemplatePerson stands in when
+    // that template has no trees. A character made from an ordinary Sim type (the Magical Assistant),
+    // and the Sim types the game's own packages define (Santa, the Genie), keep their own group. So
+    // does a Sim whose template is missing, if it has trees.
     std::uint32_t privateCodeGroup(std::uint32_t group);
     const std::vector<std::string>& strings(std::uint32_t type, std::uint32_t group, std::uint16_t instance,
                                            bool descriptions = false);

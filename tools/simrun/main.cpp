@@ -61,6 +61,7 @@
 #include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
 #include "scene/overlay_fit.hpp"
+#include "scene/outfit_hair.hpp"
 #include "formats/face_shape.hpp"
 #include "formats/rcol.hpp"
 #include "formats/scenegraph.hpp"

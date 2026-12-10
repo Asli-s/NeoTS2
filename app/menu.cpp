@@ -107,8 +107,8 @@ constexpr std::size_t kLifeStage = 0x3A, kAgeDaysLeft = 0x5B;  // person data
 // Live text: a new baby's first name until it is named, a boy's and a girl's.
 constexpr std::uint32_t kLiveText = 0x7F96C284, kBabyBoyText = 0x00950001, kBabyGirlText = 0x00950002;  // string ids, leakcheck: ok
 // The Live text's name tables Make New Character names its Sims from: human male and female first
-// names and surnames, then the pets'.
-constexpr std::uint16_t kNameTables[] = {0x96, 0x97, 0x98, 0xCC, 0xEA, 0xEB, 0xEC, 0xED};
+// names and surnames, then the pets', then the Prof. and Count titles.
+constexpr std::uint16_t kNameTables[] = {0x96, 0x97, 0x98, 0xCC, 0xEA, 0xEB, 0xEC, 0xED, 0xCA, 0xCB};
 constexpr std::uint32_t kMainMenu = 0x49001017;
 constexpr std::uint32_t kNeighborhoodTile = 0x49001018;
 // Windows of the main menu by id.

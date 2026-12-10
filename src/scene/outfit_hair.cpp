@@ -89,32 +89,51 @@ bool isStockHairTone(const std::string& tone) {
 // shown hair of the same family wins, else (when the family has only hidden hairs) the family's last
 // one, else the first shown hair of exactly that colour, else the last shown hair. With no shown
 // hair of that colour it looks at each colour's hairs in turn: the first of the same family wins,
-// else the last shown hair of them all. The builder also keeps the hairs it has picked by family and
-// looks there first, which isn't kept here (UI-63).
+// else the last shown hair of them all. Before searching it looks at the hairs it found for the
+// family before.
 std::optional<scenegraph::Link> outfitHair(const OutfitCatalog& catalog, const AgeData& data, const scenegraph::Link& hair,
-                                           std::uint32_t category, const std::string& tone, bool customTones) {
+                                           std::uint32_t category, const std::string& tone, bool customTones,
+                                           HairFamilies* families) {
     const Sim sim = simOf(data);
     const CatalogPart* chosen = findPart(catalog, hair);
     if (chosen == nullptr) {
         return std::nullopt;
     }
-    if (fitsSim(*chosen, sim, category) &&
-        (noTone(chosen->hairTone) || sameTone(chosen->hairTone, tone) || (customTones && !isStockHairTone(chosen->hairTone)))) {
+    const auto wears = [&](const CatalogPart& p) {
+        return fitsSim(p, sim, category) &&
+               (noTone(p.hairTone) || sameTone(p.hairTone, tone) || (customTones && !isStockHairTone(p.hairTone)));
+    };
+    if (wears(*chosen)) {
         return chosen->key;
     }
     const std::string family = catalogGuid(chosen->family);
+    if (families != nullptr) {
+        if (const auto it = families->found.find(family); it != families->found.end()) {
+            for (const CatalogPart* p : it->second) {
+                if (wears(*p)) {
+                    return p->key;
+                }
+            }
+        }
+    }
+    const auto keep = [&](const CatalogPart* p) {
+        if (families != nullptr) {
+            families->found[family].insert(p);
+        }
+        return p->key;
+    };
     const auto list = hairsOfTone(catalog, sim, category, tone);
     const CatalogPart* lastOfFamily = nullptr;
     for (const auto* p : list) {
         if (catalogGuid(p->family) == family) {
             if (unflagged(*p)) {
-                return p->key;
+                return keep(p);
             }
             lastOfFamily = p;
         }
     }
     if (lastOfFamily != nullptr) {
-        return lastOfFamily->key;
+        return keep(lastOfFamily);
     }
     const CatalogPart* lastShown = nullptr;
     for (const auto* p : list) {
@@ -135,7 +154,7 @@ std::optional<scenegraph::Link> outfitHair(const OutfitCatalog& catalog, const A
         }
         for (const auto* p : hairsOfTone(catalog, sim, category, colour.family)) {
             if (catalogGuid(p->family) == family) {
-                return p->key;
+                return keep(p);
             }
             if (unflagged(*p)) {
                 lastShown = p;
@@ -145,7 +164,7 @@ std::optional<scenegraph::Link> outfitHair(const OutfitCatalog& catalog, const A
     return lastShown != nullptr ? std::optional(lastShown->key) : std::nullopt;
 }
 
-void wearHairs(AgeData& data, const OutfitCatalog& catalog, const HairSlots& slots, const std::string& tone) {
+void wearHairs(AgeData& data, const OutfitCatalog& catalog, const HairSlots& slots, const std::string& tone, HairFamilies* families) {
     data.properties["haircolor"] = tone;
     for (std::size_t i = 0; i < slots.size(); ++i) {
         const std::uint32_t category = 1u << i;
@@ -153,7 +172,7 @@ void wearHairs(AgeData& data, const OutfitCatalog& catalog, const HairSlots& slo
         if (!slots[i] || (category & kSkinOutfits) || findPart(catalog, *slots[i]) == nullptr) {
             continue;
         }
-        if (const auto hair = outfitHair(catalog, data, *slots[i], category, tone, true)) {
+        if (const auto hair = outfitHair(catalog, data, *slots[i], category, tone, true, families)) {
             data.lists[listKey(category)] = {*hair};
         } else {
             data.lists.erase(listKey(category));

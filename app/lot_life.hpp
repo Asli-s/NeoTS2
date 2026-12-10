@@ -950,8 +950,9 @@ private:
     // The type (GUID) of the object each id was drawn for, the lot's objects and those created since.
     // A freed id goes to the next object created, which may be of another type.
     std::map<std::int16_t, std::uint32_t> drawnTypes_;
-    // The lot's objects that loaded outside the world. One the lot's scene left out is drawn as a
-    // created object once a script brings it in: a lot nobody lives on keeps its plumbobs there.
+    // The lot's objects that loaded outside the world, in a container or not. One the lot's scene left
+    // out is drawn as a created object once a script brings it in: a lot nobody lives on keeps its
+    // plumbobs there, and a family coming home by car finds its plumbob saved off the lot.
     std::set<std::int16_t> outsideWorld_;
     // The model scripts had given each created object when it was drawn (see SimObject::model). An
     // object a script gives another model is drawn again, a lot object too.
@@ -989,6 +990,10 @@ private:
     std::optional<ts2::sim::FaceOverlays> savedFace(const ts2::scene::AgeData& data, const PickedFace& face);
     const std::vector<const ts2::scene::CatalogPart*>& cosmetics();
     std::map<std::int16_t, ts2::scene::MadeLook> madeLooks_;      // by neighbor (see madeLook)
+    // The Sim builder's hairs found by family, which made Sims' looks and the appearance editor's OK
+    // share, as the game's one builder does. The game keeps them for its whole run, this lot's life
+    // only while the lot is open.
+    ts2::scene::HairFamilies hairFamilies_;
     // The age data of Sims that aged on this lot or had an outfit written into it, by neighbor id. Their
     // character files don't hold it yet.
     std::map<std::int16_t, ts2::scene::AgeData> agedData_;

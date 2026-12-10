@@ -2,6 +2,7 @@
 
 #include "content/resource_index.hpp"
 #include "formats/propset.hpp"
+#include "scene/outfit_hair.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -234,50 +235,35 @@ protected:
     }
 
     // The hair spread after a made Sim's look is put together: the first hair of the active outfit
-    // goes into every outfit but the bare skin, the PlantSim's and the leaf one. It stays itself
-    // where it fits the outfit and the Sim, else it becomes the first of its family that does. Where
-    // no hair of its family fits either, what the game does is not known yet, and `problems` says so.
-    void spreadHair(AgeData& d, std::vector<std::string>& problems) {
+    // goes into every outfit but the bare skin, the PlantSim's and the leaf one, each outfit taking
+    // the version of it the game's Sim builder picks for it (outfitHair, any colour the game doesn't
+    // ship counting as the Sim's). An outfit no version fits loses its hair list.
+    void spreadHair(AgeData& d, HairFamilies* families) {
         constexpr std::uint32_t kKeptCategories = 0xC80;
-        const Looks now = looksOf(d);
         std::uint32_t active = propset::number(d.properties, "activecat");
         if (active == 0) {
             active = 1;
         }
         const auto from = d.lists.find(listKey(active, kHair));
-        const CatalogPart* hair = from != d.lists.end() && !from->second.empty() ? findPart(catalog_, from->second.front()) : nullptr;
-        if (hair == nullptr) {
+        if (from == d.lists.end() || from->second.empty()) {
             return;
         }
+        const scenegraph::Link hair = from->second.front();
+        // Hairs are matched for the age the look is drawn for, an adult's for a young adult.
+        AgeData sim;
+        sim.properties = d.properties;
+        sim.properties["age"] = std::to_string(drawAge_);
+        const auto tone = d.properties.find("haircolor");
+        const std::string colour = tone != d.properties.end() ? tone->second : std::string();
         for (int i = 0; i < kCategories; ++i) {
             const std::uint32_t c = 1u << i;
             if (c & kKeptCategories) {
                 continue;
             }
-            PartFilter q;
-            q.parts = kHair;
-            q.species = now.species;
-            q.age = drawAge_;
-            q.gender = now.gender;
-            if (!none(now.skin)) {
-                q.skinTone = now.skin;
-            }
-            if (!none(now.hair)) {
-                q.hairTone = now.hair;
-            }
-            q.category = c;
-            if (fitsFilter(*hair, q)) {
-                d.lists[listKey(c, kHair)] = {hair->key};
-                continue;
-            }
-            q.family = hair->family;
-            if (categoryFlags(c) & 1) {
-                q.excludedFlags = 2;
-            }
-            if (const auto* member = first(q)) {
-                d.lists[listKey(c, kHair)] = {member->key};
+            if (const auto picked = outfitHair(catalog_, sim, hair, c, colour, true, families)) {
+                d.lists[listKey(c, kHair)] = {*picked};
             } else {
-                problems.push_back("a hair for an outfit its hair doesn't fit isn't known yet");
+                d.lists.erase(listKey(c, kHair));
             }
         }
     }
@@ -715,8 +701,9 @@ void putOnOutfit(AgeData& data, const AgeData& outfit, std::vector<std::string>&
 
 class MadeLookDraws : CatalogDraws {
 public:
-    MadeLookDraws(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random)
-        : CatalogDraws(catalog, random, who.age == kYoungAdult ? kAdult : who.age), who_(who), outfits_(outfits) {}
+    MadeLookDraws(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random,
+                  HairFamilies* families)
+        : CatalogDraws(catalog, random, who.age == kYoungAdult ? kAdult : who.age), who_(who), outfits_(outfits), families_(families) {}
 
     MadeLook run() {
         n_.properties["age"] = std::to_string(who_.age);
@@ -749,7 +736,7 @@ public:
                 putOn(outfit);
             }
         }
-        spreadHair(n_, look_.problems);
+        spreadHair(n_, families_);
         if (outfitFace) {
             look_.problems.push_back("the face an outfit brings isn't made yet");
         }
@@ -918,6 +905,7 @@ private:
 
     const NewCharacter& who_;
     const std::vector<AgeData>& outfits_;
+    HairFamilies* families_;
     MadeLook look_;
 };
 
@@ -1019,8 +1007,9 @@ void defaultSkinOutfits(AgeData& data, const OutfitCatalog& catalog) {
     SkinOutfits(catalog, unused).put(data);
 }
 
-MadeLook makeLook(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random) {
-    return MadeLookDraws(who, outfits, catalog, random).run();
+MadeLook makeLook(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random,
+                  HairFamilies* families) {
+    return MadeLookDraws(who, outfits, catalog, random, families).run();
 }
 
 const AgeData* pickOutfit(const std::vector<AgeData>& outfits, std::uint32_t age, std::uint32_t gender, std::uint32_t simGuid) {
