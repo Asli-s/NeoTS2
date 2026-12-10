@@ -14,6 +14,7 @@
 #include "sub_hood_chooser.hpp"
 #include "first_load.hpp"
 #include "change_appearance_dialog.hpp"
+#include "plan_outfit_dialog.hpp"
 #include "description_box.hpp"
 #include "cheat_console.hpp"
 #include "dialog_box.hpp"
@@ -304,6 +305,19 @@ private:
     void updateChangeAppearance();
     void answerChangeAppearance(bool ok);
     void closeChangeAppearance();
+    // Shows the outfit planner when a dresser's script asks, and closes it when answered.
+    void updatePlanOutfit();
+    void answerPlanOutfit(bool ok);
+    void closePlanOutfit();
+    // A clothing piece's picture for the outfit planner, drawn as the game draws it on its Create-A-Sim
+    // mannequin of the age and gender, over a clear background. Nullopt when it can't be drawn.
+    std::optional<ts2::tga::Pixels> drawClothingPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& piece);
+    // The outfit planner's Sim view: the Sim wearing the outfit `planned`, turned `turn` radians.
+    std::optional<ts2::tga::Pixels> drawPlanOutfitView(const LotLife::AppearanceHairs& sim,
+                                                       const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& planned,
+                                                       unsigned width, unsigned height, float turn);
+    // Takes the Sim kept for that view out of the lot.
+    void dropPlanOutfitSim();
     // A hair's picture for the appearance editor, drawn as the game draws it on its stock Sim of the
     // age and gender, over a clear background. Nullopt when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawHairPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& hair);
@@ -312,7 +326,9 @@ private:
     std::optional<ts2::tga::Pixels> drawOverlayPicture(std::uint32_t age, std::uint32_t gender, const std::string& family, bool brows,
                                                        const std::string& hairTone);
     // Draws a picture Sim (put in the lot by LotLife) with `view` and takes it out of the lot again.
-    std::optional<ts2::tga::Pixels> drawCasPicture(std::uint32_t age, const ts2::scene::Actor& actor, const ts2::scene::PictureView& view);
+    // `pose` is the picture's pose, the age's usual one when empty.
+    std::optional<ts2::tga::Pixels> drawCasPicture(std::uint32_t age, const ts2::scene::Actor& actor, const ts2::scene::PictureView& view,
+                                                   const std::string& pose = {});
     // The catalog picture the game draws of object type `guid` when it has none of its own.
     std::optional<ts2::tga::Pixels> drawObjectPicture(std::uint32_t guid, std::uint32_t named = 0);
     // The picture the game draws of a colour choice it hasn't cached: `model` drawn in the colours
@@ -332,7 +348,7 @@ private:
     // lot's naming or the move-in question. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               destination_.isOpen() || changeAppearance_.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || welcome_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen();
     }
@@ -692,7 +708,7 @@ private:
     void drawHousehold(std::uint64_t now);
     void redrawPortrait(std::uint64_t now);
     void drawNeighborPortrait(std::uint64_t now);
-    std::optional<ts2::tga::Pixels> drawSimPortrait(std::int16_t sim, std::mt19937& random);
+    std::optional<ts2::tga::Pixels> drawSimPortrait(std::int16_t sim, std::mt19937& random, bool fromData = false);
     // Draws the portrait of a picture Sim put on the lot, then takes it out again.
     std::optional<ts2::tga::Pixels> drawPictureSimPortrait(const ts2::scene::Actor& actor, std::mt19937& random);
     // The household's family picture, drawn as the game draws it at a save. Nullopt, with the reason
@@ -924,6 +940,7 @@ private:
     std::vector<std::filesystem::path> collegesBefore_;  // the pictures of its colleges before the one being made
     std::optional<std::pair<std::filesystem::path, std::string>> madeCollege_;  // the last made, package and name
     app::ChangeAppearanceDialog changeAppearance_;  // the game's appearance editor (mirrors, dressers)
+    app::PlanOutfitDialog planOutfit_;  // the game's outfit planner (dressers)
     ts2::sim::CheatProperties cheats_;  // what the cheat window's boolProp set
     app::CheatConsole cheatConsole_{cheats_};
     bool mouseShift_ = false;  // Shift held at the last mouse move or press
@@ -964,6 +981,14 @@ private:
     std::optional<bool> pausedBeforeDestination_;  // and the destination box
     std::optional<bool> pausedBeforeChangeAppearance_;  // and the appearance editor
     std::optional<std::int16_t> changeAppearanceSim_;   // the Sim the open appearance editor shows
+    std::optional<bool> pausedBeforePlanOutfit_;        // and the outfit planner
+    std::optional<std::int16_t> planOutfitSim_;          // the Sim the open outfit planner shows
+    // The Sim built for its view, kept hidden in the lot between turns, and the outfit it wears.
+    struct PlanOutfitShown {
+        std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>> outfit;
+        ts2::scene::Actor actor;
+    };
+    std::optional<PlanOutfitShown> planOutfitShown_;
     std::optional<bool> pausedBeforeMessage_;  // and the message box
     std::uint64_t messageAskedAt_ = 0;  // when the shown message box began waiting for its picture (ns)
     std::uint64_t messageTimeoutNs_ = 0;  // when the open message box presses its last button, 0 for never
@@ -1027,6 +1052,7 @@ private:
     app::LotLightOptions lotLight_;  // as last given to the lot's light
     bool householdShown_ = false;
     std::optional<std::int16_t> portraitRedraw_;  // a Sim whose portrait is drawn again once it is redressed
+    bool portraitFromData_ = false;  // that portrait is drawn from its saved outfits, as Plan Outfit leaves them before they are worn
     std::vector<std::int16_t> householdDrawn_;  // whose portraits the household shows
     // A lot left behind: its scene and simulation are freed in the background, its GPU textures a
     // few a frame (SDL destroys what is given back in the next frame, which took 50 ms for all).

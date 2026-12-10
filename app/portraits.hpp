@@ -41,6 +41,12 @@ namespace app {
                                             ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
                                             const std::string& pose, unsigned width, unsigned height, float turn);
 
+// The same for Plan Outfit's Sim view (see LotLife::addPlanOutfitSim), framed by the outfit view
+// camera (see ts2::scene::outfitViewCamera) and lit as the appearance editor's.
+[[nodiscard]] std::optional<ts2::tga::Pixels> drawOutfitView(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
+                                                             ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
+                                                             const std::string& pose, unsigned width, unsigned height, float turn);
+
 // A Sim in the family picture, built at its slot (see LotLife::addFamilyPictureSim).
 struct FamilyPictureActor {
     ts2::scene::Actor actor;

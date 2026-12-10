@@ -485,6 +485,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kChangeAppearance && world().asksChangeAppearance()) {
         return changeAppearanceDialog(f);
     }
+    if (type == kPlanOutfit && world().asksPlanOutfit()) {
+        return planOutfitDialog(f);
+    }
     const bool message = type == kMessage || type == kYesNo || type == kYesNoCancel || type == kMessageNoTimeout;
     const bool declined = world().declinesGameTips() && f.group == kGameTipsGroup;
     if (message && world().asksMessages() && !declined && (o[7] & kCloseBox) == 0) {
@@ -638,6 +641,23 @@ std::optional<bool> Execution::changeAppearanceDialog(Frame& f) {
         return answer;
     }
     world().askChangeAppearance({me().id});
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// Plan Outfit (type 0x11) opens the outfit planner on me for the category temp 0 numbers and waits:
+// true for OK, false for Cancel or an OK that changed nothing.
+std::optional<bool> Execution::planOutfitDialog(Frame& f) {
+    if (f.dialogOpen) {
+        const std::optional<bool> answer = world().takePlanOutfitAnswer(me().id);
+        if (answer) {
+            f.dialogOpen = false;
+        }
+        return answer;
+    }
+    constexpr std::int16_t kSameAsEveryday = 6;
+    const std::int16_t number = thread_.temps[0] == kSameAsEveryday ? 0 : thread_.temps[0];
+    world().askPlanOutfit({me().id, SimObject::OutfitChange{number, std::nullopt}.categoryFlag()});
     f.dialogOpen = true;
     return std::nullopt;
 }
@@ -870,6 +890,29 @@ void Execution::stampBirth(SimObject& created) const {
     vm_detail::stampBirth(created, globals_);
 }
 
+// The outfit check before a neighbor's Sim of GUID `guid` is made. Pets (person data 0xBA, the
+// species) and servos are left out: a servo is a Sim made from the servo template while Open for
+// Business is installed.
+void Execution::checkNeighborOutfits(std::uint32_t guid) {
+    constexpr std::uint32_t kServoTemplate = 0xD07B9CE9;
+    constexpr std::int16_t kOpenForBusiness = 0x08;  // its Game Edition bit
+    constexpr std::size_t kSpecies = 0xBA;
+    const auto& check = world().neighborOutfitCheck();
+    const std::int16_t neighbor = world().neighborIdWithGuid(guid);
+    const SavedNeighbor* saved = neighbor != 0 ? world().neighbor(neighbor) : nullptr;
+    if (!check || saved == nullptr || (saved->personData.size() > kSpecies && saved->personData[kSpecies] != 0)) {
+        return;
+    }
+    if (const ObjectType* type = code_.objectType(guid)) {
+        const std::uint32_t original = type->definition.field(kOriginalGuidLow) |
+                                       static_cast<std::uint32_t>(type->definition.field(kOriginalGuidHigh)) << 16;
+        if (original == kServoTemplate && (globals_[global::kGameEdition] & kOpenForBusiness)) {
+            return;
+        }
+    }
+    check(neighbor);
+}
+
 // Create New Object Instance. Bytes 0-3 GUID, byte 4 where, byte 5 flags, byte 6 local, byte 9 slot,
 // byte 10 more flags. With flag 0x04 it is the Sim of the neighbor id in the stack object (GUID and
 // flags 0x40 and 0x80 unused). Flag 0x40 takes the type from my Temporary Token, and flag 0x80 from
@@ -903,6 +946,7 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
             return false;
         }
         guid = *neighborGuid;
+        checkNeighborOutfits(guid);
     } else if (flags & kCreateFromInventoryToken) {
         // The type of my Temporary Token, or of its multi-tile master when it names a part.
         guid = me().token.guid;

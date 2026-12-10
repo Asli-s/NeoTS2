@@ -169,6 +169,13 @@ public:
     // The skin catalog read from those packages (see readOutfitCatalog) on first use, which takes a
     // while. Safe to call from any thread.
     const OutfitCatalog& outfitCatalog();
+    // Data worked out from the game's files and kept under `name` for as long as this Assets lives,
+    // so the work is done once. Null when nothing is kept under the name. Safe from any thread.
+    std::shared_ptr<const void> derived(const std::string& name) const;
+    // Keeps `value` under `name` unless something is kept there already, and gives the kept one.
+    // Past kMaxDerived names nothing more is kept, so a long session can't fill memory with them.
+    std::shared_ptr<const void> keepDerived(const std::string& name, std::shared_ptr<const void> value);
+    static constexpr std::size_t kMaxDerived = 1024;
     // The packages of the catalog bins (see catalogBinPackages).
     const std::vector<std::filesystem::path>& catalogBins() const { return catalogBins_; }
 
@@ -301,6 +308,7 @@ private:
     // Taken by every call that reads the game's files or their caches, so threads may share one
     // Assets. Recursive, as calls take it again inside each other.
     mutable std::recursive_mutex mutex_;
+    std::map<std::string, std::shared_ptr<const void>> derived_;
     std::set<std::filesystem::path> added_;
     std::vector<std::string> materialNames_;
     // Adds the save folder's Downloads over the install's objects, models and catalog.

@@ -1,5 +1,6 @@
 #include "scene/portrait.hpp"
 
+#include "scene/family_picture_shadow.hpp"
 #include "scene/rig_layers.hpp"
 
 #include <algorithm>
@@ -91,19 +92,22 @@ PortraitCamera portraitCamera(const Transform& place, const std::array<float, 3>
     return c;
 }
 
-// The box is centred 0.05 above the head joint. The camera stands back far enough for the box's
-// width (or its height, in a view wider than the box) to fill the view, plus half its depth.
-PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, unsigned height, float turn) {
-    constexpr float kBoxWidth = 0.3f, kBoxDepth = 0.3f, kBoxHeight = 0.3f, kBoxRaise = 0.05f;
+namespace {
+
+// The camera that frames a box `boxWidth` x `boxHeight` x `boxDepth` centred at `centre` with a 20 degree
+// view across, from straight in front of a Sim facing +y, the Sim turned `turn` radians. It stands back
+// far enough for the box's width (or its height, in a view wider than the box) to fill the view.
+PortraitCamera framingCamera(const std::array<float, 3>& centre, float boxWidth, float boxHeight, float boxDepth, unsigned width,
+                             unsigned height, float turn, float nearer = 1.0f) {
     constexpr float kFovAcross = 0.34906585f;
     const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
-    const float across = kBoxWidth / kBoxHeight < aspect ? aspect * kBoxHeight : kBoxWidth;
+    const float across = boxWidth / boxHeight < aspect ? aspect * boxHeight : boxWidth;
     const float tanHalf = std::tan(kFovAcross / 2);
     const float fit = std::max(0.01f, across / (2 * tanHalf));
-    const float distance = kBoxDepth / 2 + fit;
+    const float distance = boxDepth / 2 + fit;
     PortraitCamera c;
-    c.target = {head[0], head[1], head[2] + kBoxRaise};
-    c.eye = {c.target[0], c.target[1] + distance, c.target[2]};
+    c.target = centre;
+    c.eye = {c.target[0], c.target[1] + distance * nearer, c.target[2]};
     // Turning the Sim about its own up axis is the camera going round it the other way.
     const float cs = std::cos(-turn), sn = std::sin(-turn);
     for (auto* p : {&c.eye, &c.target}) {
@@ -115,6 +119,22 @@ PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, u
     c.nearPlane = fit * 0.2f;
     c.farPlane = distance * 2.4f;
     return c;
+}
+
+} // namespace
+
+PortraitCamera outfitViewCamera(const std::array<float, 3>& centre, unsigned width, unsigned height, float turn) {
+    constexpr float kBoxWidth = 1.0f, kBoxHeight = 0.3f, kBoxDepth = 2.0f;
+    constexpr float kStartTurn = -0.78539816f;
+    // The dialog's kCameraTranslationFactor brings the eye nearer, its near and far planes kept.
+    constexpr float kTranslationFactor = 0.9f;
+    return framingCamera(centre, kBoxWidth, kBoxHeight, kBoxDepth, width, height, kStartTurn + turn, kTranslationFactor);
+}
+
+// The box is centred 0.05 above the head joint.
+PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, unsigned height, float turn) {
+    constexpr float kBoxWidth = 0.3f, kBoxDepth = 0.3f, kBoxHeight = 0.3f, kBoxRaise = 0.05f;
+    return framingCamera({head[0], head[1], head[2] + kBoxRaise}, kBoxWidth, kBoxHeight, kBoxDepth, width, height, turn);
 }
 
 std::string simViewPose(std::uint32_t age) {
@@ -190,6 +210,33 @@ bool simViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pos
     out.lighting = portraitLighting(out.camera);
     poseInstances(scene, actor, pose, world, out);
     return !out.joints.empty();
+}
+
+bool outfitViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height, float turn,
+                    PortraitShot& out) {
+    out.joints.clear();
+    out.morphs.clear();
+    out.eyes.clear();
+    if (!actor.rig) {
+        return false;
+    }
+    std::vector<Transform> world;
+    poseRig(*actor.rig, pose, 0, world);
+    poseInstances(scene, actor, pose, world, out);
+    familyshadow::Box box;
+    for (const auto& [instance, joints] : out.joints) {
+        const auto& placed = scene.instances[instance];
+        if (placed.mesh >= 0 && static_cast<std::size_t>(placed.mesh) < scene.meshes.size()) {
+            familyshadow::growByJoints(box, scene.meshes[static_cast<std::size_t>(placed.mesh)], joints, placed.transform);
+        }
+    }
+    if (box.empty()) {
+        return false;
+    }
+    out.camera = outfitViewCamera({(box.low[0] + box.high[0]) / 2, (box.low[1] + box.high[1]) / 2, (box.low[2] + box.high[2]) / 2}, width, height,
+                                  turn);
+    out.lighting = portraitLighting(out.camera);
+    return true;
 }
 
 bool posedForPicture(const Scene& scene, const Actor& actor, const RigAnimation* pose, PortraitShot& out) {

@@ -24,6 +24,8 @@ struct Link {
     std::uint32_t group = 0;
     std::uint32_t instance = 0;
     std::uint32_t instanceHigh = 0;
+
+    bool operator==(const Link&) const = default;
 };
 
 struct Container {

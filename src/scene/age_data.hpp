@@ -98,4 +98,47 @@ std::vector<std::string> putOn(AgeData& data, const AgeData& outfit);
 // 0, else the first. Pets keep theirs.
 void defaultSkinOutfits(AgeData& data, const OutfitCatalog& catalog);
 
+struct HairFamilies;
+
+// Checks a neighbor's outfits before a script makes its Sim: a piece the catalog lacks or that doesn't
+// fit the Sim is replaced by one drawn at random. This is how a townie first gets an outerwear outfit.
+// The maternity outfit takes the body of `maternity` (see pickOutfit) when there is one. The files a
+// listed piece names aren't checked yet.
+void checkNeighborOutfits(AgeData& data, const OutfitCatalog& catalog, OutfitRandom& random, const AgeData* maternity,
+                          HairFamilies* families = nullptr);
+
+// Plan Outfit's rack for a Sim of age data `sim` planning outfit category `category`: the pieces of
+// its household's wardrobe (`wardrobe`, in key order) it may wear, in that order. A piece fits when
+// its age, gender and species share a bit with the Sim's, its category is 0 or shares a bit with
+// `category`, and its skin and hair tones are none or the Sim's. Hidden pieces are offered too. A
+// piece with a top goes in the tops, else one with a bottom in the bottoms, else a body in the bodies.
+struct OutfitRack {
+    std::vector<scenegraph::Link> tops, bottoms, bodies;
+};
+OutfitRack outfitRack(const OutfitCatalog& catalog, const std::vector<scenegraph::Link>& wardrobe, const AgeData& sim, std::uint32_t category);
+
+// How many outfits a household's wardrobe (`wardrobe`) makes for humans of `age`, `gender` and
+// outfit category `category` (flags, all bits for any), as Get Outfits Information counts them for
+// a dresser's Plan Outfit: its tops times its bottoms, plus its bodies. A piece counts when its age,
+// gender and species share a bit with those asked, and its category is 0 or shares one. Its skin and
+// hair tones aren't looked at.
+std::uint32_t wardrobeOutfitCount(const OutfitCatalog& catalog, const std::vector<scenegraph::Link>& wardrobe, std::uint32_t age,
+                                  std::uint32_t gender, std::uint32_t category);
+
+// The outfit a Sim wears in `category`, by part: its hair, face, top, body, bottom and glasses lists
+// (parts 1, 2, 4, 8, 0x10 and 0x20). Plan Outfit starts from it.
+std::map<std::uint32_t, std::vector<scenegraph::Link>> wornOutfit(const AgeData& sim, std::uint32_t category);
+
+// The outfit Plan Outfit shows and OK gives the Sim once something was picked: the one it wears in
+// `category` with the picked top and bottom, or else body, in place of its clothes.
+struct OutfitPick {
+    std::optional<scenegraph::Link> top, bottom, body;
+};
+std::map<std::uint32_t, std::vector<scenegraph::Link>> plannedOutfit(const AgeData& sim, std::uint32_t category, const OutfitPick& pick);
+
+// Plan Outfit's OK: the Sim's six lists of `category` become `planned` (by part, as plannedOutfit
+// gives them). False with nothing changed when every list the Sim has there is still in the plan,
+// as the game then treats OK as Cancel.
+bool wearPlannedOutfit(AgeData& sim, std::uint32_t category, const std::map<std::uint32_t, std::vector<scenegraph::Link>>& planned);
+
 } // namespace ts2::scene

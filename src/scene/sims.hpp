@@ -131,6 +131,10 @@ SimLook madeSimLook(Assets& assets, const OutfitCatalog& catalog, const MadeLook
 SimLook hairPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const scenegraph::Link& hair);
 // The same Sim bald, as a face overlay's picture shows it.
 SimLook facePictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender);
+// The Sim Plan Outfit draws a clothing piece's picture on: the game's Create-A-Sim mannequin (the bare
+// skin outfit of its own skin tone) of the age and gender, wearing the piece `piece` in place of its
+// top, bottom and body as the piece covers them.
+SimLook clothingPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const scenegraph::Link& piece);
 
 // Whether a Sim wears only the last entry of an outfit's list of this part (kHairPart...). A Sim
 // wears one hair, top, bottom and body each, so the game takes the last of those (a PlantSim's
@@ -223,6 +227,11 @@ void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& loo
 // Empty when the catalog has no such overlay.
 std::string overlayPictureName(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& family,
                                const std::string& hairTone);
+
+// The name a clothing piece's picture has in the game's picture cache for a Sim of `age` and `gender`:
+// the age and gender words, then the piece's group, type and instance as signed decimals, then its
+// hair tone when it has one. Empty for an age or gender with no word.
+std::string clothingPictureName(std::uint32_t age, std::uint32_t gender, const CatalogPart& piece);
 
 // The material for a face with the look's face overlays drawn over it (a newborn's eyes and
 // eyebrows). `material` when there are none.

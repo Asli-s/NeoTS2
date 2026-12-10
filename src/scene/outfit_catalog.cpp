@@ -82,6 +82,7 @@ CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string,
     part.subtype = propset::number(p, "subtype");
     part.layer = propset::number(p, "layer");
     part.bin = propset::number(p, "bin");
+    part.priority = propset::number(p, "priority");
     if (p.contains("product")) {
         part.product = propset::number(p, "product");
     }

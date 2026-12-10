@@ -2,6 +2,7 @@
 
 #include "object_materials.hpp"
 #include "content/recolour_catalog.hpp"
+#include "scene/age_data.hpp"
 #include "scene/animation_library.hpp"
 #include "scene/cas_picture.hpp"
 #include "scene/catalog_bins.hpp"
@@ -668,6 +669,15 @@ public:
     // The appearance editor's OK after a face change: the Sim's face is built anew from overlay
     // `families` (the face's list as picked) in hair tone `hairTone`, and it wears its outfit again at once.
     void wearAppearanceFace(std::int16_t simId, const std::vector<std::string>& families, const std::string& hairTone);
+    // Plan Outfit's rack for a Sim like `sim` planning outfit category `category`: its household's
+    // wardrobe pieces it may wear there (see ts2::scene::outfitRack).
+    ts2::scene::OutfitRack outfitRack(const AppearanceHairs& sim, std::uint32_t category);
+    // A clothing piece's part flags (4 top, 8 body, 0x10 bottom), 0 when the catalog hasn't it.
+    std::uint32_t pieceParts(const ts2::scenegraph::Link& piece);
+    // Plan Outfit's OK: the Sim's lists of outfit `category` become `planned` (see
+    // ts2::scene::wearPlannedOutfit) and are saved with its look. It is drawn in them at its next outfit
+    // change, as the dresser script's spin makes. False when nothing changed.
+    bool wearPlannedOutfit(std::int16_t simId, std::uint32_t category, const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& planned);
     // A Sim that aged or had its look changed in the appearance editor this run: its character file,
     // its look as it is now and, after a makeup change, its face as picked and its GUID (which a
     // new face material's name counts on from), for a save to write.
@@ -711,11 +721,27 @@ public:
     std::optional<ts2::scene::Actor> addSimViewSim(ts2::scene::Scene& scene, const AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
                                                    const std::vector<std::string>& faceFamilies, const std::string& faceTone,
                                                    const std::string& tone);
+    // Puts the Sim Plan Outfit's Sim view shows into `scene`: a copy of the Sim `sim` wearing the
+    // outfit `planned` (by part, see ts2::scene::plannedOutfit), standing at the origin in its Sim
+    // view pose, out of the lot's actors. Nullopt when it can't be built. Take it out again with
+    // removePictureSim.
+    std::optional<ts2::scene::Actor> addPlanOutfitSim(ts2::scene::Scene& scene, const AppearanceHairs& sim,
+                                                      const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& planned);
+    // The same for a clothing piece's picture: the picture mannequin of `age` and `gender` wearing
+    // `piece` (see ts2::scene::clothingPictureLook), in the piece's picture pose.
+    std::optional<ts2::scene::Actor> addClothingPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
+                                                           const ts2::scenegraph::Link& piece);
+    // The view a clothing piece's picture is drawn with, and the name the game's picture cache files
+    // it under for a Sim of `age` and `gender` (empty when the piece isn't in the catalog).
+    std::optional<ts2::scene::PictureView> clothingPictureView(std::uint32_t age, const ts2::scenegraph::Link& piece);
+    std::string clothingPictureName(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& piece);
     // A copy of the Sim `simId` in its everyday outfit, standing at the origin out of the lot's
     // actors, while it wears another outfit (its pajamas, a towel), as the game's portraits always
-    // show the everyday one. Nullopt when it wears that already or the copy can't be built. Take it
-    // out again with removePictureSim.
-    std::optional<ts2::scene::Actor> addEverydaySim(ts2::scene::Scene& scene, std::int16_t simId);
+    // show the everyday one. Nullopt when it wears that already (unless `fromData`, for an outfit
+    // planned but not worn yet) or the copy can't be built. Take it out again with removePictureSim.
+    std::optional<ts2::scene::Actor> addEverydaySim(ts2::scene::Scene& scene, std::int16_t simId, bool fromData = false);
+    // Whether an outfit asked for the Sim is still being made, so the Sim isn't drawn in it yet.
+    bool redressing(std::int16_t simId) const { return latestOutfit_.contains(simId); }
     // A copy of neighbor `neighbor` in its everyday outfit, built from its character file at `place`
     // out of the lot's actors, for the family picture or a portrait. It needs no Sim on the lot.
     // Nullopt when it can't be built. Take it out again with removePictureSim.
@@ -804,12 +830,19 @@ private:
     // the override's family for each outfit category becomes that category's override. Taking it off
     // empties them all. The Sim then wears its outfit again. An override waits while the catalog loads.
     void wearHairOverrides(ts2::scene::Scene& scene);
+    // Applies the face overrides scripts put on or took off (Generic Sims Call 0x35) to a human's
+    // everyday face, as the game's face editing does. An overlay already as asked is left. One put
+    // on takes the place of the first worn overlay of its bin whose priority is no higher than its
+    // own, else it is worn last. One taken off goes. The face is then drawn anew. An override waits
+    // while the catalog loads.
+    void wearFaceOverrides(ts2::scene::Scene& scene);
     // Applies the skins scripts gave (Generic Sims Call 0x3C), as the game does: the skin goes into
     // the age data, the bare skin outfit is picked anew, the face is built again with the Sim's
     // overlays, and the Sim wears its outfit again. A change waits while the catalog loads.
     void wearSkinChanges(ts2::scene::Scene& scene);
     void buildNewAges(ts2::scene::Scene& scene);
     std::optional<std::set<std::uint32_t>> buildAgeData(const ts2::sim::SimObject& sim, std::uint32_t age);
+    void checkNeighborOutfits(std::int16_t neighbor);
     // The age data of the object of `guid`, each with its parts, in instance order (an outfit object's).
     std::vector<ts2::scene::AgeData> outfitAgeData(std::uint32_t guid);
     std::optional<ts2::sim::World::BuiltOutfit> buildOutfit(const ts2::sim::SimObject& sim,

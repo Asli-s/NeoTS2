@@ -234,6 +234,7 @@ void World::removeOne(SimObject& object) {
         destinations_.forget(object.id);
         typePickers_.forget(object.id);
         changeAppearances_.forget(object.id);
+        planOutfits_.forget(object.id);
         messages_.forget(object.id);
         tvLinks_.forget(object.id);
         objectsChanged();
@@ -642,6 +643,12 @@ auto keyTie(const scenegraph::Link& k) {
 }
 
 } // namespace
+
+const std::vector<scenegraph::Link>& World::familyWardrobe(std::uint32_t family) const {
+    static const std::vector<scenegraph::Link> kNone;
+    const auto it = familyWardrobes_.find(family);
+    return it != familyWardrobes_.end() ? it->second : kNone;
+}
 
 bool World::familyWardrobeHas(std::uint32_t family, const scenegraph::Link& key) const {
     const auto it = familyWardrobes_.find(family);

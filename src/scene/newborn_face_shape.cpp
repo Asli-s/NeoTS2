@@ -13,9 +13,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
-#include <list>
 #include <map>
-#include <mutex>
+#include <memory>
 #include <set>
 #include <utility>
 #include <vector>
@@ -97,32 +96,17 @@ std::vector<FacePart> readFaceParts(Assets& assets) {
     return parts;
 }
 
-// The same, kept per Assets and skin catalog. The entries are never removed, so references stay good.
-const std::vector<FacePart>& faceParts(Assets& assets) {
-    using Catalog = std::vector<std::filesystem::path>;
-    static std::mutex mutex;
-    static std::map<const Assets*, std::list<std::pair<Catalog, std::vector<FacePart>>>> kept;
-    const Catalog& catalog = assets.skinCatalog();
-    const auto find = [&]() -> const std::vector<FacePart>* {
-        const auto it = kept.find(&assets);
-        if (it == kept.end()) {
-            return nullptr;
-        }
-        const auto entry = std::ranges::find_if(it->second, [&](const auto& e) { return e.first == catalog; });
-        return entry != it->second.end() ? &entry->second : nullptr;
-    };
-    {
-        const std::lock_guard lock(mutex);
-        if (const auto* parts = find()) {
-            return *parts;
-        }
+// The same, kept in the Assets for its skin catalog.
+std::shared_ptr<const std::vector<FacePart>> faceParts(Assets& assets) {
+    std::string name = "newborn face parts";
+    for (const auto& package : assets.skinCatalog()) {
+        name += "|" + package.string();
     }
-    auto parts = readFaceParts(assets);
-    const std::lock_guard lock(mutex);
-    if (const auto* found = find()) {
-        return *found;
+    if (auto kept = assets.derived(name)) {
+        return std::static_pointer_cast<const std::vector<FacePart>>(kept);
     }
-    return kept[&assets].emplace_back(catalog, std::move(parts)).second;
+    return std::static_pointer_cast<const std::vector<FacePart>>(
+        assets.keepDerived(name, std::make_shared<const std::vector<FacePart>>(readFaceParts(assets))));
 }
 
 // The base face's geometry node for an age and gender: the face part of skin tone `tone`, else the
@@ -508,7 +492,8 @@ std::vector<float> templateFace(const FaceMesh& mesh, const sg::Mesh& faceTempla
 
 std::optional<faceshape::FaceShape> madeFaceShape(Assets& assets, const std::vector<CatalogPart>& faceTemplates, const std::string& family,
                                                   const std::string& skinTone) {
-    const auto& parts = faceParts(assets);
+    const auto partsKept = faceParts(assets);
+    const auto& parts = *partsKept;
     faceshape::FaceShape shape;
     shape.version = 5;
     try {
@@ -546,7 +531,7 @@ std::optional<faceshape::FaceShape> madeFaceShape(Assets& assets, const std::vec
 
 std::optional<std::vector<std::uint8_t>> baseFaceNode(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, bool far,
                                                       const std::string& skinTone) {
-    return baseNode(assets, faceParts(assets), ageFlag, genderFlag, far, skinTone);
+    return baseNode(assets, *faceParts(assets), ageFlag, genderFlag, far, skinTone);
 }
 
 std::optional<faceshape::FaceShape> newbornFaceShape(Assets& assets, const faceshape::FaceShape& a, const faceshape::FaceShape& b,
@@ -556,7 +541,8 @@ std::optional<faceshape::FaceShape> newbornFaceShape(Assets& assets, const faces
         diag::warnOnce("newborn face shape: no FaceInfo, so no face shape is made");
         return std::nullopt;
     }
-    const auto& parts = faceParts(assets);
+    const auto partsKept = faceParts(assets);
+    const auto& parts = *partsKept;
     faceshape::FaceShape shape;
     shape.version = 5;
     for (const std::uint8_t age : kAgeOrder) {
@@ -767,7 +753,7 @@ std::vector<FaceGrip> faceGrips(Assets& assets, const faceshape::FaceShape& a, c
     }
     const std::uint8_t shapeAge = age == kYoungAdultAge ? kAdultShapeAge : static_cast<std::uint8_t>(age);
     const std::uint8_t gender = genderFlag == 1 ? 1 : 0;
-    const auto base = baseFace(assets, faceParts(assets), kAgeFlags[shapeAge], genderFlag, false, skinTone);
+    const auto base = baseFace(assets, *faceParts(assets), kAgeFlags[shapeAge], genderFlag, false, skinTone);
     const auto mesh = base ? faceMesh(*base) : std::nullopt;
     const auto* fromA = a.find(shapeAge, gender, 0);
     const auto* fromB = b.find(shapeAge, gender, 0);
@@ -786,7 +772,7 @@ std::vector<FaceGrip> faceGrips(Assets& assets, const faceshape::FaceShape& a, c
 std::vector<FaceGrip> madeFaceGrips(Assets& assets, const std::vector<CatalogPart>& faceTemplates, const std::string& family,
                                     const std::string& skinTone, int age, std::uint32_t genderFlag, const std::string& skeletonName) {
     const std::uint8_t shapeAge = age == kYoungAdultAge ? kAdultShapeAge : static_cast<std::uint8_t>(age);
-    const auto base = shapeAge < kAgeFlags.size() ? baseFace(assets, faceParts(assets), kAgeFlags[shapeAge], genderFlag, false, skinTone) : std::nullopt;
+    const auto base = shapeAge < kAgeFlags.size() ? baseFace(assets, *faceParts(assets), kAgeFlags[shapeAge], genderFlag, false, skinTone) : std::nullopt;
     const auto mesh = base ? faceMesh(*base) : std::nullopt;
     if (!mesh) {
         diag::warnOnce("made face grips: a base face is missing, so no grips are made");
@@ -871,7 +857,7 @@ std::optional<NewbornFaceVertices> newbornFaceVertices(Assets& assets, const fac
                                                        std::uint8_t gender, bool far) {
     const auto info = faceInfo(assets);
     const std::uint32_t genderFlag = gender == 0 ? 2 : 1;
-    const auto base = info && age < kAgeFlags.size() ? baseFace(assets, faceParts(assets), kAgeFlags[age], genderFlag, far, skinTone) : std::nullopt;
+    const auto base = info && age < kAgeFlags.size() ? baseFace(assets, *faceParts(assets), kAgeFlags[age], genderFlag, far, skinTone) : std::nullopt;
     const auto mesh = base ? faceMesh(*base) : std::nullopt;
     const std::uint8_t group = far ? kFarGroup : 0;
     const auto* fromA = a.find(age, gender, group);
@@ -894,7 +880,7 @@ std::optional<NewbornFaceVertices> newbornFaceVertices(Assets& assets, const fac
 std::optional<NewbornFaceVertices> madeFaceVertices(Assets& assets, const std::vector<CatalogPart>& faceTemplates, const std::string& family,
                                                     const std::string& skinTone, std::uint8_t age, std::uint8_t gender, bool far) {
     const std::uint32_t genderFlag = gender == 0 ? 2 : 1;
-    const auto base = age < kAgeFlags.size() ? baseFace(assets, faceParts(assets), kAgeFlags[age], genderFlag, far, skinTone) : std::nullopt;
+    const auto base = age < kAgeFlags.size() ? baseFace(assets, *faceParts(assets), kAgeFlags[age], genderFlag, far, skinTone) : std::nullopt;
     const auto mesh = base ? faceMesh(*base) : std::nullopt;
     if (!mesh) {
         return std::nullopt;
@@ -980,7 +966,8 @@ FaceOverlayTexture overlayOf(const std::optional<std::vector<std::uint8_t>>& mat
 } // namespace
 
 std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone) {
-    const auto& parts = faceParts(assets);
+    const auto partsKept = faceParts(assets);
+    const auto& parts = *partsKept;
     const FacePart* pick = nullptr;
     for (const auto& part : parts) {
         if (!(number(part.properties, "age") & ageFlag) || !(number(part.properties, "gender") & genderFlag)) {

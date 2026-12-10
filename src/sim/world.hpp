@@ -446,6 +446,13 @@ struct SimObject {
     // Hair overrides Generic Sims Calls 0x2E and 0x2F gave or took off since the scene last dressed the
     // Sim, oldest first: the hair's family GUID as text, or none to take the override off.
     std::vector<std::optional<std::string>> hairOverrides;
+    // Face overrides Generic Sims Call 0x35 put on or took off since the scene last drew the Sim's
+    // face, oldest first: a face overlay's family GUID as text, and whether it is worn.
+    struct FaceOverride {
+        std::string family;
+        bool on = false;
+    };
+    std::vector<FaceOverride> faceOverrides;
     // Skins Generic Sims Call 0x3C gave the Sim since the scene last dressed it, oldest first, each a
     // GUID as text.
     std::vector<std::string> skinChanges;
@@ -1263,6 +1270,8 @@ public:
     bool hasFamily(std::uint32_t family) const { return hood_ && hood_->familyLots.contains(family); }
     // Each household's wardrobe by family id, as content::readHouseholdWardrobes reads it.
     void setFamilyWardrobes(std::map<std::uint32_t, std::vector<scenegraph::Link>> wardrobes) { familyWardrobes_ = std::move(wardrobes); }
+    // A family's wardrobe in key order, empty when it has none.
+    const std::vector<scenegraph::Link>& familyWardrobe(std::uint32_t family) const;
     // Whether a family's wardrobe owns the outfit or mesh overlay `key`.
     bool familyWardrobeHas(std::uint32_t family, const scenegraph::Link& key) const;
     // Gives a family's wardrobe an outfit or mesh overlay, for family ids 1 to 31999 as in the game.
@@ -1809,6 +1818,19 @@ public:
     void answerChangeAppearance(bool ok) { changeAppearances_.answer(ok); }
     // The asker's answer once given (false too for an asker with none). Nothing while it waits.
     std::optional<bool> takeChangeAppearanceAnswer(std::int16_t asker) { return changeAppearances_.take(asker, false); }
+    // Plan Outfit (Dialog type 0x11, at a dresser) for the Sim that runs it, on the outfit category
+    // temp 0 numbers (6 counts as 0). Asking, the order of requests and the answers work as for
+    // the appearance editor.
+    struct PlanOutfitRequest {
+        std::int16_t asker = 0;    // the Sim whose outfit it plans
+        std::uint32_t category = 1;  // the outfit's category flag, as age data keys its lists
+    };
+    void setAsksPlanOutfit(bool asks) { asksPlanOutfit_ = asks; }
+    bool asksPlanOutfit() const { return asksPlanOutfit_; }
+    void askPlanOutfit(PlanOutfitRequest request) { planOutfits_.ask(request); }
+    const PlanOutfitRequest* planOutfitAsked() const { return planOutfits_.shown(); }
+    void answerPlanOutfit(bool ok) { planOutfits_.answer(ok); }
+    std::optional<bool> takePlanOutfitAnswer(std::int16_t asker) { return planOutfits_.take(asker, false); }
     // The game's message box (Dialog types 0, 1, 2 and 4, the newspaper's job offer among them): a
     // title over a text, and buttons that answer it. Asking and the order of requests work as for the
     // phone book. With asking off the dialog waits a tick and answers its first button.
@@ -2059,6 +2081,12 @@ public:
     using HasOutfit = std::function<std::optional<bool>(const SimObject& object, std::uint32_t category)>;
     void setHasOutfit(HasOutfit f) { hasOutfit_ = std::move(f); }
     const HasOutfit& hasOutfit() const { return hasOutfit_; }
+    // How many outfits family `family`'s wardrobe makes for Sims of `age`, `gender` and outfit
+    // category `category` (flags, all bits for any, see scene::wardrobeOutfitCount). Without it,
+    // scripts that ask stop as unsupported.
+    using WardrobeOutfits = std::function<std::uint32_t(std::uint32_t family, std::uint32_t age, std::uint32_t gender, std::uint32_t category)>;
+    void setWardrobeOutfits(WardrobeOutfits f) { wardrobeOutfits_ = std::move(f); }
+    const WardrobeOutfits& wardrobeOutfits() const { return wardrobeOutfits_; }
     // The colours babies inherit, read when first asked. Without it babies get no genes.
     using GeneticsCatalogSource = std::function<const content::GeneticsCatalog*()>;
     void setGeneticsCatalog(GeneticsCatalogSource f) { geneticsCatalog_ = std::move(f); }
@@ -2125,6 +2153,12 @@ public:
     using OutfitBuild = std::function<std::optional<BuiltOutfit>(const SimObject& sim, const OutfitBuildRequest& request)>;
     void setOutfitBuild(OutfitBuild f) { outfitBuild_ = std::move(f); }
     const OutfitBuild& outfitBuild() const { return outfitBuild_; }
+    // Checks the outfits in the age data of neighbor `neighbor` as Create New Object Instance makes
+    // its Sim, as the game's Sim builder does for humans other than servos (see checkNeighborOutfits).
+    // Set by the app. Without it the outfits stay as they are.
+    using NeighborOutfitCheck = std::function<void(std::int16_t neighbor)>;
+    void setNeighborOutfitCheck(NeighborOutfitCheck f) { neighborOutfitCheck_ = std::move(f); }
+    const NeighborOutfitCheck& neighborOutfitCheck() const { return neighborOutfitCheck_; }
     // The id of the first Sim or object in the way of walking `sim` stepping to (x, y) in tiles on
     // `level`, 0 when the way is free. Set by the simulation. Without it no walk is ever blocked.
     using StepBlocker = std::function<std::int16_t(const SimObject& sim, float x, float y, std::int32_t level)>;
@@ -2368,11 +2402,12 @@ private:
     };
     std::vector<NameRequest> nameRequests_;  // in the order asked
     bool asksPhoneBook_ = false, asksTypePicker_ = false, asksMessages_ = false, declinesGameTips_ = false,
-         asksChangeAppearance_ = false, asksDestination_ = false;
+         asksChangeAppearance_ = false, asksDestination_ = false, asksPlanOutfit_ = false;
     DialogQueue<PhoneBookRequest, std::int16_t> phoneBooks_;     // answers: the neighbor, 0 for Cancel
     DialogQueue<DestinationRequest, std::optional<Destination>> destinations_;  // answers: none for Cancel
     DialogQueue<TypePickerRequest, std::uint32_t> typePickers_;  // answers: the GUID, 0 for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
+    DialogQueue<PlanOutfitRequest, bool> planOutfits_;  // answers: true for OK
     DialogQueue<MessageRequest, std::uint8_t> messages_;         // answers: the button, from 0
     std::optional<std::uint16_t> exitLot_;
     LotTrip lotTrip_;
@@ -2401,6 +2436,7 @@ private:
     HasCharacterFile hasCharacterFile_;
     ArchiveReader archiveReader_;
     HasOutfit hasOutfit_;
+    WardrobeOutfits wardrobeOutfits_;
     GeneticsCatalogSource geneticsCatalog_;
     SimRandom geneticsRandom_{0};
     SimRandom characterRandom_{0};
@@ -2424,6 +2460,7 @@ private:
     CharacterLoad characterLoad_;
     AgeDataBuild ageDataBuild_;
     OutfitBuild outfitBuild_;
+    NeighborOutfitCheck neighborOutfitCheck_;
     StepBlocker stepBlocker_;
     SnapBlocker snapBlocker_;
     std::size_t removedCount_ = 0;

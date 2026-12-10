@@ -19,6 +19,9 @@ struct CatalogPart {
     std::uint32_t age = 0, gender = 0, species = 1, parts = 0, flags = 0, category = 0, fitness = 0;
     std::uint32_t subtype = 0, layer = 0;  // a face overlay's kind (1 eyebrows, 3 eyes...) and drawing order
     std::uint32_t bin = 0;  // a face overlay's place within its kind, such as eyeliner (6) or eye shadow (7)
+    // A face overlay's "priority": a worn overlay of its bin gives way to it only when its own is no
+    // higher. 0 when the part has none.
+    std::uint32_t priority = 0;
     // The product the game files the part under (1 the base game, then each pack's number plus one),
     // which orders Create-A-Sim's lists newest first. 0xFFFF when not known.
     std::uint32_t product = 0xFFFF;

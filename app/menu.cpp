@@ -1137,7 +1137,7 @@ constexpr std::uint32_t kErrorCancel = 1, kErrorReset = 2, kErrorDelete = 3;
 
 void Game::updateObjectErrors() {
     if (!lotLife_ || errorBox_.isOpen() || quitBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-        destination_.isOpen() || changeAppearance_.isOpen() || messageBox_.isOpen()) {
+        destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || messageBox_.isOpen()) {
         return;
     }
     auto& sim = lotLife_->simulation();
@@ -1409,19 +1409,20 @@ public:
             ts2::content::storeThumbnails(file_, drawn_);
         }
     }
-    // The picture filed under instance `low`, the game's or one drawn this time.
-    std::optional<ts2::tga::Pixels> picture(std::uint32_t low) {
+    // The picture filed under instance `low` and high instance `high` (0 for face overlays, a clothing
+    // piece's own instance for its picture), the game's or one drawn this time.
+    std::optional<ts2::tga::Pixels> picture(std::uint32_t low, std::uint32_t high = 0) {
         constexpr std::uint32_t kMaxSide = 256;
         for (const auto& [key, picture] : drawn_) {
-            if (key.instance == low) {
+            if (key.instance == low && key.instanceHigh == high) {
                 return picture;
             }
         }
-        return cache_.pictureAt(0, low, kMaxSide);
+        return cache_.pictureAt(high, low, kMaxSide);
     }
-    void add(std::uint32_t low, const ts2::tga::Pixels& picture) {
+    void add(std::uint32_t low, const ts2::tga::Pixels& picture, std::uint32_t high = 0) {
         constexpr std::uint32_t kOwnGroup = 0xFFFFFFFF;
-        drawn_.push_back({{ts2::content::ObjectThumbnails::kCasType, kOwnGroup, low, 0}, picture});
+        drawn_.push_back({{ts2::content::ObjectThumbnails::kCasType, kOwnGroup, low, high}, picture});
     }
 
 private:
@@ -1507,6 +1508,154 @@ void Game::updateChangeAppearance() {
     }
 }
 
+void Game::updatePlanOutfit() {
+    auto& world = lotLife_->simulation().world();
+    const auto* asked = world.planOutfitAsked();
+    if (asked == nullptr) {
+        closePlanOutfit();
+        return;
+    }
+    // Another Sim's request shown in place of the one open (its Sim was removed) gets its own dialog.
+    if (planOutfit_.isOpen() && planOutfitSim_ != asked->asker) {
+        closePlanOutfit();
+    }
+    if (planOutfit_.isOpen()) {
+        planOutfit_.update(screen_);
+        return;
+    }
+    if (!planOutfit_.open(screen_, uiWidth_, uiHeight_)) {
+        ts2::diag::warnOnce("Plan Outfit: its UI script is missing, the outfit is left as it is");
+        world.answerPlanOutfit(false);
+        return;
+    }
+    planOutfitSim_ = asked->asker;
+    const std::uint32_t category = asked->category;
+    auto sim = std::make_shared<const LotLife::AppearanceHairs>(lotLife_->appearanceHairs(asked->asker));
+    // The pieces the Sim wears in the category: the first of each of its lists there.
+    const auto worn = [&](std::uint32_t part) -> std::optional<ts2::scenegraph::Link> {
+        const auto it = sim->data.lists.find(category << 16 | part);
+        return it != sim->data.lists.end() && !it->second.empty() ? std::optional(it->second.front()) : std::nullopt;
+    };
+    constexpr std::uint32_t kTop = 0x04, kBody = 0x08, kBottom = 0x10;
+    // A picture the game has drawn before is read from its cache, as the game reads it. Only the
+    // others are drawn, and each is added to the cache as the game adds the pictures it draws.
+    auto casPictures = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
+    app::PlanOutfitDialog::Source source;
+    source.pictureOf = [this, sim, casPictures](const ts2::scenegraph::Link& piece, bool) {
+        const std::string name = lotLife_->clothingPictureName(sim->age, sim->gender, piece);
+        if (!name.empty()) {
+            if (auto cached = casPictures->picture(ts2::hash::crc32(name), piece.instance)) {
+                return cached;
+            }
+        }
+        auto picture = drawClothingPicture(sim->age, sim->gender, piece);
+        if (picture && !name.empty()) {
+            casPictures->add(ts2::hash::crc32(name), *picture, piece.instance);
+        }
+        return picture;
+    };
+    source.worn = ts2::scene::wornOutfit(sim->data, category);
+    source.planned = [sim, category](const ts2::scene::OutfitPick& pick) { return ts2::scene::plannedOutfit(sim->data, category, pick); };
+    source.simView = [this, sim](const auto& planned, unsigned width, unsigned height, float turn) {
+        return drawPlanOutfitView(*sim, planned, width, height, turn);
+    };
+    planOutfit_.setRack(screen_, lotLife_->outfitRack(*sim, category), worn(kTop), worn(kBottom), worn(kBody), std::move(source));
+    endCameraDrag();  // the dialog takes the mouse, as the quit box does
+    pausedBeforePlanOutfit_ = lotLife_->paused();
+    lotLife_->setPaused(true);
+}
+
+void Game::answerPlanOutfit(bool ok) {
+    if (lotLife_) {
+        auto& world = lotLife_->simulation().world();
+        const auto* asked = world.planOutfitAsked();
+        bool changed = false;
+        if (ok && asked != nullptr && planOutfit_.isOpen() && planOutfitSim_ == asked->asker) {
+            changed = lotLife_->wearPlannedOutfit(asked->asker, asked->category, planOutfit_.planned());
+            // The game drops the Sim's portrait pictures here, so they are drawn again from its outfits.
+            if (changed) {
+                portraitRedraw_ = asked->asker;
+                portraitFromData_ = true;
+            }
+        }
+        // An OK that changed nothing is a Cancel, as the game answers it.
+        world.answerPlanOutfit(ok && changed);
+    }
+    closePlanOutfit();
+}
+
+void Game::closePlanOutfit() {
+    if (planOutfit_.turning()) {
+        pf::showCursor();
+    }
+    if (lotLife_ && pausedBeforePlanOutfit_) {
+        lotLife_->setPaused(*pausedBeforePlanOutfit_);
+    }
+    pausedBeforePlanOutfit_.reset();
+    planOutfitSim_.reset();
+    dropPlanOutfitSim();
+    planOutfit_.close(screen_);
+}
+
+void Game::dropPlanOutfitSim() {
+    if (lotLife_ && planOutfitShown_) {
+        const ts2::scene::Actor& actor = planOutfitShown_->actor;
+        lotLife_->removePictureSim(lot_, actor);
+        for (const auto& s : actor.skinned) {
+            renderer_.setInstance(lot_, s.instance);
+        }
+        for (const auto& h : actor.held) {
+            renderer_.setInstance(lot_, h.instance);
+        }
+    }
+    planOutfitShown_.reset();
+}
+
+std::optional<ts2::tga::Pixels> Game::drawClothingPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& piece) {
+    if (!lotLife_) {
+        return std::nullopt;
+    }
+    const auto view = lotLife_->clothingPictureView(age, piece);
+    const auto actor = view ? lotLife_->addClothingPictureSim(lot_, age, gender, piece) : std::nullopt;
+    return actor ? drawCasPicture(age, *actor, *view,
+                                  ts2::scene::clothingPicturePose(ts2::scene::pictureAge(age), lotLife_->pieceParts(piece)))
+                 : std::nullopt;
+}
+
+std::optional<ts2::tga::Pixels> Game::drawPlanOutfitView(const LotLife::AppearanceHairs& sim,
+                                                         const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& planned,
+                                                         unsigned width, unsigned height, float turn) {
+    if (!lotLife_) {
+        return std::nullopt;
+    }
+    // Building the Sim takes most of the time, so turning it uses the one built for the outfit.
+    if (!planOutfitShown_ || planOutfitShown_->outfit != planned) {
+        dropPlanOutfitSim();
+        auto built = lotLife_->addPlanOutfitSim(lot_, sim, planned);
+        if (!built) {
+            return std::nullopt;
+        }
+        renderer_.addMaterials(lot_);
+        renderer_.addMeshes(lot_);
+        // Hidden, it is drawn in the view only and never on the lot.
+        const auto hide = [&](std::size_t instance) {
+            lot_.instances[instance].hidden = true;
+            renderer_.setInstance(lot_, instance);
+        };
+        for (const auto& s : built->skinned) {
+            hide(s.instance);
+        }
+        for (const auto& h : built->held) {
+            hide(h.instance);
+        }
+        planOutfitShown_ = PlanOutfitShown{planned, std::move(*built)};
+    }
+    const ts2::scene::Actor& actor = planOutfitShown_->actor;
+    auto view = app::drawOutfitView(lot_, renderer_, lotLife_->animations(), actor, ts2::scene::simViewPose(actor.age), width, height, turn);
+    renderer_.show(lotShown());
+    return view;
+}
+
 std::optional<ts2::tga::Pixels> Game::drawHairPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& hair) {
     if (!lotLife_) {
         return std::nullopt;
@@ -1526,7 +1675,8 @@ std::optional<ts2::tga::Pixels> Game::drawOverlayPicture(std::uint32_t age, std:
     return actor ? drawCasPicture(age, *actor, *view) : std::nullopt;
 }
 
-std::optional<ts2::tga::Pixels> Game::drawCasPicture(std::uint32_t age, const ts2::scene::Actor& actor, const ts2::scene::PictureView& view) {
+std::optional<ts2::tga::Pixels> Game::drawCasPicture(std::uint32_t age, const ts2::scene::Actor& actor, const ts2::scene::PictureView& view,
+                                                     const std::string& pose) {
     const auto send = [&] {
         for (const auto& s : actor.skinned) {
             renderer_.setInstance(lot_, s.instance);
@@ -1539,7 +1689,7 @@ std::optional<ts2::tga::Pixels> Game::drawCasPicture(std::uint32_t age, const ts
     renderer_.addMeshes(lot_);
     send();
     auto picture = app::drawPartPicture(lot_, renderer_, lotLife_->animations(), actor,
-                                        ts2::scene::picturePose(ts2::scene::pictureAge(age)), view);
+                                        pose.empty() ? ts2::scene::picturePose(ts2::scene::pictureAge(age)) : pose, view);
     // The Sim leaves the lot at once, so it is never drawn there.
     lotLife_->removePictureSim(lot_, actor);
     send();
@@ -3500,6 +3650,10 @@ void Game::leaveLot() {
     typePicker_.close(screen_);
     pausedBeforeChangeAppearance_.reset();
     changeAppearance_.close(screen_);
+    pausedBeforePlanOutfit_.reset();
+    planOutfitSim_.reset();
+    planOutfitShown_.reset();
+    planOutfit_.close(screen_);
     pausedBeforeMessage_.reset();
     messageBox_.close(screen_);
     hovered_ = 0;
@@ -3513,6 +3667,7 @@ void Game::leaveLot() {
     renderer_.setTileHighlight({});
     renderer_.setImposterLight(hood_.times.now().imposters);
     portraitRedraw_.reset();
+    portraitFromData_ = false;
     // An upload made again from the scene has the light the neighborhood opened with, not the
     // Day/Night Toggle's.
     renderer_.setObjectLighting(hood_.times.now().objects);
@@ -4210,6 +4365,35 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
         if (const auto clicked = screen_.mouse(ix, iy, down_, static_cast<double>(ts2::platform::ticksNs()) / 1e9)) {
             if (const auto ok = changeAppearance_.clicked(screen_, *clicked)) {
                 answerChangeAppearance(*ok);
+            }
+        }
+        return;
+    }
+    if (planOutfit_.isOpen()) {
+        // The Sim view turns as the appearance editor's does.
+        const bool left = e.type != pf::Event::Type::MouseMotion && e.button == pf::MouseButton::Left;
+        if (planOutfit_.turning()) {
+            if (e.type == pf::Event::Type::MouseMotion) {
+                planOutfit_.turnTo(ix);
+            } else if (left && e.type == pf::Event::Type::MouseUp) {
+                const auto [cx, cy] = planOutfit_.endTurn(screen_);
+                pf::showCursor();
+                if (pf::Window* window = pf::mouseFocus()) {
+                    window->warpMouse(static_cast<float>(cx) * uiScale_, static_cast<float>(cy) * uiScale_);
+                }
+            }
+            return;
+        }
+        const bool overView = planOutfit_.overSimView(screen_, ix, iy);
+        if (overView && left && e.type == pf::Event::Type::MouseDown) {
+            planOutfit_.startTurn(ix);
+            pf::hideCursor();
+            return;
+        }
+        cursors_.show(overView ? app::Cursors::kSimsRotate : app::Cursors::kArrow);
+        if (const auto clicked = screen_.mouse(ix, iy, down_, static_cast<double>(ts2::platform::ticksNs()) / 1e9)) {
+            if (const auto ok = planOutfit_.clicked(screen_, *clicked)) {
+                answerPlanOutfit(*ok);
             }
         }
         return;
@@ -5021,6 +5205,7 @@ void Game::updateLot(std::uint64_t now) {
         updateTypePicker();
         updateDestination();
         updateChangeAppearance();
+        updatePlanOutfit();
         updateMessage();
         updateExitLot();
         updateTravel();
@@ -5052,6 +5237,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksTypePicker(true);
         lotLife_->simulation().world().setAsksDestination(true);
         lotLife_->simulation().world().setAsksChangeAppearance(true);
+        lotLife_->simulation().world().setAsksPlanOutfit(true);
         lotLife_->simulation().world().setAsksMessages(true);
         lotLife_->simulation().setTextTables([this](std::uint32_t group, std::uint16_t instance) { return data_.texts(group, instance); });
         lotLife_->simulation().setPostTransTest([this](const std::string& model) { return modelHasPostTrans(model); });
@@ -5158,17 +5344,18 @@ void Game::drawHousehold(std::uint64_t now) {
 // Appearance, once its new outfit is worn and on the GPU.
 void Game::redrawPortrait(std::uint64_t now) {
     const auto* sim = lotLife_->simulation().world().find(*portraitRedraw_);
-    if (sim != nullptr && sim->outfitChange) {
+    if (sim != nullptr && (sim->outfitChange || lotLife_->redressing(sim->id))) {
         return;
     }
     const std::int16_t id = *portraitRedraw_;
+    const bool fromData = std::exchange(portraitFromData_, false);
     portraitRedraw_.reset();
     // Only a household Sim has a thumbnail to draw again.
     if (std::ranges::find(householdDrawn_, id) == householdDrawn_.end()) {
         return;
     }
     std::mt19937 poseRandom(static_cast<unsigned>(now));
-    if (auto portrait = drawSimPortrait(id, poseRandom)) {
+    if (auto portrait = drawSimPortrait(id, poseRandom, fromData)) {
         lotUi_.setPortrait(id, *portrait);
     }
     renderer_.show(lotShown());
@@ -5176,8 +5363,8 @@ void Game::redrawPortrait(std::uint64_t now) {
 
 // A Sim's portrait, drawn in its everyday outfit whatever it wears now, as the game draws them. A
 // Sim in another outfit is drawn as a copy dressed every day, built and taken out at once.
-std::optional<ts2::tga::Pixels> Game::drawSimPortrait(std::int16_t sim, std::mt19937& random) {
-    const auto actor = lotLife_->addEverydaySim(lot_, sim);
+std::optional<ts2::tga::Pixels> Game::drawSimPortrait(std::int16_t sim, std::mt19937& random, bool fromData) {
+    const auto actor = lotLife_->addEverydaySim(lot_, sim, fromData);
     if (!actor) {
         return app::drawPortrait(lot_, renderer_, lotLife_->animations(), static_cast<std::uint32_t>(sim), random);
     }
@@ -6510,6 +6697,15 @@ bool Game::takePicture() {
                 }
                 continue;
             }
+            if (kind == 0 && planOutfit_.isOpen()) {
+                screen_.mouse(cx, cy, true, nowSeconds);
+                if (const auto clicked = screen_.mouse(cx, cy, false, nowSeconds)) {
+                    if (const auto ok = planOutfit_.clicked(screen_, *clicked)) {
+                        answerPlanOutfit(*ok);
+                    }
+                }
+                continue;
+            }
             if (kind == 2) {
                 screen_.mouse(cx, cy, false, nowSeconds - 1);
                 lotUi_.mouseMoved(cx, cy);
@@ -6568,6 +6764,12 @@ void Game::leftClickPanel(int cx, int cy) {
         if (changeAppearance_.isOpen()) {
             if (const auto ok = changeAppearance_.clicked(screen_, *clicked)) {
                 answerChangeAppearance(*ok);
+            }
+            return;
+        }
+        if (planOutfit_.isOpen()) {
+            if (const auto ok = planOutfit_.clicked(screen_, *clicked)) {
+                answerPlanOutfit(*ok);
             }
             return;
         }

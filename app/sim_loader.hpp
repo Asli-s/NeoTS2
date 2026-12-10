@@ -67,6 +67,8 @@ public:
     void claim(std::int16_t neighbor);
     // The built Sim of `neighbor` from `file`, taken out (one claimed first). None when there is none.
     std::optional<Built> take(std::int16_t neighbor, const std::filesystem::path& file);
+    // Takes back a built Sim that won't be drawn. Its shared parts go with the next Sim taken.
+    void giveBack(Built&& built);
 
 private:
     struct Job {

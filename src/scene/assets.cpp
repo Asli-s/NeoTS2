@@ -129,6 +129,23 @@ Assets::Assets(const fs::path& install) : scripts_(content::loadBuildScripts(con
     readCatalog();
 }
 
+std::shared_ptr<const void> Assets::derived(const std::string& name) const {
+    const std::lock_guard lock(mutex_);
+    const auto it = derived_.find(name);
+    return it != derived_.end() ? it->second : nullptr;
+}
+
+std::shared_ptr<const void> Assets::keepDerived(const std::string& name, std::shared_ptr<const void> value) {
+    const std::lock_guard lock(mutex_);
+    if (const auto it = derived_.find(name); it != derived_.end()) {
+        return it->second;
+    }
+    if (derived_.size() < kMaxDerived) {
+        derived_.emplace(name, value);
+    }
+    return value;
+}
+
 Assets::Character& Assets::character() const {
     // Kept by thread and by Assets. Each CharacterInUse puts back what was in use before it.
     thread_local std::map<const Assets*, Character> byAssets;
@@ -307,6 +324,14 @@ std::optional<std::vector<std::uint8_t>> Assets::byKey(const sg::Link& link) {
         // catalog bundles do.
         if (const auto* own = objects_.find(key)) {
             return objects_.read(*own);
+        }
+        // They file those with high instance 0, so a name, whose key has one, is found by the rest
+        // (the Therapist's face material).
+        if (key.instanceHigh != 0) {
+            key.instanceHigh = 0;
+            if (const auto* own = objects_.find(key)) {
+                return objects_.read(*own);
+            }
         }
         return std::nullopt;
     }

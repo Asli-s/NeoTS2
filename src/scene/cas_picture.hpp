@@ -45,6 +45,12 @@ std::optional<PictureView> hairPictureView(Assets& assets, PictureAge age);
 // ("face_hair_square" for hairs, "face_fullFace_cropH" for a whole face, "face_brow_square" for eyebrows).
 std::optional<PictureView> casPictureView(Assets& assets, PictureAge age, const std::string& shot);
 
+// The shot and pose a clothing piece's picture is drawn with, from the piece's part flags (`parts`):
+// a top alone "clothes_tops_square", a bottom alone "clothes_bottoms_cropH" in the lower body pose,
+// anything else "clothes_fullbody_cropH". Toddlers always stand in their clothing pose.
+std::string clothingPictureShot(std::uint32_t parts);
+std::string clothingPicturePose(PictureAge age, std::uint32_t parts);
+
 // The view for the catalog picture of an object with no picture of its own: lit by the "Thumbnails"
 // light rig's four brightest lights, from a camera turned 160 degrees about z and tilted 30 degrees
 // down that fits the model's box `low` to `high`. Nullopt when the rig can't be read or the box is empty.

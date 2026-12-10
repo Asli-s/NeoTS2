@@ -206,6 +206,42 @@ void hairOverrideIsQueuedForTheScene() {
     CHECK(w.controller->hairOverrides.empty());
 }
 
+// Generic call 0x35 queues a face overlay on the stack object's face (temp 2 = 1) or off it. The text
+// is looked up from the object in temp 4 as call 0x2E looks it up from the stack object. No text or
+// no stack object is false, and a stack object that isn't a Sim is an error.
+void faceOverrideIsQueuedForTheScene() {
+    MemoryCodeSource code;
+    Instruction set = call(0x0001, T, F);
+    set.operands[0] = 0x35;
+    code.add(kObjectGroup, 0x1000, bhav({set}));
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    code.addStrings(kObjectGroup, 0x303A, {"own 0", "own 1"});
+    code.addStrings(ts2::sim::kGlobalGroup, 0x303A, {"", "", "global 2"});
+    SmallWorld w;  // object 2 is a fridge, 5 a Sim
+    Vm vm(code, {}, &w.world);
+    auto& sim = *w.world.find(5);
+    auto& temps = sim.thread.temps;
+    const auto run = [&](std::int16_t source, std::int16_t stack, std::int16_t entry, std::int16_t on) {
+        sim.thread.stackObjectId = stack;
+        temps[0] = 0x303A;
+        temps[1] = entry;
+        temps[2] = on;
+        temps[3] = 0;
+        temps[4] = source;
+        return vm.run(sim, 0x1000).outcome;
+    };
+    CHECK(run(2, 5, 1, 1) == Outcome::True);
+    CHECK(run(2, 5, 0, 0) == Outcome::True);
+    CHECK(run(2, 5, 2, 1) == Outcome::False);  // the fridge has no such entry, and temp 3 is 0
+    CHECK(run(99, 5, 2, 2) == Outcome::True);  // no source object: the global group, and 2 is off
+    CHECK(run(2, 99, 1, 1) == Outcome::False);
+    CHECK(sim.faceOverrides.size() == 3);
+    CHECK(sim.faceOverrides[0].family == "own 1" && sim.faceOverrides[0].on);
+    CHECK(sim.faceOverrides[1].family == "own 0" && !sim.faceOverrides[1].on);
+    CHECK(sim.faceOverrides[2].family == "global 2" && !sim.faceOverrides[2].on);
+    CHECK(run(2, 2, 1, 1) == Outcome::Error);
+}
+
 // Generic call 0x30 maps the neighbor id in temp 0 through the lot's remap table into temp 1, -1
 // when the lot has none or the id isn't in it.
 void remappedNeighborIdComesFromTheRemapTable() {
@@ -260,8 +296,32 @@ void outfitsInformationAsksTheSimsLooks() {
     CHECK(has(3, 0) == 0 && has(3, 7) == 0 && has(3, -4) == 0 && has(3, 13) == 0);
     CHECK(has(999, 2) == 0);
     CHECK((asked == std::vector<std::uint32_t>{8, 1, 1, 1, 0x1000}));
+    // Temp 3 = 0 counts the current family's wardrobe outfits, for the age in temp 1 and the gender in temp 2.
     temps[3] = 0;
-    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Unsupported);
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);  // no such family
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->familyLots[6] = 10;
+    w.world.setNeighborhood(hood);
+    vm.globals[0x09] = 6;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Unsupported);  // without the wardrobes
+    std::vector<std::array<std::uint32_t, 4>> counted;
+    w.world.setWardrobeOutfits([&](std::uint32_t family, std::uint32_t age, std::uint32_t gender, std::uint32_t category) {
+        counted.push_back({family, age, gender, category});
+        return 3u;
+    });
+    const auto count = [&](std::int16_t years, std::int16_t gender, std::int16_t number) {
+        temps[0] = number;
+        temps[1] = years;
+        temps[2] = gender;
+        temps[3] = 0;
+        CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+        return temps[1];
+    };
+    CHECK(count(30, 0, 2) == 3);
+    count(-1, 1, 0);
+    count(16, 7, 0);
+    count(0, 0, 0);
+    CHECK((counted == std::vector<std::array<std::uint32_t, 4>>{{6, 0x08, 2, 8}, {6, 0x40, 1, 1}, {6, 0x04, 0xFFFFFFFF, 1}, {6, 0xFFFFFFFF, 2, 1}}));
 }
 
 // Generic calls 0x0A and 0x0B list and unlist the running object as keeping Build and Buy mode off.
@@ -3600,6 +3660,7 @@ std::vector<Test> vmInteractionTests() {
         {"travel goes to a lot and home", travelGoesToLotAndHome},
         {"copy last name gives the surname", copyLastNameGivesTheSurname},
         {"hair override is queued for the scene", hairOverrideIsQueuedForTheScene},
+        {"face override is queued for the scene", faceOverrideIsQueuedForTheScene},
         {"transaction money float is true", transactionMoneyFloatIsTrue},
         {"Give Cosmetics is false", giveCosmeticsIsFalse},
         {"Pause Along Route asks a walking Sim", pauseAlongRouteAsksAWalkingSim},

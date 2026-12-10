@@ -37,6 +37,13 @@ PortraitCamera portraitCamera(const Transform& place, const std::array<float, 3>
 // The Sim is turned `turn` radians about its up axis (positive turns its face to the view's right).
 PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, unsigned height, float turn = 0);
 
+// Plan Outfit's Sim view camera for a `width` x `height` view of a Sim at the origin (facing +y) whose
+// posed box has its centre at `centre`. As simViewCamera, it fits a box 1 wide and 2 deep, whatever
+// the Sim's size, from 0.9 of the distance that fits it, and looks level at the centre. The Sim starts
+// turned 45 degrees to the view's left, as the dialog's kZAxisRotation (225 degrees) sets it against
+// the appearance editor's 180.
+PortraitCamera outfitViewCamera(const std::array<float, 3>& centre, unsigned width, unsigned height, float turn = 0);
+
 // The pose the Sim view shows a Sim of this age (its look's age flag) in, without "_anim".
 std::string simViewPose(std::uint32_t age);
 
@@ -64,5 +71,10 @@ struct PortraitShot {
 // portrait's lights. False when the actor has no rig, no head joint or nothing skinned.
 [[nodiscard]] bool simViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height,
                                float turn, PortraitShot& out);
+
+// The same for Plan Outfit's Sim view (see outfitViewCamera), aimed at the centre of the posed Sim's
+// box as the family picture's shadow bounds it. False when the actor has no rig or nothing skinned.
+[[nodiscard]] bool outfitViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height,
+                                  float turn, PortraitShot& out);
 
 } // namespace ts2::scene

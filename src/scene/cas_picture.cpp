@@ -134,6 +134,21 @@ std::optional<PictureView> pictureView(const sg::ResourceNode& cameraNode, const
     return v;
 }
 
+namespace {
+constexpr std::uint32_t kTopOnly = 0x04, kBottomOnly = 0x10;
+} // namespace
+
+std::string clothingPictureShot(std::uint32_t parts) {
+    return parts == kTopOnly ? "clothes_tops_square" : parts == kBottomOnly ? "clothes_bottoms_cropH" : "clothes_fullbody_cropH";
+}
+
+std::string clothingPicturePose(PictureAge age, std::uint32_t parts) {
+    if (age == PictureAge::Toddler || parts != kBottomOnly) {
+        return picturePose(age);
+    }
+    return age == PictureAge::Child ? "c-CAS-lowerBody-pose" : "a-CAS-lowerBody-pose";
+}
+
 std::optional<PictureView> hairPictureView(Assets& assets, PictureAge age) {
     return casPictureView(assets, age, "face_hair_square");
 }

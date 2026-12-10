@@ -120,6 +120,9 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     if (call == kClearHairOverrideGenericCall) {
         return clearHairOverride();
     }
+    if (call == kSetFaceOverrideGenericCall) {
+        return setFaceOverride();
+    }
     if (call == kRecalcWantsGenericCall) {
         const std::int16_t mode = thread_.temps[0];
         std::int16_t neighbor = 0, value = 0;
@@ -287,16 +290,36 @@ bool Execution::unlinkCharacter() {
 }
 
 // The outfit category number in temp 0 becomes the category's flag (0 and any number not listed
-// is everyday). Temp 3 = 0 asks about the family's wardrobe and -1 about every character, which
-// are not done yet. A missing object, or one without looks, has none.
+// is everyday). Temp 3 = 0 asks how many outfits the wardrobe of the current family (global 9)
+// makes for the age in temp 1 (1 baby, 2 toddler, 3 to 15 child, 16 to 18 teen, 19 to 50 adult, 51
+// and up elder, -1 young adult, others any) and the gender in temp 2 (1 female, 0 male, others
+// any). Temp 3 = -1 asks about every character, which is not done yet. A missing object, or one
+// without looks, has none.
 bool Execution::outfitsInformation() {
     constexpr std::array<std::uint32_t, 14> kCategoryFlags{1, 0x80, 8, 0x200, 0x20, 0x10, 0x400, 1, 0x100, 2, 4, 0x40, 1, 0x1000};
     const std::int16_t who = thread_.temps[3];
-    if (who == 0 || who == -1) {
-        throw Stop{Outcome::Unsupported, "Get Outfits Information for the family or every character not implemented", std::to_string(who)};
+    if (who == -1) {
+        throw Stop{Outcome::Unsupported, "Get Outfits Information for every character not implemented", std::to_string(who)};
     }
     const auto number = static_cast<std::size_t>(static_cast<std::uint16_t>(thread_.temps[0]));
     const std::uint32_t category = number < kCategoryFlags.size() ? kCategoryFlags[number] : 1;
+    if (who == 0) {
+        constexpr std::size_t kCurrentFamily = 0x09;
+        const auto family = static_cast<std::uint32_t>(static_cast<std::uint16_t>(globals_[kCurrentFamily]));
+        if (!world().hasFamily(family)) {
+            throw Stop{Outcome::Error, "Get Outfits Information: the current family doesn't exist", std::to_string(family)};
+        }
+        const auto& count = world().wardrobeOutfits();
+        if (!count) {
+            throw Stop{Outcome::Unsupported, "Get Outfits Information needs the wardrobes' pieces", ""};
+        }
+        const std::int16_t years = thread_.temps[1];
+        const std::uint32_t age = years == -1 ? 0x40 : years == 1 ? 0x20 : years == 2 ? 0x01 : years >= 3 && years <= 15 ? 0x02
+                                : years >= 16 && years <= 18 ? 0x04 : years >= 19 && years <= 50 ? 0x08 : years >= 51 ? 0x10 : 0xFFFFFFFFu;
+        const std::uint32_t gender = thread_.temps[2] == 1 ? 1u : thread_.temps[2] == 0 ? 2u : 0xFFFFFFFFu;
+        thread_.temps[1] = static_cast<std::int16_t>(count(family, age, gender, category));
+        return true;
+    }
     std::int16_t result = 0;
     if (const SimObject* object = world().findIncludingRemoved(who)) {
         const auto& hasOutfit = world().hasOutfit();
@@ -532,11 +555,13 @@ bool Execution::toggleSpecialOutfit() {
     return true;
 }
 
-// The text Generic Sims Calls 0x2E and 0x3C name a GUID with: entry temp 1 of string table temp 0,
-// looked up in the stack object's own group, then its semi-global group, then (when temp 3 isn't 0
-// or there is no stack object) the global group. Empty when none has it.
-std::string Execution::stackObjectTableText() {
-    const SimObject* source = world().find(stackObject());
+// The text Generic Sims Calls 0x2E and 0x3C name a GUID with, looked up from the stack object (see
+// tableText).
+std::string Execution::stackObjectTableText() { return tableText(world().find(stackObject())); }
+
+// Entry temp 1 of string table temp 0, looked up in `source`'s own group, then its semi-global group,
+// then (when temp 3 isn't 0 or there is no source) the global group. Empty when none has it.
+std::string Execution::tableText(const SimObject* source) {
     const ObjectType* type = source != nullptr ? code_.objectType(source->definition.guid()) : nullptr;
     const auto instance = static_cast<std::uint16_t>(thread_.temps[0]);
     const auto entry = static_cast<std::uint16_t>(thread_.temps[1] + 1);  // the game's text keys count from 1
@@ -567,6 +592,27 @@ bool Execution::setHairOverride() {
         return false;
     }
     queueHairOverride(std::move(guid));
+    return true;
+}
+
+// Generic Sims Call 0x35: the face overlay whose family GUID is the text, looked up from the object
+// in temp 4, goes on the stack object's face for temp 2 = 1, else comes off. No text or no stack
+// object is false, and a stack object that isn't a Sim is error 0x1C. The scene does the rest, and
+// only for a human.
+bool Execution::setFaceOverride() {
+    constexpr std::size_t kMostPending = 16;  // a script toggling in a loop between two frames
+    std::string family = tableText(world().find(thread_.temps[4]));
+    SimObject* target = world().find(stackObject());
+    if (family.empty() || target == nullptr) {
+        return false;
+    }
+    if (!target->isPerson()) {
+        throw Stop{Outcome::Error, "face override on an object that isn't a Sim", std::to_string(target->id)};
+    }
+    if (target->faceOverrides.size() >= kMostPending) {
+        target->faceOverrides.erase(target->faceOverrides.begin());
+    }
+    target->faceOverrides.push_back({std::move(family), thread_.temps[2] == 1});
     return true;
 }
 

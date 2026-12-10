@@ -5858,6 +5858,101 @@ int checkLookRewrite(const char* before, const char* after) {
 
 // Spreads the everyday hair of a Sim the game made (its character file `gameFile`) over the outfits
 // as a made Sim's look does, and compares each outfit's hair with the one the game wrote.
+// Runs the neighbor outfit check on the age data of `before`, a character file the game later saved
+// as `after` once the Sim was made on a lot, and compares the lists. A list the check drew anew
+// passes when the game's piece is one the check could have drawn. Returns 1 when any list differs
+// otherwise.
+int checkNeighborOutfitsAgainst(const char* install, const char* before, const char* after) {
+    constexpr std::uint32_t kLocalGroup = 0xFFFFFFFF, kMaternityGroup = 0x7F2648A6;
+    const auto read = [](const char* path, std::uint32_t& guid) -> std::optional<ts2::scene::AgeData> {
+        ts2::dbpf::Package package{path};
+        std::optional<std::vector<std::uint8_t>> aged, refs;
+        for (const auto& e : package.entries()) {
+            if (e.key.type == 0xAC598EAC && e.key.instance == 1) {
+                aged = package.read(e);
+            } else if (e.key.type == 0xAC506764 && e.key.instance == 1) {
+                refs = package.read(e);
+            } else if (e.key.type == 0x4F424A44) {
+                const auto objd = package.read(e);
+                if (objd.size() >= 64 + 2 * 0x10) {
+                    guid = static_cast<std::uint32_t>(objd[64 + 0x1C] | objd[64 + 0x1D] << 8 | objd[64 + 0x1E] << 16) |
+                           static_cast<std::uint32_t>(objd[64 + 0x1F]) << 24;
+                }
+            }
+        }
+        if (!aged || !refs) {
+            return std::nullopt;
+        }
+        return ts2::scene::readAgeData(ts2::propset::parse(*aged), ts2::reflist::parse(*refs));
+    };
+    std::uint32_t guid = 0, unused = 0;
+    const auto mine = read(before, guid);
+    const auto game = read(after, unused);
+    if (!mine || !game) {
+        std::fprintf(stderr, "no age data in a file\n");
+        return 1;
+    }
+    ts2::scene::Assets assets(install);
+    const auto catalog = ts2::scene::readOutfitCatalog(assets.skinCatalog(), assets.skinCatalogProducts());
+    std::vector<ts2::scene::AgeData> maternityOutfits;
+    assets.useCharacterGroup(kMaternityGroup);
+    for (std::uint32_t instance = 1; instance < 0x20; ++instance) {
+        const auto aged = assets.byKey({0xAC598EAC, kLocalGroup, instance, 0});
+        const auto refs = assets.byKey({ts2::reflist::kType, kLocalGroup, instance, 0});
+        if (aged) {
+            maternityOutfits.push_back(ts2::scene::readAgeData(ts2::propset::parse(*aged), refs ? ts2::reflist::parse(*refs)
+                                                                                                 : std::vector<ts2::scenegraph::Link>{}));
+        }
+    }
+    ts2::scene::AgeData checked = *mine;
+    const auto number = [&](const char* name) { return ts2::propset::number(checked.properties, name); };
+    const auto* maternity = ts2::scene::pickOutfit(maternityOutfits, number("age"), number("gender"), guid);
+    ts2::scene::OutfitRandom random(1);
+    ts2::scene::checkNeighborOutfits(checked, catalog, random, maternity);
+    std::set<std::uint32_t> keys;
+    for (const ts2::scene::AgeData* d : {static_cast<const ts2::scene::AgeData*>(&checked), &*game}) {
+        for (const auto& [key, parts] : d->lists) {
+            keys.insert(key);
+        }
+    }
+    const auto listOf = [](const ts2::scene::AgeData& d, std::uint32_t key) {
+        const auto it = d.lists.find(key);
+        return it != d.lists.end() ? it->second : std::vector<ts2::scenegraph::Link>{};
+    };
+    const auto show = [](const std::vector<ts2::scenegraph::Link>& parts) {
+        std::string out;
+        for (const auto& p : parts) {
+            out += std::format(" {:08X}", p.instance);
+        }
+        return out.empty() ? std::string(" none") : out;
+    };
+    int differ = 0;
+    for (const std::uint32_t key : keys) {
+        const auto ours = listOf(checked, key), theirs = listOf(*game, key);
+        if (ours == theirs) {
+            continue;
+        }
+        bool drawable = false;
+        if (ours != listOf(*mine, key) && theirs.size() == 1) {
+            // Both drew: the game's piece must be among the check's candidates.
+            ts2::scene::PartQuery q;
+            q.age = number("age");
+            q.gender = number("gender");
+            q.species = number("species") == 0 ? 1 : number("species");
+            q.part = key & 0xFFFF;
+            q.category = key >> 16;
+            for (const auto* p : ts2::scene::findParts(catalog, q)) {
+                drawable = drawable || ((p->flags & 9) == 0 && p->key == theirs.front());
+            }
+        }
+        std::printf("  list 0x%08X: ours%s, game%s%s\n", key, show(ours).c_str(), show(theirs).c_str(),
+                    drawable ? "  (drawn, the game's could be drawn)" : "  <- differs");
+        differ += !drawable;
+    }
+    std::printf("%d list(s) differ\n", differ);
+    return differ == 0 ? 0 : 1;
+}
+
 int checkHairSpread(const char* install, const char* gameFile) {
     constexpr std::uint32_t kKeptCategories = 0xC80, kEverydayHair = 0x10001;
     ts2::dbpf::Package game{gameFile};
@@ -6404,6 +6499,10 @@ int main(int argc, char** argv) {
         if (mode == "--check-look-rewrite" && argc >= 5) {
             // simrun <install> --check-look-rewrite <character file before a save> <the game's file after it>
             return checkLookRewrite(argv[3], argv[4]);
+        }
+        if (mode == "--check-neighbor-outfits" && argc >= 5) {
+            // simrun <install> --check-neighbor-outfits <character file before its Sim was made on a lot> <the game's file after>
+            return checkNeighborOutfitsAgainst(argv[1], argv[3], argv[4]);
         }
         if (mode == "--check-hair-spread" && argc >= 4) {
             // simrun <install> --check-hair-spread <character file of a Sim the game made>

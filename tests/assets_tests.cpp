@@ -224,6 +224,26 @@ void aModelIsFoundAtItsKey() {
     std::filesystem::remove_all(root);
 }
 
+// An NPC kept in the object packages, such as the Therapist, has its face material filed under its
+// object's group with high instance 0. Its face shape names the material, and the name finds it.
+void aNameFindsAnObjectGroupResourceWithoutHighInstance() {
+    constexpr std::uint32_t kGroup = 0x7F32FC43;
+    auto key = testres::keyOf(testres::kTxmt, "face_txmt");
+    key.group = kGroup;
+    key.instanceHigh = 0;
+    const auto root = testres::gameFolder("neots2-object-group-name-test", {});
+    testres::writeFile(root / "base" / "TSData" / "Res" / "Objects" / "objects.package",
+                       testres::package({{key, testres::material("face_txmt", "SimSkin", {})}}));
+    {
+        ts2::scene::Assets assets(root);
+        CHECK(!assets.byName(testres::kTxmt, "face_txmt").has_value());
+        assets.useCharacterGroup(kGroup);
+        CHECK(assets.byName(testres::kTxmt, "face_txmt").has_value());
+        CHECK(!assets.byName(testres::kTxmt, "other_txmt").has_value());
+    }
+    std::filesystem::remove_all(root);
+}
+
 // A part set may name a group its shape leaves out, and that group is drawn. A group nothing names is not.
 void aPartSetDrawsAGroupItsShapeLeavesOut() {
     auto resources = testres::squareModel("strands");
@@ -1047,6 +1067,127 @@ void outfitsArePickedAndPutOn() {
     CHECK(sim.lists.at(0x80008).front().instance == 12);
 }
 
+// A townie made onto a lot gets the outfits the game's check gives it: a coat drawn among those it
+// may wear, the everyday hair and face in it, categories 2 and 4 emptied and the bare skin outfit
+// picked, while outfits that fit stay as they are. An unknown hair colour turns grey for an elder.
+void neighborOutfitsAreChecked() {
+    using namespace ts2::scene;
+    const std::string brown = "00000002-0000-0000-0000-000000000000";
+    const auto piece = [&](std::uint32_t instance, std::uint32_t parts, std::uint32_t category, std::uint32_t gender, std::uint32_t flags) {
+        CatalogPart p;
+        p.key = {0xEBCF3E27, 0x2C17B74A, instance, 0};
+        p.age = 0x08;
+        p.gender = gender;
+        p.parts = parts;
+        p.category = category;
+        p.flags = flags;
+        p.skinTone = catalogGuid("");
+        p.hairTone = catalogGuid("");
+        return p;
+    };
+    OutfitCatalog catalog;
+    catalog.parts = {piece(1, 0x01, 0x01, 1, 0),     piece(2, 0x04, 0x01, 1, 0),   piece(3, 0x10, 0x01, 1, 0),
+                     piece(4, 0x08, 0x1000, 1, 0x01), piece(5, 0x08, 0x1000, 2, 0), piece(6, 0x08, 0x1000, 1, 0x04),
+                     piece(7, 0x02, 0x80, 1, 0),     piece(8, 0x08, 0x08, 1, 0)};
+    CatalogPart tone;
+    tone.family = catalogGuid(brown);
+    catalog.hairTones = {tone};
+    AgeData sim;
+    sim.properties = {{"age", "8"}, {"gender", "1"}, {"species", "1"}, {"haircolor", brown}, {"skincolor", brown}};
+    const auto key = [](std::uint32_t instance) { return ts2::scenegraph::Link{0xEBCF3E27, 0x2C17B74A, instance, 0}; };
+    const ts2::scenegraph::Link face{0xEBCF3E27, 0x2C17B74A, 0x99, 0};
+    sim.lists[0x01 << 16 | 0x01] = {key(1)};
+    sim.lists[0x01 << 16 | 0x02] = {face};
+    sim.lists[0x01 << 16 | 0x04] = {key(2)};
+    sim.lists[0x01 << 16 | 0x10] = {key(3)};
+    sim.lists[0x02 << 16 | 0x01] = {key(1)};
+    sim.lists[0x08 << 16 | 0x01] = {key(1)};
+    sim.lists[0x08 << 16 | 0x02] = {face};
+    sim.lists[0x08 << 16 | 0x08] = {key(8)};
+    OutfitRandom random(1);
+    checkNeighborOutfits(sim, catalog, random, nullptr);
+    const auto list = [&](std::uint32_t category, std::uint32_t part) {
+        const auto it = sim.lists.find(category << 16 | part);
+        return it != sim.lists.end() ? it->second : std::vector<ts2::scenegraph::Link>{};
+    };
+    CHECK((list(0x1000, 0x08) == std::vector{key(6)}));
+    CHECK((list(0x1000, 0x01) == std::vector{key(1)}) && (list(0x1000, 0x02) == std::vector{face}));
+    CHECK((list(0x01, 0x04) == std::vector{key(2)}) && (list(0x08, 0x08) == std::vector{key(8)}));
+    CHECK(list(0x02, 0x01).empty());
+    CHECK((list(0x80, 0x02) == std::vector{key(7)}));
+
+    AgeData elder;
+    elder.properties = {{"age", "16"}, {"gender", "1"}, {"species", "1"}, {"haircolor", "00000009-0000-0000-0000-000000000000"}};
+    checkNeighborOutfits(elder, catalog, random, nullptr);
+    CHECK(elder.properties["haircolor"] == "00000005-0000-0000-0000-000000000000");
+}
+
+// Plan Outfit's rack holds the household wardrobe's pieces that fit the Sim and the category, by
+// tab in wardrobe order. OK gives the Sim a body, or a top and bottom, in that category, and is
+// treated as Cancel when nothing changed.
+void outfitsArePlanned() {
+    using namespace ts2::scene;
+    const auto key = [](std::uint32_t instance) { return sg::Link{0xEBCF3E27, 0x2C17B74A, instance, 0}; };
+    OutfitCatalog catalog;
+    const auto piece = [&](std::uint32_t instance, std::uint32_t parts, std::uint32_t age, std::uint32_t category, const char* skin = "") {
+        CatalogPart p;
+        p.key = key(instance);
+        p.age = age;
+        p.gender = 2;
+        p.parts = parts;
+        p.category = category;
+        p.skinTone = catalogGuid(skin);
+        catalog.parts.push_back(p);
+    };
+    const char* kSkin = "00000002-0000-0000-0000-000000000000";
+    piece(1, 0x04, 0x08, 0x08);  // a formal top
+    piece(2, 0x10, 0x48, 0x09);  // a bottom for everyday and formal
+    piece(3, 0x08, 0x08, 0x01);  // an everyday body
+    piece(4, 0x08, 0x08, 0);     // a body of any category
+    piece(5, 0x08, 0x04, 0x08);  // a teen's body
+    piece(6, 0x0C, 0x08, 0x08);  // a top with a body goes with the tops
+    piece(7, 0x08, 0x08, 0x08, "00000003-0000-0000-0000-000000000000");  // another skin's
+    piece(8, 0x08, 0x08, 0x08, kSkin);
+    const auto ids = [](const std::vector<sg::Link>& keys) {
+        std::vector<std::uint32_t> out;
+        for (const auto& k : keys) {
+            out.push_back(k.instance);
+        }
+        return out;
+    };
+    using Ids = std::vector<std::uint32_t>;
+    std::vector<sg::Link> wardrobe;
+    for (std::uint32_t i = 1; i <= 9; ++i) {
+        wardrobe.push_back(key(i));  // 9 isn't in the catalog
+    }
+    AgeData sim;
+    sim.properties = {{"age", "8"}, {"gender", "2"}, {"species", "1"}, {"skincolor", kSkin}};
+    const auto rack = outfitRack(catalog, wardrobe, sim, 0x08);
+    CHECK(ids(rack.tops) == Ids({1, 6}));
+    CHECK(ids(rack.bottoms) == Ids({2}));
+    CHECK(ids(rack.bodies) == Ids({4, 8}));
+    // Formal for adult males: tops 1 and 6 times bottom 2, plus bodies 4, 7 and 8 (tones aren't looked at).
+    CHECK(wardrobeOutfitCount(catalog, wardrobe, 0x08, 0x02, 0x08) == 5);
+    CHECK(wardrobeOutfitCount(catalog, wardrobe, 0x08, 0x01, 0x08) == 0);  // nothing for females
+    CHECK(wardrobeOutfitCount(catalog, wardrobe, 0xFFFFFFFF, 0xFFFFFFFF, 0x08) == 6);  // the teen's body too
+    sim.lists[0x80001] = {key(20)};  // hair
+    sim.lists[0x80002] = {key(21)};  // face
+    sim.lists[0x80008] = {key(4)};
+    sim.lists[0x10008] = {key(3)};
+    // The outfit it wears changes nothing, though its body isn't in the wardrobe.
+    sim.lists[0x80008] = {key(30)};
+    CHECK(wornOutfit(sim, 0x08).size() == 3 && ids(wornOutfit(sim, 0x08).at(0x08)) == Ids({30}));
+    CHECK(!wearPlannedOutfit(sim, 0x08, wornOutfit(sim, 0x08)) && ids(sim.lists.at(0x80008)) == Ids({30}));
+    sim.lists[0x80008] = {key(4)};
+    const auto planned = plannedOutfit(sim, 0x08, {key(1), key(2), std::nullopt});
+    CHECK(planned.size() == 4 && ids(planned.at(0x04)) == Ids({1}) && ids(planned.at(0x10)) == Ids({2}));
+    CHECK(ids(planned.at(0x01)) == Ids({20}) && !planned.contains(0x08));
+    CHECK(!wearPlannedOutfit(sim, 0x08, plannedOutfit(sim, 0x08, {std::nullopt, std::nullopt, key(4)})));
+    CHECK(wearPlannedOutfit(sim, 0x08, planned));
+    CHECK(!sim.lists.contains(0x80008) && ids(sim.lists.at(0x80004)) == Ids({1}));
+    CHECK(ids(sim.lists.at(0x80001)) == Ids({20}) && ids(sim.lists.at(0x10008)) == Ids({3}));
+}
+
 // A face template's vertices take the place of the base face's at their texture coordinates, while
 // the hair and neck stay where the base has them.
 void faceTemplatesMoveTheFace() {
@@ -1804,6 +1945,7 @@ std::vector<Test> assetTests() {
         {"a wall mask stays its own texture", aWallMaskStaysItsOwnTexture},
         {"terrain keeps its detail texture", terrainKeepsItsDetailTexture},
         {"a model is found at its key", aModelIsFoundAtItsKey},
+        {"a name finds an object group resource without high instance", aNameFindsAnObjectGroupResourceWithoutHighInstance},
         {"neighborhood building materials show by day or night", neighborhoodBuildingMaterialsShowByDayOrNight},
         {"a part set draws a group its shape leaves out", aPartSetDrawsAGroupItsShapeLeavesOut},
         {"a null group is built with a script material", aNullGroupIsBuiltWithAScriptMaterial},
@@ -1826,6 +1968,8 @@ std::vector<Test> assetTests() {
         {"made Sims wear their uniform", madeSimsWearTheirUniform},
         {"made Sims take their outfit's hair", madeSimsTakeTheirOutfitsHair},
         {"outfits are picked and put on", outfitsArePickedAndPutOn},
+        {"outfits are planned", outfitsArePlanned},
+        {"neighbor outfits are checked", neighborOutfitsAreChecked},
         {"face templates move the face", faceTemplatesMoveTheFace},
         {"models are built from their resources", modelsAreBuiltFromTheirResources},
         {"models keep their morphs", modelsKeepTheirMorphs},

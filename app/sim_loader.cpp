@@ -100,6 +100,11 @@ std::optional<SimLoader::Built> SimLoader::take(std::int16_t neighbor, const std
     return built;
 }
 
+void SimLoader::giveBack(Built&& built) {
+    std::lock_guard lock(mutex_);
+    keepShared(std::move(built));
+}
+
 void SimLoader::keepShared(Built&& dropped) {
     std::ranges::move(dropped.meshes, std::back_inserter(shared_.meshes));
     std::ranges::move(dropped.materials, std::back_inserter(shared_.materials));

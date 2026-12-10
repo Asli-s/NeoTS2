@@ -1596,7 +1596,9 @@ int skinEntry(const std::string& joint, const Transform& inverseBind, const Tran
 // each (three weights stored, the fourth what is left), as entries of the mesh's skin (`skin`,
 // added to as needed, `placement` is where the group's shape sits). Weights of joints the model
 // doesn't name are dropped and the rest scaled up to one. A vertex left without any follows no
-// joint. Returns false (and adds nothing) when the group has no skinning data.
+// joint. Returns false (and adds nothing) when the group has no skinning data. A link that reaches
+// its positions through aliases is skinned only when its blend data holds one entry per vertex, as
+// the faces of NPCs kept in the object packages do (the Therapist's).
 bool skinData(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group& group, const std::map<int, std::string>& joints,
               const std::map<std::string, Transform>& rests, const Transform& placement, std::vector<SkinJoint>& skin,
               Primitive& p) {
@@ -1604,7 +1606,7 @@ bool skinData(const sg::Mesh& mesh, const sg::ElementLink& link, const sg::Group
     const sg::Element* indices = mesh.find(link, sg::kBlendIndices);
     const sg::Element* weightElement = mesh.find(link, sg::kBlendWeights);
     if (indices == nullptr || weightElement == nullptr || group.bones.empty() || indices->data.size() < vertices * 4 ||
-        !link.aliases[0].empty()) {
+        (!link.aliases[0].empty() && indices->data.size() != vertices * 4)) {
         return false;
     }
     const std::vector<float> weights = sg::floats(*weightElement);

@@ -839,16 +839,34 @@ bool drawnMeshOverlay(const CatalogPart& overlay, std::uint32_t category, std::v
     return wornInOutfit(overlay, category);
 }
 
-// A fitted mesh overlay as a part of the Sim's look, its mesh's positions replaced by `positions`.
+// The positions of mesh overlay `key` fitted to `face` (see fitToFace), kept in the Assets under
+// `fitName`, which must differ for every overlay, face, age, gender and skin tone. The appearance
+// editor draws its Sim view again on every turn, and the fit is slow. Null, with `problem` set,
+// when it can't be fitted.
+std::shared_ptr<const std::vector<float>> keptFit(Assets& assets, const sg::Link& key, std::uint32_t age, std::uint32_t gender,
+                                                  const std::string& skinTone, std::span<const float> face, const std::string& fitName,
+                                                  std::string& problem) {
+    const std::string name = "fitted mesh overlay " + fitName;
+    if (auto kept = assets.derived(name)) {
+        return std::static_pointer_cast<const std::vector<float>>(kept);
+    }
+    auto fitted = fitToFace(assets, key, age, gender, skinTone, face, problem);
+    if (!fitted) {
+        return nullptr;
+    }
+    return std::static_pointer_cast<const std::vector<float>>(
+        assets.keepDerived(name, std::make_shared<const std::vector<float>>(std::move(fitted->positions))));
+}
+
+// A fitted mesh overlay as a part of the Sim's look, its mesh's positions replaced by `shared`.
 // `editKey` names the fit for the mesh cache, so it must differ for every overlay and face.
-std::optional<SimPart> fittedOverlayPart(Assets& assets, const sg::Link& key, std::vector<float> positions, const std::string& editKey,
-                                         std::vector<std::string>& problems) {
+std::optional<SimPart> fittedOverlayPart(Assets& assets, const sg::Link& key, std::shared_ptr<const std::vector<float>> shared,
+                                         const std::string& editKey, std::vector<std::string>& problems) {
     constexpr std::uint32_t kAccessoryPart = 0x20;
     auto part = readPart(assets, key, kAccessoryPart, problems);
     if (!part) {
         return std::nullopt;
     }
-    auto shared = std::make_shared<const std::vector<float>>(std::move(positions));
     // The fitted positions replace every vertex list's, in the mesh's order, when they fit exactly.
     part->meshEdit = std::make_shared<const MeshEdit>(MeshEdit{editKey, [shared](sg::Mesh& m) {
         const auto lists = [](sg::Element& e) { return e.identity == sg::kPositions && e.stream == 0 && e.count > 0; };
@@ -893,14 +911,14 @@ std::optional<SimPart> fittedMeshOverlay(Assets& assets, const OutfitCatalog& ca
     const auto face = madeFaceVertices(assets, catalog.faceTemplates, made.faceFamily, look.skinTone, faceShapeAge(look.age),
                                        look.gender == 1 ? 1 : 0, false);
     std::string problem = "a mesh overlay can't be fitted to the face";
-    auto fitted = face ? fitToFace(assets, key, look.age, look.gender, look.skinTone, face->positions, problem) : std::nullopt;
+    const std::string editKey = "fittedoverlay_" + std::to_string(key.group) + "_" + std::to_string(key.instance) + "_" + made.faceFamily + "_" +
+                                look.skinTone + "_" + std::to_string(look.age) + "_" + std::to_string(look.gender);
+    auto fitted = face ? keptFit(assets, key, look.age, look.gender, look.skinTone, face->positions, editKey, problem) : nullptr;
     if (!fitted) {
         look.problems.push_back(problem);
         return std::nullopt;
     }
-    const std::string editKey = "fittedoverlay_" + std::to_string(key.group) + "_" + std::to_string(key.instance) + "_" + made.faceFamily + "_" +
-                                look.skinTone + "_" + std::to_string(look.age) + "_" + std::to_string(look.gender);
-    return fittedOverlayPart(assets, key, std::move(fitted->positions), editKey, look.problems);
+    return fittedOverlayPart(assets, key, std::move(fitted), editKey, look.problems);
 }
 
 } // namespace
@@ -957,13 +975,16 @@ SimLook madeSimLook(Assets& assets, const OutfitCatalog& catalog, const MadeLook
     return look;
 }
 
-SimLook facePictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender) {
+namespace {
+
+// The bare picture Sim of `age` and `gender` in skin tone `tone`.
+SimLook pictureSim(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& tone) {
     constexpr std::uint32_t kEverydayCategory = 1, kHuman = 1, kDefaultFitness = 0;
     SimLook look;
     look.category = kEverydayCategory;
     look.age = age;
     look.gender = gender;
-    look.skinTone = catalogGuid("00000002-0000-0000-0000-000000000000");  // Medium
+    look.skinTone = catalogGuid(tone);
     look.skeleton = skeletonName(assets, {}, {}, age, kHumanSpecies, look.problems);
     // A teen is the adult skeleton made smaller, as every teen's age data says.
     constexpr float kTeenStretch = 0.94f;
@@ -990,6 +1011,30 @@ SimLook facePictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint3
             skinOf(look, kind) = part->overrides[0].material;
         }
         look.parts.push_back(std::move(*part));
+    }
+    return look;
+}
+
+} // namespace
+
+SimLook facePictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender) {
+    return pictureSim(assets, catalog, age, gender, "00000002-0000-0000-0000-000000000000");  // Medium
+}
+
+SimLook clothingPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const sg::Link& piece) {
+    constexpr const char* kMannequinTone = "6eea47c7-8a35-4be7-9242-dcd082f53b55";
+    SimLook look = pictureSim(assets, catalog, age, gender, kMannequinTone);
+    const CatalogPart* part = findPart(catalog, piece);
+    if (part == nullptr) {
+        look.problems.push_back("the clothing piece isn't in the catalog");
+        return look;
+    }
+    const std::uint32_t kind = (part->parts & kTopPart) ? kTopPart : (part->parts & kBottomPart) ? kBottomPart : kBodyPart;
+    // A top or bottom replaces the mannequin's own and its body, a body all three.
+    const std::uint32_t covers = kind == kBodyPart ? (kTopPart | kBottomPart | kBodyPart) : (kind | kBodyPart);
+    std::erase_if(look.parts, [&](const SimPart& p) { return (p.part & covers) != 0; });
+    if (auto worn = readPart(assets, piece, kind, look.problems)) {
+        look.parts.push_back(std::move(*worn));
     }
     return look;
 }
@@ -1377,12 +1422,14 @@ void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& loo
             continue;
         }
         std::string problem = "a mesh overlay can't be fitted to the face";
-        auto fitted = face.empty() ? std::nullopt : fitToFace(assets, overlay->key, look.age, look.gender, look.skinTone, face, problem);
+        const std::string editKey = faceFitKey(overlay->key, face);
+        const std::string fitName = editKey + "_" + look.skinTone + "_" + std::to_string(look.age) + "_" + std::to_string(look.gender);
+        auto fitted = face.empty() ? nullptr : keptFit(assets, overlay->key, look.age, look.gender, look.skinTone, face, fitName, problem);
         if (!fitted) {
             look.problems.push_back(problem);
             continue;
         }
-        if (auto part = fittedOverlayPart(assets, overlay->key, std::move(fitted->positions), faceFitKey(overlay->key, face), look.problems)) {
+        if (auto part = fittedOverlayPart(assets, overlay->key, std::move(fitted), editKey, look.problems)) {
             look.parts.push_back(std::move(*part));
         }
     }
@@ -1406,6 +1453,23 @@ std::string overlayPictureName(const OutfitCatalog& catalog, std::uint32_t age, 
         return g.size() != 32 ? g : g.substr(0, 8) + "-" + g.substr(8, 4) + "-" + g.substr(12, 4) + "-" + g.substr(16, 4) + "-" + g.substr(20);
     };
     return std::string(ageWord) + genderWord + "_" + dashed(part->family) + "_" + dashed(part->hairTone);
+}
+
+std::string clothingPictureName(std::uint32_t age, std::uint32_t gender, const CatalogPart& piece) {
+    const char* ageWord = age == kToddlerAge ? "toddler" : age == kChildAge ? "child" : age == kTeenAge ? "teen" : age == kAdultAge ? "adult"
+                        : age == kElderAge ? "elder" : age == kYoungAdultAge ? "youngadult" : nullptr;
+    const char* genderWord = gender == 1 ? "female" : gender == 2 ? "male" : nullptr;
+    if (ageWord == nullptr || genderWord == nullptr) {
+        return {};
+    }
+    const auto signedText = [](std::uint32_t v) { return std::to_string(static_cast<std::int32_t>(v)); };
+    std::string name = std::string(ageWord) + genderWord + "_" + signedText(piece.key.group) + "-" + signedText(piece.key.type) + "-" +
+                       signedText(piece.key.instance);
+    const std::string tone = catalogGuid(piece.hairTone);
+    if (tone.size() == 32 && std::any_of(tone.begin(), tone.end(), [](char c) { return c != '0'; })) {
+        name += "_" + tone.substr(0, 8) + "-" + tone.substr(8, 4) + "-" + tone.substr(12, 4) + "-" + tone.substr(16, 4) + "-" + tone.substr(20);
+    }
+    return name;
 }
 
 std::string faceWithOverlays(SceneBuilder& builder, const SimLook& look, const std::string& material) {

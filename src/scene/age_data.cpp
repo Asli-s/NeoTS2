@@ -239,7 +239,6 @@ protected:
     // the version of it the game's Sim builder picks for it (outfitHair, any colour the game doesn't
     // ship counting as the Sim's). An outfit no version fits loses its hair list.
     void spreadHair(AgeData& d, HairFamilies* families) {
-        constexpr std::uint32_t kKeptCategories = 0xC80;
         std::uint32_t active = propset::number(d.properties, "activecat");
         if (active == 0) {
             active = 1;
@@ -248,7 +247,12 @@ protected:
         if (from == d.lists.end() || from->second.empty()) {
             return;
         }
-        const scenegraph::Link hair = from->second.front();
+        spreadHair(d, from->second.front(), families);
+    }
+
+    // Spreads `hair` as above.
+    void spreadHair(AgeData& d, scenegraph::Link hair, HairFamilies* families) {
+        constexpr std::uint32_t kKeptCategories = 0xC80;
         // Hairs are matched for the age the look is drawn for, an adult's for a young adult.
         AgeData sim;
         sim.properties = d.properties;
@@ -996,6 +1000,126 @@ public:
     void put(AgeData& data) { defaultOutfits(data); }
 };
 
+// The outfit check before a neighbor's Sim is made (see checkNeighborOutfits).
+class NeighborOutfitCheck : CatalogDraws {
+public:
+    NeighborOutfitCheck(const OutfitCatalog& catalog, OutfitRandom& random, std::uint32_t age, HairFamilies* families)
+        : CatalogDraws(catalog, random, age), families_(families) {}
+
+    void run(AgeData& d, const AgeData* maternity) {
+        constexpr std::uint32_t kEveryday = 0x01, kMaternity = 0x100, kUnchecked = 0xC80;
+        constexpr std::uint32_t kEmptied = 0x02 | 0x04;
+        knownHairColour(d);
+        bool changed = false;
+        for (int i = 0; i < kCategories; ++i) {
+            const std::uint32_t c = 1u << i;
+            if (c & kUnchecked) {
+                continue;
+            }
+            if (c & kEmptied) {
+                std::erase_if(d.lists, [c](const auto& list) { return list.first >> 16 == c; });
+                continue;
+            }
+            if (c == kEveryday) {
+                if (refit(d, kHair, c)) {
+                    spreadHair(d, d.lists[listKey(c, kHair)].front(), families_);
+                    changed = true;
+                }
+            } else if (!has(d, c, kHair)) {
+                copy(d, c, kHair);
+                changed = true;
+            }
+            // A face copied in doesn't count as a change.
+            if (c != kEveryday && !has(d, c, kFace)) {
+                copy(d, c, kFace);
+            }
+            if (has(d, c, kTop) && has(d, c, kBottom)) {
+                const bool top = refit(d, kTop, c);
+                const bool bottom = refit(d, kBottom, c);
+                changed = changed || top || bottom;
+            } else if (refit(d, kBody, c)) {
+                changed = true;
+            }
+            if (c == kMaternity && maternity != nullptr) {
+                const auto body = maternity->lists.find(listKey(c, kBody));
+                if (body != maternity->lists.end()) {
+                    d.lists[listKey(c, kBody)] = body->second;
+                } else {
+                    d.lists.erase(listKey(c, kBody));
+                }
+                changed = true;
+            }
+        }
+        if (changed) {
+            defaultOutfits(d);
+        }
+    }
+
+private:
+    static bool has(const AgeData& d, std::uint32_t category, std::uint32_t part) {
+        const auto list = d.lists.find(listKey(category, part));
+        return list != d.lists.end() && !list->second.empty();
+    }
+
+    // The everyday outfit's list for `part` copied into outfit `category`, in place of its own.
+    static void copy(AgeData& d, std::uint32_t category, std::uint32_t part) {
+        const auto from = d.lists.find(listKey(1, part));
+        if (from != d.lists.end() && !from->second.empty()) {
+            d.lists[listKey(category, part)] = from->second;
+        } else {
+            d.lists.erase(listKey(category, part));
+        }
+    }
+
+    void knownHairColour(AgeData& d) const {
+        const std::string colour = catalogGuid(looksOf(d).hair);
+        for (const auto& t : catalog_.hairTones) {
+            if (catalogGuid(t.family) == colour) {
+                return;
+            }
+        }
+        d.properties["haircolor"] = drawAge_ == kElder ? kGreyHair : "00000001-0000-0000-0000-000000000000";
+    }
+
+    // Whether the outfit's list for `part` had to be drawn anew: true when a piece listed there is
+    // missing or doesn't fit and one was drawn in its place. With nothing to draw the list is kept.
+    bool refit(AgeData& d, std::uint32_t part, std::uint32_t category) {
+        constexpr std::uint32_t kLeftOut = 0x01 | 0x08;
+        const Looks now = looksOf(d);
+        if (const auto list = d.lists.find(listKey(category, part)); list != d.lists.end() && !list->second.empty()) {
+            const bool fits = std::all_of(list->second.begin(), list->second.end(), [&](const scenegraph::Link& key) {
+                const CatalogPart* p = findPart(catalog_, key);
+                return p != nullptr && (p->age & now.age) && (p->gender & now.gender) && (p->category == 0 || (p->category & category)) &&
+                       (p->parts & part);
+            });
+            if (fits) {
+                return false;
+            }
+        }
+        PartQuery q;
+        q.age = now.age;
+        q.gender = now.gender;
+        q.species = now.species;
+        q.part = part;
+        q.category = category;
+        if (!noTone(catalogGuid(now.skin))) {
+            q.skinTone = now.skin;
+        }
+        if (!noTone(catalogGuid(now.hair))) {
+            q.hairTone = now.hair;
+        }
+        std::vector<const CatalogPart*> found = findParts(catalog_, q);
+        std::erase_if(found, [](const CatalogPart* p) { return (p->flags & kLeftOut) != 0; });
+        if (found.empty()) {
+            return false;
+        }
+        d.lists[listKey(category, part)] = {found[random_.below(static_cast<std::uint32_t>(found.size()))]->key};
+        return true;
+    }
+
+    HairFamilies* families_;
+};
+
 } // namespace
 
 void defaultSkinOutfits(AgeData& data, const OutfitCatalog& catalog) {
@@ -1005,6 +1129,12 @@ void defaultSkinOutfits(AgeData& data, const OutfitCatalog& catalog) {
     }
     OutfitRandom unused(0);  // the skin outfit draws nothing at random
     SkinOutfits(catalog, unused).put(data);
+}
+
+void checkNeighborOutfits(AgeData& data, const OutfitCatalog& catalog, OutfitRandom& random, const AgeData* maternity,
+                          HairFamilies* families) {
+    const std::uint32_t age = propset::number(data.properties, "age");
+    NeighborOutfitCheck(catalog, random, age, families).run(data, maternity);
 }
 
 MadeLook makeLook(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random,
@@ -1031,6 +1161,124 @@ std::vector<std::string> putOn(AgeData& data, const AgeData& outfit) {
     std::vector<std::string> problems;
     putOnOutfit(data, outfit, problems);
     return problems;
+}
+
+namespace {
+
+constexpr std::uint32_t kPlannedParts[] = {kHair, kFace, kTop, kBody, kBottom, kGlasses};
+
+// A GUID of none, as the catalog leaves an unset tone.
+bool noGuid(const std::string& guid) {
+    return std::all_of(guid.begin(), guid.end(), [](char c) { return c == '0' || c == '-'; });
+}
+
+} // namespace
+
+OutfitRack outfitRack(const OutfitCatalog& catalog, const std::vector<sg::Link>& wardrobe, const AgeData& sim, std::uint32_t category) {
+    const Looks looks = looksOf(sim);
+    const std::string skin = catalogGuid(looks.skin), hair = catalogGuid(looks.hair);
+    OutfitRack rack;
+    for (const auto& key : wardrobe) {
+        const CatalogPart* part = findPart(catalog, key);
+        if (part == nullptr || (part->age & looks.age) == 0 || (part->gender & looks.gender) == 0 || (part->species & looks.species) == 0) {
+            continue;
+        }
+        if (part->category != 0 && (part->category & category) == 0) {
+            continue;
+        }
+        if ((!noGuid(part->skinTone) && part->skinTone != skin) || (!noGuid(part->hairTone) && part->hairTone != hair)) {
+            continue;
+        }
+        if (part->parts & kTop) {
+            rack.tops.push_back(key);
+        } else if (part->parts & kBottom) {
+            rack.bottoms.push_back(key);
+        } else if (part->parts & kBody) {
+            rack.bodies.push_back(key);
+        }
+    }
+    return rack;
+}
+
+std::uint32_t wardrobeOutfitCount(const OutfitCatalog& catalog, const std::vector<sg::Link>& wardrobe, std::uint32_t age,
+                                  std::uint32_t gender, std::uint32_t category) {
+    std::uint32_t tops = 0, bottoms = 0, bodies = 0;
+    for (const auto& key : wardrobe) {
+        const CatalogPart* part = findPart(catalog, key);
+        if (part == nullptr || (part->age & age) == 0 || (part->gender & gender) == 0 || (part->species & kHuman) == 0) {
+            continue;
+        }
+        if (part->category != 0 && (part->category & category) == 0) {
+            continue;
+        }
+        if (part->parts & kTop) {
+            ++tops;
+        } else if (part->parts & kBottom) {
+            ++bottoms;
+        } else if (part->parts & kBody) {
+            ++bodies;
+        }
+    }
+    return tops * bottoms + bodies;
+}
+
+std::map<std::uint32_t, std::vector<sg::Link>> wornOutfit(const AgeData& sim, std::uint32_t category) {
+    std::map<std::uint32_t, std::vector<sg::Link>> worn;
+    for (const std::uint32_t part : kPlannedParts) {
+        if (const auto it = sim.lists.find(listKey(category, part)); it != sim.lists.end() && !it->second.empty()) {
+            worn[part] = it->second;
+        }
+    }
+    return worn;
+}
+
+std::map<std::uint32_t, std::vector<sg::Link>> plannedOutfit(const AgeData& sim, std::uint32_t category, const OutfitPick& pick) {
+    auto planned = wornOutfit(sim, category);
+    for (const std::uint32_t part : {kTop, kBottom, kBody}) {
+        planned.erase(part);
+    }
+    if (pick.body) {
+        planned[kBody] = {*pick.body};
+    } else {
+        if (pick.top) {
+            planned[kTop] = {*pick.top};
+        }
+        if (pick.bottom) {
+            planned[kBottom] = {*pick.bottom};
+        }
+    }
+    return planned;
+}
+
+bool wearPlannedOutfit(AgeData& sim, std::uint32_t category, const std::map<std::uint32_t, std::vector<sg::Link>>& planned) {
+    bool changed = false;
+    for (const std::uint32_t part : kPlannedParts) {
+        const auto own = sim.lists.find(listKey(category, part));
+        const bool has = own != sim.lists.end() && !own->second.empty();
+        const auto plan = planned.find(part);
+        const bool plans = plan != planned.end() && !plan->second.empty();
+        if (has != plans) {
+            changed = true;
+        } else if (has) {
+            for (const auto& key : own->second) {
+                if (std::ranges::find(plan->second, key) == plan->second.end()) {
+                    changed = true;
+                }
+            }
+        }
+    }
+    if (!changed) {
+        return false;
+    }
+    for (const std::uint32_t part : kPlannedParts) {
+        const auto plan = planned.find(part);
+        if (plan != planned.end() && !plan->second.empty()) {
+            sim.lists[listKey(category, part)] = plan->second;
+        } else {
+            sim.lists.erase(listKey(category, part));
+        }
+    }
+    return true;
 }
 
 } // namespace ts2::scene

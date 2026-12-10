@@ -196,16 +196,21 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
     if (!scene.floorHeight) {
         return false;
     }
-    // A Sim the loader couldn't build is built here, in case its trouble was the loader's own.
-    if (auto built = simLoader_ && file ? simLoader_->take(neighbor, *file) : std::nullopt; built && built->drawn) {
-        return addLoadedSim(scene, sim, std::move(*built));
+    // A Sim the loader couldn't build is built here, in case its trouble was the loader's own. So is
+    // one whose age data changed since its file was read (see checkNeighborOutfits).
+    const auto changed = file ? agedData_.find(neighbor) : agedData_.end();
+    if (auto built = simLoader_ && file ? simLoader_->take(neighbor, *file) : std::nullopt) {
+        if (built->drawn && changed == agedData_.end()) {
+            return addLoadedSim(scene, sim, std::move(*built));
+        }
+        simLoader_->giveBack(std::move(*built));
     }
     std::optional<ts2::scene::Assets::CharacterInUse> inUse;
     bool fromObject = false;
     ts2::scene::SimLook look;
     if (file) {
         inUse.emplace(assets_, *file);
-        look = ts2::scene::simLook(assets_, *file);
+        look = changed != agedData_.end() ? ts2::scene::simLook(assets_, changed->second) : ts2::scene::simLook(assets_, *file);
         wearPickedFace(neighbor, look);
     } else if (const auto* made = neighbor != 0 ? sim_->world().neighbor(neighbor) : nullptr;
                made != nullptr && sim.personData[ts2::sim::kLifeStagePersonData] == kBabyLifeStage) {
@@ -292,6 +297,40 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
     keepSimParts(sim.id, actor, true);
     scene.actors.push_back(std::move(actor));
     return true;
+}
+
+// Checks a neighbor's outfits as Create New Object Instance makes its Sim. Changed age data is kept
+// for the Sim's body and outfit changes and reaches the character file when the lot is saved, its
+// old resource list kept as the game keeps it.
+void LotLife::checkNeighborOutfits(std::int16_t neighbor) {
+    constexpr std::uint32_t kMaternityOutfits = 0x6DD1D04B;  // Outfit_Maternity
+    const auto file = sim_->characterFile(neighbor);
+    const auto guid = sim_->world().neighborGuid(neighbor);
+    if (!file || !guid) {
+        return;
+    }
+    try {
+        const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
+        const auto aged = agedData_.find(neighbor);
+        const auto old = aged != agedData_.end() ? std::optional(aged->second) : ts2::scene::characterAgeData(assets_, *file);
+        if (!old) {
+            return;
+        }
+        ts2::scene::AgeData checked = *old;
+        const auto maternityOutfits = outfitAgeData(kMaternityOutfits);
+        const std::uint32_t age = ts2::propset::number(checked.properties, "age");
+        const std::uint32_t gender = ts2::propset::number(checked.properties, "gender");
+        const auto* maternity = ts2::scene::pickOutfit(maternityOutfits, age, gender, *guid);
+        ts2::scene::checkNeighborOutfits(checked, outfitCatalog_.get(), lookRandom(), maternity, &hairFamilies_);
+        if (checked.properties == old->properties && checked.lists == old->lists) {
+            return;
+        }
+        agedData_[neighbor] = std::move(checked);
+        looksChanged_.insert(neighbor);
+        outfitData_.erase(neighbor);
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::format("neighbor {}: its outfits can't be checked: {}", neighbor, ex.what()));
+    }
 }
 
 // Builds the age data of `sim` for a new age as Age runs, and keeps it for the new body and the
@@ -386,7 +425,10 @@ std::optional<ts2::sim::World::BuiltOutfit> LotLife::buildOutfit(const ts2::sim:
         if (request.sourceGuid != 0 && (request.sourceGuid & 0x7FFF) == request.sourceGuid) {
             ts2::diag::warnOnce("Change Outfit: an outfit numbered in the neighborhood's age data isn't worn yet (PR-63)");
         } else if (request.sourceGuid != 0) {
-            const auto outfits = outfitAgeData(request.sourceGuid);
+            // The Sim's own type gives its age data as last saved, with the outfits planned or changed
+            // since it loaded, as the game stores a Sim's changed age data back among its resources.
+            const auto aged = request.sourceGuid == sim.definition.guid() ? agedData_.find(neighbor) : agedData_.end();
+            const auto outfits = aged != agedData_.end() ? std::vector<ts2::scene::AgeData>{aged->second} : outfitAgeData(request.sourceGuid);
             const std::uint32_t age = ts2::propset::number(data.properties, "age");
             const std::uint32_t gender = ts2::propset::number(data.properties, "gender");
             if (const auto* outfit = ts2::scene::pickOutfit(outfits, age, gender, sim.definition.guid())) {
@@ -711,6 +753,49 @@ void LotLife::wearAppearanceHairs(std::int16_t simId, const ts2::scene::HairSlot
     }
 }
 
+ts2::scene::OutfitRack LotLife::outfitRack(const AppearanceHairs& sim, std::uint32_t category) {
+    return ts2::scene::outfitRack(outfitCatalog_.get(), sim_->world().familyWardrobe(sim.family), sim.data, category);
+}
+
+std::uint32_t LotLife::pieceParts(const ts2::scenegraph::Link& piece) {
+    const auto* part = ts2::scene::findPart(outfitCatalog_.get(), piece);
+    return part != nullptr ? part->parts : 0;
+}
+
+bool LotLife::wearPlannedOutfit(std::int16_t simId, std::uint32_t category,
+                                const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& planned) {
+    ts2::sim::SimObject* sim = sim_->world().find(simId);
+    const std::int16_t neighbor = sim != nullptr ? sim_->world().neighborIdOf(*sim) : 0;
+    const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+    if (!file) {
+        return false;
+    }
+    try {
+        const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
+        auto aged = agedData_.find(neighbor);
+        if (aged == agedData_.end()) {
+            auto own = ts2::scene::characterAgeData(assets_, *file);
+            if (!own) {
+                return false;
+            }
+            aged = agedData_.insert_or_assign(neighbor, std::move(*own)).first;
+        }
+        if (!ts2::scene::wearPlannedOutfit(aged->second, category, planned)) {
+            return false;
+        }
+        looksChanged_.insert(neighbor);
+        looksRebuilt_.insert(neighbor);
+        if (const auto working = outfitData_.find(neighbor); working != outfitData_.end()) {
+            ts2::scene::wearPlannedOutfit(working->second, category, planned);
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::format("Sim {} keeps its outfit: its age data can't be read: {}", simId, ex.what()));
+        return false;
+    }
+    // The Sim is drawn in the outfit only when its script changes outfit, as the dresser's spin does.
+    return true;
+}
+
 // The face is built anew over its skin, as the game builds it. A face whose material its model names
 // gets that material as its own, so the new face is drawn over it.
 void LotLife::wearFace(ts2::scene::SimLook& look, const std::string& material, const std::vector<std::string>& families,
@@ -971,6 +1056,89 @@ void LotLife::wearHairOverrides(ts2::scene::Scene& scene) {
     }
 }
 
+void LotLife::wearFaceOverrides(ts2::scene::Scene& scene) {
+    constexpr std::size_t kSpecies = 0xBA;  // person data, 0 for a human
+    auto& world = sim_->world();
+    for (const auto& actor : scene.actors) {
+        auto* sim = actor.object != 0 && actor.object <= static_cast<std::uint32_t>(INT16_MAX)
+                        ? world.find(static_cast<std::int16_t>(actor.object))
+                        : nullptr;
+        if (sim == nullptr || sim->faceOverrides.empty()) {
+            continue;
+        }
+        if (outfitCatalog_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return;
+        }
+        const auto overrides = std::move(sim->faceOverrides);
+        sim->faceOverrides.clear();
+        const std::int16_t neighbor = world.neighborIdOf(*sim);
+        const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        if (!file || sim->personData.size() <= kSpecies || sim->personData[kSpecies] != 0) {
+            continue;  // only a human's face takes overlays, and only a character file has one
+        }
+        std::vector<std::string> families;
+        std::string faceTone;
+        AppearanceHairs current;
+        try {
+            const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
+            auto aged = agedData_.find(neighbor);
+            if (aged == agedData_.end()) {
+                auto own = ts2::scene::characterAgeData(assets_, *file);
+                if (!own) {
+                    continue;
+                }
+                aged = agedData_.insert_or_assign(neighbor, std::move(*own)).first;
+            }
+            const auto& p = aged->second.properties;
+            current.neighbor = neighbor;
+            current.data = aged->second;
+            current.characterFile = *file;
+            current.age = ts2::propset::number(p, "age");
+            current.gender = ts2::propset::number(p, "gender");
+            families = appearanceWornOverlays(current);
+            faceTone = wornFaceTone(current);
+        } catch (const std::exception& ex) {
+            ts2::diag::warning(std::format("Sim {} keeps its face: its age data can't be read: {}", sim->id, ex.what()));
+            continue;
+        }
+        const auto overlayOf = [&](const std::string& family) -> const ts2::scene::CatalogPart* {
+            for (const auto& o : outfitCatalog_.get().faceOverlays) {
+                if (o.family == family && (o.age & current.age) && (o.gender & current.gender) && (o.species & current.species)) {
+                    return &o;
+                }
+            }
+            return nullptr;
+        };
+        bool changed = false;
+        for (const auto& asked : overrides) {
+            const std::string family = ts2::scene::catalogGuid(asked.family);
+            const auto worn = std::find(families.begin(), families.end(), family);
+            if (asked.on == (worn != families.end())) {
+                continue;
+            }
+            changed = true;
+            if (!asked.on) {
+                families.erase(worn);
+                continue;
+            }
+            const auto* added = overlayOf(family);
+            const auto replaced = added == nullptr ? families.end() : std::find_if(families.begin(), families.end(), [&](const std::string& f) {
+                const auto* old = overlayOf(f);
+                return old != nullptr && old->bin == added->bin && old->priority <= added->priority;
+            });
+            if (replaced != families.end()) {
+                *replaced = family;
+            } else {
+                families.push_back(family);
+            }
+        }
+        if (changed) {
+            looksChanged_.insert(neighbor);
+            wearAppearanceFace(sim->id, families, faceTone);
+        }
+    }
+}
+
 void LotLife::wearSkinChanges(ts2::scene::Scene& scene) {
     auto& world = sim_->world();
     for (const auto& actor : scene.actors) {
@@ -1204,30 +1372,40 @@ std::string LotLife::wornFaceTone(const AppearanceHairs& sim) {
 
 std::optional<ts2::scene::Actor> LotLife::addOverlayPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
                                                                const std::string& family, const std::string& hairTone) {
-    ts2::scene::SimLook look = ts2::scene::facePictureLook(assets_, outfitCatalog_.get(), age, gender);
-    for (const auto& problem : look.problems) {
-        ts2::diag::warnOnce("Change Appearance: an overlay picture's Sim: " + problem);
-    }
-    if (look.parts.empty()) {
+    try {
+        ts2::scene::SimLook look = ts2::scene::facePictureLook(assets_, outfitCatalog_.get(), age, gender);
+        for (const auto& problem : look.problems) {
+            ts2::diag::warnOnce("Change Appearance: an overlay picture's Sim: " + problem);
+        }
+        if (look.parts.empty()) {
+            return std::nullopt;
+        }
+        look.faceOverlays = ts2::scene::faceOverlayTextures(assets_, outfitCatalog_.get(), look.age, look.gender, look.species, {family}, hairTone);
+        ts2::scene::wearMeshOverlays(assets_, outfitCatalog_.get(), look, {family}, hairTone);
+        return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+                                    ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("Change Appearance: an overlay picture can't be drawn: ") + ex.what());
         return std::nullopt;
     }
-    look.faceOverlays = ts2::scene::faceOverlayTextures(assets_, outfitCatalog_.get(), look.age, look.gender, look.species, {family}, hairTone);
-    ts2::scene::wearMeshOverlays(assets_, outfitCatalog_.get(), look, {family}, hairTone);
-    return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
-                                ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
 }
 
 std::optional<ts2::scene::Actor> LotLife::addHairPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
                                                             const ts2::scenegraph::Link& hair) {
-    const ts2::scene::SimLook look = ts2::scene::hairPictureLook(assets_, outfitCatalog_.get(), age, gender, hair);
-    for (const auto& problem : look.problems) {
-        ts2::diag::warnOnce("Change Appearance: a hair picture's Sim: " + problem);
-    }
-    if (look.parts.empty()) {
+    try {
+        const ts2::scene::SimLook look = ts2::scene::hairPictureLook(assets_, outfitCatalog_.get(), age, gender, hair);
+        for (const auto& problem : look.problems) {
+            ts2::diag::warnOnce("Change Appearance: a hair picture's Sim: " + problem);
+        }
+        if (look.parts.empty()) {
+            return std::nullopt;
+        }
+        return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+                                    ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("Change Appearance: a hair picture can't be drawn: ") + ex.what());
         return std::nullopt;
     }
-    return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
-                                ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
 }
 
 std::vector<LotLife::ChangedLook> LotLife::changedLooks() {
@@ -1374,7 +1552,62 @@ std::optional<ts2::scene::Actor> LotLife::addSimViewSim(ts2::scene::Scene& scene
     }
 }
 
-std::optional<ts2::scene::Actor> LotLife::addEverydaySim(ts2::scene::Scene& scene, std::int16_t simId) {
+// The view shows the outfit in the game's scratch outfit category 0x400, which the Sim never wears.
+std::optional<ts2::scene::Actor> LotLife::addPlanOutfitSim(ts2::scene::Scene& scene, const AppearanceHairs& sim,
+                                                           const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& planned) {
+    constexpr std::uint32_t kScratch = 0x400;
+    try {
+        const ts2::scene::Assets::CharacterInUse inUse(assets_, sim.characterFile);
+        ts2::scene::AgeData data = sim.data;
+        std::erase_if(data.lists, [](const auto& list) { return (list.first >> 16) == kScratch; });
+        for (const auto& [part, keys] : planned) {
+            data.lists[kScratch << 16 | part] = keys;
+        }
+        ts2::scene::SimLook look = ts2::scene::simLook(assets_, data, kScratch);
+        for (const auto& problem : look.problems) {
+            ts2::diag::warnOnce("Plan Outfit: the Sim view's Sim: " + problem);
+        }
+        wearPickedFace(sim.neighbor, look);
+        if (look.parts.empty()) {
+            return std::nullopt;
+        }
+        return objectMaterials_.sim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
+                                    freeSimInstances_);
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("Plan Outfit: the Sim view's Sim can't be built: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
+std::optional<ts2::scene::Actor> LotLife::addClothingPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
+                                                                const ts2::scenegraph::Link& piece) {
+    try {
+        const ts2::scene::SimLook look = ts2::scene::clothingPictureLook(assets_, outfitCatalog_.get(), age, gender, piece);
+        for (const auto& problem : look.problems) {
+            ts2::diag::warnOnce("Plan Outfit: a clothing picture's Sim: " + problem);
+        }
+        if (look.parts.empty()) {
+            return std::nullopt;
+        }
+        const auto pictureAge = ts2::scene::pictureAge(age);
+        return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+                                    ts2::scene::clothingPicturePose(pictureAge, pieceParts(piece)), scene, freeSimInstances_);
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("Plan Outfit: a clothing picture can't be drawn: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
+std::optional<ts2::scene::PictureView> LotLife::clothingPictureView(std::uint32_t age, const ts2::scenegraph::Link& piece) {
+    return ts2::scene::casPictureView(assets_, ts2::scene::pictureAge(age), ts2::scene::clothingPictureShot(pieceParts(piece)));
+}
+
+std::string LotLife::clothingPictureName(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& piece) {
+    const auto* part = ts2::scene::findPart(outfitCatalog_.get(), piece);
+    return part != nullptr ? ts2::scene::clothingPictureName(age, gender, *part) : std::string();
+}
+
+std::optional<ts2::scene::Actor> LotLife::addEverydaySim(ts2::scene::Scene& scene, std::int16_t simId, bool fromData) {
     constexpr std::uint32_t kEveryday = 0x01;
     constexpr std::size_t kCurrentOutfit = 0x08, kSourceGuidLow = 0x77, kSourceGuidHigh = 0x78;
     const auto* sim = sim_->world().find(simId);
@@ -1386,7 +1619,7 @@ std::optional<ts2::scene::Actor> LotLife::addEverydaySim(ts2::scene::Scene& scen
     const std::int16_t neighbor = sim_->world().neighborIdOf(*sim);
     const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
     // Only a Sim with a character file changes outfits, so any other wears its everyday one.
-    if (everyday || !file) {
+    if ((everyday && !fromData) || !file) {
         return std::nullopt;
     }
     try {

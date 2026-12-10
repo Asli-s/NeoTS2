@@ -3678,6 +3678,35 @@ void changeAppearanceWaitsForTheAnswer() {
     CHECK(w.world.changeAppearanceAsked() == nullptr);
 }
 
+// Plan Outfit (type 0x11) opens the outfit planner on the Sim running it, for the category temp 0
+// numbers (formal 2 is flag 8, and 6 counts as everyday), and waits like Change Appearance.
+void planOutfitWaitsForTheAnswer() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 2, 1, E), dialog(0x11, 0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 6, 1, E), dialog(0x11, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto start = [&](std::uint16_t tree) {
+        w.controller->thread = {};
+        return vm.run(*w.controller, tree).outcome;
+    };
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);  // nobody shows it
+    w.world.setAsksPlanOutfit(true);
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    const auto* asked = w.world.planOutfitAsked();
+    CHECK(asked != nullptr && asked->asker == w.controller->id && asked->category == 0x08);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);  // still open
+    w.world.answerPlanOutfit(false);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+    CHECK(start(0x1001) == Outcome::Sleeping);
+    asked = w.world.planOutfitAsked();
+    CHECK(asked != nullptr && asked->category == 0x01);
+    w.world.answerPlanOutfit(true);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(w.world.planOutfitAsked() == nullptr);
+}
+
 // The message box as the newspaper's job offer asks it: type 2 with the title, text and three
 // buttons from string table 0x12D, tokens filled. Take Job is true, Look Again false with 0 in the
 // temp byte 7 names, End Search false with 1. A missing button text is left empty for the usual one.
@@ -4476,6 +4505,7 @@ std::vector<Test> vmObjectTests() {
         {"destination box waits for the pick", destinationWaitsForThePick},
         {"object type picker waits for the pick", typePickerWaitsForThePick},
         {"change appearance waits for the answer", changeAppearanceWaitsForTheAnswer},
+        {"plan outfit waits for the answer", planOutfitWaitsForTheAnswer},
         {"message box waits for a button", messageBoxWaitsForAButton},
         {"semi-global message box takes the owner's texts", semiGlobalMessageBoxTakesTheOwnersTexts},
         {"message box shows the stack neighbor's portrait", messageBoxShowsTheStackNeighborsPortrait},

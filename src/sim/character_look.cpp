@@ -226,8 +226,10 @@ std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> charac
     for (const char* tone : {"skincolor", "haircolor", "eyecolor"}) {
         out.push_back(text(tone, required(tone)));
     }
-    // The skeleton is named by its place in the list. A made-anew list that holds it nowhere (a file
-    // without a kept entry for it) is refused, as how the game places it then is not known yet.
+    // The skeleton is named by its place in the list. A made-anew list from a skeletonkeyidx that holds
+    // it nowhere (a file without a kept entry for it) is refused, as how the game places it then is not
+    // known yet. An older file's skeleton (skeltype, skelgroup, skelinst) not among the kept entries
+    // goes at the end of the list, and whether the game puts it there is not known yet either (SV-33).
     const bool rebuilt = !look.keepsResourceList && has("skeletonkeyidx") && word("skeletonkeyidx") >= kept;
     if (rebuilt && findKey(keys, *skeleton) == keys.end()) {
         throw std::runtime_error("the character file's skeleton has no place in its new resource list");

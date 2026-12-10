@@ -348,12 +348,16 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
     sim_->world().setOutfitBuild([this](const ts2::sim::SimObject& sim, const ts2::sim::World::OutfitBuildRequest& request) {
         return buildOutfit(sim, request);
     });
+    sim_->world().setNeighborOutfitCheck([this](std::int16_t neighbor) { checkNeighborOutfits(neighbor); });
     sim_->world().setHasOutfit([this](const ts2::sim::SimObject& object, std::uint32_t category) -> std::optional<bool> {
         const std::int16_t neighbor = sim_->world().neighborIdOf(object);
         if (const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt) {
             return outfits_.hasOutfit(*file, category);
         }
         return outfits_.hasOutfit(object.group, category);
+    });
+    sim_->world().setWardrobeOutfits([this](std::uint32_t family, std::uint32_t age, std::uint32_t gender, std::uint32_t category) {
+        return ts2::scene::wardrobeOutfitCount(outfitCatalog_.get(), sim_->world().familyWardrobe(family), age, gender, category);
     });
     sim_->world().setAgeDataBuild([this](const ts2::sim::SimObject& sim, std::uint32_t age) { return buildAgeData(sim, age); });
 }
@@ -667,6 +671,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     }
     wearLookToggles(scene);
     wearHairOverrides(scene);
+    wearFaceOverrides(scene);
     wearSkinChanges(scene);
     wearChangedOutfits(scene);
     // Objects the simulation moved go to their new places first: a Sim riding in one (a carpool

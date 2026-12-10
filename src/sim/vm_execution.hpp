@@ -244,7 +244,7 @@ constexpr std::uint16_t kUiEffectOpcode = 0x0022;
 // Dialog types (byte 5).
 constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModifyNotification = 0x0A,
                        kAppendNotification = 0x1C, kTutorialTasks = 0x12, kTutorialNext = 0x16, kTutorialNextModal = 0x19,
-                       kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kObjectTypePicker = 0x34, kChangeAppearance = 0x15,
+                       kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
                        kMessage = 0x00, kYesNo = 0x01, kYesNoCancel = 0x02, kMessageNoTimeout = 0x04;
 constexpr std::uint8_t kCloseBox = 0x80;  // byte 7: a close box in place of OK (not shown yet)
 // Pickers, which list the stack object's object arrays.
@@ -312,6 +312,9 @@ constexpr std::uint8_t kWallInFrontGenericCall = 0x34;
 // the outfits that hair is made for. 0x2F takes it off.
 constexpr std::uint8_t kSetHairOverrideGenericCall = 0x2E;
 constexpr std::uint8_t kClearHairOverrideGenericCall = 0x2F;
+// Generic call 0x35 puts a face overlay (a vampire's pale face, a witch's) on the stack object's face
+// or takes it off, as the appearance editor would.
+constexpr std::uint8_t kSetFaceOverrideGenericCall = 0x35;
 // Generic call 0x3C sets a Sim's skin: its own from its DNA for temp 0 = 0, else one a text names
 // (alien or zombie skin).
 constexpr std::uint8_t kSetSkinGenericCall = 0x3C;
@@ -772,7 +775,9 @@ public:
     bool familyFunds();
     bool toggleSpecialOutfit();
     std::string stackObjectTableText();
+    std::string tableText(const SimObject* source);
     bool setHairOverride();
+    bool setFaceOverride();
     bool setSkin();
     bool pauseAlongRoute();
     bool clearHairOverride();
@@ -822,6 +827,7 @@ public:
     std::optional<bool> phoneBookDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> typePickerDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> changeAppearanceDialog(Frame& f);
+    std::optional<bool> planOutfitDialog(Frame& f);
     std::optional<bool> messageDialog(const bhav::Instruction& in, Frame& f, std::int16_t& answerTemp);
     bool textNotification(const bhav::Instruction& in, Frame& f, std::int16_t& id);
     bool uiEffect(const bhav::Instruction& in, Frame& f);
@@ -842,6 +848,7 @@ public:
     bool onLotTile(std::int32_t level, int x, int y);
     bool tileRefuses(const CreateSpot& spot, std::uint8_t flags, std::uint32_t guid);
     std::optional<CreateSpot> tileInFront(const SimObject* ref, bool sameRoom);
+    void checkNeighborOutfits(std::uint32_t guid);
     bool createObject(const bhav::Instruction& in, Frame& f);
     bool createParts(const ObjectType& master, std::uint8_t placement, std::uint8_t flags);
     std::int16_t restoreArchive(std::uint32_t archiveId, std::span<const std::int16_t> params);
