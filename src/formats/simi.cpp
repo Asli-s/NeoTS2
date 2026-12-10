@@ -87,6 +87,26 @@ std::optional<LotValue> readLotValue(std::span<const std::uint8_t> data) {
     return out;
 }
 
+std::optional<std::int32_t> readFunds(std::span<const std::uint8_t> data) {
+    BinaryReader r(data);
+    constexpr std::size_t kHeader = 64 + 4 + 4 + 4, kBeforeFunds = 4 + 2, kRandomStates = 8;
+    constexpr std::uint32_t kWithParts = 0x25;
+    if (data.size() < kHeader) {
+        return std::nullopt;
+    }
+    r.skip(64);
+    const std::uint32_t magic = r.u32(), version = r.u32();
+    const std::size_t globals = savedGlobalCount(version);
+    if (magic != 0x53494D49 || version < kWithParts || data.size() < kHeader + 2 * globals + kBeforeFunds + 4 + kRandomStates + 4) {
+        return std::nullopt;
+    }
+    r.skip(4 + 2 * globals + kBeforeFunds);
+    const std::uint32_t first = r.u32();
+    r.skip(kRandomStates);
+    const std::uint32_t second = r.u32();
+    return static_cast<std::int32_t>(first + second);  // wraps as the game's 32-bit sum does
+}
+
 std::int32_t lotValue(const LotValue& parts, bool leaveOutSecond) {
     constexpr float kFourthShare = 0.8f;
     const auto fourth = static_cast<std::int64_t>(static_cast<float>(parts.fourth) * kFourthShare);

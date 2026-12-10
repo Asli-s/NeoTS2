@@ -130,13 +130,11 @@ bool runsAsStored(const WallSegment& picked, const WallSegment& stored) {
            sameCoordinate(picked.bx, stored.bx) && sameCoordinate(picked.by, stored.by);
 }
 
-// Coordinates a broken file may hold that no lot has. They would break the sorted lookups and the
-// conversions to tile numbers.
+} // namespace
+
 bool usableCoordinate(float v) {
     return std::isfinite(v) && std::abs(v) < 1.0e6f;
 }
-
-} // namespace
 
 TileQuarter leftQuarter(const WallSegment& s) {
     const std::int32_t ax = toInt(s.ax), ay = toInt(s.ay), bx = toInt(s.bx), by = toInt(s.by);

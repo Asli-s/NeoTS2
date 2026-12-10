@@ -43,6 +43,11 @@ std::optional<LotValue> readLotValue(std::span<const std::uint8_t> data);
 // A lot whose description has flag 8 set (flags from version 5) leaves out the second part.
 std::int32_t lotValue(const LotValue& parts, bool leaveOutSecond);
 
+// The household's funds as the simulator state keeps them: the value after the globals' ten bytes
+// plus the one after the random states. They always add up to the Budget globals. None for a
+// version before 0x25, a wrong magic or a record cut short.
+std::optional<std::int32_t> readFunds(std::span<const std::uint8_t> data);
+
 // The version the game writes. It reads older ones and saves them as this.
 constexpr std::uint32_t kWrittenVersion = 0xD8;
 constexpr std::size_t kRecordSize = 498;

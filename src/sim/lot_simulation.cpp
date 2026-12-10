@@ -20,8 +20,10 @@
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
 #include "formats/dbpf.hpp"
+#include "formats/lot_description.hpp"
 #include "formats/object_archive.hpp"
 #include "formats/resource_types.hpp"
+#include "formats/simi.hpp"
 #include "paths/names.hpp"
 #include "sim/lua_runtime.hpp"
 #include "sim/object_footprint.hpp"
@@ -202,8 +204,10 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             resetAfterFailure(sim, *type);
         }
     };
-    lot_ = std::make_unique<const content::Lot>(content::loadLot(lot));
-    const content::Lot& saved = *lot_;
+    lot_ = std::make_shared<const content::Lot>(content::loadLot(lot));
+    // Held here too, as the route world lets lot_ go when a load script first needs it.
+    const std::shared_ptr<const content::Lot> held = lot_;
+    const content::Lot& saved = *held;
     objectModels_ = saved.objectModels;
     savedJoints_ = saved.savedJoints;
     report_ = buildWorld(saved, code_, world_);
@@ -215,6 +219,14 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     });
     products_ = content::findProducts(install);
     buildScripts_ = content::loadBuildScripts(products_);
+    buildingPrices_ = std::async(std::launch::async, [install, products = products_, scripts = buildScripts_]() -> std::optional<content::BuildingPrices> {
+                          try {
+                              return content::loadBuildingPrices(install, products, scripts);
+                          } catch (const std::exception& ex) {
+                              diag::warnOnce(std::string("lot value: the build prices can't be read: ") + ex.what());
+                              return std::nullopt;
+                          }
+                      }).share();
     takeLotShape(saved);
     world_.setNeighborRemap(saved.neighborRemap ? std::optional(saved.neighborRemap->neighborIds) : std::nullopt);
     std::copy_n(saved.globals.begin(), std::min(saved.globals.size(), vm_.globals.size()), vm_.globals.begin());
@@ -297,6 +309,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         if (number && loaded.lotShapes.contains(*number)) {
             const auto& shape = loaded.lotShapes.at(*number);
             world_.setLotShape({shape.beachSide});
+            lotDescription_ = shape;
         }
         world_.weather() = loaded.weather.value_or(weather::Weather{});
         if (placing) {
@@ -321,6 +334,44 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                 }
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("simulation: an archive counter can't be read: ") + ex.what());
+            }
+            return std::nullopt;
+        });
+        world_.setSavedLotMoneyReader([hood, businesses = loaded.businessLots](std::int32_t lot) -> std::optional<World::SavedLotMoney> {
+            std::filesystem::path file = hood.parent_path() / "Lots" / hood.parent_path().filename();
+            file += "_Lot" + std::to_string(lot) + ".package";
+            std::error_code ec;
+            if (lot <= 0 || !std::filesystem::is_regular_file(file, ec)) {
+                return std::nullopt;
+            }
+            try {
+                dbpf::Package package(file);
+                std::optional<World::SavedLotMoney> money;
+                std::optional<simi::LotValue> parts;
+                std::optional<std::uint32_t> flags;
+                for (const auto& e : package.entries()) {
+                    if (e.key.type == simi::kType && !money) {
+                        const auto bytes = package.read(e);
+                        if (const auto funds = simi::readFunds(bytes)) {
+                            money = World::SavedLotMoney{*funds, std::nullopt};
+                            parts = simi::readLotValue(bytes);
+                        }
+                    } else if (e.key.type == nhood::kLotInfoType && !flags) {
+                        if (const auto info = nhood::readLotInfo(package.read(e))) {
+                            flags = info->flags;
+                        }
+                    }
+                }
+                constexpr std::uint32_t kLeaveOutSecond = 8;
+                if (money && parts && flags) {
+                    money->value = simi::lotValue(*parts, (*flags & kLeaveOutSecond) == kLeaveOutSecond);
+                }
+                if (money) {
+                    money->business = businesses.contains(lot);
+                }
+                return money;
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("simulation: a lot's saved funds can't be read: ") + ex.what());
             }
             return std::nullopt;
         });
@@ -379,6 +430,62 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         }
         return false;
     });
+    enterLiveMode(saved);
+}
+
+// The railings of the stair pieces `pieces`, each piece asked for its model type.
+std::int32_t LotSimulation::stairRailings(const std::vector<std::int16_t>& pieces) {
+    constexpr std::uint16_t kGetModelType = 0x30;  // OBJf entry
+    std::int32_t railings = 0;
+    for (const std::int16_t id : pieces) {
+        SimObject* piece = world_.find(id);
+        const ObjectType* type = piece != nullptr ? code_.objectType(piece->definition.guid()) : nullptr;
+        const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
+        if (functions == nullptr || kGetModelType >= functions->size() || !vm_.hasTree(type->group, (*functions)[kGetModelType].action)) {
+            continue;
+        }
+        const RunResult r = vm_.runEvent(*piece, type->group, (*functions)[kGetModelType].action, id, {});
+        note(r, id);
+        if (piece = world_.find(id); piece != nullptr && r.outcome == Outcome::True) {
+            railings += railingsOf(piece->thread.temps[0]);
+        }
+    }
+    return railings;
+}
+
+void LotSimulation::enterLiveMode(const content::Lot& lot) {
+    if (!lotDescription_) {
+        return;
+    }
+    diag::Timer timer("lot value");
+    const std::optional<content::BuildingPrices>& prices = buildingPrices_.get();
+    const auto building = prices ? content::buildingValue(lot, buildScripts_, *prices) : std::nullopt;
+    if (!building) {
+        diag::warnOnce("lot value: the lot keeps its saved value, as its prices or walls can't be read");
+        return;
+    }
+    const ObjectsValue objects = objectsValue(world_, code_);
+    LotValueParts parts;
+    parts.land = landValue(static_cast<std::int32_t>(lotDescription_->width), static_cast<std::int32_t>(lotDescription_->depth), lotDescription_->roadSides);
+    parts.furnishings = objects.furnishings;
+    parts.buildObjects = static_cast<std::int32_t>(static_cast<std::uint32_t>(objects.buildObjects) +
+                                                   static_cast<std::uint32_t>(stairRailings(objects.stairPieces)) * static_cast<std::uint32_t>(prices->stairRailing));
+    parts.building = *building;
+    world_.setLotValueParts(parts);
+
+    const auto set = [this](std::size_t high, std::size_t low, std::int32_t value) {
+        constexpr std::int32_t kSplit = 1000;
+        vm_.globals.at(high) = static_cast<std::int16_t>(value / kSplit);
+        vm_.globals.at(low) = static_cast<std::int16_t>(value % kSplit);
+    };
+    set(global::kLotValueHigh, global::kLotValueLow, parts.land);
+    set(global::kObjectsValueHigh, global::kObjectsValueLow,
+        static_cast<std::int32_t>(static_cast<std::uint32_t>(parts.furnishings) + static_cast<std::uint32_t>(parts.buildObjects)));
+    vm_.globals.at(global::kLotHasHouse) = objects.house || content::hasBuilding(lot, buildScripts_) ? 1 : 0;
+    if (lot.worldBounds) {
+        vm_.globals.at(global::kLotSize) =
+            static_cast<std::int16_t>(static_cast<std::uint32_t>(lot.worldBounds->maxX) - static_cast<std::uint32_t>(lot.worldBounds->minX) + 1u);
+    }
 }
 
 void LotSimulation::takeLotShape(const content::Lot& lot) {
@@ -517,7 +624,7 @@ void LotSimulation::lotChanged(const content::Lot& lot) {
     takeLotShape(lot);
     if (!routeWorld_) {
         // Not built yet: it is built from this lot when first asked for.
-        lot_ = std::make_unique<const content::Lot>(lot);
+        lot_ = std::make_shared<const content::Lot>(lot);
         return;
     }
     if (routeSources_) {

@@ -13,6 +13,7 @@
 #include "sim/boxed.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/look_at.hpp"
+#include "sim/lot_value.hpp"
 #include "sim/data_tables.hpp"
 #include "sim/dialog_queue.hpp"
 #include "sim/genetics.hpp"
@@ -1353,6 +1354,42 @@ public:
         const auto it = hood_->familyMembers.find(family);
         return it != hood_->familyMembers.end() ? std::span<const std::uint32_t>(it->second) : std::span<const std::uint32_t>{};
     }
+    // The family whose FAMI lists the Sim with this GUID, the first the game lists when more do: the
+    // highest rank (familyRanks), then the highest id.
+    std::optional<std::uint32_t> familyWithMember(std::uint32_t guid) const {
+        if (!hood_) {
+            return std::nullopt;
+        }
+        const auto rankOf = [&](std::uint32_t family) {
+            const auto it = hood_->familyRanks.find(family);
+            return std::pair{it != hood_->familyRanks.end() ? it->second : 0, family};
+        };
+        std::optional<std::uint32_t> first;
+        for (const auto& [family, members] : hood_->familyMembers) {
+            if (std::ranges::find(members, guid) != members.end() && (!first || rankOf(family) > rankOf(*first))) {
+                first = family;
+            }
+        }
+        return first;
+    }
+    // A lot's household funds and value as its package's simulator state saved them (simi::readFunds
+    // and simi::lotValue), none when the package or that state can't be read. The value is none when
+    // the lot's own description can't be read. Without a reader no lot has them.
+    struct SavedLotMoney {
+        std::int32_t funds = 0;
+        std::optional<std::int32_t> value;
+        bool business = false;  // the neighborhood keeps a business record (0x104F6A6E) for the lot
+    };
+    using SavedLotMoneyReader = std::function<std::optional<SavedLotMoney>(std::int32_t lot)>;
+    void setSavedLotMoneyReader(SavedLotMoneyReader f) { savedLotMoneyReader_ = std::move(f); }
+    std::optional<SavedLotMoney> savedLotMoney(std::int32_t lot) const {
+        return savedLotMoneyReader_ ? savedLotMoneyReader_(lot) : std::nullopt;
+    }
+
+    // The value parts of the lot being played as it last entered Live mode, none when they weren't
+    // worked out (a lot loaded without its neighborhood).
+    const std::optional<LotValueParts>& lotValueParts() const { return lotValueParts_; }
+    void setLotValueParts(std::optional<LotValueParts> parts) { lotValueParts_ = parts; }
 
     // A neighbor's copy of its person data: the saved values until changed, null for an unknown
     // neighbor.
@@ -2366,6 +2403,8 @@ private:
     static constexpr std::uint32_t kFirstArchiveId = 1000;
     std::map<std::int16_t, std::uint32_t> lastArchiveIds_;  // by neighbor, see nextArchiveId(owner)
     ArchiveCounterReader archiveCounterReader_;
+    SavedLotMoneyReader savedLotMoneyReader_;
+    std::optional<LotValueParts> lotValueParts_;
     std::vector<PendingArchive> pendingArchives_;
     std::vector<std::pair<std::uint32_t, std::int16_t>> deletedArchives_;
     std::shared_ptr<const content::WantDefinitions> wantDefs_;

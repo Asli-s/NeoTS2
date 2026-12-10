@@ -23,10 +23,16 @@ constexpr std::size_t kSpeed = 0x10;
 constexpr std::size_t kPaused = 0x11;
 constexpr std::size_t kGameEdition = 0x14;  // the installed packs, one bit each (see setGameEdition)
 constexpr std::size_t kGameEditionHigh = 0x3A;  // the installed packs past the first 16
+constexpr std::size_t kLotHasHouse = 0x16;
+constexpr std::size_t kLotSize = 0x17;  // the lot's width in tiles
 constexpr std::size_t kDayCount = 0x1C;  // days played, its remainder by 7 the day of the week
 constexpr std::size_t kDaysPerMonth = 0x1D;
 constexpr std::size_t kFreeWill = 0x1E;  // 0 when the player turned Free Will off for the lot
 constexpr std::size_t kDayOfWeek = 0x22;  // 0 Monday
+constexpr std::size_t kLotValueHigh = 0x2E;  // the land's value / 1000, the rest in the next global
+constexpr std::size_t kLotValueLow = 0x2F;
+constexpr std::size_t kObjectsValueHigh = 0x30;  // the objects' value the same way
+constexpr std::size_t kObjectsValueLow = 0x31;
 constexpr std::size_t kCameraBusy = 0x34;
 } // namespace global
 

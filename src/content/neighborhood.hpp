@@ -78,6 +78,8 @@ struct Neighborhood {
     // The id of the neighborhood whose package places each lot: this one or one of its
     // sub-neighborhoods, whose lots are read with this one's.
     std::map<std::int32_t, std::int32_t> lotNeighborhoods;
+    // The lots with a business record (0x104F6A6E, instance = lot id), in any of those neighborhoods.
+    std::set<std::int32_t> businessLots;
     // Each placed lot's owner (a neighbor id, 0 for none).
     std::map<std::int32_t, std::int32_t> lotOwners;
     // Each apartment's building (an apartment's own lot, type 9), and each building's apartments lived
@@ -88,12 +90,13 @@ struct Neighborhood {
     std::map<std::int32_t, std::map<std::int16_t, std::int16_t>> lotRoomLights;
     // Each placed lot's size in neighborhood tiles (ten of its own tiles each) and, on a beach lot
     // (description flag 0x80), its beach's side. Also its corner in neighborhood tiles, the quarter
-    // turn it is placed at and the one it was built facing.
+    // turn it is placed at, the one it was built facing and its sides with a road (a bit each).
     struct LotShape {
         std::uint32_t width = 0, depth = 0;
         std::optional<std::uint8_t> beachSide;
         std::uint32_t x = 0, y = 0;
         std::uint8_t facing = 0, ownFacing = 0;
+        std::uint8_t roadSides = 0;
     };
     std::map<std::int32_t, LotShape> lotShapes;
     // The households (FAMI), by instance.

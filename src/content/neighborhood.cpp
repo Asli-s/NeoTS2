@@ -27,6 +27,12 @@ namespace ts2::content {
 
 namespace fs = std::filesystem;
 
+namespace {
+
+constexpr std::uint32_t kBusinessRecord = 0x104F6A6E;
+
+} // namespace
+
 fs::path neighborhoodOfLot(const fs::path& lotPackage) {
     return lotPackage.parent_path().parent_path();
 }
@@ -139,7 +145,7 @@ bool addLot(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& 
         }
         hood.lotShapes[id] = {description.width, description.depth,
                               (description.flags & kBeachLot) != 0 ? std::optional<std::uint8_t>(description.ownFacing) : std::nullopt,
-                              description.x, description.y, description.facing, description.ownFacing};
+                              description.x, description.y, description.facing, description.ownFacing, description.roadSides};
         return true;
     } catch (const std::exception& ex) {
         hood.problems.push_back("lot " + std::to_string(e.key.instance) + ": " + ex.what());
@@ -171,6 +177,8 @@ void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage) {
             for (const auto& e : package.entries()) {
                 if (e.key.type == nhood::kLotDescriptionType && addLot(hood, package, e)) {
                     lots.push_back(static_cast<std::int32_t>(e.key.instance));
+                } else if (e.key.type == kBusinessRecord) {
+                    hood.businessLots.insert(static_cast<std::int32_t>(e.key.instance));
                 } else if (e.key.type == nhoodid::kType) {
                     id = nhoodid::parse(package.read(e)).id;
                 } else if (e.key.type == types::kNeighborhoodRecord || e.key.type == weather::kType) {
@@ -258,6 +266,8 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
             if (addLot(hood, package, e)) {
                 mainLots.push_back(static_cast<std::int32_t>(e.key.instance));
             }
+        } else if (e.key.type == kBusinessRecord) {
+            hood.businessLots.insert(static_cast<std::int32_t>(e.key.instance));
         } else if (e.key.type == lotrecords::kShortRecordType) {
             try {
                 hood.nextNeighborId = lotrecords::readShortRecord(package.read(e));

@@ -398,6 +398,9 @@ constexpr std::uint8_t kLotDistanceGenericCall = 0x22;
 // Generic Sims Call 0x3E reads or sets the funds of the family in temp 0, scaled by the percent in
 // temp 4 (see familyFunds). Always true.
 constexpr std::uint8_t kFamilyFundsGenericCall = 0x3E;
+// Generic Sims Call 0x32 gives a share of the funds or worth of the neighbor in temp 1's family in
+// temps 3 and 4 (see neighborFamilyShare). Always true.
+constexpr std::uint8_t kNeighborFamilyShareGenericCall = 0x32;
 
 // A neighbor's first and last name: its character's catalog strings, lines 0 and 2, or the names
 // given while playing. None for an unknown neighbor.
@@ -773,6 +776,7 @@ public:
     bool setIconToStackObject();
     bool lotDistance();
     bool familyFunds();
+    bool neighborFamilyShare();
     bool toggleSpecialOutfit();
     std::string stackObjectTableText();
     std::string tableText(const SimObject* source);

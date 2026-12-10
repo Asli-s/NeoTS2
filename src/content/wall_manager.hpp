@@ -33,6 +33,10 @@ struct TileQuarter {
     std::uint8_t mask = 0;
 };
 
+// Whether a corner's coordinate is one a lot can have. A broken file may hold others, which would break
+// the sorted lookups and the conversions to tile numbers.
+bool usableCoordinate(float v);
+
 // The quarter on a section's left, the side its graph's leftRoom names (with y downward).
 TileQuarter leftQuarter(const WallSegment& segment);
 

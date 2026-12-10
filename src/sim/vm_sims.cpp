@@ -238,6 +238,9 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     if (call == kFamilyFundsGenericCall) {
         return familyFunds();
     }
+    if (call == kNeighborFamilyShareGenericCall) {
+        return neighborFamilyShare();
+    }
     if (call == kLookToggleGenericCall) {
         return toggleSpecialOutfit();
     }
@@ -783,6 +786,84 @@ bool Execution::familyFunds() {
         globals_[global::kBudgetLow] = static_cast<std::int16_t>(scaled % 10000);
     }
     world().setFamilyFunds(*family, scaled);
+    return true;
+}
+
+// The neighbor in temp 1's household is the first family listing its Sim (a missing neighbor is
+// error 0x37). Temp 5 = 0 takes the funds its lot's simulator state saved, else the family's worth:
+// its funds and its home's value. The share is temp 2 percent of that, rounded to the nearest whole
+// number, and goes in temps 3 and 4 (ten thousands, then the rest). Temp 0 not 0 also adds it to the
+// funds of the household playing the lot.
+bool Execution::neighborFamilyShare() {
+    const std::int16_t id = thread_.temps[1];
+    const SavedNeighbor* neighbor = world().neighbor(id);
+    if (neighbor == nullptr) {
+        throw Stop{Outcome::Error, "neighbor not found", std::to_string(id)};
+    }
+    const std::int16_t percent = thread_.temps[2];
+    if (percent == 0) {
+        return true;
+    }
+    const std::optional<std::uint32_t> family = world().familyWithMember(neighbor->guid);
+    const std::int32_t lot = family ? world().familyLotIds(*family).value_or(World::FamilyLotIds{}).home : 0;
+    if (lot == 0 || !world().placedLotType(lot)) {
+        return true;
+    }
+    const std::optional<World::SavedLotMoney> saved = world().savedLotMoney(lot);
+    if (!saved) {
+        return true;
+    }
+    const bool household = world().lotHousehold() == family && globals_.size() > global::kBudgetHigh;
+    float base = static_cast<float>(saved->funds);
+    if (thread_.temps[5] != 0) {
+        // A home value: none for an apartment, the lot's saved value for any other lot. In a college
+        // neighborhood a dorm (type 2) is worth nothing, and a house or a lot of type 3 the tuning
+        // "ResidentialLotInUniversity_AsRentalPropertyDepositFactor" of its value, its fraction dropped.
+        // A lot with a business also adds the business's value, whose record isn't read yet.
+        constexpr std::uint8_t kHouse = 0, kDorm = 2, kType3 = 3, kApartment = 9;
+        constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
+        constexpr std::int16_t kCollege = 2;
+        constexpr float kDefaultRentalFactor = 0.25f;  // the game's own value when the tuning lacks one
+        std::int32_t home = 0;
+        const std::optional<std::uint8_t> type = world().placedLotType(lot);
+        // The household playing the lot has the value the lot had as it last entered Live mode, in an
+        // apartment too.
+        if (household || type != kApartment) {
+            const std::optional<std::int32_t> value =
+                !household ? saved->value : world().lotValueParts() ? std::optional(lotValue(*world().lotValueParts())) : std::nullopt;
+            if (!value) {
+                throw Stop{Outcome::Unsupported, "worth of a family whose lot description can't be read", std::to_string(lot)};
+            }
+            home = *value;
+            if (globals_.size() > kNeighborhoodTypeGlobal && globals_[kNeighborhoodTypeGlobal] == kCollege) {
+                if (type == kDorm) {
+                    home = 0;
+                } else if (type == kHouse || type == kType3) {
+                    const fcns::Tunings* tunings = code_.familyTunings();
+                    const float factor = tunings != nullptr
+                        ? tunings->find("ResidentialLotInUniversity_AsRentalPropertyDepositFactor").value_or(kDefaultRentalFactor)
+                        : kDefaultRentalFactor;
+                    home = static_cast<std::int32_t>(std::clamp(static_cast<double>(home) * factor, -2147483648.0, 2147483647.0));
+                }
+            }
+            if (saved->business) {
+                throw Stop{Outcome::Unsupported, "worth of a family whose lot has a business", std::to_string(lot)};
+            }
+        }
+        const std::int32_t funds = household ? sim::funds(globals_) : world().familyFunds(*family).value_or(0);
+        base = static_cast<float>(static_cast<std::int32_t>(static_cast<std::uint32_t>(funds) + static_cast<std::uint32_t>(home)));
+    }
+    // Rounded through 1.5 x 2^23 in single precision, after the sum in double precision.
+    const double scaled = static_cast<double>(percent) * (static_cast<double>(base) / 100.0);
+    const std::int32_t share = std::bit_cast<std::int32_t>(static_cast<float>(scaled + 12582912.0)) - 0x4B400000;
+    if (thread_.temps[0] != 0 && globals_.size() > global::kBudgetHigh) {
+        // Set without a limit, as the game sets them.
+        const auto funds = static_cast<std::int32_t>(static_cast<std::uint32_t>(sim::funds(globals_)) + static_cast<std::uint32_t>(share));
+        globals_[global::kBudgetHigh] = static_cast<std::int16_t>(funds / 10000);
+        globals_[global::kBudgetLow] = static_cast<std::int16_t>(funds % 10000);
+    }
+    thread_.temps[3] = static_cast<std::int16_t>(share / 10000);
+    thread_.temps[4] = static_cast<std::int16_t>(share % 10000);
     return true;
 }
 
@@ -1736,9 +1817,7 @@ void Execution::giveWantPoints(std::int16_t neighbor, std::int32_t points) {
 // Sets a Sim's aspiration score, unless person data 0xC1 holds it. As a level (asLevel) the value
 // is kept within -100..100 and becomes person data 0xA0, and the score (person data 0xA2, in tens)
 // is the one that level stands for. Otherwise the value is the score in points, kept within
-// -327680..327670, and its level follows. An age without levels gets score 0 for a level and
-// level 0 for a score. The Therapist's session ends with a level of -75, which lifts the Sim out of
-// aspiration failure.
+// -327680..327670, and its level follows. An age without levels gets 0 for the other.
 void Execution::setAspirationScore(SimObject& sim, std::int32_t value, bool asLevel) {
     constexpr std::size_t kLifeStage = 0x3A, kLevel = 0xA0, kScore = 0xA2, kHeld = 0xC1;
     auto& values = sim.personData;

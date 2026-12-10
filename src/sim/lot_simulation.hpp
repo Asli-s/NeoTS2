@@ -1,6 +1,7 @@
 #pragma once
 
 #include "content/build_scripts.hpp"
+#include "content/building_value.hpp"
 #include "content/install.hpp"
 #include "content/neighborhood.hpp"
 #include "content/recolour_catalog.hpp"
@@ -25,6 +26,7 @@
 #include <initializer_list>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <span>
 #include <map>
 #include <memory>
@@ -148,6 +150,10 @@ public:
     const RouteWorld* routeWorld();
     // Takes the walls, floors and ground again from `lot` after Build mode changed them, routing too.
     void lotChanged(const content::Lot& lot);
+    // Works out the lot's value and sets the globals it shows in, as the game does whenever it
+    // enters Live mode. `lot` is the lot as it stands. The value stays as saved without the lot's
+    // neighborhood, as the roads beside the lot are not known, and when the prices or walls can't be read.
+    void enterLiveMode(const content::Lot& lot);
     std::size_t ticks() const { return ticks_; }
 
     // Why scripts stopped (outcome, reason and detail), how often, and the first time it happened.
@@ -271,13 +277,16 @@ private:
     std::vector<std::int16_t> household_;
     mutable std::vector<std::int16_t> familyHousehold_;  // the family's Sims on the lot, as household() last found them
     mutable std::vector<std::int16_t> selectable_;       // as selectableSims() last found them
-    std::unique_ptr<const content::Lot> lot_;  // kept until the route world is built
+    std::shared_ptr<const content::Lot> lot_;  // kept until the route world is built
     std::function<float(std::int32_t, float, float)> floorHeight_;
     std::function<bool(const std::string&)> postTrans_;
     std::function<std::optional<FenceKind>(std::uint32_t)> fenceKinds_;
     std::vector<content::Product> products_;
     content::BuildScripts buildScripts_;
+    std::shared_future<std::optional<content::BuildingPrices>> buildingPrices_;  // none when they can't be read
+    std::optional<content::Neighborhood::LotShape> lotDescription_;
     void takeLotShape(const content::Lot& lot);
+    std::int32_t stairRailings(const std::vector<std::int16_t>& pieces);
     std::map<std::uint32_t, std::string> objectModels_;  // the lot's model name of each object id
     std::map<std::uint32_t, std::uint32_t> savedGuids_;  // the type (GUID) each id had when the lot was saved
     std::map<std::uint32_t, std::vector<cobject::SavedJoint>> savedJoints_;  // as the lot saved each object's model posed

@@ -3848,7 +3848,15 @@ void Game::lotAction(app::LotUi::Action action) {
         pausedBeforeOptions_ = lotLife_->paused();
         lotLife_->setPaused(true);
         break;
-    case Action::BackToLiveMode: lotLife_->setPaused(pausedBeforeOptions_); break;
+    case Action::BackToLiveMode:
+        if (lotContent_) {
+            // Nothing the hand holds and no planned floor may count in the lot's value.
+            settleHand();
+            stopFloorTool();
+            lotLife_->simulation().enterLiveMode(*lotContent_);
+        }
+        lotLife_->setPaused(pausedBeforeOptions_);
+        break;
     case Action::GraphicsOptionChanged:
         hoodUi_.graphicsOptions().takeSettings(lotUi_.graphicsOptions());
         applyGraphicsOptions();

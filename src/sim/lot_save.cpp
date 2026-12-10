@@ -32,15 +32,24 @@ namespace ts2::sim {
 
 using namespace lot_save_detail;
 
-simi::Record simulatorRecord(const simi::Record& loaded, std::span<const std::int16_t> globals, std::uint32_t tickRandomState) {
+simi::Record simulatorRecord(const simi::Record& loaded, std::span<const std::int16_t> globals, std::uint32_t tickRandomState,
+                             const std::optional<LotValueParts>& value) {
     simi::Record record = loaded;
     std::copy_n(globals.begin(), std::min(globals.size(), record.globals.size()), record.globals.begin());
     record.tickRandomState = tickRandomState;
+    if (value) {
+        std::size_t at = 4;  // past the funds' second value
+        for (const std::int32_t part : {value->land, value->furnishings, value->buildObjects, value->building}) {
+            for (int byte = 0; byte < 4; ++byte) {
+                record.rest.at(at++) = static_cast<std::uint8_t>(static_cast<std::uint32_t>(part) >> (8 * byte));
+            }
+        }
+    }
     return record;
 }
 
 simi::Record simulatorRecord(const simi::Record& loaded, LotSimulation& simulation) {
-    return simulatorRecord(loaded, simulation.globals(), simulation.vm().rng.state());
+    return simulatorRecord(loaded, simulation.globals(), simulation.vm().rng.state(), simulation.world().lotValueParts());
 }
 
 bool canSaveLot(const dbpf::PackageImage& package) {
@@ -268,7 +277,7 @@ void rewriteLoadedRecords(SaveState& save, std::span<const std::int16_t> globals
         std::optional<std::vector<std::uint8_t>> written;
         if (resource.key.type == simi::kType) {
             if (const auto loaded = simi::readRecord(bodyOf(resource))) {
-                written = simi::writeRecord(simulatorRecord(*loaded, globals, tickRandomState));
+                written = simi::writeRecord(simulatorRecord(*loaded, globals, tickRandomState, save.lotValue));
                 ++save.counts.simulator;
             }
         } else if (isObjectMap(resource.key) && save.types) {
@@ -514,6 +523,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
     save.version = save.upgrading ? loadedMap->version : xobj::kWrittenVersion;
     save.typeByObject = loadedTypeByObject(loadedMap);
     const std::optional<cobject::Animation> anyAnimation = anySimClip(package);
+    save.lotValue = world.lotValueParts();
     save.anyAnimation = anyAnimation ? &*anyAnimation : nullptr;
     save.clipHandles = clipHandlesFrom(package, world);
     // Ids the save has to make go on from the simulator's id counter, without moving it, as the

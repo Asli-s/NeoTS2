@@ -1,6 +1,8 @@
 #include "../../app/route_sources.hpp"
 #include "lot_household_check.hpp"
 #include "save_fields.hpp"
+#include "content/build_scripts.hpp"
+#include "content/building_value.hpp"
 #include "content/cameras.hpp"
 #include "content/downloads.hpp"
 #include "content/groups_cache.hpp"
@@ -71,6 +73,7 @@
 #include "sim/family_picture.hpp"
 #include "sim/lot_save.hpp"
 #include "sim/lot_simulation.hpp"
+#include "sim/lot_value.hpp"
 #include "sim/lot_world.hpp"
 #include "sim/pie_menu.hpp"
 #include "sim/type_signature.hpp"
@@ -964,6 +967,59 @@ int printWallList(const std::filesystem::path& lotPath) {
             }
         }
         std::printf("\n");
+    }
+    return 0;
+}
+
+// Prints a lot's value parts worked out from the lot beside the parts its SIMI saved. The saved
+// parts are those of the game's last pass, so objects that lost value since show as differences.
+// "land" prints only the land part and "building" only the building part. "objects" also lists every
+// object's value fields.
+int printLotValueParts(const std::filesystem::path& install, const std::filesystem::path& lotPath, std::string_view option) {
+    ts2::dbpf::Package package(lotPath);
+    std::optional<ts2::simi::LotValue> saved;
+    std::optional<ts2::nhood::LotInfoRecord> info;
+    std::vector<std::int16_t> savedGlobals;
+    for (const auto& e : package.entries()) {
+        if (e.key.type == ts2::simi::kType && !saved) {
+            saved = ts2::simi::readLotValue(package.read(e));
+            savedGlobals = ts2::simi::parse(package.read(e)).globals;
+        } else if (e.key.type == ts2::nhood::kLotInfoType && !info) {
+            info = ts2::nhood::readLotInfo(package.read(e));
+        }
+    }
+    if (option == "land") {
+        if (info && saved) {
+            const std::int32_t land =
+                ts2::sim::landValue(static_cast<std::int32_t>(info->width), static_cast<std::int32_t>(info->depth), info->roadSides);
+            std::printf("%u %u %u land %d saved %d\n", info->width, info->depth, info->roadSides, land, saved->first);
+        }
+        return 0;
+    }
+    if (option == "building") {
+        const auto products = ts2::content::findProducts(install);
+        const auto scripts = ts2::content::loadBuildScripts(products);
+        const auto prices = ts2::content::loadBuildingPrices(install, products, scripts);
+        const std::int32_t building = ts2::content::buildingValue(ts2::content::loadLot(lotPath), scripts, prices).value_or(-1);
+        std::printf("building %d saved %d\n", building, saved ? saved->fourth : -1);
+        return 0;
+    }
+    ts2::sim::LotSimulation sim(install, lotPath);
+    const auto all = [](const ts2::sim::SimObject&) { return true; };
+    if (option == "objects") {
+        for (const auto* o = sim.world().nextAfter(INT16_MIN, all); o != nullptr; o = sim.world().nextAfter(o->id, all)) {
+            std::printf("%d %s type %u build %u f28 %04x master %u lead %d placed %d d2b %04x d0f %d d29 %d d69 %d d6a %d sale %d\n", o->id,
+                        o->definition.name.c_str(), o->definition.field(9), o->definition.field(0x45), o->definition.field(0x28),
+                        o->definition.field(0x0A), o->data[0x13], o->tile ? 1 : 0, static_cast<std::uint16_t>(o->data[0x2B]), o->data[0x0F],
+                        o->data[0x29], o->data[0x69], o->data[0x6A], ts2::sim::saleValue(*o));
+        }
+    }
+    const ts2::sim::LotValueParts parts = sim.world().lotValueParts().value_or(ts2::sim::LotValueParts{});
+    std::printf("land %d saved %d | furnishings %d saved %d | build objects %d saved %d | building %d saved %d\n", parts.land,
+                saved ? saved->first : -1, parts.furnishings, saved ? saved->second : -1, parts.buildObjects, saved ? saved->third : -1,
+                parts.building, saved ? saved->fourth : -1);
+    for (const std::size_t global : {0x16u, 0x17u, 0x2Eu, 0x2Fu, 0x30u, 0x31u}) {
+        std::printf("global %02zx %d saved %d\n", global, sim.globals()[global], global < savedGlobals.size() ? savedGlobals[global] : -1);
     }
     return 0;
 }
@@ -5856,8 +5912,6 @@ int checkLookRewrite(const char* before, const char* after) {
     return differ != 0 ? 1 : 0;
 }
 
-// Spreads the everyday hair of a Sim the game made (its character file `gameFile`) over the outfits
-// as a made Sim's look does, and compares each outfit's hair with the one the game wrote.
 // Runs the neighbor outfit check on the age data of `before`, a character file the game later saved
 // as `after` once the Sim was made on a lot, and compares the lists. A list the check drew anew
 // passes when the game's piece is one the check could have drawn. Returns 1 when any list differs
@@ -5953,6 +6007,8 @@ int checkNeighborOutfitsAgainst(const char* install, const char* before, const c
     return differ == 0 ? 0 : 1;
 }
 
+// Spreads the everyday hair of a Sim the game made (its character file `gameFile`) over the outfits
+// as a made Sim's look does, and compares each outfit's hair with the one the game wrote.
 int checkHairSpread(const char* install, const char* gameFile) {
     constexpr std::uint32_t kKeptCategories = 0xC80, kEverydayHair = 0x10001;
     ts2::dbpf::Package game{gameFile};
@@ -6390,6 +6446,10 @@ int main(int argc, char** argv) {
         }
         if (mode == "--wall-list" && argc >= 4) {
             return printWallList(std::filesystem::path(argv[3]));
+        }
+        if (mode == "--lot-value-parts" && argc >= 4) {
+            // simrun <install> --lot-value-parts <lot package> [objects | land | building]
+            return printLotValueParts(argv[1], argv[3], argc >= 5 ? std::string_view(argv[4]) : std::string_view());
         }
         if (mode == "--wall-sides" && argc >= 4) {
             return printWallSides(argv[1], std::filesystem::path(argv[3]));

@@ -136,6 +136,7 @@ struct SaveState {
     SaveCounters counters;
     // An animation of one of the lot's Sims, for an object whose record holds none to build from.
     const cobject::Animation* anyAnimation = nullptr;
+    std::optional<LotValueParts> lotValue;
     ClipHandles clipHandles;
     LotSaveCounts counts;
 };

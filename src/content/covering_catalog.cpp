@@ -84,7 +84,7 @@ std::optional<std::map<std::string, std::string>> properties(dbpf::Package& pack
 
 } // namespace
 
-std::vector<Covering> loadCoverings(const std::vector<Product>& products) {
+std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool hidden) {
     std::map<std::uint32_t, Covering> byGuid;
     for (const auto& packages : patternPackages(products)) {
         for (const auto& path : packages) {
@@ -105,7 +105,7 @@ std::vector<Covering> loadCoverings(const std::vector<Product>& products) {
                         continue;
                     }
                     const auto id = static_cast<std::uint32_t>(guid);
-                    if (number(p, "showincatalog", 1) == 0 || number(p, "deprecated", 0) != 0) {
+                    if (!hidden && (number(p, "showincatalog", 1) == 0 || number(p, "deprecated", 0) != 0)) {
                         byGuid.erase(id);
                         continue;
                     }
@@ -216,7 +216,7 @@ std::vector<CatalogFence> loadHalfWalls(const std::vector<Product>& products) {
     return loadFenceSets(folders, [](const std::map<std::string, std::string>& p) { return number(p, "ishalfwall", 0) != 0; }, false, always);
 }
 
-std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::vector<CatalogFence> scriptFences) {
+std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::vector<CatalogFence> scriptFences, bool hidden) {
     // The products as the game numbers them, the newest first. Each product's patterns lie beside its
     // objects.
     std::vector<std::vector<std::filesystem::path>> folders;
@@ -237,7 +237,7 @@ std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::
     std::vector<CatalogFence> all = std::move(scriptFences);
     all.insert(all.end(), std::make_move_iterator(sets.begin()), std::make_move_iterator(sets.end()));
     catalogSort(all, [](const CatalogFence& f) { return f.price; });
-    std::erase_if(all, [](const CatalogFence& f) { return !f.listed; });
+    std::erase_if(all, [hidden](const CatalogFence& f) { return !hidden && !f.listed; });
     return all;
 }
 

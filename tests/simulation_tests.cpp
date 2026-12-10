@@ -3935,6 +3935,9 @@ void simulatorRecordTakesTheSimulationsGlobalsAndTickState() {
     const ts2::simi::Record saved = ts2::sim::simulatorRecord(loaded, globals, 0x1234);
     CHECK(saved.globals[0] == 9 && saved.globals[0x2B] == 0 && saved.globals[0x3B] == 5 && saved.tickRandomState == 0x1234);
     CHECK(saved.otherRandomState == 7 && saved.rest[3] == 9);
+    const ts2::simi::Record valued = ts2::sim::simulatorRecord(loaded, globals, 0x1234, ts2::sim::LotValueParts{6800, 34608, 19028, 28944});
+    const auto parts = ts2::simi::readLotValue(ts2::simi::writeRecord(valued));
+    CHECK(parts && parts->first == 6800 && parts->second == 34608 && parts->third == 19028 && parts->fourth == 28944 && valued.rest[3] == 9);
 }
 
 // The object map a save writes: objects that are gone drop out, objects the record already lists

@@ -408,6 +408,14 @@ void lotValueAddsTheGamesParts() {
     CHECK(ts2::simi::savedGlobalCount(0xB1) == 55 && ts2::simi::savedGlobalCount(0xD2) == 58 && ts2::simi::savedGlobalCount(0xD4) == 60);
     const auto state = ts2::simi::parse(simiWithParts(0xB1, 55, {6800, 194909, 11800, 68899}));
     CHECK(state.globals.size() == 60 && state.globals[54] == 54 && state.globals[55] == 0 && state.globals[59] == 0);
+    // The funds: the value at the end of the ten bytes plus the one after the random states.
+    auto funded = simiWithParts(0xAD, 54, {2900, 3060, 2140, 10111});
+    constexpr std::size_t kAfterRandomStates = 64 + 12 + 2 * 54 + 10 + 8;
+    funded[kAfterRandomStates] = 0x10;
+    CHECK(ts2::simi::readFunds(funded) == 3 + 0x10);
+    CHECK(ts2::simi::readFunds(simiWithParts(0xD8, 60, {6800, 33628, 18588, 30108})) == 3);
+    CHECK(!ts2::simi::readFunds(simiWithParts(0x24, 21, {1, 2, 3})));
+    CHECK(!ts2::simi::readFunds(std::vector<std::uint8_t>(64 + 12 + 2 * 54, 0)));
 }
 
 // A template lot's GUID table: a GUID moves along its pairs, each used once, so a loop ends.

@@ -1,9 +1,11 @@
 // Primitives that find, make, compare and remove objects, neighbors and relationships.
+#include "content/building_value.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/qfs.hpp"
 #include "sim/forget_object.hpp"
 #include "sim/global_objects.hpp"
 #include "sim/hood_save.hpp"
+#include "sim/lot_value.hpp"
 #include "sim/object_model.hpp"
 #include "sim/object_reset.hpp"
 #include "sim/recolour_rows.hpp"
@@ -931,6 +933,225 @@ void familyFundsAreReadAndSet() {
     const auto& stored = neighborhood.resources[0];
     const ts2::fami::Family written = ts2::fami::parse(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
     CHECK(written.funds == 30500 && written.funds2 == 777);
+}
+
+// The land part of a lot's value counts the lot's tiles less a row along each road side, and halves
+// round as the game's sum rounds them (97.5 just under its float gives 97).
+void landValueLeavesOutTheRoadRows() {
+    CHECK(ts2::sim::landValue(4, 4, 4) == 6800);   // 30 x 40 tiles
+    CHECK(ts2::sim::landValue(4, 5, 1) == 8700);   // 30 x 50, 97.5 -> 97
+    CHECK(ts2::sim::landValue(5, 6, 2) == 15200);  // 50 x 50, 162.5 -> 162
+    CHECK(ts2::sim::landValue(3, 2, 8) == 900);    // 30 x 10, 19.5 -> 19
+    CHECK(ts2::sim::landValue(3, 3, 0) == 4800);
+}
+
+// The object parts of a lot's value add sale values: furnishings apart from objects with a build
+// type and modular stairs. Off-lot objects, controllers and parts other than the lead count nothing.
+void objectsValueSplitsFurnishingsFromBuildObjects() {
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    const auto place = [&](ts2::objd::ObjectDefinition definition, std::int16_t value) -> ts2::sim::SimObject& {
+        code.addObjectType(kObjectGroup, definition);
+        auto& object = world.create(kObjectGroup, std::move(definition));
+        object.tile = ts2::sim::Tile{1, 1, 1};
+        object.data[0x13] = object.id;
+        object.data[0x29] = value;
+        object.data[0x2B] = 0x0A;
+        return object;
+    };
+    place(typed(0x0A000001), 100);  // a furnishing
+    auto window = typed(0x0A000002, 9);
+    window.fields[0x45] = 2;
+    place(window, 300).data[0x2B] = 0x1A;
+    place(typed(0x0A000003, 11), 40).data[0x2B] = 0x1A;  // a modular stair piece
+    place(typed(0x0A000004), 1000).tile.reset();       // off the lot
+    place(typed(0x0A000005, 7), 500);                   // a controller
+    auto& sold = place(typed(0x0A000006), 80);
+    sold.data[0x6A] = 1;
+    sold.data[0x69] = 60;
+    sold.data[0x0F] = 1;                                // halved: 30
+    auto part = typed(0x0A000007);
+    part.fields[ts2::objd::field::kMultiTileMasterId] = 1;
+    place(part, 900).data[0x13] = 1;                    // not its own lead
+    const auto value = ts2::sim::objectsValue(world, code);
+    CHECK(value.furnishings == 130);
+    CHECK(value.buildObjects == 340);
+    CHECK(value.stairPieces.size() == 1);
+    CHECK(ts2::sim::railingsOf(1) == 0 && ts2::sim::railingsOf(2) == 1 && ts2::sim::railingsOf(3) == 1 && ts2::sim::railingsOf(4) == 2);
+    // Worthless (object data 0x6A bit 2) beats a sale price.
+    sold.data[0x6A] = 3;
+    CHECK(ts2::sim::saleValue(sold) == 0);
+}
+
+// On a 2 x 2 lot: a wall, a wall with no counted tile beside it, a half wall where a platform's side
+// can go, and floors on two tiles, one of them locked.
+void buildingValueSumsWallsCoveringsAndFloors() {
+    using namespace ts2::content;
+    const auto grid = [](std::size_t elementSize) {
+        ts2::array3d::Array3D g;
+        g.width = g.height = 2;
+        g.levels = 1;
+        g.elementSize = elementSize;
+        g.elements.assign(4 * elementSize, 0);
+        return g;
+    };
+    Lot lot;
+    lot.worldBounds = WorldBounds{0, 0, 0, 1, 1, 0};
+    auto floors = grid(8), surfaces = grid(4), locked = grid(1);
+    for (const std::size_t tile : {0u, 3u}) {
+        for (std::size_t q = 0; q < 4; ++q) {
+            floors.elements[tile * 8 + q * 2] = 5;
+            surfaces.elements[tile * 4 + q] = 1;
+        }
+    }
+    surfaces.elements[3] = 0;  // three quarters on the first tile
+    locked.elements[3] = 1;
+    lot.grids = {{kFloorGridInstance, floors}, {kSurfaceGridInstance, surfaces}, {kLockedTileGridInstance, locked}};
+    lot.floorPatterns[5].name = "0000000a";
+    // Pattern id 0 can be a real pattern. The scripts' own patterns cost nothing.
+    lot.wallPatterns[0].name = "0000000b";
+    lot.wallPatterns[1].name = "blank";
+    const auto point = [](std::int32_t id, float x, float y) {
+        ts2::wallgraph::Point p;
+        p.id = id;
+        p.x = x;
+        p.y = y;
+        return p;
+    };
+    const auto wall = [](std::int32_t id, std::int32_t from, std::int32_t to) {
+        ts2::wallgraph::Wall w;
+        w.id = id;
+        w.from = from;
+        w.to = to;
+        return w;
+    };
+    ts2::wallgraph::WallGraph graph;
+    graph.points = {point(1, 0, 0), point(2, 1, 0), point(3, 2, 1), point(4, 2, 2), point(5, 0, 1), point(6, 1, 1)};
+    graph.walls = {wall(1, 1, 2), wall(2, 3, 4), wall(3, 5, 6)};
+    lot.wallLayers[24] = graph;
+    const auto covering = [](std::uint32_t id, std::uint32_t type, std::uint16_t left, std::uint16_t right) {
+        ts2::walllayer::Entry e;
+        e.wall = id;
+        e.type = type;
+        e.left = left;
+        e.right = right;
+        return e;
+    };
+    constexpr std::uint32_t kHalfWall = 0x20000;
+    lot.savedWallCoverings = {covering(1, 1, 0, 1), covering(2, 1, 0, 0), covering(3, kHalfWall, 0, 0)};
+    BuildScripts scripts;
+    scripts.wallStyles[1].mayChangeSurface = true;
+    BuildingPrices prices;
+    prices.wallStyles = {{1, 70}, {kHalfWall, 25}};
+    prices.wallCoverings = {{0x0B, 8}};
+    prices.floorCoverings = {{0x0A, 10}};
+    // 70 + 8 for the wall, 25 for the half wall and 3 quarters of 10 for the floor.
+    CHECK(buildingValue(lot, scripts, prices) == 110);
+    // The platform's side under the half wall is charged as another half wall.
+    ts2::wallgraph::WallGraph stage;
+    stage.points = {point(1, 1, 1), point(2, 0, 1)};
+    stage.walls = {wall(1, 1, 2)};
+    lot.stageWalls = stage;
+    CHECK(buildingValue(lot, scripts, prices) == 135);
+    // A corner no lot can have leaves its wall out.
+    lot.stageWalls->points[0].x = std::numeric_limits<float>::quiet_NaN();
+    lot.stageWalls->points[1].y = 1e30f;
+    CHECK(buildingValue(lot, scripts, prices) == 110);
+    // A wall graph or bounds that can't be read leave the value unknown, not 0.
+    lot.problems = {{24, "wall graph"}};
+    CHECK(!buildingValue(lot, scripts, prices));
+    lot.problems.clear();
+    const auto bounds = std::exchange(lot.worldBounds, std::nullopt);
+    CHECK(!buildingValue(lot, scripts, prices));
+    lot.worldBounds = bounds;
+    CHECK(hasBuilding(lot, scripts));
+    lot.wallLayers.clear();
+    CHECK(hasBuilding(lot, scripts));
+    lot.grids[kLockedTileGridInstance].elements.assign(4, 1);
+    CHECK(!hasBuilding(lot, scripts));
+    // Broken bounds end at the grid.
+    lot.worldBounds->maxX = 0x7FFFFFFF;
+    CHECK(!hasBuilding(lot, scripts));
+}
+
+// Generic Sims Call 0x32 shares out the funds a neighbor's family lot saved, or the family's worth.
+void neighborFamilyShareReadsTheSavedFunds() {
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    const auto addNeighbor = [&](std::int16_t id, std::uint32_t guid) { hood->neighbors[id].guid = guid; };
+    addNeighbor(20, 0x0D0000A0);
+    addNeighbor(21, 0x0D0000A1);
+    addNeighbor(22, 0x0D0000A2);
+    addNeighbor(23, 0x0D0000A3);
+    addNeighbor(24, 0x0D0000A4);
+    addNeighbor(25, 0x0D0000A5);
+    // Neighbor 20 is also listed by family 2, which the game lists after family 7 (a lower rank).
+    hood->familyMembers = {{2, {0x0D0000A0}}, {3, {0x0D0000A4}}, {7, {0x0D0000A0}}, {8, {0x0D0000A2}}, {9, {0x0D0000A3}}, {10, {0x0D0000A5}}};
+    hood->familyRanks = {{2, 4}, {7, 9}};
+    hood->familyLots = {{2, 12}, {3, 10}, {7, 11}, {8, 12}, {9, 14}, {10, 15}};
+    hood->familyFunds = {{7, 5000}, {9, 400}};
+    for (const std::int32_t lot : {10, 11, 12, 15}) {
+        hood->lotTypes[lot] = 0;
+    }
+    hood->lotTypes[14] = 9;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(10);
+    world.setSavedLotMoneyReader([](std::int32_t lot) -> std::optional<ts2::sim::World::SavedLotMoney> {
+        if (lot == 11) {
+            return ts2::sim::World::SavedLotMoney{12347, 80000};
+        }
+        if (lot == 10 || lot == 14) {
+            return ts2::sim::World::SavedLotMoney{1000, 50000};
+        }
+        if (lot == 15) {
+            return ts2::sim::World::SavedLotMoney{1000, 50000, true};
+        }
+        return std::nullopt;
+    });
+    MemoryCodeSource code;
+    const auto shareTree = [&](std::uint16_t instance, std::array<std::int16_t, 6> temps) {
+        std::vector<Instruction> tree;
+        for (std::uint16_t i = 0; i < temps.size(); ++i) {
+            tree.push_back(expr(owner::kTemp, i, op::kAssign, owner::kLiteral, static_cast<std::uint16_t>(temps[i]), static_cast<std::uint16_t>(i + 1), E));
+        }
+        Instruction in = primitiveCall(0x0001, T, F);
+        in.operands[0] = 0x32;
+        tree.push_back(in);
+        code.add(kObjectGroup, instance, bhav(tree));
+    };
+    shareTree(0x1000, {0, 20, 25, 7, 7, 0});
+    shareTree(0x1001, {1, 20, 25, 7, 7, 0});
+    shareTree(0x1002, {0, 20, 100, 7, 7, 1});
+    shareTree(0x1003, {0, 21, 100, 7, 7, 0});
+    shareTree(0x1004, {0, 22, 100, 7, 7, 0});
+    shareTree(0x1005, {0, 23, 100, 7, 7, 1});
+    shareTree(0x1006, {0, 99, 100, 7, 7, 0});
+    shareTree(0x1007, {0, 20, 0, 7, 7, 0});
+    shareTree(0x1008, {0, 24, 100, 7, 7, 1});
+    shareTree(0x1009, {0, 25, 100, 7, 7, 1});
+    ts2::sim::SimObject& runner = world.create(kObjectGroup, typed(0x0BADF00D));
+    Vm vm(code, {}, &world);
+    vm.globals[ts2::sim::global::kBudgetHigh] = 2;
+    vm.globals[ts2::sim::global::kBudgetLow] = 0;
+    const auto& t = runner.thread.temps;
+    CHECK(vm.run(runner, 0x1000).outcome == Outcome::True && t[3] == 0 && t[4] == 3087);
+    CHECK(vm.globals[ts2::sim::global::kBudgetHigh] == 2 && vm.globals[ts2::sim::global::kBudgetLow] == 0);
+    CHECK(vm.run(runner, 0x1001).outcome == Outcome::True && t[3] == 0 && t[4] == 3087);
+    CHECK(vm.globals[ts2::sim::global::kBudgetHigh] == 2 && vm.globals[ts2::sim::global::kBudgetLow] == 3087);
+    CHECK(vm.run(runner, 0x1002).outcome == Outcome::True && t[3] == 8 && t[4] == 5000);
+    CHECK(vm.run(runner, 0x1003).outcome == Outcome::True && t[3] == 7 && t[4] == 7);
+    CHECK(vm.run(runner, 0x1004).outcome == Outcome::True && t[3] == 7 && t[4] == 7);
+    CHECK(vm.run(runner, 0x1005).outcome == Outcome::True && t[3] == 0 && t[4] == 400);
+    CHECK(vm.run(runner, 0x1006).outcome == Outcome::Error);
+    CHECK(vm.run(runner, 0x1007).outcome == Outcome::True && t[3] == 7 && t[4] == 7);
+    CHECK(vm.run(runner, 0x1008).outcome == Outcome::Unsupported);
+    CHECK(vm.run(runner, 0x1009).outcome == Outcome::Unsupported);
+    // The household playing the lot has the live funds and the lot's value as it stands.
+    world.setLotValueParts(ts2::sim::LotValueParts{6800, 1000, 200, 101});
+    CHECK(vm.run(runner, 0x1008).outcome == Outcome::True && t[3] == 3 && t[4] == 1167);
+    // In a college neighborhood a house is worth the tuning's share of its value (0.25 without the tuning).
+    vm.globals[0x36] = 2;
+    CHECK(vm.run(runner, 0x1002).outcome == Outcome::True && t[3] == 2 && t[4] == 5000);
 }
 
 void setSelectedSimPassesControl() {
@@ -4462,6 +4683,10 @@ std::vector<Test> vmObjectTests() {
         {"set selected sim passes control", setSelectedSimPassesControl},
         {"Generic Sims Call 0x22 measures between lot centres", lotDistanceMeasuresBetweenLotCentres},
         {"Generic Sims Call 0x3E reads and sets family funds", familyFundsAreReadAndSet},
+        {"Building value sums walls, coverings and floors", buildingValueSumsWallsCoveringsAndFloors},
+        {"Generic Sims Call 0x32 shares out a neighbor's family funds", neighborFamilyShareReadsTheSavedFunds},
+        {"Lot value land leaves out the road rows", landValueLeavesOutTheRoadRows},
+        {"Lot value objects split furnishings from build objects", objectsValueSplitsFurnishingsFromBuildObjects},
         {"A neighbor's house number is its family's lot", neighborHouseNumberIsTheFamilysLot},
         {"neighbor object definition reads", neighborObjectDefinitionReads},
         {"Get Distance To measures in tiles", getDistanceToMeasuresInTiles},

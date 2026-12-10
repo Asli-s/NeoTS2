@@ -296,6 +296,7 @@ add_library(ts2content
     src/content/lighting.cpp
     src/content/lighting_state.cpp
     src/content/covering_catalog.cpp
+    src/content/building_value.cpp
     src/content/covering_colors.cpp
     src/content/object_thumbnails.cpp
     src/content/material_scripts.cpp
@@ -351,6 +352,7 @@ add_library(ts2sim
     src/sim/want_refill.cpp
     src/sim/selection.cpp
     src/sim/lot_simulation.cpp
+    src/sim/lot_value.cpp
     src/sim/lot_save.cpp
     src/sim/lot_save_interactions.cpp
     src/sim/lot_save_map.cpp

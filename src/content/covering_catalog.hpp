@@ -23,8 +23,9 @@ struct Covering {
 
 // The coverings the catalog shows, in its order: by file name, ignoring case. A later product's
 // covering takes the place of an earlier one with the same GUID. Those with showincatalog 0 (pool
-// siding and the like) or deprecated set are left out, and so is anything that can't be read.
-std::vector<Covering> loadCoverings(const std::vector<Product>& products);
+// siding and the like) or deprecated set are left out unless `hidden` is true, and so is anything
+// that can't be read.
+std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool hidden = false);
 
 // The name a covering's cached catalog picture is filed under: its GUID as 8 lower-case hex digits.
 std::string coveringPictureName(std::uint32_t guid);
@@ -46,9 +47,9 @@ std::vector<CatalogFence> loadHalfWalls(const std::vector<Product>& products);
 
 // The fences the Fences catalog shows, cheapest first. The game sorts `scriptFences` (fences.txt's)
 // and then the sets without ishalfwall, the newest product's first as it numbers them and within a
-// package in the order their data lies in the file, and leaves out those not listed: greenhouse
-// fences (isgreenhouse) and script fences marked notInCatalog. A set whose GUID came already is
-// passed over. The fence arches the catalog lists after the fences aren't in this list.
-std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::vector<CatalogFence> scriptFences);
+// package in the order their data lies in the file, and leaves out those not listed unless `hidden`
+// is true: greenhouse fences (isgreenhouse) and script fences marked notInCatalog. A set whose GUID
+// came already is passed over. The fence arches the catalog lists after the fences aren't in this list.
+std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::vector<CatalogFence> scriptFences, bool hidden = false);
 
 } // namespace ts2::content
