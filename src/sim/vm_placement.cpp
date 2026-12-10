@@ -2,6 +2,11 @@
 
 #include "sim/room_access.hpp"
 
+#include <array>
+#include <limits>
+#include <tuple>
+#include <utility>
+
 namespace ts2::sim::vm_detail {
 
 // Find Location For. Operands:
@@ -164,57 +169,94 @@ bool Execution::placeBySlot(const std::array<std::uint8_t, 16>& o, std::int16_t 
     return false;
 }
 
-// Snap: moves me to the stack object's routing slot (from 0) and is true. Operands:
+namespace {
+
+// One whole tile from (x, y) in direction `direction` (0-7, taken modulo 8): 0 is towards lower y, 2
+// towards higher x, and the odd ones step both ways.
+std::pair<std::int32_t, std::int32_t> oneTileToward(std::int32_t x, std::int32_t y, std::int16_t direction) {
+    constexpr std::int32_t kTile = 65536;
+    static constexpr std::array<std::pair<int, int>, 8> kSteps{{{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}}};
+    const auto [dx, dy] = kSteps[static_cast<std::size_t>(direction & 7)];
+    return {x + dx * kTile, y + dy * kTile};
+}
+
+} // namespace
+
+// Snap: moves me to a spot the stack object gives and is true. Operands:
 //   bytes 0-1    the slot number, or (mode 0) the param holding it
-//   bytes 2-3    mode: 0 slot number in a param, 3 slot number (from temp 0 with byte 4 bit 3),
-//                4 a global slot numbered the same way. 1 into the stack object and 2 in front of
-//                it are not kept yet
+//   bytes 2-3    mode: 0 slot number in a param, 1 into the stack object's slot 0, 2 one tile in
+//                front of the stack object, 3 slot number (from temp 0 with byte 4 bit 3), 4 a
+//                global slot numbered the same way
 //   byte 4       0x02 ask a Sim in the way to move, 0x08 slot number in temp 0, 0x10 test only
 //   bytes 10-11  1: check as if I stood at the stack object's routing slot in temp 1
-// False when a check refuses, my object data 0x34 saying why (2 not the same room, 4 off the lot as a
-// car at the lot's edge, 14 something in the way, 1 a Sim in the way was asked to move). Moving takes
-// me out of my container (data 2).
+// Modes 1 and 2 keep my facing and make the room and wall checks. A routing slot whose container
+// field (routingInt) is 0 or more puts me into that container slot of the stack object instead of at
+// the slot's spot. Going into a container slot is tested by the container-slot test in place of the
+// placement test. False when a check refuses, my object data 0x34 saying why (2 not the same room, 4
+// off the lot as a car at the lot's edge, 10 too close to a wall (see snapRefusal), 14 something in
+// the way, 1 a Sim in the way was asked to move, a container-slot code plus 2). Moving takes me out
+// of my container (data 2).
 bool Execution::snap(const bhav::Instruction& in, Frame& f) {
     constexpr std::uint8_t kAskToMove = 0x02, kSlotInTemp0 = 0x08, kTestOnly = 0x10;
+    constexpr std::int16_t kInto = 1, kInFront = 2;
     const auto& o = in.operands;
     const auto number = static_cast<std::int16_t>(o[0] | o[1] << 8);
     const auto mode = static_cast<std::int16_t>(o[2] | o[3] << 8);
     SimObject& self = me();
     self.data[kPrimitiveResultField] = 0;
-    const SimObject* owner = world().find(stackObject());
+    SimObject* owner = world().find(stackObject());
     if (owner == nullptr) {
         throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
-    }
-    if (mode == 1 || mode == 2) {
-        throw Stop{Outcome::Unsupported, "Snap form not implemented", hex(static_cast<std::uint16_t>(mode), 2)};
     }
     // Bytes 10-11 == 1: the checks are made as if I came from the stack object's routing slot in
     // temp 1, not from where I stand.
     const bool fromSlot = (o[10] | o[11] << 8) == 1;
-    std::int16_t slot = number;
-    if (mode == 0) {
-        slot = slotAt(f.params, number, "param");
-    } else if (mode == 3 || mode == 4) {
-        slot = (o[4] & kSlotInTemp0) ? thread_.temps[0] : number;
-    } else {
-        throw Stop{Outcome::Error, "invalid snapping mode", std::to_string(mode)};
-    }
     const ObjectType* type = code_.objectType(owner->definition.guid());
-    const std::vector<slot::Entry>* slots = mode == 4 ? &code_.globalSlots() : type != nullptr ? &type->routingSlots : nullptr;
-    if (slots == nullptr || slot < 0 || static_cast<std::size_t>(slot) >= slots->size()) {
-        throw Stop{Outcome::Error, "slot number out of range", std::to_string(slot)};
-    }
-    const slot::Entry& entry = (*slots)[static_cast<std::size_t>(slot)];
     // A slot at a bone needs the objects' models, which a run without a lot's scene doesn't load.
-    const auto needModels = [&](const slot::Entry& e) {
+    const auto needModels = [&](const slot::Entry& e, std::int16_t index) {
         if (isBoneSlot(e) && !world().modelBones()) {
-            throw Stop{Outcome::Unsupported, "Snap at a bone needs the objects' models", std::to_string(slot)};
+            throw Stop{Outcome::Unsupported, "Snap at a bone needs the objects' models", std::to_string(index)};
         }
     };
-    needModels(entry);
-    const auto target = routingSlotTarget(*owner, entry, isBoneSlot(entry) ? slotBone(*owner, mode == 4 ? nullptr : type, entry) : std::nullopt);
-    if (!target) {
-        throw Stop{Outcome::Unsupported, "Snap slot's bone not found", std::to_string(slot)};
+    std::optional<SnapTarget> target;
+    SimObject* container = nullptr;  // with a container I go into its slot `containerSlot`
+    std::int16_t containerSlot = 0;
+    if (mode == kInto || mode == kInFront) {
+        target = SnapTarget{owner->x, owner->y, owner->level, self.data[kDirectionField]};
+        if (mode == kInFront) {
+            std::tie(target->x, target->y) = oneTileToward(owner->x, owner->y, owner->data[kDirectionField]);
+        } else {
+            container = owner;
+        }
+    } else {
+        std::int16_t slot = number;
+        if (mode == 0) {
+            slot = slotAt(f.params, number, "param");
+        } else if (mode == 3 || mode == 4) {
+            slot = (o[4] & kSlotInTemp0) ? thread_.temps[0] : number;
+        } else {
+            throw Stop{Outcome::Error, "invalid snapping mode", std::to_string(mode)};
+        }
+        const std::vector<slot::Entry>* slots = mode == 4 ? &code_.globalSlots() : type != nullptr ? &type->routingSlots : nullptr;
+        if (slots == nullptr || slot < 0 || static_cast<std::size_t>(slot) >= slots->size()) {
+            throw Stop{Outcome::Error, "slot number out of range", std::to_string(slot)};
+        }
+        const slot::Entry& entry = (*slots)[static_cast<std::size_t>(slot)];
+        needModels(entry, slot);
+        target = routingSlotTarget(*owner, entry, isBoneSlot(entry) ? slotBone(*owner, mode == 4 ? nullptr : type, entry) : std::nullopt);
+        if (!target) {
+            throw Stop{Outcome::Unsupported, "Snap slot's bone not found", std::to_string(slot)};
+        }
+        if (entry.routingInt >= 0) {
+            if (entry.routingInt > std::numeric_limits<std::int16_t>::max()) {
+                throw Stop{Outcome::Error, "container slot out of range", std::to_string(entry.routingInt)};
+            }
+            container = owner;
+            containerSlot = static_cast<std::int16_t>(entry.routingInt);
+            target->x = owner->x;
+            target->y = owner->y;
+            target->level = owner->level;
+        }
     }
     std::optional<SimObject> fromSpot;  // me as if at that slot (only its place is read)
     if (fromSlot) {
@@ -223,7 +265,7 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
             throw Stop{Outcome::Error, "slot number out of range", std::to_string(index)};
         }
         const slot::Entry& fromEntry = type->routingSlots[static_cast<std::size_t>(index)];
-        needModels(fromEntry);
+        needModels(fromEntry, index);
         const auto spot = routingSlotTarget(*owner, fromEntry, isBoneSlot(fromEntry) ? slotBone(*owner, type, fromEntry) : std::nullopt);
         if (!spot) {
             throw Stop{Outcome::Unsupported, "Snap slot's bone not found", std::to_string(index)};
@@ -234,9 +276,12 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
     }
     const SnapRefusal refusal = snapRefusal(world(), fromSpot ? *fromSpot : self, *target);
     // A placement code is told as the code plus 2, a different room as 2 itself.
-    constexpr std::int16_t kOffLotResult = 2 + 2;
+    constexpr std::int16_t kOffLotResult = 2 + 2, kNearWallResult = 8 + 2;
     if (refusal == SnapRefusal::OffLot) {
         self.data[kPrimitiveResultField] = kOffLotResult;
+    }
+    if (refusal == SnapRefusal::NearWall) {
+        self.data[kPrimitiveResultField] = kNearWallResult;
     }
     if (refusal == SnapRefusal::NotSameRoom) {
         self.data[kPrimitiveResultField] = 2;
@@ -244,14 +289,46 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
     if (refusal != SnapRefusal::None) {
         return false;
     }
-    if (const auto code = placementCode(world(), self, *target)) {
-        self.data[kPrimitiveResultField] = static_cast<std::int16_t>(*code + 2);
-        return false;
-    }
-    if (self.isPerson() && snapBlocked(self, *target, (o[4] & kAskToMove) != 0)) {
-        return false;
+    if (container != nullptr) {
+        // The game makes every check and keeps the first refusal, so the container's OBJf entry 0x34
+        // runs even after an earlier one refused, unless the slot is missing. Its tree may have set my
+        // data 0x34 already, which is then kept.
+        const ObjectType* containerType = code_.objectType(container->definition.guid());
+        std::optional<std::int16_t> code = containerSlotRefusal(world(), containerType, self, *container, containerSlot);
+        if (containerSlot >= 0 && static_cast<std::size_t>(containerSlot) < container->slots.size()) {
+            const auto tested = containerSlotTestRefusal(*container, containerType, self, containerSlot);
+            code = code ? code : tested;
+        }
+        if (code) {
+            if (self.data[kPrimitiveResultField] == 0) {
+                self.data[kPrimitiveResultField] = static_cast<std::int16_t>(*code + 2);
+            }
+            return false;
+        }
+    } else {
+        if (const auto code = placementCode(world(), self, *target)) {
+            self.data[kPrimitiveResultField] = static_cast<std::int16_t>(*code + 2);
+            return false;
+        }
+        if (self.isPerson() && snapBlocked(self, *target, (o[4] & kAskToMove) != 0)) {
+            return false;
+        }
     }
     if ((o[4] & kTestOnly) != 0) {
+        return true;
+    }
+    const std::int16_t facing = target->facing.value_or(self.data[kDirectionField]);
+    // Into a container slot, then turned to the facing, as the game turns it after the slot's own.
+    if (container != nullptr) {
+        if (self.isPerson()) {
+            leaveContainer(self);
+            putInSlot(self, *container, containerSlot);
+        } else {
+            putIntoSlot(self, *container, containerSlot);
+        }
+        self.data[kDirectionField] = facing;
+        self.heading.reset();
+        world().markFootprintChanged(self.id);
         return true;
     }
     // An object is put at the spot and then turned, as Find Location For does (see putAtSpot). A Sim's
@@ -263,9 +340,30 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         SnapTarget at = *target;
         at.facing.reset();
         putAtSpot(self, at);
-        turnTo(self, target->facing.value_or(self.data[kDirectionField]));
+        turnTo(self, facing);
     }
     return true;
+}
+
+// Runs the container's OBJf entry 0x34 as the container, on its own temps, with `object` as its
+// stack object and the slot as its first param. Returning true refuses the object, and the refusal's
+// code is then the container's temp 0 as the tree left it. None when it takes the object.
+std::optional<std::int16_t> Execution::containerSlotTestRefusal(SimObject& container, const ObjectType* containerType, const SimObject& object,
+                                                                std::int16_t slot) {
+    constexpr std::uint16_t kSlotTest = 0x34;  // OBJf entry
+    const auto* functions = containerType != nullptr ? code_.objectFunctions(*containerType) : nullptr;
+    if (functions == nullptr || kSlotTest >= functions->size() || (*functions)[kSlotTest].action == 0) {
+        return std::nullopt;
+    }
+    const std::int16_t args[] = {slot, 0, 0, 0};
+    const RunResult r = runOnObject(container, containerType->group, (*functions)[kSlotTest].action, object.id, args);
+    if (r.outcome == Outcome::Unsupported) {
+        throw Stop{r.outcome, r.reason, r.detail};
+    }
+    if (r.outcome != Outcome::True) {
+        return std::nullopt;
+    }
+    return container.thread.temps[0];
 }
 
 // Snap's placement test for me, a Sim, at `target` (see LotSimulation::snapBlocker). True when

@@ -79,6 +79,48 @@ WallTiles WallTiles::coveredWalls(const content::Lot& lot) {
     return coveredBy(lot, [](std::uint32_t) { return true; });
 }
 
+WallTiles WallTiles::stoppingWalls(const content::Lot& lot, const std::function<bool(std::uint32_t covering)>& stops) {
+    WallTiles walls;
+    if (!lot.roomGraph) {
+        return walls;
+    }
+    std::map<std::int32_t, std::uint32_t> coveringOf;
+    for (const auto& c : lot.wallCoverings) {
+        coveringOf[static_cast<std::int32_t>(c.wall)] = c.type;
+    }
+    // A stage wall's place: its level and its two ends, the lower end first.
+    using Place = std::tuple<int, float, float, float, float>;
+    const auto placeOf = [](const wallgraph::Point& a, const wallgraph::Point& b) {
+        const auto [lo, hi] = std::minmax(std::pair{a.x, a.y}, std::pair{b.x, b.y});
+        return Place{a.level, lo.first, lo.second, hi.first, hi.second};
+    };
+    std::set<Place> stagePlaces;
+    if (lot.stageWalls) {
+        const wallgraph::PointIndex stagePointById(*lot.stageWalls);
+        for (const auto& w : lot.stageWalls->walls) {
+            const auto* a = stagePointById(w.from);
+            const auto* b = stagePointById(w.to);
+            if (a != nullptr && b != nullptr && a->level == b->level) {
+                stagePlaces.insert(placeOf(*a, *b));
+            }
+        }
+    }
+    const auto& graph = *lot.roomGraph;
+    const wallgraph::PointIndex pointById(graph);
+    for (const auto& w : graph.walls) {
+        const auto* a = pointById(w.from);
+        const auto* b = pointById(w.to);
+        if (a == nullptr || b == nullptr || a->level != b->level) {
+            continue;
+        }
+        const auto it = coveringOf.find(w.id);
+        if (it != coveringOf.end() ? stops(it->second) : stagePlaces.contains(placeOf(*a, *b))) {
+            walls.add(a->level, a->y, a->x, b->y, b->x);
+        }
+    }
+    return walls;
+}
+
 void WallTiles::mark(int level, int x, int y, std::uint8_t side) { sides_[{level, x, y}] |= side; }
 
 void WallTiles::add(int level, float x0, float y0, float x1, float y1) {

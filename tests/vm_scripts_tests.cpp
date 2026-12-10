@@ -2447,18 +2447,20 @@ void objectManagerScriptsFindObjects() {
         SetTemp(3, byField[1])
         SetTemp(4, table.getn(people) * 100 + table.getn(dogs) * 10 + table.getn(hood))
         SetTemp(5, om:getObjectIdFromGUID(FridgeGuid) * 10 + om:getPersonIdFromGUID(SimGuid))
+        SetTemp(7, table.getn(om:getObjectIds(ObjectManager.kQuery_ByAccessibleRooms, 8)))
         SetScriptReturnValue(om:verifyObjectId(1) and not om:verifyObjectId(99) and om:verifyNeighborId(8) and
                              not om:verifyNeighborId(9) and om:isValidObjectGUID(FridgeGuid) and
                              not om:isValidObjectGUID(1) and om:getObjectGUIDFromObjectId(1) == FridgeGuid)
     )"), compileScript("BadGuid", "ObjectManager.new():getObjectIdFromGUID(1)"),
-           compileScript("MissingObject", "ObjectManager.new():getObjectGUIDFromObjectId(99)")});
+           compileScript("MissingObject", "ObjectManager.new():getObjectGUIDFromObjectId(99)"),
+           compileScript("AccessFromNobody", "ObjectManager.new():getObjectIds(ObjectManager.kQuery_ByAccessibleRooms, 9)")});
     CHECK(runtime->problems.empty());
 
     MemoryCodeSource code;
     code.addObjectType(kObjectGroup, typed(kFridgeGuid));
     code.addObjectType(kObjectGroup, typed(kSimGuid, ts2::sim::kPersonType));
     code.addObjectType(kObjectGroup, typed(0x0D000005, 0x11));
-    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Lookups", "BadGuid", "MissingObject"});
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Lookups", "BadGuid", "MissingObject", "AccessFromNobody"});
     Instruction in;
     in.opcode = 0x007E;
     in.operands[4] = 0x01;
@@ -2466,7 +2468,7 @@ void objectManagerScriptsFindObjects() {
     in.falseTarget = F;
     in.operands[0] = 0x30;
     in.operands[1] = 0x01;
-    for (std::uint8_t i = 1; i <= 3; ++i) {
+    for (std::uint8_t i = 1; i <= 4; ++i) {
         in.operands[2] = i;
         code.add(kObjectGroup, static_cast<std::uint16_t>(0x0FFF + i), bhav({in}));
     }
@@ -2494,6 +2496,10 @@ void objectManagerScriptsFindObjects() {
     CHECK(t[1] == 101 && t[2] == 3 && t[3] == 3 && t[4] == 112 && t[5] == 13 && t[6] == 112);
     CHECK(scriptRaisesError(world, [&] { return vm.run(fridge, 0x1001); }));
     CHECK(scriptRaisesError(world, [&] { return vm.run(fridge, 0x1002); }));
+    // The neighbor's Sim stands in no room the lot's room graph has, so it reaches none. An unknown
+    // neighbor is an error.
+    CHECK(t[7] == 0);
+    CHECK(scriptRaisesError(world, [&] { return vm.run(fridge, 0x1003); }));
 }
 
 } // namespace

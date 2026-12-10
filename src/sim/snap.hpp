@@ -37,12 +37,15 @@ bool isBoneSlot(const slot::Entry& slot);
 
 enum class SnapRefusal {
     None,
+    NearWall,      // a Sim's spot is too close to a wall: placement code 8
     OffLot,        // the room check is on and the spot is off the lot: placement code 2
     NotSameRoom,
     WallInTheWay,  // a wall crosses the straight line there
 };
-// The room and wall checks Snap makes before moving `object` to `target` (see placementCode for the
-// placement test). The game also checks walls close to the spot, which isn't done yet.
+// The checks Snap makes before moving `object` to `target` (see placementCode for the placement
+// test). First a Sim without person data 0x44 bit 0x04 may not stand within 0.3 tiles of a wall
+// piece on the spot's own tile (World::nearWalls). A piece with a door in it counts only within 0.3
+// tiles of either end, so a Sim may stand in a doorway. Then come the room and wall-crossing checks.
 SnapRefusal snapRefusal(const World& world, const SimObject& object, const SnapTarget& target);
 
 // Moves `object` to `target`. Its footprint is marked as changed. What sits in its slots and the

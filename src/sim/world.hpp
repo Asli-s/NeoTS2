@@ -881,6 +881,9 @@ public:
     // The walls Snap won't move a Sim across: walls and fences with a covering.
     const WallTiles& snapWalls() const { return snapWalls_; }
     void setSnapWalls(WallTiles walls) { snapWalls_ = std::move(walls); }
+    // The walls a Sim may not snap close to (see snapRefusal): the pieces that stop Sims.
+    const WallTiles& nearWalls() const { return nearWalls_; }
+    void setNearWalls(WallTiles walls) { nearWalls_ = std::move(walls); }
 
     // The neighborhood's weather and season, as scripts read and change them.
     weather::Weather& weather() { return weather_; }
@@ -2301,6 +2304,7 @@ private:
     std::optional<std::vector<WallSection>> wallSections_;
     WallTiles sightWalls_;
     WallTiles snapWalls_;
+    WallTiles nearWalls_;
     RoomMap weatherRegions_;
     OutsideGrid outside_;
     std::map<std::pair<std::int16_t, std::int16_t>, std::vector<std::int32_t>> neighborRelationships_;

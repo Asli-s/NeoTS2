@@ -1326,7 +1326,9 @@ void snapPutsMeAtARoutingSlot() {
     CHECK(vm.run(me, 0x1002).outcome == Outcome::False && me.data[0x34] == 4);
 
     CHECK(vm.run(me, 0x1003).reason == "slot number out of range");
-    CHECK(vm.run(me, 0x1004).outcome == Outcome::Unsupported);
+    // Mode 2: one tile in front of the stack object (facing 2 is towards higher x), my own facing kept.
+    me.data[1] = 3;
+    CHECK(vm.run(me, 0x1004).outcome == Outcome::True && me.x == 3 * 32768 && me.y == 32768 && me.data[1] == 3);
     CHECK(vm.run(me, 0x1005).reason == "invalid snapping mode");
 
     // Mode 4: a global slot of the stack object, counted the same way.
@@ -1336,6 +1338,65 @@ void snapPutsMeAtARoutingSlot() {
     world.setWalls({});
     CHECK(vm.run(me, 0x1006).outcome == Outcome::True && me.x == 6 * 65536 + 32768 && me.y == 5 * 65536 + 32768);
     CHECK(vm.run(me, 0x1007).reason == "slot number out of range");
+}
+
+// Snap mode 1 puts me into the stack object's container slot 0 and keeps my facing. A routing slot
+// whose container field (routingInt) is set does the same with that slot. The container-slot test
+// refuses a slot that is missing or taken, and the container's OBJf entry 0x34 may refuse it.
+void snapIntoTheStackObject() {
+    MemoryCodeSource code;
+    ts2::slot::Entry seat;
+    seat.type = ts2::slot::kContainerSlot;
+    seat.containerKind = 13;  // any height
+    ts2::slot::Entry intoSeat;
+    intoSeat.type = ts2::slot::kRoutingSlot;
+    intoSeat.y = -1;
+    intoSeat.routingInt = 1;
+    auto sofaType = definition("Sofa", 0);
+    sofaType.fields[ts2::objd::field::kGuid1] = 0x4321;
+    code.addObjectType(kObjectGroup, sofaType, {intoSeat}, {seat, seat});
+    Instruction into = primitiveCall(0x002E, T, F);
+    into.operands[2] = 1;
+    Instruction bySlot = primitiveCall(0x002E, T, F);
+    bySlot.operands[2] = 3;
+    code.add(kObjectGroup, 0x1000, bhav({into}));
+    code.add(kObjectGroup, 0x1001, bhav({bySlot}));
+
+    ts2::sim::World world;
+    auto& me = world.create(kObjectGroup, definition("Me", 0));
+    auto& sofa = world.create(kObjectGroup, sofaType);
+    sofa.slots.assign(2, 0);
+    sofa.x = sofa.y = 5 * 65536 + 32768;
+    sofa.data[1] = 2;
+    sofa.data[0x1C] = 1;
+    me.x = 6 * 65536 + 32768;
+    me.y = 5 * 65536 + 32768;
+    me.data[1] = 5;
+    me.data[4] = 1;  // the heights it may sit at
+    me.thread.stackObjectId = sofa.id;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(me, 0x1000).outcome == Outcome::True);
+    CHECK(sofa.slots[0] == me.id && me.data[2] == sofa.id && me.data[3] == 0);
+    CHECK(me.x == sofa.x && me.y == sofa.y && me.data[1] == 5 && !me.tile);
+
+    // The container field: into slot 1, not at the slot's spot.
+    CHECK(vm.run(me, 0x1001).outcome == Outcome::True);
+    CHECK(sofa.slots[0] == 0 && sofa.slots[1] == me.id && me.data[3] == 1 && me.x == sofa.x);
+
+    // A slot another object holds refuses, data 0x34 = 0x0C + 2.
+    auto& cushion = world.create(kObjectGroup, definition("Cushion", 0));
+    ts2::sim::takeOutOfSlot(world, me);
+    sofa.slots[0] = cushion.id;
+    CHECK(vm.run(me, 0x1000).outcome == Outcome::False && me.data[0x34] == 0x0E);
+    sofa.slots[0] = 0;
+
+    // OBJf entry 0x34 returning true refuses, with the code it leaves in the container's temp 0.
+    code.add(kObjectGroup, 0x1002, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0x30, T, F)}));
+    std::vector<ts2::objf::Function> functions(0x35);
+    functions[0x34].action = 0x1002;
+    code.addFunctions(kObjectGroup, functions);
+    CHECK(vm.run(me, 0x1000).outcome == Outcome::False && sofa.slots[0] == 0 && me.data[0x34] == 0x32);
+    CHECK(sofa.thread.temps[0] == 0x30);
 }
 
 // A bone slot (flag word 0x20000) sits at the bone named by its entry of the "Model - Bones" string
@@ -1922,6 +1983,7 @@ std::vector<Test> routePlanningTests() {
         {"snap puts me at a routing slot", snapPutsMeAtARoutingSlot},
         {"a bone slot with a broken turn has no spot", boneSlotWithABrokenTurnHasNoSpot},
         {"a bone slot's facing turns with its bone", boneSlotFacingTurnsWithTheBone},
+        {"snap into the stack object", snapIntoTheStackObject},
         {"snap uses the slot's bone", snapUsesTheSlotsBone},
         {"walks are planned as the game plans them", walksArePlannedAsTheGamePlansThem},
         {"walks begun soon start by the last walk", walksBegunSoonStartByTheLastWalk},

@@ -206,6 +206,7 @@ constexpr std::uint8_t kPushOntoMyStack = 0x02;
 constexpr std::uint8_t kRunTypeTreeFromTemps = 0x03;
 constexpr std::uint16_t kTreeNameTable = 0x12F;
 
+constexpr std::uint8_t kPlaceInFrontOfMe = 0x00;
 constexpr std::uint8_t kPlaceOnTopOfMe = 0x01;
 constexpr std::uint8_t kPlaceInMyHand = 0x02;
 constexpr std::uint8_t kPlaceInFrontOfStackObject = 0x03;
@@ -836,7 +837,7 @@ public:
     std::optional<CreateSpot> tileBeside(const SimObject& sim, std::int16_t turn);
     bool onLotTile(std::int32_t level, int x, int y);
     bool tileRefuses(const CreateSpot& spot, std::uint8_t flags, std::uint32_t guid);
-    std::optional<CreateSpot> tileInFront(const SimObject* ref);
+    std::optional<CreateSpot> tileInFront(const SimObject* ref, bool sameRoom);
     bool createObject(const bhav::Instruction& in, Frame& f);
     bool createParts(const ObjectType& master, std::uint8_t placement, std::uint8_t flags);
     std::int16_t restoreArchive(std::uint32_t archiveId, std::span<const std::int16_t> params);
@@ -927,6 +928,8 @@ public:
     // Out of its container's slot and off the lot.
     void takeOutOfWorld(SimObject& object);
     void putInSlot(SimObject& object, SimObject& container, std::int16_t slot);
+    std::optional<std::int16_t> containerSlotTestRefusal(SimObject& container, const ObjectType* containerType, const SimObject& object,
+                                                         std::int16_t slot);
     // The game's own ways of moving an object, with the object functions they run. A multi-tile
     // object's parts run none of them here, as in the game. What runs as such an object moves is not
     // known yet.

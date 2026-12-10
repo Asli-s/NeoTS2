@@ -1483,6 +1483,56 @@ void snapStopsOnlyAtCoveredWallsCrossedSlantwise() {
     CHECK(snapRefusal(world, me, skip) == SnapRefusal::None);
 }
 
+// Snap keeps a Sim 0.3 tiles from the walls of its spot's tile, along a wall's whole line, or only
+// near its two ends when a door stands in it (a door part on the tile and one across the wall).
+// Person data 0x44 bit 0x04 lets a Sim stand anywhere, and other objects aren't tested.
+void snapKeepsSimsOffTheWallsOfTheirTile() {
+    using namespace ts2::sim;
+    World world;
+    auto sim = definition("Me", 0);
+    sim.fields[ts2::objd::field::kType] = 2;
+    auto& me = world.create(kObjectGroup, sim);
+    const auto at = [](float tiles) { return static_cast<std::int32_t>(tiles * 65536.0f); };
+    me.x = at(2.5f);
+    me.y = at(3.5f);
+    WallTiles walls;
+    walls.add(0, 2, 3, 3, 3);  // along the tile's low y side
+    walls.add(0, 2, 3, 3, 4);  // across it, low x and y to high x and y
+    world.setNearWalls(walls);
+    auto target = [&](float x, float y) {
+        SnapTarget t{at(x), at(y), 1, std::nullopt};
+        t.checkRoom = false;
+        return t;
+    };
+    CHECK(snapRefusal(world, me, target(2.75f, 3.25f)) == SnapRefusal::NearWall);  // on the diagonal
+    CHECK(snapRefusal(world, me, target(2.9f, 3.45f)) == SnapRefusal::None);      // 0.318 from it
+    CHECK(snapRefusal(world, me, target(2.1f, 3.7f)) == SnapRefusal::None);
+    CHECK(snapRefusal(world, me, target(2.2f, 3.5f)) == SnapRefusal::NearWall);   // 0.212 from the diagonal
+    CHECK(snapRefusal(world, me, target(2.2f, 2.9f)) == SnapRefusal::NearWall);   // the same wall, from the tile below
+    CHECK(snapRefusal(world, me, target(2.2f, 2.6f)) == SnapRefusal::None);
+    me.personData[0x44] = 0x04;
+    CHECK(snapRefusal(world, me, target(2.75f, 3.25f)) == SnapRefusal::None);
+    me.personData[0x44] = 0;
+
+    // A door in the low y wall: only near its two ends.
+    WallTiles side;
+    side.add(0, 2, 3, 3, 3);
+    world.setNearWalls(side);
+    CHECK(snapRefusal(world, me, target(2.5f, 3.1f)) == SnapRefusal::NearWall);
+    auto door = definition("Door", 0);
+    door.fields[ts2::objd::field::kType] = 8;
+    door.fields[ts2::objd::field::kMultiTileMasterId] = 1;
+    auto& front = world.create(kObjectGroup, door);
+    auto& back = world.create(kObjectGroup, door);
+    front.tile = Tile{2, 3, 1};
+    back.tile = Tile{2, 2, 1};
+    back.data[0x13] = front.id;
+    CHECK(snapRefusal(world, me, target(2.5f, 3.1f)) == SnapRefusal::None);
+    CHECK(snapRefusal(world, me, target(2.9f, 3.1f)) == SnapRefusal::NearWall);  // 0.141 from the end post
+    back.data[0x13] = 0;  // another door's part across the wall
+    CHECK(snapRefusal(world, me, target(2.5f, 3.1f)) == SnapRefusal::NearWall);
+}
+
 void reachPutMovesTheObjectAtTheClipsEvent() {
     using namespace ts2::sim;
     const auto reach = [](std::uint8_t mode) {
@@ -1821,6 +1871,29 @@ void createObjectGoesUnderneathMe() {
     const ts2::sim::SimObject* made = world.find(sim.thread.stackObjectId);
     CHECK(made != nullptr && made->x == sim.x && made->y == sim.y && made->level == 2 && made->data[2] == 0);
     CHECK(made->tile && made->tile->x == 4 && made->tile->y == 6 && made->tile->level == 2);
+}
+
+// Placement 0 "in front of me" puts the new object one whole tile from my exact place along my
+// facing (2 is towards higher x), on my level. A tile off the lot fails.
+void createObjectGoesInFrontOfMe() {
+    MemoryCodeSource code;
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.x = 4 << 16 | 0x1234;
+    sim.y = 6 << 16 | 0x8000;
+    sim.level = 2;
+    sim.data[1] = 2;
+    code.add(kObjectGroup, 0x1000, bhav({createObject(kLampGuid, 0x00, 0, T, F)}));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    const ts2::sim::SimObject* made = world.find(sim.thread.stackObjectId);
+    CHECK(made != nullptr && made->x == (5 << 16 | 0x1234) && made->y == sim.y && made->level == 2);
+    CHECK(made->tile && made->tile->x == 5 && made->tile->y == 6);
+    sim.thread.stackObjectId = 0;
+    sim.y = 0x8000;
+    sim.data[1] = 0;  // towards lower y, off the lot
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False);
 }
 
 // A new object the placement test refuses at its spot is deleted, and Create Object is false, as a
@@ -4297,12 +4370,14 @@ std::vector<Test> vmObjectTests() {
         {"Snap tests every part of a multi-tile object at its spot", snapTestsEveryPartAtItsSpot},
         {"the placement test keeps the lot's far edge on the lot", placementTestKeepsTheFarEdgeOnTheLot},
         {"Snap stops only at covered walls crossed slantwise", snapStopsOnlyAtCoveredWallsCrossedSlantwise},
+        {"Snap keeps Sims off the walls of their tile", snapKeepsSimsOffTheWallsOfTheirTile},
         {"removing a part removes the whole multi-tile object", removingAPartRemovesTheWholeObject},
         {"snapped cars take their passengers", snappedCarsTakeTheirPassengers},
         {"Create Object can go below the object in a local", createObjectCanGoBelowTheObjectInALocal},
         {"Create Object goes in my hand", createObjectGoesInMyHand},
         {"Create Object goes in another object's slot", createObjectGoesInAnotherObjectsSlot},
         {"Create Object goes underneath me", createObjectGoesUnderneathMe},
+        {"Create Object goes in front of me", createObjectGoesInFrontOfMe},
         {"Create Object at a spot that does not fit is deleted", createObjectAtASpotThatDoesNotFitIsDeleted},
         {"removed objects leave their slot", removedObjectsLeaveTheirSlot},
         {"use count follows interaction frames", useCountFollowsInteractionFrames},

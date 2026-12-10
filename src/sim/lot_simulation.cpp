@@ -393,6 +393,19 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
     world_.setWalls(WallTiles::fromLot(lot));
     world_.setSightWalls(WallTiles::builtWalls(lot));
     world_.setSnapWalls(WallTiles::coveredWalls(lot));
+    {
+        // A wall style stops Sims by its blocksLocomotion, a fence unless Sims may walk over it. A
+        // covering the catalog doesn't have stops them.
+        constexpr std::uint32_t kFirstFenceGuid = 0x10000;
+        const std::set<std::uint32_t> walkOver = content::loadWalkOverFences(products_);
+        world_.setNearWalls(WallTiles::stoppingWalls(lot, [&](std::uint32_t covering) {
+            if (covering >= kFirstFenceGuid) {
+                return !walkOver.contains(covering);
+            }
+            const auto style = buildScripts_.wallStyles.find(covering);
+            return style == buildScripts_.wallStyles.end() || style->second.blocksLocomotion;
+        }));
+    }
     std::vector<World::WallSection> sections;
     std::unordered_map<std::int32_t, const wallgraph::Wall*> walls;
     std::optional<wallgraph::PointIndex> points;

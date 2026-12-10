@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <format>
+#include <utility>
 
 namespace ts2::sim::vm_detail {
 
@@ -802,30 +803,31 @@ bool Execution::tileRefuses(const CreateSpot& spot, std::uint8_t flags, std::uin
     return ((flags & kCreateFailIfTileOccupied) && occupied) || ((flags & kCreateDoNotDuplicate) && duplicate);
 }
 
-// The centre of the tile in front of `ref` (one tile along its facing), on its level. None when that
-// tile is off the lot or in a different room from `ref`'s, as the game checks before placing.
-std::optional<Execution::CreateSpot> Execution::tileInFront(const SimObject* ref) {
+// The point one whole tile in front of `ref` (along its facing: 0 towards lower y, 2 towards higher
+// x), on its level, as the game measures it from `ref`'s exact place, not its tile's centre. None
+// when that point's tile is off the lot or, with `sameRoom`, the point is in a room other than
+// `ref`'s.
+std::optional<Execution::CreateSpot> Execution::tileInFront(const SimObject* ref, bool sameRoom) {
     constexpr std::size_t kRoomField = 0x1D;
-    constexpr int kMaxTile = 255;
-    constexpr double kPi = 3.14159265358979;
+    constexpr std::int32_t kTile = 65536, kMaxTile = 255;
+    static constexpr std::array<std::pair<int, int>, 8> kSteps{{{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}}};
     if (ref == nullptr || ref->x == kOffLot || ref->y == kOffLot) {
         return std::nullopt;
     }
-    // The facing turns the world's +y. The world's x and y are the route's y and x.
-    const double angle = static_cast<double>(2 - (ref->data[kDirectionField] & 7)) * kPi / 4;
-    const int x = static_cast<int>(std::floor(ref->x / 65536.0)) + static_cast<int>(std::lround(std::cos(angle)));
-    const int y = static_cast<int>(std::floor(ref->y / 65536.0)) + static_cast<int>(std::lround(-std::sin(angle)));
+    const auto [dx, dy] = kSteps[static_cast<std::size_t>(ref->data[kDirectionField] & 7)];
+    const std::int64_t px = static_cast<std::int64_t>(ref->x) + dx * kTile, py = static_cast<std::int64_t>(ref->y) + dy * kTile;
+    const std::int64_t x = px >> 16, y = py >> 16;
     if (x < 0 || y < 0 || x > kMaxTile || y > kMaxTile) {
         return std::nullopt;
     }
     const RoomMap& rooms = world().rooms();
-    if (rooms.width() > 0) {
-        const std::int32_t room = rooms.roomAtPosition(ref->level - 1, static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+    if (sameRoom && rooms.width() > 0) {
+        const std::int32_t room = rooms.roomAtPosition(ref->level - 1, static_cast<float>(px) / kTile, static_cast<float>(py) / kTile);
         if (room == RoomMap::kNoRoom || room != ref->data[kRoomField]) {
             return std::nullopt;
         }
     }
-    return CreateSpot{x << 16 | 0x8000, y << 16 | 0x8000, ref->level,
+    return CreateSpot{static_cast<std::int32_t>(px), static_cast<std::int32_t>(py), ref->level,
                       Tile{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(ref->level)}};
 }
 
@@ -874,8 +876,9 @@ void Execution::stampBirth(SimObject& created) const {
 // temps 0 and 1. The new object becomes the stack object. Placements (byte 4):
 // - 1 "on top of me" and 2 "in my hand": both into my slot 0.
 // - 4 and 0xA: into slot byte 9 of the stack object or the object in temp 0 (false without one).
-// - 3: in front of the stack object (see tileInFront). 9: next to me (see tileBeside, turn in local
-//   byte 10). 5 "underneath me": my exact place and level, not supported off the lot.
+// - 0: in front of me. 3: in front of the stack object, in its room (see tileInFront).
+// - 9: next to me (see tileBeside, turn in local byte 10).
+// - 5 "underneath me": my exact place and level, not supported off the lot.
 // - "below object in local" or "in param 0": that object's exact place, false without one.
 // - "out of world".
 // The spot's tile, or the container's, must pass the tile tests (see tileRefuses). A missing or full
@@ -945,7 +948,12 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
                           Tile{static_cast<std::uint8_t>(container->x >> 16), static_cast<std::uint8_t>(container->y >> 16),
                                static_cast<std::uint8_t>(container->level)}};
     } else if (o[4] == kPlaceInFrontOfStackObject) {
-        spot = tileInFront(world().find(stackObject()));
+        spot = tileInFront(world().find(stackObject()), true);
+        if (!spot) {
+            return false;
+        }
+    } else if (o[4] == kPlaceInFrontOfMe) {
+        spot = tileInFront(&me(), false);
         if (!spot) {
             return false;
         }

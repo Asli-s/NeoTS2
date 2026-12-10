@@ -2,6 +2,8 @@
 #include "sim/snap.hpp"
 #include "sim/turn.hpp"
 
+#include <set>
+
 namespace ts2::sim::lua_detail {
 
 namespace {
@@ -174,8 +176,8 @@ int objectManagerGetPersonIds(lua_State* L) {
 }
 
 // getObjectIds(query, values..., [includeSkipped]): kQuery_All, kQuery_ByGUID (values: the GUID),
-// kQuery_ForPartsofMultiTileObject (values: an object id) or kQuery_ByObjectDataField (values: field,
-// value).
+// kQuery_ForPartsofMultiTileObject (values: an object id), kQuery_ByObjectDataField (values: field,
+// value) or kQuery_ByAccessibleRooms (values: a neighbor id, error 0x37 for an unknown one).
 int objectManagerGetObjectIds(lua_State* L) {
     const int top = lua_gettop(L);
     const int query = top >= 2 ? argInt(L, 2) : 0;
@@ -210,8 +212,25 @@ int objectManagerGetObjectIds(lua_State* L) {
         const auto value = static_cast<std::int16_t>(values[1]);
         return pushObjectIds(L, [&](const SimObject& s) { return s.data[field] == value && searchable(s, includeSkipped); });
     }
+    case 4: {
+        // The objects in the rooms the neighbor's Sim can reach from the room it stands in (see
+        // Execution::accessibleRooms). None while that Sim isn't on the lot.
+        ScriptCall& c = call(L);
+        const auto neighbor = static_cast<std::int16_t>(values[0]);
+        if (c.world == nullptr || c.world->neighbor(neighbor) == nullptr) {
+            return gameError(L, kErrorMissingNeighbor);
+        }
+        constexpr std::size_t kRoomField = 0x1D;
+        const std::int16_t simId = c.world->neighborData(neighbor, 0).value_or(0);
+        const SimObject* sim = simId != 0 ? c.world->find(simId) : nullptr;
+        std::set<std::int16_t> rooms;
+        if (sim != nullptr && sim->x != kOffLot && sim->y != kOffLot && c.accessibleRooms) {
+            rooms = c.accessibleRooms(sim->id);
+        }
+        return pushObjectIds(L, [&](const SimObject& s) { return rooms.contains(s.data[kRoomField]) && searchable(s, includeSkipped); });
+    }
     default:
-        return stopUnsupported(L, "ObjectManager:getObjectIds(kQuery_ByAccessibleRooms)");
+        return stopUnsupported(L, "ObjectManager:getObjectIds with an unknown query");
     }
 }
 

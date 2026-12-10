@@ -3,6 +3,7 @@
 #include "content/lot.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <tuple>
@@ -32,6 +33,10 @@ public:
     // The segments with a covering, walls and fences: no lines that only divide rooms, such as a
     // stage's edges.
     static WallTiles coveredWalls(const content::Lot& lot);
+    // The segments that stop Sims: those whose covering `stops` takes, and those with no covering
+    // that a stage wall lies on (a stage's edges). Other segments with no covering don't count, as
+    // the game leaves them out of the room graph when it loads a lot.
+    static WallTiles stoppingWalls(const content::Lot& lot, const std::function<bool(std::uint32_t covering)>& stops);
 
     // A wall from (x0, y0) to (x1, y1) along the grid or diagonally across tiles.
     void add(int level, float x0, float y0, float x1, float y1);

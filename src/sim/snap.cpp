@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 
 namespace ts2::sim {
@@ -100,10 +101,74 @@ bool inLot(const World& world, float x, float y, bool withFarEdge = false) {
     return onLot(x, y) && x < width && y < height;
 }
 
+// Whether a door stands in the wall piece on side `side` of tile (x, y) on `level` (1 = ground): a
+// part of a door (OBJD type 8) on that tile and a part of the same door on the tile across the
+// piece. Every door is a multi-tile object with a part on each side of its wall, so a diagonal
+// piece, whose two sides are the same tile, has none.
+bool doorInPiece(const World& world, int x, int y, std::int32_t level, std::uint8_t side) {
+    constexpr std::uint16_t kDoorType = 8;
+    constexpr std::size_t kLeadField = 0x13;
+    const int acrossX = side == WallTiles::kLowX ? x - 1 : side == WallTiles::kHighX ? x + 1 : x;
+    const int acrossY = side == WallTiles::kLowY ? y - 1 : side == WallTiles::kHighY ? y + 1 : y;
+    const auto at = [&](const SimObject& o, int tx, int ty) {
+        return !o.removed && o.tile && o.tile->x == tx && o.tile->y == ty && o.tile->level == level;
+    };
+    const auto group = [](const SimObject& o) { return o.data[kLeadField] != 0 ? o.data[kLeadField] : o.id; };
+    const SimObject* door = world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        if (!at(o, x, y) || o.definition.field(objd::field::kType) != kDoorType || o.definition.field(objd::field::kMultiTileMasterId) == 0) {
+            return false;
+        }
+        return world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& part) {
+                   return part.id != o.id && at(part, acrossX, acrossY) && group(part) == group(o);
+               }) != nullptr;
+    });
+    return door != nullptr;
+}
+
+// Whether the point (x, y) in tiles on `level` (1 = ground) is within Snap's 0.3 tiles of a wall
+// piece of its own tile (see snapRefusal).
+bool nearWall(const World& world, float x, float y, std::int32_t level) {
+    constexpr float kRadius = 0.3f, kRoot2 = 1.41421356f;
+    if (!(std::fabs(x) < kLotLimit && std::fabs(y) < kLotLimit)) {
+        return false;
+    }
+    const int tx = static_cast<int>(std::floor(x)), ty = static_cast<int>(std::floor(y));
+    const std::uint8_t sides = world.nearWalls().at(level - 1, tx, ty);
+    const float fx = x - static_cast<float>(tx), fy = y - static_cast<float>(ty);
+    const auto close = [&](float ax, float ay) { return (fx - ax) * (fx - ax) + (fy - ay) * (fy - ay) < kRadius * kRadius; };
+    struct Piece {
+        std::uint8_t side;
+        float distance;  // to the piece's line
+        float x0, y0, x1, y1;  // its ends on the tile
+    };
+    const Piece pieces[] = {
+        {WallTiles::kLowX, fx, 0, 0, 0, 1},
+        {WallTiles::kLowY, fy, 0, 0, 1, 0},
+        {WallTiles::kHighX, 1 - fx, 1, 0, 1, 1},
+        {WallTiles::kHighY, 1 - fy, 0, 1, 1, 1},
+        {WallTiles::kDiagonalFalling, std::fabs(fx - (1 - fy)) / kRoot2, 0, 1, 1, 0},
+        {WallTiles::kDiagonalRising, std::fabs(fx - fy) / kRoot2, 0, 0, 1, 1},
+    };
+    for (const Piece& p : pieces) {
+        if ((sides & p.side) == 0) {
+            continue;
+        }
+        if (doorInPiece(world, tx, ty, level, p.side) ? close(p.x0, p.y0) || close(p.x1, p.y1) : p.distance < kRadius) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 SnapRefusal snapRefusal(const World& world, const SimObject& object, const SnapTarget& target) {
     const float fromX = tiles(object.x), fromY = tiles(object.y), toX = tiles(target.x), toY = tiles(target.y);
+    constexpr std::size_t kSimFlagsPersonData = 0x44;
+    constexpr std::int16_t kNoWallCheck = 0x04;
+    if (object.isPerson() && (object.personData[kSimFlagsPersonData] & kNoWallCheck) == 0 && nearWall(world, toX, toY, target.level)) {
+        return SnapRefusal::NearWall;
+    }
     // Without the room check the placement test finds a spot off the lot (see placementCode).
     if (!inLot(world, toX, toY)) {
         return target.checkRoom ? SnapRefusal::OffLot : SnapRefusal::None;
