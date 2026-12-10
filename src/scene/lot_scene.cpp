@@ -542,6 +542,11 @@ void LotSceneBuilder::collectWalls() {
             }
         }
         const auto style = fence != nullptr ? styles.end() : styles.find(covering->second->type);
+        // A type that is neither a fence nor a wall style, such as a removed custom fence, is drawn as
+        // nothing at all, as the game draws a style it doesn't have.
+        if (fence == nullptr && style == styles.end()) {
+            continue;
+        }
         const bool toRoof = style != styles.end() && style->second.toRoof;
         // A wall is drawn even with the outdoors on both sides, as lone, attic and half walls are.
         if (onBorder(a) && onBorder(b)) {

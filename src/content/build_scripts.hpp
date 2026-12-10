@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -76,6 +77,9 @@ struct BuildScripts {
     // Roof patterns by the id lots save. The base game's script holds pattern 0, the default manor
     // roof, which has no catalog entry.
     std::map<std::uint32_t, RoofPatternTextures> roofPatterns;
+    // The roof pattern marked "default" (the manor roof). A roof whose pattern the game doesn't have,
+    // such as removed custom content, shows it.
+    std::optional<std::uint32_t> defaultRoofPattern;
     // The wall layer types of fence arches (fencearches.txt), which the game keeps out of its layer
     // of walls and fences.
     std::set<std::uint32_t> fenceArches;

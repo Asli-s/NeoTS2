@@ -72,6 +72,7 @@ void buildScriptsReadPatternsAndWallStyles() {
                       "roofunder \"roof-manor-under\"\nroofedges \"roof-manor-edges\"\nrooftrim \"roof-manor-trim\"\nnotInCatalog\ndefault");
     const auto& manor = b.roofPatterns.at(0);
     CHECK(manor.top == "roof-manor" && manor.under == "roof-manor-under" && manor.edges == "roof-manor-edges" && manor.trim == "roof-manor-trim");
+    CHECK(b.defaultRoofPattern == 0u);
     // Each deck, foundation, pool and stage product's top floor, by its id.
     b.addPlatforms("version 2\nfoundation 0\nwallStyle 23\nfloorPattern \"floor_plywoodFoundation\"\ndeck 1\nwallStyle 16\n"
                    "floorPattern \"deckDarkRedwood\"\npool 3\nfloorPattern \"floor_poolRoundedLipBlue\"\nstage 4\nfloorPattern \"loftSmallBirchPlanks\"\n");

@@ -74,7 +74,11 @@ void LotSceneBuilder::shapeRoofs() {
             continue;
         }
         RoofLook look;
-        if (const auto* pattern = assets_.roofPattern(roof.pattern)) {
+        const auto* pattern = assets_.roofPattern(roof.pattern);
+        if (const auto fallback = assets_.buildScripts().defaultRoofPattern; pattern == nullptr && fallback) {
+            pattern = assets_.roofPattern(*fallback);
+        }
+        if (pattern != nullptr) {
             // The top texture is a 5 x 5 grid of roof pieces (plain courses, ridge and hip caps, each
             // cell one repeat of the courses), cell (4, 3) plain, the cap piece along the top. The
             // colors are those of the game's roof materials.

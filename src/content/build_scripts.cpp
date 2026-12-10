@@ -189,11 +189,15 @@ void BuildScripts::addWallStyles(std::string_view text) {
 
 void BuildScripts::addRoofPatterns(std::string_view text) {
     RoofPatternTextures* pattern = nullptr;
+    std::uint32_t id = 0;
     forEachLine(text, [&](const std::string& key, const std::string& value) {
         if (key == "roofPattern") {
-            pattern = &(roofPatterns[static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10))] = RoofPatternTextures{});
+            id = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
+            pattern = &(roofPatterns[id] = RoofPatternTextures{});
         } else if (pattern == nullptr) {
             return;
+        } else if (key == "default") {
+            defaultRoofPattern = id;
         } else if (key == "rooftop") {
             pattern->top = value;
         } else if (key == "roofunder") {
