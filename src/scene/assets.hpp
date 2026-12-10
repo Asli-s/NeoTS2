@@ -109,6 +109,7 @@ private:
 class Assets {
 public:
     explicit Assets(const std::filesystem::path& install);
+    ~Assets();
 
     // A scenegraph resource by name (e.g. "fridgeCheap_cres") or by a link from another resource.
     // A name may name its group ("#0x7f93b1db!age3_0_gmdc", or with "##" as custom content writes it).
@@ -305,6 +306,9 @@ private:
         std::optional<std::uint32_t> localGroup, characterGroup;
     };
     Character& character() const;
+    // Each thread's characters by the Assets' id, since a later Assets can have a removed one's address.
+    static std::map<std::uint64_t, Character>& threadCharacters();
+    const std::uint64_t id_;
     // Taken by every call that reads the game's files or their caches, so threads may share one
     // Assets. Recursive, as calls take it again inside each other.
     mutable std::recursive_mutex mutex_;

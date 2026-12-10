@@ -241,6 +241,15 @@ void aNameFindsAnObjectGroupResourceWithoutHighInstance() {
         CHECK(assets.byName(testres::kTxmt, "face_txmt").has_value());
         CHECK(!assets.byName(testres::kTxmt, "other_txmt").has_value());
     }
+    // An Assets made where a removed one was starts without the group in use there.
+    std::optional<ts2::scene::Assets> place;
+    place.emplace(root);
+    place->useCharacterGroup(kGroup);
+    CHECK(place->byName(testres::kTxmt, "face_txmt").has_value());
+    place.reset();
+    place.emplace(root);
+    CHECK(!place->byName(testres::kTxmt, "face_txmt").has_value());
+    place.reset();
     std::filesystem::remove_all(root);
 }
 

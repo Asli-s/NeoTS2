@@ -55,6 +55,11 @@ std::optional<std::uint32_t> number(const std::string& text, int base) {
         return std::nullopt;
     }
 }
+
+std::uint64_t nextAssetsId() {
+    static std::atomic<std::uint64_t> last = 0;
+    return ++last;
+}
 } // namespace
 
 std::string lower(std::string s) {
@@ -62,7 +67,7 @@ std::string lower(std::string s) {
     return s;
 }
 
-Assets::Assets(const fs::path& install) : scripts_(content::loadBuildScripts(content::findProducts(install))) {
+Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content::loadBuildScripts(content::findProducts(install))) {
     const auto products = content::findProducts(install);
     skinCatalog_ = skinCatalogPackages(products);
     skinCatalogProducts_ = scene::skinCatalogProducts(products);
@@ -147,9 +152,16 @@ std::shared_ptr<const void> Assets::keepDerived(const std::string& name, std::sh
 }
 
 Assets::Character& Assets::character() const {
-    // Kept by thread and by Assets. Each CharacterInUse puts back what was in use before it.
-    thread_local std::map<const Assets*, Character> byAssets;
-    return byAssets[this];
+    return threadCharacters()[id_];
+}
+
+std::map<std::uint64_t, Assets::Character>& Assets::threadCharacters() {
+    thread_local std::map<std::uint64_t, Character> byId;
+    return byId;
+}
+
+Assets::~Assets() {
+    threadCharacters().erase(id_);
 }
 
 void Assets::addDownloads() {

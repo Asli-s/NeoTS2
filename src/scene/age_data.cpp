@@ -1261,7 +1261,8 @@ bool wearPlannedOutfit(AgeData& sim, std::uint32_t category, const std::map<std:
             changed = true;
         } else if (has) {
             for (const auto& key : own->second) {
-                if (std::ranges::find(plan->second, key) == plan->second.end()) {
+                // A find for the key itself doesn't build with Clang on Microsoft's newest library.
+                if (std::ranges::none_of(plan->second, [&](const sg::Link& k) { return k == key; })) {
                     changed = true;
                 }
             }
