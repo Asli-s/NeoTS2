@@ -12,7 +12,10 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <list>
 #include <map>
+#include <mutex>
 #include <set>
 #include <utility>
 #include <vector>
@@ -77,8 +80,9 @@ struct FacePart {
     std::map<std::string, std::string> properties;
 };
 
-// The catalog's human skin face parts (category 0x80, skin outfit).
-std::vector<FacePart> faceParts(Assets& assets) {
+// The catalog's human skin face parts (category 0x80, skin outfit), read and kept the first time
+// they're asked for. Reading means parsing every skin part, custom ones too, which is slow.
+std::vector<FacePart> readFaceParts(Assets& assets) {
     std::vector<FacePart> parts;
     assets.forEachSkinResource(kSkinPart, [&](const sg::Link& key, const std::vector<std::uint8_t>& bytes) {
         try {
@@ -91,6 +95,34 @@ std::vector<FacePart> faceParts(Assets& assets) {
         }
     });
     return parts;
+}
+
+// The same, kept per Assets and skin catalog. The entries are never removed, so references stay good.
+const std::vector<FacePart>& faceParts(Assets& assets) {
+    using Catalog = std::vector<std::filesystem::path>;
+    static std::mutex mutex;
+    static std::map<const Assets*, std::list<std::pair<Catalog, std::vector<FacePart>>>> kept;
+    const Catalog& catalog = assets.skinCatalog();
+    const auto find = [&]() -> const std::vector<FacePart>* {
+        const auto it = kept.find(&assets);
+        if (it == kept.end()) {
+            return nullptr;
+        }
+        const auto entry = std::ranges::find_if(it->second, [&](const auto& e) { return e.first == catalog; });
+        return entry != it->second.end() ? &entry->second : nullptr;
+    };
+    {
+        const std::lock_guard lock(mutex);
+        if (const auto* parts = find()) {
+            return *parts;
+        }
+    }
+    auto parts = readFaceParts(assets);
+    const std::lock_guard lock(mutex);
+    if (const auto* found = find()) {
+        return *found;
+    }
+    return kept[&assets].emplace_back(catalog, std::move(parts)).second;
 }
 
 // The base face's geometry node for an age and gender: the face part of skin tone `tone`, else the
@@ -476,7 +508,7 @@ std::vector<float> templateFace(const FaceMesh& mesh, const sg::Mesh& faceTempla
 
 std::optional<faceshape::FaceShape> madeFaceShape(Assets& assets, const std::vector<CatalogPart>& faceTemplates, const std::string& family,
                                                   const std::string& skinTone) {
-    const auto parts = faceParts(assets);
+    const auto& parts = faceParts(assets);
     faceshape::FaceShape shape;
     shape.version = 5;
     try {
@@ -524,7 +556,7 @@ std::optional<faceshape::FaceShape> newbornFaceShape(Assets& assets, const faces
         diag::warnOnce("newborn face shape: no FaceInfo, so no face shape is made");
         return std::nullopt;
     }
-    const auto parts = faceParts(assets);
+    const auto& parts = faceParts(assets);
     faceshape::FaceShape shape;
     shape.version = 5;
     for (const std::uint8_t age : kAgeOrder) {
@@ -948,7 +980,7 @@ FaceOverlayTexture overlayOf(const std::optional<std::vector<std::uint8_t>>& mat
 } // namespace
 
 std::optional<std::vector<std::uint8_t>> baseFaceMaterial(Assets& assets, std::uint32_t ageFlag, std::uint32_t genderFlag, const std::string& skinTone) {
-    const auto parts = faceParts(assets);
+    const auto& parts = faceParts(assets);
     const FacePart* pick = nullptr;
     for (const auto& part : parts) {
         if (!(number(part.properties, "age") & ageFlag) || !(number(part.properties, "gender") & genderFlag)) {

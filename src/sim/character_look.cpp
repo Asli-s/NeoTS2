@@ -113,16 +113,22 @@ std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> charac
     constexpr dbpf::ResourceKey kAgeData{kAgeDataType, kOwnGroup, 1, 0}, kAgeDataList{kResourceListType, kOwnGroup, 1, 0};
     dbpf::PackageImage package = dbpf::readImage(characterFile);
     dbpf::Package reader(characterFile);
-    std::optional<std::vector<propset::Property>> properties;
+    std::optional<std::map<std::string, std::string>> values;
     std::optional<std::vector<scenegraph::Link>> referenceList;
     for (const auto& entry : reader.entries()) {
         if (entry.key == kAgeData) {
-            properties = propset::readBinary(reader.read(entry));
+            const std::vector<std::uint8_t> body = reader.read(entry);
+            // The game reads the binary form and the older text form alike.
+            const bool binary = propset::readBinary(body).has_value();
+            const bool textForm = !body.empty() && body.front() == '<';
+            if (binary || textForm) {
+                values = propset::parse(body);
+            }
         } else if (entry.key == kAgeDataList) {
             referenceList = reflist::parse(reader.read(entry));
         }
     }
-    if (!properties) {
+    if (!values) {
         throw std::runtime_error("the character file has no age data that can be read");
     }
     // The age data's list indices point into this list, which is written with it.
@@ -130,86 +136,116 @@ std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> charac
         throw std::runtime_error("the character file has no resource list for its age data");
     }
     const std::vector<scenegraph::Link>& references = *referenceList;
-    // The entries no outfit list uses come first and stay.
+    const auto keyOf = [](const scenegraph::Link& l) { return dbpf::ResourceKey{l.type, l.group, l.instance, l.instanceHigh}; };
+    const auto has = [&](const std::string& name) { return values->contains(name); };
+    const auto word = [&](const std::string& name) { return propset::number(*values, name); };
+    // The entries no outfit list uses come first. Without keepsResourceList only they stay.
     std::size_t kept = references.size();
-    for (const auto& p : *properties) {
-        if (p.name.starts_with("le") && isListProperty(p.name) && p.type == propset::kUintType) {
-            kept = std::min<std::size_t>(kept, p.word);
+    if (!look.keepsResourceList) {
+        for (const auto& [name, value] : *values) {
+            if (name.starts_with("le") && isListProperty(name)) {
+                kept = std::min<std::size_t>(kept, word(name));
+            }
         }
     }
     std::vector<dbpf::ResourceKey> keys;
     for (std::size_t i = 0; i < kept; ++i) {
-        keys.push_back({references[i].type, references[i].group, references[i].instance, references[i].instanceHigh});
+        keys.push_back(keyOf(references[i]));
+    }
+    // The skeleton: the entry skeletonkeyidx names, or in an older file the key its skeltype,
+    // skelgroup and skelinst give.
+    std::optional<dbpf::ResourceKey> skeleton;
+    if (has("skeletonkeyidx")) {
+        if (word("skeletonkeyidx") < references.size()) {
+            skeleton = keyOf(references[word("skeletonkeyidx")]);
+        }
+    } else if (has("skeltype") && has("skelgroup") && has("skelinst")) {
+        skeleton = dbpf::ResourceKey{word("skeltype"), word("skelgroup"), word("skelinst"), 0};
+    }
+    if (!skeleton) {
+        throw std::runtime_error("the character file's age data names no skeleton");
     }
     // A file can name its skeleton twice, with and without the key's high instance (as after a
     // pregnancy), the age data pointing past the kept entries at the second. The game's rewrite keeps
     // one: the kept entry of that skeleton takes the key the age data names.
-    for (const auto& p : *properties) {
-        if (p.name != "skeletonkeyidx" || p.type != propset::kUintType || p.word < kept || p.word >= references.size()) {
-            continue;
-        }
-        const auto& named = references[p.word];
-        const dbpf::ResourceKey skeleton{named.type, named.group, named.instance, named.instanceHigh};
-        if (findKey(keys, skeleton) != keys.end()) {
-            continue;
-        }
+    if (!look.keepsResourceList && has("skeletonkeyidx") && word("skeletonkeyidx") >= kept && findKey(keys, *skeleton) == keys.end()) {
         for (auto& key : keys) {
-            if (key.type == skeleton.type && key.group == skeleton.group && key.instance == skeleton.instance) {
-                key = skeleton;
+            if (key.type == skeleton->type && key.group == skeleton->group && key.instance == skeleton->instance) {
+                key = *skeleton;
                 break;
             }
         }
     }
-    std::vector<propset::Property> out;
-    for (propset::Property p : *properties) {
-        if (isListProperty(p.name)) {
-            continue;
+    const auto place = [&](const dbpf::ResourceKey& key) {
+        auto at = findKey(keys, key);
+        if (at == keys.end()) {
+            keys.push_back(key);
+            at = keys.end() - 1;
         }
-        if (p.name == "listcnt") {
-            p.word = static_cast<std::uint32_t>(look.lists.size());
-        } else if (const auto it = look.properties.find(p.name); it != look.properties.end()) {
-            if (p.type == propset::kStringType) {
-                p.text = it->second;
-            } else if (p.type == propset::kUintType) {
-                p.word = static_cast<std::uint32_t>(std::stoul(it->second));
-            } else if (p.type == propset::kFloatType) {
-                const std::optional<float> value = parseFloat(it->second);
-                if (!value) {
-                    throw std::runtime_error("the look's " + p.name + " is not a number");
-                }
-                p.word = std::bit_cast<std::uint32_t>(*value);
+        return static_cast<std::uint32_t>(at - keys.begin());
+    };
+    // The look's values win over the file's.
+    const auto value = [&](const std::string& name) -> std::optional<std::string> {
+        if (const auto it = look.properties.find(name); it != look.properties.end()) {
+            return it->second;
+        }
+        if (const auto it = values->find(name); it != values->end()) {
+            return it->second;
+        }
+        return std::nullopt;
+    };
+    const auto required = [&](const std::string& name) {
+        const std::optional<std::string> v = value(name);
+        if (!v) {
+            throw std::runtime_error("the character file's age data has no " + name);
+        }
+        return *v;
+    };
+    const auto wholeNumber = [&](const std::string& name, std::optional<std::uint32_t> missing = std::nullopt) {
+        const std::optional<std::string> v = value(name);
+        if (!v) {
+            if (missing) {
+                return number(name.c_str(), *missing);
             }
+            throw std::runtime_error("the character file's age data has no " + name);
         }
-        out.push_back(std::move(p));
+        return number(name.c_str(), propset::number({{name, *v}}, name));
+    };
+    std::vector<propset::Property> out;
+    constexpr std::uint32_t kNoProduct = 0, kEveryPart = 0x3F;
+    out.push_back(wholeNumber("product", kNoProduct));
+    out.push_back(wholeNumber("age"));
+    out.push_back(wholeNumber("gender"));
+    out.push_back(wholeNumber("species"));
+    out.push_back(wholeNumber("allowedparts", kEveryPart));
+    const std::optional<float> stretch = parseFloat(required("stretch"));
+    if (!stretch) {
+        throw std::runtime_error("the look's stretch is not a number");
     }
+    out.push_back({propset::kFloatType, "stretch", std::bit_cast<std::uint32_t>(*stretch), {}, {}});
+    for (const char* tone : {"skincolor", "haircolor", "eyecolor"}) {
+        out.push_back(text(tone, required(tone)));
+    }
+    // The skeleton is named by its place in the list. A made-anew list that holds it nowhere (a file
+    // without a kept entry for it) is refused, as how the game places it then is not known yet.
+    const bool rebuilt = !look.keepsResourceList && has("skeletonkeyidx") && word("skeletonkeyidx") >= kept;
+    if (rebuilt && findKey(keys, *skeleton) == keys.end()) {
+        throw std::runtime_error("the character file's skeleton has no place in its new resource list");
+    }
+    out.push_back(number("skeletonkeyidx", place(*skeleton)));
+    out.push_back(wholeNumber("fitness"));
+    out.push_back(wholeNumber("validparts"));
+    out.push_back(wholeNumber("activecat"));
+    out.push_back(text("creatorid", required("creatorid")));
+    out.push_back(number("listcnt", static_cast<std::uint32_t>(look.lists.size())));
     std::size_t n = 0;
     for (const auto& [key, parts] : look.lists) {
         const std::string i = std::to_string(n++);
         out.push_back(text("ls" + i, std::to_string(parts.size())));
         out.push_back(text("lk" + i, std::to_string(key)));
         for (std::size_t j = 0; j < parts.size(); ++j) {
-            auto at = findKey(keys, parts[j]);
-            if (at == keys.end()) {
-                keys.push_back(parts[j]);
-                at = keys.end() - 1;
-            }
-            out.push_back({propset::kUintType, "le" + i + "_" + std::to_string(j), static_cast<std::uint32_t>(at - keys.begin()), {}, {}});
+            out.push_back(number(("le" + i + "_" + std::to_string(j)).c_str(), place(parts[j])));
         }
-    }
-    // The skeleton is named by its place in the list, which the new list may have moved. It goes on
-    // naming the same skeleton. A list that holds it nowhere (a file without a kept entry for it) is
-    // refused, as how the game places it then is not known yet.
-    for (auto& p : out) {
-        if (p.name != "skeletonkeyidx" || p.type != propset::kUintType || p.word < kept || p.word >= references.size()) {
-            continue;
-        }
-        const auto& old = references[p.word];
-        const dbpf::ResourceKey skeleton{old.type, old.group, old.instance, old.instanceHigh};
-        const auto at = findKey(keys, skeleton);
-        if (at == keys.end()) {
-            throw std::runtime_error("the character file's skeleton has no place in its new resource list");
-        }
-        p.word = static_cast<std::uint32_t>(at - keys.begin());
     }
     for (auto& resource : package.resources) {
         if (resource.key == kAgeData) {
@@ -221,12 +257,7 @@ std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> charac
     // The portrait of the Sim's age and its shadow show the old look. The game draws missing ones
     // anew, as its own save draws these.
     constexpr std::uint32_t kPortraitType = 0x856DDBAC;
-    std::uint32_t age = 0;
-    for (const auto& p : *properties) {
-        if (p.name == "age" && p.type == propset::kUintType) {
-            age = p.word;
-        }
-    }
+    const std::uint32_t age = word("age");
     const auto stale = [&](const dbpf::ResourceKey& key) {
         return age != 0 && key.type == kPortraitType && key.group == kOwnGroup && key.instanceHigh == 0 && (key.instance == age || key.instance == age << 8);
     };
@@ -239,12 +270,41 @@ namespace {
 // The record types the game deletes from a Sim's character file when it builds its face anew: part
 // property sets, age data, models, shapes, geometry nodes, materials, textures, resource lists,
 // portraits and two kinds not known yet. Meshes (GMDC) are not among them and stay.
-constexpr std::uint32_t kShapeType = 0xFC6EB1F7, kNodeType = 0x7BA3838C, kMaterialType = 0x49596978, kTextureType = 0x1C4A276C,
+constexpr std::uint32_t kShapeType = 0xFC6EB1F7, kNodeType = 0x7BA3838C, kMeshType = 0xAC4F8687, kMaterialType = 0x49596978, kTextureType = 0x1C4A276C,
                         kPortraitType = 0x856DDBAC, kUnknownA = 0xFC700D40, kUnknownB = 0x65245517;
 constexpr std::array<std::uint32_t, 11> kRebuiltTypes{kPartType, kAgeDataType, kModelType, kUnknownA, kNodeType, kShapeType,
                                                      kUnknownB, kMaterialType, kTextureType, kResourceListType, kPortraitType};
 
 using KeySet = std::unordered_set<dbpf::ResourceKey, dbpf::ResourceKeyHash>;
+
+// A skin part (GZPS) of the Sim's own face, as the game writes one. A mesh overlay worn on the face
+// is written the same way with the overlay's outfit categories.
+std::vector<std::uint8_t> ownFacePart(std::uint32_t ageFlag, std::uint32_t gender, const std::string& skinTone, const std::string& hairTone,
+                                      std::uint32_t category = 0) {
+    const std::vector<propset::Property> part{number("version", 6),
+                                              number("product", 0xFFFF),
+                                              number("age", ageFlag),
+                                              number("gender", gender),
+                                              number("species", 1),
+                                              number("parts", kFacePart),
+                                              number("outfit", kFacePart),
+                                              number("flags", 1),
+                                              text("name", ""),
+                                              text("creator", kNullGuid),
+                                              text("family", kNullGuid),
+                                              real("genetic", 0.0f),
+                                              signedNumber("priority", 0),
+                                              text("type", "skin"),
+                                              text("skintone", skinTone),
+                                              text("hairtone", ageFlag == kElderFlag ? kGreyHair : hairTone),
+                                              number("category", category),
+                                              number("shoe", 0),
+                                              number("fitness", 0),
+                                              number("resourcekeyidx", 0),
+                                              number("shapekeyidx", 1),
+                                              number("numoverrides", 0)};
+    return propset::writeBinary(part);
+}
 
 // The key of a name in the file's own group, its "#0x<group>!" left out.
 dbpf::ResourceKey ownKey(std::uint32_t type, std::string_view name) {
@@ -260,6 +320,71 @@ dbpf::ResourceKey ownKey(std::uint32_t type, std::string_view name) {
 std::string lowered(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return text;
+}
+
+// Writes a rebuilt face's mesh overlays as the parts after the face (instances from 2), as the game
+// writes a Sim's look (see addMadeLookRecords): each part with its resource list, model, shape,
+// geometry node, fitted mesh and materials, the materials named on from the face's (`counter`).
+// A record of the same key the file still holds is replaced.
+template <typename Bodies>
+void addFaceMeshOverlays(dbpf::PackageImage& package, const Bodies& bodies, std::span<const std::uint8_t> aged, const std::string& faceMaterialName,
+                         int ageNumber, std::uint32_t paramGender, const FaceOverlays& face, std::uint32_t counter,
+                         const std::set<std::uint64_t>& takenMaterials) {
+    if (face.meshOverlays.empty()) {
+        return;
+    }
+    if (face.skeleton.empty()) {
+        throw std::runtime_error("a face's mesh overlays without the skeleton model");
+    }
+    // The group number the face's material name carries ("#0x<group>!").
+    std::uint32_t group = 0;
+    if (faceMaterialName.starts_with("#0x") && faceMaterialName.find('!') == 11) {
+        group = static_cast<std::uint32_t>(std::strtoul(faceMaterialName.substr(3, 8).c_str(), nullptr, 16));
+    }
+    const auto agedProps = propset::parse(aged);
+    const auto field = [&](const char* name) {
+        const auto it = agedProps.find(name);
+        return it != agedProps.end() ? it->second : std::string();
+    };
+    const std::uint32_t ageFlag = propset::number(agedProps, "age"), gender = propset::number(agedProps, "gender");
+    const auto put = [&](const dbpf::ResourceKey& key, std::span<const std::uint8_t> bytes) {
+        dbpf::removeResources(package, [&](const dbpf::ResourceKey& k) { return k == key; });
+        add(package, key, bytes);
+    };
+    const auto named = [](std::uint32_t type, const std::string& name) {
+        const hash::ScenegraphKey key = hash::scenegraphKey(name);
+        return dbpf::ResourceKey{type, kOwnGroup, key.instance, key.instanceHigh};
+    };
+    constexpr int kMaxSkips = 1 << 20;  // so a folder holding every name can't hold the save up
+    for (std::size_t k = 0; k < face.meshOverlays.size(); ++k) {
+        const auto& overlay = face.meshOverlays[k];
+        const int part = static_cast<int>(k + 1);
+        const auto instance = static_cast<std::uint32_t>(k + 2);
+        put({kPartType, kOwnGroup, instance, 0}, ownFacePart(ageFlag, gender, field("skincolor"), field("haircolor"), overlay.category));
+        put({kResourceListType, kOwnGroup, instance, 0}, resourceList({newFaceModelKey(ageNumber, part), {}}));
+        const std::string stem = "age" + std::to_string(ageNumber) + "_" + std::to_string(part);
+        put(named(kNodeType, stem + "_gmnd"), newOverlayNode(overlay.node, ageNumber, part, group));
+        put(named(kMeshType, stem + "_gmdc"), newOverlayMesh(overlay.mesh, ageNumber, part, group, overlay.positions));
+        std::vector<OverlaySubset> subsets;
+        for (const auto& [subset, material] : overlay.subsets) {
+            std::string name;
+            dbpf::ResourceKey key;
+            for (int skips = 0;; ++skips) {
+                if (skips == kMaxSkips) {
+                    throw std::runtime_error("no free mesh overlay material name");
+                }
+                name = sim::faceMaterialName(++counter, ageNumber, paramGender);
+                key = ownKey(kMaterialType, name + "_txmt");
+                if (!takenMaterials.contains(static_cast<std::uint64_t>(key.instanceHigh) << 32 | key.instance) && !bodies.contains(key)) {
+                    break;
+                }
+            }
+            put(key, newOverlayMaterial(material, group, name));
+            subsets.push_back({subset, lowered(name)});
+        }
+        put(named(kShapeType, stem + "0_shpe"), newOverlayShape(ageNumber, part, group, subsets));
+        put(newFaceModelKey(ageNumber, part), newFaceModel(face.skeleton, ageNumber, group, {}, meshMorphs(overlay.mesh), part));
+    }
 }
 
 } // namespace
@@ -287,24 +412,12 @@ std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFil
         throw std::runtime_error("the character file has no age data");
     }
     const std::uint32_t age = propset::number(propset::parse(*aged), "age");
-    // The parts of the Sim's age stay (its face and the mesh overlays it wears). The game writes them
-    // again from the first instance on, so parts that aren't already first would move, which isn't
-    // done yet.
-    std::vector<std::uint32_t> kept;
-    for (const auto& [key, bytes] : bodies) {
-        if (key.type == kPartType && key.group == kOwnGroup && propset::number(propset::parse(bytes), "age") == age) {
-            kept.push_back(key.instance);
-        }
+    // The face part of the Sim's age stays: the first part. Its mesh overlays are written again after it.
+    const auto* facePartBody = body({kPartType, kOwnGroup, 1, 0});
+    if (facePartBody == nullptr || propset::number(propset::parse(*facePartBody), "age") != age) {
+        throw std::runtime_error("the character file's first part isn't a face of the Sim's age");
     }
-    std::sort(kept.begin(), kept.end());
-    if (kept.empty()) {
-        throw std::runtime_error("the character file has no face part of the Sim's age");
-    }
-    for (std::size_t i = 0; i < kept.size(); ++i) {
-        if (kept[i] != i + 1) {
-            throw std::runtime_error("the character file's face parts of the Sim's age aren't its first ones");
-        }
-    }
+    const std::vector<std::uint32_t> kept{1};
     // What the kept parts lead to stays too: their resource lists' models, the models' shapes, the
     // shapes' geometry nodes and materials, and the materials' textures the file holds.
     KeySet keep{kAgeData};
@@ -409,6 +522,8 @@ std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFil
     dbpf::removeResources(package, [&](const dbpf::ResourceKey& key) {
         return std::find(kRebuiltTypes.begin(), kRebuiltTypes.end(), key.type) != kRebuiltTypes.end() && !keep.contains(key);
     });
+    addFaceMeshOverlays(package, bodies, *aged, oldMaterial.name, static_cast<int>(param("paramAge")), param("paramGender"), face, counter,
+                        takenMaterials);
     return dbpf::writeImage(package);
 }
 
@@ -439,35 +554,6 @@ dbpf::ResourceKey newFaceModelKey(int age, int part) {
 }
 
 namespace {
-
-// A skin part (GZPS) of the Sim's own face, as the game writes one. A mesh overlay worn on the face
-// is written the same way with the overlay's outfit categories.
-std::vector<std::uint8_t> ownFacePart(std::uint32_t ageFlag, std::uint32_t gender, const std::string& skinTone, const std::string& hairTone,
-                                      std::uint32_t category = 0) {
-    const std::vector<propset::Property> part{number("version", 6),
-                                              number("product", 0xFFFF),
-                                              number("age", ageFlag),
-                                              number("gender", gender),
-                                              number("species", 1),
-                                              number("parts", kFacePart),
-                                              number("outfit", kFacePart),
-                                              number("flags", 1),
-                                              text("name", ""),
-                                              text("creator", kNullGuid),
-                                              text("family", kNullGuid),
-                                              real("genetic", 0.0f),
-                                              signedNumber("priority", 0),
-                                              text("type", "skin"),
-                                              text("skintone", skinTone),
-                                              text("hairtone", ageFlag == kElderFlag ? kGreyHair : hairTone),
-                                              number("category", category),
-                                              number("shoe", 0),
-                                              number("fitness", 0),
-                                              number("resourcekeyidx", 0),
-                                              number("shapekeyidx", 1),
-                                              number("numoverrides", 0)};
-    return propset::writeBinary(part);
-}
 
 // The age data's fields before its lists. A newborn's and a made Sim's differ only in the product.
 std::vector<propset::Property> ageHead(std::uint32_t product, std::uint32_t ageFlag, std::uint32_t gender, float stretch, const std::string& skin,

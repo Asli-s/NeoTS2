@@ -135,9 +135,13 @@ std::optional<PictureView> pictureView(const sg::ResourceNode& cameraNode, const
 }
 
 std::optional<PictureView> hairPictureView(Assets& assets, PictureAge age) {
+    return casPictureView(assets, age, "face_hair_square");
+}
+
+std::optional<PictureView> casPictureView(Assets& assets, PictureAge age, const std::string& shot) {
     static constexpr const char* kAgeWords[] = {"toddler", "child", "teen", "adult"};
     const std::string rigName = "casThumbnailCameras2";
-    const std::string camera = rigName + "_camera_thumbnail_" + kAgeWords[static_cast<int>(age)] + "_face_hair_squareShape_cres";
+    const std::string camera = rigName + "_camera_thumbnail_" + kAgeWords[static_cast<int>(age)] + "_" + shot + "Shape_cres";
     const auto cameraData = assets.byName(kCres, camera);
     const auto rigData = assets.byName(kCres, rigName + "_cres");
     if (!cameraData || !rigData) {

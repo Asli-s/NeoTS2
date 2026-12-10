@@ -38,6 +38,8 @@
 #include "content/install.hpp"
 #include "content/lighting_state.hpp"
 #include "content/lot.hpp"
+#include "content/object_thumbnails.hpp"
+#include "formats/hash.hpp"
 #include "formats/lot_description.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
@@ -1392,6 +1394,44 @@ void Game::closeDestination() {
     destination_.close(screen_);
 }
 
+namespace {
+
+// The game's cache of Create-A-Sim pictures, read as the dialog asks, with the pictures drawn while
+// it is open added in one write when it closes.
+class CasPictureCache {
+public:
+    explicit CasPictureCache(std::filesystem::path file) : file_(std::move(file)), cache_(file_, ts2::content::ObjectThumbnails::kCasType) {}
+    CasPictureCache(const CasPictureCache&) = delete;
+    CasPictureCache& operator=(const CasPictureCache&) = delete;
+    ~CasPictureCache() {
+        if (!drawn_.empty()) {
+            cache_ = ts2::content::ObjectThumbnails(std::filesystem::path{});  // closes the file before it is written
+            ts2::content::storeThumbnails(file_, drawn_);
+        }
+    }
+    // The picture filed under instance `low`, the game's or one drawn this time.
+    std::optional<ts2::tga::Pixels> picture(std::uint32_t low) {
+        constexpr std::uint32_t kMaxSide = 256;
+        for (const auto& [key, picture] : drawn_) {
+            if (key.instance == low) {
+                return picture;
+            }
+        }
+        return cache_.pictureAt(0, low, kMaxSide);
+    }
+    void add(std::uint32_t low, const ts2::tga::Pixels& picture) {
+        constexpr std::uint32_t kOwnGroup = 0xFFFFFFFF;
+        drawn_.push_back({{ts2::content::ObjectThumbnails::kCasType, kOwnGroup, low, 0}, picture});
+    }
+
+private:
+    std::filesystem::path file_;
+    ts2::content::ObjectThumbnails cache_;
+    std::vector<std::pair<ts2::dbpf::ResourceKey, ts2::tga::Pixels>> drawn_;
+};
+
+} // namespace
+
 // The appearance editor (Dialog type 0x15) opens on the Sim at a mirror or dresser. The game pauses
 // while it is open, and closing it puts the pause back as it was.
 void Game::updateChangeAppearance() {
@@ -1419,20 +1459,43 @@ void Game::updateChangeAppearance() {
         source.outfitHair = [this, shared](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {
             return lotLife_->outfitHair(*shared, hair, category, tone, customTones);
         };
-        source.simView = [this, shared](const ts2::scene::HairSlots& slots, const std::vector<std::string>& faceFamilies, const std::string& tone,
-                                        unsigned width, unsigned height, float turn) {
-            return drawSimView(*shared, slots, faceFamilies, tone, width, height, turn);
+        source.simView = [this, shared](const ts2::scene::HairSlots& slots, const std::vector<std::string>& faceFamilies,
+                                        const std::string& faceTone, const std::string& tone, unsigned width, unsigned height, float turn) {
+            return drawSimView(*shared, slots, faceFamilies, faceTone, tone, width, height, turn);
         };
         // The worn makeup comes first, as the Sim view drawn with the hairs shows it.
-        changeAppearance_.setOverlays(
-            [this, shared](const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins) {
-                std::vector<app::ChangeAppearanceDialog::OverlayChoice> choices;
-                for (const auto& o : lotLife_->appearanceOverlays(*shared, changeAppearance_.hairTone(), subtypes, bins)) {
-                    choices.push_back({o.family, o.product, o.icon});
+        app::ChangeAppearanceDialog::OverlaySource overlays;
+        overlays.overlaysOf = [this, shared](const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins,
+                                             const std::string& hairTone) {
+            std::vector<app::ChangeAppearanceDialog::OverlayChoice> choices;
+            for (const auto& o : lotLife_->appearanceOverlays(*shared, hairTone, subtypes, bins)) {
+                choices.push_back({o.family, o.product, o.icon, o.subtype, o.bin, o.mesh});
+            }
+            return choices;
+        };
+        overlays.binOf = [this, shared](const std::string& family) { return lotLife_->overlayBin(*shared, family); };
+        // A picture the game has drawn before is read from its cache, as the game reads it. Only the
+        // others are drawn, and each is added to the cache as the game adds the pictures it draws.
+        auto casPictures = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
+        overlays.pictureOf = [this, casPictures, age = offered.age, gender = offered.gender](
+                                 const app::ChangeAppearanceDialog::OverlayChoice& choice, const std::string& hairTone) {
+            const std::string name = lotLife_->overlayPictureName(age, gender, choice.family, hairTone);
+            if (!name.empty()) {
+                if (auto cached = casPictures->picture(ts2::hash::crc32(name))) {
+                    return cached;
                 }
-                return choices;
-            },
-            lotLife_->appearanceWornOverlays(offered));
+            }
+            // The game shows eyebrows (overlays of kind 1, mesh ones too) close up, every other overlay on the whole face.
+            constexpr std::uint32_t kEyebrows = 1;
+            auto picture = drawOverlayPicture(age, gender, choice.family, choice.subtype == kEyebrows, hairTone);
+            if (picture && !name.empty()) {
+                casPictures->add(ts2::hash::crc32(name), *picture);
+            }
+            return picture;
+        };
+        constexpr std::uint32_t kElder = 0x10;
+        changeAppearance_.setOverlays(screen_, std::move(overlays), lotLife_->appearanceWornOverlays(offered),
+                                      LotLife::facialHairTone(offered), (offered.age & kElder) != 0);
         changeAppearance_.setHairs(screen_, offered.tone, offered.slots, std::move(source));
         changeAppearance_.setTabs(screen_, lotLife_->appearanceTabs(offered));
         endCameraDrag();  // the dialog takes the mouse, as the quit box does
@@ -1450,24 +1513,35 @@ std::optional<ts2::tga::Pixels> Game::drawHairPicture(std::uint32_t age, std::ui
     }
     const auto view = lotLife_->hairPictureView(age);
     const auto actor = view ? lotLife_->addHairPictureSim(lot_, age, gender, hair) : std::nullopt;
-    if (!actor) {
+    return actor ? drawCasPicture(age, *actor, *view) : std::nullopt;
+}
+
+std::optional<ts2::tga::Pixels> Game::drawOverlayPicture(std::uint32_t age, std::uint32_t gender, const std::string& family, bool brows,
+                                                         const std::string& hairTone) {
+    if (!lotLife_) {
         return std::nullopt;
     }
+    const auto view = lotLife_->overlayPictureView(age, brows);
+    const auto actor = view ? lotLife_->addOverlayPictureSim(lot_, age, gender, family, hairTone) : std::nullopt;
+    return actor ? drawCasPicture(age, *actor, *view) : std::nullopt;
+}
+
+std::optional<ts2::tga::Pixels> Game::drawCasPicture(std::uint32_t age, const ts2::scene::Actor& actor, const ts2::scene::PictureView& view) {
     const auto send = [&] {
-        for (const auto& s : actor->skinned) {
+        for (const auto& s : actor.skinned) {
             renderer_.setInstance(lot_, s.instance);
         }
-        for (const auto& h : actor->held) {
+        for (const auto& h : actor.held) {
             renderer_.setInstance(lot_, h.instance);
         }
     };
     renderer_.addMaterials(lot_);
     renderer_.addMeshes(lot_);
     send();
-    auto picture = app::drawPartPicture(lot_, renderer_, lotLife_->animations(), *actor,
-                                        ts2::scene::picturePose(ts2::scene::pictureAge(age)), *view);
+    auto picture = app::drawPartPicture(lot_, renderer_, lotLife_->animations(), actor,
+                                        ts2::scene::picturePose(ts2::scene::pictureAge(age)), view);
     // The Sim leaves the lot at once, so it is never drawn there.
-    lotLife_->removePictureSim(lot_, *actor);
+    lotLife_->removePictureSim(lot_, actor);
     send();
     renderer_.show(lotShown());
     return picture;
@@ -1518,12 +1592,12 @@ std::optional<ts2::tga::Pixels> Game::drawPicture(const std::optional<LotLife::O
 }
 
 std::optional<ts2::tga::Pixels> Game::drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
-                                                  const std::vector<std::string>& faceFamilies, const std::string& tone, unsigned width,
-                                                  unsigned height, float turn) {
+                                                  const std::vector<std::string>& faceFamilies, const std::string& faceTone,
+                                                  const std::string& tone, unsigned width, unsigned height, float turn) {
     if (!lotLife_) {
         return std::nullopt;
     }
-    const auto actor = lotLife_->addSimViewSim(lot_, sim, slots, faceFamilies, tone);
+    const auto actor = lotLife_->addSimViewSim(lot_, sim, slots, faceFamilies, faceTone, tone);
     if (!actor) {
         return std::nullopt;
     }
@@ -1553,7 +1627,7 @@ void Game::answerChangeAppearance(bool ok) {
             ok && asked != nullptr && changeAppearance_.isOpen() && changeAppearanceSim_ == asked->asker) {
             lotLife_->wearAppearanceHairs(asked->asker, changeAppearance_.hairSlots(), changeAppearance_.hairTone());
             if (changeAppearance_.faceChanged()) {
-                lotLife_->wearAppearanceFace(asked->asker, changeAppearance_.faceFamilies());
+                lotLife_->wearAppearanceFace(asked->asker, changeAppearance_.faceFamilies(), changeAppearance_.faceTone());
             }
             portraitRedraw_ = asked->asker;
         }
@@ -2843,7 +2917,12 @@ std::string Game::saveLot(bool writeLot) {
                     takenMaterials = ts2::sim::characterMaterials(changed.file.parent_path());
                 }
                 try {
-                    bytes = ts2::sim::rebuildFace(bytes, *changed.face, changed.guid, *takenMaterials);
+                    // The face lists name the new face's parts only when the face is written too.
+                    ts2::sim::OutfitLook withFace = changed.look;
+                    for (const auto& [key, keys] : changed.faceLists) {
+                        withFace.lists[key] = keys;
+                    }
+                    bytes = ts2::sim::rebuildFace(ts2::sim::rewriteOutfitLook(character, withFace), *changed.face, changed.guid, *takenMaterials);
                     facesSaved.push_back(changed.neighbor);
                 } catch (const std::exception& ex) {
                     ts2::diag::warning("save: a Sim's new face is left out: " + std::string(ex.what()));

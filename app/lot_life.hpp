@@ -642,12 +642,20 @@ public:
         std::string family;            // the family's GUID, as the catalog keeps it
         std::uint32_t product = 0xFFFF;  // its first overlay's product
         std::optional<ts2::scenegraph::Link> icon;  // its first overlay's catalog icon, a UI image
+        std::uint32_t subtype = 0, bin = 0;  // its first overlay's kind and bin
+        bool mesh = false;                   // its first overlay is a mesh overlay (glasses, mesh beards)
     };
     std::vector<AppearanceOverlay> appearanceOverlays(const AppearanceHairs& sim, const std::string& hairTone,
                                                       const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins);
     // The overlay families the Sim's everyday face wears (the face picked since the lot was saved, else
     // its character file's), as the catalog keeps GUIDs.
     std::vector<std::string> appearanceWornOverlays(const AppearanceHairs& sim);
+    // The bin of overlay family `family`'s first overlay for a Sim like `sim`, nullopt when the catalog
+    // has none for it.
+    std::optional<std::uint32_t> overlayBin(const AppearanceHairs& sim, const std::string& family);
+    // The colour the appearance editor's facial hair page opens on: grey for an elder, else the Sim's
+    // hair colour, as a hair tone GUID.
+    static std::string facialHairTone(const AppearanceHairs& sim);
     // A hair's own colour (a hair tone GUID), empty when it has none or isn't in the catalog.
     std::string hairTone(const ts2::scenegraph::Link& hair);
     // The version of `hair` a Sim like `sim` wears in outfit `category` with hair colour `tone` (see
@@ -657,9 +665,9 @@ public:
     // The appearance editor's OK on the hair page: the Sim takes the hair colour and its outfits the
     // slots' hairs (see ts2::scene::wearHairs), and it wears its outfit again at once.
     void wearAppearanceHairs(std::int16_t simId, const ts2::scene::HairSlots& slots, const std::string& tone);
-    // The appearance editor's OK after a makeup pick: the Sim's face is built anew from overlay
-    // `families` (the face's list as picked), and it wears its outfit again at once.
-    void wearAppearanceFace(std::int16_t simId, const std::vector<std::string>& families);
+    // The appearance editor's OK after a face change: the Sim's face is built anew from overlay
+    // `families` (the face's list as picked) in hair tone `hairTone`, and it wears its outfit again at once.
+    void wearAppearanceFace(std::int16_t simId, const std::vector<std::string>& families, const std::string& hairTone);
     // A Sim that aged or had its look changed in the appearance editor this run: its character file,
     // its look as it is now and, after a makeup change, its face as picked and its GUID (which a
     // new face material's name counts on from), for a save to write.
@@ -668,6 +676,8 @@ public:
         std::filesystem::path file;
         ts2::sim::OutfitLook look;
         std::optional<ts2::sim::FaceOverlays> face;
+        // The face lists as they are once `face` is written, which names its mesh overlays as parts.
+        std::map<std::uint32_t, std::vector<ts2::dbpf::ResourceKey>> faceLists;
         std::uint32_t guid = 0;
     };
     std::vector<ChangedLook> changedLooks();
@@ -678,6 +688,10 @@ public:
     // drew nothing. Nullopt when it can't be built. Take it out again with removePictureSim.
     std::optional<ts2::scene::Actor> addHairPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
                                                        const ts2::scenegraph::Link& hair);
+    // The same for a face overlay's picture: the picture Sim without hair, its face wearing overlay
+    // family `family` in hair tone `hairTone`.
+    std::optional<ts2::scene::Actor> addOverlayPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
+                                                          const std::string& family, const std::string& hairTone);
     // Puts the model of object type `guid` (its list 0x85 entry `named`, else its own) into `scene`
     // at the origin without shadows, for its catalog picture. Nullopt when it has no model or the
     // light rig can't be read. Take it out with removeObjectPicture.
@@ -691,11 +705,11 @@ public:
                                                  const std::vector<ts2::scenegraph::MaterialOverride>& overrides);
     void removeObjectPicture(ts2::scene::Scene& scene, std::size_t instance) { freeSimInstance(scene, instance); }
     // Puts the Sim the appearance editor's Sim view shows into `scene`: a copy of the Sim `sim` with
-    // hair colour `tone` and the slots' hairs, in its everyday outfit, standing at the origin in its
-    // Sim view pose, out of the lot's actors. Nullopt when it can't be built. Take it out again with
-    // removePictureSim.
+    // hair colour `tone`, the slots' hairs and a face of overlay families `faceFamilies` in hair tone
+    // `faceTone`, in its everyday outfit, standing at the origin in its Sim view pose, out of the lot's
+    // actors. Nullopt when it can't be built. Take it out again with removePictureSim.
     std::optional<ts2::scene::Actor> addSimViewSim(ts2::scene::Scene& scene, const AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
-                                                   const std::vector<std::string>& faceFamilies,
+                                                   const std::vector<std::string>& faceFamilies, const std::string& faceTone,
                                                    const std::string& tone);
     // A copy of the Sim `simId` in its everyday outfit, standing at the origin out of the lot's
     // actors, while it wears another outfit (its pajamas, a towel), as the game's portraits always
@@ -713,6 +727,10 @@ public:
     // The camera and lights of a hair's picture for a Sim of this age flag. Nullopt when the game's
     // files can't give them.
     std::optional<ts2::scene::PictureView> hairPictureView(std::uint32_t age);
+    // The same for a face overlay's picture: the eyebrows' close-up for `brows`, else the whole face.
+    std::optional<ts2::scene::PictureView> overlayPictureView(std::uint32_t age, bool brows);
+    // The name the game files that picture under in its cache (see ts2::scene::overlayPictureName).
+    std::string overlayPictureName(std::uint32_t age, std::uint32_t gender, const std::string& family, const std::string& hairTone);
     // The family picture's stage seen from camera `camera`. Nullopt when the game's files can't give it.
     std::optional<ts2::scene::FamilyPictureStage> familyPictureStage(const std::string& camera);
 
@@ -952,26 +970,32 @@ private:
     std::optional<std::vector<const ts2::scene::CatalogPart*>> clothing_;  // the clothing bins' parts in the game's order, made when first asked
     std::optional<std::vector<const ts2::scene::CatalogPart*>> cosmetics_;  // the cosmetics bins' overlays, made when first asked
     std::map<const ts2::scene::CatalogPart*, ts2::scenegraph::Link> cosmeticIcons_;  // their binary indexes' icons
-    // A Sim's face as the appearance editor left it, by neighbor: its face material and the overlay
-    // families drawn over its skin.
+    // A Sim's face as the appearance editor left it, by neighbor: its face material, the overlay
+    // families drawn over its skin and the hair tone that colours its eyebrows and facial hair.
     struct PickedFace {
         std::string material;
         std::vector<std::string> families;
+        std::string hairTone;
     };
     std::map<std::int16_t, PickedFace> pickedFaces_;
-    // Draws `look`'s face anew from `families` over the skin of face material `material`.
-    void wearFace(ts2::scene::SimLook& look, const std::string& material, const std::vector<std::string>& families);
+    // Draws `look`'s face anew from `families` in `hairTone` over the skin of face material `material`.
+    void wearFace(ts2::scene::SimLook& look, const std::string& material, const std::vector<std::string>& families, const std::string& hairTone);
     // The same on any thread, with the catalog given.
     static void wearFaceOn(ts2::scene::Assets& assets, const ts2::scene::OutfitCatalog& catalog, ts2::scene::SimLook& look,
-                           const std::string& material, const std::vector<std::string>& families);
+                           const std::string& material, const std::vector<std::string>& families, const std::string& hairTone);
     void wearPickedFace(std::int16_t neighbor, ts2::scene::SimLook& look);
-    std::optional<ts2::sim::FaceOverlays> savedFace(const ts2::scene::AgeData& data, const std::vector<std::string>& families);
+    // The hair tone of the face a Sim like `sim` wears now.
+    std::string wornFaceTone(const AppearanceHairs& sim);
+    std::optional<ts2::sim::FaceOverlays> savedFace(const ts2::scene::AgeData& data, const PickedFace& face);
     const std::vector<const ts2::scene::CatalogPart*>& cosmetics();
     std::map<std::int16_t, ts2::scene::MadeLook> madeLooks_;      // by neighbor (see madeLook)
     // The age data of Sims that aged on this lot or had an outfit written into it, by neighbor id. Their
     // character files don't hold it yet.
     std::map<std::int16_t, ts2::scene::AgeData> agedData_;
-    std::set<std::int16_t> looksChanged_;  // neighbors that aged or whose look the appearance editor changed
+    std::set<std::int16_t> looksChanged_;  // neighbors whose look changed while the lot is open
+    // Of those, the ones whose resource list the save makes anew: the ones that aged, that the
+    // appearance editor changed or that got a new skin. Only scripts changed the others' looks.
+    std::set<std::int16_t> looksRebuilt_;
     // Each Sim's working copy of its age data, which it is dressed from, by neighbor id (see buildOutfit).
     std::map<std::int16_t, ts2::scene::AgeData> outfitData_;
     bool loadedSimsDressed_ = false;

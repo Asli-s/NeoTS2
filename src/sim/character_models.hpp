@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The scenegraph records of a new Sim's face in its character file, one set per age: its shape
@@ -97,6 +98,18 @@ struct FaceOverlays {
     std::string baseMaterial;
     std::vector<Layer> layers;
     std::vector<std::string> families;
+    std::string hairTone;  // the "cafHairTone" that colours eyebrows and facial hair, dashed. Empty keeps the old one.
+    // The mesh overlays (glasses, mesh beards) among the families, in their order, each fitted to the
+    // face: the catalog's geometry node and mesh, the fitted positions (three floats per vertex), each
+    // mesh group with its catalog material, and the outfit categories its part is worn in.
+    struct MeshOverlay {
+        std::vector<std::uint8_t> node, mesh;
+        std::vector<float> positions;
+        std::vector<std::pair<std::string, std::vector<std::uint8_t>>> subsets;
+        std::uint32_t category = 0;
+    };
+    std::vector<MeshOverlay> meshOverlays;
+    std::vector<std::uint8_t> skeleton;  // the catalog skeleton model of the Sim's age, for the overlays' models
 };
 
 // A Sim's face material (TXMT) drawn anew with `face`, as the game writes it after a makeup change:

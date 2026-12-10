@@ -41,6 +41,9 @@ std::optional<PictureView> pictureView(const scenegraph::ResourceNode& cameraNod
 
 // The view a hair's picture is drawn with, from the game's files. Nullopt when they can't be read.
 std::optional<PictureView> hairPictureView(Assets& assets, PictureAge age);
+// The same for one of Create-A-Sim's picture shots, the camera named after the age and `shot`
+// ("face_hair_square" for hairs, "face_fullFace_cropH" for a whole face, "face_brow_square" for eyebrows).
+std::optional<PictureView> casPictureView(Assets& assets, PictureAge age, const std::string& shot);
 
 // The view for the catalog picture of an object with no picture of its own: lit by the "Thumbnails"
 // light rig's four brightest lights, from a camera turned 160 degrees about z and tilted 30 degrees

@@ -324,6 +324,7 @@ std::optional<std::set<std::uint32_t>> LotLife::buildAgeData(const ts2::sim::Sim
         agedData_[neighbor] = std::move(*made);
         // The new age data reaches the character file when the lot is saved, as the game's does.
         looksChanged_.insert(neighbor);
+        looksRebuilt_.insert(neighbor);
         // The working copy is dropped, as Age drops it, and made again from the new age data.
         outfitData_.erase(neighbor);
         return filled;
@@ -555,7 +556,7 @@ void LotLife::wearChangedOutfits(ts2::scene::Scene& scene) {
         job.look = [&assets = assets_, file = *file, category, data = std::move(data), face = std::move(face), catalog = outfitCatalog_] {
             ts2::scene::SimLook look = data ? ts2::scene::simLook(assets, *data, category) : ts2::scene::simLook(assets, file, category);
             if (face) {
-                wearFaceOn(assets, catalog.get(), look, face->material, face->families);
+                wearFaceOn(assets, catalog.get(), look, face->material, face->families, face->hairTone);
             }
             return look;
         };
@@ -697,6 +698,7 @@ void LotLife::wearAppearanceHairs(std::int16_t simId, const ts2::scene::HairSlot
         }
         ts2::scene::wearHairs(aged->second, outfitCatalog_.get(), slots, tone);
         looksChanged_.insert(neighbor);
+        looksRebuilt_.insert(neighbor);
         if (const auto working = outfitData_.find(neighbor); working != outfitData_.end()) {
             ts2::scene::wearHairs(working->second, outfitCatalog_.get(), slots, tone);
         }
@@ -711,17 +713,19 @@ void LotLife::wearAppearanceHairs(std::int16_t simId, const ts2::scene::HairSlot
 
 // The face is built anew over its skin, as the game builds it. A face whose material its model names
 // gets that material as its own, so the new face is drawn over it.
-void LotLife::wearFace(ts2::scene::SimLook& look, const std::string& material, const std::vector<std::string>& families) {
-    wearFaceOn(assets_, outfitCatalog_.get(), look, material, families);
+void LotLife::wearFace(ts2::scene::SimLook& look, const std::string& material, const std::vector<std::string>& families,
+                       const std::string& hairTone) {
+    wearFaceOn(assets_, outfitCatalog_.get(), look, material, families, hairTone);
 }
 
 void LotLife::wearFaceOn(ts2::scene::Assets& assets, const ts2::scene::OutfitCatalog& catalog, ts2::scene::SimLook& look,
-                         const std::string& material, const std::vector<std::string>& families) {
+                         const std::string& material, const std::vector<std::string>& families, const std::string& hairTone) {
     constexpr std::uint32_t kFacePart = 2;
     if (material.empty()) {
         return;
     }
-    look.faceOverlays = ts2::scene::faceOverlayTextures(assets, catalog, look.age, look.gender, look.species, families);
+    look.faceOverlays = ts2::scene::faceOverlayTextures(assets, catalog, look.age, look.gender, look.species, families, hairTone);
+    ts2::scene::wearMeshOverlays(assets, catalog, look, families, hairTone);
     for (auto& part : look.parts) {
         if (part.part == kFacePart && part.overrides.empty()) {
             part.overrides.push_back({material, "face"});
@@ -731,12 +735,12 @@ void LotLife::wearFaceOn(ts2::scene::Assets& assets, const ts2::scene::OutfitCat
 
 void LotLife::wearPickedFace(std::int16_t neighbor, ts2::scene::SimLook& look) {
     if (const auto picked = pickedFaces_.find(neighbor); picked != pickedFaces_.end()) {
-        wearFace(look, picked->second.material, picked->second.families);
+        wearFace(look, picked->second.material, picked->second.families, picked->second.hairTone);
     }
 }
 
 // The face material is the everyday face's, read from the Sim's age data.
-void LotLife::wearAppearanceFace(std::int16_t simId, const std::vector<std::string>& families) {
+void LotLife::wearAppearanceFace(std::int16_t simId, const std::vector<std::string>& families, const std::string& hairTone) {
     constexpr std::size_t kCurrentOutfit = 0x08;
     constexpr std::uint32_t kEverydayFace = 0x00010002;
     ts2::sim::SimObject* sim = sim_->world().find(simId);
@@ -756,11 +760,11 @@ void LotLife::wearAppearanceFace(std::int16_t simId, const std::vector<std::stri
         if (faces == data->lists.end() || faces->second.empty()) {
             return;
         }
-        std::string material = ts2::scene::facePartMaterial(assets_, faces->second.back());
+        std::string material = ts2::scene::facePartMaterial(assets_, faces->second.front());
         if (material.empty()) {
             return;
         }
-        pickedFaces_[neighbor] = {std::move(material), families};
+        pickedFaces_[neighbor] = {std::move(material), families, hairTone};
     } catch (const std::exception& ex) {
         ts2::diag::warning(std::format("Sim {} keeps its face: its age data can't be read: {}", simId, ex.what()));
         return;
@@ -795,6 +799,7 @@ void LotLife::wearLookToggles(ts2::scene::Scene& scene) {
             continue;
         }
         std::vector<std::string> families;
+        std::string faceTone;
         bool faceChanged = false;
         try {
             const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
@@ -811,6 +816,7 @@ void LotLife::wearLookToggles(ts2::scene::Scene& scene) {
             current.data = aged->second;
             current.characterFile = *file;
             families = appearanceWornOverlays(current);
+            faceTone = wornFaceTone(current);
             const auto& p = aged->second.properties;
             const auto text = [&](const char* name) {
                 const auto it = p.find(name);
@@ -866,7 +872,7 @@ void LotLife::wearLookToggles(ts2::scene::Scene& scene) {
             continue;
         }
         if (faceChanged) {
-            wearAppearanceFace(sim->id, families);
+            wearAppearanceFace(sim->id, families, faceTone);
         }
         if (sim->personData.size() > kCurrentOutfit) {
             sim->outfitChange = ts2::sim::SimObject::OutfitChange{sim->personData[kCurrentOutfit], std::nullopt};
@@ -985,6 +991,7 @@ void LotLife::wearSkinChanges(ts2::scene::Scene& scene) {
             continue;
         }
         std::vector<std::string> families;
+        std::string faceTone;
         bool changed = false;
         try {
             const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
@@ -1001,6 +1008,7 @@ void LotLife::wearSkinChanges(ts2::scene::Scene& scene) {
             current.data = aged->second;
             current.characterFile = *file;
             families = appearanceWornOverlays(current);
+            faceTone = wornFaceTone(current);
             const auto working = outfitData_.find(neighbor);
             for (const auto& skin : skins) {
                 const auto worn = aged->second.properties.find("skincolor");
@@ -1023,7 +1031,8 @@ void LotLife::wearSkinChanges(ts2::scene::Scene& scene) {
         }
         if (changed) {
             looksChanged_.insert(neighbor);
-            wearAppearanceFace(sim->id, families);
+            looksRebuilt_.insert(neighbor);
+            wearAppearanceFace(sim->id, families, faceTone);
         }
     }
 }
@@ -1110,6 +1119,7 @@ std::array<bool, 8> LotLife::appearanceTabs(const AppearanceHairs& sim) {
 std::vector<LotLife::AppearanceOverlay> LotLife::appearanceOverlays(const AppearanceHairs& sim, const std::string& hairTone,
                                                                   const std::vector<std::uint32_t>& subtypes,
                                                                   const std::vector<std::uint32_t>& bins) {
+    constexpr std::uint32_t kMeshOverlay = 0x0C1FE246;
     ts2::scene::OverlayQuery query;
     query.age = sim.age;
     query.gender = sim.gender;
@@ -1124,7 +1134,8 @@ std::vector<LotLife::AppearanceOverlay> LotLife::appearanceOverlays(const Appear
                           (bins.empty() || std::find(bins.begin(), bins.end(), o->bin) != bins.end());
         if (kind && seen.insert(o->family).second) {
             const auto icon = cosmeticIcons_.find(o);
-            out.push_back({o->family, o->product, icon != cosmeticIcons_.end() ? std::optional(icon->second) : std::nullopt});
+            out.push_back({o->family, o->product, icon != cosmeticIcons_.end() ? std::optional(icon->second) : std::nullopt, o->subtype, o->bin,
+                           o->key.type == kMeshOverlay});
         }
     }
     return out;
@@ -1144,13 +1155,66 @@ std::vector<std::string> LotLife::appearanceWornOverlays(const AppearanceHairs& 
     std::vector<std::string> worn;
     try {
         const ts2::scene::Assets::CharacterInUse inUse(assets_, sim.characterFile);
-        for (const auto& family : ts2::scene::faceOverlayFamilies(assets_, list->second.back())) {
+        for (const auto& family : ts2::scene::faceOverlayFamilies(assets_, list->second.front())) {
             worn.push_back(ts2::scene::catalogGuid(family));
         }
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Change Appearance: a character file that can't be read shows no makeup worn: ") + ex.what());
     }
     return worn;
+}
+
+std::optional<std::uint32_t> LotLife::overlayBin(const AppearanceHairs& sim, const std::string& family) {
+    const std::string guid = ts2::scene::catalogGuid(family);
+    for (const auto& o : outfitCatalog_.get().faceOverlays) {
+        if (o.family == guid && (o.age & sim.age) && (o.gender & sim.gender) && (o.species & sim.species)) {
+            return o.bin;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string LotLife::facialHairTone(const AppearanceHairs& sim) {
+    constexpr std::uint32_t kElder = 0x10;
+    return (sim.age & kElder) ? "00000005-0000-0000-0000-000000000000" : sim.tone;
+}
+
+// The hair tone of the face picked since the lot was saved, else its character file's, else the
+// Sim's hair colour (grey for an elder).
+std::string LotLife::wornFaceTone(const AppearanceHairs& sim) {
+    if (const auto picked = pickedFaces_.find(sim.neighbor); picked != pickedFaces_.end()) {
+        return picked->second.hairTone;
+    }
+    constexpr std::uint32_t kEverydayFace = 0x00010002, kElder = 0x10;
+    if (const auto list = sim.data.lists.find(kEverydayFace); list != sim.data.lists.end() && !list->second.empty() && !sim.characterFile.empty()) {
+        try {
+            const ts2::scene::Assets::CharacterInUse inUse(assets_, sim.characterFile);
+            if (std::string tone = ts2::scene::faceHairTone(assets_, list->second.front()); !tone.empty()) {
+                return tone;
+            }
+        } catch (const std::exception& ex) {
+            ts2::diag::warnOnce(std::string("a character file that can't be read gives its face no hair tone: ") + ex.what());
+        }
+    }
+    const auto& p = sim.data.properties;
+    const auto hair = p.find("haircolor");
+    return (ts2::propset::number(p, "age") & kElder) ? "00000005-0000-0000-0000-000000000000"
+                                                      : (hair != p.end() ? hair->second : std::string());
+}
+
+std::optional<ts2::scene::Actor> LotLife::addOverlayPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
+                                                               const std::string& family, const std::string& hairTone) {
+    ts2::scene::SimLook look = ts2::scene::facePictureLook(assets_, outfitCatalog_.get(), age, gender);
+    for (const auto& problem : look.problems) {
+        ts2::diag::warnOnce("Change Appearance: an overlay picture's Sim: " + problem);
+    }
+    if (look.parts.empty()) {
+        return std::nullopt;
+    }
+    look.faceOverlays = ts2::scene::faceOverlayTextures(assets_, outfitCatalog_.get(), look.age, look.gender, look.species, {family}, hairTone);
+    ts2::scene::wearMeshOverlays(assets_, outfitCatalog_.get(), look, {family}, hairTone);
+    return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+                                ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
 }
 
 std::optional<ts2::scene::Actor> LotLife::addHairPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
@@ -1178,6 +1242,7 @@ std::vector<LotLife::ChangedLook> LotLife::changedLooks() {
         changed.neighbor = neighbor;
         changed.file = *file;
         changed.look.properties = aged->second.properties;
+        changed.look.keepsResourceList = !looksRebuilt_.contains(neighbor);
         for (const auto& [key, parts] : aged->second.lists) {
             auto& keys = changed.look.lists[key];
             for (const auto& p : parts) {
@@ -1185,9 +1250,23 @@ std::vector<LotLife::ChangedLook> LotLife::changedLooks() {
             }
         }
         if (const auto picked = pickedFaces_.find(neighbor); picked != pickedFaces_.end()) {
-            changed.face = savedFace(aged->second, picked->second.families);
+            const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
+            changed.face = savedFace(aged->second, picked->second);
             if (const auto* saved = sim_->world().neighbor(neighbor)) {
                 changed.guid = saved->guid;
+            }
+            // Each face list that starts with the Sim's own face names the face's mesh overlays after
+            // it, as the parts the face is written with.
+            constexpr std::uint32_t kFacePart = 2, kPartProperties = 0xEBCF3E27, kOwnGroup = 0xFFFFFFFF;
+            const ts2::dbpf::ResourceKey ownFace{kPartProperties, kOwnGroup, 1, 0};
+            for (const auto& [key, keys] : changed.look.lists) {
+                if (changed.face && (key & 0xFFFF) == kFacePart && !keys.empty() && keys.front() == ownFace) {
+                    auto& listed = changed.faceLists[key];
+                    listed.assign(1, ownFace);
+                    for (std::size_t k = 0; k < changed.face->meshOverlays.size(); ++k) {
+                        listed.push_back({kPartProperties, kOwnGroup, static_cast<std::uint32_t>(k + 2), 0});
+                    }
+                }
             }
         }
         out.push_back(std::move(changed));
@@ -1197,7 +1276,7 @@ std::vector<LotLife::ChangedLook> LotLife::changedLooks() {
 
 // The face as the game's save writes it: the overlays found as the Sim view finds them, over the
 // catalog skin face material of the Sim's age, gender and skin tone.
-std::optional<ts2::sim::FaceOverlays> LotLife::savedFace(const ts2::scene::AgeData& data, const std::vector<std::string>& families) {
+std::optional<ts2::sim::FaceOverlays> LotLife::savedFace(const ts2::scene::AgeData& data, const PickedFace& picked) {
     const auto number = [&](const char* name) {
         const auto it = data.properties.find(name);
         return it != data.properties.end() ? static_cast<std::uint32_t>(std::strtoul(it->second.c_str(), nullptr, 10)) : 0u;
@@ -1219,11 +1298,49 @@ std::optional<ts2::sim::FaceOverlays> LotLife::savedFace(const ts2::scene::AgeDa
     if (face.baseMaterial.ends_with("_txmt")) {
         face.baseMaterial.resize(face.baseMaterial.size() - 5);
     }
-    for (auto& layer : ts2::scene::faceOverlayLayers(assets_, outfitCatalog_.get(), number("age"), number("gender"), number("species"), families)) {
+    for (auto& layer : ts2::scene::faceOverlayLayers(assets_, outfitCatalog_.get(), number("age"), number("gender"), number("species"),
+                                                     picked.families, picked.hairTone)) {
         face.layers.push_back({std::move(layer.texture), std::move(layer.material)});
     }
-    for (const auto& family : families) {
+    for (const auto& family : picked.families) {
         face.families.push_back(ts2::sim::dashedGuid(family));
+    }
+    if (!picked.hairTone.empty()) {
+        face.hairTone = ts2::sim::dashedGuid(picked.hairTone);
+    }
+    std::string problem;
+    auto fitted = ts2::scene::fittedFaceOverlays(assets_, outfitCatalog_.get(), data, picked.families, picked.hairTone, problem);
+    if (!fitted) {
+        ts2::diag::warning("save: a Sim's new face is left out: " + problem);
+        return std::nullopt;
+    }
+    for (auto& overlay : *fitted) {
+        ts2::sim::FaceOverlays::MeshOverlay out;
+        out.node = std::move(overlay.pieces.node);
+        out.mesh = std::move(overlay.pieces.mesh);
+        out.positions = std::move(overlay.positions);
+        for (auto& subset : overlay.pieces.subsets) {
+            out.subsets.emplace_back(std::move(subset.subset), std::move(subset.material));
+        }
+        out.category = overlay.part.category;
+        face.meshOverlays.push_back(std::move(out));
+    }
+    if (!face.meshOverlays.empty()) {
+        // A toddler, child or baby has a skeleton of its own, every older age the adult's.
+        const std::uint32_t age = number("age");
+        int ageNumber = 3;
+        for (const int n : {0, 1, 5}) {
+            if (ts2::sim::baseFaceAgeFlag(n) == age) {
+                ageNumber = n;
+            }
+        }
+        constexpr std::uint32_t kModelType = 0xE519C933;
+        const auto skeleton = assets_.byName(kModelType, ts2::sim::skeletonModelName(ageNumber));
+        if (!skeleton) {
+            ts2::diag::warning("save: a Sim's new face is left out: its skeleton model isn't in the catalog");
+            return std::nullopt;
+        }
+        face.skeleton = *skeleton;
     }
     return face;
 }
@@ -1231,7 +1348,8 @@ std::optional<ts2::sim::FaceOverlays> LotLife::savedFace(const ts2::scene::AgeDa
 // The game dresses a copy of the Sim in its try-on outfit: the outfit open in the editor (everyday
 // while hairs are set for all outfits) with the hair picked.
 std::optional<ts2::scene::Actor> LotLife::addSimViewSim(ts2::scene::Scene& scene, const AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
-                                                        const std::vector<std::string>& faceFamilies, const std::string& tone) {
+                                                        const std::vector<std::string>& faceFamilies, const std::string& faceTone,
+                                                        const std::string& tone) {
     constexpr std::uint32_t kEveryday = 0x01;
     try {
         const ts2::scene::Assets::CharacterInUse inUse(assets_, sim.characterFile);
@@ -1243,7 +1361,7 @@ std::optional<ts2::scene::Actor> LotLife::addSimViewSim(ts2::scene::Scene& scene
         }
         constexpr std::uint32_t kEverydayFace = 0x00010002;
         if (const auto faces = data.lists.find(kEverydayFace); faces != data.lists.end() && !faces->second.empty()) {
-            wearFace(look, ts2::scene::facePartMaterial(assets_, faces->second.back()), faceFamilies);
+            wearFace(look, ts2::scene::facePartMaterial(assets_, faces->second.front()), faceFamilies, faceTone);
         }
         if (look.parts.empty()) {
             return std::nullopt;
@@ -1352,6 +1470,14 @@ std::optional<ts2::sim::FamilyPicture> LotLife::familyPicture() const {
 
 std::optional<ts2::scene::PictureView> LotLife::hairPictureView(std::uint32_t age) {
     return ts2::scene::hairPictureView(assets_, ts2::scene::pictureAge(age));
+}
+
+std::optional<ts2::scene::PictureView> LotLife::overlayPictureView(std::uint32_t age, bool brows) {
+    return ts2::scene::casPictureView(assets_, ts2::scene::pictureAge(age), brows ? "face_brow_square" : "face_fullFace_cropH");
+}
+
+std::string LotLife::overlayPictureName(std::uint32_t age, std::uint32_t gender, const std::string& family, const std::string& hairTone) {
+    return ts2::scene::overlayPictureName(outfitCatalog_.get(), age, gender, family, hairTone);
 }
 
 std::optional<ts2::scene::FamilyPictureStage> LotLife::familyPictureStage(const std::string& camera) {

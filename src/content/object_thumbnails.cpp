@@ -1,5 +1,7 @@
 #include "content/object_thumbnails.hpp"
 
+#include <vector>
+
 #include "diag/log.hpp"
 #include "formats/dbpf_append.hpp"
 #include "formats/hash.hpp"
@@ -11,7 +13,6 @@ namespace ts2::content {
 
 namespace {
 
-constexpr std::uint32_t kObjectThumbnail = 0xAC2950C1;
 
 char lowered(char c) {
     return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
@@ -19,7 +20,7 @@ char lowered(char c) {
 
 } // namespace
 
-ObjectThumbnails::ObjectThumbnails(const std::filesystem::path& file) : file_(file) {
+ObjectThumbnails::ObjectThumbnails(const std::filesystem::path& file, std::uint32_t type) : file_(file), type_(type) {
     std::error_code ec;
     if (file.empty() || !std::filesystem::is_regular_file(file, ec)) {
         return;
@@ -28,7 +29,7 @@ ObjectThumbnails::ObjectThumbnails(const std::filesystem::path& file) : file_(fi
         const auto& entries = package_.emplace(file).entries();
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& k = entries[i].key;
-            if (k.type == kObjectThumbnail) {
+            if (k.type == type_) {
                 entries_.emplace(std::pair{k.instance, k.instanceHigh}, i);
             }
         }
@@ -93,17 +94,28 @@ std::optional<tga::Pixels> ObjectThumbnails::pictureAt(std::uint32_t group, std:
 }
 
 bool storeThumbnail(const std::filesystem::path& file, const dbpf::ResourceKey& key, const tga::Pixels& picture) {
+    const std::pair<dbpf::ResourceKey, tga::Pixels> one{key, picture};
+    return storeThumbnails(file, std::span(&one, 1));
+}
+
+bool storeThumbnails(const std::filesystem::path& file, std::span<const std::pair<dbpf::ResourceKey, tga::Pixels>> pictures) {
     std::error_code ec;
     if (file.empty() || !std::filesystem::is_regular_file(file, ec)) {
         return false;
     }
-    const auto jpeg = image::encodeJpegWithAlpha(picture);
-    if (jpeg.empty()) {
+    std::vector<dbpf::StoredResource> stored;
+    for (const auto& [key, picture] : pictures) {
+        auto jpeg = image::encodeJpegWithAlpha(picture);
+        if (!jpeg.empty()) {
+            const auto size = static_cast<std::uint32_t>(jpeg.size());
+            stored.push_back({key, std::move(jpeg), false, size});
+        }
+    }
+    if (stored.empty()) {
         return false;
     }
-    const dbpf::StoredResource stored{key, jpeg, false, static_cast<std::uint32_t>(jpeg.size())};
     try {
-        dbpf::appendToPackage(file, std::span(&stored, 1));
+        dbpf::appendToPackage(file, stored);
     } catch (const std::exception& e) {
         diag::warnOnce(std::string("thumbnails: a drawn picture can't be kept: ") + e.what());
         return false;
@@ -115,8 +127,8 @@ bool ObjectThumbnails::store(std::uint32_t group, std::uint32_t low, const tga::
     if (package_) {
         package_->close();
     }
-    const bool stored = storeThumbnail(file_, {kObjectThumbnail, 0xFFFFFFFF, low, group}, picture);
-    *this = ObjectThumbnails(file_);
+    const bool stored = storeThumbnail(file_, {type_, 0xFFFFFFFF, low, group}, picture);
+    *this = ObjectThumbnails(file_, type_);
     return stored;
 }
 

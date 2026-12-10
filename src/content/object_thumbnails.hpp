@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -15,14 +16,21 @@ namespace ts2::content {
 // Adds `picture` to the thumbnail cache `file` under `key` as the game files the pictures it draws (a
 // JPEG with its alpha), replacing any there. False when the file is missing or can't be written.
 bool storeThumbnail(const std::filesystem::path& file, const dbpf::ResourceKey& key, const tga::Pixels& picture);
+// The same for several pictures in one write, so the file gains one new index, not one per picture.
+// A picture that can't be coded is left out.
+bool storeThumbnails(const std::filesystem::path& file, std::span<const std::pair<dbpf::ResourceKey, tga::Pixels>> pictures);
 
 // The object pictures the game draws itself (for objects whose package has no catalog picture) and
 // caches in the user folder (Thumbnails/ObjectThumbnails.package). A picture is filed under the
 // object's group (high instance) and a CRC of the group and the object's model name (low instance).
 class ObjectThumbnails {
 public:
-    // A missing or broken file has no pictures.
-    explicit ObjectThumbnails(const std::filesystem::path& file);
+    // The resource type of the object pictures, and of Create-A-Sim's (Thumbnails/CASThumbnails.package,
+    // also read with this class).
+    static constexpr std::uint32_t kObjectType = 0xAC2950C1, kCasType = 0x0C7E9A76;
+
+    // A missing or broken file has no pictures. Only pictures of resource type `type` are read.
+    explicit ObjectThumbnails(const std::filesystem::path& file, std::uint32_t type = kObjectType);
 
     // The low instance the game files the picture of the object in `group` with model `modelName`
     // under. Nullopt for objects the game never caches (no model name, or the model "embedded").
@@ -44,6 +52,7 @@ public:
 
 private:
     std::filesystem::path file_;
+    std::uint32_t type_ = kObjectType;
     std::optional<dbpf::Package> package_;
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> entries_;  // by low and high instance
 };

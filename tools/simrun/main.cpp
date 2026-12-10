@@ -85,6 +85,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <tuple>
 #include <functional>
 #include <map>
@@ -5809,6 +5810,94 @@ int checkMadeHair(ResourceIndex& index, const char* install, const char* gameFil
     return differ == 0 ? 0 : 1;
 }
 
+// Rewrites `before` (a character file the game later saved as `after`) for the look `after` holds,
+// as the household save writes a look only scripts changed, and compares its age data and resource
+// list with the game's. Prints each that differs. Returns 1 when one does.
+int checkLookRewrite(const char* before, const char* after) {
+    constexpr std::uint32_t kAgeData = 0xAC598EAC, kResourceList = 0xAC506764;
+    const auto read = [](const char* path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const std::vector<std::uint8_t> old = read(before), game = read(after);
+    const auto record = [](std::span<const std::uint8_t> file, std::uint32_t type) -> std::optional<std::vector<std::uint8_t>> {
+        ts2::dbpf::Package package(file);
+        for (const auto& e : package.entries()) {
+            if (e.key.type == type && e.key.group == 0xFFFFFFFF && e.key.instance == 1) {
+                return package.read(e);
+            }
+        }
+        return std::nullopt;
+    };
+    const auto aged = record(game, kAgeData);
+    const auto refs = record(game, kResourceList);
+    if (old.empty() || !aged || !refs) {
+        std::fprintf(stderr, "no age data in %s or %s\n", before, after);
+        return 1;
+    }
+    const ts2::scene::AgeData data = ts2::scene::readAgeData(ts2::propset::parse(*aged), ts2::reflist::parse(*refs));
+    ts2::sim::OutfitLook look;
+    look.properties = data.properties;
+    look.keepsResourceList = true;
+    for (const auto& [key, parts] : data.lists) {
+        for (const auto& p : parts) {
+            look.lists[key].push_back({p.type, p.group, p.instance, p.instanceHigh});
+        }
+    }
+    const std::vector<std::uint8_t> ours = ts2::sim::rewriteOutfitLook(old, look);
+    int differ = 0;
+    for (const std::uint32_t type : {kAgeData, kResourceList}) {
+        const auto mine = record(ours, type), theirs = record(game, type);
+        const bool same = mine && theirs && *mine == *theirs;
+        std::printf("%s: %s\n", type == kAgeData ? "age data" : "resource list", same ? "same" : "differs");
+        differ += same ? 0 : 1;
+    }
+    return differ != 0 ? 1 : 0;
+}
+
+// Spreads the everyday hair of a Sim the game made (its character file `gameFile`) over the outfits
+// as a made Sim's look does, and compares each outfit's hair with the one the game wrote.
+int checkHairSpread(const char* install, const char* gameFile) {
+    constexpr std::uint32_t kKeptCategories = 0xC80, kEverydayHair = 0x10001;
+    ts2::dbpf::Package game{gameFile};
+    std::optional<std::vector<std::uint8_t>> aged, refs;
+    for (const auto& e : game.entries()) {
+        if (e.key.type == 0xAC598EAC && e.key.instance == 1) {
+            aged = game.read(e);
+        } else if (e.key.type == 0xAC506764 && e.key.instance == 1) {
+            refs = game.read(e);
+        }
+    }
+    if (!aged || !refs) {
+        std::fprintf(stderr, "no age data in %s\n", gameFile);
+        return 1;
+    }
+    const ts2::scene::AgeData file = ts2::scene::readAgeData(ts2::propset::parse(*aged), ts2::reflist::parse(*refs));
+    const auto everyday = file.lists.find(kEverydayHair);
+    if (everyday == file.lists.end() || everyday->second.empty()) {
+        std::fprintf(stderr, "no everyday hair in %s\n", gameFile);
+        return 1;
+    }
+    ts2::scene::Assets assets(install);
+    const auto catalog = ts2::scene::readOutfitCatalog(assets.skinCatalog(), assets.skinCatalogProducts());
+    const auto tone = file.properties.find("haircolor");
+    const std::string colour = tone != file.properties.end() ? tone->second : std::string();
+    int differ = 0;
+    for (int i = 0; i < 13; ++i) {
+        const std::uint32_t category = 1u << i;
+        if (category & kKeptCategories) {
+            continue;
+        }
+        const auto mine = ts2::scene::outfitHair(catalog, file, everyday->second.front(), category, colour, true);
+        const auto theirs = file.lists.find(category << 16 | 1);
+        const std::string a = mine ? std::format("{:08X}", mine->instance) : "none";
+        const std::string b = theirs == file.lists.end() || theirs->second.empty() ? "none" : std::format("{:08X}", theirs->second.front().instance);
+        std::printf("  category 0x%04X: ours %s, game %s%s\n", category, a.c_str(), b.c_str(), a == b ? "" : "  <- differs");
+        differ += a != b;
+    }
+    return differ == 0 ? 0 : 1;
+}
+
 // Compares the face shape a made Sim of face template `family` and skin tone `tone` gets with the one
 // in a character file the game wrote for such a Sim, mesh by mesh, and the record's bytes.
 int checkMadeShape(const char* install, const char* gameFile, const std::string& family, const std::string& tone) {
@@ -6310,6 +6399,14 @@ int main(int argc, char** argv) {
         if (mode == "--check-made-hair" && argc >= 5) {
             // simrun <install> --check-made-hair <game file> <outfit GUID>
             return checkMadeHair(index, argv[1], argv[3], static_cast<std::uint32_t>(std::stoul(argv[4], nullptr, 0)));
+        }
+        if (mode == "--check-look-rewrite" && argc >= 5) {
+            // simrun <install> --check-look-rewrite <character file before a save> <the game's file after it>
+            return checkLookRewrite(argv[3], argv[4]);
+        }
+        if (mode == "--check-hair-spread" && argc >= 4) {
+            // simrun <install> --check-hair-spread <character file of a Sim the game made>
+            return checkHairSpread(argv[1], argv[3]);
         }
         if (mode == "--check-made-glasses-look" && argc >= 5) {
             // simrun <install> --check-made-glasses-look <game file> <face template family>

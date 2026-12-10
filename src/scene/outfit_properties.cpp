@@ -174,6 +174,25 @@ std::vector<std::string> faceOverlayFamilies(Assets& assets, const sg::Link& fac
     return material.empty() ? std::vector<std::string>{} : overlayFamilies(assets, material);
 }
 
+std::string faceHairTone(Assets& assets, const sg::Link& facePart) {
+    const std::string material = facePartMaterial(assets, facePart);
+    auto data = material.empty() ? std::nullopt : assets.byName(kTxmt, material + "_txmt");
+    if (!data && !material.empty()) {
+        data = assets.byName(kTxmt, material);
+    }
+    if (!data) {
+        return {};
+    }
+    try {
+        const auto m = sg::parseMaterial(*data);
+        const auto it = m.properties.find("cafHairTone");
+        return it != m.properties.end() ? lowerCase(it->second) : std::string();
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("outfits: a material that can't be read gives no hair tone: ") + ex.what());
+        return {};
+    }
+}
+
 const std::vector<OutfitProperties::Overlay>* OutfitProperties::overlays(const std::string& family) {
     if (!catalogRead_) {
         catalogRead_ = true;

@@ -307,6 +307,12 @@ private:
     // A hair's picture for the appearance editor, drawn as the game draws it on its stock Sim of the
     // age and gender, over a clear background. Nullopt when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawHairPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& hair);
+    // The same for a face overlay family in a hair tone, on the stock Sim's bald head: the eyebrows'
+    // close-up for `brows`, else the whole face.
+    std::optional<ts2::tga::Pixels> drawOverlayPicture(std::uint32_t age, std::uint32_t gender, const std::string& family, bool brows,
+                                                       const std::string& hairTone);
+    // Draws a picture Sim (put in the lot by LotLife) with `view` and takes it out of the lot again.
+    std::optional<ts2::tga::Pixels> drawCasPicture(std::uint32_t age, const ts2::scene::Actor& actor, const ts2::scene::PictureView& view);
     // The catalog picture the game draws of object type `guid` when it has none of its own.
     std::optional<ts2::tga::Pixels> drawObjectPicture(std::uint32_t guid, std::uint32_t named = 0);
     // The picture the game draws of a colour choice it hasn't cached: `model` drawn in the colours
@@ -735,8 +741,8 @@ private:
     // held by the one open. A college shares its main neighborhood's folder.
     std::set<std::uint32_t> unsavedPictureFamilies(const std::filesystem::path& folder) const;
     std::optional<ts2::tga::Pixels> drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
-                                                const std::vector<std::string>& faceFamilies, const std::string& tone, unsigned width,
-                                                unsigned height, float turn);
+                                                const std::vector<std::string>& faceFamilies, const std::string& faceTone,
+                                                const std::string& tone, unsigned width, unsigned height, float turn);
     void sendLotChanges();
     // TV stations: the lot's are set up as it starts, and play each frame (game_tv.cpp).
     void startTvStations();

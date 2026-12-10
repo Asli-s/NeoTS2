@@ -56,6 +56,7 @@
 #include "sim/lifetime_benefits.hpp"
 #include "sim/walk_plan.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <map>
@@ -3085,6 +3086,27 @@ void aClipBuiltFromAnEmptyEntryStartsAsTheGameMakesOne() {
     CHECK(a.instance.curve && a.instance.curve->segments.size() == 3 && a.instance.curve->segments[1].length == 0x4EFFFFFE);
 }
 
+// Age data properties with the fields every age data the game writes holds added where missing.
+std::vector<ts2::propset::Property> withLookFields(std::vector<ts2::propset::Property> props) {
+    const std::string tone = "00000001-0000-0000-0000-000000000000";
+    const std::vector<ts2::propset::Property> fields{{ts2::propset::kUintType, "gender", 1, {}, {}},
+                                                     {ts2::propset::kUintType, "species", 1, {}, {}},
+                                                     {ts2::propset::kFloatType, "stretch", std::bit_cast<std::uint32_t>(1.0f), {}, {}},
+                                                     {ts2::propset::kStringType, "skincolor", 0, tone, {}},
+                                                     {ts2::propset::kStringType, "haircolor", 0, tone, {}},
+                                                     {ts2::propset::kStringType, "eyecolor", 0, tone, {}},
+                                                     {ts2::propset::kUintType, "fitness", 0, {}, {}},
+                                                     {ts2::propset::kUintType, "validparts", 0xFFFF, {}, {}},
+                                                     {ts2::propset::kUintType, "activecat", 1, {}, {}},
+                                                     {ts2::propset::kStringType, "creatorid", 0, tone, {}}};
+    for (const auto& f : fields) {
+        if (std::none_of(props.begin(), props.end(), [&](const ts2::propset::Property& p) { return p.name == f.name; })) {
+            props.push_back(f);
+        }
+    }
+    return props;
+}
+
 // A changed look keeps the Sim's skeleton: a file can name it twice, near the top without the
 // key's high instance and far down with it, the age data naming the second. The game's rewrite keeps
 // the top entry with the age data's key, and the age data names it there.
@@ -3117,7 +3139,7 @@ void aChangedLookKeepsTheSkeleton() {
         put(k.instanceHigh);
     }
     ts2::dbpf::PackageImage made;
-    made.resources = {ts2::dbpf::storeResource({0xAC598EAC, 0xFFFFFFFF, 1, 0}, ts2::propset::writeBinary(props)),
+    made.resources = {ts2::dbpf::storeResource({0xAC598EAC, 0xFFFFFFFF, 1, 0}, ts2::propset::writeBinary(withLookFields(props))),
                       ts2::dbpf::storeResource({0xAC506764, 0xFFFFFFFF, 1, 0}, list)};
     made.dataOrder = {0, 1};
     ts2::sim::OutfitLook look;
@@ -3141,6 +3163,77 @@ void aChangedLookKeepsTheSkeleton() {
     }
     CHECK(refs.size() == 4 && index == 2 && refs[index].instance == skeleton.instance && refs[index].group == skeleton.group &&
           refs[index].instanceHigh == skeleton.instanceHigh);
+}
+
+// A look only scripts changed is written as the game's household save wrote Brittany's older text
+// age data: in binary with the game's fields in its order, product 0 and allowedparts 0x3F filled
+// in, the skeleton from skeltype, skelgroup and skelinst, and the old resource list kept whole with
+// the new parts after it.
+void aScriptChangedLookKeepsTheOldList() {
+    const ts2::dbpf::ResourceKey model{0xE519C933, 0xFFFFFFFF, 0xFF2A8270, 0}, skeleton{0xE519C933, 0x1C0532FA, 0xFF6C8C91, 0},
+        unused{0xEBCF3E27, 0x2C17B74A, 0xC, 0}, hair{0xEBCF3E27, 0x2C17B74A, 0xA, 0}, coat{0xEBCF3E27, 0x2C17B74A, 0xB, 0};
+    const std::string text =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<cGZPropertySetString>\n"
+        "<AnyString key=\"activecat\" type=\"0x0b8bea18\">1</AnyString>\n<AnyString key=\"age\" type=\"0x0b8bea18\">4</AnyString>\n"
+        "<AnyString key=\"creatorid\" type=\"0x0b8bea18\">00000000-0000-0000-0000-000000000000</AnyString>\n"
+        "<AnyString key=\"eyecolor\" type=\"0x0b8bea18\">00000001-0000-0000-0000-000000000000</AnyString>\n"
+        "<AnyString key=\"fitness\" type=\"0x0b8bea18\">0</AnyString>\n<AnyString key=\"gender\" type=\"0x0b8bea18\">1</AnyString>\n"
+        "<AnyString key=\"haircolor\" type=\"0x0b8bea18\">00000002-0000-0000-0000-000000000000</AnyString>\n"
+        "<AnyString key=\"listcnt\" type=\"0x0b8bea18\">1</AnyString>\n<AnyString key=\"ls0\" type=\"0x0b8bea18\">1</AnyString>\n"
+        "<AnyString key=\"lk0\" type=\"0x0b8bea18\">65537</AnyString>\n<AnyString key=\"le0_0\" type=\"0x0b8bea18\">2</AnyString>\n"
+        "<AnyString key=\"skelgroup\" type=\"0xeb61e4f7\">470102778</AnyString>\n<AnyString key=\"skelinst\" type=\"0xeb61e4f7\">4285303953</AnyString>\n"
+        "<AnyString key=\"skeltype\" type=\"0xeb61e4f7\">3843672371</AnyString>\n"
+        "<AnyString key=\"skincolor\" type=\"0x0b8bea18\">00000004-0000-0000-0000-000000000000</AnyString>\n"
+        "<AnyString key=\"species\" type=\"0x0b8bea18\">1</AnyString>\n<AnyString key=\"stretch\" type=\"0x0b8bea18\">0.9399999976</AnyString>\n"
+        "<AnyString key=\"validparts\" type=\"0x0b8bea18\">65535</AnyString>\n</cGZPropertySetString>\n";
+    std::vector<std::uint8_t> list;
+    const auto put = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) {
+            list.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        }
+    };
+    put(0xDEADBEEF);
+    put(2);
+    put(4);
+    for (const auto& k : {model, skeleton, hair, unused}) {
+        put(k.type);
+        put(k.group);
+        put(k.instance);
+        put(k.instanceHigh);
+    }
+    ts2::dbpf::PackageImage made;
+    made.resources = {ts2::dbpf::storeResource({0xAC598EAC, 0xFFFFFFFF, 1, 0}, std::vector<std::uint8_t>(text.begin(), text.end())),
+                      ts2::dbpf::storeResource({0xAC506764, 0xFFFFFFFF, 1, 0}, list)};
+    made.dataOrder = {0, 1};
+    ts2::sim::OutfitLook look;
+    look.keepsResourceList = true;
+    look.lists[0x10001] = {hair};
+    look.lists[0x10000001] = {coat};
+    const auto out = ts2::sim::rewriteOutfitLook(ts2::dbpf::writeImage(made), look);
+    ts2::dbpf::Package package{std::span<const std::uint8_t>(out)};
+    std::optional<std::vector<ts2::propset::Property>> rewritten;
+    std::vector<ts2::scenegraph::Link> refs;
+    for (const auto& e : package.entries()) {
+        if (e.key.type == 0xAC598EAC) {
+            rewritten = ts2::propset::readBinary(package.read(e));
+        } else if (e.key.type == 0xAC506764) {
+            refs = ts2::reflist::parse(package.read(e));
+        }
+    }
+    std::vector<std::string> names;
+    std::map<std::string, ts2::propset::Property> named;
+    for (const auto& p : rewritten.value_or(std::vector<ts2::propset::Property>{})) {
+        names.push_back(p.name);
+        named[p.name] = p;
+    }
+    const std::vector<std::string> order{"product", "age", "gender", "species", "allowedparts", "stretch", "skincolor", "haircolor",
+                                         "eyecolor", "skeletonkeyidx", "fitness", "validparts", "activecat", "creatorid", "listcnt",
+                                         "ls0", "lk0", "le0_0", "ls1", "lk1", "le1_0"};
+    CHECK(names == order);
+    CHECK(named["product"].word == 0 && named["allowedparts"].word == 0x3F && named["age"].type == ts2::propset::kUintType && named["age"].word == 4);
+    CHECK(named["stretch"].word == std::bit_cast<std::uint32_t>(0.94f) && named["skincolor"].text == "00000004-0000-0000-0000-000000000000");
+    CHECK(named["skeletonkeyidx"].word == 1 && named["le0_0"].word == 2 && named["le1_0"].word == 4 && named["listcnt"].word == 2);
+    CHECK(refs.size() == 5 && refs[3].instance == unused.instance && refs[4].instance == coat.instance);
 }
 
 // A Sim that aged is saved with its new age data, as the game's saves hold Sims who aged with the
@@ -3176,7 +3269,7 @@ void anAgedLookIsSavedWithItsNewAge() {
         put(k.instanceHigh);
     }
     ts2::dbpf::PackageImage made;
-    made.resources = {ts2::dbpf::storeResource({0xAC598EAC, 0xFFFFFFFF, 1, 0}, ts2::propset::writeBinary(props)),
+    made.resources = {ts2::dbpf::storeResource({0xAC598EAC, 0xFFFFFFFF, 1, 0}, ts2::propset::writeBinary(withLookFields(props))),
                       ts2::dbpf::storeResource({0xAC506764, 0xFFFFFFFF, 1, 0}, list)};
     // The teen's portrait and its shadow.
     for (const std::uint32_t instance : {0x04u, 0x400u}) {
@@ -4020,6 +4113,7 @@ std::vector<Test> simulationTests() {
         {"newborn look records cover every age", newbornLookRecordsCoverEveryAge},
         {"a changed look rewrites the age data and its list", aChangedLookRewritesTheAgeDataAndItsList},
         {"a changed look keeps the skeleton", aChangedLookKeepsTheSkeleton},
+        {"a script-changed look keeps the old list", aScriptChangedLookKeepsTheOldList},
         {"an aged look is saved with its new age", anAgedLookIsSavedWithItsNewAge},
         {"animations hang from the seat they started in", animationsHangFromTheSeatTheyStartedIn},
         {"a clip built from an empty entry starts as the game makes one", aClipBuiltFromAnEmptyEntryStartsAsTheGameMakesOne},

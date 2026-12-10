@@ -406,6 +406,9 @@ std::vector<std::uint8_t> rewriteFaceMaterial(std::span<const std::uint8_t> byte
     properties["compositeBaseTextureName"] = compositeName;
     properties["numTexturesToComposite"] = std::to_string(face.layers.size() + 1);
     properties["paramSpecies"] = "0";
+    if (!face.hairTone.empty()) {
+        properties["cafHairTone"] = face.hairTone;
+    }
     material->properties.assign(properties.begin(), properties.end());
     // The name keeps the group number the old one carries ("#0x<group>!").
     const std::string& old = material->name.name;

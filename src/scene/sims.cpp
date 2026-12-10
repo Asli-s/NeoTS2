@@ -601,7 +601,7 @@ std::string overlayTexture(Assets& assets, const sg::Link& key, const std::map<s
 
 constexpr std::uint32_t kEyebrowOverlay = 1, kEyeOverlay = 3;
 
-constexpr std::uint32_t kTextureOverlayType = 0x2C1FD8A1;
+constexpr std::uint32_t kTextureOverlayType = 0x2C1FD8A1, kMeshOverlayType = 0x0C1FE246;
 
 bool fitsNewborn(const std::map<std::string, std::string>& p, const Newborn& baby) {
     return (number(p, "age") & kBabyAge) && (number(p, "gender") & baby.gender) &&
@@ -792,56 +792,65 @@ std::uint8_t faceShapeAge(std::uint32_t ageFlag) {
     }
 }
 
-// A made Sim's mesh beard or glasses (a mesh overlay of subtype 0 or 5) as a part of its own, fitted
-// to the Sim's face as its character file has it (see fitMeshOverlay). None, with a problem noted,
-// for other mesh overlays and pieces the catalog lacks, and none when the outfit `category` takes it
-// off.
-std::optional<SimPart> fittedMeshOverlay(Assets& assets, const OutfitCatalog& catalog, const MadeLook& made, SimLook& look, const sg::Link& key,
-                                         std::uint32_t category) {
-    constexpr std::uint32_t kBeardSubtype = 0, kGlassesSubtype = 5, kAccessoryPart = 0x20, kFitsAllCategory = 0x400;
-    const auto found = std::find_if(catalog.faceOverlays.begin(), catalog.faceOverlays.end(), [&](const CatalogPart& p) {
-        return p.key.type == key.type && p.key.group == key.group && p.key.instance == key.instance && p.key.instanceHigh == key.instanceHigh;
-    });
-    const CatalogPart* overlay = found != catalog.faceOverlays.end() ? &*found : nullptr;
-    if (overlay == nullptr || (overlay->subtype != kBeardSubtype && overlay->subtype != kGlassesSubtype)) {
-        look.problems.push_back("a mesh overlay that isn't a beard or glasses isn't drawn yet");
-        return std::nullopt;
-    }
-    if (overlay->category != 0 && !(category & kFitsAllCategory) && !(overlay->category & category)) {
-        return std::nullopt;
-    }
-    std::string problem;
-    const auto pieces = meshOverlayCatalog(assets, key, problem);
+} // namespace
+
+std::optional<FittedFaceOverlay> fitToFace(Assets& assets, const sg::Link& key, std::uint32_t age, std::uint32_t gender, const std::string& skinTone,
+                                           std::span<const float> face, std::string& problem) {
+    std::string missing;
+    auto pieces = meshOverlayCatalog(assets, key, missing);
     if (!pieces) {
-        look.problems.push_back(problem);
+        problem = missing;
         return std::nullopt;
     }
-    const std::uint32_t faceAge = look.age == kYoungAdultAge ? kAdultAge : look.age;
-    const auto baseNode = baseFaceNode(assets, faceAge, look.gender, false, look.skinTone);
+    const auto baseNode = baseFaceNode(assets, age == kYoungAdultAge ? kAdultAge : age, gender, false, skinTone);
     std::optional<std::vector<std::uint8_t>> baseMesh;
     for (const auto& link : baseNode ? sg::parseContainer(*baseNode).links : std::vector<sg::Link>{}) {
         if (link.type == 0xAC4F8687 && !baseMesh) {  // the node's mesh (GMDC)
             baseMesh = assets.byKey(link);
         }
     }
-    const auto face = madeFaceVertices(assets, catalog.faceTemplates, made.faceFamily, look.skinTone, faceShapeAge(look.age),
-                                       look.gender == 1 ? 1 : 0, false);
-    auto fitted = baseMesh && face ? fitMeshOverlay(meshPositions(pieces->mesh), meshPositions(pieces->maskMesh), meshColours(pieces->maskMesh),
-                                                    meshPositions(*baseMesh), face->positions)
-                                   : std::vector<float>{};
+    auto fitted = baseMesh ? fitMeshOverlay(meshPositions(pieces->mesh), meshPositions(pieces->maskMesh), meshColours(pieces->maskMesh),
+                                            meshPositions(*baseMesh), face)
+                           : std::vector<float>{};
     if (fitted.empty()) {
-        look.problems.push_back("a mesh overlay can't be fitted to the face");
+        problem = "a mesh overlay can't be fitted to the face";
         return std::nullopt;
     }
-    auto part = readPart(assets, key, kAccessoryPart, look.problems);
+    return FittedFaceOverlay{{}, std::move(*pieces), std::move(fitted)};
+}
+
+namespace {
+
+// Whether the outfit `category` keeps a mesh overlay on, as glasses are taken off in the shower. An
+// overlay with no categories fits all, and so does any outfit with 0x400.
+bool wornInOutfit(const CatalogPart& overlay, std::uint32_t category) {
+    constexpr std::uint32_t kFitsAllCategory = 0x400;
+    return overlay.category == 0 || (category & kFitsAllCategory) || (overlay.category & category);
+}
+
+// Whether a made Sim's mesh overlay is drawn: a beard or glasses (subtype 0 or 5) the outfit
+// `category` keeps on. A problem is noted for other mesh overlays.
+bool drawnMeshOverlay(const CatalogPart& overlay, std::uint32_t category, std::vector<std::string>& problems) {
+    constexpr std::uint32_t kBeardSubtype = 0, kGlassesSubtype = 5;
+    if (overlay.subtype != kBeardSubtype && overlay.subtype != kGlassesSubtype) {
+        problems.push_back("a mesh overlay that isn't a beard or glasses isn't drawn yet");
+        return false;
+    }
+    return wornInOutfit(overlay, category);
+}
+
+// A fitted mesh overlay as a part of the Sim's look, its mesh's positions replaced by `positions`.
+// `editKey` names the fit for the mesh cache, so it must differ for every overlay and face.
+std::optional<SimPart> fittedOverlayPart(Assets& assets, const sg::Link& key, std::vector<float> positions, const std::string& editKey,
+                                         std::vector<std::string>& problems) {
+    constexpr std::uint32_t kAccessoryPart = 0x20;
+    auto part = readPart(assets, key, kAccessoryPart, problems);
     if (!part) {
         return std::nullopt;
     }
-    const std::string editKey = "fittedoverlay_" + std::to_string(key.group) + "_" + std::to_string(key.instance) + "_" + made.faceFamily + "_" +
-                                look.skinTone + "_" + std::to_string(look.age) + "_" + std::to_string(look.gender);
-    auto positions = std::make_shared<const std::vector<float>>(std::move(fitted));
+    auto shared = std::make_shared<const std::vector<float>>(std::move(positions));
     // The fitted positions replace every vertex list's, in the mesh's order, when they fit exactly.
-    part->meshEdit = std::make_shared<const MeshEdit>(MeshEdit{editKey, [positions](sg::Mesh& m) {
+    part->meshEdit = std::make_shared<const MeshEdit>(MeshEdit{editKey, [shared](sg::Mesh& m) {
         const auto lists = [](sg::Element& e) { return e.identity == sg::kPositions && e.stream == 0 && e.count > 0; };
         std::size_t total = 0;
         for (auto& e : m.elements) {
@@ -852,18 +861,46 @@ std::optional<SimPart> fittedMeshOverlay(Assets& assets, const OutfitCatalog& ca
                 total += static_cast<std::size_t>(e.count) * 3;
             }
         }
-        if (total != positions->size()) {
+        if (total != shared->size()) {
             return;
         }
         std::size_t at = 0;
         for (auto& e : m.elements) {
             if (lists(e)) {
-                std::memcpy(e.data.data(), positions->data() + at, e.data.size());
+                std::memcpy(e.data.data(), shared->data() + at, e.data.size());
                 at += e.data.size() / sizeof(float);
             }
         }
     }});
     return part;
+}
+
+// A made Sim's mesh beard or glasses as a part of its own, fitted to the Sim's face as its character
+// file has it. None, with a problem noted, for other mesh overlays and pieces the catalog lacks, and
+// none when the outfit `category` takes it off.
+std::optional<SimPart> fittedMeshOverlay(Assets& assets, const OutfitCatalog& catalog, const MadeLook& made, SimLook& look, const sg::Link& key,
+                                         std::uint32_t category) {
+    const auto found = std::find_if(catalog.faceOverlays.begin(), catalog.faceOverlays.end(), [&](const CatalogPart& p) {
+        return p.key.type == key.type && p.key.group == key.group && p.key.instance == key.instance && p.key.instanceHigh == key.instanceHigh;
+    });
+    if (found == catalog.faceOverlays.end()) {
+        look.problems.push_back("a mesh overlay the catalog doesn't have isn't drawn");
+        return std::nullopt;
+    }
+    if (!drawnMeshOverlay(*found, category, look.problems)) {
+        return std::nullopt;
+    }
+    const auto face = madeFaceVertices(assets, catalog.faceTemplates, made.faceFamily, look.skinTone, faceShapeAge(look.age),
+                                       look.gender == 1 ? 1 : 0, false);
+    std::string problem = "a mesh overlay can't be fitted to the face";
+    auto fitted = face ? fitToFace(assets, key, look.age, look.gender, look.skinTone, face->positions, problem) : std::nullopt;
+    if (!fitted) {
+        look.problems.push_back(problem);
+        return std::nullopt;
+    }
+    const std::string editKey = "fittedoverlay_" + std::to_string(key.group) + "_" + std::to_string(key.instance) + "_" + made.faceFamily + "_" +
+                                look.skinTone + "_" + std::to_string(look.age) + "_" + std::to_string(look.gender);
+    return fittedOverlayPart(assets, key, std::move(fitted->positions), editKey, look.problems);
 }
 
 } // namespace
@@ -920,7 +957,7 @@ SimLook madeSimLook(Assets& assets, const OutfitCatalog& catalog, const MadeLook
     return look;
 }
 
-SimLook hairPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const sg::Link& hair) {
+SimLook facePictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender) {
     constexpr std::uint32_t kEverydayCategory = 1, kHuman = 1, kDefaultFitness = 0;
     SimLook look;
     look.category = kEverydayCategory;
@@ -952,11 +989,15 @@ SimLook hairPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint3
         if (kind != kFacePart && !part->overrides.empty()) {
             skinOf(look, kind) = part->overrides[0].material;
         }
-        // The bald head is only the scalp under the hair.
-        if (kind != kHairPart) {
-            look.parts.push_back(std::move(*part));
-        }
+        look.parts.push_back(std::move(*part));
     }
+    return look;
+}
+
+SimLook hairPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const sg::Link& hair) {
+    SimLook look = facePictureLook(assets, catalog, age, gender);
+    // The bald head is only the scalp under the hair.
+    std::erase_if(look.parts, [](const SimPart& p) { return p.part == kHairPart; });
     if (auto part = readPart(assets, hair, kHairPart, look.problems)) {
         look.parts.push_back(std::move(*part));
     }
@@ -1155,8 +1196,32 @@ std::map<std::pair<std::size_t, std::size_t>, std::string> clothesComposites(
     return out;
 }
 
+namespace {
+
+// A family's overlay of `type` (texture or mesh) for the age, gender and species, of the hair tone
+// `hairTone` or of none. Eyebrow and facial hair families have one overlay per hair tone. With none
+// of the tone the game takes the black one, or the grey one for an elder. Null when there is none.
+const CatalogPart* overlayOfTone(const OutfitCatalog& catalog, std::uint32_t type, const std::string& family, std::uint32_t age,
+                                 std::uint32_t gender, std::uint32_t species, const std::string& hairTone) {
+    constexpr std::uint32_t kElder = 0x10;
+    const auto unset = [](const std::string& guid) { return guid.find_first_not_of('0') == std::string::npos; };
+    const std::string guid = catalogGuid(family);
+    const auto find = [&](const std::string& tone) -> const CatalogPart* {
+        const auto it = std::find_if(catalog.faceOverlays.begin(), catalog.faceOverlays.end(), [&](const CatalogPart& p) {
+            const std::string own = catalogGuid(p.hairTone);
+            return p.key.type == type && p.family == guid && (p.age & age) && (p.gender & gender) && (p.species & species) &&
+                   (unset(own) || unset(tone) || own == tone);
+        });
+        return it != catalog.faceOverlays.end() ? &*it : nullptr;
+    };
+    const CatalogPart* part = find(catalogGuid(hairTone));
+    return part != nullptr ? part : find(catalogGuid((age & kElder) ? "00000005-0000-0000-0000-000000000000" : "00000001-0000-0000-0000-000000000000"));
+}
+
+} // namespace
+
 std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
-                                                std::uint32_t species, const std::vector<std::string>& families) {
+                                                std::uint32_t species, const std::vector<std::string>& families, const std::string& hairTone) {
     struct Layer {
         std::uint32_t layer = 0;
         FaceOverlayLayer overlay;
@@ -1164,11 +1229,8 @@ std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCata
     std::vector<std::uint32_t> bins;  // in the order first met
     std::map<std::uint32_t, Layer> byBin;
     for (const auto& family : families) {
-        const std::string guid = catalogGuid(family);
-        const auto part = std::find_if(catalog.faceOverlays.begin(), catalog.faceOverlays.end(), [&](const CatalogPart& p) {
-            return p.key.type == kTextureOverlayType && p.family == guid && (p.age & age) && (p.gender & gender) && (p.species & species);
-        });
-        if (part == catalog.faceOverlays.end()) {
+        const CatalogPart* part = overlayOfTone(catalog, kTextureOverlayType, family, age, gender, species, hairTone);
+        if (part == nullptr) {
             continue;
         }
         const auto bytes = assets.skinResource(part->key);
@@ -1201,12 +1263,149 @@ std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCata
 }
 
 std::vector<std::string> faceOverlayTextures(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
-                                             std::uint32_t species, const std::vector<std::string>& families) {
+                                             std::uint32_t species, const std::vector<std::string>& families, const std::string& hairTone) {
     std::vector<std::string> textures;
-    for (auto& l : faceOverlayLayers(assets, catalog, age, gender, species, families)) {
+    for (auto& l : faceOverlayLayers(assets, catalog, age, gender, species, families, hairTone)) {
         textures.push_back(std::move(l.texture));
     }
     return textures;
+}
+
+namespace {
+
+// The positions of the mesh a part's model draws: its first shape's first geometry node's mesh.
+// Empty when a piece can't be found.
+std::vector<float> partMeshPositions(Assets& assets, const SimPart& part) {
+    constexpr std::uint32_t kShapeType = 0xFC6EB1F7, kNodeType = 0x7BA3838C, kMeshType = 0xAC4F8687;
+    const auto cres = part.modelKey ? assets.byKey(*part.modelKey) : assets.byName(kCres, part.model + "_cres");
+    if (!cres) {
+        return {};
+    }
+    for (const auto& link : sg::parseContainer(*cres).links) {
+        const auto shapeBytes = link.type == kShapeType ? assets.byKey(link) : std::nullopt;
+        if (!shapeBytes) {
+            continue;
+        }
+        const auto shape = sg::parseShape(*shapeBytes);
+        std::optional<std::vector<std::uint8_t>> node;
+        if (!shape.geometryNodes.empty() && !shape.geometryNodes[0].empty()) {
+            node = assets.byName(kNodeType, shape.geometryNodes[0]);
+        } else if (!shape.geometryLinks.empty() && shape.geometryLinks[0] && *shape.geometryLinks[0] < shape.container.links.size()) {
+            node = assets.byKey(shape.container.links[*shape.geometryLinks[0]]);
+        }
+        for (const auto& nodeLink : node ? sg::parseContainer(*node).links : std::vector<sg::Link>{}) {
+            if (nodeLink.type == kMeshType) {
+                if (const auto mesh = assets.byKey(nodeLink)) {
+                    return meshPositions(*mesh);
+                }
+            }
+        }
+        return {};
+    }
+    return {};
+}
+
+// A name for a fit to one face, from the face's positions, for the mesh cache.
+std::string faceFitKey(const sg::Link& overlay, std::span<const float> face) {
+    std::uint64_t hash = 0xCBF29CE484222325ull;
+    for (const float f : face) {
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &f, sizeof bits);
+        hash = (hash ^ bits) * 0x100000001B3ull;
+    }
+    return "fittedoverlay_" + std::to_string(overlay.group) + "_" + std::to_string(overlay.instance) + "_" + std::to_string(hash);
+}
+
+} // namespace
+
+std::optional<std::vector<FittedFaceOverlay>> fittedFaceOverlays(Assets& assets, const OutfitCatalog& catalog, const AgeData& data,
+                                                                 const std::vector<std::string>& families, const std::string& hairTone,
+                                                                 std::string& problem) {
+    constexpr std::uint32_t kEverydayFace = 1u << 16 | kFacePart;
+    const auto number = [&](const char* name) { return propset::number(data.properties, name); };
+    const std::uint32_t age = number("age"), gender = number("gender"), species = number("species") != 0 ? number("species") : 1;
+    const auto skin = data.properties.find("skincolor");
+    const std::string skinTone = skin != data.properties.end() ? skin->second : std::string();
+    std::vector<FittedFaceOverlay> out;
+    std::vector<float> face;
+    for (const auto& family : families) {
+        const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, species, hairTone);
+        if (overlay == nullptr) {
+            continue;
+        }
+        if (face.empty()) {
+            const auto faces = data.lists.find(kEverydayFace);
+            std::vector<std::string> problems;
+            const auto part = faces != data.lists.end() && !faces->second.empty() ? readPart(assets, faces->second.front(), kFacePart, problems)
+                                                                                 : std::nullopt;
+            face = part ? partMeshPositions(assets, *part) : std::vector<float>{};
+            if (face.empty()) {
+                problem = "the Sim's face mesh can't be read";
+                return std::nullopt;
+            }
+        }
+        auto fitted = fitToFace(assets, overlay->key, age, gender, skinTone, face, problem);
+        if (!fitted) {
+            return std::nullopt;
+        }
+        fitted->part = *overlay;
+        out.push_back(std::move(*fitted));
+    }
+    return out;
+}
+
+void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& look, const std::vector<std::string>& families,
+                      const std::string& hairTone) {
+    const auto first = std::find_if(look.parts.begin(), look.parts.end(), [](const SimPart& p) { return p.part == kFacePart; });
+    if (first == look.parts.end()) {
+        return;
+    }
+    const std::vector<float> face = partMeshPositions(assets, *first);
+    // The face parts after the first are the overlays the character file holds fitted, as the game
+    // writes them after the face.
+    bool faceKept = false;
+    std::erase_if(look.parts, [&](const SimPart& p) {
+        if (p.part == kFacePart && !faceKept) {
+            faceKept = true;
+            return false;
+        }
+        return p.part == kFacePart || (p.meshEdit && p.meshEdit->key.starts_with("fittedoverlay_"));
+    });
+    for (const auto& family : families) {
+        const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, family, look.age, look.gender, look.species, hairTone);
+        if (overlay == nullptr || !wornInOutfit(*overlay, look.category)) {
+            continue;
+        }
+        std::string problem = "a mesh overlay can't be fitted to the face";
+        auto fitted = face.empty() ? std::nullopt : fitToFace(assets, overlay->key, look.age, look.gender, look.skinTone, face, problem);
+        if (!fitted) {
+            look.problems.push_back(problem);
+            continue;
+        }
+        if (auto part = fittedOverlayPart(assets, overlay->key, std::move(fitted->positions), faceFitKey(overlay->key, face), look.problems)) {
+            look.parts.push_back(std::move(*part));
+        }
+    }
+}
+
+std::string overlayPictureName(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& family,
+                               const std::string& hairTone) {
+    constexpr std::uint32_t kHuman = 1;
+    const CatalogPart* part = overlayOfTone(catalog, kTextureOverlayType, family, age, gender, kHuman, hairTone);
+    if (part == nullptr) {
+        part = overlayOfTone(catalog, kMeshOverlayType, family, age, gender, kHuman, hairTone);
+    }
+    const char* ageWord = age == kToddlerAge ? "toddler" : age == kChildAge ? "child" : age == kTeenAge ? "teen" : age == kAdultAge ? "adult"
+                        : age == kElderAge ? "elder" : age == kYoungAdultAge ? "youngadult" : nullptr;
+    const char* genderWord = gender == 1 ? "female" : gender == 2 ? "male" : nullptr;
+    if (part == nullptr || ageWord == nullptr || genderWord == nullptr) {
+        return {};
+    }
+    const auto dashed = [](const std::string& guid) {
+        const std::string g = catalogGuid(guid);
+        return g.size() != 32 ? g : g.substr(0, 8) + "-" + g.substr(8, 4) + "-" + g.substr(12, 4) + "-" + g.substr(16, 4) + "-" + g.substr(20);
+    };
+    return std::string(ageWord) + genderWord + "_" + dashed(part->family) + "_" + dashed(part->hairTone);
 }
 
 std::string faceWithOverlays(SceneBuilder& builder, const SimLook& look, const std::string& material) {

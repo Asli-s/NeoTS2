@@ -70,26 +70,33 @@ dbpf::ResourceKey newFaceModelKey(int age, int part = 0);
 struct OutfitLook {
     std::map<std::string, std::string> properties;
     std::map<std::uint32_t, std::vector<dbpf::ResourceKey>> lists;
+    // Set when only scripts changed the look, which the game's household save writes onto the old
+    // resource list. Otherwise (the appearance editor, aging) the list is made anew.
+    bool keepsResourceList = false;
 };
 
 // A character file with its age data (AGED) and that data's resource list (3IDR) rewritten for
-// `look`, as the game's save writes them. Every other record and every other property stays as it
-// was. The resource list keeps the entries before the first one an outfit list uses (its model and
-// skeleton), then lists each part the outfit lists name once, in the order the lists first name
-// them, the lists taken in key order. Only properties the age data already has and that hold text,
-// a whole number or a float (the stretch) change. The portrait of the age the file held and its
-// shadow are left out, for the game to draw anew. A Sim that aged keeps its old age's model entry,
-// as the game's saves keep it. Throws std::runtime_error when the file has no age data or it
-// can't be read.
+// `look`, as the game's save writes them. Every other record stays as it was. The age data, read
+// from its binary or text form, is written in binary with the game's fields in the game's order:
+// product, age, gender, species, allowedparts, stretch, the three tones, skeletonkeyidx, fitness,
+// validparts, activecat, creatorid and the lists. A missing product is 0 and missing allowedparts
+// 0x3F, as the game fills them. An older file's skeltype, skelgroup and skelinst become its
+// skeleton's key. Each part and the skeleton take their place in the resource list, added at its
+// end when it lacks them. With keepsResourceList the old list is kept whole. Otherwise it keeps only
+// the entries before the first one an outfit list uses (its model and skeleton). A Sim that aged
+// keeps its old age's model entry, as the game's saves keep it. The portrait of the age the file
+// held and its shadow are left out, for the game to draw anew. Throws std::runtime_error when the
+// file has no age data, it can't be read or it lacks a field the game needs.
 std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> characterFile, const OutfitLook& look);
 
 // A character file with the Sim's face built anew for `face`, as the game's save writes it after a
 // makeup change. Every part property set, model, shape, geometry node, material, texture, resource
-// list and portrait goes, except the age data, the parts of the Sim's age and what they lead to.
-// Meshes stay. The face's material gets a new name (faceMaterialName, counted on from `counter` past
-// `takenMaterials`, keys as instance high << 32 | instance) and is rewritten (rewriteFaceMaterial),
-// and its shape draws it. Throws std::runtime_error when the file can't be read, holds records whose
-// rebuild is not known yet, or keeps its age's parts past its first ones, as moving them isn't known.
+// list and portrait goes, except the age data, the face part of the Sim's age (the first part) and
+// what it leads to. Meshes stay. The face's material gets a new name (faceMaterialName, counted on
+// from `counter` past `takenMaterials`, keys as instance high << 32 | instance) and is rewritten
+// (rewriteFaceMaterial), and its shape draws it. The face's mesh overlays are written as the parts
+// after it, so the age data's face lists must name them. Throws std::runtime_error when the file
+// can't be read, holds records whose rebuild is not known yet, or its first part isn't the face.
 std::vector<std::uint8_t> rebuildFace(std::span<const std::uint8_t> characterFile, const FaceOverlays& face, std::uint32_t counter,
                                       const std::set<std::uint64_t>& takenMaterials);
 

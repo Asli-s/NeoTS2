@@ -46,16 +46,49 @@ constexpr std::uint32_t kItemPictures[] = {0x6};
 constexpr std::uint32_t kItemShape = 0xCF090965;  // the rounded square
 constexpr std::uint32_t kItemButton = 0x5;
 constexpr std::uint32_t kSimView = 0xACB91188;
-// The makeup page's rows (blush, eyeliner, eye shadow, lipstick) with the overlay subtypes and bins
-// their constants tables name. The stock script lists 4 choices a page in one row, the none button first.
-struct MakeupRow {
+// The overlay rows: the makeup page's (blush, eyeliner, eye shadow, lipstick) with the overlay
+// subtypes and bins their constants tables name, then the glasses and costume page's and the facial
+// hair page's, whose kinds the open tab sets. The stock script lists 4 makeup choices a page in one
+// row, the none button first.
+struct OverlayRowKinds {
     std::uint32_t component;
     std::vector<std::uint32_t> subtypes, bins;
 };
-const MakeupRow kMakeupRows[] = {{0x6CA52068, {6}, {}}, {0xAD474C78, {7}, {6}}, {0x6CA52069, {7}, {7}}, {0x6CA52067, {2}, {}}};
+const OverlayRowKinds kOverlayRows[] = {{0x6CA52068, {6}, {}}, {0xAD474C78, {7}, {6}}, {0x6CA52069, {7}, {7}},
+                                        {0x6CA52067, {2}, {}}, {0x6CA52066, {4}, {}},  {0x8D4F1FEB, {1}, {}}};
 constexpr std::size_t kOverlayColumns = 4, kOverlaysPerPage = 4;
 constexpr std::uint32_t kConstantsTable = 0xACA52919;
-constexpr int kOverlayItemSize = 50;
+// Each tab's overlay kinds: costume makeup and glasses on their page's row, eyebrows, stubble and
+// beards on the facial hair row.
+constexpr std::uint32_t kCostumeKind = 4, kGlassesKind = 5, kFacialHairKind = 0, kEyebrowsKind = 1, kStubbleBin = 1, kBeardsBin = 2;
+// The facial hair page's colour swatches (Black, Brown, Blond, Red, then Grey, shown only to elders).
+constexpr std::uint32_t kFacialColours = 0x2D4F258C;
+constexpr std::pair<std::uint32_t, const char*> kFacialSwatches[] = {{0x8800, "00000001-0000-0000-0000-000000000000"},
+                                                                    {0x8801, "00000002-0000-0000-0000-000000000000"},
+                                                                    {0x8802, "00000003-0000-0000-0000-000000000000"},
+                                                                    {0x8803, "00000004-0000-0000-0000-000000000000"},
+                                                                    {0x8804, "00000005-0000-0000-0000-000000000000"}};
+constexpr std::uint32_t kGreySwatch = 0x8804;
+constexpr std::pair<std::uint32_t, std::uint32_t> kFacialSwatchColours[] = {
+    {0x8800, 0xCA2A0015}, {0x8801, 0xCA2A0010}, {0x8802, 0xCA2A0000}, {0x8803, 0xCA2A0005}, {0x8804, 0xCA2A0017}};
+// A number the constants table names, read as C reads it (so "0x8c159283" too). `fallback` when the
+// table doesn't name it.
+std::uint32_t tableNumber(const std::vector<std::string>& lines, std::string_view name, std::uint32_t fallback) {
+    for (const auto& line : lines) {
+        if (line.size() > name.size() && line.compare(0, name.size(), name) == 0 && line[name.size()] == '=') {
+            return static_cast<std::uint32_t>(std::strtoul(line.c_str() + name.size() + 1, nullptr, 0));
+        }
+    }
+    return fallback;
+}
+bool tableFlag(const std::vector<std::string>& lines, std::string_view name) {
+    for (const auto& line : lines) {
+        if (line.size() > name.size() && line.compare(0, name.size(), name) == 0 && line[name.size()] == '=') {
+            return line.compare(name.size() + 1, std::string::npos, "true") == 0;
+        }
+    }
+    return false;
+}
 constexpr std::uint32_t kOverlayGrid = 0x4011, kOverlayPrevious = 0x4008, kOverlayNext = 0x4009, kOverlayBar = 0xEC8D06FF;
 constexpr std::uint32_t kOverlayIcon = 0xADA5FB3D, kOverlayItem = 0xCB980E93;
 // In an overlay choice's item: the none button's slash picture, the button that shows the mark and
@@ -87,17 +120,19 @@ bool ChangeAppearanceDialog::open(ts2::ui::Screen& screen, int width, int height
     screen.raise(root_);
     cutSwatches(screen);
     screen.setModal(root_);
-    for (std::size_t i = 0; i < makeupRows_.size(); ++i) {
-        auto& row = makeupRows_[i];
+    for (std::size_t i = 0; i < rows_.size(); ++i) {
+        auto& row = rows_[i];
         row = {};
-        row.component = kMakeupRows[i].component;
-        row.subtypes = kMakeupRows[i].subtypes;
-        row.bins = kMakeupRows[i].bins;
+        row.component = kOverlayRows[i].component;
+        row.subtypes = kOverlayRows[i].subtypes;
+        row.bins = kOverlayRows[i].bins;
         const int component = screen.find(root_, row.component);
         row.bar.attach(screen, component >= 0 ? screen.find(component, kOverlayBar) : -1, kImages, kBarTrack, kBarThumb, true);
-        std::tie(row.columns, row.perPage) =
-            gridSize(screen.childTexts(component >= 0 ? screen.find(component, kConstantsTable) : -1), "kOverlayGridNumColumns",
-                     "kOverlayGridNumPerPage", static_cast<int>(kOverlayColumns), static_cast<int>(kOverlaysPerPage));
+        const auto constants = screen.childTexts(component >= 0 ? screen.find(component, kConstantsTable) : -1);
+        std::tie(row.columns, row.perPage) = gridSize(constants, "kOverlayGridNumColumns", "kOverlayGridNumPerPage",
+                                                      static_cast<int>(kOverlayColumns), static_cast<int>(kOverlaysPerPage));
+        row.itemScript = tableNumber(constants, "kOverlayThumbnailScriptId", kOverlayItem);
+        row.none = tableFlag(constants, "kUseRemoveOverlaysButton");
     }
     std::tie(hairColumns_, hairPerPage_) =
         gridSize(screen.childTexts(screen.parent(screen.find(root_, kHairGrid))), "kHairGridNumColumns", "kHairGridNumPerPage", 2, 8);
@@ -127,18 +162,63 @@ void ChangeAppearanceDialog::close(ts2::ui::Screen& screen) {
     pictures_.clear();
     first_ = 0;
     tab_ = Tab::Hair;
-    overlaysOf_ = {};
+    overlays_ = {};
     worn_.clear();
+    faceTone_.clear();
+    elder_ = false;
     faceChanged_ = false;
     swatches_.clear();
-    for (auto& row : makeupRows_) {
+    overlayPictures_.clear();
+    for (auto& row : rows_) {
         row = {};
     }
 }
 
-void ChangeAppearanceDialog::setOverlays(OverlaysOf overlaysOf, std::vector<std::string> worn) {
-    overlaysOf_ = std::move(overlaysOf);
+void ChangeAppearanceDialog::setOverlays(ts2::ui::Screen& screen, OverlaySource source, std::vector<std::string> worn,
+                                         const std::string& faceTone, bool elder) {
+    overlays_ = std::move(source);
     worn_ = std::move(worn);
+    faceTone_ = faceTone;
+    elder_ = elder;
+    showFacialColours(screen);
+}
+
+// An elder sees only the grey swatch, the others only the four colours. The face's colour shows pressed.
+void ChangeAppearanceDialog::showFacialColours(ts2::ui::Screen& screen) {
+    const int colours = root_ >= 0 ? screen.find(root_, kFacialColours) : -1;
+    if (colours < 0) {
+        return;
+    }
+    for (const auto& [id, tone] : kFacialSwatches) {
+        const int button = screen.find(colours, id);
+        if (button < 0) {
+            continue;
+        }
+        // The swatch's frame holds its colour picture, so the frame is what shows or hides.
+        screen.setVisible(screen.parent(button), (id == kGreySwatch) == elder_);
+        screen.setChecked(button, ts2::scene::catalogGuid(tone) == ts2::scene::catalogGuid(faceTone_));
+    }
+}
+
+// A colour colours the face's eyebrows and facial hair and lists the facial hair page's choices in it anew.
+void ChangeAppearanceDialog::pickFacialColour(ts2::ui::Screen& screen, const std::string& tone) {
+    faceTone_ = tone;
+    faceChanged_ = true;
+    showFacialColours(screen);
+    auto& row = rows_[kFacialHairRow];
+    row.built = false;
+    if (tab_ == Tab::Eyebrows || tab_ == Tab::Stubble || tab_ == Tab::Beards) {
+        fillOverlayRow(screen, row);
+    }
+    showSimView(screen);
+}
+
+void ChangeAppearanceDialog::setRowKinds(OverlayRow& row, std::vector<std::uint32_t> subtypes, std::vector<std::uint32_t> bins) {
+    if (row.subtypes != subtypes || row.bins != bins) {
+        row.subtypes = std::move(subtypes);
+        row.bins = std::move(bins);
+        row.built = false;
+    }
 }
 
 // The hair tab is always offered.
@@ -166,11 +246,36 @@ void ChangeAppearanceDialog::showTab(ts2::ui::Screen& screen, Tab tab) {
             screen.setVisible(w, tabPage == page);
         }
     }
-    // Opening the makeup tab fills each row, its list made the first time.
-    if (tab == Tab::Makeup) {
-        for (auto& row : makeupRows_) {
-            fillOverlayRow(screen, row);
+    // Opening the makeup tab fills each row, its list made the first time. The other face tabs set
+    // the kinds their page's row lists. The glasses and costume tabs keep the row's bins as they are.
+    switch (tab) {
+    case Tab::Makeup:
+        for (std::size_t i = 0; i < kMakeupRows; ++i) {
+            fillOverlayRow(screen, rows_[i]);
         }
+        break;
+    case Tab::CostumeMakeup:
+    case Tab::Glasses:
+        setRowKinds(rows_[kOverlayPageRow], {tab == Tab::Glasses ? kGlassesKind : kCostumeKind}, rows_[kOverlayPageRow].bins);
+        fillOverlayRow(screen, rows_[kOverlayPageRow]);
+        break;
+    case Tab::Eyebrows:
+    case Tab::Stubble:
+    case Tab::Beards: {
+        if (const int colours = screen.find(root_, kFacialColours); colours >= 0) {
+            screen.setVisible(colours, true);
+        }
+        auto& row = rows_[kFacialHairRow];
+        if (tab == Tab::Eyebrows) {
+            setRowKinds(row, {kEyebrowsKind}, {});
+        } else {
+            setRowKinds(row, {kFacialHairKind}, {tab == Tab::Stubble ? kStubbleBin : kBeardsBin});
+        }
+        fillOverlayRow(screen, row);
+        break;
+    }
+    default:
+        break;
     }
 }
 
@@ -184,8 +289,8 @@ void ChangeAppearanceDialog::fillOverlayRow(ts2::ui::Screen& screen, OverlayRow&
         if (row.none) {
             row.choices.push_back({});
         }
-        if (overlaysOf_) {
-            const auto found = overlaysOf_(row.subtypes, row.bins);
+        if (overlays_.overlaysOf) {
+            const auto found = overlays_.overlaysOf(row.subtypes, row.bins, faceTone_);
             row.choices.insert(row.choices.end(), found.begin(), found.end());
         }
         if (row.none && row.choices.size() == 1) {
@@ -214,11 +319,12 @@ void ChangeAppearanceDialog::showOverlayRow(ts2::ui::Screen& screen, OverlayRow&
         const std::size_t last = std::min(row.choices.size(), row.first + row.perPage);
         for (std::size_t i = row.first; i < last; ++i) {
             const std::size_t at = i - row.first;
-            const int item = screen.load(kScripts, kOverlayItem, static_cast<int>(at % row.columns) * kOverlayItemSize,
-                                         static_cast<int>(at / row.columns) * kOverlayItemSize, grid);
+            // Items stand side by side at their own size, row after row.
+            const int item = screen.load(kScripts, row.itemScript, 0, 0, grid);
             if (item < 0) {
                 continue;
             }
+            screen.move(item, static_cast<int>(at % row.columns) * screen.width(item), static_cast<int>(at / row.columns) * screen.height(item));
             row.items.push_back(item);
             const auto& choice = row.choices[i];
             if (const int slash = screen.find(item, kNoneSlash); slash >= 0) {
@@ -227,9 +333,26 @@ void ChangeAppearanceDialog::showOverlayRow(ts2::ui::Screen& screen, OverlayRow&
             if (const int button = screen.find(item, kOverlayButton); button >= 0) {
                 screen.setChecked(button, choice.family.empty() ? !wornAny : wears(choice.family));
             }
-            // A choice shows its catalog icon scaled to the swatch with the game's
-            // thumbnail scaler and cut to the background's rounded square.
-            if (!choice.family.empty() && choice.icon && choice.icon->type == kUiImageType) {
+            // The makeup rows' choices show their catalog icons scaled to the swatch with the game's
+            // thumbnail scaler and cut to the background's rounded square. The other rows' show
+            // pictures drawn of the face wearing them, cut to the item's rounded square.
+            if (!choice.family.empty() && row.itemScript != kOverlayItem) {
+                auto [kept, drawn] = overlayPictures_.try_emplace({choice.family, faceTone_});
+                if (drawn) {
+                    if (auto picture = overlays_.pictureOf ? overlays_.pictureOf(choice, faceTone_) : std::nullopt) {
+                        const auto shape = screen.data().image(kImages, kItemShape);
+                        kept->second =
+                            shape ? ts2::content::masked(ts2::content::scaled(*picture, shape->width, shape->height), *shape) : *picture;
+                    }
+                }
+                if (kept->second) {
+                    for (const std::uint32_t id : kItemPictures) {
+                        if (const int window = screen.find(item, id); window >= 0) {
+                            screen.setImage(window, *kept->second);
+                        }
+                    }
+                }
+            } else if (!choice.family.empty() && choice.icon && choice.icon->type == kUiImageType) {
                 auto [kept, made] = swatches_.try_emplace(choice.family);
                 if (made) {
                     const auto shape = screen.data().image(kImages, kOverlayShape);
@@ -258,21 +381,26 @@ void ChangeAppearanceDialog::showOverlayRow(ts2::ui::Screen& screen, OverlayRow&
     row.bar.set(screen, pages, 1, static_cast<int>(row.first / row.perPage));
 }
 
-// A row wears one of its choices at most: a choice takes the place of the row's
-// worn one in the face's list (or goes last when the row wears none), clicking the one worn takes
-// it off, and the none button takes the row's off. The Sim view shows the face anew.
+// As the game's face keeps a Sim's overlays: a choice takes the place of the first worn overlay of
+// its bin in the face's list (or goes last when none is worn), clicking the one worn takes it off,
+// and the none button takes off every one the row lists. The Sim view shows the face anew.
 void ChangeAppearanceDialog::pickOverlay(ts2::ui::Screen& screen, OverlayRow& row, const OverlayChoice& choice) {
     const auto inRow = [&](const std::string& family) {
         return std::any_of(row.choices.begin(), row.choices.end(), [&](const OverlayChoice& c) { return !c.family.empty() && c.family == family; });
     };
     const bool wasWorn = !choice.family.empty() && std::find(worn_.begin(), worn_.end(), choice.family) != worn_.end();
-    const auto slot = std::find_if(worn_.begin(), worn_.end(), inRow);
-    if (!choice.family.empty() && !wasWorn && slot != worn_.end()) {
-        *slot = choice.family;
-        std::erase_if(worn_, [&](const std::string& family) { return family != choice.family && inRow(family); });
-    } else {
+    if (choice.family.empty()) {
         std::erase_if(worn_, inRow);
-        if (!choice.family.empty() && !wasWorn) {
+    } else if (wasWorn) {
+        std::erase(worn_, choice.family);
+    } else {
+        const auto sameBin = std::find_if(worn_.begin(), worn_.end(), [&](const std::string& family) {
+            const auto bin = overlays_.binOf ? overlays_.binOf(family) : std::nullopt;
+            return bin && *bin == choice.bin;
+        });
+        if (sameBin != worn_.end()) {
+            *sameBin = choice.family;
+        } else {
             worn_.push_back(choice.family);
         }
     }
@@ -283,7 +411,7 @@ void ChangeAppearanceDialog::pickOverlay(ts2::ui::Screen& screen, OverlayRow& ro
 
 ChangeAppearanceDialog::OverlayRow* ChangeAppearanceDialog::overlayRowOf(const ts2::ui::Screen& screen, int window) {
     for (int w = window; w >= 0; w = screen.parent(w)) {
-        for (auto& row : makeupRows_) {
+        for (auto& row : rows_) {
             if (screen.id(w) == row.component) {
                 return &row;
             }
@@ -322,7 +450,7 @@ void ChangeAppearanceDialog::showSimView(ts2::ui::Screen& screen) {
         return;
     }
     turned_ = false;
-    if (auto picture = source_.simView(slots_, worn_, workingTone_, static_cast<unsigned>(screen.width(view)),
+    if (auto picture = source_.simView(slots_, worn_, faceTone_, workingTone_, static_cast<unsigned>(screen.width(view)),
                                        static_cast<unsigned>(screen.height(view)), turn_)) {
         screen.setImage(view, std::move(*picture));
     }
@@ -422,6 +550,15 @@ void ChangeAppearanceDialog::cutSwatches(ts2::ui::Screen& screen) {
             continue;
         }
         screen.setImage(colour, ts2::content::masked(*picture, *mask));
+    }
+    if (const int colours = screen.find(root_, kFacialColours); colours >= 0) {
+        for (const auto& [swatch, image] : kFacialSwatchColours) {
+            const int button = screen.find(colours, swatch);
+            const int colour = button >= 0 ? screen.find(screen.parent(button), kSwatchColour) : -1;
+            if (auto picture = colour >= 0 ? screen.data().image(kImages, image) : std::nullopt) {
+                screen.setImage(colour, ts2::content::masked(*picture, *mask));
+            }
+        }
     }
 }
 
@@ -569,6 +706,15 @@ std::optional<bool> ChangeAppearanceDialog::clicked(ts2::ui::Screen& screen, int
                 pickOverlay(screen, *row, row->choices[i]);
             }
             return std::nullopt;
+        }
+    }
+    if (const int colours = screen.find(root_, kFacialColours); colours >= 0 && screen.parent(window) >= 0 &&
+                                                                 screen.parent(screen.parent(window)) == colours) {
+        for (const auto& [swatch, tone] : kFacialSwatches) {
+            if (id == swatch) {
+                pickFacialColour(screen, tone);
+                return std::nullopt;
+            }
         }
     }
     for (std::size_t i = 0; i < kTabCount; ++i) {

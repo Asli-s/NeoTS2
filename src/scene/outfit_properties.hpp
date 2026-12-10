@@ -17,6 +17,10 @@ std::string facePartMaterial(Assets& assets, const scenegraph::Link& facePart);
 // order: its makeup, eyebrows, eyes and facial hair. Empty when the part or its material can't be read.
 std::vector<std::string> faceOverlayFamilies(Assets& assets, const scenegraph::Link& facePart);
 
+// The hair tone a face part's material colours its eyebrows and facial hair in (its "cafHairTone", a
+// hair tone GUID as written). Empty when the part or its material can't be read or names none.
+std::string faceHairTone(Assets& assets, const scenegraph::Link& facePart);
+
 // What the game works out about a Sim's looks for scripts (CachedNeighbor:getOutfitProperty) from its
 // character file: whether its face wears kinds of makeup or facial hair (properties 3-6, 9, 11) and
 // whether its hair of an outfit category is flagged (7). Each answer is kept per Sim once asked, as
