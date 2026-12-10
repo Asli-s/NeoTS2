@@ -394,6 +394,54 @@ void exitLotAsksToLeave() {
     CHECK(w.world.takeExitLot() == std::optional<std::uint16_t>{std::uint16_t{7}} && !w.world.takeExitLot());
 }
 
+// Generic calls 0x28, 0x1A and 0x14 as the game ran them on a trip from home lot 10 to community
+// lot 31 of neighborhood 2 and back: refused while lot changes are off, the trip starts as home is
+// left, saving is off on the community lot, and going home ends the trip.
+void travelGoesToLotAndHome() {
+    MemoryCodeSource code;
+    for (const auto& [tree, generic] : {std::pair{0x1000, 0x28}, std::pair{0x1001, 0x1A}, std::pair{0x1002, 0x14}}) {
+        Instruction in = call(0x0001, T, F);
+        in.operands[0] = static_cast<std::uint8_t>(generic);
+        code.add(kObjectGroup, static_cast<std::uint16_t>(tree), bhav({in}));
+    }
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->familyLots[6] = 10;
+    hood->familyCurrentLots[6] = 10;
+    w.world.setNeighborhood(hood);
+    w.world.setLotNumber(10);
+    Vm vm(code, {}, &w.world);
+    vm.globals[0x28] = 2;
+    vm.globals[ts2::sim::global::kBudgetLow] = 4389;
+    auto& temps = w.controller->thread.temps;
+    const auto run = [&](std::uint16_t tree) { return vm.run(*w.controller, tree).outcome; };
+    temps[0] = 0;
+    CHECK(run(0x1000) == Outcome::True && !w.world.transitionsEnabled() && !w.world.saveLotEnabled());
+    temps[0] = 0;
+    temps[1] = 31;
+    CHECK(run(0x1001) == Outcome::True && temps[2] == -1 && !w.world.takeTravel());
+    temps[0] = 1;
+    CHECK(run(0x1000) == Outcome::True && w.world.transitionsEnabled() && w.world.saveLotEnabled());
+    temps[0] = 0;
+    temps[1] = 31;
+    CHECK(run(0x1001) == Outcome::True && temps[2] == 1);
+    const auto out = w.world.takeTravel();
+    CHECK(out && out->lot == 31 && out->neighborhood == 2 && out->flags == 0x7900);
+    const auto trip = w.world.lotTrip();
+    CHECK(trip.onTrip && trip.homeNeighborhood == 2 && trip.homeLot == 10 && !w.world.tripEnded());
+
+    w.world.setLotNumber(31);
+    w.world.setLotType(1);
+    CHECK(!w.world.saveLotEnabled());
+    temps[0] = 6;
+    CHECK(run(0x1002) == Outcome::True && temps[2] == 1);
+    const auto back = w.world.takeTravel();
+    CHECK(back && back->lot == 10 && back->neighborhood == 2 && back->flags == 0x3100 && w.world.tripEnded());
+    CHECK(w.world.familyFunds(6) == 4389 && w.world.familyLastSavedFunds(6) == 4389);
+    temps[0] = 9;
+    CHECK(run(0x1002) == Outcome::Error);
+}
+
 // Generic call 0x2D gives the stack object's Sim the surname of the Sim in temp 0, saved later.
 void copyLastNameGivesTheSurname() {
     MemoryCodeSource code;
@@ -3476,6 +3524,7 @@ std::vector<Test> vmInteractionTests() {
         {"want slot calls change the lists", wantSlotCallsChangeTheLists},
         {"zoning type reads the placed lot's type", zoningTypeReadsThePlacedLotsType},
         {"exit lot asks to leave", exitLotAsksToLeave},
+        {"travel goes to a lot and home", travelGoesToLotAndHome},
         {"copy last name gives the surname", copyLastNameGivesTheSurname},
         {"hair override is queued for the scene", hairOverrideIsQueuedForTheScene},
         {"transaction money float is true", transactionMoneyFloatIsTrue},

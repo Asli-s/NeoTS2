@@ -544,9 +544,12 @@ struct SimObject {
     bool removed = false;
     // Removed for scripts but kept on the lot until it unloads (see World::keepUntilUnload).
     bool keptUntilUnload = false;
-    // Kept after a script deleted it, for the archive of a Sim's inventory it was put away in. It is
-    // not drawn.
+    // Kept after a script deleted it, for the archive of an inventory it was put away in. It is not
+    // drawn.
     bool keptForArchive = false;
+    // Whether its On Delete function (OBJf entry 0x31) has run since it was last deleted, so an object
+    // kept for its archive runs it once, when the script deletes it, as the game does.
+    bool onDeleteRan = false;
     // The two rooms its portals joined when it last checked (see portalRoomsChanged), -1 before.
     // Not saved, as in the game.
     std::array<std::int16_t, 2> portalRooms{-1, -1};
@@ -743,6 +746,8 @@ public:
     void purge();
     // The removed objects purge() has yet to free, by id.
     std::vector<std::int16_t> removedIds() const;
+    // The objects kept for their archive since the last call, whose delete runs On Delete now.
+    std::vector<std::int16_t> takeNewlyKept() { return std::exchange(newlyKept_, {}); }
     // An object's use count (object data 0x3E) is how many Sims have it in their list of objects in
     // use (see Frame::inUseList): one more when such a frame goes on a Sim's stack, one less when it
     // comes off, by returning or by a reset. Frames read from a save were counted in the saved data
@@ -1408,8 +1413,9 @@ public:
     // object is not modelled yet.
     std::uint32_t nextArchiveId() { return ++lastArchiveId_; }
 
-    // Objects put away in a Sim's own inventory since the lot loaded. They are kept aside, as a Buy
-    // mode sale keeps an object, until a save writes their archive into the Sim's character file.
+    // Objects put away in an inventory since the lot loaded. They are kept aside, as a Buy mode sale
+    // keeps an object, until a save writes their archive into the Sim's character file, or into the
+    // neighborhood's package for the global and lot inventories.
     // The first object is the one put away, then what its slots hold.
     struct PendingObject {
         std::uint32_t guid = 0;            // a multi-tile object's master GUID, else its own
@@ -1417,15 +1423,15 @@ public:
     };
     struct PendingArchive {
         std::uint32_t id = 0;
-        std::int16_t owner = 0;  // the neighbor whose inventory holds it
+        std::int16_t owner = 0;  // the neighbor whose inventory holds it, 0 for the neighborhood
         std::vector<PendingObject> objects;
         // Every part as it was when put away. The archive is written from these, as the game writes
         // it at that moment.
         std::vector<SimObject> state;
     };
-    // The next archive id of a Sim's character file: one past the last its counter (resource
-    // 0x0F9F0C21) gave, or 1000 for a file without one. Each id is given once, as the game moves the
-    // counter on as soon as it gives one.
+    // The next archive id of a Sim's character file, or of the neighborhood's package for owner 0: one
+    // past the last its counter (resource 0x0F9F0C21) gave, or 1000 for a file without one. Each id
+    // is given once, as the game moves the counter on as soon as it gives one.
     std::uint32_t nextArchiveId(std::int16_t owner) {
         auto last = lastArchiveIds_.find(owner);
         if (last == lastArchiveIds_.end()) {
@@ -1434,8 +1440,8 @@ public:
         }
         return ++last->second;
     }
-    // The last id a Sim's character file counter gave, none for a file without a counter. Without a
-    // reader every file has none.
+    // The last id a Sim's character file counter gave (the neighborhood's for owner 0), none for a
+    // file without a counter. Without a reader every file has none.
     using ArchiveCounterReader = std::function<std::optional<std::uint32_t>(std::int16_t owner)>;
     void setArchiveCounterReader(ArchiveCounterReader f) { archiveCounterReader_ = std::move(f); }
     // The last archive id given for a Sim's character file this session, none when none was.
@@ -1459,8 +1465,8 @@ public:
                                [&](const PendingObject& o) { return std::find(o.parts.begin(), o.parts.end(), id) != o.parts.end(); });
         });
     }
-    // Archives of Sims' character files whose tokens left their inventories since the last save, as
-    // id and neighbor. The save deletes them from the files.
+    // Archives whose tokens left their inventories since the last save, as id and owner (see
+    // PendingArchive). The save deletes them from the files.
     void deleteArchive(std::uint32_t id, std::int16_t owner) { deletedArchives_.emplace_back(id, owner); }
     const std::vector<std::pair<std::uint32_t, std::int16_t>>& deletedArchives() const { return deletedArchives_; }
     void forgetDeletedArchives(std::int16_t owner) {
@@ -1724,6 +1730,48 @@ public:
     // The asker's answer once given: the neighbor picked, or 0 for Cancel. Nothing while it waits.
     // 0 too when the asker has none, which only a broken caller can see.
     std::optional<std::int16_t> takePhoneBookAnswer(std::int16_t asker) { return phoneBooks_.take(asker, 0); }
+    // "Where would you like to go?" (Dialog type 0x1E, asked as a taxi or car arrives for a trip):
+    // the lots of types 1 (community) and 5 placed in the neighborhood of the lot being played,
+    // other than that lot, to pick one from. Not known yet: the order the game lists them in, its
+    // list of other neighborhoods and the rules in a vacation neighborhood. Asking and the order of
+    // requests work as for the phone book. With asking off the dialog waits a tick and is true,
+    // leaving temps 0 and 1 as they were.
+    struct DestinationRequest {
+        std::int16_t asker = 0;
+        std::int32_t neighborhood = 0;
+        std::vector<std::int32_t> lots;
+        // The line over the lists: string table 0x12D of this group, numbered from 1, 0 for none.
+        std::uint32_t textGroup = 0;
+        std::uint16_t message = 0;
+    };
+    struct Destination {
+        std::int32_t neighborhood = 0, lot = 0;
+    };
+    std::vector<std::int32_t> communityLotsToVisit() const {
+        constexpr std::uint8_t kCommunityLot = 1, kListedToo = 5;
+        std::vector<std::int32_t> lots;
+        if (!hood_) {
+            return lots;
+        }
+        const std::optional<std::int32_t> open = lotNumber_ ? placedLotNeighborhood(*lotNumber_) : hood_->id;
+        for (const auto& [id, type] : hood_->lotTypes) {
+            if ((type == kCommunityLot || type == kListedToo) && id != lotNumber_ && placedLotNeighborhood(id) == open) {
+                lots.push_back(id);
+            }
+        }
+        return lots;
+    }
+    void setAsksDestination(bool asks) { asksDestination_ = asks; }
+    bool asksDestination() const { return asksDestination_; }
+    void askDestination(DestinationRequest request) { destinations_.ask(std::move(request)); }
+    const DestinationRequest* destinationAsked() const { return destinations_.shown(); }
+    // Answers the shown request with the lot picked, or nothing for Cancel, and shows the next.
+    void answerDestination(std::optional<Destination> picked) { destinations_.answer(picked); }
+    // The asker's answer once given: the lot picked, or nothing inside for Cancel. Nothing while it
+    // waits.
+    std::optional<std::optional<Destination>> takeDestinationAnswer(std::int16_t asker) {
+        return destinations_.take(asker, std::nullopt);
+    }
     // The object type picker (Dialog type 0x34, "Call Sim Options" and the service phone book):
     // object types listed by catalog name, to pick one from. Asking and the order of requests work
     // as for the phone book. With asking off the dialog waits a tick and is true.
@@ -1779,6 +1827,55 @@ public:
     // app takes the request and acts on it once the tick is done. A later ask replaces an earlier one.
     void requestExitLot(std::uint16_t neighborhood) { exitLot_ = neighborhood; }
     std::optional<std::uint16_t> takeExitLot() { return std::exchange(exitLot_, std::nullopt); }
+    // A trip away from home: set as the family leaves its home lot for another lot, and kept while it
+    // visits lots until it goes home. The app keeps it between lots and gives it to each lot it opens.
+    // The game also keeps the trip's start time and an error state, which nothing here reads.
+    struct LotTrip {
+        bool onTrip = false;
+        bool second = false;  // the record's second flag. What sets it is not known yet.
+        std::int32_t homeNeighborhood = 0;
+        std::int32_t homeLot = 0;
+    };
+    const LotTrip& lotTrip() const { return lotTrip_; }
+    void setLotTrip(const LotTrip& trip) { lotTrip_ = trip; }
+    // Set when a travel request goes back to the trip's home lot. The app clears the trip before it
+    // opens the next lot, as the game does.
+    bool tripEnded() const { return tripEnded_; }
+    // nGameState.GetTransitionsEnabled: lot changes are allowed while this count is above 0. It is 1
+    // when a lot opens and Generic Sims Call 0x28 moves it up or down by 1.
+    bool transitionsEnabled() const { return transitionsCount_ > 0; }
+    // nGameState.GetSaveLotEnabled: whether the lot may be saved now. Its count works like the one
+    // above and moves with it. Never on lot types 6, 7 and 10, nor on a community lot (type 1) while
+    // on a trip unless the record's second flag is set. The game also refuses in the tutorial
+    // neighborhood and while Create-a-Sim is open.
+    bool saveLotEnabled() const {
+        constexpr std::uint8_t kCommunityLotType = 1;
+        if (saveCount_ <= 0 || lotType_ == 6 || lotType_ == 7 || lotType_ == 10) {
+            return false;
+        }
+        return lotType_ != kCommunityLotType || !lotTrip_.onTrip || lotTrip_.second;
+    }
+    // Generic Sims Call 0x28: moves both counts up by 1 for true, down by 1 for false.
+    void enableTransitions(bool enable) {
+        transitionsCount_ += enable ? 1 : -1;
+        saveCount_ += enable ? 1 : -1;
+    }
+    // A script's ask to go to another lot (Generic Sims Calls 0x1A, 0x50 and 0x14). Lot 0 is the
+    // neighborhood. The flags are the game's for the lot change: 0x7900 when the lot left may be
+    // saved, else 0x3100. The app takes the request once the tick is done.
+    struct TravelRequest {
+        std::int32_t lot = 0;
+        std::int32_t neighborhood = 0;
+        std::uint32_t flags = 0;
+    };
+    // Asks to go to `lot` in `neighborhood` as the game does. Refused (false) only when no trip is on
+    // and the lot may not be saved. Leaving home starts the trip, from this lot and `current`
+    // neighborhood. On a trip the family whose home lot is the trip's has its funds and last saved
+    // funds set to `funds`, the lot's funds. Going to the trip's home lot ends the trip. The game also
+    // sets that family's current lot back to its vacation or home lot and clears the visited flag of
+    // the lot left, which aren't done here yet.
+    bool requestTravel(std::int32_t lot, std::int32_t neighborhood, std::int16_t current, std::int32_t funds);
+    std::optional<TravelRequest> takeTravel() { return std::exchange(travel_, std::nullopt); }
     // Answers the shown request with the button pressed, counted from 0.
     void answerMessage(std::uint8_t button) { messages_.answer(button); }
     // The asker's answer once given: the button pressed (0 too for an asker with none).
@@ -2260,12 +2357,17 @@ private:
     };
     std::vector<NameRequest> nameRequests_;  // in the order asked
     bool asksPhoneBook_ = false, asksTypePicker_ = false, asksMessages_ = false, declinesGameTips_ = false,
-         asksChangeAppearance_ = false;
+         asksChangeAppearance_ = false, asksDestination_ = false;
     DialogQueue<PhoneBookRequest, std::int16_t> phoneBooks_;     // answers: the neighbor, 0 for Cancel
+    DialogQueue<DestinationRequest, std::optional<Destination>> destinations_;  // answers: none for Cancel
     DialogQueue<TypePickerRequest, std::uint32_t> typePickers_;  // answers: the GUID, 0 for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
     DialogQueue<MessageRequest, std::uint8_t> messages_;         // answers: the button, from 0
     std::optional<std::uint16_t> exitLot_;
+    LotTrip lotTrip_;
+    bool tripEnded_ = false;
+    std::int32_t transitionsCount_ = 1, saveCount_ = 1;
+    std::optional<TravelRequest> travel_;
     // Shows the first waiting request when none is shown.
     void showNextNames();
     std::map<std::int16_t, std::string> firstNames_;
@@ -2314,6 +2416,7 @@ private:
     StepBlocker stepBlocker_;
     std::size_t removedCount_ = 0;
     std::size_t keptCount_ = 0;  // objects kept until the lot unloads
+    std::vector<std::int16_t> newlyKept_;  // see takeNewlyKept
     bool relationshipAdded_ = false;  // since the last purge
     std::set<std::int16_t> footprintChanges_;
     // Each object by its id (1..32767), beside objects_, so find() is one read: scripts look objects

@@ -25,6 +25,43 @@ TimeOfDay timeOfDay(int hour) {
     return TimeOfDay::Night;
 }
 
+void setClock(std::span<std::int16_t> g, int hour, int minute, int dayOfWeek, int dayOfMonth, int month, int year) {
+    if (g.size() <= global::kDayOfWeek) {
+        return;
+    }
+    const bool newHour = hour >= 0 && hour < 24;
+    if (newHour) {
+        g[global::kHour] = static_cast<std::int16_t>(hour);
+    }
+    if (minute >= 0 && minute < 60) {
+        g[global::kMinute] = static_cast<std::int16_t>(minute);
+    }
+    if (dayOfWeek >= 0 && dayOfWeek < 7) {
+        // Counts on one day at a time as the game does, so a negative count climbs to 0 first. A
+        // count past the int16 range wraps, and the bound stops a broken save from looping on.
+        std::int16_t days = g[global::kDayCount];
+        for (int step = 0; step < 0x10000 && days % 7 != dayOfWeek; ++step) {
+            days = static_cast<std::int16_t>(days + 1);
+        }
+        g[global::kDayCount] = days;
+        g[global::kDayOfWeek] = static_cast<std::int16_t>(dayOfWeek);
+    }
+    if (month >= 1 && month <= 12) {
+        g[global::kMonth] = static_cast<std::int16_t>(month);
+    }
+    if (year > 0) {
+        g[global::kYear] = static_cast<std::int16_t>(year);
+    }
+    constexpr std::int16_t kMonthDays = 30;
+    g[global::kDaysPerMonth] = kMonthDays;
+    if (dayOfMonth >= 1) {
+        g[global::kDayOfMonth] = static_cast<std::int16_t>(std::min(dayOfMonth, int{kMonthDays}));
+    }
+    if (newHour) {
+        updateTimeOfDay(g);
+    }
+}
+
 void updateTimeOfDay(std::span<std::int16_t> g) {
     if (g.size() > global::kTimeOfDay) {
         g[global::kTimeOfDay] = static_cast<std::int16_t>(timeOfDay(g[global::kHour]));

@@ -38,6 +38,7 @@
 #include "content/install.hpp"
 #include "content/lighting_state.hpp"
 #include "content/lot.hpp"
+#include "formats/lot_description.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
 #include "content/material_scripts.hpp"
@@ -1134,7 +1135,7 @@ constexpr std::uint32_t kErrorCancel = 1, kErrorReset = 2, kErrorDelete = 3;
 
 void Game::updateObjectErrors() {
     if (!lotLife_ || errorBox_.isOpen() || quitBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-        changeAppearance_.isOpen() || messageBox_.isOpen()) {
+        destination_.isOpen() || changeAppearance_.isOpen() || messageBox_.isOpen()) {
         return;
     }
     auto& sim = lotLife_->simulation();
@@ -1322,6 +1323,73 @@ void Game::closeTypePicker() {
     }
     pausedBeforeTypePicker_.reset();
     typePicker_.close(screen_);
+}
+
+// "Where would you like to go?" (Dialog type 0x1E) lists the lots the trip can go to by the names
+// and descriptions their neighborhood saved, with the line the asking script names, and gives the
+// script the lot picked. The game pauses while it is open, and closing it puts the pause back.
+void Game::updateDestination() {
+    constexpr std::uint16_t kDialogTexts = 0x12D;
+    auto& world = lotLife_->simulation().world();
+    const auto* asked = world.destinationAsked();
+    if (asked == nullptr) {
+        closeDestination();
+        return;
+    }
+    if (destination_.isOpen()) {
+        return;
+    }
+    // The lot descriptions of the neighborhood's packages, its own and its sub-neighborhoods'.
+    std::map<std::int32_t, ts2::nhood::LotDescription> descriptions;
+    const std::filesystem::path folder = lotFile_.parent_path().parent_path();
+    std::error_code ec;
+    for (const auto& file : std::filesystem::directory_iterator(folder, ec)) {
+        if (file.path().extension() != ".package") {
+            continue;
+        }
+        try {
+            ts2::dbpf::Package package{file.path()};
+            for (const auto& e : package.entries()) {
+                if (e.key.type == ts2::nhood::kLotDescriptionType) {
+                    descriptions[static_cast<std::int32_t>(e.key.instance)] = ts2::nhood::parseLotDescription(package.read(e));
+                }
+            }
+        } catch (const std::exception& ex) {
+            ts2::diag::warnOnce(std::string("destination box: a neighborhood package that can't be read is left out: ") + ex.what());
+        }
+    }
+    std::vector<app::DestinationDialog::Lot> lots;
+    for (const std::int32_t id : asked->lots) {
+        const auto it = descriptions.find(id);
+        lots.push_back({id, it != descriptions.end() ? it->second.name : std::string{}, it != descriptions.end() ? it->second.description : std::string{}});
+    }
+    auto& code = lotLife_->simulation().code();
+    const std::string message = asked->message == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, asked->message - 1u).value_or(std::string{});
+    if (destination_.open(screen_, uiWidth_, uiHeight_, message, std::move(lots))) {
+        endCameraDrag();  // the dialog takes the mouse, as the quit box does
+        pausedBeforeDestination_ = lotLife_->paused();
+        lotLife_->setPaused(true);
+    } else {
+        ts2::diag::warnOnce("destination box: its UI script is missing, the trip is cancelled");
+        world.answerDestination(std::nullopt);
+    }
+}
+
+void Game::answerDestination(std::optional<std::int32_t> lot) {
+    if (lotLife_) {
+        auto& world = lotLife_->simulation().world();
+        const auto* asked = world.destinationAsked();
+        world.answerDestination(lot && asked ? std::optional(ts2::sim::World::Destination{asked->neighborhood, *lot}) : std::nullopt);
+    }
+    closeDestination();
+}
+
+void Game::closeDestination() {
+    if (lotLife_ && pausedBeforeDestination_) {
+        lotLife_->setPaused(*pausedBeforeDestination_);
+    }
+    pausedBeforeDestination_.reset();
+    destination_.close(screen_);
 }
 
 // The appearance editor (Dialog type 0x15) opens on the Sim at a mirror or dresser. The game pauses
@@ -1648,6 +1716,43 @@ void Game::updateExitLot() {
             leaveFor(std::nullopt);
         }
     });
+}
+
+// A script's ask to go to another lot. The game saves the lot left with its neighborhood when the
+// lot may be saved (flags 0x7900), as when its family leaves home, else only the neighborhood, as when
+// it leaves a community lot for home. Then the other lot opens with no family and with the trip,
+// which is over once the family heads home. Lot 0 is the neighborhood. Here the neighborhood shows
+// between the two lots, where the game shows its loading screen.
+void Game::updateTravel() {
+    constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
+    constexpr std::uint32_t kSavedFlags = 0x7900;
+    // A request waits while a save the player asked for is under way.
+    if (!inLot_ || afterShownSave_) {
+        return;
+    }
+    ts2::sim::World& world = lotLife_->simulation().world();
+    const auto request = world.takeTravel();
+    if (!request) {
+        return;
+    }
+    const auto globals = lotLife_->simulation().globals();
+    if (globals.size() <= kCurrentNeighborhoodGlobal || globals[kCurrentNeighborhoodGlobal] != request->neighborhood) {
+        ts2::diag::warnOnce(std::format("travel to neighborhood {} isn't done yet, only to lots of the one the lot is in", request->neighborhood));
+        return;
+    }
+    const std::uint32_t lot = static_cast<std::uint32_t>(request->lot);
+    const auto trip = world.tripEnded() ? std::nullopt : std::optional(world.lotTrip());
+    ts2::diag::step(std::format("travel to lot {}", lot));
+    // The game saves for a trip without the "Saving Lot" box.
+    if (const std::string problem = saveLot((request->flags & kSavedFlags) == kSavedFlags); !problem.empty()) {
+        ts2::diag::error("the lot could not be saved: " + problem);
+        return;
+    }
+    if (lot != 0) {
+        travelTo_ = lot;
+        travelTrip_ = trip;
+    }
+    leaveFor(std::nullopt);
 }
 
 void Game::askToLeave(std::optional<std::size_t> hood) {
@@ -2556,7 +2661,7 @@ void Game::closeFamilyTree() {
 // package the descriptions of the Sims on the lot and the lot's own, and a character file for each
 // Sim born this run. All go as one save. An existing character file changes only when its Sim's
 // look changed at a mirror, and then only in its age data.
-std::string Game::saveLot() {
+std::string Game::saveLot(bool writeLot) {
     if (!inLot_ || !lotLife_ || lotFile_.empty()) {
         return "no lot is being played";
     }
@@ -2646,8 +2751,42 @@ std::string Game::saveLot() {
             hood, package, enteredLot_, lotLife_->simulation().world(), lotLife_->simulation().globals(), newNeighbors,
             subHood ? ts2::sim::HoodPart::Sims : ts2::sim::HoodPart::All);
         ts2::content::SaveWriter writer(*options_.lock);
-        writer.add(lotFile_, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
-        writer.add(hoodFile, ts2::dbpf::writeImage(hood), ts2::content::SaveTarget::Replace);
+        if (writeLot) {
+            writer.add(lotFile_, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
+        }
+        // Objects put away in the global and lot inventories go into the neighborhood's package as
+        // archives, with its archive counter, as the game writes them. In a sub-neighborhood where
+        // they go is not known yet, so they keep waiting.
+        std::vector<std::pair<std::uint32_t, std::int16_t>> archived;  // id and owner of each archive written
+        std::vector<std::int16_t> archivesDeleted;                     // owners whose deleted archives are gone
+        auto& world = lotLife_->simulation().world();
+        std::vector<std::uint8_t> hoodImage = ts2::dbpf::writeImage(hood);
+        if (!subHood) {
+            std::vector<std::uint32_t> deleted;
+            for (const auto& [id, owner] : world.deletedArchives()) {
+                if (owner == 0) {
+                    deleted.push_back(id);
+                }
+            }
+            std::vector<ts2::sim::ArchiveBytes> written;
+            for (const ts2::sim::WrittenArchive& a : counts.archives) {
+                if (a.owner == 0) {
+                    written.push_back({a.id, a.bytes});
+                }
+            }
+            if (!deleted.empty() || !written.empty()) {
+                try {
+                    hoodImage = ts2::sim::withArchives(hoodImage, deleted, written, world.lastArchiveId(0));
+                    for (const auto& a : written) {
+                        archived.emplace_back(a.id, std::int16_t{0});
+                    }
+                    archivesDeleted.push_back(std::int16_t{0});
+                } catch (const std::exception& ex) {
+                    ts2::diag::warning("save: objects put in or taken out of the neighborhood's inventories are left out: " + std::string(ex.what()));
+                }
+            }
+        }
+        writer.add(hoodFile, std::move(hoodImage), ts2::content::SaveTarget::Replace);
         if (subHood) {
             ts2::dbpf::PackageImage own = ts2::dbpf::readImage(subHoodBytes);
             const ts2::sim::HoodSaveCounts place = ts2::sim::fillNeighborhoodPackage(
@@ -2756,15 +2895,16 @@ std::string Game::saveLot() {
         // Objects put away in a Sim's inventory go into its character file as archives, with the file's
         // archive counter, and the archives of objects taken out are deleted. A Sim whose file can't take
         // them keeps them waiting for the next save.
-        std::vector<std::pair<std::uint32_t, std::int16_t>> archived;  // id and owner of each archive written
-        std::vector<std::int16_t> archivesDeleted;                     // owners whose deleted archives are gone
-        auto& world = lotLife_->simulation().world();
         std::map<std::int16_t, std::pair<std::vector<std::uint32_t>, std::vector<const ts2::sim::WrittenArchive*>>> archivesByOwner;
         for (const auto& [id, owner] : world.deletedArchives()) {
-            archivesByOwner[owner].first.push_back(id);
+            if (owner > 0) {
+                archivesByOwner[owner].first.push_back(id);
+            }
         }
         for (const ts2::sim::WrittenArchive& a : counts.archives) {
-            archivesByOwner[a.owner].second.push_back(&a);
+            if (a.owner > 0) {
+                archivesByOwner[a.owner].second.push_back(&a);
+            }
         }
         for (const auto& [owner, lists] : archivesByOwner) {
             const auto& [deleted, written] = lists;
@@ -2898,9 +3038,9 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
     }
     const ts2::scene::Scene* hoodScene = &hood_.scene;
     const std::string terrainType = hood_.stats.terrainType;
-    lotSimBuilding_ = std::async(std::launch::async, [install = install_, file, last = lastHoodId_, moveIn,
+    lotSimBuilding_ = std::async(std::launch::async, [install = install_, file, last = lastHoodId_, moveIn, trip = std::exchange(travelTrip_, std::nullopt),
                                                       stations = audio_ ? audio_->customStationNames() : std::vector<std::string>{}]() mutable {
-        return app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations));
+        return app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations), trip);
     });
     lotUi_.setObjectThumbnails(openFolder_.parent_path().parent_path() / "Thumbnails" / "ObjectThumbnails.package");
     const app::GameOptionsPanel::LotView lotViewOptions = lotUi_.gameOptions().lotView();
@@ -3947,6 +4087,15 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
         }
         return;
     }
+    if (destination_.isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        std::optional<std::int32_t> picked;
+        if (const auto clicked = screen_.mouse(ix, iy, down_, static_cast<double>(ts2::platform::ticksNs()) / 1e9);
+            clicked && destination_.clicked(screen_, *clicked, picked)) {
+            answerDestination(picked);
+        }
+        return;
+    }
     if (typePicker_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         std::optional<std::uint32_t> picked;
@@ -4599,8 +4748,8 @@ void Game::updateLot(std::uint64_t now) {
     if (lotLife_ && !householdShown_ && ((!stepTaken_ && renderer_.uploaded()) || shooting)) {
         drawHousehold(now);
     }
-    // A Sim born or joining during play gets its portrait.
-    if (lotLife_ && householdShown_ && lotLife_->household() != householdDrawn_) {
+    // A Sim born or made selectable during play gets its portrait.
+    if (lotLife_ && householdShown_ && lotLife_->selectableSims() != householdDrawn_) {
         drawHousehold(now);
     }
     if (lotLife_ && householdShown_ && portraitRedraw_) {
@@ -4791,9 +4940,11 @@ void Game::updateLot(std::uint64_t now) {
         updateBabyNames();
         updatePhoneBook();
         updateTypePicker();
+        updateDestination();
         updateChangeAppearance();
         updateMessage();
         updateExitLot();
+        updateTravel();
         updateObjectErrors();
         followSimStorey();
     }
@@ -4820,6 +4971,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksNames(true);
         lotLife_->simulation().world().setAsksPhoneBook(true);
         lotLife_->simulation().world().setAsksTypePicker(true);
+        lotLife_->simulation().world().setAsksDestination(true);
         lotLife_->simulation().world().setAsksChangeAppearance(true);
         lotLife_->simulation().world().setAsksMessages(true);
         lotLife_->simulation().setTextTables([this](std::uint32_t group, std::uint16_t instance) { return data_.texts(group, instance); });
@@ -4893,12 +5045,13 @@ void Game::startLotLife() {
     }
 }
 
-// The household's thumbnails: Sims on the lot are drawn anew, as the game does. The others keep
-// their character file's portrait. The oldest come first, which the skewer puts at the top: by life
-// stage (person data 0x3A), then by fewer days left in it (person data 0x5B), then by neighbor id.
+// The household's thumbnails, of the lot's selectable Sims: they are drawn anew, as the game does.
+// One that can't be drawn keeps its character file's portrait. The oldest come first, which the
+// skewer puts at the top: by life stage (person data 0x3A), then by fewer days left in it (person
+// data 0x5B), then by neighbor id.
 void Game::drawHousehold(std::uint64_t now) {
     householdShown_ = true;
-    householdDrawn_ = lotLife_->household();
+    householdDrawn_ = lotLife_->selectableSims();
     std::vector<app::Skewer::Member> members;
     std::mt19937 poseRandom(static_cast<unsigned>(now));
     for (const std::int16_t id : householdDrawn_) {
@@ -5164,6 +5317,9 @@ void Game::run() {
             }
             leaveLotFor(*std::exchange(leavingFor_, std::nullopt));
         }
+        if (travelTo_ && !inLot_ && !leavingFor_ && !loading(lotBuilding_)) {
+            enterLot(*std::exchange(travelTo_, std::nullopt));
+        }
         // The lot's panels load while the lot does, in a frame of their own.
         if (loading(lotBuilding_)) {
             lotUi_.setTestingCheats(cheats_.testingCheats());
@@ -5198,6 +5354,9 @@ void Game::run() {
         }
         if (typePicker_.isOpen()) {
             typePicker_.list().tick(now / 1'000'000);
+        }
+        if (destination_.isOpen()) {
+            destination_.list().tick(now / 1'000'000);
         }
         if (auto* list = colleges_.list()) {
             list->tick(now / 1'000'000);
@@ -5392,6 +5551,7 @@ void Game::handleEvent(const pf::Event& e) {
     // and the mouse while the bar is held.
     if (app::ListBoxRows* list = phoneBook_.isOpen()    ? &phoneBook_.list()
                                  : typePicker_.isOpen() ? &typePicker_.list()
+                                 : destination_.isOpen() ? &destination_.list()
                                  : subHoods_.isOpen()   ? subHoods_.list()
                                                         : colleges_.list()) {
         float mx = 0, my = 0;

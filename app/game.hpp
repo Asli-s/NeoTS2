@@ -9,6 +9,7 @@
 #include "family_tree_dialog.hpp"
 #include "phone_book_dialog.hpp"
 #include "type_picker_dialog.hpp"
+#include "destination_dialog.hpp"
 #include "college_dialogs.hpp"
 #include "sub_hood_chooser.hpp"
 #include "first_load.hpp"
@@ -296,6 +297,9 @@ private:
     void updateTypePicker();
     void answerTypePicker(std::optional<std::uint32_t> picked);
     void closeTypePicker();
+    void updateDestination();
+    void answerDestination(std::optional<std::int32_t> lot);
+    void closeDestination();
     // Shows the appearance editor when a mirror's or dresser's script asks, and closes it when answered.
     void updateChangeAppearance();
     void answerChangeAppearance(bool ok);
@@ -322,7 +326,7 @@ private:
     // lot's naming or the move-in question. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               changeAppearance_.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               destination_.isOpen() || changeAppearance_.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || welcome_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen();
     }
@@ -474,8 +478,9 @@ private:
     // With `moveIn`, a household from the family bin moves into the lot as it loads.
     void enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn = std::nullopt);
     // Writes the lot being played back to its package, as a save does. The message says why it
-    // could not be written, and is empty when it was.
-    std::string saveLot();
+    // could not be written, and is empty when it was. Without `writeLot` only the neighborhood and
+    // character files are written, as the game does when its family leaves a lot it may not save.
+    std::string saveLot(bool writeLot = true);
     // The effects each object plays now, for a save (see TypeOwners::runningEffects).
     std::function<std::vector<ts2::xobj::Effect>(std::int16_t)> runningEffectsOf();
     // Saves the lot with the game's "Saving Lot" box shown, then tells `after` why the save failed
@@ -497,6 +502,10 @@ private:
     void askToLeave(std::optional<std::size_t> hood);
     // Acts on a script's Exit Lot (Generic Sims Call 0x00) once the tick is done.
     void updateExitLot();
+    // Acts on a script's ask to go to another lot (see World::requestTravel) once the tick is done.
+    void updateTravel();
+    std::optional<std::uint32_t> travelTo_;  // the lot a travel opens once the neighborhood shows
+    std::optional<ts2::sim::World::LotTrip> travelTrip_;  // the trip that lot opens with
     void leaveFor(std::optional<std::size_t> hood);
     std::optional<std::size_t> leaveTo_;  // where the open leave question goes on Yes or No
     std::optional<CollegePick> leaveToCollege_;  // and the college of it to open, picked in the preview's chooser
@@ -901,6 +910,7 @@ private:
     std::map<int, std::optional<ts2::tga::Pixels>> lifetimePictures_;  // the dialog's benefit pictures by index
     std::vector<std::string> lifetimeBenefitLines_;  // STR# 0x95 of the benefits' controller
     app::TypePickerDialog typePicker_;  // the game's object type picker ("Call Sim Options")
+    app::DestinationDialog destination_;  // "Where would you like to go?"
     app::CollegeDialogs colleges_;      // the college chooser and Create a College
     std::future<std::string> collegeMaking_;  // the colleges Play makes, and why they failed
     std::filesystem::path collegeFolder_;     // the neighborhood they are made in
@@ -945,6 +955,7 @@ private:
     std::optional<bool> pausedBeforePhoneBook_;  // and while the Personal Phonebook is open
     std::optional<bool> pausedBeforeFamilyTree_;  // and while the Family Tree is open
     std::optional<bool> pausedBeforeTypePicker_;  // and the object type picker
+    std::optional<bool> pausedBeforeDestination_;  // and the destination box
     std::optional<bool> pausedBeforeChangeAppearance_;  // and the appearance editor
     std::optional<std::int16_t> changeAppearanceSim_;   // the Sim the open appearance editor shows
     std::optional<bool> pausedBeforeMessage_;  // and the message box

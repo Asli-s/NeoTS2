@@ -191,8 +191,9 @@ struct ScriptClass {
 const ScriptClass kClasses[] = {
     {"nGameState", false, nullptr,
      {{"GetProperty", getProperty}, {"SetProperty", setProperty}, {"IsEPInstalled", isEpInstalled},
-      {"GetInstalledEps", getInstalledEps}},
-     {"GetLotTripInfo", "GetTransitionsEnabled", "GetSaveLotEnabled", "GetCurrentState"},
+      {"GetInstalledEps", getInstalledEps}, {"GetLotTripInfo", getLotTripInfo},
+      {"GetTransitionsEnabled", getTransitionsEnabled}, {"GetSaveLotEnabled", getSaveLotEnabled}},
+     {"GetCurrentState"},
      {}},
     {"nBusiness", false, nullptr,
      {{"LotHasBusiness", lotHasBusiness}},

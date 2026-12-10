@@ -398,6 +398,26 @@ void savedJointsPoseModelBones() {
     CHECK(!posedModelBone(model, "missing", saved));
 }
 
+// Generic Sims Call 0x40 sets each clock value that is in range: the day of the week moves the day
+// count on to the next day that falls on it, the day of the month is held to 30 and the days per
+// month become 30. -1 leaves a value.
+void setClockSetsValuesInRange() {
+    std::array<std::int16_t, 60> g{};
+    namespace gl = ts2::sim::global;
+    g[gl::kHour] = 9;
+    g[gl::kDayCount] = 10;  // a Thursday
+    g[gl::kDayOfMonth] = 4;
+    g[gl::kMonth] = 6;
+    g[gl::kYear] = 1997;
+    ts2::sim::setClock(g, 20, 15, 1, -1, -1, -1);
+    CHECK(g[gl::kHour] == 20 && g[gl::kMinute] == 15 && g[gl::kTimeOfDay] == 2);
+    CHECK(g[gl::kDayCount] == 15 && g[gl::kDayOfWeek] == 1);
+    CHECK(g[gl::kDayOfMonth] == 4 && g[gl::kMonth] == 6 && g[gl::kYear] == 1997 && g[gl::kDaysPerMonth] == 30);
+    ts2::sim::setClock(g, 24, 60, 7, 31, 13, 0);
+    CHECK(g[gl::kHour] == 20 && g[gl::kMinute] == 15 && g[gl::kDayCount] == 15);
+    CHECK(g[gl::kDayOfMonth] == 30 && g[gl::kMonth] == 6 && g[gl::kYear] == 1997);
+}
+
 void clockAdvancesAndReads() {
     std::array<std::int16_t, 60> g{};
     namespace gl = ts2::sim::global;
@@ -4026,6 +4046,7 @@ std::vector<Test> simulationTests() {
         {"multiplied advertisements follow the game", multipliedAdvertisementsFollowTheGame},
         {"pets advertise by personality", petsAdvertiseByPersonality},
         {"the Sim clock advances and reads", clockAdvancesAndReads},
+        {"Set Clock sets the values in range", setClockSetsValuesInRange},
         {"type signatures sum the call graph", typeSignaturesSumTheCallGraph},
         {"reset objects start over", resetObjectsStartOver},
         {"saved joints pose model bones", savedJointsPoseModelBones},

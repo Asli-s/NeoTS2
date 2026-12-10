@@ -68,11 +68,11 @@ std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile
 // The same for the surname, as the game's save writes one a script changed.
 std::vector<std::uint8_t> rewriteSurname(std::span<const std::uint8_t> characterFile, const std::string& surname, std::uint8_t language);
 
-// A character file with the object archives `deleted` taken out, then `archives` (0x4F6FD33D, by id)
-// put in over any of the same id, and its archive counter (0x0F9F0C21) set to `lastId` when given,
-// as the game keeps a Sim's inventory objects. A deleted archive takes its copies of the lot's
-// materials (0xAF74F8CD and 0xAF74F8E0 with the archive's id) with it. Throws std::runtime_error
-// when the file can't be read.
+// A character file (or the neighborhood's package) with the object archives `deleted` taken out,
+// then `archives` (0x4F6FD33D, by id) put in over any of the same id, and its archive counter
+// (0x0F9F0C21) set to `lastId` when given, as the game keeps inventory objects. A deleted archive
+// takes its copies of the lot's materials (0xAF74F8CD and 0xAF74F8E0 with the archive's id) with
+// it. Throws std::runtime_error when the file can't be read.
 struct ArchiveBytes {
     std::uint32_t id = 0;
     std::span<const std::uint8_t> bytes;

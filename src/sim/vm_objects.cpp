@@ -475,6 +475,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kPhoneInvite && world().asksPhoneBook()) {
         return phoneBookDialog(in, f);
     }
+    if (type == kDestinationPicker && world().asksDestination()) {
+        return destinationDialog(in, f);
+    }
     if (type == kObjectTypePicker && world().asksTypePicker()) {
         return typePickerDialog(in, f);
     }
@@ -523,6 +526,34 @@ std::optional<bool> Execution::babyNameDialog(Frame& f) {
         return true;
     }
     world().askNames(me().id, std::move(neighbors));
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// "Where would you like to go?" lists the community lots to visit (see World::DestinationRequest)
+// and waits for the pick. OK puts the neighborhood in temp 0 and the lot in temp 1 and is true.
+// Cancel is false. Bytes 13-14 number the line over the lists, in the string table the phone
+// book's texts come from.
+std::optional<bool> Execution::destinationDialog(const bhav::Instruction& in, Frame& f) {
+    constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
+    if (f.dialogOpen) {
+        const auto answer = world().takeDestinationAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (!*answer) {
+            return false;
+        }
+        thread_.temps[0] = static_cast<std::int16_t>((*answer)->neighborhood);
+        thread_.temps[1] = static_cast<std::int16_t>((*answer)->lot);
+        return true;
+    }
+    const auto& o = in.operands;
+    const std::uint32_t owner = f.codeOwner;
+    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
+    world().askDestination({me().id, globals_[kCurrentNeighborhoodGlobal], world().communityLotsToVisit(), textGroup,
+                            static_cast<std::uint16_t>(o[13] | o[14] << 8)});
     f.dialogOpen = true;
     return std::nullopt;
 }
@@ -839,7 +870,8 @@ void Execution::stampBirth(SimObject& created) const {
 
 // Create New Object Instance. Bytes 0-3 GUID, byte 4 where, byte 5 flags, byte 6 local, byte 9 slot,
 // byte 10 more flags. With flag 0x04 it is the Sim of the neighbor id in the stack object (GUID and
-// flags 0x40 and 0x80 unused). The new object becomes the stack object. Placements (byte 4):
+// flags 0x40 and 0x80 unused). Flag 0x40 takes the type from my Temporary Token, and flag 0x80 from
+// temps 0 and 1. The new object becomes the stack object. Placements (byte 4):
 // - 1 "on top of me" and 2 "in my hand": both into my slot 0.
 // - 4 and 0xA: into slot byte 9 of the stack object or the object in temp 0 (false without one).
 // - 3: in front of the stack object (see tileInFront). 9: next to me (see tileBeside, turn in local
@@ -856,9 +888,6 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
     if ((flags & kCreateFromNeighbor) && !world().neighbors()) {
         throw Stop{Outcome::Unsupported, "Create Object from a neighbor needs the neighborhood", ""};
     }
-    if (!(flags & kCreateFromNeighbor) && (flags & kCreateFromInventoryToken)) {
-        throw Stop{Outcome::Unsupported, "Create Object from an inventory token", ""};
-    }
     if ((flags & kCreatePassObjectIds) && (flags & kCreatePassTemp0)) {
         throw Stop{Outcome::Error, "more than one passing value specified", ""};
     }
@@ -871,11 +900,19 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
             return false;
         }
         guid = *neighborGuid;
+    } else if (flags & kCreateFromInventoryToken) {
+        // The type of my Temporary Token, or of its multi-tile master when it names a part.
+        guid = me().token.guid;
     } else if (flags & kCreateGuidFromTemps) {
         guid = static_cast<std::uint16_t>(thread_.temps[0]) |
                static_cast<std::uint32_t>(static_cast<std::uint16_t>(thread_.temps[1])) << 16;
     }
     const ObjectType* type = code_.objectType(guid);
+    if (type != nullptr && !(flags & kCreateFromNeighbor) && (flags & kCreateFromInventoryToken)) {
+        if (const ObjectType* master = code_.multiTileMaster(*type)) {
+            type = master;
+        }
+    }
     if (type == nullptr) {
         return false;
     }

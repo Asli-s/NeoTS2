@@ -329,16 +329,19 @@ bool Execution::singularTokens(Inventory& inventory, std::uint8_t op, std::uint3
         InventoryToken t;
         t.guid = object->definition.guid();
         t.flags = flagsValue;
-        // A Sim's own inventory keeps its archives in the Sim's character file. Operation 19 leaves
-        // out what the object's slots hold, and the tree removes the object itself. Where the other
-        // inventories' archives go is not known yet, so their tokens get an id with no archive.
-        if (kind == static_cast<int>(InventoryKind::Neighbor)) {
+        // A Sim's own inventory keeps its archives in the Sim's character file, and the global and lot
+        // inventories keep theirs in the neighborhood's package (owner 0). Operation 19 leaves out what
+        // the object's slots hold, and the tree removes the object itself. Where a family
+        // inventory's archives go is not known yet, so its tokens get an id with no archive.
+        const bool neighbor = kind == static_cast<int>(InventoryKind::Neighbor);
+        if (neighbor || kind == static_cast<int>(InventoryKind::Global) || kind == static_cast<int>(InventoryKind::Lot)) {
+            const std::int16_t owner = neighbor ? id : 0;
             World::PendingArchive archive;
             if (!addArchived(world(), code_, *object, op == 19, archive.objects)) {
                 return false;
             }
-            archive.id = world().nextArchiveId(id);
-            archive.owner = id;
+            archive.id = world().nextArchiveId(owner);
+            archive.owner = owner;
             t.value2 = archive.id;
             world().addPendingArchive(std::move(archive));
         } else {

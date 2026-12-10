@@ -77,6 +77,10 @@ public:
     // "new family start hour" tuning, and every object's "reset lot" tree runs, which sends the lot
     // load controller down its move-in path.
     void moveIn(std::uint32_t family, std::int32_t cost);
+    // Gives the lot the trip under way, if any (see World::LotTrip). Call it from beforeLoad. On a
+    // trip, global 0x2C "Lot Entry Method" becomes 1, which sends the arriving lot's scripts down
+    // their path that brings the travellers in. Without a trip it keeps its saved value.
+    void enterLot(const World::LotTrip& trip);
 
     // True when the game saves the lot and the neighborhood as soon as the lot is built, before its
     // first tick: after a move-in, and on the first load of a lot that holds an import signature
@@ -159,6 +163,10 @@ public:
     // It follows the family as it changes, so a Sim born or added during play is in it. The list
     // is kept and only changes when the household does.
     const std::vector<std::int16_t>& household() const;
+    // The Sims on the lot the player can select (see isSelectable), by id. The game's household
+    // thumbnails and Live mode button go by these, not by the lot's family, so a family visiting a
+    // community lot is played there. The list only changes when they do.
+    const std::vector<std::int16_t>& selectableSims() const;
     // An image resource of a Sim's character file, by instance, empty when missing.
     std::vector<std::uint8_t> simImage(std::int16_t sim, std::uint32_t instance);
     // A neighbor's character file (by neighbor id), on the lot or not: the one whose object
@@ -262,6 +270,7 @@ private:
     std::deque<ObjectError> objectErrors_;
     std::vector<std::int16_t> household_;
     mutable std::vector<std::int16_t> familyHousehold_;  // the family's Sims on the lot, as household() last found them
+    mutable std::vector<std::int16_t> selectable_;       // as selectableSims() last found them
     std::unique_ptr<const content::Lot> lot_;  // kept until the route world is built
     std::function<float(std::int32_t, float, float)> floorHeight_;
     std::function<bool(const std::string&)> postTrans_;

@@ -112,6 +112,9 @@ int getProperty(lua_State* L);
 int setProperty(lua_State* L);
 int isEpInstalled(lua_State* L);
 int getInstalledEps(lua_State* L);
+int getLotTripInfo(lua_State* L);
+int getTransitionsEnabled(lua_State* L);
+int getSaveLotEnabled(lua_State* L);
 int lotHasBusiness(lua_State* L);
 
 // Class instances and the ObjectManager searches (lua_object_manager.cpp).

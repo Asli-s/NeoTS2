@@ -63,7 +63,8 @@ LoadedSimulation loadSimulation(const std::filesystem::path& install, const std:
                                 std::optional<std::uint32_t> seed = std::nullopt,
                                 std::optional<std::int16_t> lastNeighborhood = std::nullopt,
                                 std::optional<MoveIn> moveIn = std::nullopt,
-                                std::vector<std::string> customStations = {});
+                                std::vector<std::string> customStations = {},
+                                std::optional<ts2::sim::World::LotTrip> trip = std::nullopt);
 
 // A lot's Sims driven by their own scripts: the lot's simulation, run in step with real time, and
 // each Sim's actor playing the animation its scripts started last (its idle loop until then).
@@ -104,6 +105,7 @@ public:
     // The household's Sims (object ids, in family order), and a Sim's portrait for its life stage
     // from its character file.
     const std::vector<std::int16_t>& household() const { return sim_->household(); }
+    const std::vector<std::int16_t>& selectableSims() const { return sim_->selectableSims(); }
     [[nodiscard]] std::optional<ts2::tga::Pixels> portrait(std::int16_t sim);
     // A Sim's neighbor id (0 when it has none), and where a neighbor's portrait for its life stage
     // is: its character file and the picture's instance there (nullopt when unknown or when the

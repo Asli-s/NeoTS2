@@ -23,6 +23,8 @@ constexpr std::size_t kSpeed = 0x10;
 constexpr std::size_t kPaused = 0x11;
 constexpr std::size_t kGameEdition = 0x14;  // the installed packs, one bit each (see setGameEdition)
 constexpr std::size_t kGameEditionHigh = 0x3A;  // the installed packs past the first 16
+constexpr std::size_t kDayCount = 0x1C;  // days played, its remainder by 7 the day of the week
+constexpr std::size_t kDaysPerMonth = 0x1D;
 constexpr std::size_t kFreeWill = 0x1E;  // 0 when the player turned Free Will off for the lot
 constexpr std::size_t kDayOfWeek = 0x22;  // 0 Monday
 constexpr std::size_t kCameraBusy = 0x34;
@@ -44,6 +46,12 @@ TimeOfDay timeOfDay(int hour);
 // Moves the clock in `globals` on one tick: seconds, minutes, hours, then the date and the day of
 // the week. The Time Of Day global follows the hour, as the game sets it on every clock step.
 void advanceClock(std::span<std::int16_t> globals);
+
+// Sets the clock as Generic Sims Call 0x40 does, from temps 0-5: the hour (0-23), minute (0-59),
+// day of the week (0-6, the day count moving on to the next day that falls on it), day of the
+// month (from 1, held to 30), month (1-12) and year (from 1). A value out of range leaves its
+// global as it was. The days per month become 30, and the Time Of Day follows a new hour.
+void setClock(std::span<std::int16_t> globals, int hour, int minute, int dayOfWeek, int dayOfMonth, int month, int year);
 
 // Sets the Time Of Day global from the Hour global (as the game does when a lot loads).
 void updateTimeOfDay(std::span<std::int16_t> globals);

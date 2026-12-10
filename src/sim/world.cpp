@@ -111,6 +111,32 @@ SimObject& World::restore(std::int16_t id, std::uint32_t group, objd::ObjectDefi
     return ref;
 }
 
+bool World::requestTravel(std::int32_t lot, std::int32_t neighborhood, std::int16_t current, std::int32_t funds) {
+    constexpr std::uint32_t kFlags = 0x3100, kSavedFlags = 0x7900;
+    const bool save = saveLotEnabled();
+    if (!lotTrip_.onTrip) {
+        if (!save) {
+            return false;
+        }
+        lotTrip_ = {true, false, current, lotNumber_.value_or(0)};
+    } else {
+        if (hood_) {
+            for (const auto& [family, home] : hood_->familyLots) {
+                if (home == lotTrip_.homeLot && lotTrip_.homeLot != 0) {
+                    setFamilyFunds(family, funds);
+                    setFamilyLastSavedFunds(family, funds);
+                    break;
+                }
+            }
+        }
+        if (lot == lotTrip_.homeLot) {
+            tripEnded_ = true;
+        }
+    }
+    travel_ = TravelRequest{lot, neighborhood, save ? kSavedFlags : kFlags};
+    return true;
+}
+
 void World::linkBefore(std::int16_t id, std::int16_t before) {
     const auto at = static_cast<std::size_t>(id);
     const std::int16_t prev = listPrev_[static_cast<std::size_t>(before)];
@@ -203,8 +229,9 @@ void World::removeOne(SimObject& object) {
         // Its namings are cancelled and no names change.
         std::erase_if(nameRequests_, [&](const NameRequest& r) { return r.asker == object.id; });
         showNextNames();
-        // So are its phone book, object type picker, appearance editor and message box.
+        // So are its phone book, destination box, object type picker, appearance editor and message box.
         phoneBooks_.forget(object.id);
+        destinations_.forget(object.id);
         typePickers_.forget(object.id);
         changeAppearances_.forget(object.id);
         messages_.forget(object.id);
@@ -217,6 +244,7 @@ void World::removeOne(SimObject& object) {
             object.keptUntilUnload = true;
             object.keptForArchive = true;
             ++keptCount_;
+            newlyKept_.push_back(object.id);
         } else {
             ++removedCount_;
         }
@@ -250,6 +278,7 @@ void World::restoreKept(SimObject& object) {
         object.removed = false;
         object.keptUntilUnload = false;
         object.keptForArchive = false;
+        object.onDeleteRan = false;
         --keptCount_;
         objectsChanged();
         footprintChanges_.insert(object.id);

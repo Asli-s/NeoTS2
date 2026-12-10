@@ -481,7 +481,7 @@ void printArchiveDetail(const ts2::archive::Record& record) {
 }
 
 // Reads the neighborhood record (NGBH) and summarizes its inventories, then lists one lot's singular
-// tokens when `lot` is given.
+// tokens when `lot` is given, or the global ones for lot -1.
 int showNeighborhoodRecord(ts2::dbpf::Package& package, std::optional<std::int32_t> lot = std::nullopt) {
     for (const auto& e : package.entries()) {
         if (e.key.type != ts2::types::kNeighborhoodRecord) {
@@ -498,6 +498,17 @@ int showNeighborhoodRecord(ts2::dbpf::Package& package, std::optional<std::int32
         std::printf("lots: %zu (%zu tokens), families: %zu (%zu tokens), neighbors: %zu (%zu tokens)\n",
                     hood.lots.size(), lotTokens, hood.families.size(), familyTokens, hood.neighbors.size(),
                     neighborTokens);
+        if (lot && *lot == -1) {
+            for (std::size_t i = 0; i < hood.global.singular.size(); ++i) {
+                const auto& t = hood.global.singular[i];
+                std::printf("global token %zu: guid 0x%08X flags 0x%X value1 %u value2 %u value3 %u, properties", i, t.guid, t.flags,
+                            t.value1, t.value2, t.value3);
+                for (const auto p : t.properties) {
+                    std::printf(" %d", static_cast<int>(p));
+                }
+                std::printf("\n");
+            }
+        }
         if (const auto it = lot ? hood.lots.find(*lot) : hood.lots.end(); it != hood.lots.end()) {
             for (std::size_t i = 0; i < it->second.singular.size(); ++i) {
                 const auto& t = it->second.singular[i];

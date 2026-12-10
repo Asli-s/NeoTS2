@@ -3206,7 +3206,7 @@ void LotUi::showLife(LotLife& life) {
         showNeighborhoodType(globals[kNeighborhoodTypeGlobal]);
     }
     constexpr std::size_t kUiIconFlags = 0x34, kRoommateFlags = 0x54;
-    for (const std::int16_t member : life.household()) {
+    for (const std::int16_t member : life.selectableSims()) {
         skewer_.setMood(member, life.mood(member));
         const auto data = life.personData(member);
         const auto memberPersonData = [&](std::size_t index) {
@@ -3394,7 +3394,7 @@ void LotUi::showNames(LotLife& life, std::int16_t sim) {
         return kTitle < data.size() ? data[kTitle] : std::int16_t{0};
     };
     namesScratch_.assign({static_cast<std::int32_t>(life.namesVersion()), sim, title(sim)});
-    for (const std::int16_t member : life.household()) {
+    for (const std::int16_t member : life.selectableSims()) {
         namesScratch_.push_back(member);
         namesScratch_.push_back(title(member));
     }
@@ -3402,7 +3402,7 @@ void LotUi::showNames(LotLife& life, std::int16_t sim) {
         return;
     }
     namesShown_.swap(namesScratch_);
-    for (const std::int16_t member : life.household()) {
+    for (const std::int16_t member : life.selectableSims()) {
         skewer_.setName(member, fullName(life, member));
     }
     if (live_ >= 0) {

@@ -243,7 +243,7 @@ constexpr std::uint16_t kUiEffectOpcode = 0x0022;
 // Dialog types (byte 5).
 constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModifyNotification = 0x0A,
                        kAppendNotification = 0x1C, kTutorialTasks = 0x12, kTutorialNext = 0x16, kTutorialNextModal = 0x19,
-                       kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kObjectTypePicker = 0x34, kChangeAppearance = 0x15,
+                       kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kObjectTypePicker = 0x34, kChangeAppearance = 0x15,
                        kMessage = 0x00, kYesNo = 0x01, kYesNoCancel = 0x02, kMessageNoTimeout = 0x04;
 constexpr std::uint8_t kCloseBox = 0x80;  // byte 7: a close box in place of OK (not shown yet)
 // Pickers, which list the stack object's object arrays.
@@ -292,7 +292,7 @@ constexpr std::uint8_t kArraySortAscending = 13;
 // way. 0x25 (the lot load curtain, ready to rise) only sends the interface a message, whose effect
 // is not known yet.
 constexpr std::uint8_t kNoOpGenericCalls[] = {
-    0x01, 0x02, 0x03, 0x12, 0x18, 0x1C, 0x1E, 0x1F, 0x25, 0x28, 0x29, 0x2A, 0x2C, 0x33, 0x48,
+    0x01, 0x02, 0x03, 0x12, 0x18, 0x1C, 0x1E, 0x1F, 0x25, 0x29, 0x2A, 0x2C, 0x33, 0x48,
 };
 // Generic call 0x1D waits for the character of the neighbor in temp 0 to load (see loadCharacter).
 constexpr std::uint8_t kLoadCharacterGenericCall = 0x1D;
@@ -303,6 +303,8 @@ constexpr std::uint8_t kUpdateFootprintGenericCall = 0x21;
 // Generic call 0x41 starts the global "Init - Object" tree. The game sets the object's default
 // data itself and returns true, skipping the tree's own (older) steps (see initObjectDefaults).
 constexpr std::uint8_t kInitObjectGenericCall = 0x41;
+// Generic call 0x40 sets the clock from temps 0-5 (see setClock). True.
+constexpr std::uint8_t kSetClockGenericCall = 0x40;
 constexpr std::uint8_t kOkToIdleHereGenericCall = 0x2B;
 constexpr std::uint8_t kWallInFrontGenericCall = 0x34;
 // Generic call 0x2E gives the Sim a hair override (baldness, bad hair) worn in place of its own in
@@ -331,6 +333,16 @@ constexpr std::uint8_t kAbortInteractionsGenericCall = 0x0D;
 // Generic call 0x1B "Count Community Lots": temp 0 becomes the number of the neighborhood's lots
 // whose description says type 1, a community lot. Always true.
 constexpr std::uint8_t kCountCommunityLotsGenericCall = 0x1B;
+// Generic calls 0x1A and 0x50 "go to lot": while lot changes are allowed, ask to go to the lot in
+// temp 1 of the neighborhood in temp 0 (0 for the current one) and set temp 2 to 1, else temp 2 is
+// -1 (see World::requestTravel). The two are the same. Always true.
+constexpr std::uint8_t kGoToLotGenericCall = 0x1A;
+constexpr std::uint8_t kGoToLotAlsoGenericCall = 0x50;
+// Generic call 0x14 "go home": the same for the home lot of the family in temp 0 (1 to 31999).
+constexpr std::uint8_t kGoHomeGenericCall = 0x14;
+// Generic call 0x28 moves the counts behind "lot changes allowed" and "lot may be saved" up by 1
+// when temp 0 is not 0, else down by 1. Always true.
+constexpr std::uint8_t kEnableTransitionsGenericCall = 0x28;
 // Generic call 0x00 "Exit Lot" leaves the lot for the neighborhood whose id is in temp 0, in the
 // shipped scripts the lot's own (see World::requestExitLot). Always true.
 constexpr std::uint8_t kExitLotGenericCall = 0x00;
@@ -773,6 +785,8 @@ public:
     // A neighbor's surname: the one it took while playing, else its character's (catalog string 2).
     std::string neighborSurname(std::int16_t neighbor);
     bool copyLastName();
+    bool goToLot(std::int32_t lot, std::int32_t neighborhood);
+    bool goHome();
     std::optional<Genome> parentGenes(std::int16_t neighbor);
     static std::int16_t newCharacterAge(int flag);
     bool relationship(const bhav::Instruction& in, Frame& f);
@@ -795,6 +809,7 @@ public:
     bool soundEvent(const bhav::Instruction& in, Frame& f);
     std::optional<bool> dialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> babyNameDialog(Frame& f);
+    std::optional<bool> destinationDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> phoneBookDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> typePickerDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> changeAppearanceDialog(Frame& f);

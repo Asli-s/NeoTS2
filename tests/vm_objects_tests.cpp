@@ -3458,6 +3458,38 @@ void phoneInviteWaitsForThePick() {
     CHECK(w.world.phoneBookAsked() != nullptr && w.world.phoneBookAsked()->asker == w.controller->id);
 }
 
+// "Where would you like to go?" (type 0x1E) asks once someone shows it, for the current
+// neighborhood (global 0x28). OK puts the neighborhood in temp 0 and the lot in temp 1 and is
+// true, Cancel is false and leaves the temps. Without anyone showing it the dialog is true.
+void destinationWaitsForThePick() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x1E, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    vm.globals[0x28] = 2;
+    auto start = [&] {
+        w.controller->thread = {};
+        w.controller->thread.temps[0] = 7;
+        w.controller->thread.temps[1] = 8;
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);  // nobody shows it
+    CHECK(w.controller->thread.temps[0] == 7 && w.controller->thread.temps[1] == 8);
+    w.world.setAsksDestination(true);
+    CHECK(start() == Outcome::Sleeping);
+    const auto* asked = w.world.destinationAsked();
+    CHECK(asked != nullptr && asked->asker == w.controller->id && asked->neighborhood == 2);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);
+    w.world.answerDestination(ts2::sim::World::Destination{2, 31});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(w.controller->thread.temps[0] == 2 && w.controller->thread.temps[1] == 31);
+    CHECK(start() == Outcome::Sleeping);
+    w.world.answerDestination(std::nullopt);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);  // Cancel
+    CHECK(w.controller->thread.temps[0] == 7 && w.controller->thread.temps[1] == 8);
+}
+
 // The object type picker (type 0x34, "Call Sim Options") lists the GUIDs array 0 holds in halves,
 // title from byte 6 and caption from bytes 13-14. OK leaves only the picked GUID's halves in the
 // array, Cancel is false and leaves the array. Without anyone showing it the dialog is true.
@@ -4313,6 +4345,7 @@ std::vector<Test> vmObjectTests() {
         {"dialogs answer as the game does headless", dialogsAnswerAsTheGameDoesHeadless},
         {"set baby name waits for the names", setBabyNameWaitsForTheNames},
         {"phone invite waits for the pick", phoneInviteWaitsForThePick},
+        {"destination box waits for the pick", destinationWaitsForThePick},
         {"object type picker waits for the pick", typePickerWaitsForThePick},
         {"change appearance waits for the answer", changeAppearanceWaitsForTheAnswer},
         {"message box waits for a button", messageBoxWaitsForAButton},

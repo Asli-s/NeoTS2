@@ -149,6 +149,31 @@ int isEpInstalled(lua_State* L) {
     return 1;
 }
 
+// nGameState.GetLotTripInfo(): whether a trip is on (either of the record's two flags), the trip's
+// home neighborhood and its home lot (see World::LotTrip). Outside a lot, no trip.
+int getLotTripInfo(lua_State* L) {
+    const World* world = call(L).world;
+    const World::LotTrip trip = world != nullptr ? world->lotTrip() : World::LotTrip{};
+    lua_pushboolean(L, trip.onTrip || trip.second);
+    lua_pushnumber(L, trip.homeNeighborhood);
+    lua_pushnumber(L, trip.homeLot);
+    return 3;
+}
+
+// nGameState.GetTransitionsEnabled() and GetSaveLotEnabled() (see World::transitionsEnabled and
+// World::saveLotEnabled). False outside a lot.
+int getTransitionsEnabled(lua_State* L) {
+    const World* world = call(L).world;
+    lua_pushboolean(L, world != nullptr && world->transitionsEnabled());
+    return 1;
+}
+
+int getSaveLotEnabled(lua_State* L) {
+    const World* world = call(L).world;
+    lua_pushboolean(L, world != nullptr && world->saveLotEnabled());
+    return 1;
+}
+
 int getInstalledEps(lua_State* L) {
     std::uint32_t mask = 0;
     installedPacksOrStop(L, mask);

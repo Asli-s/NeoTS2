@@ -306,9 +306,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         }
         findCharacterFiles();
         world_.setHasCharacterFile([this](std::int16_t neighbor) { return characterFile(neighbor).has_value(); });
-        world_.setArchiveCounterReader([this](std::int16_t owner) -> std::optional<std::uint32_t> {
+        world_.setArchiveCounterReader([this, hood](std::int16_t owner) -> std::optional<std::uint32_t> {
             try {
-                if (const auto file = characterFile(owner)) {
+                if (const auto file = owner > 0 ? characterFile(owner) : std::optional(hood)) {
                     dbpf::Package character(*file);
                     for (const auto& e : character.entries()) {
                         if (e.key.type == archive::kCounterType && e.key.instance == 0) {
@@ -320,12 +320,11 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                     }
                 }
             } catch (const std::exception& ex) {
-                diag::warnOnce(std::string("simulation: a character file's archive counter can't be read: ") + ex.what());
+                diag::warnOnce(std::string("simulation: an archive counter can't be read: ") + ex.what());
             }
             return std::nullopt;
         });
-        world_.setArchiveReader([this, hood, package = std::shared_ptr<dbpf::Package>{}](std::uint32_t id, std::int16_t owner) mutable
-                                -> std::optional<std::vector<std::uint8_t>> {
+        world_.setArchiveReader([this, hood](std::uint32_t id, std::int16_t owner) -> std::optional<std::vector<std::uint8_t>> {
             const auto find = [id](dbpf::Package& in) -> std::optional<std::vector<std::uint8_t>> {
                 for (const auto& e : in.entries()) {
                     if (e.key.type == archive::kType && e.key.instance == id) {
@@ -340,10 +339,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                         return bytes;
                     }
                 }
-                if (!package) {
-                    package = std::make_shared<dbpf::Package>(hood);
-                }
-                return find(*package);
+                // Opened each time, as a save rewrites the neighborhood's package.
+                dbpf::Package neighborhood(hood);
+                return find(neighborhood);
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("simulation: object archives can't be read: ") + ex.what());
             }
@@ -1478,6 +1476,21 @@ const std::vector<std::int16_t>& LotSimulation::household() const {
     return familyHousehold_;
 }
 
+const std::vector<std::int16_t>& LotSimulation::selectableSims() const {
+    thread_local std::vector<std::int16_t> now;
+    now.clear();
+    for (const SimObject* o = world_.nextAfter(INT16_MIN, [](const SimObject& s) { return s.isPerson(); }); o != nullptr;
+         o = world_.nextAfter(o->id, [](const SimObject& s) { return s.isPerson(); })) {
+        if (isSelectable(*o)) {
+            now.push_back(o->id);
+        }
+    }
+    if (now != selectable_) {
+        selectable_ = now;
+    }
+    return selectable_;
+}
+
 std::vector<std::uint8_t> LotSimulation::simImage(std::int16_t sim, std::uint32_t instance) {
     const SimObject* object = world_.find(sim);
     const auto* image = object ? index_.find({types::kImage, object->group, instance}) : nullptr;
@@ -1630,6 +1643,14 @@ void LotSimulation::runTreeOnEveryObject(const std::string& name, std::array<std
         }
     }
     purgeRemoved();
+}
+
+void LotSimulation::enterLot(const World::LotTrip& trip) {
+    constexpr std::size_t kLotEntryMethodGlobal = 0x2C;
+    world_.setLotTrip(trip);
+    if (trip.onTrip && kLotEntryMethodGlobal < vm_.globals.size()) {
+        vm_.globals[kLotEntryMethodGlobal] = 1;
+    }
 }
 
 void LotSimulation::moveIn(std::uint32_t family, std::int32_t cost) {
@@ -1883,30 +1904,49 @@ void LotSimulation::stepObject(std::int16_t id) {
 
 // Frees removed objects. What the lot saved for each of them is dropped first: a new object can be
 // given the id and is made fresh.
+// The game's delete first runs the object's On Delete (OBJf 0x31), on every part of a multi-tile
+// object. A car asks for a trip's lot change from it once it has driven away. The order the parts
+// run in is not known yet.
 // As the game deletes a removed object for good, the object runs Placement (OBJf 9) and Pickup
 // (OBJf 10) once more, as when it was taken from its spot. Then the delete resets it: object data
 // 0x19 and 0x3E become 0, and it runs its Cleanup (OBJf 3), or Placement and Pickup again when it
 // has none. Objects the lot keeps until it unloads and multi-tile parts run none of these. When the
 // game's reset passes over an object it is deleting is not known yet.
 void LotSimulation::purgeRemoved() {
-    constexpr std::uint16_t kCleanup = 3, kPlacement = 9, kPickup = 10;  // OBJf entries
+    constexpr std::uint16_t kCleanup = 3, kPlacement = 9, kPickup = 10, kOnDelete = 0x31;  // OBJf entries
     const auto run = [&](std::int16_t id, std::uint16_t entry) {
         SimObject* o = world_.findIncludingRemoved(id);
-        const ObjectType* type = o != nullptr && o->removed && !o->keptUntilUnload && o->definition.field(objd::field::kMultiTileMasterId) == 0
-                                     ? code_.objectType(o->definition.guid())
-                                     : nullptr;
+        const bool part = o != nullptr && o->definition.field(objd::field::kMultiTileMasterId) != 0;
+        // An object kept for its archive runs only On Delete, once.
+        const bool runs = o != nullptr && o->removed &&
+                          (entry == kOnDelete ? !o->onDeleteRan && (!o->keptUntilUnload || o->keptForArchive) : !o->keptUntilUnload && !part);
+        const ObjectType* type = runs ? code_.objectType(o->definition.guid()) : nullptr;
+        if (runs && entry == kOnDelete) {
+            o->onDeleteRan = true;
+        }
         const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
         if (functions == nullptr || entry >= functions->size() || (*functions)[entry].action == 0 || !vm_.hasTree(type->group, (*functions)[entry].action)) {
             return false;
         }
         // The object is still there while its delete runs these, so its trees can name it.
+        const bool kept = o->keptUntilUnload;
         o->removed = false;
+        o->keptUntilUnload = false;
         world_.removedFlagChanged();
-        note(vm_.runOnce(*o, type->group, (*functions)[entry].action), id);
+        // On Delete runs on the object's own stack and reads its temps, where a car keeps the lot it goes to.
+        const std::uint16_t tree = (*functions)[entry].action;
+        note(entry == kOnDelete ? vm_.runEvent(*o, type->group, tree, 0, {}, false) : vm_.runOnce(*o, type->group, tree), id);
         o->removed = true;
+        o->keptUntilUnload = kept;
         world_.removedFlagChanged();
         return true;
     };
+    for (const std::int16_t id : world_.takeNewlyKept()) {
+        run(id, kOnDelete);
+    }
+    for (const std::int16_t id : world_.removedIds()) {
+        run(id, kOnDelete);
+    }
     for (const std::int16_t id : world_.removedIds()) {
         run(id, kPlacement);
         run(id, kPickup);

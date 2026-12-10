@@ -161,10 +161,14 @@ std::optional<std::filesystem::path> saveCompare;
 std::optional<std::int16_t> lastHood;
 // --move-in <family> <cost>: that family moves into the lot from the family bin as it loads, paying cost.
 std::optional<std::pair<std::uint32_t, std::int32_t>> moveIn;
+// --trip <home neighborhood> <home lot>: the lot opens as the arriving end of a trip from that home.
+std::optional<std::pair<std::int32_t, std::int32_t>> trip;
 std::optional<std::filesystem::path> saveTo;
 std::optional<std::filesystem::path> saveFolder;
 // The first names a birth gives, as the naming dialog would.
 std::optional<std::pair<std::string, std::string>> babyNames;
+// --destination <lot>: the lot picked in "Where would you like to go?", with the lots listed printed.
+std::optional<std::int32_t> destination;
 
 using ts2::content::ResourceIndex;
 using ts2::sim::Outcome;
@@ -1733,6 +1737,9 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
     ts2::scene::Assets assets(install);
     ts2::scene::OutfitProperties outfits(assets);
     ts2::sim::LotSimulation sim(install, lotPath, traceLoad, seed, lastHood, [&outfits, &customStations](ts2::sim::LotSimulation& s) {
+        if (trip) {
+            s.enterLot({true, false, trip->first, trip->second});
+        }
         if (moveIn) {
             s.moveIn(moveIn->first, moveIn->second);
         }
@@ -1950,7 +1957,19 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         }
         const std::size_t resetsBefore = sim.resets();
         world.setAsksMessages(showMessages);
+        world.setAsksDestination(destination.has_value());
         sim.tick();
+        if (const auto* asked = world.destinationAsked()) {
+            std::printf("tick %zu: destination box for %d in neighborhood %d, lots:", tick, asked->asker, asked->neighborhood);
+            for (const std::int32_t lot : asked->lots) {
+                std::printf(" %d", lot);
+            }
+            std::printf("\n");
+            world.answerDestination(ts2::sim::World::Destination{asked->neighborhood, *destination});
+        }
+        if (const auto travel = world.takeTravel()) {
+            std::printf("tick %zu: travel to lot %d of neighborhood %d, flags 0x%X\n", tick, travel->lot, travel->neighborhood, travel->flags);
+        }
         if (const auto* asked = world.messageAsked()) {
             std::printf("tick %zu: message box for %d (picture: neighbor %d, type 0x%08X): [%s] %s", tick, asked->asker, asked->pictureNeighbor,
                         asked->pictureType, asked->title.c_str(), asked->message.c_str());
@@ -6141,6 +6160,11 @@ int main(int argc, char** argv) {
                     saveTo = std::filesystem::path(argv[++i]);
                 } else if (std::string_view(argv[i]) == "--save-folder" && i + 1 < argc) {
                     saveFolder = std::filesystem::path(argv[++i]);
+                } else if (std::string_view(argv[i]) == "--trip" && i + 2 < argc) {
+                    trip = std::pair{std::stoi(argv[i + 1]), std::stoi(argv[i + 2])};
+                    i += 2;
+                } else if (std::string_view(argv[i]) == "--destination" && i + 1 < argc) {
+                    destination = std::stoi(argv[++i]);
                 } else if (std::string_view(argv[i]) == "--baby-names" && i + 2 < argc) {
                     babyNames = std::pair{std::string(argv[i + 1]), std::string(argv[i + 2])};
                     i += 2;

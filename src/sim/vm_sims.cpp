@@ -53,6 +53,11 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         initObjectDefaults(me());
         return true;
     }
+    if (call == kSetClockGenericCall) {
+        const auto& t = thread_.temps;
+        setClock(globals_, t[0], t[1], t[2], t[3], t[4], t[5]);
+        return true;
+    }
     if (call == kUpdateFootprintGenericCall) {
         if (world().find(stackObject()) == nullptr) {
             throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
@@ -155,6 +160,16 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     }
     if (call == kExitLotGenericCall) {
         world().requestExitLot(static_cast<std::uint16_t>(thread_.temps[0]));
+        return true;
+    }
+    if (call == kGoToLotGenericCall || call == kGoToLotAlsoGenericCall) {
+        return goToLot(thread_.temps[1], thread_.temps[0]);
+    }
+    if (call == kGoHomeGenericCall) {
+        return goHome();
+    }
+    if (call == kEnableTransitionsGenericCall) {
+        world().enableTransitions(thread_.temps[0] != 0);
         return true;
     }
     if (call == kCopyLastNameGenericCall) {
@@ -985,6 +1000,44 @@ std::optional<std::int16_t> Execution::makeChild(std::int16_t parent1, std::int1
         world().setNeighborSurname(*id, surname);
     }
     return id;
+}
+
+// Asks to go to `lot` of `neighborhood` (0 for the current one) for Generic Sims Calls 0x1A, 0x50
+// and 0x14: temp 2 is 1 when the ask went out, else -1.
+bool Execution::goToLot(std::int32_t lot, std::int32_t neighborhood) {
+    constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
+    thread_.temps[2] = -1;
+    if (!world().transitionsEnabled()) {
+        return true;
+    }
+    const std::int16_t current = globals_[kCurrentNeighborhoodGlobal];
+    const std::int32_t funds = globals_[global::kBudgetHigh] * 10000 + globals_[global::kBudgetLow];
+    if (world().requestTravel(lot, neighborhood != 0 ? neighborhood : current, current, funds)) {
+        thread_.temps[2] = 1;
+    }
+    return true;
+}
+
+// Generic Sims Call 0x14 sends the family in temp 0 home. A family with a vacation lot that isn't the
+// current lot goes there instead when its neighborhood allows. That neighborhood rule is not known
+// yet, so such a family stays.
+bool Execution::goHome() {
+    constexpr std::int16_t kLastFamily = 31999;
+    const std::int16_t family = thread_.temps[0];
+    if (!world().transitionsEnabled()) {
+        thread_.temps[2] = -1;
+        return true;
+    }
+    const auto lots = family >= 1 && family <= kLastFamily ? world().familyLotIds(static_cast<std::uint32_t>(family)) : std::nullopt;
+    if (!lots) {
+        throw Stop{Outcome::Error, "family not found", std::to_string(family)};
+    }
+    if (lots->vacation != 0 && lots->vacation != world().lotNumber().value_or(0)) {
+        diag::warnOnce("Generic Sims Call 0x14 for a family with a vacation lot isn't done yet");
+        thread_.temps[2] = -1;
+        return true;
+    }
+    return goToLot(lots->home, 0);
 }
 
 // Generic Sims Call 0x2D. A missing stack object or object in temp 0 is an error, and the call is
