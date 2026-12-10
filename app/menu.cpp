@@ -3305,13 +3305,11 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
             ts2::scene::SceneBuilder builder(*assets.get());
             builder.setPoolStylePonds(poolStylePonds);
             builder.setSmoothLotSkirts(smoothLotSkirts);
-            if (footprint && hoodScene->terrain) {
-                float sea[3] = {0, 0, hoodScene->terrain->waterLevel};
-                footprint->place.rigidInverse().apply(sea, true);
-                builder.setLotSea(sea[2]);
-            }
             auto lot = ts2::content::loadLot(file);
             worldBounds = lot.worldBounds;
+            if (footprint && hoodScene->terrain) {
+                builder.setLotSea(ts2::scene::lotSea(*hoodScene->terrain, *footprint, worldBounds ? &*worldBounds : nullptr));
+            }
             if (smoothLotSkirts) {
                 groundLook = ts2::scene::lotGroundLook(lot);
             }
@@ -3376,7 +3374,7 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
             built.lot = app::lotInNeighborhood(*hoodScene, std::move(built.lot), std::move(skirt), *footprint, area, &built.decorations,
                                                &built.surroundings, &built.firstImage);
             if (built.lot.terrain) {
-                ts2::scene::bakeSeaDepth(*built.lot.terrain, *footprint, lotHeights.get(), groundLevel, smoothLotSkirts);
+                ts2::scene::markSeaCover(*built.lot.terrain, *footprint, worldBounds ? &*worldBounds : nullptr);
             }
             ts2::scene::lightLotSkirt(built.lot, built.lightState);
             app::placeCamera(built.camera, *footprint);

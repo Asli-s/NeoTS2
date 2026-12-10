@@ -107,7 +107,9 @@ private:
     bool skinReady(std::uint32_t buffers) const override;
     // The texture and sampler a plan's reference stands for.
     SDL_GPUTexture* textureFor(const TextureRef& ref) const;
-    SDL_GPUSampler* samplerFor(SamplerKind kind) const { return kind == SamplerKind::Clamped ? clampedSampler_ : sampler_; }
+    SDL_GPUSampler* samplerFor(SamplerKind kind) const {
+        return kind == SamplerKind::Clamped ? clampedSampler_ : kind == SamplerKind::Point ? shadowPoint_ : kind == SamplerKind::Smooth ? shadowSampler_ : sampler_;
+    }
 
     // One vertex, one index and one skin buffer: the uploaded scene's meshes, then each batch of
     // meshes added later (see addMeshes).
@@ -140,8 +142,8 @@ private:
         // Opaque and alpha-tested surfaces write depth, blended ones don't, except a Sim's blended hair
         // and the Build mode previews. Opaque over depth is only made with one sample, depth clamped
         // and without the game's alpha blending.
-        SDL_GPUGraphicsPipeline* scene[2][12] = {};
-        SDL_GPUGraphicsPipeline* skinnedScene[2][12] = {};  // the same for skinned primitives
+        SDL_GPUGraphicsPipeline* scene[2][13] = {};
+        SDL_GPUGraphicsPipeline* skinnedScene[2][13] = {};  // the same for skinned primitives
         std::array<SDL_GPUGraphicsPipeline*, 8> particles{};  // by effects::ParticleBlock::Draw
         SDL_GPUGraphicsPipeline* sprite = nullptr;
         SDL_GPUGraphicsPipeline* terrain = nullptr;
@@ -322,8 +324,8 @@ private:
     SDL_GPUSampler* sampler_ = nullptr;
     SDL_GPUSampler* clampedSampler_ = nullptr;  // sampler_, clamped at the edges
     // The scene's pipelines clipping depth instead of clamping it, for the pools' reflection.
-    SDL_GPUGraphicsPipeline* clippedPipelines_[2][12] = {};
-    SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][12] = {};
+    SDL_GPUGraphicsPipeline* clippedPipelines_[2][13] = {};
+    SDL_GPUGraphicsPipeline* clippedSkinnedPipelines_[2][13] = {};
     SDL_GPUBuffer* jointBuffer_ = nullptr;  // jointData_ on the GPU
     SDL_GPUBuffer* noMorphs_ = nullptr;  // bound in place of a mesh set's morph deltas when it has none
     std::size_t jointCapacity_ = 0;  // floats the buffer holds
@@ -511,10 +513,10 @@ private:
         std::array<float, 4> underwater{};
         float seaLevel = 0;  // see PaintedTerrain::waterLevel
         float seaLight = 1;  // see PaintedTerrain::seaLight
-        // PaintedTerrain::seaDepthMap, its points along x and y (0 for none) and its area.
-        SDL_GPUBuffer* seaDepth = nullptr;
-        std::array<float, 2> seaDepthSize{};
-        std::array<float, 4> seaDepthArea{};
+        // PaintedTerrain::seaCover, its tiles along x and y and their size.
+        SDL_GPUBuffer* seaCover = nullptr;
+        std::array<float, 2> seaCoverSize{};
+        float seaTile = 0;
         std::array<std::array<float, 4>, kUnderwaterRows> underwaterRows{};
         // Its water: the sheet, the sky cube map and the ripple map.
         SDL_GPUBuffer* waterVertices = nullptr;

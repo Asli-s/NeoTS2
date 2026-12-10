@@ -240,7 +240,7 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
     for (int clip = 0; clip < (samples > 1 || gameAlpha ? 1 : 2); ++clip)
     for (int skinned = 0; skinned < 2; ++skinned)
     for (int twoSided = 0; twoSided < 2; ++twoSided) {
-        for (int blend = 0; blend <= kNoDepthTest; ++blend) {
+        for (int blend = 0; blend <= kCelOutline; ++blend) {
             const bool lines = blend == kWireframe || blend == kWireframeBehind;
             if (blend == kOpaqueOverDepth && !(clip == 0 && samples <= 1 && !gameAlpha)) {
                 continue;
@@ -254,7 +254,7 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
             if (blend == kDepthOnly) {
                 color.blend_state.enable_color_write_mask = true;
                 color.blend_state.color_write_mask = 0;
-            } else if (blend && blend != kOpaqueOverDepth && !lines) {
+            } else if (blend && blend != kOpaqueOverDepth && blend != kCelOutline && !lines) {
                 color.blend_state.enable_blend = true;
                 const bool adds = blend == 2 || blend == 3;
                 color.blend_state.src_color_blendfactor = blend == 3 ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_SRC_ALPHA;
@@ -277,11 +277,11 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
 
             SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(skinned ? skinnedVertex : vertex, fragment, buffers, skinned ? 3 : 2, attributes, skinned ? 11 : 7, &color, sampleCount(samples));
             info.rasterizer_state.fill_mode = lines ? SDL_GPU_FILLMODE_LINE : SDL_GPU_FILLMODE_FILL;
-            info.rasterizer_state.cull_mode = twoSided || lines ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK;
+            info.rasterizer_state.cull_mode = blend == kCelOutline ? SDL_GPU_CULLMODE_FRONT : twoSided || lines ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK;
             info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
             info.rasterizer_state.enable_depth_clip = clip != 0;
             info.depth_stencil_state.enable_depth_test = blend != kNoDepthTest;
-            info.depth_stencil_state.enable_depth_write = blend == 0 || blend == 4 || blend == kDepthOnly || blend == kOverSurface;
+            info.depth_stencil_state.enable_depth_write = blend == 0 || blend == 4 || blend == kDepthOnly || blend == kOverSurface || blend == kCelOutline;
             // Depth runs from 1 at the near plane to 0 at the far one, so a larger depth is nearer.
             if (blend == kOverSurface || blend == kWireframe) {
                 info.rasterizer_state.enable_depth_bias = true;

@@ -13,6 +13,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ts2::scene {
@@ -51,6 +52,22 @@ void addVertex(Primitive& p, const std::array<float, 3>& position, const std::ar
 // Adds a flat quad (corners in order around it) facing along `facing`, wound so that it does.
 void addQuad(Primitive& p, const std::array<std::array<float, 3>, 4>& corners, const std::array<float, 3>& facing,
              const std::array<std::array<float, 2>, 4>& uv);
+
+// The sea lying over a lot's own ground, in the lot's coordinates: its level and the rectangles it
+// covers (x0, y0, x1, y1). Ground elsewhere is dry however low it is.
+struct LotSea {
+    float level = 0;
+    std::vector<std::array<float, 4>> areas;
+
+    bool covers(float x, float y) const {
+        for (const auto& a : areas) {
+            if (x >= a[0] && x <= a[2] && y >= a[1] && y <= a[3]) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
 
 // Builds a Scene from the game's assets: models, materials and textures are loaded once and shared
 // by everything that uses them. Materials can be looked up by name, whether they come from the game
@@ -138,6 +155,7 @@ public:
     void addPickMeshes(const ModelRequest& request, const ModelShapes& model, const ModelShape& placed, const scenegraph::Mesh& data, Mesh& mesh);
     int composedFace(const scenegraph::Material& m);
     void readMaps(const scenegraph::Material& m, bool deprecated, Material& out);
+    void readCelShade(const scenegraph::Material& m, Material& out);
 
     // Where a named node of a model sits in it, once the model has been built.
     const Transform* bone(const std::string& model, const std::string& node) const;
@@ -259,11 +277,11 @@ public:
     using FloorAllowed = std::function<bool(int level, int x, int y)>;
     void setFloorAllowed(FloorAllowed allowed) { floorAllowed_ = std::move(allowed); }
     const FloorAllowed& floorAllowed() const { return floorAllowed_; }
-    // The neighborhood's water level in the lot's own heights, when the lot lies in a neighborhood
-    // with water. With smooth lot skirts the lot's sea bed is rounded below it (see Heights::drawnGrid).
-    void setLotSea(std::optional<float> z) { lotSea_ = z; }
-    // The water level that rounds the lot's drawn sea bed: only with smooth lot skirts.
-    std::optional<float> edgeSea() const { return smoothLotSkirts_ ? lotSea_ : std::nullopt; }
+    // The sea over the lot's own ground, none on a dry lot. With smooth lot skirts the lot's sea bed is
+    // rounded under it (see Heights::drawnGrid).
+    void setLotSea(std::optional<LotSea> sea) { lotSea_ = std::move(sea); }
+    // The sea that rounds the lot's drawn sea bed: only with smooth lot skirts.
+    std::optional<LotSea> edgeSea() const { return smoothLotSkirts_ ? lotSea_ : std::nullopt; }
 
     std::size_t missingModels = 0, missingMaterials = 0;
 
@@ -314,7 +332,7 @@ private:
     bool poolStyleSea_ = false;
     bool smoothLotSkirts_ = false;
     FloorAllowed floorAllowed_;
-    std::optional<float> lotSea_;
+    std::optional<LotSea> lotSea_;
     std::map<std::string, int> models_, materials_, images_, envCubes_;
     // The materials (by materials_'s key) whose type is the game's Null shader, which has no passes.
     std::set<std::string> nullMaterials_;

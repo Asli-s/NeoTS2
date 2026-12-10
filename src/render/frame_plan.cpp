@@ -27,6 +27,19 @@ const scene::ObjectLighting& simLightingFor(const scene::ObjectLighting& lightin
     return merged;
 }
 
+struct CameraAxes {
+    Vec3 right, up, forward;
+};
+
+// The camera's right, up and forward in the world. Looking straight down or up, the world's y
+// stands in for up so right stays defined.
+CameraAxes cameraAxes(const Camera& camera) {
+    const Vec3 forward = normalize(sub(camera.target, camera.eye));
+    const Vec3 side = cross(forward, {0, 0, 1});
+    const Vec3 right = normalize(dot(side, side) > 1e-8f ? side : cross(forward, {0, 1, 0}));
+    return {right, cross(right, forward), forward};
+}
+
 } // namespace
 
 namespace {
@@ -908,12 +921,7 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
         }
         fu.envCube[3] = 1;
         if (m->envCubeLocked) {
-            const Camera& camera = *f.camera;
-            const Vec3 forward = normalize(sub(camera.target, camera.eye));
-            // Looking straight down or up, the world's y stands in for up so right stays defined.
-            const Vec3 side = cross(forward, {0, 0, 1});
-            const Vec3 right = normalize(dot(side, side) > 1e-8f ? side : cross(forward, {0, 1, 0}));
-            const Vec3 up = cross(right, forward);
+            const auto [right, up, forward] = cameraAxes(*f.camera);
             std::copy(right.begin(), right.end(), fu.cameraRight);
             std::copy(up.begin(), up.end(), fu.cameraUp);
             std::copy(forward.begin(), forward.end(), fu.cameraForward);
@@ -963,6 +971,49 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
                    {cube, SamplerKind::Clamped},
                    {mask, SamplerKind::Clamped},
                    {detail, highlighted ? SamplerKind::Clamped : SamplerKind::Repeat}}};
+    if (m && m->cel && f.camera) {
+        setCelShade(q, u, f, d, *m->cel);
+    }
+}
+
+// The ramps go where the normal map, the incidence map and the wall mask go (see celShaded in
+// scene.frag.hlsl). The light is fixed to the camera: its direction is given along the camera's
+// right, forward and up, as the game's camera space runs.
+void FramePlan::setCelShade(const ResourceQuery& q, DrawUniforms& u, const FrameView& f, const Draw& d, const scene::CelShade& cel) {
+    const auto ramp = [&](int image) {
+        return image >= 0 && q.hasImage(image) ? TextureRef{TextureRef::Kind::Image, image} : TextureRef{TextureRef::Kind::White, 0};
+    };
+    u.samplers[2] = {ramp(cel.ramp), cel.rampSmooth ? SamplerKind::Smooth : SamplerKind::Point};
+    u.samplers[3] = {ramp(cel.edgeRamp), SamplerKind::Point};
+    u.samplers[6] = {ramp(cel.specularRamp), SamplerKind::Smooth};
+    FragmentUniforms& fu = u.fragment;
+    fu.cel[0] = 1;
+    fu.cel[1] = cel.edgeRamp < 0 ? 0.0f : cel.edgeInverted ? 2.0f : 1.0f;
+    fu.cel[2] = cel.specularRamp >= 0 ? 1.0f : 0.0f;
+    fu.cel[3] = cel.rowFromAlpha && d.primitive->vertexColors ? 1.0f : 0.0f;
+    VertexUniforms& v = u.vertex.frame;
+    v.cel[0] = 1;
+    v.cel[1] = cel.edgeOffset;
+    v.cel[2] = cel.edgeLightDamping;
+    v.cel[3] = cel.shininess;
+    const auto [right, up, forward] = cameraAxes(*f.camera);
+    const auto& l = cel.lightDirection;
+    for (std::size_t i = 0; i < 3; ++i) {
+        v.celLight[i] = right[i] * l[0] + forward[i] * l[1] + up[i] * l[2];
+        v.celHalf[i] = right[i] + forward[i] + up[i];
+    }
+    v.celLight[3] = cel.outlineWidth;
+}
+
+// The game pushes the outline 0.005 farther in its depth, whose near plane is at 0.126. Here depth
+// runs the other way from a near plane of its own, so the push is scaled to move the outline by the
+// same distance.
+void FramePlan::makeCelOutline(DrawUniforms& u, const scene::CelShade& cel, float nearZ) {
+    constexpr float kGamePush = 0.005f, kGameNear = 0.126f;
+    u.vertex.frame.cel[0] = 2;
+    u.vertex.frame.cel[1] = kGamePush * nearZ / kGameNear;
+    u.fragment.cel[0] = 2;
+    std::copy(cel.outlineColor.begin(), cel.outlineColor.end(), u.fragment.color);
 }
 
 bool FramePlan::atNight(const RendererState& s) {

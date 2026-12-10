@@ -596,6 +596,9 @@ int SceneBuilder::material(const std::string& name, bool hair) {
     readFloorTiles(m, out);
     readUnlit(m, name, out);
     readMaps(m, deprecated, out);
+    if (m.type == "CelShadedMaterial") {
+        readCelShade(m, out);
+    }
     readLayer(m, out);
     return addMaterial(key, std::move(out));
 }
@@ -631,6 +634,7 @@ void SceneBuilder::readMaps(const sg::Material& m, bool deprecated, Material& ou
     // does, with its emissive, its specular and a pass adding its environment cube.
     const bool particleModel = m.type == "StandardParticleModelMaterial";
     out.takesParticleColour = particleModel;
+    out.takesParticleScale = particleModel || (m.type == "CelShadedMaterial" && enabled(m, "csParticleMode"));
     const auto bumpMap = [&] {
         const std::string bump = property(m, "stdMatNormalMapTextureName");
         return normalMap(bump.empty() ? "reggrid-bump" : bump);
@@ -683,6 +687,57 @@ void SceneBuilder::readMaps(const sg::Material& m, bool deprecated, Material& ou
             out.specPower = spec->power;
         }
     }
+}
+
+// A cel-shaded material's ramps, rim, highlight and outline, with the material script's defaults for
+// what the file leaves out.
+void SceneBuilder::readCelShade(const sg::Material& m, Material& out) {
+    const auto text = [&](const char* key, const char* fallback) {
+        std::string v = property(m, key);
+        return v.empty() ? std::string(fallback) : v;
+    };
+    const auto on = [&](const char* key, bool fallback) {
+        const std::string v = property(m, key);
+        return v.empty() ? fallback : v == "true" || v == "1";
+    };
+    const auto number = [&](const char* key, float fallback, float low, float high) {
+        const auto v = parseFloats(property(m, key));
+        return !v.empty() && std::isfinite(v[0]) ? std::clamp(v[0], low, high) : fallback;
+    };
+    CelShade cel;
+    cel.ramp = image(text("csRampTexture", "64shade"));
+    cel.rampSmooth = text("csShadeFilter", "point") == "bilinear" && text("csColorFilter", "point") == "bilinear";
+    if (on("csAddEdge", true)) {
+        cel.edgeRamp = image(text("csEdgeRampTexture", "blackwhite"));
+        cel.edgeInverted = on("csEdgeRampTextureAlphaInvert", true);
+        cel.edgeOffset = number("csEdgeOffset", 0.3f, -1, 1);
+        cel.edgeLightDamping = number("csEdgeLightDamping", 0, -1000, 1000);
+    }
+    if (on("csAddSpecular", false)) {
+        cel.specularRamp = image(text("csSpecRampTexture", "blackwhite"));
+        cel.shininess = number("csShininess", 100, 0, 10000);
+    }
+    cel.rowFromAlpha = on("csRouteColorFromAlpha", true);
+    if (!on("csUseCameraLight", true)) {
+        diag::warnOnce("material " + out.name + ": a cel-shaded material lit by the sun is not drawn yet, it is lit from the camera");
+    }
+    if (const auto dir = parseFloats(property(m, "csCameraLightDir")); dir.size() >= 3 && std::all_of(dir.begin(), dir.begin() + 3, [](float v) { return std::isfinite(v); })) {
+        constexpr float kMost = 1000;  // the light's numbers are multiplied, and a broken file's could overflow
+        cel.lightDirection = {std::clamp(dir[0], -kMost, kMost), std::clamp(dir[1], -kMost, kMost), std::clamp(dir[2], -kMost, kMost)};
+    }
+    if (on("csAddEnvironmentMap", false) || on("csParticleMode", false)) {
+        diag::warnOnce("material " + out.name + ": a cel-shaded material's environment map and particle mode are not drawn yet");
+    }
+    if (on("csAddOutline", false)) {
+        cel.outlineWidth = number("csOutlineWidth", 0.01f, 0, 1);
+        if (const auto c = parseFloats(property(m, "csOutlineColor")); c.size() >= 3) {
+            for (std::size_t i = 0; i < 3; ++i) {
+                cel.outlineColor[i] = std::isfinite(c[i]) ? std::clamp(c[i], 0.0f, 1.0f) : 0.0f;
+            }
+        }
+        cel.outlineColor[3] = number("csOutlineAlpha", 1, 0, 1);
+    }
+    out.cel = cel;
 }
 
 int SceneBuilder::colorMaterial(const std::string& name, const std::array<float, 3>& color, bool doubleSided) {

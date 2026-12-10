@@ -196,14 +196,7 @@ inline void appendScene(ts2::scene::Scene& out, ts2::scene::Scene add, const ts2
     // An image index of the added scene in `out` (-1 stays none).
     auto image = [&](int i) { return i >= 0 && static_cast<std::size_t>(i) < imageWhere.size() ? imageWhere[static_cast<std::size_t>(i)] : -1; };
     for (Material& m : add.materials) {
-        m.image = image(m.image);
-        m.normalMap = image(m.normalMap);
-        m.causticsImage = image(m.causticsImage);
-        m.mask = image(m.mask);
-        m.detail = image(m.detail);
-        for (int& ripple : m.ripples) {
-            ripple = image(ripple);
-        }
+        m.eachImage([&](int& i) { i = image(i); });
         if (m.envCube >= 0) {
             m.envCube += envCubes;
         }

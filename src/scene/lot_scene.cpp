@@ -57,7 +57,7 @@ float Heights::corner(int level, float x, float y) const {
     return at(level, static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)), found);
 }
 
-std::vector<float> Heights::drawnGrid(int level, std::uint32_t steps, std::optional<float> sea) const {
+std::vector<float> Heights::drawnGrid(int level, std::uint32_t steps, const std::optional<LotSea>& sea) const {
     if (grid_ == nullptr || grid_->width < 2 || grid_->height < 2 || steps == 0) {
         return {};
     }
@@ -85,7 +85,8 @@ std::vector<float> Heights::drawnGrid(int level, std::uint32_t steps, std::optio
     std::vector<char> moves(h.size(), 0);
     for (std::uint32_t i = 1; i + 1 < columns; ++i) {
         for (std::uint32_t j = 1; j + 1 < rows; ++j) {
-            moves[static_cast<std::size_t>(i) * rows + j] = h[static_cast<std::size_t>(i) * rows + j] < *sea + kAboveSea;
+            const std::size_t k = static_cast<std::size_t>(i) * rows + j;
+            moves[k] = h[k] < sea->level + kAboveSea && sea->covers(static_cast<float>(i) / static_cast<float>(steps), static_cast<float>(j) / static_cast<float>(steps));
         }
     }
     std::vector<float> next = h;
@@ -676,7 +677,9 @@ void LotSceneBuilder::collectStageSides() {
         t.halfThickness = kStageSideHalfThickness;
         t.coveringFromBottom = true;
         t.cuttable = style->second.cutAway;
-        t.clear = !style->second.blocksLight;
+        // Its style lets light through, but the game still draws it with the wall light map, its faces
+        // lit as the room walls' are (see wallruns::wallsOf).
+        t.stageSide = true;
         t.roomLeft = t.roomRight = t.indoorLeft = t.indoorRight = true;
         const auto covering = coverings.find(w.id);
         t.left = t.leftCovering = side(covering != coverings.end() ? covering->second->left : 0);

@@ -56,6 +56,7 @@ struct GpuPrimitive {
     std::uint32_t firstExtra = 0;
     bool ownExtras = false;
     bool lightMapped = false;  // has light-map coordinates
+    bool vertexColors = false;  // has its own vertex colours
     bool tangents = false;     // has tangents (and texture coordinates), for normal maps
     std::size_t source = 0;    // its index among the scene mesh's primitives
     bool shadowGroup = false;  // one of the model's ground or wall shadow groups (see scene::objectshadow)

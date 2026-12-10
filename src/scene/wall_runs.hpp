@@ -22,7 +22,7 @@ namespace ts2::scene::wallruns {
 struct Wall {
     int level = 0;
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    std::uint32_t covering = 0;  // the wall style, or a fence's GUID
+    std::uint32_t covering = 0;  // the wall style, or a fence's GUID, 0 for a stage's side
 };
 
 // Which tile a segment's face looks into and from which side, as the game names wall tiles:
@@ -64,8 +64,9 @@ FloorSolid floorSolidOf(const content::Lot& lot);
 std::array<float, 3> portalSample(const std::vector<walllight::Run>& runs, const Layout& layout, const Key& key, bool dimOutside,
                                   const std::array<float, 3>& outsideColor, float outsideStrength);
 
-// The walls of a lot that stop light, from its room wall graph.
+// The walls of a lot that stop light, from its room wall graph. With `withStages`, a stage's sides
+// count too, whatever covers their edges.
 using BlocksLight = std::function<bool(std::uint32_t covering)>;
-std::vector<Wall> wallsOf(const content::Lot& lot, const BlocksLight& blocksLight);
+std::vector<Wall> wallsOf(const content::Lot& lot, const BlocksLight& blocksLight, bool withStages = false);
 
 } // namespace ts2::scene::wallruns

@@ -452,6 +452,13 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
                     p.lightUvs.insert(p.lightUvs.end(), {r[0] + t * (r[2] - r[0]), r[3] + texel * (0.2f - 5.2f * up)});
                     continue;
                 }
+                if (w.stageSide) {
+                    // A stage's side shows the foot of a wall face's light, its bottom at the rect's
+                    // bottom, as the game maps it.
+                    const float up = std::clamp((p.positions[3 * k + 2] - bottomAt(c)) / kLevelHeight, 0.0f, 1.0f);
+                    p.lightUvs.insert(p.lightUvs.end(), {r[0] + t * (r[2] - r[0]), r[3] - up * (r[3] - r[1])});
+                    continue;
+                }
                 const float down = std::clamp(below / kLevelHeight, 0.0f, 1.0f);
                 p.lightUvs.insert(p.lightUvs.end(), {r[0] + t * (r[2] - r[0]), r[1] + down * (r[3] - r[1])});
             }

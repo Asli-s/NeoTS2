@@ -31,6 +31,11 @@ struct VertexUniforms {
     float pixelLights[4];         // how many lights are lit per pixel through the normal map, and which (whole numbers)
     float eye[4];                 // the camera's position
     float specular[4];            // the material's specular scale and power (0: none)
+    // A cel-shaded material (see scene::CelShade). x: 1 for its colour, 2 for its outline (0: neither),
+    // y: the rim's offset, or the outline's depth push, z: the rim's light damping, w: shininess.
+    float cel[4];
+    float celLight[4];  // xyz: toward the light in the world, w: the outline's width
+    float celHalf[4];   // xyz: the camera's right, forward and up added together (see celShadeLight in object_light.hlsli)
 };
 
 struct SkinnedUniforms {
@@ -72,11 +77,15 @@ struct FragmentUniforms {
     float highlight[4];        // x: 1 for a highlighted floor tile, 2 for a wall tile (0: none), y: its grey (see TileHighlight)
     float highlightToTile[2][4];  // the scene to the tile's u and v, 0 to 1 across it
     float streetShadow[2][4];     // see IRenderer::setStreetShadow
+    // A cel-shaded material: x 1 for its colour, 2 for its outline (0: neither), y 1 with a rim, 2 with
+    // an inverted rim, z 1 with a highlight, w 1 when the ramp's row is the vertices' alpha.
+    float cel[4];
 };
 
 // The shaders' constant buffers pack in 16-byte rows, so these must match them field for field.
-static_assert(sizeof(VertexUniforms) % 16 == 0 && offsetof(VertexUniforms, eye) == 688 && offsetof(VertexUniforms, specular) == 704);
-static_assert(offsetof(SkinnedUniforms, jointBase) == 720 && sizeof(SkinnedUniforms) % 16 == 0);
+static_assert(sizeof(VertexUniforms) % 16 == 0 && offsetof(VertexUniforms, eye) == 688 && offsetof(VertexUniforms, specular) == 704 &&
+              offsetof(VertexUniforms, celHalf) == 752);
+static_assert(offsetof(SkinnedUniforms, jointBase) == 768 && sizeof(SkinnedUniforms) % 16 == 0);
 static_assert(sizeof(FragmentUniforms) % 16 == 0 && offsetof(FragmentUniforms, lightMap) == 48 &&
               offsetof(FragmentUniforms, envCube) == 128 && offsetof(FragmentUniforms, emissive) == 192 &&
               offsetof(FragmentUniforms, uvTile) == 208 && offsetof(FragmentUniforms, shadowReceiver) == 224 &&
@@ -122,8 +131,8 @@ struct ShadowUniforms {
     // many levels it holds (0 for none, when every floor takes them).
     float objectFloorsToLot[3][4];
     float objectFloors[4];
-    float seaLevel[4];      // x: the pool-style sea's surface, which its haze is deepened from, yz: its depth map's points (0 for none), w: how bright its haze is (see scene::PaintedTerrain::seaLight)
-    float seaDepthArea[4];  // the depth map's area: x0, y0, x1, y1 (see scene::PaintedTerrain::seaDepthMap)
+    float seaLevel[4];      // x: the pool-style sea's surface, which its haze is deepened from, yz: the tiles along x and y its cover is known for (0 for none), w: how bright its haze is (see scene::PaintedTerrain::seaLight)
+    float seaTile[4];       // x: the size of those tiles (see scene::PaintedTerrain::seaCover)
     // The lot's lit ground for bounce light (see scene::LitGround): the scene's frame to the lot's
     // (three rows), then its texels along x and y, its levels (0: none) and its strength, then the
     // level of the lot's ground as Sims' and objects' shadows count levels and 1 where it holds walls,
@@ -295,7 +304,9 @@ struct TextureRef {
 };
 
 // How a texture is sampled: repeating, or clamped at its edges. Both filter with mip levels.
-enum class SamplerKind : std::uint8_t { Repeat, Clamped };
+// Point and Smooth are clamped and read only the full-size texture, as cel-shaded ramps are
+// (nearest texel or filtered between them).
+enum class SamplerKind : std::uint8_t { Repeat, Clamped, Point, Smooth };
 
 struct SamplerBinding {
     TextureRef texture;
@@ -403,6 +414,9 @@ struct FramePlan {
     // material adds that pass for a fading object unless the material is alpha-tested or adds its
     // colour, or its name holds "book", "teddybear" or "bed". A refused object always has it.
     static bool writesDepthFirst(const Draw& d);
+    // Turns a cel-shaded draw's uniforms into its outline's: pushed out by the outline's width and
+    // in its colour.
+    static void makeCelOutline(DrawUniforms& u, const scene::CelShade& cel, float nearZ);
     // Where the surfaces of layers up to `layer` end in `blended`, searching from `from`.
     static std::size_t endOfLayer(std::span<const Draw> blended, std::size_t from, int layer);
     // The least alpha a particle's pixel is drawn with: more for the kind that writes depth.
@@ -446,6 +460,8 @@ private:
                           bool bumped);
     static void setMaterial(const RendererState& state, const ResourceQuery& resources, DrawUniforms& u, const FrameView& f, const Draw& d,
                             int blend, int normalMap, const scene::ObjectLighting* lighting);
+    // A cel-shaded material's ramps and light (see scene::CelShade).
+    static void setCelShade(const ResourceQuery& resources, DrawUniforms& u, const FrameView& f, const Draw& d, const scene::CelShade& cel);
 };
 
 } // namespace ts2::render

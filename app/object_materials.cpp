@@ -117,10 +117,7 @@ int ObjectMaterials::builderMaterial(Transfer& into, int index, ts2::scene::Scen
         return it->second;
     }
     ts2::scene::Material m = into.builder->scene().materials[static_cast<std::size_t>(index)];
-    m.image = image(into, m.image, scene);
-    m.normalMap = image(into, m.normalMap, scene);
-    m.mask = image(into, m.mask, scene);
-    m.detail = image(into, m.detail, scene);
+    m.eachImage([&](int& i) { i = image(into, i, scene); });
     m.envCube = envCube(into, m.envCube, scene);
     scene.materials.push_back(std::move(m));
     return (*into.materials)[index] = static_cast<int>(scene.materials.size() - 1);

@@ -34,6 +34,11 @@ void addLotSkirt(SceneBuilder& builder, const PaintedTerrain& terrain, const Lot
                  const Heights* lotHeights = nullptr, int groundLevel = 0, const content::WorldBounds* bounds = nullptr,
                  const LotGroundLook* look = nullptr);
 
+// The sea lying over a lot's own ground, in the lot's coordinates, none when it reaches no tile of the
+// lot. Land lower than the sea without the sea over it doesn't count. `bounds` is the lot's own, for
+// its beach.
+std::optional<LotSea> lotSea(const PaintedTerrain& terrain, const LotFootprint& lot, const content::WorldBounds* bounds);
+
 // The names of the neighborhood view's pool-style sea and its depth haze (see addNeighborhoodSea).
 inline constexpr const char* kNeighborhoodSeaName = "neighborhood sea";
 inline constexpr const char* kNeighborhoodSeaDepthName = "neighborhood sea depth";
@@ -56,14 +61,9 @@ bool addNeighborhoodSea(SceneBuilder& builder, const PaintedTerrain& terrain, bo
 void addNeighborhoodPonds(SceneBuilder& builder, const PaintedTerrain& terrain, const std::vector<LotFootprint>& lots,
                           const std::filesystem::path& neighborhood, bool night, bool highPictures);
 
-// Not in the original game: bakes the sea's depth around a lot for lot view's pool-style sea haze into
-// `terrain` (see PaintedTerrain::seaDepthMap), over the lot and 8 neighborhood tiles around it, a point a
-// unit. Each point's depth is the water's averaged over 6 around, so the haze shades in gradually over
-// folds and sudden drops. It counts half as deep over the lot, so the lot's own beach stays light where
-// its ground drops away, and twice as deep from 6 out from the lot's edge, so a beach lot's shallow sea
-// reads as blue as the open sea does from the neighborhood view's height. `lotHeights`, `groundLevel`
-// and `smoothLotSkirts` are as for addLotSkirt.
-void bakeSeaDepth(PaintedTerrain& terrain, const LotFootprint& lot, const Heights* lotHeights, int groundLevel, bool smoothLotSkirts);
+// Marks the tiles the sea lies over around a lot in `terrain` (see PaintedTerrain::seaCover), for lot
+// view's pool-style sea haze. `bounds` is as for addLotSkirt.
+void markSeaCover(PaintedTerrain& terrain, const LotFootprint& lot, const content::WorldBounds* bounds);
 
 // Sets the skirt's colour scales for lighting state `state`, as the game's lot skirt materials pick
 // them by day or night, season and clouds, and its sea's tint. Returns the instances changed.

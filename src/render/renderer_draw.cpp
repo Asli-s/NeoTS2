@@ -700,10 +700,10 @@ ShadowUniforms SdlGpuRenderer::frameShadows(Frame& f) {
     if (gpu_ && gpu_->terrainVertices && !instancesOnly_) {
         std::copy(gpu_->underwater.begin(), gpu_->underwater.end(), shadows.underwater);
         shadows.seaLevel[0] = gpu_->seaLevel;
-        shadows.seaLevel[1] = gpu_->seaDepth ? gpu_->seaDepthSize[0] : 0;
-        shadows.seaLevel[2] = gpu_->seaDepth ? gpu_->seaDepthSize[1] : 0;
+        shadows.seaLevel[1] = gpu_->seaCover ? gpu_->seaCoverSize[0] : 0;
+        shadows.seaLevel[2] = gpu_->seaCover ? gpu_->seaCoverSize[1] : 0;
         shadows.seaLevel[3] = gpu_->seaLight;
-        std::copy(gpu_->seaDepthArea.begin(), gpu_->seaDepthArea.end(), shadows.seaDepthArea);
+        shadows.seaTile[0] = gpu_->seaTile;
         for (std::size_t r = 0; r < kUnderwaterRows; ++r) {
             std::copy(gpu_->underwaterRows[r].begin(), gpu_->underwaterRows[r].end(), shadows.underwaterGradient[r]);
         }
@@ -1347,8 +1347,8 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
         };
         if (!std::equal(samplers.begin(), samplers.end(), boundSamplers.begin(), same)) {
             SDL_BindGPUFragmentSamplers(f.pass, 0, samplers.data(), static_cast<Uint32>(samplers.size()));
-            // The sea's depth map and the lot's lit ground, or stand-ins the shader leaves unread.
-            SDL_GPUBuffer* const storage[2] = {gpu_ && gpu_->seaDepth ? gpu_->seaDepth : noMorphs_, litGroundBuffer_ ? litGroundBuffer_ : noMorphs_};
+            // The sea's cover and the lot's lit ground, or stand-ins the shader leaves unread.
+            SDL_GPUBuffer* const storage[2] = {gpu_ && gpu_->seaCover ? gpu_->seaCover : noMorphs_, litGroundBuffer_ ? litGroundBuffer_ : noMorphs_};
             SDL_BindGPUFragmentStorageBuffers(f.pass, 0, storage, 2);
             boundSamplers = samplers;
         }
@@ -1356,6 +1356,26 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
         bindVertices(f.pass, buffers, p, skinned);
         if (skinned) {
             bindSkinStorage(f.pass, buffers);
+        }
+        // A cel-shaded outline goes first, under the shape (see scene::CelShade).
+        if (m && m->cel && m->cel->outlineWidth > 0 && (kind == 0 || kind == kOpaqueOverDepth)) {
+            DrawUniforms outline = u;
+            FramePlan::makeCelOutline(outline, *m->cel, f.nearZ);
+            SDL_BindGPUGraphicsPipeline(f.pass, set[0][kCelOutline]);
+            if (skinned) {
+                SDL_PushGPUVertexUniformData(f.cmd, 0, &outline.vertex, sizeof(outline.vertex));
+            } else {
+                SDL_PushGPUVertexUniformData(f.cmd, 0, &outline.vertex.frame, sizeof(outline.vertex.frame));
+            }
+            SDL_PushGPUFragmentUniformData(f.cmd, 0, &outline.fragment, sizeof(outline.fragment));
+            SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
+            SDL_BindGPUGraphicsPipeline(f.pass, pipeline);
+            if (skinned) {
+                SDL_PushGPUVertexUniformData(f.cmd, 0, &u.vertex, sizeof(u.vertex));
+            } else {
+                SDL_PushGPUVertexUniformData(f.cmd, 0, &u.vertex.frame, sizeof(u.vertex.frame));
+            }
+            SDL_PushGPUFragmentUniformData(f.cmd, 0, &u.fragment, sizeof(u.fragment));
         }
         // Shape-coloured surfaces may first write their depth alone (see FramePlan::writesDepthFirst).
         if (blend == 1 && FramePlan::writesDepthFirst(d)) {

@@ -296,6 +296,7 @@ GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> mater
         g.vertices = static_cast<unsigned>(n);
         g.material = p.material >= 0 && static_cast<std::size_t>(p.material) < materials.size() ? p.material : -1;
         g.lightMapped = p.lightUvs.size() == n * 2;
+        g.vertexColors = p.alphas.size() == n;
         g.tangents = p.tangents.size() == n * 3 && p.uvs.size() == n * 2;
         g.source = static_cast<std::size_t>(&p - mesh.primitives.data());
         g.shadowGroup = scene::objectshadow::isShadowGroup(p.group);

@@ -2,6 +2,7 @@
 #include "game.hpp"
 
 #include "diag/log.hpp"
+#include "scene/builder.hpp"
 #include "scene/effect_terrain.hpp"
 
 #include <algorithm>
@@ -179,6 +180,7 @@ void Game::startLotEffects() {
     }
     lotEffectPlayer_ = std::make_unique<ts2::scene::EffectPlayer>(*file, static_cast<std::uint32_t>(lastFrame_) | 1);
     lotEffects_ = std::make_unique<ts2::scene::ObjectEffects>(*lotEffectPlayer_);
+    modelParticles_.clear();
     applyEffectOptions();
     // The sea's look is chosen as a lot opens, so a change waits for the next lot.
     renderer_.setSeaReflections(lotUi_.graphicsOptions().propOn("EffectsQuality", "enableOceanReflection"));
@@ -345,6 +347,46 @@ void Game::updateLotEffectConditions() {
     lotEffectPlayer_->setState(kAlways | time);
 }
 
+// Model particles' shapes are drawn by lot instances, a shape's first built when it is first shown.
+void Game::placeModelParticles() {
+    if (!assets_.valid()) {
+        return;
+    }
+    std::vector<std::size_t> added;
+    bool built = false;
+    modelParticles_.place(*lotEffectPlayer_, lot_, [&](const std::string& shape) -> std::optional<ts2::scene::Instance> {
+        ts2::scene::SceneBuilder builder(*assets_.get());
+        const int mesh = builder.model(shape, {});
+        if (builder.place(mesh, "effect " + shape, ts2::scene::Transform{}) == nullptr) {
+            return std::nullopt;
+        }
+        builder.scene().instances.resize(1);
+        const std::size_t first = lot_.instances.size();
+        app::appendScene(lot_, std::move(builder.scene()), ts2::scene::Transform{});
+        ts2::scene::Instance look = lot_.instances[first];
+        lot_.instances.pop_back();
+        built = true;
+        return look;
+    }, modelParticlePlaces_, added);
+    if (built) {
+        renderer_.addMaterials(lot_);
+        renderer_.addMeshes(lot_);
+    }
+    for (const std::size_t instance : added) {
+        renderer_.setInstance(lot_, instance);
+    }
+    for (const auto& p : modelParticlePlaces_) {
+        if (lot_.instances[p.instance].transform.m != p.transform.m) {
+            lot_.instances[p.instance].transform = p.transform;
+            renderer_.setPlace(p.instance, p.transform);
+        }
+        if (lot_.instances[p.instance].shapeColor != p.shapeColor) {
+            lot_.instances[p.instance].shapeColor = p.shapeColor;
+            renderer_.setShapeColor(p.instance, p.shapeColor);
+        }
+    }
+}
+
 // Effects follow their objects, play on and hand their sprites to the renderer.
 void Game::updateLotEffects(float realSeconds) {
     if (!lotEffectPlayer_ || !lotLife_) {
@@ -366,6 +408,7 @@ void Game::updateLotEffects(float realSeconds) {
     const double seconds = lotLife_->seconds();
     lotEffectPlayer_->update(static_cast<float>(std::clamp(seconds - lotEffectsSeconds_, 0.0, 1.0)), realSeconds);
     lotEffectsSeconds_ = seconds;
+    placeModelParticles();
 
     const auto camera = viewCamera();
     const auto view = ts2::render::FrameView::make(camera, width_, height_);

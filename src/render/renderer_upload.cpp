@@ -251,7 +251,7 @@ void SdlGpuRenderer::SceneGpu::release(SDL_GPUDevice* device) {
     }
     meshBuffers.clear();
     for (auto** b : {&terrainVertices, &terrainIndices, &waterVertices, &waterIndices, &roadVertices, &roadIndices,
-                     &imposterVertices, &imposterIndices, &seaDepth}) {
+                     &imposterVertices, &imposterIndices, &seaCover}) {
         if (*b) {
             SDL_ReleaseGPUBuffer(device, *b);
             *b = nullptr;
@@ -636,10 +636,10 @@ void SdlGpuRenderer::SceneGpu::uploadTerrainTextures(Copy& c, const scene::Paint
     poolStyleSea = t.poolStyleSea;
     seaLevel = t.waterLevel;
     seaLight = std::isfinite(t.seaLight) ? t.seaLight : 1.0f;
-    if (!t.seaDepthMap.empty() && t.seaDepthMap.size() == static_cast<std::size_t>(t.seaDepthSize[0]) * static_cast<std::size_t>(t.seaDepthSize[1]) * 2) {
-        seaDepth = c.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, t.seaDepthMap.data(), static_cast<Uint32>(t.seaDepthMap.size() * sizeof(float)));
-        seaDepthSize = {static_cast<float>(t.seaDepthSize[0]), static_cast<float>(t.seaDepthSize[1])};
-        seaDepthArea = t.seaDepthArea;
+    if (t.columns > 1 && t.rows > 1 && t.tileSize > 0 && t.seaCover.size() == static_cast<std::size_t>(t.columns - 1) * (t.rows - 1)) {
+        seaCover = c.buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, t.seaCover.data(), static_cast<Uint32>(t.seaCover.size() * sizeof(float)));
+        seaCoverSize = {static_cast<float>(t.columns - 1), static_cast<float>(t.rows - 1)};
+        seaTile = t.tileSize;
     }
     underwater = {t.litFrom, t.gradientDepth, usable ? static_cast<float>(rows) : 0.0f, seaHazeMode(t)};
 }

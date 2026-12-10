@@ -49,7 +49,7 @@ GLuint GlRenderer::uploadBuffer(GLenum target, const void* data, std::size_t byt
 GlRenderer::Texture GlRenderer::uploadRaw(unsigned width, unsigned height, const std::uint8_t* rgba, bool nearest) {
     Texture t;
     t.wrap = GL_CLAMP_TO_EDGE;
-    t.nearest = nearest;
+    t.filter = nearest ? Filter::Nearest : Filter::Mips;
     gl_.GenTextures(1, &t.id);
     gl_.ActiveTexture(GL_TEXTURE0);
     gl_.BindTexture(GL_TEXTURE_2D, t.id);
@@ -228,8 +228,8 @@ void GlRenderer::drawTerrain(const FrameView& f, const Mat4& viewProjection, boo
     SceneGpu& g = *gpu_;
     bindTexture(1, g.terrainAlphas[0], GL_CLAMP_TO_EDGE);
     bindTexture(2, g.terrainAlphas[1], GL_CLAMP_TO_EDGE);
-    bindTexture(3, g.terrainCells[0], GL_CLAMP_TO_EDGE, true);
-    bindTexture(4, g.terrainCells[1], GL_CLAMP_TO_EDGE, true);
+    bindTexture(3, g.terrainCells[0], GL_CLAMP_TO_EDGE, Filter::Nearest);
+    bindTexture(4, g.terrainCells[1], GL_CLAMP_TO_EDGE, Filter::Nearest);
     bindTexture(5, g.terrainLight, GL_REPEAT);
     bindTexture(6, g.terrainGradient, GL_CLAMP_TO_EDGE);
     gl_.BindBuffer(GL_ARRAY_BUFFER, g.terrainVertices);
@@ -318,7 +318,7 @@ void GlRenderer::drawImposters(const FrameView& f) {
         setState(state);
         const PartUniforms u{{d.tint[0], d.tint[1], d.tint[2]}, cutoff, mode, {imposterLight_[0], imposterLight_[1], imposterLight_[2]}, alpha, {}};
         gl_.Uniform4fv(imposter_.fragment, 3, reinterpret_cast<const GLfloat*>(&u));
-        bindTexture(0, g.imposterTextures[static_cast<std::size_t>(texture)], wrap, nearest);
+        bindTexture(0, g.imposterTextures[static_cast<std::size_t>(texture)], wrap, nearest ? Filter::Nearest : Filter::Mips);
         // OpenGL 2 has no base vertex to draw with, so the attributes start at the part's.
         const std::size_t start = static_cast<std::size_t>(d.vertexOffset) * stride;
         attributes(0, 3, stride, start);

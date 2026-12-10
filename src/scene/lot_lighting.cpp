@@ -351,7 +351,7 @@ Result compute(const Inputs& in, const Settings& s) {
     r.lowest = -std::clamp(content::groundGridLevel(lot), 0, levels);
 
     // The floor light grids, rooms as the grids see them, and the wall faces.
-    const auto walls = wallruns::wallsOf(lot, in.blocksLight);
+    const auto walls = wallruns::wallsOf(lot, in.blocksLight, true);
     for (int level = r.lowest; level < r.lowest + levels; ++level) {
         auto li = lightgrid::fromLot(lot, level, walls);
         if (in.roomAt) {

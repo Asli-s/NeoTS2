@@ -62,6 +62,35 @@ void addPoolStyleSurface(Primitive& p, const PaintedTerrain& terrain, int x, int
     }
 }
 
+// Whether the sea lies over neighborhood tiles around a lot: those with a corner under water, and on a
+// beach lot those whose corners all lie on its beach.
+class SeaTiles {
+public:
+    SeaTiles(const PaintedTerrain& terrain, const LotFootprint& lot, const content::WorldBounds* bounds)
+        : terrain_(terrain), lot_(lot), bounds_(lot.beachSide ? bounds : nullptr), toLot_(lot.place.rigidInverse()) {}
+
+    bool covers(int x, int y) const {
+        return wet(x, y) || wet(x + 1, y) || wet(x + 1, y + 1) || wet(x, y + 1) ||
+               (bounds_ != nullptr && beach(x, y) && beach(x + 1, y) && beach(x + 1, y + 1) && beach(x, y + 1));
+    }
+
+private:
+    bool wet(int x, int y) const {
+        return terrain_.heights[static_cast<std::size_t>(y) * terrain_.columns + static_cast<std::size_t>(x)] < terrain_.waterLevel;
+    }
+    bool beach(int x, int y) const {
+        float p[3] = {static_cast<float>(x) * terrain_.tileSize, static_cast<float>(y) * terrain_.tileSize, 0};
+        toLot_.apply(p, true);
+        constexpr int kAllBands = 7;
+        return content::isBeachLocation(*bounds_, lot_.beachSide, p[0], p[1], kAllBands);
+    }
+
+    const PaintedTerrain& terrain_;
+    const LotFootprint& lot_;
+    const content::WorldBounds* bounds_;
+    Transform toLot_;
+};
+
 // The sea around a lot: a flat sheet at the neighborhood's water level over each skirt tile with a corner
 // under water, and, as low as the skirt's ground, over each tile whose corners all lie on a beach lot
 // within 20 of its tiles of its beach side. Built in the lot's coordinates, which the waves run on. A
@@ -86,23 +115,14 @@ std::vector<std::array<int, 2>> addSkirtSea(SceneBuilder& builder, const Painted
         return cells;
     }
     const float tile = terrain.tileSize, z = terrain.waterLevel;
-    auto wet = [&](int x, int y) {
-        return terrain.heights[static_cast<std::size_t>(y) * terrain.columns + static_cast<std::size_t>(x)] < z;
-    };
+    const SeaTiles tiles(terrain, lot, bounds);
     const Transform toLot = lot.place.rigidInverse();
-    auto beach = [&](int x, int y) {
-        float p[3] = {static_cast<float>(x) * tile, static_cast<float>(y) * tile, 0};
-        toLot.apply(p, true);
-        constexpr int kAllBands = 7;
-        return content::isBeachLocation(*bounds, lot.beachSide, p[0], p[1], kAllBands);
-    };
     Surfaces sea;
     Primitive& p = sea[material];
     const std::function<void(float (&)[3])> toLocal = [&](float (&at)[3]) { toLot.apply(at, true); };
     for (int y = area.y0; y < area.y1; ++y) {
         for (int x = area.x0; x < area.x1; ++x) {
-            const bool water = wet(x, y) || wet(x + 1, y) || wet(x + 1, y + 1) || wet(x, y + 1);
-            if (!water && !(beachLot && beach(x, y) && beach(x + 1, y) && beach(x + 1, y + 1) && beach(x, y + 1))) {
+            if (!tiles.covers(x, y)) {
                 continue;
             }
             cells.push_back({x, y});
@@ -377,7 +397,8 @@ struct SkirtGround {
     std::vector<float> drawn;
     std::uint32_t drawnColumns = 0, drawnRows = 0;
 
-    SkirtGround(const PaintedTerrain& t, const LotFootprint& l, const SkirtArea& a, const Heights* heights, int level, bool smooth)
+    SkirtGround(const PaintedTerrain& t, const LotFootprint& l, const SkirtArea& a, const Heights* heights, int level,
+                const content::WorldBounds* bounds, bool smooth)
         : terrain(t), lot(l), area(a), tile(t.tileSize), toLot(l.place.rigidInverse()), lotHeights(heights), groundLevel(level),
           lotGrid(heights != nullptr && heights->grid() != nullptr), joinLot(smooth && lotGrid) {
         lx0 = static_cast<int>(std::lround(lot.x0 / tile));
@@ -387,13 +408,7 @@ struct SkirtGround {
         if (!lotGrid) {
             return;
         }
-        std::optional<float> lotSea;
-        if (smooth) {
-            float w[3] = {0, 0, terrain.waterLevel};
-            toLot.apply(w, true);
-            lotSea = w[2];
-        }
-        drawn = lotHeights->drawnGrid(groundLevel, kLotSteps, lotSea);
+        drawn = lotHeights->drawnGrid(groundLevel, kLotSteps, smooth ? lotSea(terrain, lot, bounds) : std::nullopt);
         drawnColumns = (lotHeights->grid()->width - 1) * kLotSteps + 1;
         drawnRows = (lotHeights->grid()->height - 1) * kLotSteps + 1;
     }
@@ -899,6 +914,32 @@ SkirtArea lotSkirtArea(const PaintedTerrain& terrain, const LotFootprint& lot, i
     return a;
 }
 
+std::optional<LotSea> lotSea(const PaintedTerrain& terrain, const LotFootprint& lot, const content::WorldBounds* bounds) {
+    if (terrain.columns < 2 || terrain.rows < 2 || terrain.heights.size() < static_cast<std::size_t>(terrain.columns) * terrain.rows) {
+        return std::nullopt;
+    }
+    const float tile = terrain.tileSize;
+    const auto tileAt = [&](float v, std::uint32_t points) { return std::clamp(static_cast<int>(std::lround(v / tile)), 0, static_cast<int>(points) - 1); };
+    const SeaTiles tiles(terrain, lot, bounds);
+    const Transform toLot = lot.place.rigidInverse();
+    float level[3] = {0, 0, terrain.waterLevel};
+    toLot.apply(level, true);
+    LotSea sea{level[2], {}};
+    for (int y = tileAt(lot.y0, terrain.rows); y < tileAt(lot.y1, terrain.rows); ++y) {
+        for (int x = tileAt(lot.x0, terrain.columns); x < tileAt(lot.x1, terrain.columns); ++x) {
+            if (!tiles.covers(x, y)) {
+                continue;
+            }
+            float a[3] = {static_cast<float>(x) * tile, static_cast<float>(y) * tile, 0};
+            float b[3] = {static_cast<float>(x + 1) * tile, static_cast<float>(y + 1) * tile, 0};
+            toLot.apply(a, true);
+            toLot.apply(b, true);
+            sea.areas.push_back({std::min(a[0], b[0]), std::min(a[1], b[1]), std::max(a[0], b[0]), std::max(a[1], b[1])});
+        }
+    }
+    return sea.areas.empty() ? std::nullopt : std::optional<LotSea>(std::move(sea));
+}
+
 LotGroundLook lotGroundLook(const content::Lot& lot) {
     LotGroundLook look;
     if (!lot.terrainTextures) {
@@ -919,7 +960,7 @@ void addLotSkirt(SceneBuilder& builder, const PaintedTerrain& terrain, const Lot
     if (terrain.columns < 2 || terrain.rows < 2) {
         return;
     }
-    const SkirtGround g(terrain, lot, lotSkirtArea(terrain, lot, margin), lotHeights, groundLevel, builder.smoothLotSkirts());
+    const SkirtGround g(terrain, lot, lotSkirtArea(terrain, lot, margin), lotHeights, groundLevel, bounds, builder.smoothLotSkirts());
     const bool blendLot = g.joinLot && look != nullptr;
     bool canvasDrawn = false;
     const int material = addSkirtGround(builder, g, blendLot ? &look->canvas : nullptr, &canvasDrawn);
@@ -935,58 +976,19 @@ void addLotSkirt(SceneBuilder& builder, const PaintedTerrain& terrain, const Lot
     addSkirtRoads(builder, g, terrainType, roadTextures, blendLot);
 }
 
-void bakeSeaDepth(PaintedTerrain& terrain, const LotFootprint& lot, const Heights* lotHeights, int groundLevel, bool smoothLotSkirts) {
-    terrain.seaDepthMap.clear();
-    terrain.seaDepthSize = {0, 0};
+void markSeaCover(PaintedTerrain& terrain, const LotFootprint& lot, const content::WorldBounds* bounds) {
+    terrain.seaCover.clear();
     if (terrain.columns < 2 || terrain.rows < 2 || terrain.heights.size() < static_cast<std::size_t>(terrain.columns) * terrain.rows) {
         return;
     }
-    constexpr int kMarginTiles = 8;
-    const SkirtArea area = lotSkirtArea(terrain, lot, kMarginTiles);
-    const SkirtGround g(terrain, lot, area, lotHeights, groundLevel, smoothLotSkirts);
-    const float tile = terrain.tileSize;
-    const float x0 = static_cast<float>(area.x0) * tile, y0 = static_cast<float>(area.y0) * tile;
-    const float x1 = static_cast<float>(area.x1) * tile, y1 = static_cast<float>(area.y1) * tile;
-    // A point a unit. A lot is at most 64 units a side, so with the margin the map stays under 300 a
-    // side. A larger one from a broken neighborhood is left out.
-    constexpr int kMostPoints = 512;
-    const int w = static_cast<int>(std::lround(x1 - x0)) + 1, h = static_cast<int>(std::lround(y1 - y0)) + 1;
-    if (w < 2 || h < 2 || w > kMostPoints || h > kMostPoints) {
-        return;
-    }
-    const float stepX = (x1 - x0) / static_cast<float>(w - 1), stepY = (y1 - y0) / static_cast<float>(h - 1);
-    const float sea = terrain.waterLevel;
-    std::vector<float> wet(static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
-    for (int j = 0; j < h; ++j) {
-        for (int i = 0; i < w; ++i) {
-            const float x = x0 + static_cast<float>(i) * stepX, y = y0 + static_cast<float>(j) * stepY;
-            wet[static_cast<std::size_t>(j) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i)] = std::max(sea - g.surfaceAt(x, y), 0.0f);
+    const SeaTiles tiles(terrain, lot, bounds);
+    const int columns = static_cast<int>(terrain.columns) - 1, rows = static_cast<int>(terrain.rows) - 1;
+    terrain.seaCover.reserve(static_cast<std::size_t>(columns) * static_cast<std::size_t>(rows));
+    for (int y = 0; y < rows; ++y) {
+        for (int x = 0; x < columns; ++x) {
+            terrain.seaCover.push_back(tiles.covers(x, y) ? 1.0f : 0.0f);
         }
     }
-    // Averaged over 6 around, 3 apart, as far as the map reaches.
-    constexpr int kAround = 6, kStep = 3;
-    constexpr float kLotDepth = 0.5f, kOutDepth = 2, kEase = 6;
-    terrain.seaDepthMap.resize(wet.size() * 2);
-    for (int j = 0; j < h; ++j) {
-        for (int i = 0; i < w; ++i) {
-            float sum = 0;
-            int n = 0;
-            for (int dy = -kAround; dy <= kAround; dy += kStep) {
-                for (int dx = -kAround; dx <= kAround; dx += kStep) {
-                    const int si = std::clamp(i + dx, 0, w - 1), sj = std::clamp(j + dy, 0, h - 1);
-                    sum += wet[static_cast<std::size_t>(sj) * static_cast<std::size_t>(w) + static_cast<std::size_t>(si)];
-                    ++n;
-                }
-            }
-            const float x = x0 + static_cast<float>(i) * stepX, y = y0 + static_cast<float>(j) * stepY;
-            const float outside = std::max({lot.x0 - x, x - lot.x1, lot.y0 - y, y - lot.y1, 0.0f});
-            const std::size_t at = (static_cast<std::size_t>(j) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i)) * 2;
-            terrain.seaDepthMap[at] = sum / static_cast<float>(n);
-            terrain.seaDepthMap[at + 1] = kLotDepth + (kOutDepth - kLotDepth) * std::min(outside / kEase, 1.0f);
-        }
-    }
-    terrain.seaDepthSize = {w, h};
-    terrain.seaDepthArea = {x0, y0, x1, y1};
 }
 
 bool addNeighborhoodSea(SceneBuilder& builder, const PaintedTerrain& terrain, bool night) {

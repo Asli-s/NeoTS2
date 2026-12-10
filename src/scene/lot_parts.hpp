@@ -45,9 +45,9 @@ public:
     float surface(int level, float x, float y) const;
     // The heights the lot's ground is drawn through: `steps` points a tile each way, blended between tile
     // corners, by column then row ((width - 1) * steps + 1 columns). With `sea` (smooth lot skirts, not in
-    // the game) points under it or less than 0.6 above are evened with their neighbours, rounding a steep
-    // sea bed drop. The outermost ring, where the skirt meets, and ground 0.6 or more above it stay put.
-    std::vector<float> drawnGrid(int level, std::uint32_t steps, std::optional<float> sea) const;
+    // the game) points it covers, under it or less than 0.6 above, are evened with their neighbours,
+    // rounding a steep sea bed drop. The outermost ring, where the skirt meets, and the rest stay put.
+    std::vector<float> drawnGrid(int level, std::uint32_t steps, const std::optional<LotSea>& sea) const;
 
     const array3d::Array3D* grid() const { return grid_; }
 
@@ -252,9 +252,10 @@ struct ThickWall {
     // flat and without shadows, instead of the lot's wall light (half walls, which it leaves out).
     bool flatOutdoorLight = false;
     bool cuttable = true;  // the wall style may be cut down in views (foundations and deck skirts not)
-    // The style lets light through (walls.txt blocksLight false, but not the pool's edge): the game
-    // draws it with its pattern's own material, lit as things outdoors, without a light map.
+    // The style lets light through (walls.txt blocksLight false, but not the pool's edge or a
+    // stage's side): the game draws it with its pattern's own material, lit as things outdoors, without a light map.
     bool clear = false;
+    bool stageSide = false;  // a stage's side, which takes the foot of a wall face's light
     bool toRoof = false;   // an attic wall: up to the roof over it (see WallCeiling)
     bool roomLeft = false, roomRight = false;  // a room, not outdoors, on that side
     // Indoors on that side by the game's room layer 0, which counts balconies and decks as outdoors.
@@ -380,7 +381,7 @@ struct LotGround {
     std::vector<int> meshes;  // the terrain mesh and the ground grid mesh
     std::uint32_t steps = 0, columns = 0, rows = 0;
     int level = 0;  // the grid level drawn
-    std::optional<float> sea;
+    std::optional<LotSea> sea;
     std::vector<Between> between;
 };
 

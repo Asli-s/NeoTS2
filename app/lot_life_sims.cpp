@@ -100,10 +100,7 @@ bool LotLife::addLoadedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject& 
         scene.envCubes.push_back(std::move(cube));
     }
     for (auto& [index, material] : built.materials) {
-        material.image = mapped(loadedImages_, material.image);
-        material.normalMap = mapped(loadedImages_, material.normalMap);
-        material.mask = mapped(loadedImages_, material.mask);
-        material.detail = mapped(loadedImages_, material.detail);
+        material.eachImage([&](int& i) { i = mapped(loadedImages_, i); });
         material.envCube = mapped(loadedCubes_, material.envCube);
         loadedMaterials_[index] = static_cast<int>(scene.materials.size());
         scene.materials.push_back(std::move(material));

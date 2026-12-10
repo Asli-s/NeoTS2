@@ -299,7 +299,7 @@ std::array<float, 3> portalSample(const std::vector<walllight::Run>& runs, const
     return {0, 0, 0};
 }
 
-std::vector<Wall> wallsOf(const content::Lot& lot, const BlocksLight& blocksLight) {
+std::vector<Wall> wallsOf(const content::Lot& lot, const BlocksLight& blocksLight, bool withStages) {
     std::vector<Wall> out;
     if (!lot.roomGraph) {
         return out;
@@ -324,6 +324,22 @@ std::vector<Wall> wallsOf(const content::Lot& lot, const BlocksLight& blocksLigh
         const auto it = points.find(id);
         return it == points.end() ? nullptr : it->second;
     };
+    // An edge by its storey and ends, the lower end first.
+    using Edge = std::tuple<std::int32_t, float, float, float, float>;
+    auto edgeOf = [](const wallgraph::Point& a, const wallgraph::Point& b) {
+        return std::tie(a.x, a.y) < std::tie(b.x, b.y) ? Edge{a.level, a.x, a.y, b.x, b.y} : Edge{a.level, b.x, b.y, a.x, a.y};
+    };
+    std::set<Edge> stageSides;
+    if (withStages && lot.stageWalls) {
+        const wallgraph::PointIndex stagePoint(*lot.stageWalls);
+        for (const auto& w : lot.stageWalls->walls) {
+            const auto* a = stagePoint(w.from);
+            const auto* b = stagePoint(w.to);
+            if (a && b && a->level == b->level) {
+                stageSides.insert(edgeOf(*a, *b));
+            }
+        }
+    }
     for (const auto& w : lot.roomGraph->walls) {
         const auto* a = point(w.from);
         const auto* b = point(w.to);
@@ -331,12 +347,18 @@ std::vector<Wall> wallsOf(const content::Lot& lot, const BlocksLight& blocksLigh
             continue;
         }
         const auto covering = coveringOf.find(w.id);
-        if (covering == coveringOf.end() || (blocksLight && !blocksLight(covering->second))) {
+        // A stage's side stops light as a wall does, whatever the room graph holds on its edge (most
+        // often no covering, a railing where stairs meet the stage), so the game lights its faces as
+        // walls. It counts as a wall of no style unless a wall that stops light stands there.
+        const bool covered = covering != coveringOf.end();
+        const bool stageSide = stageSides.contains(edgeOf(*a, *b)) && !(covered && (!blocksLight || blocksLight(covering->second)));
+        const std::uint32_t type = stageSide || !covered ? 0 : covering->second;
+        if ((!covered && !stageSide) || (!stageSide && blocksLight && !blocksLight(type))) {
             continue;
         }
         Wall wall;
         wall.level = a->level;
-        wall.covering = covering->second;
+        wall.covering = type;
         if (whole(a->x, wall.x0) && whole(a->y, wall.y0) && whole(b->x, wall.x1) && whole(b->y, wall.y1)) {
             out.push_back(wall);
         }

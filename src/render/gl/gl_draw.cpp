@@ -152,8 +152,8 @@ void GlRenderer::attributes(unsigned location, int size, GLsizei stride, std::si
     gl_.VertexAttribPointer(location, size, GL_FLOAT, GL_FALSE, stride, offset(at));
 }
 
-void GlRenderer::bindTexture(unsigned unit, Texture& texture, GLint wrap, bool nearest) {
-    const GLint how = wrap + (nearest ? 0x10000 : 0);
+void GlRenderer::bindTexture(unsigned unit, Texture& texture, GLint wrap, Filter filter) {
+    const GLint how = wrap + static_cast<GLint>(filter) * 0x10000;
     if (bound_[unit].first == texture.id && bound_[unit].second == how) {
         return;
     }
@@ -165,10 +165,11 @@ void GlRenderer::bindTexture(unsigned unit, Texture& texture, GLint wrap, bool n
             gl_.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
             texture.wrap = wrap;
         }
-        if (texture.nearest != nearest) {
-            gl_.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, nearest ? GL_NEAREST : texture.mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+        if (texture.filter != filter) {
+            const bool nearest = filter == Filter::Nearest, mips = filter == Filter::Mips && texture.mips;
+            gl_.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, nearest ? GL_NEAREST : mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
             gl_.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
-            texture.nearest = nearest;
+            texture.filter = filter;
         }
     }
     bound_[unit] = {texture.id, how};
@@ -268,7 +269,8 @@ void GlRenderer::poseSkinned(const GpuPrimitive& p, const MeshBuffers& buffers, 
     gl_.BufferSubData(GL_ARRAY_BUFFER, 0, bytes, scratch_.data());
 }
 
-// Draws primitives with the scene program (`blend` 1 for the blending ones).
+// Draws primitives with the scene program (`blend` 1 for the blending ones). Cel-shaded materials are
+// drawn without their outline here.
 void GlRenderer::drawList(const FrameView& f, std::span<const Draw> list, int blend) {
     useProgram(scene_);
     setAttributes(kSceneAttributes);
@@ -308,7 +310,9 @@ void GlRenderer::drawList(const FrameView& f, std::span<const Draw> list, int bl
         gl_.Uniform4fv(scene_.vertex, static_cast<GLsizei>(sizeof(VertexUniforms) / 16), reinterpret_cast<const GLfloat*>(&u.vertex.frame));
         gl_.Uniform4fv(scene_.fragment, static_cast<GLsizei>(sizeof(FragmentUniforms) / 16), reinterpret_cast<const GLfloat*>(&u.fragment));
         for (unsigned k = 0; k < u.samplers.size(); ++k) {
-            bindTexture(k, textureFor(u.samplers[k].texture), u.samplers[k].sampler == SamplerKind::Clamped ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+            const SamplerKind kind = u.samplers[k].sampler;
+            bindTexture(k, textureFor(u.samplers[k].texture), kind == SamplerKind::Repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE,
+                        kind == SamplerKind::Point ? Filter::Nearest : kind == SamplerKind::Smooth ? Filter::FullSize : Filter::Mips);
         }
         // A posed primitive's vertices are its own; the others start at theirs in the shared buffer. OpenGL 2
         // has no base vertex to draw with, so the attributes start there.

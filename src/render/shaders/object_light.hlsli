@@ -1,5 +1,6 @@
 // The game's object lighting, shared by the scene and skinned vertex shaders. The including shader
-// declares the Frame constants first (ambient, lights, thumbnail, pixelLights).
+// declares the Frame constants first (ambient, lights, thumbnail, pixelLights, eye, specular, cel,
+// celLight, celHalf).
 
 struct Output {
     float4 position : SV_Position;
@@ -143,6 +144,20 @@ float3 skirtSunLight(float3 normal, float3 world) {
         }
     }
     return (saturate(sum) - saturate(sum - sun)) * thumbnail.rgb;
+}
+
+// A cel-shaded material's light at a vertex: x the light (where its colour ramp is read), y the rim
+// (how much the surface faces the camera plus the rim's offset and the damped light), z the highlight.
+// The normal and the light's direction aren't normalized. The game's half vector is wrong, and that is
+// kept. The highlight is capped, as a high power could reach infinity.
+float3 celShadeLight(float3 normal, float3 world) {
+    const float diffuse = max(dot(normal, celLight.xyz), 0);
+    const float3 toEye = normalize(eye.xyz - world);
+    const float3 halfway = (celLight.xyz + toEye) * 0.5;
+    const float towardHalf = dot(normal, celHalf.xyz) / max(dot(halfway, halfway), 1e-6);
+    const float shine = dot(normal, celLight.xyz) > 0 && towardHalf > 0 ? min(pow(towardHalf, cel.w), 10000) : 0;
+    const float rim = cel.y + dot(normal, toEye) + diffuse * cel.z;
+    return float3(diffuse, rim, shine);
 }
 
 // The standard material's specular at a vertex lit as the game lights objects (`lit` 1): each

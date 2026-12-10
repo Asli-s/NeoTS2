@@ -517,6 +517,7 @@ add_library(ts2scene
     src/scene/neighborhood_scene.cpp
     src/scene/ground_decal.cpp
     src/scene/effect_models.cpp
+    src/scene/model_particles.cpp
     src/scene/effect_terrain.cpp
     src/scene/neighborhood_decals.cpp
     src/scene/neighborhood_plumbobs.cpp

@@ -347,8 +347,8 @@ void LotSceneBuilder::drawTerrain() {
     for (const auto& p : between) {
         drawnGround->between.push_back({p.i, p.j, p.fx, p.fy});
     }
-    if (b_.edgeSea()) {
-        b_.scene().drawnGround = {kSteps, columns, rows, std::move(drawn), *b_.edgeSea()};
+    if (const auto sea = b_.edgeSea()) {
+        b_.scene().drawnGround = {kSteps, columns, rows, std::move(drawn), sea->level};
     }
     // Slightly under the floors standing on it.
     auto* instance = b_.place(static_cast<int>(b_.scene().meshes.size() - 1), "terrain", Transform::at(0, 0, -kGroundDrop, 0));

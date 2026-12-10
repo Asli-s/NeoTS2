@@ -72,6 +72,7 @@ cbuffer Material : register(b0, space3) {
     float4 highlight;       // x: 1 for a highlighted floor tile, 2 for a wall tile (0: none), y: its grey
     float4 highlightToTile[2];  // the scene to the tile's u and v, 0 to 1 across it
     float4 streetShadow[2];     // rows giving a lot skirt's coordinates in the neighbors' house shadow (skirtLamps[2].y 1 when there is one)
+    float4 cel;                 // a cel-shaded material, x: 1 for its colour, 2 for its outline, y: 1 with a rim, 2 inverted, z: 1 with a highlight, w: 1 for the ramp's row from the vertices' alpha
 };
 
 #ifndef GL2
@@ -91,21 +92,31 @@ cbuffer Shadows : register(b1, space3) {
     float4 underwaterGradient[64];         // the neighborhood's underwater gradient, from the surface down
     float4 objectFloorsToLot[3];           // the scene's frame to the lot's, for the outdoor floor mask
     float4 objectFloors;                   // the mask's tiles along x and y, its first level and its levels (0: none)
-    float4 seaLevel;                       // x: the pool-style sea's surface, which its haze is deepened from, yz: its depth map's points (0 for none), w: how bright its haze is
-    float4 seaDepthArea;                   // the depth map's area: x0, y0, x1, y1
+    float4 seaLevel;                       // x: the pool-style sea's surface, which its haze is deepened from, yz: the tiles along x and y its cover is known for (0 for none), w: how bright its haze is
+    float4 seaTile;                        // x: the size of those tiles
     float4 litGroundToLot[3];              // the scene's frame to the lot's, for the lit ground
     float4 litGround[4];                   // the lit ground's texels along x and y, its levels (0: none) and its strength, then x: the ground's level, y: 1 with walls, then the objects' grid's origin and cell, and its cells along x, y, z and its levels
 };
 
-// The sea's depth smoothed around the lot in lot view: two values a point (see
-// scene::PaintedTerrain::seaDepthMap).
-StructuredBuffer<float2> seaDepthMap : register(t16, space2);
+// Whether the sea lies over each of the neighborhood's tiles in lot view, 1 or 0 (see
+// scene::PaintedTerrain::seaCover).
+StructuredBuffer<float> seaCover : register(t16, space2);
 
 // Not in the original game: the light the lot's ground and floors send back up (see scene::LitGround),
 // by level, then y, then x. rgb: the sun's light, a: the floor's height (below -1000 where there is
 // none). Then the same again for the rest of the light (a: the texel's room), their average (see
 // scene::LitGround::average), then the walls (see scene::LitGround::walls).
 StructuredBuffer<float4> litGroundMap : register(t17, space2);
+
+// Whether the sea lies over the ground at `world`. Ground lower than the sea can be dry.
+bool underSea(float3 world) {
+    const int2 tiles = (int2)seaLevel.yz;
+    if (tiles.x <= 0) {
+        return true;
+    }
+    const int2 at = clamp((int2)floor(world.xy / seaTile.x), int2(0, 0), tiles - 1);
+    return seaCover[at.y * tiles.x + at.x] > 0.5;
+}
 
 // The depth the pool-style sea's haze takes at `world` (x), and the depth it comes in over (y): the
 // water's own depth there, in both views, so lot view's skirt and the neighborhood's ground around it
@@ -732,9 +743,44 @@ float4 highlightedTile(Input input, float2 tile) {
     return float4(saturate(shown), 1);
 }
 
+// A cel-shaded material, as the game's CelShadedMaterial: the colour ramp at the vertices' light
+// (in `specular`, see celShadeLight) times the diffuse, then the base texture, the rim and the highlight,
+// each laid over by its ramp's alpha. Its outline is its colour alone. The ramps are bound where the
+// normal map, the incidence map and the wall mask go, which this material has none of.
+float4 celShaded(Input input) {
+    if (cel.x > 1.5) {
+        return color;
+    }
+    const float row = cel.w > 0.5 ? input.alpha : input.uv.y;
+    const float4 ramp = normalTexture.Sample(normalSampler, float2(input.specular.x, row));
+    float3 rgb;
+    float alpha = ramp.a;
+    if (hasTexture > 0.5) {
+        // The material script scales the diffuse by a quarter and the texture by four, each step
+        // kept within 0..1.
+        const float4 base = baseTexture.Sample(baseSampler, input.uv);
+        rgb = saturate(4 * base.rgb * saturate(ramp.rgb * color.rgb * 0.25));
+        alpha *= base.a;
+    } else {
+        rgb = saturate(ramp.rgb * color.rgb);
+    }
+    if (cel.y > 0.5) {
+        const float4 edge = incidenceTexture.Sample(incidenceSampler, float2(input.specular.y, 0));
+        rgb = cel.y > 1.5 ? lerp(edge.rgb, rgb, edge.a) : lerp(rgb, edge.rgb, edge.a);
+    }
+    if (cel.z > 0.5) {
+        const float4 shine = maskTexture.Sample(maskSampler, float2(input.specular.z, 0));
+        rgb = lerp(rgb, shine.rgb, shine.a);
+    }
+    return float4(rgb, alpha);
+}
+
 // The specular, then the environment cube, are added over the lit colour, leaving its alpha. The
 // cube's colour scale already holds the texture light.
 float4 main(Input input) : SV_Target {
+    if (cel.x > 0.5) {
+        return celShaded(input);
+    }
     if (highlight.x > 0.5) {
         const float4 at = float4(input.world, 1);
         const float2 tile = float2(dot(highlightToTile[0], at), dot(highlightToTile[1], at));
@@ -773,9 +819,10 @@ float4 main(Input input) : SV_Target {
         lit.rgb *= underwaterAt(input.world.z);
     }
     // Under a neighborhood's pool-style sea everything is hazed as the ground is, whatever its
-    // material. Under lot view's only the skirt ground is (the lot's pools and ponds may lie below),
-    // darkened with depth by the underwater gradient first, as the neighborhood's ground around it is.
-    if (underwater.w > 0.5 && underwaterShade.y > 0.5 && (underwater.w < 1.5 || underwaterShade.z > 0.5)) {
+    // material. Under lot view's only the ground is, where the sea lies over it (the lot's pools and
+    // ponds may lie below). It is darkened with depth by the underwater gradient first, as the
+    // neighborhood's ground around it is.
+    if (underwater.w > 0.5 && underwaterShade.y > 0.5 && (underwater.w < 1.5 || (underwaterShade.z > 0.5 && underSea(input.world)))) {
         if (underwater.w > 1.5 && underwater.z > 0.5) {
             lit.rgb *= underwaterAt(input.world.z);
         }

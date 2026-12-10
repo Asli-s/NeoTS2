@@ -1,4 +1,5 @@
 // Building and viewing scenes: lots, Sims, rigs, roofs, walls and views.
+#include <numbers>
 #include <cstring>
 #include "render/math.hpp"
 #include "content/covering_catalog.hpp"
@@ -14,6 +15,7 @@
 #include "scene/prop_fade.hpp"
 #include "scene/hood_drift.hpp"
 #include "scene/effect_models.hpp"
+#include "scene/model_particles.hpp"
 #include "scene/effect_player.hpp"
 #include "scene/object_effects.hpp"
 #include "scene/particle_emitter.hpp"
@@ -751,6 +753,48 @@ void rigidMetaParticlesKeepTheirDeadParticlesEffects() {
     effect->place(at);
     player.update(0.1f, 0.1f);
     CHECK(near(drawnHeight(), 29.35f));
+}
+
+// Moving a material between scenes renumbers every image it draws with, a cel-shaded one's ramps too.
+void eachImageVisitsCelRamps() {
+    ts2::scene::Material m;
+    m.image = 1;
+    m.cel.emplace();
+    m.cel->ramp = 2;
+    m.cel->edgeRamp = 3;
+    m.eachImage([](int& i) { i = i >= 0 ? i + 10 : -1; });
+    CHECK(m.image == 11 && m.mask == -1 && m.cel->ramp == 12 && m.cel->edgeRamp == 13 && m.cel->specularRamp == -1);
+}
+
+// A model particle draws its shape at the particle, turned about the rotation axis by radians. A
+// shape whose material takes the particle's size is sized by the size curve times the emitter's
+// scale, kept within -1..1, and any other is drawn at its own size.
+void modelParticlesPlaceTheirShape() {
+    using namespace ts2;
+    using Block = effects::ParticleBlock;
+    Block block;
+    block.flags = Block::kModel;
+    block.size.values = {3};
+    block.rotation.values = {std::numbers::pi_v<float> / 2};
+    block.rotationAxis = {0, 0, 2};
+    scene::ParticleEmitter emitter(block, 1);
+    scene::EmitterPlace parent;
+    parent.position = {10, 20, 30};
+    parent.scale = 0.5f;
+    scene::Particle p;
+    p.life = 4;
+    p.age = 1;
+    p.position = {2, 0, 0};
+    const scene::Transform place = scene::modelParticlePlace(block, emitter, parent, p, true);
+    // A quarter turn about z: x goes to y, at 3 x 0.5 kept to 1.
+    CHECK(std::abs(place.m[0]) < 1e-5f && std::abs(place.m[4] - 1) < 1e-5f && std::abs(place.m[10] - 1) < 1e-5f);
+    parent.scale = 0.25f;
+    const scene::Transform smaller = scene::modelParticlePlace(block, emitter, parent, p, true);
+    CHECK(std::abs(smaller.m[4] - 0.75f) < 1e-5f);
+    const scene::Transform ownSize = scene::modelParticlePlace(block, emitter, parent, p, false);
+    CHECK(std::abs(ownSize.m[4] - 1) < 1e-5f && std::abs(ownSize.m[10] - 1) < 1e-5f);
+    parent.scale = 0.5f;
+    CHECK(std::abs(place.m[3] - 11) < 1e-5f && std::abs(place.m[7] - 20) < 1e-5f && std::abs(place.m[11] - 30) < 1e-5f);
 }
 
 void attractorsHoldParticlesInPlace() {
@@ -4782,6 +4826,8 @@ std::vector<Test> sceneTests() {
         {"a particle target thins new particles", particleTargetThinsNewParticles},
         {"a matrix's inverse undoes it", matrixInverseUndoesIt},
         {"attractors hold particles in place", attractorsHoldParticlesInPlace},
+        {"model particles place their shape", modelParticlesPlaceTheirShape},
+        {"a material's images include its cel ramps", eachImageVisitsCelRamps},
         {"sequences play their items in turn", sequencesPlayTheirItemsInTurn},
         {"particle sprites face and size as the game", particleSpritesFaceAndSizeAsTheGame},
         {"particle sprites take their frame and colour", particleSpritesTakeTheirFrameAndColour},

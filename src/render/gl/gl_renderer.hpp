@@ -71,6 +71,10 @@ private:
     float lightMapFade() const override { return gpu_->lightMapFade; }
     bool skinReady(std::uint32_t buffers) const override;
 
+    // How a texture's texels are read: with its smaller levels, from the full size one only, or the
+    // nearest texel of that one.
+    enum class Filter : std::uint8_t { Mips, FullSize, Nearest };
+
     // A texture object and how it is sampled right now. A GL 2 texture carries its sampler's state,
     // so the wrap mode is set when a draw needs another than the last one used.
     struct Texture {
@@ -78,7 +82,7 @@ private:
         GLenum target = GL_TEXTURE_2D;
         bool mips = false;
         GLint wrap = GL_REPEAT;
-        bool nearest = false;  // sampled without filtering
+        Filter filter = Filter::Mips;
     };
     // Objects to delete on the drawing thread: a prepared scene can be let go of on any thread.
     struct Graveyard {
@@ -204,7 +208,7 @@ private:
     void drawBlended(const FrameView& f, const std::vector<Draw>& blended);
     void drawParticles(const FrameView& f, const ParticleBatch& batch);
     void drawSprites(unsigned width, unsigned height);
-    void bindTexture(unsigned unit, Texture& texture, GLint wrap, bool nearest = false);
+    void bindTexture(unsigned unit, Texture& texture, GLint wrap, Filter filter = Filter::Mips);
     void drawSky(const FrameView& f, const Texture& cube, float up);
     void drawTerrain(const FrameView& f, const Mat4& viewProjection, bool reflected);
     void drawWater(const FrameView& f, unsigned width, unsigned height);

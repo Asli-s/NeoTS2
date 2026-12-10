@@ -1933,6 +1933,49 @@ void lotSkirtMeetsTheLotsEdges() {
     std::filesystem::remove_all(root);
 }
 
+// With smooth lot skirts only ground the sea lies over is rounded. A hole in dry land lower than the
+// sea keeps its saved corners.
+void onlyTheSeaBedIsRounded() {
+    using namespace ts2::scene;
+    PaintedTerrain terrain;
+    terrain.columns = terrain.rows = 6;
+    terrain.heights.assign(36, 5.0f);
+    terrain.waterLevel = 4;
+    LotFootprint lot;
+    lot.x0 = lot.y0 = 20;
+    lot.x1 = 40;
+    lot.y1 = 30;
+    lot.place = Transform::at(20, 20, 5, 0);
+    CHECK(!lotSea(terrain, lot, nullptr));
+    // The neighborhood's ground at x 40 goes under water, so the sea lies over the lot's far tile.
+    for (std::uint32_t y = 0; y < 6; ++y) {
+        terrain.heights[static_cast<std::size_t>(y) * 6 + 4] = 1.0f;
+    }
+    const auto sea = lotSea(terrain, lot, nullptr);
+    CHECK(sea && std::abs(sea->level + 1.0f) < 1e-4f && sea->areas.size() == 1);
+    CHECK(sea && !sea->covers(5, 5) && sea->covers(15, 5));
+    // Those tiles are the only ones lot view's sea haze covers: the two beside x 40 in each row.
+    markSeaCover(terrain, lot, nullptr);
+    CHECK(terrain.seaCover.size() == 25 && terrain.seaCover[2] == 0.0f && terrain.seaCover[3] == 1.0f && terrain.seaCover[4] == 1.0f);
+    // The same hole in both halves of a lot whose whole ground is 1 under the sea's level.
+    auto grid = std::make_shared<ts2::array3d::Array3D>();
+    grid->width = 21;
+    grid->height = 11;
+    grid->levels = 1;
+    grid->elementSize = 4;
+    for (std::uint32_t x = 0; x < 21; ++x) {
+        for (std::uint32_t y = 0; y < 11; ++y) {
+            const float h = y == 5 && (x == 5 || x == 15) ? -4.0f : -2.0f;
+            const auto* bytes = reinterpret_cast<const std::uint8_t*>(&h);
+            grid->elements.insert(grid->elements.end(), bytes, bytes + 4);
+        }
+    }
+    const auto drawn = Heights(grid).drawnGrid(0, 4, sea);
+    const auto at = [&](std::size_t x, std::size_t y) { return drawn.at(x * 4 * 41 + y * 4); };
+    CHECK(at(5, 5) == -4.0f && at(4, 5) == -2.0f && at(6, 5) == -2.0f);
+    CHECK(at(15, 5) > -3.5f && at(14, 5) < -2.0f);
+}
+
 } // namespace
 
 std::vector<Test> assetTests() {
@@ -1986,6 +2029,7 @@ std::vector<Test> assetTests() {
         {"env cube reflection turns on as the game's", envCubeReflectionTurnsOnAsTheGames},
         {"specular turns on as the game's", specularTurnsOnAsTheGames},
         {"lot skirt meets the lot's edges", lotSkirtMeetsTheLotsEdges},
+        {"only the sea bed is rounded", onlyTheSeaBedIsRounded},
         {"every container slot is kept", everyContainerSlotIsKept},
     };
 }

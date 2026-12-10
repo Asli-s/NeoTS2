@@ -76,6 +76,27 @@ enum class SkinCover { None, Whole, ByAlpha };
 constexpr float kMirrorOffGrey = 0.6f;
 constexpr float kMirrorPictureGrey = 0.4f;
 
+// A cel-shaded material (CelShadedMaterial), as the memory icons over a Sim's head are drawn. Each
+// vertex is lit by a light fixed to the camera, and that light picks the colour across its ramp
+// texture, so the shape shows in flat bands. A rim and a highlight can be laid over it from their
+// own ramps, and an outline drawn around it.
+struct CelShade {
+    int ramp = -1;      // the colour ramp (csRampTexture), index into Scene::images
+    bool rampSmooth = false;  // the ramp is filtered between its texels (csShadeFilter and csColorFilter bilinear)
+    int edgeRamp = -1;  // the rim's ramp (csEdgeRampTexture), -1 for no rim (csAddEdge off)
+    bool edgeInverted = true;  // the rim ramp's alpha keeps the colour instead of the ramp's (csEdgeRampTextureAlphaInvert)
+    float edgeOffset = 0.3f;   // added to how much the surface faces the camera before the rim ramp
+    float edgeLightDamping = 0;  // times the light, also added
+    int specularRamp = -1;  // the highlight's ramp (csSpecRampTexture), -1 for none (csAddSpecular off)
+    float shininess = 100;
+    // The ramp's row is the vertex colour's alpha (csRouteColorFromAlpha) on meshes with vertex
+    // colours, else the texture coordinates' v.
+    bool rowFromAlpha = false;
+    std::array<float, 3> lightDirection{1, 0, 0.5f};  // toward the light in camera space: right, forward, up (csCameraLightDir)
+    float outlineWidth = 0;  // how far out the outline is pushed along the normals, 0 for none (csAddOutline off)
+    std::array<float, 4> outlineColor{1, 0.3f, 0, 1};
+};
+
 struct Material {
     std::string name;
     std::array<float, 4> color{1, 1, 1, 1};
@@ -127,6 +148,10 @@ struct Material {
     // Takes the colour and alpha of the particle drawing it, as the game's particle model material
     // does (a neighborhood plumbob). Other materials keep their own when an effect draws them.
     bool takesParticleColour = false;
+    // Takes the size of the particle drawing it: the particle model material, or a cel-shaded one in
+    // particle mode (csParticleMode). A shape of any other material is drawn at its own size.
+    bool takesParticleScale = false;
+    std::optional<CelShade> cel;
     bool doubleSided = false;
     bool alphaReplicate = false;  // the texture's alpha stands in for its colour (stdMatBaseTextureAlphaReplicate)
     // A texture of `tiles` frames side by side, shown one at a time, `tileSpeed` frames a second on
@@ -213,6 +238,30 @@ struct Material {
     // option on, the lot seen in the glass's plane, unlit. `color` is the flat grey the game shows
     // with the option off.
     bool mirror = false;
+
+    // Calls `f` with each of its image indexes (-1 for none), so code that moves materials between
+    // scenes renumbers every one. The environment cube is numbered apart (Scene::envCubes).
+    template <typename F>
+    void eachImage(F&& f) {
+        visitImages(*this, f);
+    }
+    template <typename F>
+    void eachImage(F&& f) const {
+        visitImages(*this, f);
+    }
+
+private:
+    template <typename M, typename F>
+    static void visitImages(M& m, F& f) {
+        for (auto* i : {&m.image, &m.mask, &m.detail, &m.normalMap, &m.causticsImage, &m.ripples[0], &m.ripples[1]}) {
+            f(*i);
+        }
+        if (m.cel) {
+            for (auto* i : {&m.cel->ramp, &m.cel->edgeRamp, &m.cel->specularRamp}) {
+                f(*i);
+            }
+        }
+    }
 };
 
 // Triangles sharing one material: per vertex a position, a normal, texture coordinates and,
@@ -492,13 +541,9 @@ struct PaintedTerrain {
     // skirt's pool-style sea are hazed by their depth as they are drawn, as the neighborhood view's
     // pool-style sea hazes everything under it.
     bool seaHazesGround = false;
-    // And the sea's depth around the lot smoothed, which that haze takes in place of each point's own
-    // depth so that it doesn't show every fold and step of the ground (see bakeSeaDepth):
-    // seaDepthSize[0] by seaDepthSize[1] points spread evenly over seaDepthArea (x0, y0, x1, y1), rows
-    // along +y, each the depth and how many times deeper the haze takes it. Empty for none.
-    std::vector<float> seaDepthMap;
-    std::array<int, 2> seaDepthSize{0, 0};
-    std::array<float, 4> seaDepthArea{0, 0, 0, 0};
+    // And which tiles the sea lies over, as waterTiles orders them: 1 or 0. That haze leaves out the
+    // others, whose ground can lie lower than the sea and be dry. Empty when every tile counts.
+    std::vector<float> seaCover;
     std::vector<Image> sky;                // neighborhood-sky2-envcube's six faces, z up
     std::array<float, 3> reflectionTint{0.55f, 0.6f, 0.65f};  // nhoodWaterReflColour
     float reflectionStrength = 0.75f;      // nhoodWaterReflStrength (the sheet's opacity)

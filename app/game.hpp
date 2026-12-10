@@ -62,6 +62,7 @@
 #include "place_lot_dialog.hpp"
 #include "render/frame_plan.hpp"
 #include "scene/imposters.hpp"
+#include "scene/model_particles.hpp"
 #include "scene/object_effects.hpp"
 #include "content/lighting_state.hpp"
 #include "content/lot.hpp"
@@ -1034,6 +1035,9 @@ private:
     double lotEffectsSeconds_ = 0;
     std::vector<ts2::scene::ParticleVertex> effectVertices_;
     std::vector<ts2::render::ParticleBatch> effectBatches_;
+    ts2::scene::ModelParticles modelParticles_;  // the instances the lot's model particles are drawn by
+    std::vector<ts2::scene::ModelParticles::Placed> modelParticlePlaces_;
+    void placeModelParticles();
     void startLotEffects();
     void startLotSky();
     void updateLotEffects(float realSeconds);

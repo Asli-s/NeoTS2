@@ -229,9 +229,7 @@ std::vector<bool> imagesUsed(const Scene& scene) {
         for (const auto& p : scene.meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
             if (p.material >= 0 && static_cast<std::size_t>(p.material) < scene.materials.size()) {
                 const auto& m = scene.materials[static_cast<std::size_t>(p.material)];
-                for (const int i : {m.image, m.mask, m.detail, m.normalMap, m.causticsImage}) {
-                    use(i);
-                }
+                m.eachImage(use);
             }
         }
     }

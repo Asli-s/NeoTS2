@@ -77,14 +77,7 @@ std::vector<int> takeMaterials(Scene& lot, const Scene& rebuilt, const std::vect
             materialAt[i] = known->second;
             continue;
         }
-        m.image = image(m.image);
-        m.normalMap = image(m.normalMap);
-        m.causticsImage = image(m.causticsImage);
-        m.mask = image(m.mask);
-        m.detail = image(m.detail);
-        for (int& ripple : m.ripples) {
-            ripple = image(ripple);
-        }
+        m.eachImage([&](int& i) { i = image(i); });
         m.envCube = -1;  // Walls and floors have no environment cube.
         materialAt[i] = static_cast<int>(lot.materials.size());
         byName.emplace(m.name, materialAt[i]);

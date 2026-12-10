@@ -15,6 +15,9 @@ cbuffer Frame : register(b0, space1) {
     float4 pixelLights;                 // whole numbers, x: how many lights are lit per pixel through the normal map, y, z, w: which
     float4 eye;                         // xyz: the camera's position
     float4 specular;                    // rgb: the material's specular scale, w: its power (0: none)
+    float4 cel;                         // a cel-shaded material, x: 1 for its colour, 2 for its outline, y: the rim's offset or the outline's depth push, z: the rim's light damping, w: shininess
+    float4 celLight;                    // xyz: toward its light in the world, w: the outline's width
+    float4 celHalf;                     // xyz: the camera's right, forward and up added together
     uint jointBase;
     uint morphBase;
     uint2 padding;
@@ -79,9 +82,17 @@ Output main(Input input) {
         }
     }
     Output output;
-    const float4 world = mul(model, float4(position, 1));
-    output.position = mul(viewProjection, world);
+    float4 world = mul(model, float4(position, 1));
     output.normal = mul((float3x3)model, normalize(normal));
+    // A cel-shaded outline is pushed out along the normals and a little farther in depth, then drawn
+    // from its back faces (see scene::CelShade).
+    if (cel.x > 1.5) {
+        world.xyz += output.normal * celLight.w;
+    }
+    output.position = mul(viewProjection, world);
+    if (cel.x > 1.5) {
+        output.position.z -= cel.y * output.position.w;
+    }
     output.uv = input.uv + eyeShift(input.eyeUv);
     output.world = world.xyz;
     output.alpha = input.alpha;
@@ -92,7 +103,7 @@ Output main(Input input) {
     output.skinWrap = float4(skinWrapLight(output.normal, world.xyz), skinShare(input.lightUv.x));
 #endif
     output.reflection = reflectedView(output.normal, world.xyz);
-    output.specular = gameSpecular(output.normal, output.reflection, output.light.w);
+    output.specular = cel.x > 0.5 ? celShadeLight(output.normal, world.xyz) : gameSpecular(output.normal, output.reflection, output.light.w);
     output.lightUv = float2(0, 0);
     pixelLightVectors(output.normal, mul((float3x3)model, tangent), world.xyz, output);
     return output;
