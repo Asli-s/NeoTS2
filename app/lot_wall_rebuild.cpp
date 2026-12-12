@@ -2,6 +2,7 @@
 
 #include "scene/lot_parts.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <tuple>
 #include <unordered_map>

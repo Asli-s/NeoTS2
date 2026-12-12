@@ -9,6 +9,10 @@
 
 namespace app {
 
+struct DescriptionBoxBar {
+    std::uint32_t track = 0x0DDD0150, thumb = 0xCCC30015;
+};
+
 // A script's editable text box (IGZWinTextEdit), as the neighborhood preview's description and the
 // chooser's neighborhood names use them. A wrapped box comes with its upright scroll bar
 // (IGZWinScrollbar2), shown only while the text has more lines than the box shows: its value is the
@@ -25,10 +29,8 @@ namespace app {
 class DescriptionBox {
 public:
     // Takes the text box and, for a box that isn't `singleLine`, the scroll bar inside it.
-    // `maxCharacters` is the script's maxtext. `bar` is the scroll bar's pictures.
-    struct BarPictures {
-        std::uint32_t track = 0x0DDD0150, thumb = 0xCCC30015;
-    };
+    // `maxCharacters` is the script's maxtext.
+    using BarPictures = DescriptionBoxBar;
     void attach(ts2::ui::Screen& screen, int box, std::size_t maxCharacters, bool singleLine = false, BarPictures bar = {});
     // Shows `text` from its first line, with no caret until the box is clicked.
     void setText(ts2::ui::Screen& screen, const std::string& text);
