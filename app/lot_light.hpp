@@ -3,6 +3,7 @@
 #include "content/lighting.hpp"
 #include "lot_casters.hpp"
 #include "scene/assets.hpp"
+#include "scene/lot_light_objects.hpp"
 #include "scene/scene.hpp"
 #include "street_shadow.hpp"
 
@@ -84,7 +85,8 @@ std::shared_ptr<LotLightBase> lotLightChanged(ts2::scene::Assets& assets, const 
 std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared_ptr<LotLightBase> base, const std::string& state,
                                          const std::function<float(std::uint32_t object, std::uint32_t guid)>& strength = {},
                                          const std::function<std::int16_t(std::int16_t room)>& roomPercent = {},
-                                         const std::string& shownSky = {});
+                                         const std::string& shownSky = {},
+                                         const std::vector<ts2::scene::lotlightobjects::LiveObject>* live = nullptr);
 // Then the light worked out, on any thread (one at a time for a lot).
 void workOutLotLight(LotLight& light);
 // Then put into the lot's scene (`place` is where the lot stands in it): its sky, its light maps,

@@ -36,6 +36,31 @@ HeadChain headChain(const Rig& rig) {
     return {head, grip};
 }
 
+SpineChain spineChain(const Rig& rig, const HeadChain& head) {
+    SpineChain chain;
+    if (head.head < 0 || static_cast<std::size_t>(head.head) >= rig.nodes.size()) {
+        return chain;
+    }
+    // A parent always comes before its child, which ends the walk in a broken file.
+    std::array<int, 4> up{};
+    std::size_t n = 0;
+    for (int i = rig.nodes[static_cast<std::size_t>(head.head)].parent, below = head.head; i >= 0 && i < below;
+         below = i, i = rig.nodes[static_cast<std::size_t>(i)].parent) {
+        if (n == up.size()) {
+            return chain;
+        }
+        up[n++] = i;
+        if (rig.nodes[static_cast<std::size_t>(i)].name == "spine0") {
+            for (std::size_t k = 0; k < n; ++k) {
+                chain.joints[k] = up[n - 1 - k];
+            }
+            chain.count = n;
+            return chain;
+        }
+    }
+    return chain;
+}
+
 bool aimHead(const Rig& rig, const HeadChain& chain, const Vec& target, const Vec& pole, std::vector<Transform>& local,
              const std::vector<Transform>& world) {
     if (chain.head < 0 || chain.grip < 0 || local.size() != rig.nodes.size() || world.size() != rig.nodes.size() ||
@@ -92,6 +117,12 @@ std::optional<HeadPlace> headPlace(const Rig& rig, const HeadChain& chain, const
     p.eye = rig.nodes[static_cast<std::size_t>(chain.grip)].translation;
     p.headTurn = turnOf(n.rigidInverse() * world[head]);
     p.headRest = rig.nodes[head].rotation;
+    std::size_t top = head;
+    for (int i = neck; i >= 0 && static_cast<std::size_t>(i) < top; i = rig.nodes[static_cast<std::size_t>(i)].parent) {
+        top = static_cast<std::size_t>(i);
+    }
+    p.rootTurn = turnOf(world[top]);
+    p.root = {world[top].m[3], world[top].m[7], world[top].m[11]};
     return p;
 }
 

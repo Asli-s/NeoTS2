@@ -165,6 +165,20 @@ void put(dbpf::PackageImage& package, const dbpf::ResourceKey& key, std::span<co
     package.resources.push_back(dbpf::storeResource(key, body));
 }
 
+// Puts `texts` first among the table's texts in `language`, replacing or adding.
+void setTexts(str::Record& strings, std::uint8_t language, const std::array<std::string, 2>& texts) {
+    const auto order = str::languageOrder(language);
+    auto at = std::find_if(strings.entries.begin(), strings.entries.end(), [&](const str::Entry& e) { return str::languageOrder(e.language) >= order; });
+    for (const std::string& text : texts) {
+        if (at != strings.entries.end() && at->language == language) {
+            at->value = text;
+        } else {
+            at = strings.entries.insert(at, {language, text, {}});
+        }
+        ++at;
+    }
+}
+
 } // namespace
 
 std::optional<EmptyLotSize> emptyLotSize(int index) {
@@ -304,6 +318,91 @@ dbpf::PackageImage catalogLotPackage(dbpf::PackageImage catalog, std::span<const
         catalog.header[0x40 + i] = static_cast<std::uint8_t>(kWord40 >> (8 * i));
     }
     return catalog;
+}
+
+bool lotNameTaken(const MoveHood& hood, const std::string& name, std::int32_t except) {
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    return std::any_of(hood.lots.begin(), hood.lots.end(), [&](const auto& entry) {
+        const std::string& other = entry.second.own.name;
+        return entry.first != except && std::equal(other.begin(), other.end(), name.begin(), name.end(), [&](char a, char b) { return lower(a) == lower(b); });
+    });
+}
+
+bool renameLot(MoveHood& hood, dbpf::PackageImage& package, std::int32_t id, const std::string& name, std::uint8_t language) {
+    const auto lot = hood.lots.find(id);
+    const dbpf::ResourceKey descriptionKey{nhood::kLotDescriptionType, kLocalGroup, static_cast<std::uint32_t>(id), 0};
+    const dbpf::ResourceKey stringsKey{types::kStringTable, kLocalGroup, kLotStringsBase + static_cast<std::uint32_t>(id), 0};
+    if (lot == hood.lots.end() || id <= 0 || id > kHighestLotId) {
+        return false;
+    }
+    str::Record strings;
+    for (const auto& r : package.resources) {
+        if (r.key == stringsKey) {
+            auto read = str::readRecord(bodyOf(r));
+            if (!read) {
+                return false;
+            }
+            strings = std::move(*read);
+        }
+    }
+    auto renamed = lot->second;
+    renamed.own.name = name;
+    setTexts(strings, language, {name, renamed.own.description});
+    constexpr std::uint8_t kUsEnglish = 1;
+    if (language != kUsEnglish) {
+        setTexts(strings, kUsEnglish, {name, renamed.own.description});
+    }
+    auto description = nhood::writeLotDescriptionRecord(renamed);
+    auto table = str::writeRecord(strings);
+    put(package, descriptionKey, std::move(description));
+    put(package, stringsKey, std::move(table));
+    lot->second = std::move(renamed);
+    return true;
+}
+
+std::string prepareLotForPack(const MoveHood& hood, const dbpf::PackageImage& hoodPackage, std::int32_t id, std::uint8_t language, dbpf::PackageImage& lot) {
+    const auto description = hood.lots.find(id);
+    if (description == hood.lots.end() || id > kHighestLotId) {
+        return "it is not in the neighborhood";
+    }
+    // Flag 0x20 marks a lot changed since the neighborhood was loaded. Loading clears it, so the
+    // game's pack never has it.
+    constexpr std::uint32_t kChangedMark = 0x20;
+    auto own = description->second.own;
+    own.flags &= ~kChangedMark;
+    put(lot, {nhood::kLotInfoType, kLocalGroup, 0, 0}, nhood::writeLotInfo(own));
+
+    const dbpf::ResourceKey textsKey{types::kStringTable, kLocalGroup, 0xA46, 0};
+    str::Record texts;
+    if (const dbpf::StoredResource* there = find(lot, textsKey)) {
+        auto read = str::readRecord(bodyOf(*there));
+        if (!read) {
+            return "its name table can't be read";
+        }
+        texts = std::move(*read);
+    }
+    setTexts(texts, language, {description->second.own.name, description->second.own.description});
+    put(lot, textsKey, str::writeRecord(texts));
+
+    for (const auto& r : hoodPackage.resources) {
+        if (r.key.type != ngbh::kType) {
+            continue;
+        }
+        const auto body = bodyOf(r);
+        auto record = ngbh::readRecord(body);
+        if (!record) {
+            record = ngbh::readOlderRecord(body);
+        }
+        if (!record) {
+            return "the neighborhood's inventories can't be read";
+        }
+        for (const auto& [owner, inventory] : record->lots) {
+            if (owner == id) {
+                put(lot, {ngbh::kPackedLotInventoryType, kLocalGroup, 1, 0}, ngbh::writePackedLotInventory(inventory));
+            }
+        }
+    }
+    return {};
 }
 
 std::string writeNewLots(const MoveHood& hood, dbpf::PackageImage& package) {

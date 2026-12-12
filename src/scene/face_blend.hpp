@@ -71,4 +71,8 @@ void blendBabyFace(scenegraph::Mesh& mesh, const std::optional<faceshape::FaceSh
 // the "normals" mask keeps the base's.
 void applyFaceTemplate(scenegraph::Mesh& mesh, const scenegraph::Mesh& faceTemplate, const FaceMasks& masks);
 
+// Moves a base face to a Sim template's face shape. Normals are made again except where the
+// "normals" mask keeps the base's.
+void applyFaceShape(scenegraph::Mesh& mesh, const faceshape::FaceShape::Mesh& shape, const FaceMasks& masks);
+
 } // namespace ts2::scene

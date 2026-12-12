@@ -114,25 +114,16 @@ std::vector<std::filesystem::path> catalogCharacterFiles(const std::filesystem::
     return out;
 }
 
-bool nameTaken(const ts2::sim::MoveHood& hood, std::int32_t self, const std::string& name) {
-    for (const auto& [id, lot] : hood.lots) {
-        if (id != self && lot.own.name == name) {
-            return true;
-        }
-    }
-    return false;
-}
-
 // The name the Rename dialog starts with: the house's own, or when a lot has that name already the
 // first of "<name>_000" to "<name>_999" no lot has. The house's own when all are taken (what the game
 // does then is not known yet).
 std::string defaultLotName(const ts2::sim::MoveHood& hood, std::int32_t self, const std::string& name) {
-    if (!nameTaken(hood, self, name)) {
+    if (!ts2::sim::lotNameTaken(hood, name, self)) {
         return name;
     }
     for (int n = 0; n < 1000; ++n) {
         std::string numbered = std::format("{}_{:03}", name, n);
-        if (!nameTaken(hood, self, numbered)) {
+        if (!ts2::sim::lotNameTaken(hood, numbered, self)) {
             return numbered;
         }
     }
@@ -374,7 +365,7 @@ void Game::showNewLotImposter(bool show) {
 
 void Game::stopPlacingLot() {
     auto& tool = placeLot_;
-    if (placeLotDialog_.isOpen()) {
+    if (placeLotDialog_.isOpen() && renamingLot_ == 0) {
         placeLotDialog_.close(screen_);
     }
     if (!tool.hood && !tool.asking) {
@@ -396,6 +387,10 @@ void Game::stopPlacingLot() {
 
 void Game::answerPlaceLotDialog(app::PlaceLotDialog::Answer answer) {
     auto& tool = placeLot_;
+    if (renamingLot_ != 0) {
+        answerRenameLot(answer);
+        return;
+    }
     if (answer == app::PlaceLotDialog::Answer::None || !tool.asking || !tool.hood) {
         return;
     }
@@ -413,9 +408,9 @@ void Game::answerPlaceLotDialog(app::PlaceLotDialog::Answer answer) {
         placeLotDialog_.refuseOk(screen_);
     };
     if (placeLotDialog_.kind() == app::PlaceLotDialog::Kind::Rename) {
-        // Only the name the dialog started with is checked against the other lots, as in the game.
+        // Only a name other than the one the dialog started with is checked against the other lots.
         const auto& own = tool.hood->lots.at(tool.id).own;
-        if (name == defaultLotName(*tool.hood, tool.id, own.name) && nameTaken(*tool.hood, tool.id, name)) {
+        if (name != defaultLotName(*tool.hood, tool.id, own.name) && ts2::sim::lotNameTaken(*tool.hood, name, tool.id)) {
             refuse(data_.text(kNeighborhoodText, kNameTakenTitle), data_.text(kNeighborhoodText, kNameTakenText));
             return;
         }
@@ -424,7 +419,7 @@ void Game::answerPlaceLotDialog(app::PlaceLotDialog::Answer answer) {
             refuse(data_.text(kUiText, kBadNameTitle), data_.text(kUiText, kBadNameText) + "\n" + data_.text(kUiText, kBadNameCharacters));
             return;
         }
-        if (nameTaken(*tool.hood, tool.id, name)) {
+        if (ts2::sim::lotNameTaken(*tool.hood, name, tool.id)) {
             refuse(data_.text(kNeighborhoodText, kNameTakenTitle), data_.text(kNeighborhoodText, kNameTakenText));
             return;
         }

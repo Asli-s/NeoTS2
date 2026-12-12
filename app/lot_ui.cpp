@@ -130,18 +130,18 @@ int child(const ts2::ui::Screen& screen, int parent, std::uint32_t id) {
     return -1;
 }
 
+// A to Z folded to lower case and other bytes kept, for the C library's case-blind order.
+std::string foldedCase(std::string text) {
+    for (char& c : text) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return text;
+}
+
 // Funds as the puck shows them, in the game's language.
 std::string fundsText(std::int32_t funds) { return ts2::content::moneyText(funds); }
-
-// A relationship's chemistry level (1-7) as far as it is ported: none until the relationship is
-// listed (flag bit 15), 4 for family that isn't married (flag bit 3). The rest (from both Sims'
-// value 8, a tuning table and mutual attraction) is not done yet, so it is 0.
-int chemistryLevel(const LotLife::Relationship& r) {
-    if ((r.flags & 0x8000) == 0) {
-        return 0;
-    }
-    return r.familyTie && (r.flags & 0x08) == 0 ? 4 : 0;
-}
 
 // The covering catalog's buttons show pictures this many pixels on a side.
 constexpr std::uint32_t kCoveringPictureSide = 40;
@@ -2727,15 +2727,17 @@ void LotUi::showSeasons(LotLife& life) {
 
 std::vector<RelationshipsPanel::Person> LotUi::panelRelationships(LotLife& life, std::int16_t sim) {
     constexpr std::uint32_t kFuriousToken = 0xCF505AB0, kContactToken = 0x8FCD5705;
-    // A token's value 2 over value 1 for the neighbor in value 0 (the first such token), 0 without one.
-    const auto furious = life.inventoryTokenValues(sim, kFuriousToken), contacts = life.inventoryTokenValues(sim, kContactToken);
+    // Only the first singular token whose value 0 is the neighbor counts.
+    // BUGFIX: the game reads past the end of a token with only two values. That counts as 0 here.
+    const auto furious = life.inventoryTokenValues(sim, kFuriousToken, true);
+    const auto contacts = life.inventoryTokenValues(sim, kContactToken, true);
     auto amount = [](const std::vector<std::vector<std::int16_t>>& tokens, std::int16_t neighbor) {
-        for (const auto& v : tokens) {
-            if (v.size() > 2 && v[0] == neighbor && v[1] != 0) {
-                return static_cast<float>(v[2]) / static_cast<float>(v[1]);
-            }
+        const auto it = std::find_if(tokens.begin(), tokens.end(), [&](const auto& v) { return v.size() >= 2 && v[0] == neighbor; });
+        if (it == tokens.end() || (*it)[1] == 0) {
+            return 0.0f;
         }
-        return 0.0f;
+        const std::int16_t left = it->size() > 2 ? (*it)[2] : std::int16_t{0};
+        return static_cast<float>(left) / static_cast<float>((*it)[1]);
     };
     std::vector<RelationshipsPanel::Person> out;
     for (const auto& r : life.relationships(sim)) {
@@ -2753,13 +2755,14 @@ std::vector<RelationshipsPanel::Person> LotUi::panelRelationships(LotLife& life,
         p.contact = amount(contacts, r.neighbor);
         p.coins = r.coins;
         p.skip = r.skip;
-        p.chemistry = chemistryLevel(r);
-        // Sims on the lot come first (the Sims of the selected Sim's current and next interactions
-        // before them are not done yet), then by lifetime.
-        p.sortGroup = r.onLot ? 0 : 1;
+        p.chemistry = r.chemistry;
+        p.chemistryKey = r.chemistryKey;
+        p.sortGroup = r.rank;
         p.picture = targetPicture(relationshipPictures_, life, r.neighbor);
         if (const auto name = life.neighborName(r.neighbor)) {
             p.name = app::fullName(name->first, name->last);
+            p.sortName = foldedCase(name->last);
+            p.sortName2 = foldedCase(name->first);
         }
         out.push_back(std::move(p));
     }
@@ -3228,12 +3231,20 @@ void LotUi::showPetPanel(LotLife& life, std::int16_t sim) {
     const auto personData = life.personData(sim);
     const auto person = [&](std::size_t index) -> std::int16_t { return index < personData.size() ? personData[index] : 0; };
     const std::int16_t species = person(kSpecies);
+    for (const auto& e : petPanel_.takeNeedEdits()) {
+        life.setMotive(sim, e.motive, e.value);
+    }
+    petPanel_.setNeedsDrag(life.testingCheats());
     petPanel_.setNeeds(sim, life.lifeStage(sim), species, life.motives(sim));
     petPanel_.setMood(life.mood(sim));
     const auto age = life.ageProgress(sim);
     petPanel_.setAge(species, life.lifeStage(sim), age.lived, age.length,
                      ts2::content::petAgeTip(species, life.lifeStage(sim), person(kAgeDuration), person(kAgeDaysLeft), person(kDaysBeforeElder)));
     if (petPanel_.showsRelationships()) {
+        for (const auto& e : petPanel_.takeRelationshipEdits()) {
+            life.setRelationshipValue(sim, e.neighbor, e.index, e.value);
+        }
+        petPanel_.setRelationshipMeterDrag(life.testingCheats());
         petPanel_.setRelationships(panelRelationships(life, sim), species);
     }
     if (petPanel_.sub() == PetPanel::Sub::Job) {
@@ -3298,6 +3309,12 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     if (panel_.sub() == LivePanel::Sub::Rewards) {
         panel_.setRewards(rewardsOf(life, sim));
     }
+    for (const auto& e : panel_.takeNeedEdits()) {
+        life.setMotive(sim, e.motive, e.value);
+    }
+    // The game allows dragging the bars only from the next lot load after the cheat. Ours allows it
+    // at once on purpose.
+    panel_.setNeedsDrag(life.testingCheats());
     panel_.setNeeds(sim, life.lifeStage(sim), life.motives(sim));
     panel_.setMood(life.mood(sim), life.aspirationScore(sim));
     const auto personData = life.personData(sim);
@@ -3358,6 +3375,10 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
         panel_.setMemories(panelMemories(life, sim));
     }
     if (panel_.showsRelationships()) {
+        for (const auto& e : panel_.takeRelationshipEdits()) {
+            life.setRelationshipValue(sim, e.neighbor, e.index, e.value);
+        }
+        panel_.setRelationshipMeterDrag(life.testingCheats());
         const auto data = life.personData(sim);
         panel_.setRelationships(panelRelationships(life, sim), data.size() > 0xBA ? data[0xBA] : 0);
     }
@@ -3434,6 +3455,7 @@ void LotUi::mouseButton(int x, int y, bool down, LotLife& life) {
     buyPanel_.grid().mouseButton(x, y, down);
     buildPanel_.grid().mouseButton(x, y, down);
     panel_.mouseButton(x, y, down);
+    petPanel_.mouseButton(x, y, down);
     const auto at = queue_.itemAt(x, y);
     if (down) {
         queuePressed_ = at;

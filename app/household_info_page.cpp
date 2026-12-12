@@ -49,8 +49,11 @@ void HouseholdInfoPage::show(const Contents& contents, const std::vector<CardSim
         return;
     }
     screen_->setVisible(layout_, true);
-    screen_->setText(screen_->find(layout_, kHousehold), contents.household);
-    screen_->setText(screen_->find(layout_, kLot), contents.lot);
+    for (const auto& [id, text] : {std::pair{kHousehold, &contents.household}, std::pair{kLot, &contents.lot}}) {
+        const int window = screen_->find(layout_, id);
+        screen_->setText(window, *text);
+        screen_->fitText(window, "...");
+    }
     screen_->setText(screen_->find(layout_, kWorth), contents.worth);
     bio_.setText(*screen_, contents.bio.empty() ? noBio_ : contents.bio);
     // The Info button stays pressed in while its page shows.

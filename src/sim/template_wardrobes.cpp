@@ -75,13 +75,13 @@ struct Entry {
 
 } // namespace
 
-void dropWardrobe(dbpf::PackageImage& hood, std::uint32_t household) {
+std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> wardrobeKeys(const dbpf::PackageImage& hood, std::uint32_t household) {
     const auto collection = std::find_if(hood.resources.begin(), hood.resources.end(),
                                          [&](const dbpf::StoredResource& r) { return r.key.type == kWardrobeType && r.key.instance == household; });
     if (collection == hood.resources.end()) {
-        return;
+        return {};
     }
-    std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> drop{{kWardrobeType, collection->key.group, household},
+    std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> keys{{kWardrobeType, collection->key.group, household},
                                                                            {reflist::kType, collection->key.group, household}};
     std::map<std::pair<std::uint32_t, std::uint32_t>, const dbpf::StoredResource*> lists;
     for (const dbpf::StoredResource& r : hood.resources) {
@@ -95,9 +95,17 @@ void dropWardrobe(dbpf::PackageImage& hood, std::uint32_t household) {
         }
         const auto list = lists.find({r.key.group, r.key.instance});
         if (list != lists.end() && namesCollection(reflist::parse(bodyOf(*list->second)), household)) {
-            drop.insert({kWardrobeEntryType, r.key.group, r.key.instance});
-            drop.insert({reflist::kType, r.key.group, r.key.instance});
+            keys.insert({kWardrobeEntryType, r.key.group, r.key.instance});
+            keys.insert({reflist::kType, r.key.group, r.key.instance});
         }
+    }
+    return keys;
+}
+
+void dropWardrobe(dbpf::PackageImage& hood, std::uint32_t household) {
+    const auto drop = wardrobeKeys(hood, household);
+    if (drop.empty()) {
+        return;
     }
     dbpf::removeResources(hood, [&](const dbpf::ResourceKey& key) { return key.instanceHigh == 0 && drop.contains({key.type, key.group, key.instance}); });
 }

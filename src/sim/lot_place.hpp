@@ -76,6 +76,20 @@ void putInstalledPacks(dbpf::PackageImage& lot, std::span<const std::uint8_t> in
 // instance 1) replaced and "sig" (0x45585069, instance 1) added.
 dbpf::PackageImage catalogLotPackage(dbpf::PackageImage catalog, std::span<const std::uint8_t> installedPacks);
 
+// Whether a lot other than `except` (0 for none) has the name. Capitals and small letters (a to z)
+// are alike.
+bool lotNameTaken(const MoveHood& hood, const std::string& name, std::int32_t except = 0);
+
+// Renames a lot in `hood` and in its package: its description, and its string table (0x8000 + its
+// id) in `language` and in US English (1). False when the lot or the table can't be written, and then
+// nothing has changed.
+bool renameLot(MoveHood& hood, dbpf::PackageImage& package, std::int32_t id, const std::string& name, std::uint8_t language);
+
+// Puts into a lot's package what the game packs with it: its lot info, its name and description as
+// the first two texts of string table 0xA46 in `language`, and its inventory from the neighborhood.
+// Empty, or why it can't.
+std::string prepareLotForPack(const MoveHood& hood, const dbpf::PackageImage& hoodPackage, std::int32_t id, std::uint8_t language, dbpf::PackageImage& lot);
+
 // Adds the new lots' records to a neighborhood's package: each one's description, its string table
 // (0x8000 + its id: its name and description in language 1, replacing a table left there) and an
 // empty inventory in the neighborhood record, after the others. Empty, or why it can't.

@@ -513,6 +513,13 @@ void exportedLotTablesKeepTheGameOrder() {
     CHECK(!ts2::neighbor_remap::readExport(std::span(d).first(d.size() - 4)));
     const auto cut = ts2::neighbor_remap::parseExport(std::span(d).first(60));
     CHECK(cut.version == 2 && cut.neighborIds.empty());
+
+    // A packed household lists the Sims that came along in table 4.
+    ts2::neighbor_remap::Tables packed;
+    packed.sims = {0x28};
+    packed.others = {0x1F, 0x21};
+    const auto withOthers = ts2::neighbor_remap::readExport(ts2::neighbor_remap::writeExport(packed));
+    CHECK(withOthers && withOthers->sims == packed.sims && withOthers->others == packed.others);
 }
 
 // A saved object's place, posed joints and playing animations: the cObject place and joints, then the

@@ -21,6 +21,11 @@ namespace {
 // known yet.
 constexpr double kFadeSeconds = 2.8;
 
+// In seconds, 0.5 when the light files don't set it. Kept within 0 .. 10 against a broken file.
+double lampFadeSeconds(const ts2::content::Lighting& lighting) {
+    return std::clamp(static_cast<double>(lighting.number("objectLightTransitionTime", 0.5f)), 0.0, 10.0);
+}
+
 // Both states' lights at once, each scaled by its share: the same light on things as fading every
 // light's colour when they point the same way.
 ts2::scene::ObjectLighting between(const ts2::scene::ObjectLighting& from, const ts2::scene::ObjectLighting& to, float t) {
@@ -66,6 +71,46 @@ LotDaylight::~LotDaylight() {
     }
 }
 
+std::vector<ts2::scene::lotlightobjects::LiveObject> LotDaylight::liveObjects(ts2::scene::Assets& assets, const ts2::scene::Scene& scene,
+                                                                              LotLife& life) {
+    constexpr std::size_t kDirectionField = 1;
+    std::vector<ts2::scene::lotlightobjects::LiveObject> out;
+    const auto& world = life.simulation().world();
+    for (const auto& placed : scene.placedObjects) {
+        if (placed.object > 0x7FFF || placed.instance >= scene.instances.size() || placed.model.empty()) {
+            continue;
+        }
+        const auto* object = world.find(static_cast<std::int16_t>(placed.object));
+        if (object == nullptr || object->removed || object->isPerson() || object->x == ts2::sim::kOffLot || object->y == ts2::sim::kOffLot) {
+            continue;
+        }
+        auto known = lightModels_.find(placed.model);
+        if (known == lightModels_.end()) {
+            known = lightModels_.emplace(placed.model, ts2::scene::lotlightobjects::hasLights(assets, placed.model)).first;
+        }
+        if (!known->second) {
+            continue;
+        }
+        // An instance not placed yet, or hidden, has an empty transform.
+        const auto& m = scene.instances[placed.instance].transform.m;
+        if (std::all_of(m.begin(), m.begin() + 11, [](float v) { return v == 0.0f; })) {
+            continue;
+        }
+        ts2::scene::lotlightobjects::LiveObject live;
+        live.id = placed.object;
+        live.guid = object->definition.guid();
+        live.kind = object->definition.field(ts2::objd::field::kType);
+        live.level = object->level;
+        live.facing = object->data[kDirectionField];
+        live.x = static_cast<float>(object->y) / 65536.0f;  // the lot's x and y are the position's y and x
+        live.y = static_cast<float>(object->x) / 65536.0f;
+        (placed.lotFrame.rigidInverse() * scene.instances[placed.instance].transform).apply(live.position.data(), true);
+        live.model = placed.model;
+        out.push_back(std::move(live));
+    }
+    return out;
+}
+
 void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, ts2::scene::Assets& assets, ts2::scene::Scene& scene,
                          ts2::render::IRenderer& renderer, LotLife& life) {
     if (!base_) {
@@ -108,9 +153,22 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
         const auto* object = id <= 0x7FFF ? world.find(static_cast<std::int16_t>(id)) : nullptr;
         return object && object->definition.guid() == guid ? object->lightStrength : 0.0f;
     };
-    const bool lampsChanged = !lampsRead_ || std::any_of(lamps_.begin(), lamps_.end(), [&](const auto& lamp) {
+    bool liveChanged = false;
+    if (!liveFor_ || *liveFor_ != world.objectsVersion() || !life.movedObjects().empty()) {
+        liveFor_ = world.objectsVersion();
+        auto live = liveObjects(assets, scene, life);
+        using Live = ts2::scene::lotlightobjects::LiveObject;
+        const bool same = std::equal(live.begin(), live.end(), live_.begin(), live_.end(), [](const Live& a, const Live& b) {
+            return a.id == b.id && a.guid == b.guid && a.level == b.level && a.facing == b.facing && a.x == b.x && a.y == b.y && a.model == b.model;
+        });
+        liveChanged = lampsRead_ && !same;
+        live_ = std::move(live);
+    }
+    const bool strengthChanged = std::any_of(lamps_.begin(), lamps_.end(), [&](const auto& lamp) {
         return strengthOf(lamp.object, lamp.guid) != lamp.strength;
     });
+    const bool lampSwitched = liveChanged || (lampsRead_ && strengthChanged);
+    const bool lampsChanged = !lampsRead_ || strengthChanged;
     std::string wanted = state_;
     // By day the season in the neighborhood's weather record picks the state. Without Seasons there
     // is none. Whether the sky is overcast is not known yet.
@@ -128,7 +186,7 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     // A script set a room's light percent.
     const bool roomsChanged = world.roomLightsVersion() != roomLightsVersion_;
     roomLightsVersion_ = world.roomLightsVersion();
-    if (wanted == state_ && !lampsChanged && !roomsChanged && !again_) {
+    if (wanted == state_ && !lampsChanged && !liveChanged && !roomsChanged && !again_) {
         return;
     }
     again_ = false;
@@ -141,7 +199,7 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
             const float strength = strengthOf(id, guid);
             lamps_.push_back({id, guid, strength});
             return strength;
-        }, [&world](std::int16_t room) { return world.roomLightPercent(room); }, skyShown_);
+        }, [&world](std::int16_t room) { return world.roomLightPercent(room); }, skyShown_, &live_);
     } catch (const std::exception& ex) {
         ts2::diag::error(std::format("lot light: reading the lot's lights for {} failed: {}", wanted, ex.what()));
     }
@@ -151,6 +209,10 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     }
     state_ = lotLightState(*light);
     workingFade_ = changeFade_.value_or(kFadeSeconds);
+    if (lampSwitched) {
+        // A longer fade still running keeps its length.
+        workingFade_ = std::max(lampFadeSeconds(assets.lighting()), fade_ < 1 ? fadeSeconds_ : 0.0);
+    }
     changeFade_.reset();
     working_ = std::async(std::launch::async, [light = std::move(light)] {
         workOutLotLight(*light);

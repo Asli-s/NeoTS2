@@ -50,6 +50,17 @@ std::array<int, 2> placeOf(const ts2::ui::Screen& screen, int window) {
 
 } // namespace
 
+ts2::tga::Pixels framedClothingPicture(ts2::tga::Pixels picture, const ts2::tga::Pixels& shape) {
+    if (shape.width == 0 || shape.height == 0 || picture.height == 0) {
+        return picture;
+    }
+    const auto across = static_cast<std::uint32_t>(static_cast<std::uint64_t>(picture.height) * shape.width / shape.height);
+    if (across > 0 && across < picture.width) {
+        picture = ts2::content::placed(picture, across, picture.height, -static_cast<int>((picture.width - across) / 2), 0);
+    }
+    return ts2::content::masked(ts2::content::scaled(picture, shape.width, shape.height), shape);
+}
+
 bool PlanOutfitDialog::open(ts2::ui::Screen& screen, int width, int height) {
     close(screen);
     root_ = screen.load(kScripts, kScript, 0, 0);
@@ -186,17 +197,8 @@ void PlanOutfitDialog::showPage(ts2::ui::Screen& screen) {
             auto [kept, drawn] = pictures_.try_emplace({piece.type, piece.group, piece.instance, piece.instanceHigh, tall});
             if (drawn && source_.pictureOf) {
                 if (auto picture = source_.pictureOf(piece, tall)) {
-                    // Cut to the rounded shape of the item's own picture, inside its frame. A square picture
-                    // in the tall frame keeps its full height and loses its sides, as its camera's name
-                    // (clothes_fullbody_cropH) says, and as the game's pictures leave room for.
                     const auto shape = screen.data().image(kImages, tall ? kTallShape : kSquareShape);
-                    if (shape && shape->height > 0 && picture->height > 0) {
-                        const auto across = static_cast<std::uint32_t>(static_cast<std::uint64_t>(picture->height) * shape->width / shape->height);
-                        if (across > 0 && across < picture->width) {
-                            picture = ts2::content::placed(*picture, across, picture->height, -static_cast<int>((picture->width - across) / 2), 0);
-                        }
-                    }
-                    kept->second = shape ? ts2::content::masked(ts2::content::scaled(*picture, shape->width, shape->height), *shape) : *picture;
+                    kept->second = shape ? framedClothingPicture(std::move(*picture), *shape) : std::move(*picture);
                 }
             }
             if (kept->second) {

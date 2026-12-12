@@ -5,10 +5,12 @@
 #include "scene/object_lights.hpp"
 #include "scene/portal_records.hpp"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace ts2::content {
@@ -20,6 +22,18 @@ class Assets;
 }
 
 namespace ts2::scene::lotlightobjects {
+
+// An object with lights as it stands on the played lot now.
+struct LiveObject {
+    std::uint32_t id = 0;
+    std::uint32_t guid = 0;
+    int kind = -1;    // the object definition's type
+    int level = 0;    // 1 at the ground
+    int facing = 0;
+    float x = 0, y = 0;  // the tile point it stands at
+    std::array<float, 3> position{0, 0, 0};  // where its model stands, in tiles
+    std::string model;
+};
 
 // The objects of a lot that light it: its lamps (anything with lights that is not a door or a
 // window) as floor and wall light sources, and its windows, doors and arches as portals.
@@ -34,6 +48,8 @@ struct Queries {
     std::function<bool(std::int16_t room)> roomLit;
     // Spot lamps light the floor only inside their beams.
     bool beams = false;
+    // One the saved lot doesn't have, or has elsewhere, shines from where it stands now.
+    const std::vector<LiveObject>* live = nullptr;
 };
 
 struct Found {
@@ -53,5 +69,7 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
 // Reads the objects and gathers them in one step.
 Found gather(Assets& assets, const content::Lot& lot, const std::filesystem::path& lotPackage, const content::Lighting::State& state,
              const Queries& queries);
+
+bool hasLights(Assets& assets, const std::string& model);
 
 } // namespace ts2::scene::lotlightobjects

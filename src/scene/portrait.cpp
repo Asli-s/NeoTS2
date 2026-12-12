@@ -133,9 +133,9 @@ PortraitCamera outfitViewCamera(const std::array<float, 3>& centre, unsigned wid
 }
 
 // The box is centred 0.05 above the head joint.
-PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, unsigned height, float turn) {
+PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, unsigned height, float turn, float away) {
     constexpr float kBoxWidth = 0.3f, kBoxDepth = 0.3f, kBoxHeight = 0.3f, kBoxRaise = 0.05f;
-    return framingCamera({head[0], head[1], head[2] + kBoxRaise}, kBoxWidth, kBoxHeight, kBoxDepth, width, height, turn);
+    return framingCamera({head[0], head[1], head[2] + kBoxRaise}, kBoxWidth, kBoxHeight, kBoxDepth, width, height, turn, away);
 }
 
 std::string simViewPose(std::uint32_t age) {

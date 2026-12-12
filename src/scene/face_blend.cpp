@@ -36,12 +36,9 @@ std::vector<float> weights(const std::vector<MaskPoint>& mask, const std::vector
     return w;
 }
 
-// A parent's baby face, vertex by vertex: the base plus the offset of the first point of its shape
-// with the vertex's texture coordinates. The base where it has none.
-std::vector<float> parentFace(const std::optional<faceshape::FaceShape>& shape, const std::vector<float>& base,
-                              const std::vector<float>& uv) {
+// Each vertex takes the offset of the first shape point at its texture coordinates.
+std::vector<float> shapedFace(const faceshape::FaceShape::Mesh* mesh, const std::vector<float>& base, const std::vector<float>& uv) {
     std::vector<float> face = base;
-    const auto* mesh = shape ? shape->find(kBabyShapeAge, 0, 0) : nullptr;
     if (mesh == nullptr) {
         return face;
     }
@@ -57,6 +54,11 @@ std::vector<float> parentFace(const std::optional<faceshape::FaceShape>& shape, 
         }
     }
     return face;
+}
+
+std::vector<float> parentFace(const std::optional<faceshape::FaceShape>& shape, const std::vector<float>& base,
+                              const std::vector<float>& uv) {
+    return shapedFace(shape ? shape->find(kBabyShapeAge, 0, 0) : nullptr, base, uv);
 }
 
 void writeFloats(sg::Element& element, const std::vector<float>& values) {
@@ -300,6 +302,43 @@ void applyFaceTemplate(sg::Mesh& mesh, const sg::Mesh& faceTemplate, const FaceM
             }
         }
     }
+    writeFloats(*positionElement, face);
+    if (normalElement != nullptr && ownNormals.size() == face.size()) {
+        const auto keep = masks.find("normals");
+        const std::vector<float> none(face.size() / 3, 0.0f);
+        writeFloats(*normalElement, faceNormals(mesh, link, face, ownNormals, keep != masks.end() ? weights(keep->second, uv) : none));
+    }
+}
+
+void applyFaceShape(sg::Mesh& mesh, const faceshape::FaceShape::Mesh& shape, const FaceMasks& masks) {
+    const auto group = std::find_if(mesh.groups.begin(), mesh.groups.end(),
+                                    [&](const sg::Group& g) { return g.primitive == sg::kTriangleList && g.link < mesh.links.size(); });
+    if (group == mesh.groups.end()) {
+        return;
+    }
+    const std::size_t link = group->link;
+    const auto& elements = mesh.links[link];
+    if (std::any_of(elements.aliases.begin(), elements.aliases.end(), [](const auto& alias) { return !alias.empty(); })) {
+        diag::warnOnce("face shape: the base face's vertices are shared in a way not read, so it isn't changed");
+        return;
+    }
+    auto element = [&](std::uint32_t identity) -> sg::Element* {
+        for (const std::uint16_t e : elements.elements) {
+            if (e < mesh.elements.size() && mesh.elements[e].identity == identity) {
+                return &mesh.elements[e];
+            }
+        }
+        return nullptr;
+    };
+    sg::Element* positionElement = element(sg::kPositions);
+    sg::Element* normalElement = element(sg::kNormals);
+    const auto base = sg::vertexFloats(mesh, elements, sg::kPositions);
+    const auto uv = sg::vertexFloats(mesh, elements, sg::kTextureCoordinates);
+    const auto ownNormals = sg::vertexFloats(mesh, elements, sg::kNormals);
+    if (positionElement == nullptr || base.empty() || uv.size() / 2 != base.size() / 3) {
+        return;
+    }
+    const std::vector<float> face = shapedFace(&shape, base, uv);
     writeFloats(*positionElement, face);
     if (normalElement != nullptr && ownNormals.size() == face.size()) {
         const auto keep = masks.find("normals");

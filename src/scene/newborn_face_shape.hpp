@@ -3,6 +3,7 @@
 #include "formats/face_shape.hpp"
 #include "scene/assets.hpp"
 #include "scene/face_blend.hpp"
+#include "scene/face_sliders.hpp"
 #include "scene/outfit_catalog.hpp"
 
 #include <array>
@@ -36,6 +37,11 @@ std::optional<faceshape::FaceShape> newbornFaceShape(Assets& assets, const faces
 std::optional<faceshape::FaceShape> madeFaceShape(Assets& assets, const std::vector<CatalogPart>& faceTemplates, const std::string& family,
                                                   const std::string& skinTone);
 
+// A face edited in Create a Sim, every age, gender and level: the `start` face (the base face where
+// it has no mesh) changed by `steps` in order. None, with a warning, when a base face is missing.
+std::optional<faceshape::FaceShape> editedFaceShape(Assets& assets, const OutfitCatalog& catalog, const faceshape::FaceShape& start,
+                                                    std::span<const FaceStep> steps, const std::string& skinTone);
+
 // The geometry node (GMND) of the base face a new Sim's face is built on: the catalog's skin face
 // part of skin tone `skinTone` (else the first) for catalog age flag `ageFlag` and gender flag
 // `genderFlag` (1 female, 2 male), its near or far-away level. None when the catalog has none.
@@ -56,10 +62,15 @@ std::optional<NewbornFaceVertices> newbornFaceVertices(Assets& assets, const fac
                                                        std::uint8_t gender, bool far);
 
 // One mesh of a made Sim's face (face shape age and gender, near or far away), as madeFaceShape
-// moves it, with its normals made by the newborn rule. Without a template the base's own normals
-// are kept. None when the base face is missing or a template can't be read.
+// moves it, with its normals made by the newborn rule, also where the template has no mesh of that
+// age. None when the base face is missing or a template can't be read.
 std::optional<NewbornFaceVertices> madeFaceVertices(Assets& assets, const std::vector<CatalogPart>& faceTemplates, const std::string& family,
                                                     const std::string& skinTone, std::uint8_t age, std::uint8_t gender, bool far);
+
+// The same for a Sim template's face shape laid on the base face. The base face where the shape has
+// no fitting mesh. None when the base face is missing.
+std::optional<NewbornFaceVertices> shapedFaceVertices(Assets& assets, const faceshape::FaceShape& shape, const std::string& skinTone,
+                                                      std::uint8_t age, std::uint8_t gender, bool far);
 
 // A grip's place on a new Sim's face (glasses_grip, mouth_grip), for its model's bone adjustments.
 struct FaceGrip {
@@ -85,6 +96,9 @@ std::vector<FaceGrip> newbornFaceGrips(Assets& assets, const faceshape::FaceShap
 // (see madeFaceShape) in place of the blended face. Throws when a template can't be read.
 std::vector<FaceGrip> madeFaceGrips(Assets& assets, const std::vector<CatalogPart>& faceTemplates, const std::string& family,
                                     const std::string& skinTone, int age, std::uint32_t genderFlag, const std::string& skeletonName);
+
+std::vector<FaceGrip> shapedFaceGrips(Assets& assets, const faceshape::FaceShape& shape, const std::string& skinTone, int age,
+                                      std::uint32_t genderFlag, const std::string& skeletonName);
 
 // An overlay's base texture, its drawing order (lowest first) and its material's name without
 // "_txmt".

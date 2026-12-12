@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
+#include <tuple>
 
 namespace ts2::sim {
 
@@ -12,6 +14,10 @@ namespace ts2::sim {
 // with a reference list naming the collection and one outfit.
 constexpr std::uint32_t kWardrobeType = 0x6C4F359D;
 constexpr std::uint32_t kWardrobeEntryType = 0x0C560F39;
+
+// The keys (type, group, instance) of the wardrobe `hood` keeps at `household`, as dropWardrobe takes them out. Empty when it
+// has no collection.
+std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> wardrobeKeys(const dbpf::PackageImage& hood, std::uint32_t household);
 
 // Takes out the wardrobe `hood` keeps at `household`: the collection, its reference list and every
 // binary index naming it, with their reference lists. The game does this for each household it

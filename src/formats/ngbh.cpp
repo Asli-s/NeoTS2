@@ -300,4 +300,11 @@ std::vector<std::uint8_t> writeGameWideRecord(const Inventory& inventory) {
     return w.take();
 }
 
+std::vector<std::uint8_t> writePackedLotInventory(const Inventory& inventory) {
+    BinaryWriter w;
+    w.u32(kWrittenVersion);
+    writeInventory(w, inventory);
+    return w.take();
+}
+
 } // namespace ts2::ngbh

@@ -1036,7 +1036,10 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
                    std::to_string(thread_.temps[5])};
     }
     if (type->definition.isMultiTileMaster()) {
-        return createParts(*type, o[4], flags);
+        if (container != nullptr) {
+            throw Stop{Outcome::Unsupported, "Create Object of a multi-tile object in a slot", hex(o[4], 2)};
+        }
+        return createParts(*type, spot, flags);
     }
 
     SimObject& created = world().create(type->group, type->definition, containerSlotsOf(code_, *type));
@@ -1083,12 +1086,10 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
 
 // A multi-tile master's type makes its parts, each an object of its own, lead first (see
 // CodeSource::multiTileParts). Each part's data 0x13 names the lead, and the lead's current value
-// (data 0x29) is the master's price. The lead becomes the stack object. Only out of world is done
-// yet. A master without a lead part is not supported.
-bool Execution::createParts(const ObjectType& master, std::uint8_t placement, std::uint8_t flags) {
-    if (placement != kPlaceOutOfWorld) {
-        throw Stop{Outcome::Unsupported, "Create Object of a multi-tile object placed on the lot", hex(placement, 2)};
-    }
+// (data 0x29) is the master's price. The lead becomes the stack object. With a spot, the whole object
+// must pass the placement test with its lead there, else every part is deleted. A master without a
+// lead part is not supported.
+bool Execution::createParts(const ObjectType& master, const std::optional<CreateSpot>& spot, std::uint8_t flags) {
     if (code_.multiTileParts(master).empty()) {
         throw Stop{Outcome::Unsupported, "Create Object of a multi-tile object without a lead part", hex(master.definition.guid(), 8)};
     }
@@ -1096,6 +1097,16 @@ bool Execution::createParts(const ObjectType& master, std::uint8_t placement, st
     SimObject& lead = *parts.front();
     if (startCreatedParts) {
         startCreatedParts(parts);
+    }
+    if (spot) {
+        const auto& placementTest = world().objectFits();
+        constexpr float kFixed = 65536.0f;
+        if (placementTest && !placementTest(lead, static_cast<float>(spot->x) / kFixed, static_cast<float>(spot->y) / kFixed, spot->level,
+                                            spot->facing.value_or(lead.data[kDirectionField]))) {
+            world().remove(lead);
+            return false;
+        }
+        putAtSpot(lead, SnapTarget{spot->x, spot->y, spot->level, spot->facing});
     }
     passToMain(lead, flags);
     stackObject() = lead.id;

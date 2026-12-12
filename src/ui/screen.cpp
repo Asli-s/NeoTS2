@@ -1232,6 +1232,130 @@ int Screen::textWidth(int window) {
     return fonts_.width(fonts_.style(w.font), w.text);
 }
 
+namespace {
+
+// In bytes, 1 for a broken byte.
+std::size_t charLength(unsigned char lead) {
+    return lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+}
+
+} // namespace
+
+void Screen::fitText(int window, const std::string& ellipsis) {
+    if (window < 0) {
+        return;
+    }
+    const Window& w = windows_[static_cast<std::size_t>(window)];
+    const std::string text = w.text;
+    const FontStyle& style = fonts_.style(w.font);
+    const auto game = fonts_.gameLine(style);
+    const int line = std::max(1, game ? game->height + style.lineSpacing : fonts_.lineHeight(style));
+    const int boxWidth = w.w, boxHeight = w.h;
+    const auto width = [&](std::string_view s) { return fonts_.width(style, std::string(s)); };
+    const auto charsThatFit = [&](std::string_view s, int room) {
+        std::size_t n = 0;
+        while (n < s.size()) {
+            const std::size_t next = std::min(s.size(), n + charLength(static_cast<unsigned char>(s[n])));
+            if (width(s.substr(0, next)) > room) {
+                break;
+            }
+            n = next;
+        }
+        return n;
+    };
+
+    const bool newline = text.find_first_of("\n\r") != std::string::npos;
+    const int full = newline ? 1 : width(text);
+    if (!newline && full < boxWidth) {
+        return;
+    }
+    const auto wraps = [&](int room, int lines) {
+        const std::vector<std::size_t> starts = breakLines(text, style, room);
+        if (static_cast<int>(starts.size()) > lines) {
+            return false;
+        }
+        for (std::size_t i = 0; i < starts.size(); ++i) {
+            const std::size_t end = i + 1 < starts.size() ? starts[i + 1] : text.size();
+            if (width(withoutTrailingSpaces(std::string_view(text).substr(starts[i], end - starts[i]))) > room) {
+                return false;
+            }
+        }
+        return true;
+    };
+    // The narrowest width from 20 to 4000 the text wraps into `lines` at, found by halving, 0 for none.
+    const auto narrowest = [&](int lines) {
+        int low = 20, high = 4000;
+        while (low <= high) {
+            const int middle = (low + high) / 2;
+            if (!wraps(middle, lines)) {
+                low = middle + 1;
+            } else {
+                if (low == high) {
+                    return low;
+                }
+                high = middle;
+            }
+        }
+        return 0;
+    };
+    // A box shorter than a line counts as one line.
+    const int mostLines = std::max(boxHeight, line) / line;
+    for (int lines = full / std::max(1, boxWidth) + 1; lines <= mostLines; ++lines) {
+        const int needed = narrowest(lines);
+        if (needed != 0 && needed < boxWidth) {
+            return;
+        }
+    }
+
+    // Each line takes what wraps into the box less 8 pixels. The last is cut again to the box less
+    // four ellipses, and the ellipsis is added after it even when it ends one already.
+    const int ellipsisWidth = width(ellipsis);
+    std::string out;
+    std::size_t at = 0;
+    for (int left = boxHeight / line; at < text.size() && left > 0; --left) {
+        const std::string_view rest = std::string_view(text).substr(at);
+        const int room = boxWidth - 8;
+        const std::vector<std::size_t> starts = breakLines(std::string(rest), style, room);
+        std::size_t taken = starts.size() > 1 ? starts[1] : rest.size();
+        if (width(withoutTrailingSpaces(rest.substr(0, taken))) > room) {
+            taken = 0;
+            while (taken < rest.size()) {
+                const std::size_t next = std::min(rest.size(), taken + charLength(static_cast<unsigned char>(rest[taken])));
+                if (width(rest.substr(0, next)) >= room) {
+                    break;
+                }
+                taken = next;
+            }
+            taken = std::max(taken, std::min(rest.size(), charLength(static_cast<unsigned char>(rest[0]))));
+        }
+        if (taken == 0) {
+            break;
+        }
+        std::string piece(rest.substr(0, taken));
+        if (left == 1) {
+            const int lastRoom = boxWidth - 4 * ellipsisWidth;
+            if (charsThatFit(piece, lastRoom) < piece.size()) {
+                if (ellipsisWidth < lastRoom) {
+                    piece.resize(charsThatFit(piece, lastRoom - ellipsisWidth));
+                    while (!piece.empty() && piece.back() == ' ') {
+                        piece.pop_back();
+                    }
+                    piece += ellipsis;
+                } else {
+                    piece.clear();
+                }
+            }
+        }
+        out += piece;
+        if (left == 1 && taken < rest.size()) {
+            break;
+        }
+        at += taken;
+    }
+    out += ellipsis;
+    setText(window, out);
+}
+
 std::array<int, 2> Screen::textSize(const std::string& font, const std::string& text) {
     const FontStyle& style = fonts_.style(font);
     return {fonts_.width(style, text), fonts_.lineHeight(style)};

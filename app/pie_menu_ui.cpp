@@ -19,8 +19,6 @@ constexpr std::uint32_t kSubmenuBase = 0x96000000;
 constexpr std::uint32_t kDisabledBase = 0x76000000;
 constexpr std::uint32_t kLeftCap = 0x100, kRightCap = 0x200, kMiddle = 0x10000;
 constexpr std::uint32_t kLit = 0x100000;  // the knob lit green, while the item is highlighted
-// The head's area (the menu script's top window), centred on the head.
-constexpr int kHeadWidth = 250, kHeadHeight = 370;
 const std::string kFont = "0x2966548b";  // "piemenu"
 constexpr std::array<float, 4> kTextNormal{178 / 255.f, 193 / 255.f, 1, 1};
 constexpr std::array<float, 4> kTextHighlighted{0, 1, 0, 1};
@@ -135,7 +133,9 @@ void PieMenuUi::open(std::vector<ts2::sim::PieChoice> choices, int x, int y, int
     if (top_.empty()) {
         return;
     }
-    levels_ = {Level{&top_, 0, x, y, nullptr}};
+    mouseX_ = x;
+    mouseY_ = y;
+    levels_ = {Level{&top_, 0, x, y, nullptr, x, y}};
     show(levels_.back());
 }
 
@@ -144,6 +144,7 @@ void PieMenuUi::close() {
         screen_.remove(root_);
     }
     root_ = -1;
+    headWindow_ = -1;
     levels_.clear();
     shown_.clear();
     backItem_.reset();
@@ -295,6 +296,7 @@ void PieMenuUi::show(const Level& level) {
     const bool top = level.back == nullptr;
     layout_ = pie::layout(level.x, level.y, widths, textHeight, top ? kHeadWidth : 0, top ? kHeadHeight : 0, screenWidth_, screenHeight_,
                           iconWidths);
+    placeHead(level);
     for (std::size_t i = 0; i < widths.size(); ++i) {
         const auto entry = entryOf(i);
         const Node* node = entry ? &(*level.nodes)[*entry] : nullptr;
@@ -312,6 +314,45 @@ void PieMenuUi::show(const Level& level) {
         // The item in the middle keeps the top ring's darker pictures at every depth.
         addItem(*backItem_, w, kNormalBase, level.back->label, false, backIcons, back_);
     }
+}
+
+// The head stays where the menu opened, moved along with a ring moved onto the screen. It counts as
+// part of every ring.
+void PieMenuUi::placeHead(const Level& level) {
+    head_ = {level.headX + layout_.centreX - level.x - kHeadWidth / 2, level.headY + layout_.centreY - level.y - kHeadHeight / 2, kHeadWidth,
+             kHeadHeight};
+    auto& b = layout_.bounds;
+    const int right = std::max(b.x + b.w, head_.x + head_.w), bottom = std::max(b.y + b.h, head_.y + head_.h);
+    b.x = std::min(b.x, head_.x);
+    b.y = std::min(b.y, head_.y);
+    b.w = right - b.x;
+    b.h = bottom - b.y;
+    ts2::ui::Window window;
+    window.attributes = {{"iid", "IGZWinGen"},
+                         {"paint", "yes"},
+                         {"area", std::format("({},{},{},{})", head_.x, head_.y, head_.x + head_.w, head_.y + head_.h)},
+                         {"winflag_visible", "no"}};
+    headWindow_ = screen_.addWindows({window}, head_.x, head_.y, root_);
+    ++shownPages_;
+}
+
+std::optional<std::array<float, 2>> PieMenuUi::mouseFromHead() const {
+    const auto& b = layout_.bounds;
+    const pie::Rect reach{b.x - pie::kCancelBoundary, b.y - pie::kCancelBoundary, b.w + 2 * pie::kCancelBoundary, b.h + 2 * pie::kCancelBoundary};
+    if (!isOpen() || !reach.contains(mouseX_, mouseY_)) {
+        return std::nullopt;
+    }
+    constexpr float kShorter = static_cast<float>(std::min(kHeadWidth, kHeadHeight));
+    return std::array<float, 2>{static_cast<float>(mouseX_ - (head_.x + head_.w / 2)) / kShorter,
+                                static_cast<float>(head_.y + head_.h / 2 - mouseY_) / kShorter};
+}
+
+void PieMenuUi::setHead(ts2::tga::Pixels picture) {
+    if (headWindow_ < 0) {
+        return;
+    }
+    screen_.setImage(headWindow_, std::move(picture));
+    screen_.setVisible(headWindow_, true);
 }
 
 void PieMenuUi::highlight(std::optional<std::size_t> item, bool back) {
@@ -342,6 +383,8 @@ std::optional<ts2::sim::PieChoice> PieMenuUi::mouse(int x, int y, Mouse what) {
     if (!isOpen()) {
         return std::nullopt;
     }
+    mouseX_ = x;
+    mouseY_ = y;
     const bool overBack = backItem_ && backItem_->rect.contains(x, y);
     const auto item = overBack ? std::nullopt : pie::pick(layout_, x, y);
     highlight(item, overBack);
@@ -414,7 +457,8 @@ std::optional<ts2::sim::PieChoice> PieMenuUi::choose(std::size_t item) {
     }
     const auto& clicked = layout_.items[item];
     const auto size = screen_.textSize(kFont, node.label);
-    levels_.push_back(Level{&node.children, 0, clicked.rect.x + clicked.textX + size[0] / 2, clicked.rect.y + clicked.textY + size[1] / 2, &node});
+    levels_.push_back(Level{&node.children, 0, clicked.rect.x + clicked.textX + size[0] / 2, clicked.rect.y + clicked.textY + size[1] / 2, &node,
+                            head_.x + head_.w / 2, head_.y + head_.h / 2});
     show(levels_.back());
     return std::nullopt;
 }

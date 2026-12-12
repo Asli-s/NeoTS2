@@ -7,6 +7,7 @@
 #include "formats/resource_types.hpp"
 #include "formats/sdsc.hpp"
 #include "formats/xobj.hpp"
+#include "sim/made_household.hpp"
 
 #include <algorithm>
 #include <map>
@@ -52,7 +53,6 @@ constexpr std::size_t kMemoryValues = 12;
 constexpr std::size_t kMemorySim = 4, kMemoryGuidLow = 5, kMemoryGuidHigh = 6, kMemorySecondSim = 13;
 constexpr std::size_t kPregnancyValues = 4, kPregnancyParent = 1;
 constexpr std::int16_t kNoSim = -1;
-constexpr std::int16_t kFirstSpecialHousehold = 32000;
 
 class InventoryMerge {
 public:

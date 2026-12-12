@@ -13,6 +13,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -165,8 +166,9 @@ public:
     const std::string* followJoint(const std::string& model) const;
 
     // A material by name, -1 when there is no such material. With `hair`, for a Sim's hair part: the
-    // game draws that part's SimStandardMaterial materials as SimHair.
-    int material(const std::string& name, bool hair = false);
+    // game draws that part's SimStandardMaterial materials as SimHair. `asType` reads the material as
+    // that type instead of its own.
+    int material(const std::string& name, bool hair = false, std::string_view asType = {});
 
     // A game material (by name) whose texture is drawn over other textures (`under`, bottom first),
     // as one image: a Sim's clothing over its skin. Known afterwards as `name`.
@@ -179,7 +181,7 @@ public:
     // of its own texture, which it may lack. Known afterwards as `name`. The first `skinLayers` are
     // the Sim's skin, as for layeredMaterial. -1 when the material is missing.
     int compositeMaterial(const std::string& name, const std::string& material, const std::vector<std::string>& textures,
-                          std::size_t skinLayers);
+                          std::size_t skinLayers, std::string_view asType = {});
 
     // A plain colored material.
     int colorMaterial(const std::string& name, const std::array<float, 3>& color, bool doubleSided = false);

@@ -12,6 +12,9 @@
 
 namespace app {
 
+// A portrait's middle over its soft shadow, both cut to `shape`.
+void showThumbnail(ts2::ui::Screen& screen, int thumbnail, const ts2::tga::Pixels& portrait, const ts2::tga::Pixels& shape);
+
 // The household's thumbnails over the puck (the game's "skewer"): Sims in a column growing up from
 // the puck's skewer anchor, and pets and roommates on a smaller branch beside it. Each keeps the
 // order given, the first at the top. The selected Sim's frame is lit, and each background takes
@@ -65,8 +68,6 @@ public:
 
 private:
     void layout();
-    // A portrait's middle (or its shadow's), scaled to the thumbnail and cut to its rounded shape.
-    ts2::tga::Pixels thumbnailPicture(const ts2::tga::Pixels& portrait) const;
 
     ts2::ui::Screen* screen_ = nullptr;
     int puck_ = -1, skewer_ = -1;

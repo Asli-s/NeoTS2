@@ -18,7 +18,7 @@ struct Family {
     std::int32_t lot = 0;        // the lot the family lives on (Lots/<hood>_Lot<n>), 0 for none
     std::int32_t currentLot = 0;   // CachedFamily:getCurrentLotId, from version 0x50, else the lot
     std::int32_t vacationLot = 0;  // CachedFamily:getVacationLotId, from version 0x55, else 0
-    std::int32_t value4 = 0;
+    std::int32_t value4 = 0;     // the order families were made in
     std::int32_t funds = 0;      // from version 2
     std::int32_t value6 = 0;     // from version 2
     std::uint32_t flags = 0;     // from version 7
@@ -32,6 +32,11 @@ struct Family {
 };
 
 Family parse(std::span<const std::uint8_t> data);
+
+// The game's family list order. Where two families share a home lot, the first is the lot's household.
+inline bool comesBefore(const Family& a, std::uint32_t aId, const Family& b, std::uint32_t bId) {
+    return a.value4 != b.value4 ? a.value4 > b.value4 : aId > bId;
+}
 
 constexpr std::uint32_t kType = 0x46414D49;
 constexpr std::uint32_t kWrittenVersion = 0x55;

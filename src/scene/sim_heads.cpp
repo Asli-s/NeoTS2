@@ -1,0 +1,238 @@
+#include "scene/sim_heads.hpp"
+
+#include "content/resource_index.hpp"
+#include "diag/log.hpp"
+#include "formats/hash.hpp"
+#include "formats/propset.hpp"
+#include "formats/reference_list.hpp"
+#include "formats/scenegraph.hpp"
+#include "scene/age_data.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <cstdio>
+#include <map>
+#include <set>
+#include <tuple>
+
+namespace ts2::scene {
+
+namespace sg = scenegraph;
+
+namespace {
+
+constexpr std::uint32_t kAgeData = 0xAC598EAC, kPartProperties = 0xEBCF3E27, kShape = 0xFC6EB1F7, kMaterial = 0x49596978;
+constexpr std::uint32_t kLocalGroup = 0xFFFFFFFF;
+constexpr std::uint32_t kEveryday = 1, kHairPart = 1, kFacePart = 2;
+// The most overlays a face material is read for, against a broken count.
+constexpr std::uint32_t kMaxOverlays = 64;
+
+std::string lowered(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+// Tones are written with and without dashes.
+std::string guidText(const std::string& text) {
+    std::string out;
+    for (const char c : text) {
+        if (c != '-') {
+            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+    }
+    return out;
+}
+
+class TemplateFiles {
+public:
+    TemplateFiles(const std::filesystem::path& package, std::uint32_t group) : group_(group) { index_.addPackage(package); }
+
+    std::optional<std::vector<std::uint8_t>> read(sg::Link key) {
+        if (key.group == kLocalGroup) {
+            key.group = group_;
+        }
+        const auto* r = index_.find({key.type, key.group, key.instance, key.instanceHigh});
+        if (r == nullptr && key.instanceHigh == 0) {
+            for (const auto& candidate : index_.resources()) {
+                const auto& k = candidate.entry.key;
+                if (k.type == key.type && k.group == key.group && k.instance == key.instance) {
+                    r = &candidate;
+                    break;
+                }
+            }
+        }
+        return r != nullptr ? std::optional(index_.read(*r)) : std::nullopt;
+    }
+
+    // A scenegraph resource by name. A name may start with its group ("#0x7f93b1db!face_txmt").
+    std::optional<std::vector<std::uint8_t>> byName(std::uint32_t type, std::string name) {
+        std::uint32_t group = group_;
+        const auto bang = name.find('!');
+        if (bang != std::string::npos) {
+            const auto at = name.find("0x");
+            std::uint32_t named = 0;
+            if (at != std::string::npos && at < bang &&
+                std::from_chars(name.data() + at + 2, name.data() + bang, named, 16).ec == std::errc{}) {
+                group = named;
+            }
+            name = name.substr(bang + 1);
+        }
+        const auto key = hash::scenegraphKey(name);
+        return read({type, group, key.instance, key.instanceHigh});
+    }
+
+private:
+    content::ResourceIndex index_;
+    std::uint32_t group_;
+};
+
+// The overlay families (GUIDs, lower case) of a face part's face material.
+std::vector<std::string> faceOverlays(TemplateFiles& files, const sg::Link& facePart) {
+    std::vector<std::string> families;
+    const auto bytes = files.read(facePart);
+    const auto refs = files.read({reflist::kType, facePart.group, facePart.instance, facePart.instanceHigh});
+    if (!bytes || !refs) {
+        return families;
+    }
+    const auto p = propset::parse(*bytes);
+    const auto links = reflist::parse(*refs);
+    const std::uint32_t resource = propset::number(p, "resourcekeyidx");
+    const auto cres = resource < links.size() ? files.read(links[resource]) : std::nullopt;
+    if (!cres) {
+        return families;
+    }
+    std::string material;
+    for (const auto& link : sg::parseResourceNode(*cres).container.links) {
+        const auto shape = link.type == kShape ? files.read(link) : std::nullopt;
+        if (!shape) {
+            continue;
+        }
+        for (const auto& part : sg::parseShape(*shape).parts) {
+            if (material.empty() && part.group == "face") {
+                material = part.material;
+            }
+        }
+    }
+    if (material.empty()) {
+        return families;
+    }
+    auto txmt = files.byName(kMaterial, material + "_txmt");
+    if (!txmt) {
+        txmt = files.byName(kMaterial, material);
+    }
+    if (!txmt) {
+        return families;
+    }
+    const auto m = sg::parseMaterial(*txmt);
+    const std::uint32_t count = std::min(propset::number(m.properties, "cafNumOverlays"), kMaxOverlays);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (const auto it = m.properties.find("cafOverlay" + std::to_string(i)); it != m.properties.end()) {
+            families.push_back(lowered(it->second.substr(0, it->second.find(','))));
+        }
+    }
+    return families;
+}
+
+} // namespace
+
+std::vector<SimTemplate> headBinTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender, const std::string& skinTone) {
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, const SimTemplate*> templates;
+    for (const auto& t : bins.templates) {
+        templates.emplace(std::tuple(t.ageData.group, t.ageData.instance, t.ageData.instanceHigh), &t);
+    }
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> rank;
+    const auto ranked = rankedCollections(bins);
+    // A collection with flag 0x1 or 0x2 is passed over unless it is the first of its kind. This hides
+    // the shipped "plastic surgery" faces.
+    const auto primary = std::find_if(ranked.begin(), ranked.end(), [](const CatalogCollection& c) { return c.kind == kGameSimKind; });
+    for (std::size_t i = 0; i < ranked.size(); ++i) {
+        const bool passedOver = ranked.begin() + static_cast<std::ptrdiff_t>(i) != primary && (ranked[i].flags & 3) != 0;
+        if (ranked[i].kind == kGameSimKind && !passedOver) {
+            rank.emplace(std::pair(ranked[i].key.group, ranked[i].key.instance), i);
+        }
+    }
+    struct Found {
+        std::size_t collection;
+        std::int32_t sortIndex;
+        const SimTemplate* sim;
+    };
+    std::vector<Found> found;
+    std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> seen;
+    const std::string tone = guidText(skinTone);
+    for (const auto& package : bins.packages) {
+        for (const auto& e : package) {
+            const auto collection = rank.find({e.bin.group, e.bin.instance});
+            if (e.object.type != kAgeData || collection == rank.end()) {
+                continue;
+            }
+            const auto key = std::tuple(e.object.group, e.object.instance, e.object.instanceHigh);
+            const auto t = templates.find(key);
+            if (t == templates.end() || !seen.insert(key).second) {
+                continue;
+            }
+            const SimTemplate& sim = *t->second;
+            const std::uint32_t species = sim.species == 0 ? 1 : sim.species;
+            if ((sim.age & age) && (sim.gender & gender) && (species & 1) && guidText(sim.skinTone) == tone) {
+                found.push_back({collection->second, e.sortIndex, &sim});
+            }
+        }
+    }
+    std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) {
+        return std::tie(a.collection, a.sortIndex) < std::tie(b.collection, b.sortIndex);
+    });
+    std::vector<SimTemplate> out;
+    out.reserve(found.size());
+    for (const auto& f : found) {
+        out.push_back(*f.sim);
+    }
+    return out;
+}
+
+std::optional<SimHead> readSimHead(const SimTemplate& sim) {
+    try {
+        TemplateFiles files(sim.package, sim.ageData.group);
+        const auto aged = files.read(sim.ageData);
+        const auto refs = files.read({reflist::kType, sim.ageData.group, sim.ageData.instance, sim.ageData.instanceHigh});
+        const auto shape = files.read({faceshape::kType, sim.ageData.group, sim.ageData.instance, sim.ageData.instanceHigh});
+        if (!aged || !refs || !shape) {
+            diag::warnOnce("head bin: a Sim template's age data or face shape is missing");
+            return std::nullopt;
+        }
+        const AgeData data = readAgeData(propset::parse(*aged), reflist::parse(*refs));
+        SimHead head;
+        char name[16];
+        std::snprintf(name, sizeof name, "%08x", static_cast<unsigned>(sim.ageData.group));
+        head.name = name;
+        head.faceShape = std::make_shared<const faceshape::FaceShape>(faceshape::parse(*shape));
+        const auto property = [&](const char* key) {
+            const auto it = data.properties.find(key);
+            return it != data.properties.end() ? it->second : std::string();
+        };
+        head.eyes = property("eyecolor");
+        head.hairColour = property("haircolor");
+        const auto listOf = [&](std::uint32_t category, std::uint32_t part) -> const std::vector<sg::Link>* {
+            const auto it = data.lists.find(category << 16 | part);
+            return it != data.lists.end() && !it->second.empty() ? &it->second : nullptr;
+        };
+        const auto* everyday = listOf(kEveryday, kHairPart);
+        for (std::size_t bit = 0; bit < head.hairs.size(); ++bit) {
+            const auto* hair = listOf(1u << bit, kHairPart);
+            if (hair == nullptr) {
+                hair = everyday;
+            }
+            if (hair != nullptr) {
+                head.hairs[bit] = hair->front();
+            }
+        }
+        if (const auto* face = listOf(kEveryday, kFacePart); face != nullptr && face->front().type == kPartProperties) {
+            head.overlays = faceOverlays(files, face->front());
+        }
+        return head;
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("head bin: a Sim template can't be read: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
+} // namespace ts2::scene

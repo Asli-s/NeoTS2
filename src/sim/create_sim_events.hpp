@@ -14,6 +14,7 @@ enum class CreateSimEvent : std::int16_t {
     Age = 5,
     Gender = 6,
     Hair = 7,
+    SaveFamily = 12,
     RotateClockwise = 13,
     RotateCounterClockwise = 14,
     RotateStop = 15,

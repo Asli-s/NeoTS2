@@ -256,6 +256,9 @@ LotHouseholdOutput importLotHousehold(dbpf::PackageImage& hood, const LotHouseho
     if (!exported) {
         throw std::runtime_error("lot household: the lot's exported tables can't be read");
     }
+    if (!exported->others.empty()) {
+        throw std::runtime_error("lot household: Sims outside the household came along, which can't be placed yet");
+    }
     for (const auto& [from, to] : merged.ids) {
         exported->neighborIds.emplace_back(neighborInstance(from), neighborInstance(to));
     }

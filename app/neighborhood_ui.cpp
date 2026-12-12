@@ -26,6 +26,7 @@
 #include "formats/weather.hpp"
 #include "paths/names.hpp"
 #include "platform/platform.hpp"
+#include "sim/lot_value.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -158,8 +159,14 @@ constexpr std::uint32_t kStringsType = 0x53545223;
 // The lot card (Lot Info Dialog) and the layouts used here: a household's lot with a bio, and a
 // community lot. Each layout's windows share its high digits.
 constexpr std::uint32_t kLotCard = 0x49001000;
+// A language may have an ellipsis of its own, which isn't read yet.
+constexpr const char* kCardEllipsis = "...";
 constexpr std::uint32_t kFamilyLayout = 0xa000, kFamilyPicture = 0xa005, kFamilyName = 0xa006, kFamilyAddress = 0xa007,
                         kFamilyFunds = 0xa008, kFamilyBio = 0xa009, kFamilyEnter = 0xa002, kFamilyFriends = 0xa003, kFamilyInfo = 0xa004, kFamilyClose = 0xa00a;
+// Rename Lot has one id on every card, Package Lot one of these.
+constexpr std::uint32_t kRenameLot = 0xcfff;
+constexpr std::array<std::uint32_t, 5> kPackageLot{0xc00b, 0xd006, 0xe006, 0xa0006, 0xc0006};
+
 const std::string kHouseInfoKey = "lotInfoAdvancedMode";
 // The bio box's maxtext.
 constexpr std::size_t kBioCharacters = 1000;
@@ -406,15 +413,16 @@ std::vector<NeighborhoodUi::BinItem> homelessFamilies(const fs::path& folder, st
     return out;
 }
 
-// `value` is none without readable simulator state, and `quadrant` is the weather record's season
-// quadrant, the first without one.
+// What the cards and tags need from a lot's own package: its value, its simulator state's global
+// 0x15, and the season quadrant of its weather record, the first when it has none. A lot with no
+// readable simulator state is worth its land and shows as for sale.
 struct SavedLot {
     std::optional<std::int32_t> value;
     std::int16_t global15 = 0;
     std::int32_t quadrant = 0;
 };
 
-SavedLot savedLot(const fs::path& folder, const ts2::nhood::LotDescription& lot) {
+SavedLot savedPackage(const fs::path& folder, const ts2::nhood::LotDescription& lot) {
     const fs::path file = folder / "Lots" / (folder.filename().u8string() + u8"_Lot" + fs::path(std::to_string(lot.id)).u8string() + u8".package");
     SavedLot saved;
     std::error_code ec;
@@ -440,6 +448,14 @@ SavedLot savedLot(const fs::path& folder, const ts2::nhood::LotDescription& lot)
         }
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("neighborhood: a lot's value can't be read: ") + ex.what());
+    }
+    return saved;
+}
+
+SavedLot savedLot(const fs::path& folder, const ts2::nhood::LotDescription& lot) {
+    SavedLot saved = savedPackage(folder, lot);
+    if (!saved.value) {
+        saved.value = ts2::sim::landValue(static_cast<std::int32_t>(lot.width), static_cast<std::int32_t>(lot.depth), lot.roadSides);
     }
     return saved;
 }
@@ -626,6 +642,10 @@ std::map<std::uint32_t, NeighborhoodUi::LotCard> lotCards(const fs::path& folder
         for (const auto& [id, family] : families) {
             const auto lot = lots.find(static_cast<std::uint32_t>(family.lot));
             if (family.lot <= 0 || family.members.empty() || lot == lots.end()) {
+                continue;
+            }
+            if (const auto there = familyOnLot.find(lot->first);
+                there != familyOnLot.end() && ts2::fami::comesBefore(families.at(there->second), there->second, family, id)) {
                 continue;
             }
             NeighborhoodUi::LotCard card{false, lot->second.name, {}, {}, {}};
@@ -1561,6 +1581,10 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
         refillCard();
     } else if (card_ >= 0 && cardLot_ != 0 && infoPage_.clicked(id)) {
         return Action::None;
+    } else if (card_ >= 0 && cardLot_ != 0 && id == kRenameLot) {
+        return Action::RenameLot;
+    } else if (card_ >= 0 && cardLot_ != 0 && std::find(kPackageLot.begin(), kPackageLot.end(), id) != kPackageLot.end()) {
+        return Action::PackageLot;
     } else if (card_ >= 0 && id == kCommunityEnter && screen_.parent(window) == screen_.find(card_, kCommunityLayout) && lotToEnter() != 0) {
         // A community lot opens with no household, to be built on.
         return Action::EnterLot;
@@ -1591,6 +1615,17 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
         return Action::EnterLot;
     }
     return Action::None;
+}
+
+void NeighborhoodUi::setLotName(std::uint32_t lot, const std::string& name) {
+    const auto card = cards_.find(lot);
+    if (card == cards_.end()) {
+        return;
+    }
+    card->second.address = name;
+    if (lot == cardLot_) {
+        refillCard();
+    }
 }
 
 void NeighborhoodUi::hideAll(bool hide) {
@@ -1780,8 +1815,11 @@ std::uint32_t NeighborhoodUi::fillCard(const LotCard& card) {
     }
     const int layout = screen_.find(card_, kFamilyLayout);
     screen_.setVisible(layout, true);
-    screen_.setText(screen_.find(layout, kFamilyName), card.name);
-    screen_.setText(screen_.find(layout, kFamilyAddress), card.address);
+    for (const auto& [id, text] : {std::pair{kFamilyName, &card.name}, std::pair{kFamilyAddress, &card.address}}) {
+        const int window = screen_.find(layout, id);
+        screen_.setText(window, *text);
+        screen_.fitText(window, kCardEllipsis);
+    }
     screen_.setText(screen_.find(layout, kFamilyFunds), card.money ? ts2::content::moneyText(*card.money) : std::string{});
     screen_.setChecked(screen_.find(layout, kFamilyInfo), false);
     bio_.setText(screen_, card.text);
@@ -1919,6 +1957,7 @@ void NeighborhoodUi::showApartments(const LotCard& card) {
     const int layout = screen_.find(card_, kApartmentLayout);
     screen_.setVisible(layout, true);
     screen_.setText(screen_.find(layout, kApartmentName), card.address);
+    screen_.fitText(screen_.find(layout, kApartmentName), kCardEllipsis);
     std::string rent = data_.text(kNeighborhoodText, kRentRange);
     for (const std::int64_t money : {card.rent.first, card.rent.second}) {
         if (const auto at = rent.find("%s"); at != std::string::npos) {

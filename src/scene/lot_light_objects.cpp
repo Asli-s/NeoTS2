@@ -87,6 +87,8 @@ struct Objects {
         std::uint32_t guid = 0;  // its type's
         int kind = -1;   // the object definition's type
         int level = 0;   // the object's level, 1 at the ground
+        int facing = 0;
+        float x = 0, y = 0;  // the tile point it was saved at
         std::vector<lamplights::LightNode> nodes;
         const Model* model = nullptr;  // one of `models`
     };
@@ -145,9 +147,15 @@ std::shared_ptr<const Objects> read(Assets& assets, const content::Lot& lot, con
             continue;
         }
         const auto* objd = object.type ? assets.objectDefinition(object.type->guid) : nullptr;
-        out->lit.push_back({object.id, object.type ? object.type->guid : 0u, objd ? objd->field(objd::field::kType) : -1, h.value1, std::move(nodes), model});
+        out->lit.push_back({object.id, object.type ? object.type->guid : 0u, objd ? objd->field(objd::field::kType) : -1, h.value1, object.state.data[1], x, y, std::move(nodes), model});
     }
     return out;
+}
+
+bool hasLights(Assets& assets, const std::string& model) {
+    std::map<std::string, std::optional<Model>> cache;
+    const Model* found = model.empty() ? nullptr : modelOf(assets, cache, model);
+    return found && !lamplights::lightNodes(found->tree, {}).empty();
 }
 
 Found gather(Assets& assets, const content::Lot& lot, const std::filesystem::path& lotPackage, const content::Lighting::State& state,
@@ -196,7 +204,42 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
     const auto inside = state.modifiers.find("insideObjects"), outside = state.modifiers.find("outsideObjects");
     const content::Lighting::Modifier none{};
 
+    std::map<std::string, std::optional<Model>> liveModels;
+    std::vector<Objects::Lit> moved;
+    std::set<std::uint32_t> replaced;
+    if (queries.live) {
+        for (const LiveObject& o : *queries.live) {
+            const auto saved = std::find_if(objects.lit.begin(), objects.lit.end(), [&](const Objects::Lit& l) { return l.id == o.id; });
+            if (saved != objects.lit.end()) {
+                if (saved->guid == o.guid && saved->level == o.level && saved->facing == o.facing && std::abs(saved->x - o.x) < 0.01f &&
+                    std::abs(saved->y - o.y) < 0.01f) {
+                    continue;
+                }
+                replaced.insert(o.id);
+            }
+            const Model* model = o.model.empty() ? nullptr : modelOf(assets, liveModels, o.model);
+            if (!model) {
+                continue;
+            }
+            auto nodes = lamplights::lightNodes(model->tree, {o.position, lamplights::facingRotation(o.facing)});
+            if (!nodes.empty()) {
+                moved.push_back({o.id, o.guid, o.kind, o.level, o.facing, o.x, o.y, std::move(nodes), model});
+            }
+        }
+    }
+    std::vector<const Objects::Lit*> all;
+    all.reserve(objects.lit.size() + moved.size());
     for (const auto& lit : objects.lit) {
+        if (!replaced.contains(lit.id)) {
+            all.push_back(&lit);
+        }
+    }
+    for (const auto& lit : moved) {
+        all.push_back(&lit);
+    }
+
+    for (const Objects::Lit* each : all) {
+        const Objects::Lit& lit = *each;
         const int kind = lit.kind;
         const auto& nodes = lit.nodes;
         const Model* model = lit.model;

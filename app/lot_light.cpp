@@ -545,7 +545,8 @@ void setLampsOnWithoutPlay(bool on) { gLampsOn = on; }
 
 std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared_ptr<LotLightBase> base, const std::string& stateName,
                                          const std::function<float(std::uint32_t object, std::uint32_t guid)>& strength,
-                                         const std::function<std::int16_t(std::int16_t room)>& roomPercent, const std::string& shownSky) {
+                                         const std::function<std::int16_t(std::int16_t room)>& roomPercent, const std::string& shownSky,
+                                         const std::vector<ts2::scene::lotlightobjects::LiveObject>* live) {
     using namespace ts2::scene;
     if (!base) {
         return nullptr;
@@ -564,6 +565,7 @@ std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared
     lotlightobjects::Queries queries;
     queries.roomAt = base->roomAt;
     queries.beams = objectlights::lightsByType() && stateName != kCreateSimLighting;
+    queries.live = live;
     queries.strength = strength ? strength : [](std::uint32_t, std::uint32_t) { return gLampsOn ? 1.0f : 0.0f; };
     queries.roomLit = [description = &base->description, roomPercent](std::int16_t room) {
         return (roomPercent ? roomPercent(room) : description->roomLightPercent(room)) >= 100;

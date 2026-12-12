@@ -88,7 +88,9 @@ int addNewDna(dbpf::PackageImage& hood, const World& world) {
         const SavedNeighbor* neighbor = world.neighbor(id);
         const auto instance = static_cast<std::uint32_t>(static_cast<std::uint16_t>(id));
         const dbpf::ResourceKey key{types::kSimDna, 0xFFFFFFFF, instance, 0};
-        if (neighbor == nullptr || neighbor->genes.empty() || hasResource(hood, key)) {
+        // A made Sim has only its face gene until Create a Sim gives it the rest.
+        if (neighbor == nullptr || neighbor->genes.empty() || (neighbor->madeAs && !neighbor->genes.contains(kSkinGene)) ||
+            hasResource(hood, key)) {
             continue;
         }
         const std::optional<std::vector<propset::Property>> properties = dnaProperties(neighbor->genes);

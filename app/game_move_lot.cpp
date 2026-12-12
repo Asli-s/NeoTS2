@@ -492,7 +492,7 @@ void Game::finishLotPlacing() {
     // what is saved.
     if (tool.writing.valid() && tool.writing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         if (const std::string problem = tool.writing.get(); !problem.empty()) {
-            ts2::diag::error("the moved lot could not be saved: " + problem);
+            ts2::diag::error("the neighborhood could not be saved: " + problem);
             tool.read.reset();
             refreshNeighborhood();
         } else if (tool.read) {
@@ -521,6 +521,20 @@ void Game::finishLotPlacing() {
     if (!tool.read || options_.lock == nullptr) {
         return;
     }
+    writeChangedHood();
+    if (!shown) {
+        // The neighborhood built again reads the file, so it is written first.
+        tool.writing.wait();
+        finishLotPlacing();
+        if (!hoodRefreshing_.valid()) {
+            ts2::diag::info("the neighborhood is built again to show the placed lot");
+            refreshNeighborhood();
+        }
+    }
+}
+
+void Game::writeChangedHood() {
+    auto& tool = moveLot_;
     tool.writing = std::async(std::launch::async, [lock = options_.lock, file = tool.read->file, package = tool.read->package]() {
         try {
             ts2::content::SaveWriter writer(*lock);
@@ -531,15 +545,6 @@ void Game::finishLotPlacing() {
             return std::string(ex.what());
         }
     });
-    if (!shown) {
-        // The neighborhood built again reads the file, so it is written first.
-        tool.writing.wait();
-        finishLotPlacing();
-        if (!hoodRefreshing_.valid()) {
-            ts2::diag::info("the neighborhood is built again to show the placed lot");
-            refreshNeighborhood();
-        }
-    }
 }
 
 bool Game::showPlacedGround(app::MoveLotTool::Placed& placed) {

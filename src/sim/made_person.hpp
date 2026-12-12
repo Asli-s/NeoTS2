@@ -25,16 +25,20 @@ struct MadePerson {
     void toPersonData(std::span<std::int16_t> personData) const;
 
     int pointsLeft() const;
-    // Cut to the points left. Also sets the sign nearest the new personality.
+    // Sets a trait, less what the points left don't cover, and the sign nearest to the new personality.
     void setTrait(std::size_t trait, std::int16_t value);
+    // Sets a sign and the personality that belongs to it.
     void setSign(std::int16_t newSign);
 };
 
-// In the order they are asked for.
+// What keeps a Sim from being accepted, in the order the game asks for them.
 enum class MadeSimProblem : std::uint8_t { None, Aspiration, TurnOns, Points, FirstName, LastName, FirstNameLetters, LastNameLetters };
 
-// A toddler or child (`age` flags 1 and 2) needs no aspiration and no turn-ons. Only a `student` needs
-// a last name, as a family's Sims get the family's.
+// True when `name` has a letter Create a Sim refuses in a name.
+bool hasForbiddenLetter(const std::string& name);
+
+// `age` is the Sim's age flag: a toddler or child needs no aspiration and no turn-ons. `student` asks
+// for a last name too, as a family's Sims get the family's.
 MadeSimProblem madeSimProblem(const MadePerson& person, int age, const std::string& firstName, const std::string& lastName, bool student);
 
 } // namespace ts2::sim

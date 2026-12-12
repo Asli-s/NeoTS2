@@ -567,11 +567,17 @@ void LotLife::lookHeads(ts2::scene::Scene& scene, double nowMs) {
         auto* sim = actor.object != 0 && actor.rig ? sim_->world().find(static_cast<std::int16_t>(actor.object)) : nullptr;
         if (sim == nullptr || !sim->isPerson() || !sim->look.busy() || pose_ == nullptr || !rays_) {
             actor.look = nullptr;
+            actor.lookBodyTurn = nullptr;
             continue;
         }
         const auto id = static_cast<std::int16_t>(actor.object);
         const ts2::scene::Transform fromLot = actor.place.rigidInverse();
         const LookAim aim = lookAim(*sim, scene);
+        actor.lookBodyTurn = [this, id, nowMs]() {
+            const auto* sim = sim_->world().find(id);
+            const auto* current = sim != nullptr ? sim->look.current() : nullptr;
+            return current != nullptr ? current->weightAt(nowMs) * sim->look.spineYaw() : 0.0f;
+        };
         actor.look = [this, id, fromLot, nowMs, aim](const ts2::scene::HeadPlace& head) -> std::optional<ts2::scene::HeadLook> {
             auto* sim = sim_->world().find(id);
             if (sim == nullptr) {
@@ -583,6 +589,8 @@ void LotLife::lookHeads(ts2::scene::Scene& scene, double nowMs) {
             look.eye = head.eye;
             look.headTurn = head.headTurn;
             look.headRest = head.headRest;
+            look.rootTurn = head.rootTurn;
+            look.root = head.root;
             // Where the target is, from the rig's space.
             const int following = sim->look.following();
             const auto target = std::find_if(sim->lookTargets.begin(), sim->lookTargets.end(),
@@ -616,7 +624,8 @@ void LotLife::lookHeads(ts2::scene::Scene& scene, double nowMs) {
             if (current == nullptr) {
                 return std::nullopt;
             }
-            return ts2::scene::HeadLook{current->weightAt(nowMs), sim->look.target(), sim->look.pole()};
+            const float weight = current->weightAt(nowMs);
+            return ts2::scene::HeadLook{weight, sim->look.target(), sim->look.pole(), weight * sim->look.spineYaw()};
         };
     }
 }

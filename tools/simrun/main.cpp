@@ -1,5 +1,6 @@
 #include "../../app/route_sources.hpp"
 #include "lot_household_check.hpp"
+#include "made_household_check.hpp"
 #include "save_fields.hpp"
 #include "content/build_scripts.hpp"
 #include "content/building_value.hpp"
@@ -5237,6 +5238,33 @@ int compareCharacterFile(const ts2::dbpf::PackageImage& made,
             if (it != theirs.end() && r.key.type == 0xAC598EAC) {
                 printPropertyDifferences(ts2::propset::parse(body), ts2::propset::parse(it->second));
             }
+            if (it != theirs.end() && r.key.type == 0xAC4F8687) {
+                const auto a = ts2::scenegraph::parseMesh(body), b = ts2::scenegraph::parseMesh(it->second);
+                for (std::size_t e = 0; e < a.elements.size() && e < b.elements.size(); ++e) {
+                    const std::uint32_t identity = a.elements[e].identity;
+                    if (identity != ts2::scenegraph::kPositions && identity != ts2::scenegraph::kNormals) {
+                        continue;
+                    }
+                    const auto fa = ts2::scenegraph::floats(a.elements[e]), fb = ts2::scenegraph::floats(b.elements[e]);
+                    std::size_t off = 0;
+                    float most = 0;
+                    for (std::size_t i = 0; i < fa.size() && i < fb.size(); ++i) {
+                        off += fa[i] != fb[i];
+                        most = std::max(most, std::abs(fa[i] - fb[i]));
+                    }
+                    if (off > 0) {
+                        std::printf("    element %zu (%08X): %zu of %zu values off, most %g\n", e, a.elements[e].identity, off, fa.size(), most);
+                    }
+                }
+                std::size_t bytesOff = 0, first = body.size();
+                for (std::size_t i = 0; i < body.size() && i < it->second.size(); ++i) {
+                    if (body[i] != it->second[i]) {
+                        ++bytesOff;
+                        first = std::min(first, i);
+                    }
+                }
+                std::printf("    %zu bytes off, the first at %zu\n", bytesOff, first);
+            }
             // A material's properties that differ, ours then the game's.
             if (it != theirs.end() && r.key.type == 0x49596978) {
                 try {
@@ -5375,6 +5403,8 @@ int checkMadeFile(ResourceIndex& index, const char* install, const char* gameFil
     ts2::sim::MadeLookParts parts;
     parts.data = ts2::scene::readAgeData(ts2::propset::parse(aged->second), ts2::reflist::parse(refs->second));
     parts.faceFamily = family;
+    // A file with the faces of later ages counts its material names on from its own age's, the lowest.
+    parts.materialCounter = ~0u;
     for (const auto& [key, body] : theirs) {
         if (std::get<0>(key) == 0xFC6EB1F7) {
             const std::string text(body.begin(), body.end());
@@ -5382,7 +5412,7 @@ int checkMadeFile(ResourceIndex& index, const char* install, const char* gameFil
             const auto counterAt = text.find("_0x");
             if (prefix != std::string::npos && counterAt != std::string::npos) {
                 parts.group = static_cast<std::uint32_t>(std::stoul(text.substr(prefix + 1, 10), nullptr, 16));
-                parts.materialCounter = static_cast<std::uint32_t>(std::stoul(text.substr(counterAt + 1), nullptr, 16));
+                parts.materialCounter = std::min(parts.materialCounter, static_cast<std::uint32_t>(std::stoul(text.substr(counterAt + 1), nullptr, 16)));
             }
         } else if (std::get<0>(key) == 0x49596978) {
             const auto record = ts2::rcol::read(body);
@@ -5397,9 +5427,17 @@ int checkMadeFile(ResourceIndex& index, const char* install, const char* gameFil
             if (overlays.empty()) {
                 continue;
             }
+            // The eyebrows and the eyes come first, in either order.
+            std::string eyes = parts.data.properties["eyecolor"];
+            std::erase(eyes, '-');
+            const auto isEyes = [&](std::string family) {
+                std::erase(family, '-');
+                return family == eyes;
+            };
             parts.facialHairFamilies.clear();
+            parts.browFirst = !isEyes(overlays[0]);
             for (const auto& [i, overlay] : overlays) {
-                if (i == 0) {
+                if (i < 2 && !isEyes(overlay)) {
                     parts.browFamily = overlay;
                 } else if (i >= 2) {
                     parts.facialHairFamilies.push_back(overlay);
@@ -5427,6 +5465,14 @@ int checkMadeFile(ResourceIndex& index, const char* install, const char* gameFil
     }
     ts2::scene::Assets assets(install);
     const auto catalog = ts2::scene::readOutfitCatalog(assets.skinCatalog(), assets.skinCatalogProducts());
+    // A face template can be given by its instance (0x...).
+    if (family.starts_with("0x")) {
+        const auto instance = static_cast<std::uint32_t>(std::stoul(family, nullptr, 16));
+        const auto it = std::find_if(catalog.faceTemplates.begin(), catalog.faceTemplates.end(),
+                                     [&](const ts2::scene::CatalogPart& t) { return t.key.instance == instance; });
+        parts.faceFamily = it != catalog.faceTemplates.end() ? it->family : std::string();
+        std::printf("face template 0x%08X: family %s\n", instance, parts.faceFamily.empty() ? "not in the catalog" : parts.faceFamily.c_str());
+    }
     // The overlays after the eyes that are mesh overlays (glasses) of the Sim's age and gender.
     const std::uint32_t ageFlag = static_cast<std::uint32_t>(std::stoul(parts.data.properties["age"], nullptr, 0));
     const std::uint32_t genderFlag = female ? 1 : 2;
@@ -5453,9 +5499,17 @@ int checkMadeFile(ResourceIndex& index, const char* install, const char* gameFil
             }
         }
     }
-    std::printf("facial hair %zu, mesh overlays %zu\n", parts.facialHairFamilies.size(), parts.meshOverlays.size());
+    // Create a Sim's files keep a face part of every age ahead as well.
+    for (const auto& [key, body] : theirs) {
+        if (std::get<0>(key) == 0xEBCF3E27 && std::get<1>(key) > 1) {
+            const auto part = ts2::propset::parse(body);
+            parts.laterAges = parts.laterAges || (ts2::propset::number(part, "category") == 0 && ts2::propset::number(part, "age") != ageFlag);
+        }
+    }
+    std::printf("facial hair %zu, mesh overlays %zu, later ages %s\n", parts.facialHairFamilies.size(), parts.meshOverlays.size(),
+                parts.laterAges ? "kept" : "none");
     return compareCharacterFile(
-        ts2::sim::madeCharacterPackage(assets, catalog.faceTemplates, made->templ, made->character, made->packs, parts), theirs);
+        ts2::sim::madeCharacterPackage(assets, catalog, made->templ, made->character, made->packs, parts), theirs);
 }
 
 // Writes the glasses (mesh overlay) records of age number `age` of a character file the game wrote,
@@ -6543,6 +6597,9 @@ int main(int argc, char** argv) {
         if (mode == "--check-lot-household" && argc >= 8) {
             return checkLotHousehold(argv[1], argv[3], argv[4], argv[5], std::stoi(argv[6], nullptr, 0),
                                      static_cast<std::uint32_t>(std::stoul(argv[7], nullptr, 0)));
+        }
+        if (mode == "--check-made-household" && argc >= 6) {
+            return checkMadeHouseholds(index, argv[1], argc - 3, argv + 3);
         }
         if (mode == "--check-new-character" && argc >= 4) {
             return checkNewCharacter(index, argv[3]);

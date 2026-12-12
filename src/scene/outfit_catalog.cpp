@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <initializer_list>
 #include <system_error>
 #include <tuple>
@@ -19,7 +21,7 @@ namespace {
 
 constexpr std::uint32_t kPartProperties = 0xEBCF3E27;
 constexpr std::uint32_t kSkinTone = 0x4C158081, kHairTone = 0x8C1580B5;
-constexpr std::uint32_t kMeshOverlay = 0x0C1FE246, kTextureOverlay = 0x2C1FD8A1, kFaceTemplate = 0x8C93E35C;
+constexpr std::uint32_t kMeshOverlay = 0x0C1FE246, kTextureOverlay = 0x2C1FD8A1, kFaceTemplate = 0x8C93E35C, kFaceSlider = 0x0C93E3DE;
 constexpr int kPartBits = 14;  // the catalog lists parts 0x1 to 0x2000
 
 bool keyOrder(const CatalogPart& a, const CatalogPart& b) {
@@ -93,6 +95,9 @@ CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string,
     part.skinTone = text("skintone");
     part.hairTone = text("hairtone");
     part.family = text("family");
+    if (const auto name = p.find("name"); name != p.end()) {
+        part.name = name->second;
+    }
     return part;
 }
 
@@ -193,6 +198,36 @@ void fillProducts(std::initializer_list<std::vector<CatalogPart>*> lists, const 
     }
 }
 
+// A value that isn't a finite number is taken as the field's default.
+float decimal(const std::map<std::string, std::string>& p, const char* name, float fallback) {
+    const auto it = p.find(name);
+    if (it == p.end()) {
+        return fallback;
+    }
+    const float value = std::strtof(it->second.c_str(), nullptr);
+    return std::isfinite(value) ? value : fallback;
+}
+
+FaceSlider faceSlider(const scenegraph::Link& key, const std::map<std::string, std::string>& p) {
+    FaceSlider s;
+    s.key = key;
+    if (const auto name = p.find("name"); name != p.end()) {
+        s.name = name->second;
+    }
+    const auto family = p.find("family");
+    s.family = catalogGuid(family != p.end() ? family->second : std::string());
+    s.age = propset::number(p, "age");
+    s.gender = propset::number(p, "gender");
+    s.species = p.contains("species") ? propset::number(p, "species") : 1;
+    s.part = propset::number(p, "groupindex");
+    s.negativeLimit = decimal(p, "negativelimit", s.negativeLimit);
+    s.positiveLimit = decimal(p, "positivelimit", s.positiveLimit);
+    s.negativeScale = decimal(p, "negativescale", s.negativeScale);
+    s.positiveScale = decimal(p, "positivescale", s.positiveScale);
+    s.images = {propset::number(p, "image0id"), propset::number(p, "image1id")};
+    return s;
+}
+
 } // namespace
 
 OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packages, const std::vector<std::uint32_t>& packageProducts) {
@@ -204,6 +239,7 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
             diag::warnOnce(std::string("skin catalog: a package that can't be read is left out: ") + ex.what());
         }
     }
+    const std::size_t installed = index.packageCount();
     content::addDownloads(index);
     OutfitCatalog catalog;
     const auto listOf = [&](std::uint32_t type) -> std::vector<CatalogPart>* {
@@ -217,6 +253,15 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
         }
     };
     for (const auto& r : index.resources()) {
+        if (r.entry.key.type == kFaceSlider) {
+            try {
+                catalog.faceSliders.push_back(faceSlider({r.entry.key.type, r.entry.key.group, r.entry.key.instance, r.entry.key.instanceHigh},
+                                                         propset::parse(index.read(r))));
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("skin catalog: a face slider that can't be read is left out: ") + ex.what());
+            }
+            continue;
+        }
         auto* list = listOf(r.entry.key.type);
         if (list == nullptr) {
             continue;
@@ -224,6 +269,7 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
         try {
             const scenegraph::Link key{r.entry.key.type, r.entry.key.group, r.entry.key.instance, r.entry.key.instanceHigh};
             list->push_back(catalogPart(key, propset::parse(index.read(r))));
+            list->back().downloaded = r.package >= installed;
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("skin catalog: a part that can't be read is left out: ") + ex.what());
         }
@@ -235,6 +281,10 @@ OutfitCatalog readOutfitCatalog(const std::vector<std::filesystem::path>& packag
     for (auto* list : {&catalog.parts, &catalog.skinTones, &catalog.hairTones, &catalog.faceOverlays, &catalog.faceTemplates}) {
         std::sort(list->begin(), list->end(), keyOrder);
     }
+    std::sort(catalog.faceSliders.begin(), catalog.faceSliders.end(), [](const FaceSlider& a, const FaceSlider& b) {
+        return std::tie(a.key.type, a.key.group, a.key.instanceHigh, a.key.instance) <
+               std::tie(b.key.type, b.key.group, b.key.instanceHigh, b.key.instance);
+    });
     return catalog;
 }
 

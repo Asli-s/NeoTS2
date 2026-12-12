@@ -48,6 +48,7 @@ struct LookRequest {
     bool untilStopped = false;       // its hold left is unending (set from `forever` when it begins)
     float remainingMs = 0;           // of its hold, counted down only while holding
     bool noEarlyExit = false;        // keeps looking at the cone's edge when the target is outside it
+    bool spine = false;              // "including Spine"
     int state = kLookNone;           // kLookNone until the head first takes it
     std::optional<LookEnvelope> envelope;
     float weight = 1;                // the head turn's weight when it has no envelope
@@ -64,6 +65,9 @@ struct LookPose {
     std::array<float, 4> headTurn{0, 0, 0, 1};  // the head's own turn under the neck
     std::array<float, 4> headRest{0, 0, 0, 1};  // the head's turn at rest
     std::array<float, 3> target{};          // the point looked at
+    // The skeleton's root, without the clips' root move. Its +Z is up and +Y ahead.
+    std::array<float, 4> rootTurn{0, 0, 0, 1};
+    std::array<float, 3> root{};
 };
 
 // A Sim's head looking at things: turns its look toward the newest request's target at the request's
@@ -99,6 +103,9 @@ public:
     // The head IK's target and pole, set by the last update while there is a current request.
     std::array<float, 3> target() const { return target_; }
     std::array<float, 3> pole() const { return pole_; }
+    // How far the look turns the upper body, in radians about the Sim's up axis (positive toward the
+    // look frame's +X), before the look's weight.
+    float spineYaw() const { return spineYaw_; }
 
 private:
     void setState(LookRequest& r, int state, double nowMs, std::vector<Change>& changes);
@@ -115,6 +122,7 @@ private:
     float speed_ = 0;                 // radians a second
     float scaleTo_ = 1, scaleAway_ = 1;
     float ramp_ = 25, rampAngle_ = 0; // ms, radians
+    float spineYaw_ = 0;
     std::array<float, 3> target_{}, pole_{};
 };
 

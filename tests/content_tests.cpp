@@ -755,7 +755,14 @@ void downloadsOnLongPathsLoad() {
     const auto* found = index.find({0x53545223, 0x7FA7DC7C, 0x99, 0});
     CHECK(found != nullptr && index.read(*found) == std::vector<std::uint8_t>{7});
     ts2::content::useDownloads({});
-    fs::remove_all(ts2::files::longPath(root), ignored);
+    // From the deepest folder up, as a short path doesn't reach past the limit.
+    for (fs::path at = folder;; at = at.parent_path()) {
+        fs::remove_all(ts2::files::longPath(at), ignored);
+        if (at == root) {
+            break;
+        }
+    }
+    CHECK(!fs::exists(root));
 }
 
 // A custom neighborhood decoration in Downloads keeps its catalog entry in its own package, in

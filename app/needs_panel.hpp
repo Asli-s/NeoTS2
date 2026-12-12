@@ -28,6 +28,18 @@ public:
     // is showing: the arrows only follow the needs while it is.
     void show(std::int16_t sim, std::int16_t lifeStage, std::int16_t species, const std::array<int, 16>& motives, bool open);
 
+    void setDrag(bool on);
+    // A left press (`down`) or release at (x, y). With dragging allowed, a press strictly inside a
+    // bar's fill starts dragging it.
+    void mouseButton(int x, int y, bool down);
+    void mouseMoved(int x, int y);
+    // A dragged bar's new value for the shown Sim, -100 to 100.
+    struct Edit {
+        std::size_t motive = 0;
+        int value = 0;
+    };
+    std::vector<Edit> takeEdits() { return std::exchange(edits_, {}); }
+
 private:
     struct Bar {
         std::size_t motive = 0;
@@ -45,6 +57,7 @@ private:
     std::string needName(std::size_t motive, std::int16_t species) const;
     // Shows `arrows` arrows beside the bar: falling ones when negative, rising ones when positive.
     void showArrows(const Bar& bar, int arrows);
+    void dragTo(int x);
 
     ts2::ui::Screen* screen_ = nullptr;
     int content_ = -1;
@@ -54,6 +67,11 @@ private:
     ts2::tga::Pixels fill_, gradient_;
     std::int16_t sim_ = 0;  // whose needs the arrows follow
     std::chrono::steady_clock::time_point lastSample_{};
+    std::size_t shown_ = 0;  // the layout shown
+    bool drag_ = false;
+    Bar* dragged_ = nullptr;
+    int draggedValue_ = 0;
+    std::vector<Edit> edits_;
 };
 
 } // namespace app

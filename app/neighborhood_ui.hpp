@@ -147,7 +147,7 @@ public:
     AudioOptionsPanel& audioOptions() { return audioOptions_; }
     // The screen has a new size: what sits at its bottom edge moves with it.
     void setSize(int width, int height);
-    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, DayNight, CollegeChooser, ReturnToMain, CreateFamily };
+    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, DayNight, CollegeChooser, ReturnToMain, CreateFamily, RenameLot, PackageLot };
     // A button released: what the player asked for.
     Action clicked(int window);
     bool collegeOpen() const;
@@ -253,6 +253,8 @@ public:
         const auto it = cards_.find(lot);
         return it == cards_.end() ? nullptr : &it->second;
     }
+    // An open card shows the new name at once.
+    void setLotName(std::uint32_t lot, const std::string& name);
     // Gives a lot's card its household's family picture, drawn after the card was read.
     void setCardPicture(std::uint32_t lot, ts2::tga::Pixels picture) {
         if (const auto it = cards_.find(lot); it != cards_.end()) {

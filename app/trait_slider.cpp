@@ -70,8 +70,8 @@ bool TraitSlider::under(int x, int y) const {
 
 int TraitSlider::valueAt(int x) const {
     constexpr int kSteps = kMost / kStep;
-    const int along = std::clamp(x - screen_->position(window_)[0] - trackX_, 0, trackWidth_);
-    return (along * kSteps + trackWidth_ - 1) / trackWidth_ * kStep;
+    const int along = std::clamp(x - screen_->position(window_)[0] - trackX_, 0, trackWidth_ - 1);
+    return (along * kSteps / trackWidth_ + 1) * kStep;
 }
 
 void TraitSlider::pick(int value) {
@@ -79,7 +79,7 @@ void TraitSlider::pick(int value) {
     show(value - value % kStep, most_);
 }
 
-// A press on the last filled step empties it.
+// A press on the last filled step empties it, the only way to get to 0.
 void TraitSlider::mouseDown(int x) {
     const int pressed = valueAt(x);
     held_ = true;

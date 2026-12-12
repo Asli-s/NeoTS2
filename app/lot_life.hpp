@@ -13,6 +13,7 @@
 #include "scene/scene.hpp"
 #include "scene/newborn_face.hpp"
 #include "scene/scene_ray.hpp"
+#include "scene/sim_heads.hpp"
 #include "scene/sims.hpp"
 #include "sim/character_look.hpp"
 #include "sim/clock.hpp"
@@ -130,21 +131,29 @@ public:
     // A Sim that got its new age's body since last asked, to draw its portrait again, as the game
     // keeps a portrait for each life stage. Nullopt when there is none.
     std::optional<std::int16_t> takeAgedSim();
-    // Turns Create a Sim's podium and what stands on it by a further `radians`.
+    // Turns Create a Sim's podium (an object) and what stands on it by `radians`, on top of earlier turns.
     void turnPlatform(std::int16_t object, float radians) { platformTurns_[static_cast<std::uint32_t>(object)].add(radians, drawnMs()); }
-    // Builds a body in the background for a Sim about to be made. Only the last one is kept.
+    // Builds a body for a Sim still to be made in the background, so that it can appear at once. Only
+    // the last one asked for is kept. madeSimPrepared tells once it is built, or can't be.
     void prepareMadeSim(ts2::scene::Scene& scene, ts2::scene::MadeLook look);
     bool madeSimPrepared() const { return preparedSim_ && preparedSim_->built; }
+    // The neighbor made for the prepared body, which it wears as it is first drawn.
     void givePreparedSim(std::int16_t neighbor);
+    // The look of a Sim made without a character file, as Create a Sim's are, for its next drawing.
     void setMadeLook(std::int16_t neighbor, ts2::scene::MadeLook look);
-    // Rebuilds such a Sim's body in the background. takeRemadeSim tells once it is worn or has failed.
+    // The outfit category flag such a Sim is drawn in instead of its person data's. None goes back.
+    void setMadeCategory(std::int16_t neighbor, std::optional<std::uint32_t> category);
+    // Builds such a Sim's body again from its look, in the background. takeRemadeSim tells once the
+    // Sim wears it (or keeps its old body after trouble, which is logged).
     void remakeSim(const ts2::scene::Scene& scene, std::int16_t sim);
     std::optional<std::int16_t> takeRemadeSim();
+    // The skin catalog looks are picked from, read in the background.
     std::shared_future<ts2::scene::OutfitCatalog> outfitCatalog() const { return outfitCatalog_; }
     // A Sim's life stage (person data 0x3A), its motives as the panels show them (whole numbers)
     // and its mood (motive 3). 0 for a Sim that is gone.
     std::int16_t lifeStage(std::int16_t sim);
     std::array<int, 16> motives(std::int16_t sim);
+    void setMotive(std::int16_t sim, std::size_t motive, int value);
     int mood(std::int16_t sim);
     // A Sim's current wants and fears, and what a want is (null for an unknown one).
     const std::vector<ts2::swaf::Want>& wants(std::int16_t sim);
@@ -196,6 +205,10 @@ public:
         bool female = false, skip = false;                // person data 0x41 == 1, 0x44 bit 0
         bool household = false;                           // one of this lot's household
         bool onLot = false;                               // on this lot now
+        // The panel lists first the Sim behind the selected Sim's running interaction's icon (0), then
+        // behind its running nested interaction's (1), then Sims on the lot (2), then the rest (3).
+        int rank = 3;
+        int chemistry = 0, chemistryKey = 0;              // see ts2::sim::chemistryOf
     };
     // The neighbors a Sim holds relationships towards (itself left out), in neighbor id order. Empty
     // for a Sim that is gone or has no family.
@@ -229,8 +242,9 @@ public:
     // Whether the Sim's own inventory holds a token of `guid`, found as Manage Inventory finds one
     // with no flags asked: not marked 0x04 and of category 0.
     bool hasInventoryToken(std::int16_t sim, std::uint32_t guid);
-    // The values of every token of `guid` in a Sim's own inventory, in inventory order.
-    std::vector<std::vector<std::int16_t>> inventoryTokenValues(std::int16_t sim, std::uint32_t guid);
+    // The values of every token of `guid` in a Sim's own inventory, in inventory order: singular
+    // tokens, then counted ones unless `singularOnly`.
+    std::vector<std::vector<std::int16_t>> inventoryTokenValues(std::int16_t sim, std::uint32_t guid, bool singularOnly = false);
     // A Sim's family friends as the job panel counts them: its family's, or its own mutual friends
     // without a family.
     std::int16_t familyFriends(std::int16_t sim);
@@ -289,6 +303,9 @@ public:
     // on a Shift-click gives the debug lines alone. Empty when it offers nothing.
     std::vector<ts2::sim::PieChoice> pieMenu(std::uint32_t object, bool shift = false);
     void setTestingCheats(bool on) { sim_->world().testingCheats = on; }
+    bool testingCheats() const { return sim_->world().testingCheats; }
+    // Only when the relationship has that value already.
+    void setRelationshipValue(std::int16_t sim, std::int16_t neighbor, std::size_t index, int value);
     // A click on empty floor or ground at a point of the scene, on a storey (1 = ground): the game
     // makes a destination object there for the selected Sim and opens its pie menu. Object 0 when
     // none is made.
@@ -582,12 +599,13 @@ public:
     std::optional<std::vector<ts2::cobject::NamedWeight>> drawnMorphs(const ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose,
                                                                       std::int16_t object);
     // The character files a save into neighborhood folder `hoodFolder` writes for the Sims born or
-    // made this run. A made Sim's file holds the look it is drawn in.
-    ts2::sim::NewCharacterFiles newCharacterFiles(const std::filesystem::path& hoodFolder) {
+    // made this run. A made Sim's file holds the look it is drawn in, and with `laterAges` a face for
+    // every age ahead.
+    ts2::sim::NewCharacterFiles newCharacterFiles(const std::filesystem::path& hoodFolder, bool laterAges = false) {
         return ts2::sim::newCharacterFiles(*sim_, assets_, babyCatalog_.get(), hoodFolder, &outfitCatalog_.get(), [this](std::int16_t id) {
             const auto* neighbor = sim_->world().neighbor(id);
             return neighbor != nullptr && neighbor->madeAs ? madeLook(id, *neighbor->madeAs) : nullptr;
-        });
+        }, laterAges);
     }
     ts2::scene::AnimationLibrary& animations() { return animations_; }
 
@@ -648,6 +666,9 @@ public:
     // The hairs offered a Sim like `sim` in hair colour `tone` instead. With `onlyTone`, hairs of no
     // colour of their own are left out.
     std::vector<ts2::scenegraph::Link> appearanceHairs(const AppearanceHairs& sim, const std::string& tone, bool onlyTone);
+    // Parts are 4 top, 8 body, 16 bottom.
+    std::vector<ts2::scenegraph::Link> clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category);
+    std::vector<ts2::scene::SimTemplate> headBinTemplates(std::uint32_t age, std::uint32_t gender, const std::string& skinTone);
     // Which of the appearance editor's tabs a Sim like `sim` is offered, in the dialog's tab order
     // (app::ChangeAppearanceDialog::Tab): a face overlay tab when the cosmetics bins hold one of its
     // kinds for the Sim, and jewelry when the family's wardrobe owns a piece.
@@ -661,6 +682,7 @@ public:
         std::optional<ts2::scenegraph::Link> icon;  // its first overlay's catalog icon, a UI image
         std::uint32_t subtype = 0, bin = 0;  // its first overlay's kind and bin
         bool mesh = false;                   // its first overlay is a mesh overlay (glasses, mesh beards)
+        bool downloaded = false;
     };
     std::vector<AppearanceOverlay> appearanceOverlays(const AppearanceHairs& sim, const std::string& hairTone,
                                                       const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins);
@@ -675,6 +697,7 @@ public:
     static std::string facialHairTone(const AppearanceHairs& sim);
     // A hair's own colour (a hair tone GUID), empty when it has none or isn't in the catalog.
     std::string hairTone(const ts2::scenegraph::Link& hair);
+    bool downloadedPart(const ts2::scenegraph::Link& part);
     // The version of `hair` a Sim like `sim` wears in outfit `category` with hair colour `tone` (see
     // ts2::scene::outfitHair).
     std::optional<ts2::scenegraph::Link> outfitHair(const AppearanceHairs& sim, const ts2::scenegraph::Link& hair, std::uint32_t category,
@@ -737,6 +760,9 @@ public:
     std::optional<ts2::scene::Actor> addSimViewSim(ts2::scene::Scene& scene, const AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
                                                    const std::vector<std::string>& faceFamilies, const std::string& faceTone,
                                                    const std::string& tone);
+    // A copy of the Sim's hair and face (a pet's head parts) as drawn now, out of the lot's actors,
+    // sharing its meshes. Nullopt when the Sim isn't drawn. Take it out with removePictureSim.
+    std::optional<ts2::scene::Actor> addPieHeadSim(ts2::scene::Scene& scene, std::int16_t simId);
     // Puts the Sim Plan Outfit's Sim view shows into `scene`: a copy of the Sim `sim` wearing the
     // outfit `planned` (by part, see ts2::scene::plannedOutfit), standing at the origin in its Sim
     // view pose, out of the lot's actors. Nullopt when it can't be built. Take it out again with
@@ -747,6 +773,7 @@ public:
     // `piece` (see ts2::scene::clothingPictureLook), in the piece's picture pose.
     std::optional<ts2::scene::Actor> addClothingPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
                                                            const ts2::scenegraph::Link& piece);
+    std::optional<ts2::scene::Actor> addHeadPictureSim(ts2::scene::Scene& scene, std::uint32_t age, const ts2::scene::MadeLook& look);
     // The view a clothing piece's picture is drawn with, and the name the game's picture cache files
     // it under for a Sim of `age` and `gender` (empty when the piece isn't in the catalog).
     std::optional<ts2::scene::PictureView> clothingPictureView(std::uint32_t age, const ts2::scenegraph::Link& piece);
@@ -1047,6 +1074,7 @@ private:
     std::optional<ts2::sim::FaceOverlays> savedFace(const ts2::scene::AgeData& data, const PickedFace& face);
     const std::vector<const ts2::scene::CatalogPart*>& cosmetics();
     std::map<std::int16_t, ts2::scene::MadeLook> madeLooks_;      // by neighbor (see madeLook)
+    std::map<std::int16_t, std::uint32_t> madeCategories_;        // by neighbor
     struct PreparedSim {
         std::uint64_t job = 0;
         ts2::scene::MadeLook look;

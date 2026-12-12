@@ -1,0 +1,71 @@
+#pragma once
+
+#include "formats/scenegraph.hpp"
+#include "formats/tga.hpp"
+#include "scene/outfit_hair.hpp"
+#include "ui/screen.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace app {
+
+// The hair component (window 0x2CED6A8D) of Create a Sim's face and hair page and the mirror's
+// Change Appearance dialog. A hair picks that hair for every outfit that has one. The per-outfit
+// buttons are not done yet.
+class HairComponent {
+public:
+    using PictureOf = std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)>;
+    // With `onlyTone`, hairs of no colour of their own are left out.
+    using HairsOf = std::function<std::vector<ts2::scenegraph::Link>(const std::string& tone, bool onlyTone)>;
+    struct Source {
+        HairsOf hairsOf;
+        PictureOf pictureOf;
+        std::function<std::string(const ts2::scenegraph::Link&)> toneOf;
+        std::function<std::optional<ts2::scenegraph::Link>(const ts2::scenegraph::Link& hair, std::uint32_t category,
+                                                           const std::string& tone, bool customTones)>
+            outfitHair;
+        std::function<bool(const ts2::scenegraph::Link&)> downloaded;
+    };
+
+    void attach(ts2::ui::Screen& screen, int root);
+    void clear();
+    void setHairs(ts2::ui::Screen& screen, const std::string& tone, const ts2::scene::HairSlots& slots, Source source);
+    // Nullopt when the button isn't the component's, else whether the hair colour or hairs changed.
+    std::optional<bool> clicked(ts2::ui::Screen& screen, int window);
+
+    const std::string& hairTone() const { return workingTone_; }
+    const ts2::scene::HairSlots& hairSlots() const { return slots_; }
+    const std::vector<ts2::scenegraph::Link>& hairs() const { return hairs_; }
+    std::size_t firstHair() const { return first_; }
+
+private:
+    void showPage(ts2::ui::Screen& screen);
+    void pickColour(ts2::ui::Screen& screen, const std::string& tone);
+    void pickCustom(ts2::ui::Screen& screen);
+    void checkSwatch(ts2::ui::Screen& screen, std::uint32_t swatch);
+    void markChosen(ts2::ui::Screen& screen);
+    void setWorkingTone(const std::string& tone);
+    void pickHair(ts2::ui::Screen& screen, const ts2::scenegraph::Link& hair);
+
+    int component_ = -1;
+    Source source_;
+    std::vector<ts2::scenegraph::Link> hairs_;
+    std::string tone_;
+    std::vector<ts2::scenegraph::Link> customHairs_;
+    std::size_t first_ = 0;
+    std::size_t columns_ = 2, perPage_ = 8;
+    std::uint32_t itemScript_ = 0;
+    std::vector<int> items_;
+    std::string workingTone_;  // the Sim's hair colour as picked
+    ts2::scene::HairSlots slots_;
+    std::map<std::array<std::uint32_t, 4>, std::optional<ts2::tga::Pixels>> pictures_;
+};
+
+} // namespace app

@@ -58,6 +58,18 @@ public:
     void show(std::vector<Person> people, std::int16_t species);
     // The mouse is at (x, y): the popup hides once it leaves the thumbnails.
     void mouseAt(int x, int y);
+    // A left press (`down`) or release at (x, y). With dragging allowed, a press strictly inside a
+    // meter's fill starts dragging it.
+    void mouseButton(int x, int y, bool down);
+    void setMeterDrag(bool on);
+    // A dragged meter's new value: relationship value `index` (0 daily, 2 lifetime) of the selected
+    // Sim toward `neighbor`, -100 to 100.
+    struct MeterEdit {
+        std::int16_t neighbor = 0;
+        std::size_t index = 0;
+        int value = 0;
+    };
+    std::vector<MeterEdit> takeMeterEdits() { return std::exchange(meterEdits_, {}); }
     // Moves the popup's fade on. Call it every frame.
     void tick();
 
@@ -81,6 +93,7 @@ private:
     void select(std::int16_t neighbor);
     void clearSelection();
     void fillPopup(const Person& p);
+    void dragMeter(int x);
     int tileArea() const;
     std::optional<std::array<int, 2>> shownTileArea() const;  // its screen place while it shows
 
@@ -96,6 +109,17 @@ private:
     ts2::tga::Pixels gradient_, dailyFill_, lifetimeFill_, icons_, enemies_, contacts_;
     ts2::tga::Pixels portraitShape_;  // the shape portraits are cut to
     std::int16_t selected_ = 0;       // the picked Sim's neighbor id, 0 for none
+    bool meterDrag_ = false;
+    struct Drag {
+        int fill = -1;
+        int* shownRow = nullptr;
+        const ts2::tga::Pixels* fillPicture = nullptr;
+        std::int16_t neighbor = 0;
+        std::size_t index = 0;
+        int value = 0;
+    };
+    std::optional<Drag> drag_;
+    std::vector<MeterEdit> meterEdits_;
     int popup_ = -1;                  // the relationship popup (UI script 0x4906502B)
     int popupLeastHeight_ = 0;        // the script's height, the least it is shown at
     PopupMeasures popupMeasures_;

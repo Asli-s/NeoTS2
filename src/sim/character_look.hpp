@@ -46,6 +46,13 @@ struct MadeAgeLook {
     std::map<std::uint32_t, std::vector<dbpf::ResourceKey>> lists;
     // The outfit categories of each mesh overlay (a mesh beard, glasses) the face wears, in the order worn.
     std::vector<std::uint32_t> overlayCategories;
+    // The ages ahead whose faces the file keeps too, youngest first.
+    struct LaterAge {
+        std::uint32_t ageFlag = 0;
+        int ageNumber = 0;
+        std::vector<std::uint32_t> overlayCategories;
+    };
+    std::vector<LaterAge> laterAges;
 };
 
 // Adds a made Sim's look records to its character file as Make New Character writes them: its age
@@ -54,7 +61,7 @@ struct MadeAgeLook {
 // order the outfit lists first name it, walked in ascending key order. Lists with no parts are left
 // out, as the game's files hold none. Each mesh overlay gets a skin part of its own after the face's
 // (instance 2 on), with its categories and a list naming its model, and every face list wears it
-// after the face.
+// after the face. Each later age then gets a face part and overlay parts of its own, numbered on.
 void addMadeLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look);
 
 // Adds a Sim's face shape record (LxNR, as faceshape::write makes it) to its character file, as

@@ -33,6 +33,7 @@ struct AutonomyTunings {
     std::array<float, 3> visitorAttenuation{0.002f, 0.02f, 0.1f};
     int memoryCount = 7;        // autonomy memory count
     int memoryDuration = 3600;  // "max duration autonomy memory " (with its space), in ticks
+    bool memoryOff = false;     // autonomy deactivate Memory
     // The social bias (see socialBias in the source): "autonomy deactivate autonomy bias", the
     // exponents for a positive and a negative sum ("autonomy bias positive/negative tuning"), and
     // per kind of source its overall weight and falloff start and end in tiles.
@@ -41,6 +42,13 @@ struct AutonomyTunings {
     float furiousWeight = 1, furiousStart = 1, furiousEnd = 4;
     float preferredFurious = 2;  // autonomy preferred furious interaction tuning
     float attractionWeight = 1, attractionStart = 1, attractionEnd = 4;
+    float groupWeight = 1, groupStart = 1, groupEnd = 4;
+    // A joinable line's factors on an outing ("autonomy group leader/member joinable interaction
+    // tuning", "autonomy group member join leader/member tuning").
+    float leaderJoinable = 2, memberJoinable = 2, joinLeader = 2, joinMember = 2;
+    // The shipped tuning list sets the ownership bias to 0, which turns it off.
+    float ownershipBias = 0.1f;
+    bool ownershipOff = false;
 
     static AutonomyTunings from(const fcns::Tunings* tunings);
 };
@@ -95,7 +103,10 @@ struct AutonomyOffer {
 // while nothing was picked or fewer than `max check tree in fba count` check trees ran.
 // Picks are remembered for `max duration autonomy memory` ticks (the latest `autonomy memory count`),
 // and the same line on the same object then scores times the line's memory multiplier.
-// Not yet: reachable rooms, joining other Sims, ownership, outing groups' social bias, and pets.
+// A Sim among the objects offers the line its running line's joining index names when that line is
+// joinable and advertises a motive looked for. An object whose OBJD field 0x19 has bit 0 scores times
+// 1 + its relationship variable 1 toward me times the ownership bias. With Seasons, objects in room 0
+// score times "Controller - Temperature Receptivity"'s percentage for my temperature band.
 struct InteractionSearch {
     World& world;
     CodeSource& code;
@@ -107,8 +118,9 @@ struct InteractionSearch {
     // Runs a line's check tree for autonomy, with `object` as the stack object. True when it passes.
     // `changed` receives the line as the tree left it (check trees can write its advertisements),
     // `icon` the candidate's queue icon as the tree left it, `offers` the lines it offered.
+    // `joining` is the tree's second param.
     std::function<bool(SimObject& object, const ttab::Interaction& line, ttab::Interaction& changed, InteractionIcon& icon,
-                       std::vector<AutonomyOffer>& offers)>
+                       std::vector<AutonomyOffer>& offers, bool joining)>
         check;
     // Whether a line's check tree has to run before the line is scored.
     std::function<bool(const SimObject& object, const ttab::Interaction& line)> checkFirst;
@@ -123,6 +135,7 @@ struct InteractionSearch {
     // The rooms I can reach from mine, walking through the doors that let me (see
     // Execution::accessibleRooms). Empty when my room isn't one the game links.
     std::function<std::set<std::int16_t>()> reachableRooms;
+    bool seasons = false;
 };
 
 // Which check trees change the interaction they test, and so run before their line is scored: those

@@ -1687,6 +1687,42 @@ void createObjectMakesAMultiTileObjectsParts() {
     }
 }
 
+// A multi-tile object made on the lot is put there by its lead, its parts around it. A spot that
+// fails the placement test deletes every part, and the primitive is false.
+void createObjectPlacesAMultiTileObject() {
+    constexpr std::uint32_t kMasterGuid = 0x0A000011, kLeadGuid = 0x0A000012, kPartGuid = 0x0A000013;
+    auto tile = [](std::uint32_t guid, std::uint16_t subIndex, bool lead) {
+        auto d = typed(guid);
+        d.fields[ts2::objd::field::kMultiTileMasterId] = 8;
+        d.fields[ts2::objd::field::kMultiTileSubIndex] = subIndex;
+        d.fields[0x3F] = lead ? 1 : 0;
+        return d;
+    };
+    MemoryCodeSource code;
+    code.addObjectType(kLampGroup, tile(kMasterGuid, 0xFFFF, false));
+    code.addObjectType(0x7F000211, tile(kLeadGuid, 0x0000, true));
+    code.addObjectType(0x7F000212, tile(kPartGuid, 0x0001, false));
+    code.setMultiTileParts(kMasterGuid, {kLeadGuid, kPartGuid});
+    code.add(kObjectGroup, 0x1000, bhav({createObject(kMasterGuid, 0x05, 0x00, T, F)}));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.x = sim.y = 10 << 16 | 0x8000;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    const auto* lead = world.find(sim.thread.stackObjectId);
+    const auto* part = world.find(static_cast<std::int16_t>(sim.id + 2));
+    CHECK(lead != nullptr && lead->x == sim.x && lead->y == sim.y && lead->level == 1);
+    CHECK(part != nullptr && part->x == sim.x && part->y == (11 << 16 | 0x8000) && part->level == 1);
+
+    ts2::sim::World refused;
+    auto& other = refused.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    other.x = other.y = 10 << 16 | 0x8000;
+    refused.setObjectFits([](const ts2::sim::SimObject&, float, float, std::int32_t, std::int16_t) { return false; });
+    Vm again(code, {}, &refused);
+    CHECK(again.run(other, 0x1000).outcome == Outcome::False);
+    CHECK(refused.size() == 1);
+}
+
 // A multi-tile object moves as one: when a part moves, the others go to their offsets from it,
 // turned with its facing, as the game keeps them (a window "0,1" facing 2 sits a tile to the -x of
 // its "0,0" lead). A part off the lot goes out of the world.
@@ -4766,6 +4802,7 @@ std::vector<Test> vmObjectTests() {
         {"Create Object can take its GUID from temps", createObjectCanTakeItsGuidFromTemps},
         {"a made object counts its semi-global attributes", aMadeObjectCountsItsSemiGlobalAttributes},
         {"Create Object makes a multi-tile object's parts", createObjectMakesAMultiTileObjectsParts},
+        {"Create Object places a multi-tile object", createObjectPlacesAMultiTileObject},
         {"a moved multi-tile part takes the others with it", movedPartsFollow},
         {"Snap tests every part of a multi-tile object at its spot", snapTestsEveryPartAtItsSpot},
         {"the placement test keeps the lot's far edge on the lot", placementTestKeepsTheFarEdgeOnTheLot},

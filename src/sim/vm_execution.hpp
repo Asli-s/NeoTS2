@@ -144,6 +144,9 @@ constexpr std::size_t kNextQueuedObjectPersonData = 0x4F;
 // running sub-interaction while there is one (see noteSubQueue).
 constexpr std::size_t kCurrentIndexPersonData = 0x15;
 constexpr std::size_t kCurrentObjectPersonData = 0x50;
+// Whether the line of the interaction that started last is joinable. What its end does to this is
+// not known yet, so it is left as it was.
+constexpr std::size_t kCurrentJoinablePersonData = 0xA4;
 constexpr std::size_t kRunningIndexPersonData = 0x66;
 constexpr std::size_t kRunningObjectPersonData = 0x67;
 // The object of the running sub-interaction ("ci: Sub Queue ..."), 0 once it ends.
@@ -466,6 +469,10 @@ inline void noteCurrentInteraction(SimObject& sim, std::int16_t index, std::int1
 inline void notePriority(SimObject& sim, const QueuedInteraction* running) {
     sim.personData[kPriorityPersonData] = running ? running->priority : std::int16_t{0};
     sim.personData[kInteractionAutonomousPersonData] = running && running->autonomous ? 1 : 0;
+    if (running) {
+        constexpr std::uint32_t kJoinable = 0x2;
+        sim.personData[kCurrentJoinablePersonData] = (running->lineFlags & kJoinable) ? 1 : 0;
+    }
 }
 
 // Makes `interaction` the one the Sim runs, its name and icon the action string and icon. One that
@@ -861,7 +868,7 @@ public:
     std::optional<CreateSpot> tileInFront(const SimObject* ref, bool sameRoom);
     void checkNeighborOutfits(std::uint32_t guid);
     bool createObject(const bhav::Instruction& in, Frame& f);
-    bool createParts(const ObjectType& master, std::uint8_t placement, std::uint8_t flags);
+    bool createParts(const ObjectType& master, const std::optional<CreateSpot>& spot, std::uint8_t flags);
     std::int16_t restoreArchive(std::uint32_t archiveId, std::span<const std::int16_t> params);
     std::int16_t settleRestored(const std::vector<std::vector<SimObject*>>& objects, const std::map<std::int16_t, std::int16_t>& newIds,
                                 std::span<const std::int16_t> params);

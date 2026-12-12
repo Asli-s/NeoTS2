@@ -83,6 +83,14 @@ std::optional<Inventory> readGameWideRecord(std::span<const std::uint8_t> data);
 // Writes the record at kGameWideVersion. Throws std::runtime_error for a list too long to write.
 std::vector<std::uint8_t> writeGameWideRecord(const Inventory& inventory);
 
+// A packaged lot's inventory (instance 1): the neighborhood record's version, then the inventory as
+// that record stores one. Throws std::runtime_error for a list too long to write.
+constexpr std::uint32_t kPackedLotInventoryType = 0x8DC0278D;
+std::vector<std::uint8_t> writePackedLotInventory(const Inventory& inventory);
+
+// A packed household's family inventory (instance 1), laid out alike.
+constexpr std::uint32_t kPackedFamilyInventoryType = 0x8DB8AD90;
+
 // A Sim's inventory as a lot exported with its household keeps it (resource 0xCDB8BDC4, at the Sim's
 // neighbor id in the lot): the object save version, then the inventory as the neighborhood record
 // stores one, its tokens laid out as that version saves them. Empty for an inventory of another

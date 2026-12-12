@@ -11,6 +11,7 @@
 #include "formats/resource_types.hpp"
 #include "formats/sdsc.hpp"
 #include "sim/character_file.hpp"
+#include "sim/made_household.hpp"
 #include "sim/sub_neighborhood.hpp"
 #include "sim/template_households.hpp"
 #include "sim/template_lots.hpp"
@@ -33,7 +34,6 @@ namespace {
 
 constexpr std::uint32_t kUniversity = 2, kSuburb = 4, kEveryNeighborhood = 4;
 constexpr std::size_t kHouseholdNumber = 0x3D, kGender = 0x41, kSpecies = 0xBA;  // person data
-constexpr std::int16_t kFirstSpecialHousehold = 32000;
 constexpr std::uint32_t kGroupBase = 0x6F000000;
 // The game's sub-neighborhood files are numbered from 001 to 999.
 constexpr int kMostSubNeighborhoods = 999;

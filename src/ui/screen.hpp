@@ -128,6 +128,9 @@ public:
     void remove(int window);
     // How wide a window's text is in its font, in pixels.
     int textWidth(int window);
+    // Cuts the window's text to what fits its box and ends it with `ellipsis`. Text that fits, on one
+    // line or wrapped into the box's lines, stays whole.
+    void fitText(int window, const std::string& ellipsis);
     // Breaks the window's text into lines that fit its width (from now on).
     void setWrapped(int window, bool wrapped);
     // The height of the window's text as laid out (0 without text).

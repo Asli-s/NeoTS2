@@ -23,6 +23,7 @@
 #include "scene/outfit_catalog.hpp"
 #include "scene/outfit_hair.hpp"
 #include "scene/outfit_properties.hpp"
+#include "scene/sim_heads.hpp"
 #include "scene/sims.hpp"
 
 #include <bit>
@@ -1006,6 +1007,77 @@ void editedSimsKeepClothesForEveryAge() {
     CHECK(sim.setAge(8, catalog) && worn(0x10001) == 1 && worn(0x10008) == body);
     CHECK(catalogGuid(sim.look(catalog).data.properties.at("haircolor")) == catalogGuid(black));
     CHECK(sim.setGender(1, catalog) && worn(0x10001) == 1 && sim.setSkin(light, catalog) && sim.skin() == light);
+}
+
+// A top takes the body's place, with the catalog's first bottom when none is worn, and a body both.
+void editedSimsWearClothesAsTheClothesPage() {
+    using namespace ts2::scene;
+    const auto key = [](std::uint32_t instance) { return sg::Link{0xEBCF3E27, 0x2C17B74A, instance, 0}; };
+    const auto gzps = [&](std::uint32_t instance, const char* outfit) {
+        return catalogPart(key(instance), {{"age", "8"}, {"gender", "3"}, {"outfit", outfit}, {"category", "1"}});
+    };
+    OutfitCatalog catalog;
+    catalog.parts = {gzps(3, "8"), gzps(10, "4"), gzps(11, "16"), gzps(12, "16")};
+    OutfitRandom random(1);
+    auto sim = EditedSim::made(8, 2, {8}, catalog, random);
+    sim.wearClothing(key(3), 1, 8, catalog);
+    CHECK(sim.clothes(1, 8) == std::vector<sg::Link>{key(3)} && sim.clothes(1, 4).empty() && sim.clothes(1, 16).empty());
+    CHECK(sim.wearClothing(key(10), 1, 4, catalog) && !sim.wearClothing(key(10), 1, 4, catalog));
+    CHECK(sim.clothes(1, 4) == std::vector<sg::Link>{key(10)} && sim.clothes(1, 16) == std::vector<sg::Link>{key(11)} &&
+          sim.clothes(1, 8).empty());
+    CHECK(sim.wearClothing(key(12), 1, 16, catalog) && sim.clothes(1, 4) == std::vector<sg::Link>{key(10)});
+    CHECK(sim.wearClothing(key(3), 1, 8, catalog) && sim.clothes(1, 4).empty() && sim.clothes(1, 16).empty());
+    CHECK(!sim.wearClothing(key(3), 1, 2, catalog));
+}
+
+// The head bin lists "gamesim" templates of the Sim's age, gender and tone, by collection, then sort
+// index. A tone matches with or without dashes.
+void headBinListsFittingTemplates() {
+    using namespace ts2::scene;
+    const auto aged = [](std::uint32_t group) { return sg::Link{0xAC598EAC, group, 1, 0}; };
+    const auto collection = [](std::uint32_t instance) { return sg::Link{0x6C4F359D, 0x7F000000, instance, 0}; };
+    const std::string tone = "00000004-0000-0000-0000-000000000000", other = "00000001-0000-0000-0000-000000000000";
+    CatalogBins bins;
+    bins.collections = {{collection(1), kGameSimKind, 0, 2}, {collection(2), 0x200, 0, 1}, {collection(3), kGameSimKind, 0, 1}};
+    bins.templates = {{aged(10), 8, 2, 1, tone, {}}, {aged(11), 8, 2, 1, tone, {}}, {aged(12), 8, 2, 1, other, {}},
+                      {aged(13), 8, 1, 1, tone, {}}, {aged(14), 8, 2, 1, tone, {}}, {aged(15), 8, 2, 1, tone, {}}};
+    bins.packages = {{{aged(10), collection(1), 9, {}}, {aged(11), collection(1), 2, {}}, {aged(12), collection(1), 1, {}},
+                      {aged(13), collection(1), 3, {}}, {aged(14), collection(2), 0, {}}, {aged(15), collection(3), 50, {}}}};
+    std::vector<std::uint32_t> groups;
+    for (const auto& t : headBinTemplates(bins, 8, 2, tone)) {
+        groups.push_back(t.ageData.group);
+    }
+    CHECK((groups == std::vector<std::uint32_t>{15, 11, 10}));
+    CHECK(headBinTemplates(bins, 4, 2, tone).empty());
+    CHECK(headBinTemplates(bins, 8, 2, "00000004000000000000000000000000").size() == 3);
+    bins.collections[2].flags = 13;
+    CHECK(headBinTemplates(bins, 8, 2, tone).size() == 2);
+}
+
+// An elder keeps its own hair colour when the head's is grey, and a random face drops the face shape.
+void editedSimsTakeAHead() {
+    using namespace ts2::scene;
+    OutfitCatalog catalog;
+    OutfitRandom random(1);
+    auto sim = EditedSim::made(8, 2, {8, 0x10}, catalog, random);
+    SimHead head;
+    head.name = "7ffaf15e";
+    head.faceShape = std::make_shared<const ts2::faceshape::FaceShape>();
+    head.overlays = {"32dee745-b6ce-419f-9e86-ae93802d2682"};
+    head.eyes = "32dee745-b6ce-419f-9e86-ae93802d2682";
+    head.hairColour = "00000005-0000-0000-0000-000000000000";
+    head.hairs[0] = sg::Link{0xEBCF3E27, 0x2C17B74A, 0x2CEF5E9F, 0};
+    CHECK(sim.useHead(head, catalog) && !sim.useHead(head, catalog));
+    CHECK(sim.headName() == "7ffaf15e" && sim.faceOverlays() == head.overlays && sim.hairColour() == head.hairColour);
+    const MadeLook look = sim.look(catalog);
+    CHECK(look.faceShape == head.faceShape && look.faceShapeName == "7ffaf15e" && look.faceFamily.empty());
+    sim.setHairs("00000001-0000-0000-0000-000000000000", sim.hairSlots(), catalog);
+    sim.setAge(0x10, catalog);
+    SimHead other = head;
+    other.name = "7f9b9875";
+    CHECK(sim.useHead(other, catalog) && sim.hairColour() == "00000001-0000-0000-0000-000000000000");
+    sim.randomize(EditedSim::kFace, catalog, random);
+    CHECK(sim.headName().empty() && !sim.look(catalog).faceShape);
 }
 
 // The working copy drops a body list beside a top or bottom (Johnny Smith's bath outfit) and keeps a
@@ -2136,6 +2208,10 @@ void aBeachLotsBedMeetsItsEdges() {
         CHECK(std::abs(drawn.at(y * 4) - saved(0, y)) < 1e-4f && std::abs(drawn.at(80 * 81 + y * 4) - saved(20, y)) < 1e-4f);
         CHECK(drawn.at(40 * 81 + y * 4) < 0.1f && drawn.at(40 * 81 + y * 4) > -3.1f);
     }
+    // Away from the sides, where Sims wade in, only the rounding moves the bed.
+    for (std::uint32_t y = 10; y <= 14; ++y) {
+        CHECK(drawn.at(40 * 81 + y * 4) <= saved(10, y) + 0.7f && drawn.at(40 * 81 + y * 4) > saved(10, y) - 1.0f);
+    }
 }
 
 } // namespace
@@ -2170,6 +2246,9 @@ std::vector<Test> assetTests() {
         {"special outfit collections fit the Sim", specialOutfitCollectionsFitTheSim},
         {"teens age into adults", teensAgeIntoAdults},
         {"edited Sims keep clothes for every age", editedSimsKeepClothesForEveryAge},
+        {"edited Sims wear clothes as the clothes page", editedSimsWearClothesAsTheClothesPage},
+        {"the head bin lists fitting templates", headBinListsFittingTemplates},
+        {"edited Sims take a head", editedSimsTakeAHead},
         {"working copies drop a body beside separates", workingCopiesDropABodyBesideSeparates},
         {"made Sims wear their uniform", madeSimsWearTheirUniform},
         {"made Sims take their outfit's hair", madeSimsTakeTheirOutfitsHair},

@@ -9,6 +9,7 @@
 #include "sim/genetics.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <set>
 #include <span>
 #include <string>
@@ -59,6 +60,8 @@ struct MadeLookParts {
     // Its face template's family as the catalog keeps it (none for the plain face), and the GUID
     // of its eyebrow overlay's family.
     std::string faceFamily, browFamily;
+    // A head bin template's face shape, written in place of the one the face template makes.
+    std::shared_ptr<const faceshape::FaceShape> faceShape;
     // The GUIDs of its facial hair overlays' families, in the order it wears them.
     std::vector<std::string> facialHairFamilies;
     // Its mesh overlays (a mesh beard, glasses), after the facial hair: each catalog part, its
@@ -72,18 +75,26 @@ struct MadeLookParts {
     std::uint32_t group = 0x6F000000;
     std::uint32_t materialCounter = 0;
     std::set<std::uint64_t> takenMaterials;
+    // Create a Sim also writes the faces of the ages ahead, Make New Character only the Sim's own.
+    bool laterAges = false;
+    // Make New Character lists the eyebrows before the eyes. Create a Sim's files have either order.
+    bool browFirst = true;
 };
 
+// Age flags from `ageFlag` on, youngest first. Empty for a baby or an unknown flag.
+std::vector<std::uint32_t> agesFrom(std::uint32_t ageFlag);
+
 // A made Sim's whole character file as Make New Character writes it: the template copy, its look
-// records (addMadeLookRecords), its face shape (scene::madeFaceShape), and for its own age alone its
-// face's geometry nodes, meshes, shape, model and material. The material lists its overlays
-// eyebrows first, then eyes, facial hair and mesh overlays. Each mesh overlay is fitted to the face
+// records (addMadeLookRecords), its face shape, and for its own age its face's geometry nodes,
+// meshes, shape, model and material. The material lists its eyebrows and eyes in `browFirst`'s
+// order, then facial hair and mesh overlays. Each mesh overlay is fitted to the face
 // (scene::fitMeshOverlay) and written as a part of its own: node, mesh, a material per subset
-// named on from the face's, shape and model. Portraits are left out, as for a newborn.
+// named on from the face's, shape and model. With `laterAges` each age ahead follows the same way,
+// with the catalog's mesh overlays of the same families for that age. Portraits are left out.
 //
 // Throws std::runtime_error when the catalog lacks a base face, skeleton or material the Sim
 // needs or a piece of a mesh overlay, its age or gender isn't known, or a face template can't be read.
-dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const std::vector<scene::CatalogPart>& faceTemplates,
+dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::OutfitCatalog& catalog,
                                         std::span<const TemplateResource> templ, const NewCharacter& character,
                                         std::span<const std::uint8_t> installedPacks, const MadeLookParts& parts);
 

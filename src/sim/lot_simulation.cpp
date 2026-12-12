@@ -754,18 +754,15 @@ std::vector<std::pair<float, float>> LotSimulation::placementSpots(const SimObje
     return spots;
 }
 
-// The game's placement test for a one-tile object. The spot must be on a routed level of the lot.
+// The game's placement test, of the whole object for a part of a multi-tile object. The spot must be
+// on a routed level of the lot.
 // The lot's ground rules come first (see PlacementGround), then walls through the footprint (see
 // wallInTheWay). Data 0x1E 1 needs outdoors, 2 indoors. Nothing may be in the way (see
 // objectInTheWay), and allowed heights data 4 must have bit 0, the floor. Not run yet: the roof and
 // ceiling rules, the wall rules of objects that hang on or need walls (data 0x0D), the corner rule
-// of wall graph 0x13, the same-tile and door rules. Multi-tile objects pass here (see groupFits).
+// of wall graph 0x13, the same-tile and door rules.
 bool LotSimulation::objectFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
-    const ObjectType* type = code_.objectType(placed.definition.guid());
-    if (type == nullptr || type->definition.field(objd::field::kMultiTileMasterId) != 0) {
-        return true;
-    }
-    return !oneTileRefusal(placed, *type, x, y, level, direction);
+    return groupFits(placed, x, y, level, direction);
 }
 
 // The message for a part off the lot and for parts half on a stage points at `placed`'s spot. Where

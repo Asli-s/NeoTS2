@@ -873,7 +873,8 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
                 if (const auto was = out.held.find(actor.object); was != out.held.end()) {
                     joints = std::move(was->second);
                 }
-                poseRigLayered(*actor.rig, clips, world, &joints, actor.look ? &actor.look : nullptr);
+                poseRigLayered(*actor.rig, clips, world, &joints, actor.look ? &actor.look : nullptr,
+                               actor.lookBodyTurn ? &actor.lookBodyTurn : nullptr);
             } else {
                 poseRigLayered(*actor.rig, clips, world);
             }

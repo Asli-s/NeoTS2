@@ -173,7 +173,8 @@ NewCharacterFile newbornFile(LotSimulation& simulation, scene::Assets& assets, c
 
 // One made Sim's file. Throws std::runtime_error saying why when it can't be made.
 NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, const scene::OutfitCatalog& outfits, const scene::MadeLook& look,
-                          const std::filesystem::path& hoodFolder, CharacterFolder& folder, std::int16_t id, std::uint32_t group) {
+                          const std::filesystem::path& hoodFolder, CharacterFolder& folder, std::int16_t id, std::uint32_t group,
+                          bool laterAges) {
     constexpr std::uint32_t kFacialHair = 0, kEyebrows = 1, kEyes = 3, kGlasses = 5, kTextureOverlayType = 0x2C1FD8A1,
                             kMeshOverlayType = 0x0C1FE246;
     const SavedNeighbor* neighbor = simulation.world().neighbor(id);
@@ -239,20 +240,23 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
     MadeLookParts parts;
     parts.data = look.data;
     parts.faceFamily = look.faceFamily;
+    parts.faceShape = look.faceShape;
     parts.browFamily = browFamily;
     parts.facialHairFamilies = std::move(facialHair);
+    parts.laterAges = laterAges;
     parts.meshOverlays = std::move(meshOverlays);
     parts.group = group;
     parts.materialCounter = neighbor->guid;
     parts.takenMaterials = folder.materials;
     return finish(folder, hoodFolder, id, start.character,
-                  madeCharacterPackage(assets, outfits.faceTemplates, start.templ, start.character, folder.installedPacks, parts));
+                  madeCharacterPackage(assets, outfits, start.templ, start.character, folder.installedPacks, parts));
 }
 
 } // namespace
 
 NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& assets, const scene::BabyCatalog& catalog,
-                                    const std::filesystem::path& hoodFolder, const scene::OutfitCatalog* outfits, const MadeLookOf& madeLook) {
+                                    const std::filesystem::path& hoodFolder, const scene::OutfitCatalog* outfits, const MadeLookOf& madeLook,
+                                    bool laterAges) {
     NewCharacterFiles out;
     const std::set<std::int16_t>& made = simulation.world().addedNeighbors();
     if (made.empty()) {
@@ -278,7 +282,7 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
                 if (look == nullptr || outfits == nullptr) {
                     throw std::runtime_error("a made Sim's look isn't known");
                 }
-                out.files.push_back(madeFile(simulation, assets, *outfits, *look, hoodFolder, folder, id, ++group));
+                out.files.push_back(madeFile(simulation, assets, *outfits, *look, hoodFolder, folder, id, ++group, laterAges));
             } else {
                 out.files.push_back(newbornFile(simulation, assets, catalog, hoodFolder, folder, id, ++group));
             }

@@ -11,6 +11,8 @@
 #include "scene/composite_blocks.hpp"
 #include "scene/rig_layers.hpp"
 #include "scene/hair_swing.hpp"
+#include "scene/pie_head.hpp"
+#include "scene/face_sliders.hpp"
 #include "scene/sim_builder.hpp"
 #include "scene/neighborhood_scene.hpp"
 #include "scene/prop_fade.hpp"
@@ -2594,6 +2596,60 @@ void clipsTurnToTheirOwnHeading() {
     CHECK(std::fabs(world[2].m[3] - 2) < 1e-5f && std::fabs(world[2].m[7]) < 1e-5f);
 }
 
+// A look's body turn is shared out over spine0 to the neck, first among each joint's added turns.
+void looksTurnTheSpineFirstAmongAddedTurns() {
+    ts2::scene::Rig rig;
+    rig.nodes.push_back({"auskel", -1, {0, 0, 0}, {0, 0, 0, 1}});
+    const char* names[] = {"spine0", "spine1", "spine2", "neck", "head"};
+    for (int i = 0; i < 5; ++i) {
+        rig.nodes.push_back({names[i], i, {0, 0.1f, 0}, {0, 0, 0, 1}});
+    }
+    rig.nodes.push_back({"head_grip", 5, {0, 0.1f, 0}, {0, 0, 0, 1}});
+    auto a = std::make_shared<ts2::anim::Animation>();
+    a->duration = 1000;
+    for (int i = 0; i < 4; ++i) {
+        ts2::anim::Channel c;
+        c.name = names[i];
+        c.flags = static_cast<std::uint32_t>(ts2::anim::ChannelKind::Rotation) << 22 | 0x8000;
+        c.components.resize(3);
+        for (auto& k : c.components) {
+            k.keys.push_back({0, 0});
+        }
+        a->channels.push_back(c);
+    }
+    // A clip of its own adding a 30 degree turn about X to spine1.
+    auto b = std::make_shared<ts2::anim::Animation>();
+    b->duration = 1000;
+    ts2::anim::Channel added;
+    added.name = "spine1";
+    added.flags = static_cast<std::uint32_t>(ts2::anim::ChannelKind::Rotation) << 22;
+    added.components.resize(3);
+    added.components[0].keys.push_back({0, 30});
+    added.components[1].keys.push_back({0, 0});
+    added.components[2].keys.push_back({0, 0});
+    b->channels.push_back(added);
+    const auto bound = ts2::scene::bindAnimation(rig, a), adding = ts2::scene::bindAnimation(rig, b);
+    const std::function<std::optional<ts2::scene::HeadLook>(const ts2::scene::HeadPlace&)> look =
+        [](const ts2::scene::HeadPlace&) { return ts2::scene::HeadLook{1, {0, 0.6f, 1}, {0, 2, 0}, 0.5f}; };
+    std::vector<ts2::scene::Transform> world;
+    std::vector<ts2::scene::HeldJoint> held(rig.nodes.size());
+    ts2::scene::poseRigLayered(rig, std::vector<ts2::scene::LayeredClip>{{&bound, 0, 1, 0}, {&adding, 0, 1, 1}}, world, &held, &look);
+    const auto aboutY = [](float angle) { return std::array<float, 4>{0, std::sin(angle / 2), 0, std::cos(angle / 2)}; };
+    const auto near = [](const std::array<float, 4>& x, const std::array<float, 4>& y) {
+        float d = 0;
+        for (int k = 0; k < 4; ++k) {
+            d = std::max(d, std::abs(x[k] - y[k]));
+        }
+        return d < 1e-4f;
+    };
+    CHECK(near(held[1].rotation, aboutY(0.5f * 0.2f)));
+    CHECK(near(held[3].rotation, aboutY(0.5f * 0.05f)));
+    CHECK(near(held[4].rotation, aboutY(0.5f * 0.1f)));
+    const float h = 15 * 3.14159265f / 180;
+    const std::array<float, 4> x{std::sin(h), 0, 0, std::cos(h)};
+    CHECK(near(held[2].rotation, ts2::scene::turnProduct(aboutY(0.5f * 0.08f), x)));
+}
+
 // Layered posing as the game mixes: per joint the highest layer moving it takes it, the layer below
 // gets what that leaves, clips of one layer are averaged by weight, and joints no clip moves rest.
 void layeredClipsMixLikeTheGame() {
@@ -3035,6 +3091,79 @@ void hairSwingsWithTheHead() {
     CHECK(motion.ms == 500 && motion.joints[0].swing[0] == 0);
 }
 
+// The head in the pie menu follows the mouse at once, eases to look straight ahead when the mouse leaves
+// the menu, and eases to it again when it comes back.
+void pieHeadFollowsTheMouse() {
+    constexpr float degree = 0.0174532925f;
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+    ts2::scene::PieHeadTurn turn;
+    ts2::scene::turnPieHead(turn, std::array<float, 2>{0.5f, -3.0f}, 1000);
+    CHECK(near(turn.across, 22.5f * degree) && near(turn.up, -27 * degree));
+    ts2::scene::turnPieHead(turn, std::array<float, 2>{-1.0f, 1.0f}, 1016);
+    CHECK(near(turn.across, -45 * degree) && near(turn.up, 27 * degree));
+    // Away: the eyes look ahead at once, the head gives up 0.004 of the rest for each millisecond.
+    ts2::scene::turnPieHead(turn, std::nullopt, 1032);
+    const float after = -45 * degree * (1 - 17 * 0.004f);
+    CHECK(turn.eyesAcross == 0 && near(turn.across, after));
+    ts2::scene::turnPieHead(turn, std::nullopt, 1042);
+    CHECK(near(turn.across, after * (1 - 10 * 0.004f)));
+    for (int i = 0; i < 200; ++i) {
+        ts2::scene::turnPieHead(turn, std::nullopt, 1042 + 16 * (i + 1));
+    }
+    CHECK(near(turn.across, 0) && near(turn.up, 0));
+    // Back: it eases until it is within 0.1 radians of the mouse both ways, then follows at once.
+    ts2::scene::turnPieHead(turn, std::array<float, 2>{1.0f, 0.0f}, 4300);
+    CHECK(turn.returning && near(turn.across, 45 * degree * 58 * 0.004f));
+    for (int i = 0; i < 60 && turn.returning; ++i) {
+        ts2::scene::turnPieHead(turn, std::array<float, 2>{1.0f, 0.0f}, 4300 + 16 * (i + 1));
+    }
+    CHECK(!turn.returning && turn.across > 45 * degree - 0.1f);
+    ts2::scene::turnPieHead(turn, std::array<float, 2>{0.9f, 0.0f}, 6000);
+    CHECK(near(turn.across, 40.5f * degree));
+}
+
+void pieHeadPicksItsPoseAndFaces() {
+    CHECK(ts2::scene::pieHeadPose(2, 0) == "p-CAS-clothingPose" && ts2::scene::pieHeadPose(3, 0) == "c-pose-neutral-stand");
+    CHECK(ts2::scene::pieHeadPose(16, 0) == "a-pose-neutral-stand" && ts2::scene::pieHeadPose(32, 3) == "f-pose-neutral-stand");
+    // A toddler's faces win over a zombie's, and those over a vampire's.
+    CHECK(ts2::scene::pieHeadFaces(2, 1).size() == 6 && ts2::scene::pieHeadFaces(32, 0).size() == 6);
+    CHECK(ts2::scene::pieHeadFaces(32, 5)[0].ends_with("zombieA") && ts2::scene::pieHeadFaces(32, 4)[1].ends_with("vampireB"));
+}
+
+// The head turns on its neck, over how its pose has it, and takes what hangs under it along.
+void pieHeadShotTurnsTheHead() {
+    auto rig = std::make_shared<ts2::scene::Rig>();
+    rig->nodes.push_back({"neck", -1, {0, 0, 1.5f}, {0, 0, 0, 1}});
+    rig->nodes.push_back({"head", 0, {0, 0, 0.1f}, {0, 0, 0, 1}});
+    rig->nodes.push_back({"b_hair", 1, {0, 0.1f, 0}, {0, 0, 0, 1}});
+    ts2::scene::Scene scene;
+    ts2::scene::Mesh mesh;
+    mesh.skin.resize(3);
+    scene.meshes.push_back(mesh);
+    scene.instances.emplace_back().mesh = 0;
+    ts2::scene::Actor actor;
+    actor.rig = rig;
+    actor.skinned.push_back({0, {0, 1, 2}, ts2::scene::kHairPart});
+    ts2::scene::PieHeadView view;
+    ts2::scene::turnPieHead(view.turn, std::array<float, 2>{1, 0}, 0);
+    ts2::scene::PortraitShot shot;
+    CHECK(ts2::scene::pieHeadShot(scene, actor, nullptr, 250, 370, {}, view, shot));
+    CHECK(shot.joints.size() == 1 && shot.joints[0].second.size() == 3);
+    // 45 degrees about y: the neck stays, the head turns where it is.
+    const auto& head = shot.joints[0].second[1].m;
+    CHECK(std::abs(shot.joints[0].second[0].m[0] - 1) < 1e-5f);
+    CHECK(std::abs(head[0] - 0.70710678f) < 1e-5f && std::abs(head[2] - 0.70710678f) < 1e-5f && std::abs(head[11] - 1.6f) < 1e-5f);
+    CHECK(std::abs(shot.joints[0].second[2].m[7] - 0.1f) < 1e-5f);
+    // The camera stands twice as far off as the appearance editor's.
+    const auto editor = ts2::scene::simViewCamera({0, 0, 1.6f}, 250, 370);
+    CHECK(std::abs(shot.camera.eye[1] - 2 * editor.eye[1]) < 1e-4f);
+    // A zombie leans its head, and a rig without a head has nothing to show.
+    CHECK(ts2::scene::pieHeadShot(scene, actor, nullptr, 250, 370, {false, -0.25f}, view, shot));
+    CHECK(std::abs(shot.joints[0].second[1].m[4] + 0.2474f) < 1e-3f);
+    rig->nodes[1].name = "spine";
+    CHECK(!ts2::scene::pieHeadShot(scene, actor, nullptr, 250, 370, {}, view, shot));
+}
+
 // The head turns so that the eye (head_grip, up the head's Y) looks along the head's Z through the
 // target, its X square to the target and the pole, whatever its parent's turn.
 void headAimsItsEyeAtTheTarget() {
@@ -3100,6 +3229,7 @@ ts2::sim::LookRequest request(int id, double start, float holdMs) {
 ts2::sim::LookPose pose(float yawDegrees) {
     ts2::sim::LookPose p;
     p.target = {std::sin(yawDegrees * degree), 0, std::cos(yawDegrees * degree)};
+    p.rootTurn = {0, 0.70710678f, 0.70710678f, 0};
     return p;
 }
 // When each state came, stepping 33 ms frames up to `untilMs`.
@@ -3142,6 +3272,50 @@ void lookTurnsHoldsAndTurnsBack() {
     const auto t = held.target(), p = pose(20).target;
     CHECK(std::abs(t[0] - p[0]) < 1e-3f && std::abs(t[1] - p[1]) < 1e-3f && std::abs(t[2] - p[2]) < 1e-3f);
     CHECK(std::abs(held.pole()[1] - 1) < 1e-5f);
+}
+
+// A look "including Spine" turns the upper body 10 degrees less than the head looks, and settles.
+// Without the flag the body stays straight.
+void looksIncludingTheSpineTurnTheBody() {
+    using namespace look;
+    const auto drawn = [](const LookController& c, float yawDegrees) {
+        auto p = pose(yawDegrees);
+        const float half = 0.5f * c.spineYaw() * (0.2f + 0.08f + 0.05f + 0.1f);
+        p.neck = {0, std::sin(half), 0, std::cos(half)};
+        return p;
+    };
+    const auto settle = [&](LookController& c, float yawDegrees, bool* slow) {
+        std::vector<LookController::Change> changes;
+        float last = 0;
+        for (double now = 0; now <= 3000; now += 33) {
+            c.update(now, drawn(c, yawDegrees), changes);
+            if (slow != nullptr) {
+                *slow = *slow && std::abs(c.spineYaw() - last) <= 33 * 80 * degree * 0.001f + 1e-5f;
+            }
+            last = c.spineYaw();
+        }
+    };
+    auto r = request(1, 0, -1);
+    r.spine = true;
+    LookController c;
+    c.begin(r);
+    std::vector<LookController::Change> changes;
+    c.update(0, pose(40), changes);
+    CHECK(c.spineYaw() == 0);  // not on the look's first update
+    bool slow = true;
+    settle(c, 40, &slow);
+    CHECK(slow);
+    CHECK(std::abs(c.spineYaw() - 30 * degree) < 0.1f * degree);
+    // Close to straight ahead, the dead zone turns the body the other way.
+    LookController ahead;
+    ahead.begin(r);
+    settle(ahead, 5, nullptr);
+    CHECK(std::abs(ahead.spineYaw() + 5 * degree) < 0.1f * degree);
+    r.spine = false;
+    LookController plain;
+    plain.begin(r);
+    settle(plain, 40, nullptr);
+    CHECK(plain.spineYaw() == 0);
 }
 
 void hurriedLooksTurnFasterAndHoldLonger() {
@@ -4372,6 +4546,57 @@ void createSimCameraGoesFromViewToView() {
     CHECK(!camera.go(noFov, {1, 0, 1}, straight) && camera.view()->eye[0] == 0);
 }
 
+void faceSlidersFollowTheGame() {
+    using namespace ts2::scene;
+    // The track spreads each side over its own limit, and the value comes back from the position.
+    CHECK(sliderPosition(1.5f, -1.5f, 1.5f) == 100 && sliderPosition(-0.75f, -1.5f, 1.5f) == -50 && sliderPosition(9, -1.5f, 1.5f) == 100);
+    CHECK(std::abs(sliderValue(-50, -1.5f, 1.5f) + 0.75f) < 1e-6f && sliderValue(100, -1.5f, 1.5f) == 1.5f && sliderValue(0, -1.5f, 1.5f) == 0);
+    CHECK(snappedPosition(9) == 0 && snappedPosition(-9) == 0 && snappedPosition(10) == 10);
+    FaceSlider brow;
+    brow.negativeScale = 0.5f;
+    brow.positiveScale = 0.25f;
+    CHECK(sliderEffect(-1, brow) == -0.5f && sliderEffect(2, brow) == 0.5f);
+
+    // One drag is one step, and a preset sets every slider back to 0.
+    std::vector<FaceStep> steps;
+    addSliderStep(steps, "a", 0.3f);
+    addSliderStep(steps, "a", 0.2f);
+    addSliderStep(steps, "b", 0.1f);
+    CHECK(steps.size() == 2 && std::abs(sliderValueOf(steps, "a") - 0.5f) < 1e-6f);
+    addPresetStep(steps, "p", "brow", 1);
+    CHECK(sliderValueOf(steps, "a") == 0 && presetWeightOf(steps, "p") == 1);
+    addPresetStep(steps, "p", "brow", 0.5f);
+    CHECK(steps.size() == 3 && steps.back().weight == 1);
+    addSliderStep(steps, "a", -0.4f);
+    CHECK(std::abs(sliderValueOf(steps, "a") + 0.4f) < 1e-6f && presetWeightOf(steps, "p") == 0);
+
+    // A part shows the families its name list names, where each first comes, in the record of the
+    // Sim's age and gender, and leaves out a family the list doesn't name.
+    OutfitCatalog catalog;
+    const auto slider = [](const char* name, const char* family, std::uint32_t age) {
+        FaceSlider s;
+        s.name = name;
+        s.family = family;
+        s.age = age;
+        s.gender = 3;
+        return s;
+    };
+    catalog.faceSliders = {slider("In Out", "f0", 0xF8), slider("Up", "f1", 0xE1), slider("Up", "f1", 0xF8), slider("Thick", "f2", 0xF8)};
+    CatalogBins bins;
+    bins.nameLists["modifiers_1brow"] = {"Thick", "Thick", "Up", "Up", "Missing"};
+    const auto shown = partSliders(bins, catalog, "modifiers_1brow", 0x08, 2);
+    CHECK(shown.size() == 2 && shown[0]->family == "f2" && shown[1] == &catalog.faceSliders[2]);
+    CHECK(partSliders(bins, catalog, "modifiers_0face", 0x08, 2).empty());
+    CatalogPart preset;
+    preset.name = "amarchebrow";
+    preset.family = "p1";
+    preset.age = 0x08;
+    preset.gender = 2;
+    catalog.faceTemplates = {preset};
+    bins.nameLists["archetypes_1brows"] = {"afarchebrow", "amarchebrow"};
+    CHECK(partPresets(bins, catalog, "archetypes_1brows", 0x08, 2).size() == 1 && partPresets(bins, catalog, "archetypes_1brows", 0x08, 1).empty());
+}
+
 void createSimCameraZooms() {
     const auto config = [](const char* name) {
         return ts2::camera::parse(std::string("camera \"") + name +
@@ -4395,6 +4620,20 @@ void createSimCameraZooms() {
     CHECK(camera.go(config("B"), {10, 0, 1}, straight) && near(camera.view()->eye[2], 3));
     camera.step(5000);
     CHECK(!camera.moving() && near(camera.view()->eye[2], 1) && near(camera.view()->eye[0], 10));
+    // The wheel moves the zoom a unit a notch (the default sensitivity), within the range.
+    // The view glides there.
+    camera.zoom(0);
+    camera.wheel(1.5f);
+    camera.step(10);
+    CHECK(camera.view()->eye[2] > 1.2f && camera.view()->eye[2] < 2.4f);
+    camera.step(1000);
+    CHECK(near(camera.view()->eye[2], 2.5f));
+    camera.wheel(5);
+    camera.step(1000);
+    CHECK(near(camera.view()->eye[2], 3));
+    camera.wheel(-10);
+    camera.step(1000);
+    CHECK(near(camera.view()->eye[2], 1));
 }
 
 void editsUndoAndRedo() {
@@ -5113,9 +5352,14 @@ std::vector<Test> sceneTests() {
         {"Joints the animation leaves keep the mesh's own rest", unanimatedJointsKeepTheMeshRest},
         {"Hair joints come from their lists", hairJointsComeFromTheirLists},
         {"Hair swings with the head", hairSwingsWithTheHead},
+        {"The pie menu head follows the mouse", pieHeadFollowsTheMouse},
+        {"The pie menu head picks its pose and faces", pieHeadPicksItsPoseAndFaces},
+        {"The pie menu head turns on its neck", pieHeadShotTurnsTheHead},
         {"A head aims its eye at the target", headAimsItsEyeAtTheTarget},
         {"Look angles clamp to the head's cone", lookAnglesClampToTheCone},
         {"A look turns, holds and turns back", lookTurnsHoldsAndTurnsBack},
+        {"Looks including the spine turn the body", looksIncludingTheSpineTurnTheBody},
+        {"Looks turn the spine first among added turns", looksTurnTheSpineFirstAmongAddedTurns},
         {"Hurried looks turn faster and hold longer", hurriedLooksTurnFasterAndHoldLonger},
         {"Looks are replaced, stopped and end at the cone", looksAreReplacedStoppedAndEndAtTheCone},
         {"A lot object's actor poses every joint from its own rig", objectActorsPoseEveryJointFromTheirRig},
@@ -5204,6 +5448,7 @@ std::vector<Test> sceneTests() {
         {"scene rays meet what is drawn", sceneRaysMeetWhatIsDrawn},
         {"Create a Sim camera goes from view to view", createSimCameraGoesFromViewToView},
         {"Create a Sim camera zooms", createSimCameraZooms},
+        {"face sliders follow the game", faceSlidersFollowTheGame},
         {"Create a Sim platform turns", createSimPlatformTurns},
         {"edits undo and redo", editsUndoAndRedo},
         {"an effect's camera name is its camera's own", effectCameraNameIsTheCamerasOwn},

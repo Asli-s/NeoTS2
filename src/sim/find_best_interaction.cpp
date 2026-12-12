@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
 #include <utility>
 #include <vector>
@@ -41,9 +42,14 @@ constexpr std::size_t kPersonTypePersonData = 0x20, kSelectionFlagsPersonData = 
 constexpr std::int16_t kSelectable = 0x01, kFreeWillCheckFlag = 0x800;
 // Tokens in a Sim's neighbor inventory that the social bias reads. "Token - Furious" holds the
 // other Sim's neighbor id in property 0 and how furious in property 2. "Token - Attraction Marker"
-// holds the attraction in property 0 and the other Sim's neighbor id in property 1.
+// holds the attraction in property 0 and the other Sim's neighbor id in property 1. "Token - On
+// Outing/Date" holds a weight in property 0 and the neighbor id of the Sim its group is named for in 1.
 constexpr std::uint32_t kFuriousToken = 0xCF505AB0;
 constexpr std::uint32_t kAttractionToken = 0x2F4D6811;
+constexpr std::uint32_t kOutingToken = 0xEF5079E1;
+constexpr std::uint32_t kJoinableFlag = 0x2;
+constexpr std::uint32_t kHoldsNestedFlag = 0x4000, kNestedFlag = 0x8000;
+constexpr std::size_t kCurrentIndexPersonData = 0x15, kCurrentObjectPersonData = 0x50, kCurrentJoinablePersonData = 0xA4;
 // The line names its own queue icon (an object type and picture).
 constexpr std::uint32_t kOwnIconFlag = 0x00400000;  // a flag bit, leakcheck: ok
 constexpr float kLowestScore = 0.00001f;
@@ -59,6 +65,7 @@ struct Candidate {
     InteractionIcon icon;  // its queue icon (see FoundInteraction::icon)
     std::string name;      // see FoundInteraction::name
     std::array<std::int16_t, 4> params{};
+    bool joining = false;
 };
 
 // A Sim's age kind for the advertiser list (13 for babies, which nothing advertises to, pets 5-12)
@@ -85,8 +92,18 @@ bool inUse(const SimObject& object) {
            (object.data[kPlacementFlags2Field] & 4) != 0;
 }
 
-bool placed(const SimObject& object) {
-    return !object.removed && object.x != kOffLot;
+// Whether autonomy may look at an object: not removed and on a tile inside the lot's bounds, whose x
+// runs along an object's y.
+bool placed(const World& world, const SimObject& object) {
+    if (object.removed || object.x == kOffLot) {
+        return false;
+    }
+    const auto& b = world.tileBounds();
+    if (!b) {
+        return true;
+    }
+    const std::int32_t x = object.y >> 16, y = object.x >> 16, level = object.level - 1;
+    return x >= b->minX && x <= b->maxX && y >= b->minY && y <= b->maxY && level >= b->minLevel && level <= b->maxLevel;
 }
 
 float distance(const SimObject& from, const SimObject& to, float floorCost) {
@@ -129,7 +146,7 @@ public:
         origin_ = &me;
         room_ = s_.temps.empty() ? 0 : s_.temps[0];
         if (option(0x20)) {
-            if (SimObject* o = s_.world.find(s_.temps.size() > 1 ? s_.temps[1] : 0); o != nullptr && placed(*o)) {
+            if (SimObject* o = s_.world.find(s_.temps.size() > 1 ? s_.temps[1] : 0); o != nullptr && placed(s_.world, *o)) {
                 origin_ = o;
             }
         }
@@ -183,6 +200,7 @@ private:
         // Unless the search keeps to one room, each pass leaves out objects in rooms I can't reach.
         // When my own room isn't linked, no room is left out.
         reachable_.reset();
+        joinedSims_.clear();
         if (!option(0x02) && s_.reachableRooms) {
             if (auto rooms = s_.reachableRooms(); !rooms.empty()) {
                 reachable_ = std::move(rooms);
@@ -207,12 +225,15 @@ private:
                         consider(*object, *table, table->interactions[*it]);
                     }
                 }
+                if (object->isPerson() && joinedSims_.insert(object->id).second) {
+                    considerJoining(*object, kind, mask);
+                }
             }
         }
     }
 
     bool mayUse(const SimObject& object) const {
-        if (!placed(object) || inUse(object) || (object.data[kSkipFlagsField] & 5) != 0) {
+        if (!placed(s_.world, object) || inUse(object) || (object.data[kSkipFlagsField] & 5) != 0) {
             return false;
         }
         if (option(0x02)) {
@@ -243,6 +264,59 @@ private:
         if (object.id == me.id && (line->flags & kOnSelf) == 0) {
             return;
         }
+        considerLine(object, *line, id, line->flags, false);
+    }
+
+    // The join keeps the running line's nested flags.
+    void considerJoining(const SimObject& other, std::size_t kind, std::uint16_t mask) {
+        if (!other.running) {
+            return;
+        }
+        SimObject* object = s_.world.find(other.running->object);
+        const auto table = object != nullptr ? interactionsOf(s_.code, *object).table : nullptr;
+        const ttab::Interaction* running = table ? ttab::find(*table, other.running->index) : nullptr;
+        if (running == nullptr || (running->flags & kDebugLine) != 0 || (running->flags & kJoinableFlag) == 0) {
+            return;
+        }
+        bool advertises = false;
+        for (std::size_t motive = 0; motive < kMotiveCount && !advertises; ++motive) {
+            advertises = (mask & (1u << motive)) != 0 && advertisesTo(*running, kind, motive);
+        }
+        if (!advertises || running->joiningIndex < 0 || running->joiningIndex > static_cast<std::int32_t>(kMaxId)) {
+            return;
+        }
+        const auto id = static_cast<std::uint16_t>(running->joiningIndex);
+        const ttab::Interaction* line = ttab::find(*table, id);
+        if (line == nullptr || line->action == 0 || line->action > kMaxTree) {
+            return;
+        }
+        if (object->id == s_.me.id && (line->flags & kOnSelf) == 0) {
+            return;
+        }
+        considerLine(*object, *line, id, running->flags, true);
+    }
+
+    // While my running interaction may hold a nested one, operand byte 3 bit 3 keeps only nested
+    // candidates and bit 4 only those on its object.
+    bool nestedAllowed(const SimObject& object, std::uint32_t nestedFlags) const {
+        const auto& running = s_.me.running;
+        const bool holds = running && (running->lineFlags & kHoldsNestedFlag) != 0;
+        if (option(0x08) && holds) {
+            if ((nestedFlags & kNestedFlag) == 0) {
+                return false;
+            }
+            if (option(0x10) && object.id != running->object) {
+                return false;
+            }
+        }
+        return (nestedFlags & kNestedFlag) == 0 || holds;
+    }
+
+    void considerLine(SimObject& object, const ttab::Interaction& lineRef, std::uint16_t id, std::uint32_t nestedFlags, bool joining) {
+        const ttab::Interaction* line = &lineRef;
+        if (!nestedAllowed(object, nestedFlags)) {
+            return;
+        }
         // A check tree that changes the line runs first, and the line is scored as it left it. The
         // candidate's queue icon is the object, or the object type the line names with flag
         // 0x400000, as that tree left it (one run later, at the pick, no longer counts).
@@ -258,7 +332,7 @@ private:
             // The lines it offers are kept even when the check fails. A line whose check offered lines
             // is not a candidate itself: only what it offered is.
             std::vector<AutonomyOffer> offered;
-            const bool passed = runCheck(object, *line, changed, icon, offered);
+            const bool passed = runCheck(object, *line, changed, icon, offered, joining);
             const bool offeredLines = !offered.empty();
             for (auto& o : offered) {
                 offers_.push_back({object.id, id, std::move(o)});
@@ -269,14 +343,14 @@ private:
             scoredLine = &changed;
             checked = true;
         }
-        score(object, id, *scoredLine, Candidate{object.id, id, 0, 0, checked, icon, {}, {}});
+        score(object, id, *scoredLine, Candidate{object.id, id, 0, 0, checked, icon, {}, {}, joining});
     }
 
     // Scores a candidate by `line`'s advertisements and keeps it when the score is high enough.
     void score(const SimObject& object, std::uint16_t id, const ttab::Interaction& line, Candidate c) {
         const float after = happiness(*curves_, advertisedMotives(line, s_.me, motives_), human_);
         const float fall = attenuationOf(line, s_.tunings, visitor_) * distance(*origin_, object, s_.tunings.floorCost) + 1.0f;
-        const float value = (after - now_) / fall * remembered(object, id, line) * socialBias(object, line) * petBias(object);
+        const float value = (after - now_) / fall * remembered(object, id, line) * socialBias(object, line) * petBias(object) * ownership(object) * temperature(object);
         const float minimum = visitor_ ? s_.tunings.visitorMinimum : s_.tunings.familyMinimum;
         if (value >= minimum && value >= kLowestScore) {
             c.interaction = id;
@@ -308,6 +382,50 @@ private:
         return static_cast<float>(static_cast<double>((*constants)[kPetBiasConstant]) * static_cast<double>(0.01f) + 1.0);
     }
 
+    // My band is the first threshold (warmest first) that person data 0x14 reaches, else the last.
+    float temperature(const SimObject& object) const {
+        if (!s_.seasons || object.data[kRoomField] != 0) {
+            return 1.0f;
+        }
+        if (!receptivity_) {
+            constexpr std::uint32_t kReceptivityController = 0xD216EE01;
+            constexpr std::uint16_t kPercentages = 0x1016, kThresholds = 0x17F;
+            Receptivity r;
+            const ObjectType* controller = s_.code.objectType(kReceptivityController);
+            const auto* percentages = controller != nullptr ? s_.code.constants(controller->group, kPercentages) : nullptr;
+            for (std::size_t i = 0; percentages != nullptr && i < r.percentages.size() && i < percentages->size(); ++i) {
+                r.percentages[i] = (*percentages)[i];
+            }
+            const auto* thresholds = s_.code.constants(kGlobalGroup, kThresholds);
+            for (std::size_t i = 0; thresholds != nullptr && i < r.thresholds.size() && i < thresholds->size(); ++i) {
+                r.thresholds[i] = (*thresholds)[i];
+            }
+            receptivity_ = r;
+        }
+        constexpr std::size_t kTemperaturePersonData = 0x14;
+        const std::int16_t warmth = s_.me.personData[kTemperaturePersonData];
+        std::size_t band = 0;
+        while (band < receptivity_->thresholds.size() && warmth < receptivity_->thresholds[band]) {
+            ++band;
+        }
+        return static_cast<float>(static_cast<double>(receptivity_->percentages[band]) * static_cast<double>(0.01f));
+    }
+
+    // The game reads the object's relationship variable 1 toward me as an unsigned 32-bit number.
+    float ownership(const SimObject& object) const {
+        constexpr std::size_t kOwnershipFlags = 0x19, kOwnerVariable = 1;
+        const AutonomyTunings& t = s_.tunings;
+        if (t.ownershipOff || (object.definition.field(kOwnershipFlags) & 1) == 0) {
+            return 1.0f;
+        }
+        const auto* values = s_.world.relationshipIfAny(object.id, s_.me.personData[kNeighborIdPersonData]);
+        if (values == nullptr || values->size() <= kOwnerVariable) {
+            return 1.0f;
+        }
+        const auto owned = static_cast<std::uint32_t>(static_cast<std::int32_t>((*values)[kOwnerVariable]));
+        return static_cast<float>(owned) * t.ownershipBias + 1.0f;
+    }
+
     // The Sims I am furious at and the places of those I'm furious at or attracted to, from the tokens
     // in my neighbor inventory, as they stand when the search starts. Only Sims on the lot count.
     void noteInfluences() {
@@ -324,13 +442,50 @@ private:
                 furious_.insert(token->properties[0]);
             }
         }
+        noteGroup();
         const AutonomyTunings& t = s_.tunings;
         for (const auto& token : inventory->singular) {
             const auto& p = token->properties;
             if (token->guid == kFuriousToken && p.size() > 2) {
                 addInfluence(p[0], -static_cast<float>(p[2]) * t.furiousWeight, t.furiousStart, t.furiousEnd, true);
+            } else if (token->guid == kOutingToken) {
+                if (p.size() > 1 && p[1] != mine && p[1] == group_ && !furious_.contains(p[1])) {
+                    addInfluence(p[1], static_cast<float>(p[0]) * t.groupWeight, t.groupStart, t.groupEnd, false);
+                }
             } else if (token->guid == kAttractionToken && p.size() > 1 && p[1] != mine && !furious_.contains(p[1])) {
                 addInfluence(p[1], static_cast<float>(p[0]) * t.attractionWeight, t.attractionStart, t.attractionEnd, false);
+            }
+        }
+    }
+
+    // The neighbor id of the Sim whose outing group `sim` is in, else 0. The Sim a group is named for
+    // has none, as its own token names itself.
+    std::int16_t groupOf(const SimObject& sim) const {
+        const std::int16_t neighbor = sim.personData[kNeighborIdPersonData];
+        const Inventory* inventory = placed(s_.world, sim) ? s_.world.inventory(InventoryKind::Neighbor, neighbor) : nullptr;
+        if (inventory == nullptr) {
+            return 0;
+        }
+        for (const auto& token : inventory->singular) {
+            if (token->guid == kOutingToken && token->properties.size() > 1 && token->properties[1] != neighbor) {
+                return token->properties[1];
+            }
+        }
+        return 0;
+    }
+
+    void noteGroup() {
+        group_ = groupOf(s_.me);
+        if (group_ == 0) {
+            return;
+        }
+        const auto mates = s_.world.idsIncludingRemoved([this](const SimObject& o) {
+            return o.isPerson() && o.id != s_.me.id && placed(s_.world, o) && o.running && o.personData[kCurrentJoinablePersonData] != 0;
+        });
+        for (const std::int16_t id : mates) {
+            const SimObject* mate = s_.world.find(id);
+            if (mate != nullptr && groupOf(*mate) == group_) {
+                joined_[{mate->personData[kCurrentObjectPersonData], mate->personData[kCurrentIndexPersonData]}].insert(mate->id);
             }
         }
     }
@@ -342,7 +497,7 @@ private:
             return !o.removed && o.isPerson() && o.personData[kNeighborIdPersonData] == neighbor;
         });
         const SimObject* sim = ids.empty() ? nullptr : s_.world.find(ids.front());
-        if (sim == nullptr || !placed(*sim)) {
+        if (sim == nullptr || !placed(s_.world, *sim)) {
             return;
         }
         influences_.push_back(Influence{static_cast<double>(sim->x) / 65536.0, static_cast<double>(sim->y) / 65536.0, sim->level,
@@ -356,7 +511,7 @@ private:
     // its sum leaves out the furious sources.
     float socialBias(const SimObject& object, const ttab::Interaction& line) const {
         const AutonomyTunings& t = s_.tunings;
-        if (t.biasOff || !placed(object)) {
+        if (t.biasOff || !placed(s_.world, object)) {
             return 1.0f;
         }
         float factor = 1.0f;
@@ -364,6 +519,15 @@ private:
         if ((line.flags & kPreferredByFurious) && object.isPerson() && furious_.contains(object.personData[kNeighborIdPersonData])) {
             atFurious = true;
             factor = t.preferredFurious;
+        }
+        // The game looks for the group's neighbor id among the mates' object ids, so "join leader" is
+        // taken only when the two numbers happen to match.
+        if (group_ != 0 && (line.flags & kJoinableFlag)) {
+            const auto mates = joined_.find({object.id, static_cast<std::int16_t>(line.stringIndex)});
+            if (mates != joined_.end() && !mates->second.empty()) {
+                factor *= mates->second.contains(group_) ? t.joinLeader : t.joinMember;
+            }
+            factor *= s_.me.personData[kNeighborIdPersonData] == group_ ? t.leaderJoinable : t.memberJoinable;
         }
         const double x = static_cast<double>(object.x) / 65536.0, y = static_cast<double>(object.y) / 65536.0;
         double sum = 0;
@@ -383,6 +547,9 @@ private:
 
     // The line's memory multiplier while I remember picking it on this object, else 1.
     float remembered(const SimObject& object, std::uint16_t id, const ttab::Interaction& line) const {
+        if (s_.tunings.memoryOff) {
+            return 1.0f;
+        }
         const std::int16_t key = rememberedAs(object);
         const std::uint64_t tick = s_.world.ticks();
         for (const AutonomyMemory& m : s_.me.autonomyMemory) {
@@ -404,7 +571,7 @@ private:
     }
 
     bool runCheck(SimObject& object, const ttab::Interaction& line, ttab::Interaction& changed, InteractionIcon& icon,
-                  std::vector<AutonomyOffer>& offered) {
+                  std::vector<AutonomyOffer>& offered, bool joining) {
         ++checks_;
         if (s_.mayStart && !s_.mayStart(object, line)) {
             return false;
@@ -414,7 +581,7 @@ private:
             changed = line;
             return true;
         }
-        return s_.check(object, line, changed, icon, offered);
+        return s_.check(object, line, changed, icon, offered, joining);
     }
 
     // The k-th candidate, best first, that passes its check, where k is 0 or, for residents, one of the
@@ -443,7 +610,7 @@ private:
                 ttab::Interaction changed;
                 InteractionIcon unusedIcon = c.icon;
                 std::vector<AutonomyOffer> unusedOffers;
-                if (line == nullptr || !runCheck(*object, *line, changed, unusedIcon, unusedOffers) || !unusedOffers.empty()) {
+                if (line == nullptr || !runCheck(*object, *line, changed, unusedIcon, unusedOffers, c.joining) || !unusedOffers.empty()) {
                     continue;
                 }
             }
@@ -468,6 +635,8 @@ private:
         bool furious;
     };
     std::set<std::int16_t> furious_;  // neighbor ids
+    std::int16_t group_ = 0;          // neighbor id
+    std::map<std::pair<std::int16_t, std::int16_t>, std::set<std::int16_t>> joined_;
     std::vector<Influence> influences_;
     float now_ = 0;
     std::uint32_t ageFlag_ = 0;
@@ -482,6 +651,12 @@ private:
     };
     std::vector<Offered> offers_;
     std::set<std::pair<std::int16_t, std::uint16_t>> seen_;
+    std::set<std::int16_t> joinedSims_;
+    struct Receptivity {
+        std::array<std::int16_t, 4> thresholds{};
+        std::array<std::int16_t, 5> percentages{};
+    };
+    mutable std::optional<Receptivity> receptivity_;
     std::optional<std::set<std::int16_t>> reachable_;  // this pass's rooms I can reach, when known
     int checks_ = 0;
 };
@@ -568,6 +743,13 @@ AutonomyTunings AutonomyTunings::from(const fcns::Tunings* tunings) {
     readCount("max check tree in fba count", t.maxChecks);
     readCount("autonomy memory count", t.memoryCount);
     readCount("max duration autonomy memory ", t.memoryDuration);
+    int memoryOff = 0;
+    readCount("autonomy deactivate Memory", memoryOff);
+    t.memoryOff = memoryOff != 0;
+    read("autonomy ownership bias", t.ownershipBias);
+    int ownershipOff = 0;
+    readCount("autonomy deactivate Ownership", ownershipOff);
+    t.ownershipOff = ownershipOff != 0;
     int biasOff = 0;
     readCount("autonomy deactivate autonomy bias", biasOff);
     t.biasOff = biasOff != 0;
@@ -580,6 +762,13 @@ AutonomyTunings AutonomyTunings::from(const fcns::Tunings* tunings) {
     read("autonomy overall attraction tuning", t.attractionWeight);
     read("autonomy attraction falloff start distance", t.attractionStart);
     read("autonomy attraction falloff end distance", t.attractionEnd);
+    read("autonomy overall group tuning", t.groupWeight);
+    read("autonomy group falloff start distance", t.groupStart);
+    read("autonomy group falloff end distance", t.groupEnd);
+    read("autonomy group leader joinable interaction tuning", t.leaderJoinable);
+    read("autonomy group member joinable interaction tuning", t.memberJoinable);
+    read("autonomy group member join leader tuning", t.joinLeader);
+    read("autonomy group member join member tuning", t.joinMember);
     read("autonomy floor to floor distance cost", t.floorCost);
     read("low attenuation", t.attenuation[0]);
     read("moderate attenuation", t.attenuation[1]);

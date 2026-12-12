@@ -110,7 +110,7 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
             placed->alienSkin = alienSkin(look.skinTone);
         }
         if (placed && actor.rig && !builder.scene().meshes[static_cast<std::size_t>(mesh)].skin.empty()) {
-            actor.skinned.push_back({instance, skinNodes(builder.scene().meshes[static_cast<std::size_t>(mesh)], *actor.rig)});
+            actor.skinned.push_back({instance, skinNodes(builder.scene().meshes[static_cast<std::size_t>(mesh)], *actor.rig), part.part});
         }
     }
     return actor;

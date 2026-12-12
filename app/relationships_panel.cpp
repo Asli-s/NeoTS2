@@ -145,6 +145,7 @@ ts2::tga::Pixels portraitShape(ts2::ui::Screen& screen) {
 } // namespace
 
 void RelationshipsPanel::attach(ts2::ui::Screen& screen, int content) {
+    drag_.reset();
     screen_ = &screen;
     content_ = content;
     gradient_ = screen.data().image(kImages, kGradient).value_or(ts2::tga::Pixels{});
@@ -215,6 +216,7 @@ bool RelationshipsPanel::clicked(int window) {
         handled = false;
     }
     if (handled) {
+        drag_.reset();
         layout();
     }
     return handled;
@@ -338,8 +340,71 @@ std::optional<std::array<int, 2>> RelationshipsPanel::shownTileArea() const {
     return at;
 }
 
+void RelationshipsPanel::setMeterDrag(bool on) {
+    meterDrag_ = on;
+    if (!on) {
+        drag_.reset();
+    }
+}
+
+void RelationshipsPanel::mouseButton(int x, int y, bool down) {
+    if (!down) {
+        drag_.reset();
+        return;
+    }
+    if (screen_ == nullptr || !meterDrag_) {
+        return;
+    }
+    auto& thumbs = expanded_ ? expandedThumbs_ : collapsed_;
+    for (auto& t : thumbs) {
+        bool visible = t.shown.has_value();
+        for (int w = t.window; w >= 0 && visible; w = screen_->parent(w)) {
+            visible = screen_->visible(w);
+        }
+        if (!visible) {
+            continue;
+        }
+        for (std::size_t index : {std::size_t{0}, std::size_t{2}}) {
+            const bool daily = index == 0;
+            const int fill = daily ? t.daily : t.lifetime;
+            if (fill < 0) {
+                continue;
+            }
+            const auto at = screen_->position(fill);
+            if (x > at[0] && x < at[0] + screen_->width(fill) && y > at[1] && y < at[1] + screen_->height(fill)) {
+                drag_ = Drag{fill, daily ? &t.dailyRow : &t.lifetimeRow, daily ? &dailyFill_ : &lifetimeFill_, t.shown->neighbor, index,
+                             daily ? t.shown->daily : t.shown->lifetime};
+                dragMeter(x);
+                return;
+            }
+        }
+    }
+}
+
+// The fill's width spans -100 to 100, rounded down.
+void RelationshipsPanel::dragMeter(int x) {
+    constexpr int kLow = -100, kHigh = 100;
+    const auto at = screen_->position(drag_->fill);
+    const int width = screen_->width(drag_->fill);
+    if (width <= 0) {
+        return;
+    }
+    const int dx = std::clamp(x, at[0], at[0] + width) - at[0];
+    const float v = static_cast<float>(dx) * (static_cast<float>(kHigh - kLow) / static_cast<float>(width)) + static_cast<float>(kLow);
+    const int value = std::clamp(static_cast<int>(std::floor(v)), kLow, kHigh);
+    if (value == drag_->value) {
+        return;
+    }
+    drag_->value = value;
+    showMeter(drag_->fill, value, *drag_->shownRow, *drag_->fillPicture);
+    meterEdits_.push_back({drag_->neighbor, drag_->index, value});
+}
+
 // The popup hides when the panel hides or the mouse leaves the thumbnails. The pick stays.
 void RelationshipsPanel::mouseAt(int x, int y) {
+    if (drag_ && screen_ != nullptr) {
+        dragMeter(x);
+    }
     if (screen_ == nullptr || !popupFade_.shown()) {
         return;
     }

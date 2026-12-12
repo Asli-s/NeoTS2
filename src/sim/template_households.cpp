@@ -4,6 +4,7 @@
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
+#include "sim/made_household.hpp"
 #include "sim/template_wardrobes.hpp"
 
 #include <algorithm>
@@ -15,7 +16,6 @@ namespace ts2::sim {
 
 namespace {
 
-constexpr std::int16_t kFirstSpecial = 32000;  // household ids from here up are the game's own kinds
 constexpr std::int16_t kNoHousehold = 0;  // the household of Sims in none, which stays as it is
 constexpr std::uint8_t kEnglish = 1;
 constexpr std::size_t kNameTexts = 2;  // a household's name table: its name, then its description
@@ -25,7 +25,7 @@ std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource) {
 }
 
 bool ordinary(std::int16_t id) {
-    return id >= 1 && id < kFirstSpecial;
+    return id >= 1 && id < kFirstSpecialHousehold;
 }
 
 class Merge {
@@ -60,10 +60,11 @@ public:
                 ids[from] = from;
                 continue;
             }
-            const std::int16_t to = ordinary(from) ? freeId() : from;
+            const std::int16_t to = ordinary(from) ? freeHouseholdId(hood_, unloaded_) : from;
+            unloaded_.erase(to);
             dropWardrobe(hood_, static_cast<std::uint16_t>(to));
             fami::Family made = family;
-            made.value4 = nextNumber();
+            made.value4 = nextHouseholdNumber(hood_);
             // The kind of family bin that lists it stays the template's: 2, the University's, for a
             // University template's households, and 1 for older templates whose records lack it.
             made.value8 = family.value8;
@@ -108,30 +109,6 @@ private:
                 r = dbpf::storeResource(r.key, fami::write(fami::parse(bodyOf(r))));
             }
         }
-    }
-
-    // The first id no household has, or one the game didn't load. Its record is written over.
-    std::int16_t freeId() {
-        for (std::int32_t id = 1; id < kFirstSpecial; ++id) {
-            const bool used = std::any_of(hood_.resources.begin(), hood_.resources.end(), [&](const dbpf::StoredResource& r) {
-                return r.key.type == fami::kType && r.key.instance == static_cast<std::uint32_t>(id);
-            }) && !unloaded_.contains(static_cast<std::int16_t>(id));
-            if (!used) {
-                unloaded_.erase(static_cast<std::int16_t>(id));
-                return static_cast<std::int16_t>(id);
-            }
-        }
-        throw std::runtime_error("template households: the neighborhood has no free household id left");
-    }
-
-    std::int32_t nextNumber() const {
-        std::int32_t highest = 0;
-        for (const dbpf::StoredResource& r : hood_.resources) {
-            if (r.key.type == fami::kType) {
-                highest = std::max(highest, fami::parse(bodyOf(r)).value4);
-            }
-        }
-        return highest + 1;
     }
 
     void join(const dbpf::ResourceKey& key, const std::vector<std::uint32_t>& joining) {

@@ -2,6 +2,7 @@
 #include "test_support.hpp"
 
 #include "content/animation_lists.hpp"
+#include "sim/chemistry.hpp"
 #include "sim/cheats.hpp"
 #include "sim/create_sim_events.hpp"
 #include "sim/find_best_interaction.hpp"
@@ -992,13 +993,16 @@ void findBestInteractionKeepsToReachableRooms() {
 
 // A pick autonomy remembers scores times its line's memory multiplier on the same object, so the
 // Sim tries the farther snack next. Once the memory's time is up the nearer one wins again.
-void findBestInteractionRemembersItsPicks() {
+void findBestInteractionRemembersItsPicks(bool memoryOff) {
     constexpr std::uint32_t kSnack = 0x0E0F0E0F;
     MemoryCodeSource code;
     code.addStrings(ts2::sim::kGlobalGroup, 0x28B, std::vector<std::string>(16, "(-100;0) (100;2000)"));
     ts2::fcns::Tunings tunings;
     tunings.values.push_back({"random selection count", 1.0f});
     tunings.values.push_back({"max duration autonomy memory ", 10.0f});
+    if (memoryOff) {
+        tunings.values.push_back({"autonomy deactivate Memory", 1.0f});
+    }
     code.setTunings(tunings);
     auto snackType = typed(kSnack);
     snackType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
@@ -1032,7 +1036,7 @@ void findBestInteractionRemembersItsPicks() {
     Vm vm(code, {}, &world);
     CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == near.id);
     world.countTick();
-    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == far.id);
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == (memoryOff ? near.id : far.id));
     for (int i = 0; i < 10; ++i) {
         world.countTick();
     }
@@ -1097,6 +1101,337 @@ void findBestInteractionWeighsTheSocialBias() {
 
     tokens.clear();
     tokens.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{0x2F4D6811, 0, 0, 0, 0, {100, 9}}));
+    world.countTick();
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == far.id);
+
+    // On an outing with Sim 9.
+    tokens.clear();
+    tokens.push_back(std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{0xEF5079E1, 0, 0, 0, 0, {100, 9}}));
+    world.countTick();
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == far.id);
+}
+
+// A Sim running a joinable interaction offers the line its joining index names, checked with param 1 set.
+void findBestInteractionOffersToJoin() {
+    constexpr std::uint32_t kTv = 0x0E0F0E12, kSimType = 0x51515301;
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x28B, std::vector<std::string>(16, "(-100;0) (100;2000)"));
+    ts2::fcns::Tunings tunings;
+    tunings.values.push_back({"random selection count", 1.0f});
+    tunings.values.push_back({"max duration autonomy memory ", 0.0f});
+    tunings.values.push_back({"min autonomy score for family", 0.001f});
+    code.setTunings(tunings);
+    auto line = [](std::uint32_t id, std::uint16_t action, std::uint16_t test, std::int16_t fun) {
+        ts2::ttab::Interaction l;
+        l.stringIndex = id;
+        l.action = action;
+        l.test = test;
+        l.flags = 0x40;  // adults
+        l.autonomy = 50;
+        l.attenuationCode = 4;
+        l.motives.assign(1, std::vector<ts2::ttab::MotiveEffect>(16));
+        l.motives[0][7] = {0, fun, 0};
+        return l;
+    };
+    auto tvType = typed(kTv);
+    tvType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    code.addObjectType(kObjectGroup, tvType);
+    ts2::ttab::InteractionTable tvTable;
+    auto watch = line(5, 0x1005, 0, 500);
+    watch.flags |= 0x2;
+    watch.joiningIndex = 6;
+    tvTable.interactions.push_back(watch);
+    tvTable.interactions.push_back(line(6, 0x1006, 0x1003, 1000));  // its check wants param 1 set
+    code.addInteractionTable(kObjectGroup, 0x80, tvTable);
+    auto simType = typed(kSimType, ts2::sim::kPersonType);
+    simType.fields[ts2::objd::field::kInteractionTableId] = 0x81;
+    code.addObjectType(kObjectGroup, simType);
+    ts2::ttab::InteractionTable simTable;
+    simTable.interactions.push_back(line(7, 0x1007, 0x1004, 100));  // a social whose check fails
+    code.addInteractionTable(kObjectGroup, 0x81, simTable);
+    code.add(kObjectGroup, 0x1003, bhav({expr(owner::kParam, 1, op::kNotEqual, owner::kLiteral, 0, T, F)}));
+    code.add(kObjectGroup, 0x1004, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0, F, F)}));
+    code.add(kObjectGroup, 0x1100, bhav({primitiveCall(0x0003, T, F)}));
+
+    ts2::sim::World world;
+    auto person = [&](std::int16_t neighbor, int x) -> ts2::sim::SimObject& {
+        auto& s = world.create(kObjectGroup, simType);
+        s.personData[0x3A] = 27;
+        s.personData[0x1F] = neighbor;
+        s.personData[0x24] = 100;
+        s.x = x << 16;
+        s.y = 10 << 16;
+        return s;
+    };
+    auto& sim = person(3, 10);
+    sim.motives.fill(50);
+    sim.motives[7] = -50;
+    auto& tv = world.create(kObjectGroup, tvType);
+    tv.x = 12 << 16;
+    tv.y = 10 << 16;
+    auto& watcher = person(4, 13);
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == tv.id && sim.data[0x14] == 5);
+
+    ts2::sim::QueuedInteraction watching;
+    watching.object = tv.id;
+    watching.index = 5;
+    watcher.running = watching;
+    world.countTick();
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == tv.id && sim.data[0x14] == 6);
+}
+
+// An object owned by the Sim scores more, unless the ownership bias is 0 as shipped.
+void findBestInteractionWeighsOwnership(bool shippedBias) {
+    constexpr std::uint32_t kSnack = 0x0E0F0E13;
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x28B, std::vector<std::string>(16, "(-100;0) (100;2000)"));
+    ts2::fcns::Tunings tunings;
+    tunings.values.push_back({"random selection count", 1.0f});
+    tunings.values.push_back({"max duration autonomy memory ", 0.0f});
+    tunings.values.push_back({"min autonomy score for family", 0.001f});
+    if (shippedBias) {
+        tunings.values.push_back({"autonomy ownership bias", 0.0f});
+    }
+    code.setTunings(tunings);
+    auto snackType = typed(kSnack);
+    snackType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    snackType.fields[0x19] = 1;
+    code.addObjectType(kObjectGroup, snackType);
+    ts2::ttab::InteractionTable table;
+    ts2::ttab::Interaction line;
+    line.stringIndex = 5;
+    line.action = 0x1005;
+    line.flags = 0x40;
+    line.autonomy = 50;
+    line.attenuationCode = 4;
+    line.motives.assign(1, std::vector<ts2::ttab::MotiveEffect>(16));
+    line.motives[0][7] = {0, 1000, 0};
+    table.interactions.push_back(line);
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    code.add(kObjectGroup, 0x1100, bhav({primitiveCall(0x0003, T, F)}));
+
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515401, ts2::sim::kPersonType));
+    sim.personData[0x3A] = 27;
+    sim.personData[0x1F] = 3;
+    sim.personData[0x24] = 100;
+    sim.x = 10 << 16;
+    sim.y = 10 << 16;
+    sim.motives.fill(50);
+    sim.motives[7] = -50;
+    auto& near = world.create(kObjectGroup, snackType);
+    near.x = 11 << 16;
+    near.y = 10 << 16;
+    auto& far = world.create(kObjectGroup, snackType);
+    far.x = 13 << 16;
+    far.y = 10 << 16;
+    world.relationship(far.id, 3) = {0, 5};
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == (shippedBias ? near.id : far.id));
+}
+
+// With Seasons, a very hot Sim likes an outdoor snack half as much.
+void findBestInteractionWeighsTemperature(bool seasons, std::int16_t warmth, bool outdoorPicked) {
+    constexpr std::uint32_t kSnack = 0x0E0F0E14, kReceptivityGroup = 0x7F000003;
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x28B, std::vector<std::string>(16, "(-100;0) (100;2000)"));
+    ts2::fcns::Tunings tunings;
+    tunings.values.push_back({"random selection count", 1.0f});
+    tunings.values.push_back({"max duration autonomy memory ", 0.0f});
+    tunings.values.push_back({"min autonomy score for family", 0.001f});
+    code.setTunings(tunings);
+    code.addObjectType(kReceptivityGroup, typed(0xD216EE01));
+    code.addConstants(kReceptivityGroup, 0x1016, {50, 75, 100, 75, 50});
+    code.addConstants(ts2::sim::kGlobalGroup, 0x17F, {85, 30, -30, -85, 0});
+    auto snackType = typed(kSnack);
+    snackType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    code.addObjectType(kObjectGroup, snackType);
+    ts2::ttab::InteractionTable table;
+    ts2::ttab::Interaction line;
+    line.stringIndex = 5;
+    line.action = 0x1005;
+    line.flags = 0x40;
+    line.autonomy = 50;
+    line.attenuationCode = 4;
+    line.motives.assign(1, std::vector<ts2::ttab::MotiveEffect>(16));
+    line.motives[0][7] = {0, 1000, 0};
+    table.interactions.push_back(line);
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    code.add(kObjectGroup, 0x1100, bhav({primitiveCall(0x0003, T, F)}));
+
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515501, ts2::sim::kPersonType));
+    sim.personData[0x3A] = 27;
+    sim.personData[0x24] = 100;
+    sim.personData[0x14] = warmth;
+    sim.x = 10 << 16;
+    sim.y = 10 << 16;
+    sim.motives.fill(50);
+    sim.motives[7] = -50;
+    auto& outdoor = world.create(kObjectGroup, snackType);
+    outdoor.x = 11 << 16;
+    outdoor.y = 10 << 16;
+    auto& indoor = world.create(kObjectGroup, snackType);
+    indoor.x = 13 << 16;
+    indoor.y = 10 << 16;
+    indoor.data[0x1D] = 1;
+    Vm vm(code, {}, &world);
+    vm.globals[ts2::sim::global::kGameEdition] = seasons ? 0x81 : 0x01;
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == (outdoorPicked ? outdoor.id : indoor.id));
+}
+
+// Autonomy skips an object whose tile is outside the lot's bounds.
+void findBestInteractionSkipsObjectsOffTheLot(bool bounded) {
+    constexpr std::uint32_t kSnack = 0x0E0F0E15;
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x28B, std::vector<std::string>(16, "(-100;0) (100;2000)"));
+    ts2::fcns::Tunings tunings;
+    tunings.values.push_back({"random selection count", 1.0f});
+    tunings.values.push_back({"max duration autonomy memory ", 0.0f});
+    tunings.values.push_back({"min autonomy score for family", 0.001f});
+    code.setTunings(tunings);
+    auto snackType = typed(kSnack);
+    snackType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    code.addObjectType(kObjectGroup, snackType);
+    ts2::ttab::InteractionTable table;
+    ts2::ttab::Interaction line;
+    line.stringIndex = 5;
+    line.action = 0x1005;
+    line.flags = 0x40;
+    line.autonomy = 50;
+    line.attenuationCode = 4;
+    line.motives.assign(1, std::vector<ts2::ttab::MotiveEffect>(16));
+    line.motives[0][7] = {0, 1000, 0};
+    table.interactions.push_back(line);
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    code.add(kObjectGroup, 0x1100, bhav({primitiveCall(0x0003, T, F)}));
+
+    ts2::sim::World world;
+    if (bounded) {
+        world.setTileBounds(ts2::sim::World::TileBounds{.minX = 0, .minY = 0, .maxX = 20, .maxY = 10, .minLevel = -1, .maxLevel = 4});
+    }
+    auto& sim = world.create(kObjectGroup, typed(0x51515502, ts2::sim::kPersonType));
+    sim.personData[0x3A] = 27;
+    sim.personData[0x24] = 100;
+    sim.x = 10 << 16;
+    sim.y = 10 << 16;
+    sim.level = 1;
+    sim.motives.fill(50);
+    sim.motives[7] = -50;
+    auto& near = world.create(kObjectGroup, snackType);
+    near.x = 11 << 16;  // the bounds' y 11, past their last tile 10
+    near.y = 10 << 16;
+    near.level = 1;
+    auto& far = world.create(kObjectGroup, snackType);
+    far.x = 6 << 16;
+    far.y = 10 << 16;
+    far.level = 1;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == (bounded ? far.id : near.id));
+}
+
+// The relationships panel's chemistry level, with the shipped "Attraction Tuning".
+void chemistryLevelsFollowTheAttractionScores() {
+    std::vector<std::int16_t> tuning(46, 0);
+    const std::int16_t first[]{1, 35, 90, -25, -55, -75};
+    std::copy(std::begin(first), std::end(first), tuning.begin());
+    tuning[45] = 50;
+    auto pair = [](std::int16_t mine, std::int16_t theirs) {
+        ts2::sim::ChemistryPair p;
+        p.flags = static_cast<std::int16_t>(0x8000);
+        p.mine = mine;
+        p.theirs = theirs;
+        p.age[0] = p.age[1] = 27;
+        p.gender[0] = 0;
+        p.gender[1] = 1;
+        p.likesMale[1] = 100;
+        p.likesFemale[0] = 100;
+        return p;
+    };
+    auto level = [&](const ts2::sim::ChemistryPair& p) { return ts2::sim::chemistryOf(p, tuning).level; };
+    CHECK(level(pair(100, 80)) == 7);
+    CHECK(level(pair(60, 50)) == 6);
+    CHECK(level(pair(20, 10)) == 5);
+    CHECK(level(pair(0, 0)) == 4);
+    CHECK(level(pair(60, -30)) == 3);   // a score under -25 takes 50 off the mean
+    CHECK(level(pair(-30, 0)) == 2);
+    CHECK(level(pair(-50, -60)) == 1);
+    CHECK(ts2::sim::chemistryOf(pair(60, 50), tuning).key == 55);
+
+    auto p = pair(100, 80);
+    p.flags = 0;
+    CHECK(level(p) == 0);
+    p = pair(100, 80);
+    p.likesMale[1] = 0;
+    CHECK(level(p) == 0);
+    p = pair(100, 80);
+    p.age[1] = 17;  // a teen
+    CHECK(level(p) == 0);
+    p = pair(100, 80);
+    p.age[0] = 8;  // a child
+    p.family = true;
+    CHECK(level(p) == 4);
+    p.flags |= 0x08;  // married
+    CHECK(level(p) == 0);
+}
+
+// On an outing, a joinable line is worth more where a Sim of the same group runs it.
+void findBestInteractionJoinsTheGroup() {
+    constexpr std::uint32_t kSnack = 0x0E0F0E10;
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x28B, std::vector<std::string>(16, "(-100;0) (100;2000)"));
+    ts2::fcns::Tunings tunings;
+    tunings.values.push_back({"random selection count", 1.0f});
+    tunings.values.push_back({"max duration autonomy memory ", 0.0f});
+    tunings.values.push_back({"min autonomy score for family", 0.001f});
+    code.setTunings(tunings);
+    auto snackType = typed(kSnack);
+    snackType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    code.addObjectType(kObjectGroup, snackType);
+    ts2::ttab::InteractionTable table;
+    ts2::ttab::Interaction line;
+    line.stringIndex = 5;
+    line.action = 0x1005;
+    line.flags = 0x40 | 0x2;
+    line.autonomy = 50;
+    line.attenuationCode = 4;
+    line.motives.assign(1, std::vector<ts2::ttab::MotiveEffect>(16));
+    line.motives[0][7] = {0, 1000, 0};
+    table.interactions.push_back(line);
+    code.addInteractionTable(kObjectGroup, 0x80, table);
+    code.add(kObjectGroup, 0x1100, bhav({primitiveCall(0x0003, T, F)}));
+
+    ts2::sim::World world;
+    auto person = [&](std::int16_t neighbor, int x) -> ts2::sim::SimObject& {
+        auto& s = world.create(kObjectGroup, typed(0x51515200u + static_cast<std::uint32_t>(neighbor), ts2::sim::kPersonType));
+        s.personData[0x3A] = 27;
+        s.personData[0x1F] = neighbor;
+        s.x = x << 16;
+        s.y = 10 << 16;
+        // In Sim 9's group, with no pull toward Sim 9.
+        world.inventory(ts2::sim::InventoryKind::Neighbor, neighbor)->singular.push_back(
+            std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{0xEF5079E1, 0, 0, 0, 0, {0, 9}}));
+        return s;
+    };
+    auto& sim = person(3, 10);
+    sim.personData[0x24] = 100;
+    sim.motives.fill(50);
+    sim.motives[7] = -50;
+    auto& near = world.create(kObjectGroup, snackType);
+    near.x = 11 << 16;
+    near.y = 10 << 16;
+    auto& far = world.create(kObjectGroup, snackType);
+    far.x = 13 << 16;
+    far.y = 10 << 16;
+    auto& mate = person(7, 30);
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == near.id);
+
+    mate.running = ts2::sim::QueuedInteraction{};
+    mate.personData[0xA4] = 1;
+    mate.personData[0x50] = far.id;
+    mate.personData[0x15] = 5;
     world.countTick();
     CHECK(vm.run(sim, 0x1100).outcome == Outcome::True && sim.personData[0x35] == far.id);
 }
@@ -3730,8 +4065,19 @@ std::vector<Test> vmInteractionTests() {
         {"Find Best Interaction works for pets", findBestInteractionWorksForPets},
         {"Find Best Interaction keeps visitors to their lines", findBestInteractionKeepsVisitorsToTheirLines},
         {"Find Best Interaction keeps to reachable rooms", findBestInteractionKeepsToReachableRooms},
-        {"Find Best Interaction remembers its picks", findBestInteractionRemembersItsPicks},
+        {"Find Best Interaction remembers its picks", [] { findBestInteractionRemembersItsPicks(false); }},
+        {"Find Best Interaction forgets with memory deactivated", [] { findBestInteractionRemembersItsPicks(true); }},
         {"Find Best Interaction weighs the social bias", findBestInteractionWeighsTheSocialBias},
+        {"Find Best Interaction joins the outing group", findBestInteractionJoinsTheGroup},
+        {"chemistry levels follow the attraction scores", chemistryLevelsFollowTheAttractionScores},
+        {"Find Best Interaction skips objects off the lot", [] { findBestInteractionSkipsObjectsOffTheLot(true); }},
+        {"Find Best Interaction takes the nearer object without lot bounds", [] { findBestInteractionSkipsObjectsOffTheLot(false); }},
+        {"Find Best Interaction offers to join a Sim's interaction", findBestInteractionOffersToJoin},
+        {"Find Best Interaction prefers what a Sim owns", [] { findBestInteractionWeighsOwnership(false); }},
+        {"Find Best Interaction leaves ownership off with the shipped bias", [] { findBestInteractionWeighsOwnership(true); }},
+        {"Find Best Interaction keeps a hot Sim indoors with Seasons", [] { findBestInteractionWeighsTemperature(true, 90, false); }},
+        {"Find Best Interaction takes an outdoor object at a mild temperature", [] { findBestInteractionWeighsTemperature(true, 0, true); }},
+        {"Find Best Interaction ignores temperature without Seasons", [] { findBestInteractionWeighsTemperature(false, 90, true); }},
         {"Find Best Interaction weighs offered lines", findBestInteractionWeighsOfferedLines},
         {"Want Satisfy gives points and runs its feedback", wantSatisfyGivesPointsAndRunsItsFeedback},
         {"aspiration bands follow the levels", aspirationBandsFollowTheLevels},

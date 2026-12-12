@@ -1,11 +1,13 @@
 #pragma once
 
+#include "formats/face_shape.hpp"
 #include "formats/scenegraph.hpp"
 #include "scene/outfit_catalog.hpp"
 
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -63,10 +65,13 @@ struct NewCharacter {
 };
 
 // A made Sim's look as the game draws it: its age data, the family of its face template (none for
-// the plain face) and its face overlays (eyebrows, eyes...) in the order drawn.
+// the plain face) and its face overlays (eyebrows, eyes...) in the order drawn. A head from the
+// head bin gives a face shape, which wins over the face template.
 struct MadeLook {
     AgeData data;
     std::string faceFamily;
+    std::shared_ptr<const faceshape::FaceShape> faceShape;
+    std::string faceShapeName;
     std::vector<scenegraph::Link> faceOverlays;
     std::vector<std::string> problems;
 };

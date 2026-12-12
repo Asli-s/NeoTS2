@@ -106,20 +106,9 @@ std::optional<ts2::tga::Pixels> drawPartPicture(const ts2::scene::Scene& lot, ts
 
 namespace {
 
-// Draws a Sim view: the Sim posed and framed by `shoot` (simViewShot or outfitViewShot).
-template <class Shoot>
-std::optional<ts2::tga::Pixels> drawViewShot(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
-                                             ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
-                                             const std::string& pose, unsigned width, unsigned height, float turn, ts2::scene::ViewHair& hair, Shoot shoot) {
-    using namespace ts2::scene;
-    if (!actor.rig || width == 0 || height == 0) {
-        return std::nullopt;
-    }
-    const auto clip = animations.bound(actor.rig, pose);
-    PortraitShot shot;
-    if (!shoot(lot, actor, clip.get(), width, height, turn, hair, shot)) {
-        return std::nullopt;
-    }
+// Over a clear background.
+std::optional<ts2::tga::Pixels> drawShot(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer, const ts2::scene::PortraitShot& shot,
+                                         unsigned width, unsigned height) {
     std::vector<std::uint8_t> visible(lot.instances.size(), 0);
     for (const auto& [instance, joints] : shot.joints) {
         visible[instance] = 1;
@@ -146,6 +135,23 @@ std::optional<ts2::tga::Pixels> drawViewShot(const ts2::scene::Scene& lot, ts2::
     return ts2::content::unpremultiplied(ts2::tga::Pixels{image->width, image->height, std::move(image->rgba)});
 }
 
+// Draws a Sim view: the Sim posed and framed by `shoot` (simViewShot or outfitViewShot).
+template <class Shoot>
+std::optional<ts2::tga::Pixels> drawViewShot(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
+                                             ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
+                                             const std::string& pose, unsigned width, unsigned height, float turn, ts2::scene::ViewHair& hair, Shoot shoot) {
+    using namespace ts2::scene;
+    if (!actor.rig || width == 0 || height == 0) {
+        return std::nullopt;
+    }
+    const auto clip = animations.bound(actor.rig, pose);
+    PortraitShot shot;
+    if (!shoot(lot, actor, clip.get(), width, height, turn, hair, shot)) {
+        return std::nullopt;
+    }
+    return drawShot(lot, renderer, shot, width, height);
+}
+
 } // namespace
 
 std::optional<ts2::tga::Pixels> drawSimView(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
@@ -158,6 +164,20 @@ std::optional<ts2::tga::Pixels> drawOutfitView(const ts2::scene::Scene& lot, ts2
                                                ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
                                                const std::string& pose, unsigned width, unsigned height, float turn, ts2::scene::ViewHair& hair) {
     return drawViewShot(lot, renderer, animations, actor, pose, width, height, turn, hair, ts2::scene::outfitViewShot);
+}
+
+std::optional<ts2::tga::Pixels> drawPieHead(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
+                                            ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor, const std::string& pose,
+                                            unsigned width, unsigned height, const ts2::scene::PieHeadKind& kind, ts2::scene::PieHeadView& view) {
+    if (!actor.rig || width == 0 || height == 0) {
+        return std::nullopt;
+    }
+    const auto stand = animations.bound(actor.rig, pose);
+    ts2::scene::PortraitShot shot;
+    if (!ts2::scene::pieHeadShot(lot, actor, stand.get(), width, height, kind, view, shot)) {
+        return std::nullopt;
+    }
+    return drawShot(lot, renderer, shot, width, height);
 }
 
 std::optional<ts2::tga::Pixels> drawFamilyPicture(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,

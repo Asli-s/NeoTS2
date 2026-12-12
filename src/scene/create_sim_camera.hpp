@@ -32,6 +32,10 @@ public:
     void step(float milliseconds);
     // In (1), out (-1) or stop (0).
     void zoom(int way) { zooming_ = way; }
+    // A wheel turn of `notches` (positive away from the player, which zooms in). Each notch moves the
+    // zoom's goal by the camera file's mousewheelsensitivity or an eighth of the zoom range, whichever
+    // is more, within the range, and the view glides there.
+    void wheel(float notches);
 
     std::optional<View> view() const;
     bool moving() const { return to_ && blend_ < 1; }
@@ -47,7 +51,8 @@ private:
     std::string name_;
     std::optional<Place> to_;
     Place from_;
-    float minZoom_ = 0, maxZoom_ = 0, zoomSpeed_ = 0;
+    float minZoom_ = 0, maxZoom_ = 0, zoomSpeed_ = 0, wheelSensitivity_ = 1;
+    float zoomGoal_ = 0;
     int zooming_ = 0;
     float speedTo_ = 0, speedFrom_ = 0;
     float startSpeed_ = 0;

@@ -53,6 +53,7 @@ struct MenuOptions {
     bool poolStyleSea = false;
     bool smoothLotSkirts = false; // lots joined to the ground around them without seams (see SceneBuilder::setSmoothLotSkirts)
     bool softSkinLight = false;   // Sims' skin lit softly (see IRenderer::setSoftSkinLight)
+    bool createSimRight = false;  // Create a Sim's pages in the screen's right half (see CreateSimSides)
     // The UI drawn this much larger, in percent: one of content::kUiScales. The game has 100 only.
     // A window too small for it gets less, so the whole UI still fits.
     int uiScale = 100;

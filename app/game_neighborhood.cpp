@@ -1,0 +1,899 @@
+#include "game.hpp"
+
+#include "game_shared.hpp"
+#include "cursors.hpp"
+#include "first_load.hpp"
+#include "lot_life.hpp"
+#include "neighborhood.hpp"
+#include "neighborhood_ui.hpp"
+#include "orbit.hpp"
+
+#include "content/cameras.hpp"
+#include "content/install.hpp"
+#include "content/neighborhood.hpp"
+#include "content/save_writer.hpp"
+#include "content/story_album.hpp"
+#include "content/ui_text.hpp"
+#include "content/user_props.hpp"
+#include "diag/log.hpp"
+#include "diag/timing.hpp"
+#include "formats/dbpf_writer.hpp"
+#include "platform/platform.hpp"
+#include "scene/builder.hpp"
+#include "sim/lot_bulldoze.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <future>
+#include <memory>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace pf = ts2::platform;
+
+namespace app {
+
+namespace {
+
+constexpr std::string_view kVisitedNeighborhoods = "visitedNeighborhoods";
+// The neighborhood loading screen. Its video's sweep starts at frame 101.
+constexpr std::uint32_t kLoadingText = 0x00840010, kHoodVideo = 0x8DA3ADEB, kHoodIcon = 0x8DA3ADF3;  // a string id, leakcheck: ok
+constexpr std::size_t kHoodVideoSweep = 101;
+
+} // namespace
+
+void Game::openNeighborhood(std::optional<CollegePick> college) {
+    if (building_.valid()) {
+        return;
+    }
+    // Saved here for now, as when the game writes them is not known yet.
+    if (inNeighborhood_) {
+        saveDecorations();
+    }
+    const auto folder = hoods_[chosen_].folder;
+    openHood_ = chosen_;
+    openName_ = college ? college->name : hoods_[chosen_].name;
+    openFolder_ = folder;
+    openPackage_ = college ? college->package : ts2::content::neighborhoodPackage(folder);
+    ts2::diag::step("opening neighborhood " + ts2::diag::utf8(openPackage_.filename()));
+    hoodLoadStarted_ = ts2::platform::ticksNs();
+    building_ = startNeighborhoodBuild(openPackage_);
+    loadingScreen_.open(screen_, uiWidth_, uiHeight_,
+                        {kHoodVideo, kHoodIcon, data_.text(kNeighborhoodText, kLoadingText), openName_, kHoodVideoSweep}, hoodLoadStarted_);
+}
+
+void Game::openSubHoodChooser() {
+    if (chosen_ >= hoods_.size()) {
+        return;
+    }
+    std::vector<app::SubHoodChooser::Item> items;
+    for (const auto& c : app::neighborhoodColleges(hoods_[chosen_].folder)) {
+        items.push_back({c.name, c.description, readImage(c.picture), std::filesystem::path(c.picture).replace_extension(".package")});
+    }
+    subHoods_.open(screen_, data_, preview_, hoods_[chosen_].name, std::move(items));
+}
+
+void Game::subHoodAnswer(const app::SubHoodChooser::Answer& answer) {
+    using Kind = app::SubHoodChooser::Answer::Kind;
+    if (answer.kind == Kind::Closed) {
+        subHoods_.close(screen_);
+    } else if (answer.kind == Kind::Play && chosen_ < hoods_.size()) {
+        const auto& item = subHoods_.item(answer.played);
+        CollegePick college{item.package, item.name};
+        subHoods_.close(screen_);
+        if (!description_.text().empty()) {
+            hoods_[chosen_].description = description_.text();
+        }
+        description_.unfocus(screen_);
+        if (inLot_) {
+            screen_.setVisible(preview_, false);
+            screen_.setModal(-1);
+            closeChooser();
+            leaveToCollege_ = std::move(college);
+            askToLeave(chosen_);
+        } else {
+            openNeighborhood(std::move(college));
+        }
+    }
+}
+
+// Opens a college. Its own loading picture is not done yet. What the game saves or asks here is not
+// known yet.
+void Game::openCollege(const std::filesystem::path& package, const std::string& name) {
+    if (building_.valid() || hoodRefreshing_.valid() || inLot_ || !inNeighborhood_) {
+        return;
+    }
+    colleges_.close(screen_);
+    saveDecorations();
+    openName_ = name;
+    openPackage_ = package;
+    ts2::diag::step("opening college " + ts2::diag::utf8(package.filename()));
+    hoodLoadStarted_ = ts2::platform::ticksNs();
+    building_ = startNeighborhoodBuild(openPackage_);
+    loadingScreen_.open(screen_, uiWidth_, uiHeight_,
+                        {kHoodVideo, kHoodIcon, data_.text(kNeighborhoodText, kLoadingText), openName_, kHoodVideoSweep}, hoodLoadStarted_);
+}
+
+app::FirstLoadTexts Game::firstLoadTexts() {
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kPackTitles = 1;  // a string id, leakcheck: ok
+    app::FirstLoadTexts texts;
+    for (std::uint32_t pack = 0; pack < 32; ++pack) {
+        texts.packTitles.push_back(data_.text(kUiText, kPackTitles << 16 | (pack + 1)));
+    }
+    for (const std::uint16_t table : kNameTables) {
+        texts.names[table] = data_.texts(kLiveText, table);
+        texts.languageNames[table] = data_.languageTexts(kLiveText, table);
+    }
+    return texts;
+}
+
+std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::path& hoodPackage) {
+    const std::filesystem::path folder = hoodPackage.parent_path();
+    const auto highImposters =
+        hoodHighImposters() ? imposterCache(folder, liveHoodPonds(realisticSea_, realisticPonds_)) : std::filesystem::path{};
+    std::set<std::uint32_t> drawnBefore = unsavedPictureFamilies(folder);
+    return std::async(std::launch::async, [assets = assets_, install = install_, folder, hoodPackage, user = options_.user, seed = options_.seed,
+                                                lock = options_.lock, firstLoadTexts = firstLoadTexts(), drawnBefore = std::move(drawnBefore),
+                                                highImposters, poolStyleSea = realisticSea_, poolStylePonds = realisticPonds_, realisticSky = realisticSky_,
+                                                smoothLotSkirts = options_.smoothLotSkirts,
+                                                &renderer = renderer_] {
+        assets.get()->setRealisticSky(realisticSky);
+        ts2::scene::SceneBuilder builder(*assets.get());
+        builder.setPoolStyleSea(poolStyleSea);
+        builder.setPoolStylePonds(poolStylePonds);
+        builder.setSmoothLotSkirts(smoothLotSkirts);
+        Built b;
+        b.welcomePack = app::setUpFirstLoad(install, user, folder, lock, *assets.get(), firstLoadTexts, seed.value_or(0));
+        app::moveStoryAlbums(user, hoodPackage, lock);
+        // Read apart, so missing family pictures are built at the same time.
+        b.panel = app::NeighborhoodUi::read(hoodPackage, user, install);
+        if (lock) {
+            auto missing = app::NeighborhoodUi::householdsWithoutPictures(b.panel);
+            std::erase_if(missing, [&](std::uint32_t family) { return drawnBefore.contains(family); });
+            b.pictures = app::startFamilyPictureWorker(install, folder, std::move(missing));
+        }
+        b.effects = std::make_unique<ts2::content::EffectsFiles>(install);
+        auto& effects = *b.effects;
+        b.stats = app::buildNeighborhood(builder, install, hoodPackage, effects, seed, &b.times, highImposters);
+        app::addPlumbobs(builder, effects, folder, b.stats, b.plumbobs);
+        b.scene = std::move(builder.scene());
+        app::neighborhoodCamera(b.camera, install, b.stats);
+        b.freeRig = ts2::content::findCamera(install, "CameraManNH");
+        b.realisticSea = poolStyleSea;
+        b.realisticPonds = poolStylePonds;
+        if (const auto* file = effects.all()) {
+            b.drift = ts2::scene::HoodDrift::load(*file, static_cast<std::uint32_t>(ts2::platform::ticksNs()));
+            if (!b.drift) {
+                ts2::diag::warning("the neighborhood camera won't drift: the effects file has no usable nhoodcam effect");
+            }
+        }
+        b.id = app::neighborhoodId(hoodPackage);
+        // The story album opens on a first visit, noted in userProps.xml's visitedNeighborhoods.
+        const std::string visitName = ts2::diag::utf8(hoodPackage.stem());
+        const auto visited = ts2::content::readUserStringSet(user, kVisitedNeighborhoods);
+        if (b.id && std::find(visited.begin(), visited.end(), visitName) == visited.end()) {
+            b.storyAlbum = ts2::content::readStoryAlbum(folder, *b.id);
+            if (lock) {
+                ts2::content::saveToUserStringSet(user, kVisitedNeighborhoods, visitName);
+            }
+        }
+        {
+            ts2::diag::Timer timer("neighborhood: make texture levels");
+            ts2::scene::makeBlockLevels(b.scene);
+        }
+        b.gpu = renderer.prepare(b.scene);
+        return b;
+    });
+}
+
+void Game::showNeighborhood(Built built) {
+    // The effects player reads the last neighborhood's effects file, so it goes first.
+    hoodEffectPlayer_.reset();
+    freeImposterBaker();
+    forgetDecorating();
+    hood_ = std::move(built);
+    keepUnsavedHoodPictures();
+    hoodPictures_.reset();
+    tenantPortraits_.reset();
+    // Showing the same neighborhood again keeps the last one.
+    if (hood_.id && static_cast<std::int16_t>(*hood_.id) != currentHoodId_) {
+        lastHoodId_ = currentHoodId_;
+        currentHoodId_ = static_cast<std::int16_t>(*hood_.id);
+    }
+    // Nothing else uses the assets now, so the last neighborhood's warnings can go.
+    assets_.get()->warnings.clear();
+    ts2::diag::info(std::format("neighborhood {} x {} tiles, {} lots, {} plants, {} decorations, {} of {} lot imposter objects, built in {:.1f} s",
+                                hood_.stats.width, hood_.stats.height, hood_.stats.imposters, hood_.stats.plantsShown,
+                                hood_.stats.decorationsShown, hood_.stats.imposterObjectsShown, hood_.stats.imposterObjects,
+                                secondsSince(hoodLoadStarted_)));
+    renderer_.upload(std::move(hood_.gpu));
+    renderer_.setImposterLight(hood_.times.now().imposters);
+    highlightedLot_ = 0;
+    renderer_.show(hoodShown());
+    startHoodEffects();
+    hoodShownAt_ = ts2::platform::ticksNs();
+    orbit_ = hood_.camera;
+    hoodDrift_ = hood_.drift;
+    hoodFreeRig_ = std::move(hood_.freeRig);
+    hoodSea_ = hood_.realisticSea;
+    hoodPonds_ = hood_.realisticPonds;
+    const std::int32_t hoodType = hood_.panel.hoodType;
+    const bool subNeighborhood = openPackage_ != ts2::content::neighborhoodPackage(openFolder_);
+    hoodUi_.open(openFolder_, openName_, std::move(hood_.panel), subNeighborhood && openHood_ < hoods_.size() ? hoods_[openHood_].name : std::string{});
+    startFamilyPictures(std::move(hood_.pictures));
+    startTenantPortraits();
+    if (options_.bin == "families") {
+        hoodUi_.showBin(app::NeighborhoodUi::Bin::Families);
+        drawMissingBinPictures();
+    } else if (options_.bin == "lots") {
+        hoodUi_.showBin(app::NeighborhoodUi::Bin::Lots);
+    } else if (options_.bin == "decorations") {
+        hoodUi_.showBin(app::NeighborhoodUi::Bin::Decorations);
+    } else if (options_.bin == "options") {
+        hoodUi_.showOptions(true);
+    } else if (options_.bin == "gameoptions") {
+        hoodUi_.showOptions(true);
+        hoodUi_.gameOptions().show(true);
+    } else if (options_.bin == "audiooptions") {
+        waitForAudioIndex();
+        hoodUi_.showOptions(true);
+        hoodUi_.audioOptions().show(true);
+    } else if (options_.bin == "graphicsoptions") {
+        hoodUi_.showOptions(true);
+        hoodUi_.graphicsOptions().show(true);
+
+    }
+    screen_.setVisible(menu_, false);
+    screen_.setVisible(preview_, false);
+    screen_.setModal(-1);
+    // The Welcome dialog is modal, so it opens after the chooser lets go of the mouse. University's
+    // waits until a college is open.
+    constexpr std::uint32_t kUniversityPack = 1;
+    constexpr std::int32_t kCollegeType = 2;
+    if (hood_.welcomePack != 0) {
+        packJustInstalled_ = hood_.welcomePack;
+    }
+    std::uint32_t welcomePack = std::exchange(packJustInstalled_, 0);
+    if (welcomePack == kUniversityPack && hoodType != kCollegeType) {
+        packJustInstalled_ = welcomePack;
+        welcomePack = 0;
+    }
+    if (hood_.storyAlbum) {
+        storyAlbum_.open(screen_, uiWidth_, uiHeight_, openName_, std::move(*hood_.storyAlbum));
+    }
+    welcome_.open(screen_, uiWidth_, uiHeight_, welcomePack);
+    dropVideos();
+    if (options_.bin == "chooser") {
+        showChooser();
+    } else if (options_.bin == "quit") {
+        openQuitBox();
+    }
+    renderer_.setClearColor(0, 0, 0);
+    inNeighborhood_ = true;
+    if (audio_ && options_.shot.empty()) {
+        audio_->fadeOutMusic("splash", 6000);
+        audio_->startMusic("nhood");
+    }
+    startImposterBaker(hoodHighImposters());
+    if (options_.createSim) {
+        enterCreateSim();
+    } else if (options_.lot > 0) {
+        enterLot(static_cast<std::uint32_t>(options_.lot));
+    } else if (options_.clickX >= 0) {
+        const auto id = lotAt(orbit_.camera(), width_, height_, static_cast<float>(options_.clickX), static_cast<float>(options_.clickY),
+                              hood_.stats.lotFootprints);
+        ts2::diag::step(std::format("clicked lot {}", id));
+        if (id) {
+            enterLot(id);
+        }
+    } else if (options_.cardX >= 0) {
+        const auto id = lotAt(orbit_.camera(), width_, height_, static_cast<float>(options_.cardX), static_cast<float>(options_.cardY),
+                              hood_.stats.lotFootprints);
+        if (!hoodUi_.binOpen() && (hoodUi_.forSale(id) || hoodUi_.communityType(id) != 0)) {
+            showEmptyLotMessage(id);
+        } else if (hoodUi_.clickable(id)) {
+            showLotCard(id);
+        }
+    }
+}
+
+// The chooser over a neighborhood or lot: no backdrop, with Close and Quit. Picking a neighborhood
+// from a lot leaves the lot first.
+void Game::showChooser() {
+    endCameraDrag();
+    screen_.setVisible(screen_.find(menu_, kBackdrop), false);
+    screen_.setVisible(screen_.find(menu_, kStartButtons), false);
+    screen_.setVisible(screen_.find(menu_, kNeighborhoodButtons), true);
+    if (inLot_) {
+        lotUi_.hideForFreeCamera(true);
+    } else {
+        hoodUi_.hideAll(true);
+        hoodUi_.showTag(0, 0, 0);
+    }
+    orbit_.keysOn = false;
+    cursors_.show(app::Cursors::kArrow);
+    screen_.setVisible(menu_, true);
+    if (videos_.empty()) {
+        readVideos();
+        videosComing_ = true;
+    }
+    // Whether the game's plumbob starts over here is not known yet.
+    playPlumbob();
+    screen_.raise(menu_);
+    screen_.raise(preview_);  // the preview a tile opens stays over the chooser
+    screen_.setModal(menu_);
+}
+
+void Game::closeChooser() {
+    clickedTile_.reset();  // a tile clicked just before has no preview to open now
+    for (auto& name : tileNames_) {
+        name.unfocus(screen_);
+    }
+    screen_.setVisible(menu_, false);
+    screen_.setModal(-1);
+    if (inLot_) {
+        lotUi_.hideForFreeCamera(false);
+    } else {
+        hoodUi_.hideAll(false);
+    }
+    orbit_.keysOn = true;
+}
+
+// A second click soon after enters a lot that can be played. Otherwise the wait ends with the lot's
+// card. With no bin open, a lot for sale or a community lot shows a message.
+void Game::lotClicked(float x, float y) {
+    const auto id = lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints);
+    if (hoodUi_.movingFamily() != nullptr) {
+        moveInClicked(id);
+        return;
+    }
+    if (!hoodUi_.clickable(id)) {
+        clickedLot_ = 0;
+        hoodUi_.hideCard();
+        return;
+    }
+    if (!hoodUi_.binOpen() && (hoodUi_.forSale(id) || hoodUi_.communityType(id) != 0)) {
+        clickedLot_ = 0;
+        showEmptyLotMessage(id);
+        return;
+    }
+    const std::uint64_t now = ts2::platform::ticksNs();
+    const auto& lived = hoodUi_.occupiedLots();
+    if (clickedLot_ == id && now - clickedAt_ <= kDoubleClickNs &&
+        (hoodUi_.enterableEmpty(id) || std::find(lived.begin(), lived.end(), id) != lived.end())) {
+        clickedLot_ = 0;
+        hoodUi_.hideCard();
+        enterLot(id);
+        return;
+    }
+    clickedLot_ = id;
+    clickedAt_ = now;
+}
+
+// A community lot of type 1 has its own text. Others show the lot for sale's.
+void Game::showEmptyLotMessage(std::uint32_t lot) {
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001;  // a string id, leakcheck: ok
+    constexpr std::uint32_t kForSaleText = 0x0082000E;  // a string id, leakcheck: ok
+    constexpr std::uint32_t kCommunityText = 0x0082000F;  // a string id, leakcheck: ok
+    constexpr std::uint32_t kForSaleIcon = 0xA9601494, kCommunityIcon = 0xA9601493, kOkButton = 2;
+    const bool community = hoodUi_.communityType(lot) == 1;
+    endCameraDrag();
+    const auto picture = data_.image(kImages, community ? kCommunityIcon : kForSaleIcon);
+    hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, data_.text(kNeighborhoodText, community ? kCommunityText : kForSaleText),
+                      {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
+}
+
+namespace {
+
+std::string withValue(std::string text, const std::string& value) {
+    if (const auto at = text.find("%s"); at != std::string::npos) {
+        text.replace(at, 2, value);
+    }
+    return text;
+}
+
+constexpr std::uint32_t kBulldozeAskText = 0x0083001B;    // "Are you sure you want to bulldoze the lot: %s?", leakcheck: ok
+constexpr std::uint32_t kBulldozeFamilyText = 0x0083001E; // "You must first move the %s family from this lot...", leakcheck: ok
+constexpr std::uint32_t kBulldozeTenantsText = 0x00DF0007; // "You must remove all tenants from this lot...", leakcheck: ok
+constexpr std::uint32_t kBulldozeIcon = 0xCCC30315;
+
+} // namespace
+
+// Refuses a lot with a household or tenants, else asks first. The game also refuses a lot being
+// visited, which is not done yet.
+void Game::bulldozeClicked(std::uint32_t lot) {
+    const auto where = std::find_if(hood_.stats.lotFootprints.begin(), hood_.stats.lotFootprints.end(),
+                                    [&](const ts2::scene::LotFootprint& f) { return f.id == lot; });
+    if (lot == 0 || where == hood_.stats.lotFootprints.end()) {
+        return;
+    }
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kOkButton = 2;
+    endCameraDrag();
+    const auto picture = data_.image(kImages, kBulldozeIcon);
+    const auto* card = hoodUi_.card(lot);
+    const auto& lived = hoodUi_.occupiedLots();
+    if (std::find(lived.begin(), lived.end(), lot) != lived.end()) {
+        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, withValue(data_.text(kNeighborhoodText, kBulldozeFamilyText), card ? card->name : std::string{}),
+                          {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
+        return;
+    }
+    if (where->apartments && !where->apartments->empty()) {
+        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, data_.text(kNeighborhoodText, kBulldozeTenantsText), {{kOkButton, data_.text(kUiText, kOkText)}},
+                          picture ? &*picture : nullptr);
+        return;
+    }
+    bulldozeLot_ = lot;
+    bulldozeAsk_.open(screen_, uiWidth_, uiHeight_, {}, withValue(data_.text(kNeighborhoodText, kBulldozeAskText), card ? card->address : std::string{}),
+                      {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}}, picture ? &*picture : nullptr);
+}
+
+void Game::answerBulldoze(bool yes) {
+    bulldozeAsk_.close(screen_);
+    if (!yes) {
+        bulldozeLot_ = 0;
+        return;
+    }
+    bulldozingPopup_.open(screen_, uiWidth_, uiHeight_);
+    // This frame draws the box, the next one bulldozes.
+    bulldozeFrames_ = 2;
+}
+
+// A household must afford the lot's value. Merging, apartments, dorms and other lot kinds are not
+// done yet, so those lots take no click.
+void Game::moveInClicked(std::uint32_t lot) {
+    constexpr std::uint32_t kMoveInAskText = 0x00820006, kMoveInCostText = 0x00820007;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kForSaleIcon = 0xA9601494;
+    constexpr std::uint8_t kResidential = 0;
+    const app::NeighborhoodUi::BinItem* family = hoodUi_.movingFamily();
+    const auto* card = hoodUi_.card(lot);
+    if (family == nullptr || card == nullptr || card->lotType != kResidential || card->family != 0 || card->apartmentLot || !card->value ||
+        *card->value > family->funds) {
+        return;
+    }
+    endCameraDrag();
+    moveInLot_ = lot;
+    moveIn_ = app::MoveIn{family->household, static_cast<std::int32_t>(*card->value)};
+    const std::string text = withValue(data_.text(kNeighborhoodText, kMoveInAskText), family->familyName) + "\n" +
+                             data_.text(kNeighborhoodText, kMoveInCostText) + ts2::content::moneyText(*card->value);
+    const auto picture = data_.image(kImages, kForSaleIcon);
+    moveInAsk_.open(screen_, uiWidth_, uiHeight_, {}, text, {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}},
+                    picture ? &*picture : nullptr);
+}
+
+void Game::answerMoveIn(bool yes) {
+    moveInAsk_.close(screen_);
+    const std::uint32_t lot = std::exchange(moveInLot_, 0);
+    if (!yes || lot == 0) {
+        return;
+    }
+    hoodUi_.hideCard();
+    hoodUi_.dropMovingFamily();
+    enterLot(lot, moveIn_);
+}
+
+std::vector<app::CollegeDialogs::College> Game::chooserColleges() {
+    std::vector<app::CollegeDialogs::College> colleges;
+    for (const auto& c : app::neighborhoodColleges(openFolder_)) {
+        colleges.push_back({c.name, c.description, readImage(c.picture), std::filesystem::path(c.picture).replace_extension(".package")});
+    }
+    return colleges;
+}
+
+// Create a College: Play makes the colleges one by one, then opens the last.
+void Game::collegeClicked(int window) {
+    collegeAnswer(colleges_.clicked(screen_, window));
+}
+
+void Game::openCollegeChooser() {
+    if (inLot_) {
+        endCameraDrag();
+        lotUi_.hideForFreeCamera(true);
+        orbit_.keysOn = false;
+        cursors_.show(app::Cursors::kArrow);
+    } else {
+        hoodUi_.hideCard();
+        hoodUi_.showBin(app::NeighborhoodUi::Bin::None);
+        hoodUi_.showOptions(false);
+    }
+    // The title names the main neighborhood, in a college too. Quit can't be pressed on a lot.
+    const std::string& name = openHood_ < hoods_.size() ? hoods_[openHood_].name : openName_;
+    if (!colleges_.openChooser(screen_, data_, uiWidth_, uiHeight_, name, chooserColleges(), !inLot_)) {
+        closeCollegeChooser();
+    }
+}
+
+void Game::closeCollegeChooser() {
+    colleges_.close(screen_);
+    if (inLot_) {
+        lotUi_.hideForFreeCamera(false);
+        orbit_.keysOn = true;
+    }
+}
+
+void Game::collegeAnswer(const app::CollegeDialogs::Answer& answer) {
+    using Kind = app::CollegeDialogs::Answer::Kind;
+    if (answer.kind == Kind::Closed) {
+        closeCollegeChooser();
+    } else if (answer.kind == Kind::Quit) {
+        colleges_.close(screen_);
+        openQuitBox();
+    } else if (answer.kind == Kind::Create) {
+        std::vector<app::CollegeDialogs::Template> templates;
+        for (const auto& t : app::collegeTemplates(install_, openFolder_)) {
+            templates.push_back({t.id, t.name, t.description, readImage(t.picture)});
+        }
+        constexpr std::uint32_t kBonVoyage = 0x400;
+        const bool addAll = (ts2::content::installedPacksMask(ts2::content::inGameOrder(ts2::content::findProducts(install_))) & kBonVoyage) != 0;
+        colleges_.openCreate(screen_, data_, uiWidth_, uiHeight_, std::move(templates), addAll);
+    } else if (answer.kind == Kind::Play && !answer.college.empty() && !collegeMaking_.valid()) {
+        if (!inLot_) {
+            openCollege(answer.college, answer.collegeName);
+            return;
+        }
+        closeCollegeChooser();
+        if (answer.college == openPackage_) {
+            askToLeave(std::nullopt);
+        } else {
+            leaveToCollege_ = CollegePick{answer.college, answer.collegeName};
+            askToLeave(openHood_);
+        }
+    } else if (answer.kind == Kind::Make && !answer.templates.empty() && !collegeMaking_.valid()) {
+        closeCollegeChooser();
+        if (!inLot_) {
+            makeColleges(answer.templates);
+            return;
+        }
+        collegesAfterLot_ = answer.templates;
+        askToLeave(std::nullopt, true);
+    }
+}
+
+void Game::makeColleges(const std::vector<std::string>& ids) {
+    collegeFolder_ = openFolder_;
+    collegesToMake_.clear();
+    const auto templates = app::collegeTemplates(install_, openFolder_);
+    for (const auto& id : ids) {
+        const auto t = std::find_if(templates.begin(), templates.end(), [&](const auto& t) { return t.id == id; });
+        collegesToMake_.push_back({id, t != templates.end() ? t->name : std::string{}});
+    }
+    madeCollege_.reset();
+    makeNextCollege();
+}
+
+void Game::showCollegeLoading(const std::string& name) {
+    loadingScreen_.open(screen_, uiWidth_, uiHeight_, {kHoodVideo, kHoodIcon, data_.text(kNeighborhoodText, kLoadingText), name, kHoodVideoSweep},
+                        ts2::platform::ticksNs());
+}
+
+void Game::makeNextCollege() {
+    const auto [id, name] = collegesToMake_.front();
+    collegesToMake_.erase(collegesToMake_.begin());
+    collegesBefore_.clear();
+    for (const auto& c : app::neighborhoodColleges(openFolder_)) {
+        collegesBefore_.push_back(c.picture);
+    }
+    showCollegeLoading(name);
+    collegeMaking_ = std::async(std::launch::async, [assets = assets_, install = install_, user = options_.user, folder = openFolder_, lock = options_.lock,
+                                                     texts = firstLoadTexts(), seed = options_.seed, ids = std::vector<std::string>{id}] {
+        return app::addColleges(install, user, folder, lock, *assets.get(), texts, seed.value_or(0), ids);
+    });
+}
+
+void Game::finishCollege() {
+    if (!collegesAfterLot_.empty() && !inLot_ && !collegeMaking_.valid()) {
+        // Waits for the neighborhood to be read again after the lot's save.
+        if (inNeighborhood_ && !hoodSavedInLot_ && !householdsReading_.valid() && !hoodRefreshing_.valid()) {
+            makeColleges(std::exchange(collegesAfterLot_, {}));
+        } else {
+            loadingScreen_.tick(screen_, ts2::platform::ticksNs());
+        }
+        return;
+    }
+    if (!collegeMaking_.valid()) {
+        return;
+    }
+    if (collegeMaking_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        loadingScreen_.tick(screen_, ts2::platform::ticksNs());
+        return;
+    }
+    const std::string problem = collegeMaking_.get();
+    // University's Welcome dialog is kept for the next open college.
+    constexpr std::uint32_t kUniversityPack = 1;
+    if (problem.empty()) {
+        packJustInstalled_ = kUniversityPack;
+    }
+    const bool here = inNeighborhood_ && collegeFolder_ == openFolder_;
+    if (!problem.empty() || !here) {
+        if (!problem.empty()) {
+            ts2::diag::error("the college could not be made: " + problem);
+        }
+        collegesToMake_.clear();
+        loadingScreen_.close(screen_);
+        madeCollege_.reset();
+        lotAfterColleges_.reset();
+        if (here) {
+            hoodUi_.showSubNeighborhoodChoosers(openFolder_);
+        }
+        return;
+    }
+    for (const auto& c : app::neighborhoodColleges(openFolder_)) {
+        if (std::find(collegesBefore_.begin(), collegesBefore_.end(), c.picture) == collegesBefore_.end()) {
+            madeCollege_ = {std::filesystem::path(c.picture).replace_extension(".package"), c.name};
+        }
+    }
+    if (!collegesToMake_.empty()) {
+        makeNextCollege();
+        return;
+    }
+    hoodUi_.showSubNeighborhoodChoosers(openFolder_);
+    loadingScreen_.close(screen_);
+    // Colleges made from a lot are not entered. The player goes back to the lot.
+    if (lotAfterColleges_) {
+        madeCollege_.reset();
+        travelTo_ = lotAfterColleges_;
+        return;
+    }
+    if (madeCollege_) {
+        const auto [package, name] = *std::exchange(madeCollege_, std::nullopt);
+        openCollege(package, name);
+    }
+}
+
+void Game::runShownBulldoze() {
+    if (bulldozeFrames_ == 0 || --bulldozeFrames_ > 0) {
+        return;
+    }
+    const std::uint32_t lot = bulldozeLot_;
+    bulldozeLot_ = 0;
+    std::string problem;
+    try {
+        if (options_.lock == nullptr) {
+            throw std::runtime_error("the save folder is not held by this game");
+        }
+        const auto readFile = [](const std::filesystem::path& path) {
+            std::ifstream in(path, std::ios::binary);
+            return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        // Decorations are written first, so reading the neighborhood again keeps them.
+        saveDecorations();
+        const auto hoodFile = openPackage_;
+        const std::vector<std::uint8_t> hoodBytes = readFile(hoodFile);
+        if (hoodBytes.empty()) {
+            throw std::runtime_error("the neighborhood's package could not be read");
+        }
+        ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(hoodBytes);
+        if (const std::string why = ts2::sim::removePlacedLot(hood, static_cast<std::int16_t>(lot)); !why.empty()) {
+            throw std::runtime_error(why);
+        }
+        ts2::content::SaveWriter writer(*options_.lock);
+        writer.add(hoodFile, ts2::dbpf::writeImage(hood), ts2::content::SaveTarget::Replace);
+        const auto lotFile = openFolder_ / "Lots" /
+                             (openFolder_.filename().u8string() + u8"_Lot" + std::u8string(reinterpret_cast<const char8_t*>(std::to_string(lot).c_str())) + u8".package");
+        if (std::filesystem::exists(lotFile)) {
+            writer.remove(lotFile);
+        }
+        writer.commit();
+        ts2::diag::info(std::format("bulldozed lot {}", lot));
+    } catch (const std::exception& ex) {
+        problem = ex.what();
+    }
+    if (!problem.empty()) {
+        bulldozingPopup_.close(screen_);
+        ts2::diag::error("the lot could not be bulldozed: " + problem);
+        return;
+    }
+    hoodUi_.hideCard();
+    // The lot goes at once, the box only once the neighborhood is read again.
+    bulldozedLot_ = lot;
+    renderer_.setImpostersLeftOut({lot});
+    showHoodInstances();
+    refreshNeighborhood();
+    if (!hoodRefreshing_.valid()) {
+        bulldozingPopup_.close(screen_);
+    }
+}
+
+void Game::placePlumbobs(std::uint64_t now) {
+    if (hood_.plumbobs.empty()) {
+        return;
+    }
+    const auto camera = orbit_.camera();
+    const auto forward = ts2::render::normalize(ts2::render::sub(camera.target, camera.eye));
+    // Looking straight down, y stands in for up.
+    const auto side = ts2::render::cross(forward, {0, 0, 1});
+    const auto right = ts2::render::normalize(ts2::render::dot(side, side) > 1e-8f ? side : ts2::render::cross(forward, {0, 1, 0}));
+    const auto up = ts2::render::cross(right, forward);
+    plumbobPlaces_.clear();
+    hood_.plumbobs.place(static_cast<double>(now - hoodShownAt_) / 1e9, right, up, plumbobPlaces_);
+    for (const auto& [instance, place] : plumbobPlaces_) {
+        renderer_.setPlace(instance, place);
+    }
+}
+
+void Game::showLotTag() {
+    if (neighborhoodCovered()) {
+        return;
+    }
+    float x = 0, y = 0;
+    pf::mousePosition(x, y);
+    if (options_.hoverX >= 0) {
+        x = static_cast<float>(options_.hoverX);
+        y = static_cast<float>(options_.hoverY);
+    }
+    std::uint32_t lot = 0;
+    const auto [ux, uy] = toUi(x, y);
+    const bool overPanels = screen_.over(ux, uy);
+    const std::uint32_t under = overPanels ? 0 : lotAt(orbit_.camera(), width_, height_, x, y, hood_.stats.lotFootprints);
+    if (!down_) {
+        lot = under;
+    }
+    hoodUi_.showMovingFamily(!overPanels, ux, uy);
+    finishLotPlacing();
+    finishPackagingLot();
+    if (hoodUi_.tool() != app::NeighborhoodUi::Tool::MoveLot) {
+        putLotBack();
+    }
+    if (hoodUi_.tool() != app::NeighborhoodUi::Tool::Decorate) {
+        stopDecorating();
+    }
+    if (hoodUi_.tool() != app::NeighborhoodUi::Tool::PlaceLot) {
+        stopPlacingLot();
+    }
+    if (hoodUi_.tool() == app::NeighborhoodUi::Tool::MoveLot) {
+        highlightLot(0);
+        showMoveLot(overPanels, under);
+        hoodUi_.showTag(0, 0, 0);
+        return;
+    }
+    if (hoodUi_.tool() == app::NeighborhoodUi::Tool::Decorate) {
+        highlightLot(0);
+        hoodCursor_ = !overPanels && decorating_.cursor != 0 ? decorating_.cursor : app::Cursors::kArrow;
+        if (!dragFrom_ && !turnFrom_) {
+            cursors_.show(hoodCursor_);
+        }
+        hoodUi_.showTag(0, 0, 0);
+        return;
+    }
+    if (hoodUi_.tool() == app::NeighborhoodUi::Tool::PlaceLot) {
+        highlightLot(0);
+        hoodCursor_ = overPanels ? app::Cursors::kArrow : (placeLot_.cursor != 0 ? placeLot_.cursor : app::Cursors::kArrow);
+        if (!dragFrom_ && !turnFrom_) {
+            cursors_.show(hoodCursor_);
+        }
+        hoodUi_.showTag(0, 0, 0);
+        return;
+    }
+    if (hoodUi_.tool() == app::NeighborhoodUi::Tool::Bulldoze) {
+        hoodCursor_ = overPanels ? app::Cursors::kArrow : app::Cursors::kBulldoze;
+        if (!dragFrom_ && !turnFrom_) {
+            cursors_.show(hoodCursor_);
+        }
+        highlightLot(lot);
+        hoodUi_.showTag(0, 0, 0);
+        return;
+    }
+    // Every lot can be picked here, as no family is being moved in. An open card hides the
+    // highlight.
+    highlightLot(under != hoodUi_.cardLot() ? under : 0);
+    const auto where = std::find_if(hood_.stats.lotFootprints.begin(), hood_.stats.lotFootprints.end(),
+                                    [&](const ts2::scene::LotFootprint& f) { return f.id == lot; });
+    hoodCursor_ = where == hood_.stats.lotFootprints.end() ? app::Cursors::kArrow : app::Cursors::kLiveObjectAvailable;
+    if (!dragFrom_ && !turnFrom_) {
+        cursors_.show(hoodCursor_);
+    }
+    if (where == hood_.stats.lotFootprints.end()) {
+        hoodUi_.showTag(0, 0, 0);
+        return;
+    }
+    const auto at = app::screenPoint(orbit_.camera(), width_, height_, {(where->x0 + where->x1) / 2, (where->y0 + where->y1) / 2, where->z - 2});
+    const auto [tagX, tagY] = toUi(at[0], at[1]);
+    hoodUi_.showTag(lot, tagX, tagY);
+}
+
+void Game::showLotCard(std::uint32_t lot) {
+    if (neighborhoodCovered()) {
+        return;
+    }
+    if (const auto ui = lotCentreOnUi(lot)) {
+        drawMissingFamilyPicture(lot);
+        hoodUi_.showCard(lot, (*ui)[0], (*ui)[1]);
+    }
+}
+
+std::optional<std::array<int, 2>> Game::lotCentreOnUi(std::uint32_t lot) const {
+    const auto where = std::find_if(hood_.stats.lotFootprints.begin(), hood_.stats.lotFootprints.end(),
+                                    [&](const ts2::scene::LotFootprint& f) { return f.id == lot; });
+    if (where == hood_.stats.lotFootprints.end()) {
+        return std::nullopt;
+    }
+    const auto at = app::screenPoint(orbit_.camera(), width_, height_, {(where->x0 + where->x1) / 2, (where->y0 + where->y1) / 2, where->z - 2});
+    return toUi(at[0], at[1]);
+}
+
+void Game::refreshNeighborhood() {
+    if (building_.valid() || hoodRefreshing_.valid() || !inNeighborhood_) {
+        return;
+    }
+    // Saved first, or deleted decorations would come back from the package.
+    saveDecorations();
+    hoodRefreshPackage_ = openPackage_;
+    hoodRefreshing_ = startNeighborhoodBuild(openPackage_);
+}
+
+void Game::showRefreshedNeighborhood(Built built) {
+    if (!inNeighborhood_ || hoodRefreshPackage_ != openPackage_) {
+        bulldozedLot_ = 0;
+        renderer_.setImpostersLeftOut({});
+        bulldozingPopup_.close(screen_);
+        return;
+    }
+    // Read before the bulldoze, so it is read again.
+    if (bulldozedLot_ != 0 && std::any_of(built.stats.lotFootprints.begin(), built.stats.lotFootprints.end(),
+                                          [&](const ts2::scene::LotFootprint& f) { return f.id == bulldozedLot_; })) {
+        refreshNeighborhood();
+        return;
+    }
+    // Decorations changed meanwhile, so it is saved and built again.
+    if (!decorating_.unsaved.empty()) {
+        saveDecorations();
+        refreshNeighborhood();
+        return;
+    }
+    if (bulldozedLot_ != 0) {
+        bulldozedLot_ = 0;
+        renderer_.setImpostersLeftOut({});
+        bulldozingPopup_.close(screen_);
+    }
+    hoodEffectPlayer_.reset();
+    freeImposterBaker();
+    const bool atNight = hood_.times.atNight;
+    forgetDecorating();
+    hood_.scene = std::move(built.scene);
+    hoodPictures_.reset();
+    hood_.stats = std::move(built.stats);
+    hood_.plumbobs = std::move(built.plumbobs);
+    hood_.times = std::move(built.times);
+    hood_.effects = std::move(built.effects);
+    hoodUi_.takeHouseholds(std::move(built.panel));
+    startTenantPortraits();
+    hoodSea_ = built.realisticSea;
+    hoodPonds_ = built.realisticPonds;
+    renderer_.upload(std::move(built.gpu));
+    renderer_.setImposterLight(hood_.times.now().imposters);
+    highlightedLot_ = 0;
+    renderer_.show(hoodShown());
+    if (hood_.times.atNight != atNight) {
+        toggleNight();
+    }
+    startHoodEffects();
+    startImposterBaker(hoodHighImposters());
+    ts2::diag::info("neighborhood: built again");
+    if (hoodWaterStale()) {
+        refreshNeighborhood();
+    }
+}
+
+void Game::applySeaWater() {
+    if (inLot_ && skirtSource_ && skirtSource_->poolStyleSea != realisticSea_) {
+        auto source = std::make_shared<SkirtSource>(*skirtSource_);
+        source->poolStyleSea = realisticSea_;
+        skirtSource_ = std::move(source);
+        showMargin(lotViewOptions_.skirtMargin.value_or(skirtSource_->defaultMargin));
+    }
+    if (inNeighborhood_ && hoodWaterStale()) {
+        refreshNeighborhood();
+    }
+}
+
+} // namespace app

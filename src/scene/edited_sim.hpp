@@ -3,10 +3,12 @@
 #include "scene/age_data.hpp"
 #include "scene/outfit_catalog.hpp"
 #include "scene/outfit_hair.hpp"
+#include "scene/sim_heads.hpp"
 
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,15 +33,36 @@ public:
     std::uint32_t age() const { return age_; }
     std::uint32_t gender() const { return gender_; }
     const std::string& skin() const { return skin_; }
+    // The Sim's own hair colour. An elder of one of the game's colours shows grey instead.
     const std::string& hairColour() const { return hairColour_; }
 
-    // `last` is a student's own, and empty in a family.
+    // Setters from here on tell whether anything changed.
+    const std::vector<std::string>& faceOverlays() const { return faceOverlays_; }
+    bool setFaceOverlays(std::vector<std::string> families);
+    // The hair tone its eyebrows and facial hair show: grey for an elder.
+    std::string faceHairTone() const;
+
+    // Its names as typed. `last` is a student's own, and empty in a family.
     const std::string& firstName() const { return firstName_; }
     const std::string& lastName() const { return lastName_; }
     void setNames(std::string first, std::string last) {
         firstName_ = std::move(first);
         lastName_ = std::move(last);
     }
+
+    // Slot n is the outfit category of bit n.
+    const HairSlots& hairSlots() const { return hairs_[gender_ == 1 ? 0 : 1]; }
+    bool setHairs(const std::string& tone, const HairSlots& slots, const OutfitCatalog& catalog);
+
+    // An elder keeps its own hair colour when the head's is grey.
+    bool useHead(const SimHead& head, const OutfitCatalog& catalog);
+    const std::string& headName() const { return faceShapeName_; }
+
+    // Parts are 4 top, 8 body, 16 bottom.
+    const std::vector<scenegraph::Link>& clothes(std::uint32_t category, std::uint32_t part) const;
+    // A body takes the place of the category's top and bottom, and a top or bottom of its body. A top
+    // or bottom with nothing for the other half also gets the catalog's first piece for it.
+    bool wearClothing(const scenegraph::Link& piece, std::uint32_t category, std::uint32_t part, const OutfitCatalog& catalog);
 
     MadeLook look(const OutfitCatalog& catalog) const;
 
@@ -54,14 +77,17 @@ private:
     std::string firstName_, lastName_;
     std::uint32_t age_ = 8, gender_ = 2;
     std::string skin_, hairColour_, eyes_;
-    std::string faceTemplate_;
-    std::vector<std::string> faceOverlays_;
+    std::string faceTemplate_;                // a face template's family, empty for the plain face
+    std::shared_ptr<const faceshape::FaceShape> faceShape_;  // wins over the face template
+    std::string faceShapeName_;
+    std::vector<std::string> faceOverlays_;   // families of its eyes, eyebrows, facial hair and so on
     std::vector<std::uint32_t> ages_;
-    std::map<std::pair<std::uint32_t, std::uint32_t>, Lists> wardrobes_;
-    std::array<HairSlots, 2> hairs_;  // female, then male
+    std::map<std::pair<std::uint32_t, std::uint32_t>, Lists> wardrobes_;  // hairs and clothes by age and gender
+    std::array<HairSlots, 2> hairs_;          // female, then male
 };
 
-// An elder shows grey hair unless the catalog offers its colour for elders.
+// The hair colour a Sim of one of the game's colours shows at an age: grey for an elder, its own
+// otherwise. A custom colour made for that age stays.
 std::string shownHairColour(const OutfitCatalog& catalog, const std::string& tone, std::uint32_t age, std::uint32_t gender);
 
 } // namespace ts2::scene

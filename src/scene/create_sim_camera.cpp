@@ -127,7 +127,8 @@ bool CreateSimCamera::go(const camera::Config& config, const std::array<float, 3
     const float heading = config.param("zoomheading", 0) * kRadians, elevation = -config.param("zoomelevation", 0) * kRadians;
     const float minZoom = config.param("minzoom", 0), maxZoom = config.param("maxzoom", 0);
     const float zoomSpeed = config.param("keyboardzoomspeed", kDefaultZoomSpeed);
-    if (!usable(heading) || !usable(elevation) || !usable(minZoom) || !usable(maxZoom) || !usable(zoomSpeed)) {
+    const float wheelSensitivity = config.param("mousewheelsensitivity", 1);
+    if (!usable(heading) || !usable(elevation) || !usable(minZoom) || !usable(maxZoom) || !usable(zoomSpeed) || !usable(wheelSensitivity)) {
         return false;
     }
     const bool cut = !to_ || speedFrom_ == 0 || speedTo == 0;
@@ -148,10 +149,22 @@ bool CreateSimCamera::go(const camera::Config& config, const std::array<float, 3
     minZoom_ = std::min(minZoom, maxZoom);
     maxZoom_ = maxZoom;
     zoomSpeed_ = zoomSpeed;
+    wheelSensitivity_ = wheelSensitivity;
+    zoomGoal_ = 0;
     speedTo_ = speedTo;
     speedFrom_ = speedFrom;
     blend_ = cut ? 1.0f : 0.0f;
     return true;
+}
+
+void CreateSimCamera::wheel(float notches) {
+    if (to_ && usable(notches)) {
+        // BUGFIX: the game moves the zoom by the sensitivity alone, 0.05 a notch, so crossing a body
+        // view's range takes over 40 notches. A notch here also covers at least an eighth of the range.
+        constexpr float kNotchesAcross = 8;
+        const float step = std::max(wheelSensitivity_, (maxZoom_ - minZoom_) / kNotchesAcross);
+        zoomGoal_ = std::clamp(zoomGoal_ + notches * step, minZoom_, maxZoom_);
+    }
 }
 
 void CreateSimCamera::step(float milliseconds) {
@@ -162,7 +175,14 @@ void CreateSimCamera::step(float milliseconds) {
         // BUGFIX: the game zooms by a step that grows as frames get shorter, so a fast screen zooms at
         // once. This is the speed its step gives at 60 frames a second.
         constexpr float kZoomPerMillisecond = 0.18f;
-        to_->zoom = std::clamp(to_->zoom + static_cast<float>(zooming_) * zoomSpeed_ * kZoomPerMillisecond * milliseconds, minZoom_, maxZoom_);
+        if (zooming_ != 0) {
+            to_->zoom = std::clamp(to_->zoom + static_cast<float>(zooming_) * zoomSpeed_ * kZoomPerMillisecond * milliseconds, minZoom_, maxZoom_);
+            zoomGoal_ = to_->zoom;
+        }
+        // BUGFIX: the game's wheel zoom moves slowly and in steps. The view glides to the wheel's
+        // goal instead, most of the way in a tenth of a second whatever the frame rate.
+        constexpr float kGlideMilliseconds = 40;
+        to_->zoom += (zoomGoal_ - to_->zoom) * (1 - std::exp(-milliseconds / kGlideMilliseconds));
         return;
     }
     constexpr float kPerMillisecond = 0.02f;

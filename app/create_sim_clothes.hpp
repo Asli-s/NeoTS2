@@ -1,0 +1,62 @@
+#pragma once
+
+#include "formats/scenegraph.hpp"
+#include "formats/tga.hpp"
+#include "game_scroll_bar.hpp"
+#include "ui/screen.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <tuple>
+#include <vector>
+
+namespace app {
+
+// Create a Sim's clothes page (UI script 0xCB980E84). The collections along the bottom are not done
+// yet.
+class CreateSimClothes {
+public:
+    // Categories are outfit category flags, and parts 4 top, 8 body and 16 bottom.
+    struct Source {
+        std::function<std::vector<ts2::scenegraph::Link>(std::uint32_t category, std::uint32_t part)> pieces;
+        std::function<std::vector<ts2::scenegraph::Link>(std::uint32_t category, std::uint32_t part)> worn;
+        std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link& piece)> pictureOf;
+        std::function<bool(const ts2::scenegraph::Link& piece)> downloaded;
+    };
+    struct Click {
+        enum class Kind { None, Wear, Category } kind = Kind::None;
+        ts2::scenegraph::Link piece;
+        std::uint32_t category = 0, part = 0;
+    };
+
+    void attach(ts2::ui::Screen& screen, int page);
+    void detach();
+    void setSim(ts2::ui::Screen& screen, Source source, bool listsChanged);
+    // Opens on tops, or full outfits when the category has no tops. The category is kept.
+    void open(ts2::ui::Screen& screen);
+    Click clicked(ts2::ui::Screen& screen, int window);
+    std::uint32_t category() const { return category_; }
+
+private:
+    bool offers(std::uint32_t category, std::uint32_t parts) const;
+    void showButtons(ts2::ui::Screen& screen);
+    void fill(ts2::ui::Screen& screen);
+    void showPage(ts2::ui::Screen& screen);
+
+    int page_ = -1;
+    std::uint32_t category_ = 1, part_ = 4;
+    bool partsOffered_ = false;
+    Source source_;
+    std::vector<ts2::scenegraph::Link> list_;
+    std::size_t first_ = 0, columns_ = 3, perPage_ = 9;
+    std::uint32_t itemScript_ = 0;
+    std::vector<int> items_;
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>, std::optional<ts2::tga::Pixels>> pictures_;
+    GameScrollBar bar_;
+};
+
+} // namespace app

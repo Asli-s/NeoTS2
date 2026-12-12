@@ -1,0 +1,95 @@
+#pragma once
+
+#include "formats/scenegraph.hpp"
+#include "formats/tga.hpp"
+#include "game_scroll_bar.hpp"
+#include "ui/screen.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace app {
+
+// Read as C reads a number, so "0x8c159283" too.
+std::uint32_t tableNumber(const std::vector<std::string>& lines, std::string_view name, std::uint32_t fallback);
+
+// A grid's columns and choices a page from a script's constants, so a mod's wider layout shows more.
+// Capped so a broken script can't load an unbounded page of items.
+std::pair<std::size_t, std::size_t> scriptGridSize(const std::vector<std::string>& constants, const char* columnsName,
+                                                   const char* perPageName, int columns, int perPage);
+
+// The face overlay rows ("overlays component" windows) of Create a Sim's makeup page and the
+// mirror's Change Appearance dialog.
+class OverlayRows {
+public:
+    struct Choice {
+        std::string family;
+        std::uint32_t product = 0xFFFF;
+        std::optional<ts2::scenegraph::Link> icon;
+        std::uint32_t subtype = 0, bin = 0;
+        bool mesh = false;
+        bool downloaded = false;
+    };
+    // `bins` filters only when it names any. pictureOf's nullopt keeps the item's own picture.
+    struct Source {
+        std::function<std::vector<Choice>(const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins,
+                                          const std::string& hairTone)>
+            overlaysOf;
+        std::function<std::optional<std::uint32_t>(const std::string& family)> binOf;
+        std::function<std::optional<ts2::tga::Pixels>(const Choice& choice, const std::string& hairTone)> pictureOf;
+    };
+    struct Kinds {
+        std::uint32_t component;
+        std::vector<std::uint32_t> subtypes, bins;
+    };
+
+    void attach(ts2::ui::Screen& screen, int root, std::span<const Kinds> rows);
+    void clear();
+    // `faceTone` colours eyebrows and facial hair. Every row lists anew.
+    void setSource(Source source, std::vector<std::string> worn, std::string faceTone);
+    void setFaceTone(std::string tone);
+    void setKinds(std::size_t row, std::vector<std::uint32_t> subtypes, std::vector<std::uint32_t> bins);
+    const std::vector<std::uint32_t>& bins(std::size_t row) const { return rows_[row].bins; }
+    void fill(ts2::ui::Screen& screen, std::size_t row);
+    // A released button. Nullopt when it isn't a row's, else whether a pick changed the worn list.
+    std::optional<bool> clicked(ts2::ui::Screen& screen, int window);
+    bool offers(const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins) const;
+
+    const std::vector<std::string>& worn() const { return worn_; }
+    const std::string& faceTone() const { return faceTone_; }
+
+private:
+    struct Row {
+        std::uint32_t component = 0;
+        std::vector<std::uint32_t> subtypes, bins;
+        bool none = true;
+        bool built = false;
+        std::vector<Choice> choices;  // the none button's has no family
+        std::size_t first = 0;
+        std::size_t columns = 4, perPage = 4;
+        std::uint32_t itemScript = 0;
+        std::vector<int> items;
+        GameScrollBar bar;
+    };
+    void show(ts2::ui::Screen& screen, Row& row);
+    void pick(ts2::ui::Screen& screen, Row& row, const Choice& choice);
+    Row* rowOf(const ts2::ui::Screen& screen, int window);
+
+    int root_ = -1;
+    std::vector<Row> rows_;
+    Source source_;
+    std::vector<std::string> worn_;
+    std::string faceTone_;
+    std::map<std::string, std::optional<ts2::tga::Pixels>> swatches_;
+    std::map<std::pair<std::string, std::string>, std::optional<ts2::tga::Pixels>> pictures_;
+};
+
+} // namespace app

@@ -298,10 +298,11 @@ bool Execution::findBestInteraction(const bhav::Instruction& in) {
         ~RestoreTemps() { temps = saved; }
     } restoreMain{sim.thread.temps, sim.thread.temps}, restoreThis{thread_.temps, thread_.temps};
     std::size_t checkSteps = 0;
+    constexpr std::int16_t kSeasonsPack = 0x80;
     const InteractionSearch search{
         world(), code_, sim, in.operands, temps, *autonomyTunings, rng_,
         [&](SimObject& object, const ttab::Interaction& line, ttab::Interaction& changed, InteractionIcon& icon,
-            std::vector<AutonomyOffer>& offers) {
+            std::vector<AutonomyOffer>& offers, bool joining) {
             if (checkSteps >= kMaxCheckSteps) {
                 diag::warnOnce("autonomy: check trees past the limit of 2000000 steps leave the remaining interactions unchecked");
                 return false;
@@ -309,7 +310,7 @@ bool Execution::findBestInteraction(const bhav::Instruction& in) {
             for (const auto field : kCheckDataFields) {
                 sim.data[field] = 0;
             }
-            const std::array<std::int16_t, 4> args{1, 0, 0, 0};
+            const std::array<std::int16_t, 4> args{1, static_cast<std::int16_t>(joining ? 1 : 0), 0, 0};
             std::vector<OfferedAction> offered;
             const RunResult r = runCheck(sim, object.group, line.test, object.id, args, line, changed, &icon, &offered);
             checkSteps += r.steps;
@@ -326,7 +327,8 @@ bool Execution::findBestInteraction(const bhav::Instruction& in) {
             return mayStartLine(line, sim, object, globals_[kParentalControlGlobal] != 0, true, false);
         },
         globals_[global::kFreeWill] != 0,
-        [&] { return accessibleRooms(sim); }};
+        [&] { return accessibleRooms(sim); },
+        (globals_[global::kGameEdition] & kSeasonsPack) != 0};
     const auto found = ts2::sim::findBestInteraction(search);
     if (!found) {
         return false;

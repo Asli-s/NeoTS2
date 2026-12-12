@@ -3,6 +3,8 @@
 #include "test_resources.hpp"
 #include "content/household_wardrobes.hpp"
 
+#include "formats/dbpf_writer.hpp"
+#include "sim/lot_place.hpp"
 #include "sim/animation.hpp"
 #include "sim/ground_click.hpp"
 #include "sim/idle_spot.hpp"
@@ -43,6 +45,10 @@
 #include "scene/sims.hpp"
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
+#include "formats/sims2pack.hpp"
+#include "sim/lot_pack_household.hpp"
+#include "formats/neighbor_remap.hpp"
+#include "formats/objd.hpp"
 #include "formats/str.hpp"
 #include "sim/vm_execution.hpp"
 #include "sim/route_portals.hpp"
@@ -50,7 +56,11 @@
 #include "sim/walking.hpp"
 #include "sim/path_passes.hpp"
 #include "sim/route_world.hpp"
+#include "sim/made_household.hpp"
+#include "sim/made_wardrobe.hpp"
 #include "sim/speed_clock.hpp"
+#include "sim/template_households.hpp"
+#include "sim/template_wardrobes.hpp"
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/lifetime_benefits.hpp"
@@ -58,6 +68,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <format>
+#include <set>
 #include <bit>
 #include <map>
 #include <random>
@@ -1809,6 +1822,211 @@ ts2::sim::MoveHood smallMoveHood() {
     return hood;
 }
 
+void aRenamedLotKeepsItsOtherTexts() {
+    ts2::sim::MoveHood hood = smallMoveHood();
+    hood.lots[1].own.name = "1 Old Street";
+    hood.lots[1].own.description = "A house.";
+    hood.lots[2] = hood.lots[1];
+    hood.lots[2].id = 2;
+    hood.lots[2].own.name = "2 Old Street";
+    CHECK(ts2::sim::lotNameTaken(hood, "2 OLD street") && !ts2::sim::lotNameTaken(hood, "2 Old Street", 2) && !ts2::sim::lotNameTaken(hood, "3 Old Street"));
+
+    constexpr std::uint32_t kGroup = 0xFFFFFFFF, kStrings = 0x53545223;
+    ts2::str::Record strings;
+    strings.entries = {{1, "1 Old Street", {}}, {1, "A house.", {}}, {3, "1 vieille rue", {}}, {3, "Une maison.", "note"}};
+    ts2::dbpf::PackageImage package;
+    package.resources.push_back(ts2::dbpf::storeResource({kStrings, kGroup, 0x8001, 0}, ts2::str::writeRecord(strings)));
+    package.dataOrder.push_back(0);
+    const auto texts = [&](std::uint32_t id) {
+        std::vector<std::string> out;
+        for (const auto& r : package.resources) {
+            if (r.key == ts2::dbpf::ResourceKey{kStrings, kGroup, 0x8000 + id, 0}) {
+                const auto read = ts2::str::readRecord(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes);
+                for (const auto& e : read ? read->entries : std::vector<ts2::str::Entry>{}) {
+                    out.push_back(std::to_string(e.language) + e.value + e.description);
+                }
+            }
+        }
+        return out;
+    };
+    // Italian (5) is new to the table. French keeps its own name.
+    CHECK(ts2::sim::renameLot(hood, package, 1, "3 New Street", 5));
+    CHECK(hood.lots[1].own.name == "3 New Street" && package.resources.size() == 2);
+    CHECK((texts(1) == std::vector<std::string>{"13 New Street", "1A house.", "31 vieille rue", "3Une maison.note", "53 New Street", "5A house."}));
+    // A lot without a table gets one.
+    CHECK(ts2::sim::renameLot(hood, package, 2, "4 New Street", 1) && (texts(2) == std::vector<std::string>{"14 New Street", "1A house."}));
+    CHECK(!ts2::sim::renameLot(hood, package, 9, "Nowhere", 1));
+}
+
+void aLotIsPackedAsTheGameDoes() {
+    namespace pack = ts2::sims2pack;
+    const std::string digits = "123456789";
+    const std::vector<std::uint8_t> bytes(digits.begin(), digits.end());
+    pack::Checksum sum;
+    sum.add(bytes);
+    CHECK(sum.text() == "9dbd746fffffff97db332facbebd451a");
+
+    // The checksum takes the resources in the order of their keys, whatever the file's order is.
+    const std::vector<std::uint8_t> first(bytes.begin(), bytes.begin() + 4), second(bytes.begin() + 4, bytes.end());
+    ts2::dbpf::PackageImage package;
+    package.resources.push_back(ts2::dbpf::storeResource({2, 1, 0, 0}, second));
+    package.resources.push_back(ts2::dbpf::storeResource({1, 9, 0, 0}, first));
+    package.dataOrder = {0, 1};
+    CHECK(pack::identify(package).checksum == sum.text() && pack::identify(package).version == "0");
+
+    // A package info of its own gives the checksum and version instead.
+    const std::string own = "0123456789abcdef0123456789abcdef";
+    std::vector<std::uint8_t> info{2, 0, 0, 0};
+    const std::array<std::string, 4> texts{"CRC", own, "Version", "3"};
+    for (const std::string& text : texts) {
+        info.insert(info.end(), {static_cast<std::uint8_t>(text.size()), 0, 0, 0});
+        info.insert(info.end(), text.begin(), text.end());
+    }
+    package.resources.push_back(ts2::dbpf::storeResource({0xCDB467B8, 3, 1, 0}, info));
+    package.dataOrder.push_back(2);
+    CHECK(pack::identify(package).checksum == own && pack::identify(package).version == "3");
+    // A cut one is as none.
+    info.pop_back();
+    package.resources.back() = ts2::dbpf::storeResource({0xCDB467B8, 3, 1, 0}, info);
+    CHECK(pack::identify(package).checksum != own && pack::identify(package).version == "0");
+
+    // The packages follow the list, at the places it names.
+    std::vector<pack::PackedFile> files(2);
+    files[0] = {"lot & all.sims", "Lot", {own, "0"}, first, {}, first.size()};
+    files[1] = {"chair.package", "Object", {own, "3"}, second, {}, second.size()};
+    const auto header = pack::header(files);
+    const std::string text(header.begin(), header.end());
+    const std::size_t start = header[18] | header[19] << 8 | header[20] << 16;
+    CHECK(text.starts_with("Sims2 Packager 1.0") && start == header.size());
+    CHECK(text.find("<Name>lot &amp; all.sims</Name>") != std::string::npos && text.find("<Offset>4</Offset>") != std::string::npos);
+    const auto target = std::filesystem::temp_directory_path() / "neots2-test.Sims2Pack";
+    std::filesystem::remove(target);
+    pack::write(target, files);
+    CHECK(std::filesystem::file_size(target) == header.size() + bytes.size());
+    std::filesystem::remove(target);
+    // A package that can't be read leaves no file behind.
+    files[1].bytes.clear();
+    files[1].source = target.parent_path() / "neots2-no-such-file.package";
+    bool threw = false;
+    try {
+        pack::write(target, files);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK(threw && !std::filesystem::exists(target));
+}
+
+// A lived-in lot's household is packed with the Sims its records need.
+void aHouseholdIsPackedWithItsRelatives() {
+    using ts2::dbpf::storeResource;
+    ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(ts2::sim::emptyLotPackage());
+    const auto put = [&](std::uint32_t type, std::uint32_t instance, const std::vector<std::uint8_t>& body, std::uint32_t high = 0) {
+        hood.resources.push_back(storeResource({type, 0xFFFFFFFF, instance, high}, body));
+        hood.dataOrder.push_back(hood.resources.size() - 1);
+    };
+    // Sim 1 lives on lot 10. Its wife 2 and her brother 3 are family, 4 is the subject of one of 1's
+    // memories, 5 is 4's daughter, and 6 is a stranger. Each Sim's GUID is 0x100 times its id.
+    const std::map<std::int16_t, std::vector<std::uint32_t>> relationships{{1, {2, 6}}, {2, {1}}, {5, {4}}, {6, {1}}};
+    for (std::int16_t id = 1; id <= 6; ++id) {
+        ts2::sdsc::Record record;
+        record.neighborId = id;
+        record.guid = 0x100u * static_cast<std::uint32_t>(id);
+        if (relationships.contains(id)) {
+            record.relationships = relationships.at(id);
+        }
+        put(ts2::sdsc::kType, static_cast<std::uint32_t>(id), ts2::sdsc::writeRecord(record));
+        put(ts2::types::kSimDna, static_cast<std::uint32_t>(id), {1, 2, 3, 4});
+    }
+    for (const auto& [from, list] : relationships) {
+        for (const std::uint32_t to : list) {
+            put(ts2::srel::kType, static_cast<std::uint32_t>(from) << 16 | to, ts2::srel::writeRecord({{from * 10}}));
+        }
+    }
+    put(ts2::srel::kType, 2u << 16 | 2u, ts2::srel::writeRecord({{7}}));  // not in Sim 2's list
+    ts2::famt::FamilyTies ties;
+    ties.sims = {{1, 0, {{2, 2}}}, {2, 0, {{2, 1}, {3, 3}}}, {3, 0, {{3, 2}}}, {4, 0, {{4, 5}}}, {5, 0, {{1, 4}}}};
+    put(ts2::famt::kType, 0, ts2::famt::write(ties));
+    ts2::ngbh::Record record;
+    ts2::xobj::Token memory;
+    memory.guid = 0x12345678;
+    memory.flags = 2;
+    memory.properties.assign(12, 0);
+    memory.properties[5] = 0x400;  // Sim 4's GUID, low half
+    record.neighbors = {{1, {ts2::ngbh::kInventoryVersion, {}, {memory}}}};
+    record.families = {{3, {ts2::ngbh::kInventoryVersion, {}, {}}}};
+    put(ts2::ngbh::kType, 1, ts2::ngbh::writeRecord(record));
+    ts2::fami::Family family;
+    family.magic = 0x46414D49;
+    family.lot = family.currentLot = 10;
+    family.funds = 2000;
+    family.value6 = 4;
+    family.members = {0x100};
+    family.id7 = 99;
+    family.value4 = 1;
+    put(ts2::fami::kType, 3, ts2::fami::write(family));
+    // A second family with the same home lot comes after it in the game's list, by its smaller value 4.
+    ts2::fami::Family second = family;
+    second.value4 = 0;
+    second.funds = 5;
+    put(ts2::fami::kType, 5, ts2::fami::write(second));
+
+    // Character files, found by their object definitions' GUIDs.
+    const auto folder = std::filesystem::temp_directory_path() / "neots2-household-pack";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::vector<std::filesystem::path> files;
+    for (std::uint32_t id = 1; id <= 6; ++id) {
+        std::vector<std::uint8_t> definition(64 + 2 * 0x10, 0);
+        definition[64 + 2 * ts2::objd::field::kGuid1] = 0;
+        definition[64 + 2 * ts2::objd::field::kGuid1 + 1] = static_cast<std::uint8_t>(id);
+        files.push_back(folder / std::format("H001_User{:05}.package", id));
+        testres::writeFile(files.back(), testres::package({{{ts2::types::kObjectDefinition, 0xFFFFFFFF, 0x80, 0}, definition},
+                                         {{ts2::types::kImage, 0xFFFFFFFF, 8, 0}, {9}},
+                                         {{0xAC598EAC, 0xFFFFFFFF, 1, 0}, {1}}}));
+    }
+    const std::atomic<bool> stop{false};
+    const auto packed = ts2::sim::packHousehold(hood, 10, 1, files, {}, stop);
+    std::filesystem::remove_all(folder);
+
+    // The household first, then the others by neighbor id. Sim 5 is only a tie of a memory's subject.
+    std::vector<std::uint32_t> guids;
+    for (const auto& sim : packed.sims) {
+        guids.push_back(sim.guid);
+    }
+    CHECK((guids == std::vector<std::uint32_t>{0x100, 0x200, 0x300, 0x400}));
+    CHECK(packed.sims.size() == 4 && packed.sims[0].character.resources.size() == 3 && packed.sims[1].character.resources.size() == 2);
+    std::set<std::uint32_t> relationshipKeys;
+    const ts2::dbpf::StoredResource* tables = nullptr;
+    const ts2::dbpf::StoredResource* familyRecord = nullptr;
+    for (const auto& r : packed.family.resources) {
+        if (r.key.type == ts2::srel::kType) {
+            relationshipKeys.insert(r.key.instance);
+        } else if (r.key.type == ts2::neighbor_remap::kExportType) {
+            tables = &r;
+        } else if (r.key.type == ts2::fami::kType) {
+            familyRecord = &r;
+        }
+    }
+    // Every relationship a packed Sim's own list names, whoever it is with.
+    CHECK((relationshipKeys == std::set<std::uint32_t>{1u << 16 | 2u, 1u << 16 | 6u, 2u << 16 | 1u}));
+    const auto exported = tables ? ts2::neighbor_remap::readExport(tables->compressed ? ts2::qfs::decompress(tables->bytes) : tables->bytes) : std::nullopt;
+    CHECK(exported && exported->sims == std::vector<std::uint32_t>{1} && (exported->others == std::vector<std::uint32_t>{2, 3, 4}) &&
+          exported->simGuids.size() == 4);
+    if (familyRecord != nullptr) {
+        const auto written = ts2::fami::parse(familyRecord->compressed ? ts2::qfs::decompress(familyRecord->bytes) : familyRecord->bytes);
+        CHECK(familyRecord->key.instance == 3 && written.lot == 10 && written.funds == 2000 && written.value6 == 0 && written.id7 == 0);
+    } else {
+        CHECK(false);
+    }
+    bool threw = false;
+    try {
+        (void)ts2::sim::packHousehold(hood, 11, 1, files, {}, stop);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 void movedLotsFollowTheGameRules() {
     using ts2::sim::movedetail::Sample;
     // Lot elevations round to multiples of 3/16.
@@ -2427,6 +2645,23 @@ void madeLookRecordsListEachPartOnce() {
     const auto glassesList = ts2::reflist::parse(glassesBody(4));
     CHECK(withGlasses.resources[4].key.instance == 2 && glassesList.size() == 2 &&
           glassesList[0].instance == ts2::sim::newFaceModelKey(4, 1).instance && glassesList[1].type == 0);
+
+    // An adult made in Create a Sim with glasses keeps its elder face too, after its own face and
+    // glasses: face, glasses, elder face, elder glasses.
+    look.ageFlag = 8;
+    look.ageNumber = 3;
+    look.laterAges = {{0x10, 4, {0x1327}}};
+    ts2::dbpf::PackageImage twoAges;
+    ts2::sim::addMadeLookRecords(twoAges, look);
+    CHECK(twoAges.resources.size() == 9 && twoAges.resources[5].key.instance == 3 && twoAges.resources[7].key.instance == 4);
+    const auto& elder = twoAges.resources[5];
+    const auto elderFace = ts2::propset::parse(elder.compressed ? ts2::qfs::decompress(elder.bytes) : elder.bytes);
+    CHECK(ts2::propset::number(elderFace, "age") == 0x10 && ts2::propset::number(elderFace, "category") == 0 &&
+          elderFace.at("hairtone") == "00000005-0000-0000-0000-000000000000");
+    const auto& elderList = twoAges.resources[8];
+    CHECK(ts2::reflist::parse(elderList.compressed ? ts2::qfs::decompress(elderList.bytes) : elderList.bytes)[0].instance ==
+          ts2::sim::newFaceModelKey(4, 1).instance);
+    CHECK(ts2::sim::agesFrom(0x02) == std::vector<std::uint32_t>({0x02, 0x04, 0x40, 0x08, 0x10}) && ts2::sim::agesFrom(0x20).empty());
 }
 
 // Glasses fitted to a face: a vertex on the mask at a base face vertex takes that vertex's place on
@@ -4146,6 +4381,115 @@ void staircasePieceSceneHeightIsItsStep() {
     CHECK(std::bit_cast<float>(ts2::sim::simScenePlace(piece, floor)[2]) == 3.9375f);
 }
 
+// A code source with the two money tunings and the amounts each Sim adds.
+class MoneyTunings : public MemoryCodeSource {
+public:
+    explicit MoneyTunings(bool tuned) : tuned_(tuned) {
+        constexpr std::uint32_t kInheritanceController = 0x8C9BEF69, kGroup = 0x7F859641;
+        addObjectType(kGroup, typed(kInheritanceController));
+        addConstants(kGroup, 0x1009, {5000, 3000, 2000, 1000, 500});
+        tunings_.values = {{"money for new family", 20000}, {"money per sim for college households", 500}};
+    }
+    const ts2::fcns::Tunings* familyTunings() override { return tuned_ ? &tunings_ : nullptr; }
+
+private:
+    bool tuned_;
+    ts2::fcns::Tunings tunings_;
+};
+
+void newHouseholdsStartWithTheGamesMoney() {
+    using Sim = ts2::sim::HouseholdSim;
+    constexpr std::int16_t kToddler = 2, kChild = 3, kTeen = 16, kAdult = 19, kElder = 51, kDog = 1;
+    MoneyTunings code(true);
+    const auto funds = [&](std::vector<Sim> sims, bool college = false) { return ts2::sim::startingFunds(code, sims, college); };
+    CHECK(funds({{kAdult, 0}}) == 20000);
+    CHECK(funds({{kAdult, 0}, {kAdult, 0}, {kChild, 0}}) == 27000);
+    CHECK(funds({{kElder, 0}, {kTeen, 0}, {kToddler, 0}, {kAdult, kDog}}) == 24500);
+    CHECK(funds({{kAdult, 0}, {kAdult, 0}, {kAdult, 0}}, true) == 1500);
+    MoneyTunings untuned(false);
+    const Sim alone[] = {{kAdult, 0}};
+    CHECK(ts2::sim::startingFunds(untuned, alone, false) == 20000 && ts2::sim::startingFunds(untuned, alone, true) == 2000);
+}
+
+// Create Family's checks and the message each household gets, as the game picks it.
+void householdsAreCheckedBeforeTheyAreMade() {
+    using ts2::sim::madeFamilyProblem;
+    using Problem = ts2::sim::MadeFamilyProblem;
+    using Sims = std::vector<ts2::sim::FamilySim>;
+    constexpr std::uint32_t kChild = 0x02, kTeen = 0x04, kAdult = 0x08, kElder = 0x10, kYoungAdult = 0x40;
+    CHECK(madeFamilyProblem(Sims{{kAdult}}, "Lee") == Problem::None);
+    CHECK(madeFamilyProblem(Sims{}, "") == Problem::NoSims);
+    CHECK(madeFamilyProblem(Sims{{kElder}}, "") == Problem::NoName);
+    CHECK(madeFamilyProblem(Sims{{kYoungAdult}}, "Lee?") == Problem::NameLetters);
+    CHECK(madeFamilyProblem(Sims{{kAdult}, {kTeen}}, "Lee") == Problem::NoParent);
+    CHECK(madeFamilyProblem(Sims{{kAdult}, {kChild, true}}, "Lee") == Problem::None);
+    CHECK(madeFamilyProblem(Sims{{kElder}, {kTeen, true}}, "Lee") == Problem::None);
+    CHECK(madeFamilyProblem(Sims{{kElder}, {kTeen, true}}, "") == Problem::NoAdult);
+    CHECK(madeFamilyProblem(Sims{{kTeen}}, "Lee") == Problem::NoAdult);
+}
+
+// A new household takes the id of one without members, and the next running number.
+void newHouseholdsTakeTheFirstFreeId() {
+    const auto record = [](std::uint32_t id, std::int32_t number, std::vector<std::uint32_t> members) {
+        ts2::fami::Family family;
+        family.value4 = number;
+        family.members = std::move(members);
+        return ts2::dbpf::storeResource({ts2::fami::kType, 0xFFFFFFFF, id, 0}, ts2::fami::write(family));
+    };
+    ts2::dbpf::PackageImage hood;
+    hood.resources = {record(1, 4, {0x0A000101}), record(2, 9, {}), record(0x7FFF, 7, {0x0A000102})};
+    hood.dataOrder = {0, 1, 2};
+    const auto freeId = [&] { return ts2::sim::freeHouseholdId(hood, ts2::sim::unloadedHouseholds(hood)); };
+    CHECK(freeId() == 2);
+    ts2::sim::addHousehold(hood, 2, {"Neo", {0x0A000103, 0x0A000104}, 27000, 0x38283980});
+    CHECK(hood.resources.size() == 4 && hood.dataOrder.size() == 4 && freeId() == 3);
+    const auto& stored = hood.resources[1];
+    const auto made = ts2::fami::parse(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
+    CHECK(made.lot == 0 && made.currentLot == 0 && made.value4 == 10 && made.value8 == 1 && made.id7 == 0x38283980);
+    CHECK(made.funds == 27000 && made.funds2 == 27000 && made.members == std::vector<std::uint32_t>({0x0A000103, 0x0A000104}));
+    bool refused = false;
+    try {
+        ts2::sim::addHousehold(hood, 32000, {});
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
+// A household's wardrobe takes its Sims' clothes once each, without hair and bare skin.
+void newHouseholdsBringTheirClothes() {
+    using ts2::scenegraph::Link;
+    constexpr std::uint32_t kOutfit = 0xEBCF3E27, kGroup = 0x2C17B74A;
+    const auto outfit = [](std::uint32_t instance) { return Link{kOutfit, kGroup, instance, 0}; };
+    const auto key = [](std::uint32_t category, std::uint32_t part) { return category << 16 | part; };
+    ts2::scene::AgeData one, other;
+    one.lists = {{key(0x1, 0x1), {outfit(1)}},  {key(0x1, 0x4), {outfit(9)}},    {key(0x1, 0x10), {outfit(3)}},
+                 {key(0x80, 0x8), {outfit(4)}}, {key(0x1000, 0x8), {outfit(5)}}, {key(0x400, 0x8), {outfit(6)}}};
+    other.lists = {{key(0x1, 0x8), {outfit(5)}}, {key(0x40, 0x8), {outfit(2)}}};
+    const ts2::scene::AgeData* const sims[] = {&one, &other};
+    const auto brought = ts2::sim::broughtOutfits(sims);
+    CHECK(brought == std::vector<Link>({outfit(2), outfit(3), outfit(5), outfit(9)}));
+
+    // 18 outfits of one product: sort numbers count from the 17th on, and a number in use is skipped.
+    std::vector<Link> many;
+    for (std::uint32_t i = 0; i < 18; ++i) {
+        many.push_back(outfit(i));
+    }
+    ts2::dbpf::PackageImage hood;
+    ts2::sim::addWardrobe(hood, 7, std::vector<Link>{outfit(1)}, 101, [](const Link&) { return 1u; });
+    ts2::sim::addWardrobe(hood, 8, many, 100, [](const Link&) { return 1u; });
+    std::map<std::uint32_t, std::uint32_t> sorts;
+    for (const auto& r : hood.resources) {
+        if (r.key.type == ts2::sim::kWardrobeEntryType) {
+            sorts[r.key.instance] = ts2::propset::number(ts2::propset::parse(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes), "sortindex");
+        }
+    }
+    CHECK(sorts.size() == 19 && sorts.begin()->first == 100 && sorts.rbegin()->first == 118);
+    CHECK(sorts[116] == 0 && sorts[117] == 1 && sorts[118] == 2);
+    ts2::sim::addWardrobe(hood, 8, {}, 100, [](const Link&) { return 1u; });
+    CHECK(hood.resources.size() == 6);
+}
+
 } // namespace
 
 std::vector<Test> simulationTests() {
@@ -4244,8 +4588,15 @@ std::vector<Test> simulationTests() {
         {"family pictures arrange households as the game", familyPictureArrangesHouseholdsAsTheGame},
         {"game-wide inventory keeps the Game Tips flags", gameWideInventoryKeepsTheGameTipsFlags},
         {"moved lots follow the game's rules", movedLotsFollowTheGameRules},
+        {"a renamed lot keeps its other texts", aRenamedLotKeepsItsOtherTexts},
+        {"a lot is packed as the game does", aLotIsPackedAsTheGameDoes},
+        {"a household is packed with its relatives", aHouseholdIsPackedWithItsRelatives},
         {"decorations place by the game's rules", decorationsPlaceByTheGameRules},
         {"lifetime benefit costs follow the game", lifetimeBenefitCostsFollowTheGame},
         {"household wardrobes read as the game", householdWardrobesReadAsTheGame},
+        {"new households start with the game's money", newHouseholdsStartWithTheGamesMoney},
+        {"households are checked before they are made", householdsAreCheckedBeforeTheyAreMade},
+        {"new households take the first free id", newHouseholdsTakeTheFirstFreeId},
+        {"new households bring their clothes", newHouseholdsBringTheirClothes},
     };
 }

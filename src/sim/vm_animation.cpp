@@ -1091,6 +1091,7 @@ bool Execution::lookAt(const bhav::Instruction& in, Frame& f) {
     r.forever = duration == -1;
     r.remainingMs = r.forever ? 0.0f : static_cast<float>(duration);
     r.noEarlyExit = (o.flags & 0x02) != 0;
+    r.spine = (o.flags & 0x04) != 0;
     r.hurryRate = (o.flags2 & 0x04) ? 0.0f : 1.0f;
     sim.look.begin(r);
     sim.lookTargets.push_back({r.id, target, o.pointKind, o.slot, (o.flags & 0x20) == 0, o.eventTree, f.codeOwner, f.stackObjectId});

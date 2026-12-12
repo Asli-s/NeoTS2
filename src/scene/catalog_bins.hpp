@@ -39,11 +39,26 @@ struct CatalogBinEntry {
     std::optional<scenegraph::Link> icon;
 };
 
+struct SimTemplate {
+    scenegraph::Link ageData;
+    std::uint32_t age = 0, gender = 0, species = 0;
+    std::string skinTone;
+    std::filesystem::path package;
+    bool downloaded = false;
+};
+
 // The bins as read, each package's binary indexes in that package's own order.
 struct CatalogBins {
     std::vector<CatalogCollection> collections;
     std::vector<std::vector<CatalogBinEntry>> packages;
+    std::vector<SimTemplate> templates;
+    // The name lists (string tables) by name, with their US English texts. A name in several
+    // packages keeps the first read.
+    std::map<std::string, std::vector<std::string>, std::less<>> nameLists;
 };
+
+// "gamesim". NPC templates are "gamenpcsim".
+inline constexpr std::uint32_t kGameSimKind = 0x1;
 
 std::uint32_t collectionKind(std::string_view type);
 

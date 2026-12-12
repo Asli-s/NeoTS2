@@ -61,6 +61,7 @@
 #include "imposter_baker.hpp"
 #include "decoration_tool.hpp"
 #include "move_lot_tool.hpp"
+#include "package_lot_dialog.hpp"
 #include "place_lot_dialog.hpp"
 #include "render/frame_plan.hpp"
 #include "scene/imposters.hpp"
@@ -92,6 +93,7 @@
 #include "platform/platform.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -101,8 +103,19 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
+#include <tuple>
 #include <vector>
+
+namespace ts2::dbpf {
+struct PackageImage;
+}
+namespace ts2::sim {
+struct LotCameraView;
+struct LotSaveCounts;
+struct NewCharacterFiles;
+}
 
 namespace app {
 
@@ -320,20 +333,27 @@ private:
     // A clothing piece's picture for the outfit planner, drawn as the game draws it on its Create-A-Sim
     // mannequin of the age and gender, over a clear background. Nullopt when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawClothingPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& piece);
+    // Read from the game's picture cache, else drawn and added to it.
+    std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link& piece)> clothingPictures(std::uint32_t age, std::uint32_t gender);
     // The outfit planner's Sim view: the Sim wearing the outfit `planned`, turned `turn` radians.
     std::optional<ts2::tga::Pixels> drawPlanOutfitView(const LotLife::AppearanceHairs& sim,
                                                        const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& planned,
                                                        unsigned width, unsigned height, float turn);
-    // A Sim kept hidden in the lot for a dialog's view. Its hair swings while the lot is paused.
+    // A Sim built for a dialog's Sim view, kept hidden in the lot while the view shows it. Its hair
+    // swings on a clock of its own, as the lot is paused.
     struct ViewSim {
         ts2::scene::Actor actor;
         ts2::scene::ViewHair hair;
-        double frame = 0;  // seconds
+        double frame = 0;  // the seconds the next picture moves the hair on
     };
     ViewSim keepViewSim(ts2::scene::Actor actor);
     void dropViewSim(const ViewSim& sim);
-    // True while the hair still swings.
+    // Notes how long the last frame took and tells whether the Sim's hair still swings.
     bool tickViewSim(ViewSim& sim);
+    // Draws the selected Sim's head in the open pie menu.
+    void updatePieHead();
+    void dropPieHead();
+    // Take the Sims kept for the appearance editor's and the outfit planner's view out of the lot.
     void dropAppearanceSim();
     void dropPlanOutfitSim();
     // A hair's picture for the appearance editor, drawn as the game draws it on its stock Sim of the
@@ -343,6 +363,9 @@ private:
     // close-up for `brows`, else the whole face.
     std::optional<ts2::tga::Pixels> drawOverlayPicture(std::uint32_t age, std::uint32_t gender, const std::string& family, bool brows,
                                                        const std::string& hairTone);
+    std::optional<ts2::tga::Pixels> drawHeadPicture(std::uint32_t age, const ts2::scene::MadeLook& look);
+    // Overlay pictures are read from the game's picture cache, else drawn and added to it.
+    app::OverlayRows::Source overlaySource(std::shared_ptr<const LotLife::AppearanceHairs> sim);
     // Draws a picture Sim (put in the lot by LotLife) with `view` and takes it out of the lot again.
     // `pose` is the picture's pose, the age's usual one when empty.
     std::optional<ts2::tga::Pixels> drawCasPicture(std::uint32_t age, const ts2::scene::Actor& actor, const ts2::scene::PictureView& view,
@@ -425,6 +448,8 @@ private:
     // neighborhood on another thread.
     void placeCarriedLot();
     void finishLotPlacing();
+    // Writes the neighborhood's package as the tools last changed it, on another thread.
+    void writeChangedHood();
     // Shows a placed lot in the neighborhood's scene without building it again (see the function).
     // False when the scene can't take the change in place.
     bool showPlacedLot(std::int32_t lot, app::MoveLotTool::Placed& placed);
@@ -454,6 +479,14 @@ private:
     // it out again.
     void showNewLotImposter(bool show);
     void answerPlaceLotDialog(app::PlaceLotDialog::Answer answer);
+    // The lot card's Rename Lot: asks for the open card's lot's new name, then saves it and shows it on the card.
+    void startRenamingLot();
+    void answerRenameLot(app::PlaceLotDialog::Answer answer);
+    // The lot card's Package Lot: asks, then packs the open card's lot and its custom content into a
+    // Sims2Pack file in the save folder's PackagedLots, on another thread.
+    void startPackagingLot();
+    void answerPackageLot(app::PackageLotDialog::Answer answer);
+    void finishPackagingLot();
     // Places the dropped new lot under `name` and saves it on another thread, ending the tool.
     void savePlacedLot(const std::string& name, std::uint8_t type);
     // Checks the save of a placed new lot and shows the neighborhood with it.
@@ -536,27 +569,63 @@ private:
     std::optional<ts2::render::Camera> createSimView() const;
     void createSimEvent(const ts2::platform::Event& e);
     void createSimClicked(int window);
-    void answerCreateSimCancel(bool yes);
+    void answerCreateSimAsk(bool yes);
     void askCreateSimCancel(bool sim);
     void startCreateSimSim();
     void finishCreateSimSim();
     void updateCreateSimSim();
     void editCreateSimSim(const app::CreateSimWindow::Click& click);
     void showCreateSimSim();
+    void showCreateSimFace();
+    void editCreateSimFace();
+    void showCreateSimClothes();
+    void showCreateSimHair();
+    void editCreateSimHair();
+    void showCreateSimHeadBin();
+    void editCreateSimHead(std::size_t head);
+    void editCreateSimClothes(const app::CreateSimClothes::Click& click);
     void redrawCreateSimSim(std::uint32_t changed);
     void cancelCreateSimSim();
+    void acceptCreateSimSim();
+    void stopEditingCreateSim();
+    void showCreateSimMembers();
+    void editCreateSimMember(std::size_t index);
+    void revertCreateSimMember();
+    void askDeleteCreateSimMember(std::size_t index);
+    void deleteCreateSimMember();
+    void drawCreateSimPortrait();
     void keepCreateSimNames();
     void showCreateSimPerson();
     void editCreateSimPerson(const app::CreateSimWindow::Click& click);
     void pickCreateSimTurnOn(int number);
     void followCreateSimSliders();
     bool checkCreateSimSim();
+    bool checkCreateSimFamily();
+    void pickCreateSimFamily();
+    void startCreateSimSave();
+    void finishCreateSimSave();
+    std::string saveCreateSimFamily();
     void closeCreateSimMessage();
     void closeCreateSim();
     // Writes the lot being played back to its package, as a save does. The message says why it
     // could not be written, and is empty when it was. Without `writeLot` only the neighborhood and
     // character files are written, as the game does when its family leaves a lot it may not save.
     std::string saveLot(bool writeLot = true);
+    struct CharacterEdits;
+    struct SavedArchives;
+    std::optional<ts2::sim::LotCameraView> cameraToSave() const;
+    int putBuildWork(ts2::dbpf::PackageImage& package) const;
+    void putPacksRecord(ts2::dbpf::PackageImage& package);
+    std::vector<std::uint8_t> withHoodInventories(std::vector<std::uint8_t> hoodImage, const ts2::sim::LotSaveCounts& counts,
+                                                  SavedArchives& archives) const;
+    static std::optional<std::vector<std::uint8_t>> withBio(std::span<const std::uint8_t> file, const std::string& text, CharacterEdits& edits);
+    // False when a character file can't be read, which stops the save.
+    bool addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::string>& bios);
+    void addBios(CharacterEdits& edits, const std::map<std::int16_t, std::string>& bios);
+    void addSurnames(CharacterEdits& edits, const ts2::sim::NewCharacterFiles& made);
+    void addInventories(CharacterEdits& edits, const ts2::sim::LotSaveCounts& counts, SavedArchives& archives);
+    void dropSavedArchives(const SavedArchives& archives);
+    void readCharactersAgain(const std::vector<std::filesystem::path>& files);
     // The effects each object plays now, for a save (see TypeOwners::runningEffects).
     std::function<std::vector<ts2::xobj::Effect>(std::int16_t)> runningEffectsOf();
     // Saves the lot with the game's "Saving Lot" box shown, then tells `after` why the save failed
@@ -569,6 +638,13 @@ private:
     // A Sim's skeleton joints as last posed, each relative to its parent joint (see TypeOwners::drawnJoints).
     std::optional<std::vector<ts2::cobject::PosedJoint>> drawnSimJoints(std::int16_t sim) const;
     void showLot(LotBuilt& built);
+    void takeLotScene(LotBuilt& built);
+    void forgetBuildWork();
+    void connectBuyHand();
+    void takeLotLight(LotBuilt& built);
+    void takeSurroundings(const LotBuilt& built);
+    void takeLotView(LotBuilt& built);
+    void openLotPanels();
     void leaveLot();
     // Leaves the lot for the neighborhood, then for `hood` when it is another one.
     void leaveLotFor(std::optional<std::size_t> hood);
@@ -619,9 +695,42 @@ private:
     }
     void showPieCursor();
     void lotMouse(const ts2::platform::Event& e, float x, float y);
+    // The parts of lotMouse. Each returns whether it took the event.
+    bool lotDialogMouse(const ts2::platform::Event& e, int ix, int iy);
+    bool pieMenuMouse(const ts2::platform::Event& e, float x, float y);
+    bool heldTurnMouse(const ts2::platform::Event& e, float x, float y);
+    bool buildToolMouse(const ts2::platform::Event& e, float x, float y);
+    // One Build tool: keeps its `mouse` while over the lot or `held`, and gives `button` its presses and releases.
+    bool toolMouse(const ts2::platform::Event& e, float x, float y, std::optional<std::array<float, 2>>& mouse, bool held,
+                   void (Game::*button)(bool down));
+    bool designToolMouse(const ts2::platform::Event& e, float x, float y);
+    bool pickToolMouse(const ts2::platform::Event& e, float x, float y);
+    void handClick(float x, float y);
+    // The mouse in a dialog with a Sim to turn. Gives OK or Cancel once clicked.
+    template <typename Dialog>
+    std::optional<bool> simViewMouse(Dialog& dialog, const ts2::platform::Event& e, int ix, int iy);
+    // Gives the panels the mouse, and the window clicked if any.
+    std::optional<int> clickAt(int x, int y);
     void cameraDrag(const ts2::platform::Event& e, float x, float y);
     void endCameraDrag();
     void updateLot(std::uint64_t now);
+    // The parts of updateLot, in order. `shown` is the lot's instances shown this frame.
+    void moveLotCamera(float dt);
+    void updateHand(const std::vector<std::uint8_t>& shown);
+    void hoverHand(const std::vector<std::uint8_t>& shown);
+    void hoverTool(const std::vector<std::uint8_t>& shown, const std::array<float, 3>& eye, const std::array<float, 3>& ray);
+    bool toolLights() const;
+    void updateBuildTools(const std::vector<std::uint8_t>& shown);
+    void updateHover(const std::vector<std::uint8_t>& shown, std::uint64_t now);
+    void moveSpotTip(std::uint64_t now);
+    // These need the lot's Sims to be loaded.
+    void updatePortraits(std::uint64_t now);
+    void runLotLife(std::uint64_t now);
+    void updateInventoryHand();
+    void updateCatalogPicks();
+    void followLotMode();
+    void showLotPanels(std::uint64_t now);
+    void updateLotRequests();
     void puckCamera();
     void toggleNight();
     void startLotLife();
@@ -903,6 +1012,23 @@ private:
     std::uint64_t backgroundDueNs_ = 0;  // when the next frame is drawn while in the background
     void startFromOptions();
     void handleEvent(const ts2::platform::Event& e);
+    // The parts of handleEvent, in order. Each returns whether it took the event.
+    bool openListEvent(const ts2::platform::Event& e);
+    bool hoodPanelEvent(const ts2::platform::Event& e);
+    bool optionsPanelEvent(const ts2::platform::Event& e);
+    bool cheatConsoleEvent(const ts2::platform::Event& e);
+    bool previewEvent(const ts2::platform::Event& e);
+    bool collegePreviewEvent(const ts2::platform::Event& e);
+    bool packageLotEvent(const ts2::platform::Event& e);
+    bool placeLotDialogEvent(const ts2::platform::Event& e);
+    bool bioEvent(const ts2::platform::Event& e);
+    bool textBoxEvent(app::DescriptionBox& box, const ts2::platform::Event& e, int ux, int uy);
+    bool tileNamesEvent(const ts2::platform::Event& e);
+    bool babyNamesEvent(const ts2::platform::Event& e);
+    void keyPressed(const ts2::platform::Event& e, const std::optional<ts2::ui::Accelerators::Binding>& binding);
+    bool questionKey(const ts2::platform::Event& e);
+    bool hoodKey(const ts2::platform::Event& e, const std::optional<ts2::ui::Accelerators::Binding>& binding);
+    void lotKeyPressed(const ts2::platform::Event& e, const ts2::ui::Accelerators::Binding& binding);
     void mouseEvent(const ts2::platform::Event& e);
     void windowClicked(int window);
     void showSprites(double seconds, bool scene);
@@ -912,7 +1038,18 @@ private:
         const auto ui = [&](float v) { return static_cast<int>(std::clamp(v / uiScale_, -1e6f, 1e6f)); };
         return {ui(x), ui(y)};
     }
+    std::array<int, 2> mouseOnUi() const {
+        float x = 0, y = 0;
+        ts2::platform::mousePosition(x, y);
+        return toUi(x, y);
+    }
     void reportFrame(std::uint64_t now);
+    void showLoadedNeighborhood();
+    void showLoadedLot();
+    void tickPanels(std::uint64_t now);
+    void moveHoodCamera(std::uint64_t now);
+    void updateNeighborhood(std::uint64_t now);
+    void drawFrame();
     template <typename T>
     std::optional<T> finished(std::future<T>& job, const char* what);
 
@@ -1040,6 +1177,19 @@ private:
     app::PlaceLotTool placeLot_;
     app::DecorationTool decorating_;
     app::PlaceLotDialog placeLotDialog_;
+    app::PackageLotDialog packageLotDialog_;
+    std::uint32_t packagingLot_ = 0;
+    struct PackagedLot {
+        std::filesystem::path file;
+        std::string problem;
+    };
+    std::future<PackagedLot> packaging_;
+    // Closing the app stops a packing at work. It is after packaging_, whose end waits for the thread.
+    struct PackagingStop {
+        std::shared_ptr<std::atomic<bool>> flag = std::make_shared<std::atomic<bool>>(false);
+        ~PackagingStop() { *flag = true; }
+    } packagingStop_;
+    std::uint32_t renamingLot_ = 0;  // the lot placeLotDialog_ asks a new name for, 0 when a new lot's
     // The next id a new lot may take (see sim::newLotId). The game starts it at 1 each run.
     std::int32_t nextLotId_ = 1;
     // The file of the lot being played as it was before its first entry built it, until it is saved.
@@ -1072,6 +1222,18 @@ private:
         ViewSim sim;
     };
     std::optional<AppearanceShown> appearanceShown_;
+    // The head in the open pie menu, built anew for each ring and page it shows.
+    struct PieHead {
+        ViewSim sim;
+        std::int16_t id = 0;
+        unsigned page = 0;
+        std::string pose;
+        std::span<const std::string_view> faces;
+        ts2::scene::PieHeadKind kind;
+        ts2::scene::PieHeadView view;
+    };
+    std::optional<PieHead> pieHead_;
+    std::mt19937 pieFaceRandom_{std::random_device{}()};
     std::uint64_t viewSimTickedAt_ = 0;  // ns
     std::optional<bool> pausedBeforeMessage_;  // and the message box
     std::uint64_t messageAskedAt_ = 0;  // when the shown message box began waiting for its picture (ns)
@@ -1086,46 +1248,72 @@ private:
     std::future<LotBuilt> lotBuilding_;
     struct CreateSim {
         bool college = false;
+        std::optional<std::int16_t> family;
         bool closing = false;  // loaded, and the loading video plays its end
-        bool failed = false;
+        bool failed = false;   // its lot or scripts could not load, and it is being left
         app::CreateSimWindow window;
         ts2::scene::CreateSimCamera camera;
-        std::map<std::string, std::optional<ts2::camera::Config>> cameras;
+        std::map<std::string, std::optional<ts2::camera::Config>> cameras;  // read when first asked for
         struct Asked {
             std::string camera;
             std::int16_t object = 0;
             std::string bone;
         };
-        std::optional<Asked> asked;
+        std::optional<Asked> asked;  // the view the scripts want next
 
+        struct SimState {
+            ts2::scene::EditedSim look;
+            ts2::sim::MadePerson person;
+        };
+        // The Sims accepted so far, as they were accepted.
+        struct Member {
+            ts2::sim::CreateSimLot::Made sim;
+            SimState state;
+            std::optional<ts2::tga::Pixels> portrait;
+            bool portraitDue = false;
+        };
+        std::vector<Member> members;
+        // Sims whose bodies are being built again, and what that changes, to tell the scripts.
+        struct Rebuilding {
+            ts2::sim::CreateSimLot::Made sim;
+            int age = 0, gender = 0;
+            std::uint32_t changed = 0;
+        };
+        std::vector<Rebuilding> rebuilding;
+
+        // The Sim being edited.
         struct Editing {
             ts2::sim::CreateSimLot::Made sim;
-            struct State {
-                ts2::scene::EditedSim look;
-                ts2::sim::MadePerson person;
-            };
-            State now;
-            ts2::scene::EditHistory<State> history;
-            std::uint32_t changed = 0;  // what its body being built changes, to tell the scripts
-            bool traitsMoved = false;   // a slider changed it since it was last let go
+            SimState now;
+            ts2::scene::EditHistory<SimState> history;
+            std::optional<std::size_t> member;  // its place in the household, none for a new Sim
+            bool traitsMoved = false;           // a slider changed it since it was last let go
         };
         std::optional<Editing> editing;
-        std::optional<ts2::scene::EditedSim> making;
-        std::optional<ts2::sim::CreateSimLot::Made> leaving;  // a cancelled Sim the scripts still send away
+        std::optional<ts2::scene::EditedSim> making;  // a new Sim whose body is being built
+        std::optional<ts2::sim::CreateSimLot::Made> leaving;  // a cancelled or deleted Sim the scripts still send away
         ts2::sim::CreateSimEvents events;
         app::TurnOnDialog turnOns;
-        std::size_t turnOnSlot = 0;
-        ts2::sim::MadeSimProblem problem = ts2::sim::MadeSimProblem::None;
-        bool askingSim = false;  // the open question is about the Sim, not the household
-        int turning = 0;
-        std::optional<float> dragX;
+        std::size_t turnOnSlot = 0;  // the slot it chooses for
+        ts2::sim::MadeSimProblem problem = ts2::sim::MadeSimProblem::None;  // what the open message asks to put right
+        enum class Asking { CancelHousehold, CancelSim, DeleteSim } asking = Asking::CancelHousehold;
+        std::size_t deleting = 0;
+        int turning = 0;         // the turn button held, as CreateSimWindow::turning tells it
+        std::optional<float> dragX;  // where the mouse last turned the Sim
+        std::pair<float, float> dragFrom{};  // where the turning drag began, in window pixels
         bool dragged = false;        // the scripts haven't heard of the mouse's last turn
+        std::optional<std::chrono::steady_clock::time_point> saving;
+        std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string>> faceListsFor;
+        std::optional<std::pair<std::uint32_t, std::uint32_t>> clothesListsFor;
+        std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string, ts2::scene::HairSlots>> hairShownFor;
+        std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string>> headsFor;
+        std::vector<ts2::scene::SimTemplate> heads;
     };
     std::mt19937 createSimRandom_{std::random_device{}()};
-    ts2::scene::OutfitRandom lookRandom_{static_cast<std::uint32_t>(std::random_device{}())};
-    std::optional<CreateSim> createSim_;
-    app::DialogBox createSimMessage_;
-    app::DialogBox createSimAsk_;
+    ts2::scene::OutfitRandom lookRandom_{static_cast<std::uint32_t>(std::random_device{}())};  // for looks made in Create a Sim
+    std::optional<CreateSim> createSim_;  // set from opening Create a Sim until it is left
+    app::DialogBox createSimMessage_;     // what is missing before a Sim can be accepted
+    app::DialogBox createSimAsk_;         // "Cancel this family and return to the neighborhood?"
     ts2::scene::Scene lot_;
     std::shared_ptr<const app::RouteModelTable> lotRouteModels_;
     bool inLot_ = false;

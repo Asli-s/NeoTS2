@@ -14,4 +14,7 @@ constexpr std::uint32_t kType = 0xAC506764;
 // (a property set's "resourcekeyidx" picks one). Version 1 entries carry no high instance.
 std::vector<scenegraph::Link> parse(std::span<const std::uint8_t> data);
 
+// A version 2 reference list, the one the game writes.
+std::vector<std::uint8_t> write(std::span<const scenegraph::Link> links);
+
 } // namespace ts2::reflist

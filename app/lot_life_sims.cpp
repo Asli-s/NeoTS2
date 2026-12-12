@@ -513,6 +513,14 @@ void LotLife::setMadeLook(std::int16_t neighbor, ts2::scene::MadeLook look) {
     madeLooks_.insert_or_assign(neighbor, std::move(look));
 }
 
+void LotLife::setMadeCategory(std::int16_t neighbor, std::optional<std::uint32_t> category) {
+    if (category) {
+        madeCategories_.insert_or_assign(neighbor, *category);
+    } else {
+        madeCategories_.erase(neighbor);
+    }
+}
+
 void LotLife::prepareMadeSim(ts2::scene::Scene& scene, ts2::scene::MadeLook look) {
     if (preparedSim_) {
         for (const auto& s : preparedSim_->actor.skinned) {
@@ -582,7 +590,10 @@ void LotLife::dressMadeSim(const ts2::scene::Scene& scene, const ts2::scene::Act
     job.at = actor.place;
     job.level = scene.groundLevel + sim.level - 1;
     latestOutfit_[sim.id] = job.id;
-    const auto category = ts2::sim::SimObject::OutfitChange{sim.personData[kCurrentOutfit], std::nullopt}.categoryFlag();
+    const auto shown = madeCategories_.find(made->first);
+    const auto category = shown != madeCategories_.end()
+                              ? shown->second
+                              : ts2::sim::SimObject::OutfitChange{sim.personData[kCurrentOutfit], std::nullopt}.categoryFlag();
     job.look = [&assets = assets_, look = made->second, catalog = outfitCatalog_, category] {
         return ts2::scene::madeSimLook(assets, catalog.get(), look, category);
     };
@@ -836,6 +847,11 @@ LotLife::AppearanceHairs LotLife::appearanceHairs(std::int16_t simId) {
 std::string LotLife::hairTone(const ts2::scenegraph::Link& hair) {
     const auto* part = ts2::scene::findPart(outfitCatalog_.get(), hair);
     return part != nullptr ? part->hairTone : std::string();
+}
+
+bool LotLife::downloadedPart(const ts2::scenegraph::Link& part) {
+    const auto* found = ts2::scene::findPart(outfitCatalog_.get(), part);
+    return found != nullptr && found->downloaded;
 }
 
 std::optional<ts2::scenegraph::Link> LotLife::outfitHair(const AppearanceHairs& sim, const ts2::scenegraph::Link& hair, std::uint32_t category,
@@ -1354,6 +1370,27 @@ std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHair
     return hairs;
 }
 
+std::vector<ts2::scene::SimTemplate> LotLife::headBinTemplates(std::uint32_t age, std::uint32_t gender, const std::string& skinTone) {
+    return ts2::scene::headBinTemplates(catalogBins_.get(), age, gender, skinTone);
+}
+
+std::vector<ts2::scenegraph::Link> LotLife::clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category) {
+    if (!clothing_) {
+        clothing_ = ts2::scene::binnedParts(catalogBins_.get(), outfitCatalog_.get(), ts2::scene::kClothingKind);
+    }
+    ts2::scene::BuilderQuery query;
+    query.age = sim.age;
+    query.gender = sim.gender;
+    query.species = sim.species;
+    query.parts = part;
+    query.category = category;
+    std::vector<ts2::scenegraph::Link> pieces;
+    for (const auto* found : ts2::scene::builderParts(*clothing_, query)) {
+        pieces.push_back(found->key);
+    }
+    return pieces;
+}
+
 const std::vector<const ts2::scene::CatalogPart*>& LotLife::cosmetics() {
     if (!cosmetics_) {
         cosmetics_.emplace();
@@ -1428,7 +1465,7 @@ std::vector<LotLife::AppearanceOverlay> LotLife::appearanceOverlays(const Appear
         if (kind && seen.insert(o->family).second) {
             const auto icon = cosmeticIcons_.find(o);
             out.push_back({o->family, o->product, icon != cosmeticIcons_.end() ? std::optional(icon->second) : std::nullopt, o->subtype, o->bin,
-                           o->key.type == kMeshOverlay});
+                           o->key.type == kMeshOverlay, o->downloaded});
         }
     }
     return out;
@@ -1511,6 +1548,23 @@ std::optional<ts2::scene::Actor> LotLife::addOverlayPictureSim(ts2::scene::Scene
                                     ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Change Appearance: an overlay picture can't be drawn: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
+std::optional<ts2::scene::Actor> LotLife::addHeadPictureSim(ts2::scene::Scene& scene, std::uint32_t age, const ts2::scene::MadeLook& made) {
+    try {
+        const ts2::scene::SimLook look = ts2::scene::madeSimLook(assets_, outfitCatalog_.get(), made, kEverydayOutfit);
+        for (const auto& problem : look.problems) {
+            ts2::diag::warnOnce("Create a Sim: a head picture's Sim: " + problem);
+        }
+        if (look.parts.empty()) {
+            return std::nullopt;
+        }
+        return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+                                    ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("Create a Sim: a head picture can't be drawn: ") + ex.what());
         return std::nullopt;
     }
 }
@@ -1675,6 +1729,44 @@ std::optional<ts2::scene::Actor> LotLife::addSimViewSim(ts2::scene::Scene& scene
         ts2::diag::warnOnce(std::string("Change Appearance: the Sim view's Sim can't be built: ") + ex.what());
         return std::nullopt;
     }
+}
+
+std::optional<ts2::scene::Actor> LotLife::addPieHeadSim(ts2::scene::Scene& scene, std::int16_t simId) {
+    const auto found = std::find_if(scene.actors.begin(), scene.actors.end(),
+                                    [&](const ts2::scene::Actor& a) { return a.object == static_cast<std::uint32_t>(simId); });
+    const auto* sim = sim_->world().find(simId);
+    if (simId <= 0 || sim == nullptr || found == scene.actors.end() || !found->rig) {
+        return std::nullopt;
+    }
+    // Pets' heads have two parts more.
+    constexpr std::uint32_t kPeople = ts2::scene::kHairPart | ts2::scene::kFacePart, kPets = kPeople | 0x280;
+    constexpr int kSpecies = 0xBA;
+    const std::uint32_t shown = sim->personData[kSpecies] > 0 ? kPets : kPeople;
+    ts2::scene::Actor head;
+    head.rig = found->rig;
+    head.age = found->age;
+    head.gender = found->gender;
+    const auto copy = [&](std::size_t from) {
+        ts2::scene::Instance instance = scene.instances[from];
+        instance.name = "pie head";
+        instance.transform = ts2::scene::Transform{};
+        instance.object = 0;
+        instance.hidden = true;
+        if (!freeSimInstances_.empty() && freeSimInstances_.back() < scene.instances.size()) {
+            const std::size_t at = freeSimInstances_.back();
+            freeSimInstances_.pop_back();
+            scene.instances[at] = std::move(instance);
+            return at;
+        }
+        scene.instances.push_back(std::move(instance));
+        return scene.instances.size() - 1;
+    };
+    for (const auto& s : found->skinned) {
+        if ((s.part & shown) != 0 && s.instance < scene.instances.size()) {
+            head.skinned.push_back({copy(s.instance), s.nodes, s.part});
+        }
+    }
+    return head.skinned.empty() ? std::nullopt : std::optional(std::move(head));
 }
 
 // The view shows the outfit in the game's scratch outfit category 0x400, which the Sim never wears.

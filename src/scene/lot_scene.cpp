@@ -59,16 +59,25 @@ float Heights::corner(int level, float x, float y) const {
 
 namespace {
 
-// A beach lot's bed drops 3 within 2 tiles of the shore, but its sides' edges fall evenly over 10
-// tiles, which leaves a wall under water. Raises the marked points until the bed falls no faster than
-// those edges, up to the sea's `level`. `steps` is points to a tile.
+// A beach lot's bed drops 3 within 2 tiles of the shore, while along the lot's sides its edge goes down
+// evenly over the 10 tiles between the neighborhood's corners, which left a wall under water along both
+// sides. Raises the points that `moves` marks until the bed falls no faster than those edges from the
+// points that stay put or were raised, up to the sea's `level`. The rest keeps the game's slope, which
+// the Sims' wading clips are made for. `h` holds `columns` by `rows` points, `steps` to a tile.
 void raiseBeachBed(std::vector<float>& h, const std::vector<char>& moves, std::uint32_t columns, std::uint32_t rows, std::uint32_t steps, float level) {
-    constexpr float kFall = 0.3f;  // per tile
+    constexpr float kFall = 0.3f;  // a tile
     const float beside = kFall / static_cast<float>(steps), across = beside * 1.41421356f;
+    std::vector<char> raised(h.size(), 0);
     const auto raise = [&](std::uint32_t i, std::uint32_t j, int di, int dj, float fall) {
-        float& here = h[static_cast<std::size_t>(i) * rows + j];
+        const std::size_t k = static_cast<std::size_t>(i) * rows + j;
         const std::size_t from = static_cast<std::size_t>(static_cast<int>(i) + di) * rows + static_cast<std::size_t>(static_cast<int>(j) + dj);
-        here = std::max(here, std::min(h[from], level) - fall);
+        if (moves[from] && !raised[from]) {
+            return;
+        }
+        if (const float to = std::min(h[from], level) - fall; to > h[k]) {
+            h[k] = to;
+            raised[k] = 1;
+        }
     };
     // Once from each corner of the grid to the other carries every point's height to all the others.
     for (std::uint32_t i = 1; i + 1 < columns; ++i) {

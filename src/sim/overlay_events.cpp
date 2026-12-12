@@ -15,16 +15,46 @@ namespace {
 constexpr std::size_t kMaxEventsPerClip = 64;
 const std::vector<AnimationEvent> kNoEvents;
 
+constexpr double kNever = std::numeric_limits<double>::infinity();
+
+// When a clip's n-th event comes: mark n % count of play n / count. `playMs` is one play's length as
+// authored, 0 for a clip whose marks come once.
+double markTime(const std::vector<AnimationEvent>& marks, std::size_t n, double startMs, double speed, double playMs) {
+    if (marks.empty()) {
+        return kNever;
+    }
+    const std::size_t play = n / marks.size();
+    if (play > 0 && !(playMs > 0)) {
+        return kNever;
+    }
+    return startMs + (static_cast<double>(play) * playMs + marks[n % marks.size()].timeMs) / speed;
+}
+
 // Counts as told the marks a clip restored from a save had played past before it was loaded.
 void skipRestoredEvents(std::optional<double>& restoredAtMs, std::size_t& told, const std::vector<AnimationEvent>& marks,
-                        double startMs, double speed) {
+                        double startMs, double speed, double playMs = 0) {
     if (!restoredAtMs) {
         return;
     }
-    while (told < marks.size() && startMs + marks[told].timeMs / speed <= *restoredAtMs) {
+    // Whole plays first, so a clip that played for hours is not walked mark by mark.
+    if (playMs > 0 && !marks.empty()) {
+        const double played = std::floor((*restoredAtMs - startMs) * speed / playMs);
+        if (played > 1 && played < 1e9) {
+            told = std::max(told, static_cast<std::size_t>(played - 1) * marks.size());
+        }
+    }
+    while (markTime(marks, told, startMs, speed, playMs) <= *restoredAtMs) {
         ++told;
     }
     restoredAtMs.reset();
+}
+
+double repeatedPlayMs(const World& world, const std::string& name, bool repeats) {
+    if (!repeats || !world.animationLengths()) {
+        return 0;
+    }
+    const std::optional<float> ms = world.animationLengths()(name);
+    return ms && *ms > 0 ? *ms : 0;
 }
 } // namespace
 
@@ -79,28 +109,29 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
             }
             continue;
         }
-        if (found->plays < 0) {
-            continue;
-        }
+        const bool endless = found->plays < 0;
         const double length = found->lengthMs;
         const auto percent = static_cast<std::int16_t>(length > 0 ? std::clamp(100.0 * played / length, 0.0, 100.0) : 100.0);
         const double blendOut = found->blendOutMs.value_or(kOverlayBlendMs);
         // The clip's own SimAntics events and the blending-out event, in the order they come, the clip's
-        // own first where two come at once. An overlay played more than once tells only its fades, as
-        // whether its clip's events come again each play is not known yet.
-        const auto& marks = found->plays == 1 && world.animationEvents() ? world.animationEvents()(found->name) : kNoEvents;
+        // own first where two come at once.
+        const auto& marks = world.animationEvents() ? world.animationEvents()(found->name) : kNoEvents;
         const double speed = std::abs(found->speed) > 0 ? std::abs(found->speed) : 1.0;
         const double start = found->clipStartMs();
-        skipRestoredEvents(found->restoredAtMs, found->eventsTold, marks, start, speed);
+        const double playMs = repeatedPlayMs(world, found->name, found->plays != 1);
+        const double endAt = endless || !(playMs > 0) ? kNever : found->startMs + length;
+        skipRestoredEvents(found->restoredAtMs, found->eventsTold, marks, start, speed, playMs);
         for (std::size_t told = 0; found != nullptr && told < kMaxEventsPerClip; ++told) {
-            constexpr double kNever = std::numeric_limits<double>::infinity();
-            const double markAt = found->eventsTold < marks.size() ? start + marks[found->eventsTold].timeMs / speed : kNever;
-            const double blendOutAt = found->blendingOut ? kNever : found->startMs + length - blendOut;
+            double markAt = markTime(marks, found->eventsTold, start, speed, playMs);
+            if (markAt > endAt) {
+                markAt = kNever;
+            }
+            const double blendOutAt = found->blendingOut || endless ? kNever : found->startMs + length - blendOut;
             if (std::min(markAt, blendOutAt) > now) {
                 break;
             }
             if (markAt <= blendOutAt) {
-                const auto& mark = marks[found->eventsTold];
+                const auto& mark = marks[found->eventsTold % marks.size()];
                 const auto event = static_cast<std::int16_t>(mark.id);
                 ++found->eventsTold;
                 if (!mark.sound.empty()) {
@@ -119,7 +150,7 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
         if (found == nullptr) {
             continue;
         }
-        if (ends && played >= length) {
+        if (ends && !endless && played >= length) {
             const PlayingOverlay ended = *found;
             object->overlays.erase(object->overlays.begin() + (found - object->overlays.data()));
             tell(ended, kBlendedOutEvent, 100, ended.startMs + length);
@@ -167,15 +198,19 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
             const auto& list = world.animationEvents()(candidate->name);
             const double speed = std::abs(candidate->speed) > 0 ? std::abs(candidate->speed) : 1.0;
             const double end = candidate->startMs + candidate->lengthMs;
-            skipRestoredEvents(candidate->restoredAtMs, candidate->eventsTold, list, candidate->clipStartMs(), speed);
+            // Walks keep to the first play, as their time goes by the distance walked, not the clock.
+            const double playMs = repeatedPlayMs(world, candidate->name, candidate->loops && candidate->tellsEnd);
+            skipRestoredEvents(candidate->restoredAtMs, candidate->eventsTold, list, candidate->clipStartMs(), speed, playMs);
             std::int16_t next = 0;
             bool replacedNext = false;
             std::string nextSound;
-            double when = std::numeric_limits<double>::infinity();
-            if (candidate->eventsTold < list.size()) {
-                next = static_cast<std::int16_t>(list[candidate->eventsTold].id);
-                nextSound = list[candidate->eventsTold].sound;
-                when = candidate->clipStartMs() + list[candidate->eventsTold].timeMs / speed;
+            double when = markTime(list, candidate->eventsTold, candidate->clipStartMs(), speed, playMs);
+            if (playMs > 0 && when > end) {
+                when = kNever;
+            } else if (std::isfinite(when)) {
+                const auto& mark = list[candidate->eventsTold % list.size()];
+                next = static_cast<std::int16_t>(mark.id);
+                nextSound = mark.sound;
             }
             if (candidate->tellsEnd && candidate->endEventsTold == 0 && candidate->skipsBlendingOut) {
                 candidate->endEventsTold = 1;

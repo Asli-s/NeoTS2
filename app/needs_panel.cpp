@@ -3,6 +3,9 @@
 #include "content/ui_meters.hpp"
 #include "sim/motives.hpp"
 
+#include <algorithm>
+#include <climits>
+#include <cmath>
 #include <cstdlib>
 
 namespace app {
@@ -58,6 +61,7 @@ void NeedsPanel::attach(ts2::ui::Screen& screen, int content, bool pets) {
     screen_ = &screen;
     content_ = content;
     pets_ = pets;
+    dragged_ = nullptr;
     fill_ = screen.data().image(kImages, kFillPicture).value_or(ts2::tga::Pixels{});
     gradient_ = screen.data().image(kImages, kBarGradient).value_or(ts2::tga::Pixels{});
     if (pets) {
@@ -147,6 +151,10 @@ void NeedsPanel::show(std::int16_t sim, std::int16_t lifeStage, std::int16_t spe
     for (std::size_t i = 0; i < layouts_.size(); ++i) {
         screen_->setVisible(layouts_[i].group, i == shown);
     }
+    if (shown != shown_) {
+        dragged_ = nullptr;
+    }
+    shown_ = shown;
     for (Bar& bar : layouts_[shown].bars) {
         const int row = ts2::content::meterRow(motives[bar.motive], -100, 100, static_cast<int>(gradient_.height));
         if (row != bar.row) {
@@ -163,6 +171,69 @@ void NeedsPanel::show(std::int16_t sim, std::int16_t lifeStage, std::int16_t spe
             showArrows(bar, bar.trend.arrows());
         }
     }
+}
+
+void NeedsPanel::setDrag(bool on) {
+    drag_ = on;
+    if (!on) {
+        dragged_ = nullptr;
+    }
+}
+
+void NeedsPanel::mouseButton(int x, int y, bool down) {
+    if (!down) {
+        dragged_ = nullptr;
+        return;
+    }
+    if (screen_ == nullptr || !drag_) {
+        return;
+    }
+    for (Bar& bar : layouts_[shown_].bars) {
+        bool visible = bar.fill >= 0;
+        for (int w = bar.fill; w >= 0 && visible; w = screen_->parent(w)) {
+            visible = screen_->visible(w);
+        }
+        if (!visible) {
+            continue;
+        }
+        const auto at = screen_->position(bar.fill);
+        if (x > at[0] && x < at[0] + screen_->width(bar.fill) && y > at[1] && y < at[1] + screen_->height(bar.fill)) {
+            dragged_ = &bar;
+            draggedValue_ = INT_MIN;
+            dragTo(x);
+            return;
+        }
+    }
+}
+
+void NeedsPanel::mouseMoved(int x, int y) {
+    (void)y;
+    if (dragged_ != nullptr && screen_ != nullptr) {
+        dragTo(x);
+    }
+}
+
+// The fill's width spans -100 to 100, rounded down.
+void NeedsPanel::dragTo(int x) {
+    constexpr int kLow = -100, kHigh = 100;
+    const auto at = screen_->position(dragged_->fill);
+    const int width = screen_->width(dragged_->fill);
+    if (width <= 0) {
+        return;
+    }
+    const int dx = std::clamp(x, at[0], at[0] + width) - at[0];
+    const float v = static_cast<float>(dx) * (static_cast<float>(kHigh - kLow) / static_cast<float>(width)) + static_cast<float>(kLow);
+    const int value = std::clamp(static_cast<int>(std::floor(v)), kLow, kHigh);
+    if (value == draggedValue_) {
+        return;
+    }
+    draggedValue_ = value;
+    const int row = ts2::content::meterRow(value, kLow, kHigh, static_cast<int>(gradient_.height));
+    if (row != dragged_->row) {
+        screen_->setImage(dragged_->fill, ts2::content::paintBar(fill_, gradient_, row));
+        dragged_->row = row;
+    }
+    edits_.push_back({dragged_->motive, value});
 }
 
 void NeedsPanel::showArrows(const Bar& bar, int arrows) {

@@ -1117,6 +1117,17 @@ public:
         const auto it = hood_->neighbors.find(id);
         return it != hood_->neighbors.end() ? &it->second : nullptr;
     }
+    // Person data 0x3D of the Sims Make New Character makes, 0 for none.
+    std::int16_t madeCharacterFamily() const { return madeCharacterFamily_; }
+    void setMadeCharacterFamily(std::int16_t family) { madeCharacterFamily_ = family; }
+    // Only for a neighbor made this run.
+    void setNeighborGenes(std::int16_t id, Genome genes) {
+        if (hood_ && addedNeighbors_.contains(id)) {
+            if (const auto it = ownNeighborhood().neighbors.find(id); it != ownNeighborhood().neighbors.end()) {
+                it->second.genes = std::move(genes);
+            }
+        }
+    }
     // The game's eleven "neighbor data" values of a neighbor (0 for an unknown neighbor): 0 the
     // neighbor's Sim on this lot, 1 whether it belongs to the lot's family, 2 age, 3 and 4 always 0,
     // 5 its mutual friends, 6-10 from its family (see neighborData in world.cpp).
@@ -2396,6 +2407,7 @@ private:
     OutsideGrid outside_;
     std::map<std::pair<std::int16_t, std::int16_t>, std::vector<std::int32_t>> neighborRelationships_;
     std::vector<std::pair<std::int16_t, std::int16_t>> neighborRelationshipsAdded_;  // in the order made
+    std::int16_t madeCharacterFamily_ = 0;
     const std::vector<std::int32_t>* neighborRelationshipIfAny(std::int16_t from, std::int16_t to) const {
         const std::pair key{from, to};
         if (const auto it = neighborRelationships_.find(key); it != neighborRelationships_.end()) {

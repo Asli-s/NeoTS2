@@ -69,4 +69,8 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                                        const World& world, std::span<const std::int16_t> globals,
                                        NewNeighbors newNeighbors = NewNeighbors::LeftOut, HoodPart part = HoodPart::All);
 
+// The records of a household Create Family saves. No other neighbor's records change, so every
+// neighbor made this run must belong to the household.
+HoodSaveCounts fillMadeHouseholdPackage(dbpf::PackageImage& hood, const World& world);
+
 } // namespace ts2::sim

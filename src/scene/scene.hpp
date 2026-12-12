@@ -601,14 +601,18 @@ struct RigAnimation;
 struct HeadLook {
     float weight = 0;
     std::array<float, 3> target{}, pole{};
+    float spineTurn = 0;  // radians, shared out by kSpineShares
 };
 
 // Where a posed head is, as a look's update takes it, in the rig's space: the neck's turn, the
-// head joint, the eye's (head_grip's) offset from it, the head's turn under the neck and its turn at rest.
+// head joint, the eye's (head_grip's) offset from it, the head's turn under the neck, its turn at
+// rest and the skeleton's root, without the clips' root move.
 struct HeadPlace {
     std::array<float, 4> neck{0, 0, 0, 1};
     std::array<float, 3> head{}, eye{};
     std::array<float, 4> headTurn{0, 0, 0, 1}, headRest{0, 0, 0, 1};
+    std::array<float, 4> rootTurn{0, 0, 0, 1};
+    std::array<float, 3> root{};
 };
 
 // Something animated in a scene (a Sim): a rig playing an animation, the skinned instances drawn
@@ -661,6 +665,7 @@ struct Actor {
     struct Skinned {
         std::size_t instance = 0;
         std::vector<int> nodes;  // per skin entry of its mesh, the rig node (see skinMatrices)
+        std::uint32_t part = 0;  // a Sim's: which part of what it wears (kHairPart, kFacePart...)
     };
     std::vector<Skinned> skinned;
     struct Held {
@@ -695,6 +700,9 @@ struct Actor {
     // A Sim's look (Look At): asked as the actor is posed, once its clips are mixed and before its head's
     // IK, with where its head is then. Nothing while it looks at nothing.
     std::function<std::optional<HeadLook>(const HeadPlace& head)> look;
+    // A Sim's: the upper body turn its look had at its last update, in radians.
+    std::function<float()> lookBodyTurn;
+
     std::uint32_t hairStart = 0;
 };
 

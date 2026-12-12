@@ -910,10 +910,13 @@ std::optional<SimPart> fittedMeshOverlay(Assets& assets, const OutfitCatalog& ca
     if (!drawnMeshOverlay(*found, category, look.problems)) {
         return std::nullopt;
     }
-    const auto face = madeFaceVertices(assets, catalog.faceTemplates, made.faceFamily, look.skinTone, faceShapeAge(look.age),
-                                       look.gender == 1 ? 1 : 0, false);
+    const std::uint8_t shapeGender = look.gender == 1 ? 1 : 0;
+    const auto face = made.faceShape ? shapedFaceVertices(assets, *made.faceShape, look.skinTone, faceShapeAge(look.age), shapeGender, false)
+                                     : madeFaceVertices(assets, catalog.faceTemplates, made.faceFamily, look.skinTone, faceShapeAge(look.age),
+                                                        shapeGender, false);
     std::string problem = "a mesh overlay can't be fitted to the face";
-    const std::string editKey = "fittedoverlay_" + std::to_string(key.group) + "_" + std::to_string(key.instance) + "_" + made.faceFamily + "_" +
+    const std::string faceName = made.faceShape ? "shape" + made.faceShapeName : made.faceFamily;
+    const std::string editKey = "fittedoverlay_" + std::to_string(key.group) + "_" + std::to_string(key.instance) + "_" + faceName + "_" +
                                 look.skinTone + "_" + std::to_string(look.age) + "_" + std::to_string(look.gender);
     auto fitted = face ? keptFit(assets, key, look.age, look.gender, look.skinTone, face->positions, editKey, problem) : nullptr;
     if (!fitted) {
@@ -938,7 +941,21 @@ SimLook madeSimLook(Assets& assets, const OutfitCatalog& catalog, const MadeLook
             look.parts.push_back(std::move(*face));
         }
     }
-    if (!made.faceFamily.empty()) {
+    if (made.faceShape) {
+        const std::uint32_t age = look.age == kYoungAdultAge ? kAdultAge : look.age;
+        if (const auto* own = made.faceShape->find(faceShapeAge(age), look.gender == 1 ? 1 : 0, 0)) {
+            auto masks = std::make_shared<const FaceMasks>(faceRegionMasks(assets, age));
+            auto mesh = std::make_shared<const faceshape::FaceShape::Mesh>(*own);
+            auto shared = std::make_shared<const MeshEdit>(MeshEdit{"faceshape_" + made.faceShapeName + "_" + std::to_string(age) + "_" +
+                                                                        std::to_string(look.gender),
+                                                                    [mesh, masks](sg::Mesh& m) { applyFaceShape(m, *mesh, *masks); }});
+            for (auto& part : look.parts) {
+                if (part.part == kFacePart) {
+                    part.meshEdit = shared;
+                }
+            }
+        }
+    } else if (!made.faceFamily.empty()) {
         if (auto edit = faceTemplateEdit(assets, catalog, made.faceFamily, look.age == kYoungAdultAge ? kAdultAge : look.age, look.gender,
                                          look.problems)) {
             auto shared = std::make_shared<const MeshEdit>(std::move(*edit));
@@ -1195,12 +1212,15 @@ std::map<std::pair<std::size_t, std::size_t>, std::string> clothesComposites(
             if (own.empty()) {
                 continue;
             }
-            std::string name;
+            std::string name, first;
             std::vector<std::string> textures;
             std::size_t skinLayers = 0;
             const auto add = [&](const std::string& material, bool isSkin) {
                 if (material.empty()) {
                     return;
+                }
+                if (first.empty()) {
+                    first = material;
                 }
                 name += "_" + material;
                 if (const std::string texture = compositeLayerTexture(assets, material); !texture.empty()) {
@@ -1223,7 +1243,11 @@ std::map<std::pair<std::size_t, std::size_t>, std::string> clothesComposites(
             for (const auto& material : own) {
                 add(material, false);
             }
-            if (textures.empty() || builder.compositeMaterial(name, own.front(), textures, skinLayers) < 0) {
+            // The composite is drawn with a SimSkin copy of its bottom layer's material (the skin's),
+            // so a clothing material's own blending, layer or cull mode plays no part.
+            const bool made = !textures.empty() && (builder.compositeMaterial(name, first, textures, skinLayers, "SimSkin") >= 0 ||
+                                                    builder.compositeMaterial(name, own.front(), textures, skinLayers) >= 0);
+            if (!made) {
                 continue;
             }
             for (const auto& member : members) {

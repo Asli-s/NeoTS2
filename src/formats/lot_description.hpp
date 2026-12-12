@@ -21,7 +21,7 @@ struct LotDescription {
     std::uint8_t roadSides = 0;  // a bit per side with a road, 1 << ownFacing among them
     std::uint8_t ownFacing = 0;  // the quarter turn the lot was built facing (on a beach lot, its beach's side)
     // Flags (from version 5): 0x80 a beach lot, 8 leaves the second part out of the lot's value
-    // (simi::lotValue).
+    // (simi::lotValue), 0x20 changed since the neighborhood was loaded.
     std::uint32_t flags = 0;
     std::string name;
     std::string description;  // the text its card shows (a community lot's)

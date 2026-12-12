@@ -3,6 +3,7 @@
 #include "content/install.hpp"
 #include "formats/scenegraph.hpp"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -26,6 +27,19 @@ struct CatalogPart {
     // which orders Create-A-Sim's lists newest first. 0xFFFF when not known.
     std::uint32_t product = 0xFFFF;
     std::string skinTone, hairTone, family;
+    std::string name;
+    bool downloaded = false;
+};
+
+// One age band of a face slider (face modifier). The records of one family are one slider.
+struct FaceSlider {
+    scenegraph::Link key;
+    std::string name, family;
+    std::uint32_t age = 0, gender = 0, species = 1;
+    std::uint32_t part = 0;  // "groupindex": 0 face, 1 brow, 2 eyes, 3 nose, 4 mouth, 5 chin
+    // The value's range, and how far a value of 1 moves the face on each side of 0.
+    float negativeLimit = -1.5f, positiveLimit = 1.5f, negativeScale = 1.0f, positiveScale = 1.0f;
+    std::array<std::uint32_t, 2> images{};
 };
 
 // One copy of a part property set: the product number of the package that holds it, and its own
@@ -40,11 +54,12 @@ struct PartCopy {
 std::uint32_t partProduct(const std::vector<PartCopy>& copies);
 
 // The skin catalog's outfit parts, skin and hair tones, face overlays (mesh overlays, then texture
-// overlays) and face templates (face archetypes), one per key, in the order the game lists them: by
+// overlays), face templates (face archetypes) and face sliders, one per key, in the order the game lists them: by
 // type, group, high instance, then instance. A key in several packages keeps the copy of the last
 // one read. A tone's, overlay's or template's own GUID is its family.
 struct OutfitCatalog {
     std::vector<CatalogPart> parts, skinTones, hairTones, faceOverlays, faceTemplates;
+    std::vector<FaceSlider> faceSliders;
 };
 
 // A part property set's outfit categories as the game reads them. Outerwear (0x1000) came later, so

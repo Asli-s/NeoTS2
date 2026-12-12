@@ -209,7 +209,7 @@ void rootMovesOf(const Rig& rig, std::span<const LayeredClip> clips, int rootTra
 } // namespace
 
 void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vector<Transform>& world, std::vector<HeldJoint>* held,
-                    const std::function<std::optional<HeadLook>(const HeadPlace&)>* look) {
+                    const std::function<std::optional<HeadLook>(const HeadPlace&)>* look, const std::function<float()>* bodyTurn) {
     world.resize(rig.nodes.size());
     const bool holding = held != nullptr && held->size() == rig.nodes.size();
     // The working lists are kept between calls, as every Sim is posed each frame.
@@ -244,6 +244,14 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
     // The head's clip turns, kept to mix again with the look once the neck is placed.
     const HeadChain head = look != nullptr && *look ? headChain(rig) : HeadChain{};
     std::array<float, 4> headStart{0, 0, 0, 1};
+    const SpineChain spine = head.head >= 0 ? spineChain(rig, head) : SpineChain{};
+    struct SpineJoint {
+        bool mixed = false;
+        std::array<float, 4> turn{0, 0, 0, 1};
+    };
+    std::array<SpineJoint, 4> spineJoints{};
+    thread_local std::array<std::vector<Contribution>, 4> spineAddedTurns;
+    thread_local std::vector<Contribution> spineTurns;
     const int rootTrans = rig.find("root_trans"), rootRot = rig.find("root_rot");
     rootMovesOf(rig, clips, rootTrans, rootMoves);
     for (std::size_t i = 0; i < rig.nodes.size(); ++i) {
@@ -366,7 +374,14 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
         if (mix(translations, t)) {
             addOffsets(addedTranslations, t);
         }
-        if (limbJoint[i] ? mixLimbJoint(rotations, q, shares[i]) : mix(rotations, q)) {
+        const bool mixed = limbJoint[i] ? mixLimbJoint(rotations, q, shares[i]) : mix(rotations, q);
+        for (std::size_t k = 0; k < spine.count; ++k) {
+            if (spine.joints[k] == static_cast<int>(i)) {
+                spineJoints[k] = {mixed, q};
+                spineAddedTurns[k] = addedRotations;
+            }
+        }
+        if (mixed) {
             addTurns(addedRotations, q);
             const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
             q = length > 1e-6f ? std::array<float, 4>{q[0] / length, q[1] / length, q[2] / length, q[3] / length} : node.rotation;
@@ -457,11 +472,45 @@ void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vec
         }
     }
     if (head.head >= 0) {
-        // The look moves on with the neck where it is now, then the head mixes its solved turn with
-        // the clips' turns as a limb joint does, on a layer above them all.
+        // The look's body turn comes first among the spine's added turns, at full strength as the
+        // look's weight is already in it.
+        const auto turnSpine = [&](float turn) {
+            for (std::size_t k = 0; k < spine.count && std::isfinite(turn); ++k) {
+                if (!spineJoints[k].mixed) {
+                    continue;
+                }
+                const auto j = static_cast<std::size_t>(spine.joints[k]);
+                const float half = 0.5f * turn * kSpineShares[k];
+                spineTurns = spineAddedTurns[k];
+                spineTurns.insert(spineTurns.begin(), {0, 0, 1, {0, std::sin(half), 0, std::cos(half)}});
+                std::array<float, 4> q = spineJoints[k].turn;
+                addTurns(spineTurns, q);
+                const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+                q = length > 1e-6f ? std::array<float, 4>{q[0] / length, q[1] / length, q[2] / length, q[3] / length} : rig.nodes[j].rotation;
+                const auto& m = local[j].m;
+                local[j] = Transform::of({m[3], m[7], m[11]}, q);
+                if (held != nullptr && held->size() == rig.nodes.size()) {
+                    (*held)[j] = finiteOr(heldOf(local[j]), rig.nodes[j]);
+                }
+            }
+        };
+        // The look moves on with the body turned as the look last had it. Then the head mixes its
+        // solved turn with the clips' turns as a limb joint does, on a layer above them all.
+        const float bodyWas = spine.count > 0 && bodyTurn != nullptr && *bodyTurn ? (*bodyTurn)() : 0.0f;
+        if (bodyWas != 0) {
+            turnSpine(bodyWas);
+            placeRig(rig, local, world);
+        }
         const auto place = headPlace(rig, head, world);
         const auto aim = place ? (*look)(*place) : std::nullopt;
+        if ((!aim || !(aim->weight > kLeastWeight)) && bodyWas != 0) {
+            turnSpine(0);
+            placeRig(rig, local, world);
+        }
         if (aim && aim->weight > kLeastWeight) {
+            if (aim->spineTurn != bodyWas) {
+                turnSpine(aim->spineTurn);
+            }
             const auto h = static_cast<std::size_t>(head.head);
             headTurns.push_back({kLookLayer, 0, aim->weight, {0, 0, 0, 1}, 1, false, LimbFloor{1, 0}});
             std::array<float, 4> q = headStart;

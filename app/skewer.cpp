@@ -54,6 +54,16 @@ constexpr int kMinColumnRoom = 100;
 
 } // namespace
 
+void showThumbnail(ts2::ui::Screen& screen, int thumbnail, const ts2::tga::Pixels& portrait, const ts2::tga::Pixels& shape) {
+    const auto picture = [&](const ts2::tga::Pixels& whole) {
+        const auto crop = ts2::content::portraitCrop(whole);
+        return shape.width == 0 ? crop : ts2::content::masked(ts2::content::scaled(crop, shape.width, shape.height), shape);
+    };
+    screen.setVisible(screen.find(thumbnail, kShadow), true);
+    screen.setImage(screen.find(thumbnail, kShadow), picture(ts2::content::portraitSilhouette(portrait)));
+    screen.setImage(screen.find(thumbnail, kPortrait), picture(portrait));
+}
+
 void Skewer::attach(ts2::ui::Screen& screen, int puck) {
     screen_ = &screen;
     puck_ = puck;
@@ -114,8 +124,7 @@ void Skewer::setHousehold(std::vector<Member> members) {
         // shadow picture would cover the mood colour), both cut to the thumbnail's rounded shape.
         s.setVisible(s.find(group, kShadow), m.portrait.has_value());
         if (m.portrait) {
-            s.setImage(s.find(group, kShadow), thumbnailPicture(ts2::content::portraitSilhouette(*m.portrait)));
-            s.setImage(s.find(group, kPortrait), thumbnailPicture(*m.portrait));
+            showThumbnail(s, group, *m.portrait, backgroundShape_);
         }
         thumbnails_.push_back({m.sim, m.branch, m.pet, thumbnail, s.find(group, kBackground), -1});
     }
@@ -133,9 +142,7 @@ void Skewer::setPortrait(std::int16_t sim, const ts2::tga::Pixels& portrait) {
             continue;
         }
         const int group = s.find(t.window, kPortraitGroup);
-        s.setVisible(s.find(group, kShadow), true);
-        s.setImage(s.find(group, kShadow), thumbnailPicture(ts2::content::portraitSilhouette(portrait)));
-        s.setImage(s.find(group, kPortrait), thumbnailPicture(portrait));
+        showThumbnail(s, group, portrait, backgroundShape_);
     }
 }
 
@@ -244,14 +251,6 @@ std::optional<std::int16_t> Skewer::clicked(int window) const {
         }
     }
     return std::nullopt;
-}
-
-ts2::tga::Pixels Skewer::thumbnailPicture(const ts2::tga::Pixels& portrait) const {
-    const auto crop = ts2::content::portraitCrop(portrait);
-    if (backgroundShape_.width == 0) {
-        return crop;
-    }
-    return ts2::content::masked(ts2::content::scaled(crop, backgroundShape_.width, backgroundShape_.height), backgroundShape_);
 }
 
 void Skewer::setLiveMode(bool live) {

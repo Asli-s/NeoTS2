@@ -17,6 +17,10 @@
 
 namespace app {
 
+// A drawn picture cut to an item's rounded `shape`. A picture wider than the shape keeps its full
+// height and loses its sides.
+ts2::tga::Pixels framedClothingPicture(ts2::tga::Pixels picture, const ts2::tga::Pixels& shape);
+
 // The game's outfit planner (Dialog type 0x11, UI script 0x8C159250 "Plan Outfit"), opened from a
 // dresser: a view of the Sim beside the Tops, Bottoms and Outfits tabs over a rack of the household
 // wardrobe's pieces for one outfit category, then OK and Cancel. The rack shows the open tab's pieces

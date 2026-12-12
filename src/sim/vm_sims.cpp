@@ -885,9 +885,9 @@ std::optional<std::int16_t> Execution::addNewCharacter(const NewCharacterKind& w
         made.personData[kYoungAdultPersonData] = 1;
     }
     made.personData[kGenderPersonData] = who.gender == 1 ? 1 : 0;
-    // Its sign gives its personality and aspiration. The face gene drawn with them belongs in its
-    // DNA, which a made Sim doesn't get yet.
-    fillMadeSimPersonData(made.personData, made.guid, world().geneticsRandom());
+    made.personData[kFamilyPersonData] = world().madeCharacterFamily();
+    // Its other genes come from its look when Create a Sim saves it.
+    made.genes[kFaceGene] = Gene{fillMadeSimPersonData(made.personData, made.guid, world().geneticsRandom()), ""};
     // Its fitness (0x52) and body flags (0x51) follow its look's body shape, which Make New Character
     // leaves normal: 500 and 0. A fit body would give 0 and 16, a fat one 1000 and 1.
     constexpr std::size_t kFitness = 0x52;

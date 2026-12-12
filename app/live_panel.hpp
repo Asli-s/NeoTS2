@@ -147,18 +147,30 @@ public:
             simology_.mouseMoved(x, y);
         }
         relationships_.mouseAt(x, y);
+        needs_.mouseMoved(x, y);
         rewards_.mouseAt(x, y);
         majorPopup_.mouseAt(x, y);
     }
     // Simology's bio text box while its popup shows, and the bio as edited since the last call.
     DescriptionBox* textBox() { return simology_.textBox(); }
     std::optional<std::pair<std::int16_t, std::string>> takeBioEdit() { return simology_.takeBioEdit(); }
-    // A left press (`down`) or release at (x, y), for Simology's scroll bars and popups.
+    // A left press (`down`) or release at (x, y). A release reaches the needs and relationships even
+    // while hidden, which ends their drags.
     void mouseButton(int x, int y, bool down) {
         if (sub_ == Sub::Simology) {
             simology_.mouseButton(x, y, down);
         }
+        if (sub_ == Sub::Relationships || !down) {
+            relationships_.mouseButton(x, y, down);
+        }
+        if (sub_ == Sub::Needs || !down) {
+            needs_.mouseButton(x, y, down);
+        }
     }
+    void setNeedsDrag(bool on) { needs_.setDrag(on); }
+    std::vector<NeedsPanel::Edit> takeNeedEdits() { return needs_.takeEdits(); }
+    void setRelationshipMeterDrag(bool on) { relationships_.setMeterDrag(on); }
+    std::vector<RelationshipsPanel::MeterEdit> takeRelationshipEdits() { return relationships_.takeMeterEdits(); }
     // The want or fear whose icon `window` is part of, if any.
     std::optional<WantsPanel::SlotRef> wantAt(int window) const { return wantsOpen_ ? wants_.slotOf(window) : std::nullopt; }
     // Refills every want icon on the next setWants.

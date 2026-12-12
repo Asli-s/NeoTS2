@@ -30,6 +30,7 @@ struct Tables {
     Pairs lots;         // template lot id, its id in the neighborhood
     Pairs households;   // template household id, its id in the neighborhood
     std::vector<std::uint32_t> sims;  // every template Sim's neighbor id
+    std::vector<std::uint32_t> others;  // packed Sims outside the household
     Pairs simGuids;     // every template Sim's neighbor id and its GUID
     Pairs neighborIds;  // each template Sim the neighborhood gets: its neighbor id and its id there
     Pairs guids;        // each copied Sim's template GUID and its new GUID
@@ -38,13 +39,13 @@ struct Tables {
 std::vector<std::uint8_t> write(const Tables& tables);
 
 // The tables of a lot exported with its household (resource 0x2DB5C0F4): a version, then tables 3 to
-// 7 of the ones above, without the lot and household tables. The lot catalog's copy (instance 1)
-// fills tables 3 and 5 with the household's Sims. Placing the lot writes them again at instance 2
-// with tables 6 and 7 filled, the ids and GUIDs the Sims got in the neighborhood.
+// 7 of the ones above, without the lot and household tables. The exported copy (instance 1) fills
+// tables 3 to 5. Placing the lot writes them again at instance 2 with tables 6 and 7 filled, the ids
+// and GUIDs the Sims got in the neighborhood.
 constexpr std::uint32_t kExportType = 0x2DB5C0F4;
 
-// Empty for a version other than 2, a table 4 that is not empty (what it holds is not known yet), or
-// bytes cut short or left over. The pairs keep the order they lie in.
+// Empty for a version other than 2, or bytes cut short or left over. The pairs keep the order they
+// lie in.
 std::optional<Tables> readExport(std::span<const std::uint8_t> data);
 
 // Writes tables 3 to 7 of `tables` at version 2. Its lot and household tables are left out.

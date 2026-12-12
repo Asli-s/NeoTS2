@@ -128,8 +128,9 @@ std::optional<Tables> readExport(std::span<const std::uint8_t> data) {
         for (std::uint32_t& id : out.sims) {
             id = r.u32();
         }
-        if (r.u32() != 0) {
-            return std::nullopt;
+        out.others.resize(r.u32Count(4));
+        for (std::uint32_t& id : out.others) {
+            id = r.u32();
         }
         out.simGuids = readPairs(r);
         out.neighborIds = readPairs(r);
@@ -150,7 +151,10 @@ std::vector<std::uint8_t> writeExport(const Tables& tables) {
     for (const std::uint32_t id : tables.sims) {
         put(out, id);
     }
-    put(out, 0);
+    put(out, static_cast<std::uint32_t>(tables.others.size()));
+    for (const std::uint32_t id : tables.others) {
+        put(out, id);
+    }
     putPairs(out, tables.simGuids);
     putPairs(out, tables.neighborIds);
     putPairs(out, tables.guids);

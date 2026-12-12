@@ -46,6 +46,6 @@ struct NewCharacterFiles {
 using MadeLookOf = std::function<const scene::MadeLook*(std::int16_t)>;
 NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& assets, const scene::BabyCatalog& catalog,
                                     const std::filesystem::path& hoodFolder, const scene::OutfitCatalog* outfits = nullptr,
-                                    const MadeLookOf& madeLook = {});
+                                    const MadeLookOf& madeLook = {}, bool laterAges = false);
 
 } // namespace ts2::sim

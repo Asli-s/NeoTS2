@@ -53,10 +53,12 @@ struct LayeredClip {
 // weighted as the joint mix weighs them. A joint no clip moves stays at rest, or with `held` (one per
 // joint, empty at first) keeps what it held, as in the game. Clips below layer 0 (the starting pose)
 // count only while nothing is held yet, and `held` is then set to this pose. `look` gives where the head
-// looks after mixing, and it turns there on a layer above every clip.
+// looks after mixing, and it turns there on a layer above every clip. `bodyTurn` gives the look's
+// upper body turn as of its last update.
 void poseRigLayered(const Rig& rig, std::span<const LayeredClip> clips, std::vector<Transform>& world,
                     std::vector<HeldJoint>* held = nullptr,
-                    const std::function<std::optional<HeadLook>(const HeadPlace&)>* look = nullptr);
+                    const std::function<std::optional<HeadLook>(const HeadPlace&)>* look = nullptr,
+                    const std::function<float()>* bodyTurn = nullptr);
 
 // The weights the clips give a mesh's morphs (Mesh::morphs), one per morph into `weights`. A clip's
 // morph channel weighs the morph of its name, case ignored, in its target's blend group ("*" any), and a

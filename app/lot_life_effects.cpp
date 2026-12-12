@@ -7,6 +7,8 @@
 #include <cctype>
 #include <climits>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <string_view>
 
 namespace app {
@@ -28,11 +30,17 @@ std::string otherSide(std::string name) {
 } // namespace
 
 // Each object's clip and overlays, from the time each was last seen. Clips already playing as the lot opens have told
-// theirs. Only a clip's first play tells, as whether its events come again when it repeats is not known yet.
+// theirs. A clip played more than once starts its effects again each play.
 void LotLife::clipEffects(const ts2::scene::Scene& scene, const std::function<void(const ts2::sim::EffectCommand&)>& send) {
     const double now = sim_->world().eventClockMs();
     std::map<std::tuple<std::int16_t, double, std::string>, double> seen;
-    const auto play = [&](std::int16_t id, const std::string& name, double startMs, double clipStartMs, double speed, bool flipped) {
+    const auto repeatMs = [&](const std::string& name, bool repeats) {
+        const auto& lengths = sim_->world().animationLengths();
+        const std::optional<float> ms = repeats && lengths ? lengths(name) : std::nullopt;
+        return ms && *ms > 0 ? static_cast<double>(*ms) : 0.0;
+    };
+    const auto play = [&](std::int16_t id, const std::string& name, double startMs, double clipStartMs, double speed, bool flipped,
+                          double playMs, double endMs) {
         auto key = std::make_tuple(id, startMs, name);
         const auto told = clipEffectsTold_.find(key);
         const bool isNew = told == clipEffectsTold_.end();
@@ -52,33 +60,43 @@ void LotLife::clipEffects(const ts2::scene::Scene& scene, const std::function<vo
             }
             effects = clipEffects_.emplace(name, std::move(list)).first;
         }
-        for (const ClipEffect& e : effects->second) {
-            const double at = clipStartMs + e.ms / speed;
-            if (at <= from || at > now) {
-                continue;
+        // More than a few plays in one frame is a clip far shorter than a frame, and only its latest
+        // plays are told.
+        constexpr double kMostPlaysAtOnce = 4;
+        double firstPlay = 0, lastPlay = 0;
+        if (playMs > 0) {
+            lastPlay = std::max(0.0, std::floor((std::min(now, endMs) - clipStartMs) * speed / playMs));
+            firstPlay = std::max({0.0, std::floor((from - clipStartMs) * speed / playMs), lastPlay - kMostPlaysAtOnce});
+        }
+        for (double round = firstPlay; round <= lastPlay; ++round) {
+            for (const ClipEffect& e : effects->second) {
+                const double at = clipStartMs + (round * playMs + e.ms) / speed;
+                if (at <= from || at > now || at > endMs) {
+                    continue;
+                }
+                ts2::sim::EffectCommand c;
+                using Do = ts2::sim::EffectCommand::Do;
+                const std::string& op = e.event.op;
+                const auto is = [&](std::string_view word) {
+                    return op.size() == word.size() && std::equal(op.begin(), op.end(), word.begin(), [](char a, char b) {
+                        return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                    });
+                };
+                if (is("softStart") || is("hardStart")) {
+                    c.what = Do::Start;
+                    c.hard = is("hardStart");
+                } else if (is("softStop") || is("hardStop")) {
+                    c.what = Do::Stop;
+                    c.hard = is("hardStop");
+                } else {
+                    continue;
+                }
+                c.object = id;
+                c.name = flipped ? otherSide(e.event.effect) : e.event.effect;
+                c.bone = flipped ? otherSide(e.event.bone) : e.event.bone;
+                c.kind = 0;
+                send(c);
             }
-            ts2::sim::EffectCommand c;
-            using Do = ts2::sim::EffectCommand::Do;
-            const std::string& op = e.event.op;
-            const auto is = [&](std::string_view word) {
-                return op.size() == word.size() && std::equal(op.begin(), op.end(), word.begin(), [](char a, char b) {
-                    return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
-                });
-            };
-            if (is("softStart") || is("hardStart")) {
-                c.what = Do::Start;
-                c.hard = is("hardStart");
-            } else if (is("softStop") || is("hardStop")) {
-                c.what = Do::Stop;
-                c.hard = is("hardStop");
-            } else {
-                continue;
-            }
-            c.object = id;
-            c.name = flipped ? otherSide(e.event.effect) : e.event.effect;
-            c.bone = flipped ? otherSide(e.event.bone) : e.event.bone;
-            c.kind = 0;
-            send(c);
         }
     };
     const auto clipsOf = [&](std::int16_t id) {
@@ -87,11 +105,16 @@ void LotLife::clipEffects(const ts2::scene::Scene& scene, const std::function<vo
             return;
         }
         if (object->animation) {
-            play(id, object->animation->name, object->animation->startMs, object->animation->clipStartMs(),
-                 std::max(0.001f, std::abs(object->animation->speed)), object->animation->flipped);
+            const auto& a = *object->animation;
+            const double playMs = repeatMs(a.name, a.loops && a.tellsEnd);
+            play(id, a.name, a.startMs, a.clipStartMs(), std::max(0.001f, std::abs(a.speed)), a.flipped, playMs,
+                 playMs > 0 ? a.startMs + a.lengthMs : std::numeric_limits<double>::infinity());
         }
         for (const auto& overlay : object->overlays) {
-            play(id, overlay.name, overlay.startMs, overlay.clipStartMs(), std::max(0.001f, std::abs(overlay.speed)), overlay.flipped);
+            const double playMs = repeatMs(overlay.name, overlay.plays != 1);
+            const double endMs = playMs > 0 && overlay.plays > 0 ? overlay.startMs + overlay.lengthMs : std::numeric_limits<double>::infinity();
+            play(id, overlay.name, overlay.startMs, overlay.clipStartMs(), std::max(0.001f, std::abs(overlay.speed)), overlay.flipped,
+                 playMs, endMs);
         }
     };
     for (const auto& actor : scene.actors) {

@@ -1,0 +1,37 @@
+#pragma once
+
+#include "formats/dbpf_writer.hpp"
+#include "sim/create_sim.hpp"
+#include "sim/made_wardrobe.hpp"
+
+#include <cstdint>
+#include <span>
+#include <string>
+
+namespace ts2::scene {
+struct AgeData;
+}
+
+namespace ts2::sim {
+
+class LotSimulation;
+
+struct MadeFamilySim {
+    CreateSimLot::Made sim;
+    std::string firstName, surname;
+    const scene::AgeData* look = nullptr;
+    std::string skin, hair, eyes;  // GUIDs of its skin tone, own hair colour and eye family
+};
+
+// Drops every Sim made since the neighborhood loaded but the household's, as only those are saved.
+void dropOtherMadeSims(LotSimulation& simulation, std::span<const MadeFamilySim> sims);
+
+// Sets person data 0x3D to `family` and clears 0x43. A baby, toddler or child gets Grow Up and no
+// turn-ons. The typed names go in `language` only, the other languages keep the drawn ones.
+void joinMadeFamily(LotSimulation& simulation, std::span<const MadeFamilySim> sims, std::int16_t family, std::uint8_t language);
+
+// Call dropOtherMadeSims and joinMadeFamily first. After a throw `hood` is half written and must not be saved.
+void writeMadeFamily(dbpf::PackageImage& hood, LotSimulation& simulation, std::span<const MadeFamilySim> sims, std::int16_t family,
+                     const std::string& name, bool college, const ProductOf& productOf);
+
+} // namespace ts2::sim

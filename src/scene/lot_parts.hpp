@@ -46,8 +46,8 @@ public:
     // The heights the lot's ground is drawn through: `steps` points a tile each way, blended between tile
     // corners, by column then row ((width - 1) * steps + 1 columns). With `sea` (smooth lot skirts, not in
     // the game) points it covers, under it or less than 0.6 above, are evened with their neighbours,
-    // rounding a steep sea bed drop. On a beach lot they are first raised to a gentle slope. The
-    // outermost ring, where the skirt meets, and the rest stay put.
+    // rounding a steep sea bed drop. On a beach lot those beside its sides are first raised to a gentle
+    // slope (see raiseBeachBed). The outermost ring, where the skirt meets, and the rest stay put.
     std::vector<float> drawnGrid(int level, std::uint32_t steps, const std::optional<LotSea>& sea) const;
 
     const array3d::Array3D* grid() const { return grid_; }

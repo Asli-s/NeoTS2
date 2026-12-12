@@ -2,6 +2,8 @@
 
 #include "formats/scenegraph.hpp"
 #include "game_scroll_bar.hpp"
+#include "hair_component.hpp"
+#include "overlay_rows.hpp"
 #include "scene/outfit_hair.hpp"
 #include "ui/screen.hpp"
 
@@ -41,10 +43,10 @@ public:
     bool isOpen() const { return root_ >= 0; }
     // A hair's picture, asked for the first time its page is shown while the dialog is open. Nullopt
     // keeps the item's own picture.
-    using PictureOf = std::function<std::optional<ts2::tga::Pixels>(const ts2::scenegraph::Link&)>;
+    using PictureOf = HairComponent::PictureOf;
     // The hairs offered in a hair colour (a hair tone GUID), in the order shown. With `onlyTone`,
     // hairs of no colour of their own are left out.
-    using HairsOf = std::function<std::vector<ts2::scenegraph::Link>(const std::string& tone, bool onlyTone)>;
+    using HairsOf = HairComponent::HairsOf;
     // What the hair page asks of the Sim builder: the hairs and pictures above, a hair's own colour
     // (empty for none) and the version of a hair an outfit category wears in a colour.
     struct HairSource {
@@ -65,25 +67,8 @@ public:
     // colour's swatch is picked and its hairs listed from the first page, each with its picture, and
     // its everyday hair shows marked.
     void setHairs(ts2::ui::Screen& screen, const std::string& tone, const ts2::scene::HairSlots& slots, HairSource source);
-    // A face overlay row's choice: an overlay family, and its first overlay's product, catalog icon,
-    // kind, bin and whether it is a mesh overlay.
-    struct OverlayChoice {
-        std::string family;
-        std::uint32_t product = 0xFFFF;
-        std::optional<ts2::scenegraph::Link> icon;
-        std::uint32_t subtype = 0, bin = 0;
-        bool mesh = false;
-    };
-    // What the overlay rows ask of the Sim builder: the choices for overlay `subtypes` (and `bins` when
-    // it names any) in face hair tone `hairTone`, in the order shown, a worn family's bin, and a
-    // choice's picture in a hair tone (asked the first time it is shown, nullopt keeps the item's own).
-    struct OverlaySource {
-        std::function<std::vector<OverlayChoice>(const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins,
-                                                 const std::string& hairTone)>
-            overlaysOf;
-        std::function<std::optional<std::uint32_t>(const std::string& family)> binOf;
-        std::function<std::optional<ts2::tga::Pixels>(const OverlayChoice& choice, const std::string& hairTone)> pictureOf;
-    };
+    using OverlayChoice = OverlayRows::Choice;
+    using OverlaySource = OverlayRows::Source;
     // What the overlay rows list, the overlay families the Sim wears (as the catalog keeps GUIDs) and
     // the face's hair tone the facial hair page opens on. An elder is offered only the grey colour.
     void setOverlays(ts2::ui::Screen& screen, OverlaySource source, std::vector<std::string> worn, const std::string& faceTone, bool elder);
@@ -91,14 +76,14 @@ public:
     // does when it opens.
     void setTabs(ts2::ui::Screen& screen, const std::array<bool, kTabCount>& offered);
     Tab openTab() const { return tab_; }
-    const std::vector<ts2::scenegraph::Link>& hairs() const { return hairs_; }
-    std::size_t firstHair() const { return first_; }
+    const std::vector<ts2::scenegraph::Link>& hairs() const { return hair_.hairs(); }
+    std::size_t firstHair() const { return hair_.firstHair(); }
     // The hair colour and the outfits' hairs as picked, for OK to give the Sim.
-    const std::string& hairTone() const { return workingTone_; }
-    const ts2::scene::HairSlots& hairSlots() const { return slots_; }
+    const std::string& hairTone() const { return hair_.hairTone(); }
+    const ts2::scene::HairSlots& hairSlots() const { return hair_.hairSlots(); }
     // The face's overlay families and hair tone as picked, and whether a pick changed them.
-    const std::vector<std::string>& faceFamilies() const { return worn_; }
-    const std::string& faceTone() const { return faceTone_; }
+    const std::vector<std::string>& faceFamilies() const { return overlayRows_.worn(); }
+    const std::string& faceTone() const { return overlayRows_.faceTone(); }
     bool faceChanged() const { return faceChanged_; }
     // A released button. The answer once given: true for OK, false for Cancel. A tab opens its page,
     // the page arrows turn the hair page and a hair's item picks that hair.
@@ -115,68 +100,25 @@ public:
     void update(ts2::ui::Screen& screen, bool swings);
 
 private:
-    // A face overlay row (one of the makeup page's, the glasses and costume page's or the facial hair
-    // page's): its component window, the overlays it lists, and whether its first choice is the none
-    // button. Its constants table names its item script: the makeup rows show catalog icons, the
-    // others drawn pictures.
-    struct OverlayRow {
-        std::uint32_t component = 0;
-        std::vector<std::uint32_t> subtypes, bins;
-        bool none = true;
-        bool built = false;
-        std::vector<OverlayChoice> choices;  // the none button's has no family
-        std::size_t first = 0;
-        std::size_t columns = 4, perPage = 4;  // as the row's constants table gives them
-        std::uint32_t itemScript = 0;
-        std::vector<int> items;
-        GameScrollBar bar;
-    };
     static constexpr std::size_t kMakeupRows = 4, kOverlayPageRow = 4, kFacialHairRow = 5;
     void showTab(ts2::ui::Screen& screen, Tab tab);
-    void fillOverlayRow(ts2::ui::Screen& screen, OverlayRow& row);
-    void showOverlayRow(ts2::ui::Screen& screen, OverlayRow& row);
-    OverlayRow* overlayRowOf(const ts2::ui::Screen& screen, int window);
-    void pickOverlay(ts2::ui::Screen& screen, OverlayRow& row, const OverlayChoice& choice);
-    void setRowKinds(OverlayRow& row, std::vector<std::uint32_t> subtypes, std::vector<std::uint32_t> bins);
     void showFacialColours(ts2::ui::Screen& screen);
     void pickFacialColour(ts2::ui::Screen& screen, const std::string& tone);
-    void showHairPage(ts2::ui::Screen& screen);
-    void pickColour(ts2::ui::Screen& screen, const std::string& tone);
-    void pickCustom(ts2::ui::Screen& screen);
-    void checkSwatch(ts2::ui::Screen& screen, std::uint32_t swatch);
     void cutSwatches(ts2::ui::Screen& screen);
-    void markChosen(ts2::ui::Screen& screen);
-    void setWorkingTone(const std::string& tone);
-    void pickHair(ts2::ui::Screen& screen, const ts2::scenegraph::Link& hair);
     void showSimView(ts2::ui::Screen& screen);
 
     int root_ = -1;
     int modalBefore_ = -1;
     Tab tab_ = Tab::Hair;
-    OverlaySource overlays_;
-    std::vector<std::string> worn_;
-    std::string faceTone_;  // the face's hair tone, which colours its eyebrows and facial hair
     bool elder_ = false;
     bool faceChanged_ = false;
-    std::array<OverlayRow, 6> rows_;  // the makeup rows, then the glasses and costume row and the facial hair row
-    // The swatch pictures already made, by family, and the drawn pictures, by family and hair tone,
-    // kept until the dialog closes.
-    std::map<std::string, std::optional<ts2::tga::Pixels>> swatches_;
-    std::map<std::pair<std::string, std::string>, std::optional<ts2::tga::Pixels>> overlayPictures_;
-    std::vector<ts2::scenegraph::Link> hairs_;
-    HairSource source_;
-    std::string tone_;  // the colour picked, as its swatch's tone
-    std::vector<ts2::scenegraph::Link> customHairs_;
-    std::size_t first_ = 0;
-    std::size_t hairColumns_ = 2, hairPerPage_ = 8;  // as the hair page's constants give them
-    std::vector<int> items_;
-    std::string workingTone_;  // the Sim's hair colour as picked, a hair tone GUID
+    // The makeup rows, then the glasses and costume row and the facial hair row.
+    OverlayRows overlayRows_;
+    HairComponent hair_;
+    decltype(HairSource::simView) simView_;
     float turn_ = 0;           // the Sim view's turn, in radians, kept until the dialog closes
     std::optional<int> turnFrom_;  // the pointer's last x while dragging
     bool turned_ = false;      // the Sim view waits to be drawn again
-    ts2::scene::HairSlots slots_;
-    // The pictures already drawn, by hair, kept until the dialog closes.
-    std::map<std::array<std::uint32_t, 4>, std::optional<ts2::tga::Pixels>> pictures_;
 };
 
 } // namespace app

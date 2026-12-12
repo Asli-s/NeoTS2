@@ -111,6 +111,7 @@ float easedSpeed(float& speed, float cruise, float total, float rem, float ramp,
 }
 
 constexpr float kThirtyDegrees = 30 * kDegree;
+constexpr float kTenDegrees = 10 * kDegree;
 constexpr float kNearestTarget = 0.3f;     // closer than this the look ends
 constexpr float kLeastLookWeight = 0.001f;
 
@@ -245,6 +246,7 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
         look_ = product(inverse(rest_), pose.headTurn);
         euler_ = eulerOf(look_);
         insideCone_ = false;
+        spineYaw_ = 0;
         started_ = true;
     } else {
         fromWeight = previousWeight ? *previousWeight : r.weightAt(nowMs);
@@ -257,9 +259,27 @@ void LookController::update(double nowMs, const LookPose& pose, std::vector<Chan
     // The look's frame: the neck's turn with the head's rest turn, from the eye.
     const Quat frame = product(pose.neck, rest_);
     const Vec origin = added(pose.head, rotate(frame, pose.eye));
+    // The upper body turns toward where the head looks, 10 degrees less and at most 90, no faster
+    // than the head turns.
+    const float spineWas = spineYaw_;
+    if (!first) {
+        const Vec ahead = sub(added(origin, rotate(frame, rotate(look_, {0, 0, 10}))), pose.root);
+        const Vec v = rotate(inverse(pose.rootTurn), ahead);
+        float yaw = 0;
+        if (r.spine) {
+            yaw = std::atan2(-v[0], v[1]);
+            // A look less than 10 degrees off straight ahead turns the body up to 10 degrees the other
+            // way, not to straight ahead.
+            yaw = yaw >= 0 ? std::min(yaw - kTenDegrees, kPi / 2) : std::max(yaw + kTenDegrees, -kPi / 2);
+        }
+        const float most = std::max(static_cast<float>(dt) * speed_ * 0.001f, 0.0f);
+        spineYaw_ = std::clamp(yaw, spineYaw_ - most, spineYaw_ + most);
+    }
     const Vec toTarget = rotate(inverse(frame), sub(pose.target, origin));
     const float distance = std::sqrt(dot(toTarget, toTarget));
     LookAngles wanted = lookAngles(toTarget);
+    // The head turns less by 0.6 of the body's turn this update brings.
+    wanted.yaw -= 0.6f * (spineYaw_ - spineWas);
     const bool clamped = clampLook(wanted);
     const Quat desired = fromEuler(eulerOf(wanted));
     if (LookAngles own = anglesOf(euler_); !clampLook(own)) {

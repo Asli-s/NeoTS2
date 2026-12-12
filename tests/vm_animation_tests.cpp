@@ -12,6 +12,7 @@
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/walk_plan.hpp"
+#include <limits>
 #include <map>
 #include <random>
 
@@ -517,9 +518,8 @@ void overlayEventsReachTheirTree() {
     CHECK(sim.thread.temps[1] == 9997 + 9998 + 9999 && sim.thread.temps[2] == 280 && sim.thread.temps[0] == 3 && sim.overlays.empty() && stops == 0);
 }
 
-// An overlay tells its clip's own events as it plays past them, each once, as a chair's carry clips
-// tell it to start and stop the slot IK pose. One played more than once tells only its fades, and one
-// restored from a save doesn't tell again what it told before the save.
+// An overlay tells its clip's own events as it plays past them, again each play, and one restored
+// from a save doesn't tell again what it told before the save.
 void overlaysTellTheirClipsEvents() {
     MemoryCodeSource code;
     // temp 1 += event id, and temp 0 counts the events.
@@ -532,6 +532,7 @@ void overlaysTellTheirClipsEvents() {
         static const std::vector<ts2::sim::AnimationEvent> carry{{200, 601}, {500, 602}}, none;
         return name == "c2o-carry" ? carry : none;
     });
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 1000.0f; });
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     Vm vm(code, {}, &world);
     ts2::sim::PlayingOverlay overlay;
@@ -552,15 +553,40 @@ void overlaysTellTheirClipsEvents() {
     world.advanceClock(550);
     tell();
     CHECK(sim.thread.temps[1] == 601 + 602 + 9997 && sim.thread.temps[0] == 3);
-    // Played twice: its fades and end only.
+    // Played twice.
     sim.thread.temps = {};
     sim.overlays.clear();
     overlay.startMs = world.clockMs();
     overlay.plays = 2;
+    overlay.lengthMs = 2000;
+    sim.overlays.push_back(overlay);
+    world.advanceClock(1300);
+    tell();
+    CHECK(sim.thread.temps[1] == 601 + 602 + 601 && sim.thread.temps[0] == 3);
+    world.advanceClock(700);
+    tell();
+    CHECK(sim.thread.temps[1] == 2 * (601 + 602) + 9997 + 9998 + 9999 && sim.thread.temps[0] == 7 && sim.overlays.empty());
+    // Played until stopped: no fades.
+    sim.thread.temps = {};
+    overlay.startMs = world.clockMs();
+    overlay.plays = -1;
+    overlay.lengthMs = std::numeric_limits<float>::infinity();
+    sim.overlays.push_back(overlay);
+    world.advanceClock(2400);
+    tell();
+    CHECK(sim.thread.temps[1] == 3 * 601 + 2 * 602 && sim.thread.temps[0] == 5 && sim.overlays.size() == 1);
+    // Restored from a save in its third play, after that play's first mark: only the marks after it.
+    sim.thread.temps = {};
+    sim.overlays.clear();
+    overlay.startMs = world.clockMs() - 2300;
+    overlay.restoredAtMs = world.clockMs();
     sim.overlays.push_back(overlay);
     world.advanceClock(1000);
     tell();
-    CHECK(sim.thread.temps[1] == 9997 + 9998 + 9999 && sim.thread.temps[0] == 3 && sim.overlays.empty());
+    CHECK(sim.thread.temps[1] == 602 + 601 && sim.thread.temps[0] == 2);
+    sim.overlays.clear();
+    overlay.restoredAtMs.reset();
+    overlay.lengthMs = 1000;
     // Restored from a save 300 ms in: its first mark was told before the save and isn't told again.
     sim.thread.temps = {};
     overlay.plays = 1;

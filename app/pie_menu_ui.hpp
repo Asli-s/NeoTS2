@@ -1,6 +1,7 @@
 #pragma once
 
 #include "content/ui_data.hpp"
+#include "formats/tga.hpp"
 #include "sim/pie_menu.hpp"
 #include "ui/pie_layout.hpp"
 #include "ui/screen.hpp"
@@ -17,7 +18,7 @@ namespace app {
 // The pie menu on screen, as the game shows it: the choices round the mouse, clockwise from the
 // top. A name with '/' opens a sub-menu ("Turn On.../This Light") centred on the item clicked, whose
 // centre item goes back. A ring with more than 12 entries pages through them with "More..." (see
-// pie::page). The 3D head in the middle is not drawn yet.
+// pie::page). The Sim's head shows in the middle, behind the choices.
 class PieMenuUi {
 public:
     PieMenuUi(ts2::ui::Screen& screen, ts2::content::UiData& data);
@@ -39,6 +40,14 @@ public:
     // Tab: the next page, as "More..." shows it. A ring without more pages closes the menu with
     // nothing chosen, as in the game.
     void tab();
+
+    // Each ring and page shown gets a head of its own.
+    unsigned shownPages() const { return shownPages_; }
+    // Right and up from the head's centre, in its window's shorter sides. None beyond the menu.
+    std::optional<std::array<float, 2>> mouseFromHead() const;
+    static constexpr int kHeadWidth = 250, kHeadHeight = 370;
+    // Stretched over the head's window.
+    void setHead(ts2::tga::Pixels picture);
 
 private:
     struct Node {
@@ -63,8 +72,10 @@ private:
         std::size_t first = 0;
         int x = 0, y = 0;
         const Node* back = nullptr;
+        int headX = 0, headY = 0;  // the head's centre before the ring is moved onto the screen
     };
     void show(const Level& level);
+    void placeHead(const Level& level);
     void highlight(std::optional<std::size_t> item, bool back);
     std::optional<ts2::sim::PieChoice> choose(std::size_t item);
     // The entry an item shown stands for. None for "More...".
@@ -85,6 +96,10 @@ private:
     int screenWidth_ = 0, screenHeight_ = 0;
     int root_ = -1;
     ts2::ui::pie::Layout layout_;
+    ts2::ui::pie::Rect head_;
+    int headWindow_ = -1;
+    unsigned shownPages_ = 0;
+    int mouseX_ = 0, mouseY_ = 0;
     std::vector<Shown> shown_;
     ts2::ui::pie::Page page_;
     std::optional<ts2::ui::pie::Item> backItem_;

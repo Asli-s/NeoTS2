@@ -50,6 +50,7 @@ void Game::enterCreateSim() {
 // The scripts run from the start, as nothing in Create a Sim pauses.
 void Game::startCreateSim() {
     constexpr int kLoadTicks = 10;
+    pickCreateSimFamily();
     for (int i = 0; i < kLoadTicks; ++i) {
         lotLife_->simulation().tick();
     }
@@ -145,6 +146,7 @@ void Game::updateCreateSimLoading(std::uint64_t now) {
     constexpr std::uint32_t kNightlifePack = 2, kPetsPack = 6;
     createSim_->window.open(screen_, uiHeight_, createSim_->college, (installedPacks_ & (1u << kPetsPack)) != 0,
                             (installedPacks_ & (1u << kNightlifePack)) != 0, lotLife_->simulation().world().wantDefinitions());
+    createSim_->window.fit(screen_, uiWidth_, uiHeight_, options_.createSimRight);
     cursors_.show(app::Cursors::kArrow);
 }
 
@@ -157,6 +159,7 @@ void Game::updateCreateSim(std::uint64_t now) {
         moveCreateSimCamera(static_cast<float>(ms));
     }
     const auto camera = viewCamera();
+    createSim_->window.fit(screen_, uiWidth_, uiHeight_, options_.createSimRight);
     createSim_->window.tick(screen_);
     createSim_->turnOns.tick(screen_);
     if (lotLife_) {
@@ -196,7 +199,7 @@ void Game::createSimEvent(const pf::Event& e) {
     }
     if (e.type == pf::Event::Type::KeyDown && createSimAsk_.isOpen()) {
         if ((e.key == pf::Key::Return || e.key == pf::Key::Escape) && !e.repeat && !e.shift && !e.ctrl && !e.alt && mouseHeld_ == 0) {
-            answerCreateSimCancel(e.key == pf::Key::Return);
+            answerCreateSimAsk(e.key == pf::Key::Return);
         }
         return;
     }
@@ -234,6 +237,9 @@ void Game::createSimEvent(const pf::Event& e) {
             return;
         }
     }
+    if (e.type == pf::Event::Type::MouseWheel && e.wheel != 0 && createSim_->window.turnsAt(screen_, ux, uy)) {
+        createSim_->camera.wheel(e.wheel);
+    }
     if (e.type == pf::Event::Type::KeyDown || e.type == pf::Event::Type::Text || e.type == pf::Event::Type::MouseWheel) {
         return;
     }
@@ -248,11 +254,22 @@ void Game::createSimEvent(const pf::Event& e) {
                 createSim_->dragged = true;
             }
             createSim_->dragX = static_cast<float>(ux);
+        } else {
+            const bool turns = createSim_->editing && createSim_->window.turnsAt(screen_, ux, uy);
+            cursors_.show(turns ? app::Cursors::kSimsRotate : app::Cursors::kArrow);
         }
     } else if (e.button == pf::MouseButton::Left) {
-        createSim_->dragX.reset();
+        // Turning hides the pointer, and letting go puts it back where the drag began.
+        if (std::exchange(createSim_->dragX, std::nullopt)) {
+            pf::showCursor();
+            if (pf::Window* window = pf::mouseFocus()) {
+                window->warpMouse(createSim_->dragFrom.first, createSim_->dragFrom.second);
+            }
+        }
         if (down_ && createSim_->editing && createSim_->window.turnsAt(screen_, ux, uy)) {
             createSim_->dragX = static_cast<float>(ux);
+            createSim_->dragFrom = {x, y};
+            pf::hideCursor();
         }
     }
     if (const auto clicked = screen_.mouse(ux, uy, down_, static_cast<double>(ts2::platform::ticksNs()) / 1e9)) {
@@ -262,7 +279,7 @@ void Game::createSimEvent(const pf::Event& e) {
 
 void Game::createSimClicked(int window) {
     if (const auto button = createSimAsk_.clicked(screen_, window)) {
-        answerCreateSimCancel(*button == kYesButton);
+        answerCreateSimAsk(*button == kYesButton);
         return;
     }
     if (createSimMessage_.isOpen()) {
@@ -294,19 +311,22 @@ void Game::askCreateSimCancel(bool sim) {
     constexpr std::uint32_t kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
     const bool college = createSim_->college;
     const std::uint32_t texts = college && !sim ? kCollegeTexts : kFamilyTexts;
-    createSim_->askingSim = sim;
+    createSim_->asking = sim ? CreateSim::Asking::CancelSim : CreateSim::Asking::CancelHousehold;
     createSim_->window.leaveNames(screen_);
     createSimAsk_.open(screen_, uiWidth_, uiHeight_, data_.text(texts, sim ? kSimTitle : college ? kCollegeTitle : kFamilyTitle),
                        data_.text(texts, sim ? kSimQuestion : college ? kCollegeQuestion : kFamilyQuestion),
                        {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}});
 }
 
-void Game::answerCreateSimCancel(bool yes) {
+void Game::answerCreateSimAsk(bool yes) {
     createSimAsk_.close(screen_);
-    if (yes && createSim_->askingSim) {
-        cancelCreateSimSim();
-    } else if (yes) {
-        leaveFor(std::nullopt);
+    if (!yes) {
+        return;
+    }
+    switch (createSim_->asking) {
+    case CreateSim::Asking::CancelSim: cancelCreateSimSim(); break;
+    case CreateSim::Asking::DeleteSim: deleteCreateSimMember(); break;
+    case CreateSim::Asking::CancelHousehold: leaveFor(std::nullopt); break;
     }
 }
 

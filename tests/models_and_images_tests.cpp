@@ -1,5 +1,6 @@
 // Pictures, movies, models and animation data.
 #include "test_support.hpp"
+#include "formats/png_encode.hpp"
 #include "scene/ground_decal.hpp"
 #include "scene/normal_map.hpp"
 
@@ -1214,6 +1215,28 @@ struct JpegWriter {
     }
 };
 
+void pngPicturesKeepEveryPixel() {
+    // Repeats, gradients and noise each take a different filter, and all come back exact.
+    ts2::tga::Pixels picture{70, 33, std::vector<std::uint8_t>(70 * 33 * 4)};
+    std::uint32_t noise = 12345;
+    for (std::size_t i = 0; i < picture.rgba.size(); ++i) {
+        noise = noise * 1103515245u + 12345u;
+        const std::size_t x = (i / 4) % 70, y = (i / 4) / 70;
+        picture.rgba[i] = static_cast<std::uint8_t>(y < 10 ? 200 : y < 20 ? x * 3 + y : noise >> 24);
+    }
+    const auto file = ts2::image::encodePng(picture);
+    CHECK(file.size() > 33 && file[1] == 'P' && file[2] == 'N' && file[3] == 'G');
+    const auto back = ts2::image::decode(file);
+    CHECK(back && back->width == 70 && back->height == 33 && back->rgba == picture.rgba);
+    bool threw = false;
+    try {
+        (void)ts2::image::encodePng(ts2::tga::Pixels{4, 4, {}});
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 // Family pictures are saved as JPEGs with their alpha in an "ALFA" segment. The alpha coding
 // reproduces the game's saved segments byte for byte.
 void jpegWithAlphaWrites() {
@@ -1576,6 +1599,7 @@ std::vector<Test> modelAndImageTests() {
         {"Limb IK reaches bones of the IK object", limbIkReachesBonesOfTheIkObject},
         {"JPEG pictures decode as the game decodes them", jpegDecodesAsTheGame},
         {"JPEG pictures with alpha write as the game lays them out", jpegWithAlphaWrites},
+        {"PNG pictures keep every pixel", pngPicturesKeepEveryPixel},
         {"scenegraph hashes and textures", scenegraphHashesAndTextures},
         {"Light resources are read", lightResourcesAreRead},
         {"data list reads flags and two-float vectors", dataListReadsFlagsAndTwoFloatVectors},

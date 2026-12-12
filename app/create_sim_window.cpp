@@ -21,19 +21,17 @@ constexpr std::uint32_t kZoomIn = 0x2D486AC2, kZoomOut = 0x2D486ACD, kTurnLeft =
 constexpr std::uint32_t kControls = 0x8C6B1CA2, kPages = 0xCCB7BD6A, kTabs = 0x4C6B1D69, kFirstTab = 0x8C6B0000, kTabCount = 6,
                         kAcceptSim = 0xEC6B2109, kCancelSim = 0xED012A1C, kUndo = 0x8D24D87A, kRedo = 0x8D24D88D;
 constexpr std::uint32_t kHousehold = 0x0C327D9F, kTurnArea = 0x4D097B6D;
-// A page's marker window goes on the window's page anchor by its bottom left corner.
-constexpr std::uint32_t kFirstPage = 0xCB980E81, kPersonalityPage = 0xCB980E83, kPageMarker = 0xAAAA, kPageAnchor = 0x2D050914;
-constexpr std::uint32_t kFirstPageTab = 0, kPersonalityTab = 5;
+// The first page. Its marker window's bottom left corner goes on the window's own page anchor.
+constexpr std::uint32_t kFirstPage = 0xCB980E81, kPersonalityPage = 0xCB980E83, kCosmeticsPage = 0xCB980E85, kClothesPage = 0xCB980E84, kHairPage = 0xCB980E82, kHeadBinPage = 0xCB980E88, kPageMarker = 0xAAAA, kPageAnchor = 0x2D050914;
+// The tabs that are done, counted from 0.
+constexpr std::uint32_t kFirstPageTab = 0, kHeadBinTab = 1, kHairTab = 2, kCosmeticsTab = 3, kClothesTab = 4, kPersonalityTab = 5;
+// The biography's window beside the first page, and the page's narrower background while it is closed.
 constexpr std::uint32_t kBiographyWindow = 0x4CD0FDD9, kBiographyBox = 1, kPlainBackground = 0xAD06600A;
-constexpr std::size_t kBiographyLetters = 1000;
+constexpr std::size_t kBiographyLetters = 1000;  // the script's maxtext
 constexpr DescriptionBox::BarPictures kBiographyBar{0xA9600375, 0xA9600370};
 constexpr std::uint32_t kRandom = 0xAC3405DF, kSimBin = 0x8D014F8D, kBiography = 0x8CB7C11F, kFirstName = 0x8C6B1EB9, kLastName = 0x4E9701ED,
                         kGenders = 0xEC6B1C03, kCollegeGenders = 0x2E9702F2, kAges = 0xAC6B1BC5, kCustomSkins = 0x2CB70004,
                         kCustomSkinsGlow = 0x2D1259E3, kThin = 0x2C720000, kFat = 0x2C720001;
-
-// In the household's bar the tile that adds a Sim comes first.
-constexpr std::uint32_t kBar = 0x4BDEFFAB, kBarAnchor = 0x4BDEFFAC, kBarTile = 0xCB980E56, kBarTop = 1, kBarMiddle = 2, kBarBottom = 3;
-constexpr std::uint32_t kSelectTile = 4, kAddTile = 5, kNewSimMenu = 0x2DE6B57C, kNewHuman = 0xCDE6B91F;
 
 struct FlagButton {
     std::uint32_t id, flag;
@@ -83,7 +81,7 @@ void CreateSimWindow::open(ts2::ui::Screen& screen, int height, bool college, bo
     showVersion(screen, puck, kCreateStudents, college ? 0 : -1);
     for (const int c : screen.children(puck)) {
         const std::uint32_t id = screen.id(c);
-        if (id == kAccept || id == kCreateFamily || id == kCreateStudents || id == kRelationships || id == kOptions) {
+        if (id == kAccept || id == kRelationships || id == kOptions) {
             screen.setEnabled(c, false);  // not done yet
         }
     }
@@ -93,18 +91,36 @@ void CreateSimWindow::open(ts2::ui::Screen& screen, int height, bool college, bo
             controls_ = c;
         }
     }
+    sides_.attach(screen, root_, controls_);
     page_ = loadPage(screen, kFirstPage);
     openFirstPage(screen);
     personalityPage_ = loadPage(screen, kPersonalityPage);
     personality_.attach(screen, personalityPage_, pleasure, wants);
+    cosmeticsPage_ = loadPage(screen, kCosmeticsPage);
+    cosmetics_.attach(screen, cosmeticsPage_);
+    clothesPage_ = loadPage(screen, kClothesPage);
+    clothes_.attach(screen, clothesPage_);
+    hairPage_ = loadPage(screen, kHairPage);
+    hair_.attach(screen, hairPage_);
+    headBinPage_ = loadPage(screen, kHeadBinPage);
+    headBin_.attach(screen, headBinPage_);
     const int tabs = screen.find(controls_, kTabs);
     for (std::uint32_t i = 0; i < kTabCount; ++i) {
-        screen.setEnabled(screen.find(tabs, kFirstTab + i), i == kFirstPageTab || i == kPersonalityTab);  // the others aren't done yet
+        screen.setEnabled(screen.find(tabs, kFirstTab + i), true);
     }
     openTab(screen, kFirstPageTab);
-    openBar(screen);
+    faceEvents_.clear();  // the pages were only loaded, not shown
+    bar_.attach(screen, root_, college);
     openNames(screen);
     showHousehold(screen);
+}
+
+void CreateSimWindow::fit(ts2::ui::Screen& screen, int width, int height, bool pagesRight) {
+    if (root_ < 0) {
+        return;
+    }
+    screen.move(root_, 0, height - kScriptHeight);
+    sides_.move(screen, pagesRight ? std::max(0, width / 2 - sides_.gameLeft(screen)) : 0);
 }
 
 // -1 when the page or its marker is missing.
@@ -131,6 +147,17 @@ void CreateSimWindow::openFirstPage(ts2::ui::Screen& screen) {
 
 void CreateSimWindow::openTab(ts2::ui::Screen& screen, std::uint32_t tab) {
     leaveNames(screen);
+    // The old face page hides before the new one shows.
+    const bool faceShown = screen.visible(headBinPage_) || screen.visible(hairPage_) || screen.visible(cosmeticsPage_);
+    const bool faceTab = tab == kHeadBinTab || tab == kHairTab || tab == kCosmeticsTab;
+    const bool sameFacePage = (tab == kHeadBinTab && screen.visible(headBinPage_)) || (tab == kHairTab && screen.visible(hairPage_)) ||
+                              (tab == kCosmeticsTab && screen.visible(cosmeticsPage_));
+    if (faceShown && !sameFacePage) {
+        faceEvents_.push_back(false);
+    }
+    if (faceTab && !sameFacePage) {
+        faceEvents_.push_back(true);
+    }
     const int tabs = screen.find(controls_, kTabs);
     for (std::uint32_t i = 0; i < kTabCount; ++i) {
         screen.setChecked(screen.find(tabs, kFirstTab + i), i == tab);
@@ -138,7 +165,27 @@ void CreateSimWindow::openTab(ts2::ui::Screen& screen, std::uint32_t tab) {
     if (tab == kPersonalityTab && !screen.visible(personalityPage_)) {
         personality_.openHalf(CreateSimPersonality::Half::Aspiration);
     }
+    if (tab == kCosmeticsTab && !screen.visible(cosmeticsPage_)) {
+        screen.setVisible(cosmeticsPage_, true);
+        cosmetics_.open(screen);
+    }
+    if (tab == kHairTab && !screen.visible(hairPage_)) {
+        screen.setVisible(hairPage_, true);
+        hair_.open(screen);
+    }
+    if (tab == kHeadBinTab && !screen.visible(headBinPage_)) {
+        screen.setVisible(headBinPage_, true);
+        headBin_.open(screen);
+    }
+    if (tab == kClothesTab && !screen.visible(clothesPage_)) {
+        screen.setVisible(clothesPage_, true);
+        clothes_.open(screen);
+    }
     screen.setVisible(page_, tab == kFirstPageTab);
+    screen.setVisible(cosmeticsPage_, tab == kCosmeticsTab);
+    screen.setVisible(clothesPage_, tab == kClothesTab);
+    screen.setVisible(hairPage_, tab == kHairTab);
+    screen.setVisible(headBinPage_, tab == kHeadBinTab);
     screen.setVisible(personalityPage_, tab == kPersonalityTab);
 }
 
@@ -259,55 +306,10 @@ void CreateSimWindow::tick(ts2::ui::Screen& screen) {
     personality_.tick();
 }
 
-// Its bottom left corner stands on the script's marker, and it grows upwards.
-void CreateSimWindow::openBar(ts2::ui::Screen& screen) {
-    constexpr int kTileLeft = 2;
-    bar_ = screen.find(root_, kBar);
-    const int anchor = screen.find(root_, kBarAnchor);
-    newSim_ = bar_ >= 0 ? screen.load(kScripts, kBarTile, 0, 0, bar_) : -1;
-    if (newSim_ < 0 || anchor < 0) {
-        screen.setVisible(bar_, false);
-        bar_ = newSim_ = -1;
-        return;
-    }
-    const int top = screen.find(bar_, kBarTop), middle = screen.find(bar_, kBarMiddle), bottom = screen.find(bar_, kBarBottom);
-    const int topHeight = screen.height(top), tiles = screen.height(newSim_);
-    const int height = topHeight + tiles + screen.height(bottom);
-    screen.move(newSim_, kTileLeft, topHeight);
-    screen.move(top, 0, 0);
-    screen.move(middle, 0, topHeight);
-    screen.resize(middle, screen.width(middle), tiles);
-    screen.setTiled(middle, true);
-    screen.move(bottom, 0, topHeight + tiles);
-    screen.resize(bar_, std::max(screen.width(bar_), kTileLeft + screen.width(newSim_)), height);
-    screen.move(bar_, screen.x(anchor), screen.y(anchor) - height);
-    screen.raise(newSim_);
-    for (const int c : screen.children(newSim_)) {
-        if (screen.id(c) == kSelectTile) {
-            screen.setVisible(c, false);
-        }
-    }
-    const int menu = screen.find(newSim_, kNewSimMenu);
-    screen.setVisible(menu, false);
-    for (const int c : screen.children(menu)) {
-        const std::uint32_t id = screen.id(c);
-        if (id != 0 && id != kNewHuman) {
-            screen.setEnabled(c, false);  // children and pets aren't done yet
-        }
-    }
-}
-
-void CreateSimWindow::toggleNewSimMenu(ts2::ui::Screen& screen) {
-    const int menu = screen.find(newSim_, kNewSimMenu), tile = screen.find(newSim_, kAddTile);
-    const bool open = menu >= 0 && !screen.visible(menu);
-    screen.setVisible(menu, open);
-    screen.setChecked(tile, open);
-}
-
 void CreateSimWindow::showHousehold(ts2::ui::Screen& screen) {
     showBiography(screen, false);
     openTab(screen, kFirstPageTab);
-    screen.setVisible(bar_, true);
+    bar_.setVisible(screen, true);
     screen.setVisible(controls_, false);
     screen.setVisible(screen.find(root_, kHousehold), true);
     enableTools(screen, false);
@@ -316,10 +318,10 @@ void CreateSimWindow::showHousehold(ts2::ui::Screen& screen) {
 void CreateSimWindow::showSim(ts2::ui::Screen& screen, const Sim& sim) {
     screen.setVisible(controls_, true);
     screen.setVisible(screen.find(root_, kHousehold), false);
-    if (newSim_ >= 0 && screen.visible(screen.find(newSim_, kNewSimMenu))) {
-        toggleNewSimMenu(screen);
+    bar_.setVisible(screen, false);
+    for (const std::uint32_t id : {kRandom, kSimBin}) {
+        screen.setVisible(screen.find(page_, id), !sim.inHousehold);
     }
-    screen.setVisible(bar_, false);
     enableTools(screen, true);
     familyName_.unfocus(screen);
     firstName_.setName(screen, sim.firstName);
@@ -345,9 +347,15 @@ void CreateSimWindow::showSim(ts2::ui::Screen& screen, const Sim& sim) {
     screen.setChecked(screen.find(page_, kCustomSkins), custom);
 }
 
+// Create Family is on in the household view, also with no Sims, and its checks say what is missing.
 void CreateSimWindow::enableTools(ts2::ui::Screen& screen, bool enabled) {
     for (const std::uint32_t id : {kZoomIn, kZoomOut, kTurnLeft, kTurnRight}) {
         screen.setEnabled(screen.find(puck_, id), enabled);
+    }
+    for (const int c : screen.children(puck_)) {
+        if (const std::uint32_t id = screen.id(c); id == kCreateFamily || id == kCreateStudents) {
+            screen.setEnabled(c, !enabled);
+        }
     }
 }
 
@@ -355,7 +363,14 @@ void CreateSimWindow::close(ts2::ui::Screen& screen) {
     leaveNames(screen);
     firstName_ = lastName_ = familyName_ = biography_ = {};
     personality_.close();
-    puck_ = controls_ = page_ = personalityPage_ = bar_ = newSim_ = -1;
+    cosmetics_.detach();
+    clothes_.detach();
+    hair_.detach();
+    headBin_.detach();
+    faceEvents_.clear();
+    sides_ = {};
+    bar_ = {};
+    puck_ = controls_ = page_ = personalityPage_ = cosmeticsPage_ = clothesPage_ = hairPage_ = headBinPage_ = -1;
     if (const int root = std::exchange(root_, -1); root >= 0) {
         screen.remove(root);
     }
@@ -370,15 +385,22 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
         return {};
     }
     const std::uint32_t id = screen.id(window);
-    if (id == kCancel && screen.parent(window) == puck_) {
-        return {Action::CancelHousehold, 0, {}};
+    if (screen.parent(window) == puck_) {
+        if (id == kCancel) {
+            return {Action::CancelHousehold, 0, {}};
+        }
+        if (id == kCreateFamily || id == kCreateStudents) {
+            return {Action::CreateFamily, 0, {}};
+        }
     }
-    if (newSim_ >= 0 && id == kAddTile && screen.parent(window) == newSim_) {
-        // Students are all the same kind, so a college asks nothing.
-        return {college_ ? Action::NewSim : Action::NewSimMenu, 0, {}};
+    const auto bar = bar_.clicked(screen, window);
+    switch (const auto member = static_cast<std::uint32_t>(bar.member); bar.kind) {
+    case CreateSimBar::Click::Kind::NewSim: return {Action::NewSim, 0, {}};
+    case CreateSimBar::Click::Kind::Edit: return {Action::EditMember, member, {}};
+    case CreateSimBar::Click::Kind::Delete: return {Action::DeleteMember, member, {}};
+    case CreateSimBar::Click::Kind::None: break;
     }
     switch (id) {
-    case kNewHuman: return {Action::NewSim, 0, {}};
     case kAcceptSim: return {Action::AcceptSim, 0, {}};
     case kCancelSim: return {Action::CancelSim, 0, {}};
     case kBiography: showBiography(screen, !screen.visible(screen.find(page_, kBiographyWindow))); return {};
@@ -390,6 +412,18 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
     if (id >= kFirstTab && id < kFirstTab + kTabCount) {
         openTab(screen, id - kFirstTab);
         return {};
+    }
+    if (const auto head = headBin_.clicked(screen, window)) {
+        return {Action::Head, static_cast<std::uint32_t>(*head), {}};
+    }
+    if (hair_.clicked(screen, window)) {
+        return {Action::Hair, 0, {}};
+    }
+    if (cosmetics_.clicked(screen, window)) {
+        return {Action::Face, 0, {}};
+    }
+    if (const auto clothes = clothes_.clicked(screen, window); clothes.kind != CreateSimClothes::Click::Kind::None) {
+        return {Action::Clothes, 0, {}, clothes};
     }
     const auto personality = personality_.clicked(window);
     switch (const auto value = static_cast<std::uint32_t>(personality.value); personality.action) {

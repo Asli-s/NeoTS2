@@ -4,6 +4,7 @@
 #include "render/irenderer.hpp"
 #include "scene/animation_library.hpp"
 #include "scene/cas_picture.hpp"
+#include "scene/pie_head.hpp"
 #include "scene/portrait.hpp"
 #include "scene/scene.hpp"
 
@@ -52,6 +53,12 @@ namespace app {
                                                              ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
                                                              const std::string& pose, unsigned width, unsigned height, float turn,
                                                              ts2::scene::ViewHair& hair);
+
+// The head in the middle of the pie menu, the Sim standing in `pose`.
+[[nodiscard]] std::optional<ts2::tga::Pixels> drawPieHead(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
+                                                          ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
+                                                          const std::string& pose, unsigned width, unsigned height,
+                                                          const ts2::scene::PieHeadKind& kind, ts2::scene::PieHeadView& view);
 
 // A Sim in the family picture, built at its slot (see LotLife::addFamilyPictureSim).
 struct FamilyPictureActor {

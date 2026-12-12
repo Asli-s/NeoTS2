@@ -18,12 +18,12 @@ void set(std::span<std::int16_t> data, std::size_t index, std::int16_t value) {
     }
 }
 
+} // namespace
+
 // The letters a name can't have, as Windows file names can't.
 bool hasForbiddenLetter(const std::string& name) {
     return name.find_first_of("\\/:;*?<>|") != std::string::npos;
 }
-
-} // namespace
 
 MadePerson MadePerson::fromPersonData(std::span<const std::int16_t> personData) {
     const auto at = [&](std::size_t index) { return index < personData.size() ? personData[index] : std::int16_t{0}; };

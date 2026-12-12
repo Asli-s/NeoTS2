@@ -101,6 +101,8 @@ void EditedSim::randomize(std::uint32_t parts, const OutfitCatalog& catalog, Out
         redrawLook(main, {.face = true}, catalog, random);
         eyes_ = property(main.data, "eyecolor");
         faceTemplate_ = main.faceFamily;
+        faceShape_.reset();
+        faceShapeName_.clear();
         faceOverlays_.clear();
         for (const auto& key : main.faceOverlays) {
             if (const CatalogPart* overlay = findPart(catalog, key)) {
@@ -205,11 +207,93 @@ bool EditedSim::setSkin(const std::string& tone, const OutfitCatalog& catalog) {
     return true;
 }
 
+bool EditedSim::setHairs(const std::string& tone, const HairSlots& slots, const OutfitCatalog& catalog) {
+    HairSlots& hairs = hairs_[genderIndex(gender_)];
+    if (catalogGuid(tone) == catalogGuid(hairColour_) && slots == hairs) {
+        return false;
+    }
+    hairColour_ = tone;
+    hairs = slots;
+    fitHairs(catalog);
+    return true;
+}
+
+bool EditedSim::useHead(const SimHead& head, const OutfitCatalog& catalog) {
+    if (head.name == faceShapeName_ && head.overlays == faceOverlays_ && head.eyes == eyes_ && head.hairs == hairs_[genderIndex(gender_)]) {
+        return false;
+    }
+    faceTemplate_.clear();
+    faceShape_ = head.faceShape;
+    faceShapeName_ = head.name;
+    faceOverlays_ = head.overlays;
+    eyes_ = head.eyes;
+    const bool keepColour = age_ == kElder && catalogGuid(head.hairColour) == catalogGuid(kGreyHair);
+    if (!keepColour) {
+        hairColour_ = head.hairColour;
+    }
+    hairs_[genderIndex(gender_)] = head.hairs;
+    fitHairs(catalog);
+    return true;
+}
+
+bool EditedSim::setFaceOverlays(std::vector<std::string> families) {
+    if (families == faceOverlays_) {
+        return false;
+    }
+    faceOverlays_ = std::move(families);
+    return true;
+}
+
+std::string EditedSim::faceHairTone() const {
+    return age_ == kElder ? std::string(kGreyHair) : hairColour_;
+}
+
+const std::vector<scenegraph::Link>& EditedSim::clothes(std::uint32_t category, std::uint32_t part) const {
+    static const std::vector<scenegraph::Link> none;
+    const auto wardrobe = wardrobes_.find({age_, gender_});
+    if (wardrobe == wardrobes_.end()) {
+        return none;
+    }
+    const auto list = wardrobe->second.find(listKey(category, part));
+    return list != wardrobe->second.end() ? list->second : none;
+}
+
+bool EditedSim::wearClothing(const scenegraph::Link& piece, std::uint32_t category, std::uint32_t part, const OutfitCatalog& catalog) {
+    if (part != kTopPart && part != kBottomPart && part != kBodyPart) {
+        return false;
+    }
+    Lists& lists = wardrobes_[{age_, gender_}];
+    const Lists before = lists;
+    if (part == kBodyPart) {
+        lists.erase(listKey(category, kTopPart));
+        lists.erase(listKey(category, kBottomPart));
+    } else {
+        lists.erase(listKey(category, kBodyPart));
+        const std::uint32_t other = part == kTopPart ? kBottomPart : kTopPart;
+        const auto worn = lists.find(listKey(category, other));
+        if (worn == lists.end() || worn->second.empty()) {
+            PartQuery query;
+            query.age = catalogAge(age_);
+            query.gender = gender_;
+            query.species = kHuman;
+            query.part = other;
+            query.category = category;
+            if (const auto found = findParts(catalog, query); !found.empty()) {
+                lists[listKey(category, other)] = {found.front()->key};
+            }
+        }
+    }
+    lists[listKey(category, part)] = {piece};
+    return lists != before;
+}
+
 MadeLook EditedSim::look(const OutfitCatalog& catalog) const {
     MadeLook look;
     look.data = wardrobeData(age_, gender_, catalog);
     defaultSkinOutfits(look.data, catalog);
     look.faceFamily = faceTemplate_;
+    look.faceShape = faceShape_;
+    look.faceShapeName = faceShapeName_;
     look.faceOverlays = faceOverlayKeys(catalog, faceOverlays_, catalogAge(age_), gender_, kHuman,
                                         age_ == kElder ? std::string(kGreyHair) : hairColour_);
     return look;

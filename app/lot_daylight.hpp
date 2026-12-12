@@ -23,8 +23,9 @@ class LotLife;
 // Keeps a played lot lit for its time of day. When the clock's lighting state changes (7 am and 7 pm as
 // shipped), the light is worked out again in the background with the new sky and skirt colours, and
 // outdoor object lights and light maps fade to it over a few real seconds, as the game's do. Lights in
-// rooms change at once (whether the game fades them is not known yet). The lot is relit the same way
-// when a script changes a lamp (Change Light) and on its first play, as lamps are off until scripts run.
+// rooms change at once (whether the game fades them is not known yet). The lot is relit when a script
+// changes a lamp (Change Light) or a lamp is bought, moved or sold, over the light files' lamp fade
+// time, and on its first play, as lamps are off until scripts run.
 class LotDaylight {
 public:
     // `state` is what the lot was lit with (with `environment`, its environment colour), `place`
@@ -52,6 +53,7 @@ public:
     void settle(ts2::scene::Scene& scene, ts2::render::IRenderer& renderer, LotLife& life);
 
 private:
+    std::vector<ts2::scene::lotlightobjects::LiveObject> liveObjects(ts2::scene::Assets& assets, const ts2::scene::Scene& scene, LotLife& life);
     void put(LotLight& light, ts2::scene::Scene& scene, ts2::render::IRenderer& renderer, LotLife& life);
     // Bounce light (not in the original game): starts filling the objects' grid beside the game
     // from the objects as they are lit now, or once the one being filled is done.
@@ -75,6 +77,9 @@ private:
     };
     std::vector<Lamp> lamps_;
     bool lampsRead_ = false;
+    std::vector<ts2::scene::lotlightobjects::LiveObject> live_;
+    std::map<std::string, bool> lightModels_;
+    std::optional<std::uint64_t> liveFor_;  // the world's objects version live_ was read at
     bool again_ = false;
     std::uint64_t roomLightsVersion_ = 0;  // the world's room light version last lit
     std::future<std::shared_ptr<LotLight>> working_;

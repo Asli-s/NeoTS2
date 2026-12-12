@@ -6,6 +6,7 @@
 #include "diag/log.hpp"
 #include "formats/propset.hpp"
 #include "formats/reference_list.hpp"
+#include "formats/str.hpp"
 #include "scene/game_sort.hpp"
 
 #include <algorithm>
@@ -21,7 +22,8 @@ namespace ts2::scene {
 
 namespace {
 
-constexpr std::uint32_t kCollection = 0x6C4F359D, kBinaryIndex = 0x0C560F39, kPartProperties = 0xEBCF3E27;
+constexpr std::uint32_t kCollection = 0x6C4F359D, kBinaryIndex = 0x0C560F39, kPartProperties = 0xEBCF3E27, kNameList = 0x53545223;
+constexpr std::uint32_t kAgeData = 0xAC598EAC;
 constexpr std::uint32_t kTextureOverlay = 0x2C1FD8A1, kMeshOverlay = 0x0C1FE246;
 constexpr std::uint32_t kBuiltInGroup = 0x0FFEFEFE, kBuiltInInstance = 0x0FFE0000;
 
@@ -121,15 +123,35 @@ std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std:
 
 namespace {
 
-void readBins(content::ResourceIndex& index, CatalogBins& bins) {
+void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded) {
     auto& entries = bins.packages.emplace_back();
     for (const auto& r : index.resources()) {
         const auto& key = r.entry.key;
-        if (key.type != kCollection && key.type != kBinaryIndex) {
+        if (key.type != kCollection && key.type != kBinaryIndex && key.type != kAgeData && key.type != kNameList) {
             continue;
         }
         try {
+            if (key.type == kNameList) {
+                const auto table = str::parse(index.read(r));
+                if (!bins.nameLists.contains(table.name)) {
+                    auto& names = bins.nameLists[table.name];
+                    for (const auto* e : table.forLanguage(1)) {
+                        names.push_back(e->value);
+                    }
+                }
+                continue;
+            }
             const auto p = propset::parse(index.read(r));
+            if (key.type == kAgeData) {
+                const auto skin = p.find("skincolor");
+                bins.templates.push_back({{key.type, key.group, key.instance, key.instanceHigh},
+                                          propset::number(p, "age"),
+                                          propset::number(p, "gender"),
+                                          propset::number(p, "species"),
+                                          skin != p.end() ? skin->second : std::string(),
+                                          index.packagePath(r.package), downloaded});
+                continue;
+            }
             if (key.type == kCollection) {
                 const auto type = p.find("type");
                 bins.collections.push_back({{key.type, key.group, key.instance, key.instanceHigh},
@@ -161,12 +183,12 @@ CatalogBins readCatalogBins(const std::vector<std::filesystem::path>& packages) 
             diag::warnOnce(std::string("catalog bins: a package that can't be read is left out: ") + ex.what());
             continue;
         }
-        readBins(index, bins);
+        readBins(index, bins, false);
     }
     // Custom content files its parts with binary indexes of its own, kept in its own packages.
     content::ResourceIndex downloads;
     if (content::addDownloads(downloads) > 0) {
-        readBins(downloads, bins);
+        readBins(downloads, bins, true);
     }
     return bins;
 }

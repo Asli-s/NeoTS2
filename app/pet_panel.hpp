@@ -36,7 +36,22 @@ public:
     void mouseMoved(int x, int y) {
         moodPopup_.mouseAt(x, y);
         relationships_.mouseAt(x, y);
+        needs_.mouseMoved(x, y);
     }
+    // A left press (`down`) or release at (x, y). A release reaches the needs and relationships even
+    // while hidden, which ends their drags.
+    void mouseButton(int x, int y, bool down) {
+        if (sub_ == Sub::Relationships || !down) {
+            relationships_.mouseButton(x, y, down);
+        }
+        if (sub_ == Sub::Needs || !down) {
+            needs_.mouseButton(x, y, down);
+        }
+    }
+    void setNeedsDrag(bool on) { needs_.setDrag(on); }
+    std::vector<NeedsPanel::Edit> takeNeedEdits() { return needs_.takeEdits(); }
+    void setRelationshipMeterDrag(bool on) { relationships_.setMeterDrag(on); }
+    std::vector<RelationshipsPanel::MeterEdit> takeRelationshipEdits() { return relationships_.takeMeterEdits(); }
 
     // Handles a click on one of the panel's own buttons. Returns whether it was one.
     bool clicked(int window);

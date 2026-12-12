@@ -7,6 +7,7 @@
 #include "formats/dbpf.hpp"
 #include "formats/image.hpp"
 #include "formats/resource_types.hpp"
+#include "sim/chemistry.hpp"
 #include "sim/ground_click.hpp"
 #include "sim/motives.hpp"
 #include "sim/pie_menu.hpp"
@@ -17,6 +18,7 @@
 #include <climits>
 #include <format>
 #include <limits>
+#include <map>
 #include <set>
 #include <string_view>
 
@@ -358,14 +360,17 @@ std::span<const std::int16_t> LotLife::personData(std::int16_t sim) {
 }
 
 std::vector<LotLife::Relationship> LotLife::relationships(std::int16_t sim) {
-    constexpr std::size_t kFamily = 0x3D, kSpecies = 0xBA, kHidden = 0x44;
+    constexpr std::size_t kFamily = 0x3D, kSpecies = 0xBA, kHidden = 0x44, kLikesMale = 0x16, kLikesFemale = 0x17;
+    constexpr std::size_t kAttraction = 8;
+    constexpr std::uint16_t kAttractionTuning = 0x115;
     auto& world = sim_->world();
     const auto* object = world.find(sim);
     const std::int16_t self = object ? world.neighborIdOf(*object) : 0;
     if (self == 0 || object->personData[kFamily] == 0) {
         return {};
     }
-    std::set<std::int16_t> household, onLot;
+    std::set<std::int16_t> household;
+    std::map<std::int16_t, const ts2::sim::SimObject*> onLot;  // by neighbor id
     for (const std::int16_t member : sim_->household()) {
         if (const auto* m = world.find(member)) {
             household.insert(world.neighborIdOf(*m));
@@ -373,8 +378,20 @@ std::vector<LotLife::Relationship> LotLife::relationships(std::int16_t sim) {
     }
     for (const auto* p = world.nextAfter(0, [](const auto& o) { return o.isPerson(); }); p != nullptr;
          p = world.nextAfter(p->id, [](const auto& o) { return o.isPerson(); })) {
-        onLot.insert(world.neighborIdOf(*p));
+        onLot.emplace(world.neighborIdOf(*p), p);
     }
+    const auto withWhom = [&](const ts2::sim::Boxed<ts2::sim::QueuedInteraction>& q) -> std::int16_t {
+        const auto* icon = q ? world.find(q->icon()) : nullptr;
+        return icon && icon->isPerson() ? world.neighborIdOf(*icon) : std::int16_t{0};
+    };
+    const std::int16_t withNow = withWhom(object->running), withNested = withWhom(object->runningSub);
+    const auto* tuning = sim_->code().constants(ts2::sim::kGlobalGroup, kAttractionTuning);
+    // The chemistry reads a Sim's age from the Sim on the lot when there is one.
+    const auto ageOf = [&](std::int16_t neighbor) {
+        const auto it = onLot.find(neighbor);
+        return it != onLot.end() ? it->second->personData[ts2::sim::kLifeStagePersonData]
+                                 : world.neighborPersonValue(neighbor, ts2::sim::kLifeStagePersonData);
+    };
     std::vector<Relationship> out;
     for (const std::int16_t other : world.neighborRelationshipTargets(self)) {
         if (other == self || world.neighbor(other) == nullptr) {
@@ -395,9 +412,35 @@ std::vector<LotLife::Relationship> LotLife::relationships(std::int16_t sim) {
         r.skip = (person(kHidden) & 1) != 0;
         r.household = household.contains(other);
         r.onLot = onLot.contains(other);
+        r.rank = other == withNow ? 0 : other == withNested ? 1 : r.onLot ? 2 : 3;
+        ts2::sim::ChemistryPair pair;
+        pair.flags = r.flags;
+        pair.family = r.familyTie;
+        pair.mine = value(kAttraction);
+        pair.theirs = world.neighborRelationshipValue(other, self, kAttraction);
+        const std::int16_t both[2]{self, other};
+        for (std::size_t i = 0; i < 2; ++i) {
+            pair.species[i] = world.neighborPersonValue(both[i], kSpecies);
+            pair.age[i] = ageOf(both[i]);
+            pair.gender[i] = world.neighborPersonValue(both[i], ts2::sim::kGenderPersonData);
+            pair.likesMale[i] = world.neighborPersonValue(both[i], kLikesMale);
+            pair.likesFemale[i] = world.neighborPersonValue(both[i], kLikesFemale);
+        }
+        const auto chemistry = ts2::sim::chemistryOf(pair, tuning ? std::span<const std::int16_t>(*tuning) : std::span<const std::int16_t>{});
+        r.chemistry = chemistry.level;
+        r.chemistryKey = chemistry.key;
         out.push_back(r);
     }
     return out;
+}
+
+void LotLife::setRelationshipValue(std::int16_t sim, std::int16_t neighbor, std::size_t index, int value) {
+    auto& world = sim_->world();
+    const std::int16_t self = neighborId(sim);
+    const auto* values = self != 0 ? world.neighborRelationshipValues(self, neighbor) : nullptr;
+    if (values != nullptr && index < values->size()) {
+        world.neighborRelationship(self, neighbor)[index] = value;
+    }
 }
 
 std::vector<LotLife::InventoryObject> LotLife::inventoryObjects(std::int16_t sim) {
@@ -612,13 +655,16 @@ std::int16_t LotLife::familyFriends(std::int16_t sim) {
     return world.hasFamily(family) ? world.familyFriends(family) : mutualFriends(sim);
 }
 
-std::vector<std::vector<std::int16_t>> LotLife::inventoryTokenValues(std::int16_t sim, std::uint32_t guid) {
+std::vector<std::vector<std::int16_t>> LotLife::inventoryTokenValues(std::int16_t sim, std::uint32_t guid, bool singularOnly) {
     std::vector<std::vector<std::int16_t>> out;
     const auto* inventory = ownInventory(sim);
     if (inventory == nullptr) {
         return out;
     }
     for (const auto* list : {&inventory->singular, &inventory->counted}) {
+        if (singularOnly && list == &inventory->counted) {
+            break;
+        }
         for (const auto& token : *list) {
             if (token->guid == guid) {
                 out.push_back(token->properties);
@@ -737,6 +783,12 @@ std::array<int, 16> LotLife::motives(std::int16_t sim) {
         }
     }
     return out;
+}
+
+void LotLife::setMotive(std::int16_t sim, std::size_t motive, int value) {
+    if (auto* object = sim_->world().find(sim); object != nullptr && motive < object->motives.size()) {
+        object->motives[motive] = static_cast<float>(value);
+    }
 }
 
 int LotLife::mood(std::int16_t sim) {

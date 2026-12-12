@@ -35,7 +35,8 @@ PortraitCamera portraitCamera(const Transform& place, const std::array<float, 3>
 // (facing +y) whose head joint is at `head`: it frames a box round the head (0.3 wide and deep,
 // from 0.1 below the joint to 0.2 above it) with a 20 degree view across, from straight in front.
 // The Sim is turned `turn` radians about its up axis (positive turns its face to the view's right).
-PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, unsigned height, float turn = 0);
+// `away` moves the camera that many times as far off.
+PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, unsigned height, float turn = 0, float away = 1);
 
 // Plan Outfit's Sim view camera for a `width` x `height` view of a Sim at the origin (facing +y) whose
 // posed box has its centre at `centre`. As simViewCamera, it fits a box 1 wide and 2 deep, whatever

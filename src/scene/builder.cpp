@@ -452,8 +452,8 @@ void readLayer(const sg::Material& m, Material& out) {
 
 } // namespace
 
-int SceneBuilder::material(const std::string& name, bool hair) {
-    const std::string key = lower(name) + (hair ? "|hair" : "");
+int SceneBuilder::material(const std::string& name, bool hair, std::string_view asType) {
+    const std::string key = lower(name) + (hair ? "|hair" : "") + (asType.empty() ? "" : "|" + lower(std::string(asType)));
     if (const auto it = materials_.find(key); it != materials_.end()) {
         return it->second;
     }
@@ -500,6 +500,8 @@ int SceneBuilder::material(const std::string& name, bool hair) {
     }
     if (hair) {
         m.type = "SimHair";
+    } else if (!asType.empty()) {
+        m.type = asType;
     }
     const bool deprecated = asStandardMaterial(m);
     Material out;
@@ -1403,12 +1405,12 @@ int SceneBuilder::layeredMaterial(const std::string& name, const std::string& ma
 }
 
 int SceneBuilder::compositeMaterial(const std::string& name, const std::string& material, const std::vector<std::string>& textures,
-                                    std::size_t skinLayers) {
+                                    std::size_t skinLayers, std::string_view asType) {
     const std::string key = lower(name);
     if (const auto it = materials_.find(key); it != materials_.end()) {
         return it->second;
     }
-    const int base = this->material(material);
+    const int base = this->material(material, false, asType);
     if (base < 0) {
         return -1;
     }
