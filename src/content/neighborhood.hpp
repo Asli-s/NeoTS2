@@ -1,5 +1,6 @@
 #pragma once
 
+#include "formats/business.hpp"
 #include "formats/datatables.hpp"
 #include "formats/fami.hpp"
 #include "formats/famt.hpp"
@@ -78,8 +79,8 @@ struct Neighborhood {
     // The id of the neighborhood whose package places each lot: this one or one of its
     // sub-neighborhoods, whose lots are read with this one's.
     std::map<std::int32_t, std::int32_t> lotNeighborhoods;
-    // The lots with a business record (0x104F6A6E, instance = lot id), in any of those neighborhoods.
-    std::set<std::int32_t> businessLots;
+    // By lot id. Empty for one whose record can't be read.
+    std::map<std::int32_t, std::optional<business::Business>> businesses;
     // Each placed lot's owner (a neighbor id, 0 for none).
     std::map<std::int32_t, std::int32_t> lotOwners;
     // Each apartment's building (an apartment's own lot, type 9), and each building's apartments lived
@@ -128,6 +129,9 @@ struct Neighborhood {
 };
 
 Neighborhood loadNeighborhood(const std::filesystem::path& neighborhoodPackage);
+
+// None when the package has none. Throws when the package or the record is broken.
+std::optional<nhoodid::NeighborhoodId> neighborhoodIdentity(const std::filesystem::path& neighborhoodPackage);
 
 // The identity of every neighborhood and sub-neighborhood in a Neighborhoods folder (the
 // packages directly in each neighborhood's folder) in the order the game adds them as it starts.

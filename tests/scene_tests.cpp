@@ -10,9 +10,14 @@
 #include "../app/object_materials.hpp"
 #include "scene/composite_blocks.hpp"
 #include "scene/rig_layers.hpp"
+#include "scene/hair_swing.hpp"
 #include "scene/sim_builder.hpp"
 #include "scene/neighborhood_scene.hpp"
 #include "scene/prop_fade.hpp"
+#include "scene/friend_arc.hpp"
+#include "scene/create_sim_camera.hpp"
+#include "scene/platform_turn.hpp"
+#include "scene/edit_history.hpp"
 #include "scene/hood_drift.hpp"
 #include "scene/effect_models.hpp"
 #include "scene/model_particles.hpp"
@@ -27,6 +32,7 @@
 #include "scene/curved_pool.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene.hpp"
+#include "scene/lot_skirt.hpp"
 #include "scene/instance_merge.hpp"
 #include "scene/imposter_bake.hpp"
 #include "scene/imposter_cache.hpp"
@@ -84,6 +90,36 @@ std::size_t systemsPlaying(const ts2::scene::EffectPlayer& player) {
 
 // A model part shows from its start until it is stopped, where its effect is, tinted by the effect's
 // messages times its block's colour and alpha.
+void friendArcsSpanTheTwoHomes() {
+    const auto arc = ts2::scene::friendArc({0, 0, 10}, {400, 0, 30}, 3);
+    const auto& at = arc.positions;
+    constexpr std::size_t kAround = 8, kAlong = 32;
+    CHECK(arc.material == 3 && at.size() == kAround * kAlong * 3 && arc.normals.size() == at.size() && arc.uvs.size() == kAround * kAlong * 2);
+    if (at.size() != kAround * kAlong * 3) {
+        return;
+    }
+    const auto middle = [&](std::size_t ring) {
+        std::array<float, 3> sum{};
+        for (std::size_t k = 0; k + 1 < kAround; ++k) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                sum[axis] += at[(ring * kAround + k) * 3 + axis] / (kAround - 1);
+            }
+        }
+        return sum;
+    };
+    const auto near = [](float a, float b) { return std::abs(a - b) < 0.01f; };
+    const auto first = middle(0), last = middle(kAlong - 1), top = middle(kAlong / 2);
+    CHECK(near(first[0], 0) && near(first[1], 0) && near(first[2], 10));
+    CHECK(near(last[0], 400) && near(last[1], 0) && near(last[2], 30));
+    CHECK(top[2] > 100 && top[2] < 130);
+    for (std::size_t i = arc.indices.size() / 2; i + 2 < arc.indices.size(); i += 3) {
+        const float *a = &at[arc.indices[i] * 3], *b = &at[arc.indices[i + 1] * 3], *c = &at[arc.indices[i + 2] * 3], *n = &arc.normals[arc.indices[i] * 3];
+        const float u[3]{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v[3]{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        CHECK((u[1] * v[2] - u[2] * v[1]) * n[0] + (u[2] * v[0] - u[0] * v[2]) * n[1] + (u[0] * v[1] - u[1] * v[0]) * n[2] > 0);
+    }
+    CHECK(ts2::scene::friendArc({5, 5, 0}, {5, 5, 9}, 3).indices.empty());
+}
+
 void effectModelsShowUntilStopped() {
     using namespace ts2;
     effects::File file;
@@ -2908,6 +2944,97 @@ void unanimatedJointsKeepTheMeshRest() {
     CHECK(std::abs(skeleton[1]) < 1e-5f && std::abs(skeleton[2] - 2) < 1e-5f);
 }
 
+ts2::scenegraph::ResourceNode hairModel(int kind, std::optional<float> limit0 = std::nullopt) {
+    using ts2::scenegraph::DataValue;
+    DataValue list;
+    list.type = DataValue::Type::List;
+    list.name = "tsDynamicsBehavior.s";
+    const auto number = [&](const char* name, int v) {
+        auto& d = list.items.emplace_back();
+        d.type = DataValue::Type::Int;
+        d.name = name;
+        d.integer = v;
+    };
+    number("DynamicsBehaviorSkinType", 10);
+    number("DynamicsBehaviorValue", kind);
+    if (limit0) {
+        auto& d = list.items.emplace_back();
+        d.type = DataValue::Type::Float;
+        d.name = "DynamicsBehaviorLimit0";
+        d.floats = {*limit0};
+    }
+    ts2::scenegraph::ResourceNode model;
+    model.nodes.resize(2);
+    model.nodes[0].name = "b_hair";
+    model.nodes[0].translation = {0, 0.06f, -0.1f};
+    model.nodes[0].rotation = {-0.70710678f, 0, 0, 0.70710678f};
+    model.nodes[0].extensions = {1};
+    model.nodes[1].kind = ts2::scenegraph::SceneNode::Kind::DataList;
+    model.nodes[1].dataList = std::make_shared<DataValue>(std::move(list));
+    return model;
+}
+
+void hairJointsComeFromTheirLists() {
+    using Kind = ts2::scene::HairJoint::Kind;
+    const float degree = std::numbers::pi_v<float> / 180.0f;
+    const auto joints = ts2::scene::hairJoints(hairModel(2));
+    CHECK(joints.size() == 1 && joints[0].name == "b_hair" && joints[0].kind == Kind::Constraint);
+    CHECK(std::abs(joints[0].high[1] - 4 * degree) < 1e-5f && std::abs(joints[0].high[2] - 20 * degree) < 1e-5f);
+    CHECK(std::abs(joints[0].low[0] + 5 * degree) < 1e-5f && std::abs(joints[0].high[0] - 20 * degree) < 1e-5f);
+    CHECK(std::abs(ts2::scene::hairJoints(hairModel(2, -30.0f))[0].low[0] + 30 * degree) < 1e-5f);
+    CHECK(ts2::scene::hairJoints(hairModel(1, -0.01f))[0].low[0] == -0.01f);
+    CHECK(ts2::scene::hairJoints(hairModel(-1)).empty() && ts2::scene::hairJoints(hairModel(7)).empty());
+    CHECK(ts2::scene::hairJoints(hairModel(0, std::numeric_limits<float>::quiet_NaN())).empty());
+}
+
+// Hair swings within its limits, settles, and hangs at rest while the clock runs fast.
+void hairSwingsWithTheHead() {
+    using ts2::scene::Transform;
+    ts2::scene::Rig rig;
+    rig.nodes.push_back({"head_grip", -1, {0, 0, 1.6f}, {0, 0, 0, 1}});
+    rig.nodes.push_back({"b_hair", 0, {0, 0.06f, -0.1f}, {-0.70710678f, 0, 0, 0.70710678f}});
+    const auto joints = ts2::scene::hairJoints(hairModel(2));
+    ts2::scene::Rig dog = rig;
+    ts2::scene::wearHair(dog, "duskel", joints);
+    CHECK(dog.hair.empty());
+    ts2::scene::wearHair(rig, "cuSkel", joints);
+    CHECK(rig.hair.size() == 1 && rig.hair[0].node == 1 && std::abs(rig.hair[0].arm - 0.12f) < 1e-6f);
+    std::vector<Transform> world;
+    ts2::scene::poseRig(rig, nullptr, 0, world);
+    const auto rest = world[1].m;
+    ts2::scene::HairMotion motion;
+    float most = 0;
+    for (int i = 0; i <= 300; ++i) {
+        const float t = static_cast<float>(i) / 50.0f;
+        ts2::scene::swingHair(rig, Transform::of({std::min(t, 1.0f) * 3, 0, 0}, {0, 0, 0, 1}), world, t, motion);
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float s = motion.joints[0].shown[k];
+            CHECK(s >= joints[0].low[k] - 1e-5f && s <= joints[0].high[k] + 1e-5f);
+            most = std::max(most, std::abs(s));
+        }
+        if (i == 5) {
+            CHECK(ts2::scene::hairSwings(motion));
+            auto drawn = world;
+            ts2::scene::placeHair(rig, motion, true, drawn);
+            CHECK(std::abs(drawn[1].m[6] - rest[6]) < 1e-5f);
+            ts2::scene::placeHair(rig, motion, false, drawn);
+            CHECK(drawn[1].m != rest);
+        }
+    }
+    CHECK(most > 0.01f);
+    CHECK(std::abs(motion.joints[0].shown[0]) < 0.001f && std::abs(motion.joints[0].shown[2]) < 0.001f);
+    CHECK(!ts2::scene::hairSwings(motion));
+    ts2::scene::swingHair(rig, Transform::at(3, 0, 0, 0.2f), world, 6.016, motion);
+    CHECK(ts2::scene::hairSwings(motion) && motion.joints[0].swing != (std::array<float, 3>{0, 0, 0}));
+    int steps = 0;
+    for (; ts2::scene::hairSwings(motion) && steps < 1000; ++steps) {
+        ts2::scene::swingHair(rig, Transform::at(3, 0, 0, 0.2f), world, 6.016 + (steps + 1) * 0.016, motion);
+    }
+    CHECK(steps < 1000 && std::abs(motion.joints[0].shown[0]) < 0.01f);
+    ts2::scene::swingHair(rig, Transform{}, world, 0.5, motion);
+    CHECK(motion.ms == 500 && motion.joints[0].swing[0] == 0);
+}
+
 // The head turns so that the eye (head_grip, up the head's Y) looks along the head's Z through the
 // target, its X square to the target and the pole, whatever its parent's turn.
 void headAimsItsEyeAtTheTarget() {
@@ -3015,6 +3142,24 @@ void lookTurnsHoldsAndTurnsBack() {
     const auto t = held.target(), p = pose(20).target;
     CHECK(std::abs(t[0] - p[0]) < 1e-3f && std::abs(t[1] - p[1]) < 1e-3f && std::abs(t[2] - p[2]) < 1e-3f);
     CHECK(std::abs(held.pole()[1] - 1) < 1e-5f);
+}
+
+void hurriedLooksTurnFasterAndHoldLonger() {
+    using namespace look;
+    auto r = request(1, 0, 1500);
+    LookController fixed;
+    fixed.begin(r);
+    run(fixed, pose(20), 0, 33);
+    fixed.hurry(3);
+    CHECK(fixed.current() != nullptr && fixed.current()->towards == r.towards && fixed.current()->remainingMs == 1500);
+    r.hurryRate = 1;
+    LookController c;
+    c.begin(r);
+    run(c, pose(20), 0, 33);
+    c.hurry(3);
+    c.hurry(3);
+    CHECK(c.current() != nullptr && std::abs(c.current()->towards - 3 * r.towards) < 1e-4f && std::abs(c.current()->away - 3 * r.away) < 1e-4f);
+    CHECK(c.current() != nullptr && c.current()->remainingMs == 4500);
 }
 
 // A newer look cancels the one followed, STOP turns the head back, and a target outside the cone
@@ -3262,6 +3407,44 @@ void aClipJustStartedPosesItsJointsInFull() {
     CHECK(pose.objectNodes.contains(1) && std::abs(pose.objectNodes.at(1)[0].m[11]) < 1e-5f);
 }
 
+// A clip at a hundredth of the weight barely shows beside one at full weight, but shows in full alone.
+void aLightClipShowsInFullOnlyAlone() {
+    auto rig = std::make_shared<ts2::scene::Rig>();
+    rig->nodes.push_back({"root", -1, {0, 0, 0}, {0, 0, 0, 1}});
+    const auto holdingAt = [&](float x) {
+        auto clip = std::make_shared<ts2::anim::Animation>();
+        clip->duration = 1000;
+        ts2::anim::Channel move;
+        move.name = "root";
+        move.flags = static_cast<std::uint32_t>(ts2::anim::ChannelKind::Translation) << 22 | 0x8000;
+        move.components.resize(3);
+        move.components[0].keys = {{0, x, 0, 0}};
+        move.components[1].keys = move.components[2].keys = {{0, 0, 0, 0}};
+        clip->channels.push_back(move);
+        return std::make_shared<const ts2::scene::RigAnimation>(ts2::scene::bindAnimation(*rig, clip));
+    };
+    ts2::scene::Scene scene;
+    auto& actor = scene.objectActors.emplace_back();
+    actor.object = 1;
+    actor.rig = rig;
+    actor.clips.resize(2);
+    actor.clips[0].animation = holdingAt(0);
+    actor.clips[0].end = 1;
+    actor.clips[0].fadeIn = actor.clips[0].fadeOut = false;
+    actor.clips[1].animation = holdingAt(1);
+    actor.clips[1].weight = 0.01f;
+    actor.clips[1].end = 2;
+    const auto xAt = [&](double seconds) {
+        ts2::scene::ScenePose pose;
+        pose.held[1] = {ts2::scene::HeldJoint{{5, 0, 0}, {0, 0, 0, 1}}};
+        ts2::scene::poseActors(scene, seconds, pose);
+        return pose.objectNodes.contains(1) ? pose.objectNodes.at(1)[0].m[3] : -1.0f;
+    };
+    CHECK(std::abs(xAt(0.5) - 0.01f / 1.01f) < 1e-4f);
+    actor.clips.erase(actor.clips.begin());
+    CHECK(std::abs(xAt(0) - 1) < 1e-4f && std::abs(xAt(1) - 1) < 1e-4f && std::abs(xAt(1.999) - 1) < 1e-4f);
+}
+
 void roomSamplesAreGatheredAsTheGame() {
     using namespace ts2::scene;
     // The game's name hashes and thumbnail average.
@@ -3419,6 +3602,15 @@ void pickerFindsTheNearestShownTriangle() {
     CHECK(hit && hit->instance == 3 && std::abs(hit->distance - 4) < 1e-5f);
     scene.instances[3].transform = Transform::at(5, 5, 6, 0);
     picker.update(scene, 3);
+    hit = picker.pick(scene, {}, eye, down);
+    CHECK(hit && hit->instance == 1);
+    Instance sea = scene.instances[0];
+    sea.transform = Transform::at(0, 0, 8, 0);
+    for (const char* name : {kLotSeaName, kLotSeaDepthName}) {
+        sea.name = name;
+        scene.instances.push_back(sea);
+        picker.update(scene, scene.instances.size() - 1);
+    }
     hit = picker.pick(scene, {}, eye, down);
     CHECK(hit && hit->instance == 1);
     // A turn and a move undone.
@@ -4118,6 +4310,133 @@ ts2::effects::File driftEffects() {
     return f;
 }
 
+// The podium turns an eighth of a turn a second while its clip plays. A drag stays until another clip.
+void createSimPlatformTurns() {
+    constexpr float kEighth = 3.14159265f / 4, kEndless = ts2::scene::kPlatformTurnLength;
+    const std::string left = "o-ProceduralCASPlatformRotateCCW", right = "o-proceduralcasplatformrotatecw", reset = "o-caspodiumarea-podiumreset";
+    ts2::scene::PlatformTurn turn;
+    turn.follow(left, 1000, kEndless, 1, 1500);
+    turn.follow(left, 1000, kEndless, 1, 2000);
+    CHECK(std::fabs(turn.radians - kEighth) < 1e-4f);
+    turn.follow(left, 1000, 2000, 1, 3100);
+    CHECK(std::fabs(turn.radians - 2 * kEighth) < 1e-4f);
+    turn.follow(right, 4000, kEndless, 1, 5000);
+    CHECK(std::fabs(turn.radians - kEighth) < 1e-4f);
+    turn.add(0.5f, 5500);
+    turn.follow(reset, 3500, 0, 1, 6000);
+    CHECK(std::fabs(turn.radians - kEighth - 0.5f) < 1e-4f);
+    turn.follow(reset, 7000, 0, 1, 7000);
+    CHECK(turn.radians == 0);
+
+    ts2::scene::Rig rig;
+    rig.nodes.resize(3);
+    rig.nodes[1].parent = rig.nodes[2].parent = 0;
+    rig.nodes[2].parent = 1;
+    std::vector<ts2::scene::Transform> world{{}, ts2::scene::Transform::at(2, 1, 0, 0.3f), ts2::scene::Transform::at(3, 1, 0, 0)};
+    ts2::scene::turnJoint(rig, 1, 2 * kEighth, world);
+    CHECK(world[0].m == ts2::scene::Transform{}.m);
+    CHECK(std::fabs(world[1].m[3] - 2) < 1e-5f && std::fabs(world[1].m[7] - 1) < 1e-5f);
+    CHECK(std::fabs(world[2].m[3] - 2) < 1e-5f && std::fabs(world[2].m[7] - 2) < 1e-5f);
+    ts2::scene::turnJoint(rig, 5, 1, world);
+    CHECK(std::fabs(world[2].m[3] - 2) < 1e-5f);
+}
+
+void createSimCameraGoesFromViewToView() {
+    const auto config = [](const char* name, const char* speed) {
+        return ts2::camera::parse(std::string("camera \"") + name + "\" CreateASim\nfov 54\nclip 0.1 500\nsetparam interpolatespeedto " + speed +
+                                  "\nsetparam interpolatespeedfrom " + speed + "\n")[0];
+    };
+    const std::array<float, 9> straight{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const std::array<float, 9> left{0, -1, 0, 1, 0, 0, 0, 0, 1};  // a quarter turn about z
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+
+    ts2::scene::CreateSimCamera camera;
+    CHECK(!camera.view());
+    CHECK(camera.go(config("A", "0.1"), {0, 0, 1}, straight) && !camera.moving());
+    CHECK(near(camera.view()->forward()[1], 1) && near(camera.view()->up()[2], 1));
+
+    CHECK(camera.go(config("B", "0.1"), {10, 0, 1}, left) && camera.moving());
+    CHECK(near(camera.view()->eye[0], 0));
+    camera.step(2500);  // 2500 * 0.02 * 0.1 / 10 = half the way, where the easing is at its middle
+    CHECK(near(camera.view()->eye[0], 5) && near(camera.view()->forward()[0], -std::sqrt(0.5f)));
+    CHECK(camera.go(config("B", "0.1"), {10, 0, 1}, left) && near(camera.view()->eye[0], 5));
+    camera.step(2500);
+    CHECK(!camera.moving() && near(camera.view()->eye[0], 10) && near(camera.view()->forward()[0], -1));
+
+    CHECK(camera.go(config("C", "0"), {50, 0, 1}, straight) && !camera.moving() && camera.view()->eye[0] == 50);
+    CHECK(camera.go(config("A", "0.1"), {0, 0, 1}, straight) && !camera.moving() && camera.view()->eye[0] == 0);
+
+    CHECK(!camera.go(config("D", "0.1"), {NAN, 0, 1}, straight) && !camera.go(config("D", "0.1"), {1, 0, 1}, {}));
+    ts2::camera::Config noFov = config("D", "0.1");
+    noFov.fov.reset();
+    CHECK(!camera.go(noFov, {1, 0, 1}, straight) && camera.view()->eye[0] == 0);
+}
+
+void createSimCameraZooms() {
+    const auto config = [](const char* name) {
+        return ts2::camera::parse(std::string("camera \"") + name +
+                                  "\" CreateASim\nfov 54\nclip 0.1 500\nsetparam interpolatespeedto 0.1\nsetparam interpolatespeedfrom 0.1\n"
+                                  "setparam minzoom 0\nsetparam maxzoom 2\nsetparam keyboardzoomspeed 0.05\nsetparam zoomelevation -90\n")[0];
+    };
+    const std::array<float, 9> straight{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+    ts2::scene::CreateSimCamera camera;
+    camera.zoom(1);
+    CHECK(camera.go(config("A"), {0, 0, 1}, straight));
+    camera.step(100);  // 0.9 of a unit, straight up at this elevation
+    CHECK(near(camera.view()->eye[2], 1.9f) && near(camera.view()->eye[1], 0));
+    camera.step(1000);
+    CHECK(near(camera.view()->eye[2], 3));
+    camera.zoom(-1);
+    camera.step(5000);
+    CHECK(near(camera.view()->eye[2], 1));
+    camera.zoom(1);
+    camera.step(1000);
+    CHECK(camera.go(config("B"), {10, 0, 1}, straight) && near(camera.view()->eye[2], 3));
+    camera.step(5000);
+    CHECK(!camera.moving() && near(camera.view()->eye[2], 1) && near(camera.view()->eye[0], 10));
+}
+
+void editsUndoAndRedo() {
+    ts2::scene::EditHistory<int> history;
+    history.push(1, ~0u);
+    CHECK(!history.canUndo() && !history.undo());
+    history.push(2, 2);
+    history.push(3, 4);
+    auto step = history.undo();
+    CHECK(step && step->state == 2 && step->changed == 4);
+    step = history.undo();
+    CHECK(step && step->state == 1 && step->changed == 2 && !history.canUndo());
+    step = history.redo();
+    CHECK(step && step->state == 2 && step->changed == 2 && history.canRedo());
+    history.push(9, 8);
+    CHECK(!history.canRedo() && history.undo()->state == 2);
+    for (int i = 0; i < 300; ++i) {
+        history.push(i, 1);
+    }
+    int steps = 0;
+    while (history.undo()) {
+        ++steps;
+    }
+    CHECK(steps == 99);
+}
+
+void effectCameraNameIsTheCamerasOwn() {
+    ts2::effects::File f;
+    f.cameras.emplace_back().name = "CAS_Family";
+    ts2::effects::VisualEffect effect;
+    effect.level = 1;
+    auto& part = effect.components.emplace_back();
+    part.type = static_cast<std::uint8_t>(ts2::effects::BlockType::Camera);
+    part.index = 0;
+    f.names["cascam_family_effect"] = {0};
+    f.effects.push_back(effect);
+    CHECK(ts2::scene::effectCameraName(f, "CASCam_Family_Effect") == "CAS_Family");
+    CHECK(ts2::scene::effectCameraName(f, "smoke").empty());
+    f.effects[0].components[0].index = 9;  // a broken file's camera past the end
+    CHECK(ts2::scene::effectCameraName(f, "CASCam_Family_Effect").empty());
+}
+
 // Steps a drift `seconds` long at 120 steps a second, keeping the last step that asked for anything.
 ts2::scene::HoodDrift::Step runDrift(ts2::scene::HoodDrift& drift, const std::array<float, 3>& target, float seconds, bool* folded = nullptr) {
     ts2::scene::HoodDrift::Step last;
@@ -4177,6 +4496,39 @@ void hoodDriftInterruptRestartsFromTheCamera() {
     }
     const auto step = runDrift(*drift, moved, 3.2f);
     CHECK(step.goal && std::abs((*step.goal)[0] - 900) < 2 && std::abs((*step.goal)[1] - 100) < 2);
+}
+
+// A lot's new imposter takes the place of its old one. The other lots keep their texture numbers, so
+// nothing else needs uploading again, and the old textures are let go.
+void replacingAnImposterKeepsTheOthersNumbers() {
+    using namespace ts2::scene;
+    const Image picture{2, 2, std::vector<std::uint8_t>(16, 255), {}, 0, {}};
+    const auto lotWith = [&](PaintedTerrain& terrain, std::uint32_t lot, std::uint32_t texture, int lightMap) {
+        PaintedTerrain::ImposterPart part;
+        part.lot = lot;
+        part.texture = texture;
+        part.lightMap = lightMap;
+        terrain.imposters.push_back(part);
+    };
+    PaintedTerrain terrain;
+    for (int i = 0; i < 3; ++i) {
+        terrain.imposterTextures.push_back(picture);
+    }
+    lotWith(terrain, 1, 0, 1);
+    lotWith(terrain, 2, 2, -1);
+    const SharedImages heldElsewhere = terrain.imposterTextures;
+    PaintedTerrain with;
+    with.imposterTextures.push_back(picture);
+    with.imposterTextures.push_back(picture);
+    lotWith(with, 1, 0, 1);
+    replaceImposter(terrain, 1, std::move(with));
+    CHECK(terrain.imposters.size() == 2 && terrain.imposterTextures.size() == 5);
+    CHECK(terrain.imposters[0].lot == 2 && terrain.imposters[0].texture == 2);
+    CHECK(terrain.imposters[1].lot == 1 && terrain.imposters[1].texture == 3 && terrain.imposters[1].lightMap == 4);
+    CHECK(terrain.imposterTextures[0].width == 1 && terrain.imposterTextures[1].width == 1);
+    CHECK(terrain.imposterTextures[2].width == 2 && terrain.imposterTextures[3].width == 2 && terrain.imposterTextures[4].width == 2);
+    // A scene holding the same images keeps its own.
+    CHECK(heldElsewhere.size() == 3 && heldElsewhere[0].width == 2);
 }
 
 // A lot's imposter is drawn again square on to each of its rectangles: a wall from 5 tiles in front
@@ -4759,13 +5111,17 @@ std::vector<Test> sceneTests() {
         {"Room samples are gathered as the game gathers them", roomSamplesAreGatheredAsTheGame},
         {"Portable maths matches the C library", portableMathMatchesTheLibrary},
         {"Joints the animation leaves keep the mesh's own rest", unanimatedJointsKeepTheMeshRest},
+        {"Hair joints come from their lists", hairJointsComeFromTheirLists},
+        {"Hair swings with the head", hairSwingsWithTheHead},
         {"A head aims its eye at the target", headAimsItsEyeAtTheTarget},
         {"Look angles clamp to the head's cone", lookAnglesClampToTheCone},
         {"A look turns, holds and turns back", lookTurnsHoldsAndTurnsBack},
+        {"Hurried looks turn faster and hold longer", hurriedLooksTurnFasterAndHoldLonger},
         {"Looks are replaced, stopped and end at the cone", looksAreReplacedStoppedAndEndAtTheCone},
         {"A lot object's actor poses every joint from its own rig", objectActorsPoseEveryJointFromTheirRig},
         {"Backward clips play from their end", backwardClipsPlayFromTheirEnd},
         {"A clip just started poses its joints in full", aClipJustStartedPosesItsJointsInFull},
+        {"A light clip shows in full only alone", aLightClipShowsInFullOnlyAlone},
         {"Carried Sims hang at the carrier's slot bone", carriedSimsHangAtTheCarriersSlotBone},
         {"Objects hang from their container's posed slot bone", objectsHangFromTheirContainersPosedSlotBone},
         {"Sims without clips keep their own eyes", simsWithoutClipsKeepTheirOwnEyes},
@@ -4846,11 +5202,17 @@ std::vector<Test> sceneTests() {
         {"channel turns take the short way", channelTurnsTakeTheShortWay},
         {"object materials follow Change Material", objectMaterialsFollowChanges},
         {"scene rays meet what is drawn", sceneRaysMeetWhatIsDrawn},
+        {"Create a Sim camera goes from view to view", createSimCameraGoesFromViewToView},
+        {"Create a Sim camera zooms", createSimCameraZooms},
+        {"Create a Sim platform turns", createSimPlatformTurns},
+        {"edits undo and redo", editsUndoAndRedo},
+        {"an effect's camera name is its camera's own", effectCameraNameIsTheCamerasOwn},
         {"neighborhood drift starts after rest and wait", hoodDriftStartsAfterRestAndWait},
         {"neighborhood drift restarts from the camera", hoodDriftInterruptRestartsFromTheCamera},
         {"instances drawn alike join", alikeInstancesJoin},
         {"rugs lie on the floor's light", rugsLieOnTheFloorLight},
         {"imposter shots follow the game layout", imposterShotsFollowTheGameLayout},
+        {"replacing an imposter keeps the others' numbers", replacingAnImposterKeepsTheOthersNumbers},
         {"imposter layers take the game's parts", imposterLayersTakeTheGamesParts},
         {"imposter pages finish as the game's do", imposterPagesFinishAsTheGamesDo},
         {"imposter cache keeps pictures for their package", imposterCacheKeepsPicturesForTheirPackage},
@@ -4861,6 +5223,7 @@ std::vector<Test> sceneTests() {
         {"far houses leave out their largest texture levels", largestLevelsAreLeftOut},
         {"house light maps are compressed with all their levels", lightMapsAreCompressedWithLevels},
         {"a primitive drops the points it doesn't draw", unusedPointsAreDropped},
+        {"friend arcs span the two homes", friendArcsSpanTheTwoHomes},
         {"a scene finds the images its instances draw with", usedImagesAreFound},
     };
 }

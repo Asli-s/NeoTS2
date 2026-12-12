@@ -82,6 +82,15 @@ struct HairFamilies;
 MadeLook makeLook(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random,
                   HairFamilies* families = nullptr);
 
+// A `starting` draw takes only the catalog's starting parts (flag 4), any other only parts without
+// flags 1 or 8.
+struct LookDraw {
+    bool skin = false, hairColour = false, hair = false, clothes = false;
+    bool face = false;
+    bool starting = false;
+};
+void redrawLook(MadeLook& look, const LookDraw& what, const OutfitCatalog& catalog, OutfitRandom& random);
+
 // The one of an outfit object's age data (`outfits`, in the order listed) a Sim of `age` and
 // `gender` flags wears, as Change Outfit picks it: among those whose age and gender are 0 or share
 // a bit with the Sim's, one drawn by a generator seeded with the Sim's GUID when there are several.

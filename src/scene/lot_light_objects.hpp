@@ -32,6 +32,8 @@ struct Queries {
     // Whether a room's light is at 100 percent (the game skips lamps in, and portals into, rooms
     // dimmed below that).
     std::function<bool(std::int16_t room)> roomLit;
+    // Spot lamps light the floor only inside their beams.
+    bool beams = false;
 };
 
 struct Found {

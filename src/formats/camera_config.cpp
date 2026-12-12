@@ -102,6 +102,10 @@ std::vector<Config> parse(std::string_view text) {
             if (lists.size() > 5) setLevels(c, *lists[5], [](ZoomLevel& l) -> float& { return l.pitchMax; });
         } else if (key == "fov" && !lists.empty()) {
             setLevels(c, *lists[0], [](ZoomLevel& l) -> float& { return l.fov; });
+        } else if (key == "fov" && it.size() >= 2 && !it[1].isList) {
+            if (const float fov = std::strtof(it[1].word.c_str(), nullptr); std::isfinite(fov)) {
+                c.fov = fov;
+            }
         } else if (key == "clip" && lists.size() >= 2) {
             setLevels(c, *lists[0], [](ZoomLevel& l) -> float& { return l.nearClip; });
             setLevels(c, *lists[1], [](ZoomLevel& l) -> float& { return l.farClip; });

@@ -9,6 +9,7 @@
 #include "scene/object_effects.hpp"
 #include "scene/outfit_hair.hpp"
 #include "scene/outfit_properties.hpp"
+#include "scene/platform_turn.hpp"
 #include "scene/scene.hpp"
 #include "scene/newborn_face.hpp"
 #include "scene/scene_ray.hpp"
@@ -56,6 +57,7 @@ struct LoadedSimulation {
 
 // A lot's simulation. Its sim is null (saying why) when it can't be built.
 // A move-in is a family from the family bin and what it pays for the lot (see LotSimulation::moveIn).
+// `neighborhoodPackage` is for a lot outside the neighborhoods.
 struct MoveIn {
     std::uint32_t family = 0;
     std::int32_t cost = 0;
@@ -65,7 +67,8 @@ LoadedSimulation loadSimulation(const std::filesystem::path& install, const std:
                                 std::optional<std::int16_t> lastNeighborhood = std::nullopt,
                                 std::optional<MoveIn> moveIn = std::nullopt,
                                 std::vector<std::string> customStations = {},
-                                std::optional<ts2::sim::World::LotTrip> trip = std::nullopt);
+                                std::optional<ts2::sim::World::LotTrip> trip = std::nullopt,
+                                const std::filesystem::path& neighborhoodPackage = {});
 
 // A lot's Sims driven by their own scripts: the lot's simulation, run in step with real time, and
 // each Sim's actor playing the animation its scripts started last (its idle loop until then).
@@ -127,6 +130,17 @@ public:
     // A Sim that got its new age's body since last asked, to draw its portrait again, as the game
     // keeps a portrait for each life stage. Nullopt when there is none.
     std::optional<std::int16_t> takeAgedSim();
+    // Turns Create a Sim's podium and what stands on it by a further `radians`.
+    void turnPlatform(std::int16_t object, float radians) { platformTurns_[static_cast<std::uint32_t>(object)].add(radians, drawnMs()); }
+    // Builds a body in the background for a Sim about to be made. Only the last one is kept.
+    void prepareMadeSim(ts2::scene::Scene& scene, ts2::scene::MadeLook look);
+    bool madeSimPrepared() const { return preparedSim_ && preparedSim_->built; }
+    void givePreparedSim(std::int16_t neighbor);
+    void setMadeLook(std::int16_t neighbor, ts2::scene::MadeLook look);
+    // Rebuilds such a Sim's body in the background. takeRemadeSim tells once it is worn or has failed.
+    void remakeSim(const ts2::scene::Scene& scene, std::int16_t sim);
+    std::optional<std::int16_t> takeRemadeSim();
+    std::shared_future<ts2::scene::OutfitCatalog> outfitCatalog() const { return outfitCatalog_; }
     // A Sim's life stage (person data 0x3A), its motives as the panels show them (whole numbers)
     // and its mood (motive 3). 0 for a Sim that is gone.
     std::int16_t lifeStage(std::int16_t sim);
@@ -807,6 +821,7 @@ private:
     std::optional<ts2::scene::Transform> drawnJoint(const LookAim& aim, double nowMs);
     std::optional<ts2::scene::Transform> partSlot(std::int16_t part, std::size_t slot, const ts2::scene::Scene& scene);
     std::optional<ts2::scene::Transform> slotPlace(const ts2::scene::PlacedObject& placed, std::size_t slot, const ts2::scene::Scene& scene);
+    float platformTurn(const ts2::sim::SimObject& object);
     const ts2::scene::Transform& standingPlace(const ts2::scene::PlacedObject& placed, const ts2::scene::Scene& scene) const;
     void addCreatedObjects(ts2::scene::Scene& scene, bool removeSims = true);
     // Puts a Sim created during play into the scene. False when it has no look to draw.
@@ -819,6 +834,7 @@ private:
     void wearChangedOutfits(ts2::scene::Scene& scene);
     // Puts on a Sim an outfit the worker made, when it is still the one the Sim wears next.
     void wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim& dressed);
+    bool keepPreparedSim(ts2::scene::Scene& scene, ObjectMaterials::DressedSim& dressed);
     // Outfits asked of the worker so far, and each Sim's latest one not yet worn.
     std::uint64_t outfitsAsked_ = 0;
     std::map<std::int16_t, std::uint64_t> latestOutfit_;
@@ -843,6 +859,9 @@ private:
     // overlays, and the Sim wears its outfit again. A change waits while the catalog loads.
     void wearSkinChanges(ts2::scene::Scene& scene);
     void buildNewAges(ts2::scene::Scene& scene);
+    void wearNewBody(ts2::scene::Scene& scene, ts2::scene::Actor& actor, ts2::scene::Actor built, const ts2::scene::SimLook& look,
+                     const std::vector<std::string>& slotBones, const std::vector<std::string>& targetBones);
+    void dressMadeSim(const ts2::scene::Scene& scene, const ts2::scene::Actor& actor, const ts2::sim::SimObject& sim);
     std::optional<std::set<std::uint32_t>> buildAgeData(const ts2::sim::SimObject& sim, std::uint32_t age);
     void checkNeighborOutfits(std::int16_t neighbor);
     // The age data of the object of `guid`, each with its parts, in instance order (an outfit object's).
@@ -897,6 +916,8 @@ private:
     std::map<std::int16_t, std::optional<ts2::tga::Pixels>> npcPortraits_;  // by neighbor, once read
     std::map<std::uint32_t, std::optional<ts2::tga::Pixels>> characterObjectPortraits_;  // by object type, once read
     std::vector<std::int16_t> agedSims_;  // see takeAgedSim
+    std::vector<std::int16_t> remadeSims_;
+    std::map<std::uint32_t, ts2::scene::PlatformTurn> platformTurns_;  // by object
     std::optional<std::array<float, 3>> cameraEye_;
     ts2::scene::Transform lotFrame_;  // the lot's place in the scene
     ts2::sim::TickPacer pacer_;
@@ -945,6 +966,7 @@ private:
         // Sim stood then.
         std::optional<double> settledMs;
         std::optional<ts2::scene::Transform> settledAt;
+        std::uint32_t neutralFaces = 0;  // the reset count its face was last made neutral for
     };
     std::vector<ts2::sim::WalkPose> walkPoses_;
     std::vector<ts2::sim::WalkPose> tailPoses_;
@@ -1025,6 +1047,15 @@ private:
     std::optional<ts2::sim::FaceOverlays> savedFace(const ts2::scene::AgeData& data, const PickedFace& face);
     const std::vector<const ts2::scene::CatalogPart*>& cosmetics();
     std::map<std::int16_t, ts2::scene::MadeLook> madeLooks_;      // by neighbor (see madeLook)
+    struct PreparedSim {
+        std::uint64_t job = 0;
+        ts2::scene::MadeLook look;
+        std::int16_t neighbor = 0;
+        bool built = false;
+        ts2::scene::SimLook parts;
+        ts2::scene::Actor actor;  // without a rig when it couldn't be built
+    };
+    std::optional<PreparedSim> preparedSim_;
     // The Sim builder's hairs found by family, which made Sims' looks and the appearance editor's OK
     // share, as the game's one builder does. The game keeps them for its whole run, this lot's life
     // only while the lot is open.

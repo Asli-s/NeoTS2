@@ -118,7 +118,7 @@ void animationFields(Line& line, const ts2::cobject::Animation& an, std::size_t 
     line.number("eventObject", q.eventObject);
     line.word("eventTree", q.eventTree);
     line.number("value2", q.value2);
-    line.real("rate", q.rate);
+    line.real("hurryRate", q.hurryRate);
     for (std::size_t i = 0; i < q.words1.size(); ++i) {
         line.word(indexed("words1_", i), q.words1[i]);
     }
@@ -147,7 +147,7 @@ void animationFields(Line& line, const ts2::cobject::Animation& an, std::size_t 
     double curveTotal = 0;
     if (in.curve) {
         line.number("curveValue", in.curve->value);
-        line.word("curveWord", in.curve->word);
+        line.word("curveStart", in.curve->start);
         line.number("segments", static_cast<double>(in.curve->segments.size()));
         for (std::size_t s = 0; s < in.curve->segments.size() && s < 8; ++s) {
             const auto& seg = in.curve->segments[s];
@@ -190,7 +190,7 @@ void animationFields(Line& line, const ts2::cobject::Animation& an, std::size_t 
     }
     line.text("targetTypes", types);
     line.number("clipLength", length);
-    const float rate = std::bit_cast<float>(q.rate);
+    const float rate = std::bit_cast<float>(in.words4[0]);
     const double played = length >= 0 && rate != 0 && in.plays > 0 ? length * in.plays / std::abs(rate) : -1;
     line.number("playsLength", played);
 }

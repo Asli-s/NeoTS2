@@ -4,6 +4,8 @@
 #include "formats/hash.hpp"
 #include "formats/scenegraph.hpp"
 #include "scene/assets.hpp"
+#include "scene/hair_swing.hpp"
+#include "scene/platform_turn.hpp"
 #include "scene/rig_layers.hpp"
 
 #include <algorithm>
@@ -514,7 +516,8 @@ void skinMatrices(const Mesh& mesh, const std::vector<int>& nodes, const Rig& ri
             continue;
         }
         const int parent = rig.nodes[static_cast<std::size_t>(n)].parent;
-        const bool moved = ownRig || std::any_of(animations.begin(), animations.end(), [&](const RigAnimation* a) { return animated(a, n); });
+        const bool swings = std::any_of(rig.hair.begin(), rig.hair.end(), [&](const HairJoint& h) { return h.node == n; });
+        const bool moved = ownRig || swings || std::any_of(animations.begin(), animations.end(), [&](const RigAnimation* a) { return animated(a, n); });
         if (s.rest && parent >= 0 && static_cast<std::size_t>(parent) < world.size() && !moved) {
             out[i] = s.placement * world[static_cast<std::size_t>(parent)] * *s.rest * s.inverseBind;
         } else {
@@ -544,20 +547,24 @@ void clipsAt(const Actor& actor, double seconds, std::vector<LayeredClip>& clips
              const BoneFinder& boneOf, const std::vector<HeldJoint>* frozen = nullptr) {
     clips.clear();
     playing.clear();
-    // A fade in starts at this weight, as the game's saved fade curves do. It is enough to count, so a
-    // clip just started poses the joints no other clip moves in full: a plumbob switched to another
-    // Sim while paused takes its default pose at once.
-    constexpr double kFadeInStartWeight = 0.001;
+    // A fade starts or ends at this weight, however light the clip. It still counts, so a clip just
+    // started poses the joints no other clip moves in full.
+    constexpr double kFadedWeight = 0.001;
     const auto faded = [&](const Actor::Clip& clip) {
-        double weight = clip.weight;
+        double share = 1;
         if (clip.fadeIn && clip.fadeInSeconds > 0) {
-            const double share = std::clamp((seconds - clip.start) / clip.fadeInSeconds, 0.0, 1.0);
-            weight *= kFadeInStartWeight + (1 - kFadeInStartWeight) * share;
+            share = std::clamp((seconds - clip.start + clip.fadeInLead) / clip.fadeInSeconds, 0.0, 1.0);
         }
         if (clip.fadeOut && clip.end > clip.start) {
-            weight *= clip.fadeOutSeconds > 0 ? std::clamp((clip.end - seconds) / clip.fadeOutSeconds, 0.0, 1.0) : (seconds < clip.end ? 1.0 : 0.0);
+            if (seconds >= clip.end) {
+                return 0.0f;
+            }
+            if (clip.fadeOutSeconds > 0) {
+                share *= std::clamp((clip.end - seconds) / clip.fadeOutSeconds, 0.0, 1.0);
+            }
         }
-        return static_cast<float>(weight);
+        const double faint = std::min<double>(clip.weight, kFadedWeight);
+        return static_cast<float>(faint + (clip.weight - faint) * share);
     };
     for (const auto& clip : actor.clips) {
         if (clip.frozen && frozen != nullptr && seconds >= clip.start) {
@@ -575,7 +582,7 @@ void clipsAt(const Actor& actor, double seconds, std::vector<LayeredClip>& clips
             continue;
         }
         const double length = clip.animation->animation->duration;
-        float ms = clipTime(length, std::max(0.0, seconds - clip.start) * 1000.0, clip.speed, clip.repeats);
+        float ms = clipTime(length, std::max(0.0, seconds - clip.timeFrom.value_or(clip.start)) * 1000.0, clip.speed, clip.repeats);
         if (clip.atMs) {
             ms = std::clamp(*clip.atMs, 0.0f, static_cast<float>(std::max(0.0, length)));
         }
@@ -749,6 +756,7 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
     std::unordered_map<std::uint32_t, std::vector<HeldJoint>> held;
     std::unordered_map<std::uint32_t, std::pair<double, std::vector<HeldJoint>>> frozen;
     std::unordered_map<std::uint32_t, Transform> carried;
+    std::unordered_map<std::uint32_t, HairMotion> hair;
     // A pose kept from another rig (a Sim that aged onto a new skeleton) doesn't fit this one.
     std::unordered_map<std::uint32_t, const Rig*> rigs;
     for (const auto* list : {&scene.objectActors, &scene.actors}) {
@@ -756,6 +764,8 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
             if (const auto was = out.heldRig.find(actor.object); was != out.heldRig.end() && was->second != actor.rig.get()) {
                 out.held.erase(actor.object);
                 out.frozen.erase(actor.object);
+                // Another rig is another body or other hair, which starts at rest.
+                out.hair.erase(actor.object);
             }
             rigs[actor.object] = actor.rig.get();
         }
@@ -772,6 +782,7 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
             last = std::move(was->second);
         }
         poseRigLayered(*actor.rig, clips, world, &last);
+        turnJoint(*actor.rig, actor.turnedNode, actor.jointTurn, world);
         if (objectsPosed == objectNodes.size()) {
             objectNodes.emplace_back();
         }
@@ -879,6 +890,19 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
         if (actor.clips.empty()) {
             poseRig(*actor.rig, actor.animation.get(), ms, world);
         }
+        if (!actor.rig->hair.empty() && actor.object != 0) {
+            auto& motion = hair[actor.object];
+            if (const auto was = out.hair.find(actor.object); was != out.hair.end()) {
+                motion = std::move(was->second);
+            }
+            if (motion.start != actor.hairStart) {
+                motion = {};
+                motion.start = actor.hairStart;
+            }
+            // In the lot's own frame, where floats are finer than in the neighborhood's.
+            swingHair(*actor.rig, actor.lotFrame.rigidInverse() * place, world, seconds, motion);
+            placeHair(*actor.rig, motion, scene.hairStill, world);
+        }
         for (const auto& s : actor.skinned) {
             if (s.instance >= scene.instances.size()) {
                 continue;
@@ -961,6 +985,7 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
     out.morphMeshes = std::move(morphMeshes);
     out.eyes = std::move(eyes);
     out.carried = std::move(carried);
+    out.hair = std::move(hair);
     out.drawnAt = std::move(drawnAt);
     std::erase_if(out.objectNodes, [&](const auto& kept) {
         return std::none_of(objectNodes.begin(), objectNodes.begin() + static_cast<std::ptrdiff_t>(objectsPosed),

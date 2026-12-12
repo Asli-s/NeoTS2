@@ -23,6 +23,7 @@ struct MenuOptions {
     std::string college;         // or this college of it, by its package file name
     std::string bin;             // and open its "families" or "lots" bin
     int lot = 0;                 // or enter this lot of it
+    bool createSim = false;      // or open Create a Sim
     int clickX = -1, clickY = -1;  // or the lot under this point of the screen
     int cardX = -1, cardY = -1;    // or open the card of the lot under this point
     int hoverX = -1, hoverY = -1;  // the mouse rests here (for a picture with a tooltip)
@@ -32,7 +33,8 @@ struct MenuOptions {
     // Left clicks on the lot's panels while it runs: seconds into the run, x and y, in time order.
     std::vector<std::array<double, 3>> timedClicks;
     // Mouse events on the lot while it runs, as the window gets them: seconds into the run, the kind
-    // (0 left button down, 1 a move, 2 left button up), x and y, in time order.
+    // (0 left button down, 1 a move, 2 left button up), x and y, in time order. Kind 3 types the
+    // character whose code x gives.
     std::vector<std::array<double, 4>> timedMouse;
     std::optional<std::array<float, 3>> view;  // the picture's camera: yaw, pitch (radians), distance
     // A point of the lot clicked before its picture (x, y) and the menu choice made (-1: left open).

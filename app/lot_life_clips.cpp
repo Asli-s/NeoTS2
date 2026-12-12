@@ -23,6 +23,7 @@ void fadeAsAnimateSim(ts2::scene::Actor::Clip& clip, const ts2::sim::PlayingAnim
     clip.end = (a.startMs + std::max(0.0f, a.lengthMs)) / 1000.0;
     clip.fadeIn = a.fadeInMs > 0;
     clip.fadeInSeconds = a.fadeInMs / 1000.0f;
+    clip.fadeInLead = a.pace.fadesPast * clip.fadeInSeconds;
     clip.fadeOut = true;
     clip.fadeOutSeconds = a.fadeOutMs / 1000.0f;
 }
@@ -35,7 +36,7 @@ bool stillFading(const ts2::sim::PlayingAnimation& previous, const ts2::sim::Pla
 // An Animate Sim clip's weight `ms` on the world's clock, by its fades.
 float animateSimWeight(const ts2::sim::PlayingAnimation& a, double ms) {
     const double t = ms - a.startMs;
-    const double in = a.fadeInMs > 0 ? std::clamp(t / a.fadeInMs, 0.0, 1.0) : 1.0;
+    const double in = a.fadeInMs > 0 ? std::clamp(t / a.fadeInMs + a.pace.fadesPast, 0.0, 1.0) : 1.0;
     const double out = a.fadeOutMs > 0 ? std::clamp((a.lengthMs - t) / a.fadeOutMs, 0.0, 1.0) : 1.0;
     return static_cast<float>(std::min(in, out));
 }
@@ -117,6 +118,19 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
         clip.turn = baseHeading ? ts2::sim::wrapAngle(*baseHeading - frameHeading) : 0.0f;
         return &clip;
     };
+    const auto addClip = [&](const ts2::sim::PlayingAnimation& a) {
+        auto* clip = add(a.name, a.startMs, a.lengthMs, a.speed, a.flipped, a.baseHeading);
+        if (clip) {
+            clip->turn += a.turn;
+            clip->weight = a.weight;
+        }
+        return clip;
+    };
+    const auto timeFrom = [](ts2::scene::Actor::Clip& clip, const ts2::sim::ClipPace& pace) {
+        if (pace.fromMs) {
+            clip.timeFrom = *pace.fromMs / 1000.0;
+        }
+    };
     if (!actor.basePose.empty()) {
         // While a walk fades in, the standing pose keeps the facing the Sim had, as the body does.
         const std::optional<float> base = walk && walkFade < 1 ? std::optional<float>(walkStartHeading) : std::nullopt;
@@ -130,8 +144,9 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
         // A clip before the walk with fades of its own plays them out under it and is gone at its end.
         // The walk fades nothing else: the game's walk cuts no clip but a running route's.
         if (previous && previous->fades) {
-            if (auto* clip = add(previous->name, previous->startMs, previous->lengthMs, previous->speed, previous->flipped, previous->baseHeading)) {
+            if (auto* clip = addClip(*previous)) {
                 clip->layer = previous->layer;
+                timeFrom(*clip, previous->pace);
                 fadeAsAnimateSim(*clip, *previous);
                 clip->repeats = previous->loops;
                 if (previous->baseHeading) {
@@ -156,12 +171,13 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
     // started, so a stair step's clip stays a step down as the Sim snaps on, and getting into bed keeps the elbows still.
     const bool crossfade = previous && own && crossfades(*previous, *own, animations);
     if (!walk && previous && own && (crossfade || stillPlaying(*previous, *own))) {
-        if (auto* clip = add(previous->name, previous->startMs, previous->lengthMs, previous->speed, previous->flipped, previous->baseHeading)) {
+        if (auto* clip = addClip(*previous)) {
             clip->layer = previous->layer;
+            timeFrom(*clip, previous->pace);
             clip->objectPlace = objectPlace(*previous);
             clip->ikActor = static_cast<std::uint32_t>(std::max<std::int16_t>(previous->ikTarget, 0));
             if (crossfade) {
-                clip->weight = animateSimWeight(*previous, own->startMs);
+                clip->weight *= animateSimWeight(*previous, own->startMs);
                 clip->end = (own->startMs + ts2::sim::kAnimateFadeMs) / 1000.0;
                 clip->fadeIn = false;
                 clip->fadeOut = true;
@@ -201,8 +217,9 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
     // while a walk that has handed back plays out, as the game keeps no such clip and the walk's
     // clips play out alone.
     if (!walk && own && (own->fades || endedWalk == nullptr)) {
-        if (auto* clip = add(own->name, own->startMs, own->lengthMs, own->speed, own->flipped, own->baseHeading)) {
+        if (auto* clip = addClip(*own)) {
             clip->layer = own->layer;
+            timeFrom(*clip, own->pace);
             clip->objectPlace = objectPlace(*own);
             clip->ikActor = static_cast<std::uint32_t>(std::max<std::int16_t>(own->ikTarget, 0));
             if (own->fades) {
@@ -220,6 +237,7 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
         auto* clip = add(overlay.name, overlay.startMs, overlay.plays < 0 ? 0.0 : overlay.lengthMs, overlay.speed, overlay.flipped);
         if (clip) {
             clip->weight = overlay.weight;
+            timeFrom(*clip, overlay.pace);
             clip->layer = kOverlayLayers[std::min<std::size_t>(overlay.priority, 4)];
             clip->ikActor = static_cast<std::uint32_t>(std::max<std::int16_t>(overlay.ikTarget, 0));
             clip->objectPlace = objectPlace(overlay);
@@ -227,6 +245,7 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
             clip->fadeIn = overlay.blendsIn;
             clip->fadeOut = overlay.blendsOut;
             clip->fadeInSeconds = overlay.blendInMs.value_or(ts2::sim::kOverlayBlendMs) / 1000.0f;
+            clip->fadeInLead = overlay.pace.fadesPast * clip->fadeInSeconds;
             clip->fadeOutSeconds = overlay.blendOutMs.value_or(ts2::sim::kOverlayBlendMs) / 1000.0f;
             if (overlay.stoppedAt) {
                 // Stopped: from the weight it had then down to none over the stop's blend.
@@ -258,6 +277,20 @@ void addSettleClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object,
         pose.start = start;
         pose.end = start + ts2::sim::kSettleWalkPoseMs / 1000.0;
         pose.fadeInSeconds = pose.fadeOutSeconds = ts2::sim::settleWalkPoseFadeMs() / 1000.0f;
+    }
+}
+
+void addNeutralFace(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, ts2::scene::AnimationLibrary& animations) {
+    constexpr std::size_t kSpecies = 0xBA;
+    constexpr std::int16_t kToddlerStage = 2;  // babies and toddlers have a face of their own
+    if (object.personData[kSpecies] != 0) {
+        return;
+    }
+    const bool small = object.personData[ts2::sim::kLifeStagePersonData] <= kToddlerStage;
+    if (auto bound = animations.bound(actor.rig, small ? "p-neutralFacePose" : "a-neutralFacePose", false)) {
+        auto& face = actor.clips.emplace_back();
+        face.animation = std::move(bound);
+        face.fadeIn = face.fadeOut = false;
     }
 }
 

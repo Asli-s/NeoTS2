@@ -1,6 +1,7 @@
 #include "scene/portrait.hpp"
 
 #include "scene/family_picture_shadow.hpp"
+#include "scene/hair_swing.hpp"
 #include "scene/rig_layers.hpp"
 
 #include <algorithm>
@@ -169,6 +170,11 @@ void poseInstances(const Scene& scene, const Actor& actor, const RigAnimation* p
     }
 }
 
+void swingViewHair(const Rig& rig, float turn, ViewHair& hair, std::vector<Transform>& world) {
+    swingHair(rig, Transform::at(0, 0, 0, turn), world, hair.seconds, hair.motion);
+    placeHair(rig, hair.motion, false, world);
+}
+
 } // namespace
 
 bool portraitShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, PortraitShot& out) {
@@ -192,7 +198,7 @@ bool portraitShot(const Scene& scene, const Actor& actor, const RigAnimation* po
 }
 
 bool simViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height, float turn,
-                 PortraitShot& out) {
+                 ViewHair& hair, PortraitShot& out) {
     out.joints.clear();
     out.morphs.clear();
     out.eyes.clear();
@@ -208,12 +214,13 @@ bool simViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pos
     const auto& m = world[static_cast<std::size_t>(head)].m;
     out.camera = simViewCamera({m[3], m[7], m[11]}, width, height, turn);
     out.lighting = portraitLighting(out.camera);
+    swingViewHair(*actor.rig, turn, hair, world);
     poseInstances(scene, actor, pose, world, out);
     return !out.joints.empty();
 }
 
 bool outfitViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height, float turn,
-                    PortraitShot& out) {
+                    ViewHair& hair, PortraitShot& out) {
     out.joints.clear();
     out.morphs.clear();
     out.eyes.clear();
@@ -236,6 +243,14 @@ bool outfitViewShot(const Scene& scene, const Actor& actor, const RigAnimation* 
     out.camera = outfitViewCamera({(box.low[0] + box.high[0]) / 2, (box.low[1] + box.high[1]) / 2, (box.low[2] + box.high[2]) / 2}, width, height,
                                   turn);
     out.lighting = portraitLighting(out.camera);
+    // The camera is aimed with the hair at rest, so swinging hair never moves the view.
+    if (!actor.rig->hair.empty()) {
+        swingViewHair(*actor.rig, turn, hair, world);
+        out.joints.clear();
+        out.morphs.clear();
+        out.eyes.clear();
+        poseInstances(scene, actor, pose, world, out);
+    }
     return true;
 }
 

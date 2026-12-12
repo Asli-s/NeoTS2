@@ -14,6 +14,7 @@
 #include "formats/nhood_paint_rules.hpp"
 #include "formats/propset.hpp"
 #include "orbit.hpp"
+#include "paths/names.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/neighborhood_decals.hpp"
@@ -68,6 +69,43 @@ std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& hoodPack
         ts2::diag::warnOnce(std::string("neighborhood: its identity can't be read: ") + ex.what());
     }
     return std::nullopt;
+}
+
+std::set<std::uint32_t> choosersWithoutPlus(const std::filesystem::path& folder) {
+    constexpr std::int32_t kUniversity = 2, kDowntown = 3, kSuburb = 4, kAsia = 5, kTropics = 7;
+    constexpr std::int32_t kOpenForBusiness = 3;
+    std::set<std::uint32_t> out;
+    const std::string hood = ts2::paths::utf8Text(folder.filename());
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() != ".package" || !ts2::paths::utf8Text(it->path().filename()).starts_with(hood + "_")) {
+            continue;
+        }
+        try {
+            ts2::dbpf::Package package{it->path()};
+            for (const auto& e : package.entries()) {
+                if (e.key.type != ts2::nhoodid::kType) {
+                    continue;
+                }
+                const auto id = ts2::nhoodid::parse(package.read(e));
+                if (id.subPrefix.empty()) {
+                    continue;
+                }
+                if (id.type == kUniversity) {
+                    out.insert(kUniversityChooser);
+                } else if (id.type == kDowntown) {
+                    out.insert(kDowntownChooser);
+                } else if (id.type == kSuburb && id.pack == kOpenForBusiness) {
+                    out.insert(kShoppingChooser);
+                } else if (id.type >= kAsia && id.type <= kTropics) {
+                    out.insert(kVacationChooser);
+                }
+            }
+        } catch (const std::exception& ex) {
+            ts2::diag::warnOnce(std::string("neighborhood: a sub-neighborhood's identity can't be read: ") + ex.what());
+        }
+    }
+    return out;
 }
 
 namespace {

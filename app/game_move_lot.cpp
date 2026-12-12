@@ -452,6 +452,7 @@ void Game::placeCarriedLot() {
         built.alphaSize = ground->alphaSize;
         built.paintIds = ground->paintIds;
         built.roads = ground->roads;
+        built.beachLots = ground->beachLots;
     }
     // The game writes a moved lot's neighborhood only at its next save. This writes the package once
     // the lot is shown placed (see finishLotPlacing).

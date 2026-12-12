@@ -48,4 +48,7 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
 void addSettleClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, double settledMs, const std::optional<ts2::scene::Transform>& at,
                     ts2::scene::AnimationLibrary& animations, const ts2::sim::LocoClipLookup& clips, const ts2::sim::WalkSetLines* lines);
 
+// The clip a Sim's reset plays: every face morph at none. The face keeps it until another clip moves it.
+void addNeutralFace(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, ts2::scene::AnimationLibrary& animations);
+
 } // namespace app

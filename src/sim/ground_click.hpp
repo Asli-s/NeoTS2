@@ -30,9 +30,12 @@ struct GroundPoint {
 // in a fixed order, each on the point as the earlier ones left it.
 GroundPoint clearOfWalls(const WallTiles& walls, GroundPoint point);
 
+// (x, y) is an object's place in tiles. False off a beach lot.
+bool isBeachPoint(const World& world, double x, double y, int mask);
+
 // Makes the destination for `sim` at a clicked point and places it there, clear of walls: Swim Here
-// on pool water (see World::inPoolWater), else Go Here. Null when there is no Sim to send or the
-// point is off the lot.
+// on pool water (see World::inPoolWater), Beach Go Here on the ground of a beach's sand or sea, else
+// Go Here. Null when there is no Sim to send or the point is off the lot.
 SimObject* groundDestination(Vm& vm, World& world, const SimObject* sim, GroundPoint point);
 
 } // namespace ts2::sim

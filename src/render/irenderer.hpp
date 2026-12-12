@@ -329,9 +329,9 @@ public:
         return {};
     }
     // Uploads the imposter textures the scene's terrain has gained since and draws its imposters
-    // anew, keeping the textures uploaded before. For imposters replaced a lot at a time (see
-    // scene::replaceImposter). Textures uploaded ahead are taken for the gained ones when they are
-    // as many.
+    // anew, keeping the textures uploaded before that its imposters still use. For imposters
+    // replaced a lot at a time (see scene::replaceImposter). Textures uploaded ahead are taken for
+    // the gained ones when they are as many.
     virtual void addImposters(const scene::Scene& scene, ImposterTextures ahead = {}) {
         (void)ahead;
         setSurroundings(scene);

@@ -58,6 +58,7 @@ void addQuad(Primitive& p, const std::array<std::array<float, 3>, 4>& corners, c
 struct LotSea {
     float level = 0;
     std::vector<std::array<float, 4>> areas;
+    bool beachLot = false;
 
     bool covers(float x, float y) const {
         for (const auto& a : areas) {
@@ -269,7 +270,8 @@ public:
     bool poolStyleSea() const { return poolStyleSea_; }
     // Whether lots are joined to the ground around them without the game's seams: the skirt follows
     // the lot's edge between its tile corners, and the lot's paints reach its far edges, where saved
-    // strength maps can hold 0. Not in the original game.
+    // strength maps can hold 0. In a neighborhood, the sea bed is drawn going on around its beach lots.
+    // Not in the original game.
     void setSmoothLotSkirts(bool on) { smoothLotSkirts_ = on; }
     bool smoothLotSkirts() const { return smoothLotSkirts_; }
     // Where Build mode lets a floor go on the storeys above the ground (grid level, tile x, y), for

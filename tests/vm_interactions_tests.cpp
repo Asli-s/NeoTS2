@@ -3,6 +3,7 @@
 
 #include "content/animation_lists.hpp"
 #include "sim/cheats.hpp"
+#include "sim/create_sim_events.hpp"
 #include "sim/find_best_interaction.hpp"
 #include "sim/game_sort.hpp"
 #include "sorted_choices_data.hpp"
@@ -3655,6 +3656,22 @@ void wantSatisfyWithASimListSatisfiesTheListedSims() {
     CHECK(filled(world.neighborWants(27)) == 1 && filled(world.neighborWants(30)) == 1);
 }
 
+// An age event replaces one still waiting, and a new Sim clears all that wait.
+void createSimEventsReplaceWaitingOnes() {
+    using ts2::sim::CreateSimEvent;
+    ts2::sim::CreateSimEvents events;
+    events.raise(CreateSimEvent::Age, 5);
+    events.raise(CreateSimEvent::Gender, 5);
+    events.raise(CreateSimEvent::Gender, 5);
+    events.raise(CreateSimEvent::Age, 5);
+    CHECK(events.next()->event == CreateSimEvent::Gender && events.next()->event == CreateSimEvent::Gender);
+    CHECK(events.next()->event == CreateSimEvent::Age && !events.next());
+    events.raise(CreateSimEvent::Age, 5);
+    events.raise(CreateSimEvent::EditSim, 6);
+    const auto edit = events.next();
+    CHECK(edit && edit->event == CreateSimEvent::EditSim && edit->sim == 6 && events.empty());
+}
+
 void motivesAreClampedAndNeedAPerson() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({
@@ -3778,5 +3795,6 @@ std::vector<Test> vmInteractionTests() {
         {"presentation-only Generic Sims Calls continue", presentationOnlyGenericCallsContinue},
         {"a tree table override replaces the interaction table", treeTableOverrideReplacesTheTable},
         {"other Generic Sims Calls report their id", otherGenericCallsReportTheirId},
+        {"Create a Sim events replace waiting ones", createSimEventsReplaceWaitingOnes},
     };
 }

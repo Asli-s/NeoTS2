@@ -127,7 +127,7 @@ struct GroundRepaint {
 };
 
 // Paints `terrain` with `roads` for the ground `built` that addNeighborhood made before, lit by
-// `light`. Reads only built's size, paints and roads. Empty when the size changed or the ground now
+// `light`. Reads only built's size, paints, roads and beach lots. Empty when the size changed or the ground now
 // needs a paint or a road piece `built` has no texture for, which only a new build shows.
 std::optional<GroundRepaint> repaintGround(const PaintedTerrain& built, const nhood::Terrain& terrain, const std::vector<nhood::RoadTile>& roads,
                                            const nhood::PaintRules& rules, const NeighborhoodLight& light);
@@ -140,5 +140,7 @@ TerrainPaints neighborhoodPaints(const nhood::Terrain& terrain, const std::vecto
 // texture stretched once over the whole lot. A `placeholder` (see LotFootprint::placeholder) always
 // copies the ground and lies on it. No primitives when the lot lies off the terrain.
 Mesh lotHighlightMesh(const PaintedTerrain& ground, const LotFootprint& lot, int material, bool placeholder = false);
+// None off the map.
+std::optional<Primitive> friendLotHighlight(const PaintedTerrain& ground, const LotFootprint& lot, int material);
 
 } // namespace ts2::scene

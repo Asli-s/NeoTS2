@@ -119,6 +119,13 @@ float standHeight(const ts2::scene::Actor& actor, const ts2::sim::World& world, 
     return actor.floorHeight(level, x, y) + world.standingLift(level - 1, x, y);
 }
 
+// A Sim in the sea stands on the sea bed and its scripts lift it for the pools' idle clips. Swimming
+// clips hold the body at the surface themselves, and clips along a route play without the lift.
+float drawnLift(const ts2::sim::SimObject& sim) {
+    constexpr float kHundredth = 0.01f;
+    return sim.walking && sim.walking->started ? 0.0f : kHundredth * static_cast<float>(sim.drawnHeight);
+}
+
 // Draws a Sim in an object's slot (a seat, a stair step) at the slot's bone and turned as it is, as the
 // game does, so a stair's slots stand a step higher each. `slotAt` places an object's slot (see
 // LotLife::slotPlace) and `partSlot` one of a multi-tile part drawn by its lead (a double bed's far side).
@@ -198,7 +205,8 @@ void placeSim(ts2::scene::Actor& actor, const ts2::sim::World& world, const ts2:
     }
     const float x = frame.y;  // the lot's x and y are the position's y and x
     const float y = frame.x;
-    actor.place = actor.lotFrame * ts2::scene::Transform::at(x, y, standHeight(actor, world, sim.level, x, y), ts2::sim::drawnHeading(frame.heading));
+    actor.place = actor.lotFrame * ts2::scene::Transform::at(x, y, standHeight(actor, world, sim.level, x, y) + drawnLift(sim),
+                                                             ts2::sim::drawnHeading(frame.heading));
 }
 
 // A Sim and what it holds are on the storey the simulation has the Sim on (1 = ground), so a view
@@ -261,7 +269,8 @@ void LotLife::OwnAnimations::noteStarts(const ts2::sim::SimObject& object, const
 
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                                 std::optional<std::uint32_t> seed, std::optional<std::int16_t> lastNeighborhood, std::optional<MoveIn> moveIn,
-                                std::vector<std::string> customStations, std::optional<ts2::sim::World::LotTrip> trip) {
+                                std::vector<std::string> customStations, std::optional<ts2::sim::World::LotTrip> trip,
+                                const std::filesystem::path& neighborhoodPackage) {
     LoadedSimulation loaded;
     loaded.looks = std::make_shared<LoadLooks>();
     const auto lookup = [install, looks = loaded.looks, moveIn, customStations = std::move(customStations), trip](ts2::sim::LotSimulation& sim) {
@@ -283,7 +292,7 @@ LoadedSimulation loadSimulation(const std::filesystem::path& install, const std:
         });
     };
     try {
-        loaded.sim = std::make_unique<ts2::sim::LotSimulation>(install, lot, nullptr, seed, lastNeighborhood, lookup);
+        loaded.sim = std::make_unique<ts2::sim::LotSimulation>(install, lot, nullptr, seed, lastNeighborhood, lookup, neighborhoodPackage);
     } catch (const std::exception& ex) {
         ts2::diag::error(std::string("the lot's Sims won't come to life: ") + ex.what());
     }
@@ -643,6 +652,8 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
         if (pacer_.clock().rate() != clockRate(speed())) {
             pacer_.setSpeed(clockRate(speed()));
         }
+        constexpr float kFastestSwing = 1.25f;
+        scene.hairStill = clockRate(speed()) > kFastestSwing;
         // This frame's time less what the clock already took in while the last frame's ticks ran.
         watchMs_ += std::max(0.0, ms - frameTicksMs_);
         const auto start = std::chrono::steady_clock::now();
@@ -788,6 +799,15 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
         const auto same = [&](const std::optional<ts2::sim::PlayingAnimation>& a) {
             return a && a->startMs == now->startMs && a->name == now->name;
         };
+        // A clip drawn here follows the object's own as Hurry Speed changes it.
+        for (auto* drawnClip : {&own.current, &own.previous}) {
+            for (const auto* playing : {object.animation ? &*object.animation : nullptr, object.ending ? &*object.ending : nullptr}) {
+                if (*drawnClip && playing != nullptr && (*drawnClip)->startMs == playing->startMs && (*drawnClip)->name == playing->name &&
+                    (*drawnClip)->pace.hurryRate != playing->pace.hurryRate) {
+                    *drawnClip = *playing;
+                }
+            }
+        }
         if (now && !same(own.current) && !same(own.held)) {
             // A new animation fades in over the one before it, or over the last pose of one
             // that has played out, as the game's play clips follow one another. One starting
@@ -915,6 +935,11 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
             }
         }
     }
+    if (own.neutralFaces != object.simResets) {
+        own.neutralFaces = object.simResets;
+        addNeutralFace(actor, object, animations_);
+    }
+    actor.hairStart = object.simResets;
     if (own.settledMs && nowMs < *own.settledMs + ts2::sim::kSettleWalkPoseMs) {
         addSettleClips(actor, object, *own.settledMs, own.settledAt, animations_, sim_->world().locoClips(),
                        sim_->world().walkLinesOf(object));

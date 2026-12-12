@@ -72,6 +72,14 @@ RoadMesh roadQuads(const scene::PaintedTerrain& t) {
 
 ImposterMesh imposterParts(const scene::PaintedTerrain& t) {
     ImposterMesh m;
+    std::size_t vertices = 0, indices = 0;
+    for (const auto& part : t.imposters) {
+        vertices += part.vertices.size();
+        indices += part.indices.size();
+    }
+    m.mesh.vertices.reserve(vertices);
+    m.mesh.indices.reserve(indices);
+    m.draws.reserve(t.imposters.size());
     for (const auto& part : t.imposters) {
         if (part.texture >= t.imposterTextures.size()) {
             continue;

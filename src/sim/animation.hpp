@@ -19,10 +19,11 @@ namespace ts2::sim {
 //              1 semi-global, 2 global)
 //   byte 6     the animation list: the string table (0x81 adult animations, 0x86 objects...)
 //   byte 8     more flags: 0x01 flip flag from temp 3, 0x02 sync to the last animation run,
-//              0x10 the controlling object's list, 0x20 not hurryable
+//              0x04 turned by temp 4, 0x10 the controlling object's list,
+//              0x20 not hurryable
 //   byte 9, bytes 10-11  the object used for IK (owner, data)
 //   byte 12    priority (0 low, 1 medium, 2 high, 3 highest, above 3 taken as 3)
-//   byte 13    blend, in hundredths
+//   byte 13    weight in the mix, in hundredths (outside 1 to 100: the whole weight)
 // Animate Object (0x69), Animate Overlay (0x6B) and Animate Stop (0x6C) start or stop an animation
 // and carry on at once.
 struct AnimateOperands {
@@ -36,7 +37,7 @@ struct AnimateOperands {
     std::uint8_t eventTreeScope = 0;
     std::uint8_t list = 0;
     std::uint8_t priority = 0;
-    std::int8_t blend = 0;
+    float weight = 1;
     // The clip's IK object: the value of byte 9 (owner) and bytes 10-11 (data), read when either isn't 0.
     std::uint8_t ikOwner = 0;
     std::uint16_t ikData = 0;
@@ -61,6 +62,20 @@ struct AnimationAnchor {
     std::uint32_t name = 0;
 };
 
+// The clip rate for a Hurry Speed (object data 0x55): above 0 that many percent faster, below 0 slower
+// by the same share. None at 0.
+std::optional<float> hurriedRate(std::int16_t hurrySpeed);
+
+struct ClipPace {
+    // 1 until hurried. 0 for a clip Hurry Speed never changes: not hurryable, a walk, a turn or a reach.
+    float hurryRate = 0;
+    std::optional<double> fromMs;
+    // How much of each fade runs past the clip's ends: 0, 0.5 or 1.
+    float fadesPast = 0;
+};
+
+double msToReach(double atMs, double lengthMs, float speed);
+
 struct PlayingAnimation {
     std::string name;
     double startMs = 0;   // on the world's clock
@@ -76,6 +91,10 @@ struct PlayingAnimation {
     // A locomotion clip's base heading: its root and limb controls play turned to it (the heading
     // where a turn in place starts, the path's heading for a walk's clips). None for other clips.
     std::optional<float> baseHeading;
+    // Radians the clip's root and limb targets are turned about the Sim (Animate Sim byte 8 flag 0x04).
+    float turn = 0;
+    // Weight in the mix once faded in, above 0 to 1. Alone on a joint even a light clip shows in full.
+    float weight = 1;
     // Where the clip's IK object stands, for its limb targets on that object (a reach clip's: the
     // object grabbed, or where the held one goes): route coordinates, level and height above that
     // level's floor. None: such targets are in the Sim's own space.
@@ -130,6 +149,9 @@ struct PlayingAnimation {
     bool fades = false;
     float fadeInMs = 0, fadeOutMs = 0;
 
+    ClipPace pace;
+    double clipStartMs() const { return pace.fromMs.value_or(startMs); }
+
     bool finished(double nowMs) const { return nowMs - startMs >= lengthMs; }
     // Whether it has begun fading out: Animate Sim lets the script go on from then.
     bool fadingOut(double nowMs) const { return nowMs - startMs >= lengthMs - fadeOutMs; }
@@ -156,6 +178,7 @@ AnimateFades animateFades(float lengthMs, bool fadesIn, bool fadesOut);
 //   byte 9     the animation list (0x81 adult animations...)
 //   byte 10    weight, in hundredths (outside 0-100: whole)
 //   byte 11    priority 0-4 (low, medium, high, highest, under everything)
+//   byte 12    flag 0x01 not hurryable
 //   byte 15    flags: 0x01 flipped if temp 3 (in place of byte 2's flag), 0x08 the IK object is the
 //              one temp 6 names, 0x10 start where my last Animate Sim clip ends, 0x20 where that
 //              one began fading out (each when within 140 ms of now)
@@ -190,10 +213,15 @@ struct PlayingOverlay {
     std::optional<AnimationAnchor> savedAnchor;  // as PlayingAnimation::savedAnchor
     // Tells two overlays with the same clip and start apart while their events are told.
     std::uint32_t serial = 0;
+    ClipPace pace;
+    double clipStartMs() const { return pace.fromMs.value_or(startMs); }
 };
 constexpr std::int16_t kBlendingOutEvent = 9997, kBlendedOutEvent = 9998, kEndEvent = 9999, kKilledEvent = -1;
 // How long an overlay fades in and out when its own fades aren't set (see PlayingOverlay::blendInMs).
 constexpr float kOverlayBlendMs = kAnimateFadeMs;
+
+void hurryClip(PlayingAnimation& clip, float rate, double nowMs);
+void hurryClip(PlayingOverlay& clip, float rate, double nowMs);
 
 // How long an animation lasts as authored, in milliseconds, by name (without "_anim"), nullopt when
 // the animation isn't known. Supplied by whoever has the game's animation files.

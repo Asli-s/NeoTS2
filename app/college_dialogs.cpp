@@ -84,7 +84,7 @@ void pickSims(ts2::ui::Screen& screen, ts2::content::UiData& data, int root) {
 } // namespace
 
 bool CollegeDialogs::openChooser(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, const std::string& hoodName,
-                                 std::vector<College> colleges) {
+                                 std::vector<College> colleges, bool quit) {
     close(screen);
     chooser_ = screen.load(kScripts, kChooser, 0, 0);
     if (chooser_ < 0) {
@@ -99,6 +99,7 @@ bool CollegeDialogs::openChooser(ts2::ui::Screen& screen, ts2::content::UiData& 
         text.replace(at, 2, hoodName);
     }
     screen.setText(title, text);
+    screen.setEnabled(screen.find(chooser_, kQuit), quit);
     // The chooser is the main menu laid out for the pack, and its plumbob spins as the main menu's
     // does: the frames its table of constants lists, over and over, by the clock.
     plumbob_ = screen.find(chooser_, kPlumbob);

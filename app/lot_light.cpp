@@ -563,6 +563,7 @@ std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared
     out->settings = lotlighting::settingsFor(lighting, *state);
     lotlightobjects::Queries queries;
     queries.roomAt = base->roomAt;
+    queries.beams = objectlights::lightsByType() && stateName != kCreateSimLighting;
     queries.strength = strength ? strength : [](std::uint32_t, std::uint32_t) { return gLampsOn ? 1.0f : 0.0f; };
     queries.roomLit = [description = &base->description, roomPercent](std::int16_t room) {
         return (roomPercent ? roomPercent(room) : description->roomLightPercent(room)) >= 100;

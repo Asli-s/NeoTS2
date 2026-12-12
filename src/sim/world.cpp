@@ -612,6 +612,30 @@ std::optional<std::int16_t> World::addNeighbor(SavedNeighbor neighbor) {
     return newId;
 }
 
+void World::dropAddedNeighbor(std::int16_t id) {
+    if (addedNeighbors_.erase(id) == 0) {
+        return;
+    }
+    SavedNeighborhood& hood = ownNeighborhood();
+    const auto touches = [id](const auto& r) { return r.first.first == id || r.first.second == id; };
+    std::erase_if(neighborRelationships_, touches);
+    std::erase_if(hood.relationships, touches);
+    hood.familyTies.erase(id);
+    for (auto& [neighbor, ties] : hood.familyTies) {
+        std::erase_if(ties, [id](const famt::Tie& tie) { return tie.other == id; });
+    }
+    if (const auto it = hood.neighbors.find(id); it != hood.neighbors.end()) {
+        for (auto& [family, members] : hood.familyMembers) {
+            std::erase(members, it->second.guid);
+        }
+        hood.neighbors.erase(it);
+    }
+    hood.neighborIds.erase(id);
+    neighborPersonData_.erase(id);
+    firstNames_.erase(id);
+    surnames_.erase(id);
+}
+
 void World::addFamily(std::uint32_t family) {
     if (hood_ && !hood_->familyLots.contains(family)) {
         ownNeighborhood().familyLots[family] = 0;

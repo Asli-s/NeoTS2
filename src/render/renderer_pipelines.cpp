@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <bit>
 #include <exception>
 #include <fstream>
 #include <string>
@@ -385,7 +386,11 @@ void SdlGpuRenderer::makeSamplers() {
     sampler.enable_anisotropy = true;
     sampler.max_anisotropy = 8;
     sampler_ = made(SDL_CreateGPUSampler(device_, &sampler), "GPU sampler");
-    // The same, clamped at the edges (materials whose textures don't repeat).
+    // The same without smaller levels, for the pools' caustics tile.
+    sampler.max_lod = 0;
+    causticsSampler_ = made(SDL_CreateGPUSampler(device_, &sampler), "GPU sampler");
+    sampler.max_lod = 1000;
+    // The same as the first, clamped at the edges (materials whose textures don't repeat).
     sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
@@ -739,7 +744,9 @@ void SdlGpuRenderer::makeCausticsPipelines(const std::filesystem::path& shaders)
     texture.format = kTile;
     texture.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     texture.width = texture.height = kCausticsTile;
+    texture.num_levels = static_cast<Uint32>(std::bit_width(kCausticsTile));
     causticsTile_ = SDL_CreateGPUTexture(device_, &texture);
+    texture.num_levels = 1;
     texture.format = kDepth;
     texture.width = texture.height = kPoolShadowMap;
     poolShadow_ = SDL_CreateGPUTexture(device_, &texture);

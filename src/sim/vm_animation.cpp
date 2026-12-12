@@ -16,7 +16,8 @@ float fadeShare(double ms, float fadeMs) {
 // as Animate Stop and a put's end of the carry poses both fade it.
 void stopOverlay(PlayingOverlay& overlay, double now, float blendMs) {
     const double played = std::max(0.0, now - overlay.startMs);
-    const float fadedIn = overlay.blendsIn ? fadeShare(played, overlay.blendInMs.value_or(kOverlayBlendMs)) : 1.0f;
+    const float inMs = overlay.blendInMs.value_or(kOverlayBlendMs);
+    const float fadedIn = overlay.blendsIn ? fadeShare(played + overlay.pace.fadesPast * inMs, inMs) : 1.0f;
     const float fadedOut = overlay.blendsOut && overlay.plays >= 0
                                ? fadeShare(overlay.lengthMs - played, overlay.blendOutMs.value_or(kOverlayBlendMs))
                                : 1.0f;
@@ -25,6 +26,7 @@ void stopOverlay(PlayingOverlay& overlay, double now, float blendMs) {
     overlay.plays = 1;
     overlay.lengthMs = static_cast<float>(played + blendMs);
     overlay.blendOutMs = blendMs;
+    overlay.pace.fadesPast = 0;
 }
 
 // The start an Animate primitive's start bits give a clip: the end (`atEnd`) or the fade-out start
@@ -121,7 +123,7 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
             return std::nullopt;
         }
         const double endMs = sim.animation->startMs + sim.animation->lengthMs;
-        sim.keptTimes = SimObject::KeptTimes{endMs, endMs - sim.animation->fadeOutMs};
+        sim.keptTimes = SimObject::KeptTimes{endMs - sim.animation->pace.fadesPast * sim.animation->fadeOutMs, endMs - sim.animation->fadeOutMs};
         if (sim.animation->blendsOut) {
             sim.ending = std::move(sim.animation);
         }
@@ -171,6 +173,9 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
     play.name = *name;
     play.startMs = resumed ? now - resumed->playedMs : startMs;
     play.speed = resumed ? resumed->speed : static_cast<float>(speed) / 32.0f;
+    play.pace.hurryRate = resumed ? resumed->hurryRate : (in.operands[8] & 0x20) ? 0.0f : 1.0f;
+    play.turn = resumed ? resumed->turn : (in.operands[8] & 0x04) ? compassTurn(thread_.temps[4]) : 0.0f;
+    play.weight = resumed ? resumed->weight : a.weight;
     play.flipped = a.flipFromTemp ? thread_.temps[3] != 0 : a.flipped;
     play.blendsOut = (in.operands[2] & 0x40) == 0;
     play.blendsIn = (in.operands[2] & 0x80) == 0;
@@ -196,16 +201,26 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
     if (const auto& lengths = world().animationLengths()) {
         if (const auto ms = lengths(play.name)) {
             play.lengthMs = *ms / std::abs(play.speed);
+            if (resumed && resumed->atMs) {
+                play.pace.fromMs = now - msToReach(*resumed->atMs, *ms, play.speed);
+            }
         }
     }
-    const AnimateFades fades = animateFades(play.lengthMs, play.blendsIn, play.blendsOut);
+    // A clip saved hurried keeps the fades of the speed it started at, and ends once the rest of it has
+    // played at its speed now.
+    const bool hurried = play.pace.fromMs && play.pace.hurryRate > 0;
+    const AnimateFades fades = animateFades(hurried ? play.lengthMs * play.pace.hurryRate : play.lengthMs, play.blendsIn, play.blendsOut);
     play.fades = true;
     play.fadeInMs = fades.inMs;
     play.fadeOutMs = fades.outMs;
+    if (hurried) {
+        play.pace.fadesPast = resumed->fadesPast;
+        play.lengthMs = static_cast<float>(*play.pace.fromMs - play.startMs + play.lengthMs + play.pace.fadesPast * play.fadeOutMs);
+    }
     // Its events before the save were told then.
     if (resumed && world().animationEvents()) {
         for (const AnimationEvent& e : world().animationEvents()(play.name)) {
-            if (e.timeMs / std::abs(play.speed) <= resumed->playedMs) {
+            if (e.timeMs / std::abs(play.speed) <= now - play.clipStartMs()) {
                 ++play.eventsTold;
             }
         }
@@ -316,6 +331,7 @@ bool Execution::animateOverlay(const bhav::Instruction& in, Frame& f) {
     constexpr std::uint8_t kStartAtEnd = 0x10, kStartAtHandOver = 0x20;
     overlay.startMs = keptStart(sim, (o[15] & kStartAtEnd) != 0, (o[15] & kStartAtHandOver) != 0, world().clockMs(), world().eventClockMs());
     overlay.speed = static_cast<float>(speed) / 32.0f;
+    overlay.pace.hurryRate = (o[12] & 0x01) ? 0.0f : 1.0f;
     overlay.flipped = (o[15] & 0x01) ? thread_.temps[3] != 0 : (o[2] & 0x01) != 0;
     overlay.category = entryCategory(overlay.name, category);
     overlay.eventTree = static_cast<std::uint16_t>(o[4] | o[5] << 8);
@@ -395,12 +411,13 @@ std::string Execution::objectAnimationText(std::uint32_t owner, const SimObject*
 //   byte 10    more flags: 0x01 flipped if temp 3, 0x02 the entry is for the Sim in temp 5 (see
 //              objectAnimationText), 0x04 start it where my last Animate Sim clip ends, 0x08 where
 //              that one began fading out (each when within 140 ms of now), 0x20 the lists are the
-//              running tree's code, not the object's
+//              running tree's code, not the object's, 0x80 not hurryable
 // It plays once, or temp 1 times (-1: until Animate Stop, 0 or below -1 is an error), carries on at
-// once and leaves the last pose. A missing clip plays nothing. Byte 10 flags 0x40 and 0x80 change
-// how the clip plays (not known yet), and it plays as without them. A Sim shows nothing yet (AN-23).
+// once and leaves the last pose. A missing clip plays nothing. Byte 10 flag 0x40 changes how the clip
+// plays (not known yet), and it plays as without it. A Sim shows nothing yet (AN-23).
 bool Execution::animateObject(const bhav::Instruction& in, Frame& f) {
-    constexpr std::uint8_t kFlipFromTemp3 = 0x01, kForSimInTemp5 = 0x02, kRunningTreeCode = 0x20, kPlaysFromTemp1 = 0x20;
+    constexpr std::uint8_t kFlipFromTemp3 = 0x01, kForSimInTemp5 = 0x02, kRunningTreeCode = 0x20, kNotHurryable = 0x80,
+                           kPlaysFromTemp1 = 0x20;
     const auto& o = in.operands;
     const std::int16_t targetId = read(o[6], static_cast<std::uint16_t>(o[7] | o[8] << 8), f);
     SimObject* target = world().find(targetId);
@@ -445,6 +462,7 @@ bool Execution::animateObject(const bhav::Instruction& in, Frame& f) {
     play.name = name;
     play.startMs = keptStart(me(), (o[10] & 0x04) != 0, (o[10] & 0x08) != 0, world().clockMs(), world().eventClockMs());
     play.speed = static_cast<float>(speed) / 32.0f;
+    play.pace.hurryRate = (o[10] & kNotHurryable) ? 0.0f : 1.0f;
     play.flipped = (o[10] & kFlipFromTemp3) ? thread_.temps[3] != 0 : (o[2] & 0x01) != 0;
     play.loops = plays != 1;
     play.blendsIn = (o[2] & 0x80) == 0;
@@ -558,6 +576,7 @@ bool Execution::animateStop(const bhav::Instruction& in, Frame& f) {
                });
     };
     const double now = world().eventClockMs();
+    std::vector<PlayingOverlay> killed;
     if (kind == 0 || kind == 1 || kind == 3 || kind >= kFirstCategoryKind) {
         constexpr int kOverlayLayers[] = {1, 3, 5, 7, 0};
         for (auto it = target->overlays.begin(); it != target->overlays.end();) {
@@ -566,6 +585,9 @@ bool Execution::animateStop(const bhav::Instruction& in, Frame& f) {
                 continue;
             }
             if (blendMs <= 0) {
+                if (it->eventTree != 0) {
+                    killed.push_back(std::move(*it));
+                }
                 it = target->overlays.erase(it);
                 continue;
             }
@@ -582,7 +604,25 @@ bool Execution::animateStop(const bhav::Instruction& in, Frame& f) {
         matches(target->ending->name, target->ending->flipped, target->ending->layer, target->ending->category)) {
         target->ending.reset();
     }
+    for (const PlayingOverlay& overlay : killed) {
+        tellKilled(targetId, overlay, now);
+    }
     return true;
+}
+
+// An overlay ended at once tells its event tree -1, so the standing idle's tree knows to start it again.
+void Execution::tellKilled(std::int16_t objectId, const PlayingOverlay& overlay, double now) {
+    SimObject* object = world().find(objectId);
+    if (object == nullptr) {
+        return;
+    }
+    const double played = overlay.lengthMs > 0 ? 100.0 * (now - overlay.startMs) / overlay.lengthMs : 100.0;
+    const std::array<std::int16_t, 5> args{kKilledEvent, overlay.stackObject, static_cast<std::int16_t>(std::clamp(played, 0.0, 100.0)), 1, 0};
+    const RunResult r = object == me_ ? runOnMe(overlay.codeOwner, overlay.eventTree, overlay.stackObject, args)
+                                      : runOnObject(*object, overlay.codeOwner, overlay.eventTree, overlay.stackObject, args);
+    if (r.outcome == Outcome::Unsupported) {
+        throw Stop{r.outcome, r.reason, r.detail};
+    }
 }
 
 // Reach/Put (Sims only). Operands:
@@ -1051,6 +1091,7 @@ bool Execution::lookAt(const bhav::Instruction& in, Frame& f) {
     r.forever = duration == -1;
     r.remainingMs = r.forever ? 0.0f : static_cast<float>(duration);
     r.noEarlyExit = (o.flags & 0x02) != 0;
+    r.hurryRate = (o.flags2 & 0x04) ? 0.0f : 1.0f;
     sim.look.begin(r);
     sim.lookTargets.push_back({r.id, target, o.pointKind, o.slot, (o.flags & 0x20) == 0, o.eventTree, f.codeOwner, f.stackObjectId});
     if (sim.lookTargets.size() > kKeptLooks) {

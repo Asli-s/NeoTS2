@@ -492,7 +492,29 @@ bool addImposter(PaintedTerrain& out, const std::filesystem::path& lotPackage, c
     return true;
 }
 
-bool replaceImposter(PaintedTerrain& terrain, std::uint32_t lot, PaintedTerrain&& with) {
+void dropSunkenGround(PaintedTerrain& terrain) {
+    // Ground nearer the surface than this stays, so the lot's own beach runs down into the water.
+    constexpr float kShallow = 0.5f;
+    for (auto& part : terrain.imposters) {
+        if (part.kind != PaintedTerrain::ImposterPart::Kind::Terrain ||
+            std::none_of(terrain.beachLots.begin(), terrain.beachLots.end(), [&](const BeachLot& lot) { return lot.id == part.lot; })) {
+            continue;
+        }
+        std::vector<std::uint32_t> kept;
+        for (std::size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+            const bool sunken = std::all_of(&part.indices[i], &part.indices[i] + 3, [&](std::uint32_t v) {
+                const std::size_t z = static_cast<std::size_t>(v) * 7 + 2;
+                return z < part.vertices.size() && part.vertices[z] < terrain.waterLevel - kShallow;
+            });
+            if (!sunken) {
+                kept.insert(kept.end(), &part.indices[i], &part.indices[i] + 3);
+            }
+        }
+        part.indices = std::move(kept);
+    }
+}
+
+void replaceImposter(PaintedTerrain& terrain, std::uint32_t lot, PaintedTerrain&& with) {
     std::erase_if(terrain.imposters, [&](const PaintedTerrain::ImposterPart& p) { return p.lot == lot; });
     const auto first = static_cast<std::uint32_t>(terrain.imposterTextures.size());
     for (const auto& image : with.imposterTextures) {
@@ -508,47 +530,22 @@ bool replaceImposter(PaintedTerrain& terrain, std::uint32_t lot, PaintedTerrain&
         }
         terrain.imposters.push_back(std::move(part));
     }
-    // What the textures no part uses take.
+    dropSunkenGround(terrain);
     std::vector<bool> used(terrain.imposterTextures.size(), false);
     for (const auto& part : terrain.imposters) {
-        if (part.texture >= used.size() || (part.lightMap >= 0 && static_cast<std::size_t>(part.lightMap) >= used.size())) {
-            return false;
+        if (part.texture < used.size()) {
+            used[part.texture] = true;
         }
-        used[part.texture] = true;
-        if (part.lightMap >= 0) {
+        if (part.lightMap >= 0 && static_cast<std::size_t>(part.lightMap) < used.size()) {
             used[static_cast<std::size_t>(part.lightMap)] = true;
         }
     }
-    const auto bytes = [](const Image& image) {
-        std::size_t n = image.rgba.size();
-        for (const auto& level : image.blockLevels) {
-            n += level.size();
-        }
-        return n;
-    };
-    std::size_t unused = 0;
     for (std::size_t i = 0; i < used.size(); ++i) {
-        unused += used[i] ? 0 : bytes(terrain.imposterTextures[i]);
-    }
-    if (unused <= kMostUnusedImposterBytes) {
-        return false;
-    }
-    std::vector<int> moved(used.size(), -1);
-    SharedImages kept;
-    for (std::size_t i = 0; i < used.size(); ++i) {
-        if (used[i]) {
-            moved[i] = static_cast<int>(kept.size());
-            kept.push_back(terrain.imposterTextures[i]);
+        const Image& image = terrain.imposterTextures[i];
+        if (!used[i] && (image.width > 1 || image.height > 1)) {
+            terrain.imposterTextures.drop(i);
         }
     }
-    terrain.imposterTextures = std::move(kept);
-    for (auto& part : terrain.imposters) {
-        part.texture = static_cast<std::uint32_t>(moved[part.texture]);
-        if (part.lightMap >= 0) {
-            part.lightMap = moved[static_cast<std::size_t>(part.lightMap)];
-        }
-    }
-    return true;
 }
 
 } // namespace ts2::scene

@@ -42,7 +42,9 @@ private:
 
     ts2::ui::Screen* screen_ = nullptr;
     HoverPopup popup_;
-    std::map<std::uint32_t, int> placed_;  // the script's top of each window below the description
+    // The popup keeps its windows as the last fill left them, so these hold where the script put them.
+    std::map<std::uint32_t, int> placed_;    // the top of each window below the description
+    std::optional<int> descriptionHeight_;
 };
 
 } // namespace app

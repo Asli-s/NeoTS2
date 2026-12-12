@@ -33,7 +33,7 @@ private:
 
 // Sets the joints each part of `look` names in its model's bone_adjust lists, in the order the game
 // attaches parts: by part bit, hair first, a top before a bottom, so the bottom's hip and thigh
-// targets win. Joints no part names keep their places.
+// targets win. Joints no part names keep their places. The hair's swinging joints are set too.
 void wearPartJoints(Rig& rig, const SimLook& look);
 
 // Puts a Sim into the scene in what it wears (`look`): each part skinned to the Sim's rig, a top and

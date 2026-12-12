@@ -118,7 +118,7 @@ void SdlGpuRenderer::destroy() {
     releasePassPipelines(smooth_);
     releasePassPipelines(picture_);
     releaseOcclusion();
-    for (auto* s : {clampedMips_, pointSampler_, clampedSampler_, shadowSampler_, shadowPoint_}) {
+    for (auto* s : {clampedMips_, pointSampler_, causticsSampler_, clampedSampler_, shadowSampler_, shadowPoint_}) {
         if (s) {
             SDL_ReleaseGPUSampler(device_, s);
         }

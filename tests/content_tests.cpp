@@ -4,6 +4,7 @@
 
 #include "content/catalog_sort.hpp"
 #include "content/download_index.hpp"
+#include "content/family_friends.hpp"
 #include "content/floor_edit.hpp"
 #include "content/stair_plan.hpp"
 #include "content/lot_build_save.hpp"
@@ -2524,6 +2525,34 @@ void anOpenPackageCanBeMovedAside() {
 // The neighborhoods of a folder come in reverse name order, as the game adds them. A neighborhood's
 // list starts with the first of its prefix. Its main neighborhood takes the head when it comes and
 // puts that one last, and the others follow in their order.
+// Arcs go to friends both ways and relatives who know the Sim back.
+void friendsAndRelativesAreFound() {
+    const auto relationship = [](std::int32_t flags, std::int32_t kin, std::int32_t forever) {
+        std::vector<std::int32_t> values(10);
+        values[1] = flags;
+        values[3] = kin;
+        values[9] = forever;
+        return values;
+    };
+    const std::vector<ts2::content::FriendNeighbor> neighbors{{1, 101, 5}, {2, 102, 5}, {3, 103, 6}, {4, 104, 7}, {5, 105, 8},
+                                                              {6, 106, 0}, {7, 107, 9}, {8, 108, 9}};
+    ts2::content::RelationshipMap r;
+    const auto both = [&](std::int16_t a, std::int16_t b, const std::vector<std::int32_t>& there, const std::vector<std::int32_t>& back) {
+        r[{a, b}] = there;
+        r[{b, a}] = back;
+    };
+    both(1, 2, relationship(0x10, 1, 0), relationship(0x10, 1, 0));  // in the family
+    both(1, 3, relationship(0x10, 0, 0), relationship(0, 0, 1));     // a friend, the other way forever
+    both(2, 4, relationship(0, 0, 0), relationship(0, 4, 0));        // kin by one side's record
+    both(1, 5, relationship(0x20, 0, 0), relationship(0, 0, 0));     // a friend on one side only
+    both(1, 6, relationship(0x10, 0, 0), relationship(0x10, 0, 0));  // a friend without a family
+    r[{std::int16_t{1}, std::int16_t{7}}] = relationship(0, 4, 0);                               // kin who never met the Sim
+    both(1, 8, relationship(0, 4, 0), {});                           // or whose record is empty
+    CHECK((ts2::content::friendsAndRelatives({101, 102}, neighbors, r) == std::set<std::uint32_t>{103, 104}));
+    CHECK((ts2::content::friendsAndRelatives({103}, neighbors, r) == std::set<std::uint32_t>{101}));
+    CHECK(ts2::content::friendsAndRelatives({999}, neighbors, r).empty());
+}
+
 void neighborhoodsAreListedInTheGamesOrder() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / ("neots2-hood-order-" + std::to_string(std::random_device{}()));
@@ -3271,6 +3300,7 @@ std::vector<Test> contentTests() {
         {"build data is put back into the lot package", buildDataIsPutBackIntoTheLotPackage},
         {"an open package can be moved aside", anOpenPackageCanBeMovedAside},
         {"a replaced package is read again", aReplacedPackageIsReadAgain},
+        {"a household's friends and relatives are found", friendsAndRelativesAreFound},
         {"neighborhoods are listed in the game's order", neighborhoodsAreListedInTheGamesOrder},
     };
 }

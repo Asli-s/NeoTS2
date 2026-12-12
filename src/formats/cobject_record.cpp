@@ -216,7 +216,7 @@ Request readRequest(Reader& r) {
     q.eventObject = r.r.i16();
     q.eventTree = r.r.u16();
     q.value2 = r.i32();
-    q.rate = r.word();
+    q.hurryRate = r.word();
     r.words(q.words1);
     q.eventObjectGuid = r.word();
     r.words(q.words2);
@@ -246,7 +246,7 @@ void writeRequest(Writer& w, const Request& q) {
     w.i32(q.category);
     w.word(static_cast<std::uint16_t>(q.eventObject) | static_cast<Word>(q.eventTree) << 16);
     w.i32(q.value2);
-    w.word(q.rate);
+    w.word(q.hurryRate);
     w.words(q.words1);
     w.word(q.eventObjectGuid);
     w.words(q.words2);
@@ -286,7 +286,7 @@ Instance readInstance(Reader& r) {
         r.expect(kCurveVersion);
         Curve c;
         c.value = r.i32();
-        c.word = r.word();
+        c.start = r.word();
         for (std::size_t n = r.count(16); n > 0; --n) {
             CurveSegment seg;
             seg.kind = r.i32();
@@ -323,7 +323,7 @@ void writeInstance(Writer& w, const Instance& s) {
         w.word(kCurveTag);
         w.word(kCurveVersion);
         w.i32(s.curve->value);
-        w.word(s.curve->word);
+        w.word(s.curve->start);
         w.count(s.curve->segments.size());
         for (const CurveSegment& seg : s.curve->segments) {
             w.i32(seg.kind);

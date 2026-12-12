@@ -221,6 +221,7 @@ add_library(ts2formats
     src/formats/guid_table.cpp
     src/formats/neighbor_remap.cpp
     src/formats/package_index_order.cpp
+    src/formats/business.cpp
     src/formats/weather.cpp
     src/formats/neighborhood_id.cpp
     src/formats/srel.cpp
@@ -324,6 +325,7 @@ add_library(ts2content
     src/content/ui_data.cpp
     src/content/college_marks.cpp
     src/content/ui_meters.cpp
+    src/content/turn_ons.cpp
     src/content/ui_queue.cpp
     src/content/ui_text.cpp
     src/content/target_pictures.cpp
@@ -405,6 +407,8 @@ add_library(ts2sim
     src/sim/vm.cpp
     src/sim/vm_values.cpp
     src/sim/vm_sims.cpp
+    src/sim/create_sim.cpp
+    src/sim/made_person.cpp
     src/sim/vm_objects.cpp
     src/sim/vm_archive_restore.cpp
     src/sim/vm_notifications.cpp
@@ -458,6 +462,7 @@ target_link_libraries(ts2sim PUBLIC ts2content PRIVATE ts2scene lua50 project_wa
 add_library(ts2scene
     src/scene/scene.cpp
     src/scene/hood_drift.cpp
+    src/scene/create_sim_camera.cpp
     src/scene/assets.cpp
     src/scene/builder.cpp
     src/scene/instance_merge.cpp
@@ -476,6 +481,7 @@ add_library(ts2scene
     src/scene/imposter_bake.cpp
     src/scene/imposter_cache.cpp
     src/scene/lot_skirt.cpp
+    src/scene/beach_sea_bed.cpp
     src/scene/sky_looks.cpp
     src/scene/curved_pool.cpp
     src/scene/pool_water.cpp
@@ -497,6 +503,7 @@ add_library(ts2scene
     src/scene/outfit_catalog.cpp
     src/scene/age_data.cpp
     src/scene/outfit_hair.cpp
+    src/scene/edited_sim.cpp
     src/scene/texture_blend.cpp
     src/scene/composite_blocks.cpp
     src/scene/sim_subdivide.cpp
@@ -510,11 +517,14 @@ add_library(ts2scene
     src/scene/cas_picture.cpp
     src/scene/limb_ik.cpp
     src/scene/look_at.cpp
+    src/scene/hair_swing.cpp
     src/scene/rig.cpp
     src/scene/scene_ray.cpp
     src/scene/rig_layers.cpp
     src/scene/animation_library.cpp
+    src/scene/platform_turn.cpp
     src/scene/neighborhood_scene.cpp
+    src/scene/friend_arc.cpp
     src/scene/ground_decal.cpp
     src/scene/effect_models.cpp
     src/scene/model_particles.cpp
@@ -559,7 +569,7 @@ target_link_libraries(ts2renderplan PUBLIC ts2scene PRIVATE project_warnings)
 if(NEOTS2_FUZZ)
     foreach(target qfs_fuzz dbpf_fuzz cobject_fuzz bhav_fuzz str_fuzz bcon_fuzz fcns_fuzz glob_fuzz objd_fuzz
                    objt_fuzz objm_fuzz xobj_fuzz wallgraph_fuzz array3d_fuzz srel_fuzz sdsc_fuzz fami_fuzz famt_fuzz slot_fuzz swaf_fuzz want_trees_fuzz propset_fuzz ttab_fuzz luascript_fuzz ngbh_fuzz datatables_fuzz scenegraph_fuzz stringmap_fuzz walllayer_fuzz namemap_fuzz fencepostlayer_fuzz roofs_fuzz terrain_fuzz reia_fuzz
-                   anim_fuzz image_fuzz lot_description_fuzz nhood_objects_fuzz nhood_terrain_fuzz objf_fuzz reference_list_fuzz simi_fuzz weather_fuzz neighborhood_id_fuzz camera_config_fuzz nhood_paint_rules_fuzz ui_script_fuzz cursor_fuzz effects_fuzz
+                   anim_fuzz image_fuzz lot_description_fuzz nhood_objects_fuzz nhood_terrain_fuzz objf_fuzz reference_list_fuzz simi_fuzz business_fuzz weather_fuzz neighborhood_id_fuzz camera_config_fuzz nhood_paint_rules_fuzz ui_script_fuzz cursor_fuzz effects_fuzz
                    neighbor_remap_fuzz face_shape_fuzz rcol_fuzz pe_version_fuzz)
         add_executable(${target} fuzz/${target}.cpp)
         target_link_libraries(${target} PRIVATE ts2formats project_warnings)
@@ -958,7 +968,7 @@ else()
         target_link_libraries(vm_tests PRIVATE ts2ui)
         target_compile_definitions(vm_tests PRIVATE NEOTS2_TEXT_LAYOUT_TESTS)
 
-        add_executable(neots2 app/main.cpp app/menu.cpp app/game_tv.cpp app/tv_stations.cpp app/game_audio.cpp app/game_effects.cpp app/game_move_lot.cpp app/game_place_lot.cpp app/game_decorations.cpp app/move_lot_tool.cpp app/game_surroundings.cpp app/game_graphics.cpp app/neighborhood.cpp app/neighborhood_ui.cpp app/lot_life.cpp app/lot_life_clips.cpp app/lot_life_effects.cpp app/lot_life_panels.cpp app/lot_life_objects.cpp app/lot_life_sims.cpp app/lot_life_hand.cpp app/buy_hand.cpp app/money_text.cpp app/cost_labels.cpp app/wall_tool.cpp app/game_walls.cpp app/game_floors.cpp app/game_platforms.cpp app/game_platform_tool.cpp app/game_level_tool.cpp app/game_sculpt_tool.cpp app/platform_area.cpp app/game_paint.cpp app/game_stairs.cpp app/floor_tool.cpp app/lot_wall_rebuild.cpp app/lot_floor_rebuild.cpp app/pose_numbers.cpp app/object_materials.cpp app/sim_loader.cpp app/lot_light.cpp app/lot_casters.cpp app/street_shadow.cpp app/imposter_baker.cpp app/lot_daylight.cpp app/route_sources.cpp app/lot_ui.cpp app/game_options_panel.cpp app/graphics_options_panel.cpp app/audio_options_panel.cpp app/options_list.cpp app/list_box_rows.cpp app/live_panel.cpp app/pet_panel.cpp app/job_panel.cpp app/college_page.cpp app/memories_page.cpp app/age_meter.cpp app/season_indicator.cpp app/queue_panel.cpp app/pie_menu_ui.cpp app/mood_meter.cpp app/aspiration_bars.cpp app/aspiration_popup.cpp app/hover_popup.cpp app/click_popup.cpp app/reputation_popup.cpp app/bio_popup.cpp app/hobby_popup.cpp app/major_popup.cpp app/influence_popup.cpp app/lta_popup.cpp app/mood_popup.cpp app/popup_fade.cpp app/popup_layout.cpp app/pause_frame.cpp app/baby_name_dialog.cpp app/phone_book_dialog.cpp app/benefit_popup.cpp app/lifetime_benefits_dialog.cpp app/secondary_aspiration_dialog.cpp app/family_tree_dialog.cpp app/type_picker_dialog.cpp app/destination_dialog.cpp app/college_dialogs.cpp app/story_album_dialog.cpp app/sub_hood_chooser.cpp app/change_appearance_dialog.cpp app/plan_outfit_dialog.cpp app/notification_stack.cpp app/dialog_fills.cpp app/description_box.cpp app/place_lot_dialog.cpp app/cheat_console.cpp app/needs_panel.cpp app/personality_page.cpp app/relationships_panel.cpp app/rewards_panel.cpp app/catalog_grid.cpp app/decoration_bin.cpp app/buy_panel.cpp app/build_panel.cpp app/simology_panel.cpp app/interests_page.cpp app/hobbies_page.cpp app/chemistry_page.cpp app/meter_bar.cpp app/skewer.cpp app/wants_panel.cpp app/portraits.cpp app/family_picture_save.cpp app/cursors.cpp app/swatch_strip.cpp app/design_dialog.cpp app/placement_errors.cpp app/first_load.cpp app/loading_screen.cpp
+        add_executable(neots2 app/main.cpp app/menu.cpp app/game_create_sim.cpp app/game_create_sim_editor.cpp app/game_create_sim_person.cpp app/sims_in_view.cpp app/create_sim_window.cpp app/game_tv.cpp app/tv_stations.cpp app/game_audio.cpp app/game_effects.cpp app/game_move_lot.cpp app/game_place_lot.cpp app/game_decorations.cpp app/move_lot_tool.cpp app/game_surroundings.cpp app/game_graphics.cpp app/neighborhood.cpp app/neighborhood_ui.cpp app/card_sims.cpp app/household_info_page.cpp app/game_friends.cpp app/aspiration_names.cpp app/lot_life.cpp app/lot_life_clips.cpp app/lot_life_effects.cpp app/lot_life_panels.cpp app/lot_life_objects.cpp app/lot_life_sims.cpp app/lot_life_hand.cpp app/buy_hand.cpp app/money_text.cpp app/cost_labels.cpp app/wall_tool.cpp app/game_walls.cpp app/game_floors.cpp app/game_platforms.cpp app/game_platform_tool.cpp app/game_level_tool.cpp app/game_sculpt_tool.cpp app/platform_area.cpp app/game_paint.cpp app/game_stairs.cpp app/floor_tool.cpp app/lot_wall_rebuild.cpp app/lot_floor_rebuild.cpp app/pose_numbers.cpp app/object_materials.cpp app/sim_loader.cpp app/lot_light.cpp app/lot_casters.cpp app/street_shadow.cpp app/imposter_baker.cpp app/lot_daylight.cpp app/route_sources.cpp app/lot_ui.cpp app/game_options_panel.cpp app/graphics_options_panel.cpp app/audio_options_panel.cpp app/options_list.cpp app/list_box_rows.cpp app/live_panel.cpp app/pet_panel.cpp app/job_panel.cpp app/college_page.cpp app/memories_page.cpp app/age_meter.cpp app/season_indicator.cpp app/queue_panel.cpp app/pie_menu_ui.cpp app/mood_meter.cpp app/aspiration_bars.cpp app/aspiration_popup.cpp app/hover_popup.cpp app/click_popup.cpp app/reputation_popup.cpp app/bio_popup.cpp app/hobby_popup.cpp app/major_popup.cpp app/influence_popup.cpp app/lta_popup.cpp app/mood_popup.cpp app/popup_fade.cpp app/popup_layout.cpp app/pause_frame.cpp app/baby_name_dialog.cpp app/phone_book_dialog.cpp app/benefit_popup.cpp app/lifetime_benefits_dialog.cpp app/secondary_aspiration_dialog.cpp app/family_tree_dialog.cpp app/type_picker_dialog.cpp app/destination_dialog.cpp app/college_dialogs.cpp app/story_album_dialog.cpp app/sub_hood_chooser.cpp app/change_appearance_dialog.cpp app/plan_outfit_dialog.cpp app/notification_stack.cpp app/dialog_fills.cpp app/description_box.cpp app/name_box.cpp app/place_lot_dialog.cpp app/cheat_console.cpp app/needs_panel.cpp app/personality_page.cpp app/relationships_panel.cpp app/rewards_panel.cpp app/catalog_grid.cpp app/decoration_bin.cpp app/buy_panel.cpp app/build_panel.cpp app/simology_panel.cpp app/interests_page.cpp app/hobbies_page.cpp app/chemistry_page.cpp app/trait_slider.cpp app/create_sim_personality.cpp app/turn_on_dialog.cpp app/lifetime_wants.cpp app/meter_bar.cpp app/skewer.cpp app/wants_panel.cpp app/portraits.cpp app/family_picture_save.cpp app/tenant_portraits.cpp app/cursors.cpp app/swatch_strip.cpp app/design_dialog.cpp app/placement_errors.cpp app/first_load.cpp app/loading_screen.cpp
                        app/diagnostics.cpp app/crash_handler.cpp app/crash_dialog.cpp app/unexpected_exit.cpp app/report_upload.cpp app/message_box.cpp app/open_renderer.cpp)
         target_link_libraries(neots2 PRIVATE ts2render ts2ui ts2sim ts2diag project_warnings)
         # Audio output needs SDL 3; the SDL 1.2 build keeps the same interface silent.

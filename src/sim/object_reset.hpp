@@ -14,9 +14,10 @@ void resetObject(SimObject& object, const ObjectType& type, CodeSource& code);
 void finishSingleTileReset(SimObject& object, const ObjectType& type);
 
 // Resets a Sim as the game does: it is placed again (see placeAfterReset), its interaction queue is
-// emptied, its animations stop, object data 0x22 and person data "Sitting?" and "Social Menu Obj ID"
-// are cleared and its script stack is replaced by its Main tree. Its other data stays. The caller
-// runs its Cleanup function next.
+// emptied, its animations stop, its face goes neutral, object data 0x22 and person data "Sitting?"
+// and "Social Menu Obj ID" are cleared, person data "Current Outfit" is the outfit it wears, and its
+// script stack is replaced by its Main tree. Its other data stays. The caller runs its Cleanup
+// function next.
 void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& code, SimRandom& rng);
 
 // Where a Sim reset leaves the Sim. One that isn't sitting or swimming (person data "Sitting?" and

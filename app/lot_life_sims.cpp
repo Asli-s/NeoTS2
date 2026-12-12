@@ -21,6 +21,8 @@ namespace app {
 
 namespace {
 
+constexpr std::uint32_t kEverydayOutfit = 1;
+
 // The rig's node for each of `bones` by name, -1 for an empty name or one the rig doesn't have.
 std::vector<int> boneNodes(const ts2::scene::Rig* rig, const std::vector<std::string>& bones) {
     std::vector<int> nodes;
@@ -205,6 +207,7 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
     std::optional<ts2::scene::Assets::CharacterInUse> inUse;
     bool fromObject = false;
     ts2::scene::SimLook look;
+    std::optional<ts2::scene::Actor> prepared;
     if (file) {
         inUse.emplace(assets_, *file);
         look = changed != agedData_.end() ? ts2::scene::simLook(assets_, changed->second) : ts2::scene::simLook(assets_, *file);
@@ -254,8 +257,14 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
                fromTemplate != nullptr && fromTemplate->madeAs && fromTemplate->personData.size() > kSpeciesPersonData &&
                fromTemplate->personData[kSpeciesPersonData] == 0) {
         // A human made from a template during play: its look drawn as Make New Character draws it.
-        constexpr std::uint32_t kEveryday = 1;
-        look = ts2::scene::madeSimLook(assets_, outfitCatalog_.get(), *madeLook(neighbor, *fromTemplate->madeAs), kEveryday);
+        if (preparedSim_ && preparedSim_->neighbor == neighbor && preparedSim_->actor.rig) {
+            look = std::move(preparedSim_->parts);
+            prepared = std::move(preparedSim_->actor);
+            prepared->animation = animations_.bound(prepared->rig, ts2::scene::standingIdle(assets_, look.age, look.species));
+            preparedSim_.reset();
+        } else {
+            look = ts2::scene::madeSimLook(assets_, outfitCatalog_.get(), *madeLook(neighbor, *fromTemplate->madeAs), kEverydayOutfit);
+        }
     } else {
         // A neighbor's character is the object type with its GUID, so an NPC without a character
         // file (the Grim Reaper) wears the age data its object's group holds.
@@ -271,8 +280,10 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
     if (look.parts.empty()) {
         return false;
     }
-    ts2::scene::Actor actor = objectMaterials_.sim(look, std::to_string(sim.id), lotFrame_, scene.groundLevel + sim.level - 1,
-                                                   ts2::scene::standingIdle(assets_, look.age, look.species), scene, freeSimInstances_);
+    ts2::scene::Actor actor = prepared ? std::move(*prepared)
+                                       : objectMaterials_.sim(look, std::to_string(sim.id), lotFrame_, scene.groundLevel + sim.level - 1,
+                                                              ts2::scene::standingIdle(assets_, look.age, look.species), scene,
+                                                              freeSimInstances_);
     actor.object = static_cast<std::uint32_t>(sim.id);
     actor.basePose = ts2::scene::standingPose(assets_, look.age, look.species);
     actor.lotFrame = lotFrame_;
@@ -464,8 +475,7 @@ void LotLife::dressFromSource(std::int16_t id) {
         }
         // A Sim saved in another outfit of its own, as one in the bath or shower is, wears it again.
         const ts2::sim::SimObject::OutfitChange saved{sim->personData[kCurrentOutfit], std::nullopt};
-        constexpr std::uint32_t kEveryday = 0x01;
-        if (saved.categoryFlag() != kEveryday) {
+        if (saved.categoryFlag() != kEverydayOutfit) {
             sim->outfitChange = saved;
         }
         return;
@@ -473,6 +483,119 @@ void LotLife::dressFromSource(std::int16_t id) {
     if (const auto built = buildOutfit(*sim, {guid, false, false}); built && built->sourceFound) {
         sim->outfitChange = ts2::sim::SimObject::OutfitChange{sim->personData[kCurrentOutfit], guid};
     }
+}
+
+// A drawn Sim gets a body built on another skeleton. Its animations start anew.
+void LotLife::wearNewBody(ts2::scene::Scene& scene, ts2::scene::Actor& actor, ts2::scene::Actor built, const ts2::scene::SimLook& look,
+                          const std::vector<std::string>& slotBones, const std::vector<std::string>& targetBones) {
+    for (const auto& s : actor.skinned) {
+        freeSimInstance(scene, s.instance);
+    }
+    // What the Sim holds stays at the same bone of the new skeleton.
+    for (auto& h : actor.held) {
+        const auto& nodes = actor.rig->nodes;
+        h.node = h.node >= 0 && static_cast<std::size_t>(h.node) < nodes.size() ? built.rig->find(nodes[static_cast<std::size_t>(h.node)].name) : -1;
+    }
+    actor.age = built.age;
+    actor.gender = built.gender;
+    actor.rig = built.rig;
+    actor.animation = built.animation;
+    actor.clips.clear();
+    actor.skinned = std::move(built.skinned);
+    actor.basePose = ts2::scene::standingPose(assets_, look.age, look.species);
+    actor.slotNodes = boneNodes(actor.rig.get(), slotBones);
+    actor.targetNodes = boneNodes(actor.rig.get(), targetBones);
+    keepSimParts(static_cast<std::int16_t>(actor.object), actor, false);
+    ownAnimations_.erase(actor.object);
+}
+
+void LotLife::setMadeLook(std::int16_t neighbor, ts2::scene::MadeLook look) {
+    madeLooks_.insert_or_assign(neighbor, std::move(look));
+}
+
+void LotLife::prepareMadeSim(ts2::scene::Scene& scene, ts2::scene::MadeLook look) {
+    if (preparedSim_) {
+        for (const auto& s : preparedSim_->actor.skinned) {
+            freeSimInstance(scene, s.instance);
+        }
+    }
+    ObjectMaterials::OutfitJob job;
+    job.id = ++outfitsAsked_;
+    job.name = std::format("made {}", job.id);
+    job.at = lotFrame_;
+    job.level = scene.groundLevel;
+    job.look = [&assets = assets_, look, catalog = outfitCatalog_] {
+        return ts2::scene::madeSimLook(assets, catalog.get(), look, kEverydayOutfit);
+    };
+    preparedSim_ = PreparedSim{job.id, std::move(look), 0, false, {}, {}};
+    objectMaterials_.dressLater(std::move(job));
+}
+
+void LotLife::givePreparedSim(std::int16_t neighbor) {
+    if (preparedSim_) {
+        preparedSim_->neighbor = neighbor;
+        setMadeLook(neighbor, preparedSim_->look);
+    }
+}
+
+// A prepared body the worker has built. One replaced since is let go.
+bool LotLife::keepPreparedSim(ts2::scene::Scene& scene, ObjectMaterials::DressedSim& dressed) {
+    if (dressed.sim != 0) {
+        return false;
+    }
+    if (!preparedSim_ || preparedSim_->job != dressed.id) {
+        for (const auto& s : dressed.actor.skinned) {
+            freeSimInstance(scene, s.instance);
+        }
+        return true;
+    }
+    if (!dressed.error.empty()) {
+        ts2::diag::warning("a Sim's body can't be prepared: " + dressed.error);
+    }
+    preparedSim_->built = true;
+    preparedSim_->parts = std::move(dressed.look);
+    preparedSim_->actor = std::move(dressed.actor);
+    return true;
+}
+
+void LotLife::remakeSim(const ts2::scene::Scene& scene, std::int16_t id) {
+    const auto* sim = sim_->world().find(id);
+    const auto actor = std::ranges::find(scene.actors, static_cast<std::uint32_t>(id), &ts2::scene::Actor::object);
+    if (sim == nullptr || !sim->isPerson() || actor == scene.actors.end()) {
+        remadeSims_.push_back(id);
+        return;
+    }
+    dressMadeSim(scene, *actor, *sim);
+}
+
+void LotLife::dressMadeSim(const ts2::scene::Scene& scene, const ts2::scene::Actor& actor, const ts2::sim::SimObject& sim) {
+    constexpr std::size_t kCurrentOutfit = 0x08;
+    const auto made = madeLooks_.find(sim_->world().neighborIdOf(sim));
+    if (made == madeLooks_.end()) {
+        remadeSims_.push_back(sim.id);
+        return;
+    }
+    ObjectMaterials::OutfitJob job;
+    job.sim = sim.id;
+    job.id = ++outfitsAsked_;
+    job.name = std::to_string(sim.id);
+    job.at = actor.place;
+    job.level = scene.groundLevel + sim.level - 1;
+    latestOutfit_[sim.id] = job.id;
+    const auto category = ts2::sim::SimObject::OutfitChange{sim.personData[kCurrentOutfit], std::nullopt}.categoryFlag();
+    job.look = [&assets = assets_, look = made->second, catalog = outfitCatalog_, category] {
+        return ts2::scene::madeSimLook(assets, catalog.get(), look, category);
+    };
+    objectMaterials_.dressLater(std::move(job));
+}
+
+std::optional<std::int16_t> LotLife::takeRemadeSim() {
+    if (remadeSims_.empty()) {
+        return std::nullopt;
+    }
+    const std::int16_t sim = remadeSims_.front();
+    remadeSims_.erase(remadeSims_.begin());
+    return sim;
 }
 
 // A Sim that Age made older gets the new age's body at once, built from the age data Age made, on
@@ -512,26 +635,8 @@ void LotLife::buildNewAges(ts2::scene::Scene& scene) {
                 }
                 continue;
             }
-            for (const auto& s : actor.skinned) {
-                freeSimInstance(scene, s.instance);
-            }
-            // What the Sim holds stays at the same bone of the new skeleton.
-            for (auto& h : actor.held) {
-                const auto& nodes = actor.rig->nodes;
-                h.node = h.node >= 0 && static_cast<std::size_t>(h.node) < nodes.size() ? built.rig->find(nodes[static_cast<std::size_t>(h.node)].name)
-                                                                                         : -1;
-            }
-            actor.age = built.age;
-            actor.gender = built.gender;
-            actor.rig = built.rig;
-            actor.animation = built.animation;
-            actor.clips.clear();
-            actor.skinned = std::move(built.skinned);
-            actor.basePose = ts2::scene::standingPose(assets_, look.age, look.species);
-            actor.slotNodes = boneNodes(actor.rig.get(), ts2::scene::simSlotBones(assets_, *file));
-            actor.targetNodes = boneNodes(actor.rig.get(), ts2::scene::simSlotBones(assets_, *file, true));
-            keepSimParts(sim->id, actor, false);
-            ownAnimations_.erase(actor.object);
+            sim->wornOutfit = sim->personData[kCurrentOutfit];
+            wearNewBody(scene, actor, std::move(built), look, ts2::scene::simSlotBones(assets_, *file), ts2::scene::simSlotBones(assets_, *file, true));
             if (std::ranges::find(agedSims_, sim->id) == agedSims_.end()) {
                 agedSims_.push_back(sim->id);
             }
@@ -567,9 +672,14 @@ void LotLife::wearChangedOutfits(ts2::scene::Scene& scene) {
             continue;
         }
         const std::uint32_t category = sim->outfitChange->categoryFlag();
+        sim->wornOutfit = sim->outfitChange->category;
         sim->outfitChange.reset();
         const std::int16_t neighbor = world.neighborIdOf(*sim);
         const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
+        if (!file && actor.rig && madeLooks_.contains(neighbor)) {
+            dressMadeSim(scene, actor, *sim);
+            continue;
+        }
         if (!file || !actor.rig) {
             ts2::diag::warnOnce("Change Outfit: a Sim without a character file keeps what it wears");
             continue;
@@ -602,7 +712,9 @@ void LotLife::wearChangedOutfits(ts2::scene::Scene& scene) {
         objectMaterials_.dressLater(std::move(job));
     }
     while (auto dressed = objectMaterials_.takeDressed(scene, freeSimInstances_)) {
-        wearDressed(scene, *dressed);
+        if (!keepPreparedSim(scene, *dressed)) {
+            wearDressed(scene, *dressed);
+        }
     }
 }
 
@@ -619,6 +731,10 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
     const bool current = latest != latestOutfit_.end() && latest->second == dressed.id;
     if (current) {
         latestOutfit_.erase(latest);
+    }
+    const auto made = sim != nullptr ? madeLooks_.find(sim_->world().neighborIdOf(*sim)) : madeLooks_.end();
+    if (current && made != madeLooks_.end()) {
+        remadeSims_.push_back(dressed.sim);
     }
     if (!dressed.error.empty()) {
         ts2::diag::warning(std::format("Sim {} keeps what it wears: the outfit can't be read: {}", dressed.sim, dressed.error));
@@ -644,6 +760,18 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
     }
     // The parts' skin follows the new rig's nodes, so they fit only a rig made the same way.
     const bool fits = dressed.actor.rig && sameRig(*dressed.actor.rig, *actor->rig);
+    if (!fits && made != madeLooks_.end() && dressed.actor.rig) {
+        constexpr std::size_t kTemplateGuid1 = 0x46, kTemplateGuid2 = 0x47;
+        const std::uint32_t guid = static_cast<std::uint32_t>(sim->definition.field(kTemplateGuid1)) |
+                                   static_cast<std::uint32_t>(sim->definition.field(kTemplateGuid2)) << 16;
+        wearNewBody(scene, *actor, std::move(dressed.actor), dressed.look, ts2::scene::npcSlotBones(assets_, guid),
+                    ts2::scene::npcSlotBones(assets_, guid, true));
+        return;
+    }
+    if (fits) {
+        actor->age = dressed.actor.age;
+        actor->gender = dressed.actor.gender;
+    }
     auto& gone = fits ? actor->skinned : dressed.actor.skinned;
     for (const auto& s : gone) {
         freeSimInstance(scene, s.instance);
@@ -1206,7 +1334,7 @@ std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHair
     if (!clothing_) {
         clothing_ = ts2::scene::binnedParts(catalogBins_.get(), outfitCatalog_.get(), ts2::scene::kClothingKind);
     }
-    constexpr std::uint32_t kHairPart = 1, kEverydayOutfit = 1;
+    constexpr std::uint32_t kHairPart = 1;
     ts2::scene::BuilderQuery query;
     query.age = sim.age;
     query.gender = sim.gender;

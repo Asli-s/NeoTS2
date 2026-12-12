@@ -749,6 +749,25 @@ public:
         return std::move(look_);
     }
 
+    MadeLook again(MadeLook look, const LookDraw& what) {
+        n_ = std::move(look.data);
+        look_ = std::move(look);
+        std::uint32_t lock = ~0u;
+        const auto open = [&](bool wanted, std::uint32_t bit) { lock = wanted ? lock & ~bit : lock; };
+        open(what.skin, kLockSkin);
+        open(what.hairColour, kLockHairColour);
+        open(what.hair, kLockHair);
+        open(what.clothes, kLockOutfits);
+        open(what.face, kLockFace);
+        if (what.face) {
+            look_.faceFamily.clear();
+            look_.faceOverlays.clear();
+        }
+        draw(lock, what.starting ? 4 : -1, what.starting ? 0 : 9);
+        look_.data = std::move(n_);
+        return std::move(look_);
+    }
+
 private:
     bool fits(const AgeData& outfit) const {
         const Looks o = looksOf(outfit);
@@ -1140,6 +1159,13 @@ void checkNeighborOutfits(AgeData& data, const OutfitCatalog& catalog, OutfitRan
 MadeLook makeLook(const NewCharacter& who, const std::vector<AgeData>& outfits, const OutfitCatalog& catalog, OutfitRandom& random,
                   HairFamilies* families) {
     return MadeLookDraws(who, outfits, catalog, random, families).run();
+}
+
+void redrawLook(MadeLook& look, const LookDraw& what, const OutfitCatalog& catalog, OutfitRandom& random) {
+    const Looks now = looksOf(look.data);
+    const NewCharacter who{now.age, now.gender, 0};
+    const std::vector<AgeData> noOutfits;
+    look = MadeLookDraws(who, noOutfits, catalog, random, nullptr).again(std::move(look), what);
 }
 
 const AgeData* pickOutfit(const std::vector<AgeData>& outfits, std::uint32_t age, std::uint32_t gender, std::uint32_t simGuid) {

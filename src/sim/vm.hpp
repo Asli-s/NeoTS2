@@ -169,6 +169,10 @@ void queueInteraction(SimObject& sim, const QueuedInteraction& interaction);
 // Skipped function, which is not done here yet.
 bool cancelInteraction(World& world, SimObject& sim, std::uint32_t id);
 
+// Person data "age" (0x3A) of a new character from its age flag: baby 0x20, toddler 1, child 2, teen 4,
+// adult 8, young adult 0x40, anything else an elder.
+std::int16_t newCharacterAge(int flag);
+
 class Vm {
 public:
     explicit Vm(CodeSource& code, Limits limits = {}, World* world = nullptr);
@@ -211,6 +215,9 @@ public:
     // (their Load functions given `params`), else a new object of type `guid`. Returns its id, 0 when
     // nothing could be made, as when the archive is missing.
     std::int16_t objectFromToken(std::uint32_t guid, std::uint32_t archive, std::span<const std::int16_t> params);
+
+    // As Make New Character does from the human template. Nothing without a neighborhood.
+    std::optional<std::int16_t> addNewCharacter(int age, int gender);
 
     // Runs an event tree for `me` as the game does, on top of whatever `me` is running: until it
     // ends, with `stackObject` as its stack object and sharing `me`'s temps. With `keepTemps` my

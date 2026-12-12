@@ -60,8 +60,8 @@ public:
     void turnTo(int x);
     std::array<int, 2> endTurn(const ts2::ui::Screen& screen);
     bool turning() const { return turnFrom_.has_value(); }
-    // Once a frame: draws the Sim view again when it has turned.
-    void update(ts2::ui::Screen& screen);
+    // Once a frame: draws the Sim view again when it has turned, or while the Sim's hair `swings`.
+    void update(ts2::ui::Screen& screen, bool swings);
 
 private:
     // The tabs by their part flag, in the order of their buttons.

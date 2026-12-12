@@ -57,8 +57,8 @@ ts2::scene::Image between(const ts2::scene::Image& from, const ts2::scene::Image
 } // namespace
 
 LotDaylight::LotDaylight(std::shared_ptr<LotLightBase> base, std::string state, const std::array<float, 3>& environment,
-                         const ts2::scene::Transform& place)
-    : base_(std::move(base)), state_(std::move(state)), place_(place), environmentFrom_(environment), environment_(environment) {}
+                         const ts2::scene::Transform& place, bool followsClock)
+    : base_(std::move(base)), state_(std::move(state)), place_(place), followsClock_(followsClock), environmentFrom_(environment), environment_(environment) {}
 
 LotDaylight::~LotDaylight() {
     if (working_.valid()) {
@@ -116,7 +116,7 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     // is none. Whether the sky is overcast is not known yet.
     const auto& weather = world.weather();
     const std::optional<int> season = weather.version > 0 ? std::optional<int>(weather.values[ts2::weather::Weather::kSeason]) : std::nullopt;
-    if (globals.size() > ts2::sim::global::kTimeOfDay && (globals[ts2::sim::global::kTimeOfDay] != timeOfDay_ || season != season_)) {
+    if (followsClock_ && globals.size() > ts2::sim::global::kTimeOfDay && (globals[ts2::sim::global::kTimeOfDay] != timeOfDay_ || season != season_)) {
         timeOfDay_ = globals[ts2::sim::global::kTimeOfDay];
         season_ = season;
         ts2::content::LightingConditions conditions;

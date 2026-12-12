@@ -833,7 +833,8 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
     ImGui::Checkbox("Smooth lot skirts (experimental)", &state.smoothLotSkirts);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Joins each lot to the ground around it without the game's thin seams along its edges, "
-                          "and gives that ground the lot's own ground texture.");
+                          "and gives that ground the lot's own ground texture. The sea bed runs on"
+                          " smoothly around beach lots.");
     }
     ImGui::Checkbox("Soft skin light (experimental)", &state.softSkinLight);
     if (ImGui::IsItemHovered()) {

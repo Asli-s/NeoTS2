@@ -2,6 +2,7 @@
 
 #include "formats/cobject.hpp"
 #include "formats/scenegraph.hpp"
+#include "scene/beach_sea_bed.hpp"
 #include "scene/object_shadow.hpp"
 #include "scene/lit_ground.hpp"
 
@@ -497,6 +498,13 @@ public:
         }
         images_->push_back(std::move(image));
     }
+    // Lets go of an image, leaving one transparent pixel so that the others keep their places.
+    void drop(std::size_t i) {
+        if (images_.use_count() > 1) {
+            images_ = std::make_shared<std::vector<Image>>(*images_);
+        }
+        (*images_)[i] = Image{1, 1, std::vector<std::uint8_t>(4, 0), {}, 0, {}};
+    }
 
 private:
     std::shared_ptr<std::vector<Image>> images_;
@@ -529,6 +537,7 @@ struct PaintedTerrain {
     // the water is darkened by depth through the gradient.
     float waterLevel = 0;
     std::vector<std::uint8_t> waterTiles;  // per tile, row by row: 1 where the water sheet is
+    std::vector<BeachLot> beachLots;
     Image ripples;                         // neighborhood-water-1
     Image underwaterGradient;              // neighborhood-underwater-gradient, top row at the surface
     // Not in the original game: the sea is the scene's pool-style sea (see addNeighborhoodSea), drawn
@@ -625,6 +634,9 @@ struct Actor {
         bool repeats = false;  // plays again from the start until `end`
         bool fadeIn = true, fadeOut = true;
         float fadeInSeconds = 0.25f, fadeOutSeconds = 0.25f;
+        float fadeInLead = 0;  // seconds of the fade in already over at its start
+        // Seconds, set when its speed changed as it played.
+        std::optional<double> timeFrom;
         float turn = 0;  // see LayeredClip::turn
         // The moment shown (milliseconds into the clip) when it doesn't follow the clock: a walk's
         // clips follow the distance walked.
@@ -667,6 +679,9 @@ struct Actor {
     std::function<float(int storey, float x, float y)> floorHeight;
     // The rig node each of its container slots sits at (-1: its own place), a Sim's or a lot object's.
     std::vector<int> slotNodes;
+    // A lot object's joint turned on top of its clips, -1 for none. jointTurn is in radians.
+    int turnedNode = -1;
+    float jointTurn = 0;
     // The morph weights its skinned meshes start with, by name, until a clip weighs them (an object
     // loaded with an eaten cake slice's weights). Each mesh starts from these once.
     std::vector<cobject::SavedBlend> startMorphs;
@@ -680,6 +695,7 @@ struct Actor {
     // A Sim's look (Look At): asked as the actor is posed, once its clips are mixed and before its head's
     // IK, with where its head is then. Nothing while it looks at nothing.
     std::function<std::optional<HeadLook>(const HeadPlace& head)> look;
+    std::uint32_t hairStart = 0;
 };
 
 // A lot object as the lot scene drew it, so that it can follow the simulation when a script moves
@@ -818,6 +834,8 @@ struct Scene {
     // Materials' environment cube maps (Material::envCube): six faces each, z up as the sky's.
     std::vector<std::vector<Image>> envCubes;
     std::vector<Actor> actors;
+    // Hair hangs at rest, for while the clock runs fast.
+    bool hairStill = false;
     // Lot objects drawn skinned to their own model's joints once their clips move several of them (a
     // bed's covers, a fridge's doors). They keep each joint's last pose.
     std::vector<Actor> objectActors;

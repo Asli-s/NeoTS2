@@ -796,6 +796,13 @@ public:
     void setAspirationScore(SimObject& sim, std::int32_t value, bool asLevel);
     void runWantFeedback(const content::WantDefinition& def, std::int16_t neighbor, const swaf::Want& record, bool satisfied, std::int16_t value);
     std::optional<bool> makeNewCharacter(const bhav::Instruction& in, Frame& f);
+    // Species 0 is human, gender 1 female, 2 male. Without a template GUID the species' own is used.
+    struct NewCharacterKind {
+        int species = 0, age = 8, gender = 2, skin = 0;
+        std::uint32_t outfit = 0;
+        std::optional<std::uint32_t> templateGuid;
+    };
+    std::optional<std::int16_t> addNewCharacter(const NewCharacterKind& who);
     void nameNewCharacter(std::int16_t id, const ObjectType& type, int species, int gender);
     std::optional<bool> loadCharacter(Frame& f);
     std::optional<bool> makeChildren(const bhav::Instruction& in, Frame& f, SimObject& holder, std::optional<std::uint32_t> templateGuid);
@@ -807,7 +814,6 @@ public:
     bool goToLot(std::int32_t lot, std::int32_t neighborhood);
     bool goHome();
     std::optional<Genome> parentGenes(std::int16_t neighbor);
-    static std::int16_t newCharacterAge(int flag);
     bool relationship(const bhav::Instruction& in, Frame& f);
     bool findWorstMotives(const bhav::Instruction& in);
     bool changeOutfit(const bhav::Instruction& in, Frame& f);
@@ -978,6 +984,7 @@ public:
     bool animateOverlay(const bhav::Instruction& in, Frame& f);
     void layOverlay(SimObject& sim, PlayingOverlay overlay);
     bool animateStop(const bhav::Instruction& in, Frame& f);
+    void tellKilled(std::int16_t objectId, const PlayingOverlay& overlay, double now);
     bool animateObject(const bhav::Instruction& in, Frame& f);
     bool lookAt(const bhav::Instruction& in, Frame& f);
     bool assignLocomotion(const bhav::Instruction& in, const Frame& f);

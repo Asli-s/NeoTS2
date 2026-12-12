@@ -32,7 +32,7 @@ std::string otherSide(std::string name) {
 void LotLife::clipEffects(const ts2::scene::Scene& scene, const std::function<void(const ts2::sim::EffectCommand&)>& send) {
     const double now = sim_->world().eventClockMs();
     std::map<std::tuple<std::int16_t, double, std::string>, double> seen;
-    const auto play = [&](std::int16_t id, const std::string& name, double startMs, double speed, bool flipped) {
+    const auto play = [&](std::int16_t id, const std::string& name, double startMs, double clipStartMs, double speed, bool flipped) {
         auto key = std::make_tuple(id, startMs, name);
         const auto told = clipEffectsTold_.find(key);
         const bool isNew = told == clipEffectsTold_.end();
@@ -53,7 +53,7 @@ void LotLife::clipEffects(const ts2::scene::Scene& scene, const std::function<vo
             effects = clipEffects_.emplace(name, std::move(list)).first;
         }
         for (const ClipEffect& e : effects->second) {
-            const double at = startMs + e.ms / speed;
+            const double at = clipStartMs + e.ms / speed;
             if (at <= from || at > now) {
                 continue;
             }
@@ -87,10 +87,11 @@ void LotLife::clipEffects(const ts2::scene::Scene& scene, const std::function<vo
             return;
         }
         if (object->animation) {
-            play(id, object->animation->name, object->animation->startMs, std::max(0.001f, std::abs(object->animation->speed)), object->animation->flipped);
+            play(id, object->animation->name, object->animation->startMs, object->animation->clipStartMs(),
+                 std::max(0.001f, std::abs(object->animation->speed)), object->animation->flipped);
         }
         for (const auto& overlay : object->overlays) {
-            play(id, overlay.name, overlay.startMs, std::max(0.001f, std::abs(overlay.speed)), overlay.flipped);
+            play(id, overlay.name, overlay.startMs, overlay.clipStartMs(), std::max(0.001f, std::abs(overlay.speed)), overlay.flipped);
         }
     };
     for (const auto& actor : scene.actors) {

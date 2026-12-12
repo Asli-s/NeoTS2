@@ -296,7 +296,10 @@ void ObjectMaterials::dressJobs() {
         out.id = job.id;
         out.first = d.builder.scene().instances.size();
         try {
-            const ts2::scene::Assets::CharacterInUse inUse(assets_, job.characterFile);
+            std::optional<ts2::scene::Assets::CharacterInUse> inUse;
+            if (!job.characterFile.empty()) {
+                inUse.emplace(assets_, job.characterFile);
+            }
             out.look = job.look();
             if (!out.look.parts.empty()) {
                 std::vector<ts2::scene::Transform> world;
@@ -391,7 +394,8 @@ int ObjectMaterials::envCube(Transfer& into, int builderCube, ts2::scene::Scene&
 }
 
 float clipMs(const ts2::sim::PlayingAnimation& playing, double length, double nowMs) {
-    double ms = std::max(0.0, std::min<double>(nowMs - playing.startMs, playing.lengthMs) * playing.speed);
+    const double shown = std::min<double>(nowMs, playing.startMs + playing.lengthMs);
+    double ms = std::max(0.0, (shown - playing.clipStartMs()) * playing.speed);
     if (length > 0) {
         const double wrapped = std::fmod(ms, length);
         ms = !playing.loops ? std::min(ms, length) : ms > 0 && wrapped == 0 ? length : wrapped;

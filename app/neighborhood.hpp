@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace app {
@@ -44,6 +45,13 @@ std::uint32_t neighborhoodEffectState(bool night);
 
 // A neighborhood's id from the identity record in its own package, none when it can't be read.
 std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& hoodPackage);
+
+// Each sub-neighborhood chooser's button has a version with a plus for a neighborhood without that kind.
+constexpr std::uint32_t kUniversityChooser = 0x00000004, kDowntownChooser = 0x00000006, kVacationChooser = 0x00000008,
+                        kShoppingChooser = 0x10000003;
+// Only Open for Business's own shopping districts count for its chooser, though other packs add
+// neighborhoods of the same type.
+std::set<std::uint32_t> choosersWithoutPlus(const std::filesystem::path& folder);
 
 // Adds a neighborhood (its own package, see scene::addNeighborhood) to the scene with the install's paint
 // rules, lighting, road materials, imposter lift and object catalog, and its decorations' ground decals.

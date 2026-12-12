@@ -1,5 +1,6 @@
 #include "sim/ground_click.hpp"
 
+#include "content/lot.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/snap.hpp"
 #include "sim/vm.hpp"
@@ -57,15 +58,31 @@ GroundPoint clearOfWalls(const WallTiles& walls, GroundPoint p) {
     return p;
 }
 
+bool isBeachPoint(const World& world, double x, double y, int mask) {
+    if (!world.tileBounds()) {
+        return false;
+    }
+    const auto& b = *world.tileBounds();
+    const content::WorldBounds bounds{b.minX, b.minY, b.minLevel, b.maxX, b.maxY, b.maxLevel};
+    // The lot's x runs along an object's y.
+    return content::isBeachLocation(bounds, world.lotShape().beachSide, y, x, mask);
+}
+
 SimObject* groundDestination(Vm& vm, World& world, const SimObject* sim, GroundPoint point) {
     if (sim == nullptr || !(point.x >= 0 && point.y >= 0 && point.x < 256 && point.y < 256)) {
         return nullptr;
     }
     const GroundPoint at = clearOfWalls(world.walls(), point);
-    // The platform grid runs along an object's y and x. Fishing water and beaches have destinations
-    // of their own that are not ported yet.
-    const bool swim = world.inPoolWater(point.level - 1, point.y, point.x);
-    SimObject* made = vm.create(swim ? destination::kSwimHere : destination::kGoHere);
+    // Fishing water has a destination of its own that is not ported yet. The slope between a beach's
+    // sand and its sea, which Sims only cross through the beach's portals, gets the plain one.
+    constexpr int kGround = 1, kSea = 1, kSand = 4;
+    std::uint32_t kind = destination::kGoHere;
+    if (world.inPoolWater(point.level - 1, point.y, point.x)) {  // the platform grid runs along an object's y and x
+        kind = destination::kSwimHere;
+    } else if (point.level == kGround && (isBeachPoint(world, point.x, point.y, kSand) || isBeachPoint(world, point.x, point.y, kSea))) {
+        kind = destination::kBeachGoHere;
+    }
+    SimObject* made = vm.create(kind);
     if (made == nullptr) {
         return nullptr;
     }

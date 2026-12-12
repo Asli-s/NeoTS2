@@ -41,6 +41,7 @@ struct SimPart {
     std::vector<scenegraph::MaterialOverride> overrides;
     std::shared_ptr<const MeshEdit> meshEdit;  // a change to its mesh first, or none
     std::vector<JointAdjust> jointAdjusts;     // the rest places its model gives the Sim's joints
+    std::vector<HairJoint> hairJoints;
 };
 
 // What a Sim wears, from its character file: the parts its age data (AGED) lists for the outfit
@@ -193,6 +194,10 @@ struct FaceOverlayLayer {
 // The overlays faceOverlayTextures draws, in the same order, with their materials' names.
 std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
                                                 std::uint32_t species, const std::vector<std::string>& families, const std::string& hairTone);
+
+// A family with none for the Sim, such as a beard on a child, is left out.
+std::vector<scenegraph::Link> faceOverlayKeys(const OutfitCatalog& catalog, const std::vector<std::string>& families, std::uint32_t age,
+                                              std::uint32_t gender, std::uint32_t species, const std::string& hairTone);
 
 // A face's mesh overlay (glasses, a mesh beard) fitted to a Sim's own face: its catalog part, the
 // pieces it's drawn from and its fitted positions (three floats per vertex).

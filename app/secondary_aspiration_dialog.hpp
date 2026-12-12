@@ -2,6 +2,7 @@
 
 #include "benefit_popup.hpp"
 #include "formats/tga.hpp"
+#include "lifetime_wants.hpp"
 #include "ui/screen.hpp"
 
 #include <chrono>
@@ -29,15 +30,9 @@ public:
         // also needs Nightlife.
         bool romanceFamilyBlocked = false, pleasureAvailable = true;
         std::optional<ts2::tga::Pixels> portrait;
-        // A lifetime want as the panel shows it: its icon and badge (UI pictures, group 0x499DB772, 0
-        // for none), and whether it is a fear and a Power want.
-        struct Want {
-            std::uint32_t icon = 0, badge = 0;
-            bool fear = false, power = false;
-        };
         // By aspiration flag: the panel's title and description, and the lifetime wants.
         std::map<int, std::pair<std::string, std::string>> descriptions;
-        std::map<int, std::vector<Want>> wants;
+        std::map<int, std::vector<LifetimeWant>> wants;
         // BCON 0x1019 "Reward Track Translation" and STR# 0x95's lines.
         std::vector<std::int16_t> translation;
         std::vector<std::string> benefits;

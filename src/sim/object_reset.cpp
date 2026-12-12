@@ -193,7 +193,9 @@ void placeAfterReset(World& world, SimObject& sim, SimRandom& rng) {
 void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& code, SimRandom& rng) {
     constexpr std::size_t kResetClearedField = 0x22;
     constexpr std::size_t kSocialMenuObjectPersonData = 0x3B;
+    constexpr std::size_t kCurrentOutfitPersonData = 0x08;
     placeAfterReset(world, sim, rng);
+    ++sim.simResets;
     sim.queue.clear();
     sim.actionString.clear();
     sim.actionIconGuid = 0;
@@ -215,6 +217,8 @@ void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& 
             sim.personData[index] = 0;
         }
     }
+    // The clothes stay on. A dresser's script can have set the next outfit before changing them.
+    sim.personData[kCurrentOutfitPersonData] = sim.wornOutfit.value_or(0);
     // The reset makes an empty interaction current, so the current object (person data 0x50) is 0, and
     // with nothing running or queued the sub-queue's person data (0x66, 0x67 and the rest) are 0 too.
     // Kept, they would name an object that is gone, and later one that takes its id.

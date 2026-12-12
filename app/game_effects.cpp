@@ -123,6 +123,10 @@ std::vector<std::uint8_t> Game::hoodShown() {
             shown[static_cast<std::size_t>(lot.highlight)] = highlightedLot_ != 0 && lot.id == highlightedLot_ ? 1 : 0;
         }
     }
+    if (friendArcs_.instance >= 0 && static_cast<std::size_t>(friendArcs_.instance) < shown.size() &&
+        hood_.scene.instances[static_cast<std::size_t>(friendArcs_.instance)].name == "friend arcs") {
+        shown[static_cast<std::size_t>(friendArcs_.instance)] = friendArcs_.visible ? 1 : 0;
+    }
     // The Move or Rotate Lot tool's ghost shows while it carries a lot, and the placing's while it carries a new one.
     if (moveLot_.instance >= 0 && static_cast<std::size_t>(moveLot_.instance) < shown.size() &&
         hood_.scene.instances[static_cast<std::size_t>(moveLot_.instance)].name == "lot move ghost") {
@@ -208,11 +212,11 @@ void Game::startLotEffects() {
 // day group (state bit 0 set, by day and in the evening) shows the sun with its two coronas, and its
 // night group (at night and in the morning) the moon, the stars and a comet. Its weather parts wait
 // for weather bits this engine doesn't set yet. The game's skirt boundary walls hide most of it, and
-// this engine has none (see addSkirtGround). With the neighborhood's sun on it is not turned, so the
-// sun stands where the light comes from.
+// this engine has none (see addSkirtGround). Create a Sim has an effect of its own instead. With the
+// neighborhood's sun on it is not turned, so the sun stands where the light comes from.
 void Game::startLotSky() {
-    constexpr std::string_view kLotSky = "lotfx";
-    lotSkyEffect_ = lotEffectPlayer_->create(kLotSky);
+    constexpr std::string_view kLotSky = "lotfx", kCreateSimSky = "CASfx";
+    lotSkyEffect_ = lotEffectPlayer_->create(createSim_ ? kCreateSimSky : kLotSky);
     if (!lotSkyEffect_) {
         return;
     }
@@ -228,6 +232,9 @@ void Game::startLotSky() {
 
 void Game::doEffectCommand(const ts2::sim::EffectCommand& c) {
     using Do = ts2::sim::EffectCommand::Do;
+    if (createSim_ && createSimEffect(c)) {
+        return;
+    }
     const auto kind = static_cast<ts2::scene::ObjectEffects::Kind>(c.kind);
     switch (c.what) {
     case Do::Start: {

@@ -2,6 +2,7 @@
 #include "test_support.hpp"
 
 #include "content/lot.hpp"
+#include "formats/business.hpp"
 #include "formats/guid_table.hpp"
 #include "formats/camera_config.hpp"
 #include "formats/cobject.hpp"
@@ -561,7 +562,7 @@ void savedObjectReadsPlayingAnimations() {
     CHECK(saved.animations.size() == 1);
     const auto& a = saved.animations.front();
     CHECK(a.name == "a-idle" && a.type == "ovl" && a.category == 4 && a.eventObject == 43 && a.eventTree == 0x2000 &&
-          a.eventObjectGuid == 0x584BA0BB && a.rate == -1.5f);
+          a.eventObjectGuid == 0x584BA0BB && a.rate == -1.5f && a.hurryRate == 1);
     CHECK(a.state == 1 && a.layer == 1 && a.plays == 1 && a.weight == 0.5f && a.lengthMs == 3400.0f && a.startedMsAgo == 354);
     CHECK(a.fadeInMs == 150.0f && a.fadeOutMs == 250.0f && a.flipped);
     d.pop_back();
@@ -1214,6 +1215,62 @@ void tuningListsReadNamedValues() {
     CHECK(threw);
 }
 
+void businessIsWorthItsRankAndWages() {
+    std::vector<std::uint8_t> d;
+    const auto put = [&](std::uint32_t v, int size) {
+        for (int b = 0; b < size; ++b) d.push_back(static_cast<std::uint8_t>(v >> (8 * b)));
+    };
+    for (const std::uint32_t v : {4u, 3u, 3u, 0u, std::bit_cast<std::uint32_t>(0.9f), 1u}) {
+        put(v, 4);
+    }
+    put(1, 4);  // one customer
+    put(0x73A, 2);
+    for (const std::uint32_t v : {100u, 2u, 7u, 7u, 1u, 7u, 0u, 0u, 0u}) {
+        put(v, 4);
+    }
+    put(2, 4);  // employees
+    const std::size_t employees = d.size();
+    for (const auto& [neighbor, wage] : {std::pair{287u, 57u}, std::pair{271u, 22u}}) {
+        put(neighbor, 2);
+        put(2, 4);
+        put(wage, 4);
+    }
+    const auto b = ts2::business::parse(d);
+    CHECK(b.rank == 3 && b.wages.size() == 2 && b.wages.at(271) == 22 && b.wages.at(287) == 57);
+    CHECK(ts2::business::value(b, nullptr) == 82);
+    ts2::fcns::Tunings tunings;
+    tunings.values = {{"BusinessRankValue_RankMultiplier", 5000.0f}, {"BusinessRankValue_EmployeeWageMultiplier", 0.5f}};
+    CHECK(ts2::business::value(b, &tunings) == 15039);
+    tunings.values[0].value = -1.0f;
+    tunings.values[1].value = 0.0f;
+    CHECK(ts2::business::value(b, &tunings) == 0);
+    const auto throws = [](const std::vector<std::uint8_t>& data) {
+        try {
+            ts2::business::parse(data);
+        } catch (const std::exception&) {
+            return true;
+        }
+        return false;
+    };
+    auto tooMany = d;
+    tooMany[employees - 1] = 0x7F;
+    CHECK(throws(tooMany));
+    d.pop_back();
+    CHECK(throws(d));
+    d[0] = 2;
+    CHECK(throws(d));
+}
+
+void collegeLotsCountForLess() {
+    CHECK(ts2::simi::collegeLotValue(83102, 0, nullptr) == 20775);
+    ts2::fcns::Tunings tunings;
+    tunings.values = {{"ResidentialLotInUniversity_AsRentalPropertyDepositFactor", 0.22f}};
+    CHECK(ts2::simi::collegeLotValue(83102, 0, &tunings) == 18282 && ts2::simi::collegeLotValue(83102, 3, &tunings) == 18282);
+    CHECK(ts2::simi::collegeLotValue(83102, 2, &tunings) == 0 && ts2::simi::collegeLotValue(83102, 1, &tunings) == 83102);
+    tunings.values[0].value = std::numeric_limits<float>::quiet_NaN();
+    CHECK(ts2::simi::collegeLotValue(83102, 0, &tunings) == 0);
+}
+
 // A neighborhood's weather record: version 3 names itself, then its values in order.
 void weatherRecordReadsItsValues() {
     std::vector<std::uint8_t> d = {3, 0, 0, 0, 2, 0, 0, 0, 'h', 'i'};
@@ -1747,6 +1804,9 @@ void neighborhoodCameraReads() {
     // The free camera's one near and far clip.
     const auto free = ts2::camera::parse("camera \"CameraMan\" CameraMan\nfov (20 25)\nclip 0.15 2000\n");
     CHECK(free.size() == 1 && free[0].clip && (*free[0].clip)[0] == 0.15f && (*free[0].clip)[1] == 2000 && free[0].levels.size() == 2);
+    const auto face = ts2::camera::parse("camera \"CAS_FaceAdult\" CreateASim\nfov 54\nclip 0.1 500\nsetparam interpolatespeedto 0.1\n");
+    CHECK(face.size() == 1 && face[0].fov == 54.0f && face[0].levels.empty() && face[0].param("interpolatespeedto", 0) == 0.1f);
+    CHECK(!free[0].fov && !ts2::camera::parse("camera \"C\" C\nfov nan\n")[0].fov);
     CHECK(ts2::camera::pitchAt(live[0], 70, 1) == 40 && ts2::camera::pitchAt(live[0], 70, 0.5f) == 35);
     CHECK(ts2::camera::pitchAt(live[0], 3, 1) == 65 && ts2::camera::pitchAt(live[0], 3, 0) == 2);
     // A distance's zoom level is the first level at or nearer than it, the nearest below them all.
@@ -3342,7 +3402,7 @@ void sceneRecordsWriteBack() {
     clip.request.category = 3;
     clip.request.eventObject = -2;
     clip.request.eventTree = 0x2000;
-    clip.request.rate = std::bit_cast<std::uint32_t>(1.0f);
+    clip.request.hurryRate = std::bit_cast<std::uint32_t>(1.0f);
     clip.request.eventObjectGuid = 0x7F05CC2C;
     clip.request.part.emplace(-5, 9);
     clip.instance.state = 1;
@@ -3809,6 +3869,8 @@ std::vector<Test> formatTests() {
         {"packages take resources in place", packagesTakeResourcesInPlace},
         {"interactions are found by string index", interactionsAreFoundByStringIndex},
         {"Weather record reads its values", weatherRecordReadsItsValues},
+        {"business is worth its rank and wages", businessIsWorthItsRankAndWages},
+        {"college lots count for less", collegeLotsCountForLess},
         {"Neighborhood id is read", neighborhoodIdIsRead},
         {"old operands are upgraded", oldOperandsAreUpgraded},
         {"SLOT resource counts container slots", slotResourceCountsContainerSlots},

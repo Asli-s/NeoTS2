@@ -379,6 +379,7 @@ private:
     SDL_GPUGraphicsPipeline* poolShadowPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* poolShadowSkinnedPipeline_ = nullptr;
     SDL_GPUTexture* causticsTile_ = nullptr;
+    SDL_GPUSampler* causticsSampler_ = nullptr;  // repeats the tile at its full size
     SDL_GPUTexture* poolShadow_ = nullptr;
     SDL_GPUTexture* poolShadowDepth_ = nullptr;
 

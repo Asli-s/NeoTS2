@@ -84,7 +84,7 @@ void ClickPopup::tick() {
     if (screen_ != nullptr && popup_ >= 0 && fade_.shown()) {
         auto& s = *screen_;
         bool showing = true;
-        for (int w = page_; w >= 0 && showing; w = s.parent(w)) {
+        for (int w = button_ >= 0 ? button_ : page_; w >= 0 && showing; w = s.parent(w)) {
             showing = s.visible(w);
         }
         const bool over = mouseX_ >= hoverArea_[0] && mouseY_ >= hoverArea_[1] && mouseX_ < hoverArea_[2] && mouseY_ < hoverArea_[3];

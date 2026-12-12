@@ -85,6 +85,7 @@ public:
     // The name of the neighborhood the lot is in, for the Advanced Neighborhood Options panel the
     // options menu shows in the top left corner.
     void setNeighborhood(const std::string& name);
+    void setChoosersWithoutPlus(const std::set<std::uint32_t>& choosers);
     const GameOptionsPanel& gameOptions() const { return gameOptions_; }
     GameOptionsPanel& gameOptions() { return gameOptions_; }
     std::optional<bool> takeFreeWill() { return gameOptions_.takeFreeWill(); }
@@ -140,7 +141,7 @@ public:
     void hideForFreeCamera(bool hide);
 
     // What a released button asks for.
-    enum class Action { None, Neighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, RewardsOpened, RewardsClosed, SelectSim, TrackSim, CentreOnNeighbor, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, MainMenu };
+    enum class Action { None, Neighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, RewardsOpened, RewardsClosed, SelectSim, TrackSim, CentreOnNeighbor, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, MainMenu, CollegeChooser };
     Action clicked(int window);
     // The puck's camera button held down under the mouse.
     enum class CameraButton { None, RotateLeft, RotateRight, ZoomIn, ZoomOut };
@@ -551,6 +552,7 @@ private:
     // The Advanced Neighborhood Options panel, its strip of neighborhood buttons and the window
     // holding the button that opens and closes the strip.
     int hoodPanel_ = -1, hoodStrip_ = -1, hoodButtonHolder_ = -1;
+    std::map<std::uint32_t, std::vector<int>> hoodChoosers_;  // each chooser's two versions, the plus second
     std::string hoodReturnTip_;  // the Return button's tip as loaded, with %s for the neighborhood
     void showHoodPanel(bool show);
     void showHoodStrip(bool show);
@@ -575,6 +577,7 @@ private:
     // Hidden for the free camera, and the mode in use then.
     bool hidden_ = false;
     Mode modeBeforeHide_ = Mode::Live;
+    bool stripBeforeHide_ = false;
     bool hasMembers_ = false;  // the household is known and has anyone in it
     std::int16_t clickedSim_ = 0;
     std::int16_t clickedNeighbor_ = 0;

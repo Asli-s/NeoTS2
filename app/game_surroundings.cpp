@@ -410,22 +410,15 @@ void Game::stepImposterBaker() {
         return;
     }
     auto baked = imposterBaker_->step(app::ImposterBaker::kStepBudget);
-    bool renumbered = false;
     for (auto& done : baked) {
-        // A lot's textures come uploaded ahead, so only its parts go up here, unless the textures
-        // had to be numbered anew (all go up again then).
-        renumbered = ts2::scene::replaceImposter(*hood_.scene.terrain, done.lot, std::move(done.imposter)) || renumbered;
-        if (!renumbered) {
-            renderer_.addImposters(hood_.scene, std::move(done.textures));
-        }
+        // A lot's textures come uploaded ahead, so only its parts go up here.
+        ts2::scene::replaceImposter(*hood_.scene.terrain, done.lot, std::move(done.imposter));
+        renderer_.addImposters(hood_.scene, std::move(done.textures));
         for (auto& lot : hood_.stats.imposterLots) {
             if (lot.lot.id == done.lot) {
                 lot.high = highImposters_;
             }
         }
-    }
-    if (renumbered) {
-        renderer_.setSurroundings(hood_.scene);
     }
     if (imposterBaker_->done()) {
         freeImposterBaker();

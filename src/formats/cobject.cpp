@@ -102,7 +102,7 @@ void request(BinaryReader& r, SavedAnimation& a) {
     a.eventTree = r.u16();
     r.i32();
     if (version >= 9) {
-        a.rate = r.f32();
+        a.hurryRate = r.f32();
     }
     skipFloats(r, 2);
     r.skip(3 * 4);
@@ -149,7 +149,8 @@ void instance(BinaryReader& r, SavedAnimation& a) {
     a.weight = r.f32();
     if (r.i32() != 0) {
         expect(r.u32(), kCurveTag, "bad blend curve");
-        r.skip(3 * 4);
+        r.skip(2 * 4);
+        const float curveStart = r.f32();  // below 0 for a clip hurried past its fades
         // Segments of a kind each: 0 rising to the clip's weight, 1 holding it, 2 falling from it.
         float total = 0;
         for (std::size_t k = r.i32Count(16); k > 0; --k) {
@@ -170,20 +171,37 @@ void instance(BinaryReader& r, SavedAnimation& a) {
             a.lengthMs = total;
             a.fadeInMs = std::min(a.fadeInMs, std::max(total, 0.0f));
             a.fadeOutMs = std::min(a.fadeOutMs, std::max(total, 0.0f));
+            constexpr float kTie = 0.001f;
+            if (curveStart < -kTie && a.fadeInMs > 0) {
+                a.fadesPast = curveStart < kTie - a.fadeInMs ? 1.0f : 0.5f;
+                a.lengthMs = std::max(0.0f, total - a.fadesPast * a.fadeInMs);
+            }
         } else {
             a.fadeInMs = a.fadeOutMs = 0;
         }
     }
     r.i32();
     a.plays = r.i32();
-    skipFloats(r, 2);
+    a.rate = r.f32();
+    if (const float turn = r.f32(); std::isfinite(turn)) {
+        a.turn = turn;
+    }
+    // Older NeoTS2 saves hold a clip's speed where the game holds the hurried rate. A hurried rate is
+    // never negative, so one below 0 is the speed of a clip played backwards.
+    const bool olderSave = a.hurryRate < 0;
+    if (olderSave) {
+        a.rate = a.hurryRate;
+        a.hurryRate = 1;
+    }
     skipFloats(r, 3 * (kTransformFloats + 1));
     const std::int32_t saved = r.i32();
     a.startedMsAgo = static_cast<std::int32_t>(std::max<std::int64_t>(0, std::int64_t{saved} - started));
     r.skip(3 * 4);
     r.f32();
     r.i32();
-    r.f32();  // time into the clip
+    if (const float at = r.f32(); !olderSave && std::isfinite(at) && at >= 0) {
+        a.atMs = at;
+    }
     if (version > 1) {
         r.f32();
     }

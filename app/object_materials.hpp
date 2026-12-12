@@ -57,7 +57,7 @@ public:
                           const std::string& animation, ts2::scene::Scene& scene, std::vector<std::size_t>& reuse);
     // A Sim's new outfit to make on the worker: `look` is made there and the Sim built in it at `at`
     // on `level`. `id` tells it from the Sim's other outfits asked for. `characterFile` holds its head
-    // and face, so it stays in use until the Sim is built.
+    // and face, so it stays in use until the Sim is built. Empty for a Sim without one.
     struct OutfitJob {
         std::int16_t sim = 0;
         std::uint64_t id = 0;

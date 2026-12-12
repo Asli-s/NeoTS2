@@ -193,6 +193,21 @@ void LookController::stop(double nowMs, float away) {
     }
 }
 
+void LookController::hurry(float rate) {
+    if (incoming_ && incoming_->hurryRate > 0) {
+        incoming_->hurryRate = rate;
+    }
+    if (!request_ || request_->hurryRate <= 0 || rate <= 0 || rate == request_->hurryRate) {
+        return;
+    }
+    const float ratio = rate / std::exchange(request_->hurryRate, rate);
+    request_->towards *= ratio;
+    request_->away *= ratio;
+    if (!request_->untilStopped) {
+        request_->remainingMs = std::trunc(request_->remainingMs * ratio);
+    }
+}
+
 void LookController::update(double nowMs, const LookPose& pose, std::vector<Change>& changes) {
     changes.insert(changes.end(), stopChanges_.begin(), stopChanges_.end());
     stopChanges_.clear();

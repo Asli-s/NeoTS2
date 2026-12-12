@@ -303,8 +303,8 @@ std::array<int, 2> PlanOutfitDialog::endTurn(const ts2::ui::Screen& screen) {
     return {vx + screen.width(view) / 2, vy + screen.height(view) / 2};
 }
 
-void PlanOutfitDialog::update(ts2::ui::Screen& screen) {
-    if (turned_) {
+void PlanOutfitDialog::update(ts2::ui::Screen& screen, bool swings) {
+    if (turned_ || swings) {
         showSimView(screen);
     }
 }

@@ -27,6 +27,9 @@ inline void tellOverlayEvents(World& world, Vm& vm, std::int16_t object, const s
 // start and end, as an overlay does. `onStop` and `nowMs` as for tellOverlayEvents.
 void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t object, const std::function<void(const RunResult&)>& onStop, double nowMs);
 
+// To the object's Hurry Speed (object data 0x55). Runs at the start of each tick.
+void hurryAnimations(SimObject& object, double nowMs);
+
 // Runs the look_state trees of a Sim's looks for each state they took, in order, as the game does:
 // run on the Sim with (state, the stack object the Look At had, percent through, hold left, 1 for
 // 9904 and 9906 else 0), its temps put back after, and once more with 9999 in place of the state

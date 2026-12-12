@@ -18,7 +18,7 @@ class UiData;
 
 namespace app {
 
-// The University pack's college dialogs over a neighborhood. The top bar's University button opens
+// The University pack's college dialogs over a neighborhood or a lot. The top bar's University button opens
 // the college chooser ("Choose a %s College to Play"), whose plus tile opens Create a College: the
 // University templates the neighborhood has no college of, each with its picture and description.
 class CollegeDialogs {
@@ -38,9 +38,9 @@ public:
 
     // Shows the chooser in the middle of a `width` x `height` screen, over everything, with a tile
     // per college and the plus tile last. A college's tile opens its preview. False when the
-    // chooser's script is missing.
+    // chooser's script is missing. `quit` is whether its Quit button can be pressed.
     bool openChooser(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, const std::string& hoodName,
-                     std::vector<College> colleges);
+                     std::vector<College> colleges, bool quit);
     // Shows Create a College over the chooser. `addAll` adds the row that makes every template at
     // once, as the game does when Bon Voyage is installed.
     bool openCreate(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, std::vector<Template> templates, bool addAll);

@@ -52,6 +52,9 @@ struct LotLight;
 
 // The game's lighting state for drawing a lot as its neighbors see it, in its imposter (Lighting.txt).
 inline constexpr const char* kImposterLighting = "neighbourhoodImposter";
+// Create a Sim's studio keeps the original light even with objectlights::setLightsByType on, as its
+// spot lamps light the whole room.
+inline constexpr const char* kCreateSimLighting = "CAS";
 
 // The lighting state the game lights a lot with at the hour its clock was saved at.
 std::string savedLightingState(const ts2::content::Lighting& lighting, const ts2::content::Lot& saved);

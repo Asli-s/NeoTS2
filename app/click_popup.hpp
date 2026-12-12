@@ -12,7 +12,7 @@ namespace app {
 // A popup a button opens at once, as Simology's reputation and bio popups open: it fades in over the
 // screen with its marker window (id 0xAAAA, whose text names the anchor) on an anchor of the page it
 // belongs to, kept inside the screen. It fades out once the mouse leaves the rectangle around the
-// popup and the button that opened it, or the page or a window above it is hidden.
+// popup and the button that opened it, or the button or a window above it is hidden.
 class ClickPopup {
 public:
     // `page` is the window the anchor is in, `script` the popup's UI script.
@@ -31,8 +31,8 @@ public:
         mouseX_ = x;
         mouseY_ = y;
     }
-    // Hides the popup when the mouse is off it and its button or the page isn't showing, and moves the
-    // fade on. Call it every frame.
+    // Hides the popup when the mouse is off it and its button or the button isn't showing, and moves
+    // the fade on. Call it every frame.
     void tick();
 
 private:

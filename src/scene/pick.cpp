@@ -1,5 +1,6 @@
 #include "scene/pick.hpp"
 
+#include "scene/lot_skirt.hpp"
 #include "scene/rig.hpp"
 
 #include <algorithm>
@@ -239,6 +240,10 @@ void Picker::update(const Scene& scene, std::size_t i) {
     }
     const Instance& instance = scene.instances[i];
     if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
+        return;
+    }
+    // The mouse reaches the ground under a lot's sea, not the water.
+    if (instance.name == kLotSeaName || instance.name == kLotSeaDepthName) {
         return;
     }
     Vec low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};

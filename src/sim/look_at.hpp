@@ -51,6 +51,7 @@ struct LookRequest {
     int state = kLookNone;           // kLookNone until the head first takes it
     std::optional<LookEnvelope> envelope;
     float weight = 1;                // the head turn's weight when it has no envelope
+    float hurryRate = 0;             // 0 for never hurried
     // Its weight at `nowMs`: the head IK's share in the head's turn.
     float weightAt(double nowMs) const;
 };
@@ -85,6 +86,8 @@ public:
     void stop(double nowMs, float away);
     // Advances to `nowMs`. Appends each state the current request (or a replaced one) takes.
     void update(double nowMs, const LookPose& pose, std::vector<Change>& changes);
+    // From now on. A hurried look turns faster but holds longer.
+    void hurry(float rate);
     // The target lost (gone, or in another room): the current look turns back.
     void lose(double nowMs);
     // The request the next update follows: the newest one given, or the one followed, 0 for none.

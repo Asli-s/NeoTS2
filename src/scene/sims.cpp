@@ -13,6 +13,7 @@
 #include "formats/str.hpp"
 #include "parse_float.hpp"
 #include "scene/face_blend.hpp"
+#include "scene/hair_swing.hpp"
 #include "scene/newborn_face.hpp"
 #include "scene/newborn_face_shape.hpp"
 #include "scene/outfit_catalog.hpp"
@@ -190,6 +191,7 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
         const auto tree = sg::parseResourceNode(*cres);
         part.model = tree.nodes.empty() ? std::string() : resourceName(tree.nodes[0].name, "_cres");
         part.jointAdjusts = jointAdjusts(sg::parseDataLists(*cres));
+        part.hairJoints = hairJoints(tree);
     } catch (const std::exception& ex) {
         problems.push_back(ex.what());
         return std::nullopt;
@@ -1305,6 +1307,20 @@ std::vector<FaceOverlayLayer> faceOverlayLayers(Assets& assets, const OutfitCata
         }
     }
     return out;
+}
+
+std::vector<sg::Link> faceOverlayKeys(const OutfitCatalog& catalog, const std::vector<std::string>& families, std::uint32_t age,
+                                      std::uint32_t gender, std::uint32_t species, const std::string& hairTone) {
+    std::vector<sg::Link> keys;
+    for (const auto& family : families) {
+        for (const std::uint32_t type : {kTextureOverlayType, kMeshOverlayType}) {
+            if (const CatalogPart* part = overlayOfTone(catalog, type, family, age, gender, species, hairTone)) {
+                keys.push_back(part->key);
+                break;
+            }
+        }
+    }
+    return keys;
 }
 
 std::vector<std::string> faceOverlayTextures(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,

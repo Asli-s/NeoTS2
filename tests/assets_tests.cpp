@@ -17,7 +17,9 @@
 #include "scene/face_blend.hpp"
 #include "scene/game_sort.hpp"
 #include "scene/imposters.hpp"
+#include "scene/beach_sea_bed.hpp"
 #include "scene/lot_skirt.hpp"
+#include "scene/edited_sim.hpp"
 #include "scene/outfit_catalog.hpp"
 #include "scene/outfit_hair.hpp"
 #include "scene/outfit_properties.hpp"
@@ -965,6 +967,45 @@ void teensAgeIntoAdults() {
     const auto elder = ageUp(*adult, 0x10, own, catalog, random);
     CHECK(elder && elder->properties.at("haircolor") == "00000005-0000-0000-0000-000000000000" &&
           elder->lists.at(0x10001).front().instance == 5);
+}
+
+// A made Sim keeps clothes and hair for every age, grey only as an elder.
+void editedSimsKeepClothesForEveryAge() {
+    using namespace ts2::scene;
+    const auto key = [](std::uint32_t type, std::uint32_t instance) { return sg::Link{type, 0x2C17B74A, instance, 0}; };
+    const std::string black = "00000001-0000-0000-0000-000000000000", grey = "00000005-0000-0000-0000-000000000000";
+    const std::string dark = "00000003-0000-0000-0000-000000000000", light = "00000002-0000-0000-0000-000000000000";
+    const auto gzps = [&](std::uint32_t instance, const char* age, const char* outfit, std::string tone = {}) {
+        std::map<std::string, std::string> p{{"age", age}, {"gender", "3"}, {"outfit", outfit}, {"category", "1"}};
+        if (!tone.empty()) {
+            p["hairtone"] = std::move(tone);
+            p["family"] = "aaaa";
+        }
+        return catalogPart(key(0xEBCF3E27, instance), std::move(p));
+    };
+    OutfitCatalog catalog;
+    catalog.parts = {gzps(1, "8", "1", black), gzps(2, "16", "1", grey), gzps(3, "8", "8"), gzps(4, "16", "8"),
+                     gzps(5, "4", "1", black), gzps(6, "4", "8"),        gzps(7, "8", "8")};
+    catalog.skinTones = {catalogPart(key(0x4C158081, 1), {{"age", "127"}, {"gender", "3"}, {"family", dark}})};
+    catalog.hairTones = {catalogPart(key(0x8C1580B5, 1), {{"age", "111"}, {"gender", "3"}, {"family", black}}),
+                         catalogPart(key(0x8C1580B5, 2), {{"age", "16"}, {"gender", "3"}, {"family", grey}})};
+    catalog.faceOverlays = {catalogPart(key(0x2C1FD8A1, 1), {{"age", "8"}, {"gender", "3"}, {"subtype", "1"}, {"family", "b"}, {"hairtone", black}}),
+                            catalogPart(key(0x2C1FD8A1, 2), {{"age", "16"}, {"gender", "3"}, {"subtype", "1"}, {"family", "b"}, {"hairtone", grey}})};
+    OutfitRandom random(1);
+    auto sim = EditedSim::made(8, 2, {4, 8, 0x10}, catalog, random);
+    const auto worn = [&](std::uint32_t list) {
+        const auto look = sim.look(catalog);
+        const auto it = look.data.lists.find(list);
+        return it == look.data.lists.end() || it->second.empty() ? 0u : it->second.front().instance;
+    };
+    const std::uint32_t body = worn(0x10008);
+    CHECK(catalogGuid(sim.skin()) == catalogGuid(dark) && catalogGuid(sim.hairColour()) == catalogGuid(black) && worn(0x10001) == 1 && (body == 3 || body == 7));
+    CHECK(sim.setAge(0x10, catalog) && !sim.setAge(0x10, catalog) && !sim.setAge(2, catalog));
+    CHECK(worn(0x10001) == 2 && worn(0x10008) == 4 && sim.look(catalog).data.properties.at("haircolor") == grey);
+    CHECK(sim.look(catalog).faceOverlays == std::vector<sg::Link>{key(0x2C1FD8A1, 2)});
+    CHECK(sim.setAge(8, catalog) && worn(0x10001) == 1 && worn(0x10008) == body);
+    CHECK(catalogGuid(sim.look(catalog).data.properties.at("haircolor")) == catalogGuid(black));
+    CHECK(sim.setGender(1, catalog) && worn(0x10001) == 1 && sim.setSkin(light, catalog) && sim.skin() == light);
 }
 
 // The working copy drops a body list beside a top or bottom (Johnny Smith's bath outfit) and keeps a
@@ -1942,6 +1983,87 @@ void lotSkirtMeetsTheLotsEdges() {
     std::filesystem::remove_all(root);
 }
 
+// The sea bed goes on around a beach lot's sea end and eases out beside it. Nothing is raised.
+void theSeaBedGoesOnAroundABeachLot() {
+    using namespace ts2::scene;
+    constexpr std::uint32_t kColumns = 16, kRows = 14;
+    constexpr float kWater = 100;
+    constexpr float kShore[kRows] = {3, 3, 3, 1.5f, 0.6f, -0.4f, -1.5f, -2.7f, -3.9f, -5, -6, -7, -8, -9};
+    const auto at = [](int x, int y) { return static_cast<std::size_t>(y) * kColumns + static_cast<std::size_t>(x); };
+    std::vector<float> saved(static_cast<std::size_t>(kColumns) * kRows);
+    for (int y = 0; y < static_cast<int>(kRows); ++y) {
+        for (int x = 0; x < static_cast<int>(kColumns); ++x) {
+            const bool dug = x >= 6 && x <= 9 && y >= 3 && y <= 5;
+            saved[at(x, y)] = kWater + (dug ? (y == 5 ? -3.0f : 0.0f) : kShore[y]);
+        }
+    }
+    LotFootprint footprint;
+    footprint.x0 = 60;
+    footprint.x1 = 90;
+    footprint.y0 = 20;
+    footprint.y1 = 50;
+    footprint.place = Transform::at(60, 20, kWater, 0);
+    CHECK(!beachLot(footprint, 10));
+    footprint.beachSide = std::uint8_t{3};
+    const auto lot = beachLot(footprint, 10);
+    CHECK(lot && lot->dx == 0 && lot->dy == 1 && lot->x0 == 6 && lot->x1 == 9 && lot->y0 == 2 && lot->y1 == 5);
+    if (!lot) {
+        return;
+    }
+    auto heights = saved;
+    deepenAroundBeachLots(heights, kColumns, kRows, kWater, std::span(&*lot, 1));
+    for (int y = 0; y < static_cast<int>(kRows); ++y) {
+        for (int x = 0; x < static_cast<int>(kColumns); ++x) {
+            const bool onLot = x >= 6 && x <= 9 && y >= 2 && y <= 5;
+            CHECK(heights[at(x, y)] <= saved[at(x, y)]);
+            CHECK((!onLot && std::abs(x - 7.5f) < 5) || heights[at(x, y)] == saved[at(x, y)]);
+        }
+    }
+    for (int y = 5; y + 1 < static_cast<int>(kRows); ++y) {
+        CHECK(heights[at(7, y + 1)] < heights[at(7, y)]);
+    }
+    CHECK(heights[at(7, 8)] == saved[at(7, 8)]);
+    CHECK(heights[at(10, 5)] < heights[at(11, 5)] && heights[at(11, 5)] < heights[at(12, 5)] && heights[at(12, 5)] < saved[at(13, 5)]);
+    CHECK(heights[at(10, 5)] > heights[at(9, 5)]);
+
+    // Turned a quarter, the beach runs along x. Broken places are left alone.
+    footprint.place = Transform::at(60, 50, kWater, -1.5707963267948966f);
+    const auto turned = beachLot(footprint, 10);
+    CHECK(turned && turned->dx == 1 && turned->dy == 0);
+    const BeachLot off{1, -5, -5, 40, 40, 1, 0};
+    auto kept = saved;
+    deepenAroundBeachLots(kept, kColumns, kRows, kWater, std::span(&off, 1));
+    CHECK(kept == saved);
+    kept.pop_back();
+    const auto cut = kept;
+    deepenAroundBeachLots(kept, kColumns, kRows, kWater, std::span(&*lot, 1));
+    CHECK(kept == cut);
+}
+
+// Only a beach lot's imposter loses its ground well under the water.
+void aBeachImposterLosesItsSunkenGround() {
+    using namespace ts2::scene;
+    PaintedTerrain terrain;
+    terrain.waterLevel = 100;
+    terrain.beachLots.push_back({5, 0, 0, 1, 1, 0, 1});
+    const auto part = [](std::uint32_t lot, PaintedTerrain::ImposterPart::Kind kind) {
+        PaintedTerrain::ImposterPart p;
+        p.lot = lot;
+        p.kind = kind;
+        for (const float z : {101.0f, 98.0f, 97.0f, 97.0f}) {
+            p.vertices.insert(p.vertices.end(), {0, 0, z, 0, 0, 0, 0});
+        }
+        // A broken file's last triangle names a missing vertex.
+        p.indices = {0, 1, 2, 1, 2, 3, 1, 2, 9};
+        return p;
+    };
+    using Kind = PaintedTerrain::ImposterPart::Kind;
+    terrain.imposters = {part(5, Kind::Terrain), part(5, Kind::Wall), part(6, Kind::Terrain)};
+    dropSunkenGround(terrain);
+    CHECK(terrain.imposters[0].indices == std::vector<std::uint32_t>({0, 1, 2, 1, 2, 9}));
+    CHECK(terrain.imposters[1].indices.size() == 9 && terrain.imposters[2].indices.size() == 9);
+}
+
 // With smooth lot skirts only ground the sea lies over is rounded. A hole in dry land lower than the
 // sea keeps its saved corners.
 void onlyTheSeaBedIsRounded() {
@@ -1985,6 +2107,37 @@ void onlyTheSeaBedIsRounded() {
     CHECK(at(15, 5) > -3.5f && at(14, 5) < -2.0f);
 }
 
+// A beach lot's bed meets its side edges without a wall.
+void aBeachLotsBedMeetsItsEdges() {
+    using namespace ts2::scene;
+    // Shore at sea level up to y 10, 3 down by y 12, even over 10 tiles along both sides.
+    auto grid = std::make_shared<ts2::array3d::Array3D>();
+    grid->width = grid->height = 21;
+    grid->levels = 1;
+    grid->elementSize = 4;
+    const auto saved = [](std::uint32_t x, std::uint32_t y) {
+        const float past = std::max(0.0f, static_cast<float>(y) - 10);
+        return x == 0 || x == 20 ? -0.3f * past : -std::min(3.0f, 1.5f * past);
+    };
+    for (std::uint32_t x = 0; x < 21; ++x) {
+        for (std::uint32_t y = 0; y < 21; ++y) {
+            const float h = saved(x, y);
+            const auto* bytes = reinterpret_cast<const std::uint8_t*>(&h);
+            grid->elements.insert(grid->elements.end(), bytes, bytes + 4);
+        }
+    }
+    LotSea sea{-0.05f, {{0, 0, 20, 20}}};
+    const auto wall = [&](const std::vector<float>& drawn) { return std::abs(drawn.at(1 * 4 * 81 + 13 * 4) - drawn.at(13 * 4)); };
+    CHECK(wall(Heights(grid).drawnGrid(0, 4, sea)) > 0.5f);
+    sea.beachLot = true;
+    const auto drawn = Heights(grid).drawnGrid(0, 4, sea);
+    CHECK(wall(drawn) < 0.15f);
+    for (std::uint32_t y = 0; y < 21; ++y) {
+        CHECK(std::abs(drawn.at(y * 4) - saved(0, y)) < 1e-4f && std::abs(drawn.at(80 * 81 + y * 4) - saved(20, y)) < 1e-4f);
+        CHECK(drawn.at(40 * 81 + y * 4) < 0.1f && drawn.at(40 * 81 + y * 4) > -3.1f);
+    }
+}
+
 } // namespace
 
 std::vector<Test> assetTests() {
@@ -2016,6 +2169,7 @@ std::vector<Test> assetTests() {
         {"cosmetics bins list face overlays", cosmeticsBinsListFaceOverlays},
         {"special outfit collections fit the Sim", specialOutfitCollectionsFitTheSim},
         {"teens age into adults", teensAgeIntoAdults},
+        {"edited Sims keep clothes for every age", editedSimsKeepClothesForEveryAge},
         {"working copies drop a body beside separates", workingCopiesDropABodyBesideSeparates},
         {"made Sims wear their uniform", madeSimsWearTheirUniform},
         {"made Sims take their outfit's hair", madeSimsTakeTheirOutfitsHair},
@@ -2038,7 +2192,10 @@ std::vector<Test> assetTests() {
         {"env cube reflection turns on as the game's", envCubeReflectionTurnsOnAsTheGames},
         {"specular turns on as the game's", specularTurnsOnAsTheGames},
         {"lot skirt meets the lot's edges", lotSkirtMeetsTheLotsEdges},
+        {"the sea bed goes on around a beach lot", theSeaBedGoesOnAroundABeachLot},
+        {"a beach imposter loses its sunken ground", aBeachImposterLosesItsSunkenGround},
         {"only the sea bed is rounded", onlyTheSeaBedIsRounded},
+        {"a beach lot's bed meets its edges", aBeachLotsBedMeetsItsEdges},
         {"every container slot is kept", everyContainerSlotIsKept},
     };
 }

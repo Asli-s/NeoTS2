@@ -22,7 +22,6 @@
 #include <fstream>
 #include <future>
 #include <iterator>
-#include <random>
 #include <set>
 
 namespace {
@@ -383,7 +382,6 @@ struct Game::HoodPictures {
     std::optional<HoodRecords> records;
     bool recordsRead = false;
     std::set<std::uint32_t> tried;
-    std::set<std::uint32_t> triedPortraits;  // Sims by GUID
     std::shared_ptr<ts2::scene::Assets> assets;
     std::unique_ptr<ObjectMaterials> materials;
     std::unique_ptr<ts2::scene::AnimationLibrary> animations;
@@ -539,89 +537,6 @@ std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> Game::drawMissingFamilyP
         }
     }
     return shown;
-}
-
-void Game::drawMissingTenantPortraits(std::uint32_t lot) {
-    const auto* card = hoodUi_.card(lot);
-    if (card == nullptr) {
-        return;
-    }
-    if (!hoodPictures_ || hoodPictures_->folder != openFolder_) {
-        hoodPictures_ = std::make_shared<HoodPictures>();
-        hoodPictures_->folder = openFolder_;
-    }
-    HoodPictures& h = *hoodPictures_;
-    struct Missing {
-        std::size_t household = 0, sim = 0;
-        std::uint32_t guid = 0;
-    };
-    std::vector<Missing> missing;
-    for (std::size_t i = 0; i < card->households.size(); ++i) {
-        const auto& household = card->households[i];
-        for (std::size_t k = 0; household && k < household->guids.size() && k < household->sims.size(); ++k) {
-            if (household->sims[k].width == 0 && h.triedPortraits.insert(household->guids[k]).second) {
-                missing.push_back({i, k, household->guids[k]});
-            }
-        }
-    }
-    if (missing.empty()) {
-        return;
-    }
-    if (!h.recordsRead) {
-        h.recordsRead = true;
-        h.records = loadHoodRecords(h.folder);
-    }
-    if (!h.records) {
-        return;
-    }
-    h.openTools(assets_);
-    constexpr std::uint32_t kEveryday = 0x01;
-    std::mt19937 poseRandom(std::random_device{}());
-    for (const auto& m : missing) {
-        const auto file = h.records->files.find(m.guid);
-        if (file == h.records->files.end()) {
-            continue;
-        }
-        std::optional<ts2::scene::Actor> actor;
-        try {
-            const ts2::scene::Assets::CharacterInUse inUse(*h.assets, file->second);
-            const ts2::scene::SimLook look = ts2::scene::simLook(*h.assets, file->second, kEveryday);
-            if (look.parts.empty()) {
-                continue;
-            }
-            actor = h.materials->sim(look, "portrait", ts2::scene::Transform{}, hood_.scene.groundLevel,
-                                     ts2::scene::standingIdle(*h.assets, look.age, look.species), hood_.scene, h.freeInstances);
-        } catch (const std::exception& ex) {
-            ts2::diag::warnOnce(std::string("neighborhood: a Sim's portrait can't be drawn: ") + ex.what());
-            continue;
-        }
-        const auto send = [&] {
-            for (const auto& s : actor->skinned) {
-                renderer_.setInstance(hood_.scene, s.instance);
-            }
-            for (const auto& held : actor->held) {
-                renderer_.setInstance(hood_.scene, held.instance);
-            }
-        };
-        renderer_.addMaterials(hood_.scene);
-        renderer_.addMeshes(hood_.scene);
-        send();
-        const auto portrait = app::drawPortrait(hood_.scene, renderer_, *h.animations, *actor, poseRandom);
-        // The Sim leaves the scene at once, so it is never drawn in the neighborhood.
-        for (const auto& s : actor->skinned) {
-            hood_.scene.instances[s.instance] = ts2::scene::Instance{};
-            h.freeInstances.push_back(s.instance);
-        }
-        for (const auto& held : actor->held) {
-            hood_.scene.instances[held.instance] = ts2::scene::Instance{};
-            h.freeInstances.push_back(held.instance);
-        }
-        send();
-        if (portrait) {
-            hoodUi_.setTenantPortrait(lot, m.household, m.sim, *portrait);
-        }
-    }
-    renderer_.show(hoodShown());
 }
 
 std::optional<ts2::tga::Pixels> Game::drawHoodFamilyPicture(std::uint32_t family) {

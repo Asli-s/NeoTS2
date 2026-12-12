@@ -264,7 +264,9 @@ void SdlGpuRenderer::SceneGpu::release(SDL_GPUDevice* device) {
         }
     }
     for (auto* t : imposterTextures) {
-        SDL_ReleaseGPUTexture(device, t);
+        if (t) {
+            SDL_ReleaseGPUTexture(device, t);
+        }
     }
     imposterTextures.clear();
     for (auto* t : envCubes) {
@@ -722,13 +724,27 @@ SDL_GPUTexture* SdlGpuRenderer::SceneGpu::uploadImposterTexture(Copy& c, const s
     return c.plain(withPixels(image, decoded), false);
 }
 
-// The lot imposters: all parts in one buffer, each drawn with its own texture. Textures already
-// uploaded are kept.
+// The lot imposters: all parts in one buffer, each drawn with its own texture. Only the textures
+// the parts use are on the GPU: those already there are kept, and those no longer used are freed.
 void SdlGpuRenderer::SceneGpu::uploadImposters(Copy& c, const scene::PaintedTerrain& t) {
-    for (std::size_t i = imposterTextures.size(); i < t.imposterTextures.size(); ++i) {
-        imposterTextures.push_back(uploadImposterTexture(c, t.imposterTextures[i]));
-    }
     const ImposterMesh parts = imposterParts(t);
+    std::vector<bool> used(t.imposterTextures.size(), false);
+    for (const auto& part : parts.draws) {
+        used[part.texture] = true;
+        if (part.lightMap >= 0) {
+            used[static_cast<std::size_t>(part.lightMap)] = true;
+        }
+    }
+    imposterTextures.resize(used.size(), nullptr);
+    for (std::size_t i = 0; i < used.size(); ++i) {
+        SDL_GPUTexture*& texture = imposterTextures[i];
+        if (used[i] && texture == nullptr) {
+            texture = uploadImposterTexture(c, t.imposterTextures[i]);
+        } else if (!used[i] && texture != nullptr) {
+            // SDL frees it once the frames in flight are done.
+            SDL_ReleaseGPUTexture(c.device, std::exchange(texture, nullptr));
+        }
+    }
     const auto& iv = parts.mesh.vertices;
     const auto& ii = parts.mesh.indices;
     imposterDraws.clear();
@@ -826,7 +842,9 @@ void SdlGpuRenderer::setSurroundings(const scene::Scene& scene) {
         }
     }
     for (auto* t : g.imposterTextures) {
-        SDL_ReleaseGPUTexture(device_, t);
+        if (t) {
+            SDL_ReleaseGPUTexture(device_, t);
+        }
     }
     g.imposterTextures.clear();
     g.imposterDraws.clear();

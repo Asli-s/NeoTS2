@@ -74,9 +74,11 @@ struct GpuPrimitive {
     bool skinBounded = false;
     // A mirror's glass (see scene::Material::mirror) that lies flat: its plane in model space as a
     // unit normal toward its front and an offset, a point p lying on it where dot(normal, p) + offset
-    // is 0. A skinned glass, which moves out of its plane, is never one.
+    // is 0. The glass of an object playing a clip is one while all of it follows one joint (glassJoint,
+    // -1 without joints), so it stays flat.
     bool mirror = false;
     std::array<float, 4> plane{};
+    int glassJoint = -1;
 };
 
 struct GpuMesh {
@@ -109,6 +111,7 @@ std::vector<GpuPrimitive*> primitivesOf(std::vector<GpuMesh>& meshes, const std:
 // The plane a primitive's triangles lie in, as GpuPrimitive::plane, its normal toward the side their
 // corners run counterclockwise seen from. None when they have no area or don't lie flat.
 std::optional<std::array<float, 4>> flatPlane(const scene::Primitive& p);
+std::optional<int> onlyJoint(const scene::Primitive& p);
 
 // How sharply the surface bends at each vertex, in turns of the normal per metre: the mean over its
 // edges of how far the normals at their ends differ over the edge's length. Thin parts (ears, noses,

@@ -51,14 +51,14 @@ int MajorPopup::fill(int popup, const Content& content) {
 
     int shift = 0;
     if (const int description = part(kDescription); description >= 0) {
-        const int before = s.height(description);
+        if (!descriptionHeight_) {
+            descriptionHeight_ = s.height(description);
+        }
         s.setWrapped(description, true);
         s.setText(description, content.description);
         s.fitHeightToText(description);
-        shift = s.height(description) - before;
+        shift = s.height(description) - *descriptionHeight_;
     }
-    // The popup keeps the windows where its last fill left them, so they go back to the script's
-    // places first.
     for (std::uint32_t id = kBelowFirst; id <= kBelowLast; ++id) {
         if (const int w = part(id); w >= 0) {
             if (!placed_.contains(id)) {

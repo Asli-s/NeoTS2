@@ -112,7 +112,7 @@ struct ShadowUniforms {
     // The lot objects' shadows: the grid's first tile (x, y) and its size in tiles (z by w, 0 for none).
     float objectGrid[4];
     // The pools' caustics: world to the pool shadow map's texture coordinates and depth, world to
-    // the lot, and toward the sun.
+    // the lot, and toward the sun with the time in seconds.
     float poolShadow[16];
     float toLot[16];
     float poolSun[4];
@@ -379,7 +379,7 @@ struct MirrorGlass {
 };
 // None for a draw that isn't a flat glass (see GpuPrimitive::mirror), one seen from behind (the game
 // draws only its front) and one off the screen.
-std::optional<MirrorGlass> mirrorGlass(const FrameView& f, const Draw& d, unsigned width, unsigned height);
+std::optional<MirrorGlass> mirrorGlass(const FrameView& f, const Draw& d, const scene::Transform& place, unsigned width, unsigned height);
 
 // One mirror image to draw: the glasses in one plane, their areas joined, and the target it is drawn
 // into. Images whose areas overlap go into different targets.
@@ -425,8 +425,9 @@ struct FramePlan {
     static DrawUniforms uniformsFor(const RendererState& state, const ResourceQuery& resources, const FrameView& f, const Draw& d, int blend);
     // A pool's water surface's uniforms (see scene::Material::poolSurface).
     static PoolUniforms poolUniformsFor(const RendererState& state, const FrameView& f, const Draw& d);
+    static scene::Transform glassPlace(const RendererState& state, const Draw& d);
     // A mirror's glass's uniforms (see scene::Material::mirror).
-    static MirrorUniforms mirrorUniformsFor(const FrameView& f, const Draw& d);
+    static MirrorUniforms mirrorUniformsFor(const FrameView& f, const scene::Transform& place);
     // The water in a lot's ponds' uniforms (see scene::Material::pondWater).
     static PondUniforms pondUniformsFor(const RendererState& state, const FrameView& f, const Draw& d);
     // The first pool water surface in `blended`, nullptr for none.

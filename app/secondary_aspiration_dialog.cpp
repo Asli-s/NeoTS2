@@ -26,10 +26,6 @@ constexpr std::uint32_t kWants = 0xCDA395BB, kWantArea = 0x1006;
 // kCollapsedColumns and kCollapsedRows), a pixel across and 3 down between items (its
 // kCollapsedThumbMarginX and Y), centred across.
 constexpr int kWantColumns = 4, kWantRows = 2, kWantMarginX = 1, kWantMarginY = 3;
-// A want's item (UI script 0x49065095): the want or fear background, the burst behind a Power want,
-// the icon cut to its window's picture and the badge.
-constexpr std::uint32_t kWantIconShape = 0x000B2011;
-constexpr std::uint32_t kWantItem = 0x49065095, kWantBackground = 1, kFearBackground = 2, kPowerBurst = 3, kWantIcon = 4, kWantBadge = 5;
 // The three benefits a pick opens: their pictures and their buttons.
 constexpr std::uint32_t kBenefitPictures[] = {0x8003, 0x9003, 0xA003}, kBenefitButtons[] = {0x8002, 0x9002, 0xA002};
 // The aspiration buttons are 0x0CDC0000 + n for flag 1 << (n - 1).
@@ -200,38 +196,7 @@ void SecondaryAspirationDialog::fillPanel(ts2::ui::Screen& screen) {
     const int area = screen.find(wants, kWantArea);
     const auto list = inputs_.wants.find(inputs_.secondary);
     if (area >= 0 && list != inputs_.wants.end()) {
-        int stepX = 0, stepY = 0, left = 0;
-        for (std::size_t i = 0; i < list->second.size() && i < static_cast<std::size_t>(kWantColumns * kWantRows); ++i) {
-            const auto& want = list->second[i];
-            const int item = screen.load(kScripts, kWantItem, 0, 0, area);
-            if (item < 0) {
-                break;
-            }
-            if (stepX == 0) {
-                stepX = screen.width(item) + kWantMarginX;
-                stepY = screen.height(item) + kWantMarginY;
-                left = std::max(0, (screen.width(area) - kWantColumns * stepX + kWantMarginX) / 2);
-            }
-            const int column = static_cast<int>(i) % kWantColumns, row = static_cast<int>(i) / kWantColumns;
-            screen.move(item, left + column * stepX, row * stepY);
-            screen.setVisible(screen.find(item, kWantBackground), !want.fear);
-            screen.setVisible(screen.find(item, kFearBackground), want.fear);
-            screen.setVisible(screen.find(item, kPowerBurst), want.power);
-            const int icon = screen.find(item, kWantIcon), badge = screen.find(item, kWantBadge);
-            const auto picture = want.icon != 0 ? screen.data().image(kImages, want.icon) : std::nullopt;
-            screen.setVisible(icon, picture.has_value());
-            if (picture) {
-                // The icon is cut to its window's own picture, which is its size.
-                const auto shape = screen.data().image(kImages, kWantIconShape);
-                screen.setImage(icon, shape ? ts2::content::masked(*picture, *shape) : *picture);
-            }
-            const auto badgePicture = want.badge != 0 ? screen.data().image(kImages, want.badge) : std::nullopt;
-            screen.setVisible(badge, badgePicture.has_value());
-            if (badgePicture) {
-                screen.setImage(badge, *badgePicture);
-            }
-            wantItems_.push_back(item);
-        }
+        showLifetimeWants(screen, area, list->second, kWantColumns, kWantRows, kWantMarginX, kWantMarginY, wantItems_);
     }
     // The panel keeps its room under the wants, its background is as high, and the clip grows to
     // hold it.

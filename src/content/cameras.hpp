@@ -14,6 +14,9 @@ namespace ts2::content {
 // winning, e.g. "Neighborhood" for the neighborhood view.
 [[nodiscard]] std::optional<camera::Config> findCamera(const std::filesystem::path& installRoot, std::string_view name);
 
+// By file name without the extension, from the newest product that has it.
+[[nodiscard]] std::optional<std::filesystem::path> globalLot(const std::filesystem::path& installRoot, std::string_view name);
+
 // The products' effects files (TSData/Res/Effects/effects.package) joined as the game joins them, by
 // resource instance from lowest to highest. They are read once, when first needed. Files that can't
 // be read are passed over.

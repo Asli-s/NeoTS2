@@ -25,8 +25,11 @@ namespace app {
 class DescriptionBox {
 public:
     // Takes the text box and, for a box that isn't `singleLine`, the scroll bar inside it.
-    // `maxCharacters` is the script's maxtext.
-    void attach(ts2::ui::Screen& screen, int box, std::size_t maxCharacters, bool singleLine = false);
+    // `maxCharacters` is the script's maxtext. `bar` is the scroll bar's pictures.
+    struct BarPictures {
+        std::uint32_t track = 0x0DDD0150, thumb = 0xCCC30015;
+    };
+    void attach(ts2::ui::Screen& screen, int box, std::size_t maxCharacters, bool singleLine = false, BarPictures bar = {});
     // Shows `text` from its first line, with no caret until the box is clicked.
     void setText(ts2::ui::Screen& screen, const std::string& text);
     const std::string& text() const { return text_; }
@@ -37,6 +40,8 @@ public:
     void selectAll(ts2::ui::Screen& screen);
     // Sets the most characters the box takes.
     void setMaxCharacters(std::size_t maxCharacters) { maxCharacters_ = maxCharacters; }
+    // Takes the keyboard with the caret after the text.
+    void focus(ts2::ui::Screen& screen);
     void unfocus(ts2::ui::Screen& screen);
     // Enter starts a new line, as in the game's Sim and household bios and lot descriptions.
     void takeLineBreaks(bool take) { lineBreaks_ = take; }

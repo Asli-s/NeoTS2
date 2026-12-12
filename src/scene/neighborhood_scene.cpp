@@ -6,6 +6,7 @@
 #include "formats/lot_description.hpp"
 #include "formats/nhood_objects.hpp"
 #include "formats/nhood_terrain.hpp"
+#include "scene/beach_sea_bed.hpp"
 #include "scene/imposter_cache.hpp"
 #include "scene/imposters.hpp"
 #include "scene/neighborhood_paint.hpp"
@@ -251,6 +252,12 @@ std::vector<std::uint8_t> alphaMaps(const nhood::Terrain& t, const TerrainPaints
     return alphas;
 }
 
+nhood::Terrain drawnTerrain(const nhood::Terrain& t, std::span<const BeachLot> beachLots) {
+    nhood::Terrain drawn = t;
+    deepenAroundBeachLots(drawn.heights, drawn.columns, drawn.rows, drawn.seaLevel, beachLots);
+    return drawn;
+}
+
 // The tiles the water sheet covers: those with a corner under the sea level, row by row.
 std::vector<std::uint8_t> waterTilesOf(const nhood::Terrain& t) {
     std::vector<std::uint8_t> tiles(static_cast<std::size_t>(t.columns - 1) * (t.rows - 1), 0);
@@ -336,8 +343,16 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     out.columns = t.columns;
     out.rows = t.rows;
     out.tileSize = kTile;
-    out.heights = t.heights;
-    out.normals = painted.normals;
+    if (builder.smoothLotSkirts()) {
+        for (const auto& lot : lots) {
+            if (const auto beach = beachLot(lotFootprint(lot), kTile)) {
+                out.beachLots.push_back(*beach);
+            }
+        }
+    }
+    const nhood::Terrain drawn = drawnTerrain(t, out.beachLots);
+    out.heights = drawn.heights;
+    out.normals = out.beachLots.empty() ? painted.normals : terrainNormals(drawn, kTile);
     // Square maps covering both sides (the game's terrains are square, a broken file needn't be).
     out.alphaSize = powerAbove(std::max(t.columns, t.rows) - 1);
     std::map<std::uint8_t, std::size_t> layerOf;
@@ -404,11 +419,11 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
         }
     }
     // The light map (no trees or lots yet to shade it).
-    out.lightMap = neighborhoodLightMap(t.columns, t.rows, t.heights, painted.normals, kTile, light);
+    out.lightMap = neighborhoodLightMap(t.columns, t.rows, out.heights, out.normals, kTile, light);
 
     // The water: a tile gets the water sheet when a corner of it is under the water level.
     out.waterLevel = t.seaLevel;
-    out.waterTiles = waterTilesOf(t);
+    out.waterTiles = waterTilesOf(drawn);
     auto& assets = builder.assets();
     if (auto ripples = assets.texture("neighborhood-water-1")) {
         out.ripples = std::move(*ripples);
@@ -492,6 +507,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
             assets.warnings.push_back(file.filename().string() + ": " + ex.what());
         }
     }
+    dropSunkenGround(out);
     // Each lot's highlight, hidden until the mouse is over it. It follows the lot's imposter, so it is
     // made once every imposter is in.
     for (std::size_t i = 0; i < stats.lotFootprints.size() && i < lotTypes.size(); ++i) {
@@ -617,11 +633,12 @@ std::optional<GroundRepaint> repaintGround(const PaintedTerrain& built, const nh
         }
         out.roads.push_back({road.corners, texture->second, road.piece});
     }
-    out.heights = t.heights;
-    out.normals = painted.normals;
+    nhood::Terrain drawn = drawnTerrain(t, built.beachLots);
+    out.normals = built.beachLots.empty() ? painted.normals : terrainNormals(drawn, kTile);
     out.alphas = alphaMaps(t, painted, layerOf, built.alphaSize);
-    out.lightMap = neighborhoodLightMap(t.columns, t.rows, t.heights, painted.normals, kTile, light);
-    out.waterTiles = waterTilesOf(t);
+    out.lightMap = neighborhoodLightMap(t.columns, t.rows, drawn.heights, out.normals, kTile, light);
+    out.waterTiles = waterTilesOf(drawn);
+    out.heights = std::move(drawn.heights);
     return out;
 }
 
@@ -710,6 +727,13 @@ Mesh lotHighlightMesh(const PaintedTerrain& ground, const LotFootprint& lot, int
         mesh.primitives.push_back(std::move(*p));
     }
     return mesh;
+}
+
+std::optional<Primitive> friendLotHighlight(const PaintedTerrain& ground, const LotFootprint& lot, int material) {
+    LotFootprint whole = lot;
+    const auto tile = [](float at) { return static_cast<std::int64_t>(std::lround(at / kTile)); };
+    whole.highlightTiles = {tile(lot.x0), tile(lot.y0), tile(lot.x1), tile(lot.y1)};
+    return lotHighlight(ground, whole, material, 0);
 }
 
 } // namespace ts2::scene

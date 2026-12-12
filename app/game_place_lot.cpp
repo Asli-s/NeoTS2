@@ -366,11 +366,8 @@ void Game::showNewLotImposter(bool show) {
         }
     }
     // Instances of the lot's imposter objects are not made for a carried house, so only its parts change.
-    if (ts2::scene::replaceImposter(*hood_.scene.terrain, lot, std::move(with))) {
-        renderer_.setSurroundings(hood_.scene);
-    } else {
-        renderer_.addImposters(hood_.scene);
-    }
+    ts2::scene::replaceImposter(*hood_.scene.terrain, lot, std::move(with));
+    renderer_.addImposters(hood_.scene);
     tool.imposterShown = show;
     tool.moved = {};
 }
@@ -455,6 +452,7 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
         built.alphaSize = ground->alphaSize;
         built.paintIds = ground->paintIds;
         built.roads = ground->roads;
+        built.beachLots = ground->beachLots;
     }
     tool.saved = std::async(std::launch::async, [built = std::move(built), light = hood_.times.now().terrain, night = hood_.times.atNight,
                                                  assets = assets_, imposterZOffset = hood_.stats.imposterZOffset,
@@ -612,11 +610,8 @@ bool Game::showNewLot(app::MoveLotTool::Placed& placed) {
     }
     auto& added = *placed.added;
     // The carried house's imposter gives way to the lot's own.
-    if (ts2::scene::replaceImposter(*scene.terrain, added.lot.footprint.id, std::move(added.parts))) {
-        renderer_.setSurroundings(scene);
-    } else {
-        renderer_.addImposters(scene);
-    }
+    ts2::scene::replaceImposter(*scene.terrain, added.lot.footprint.id, std::move(added.parts));
+    renderer_.addImposters(scene);
     placeLot_.imposterShown = false;
     auto footprint = added.lot.footprint;
     const auto first = static_cast<int>(scene.instances.size());

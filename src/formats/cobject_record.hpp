@@ -59,7 +59,7 @@ struct Request {
     std::int16_t eventObject = 0;  // the event tree's stack object
     std::uint16_t eventTree = 0;
     std::int32_t value2 = 0;  // not known yet
-    Word rate = 0;
+    Word hurryRate = 0;  // a float: 1 not hurried, 0 for a clip Hurry Speed never changes
     // Not known yet but word 5, the object the animation's IK reaches for (0 for none). A place is
     // among them.
     std::array<Word, 15> words1{};
@@ -82,7 +82,8 @@ struct CurveSegment {
 
 struct Curve {
     std::int32_t value = 0;  // not known yet
-    Word word = 0;           // not known yet
+    // A float, milliseconds from the clip's start: 0, or minus half or all of the rise for a hurried clip.
+    Word start = 0;
     std::vector<CurveSegment> segments;
 };
 
@@ -100,14 +101,15 @@ struct Instance {
     std::optional<Curve> curve;
     Word word3 = 0;  // not known yet
     std::int32_t plays = 1;  // -1: until stopped
-    // Two floats (1 and 0 in every save), then three places, each a position, a rotation and a scale
-    // of 1. The first is the Sim's own place for a Sim's clip that hangs from the Sim, else no move.
+    // Two floats, the clip's speed (negative: backwards) and how far it is turned in radians, then three
+    // places, each a position, a rotation and a scale of 1. The first is the Sim's own place for a
+    // Sim's clip that hangs from the Sim, else no move.
     std::array<Word, 26> words4{};
     std::int32_t savedTick = 0;
     // 1 once the clip has started, 1 for a clip of state 2, a tick ("never" in most saves), the
     // float just under 2^31, and a flag (1 in every save).
     std::array<Word, 5> words5{};
-    Word time = 0;   // time into the clip
+    Word time = 0;   // in the clip's own milliseconds
     Word word6 = 0;  // not known yet
 };
 

@@ -58,11 +58,13 @@ bool addImposter(PaintedTerrain& terrain, const std::filesystem::path& lotPackag
                  float zOffset, std::vector<std::string>& warnings, float* top = nullptr,
                  const std::map<std::string, Image>* pictures = nullptr, std::vector<ImposterObject>* objects = nullptr);
 
+// Leaves out beach lot imposters' ground well under the water, where the neighborhood's sea bed is
+// drawn. It would show as a pale bar along the lot's edge.
+void dropSunkenGround(PaintedTerrain& terrain);
+
 // Shows a lot's imposter as `with` holds it (made by addImposter into a terrain of its own) in place
-// of its parts in `terrain`. Textures no part uses any more are kept, so that those uploaded stay
-// where they are, until they come to more than kMostUnusedImposterBytes: then they are let go and
-// the rest numbered anew, and it returns true (the imposters must be uploaded again whole).
-constexpr std::size_t kMostUnusedImposterBytes = std::size_t{64} << 20;
-bool replaceImposter(PaintedTerrain& terrain, std::uint32_t lot, PaintedTerrain&& with);
+// of its parts in `terrain`. Textures no part uses any more are let go and leave their places empty,
+// so that the others keep their numbers and needn't be uploaded again.
+void replaceImposter(PaintedTerrain& terrain, std::uint32_t lot, PaintedTerrain&& with);
 
 } // namespace ts2::scene

@@ -1,5 +1,7 @@
 #include "scene/sim_builder.hpp"
 
+#include "scene/hair_swing.hpp"
+
 #include <algorithm>
 
 namespace ts2::scene {
@@ -46,6 +48,11 @@ void wearPartJoints(Rig& rig, const SimLook& look) {
     for (const auto* part : order) {
         adjustJoints(rig, part->jointAdjusts);
     }
+    std::vector<HairJoint> hair;
+    for (const auto* part : order) {
+        hair.insert(hair.end(), part->hairJoints.begin(), part->hairJoints.end());
+    }
+    wearHair(rig, look.skeleton, hair);
 }
 
 Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, const Transform& at, int level,
@@ -58,7 +65,7 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
     const bool teenArms = look.age == kTeenAge && look.species == 1;
     actor.rig = rigs.rig(look.skeleton, look.stretch, teenArms);
     actor.animation = rigs.animation(look.skeleton, look.stretch, animation, teenArms);
-    if (actor.rig && std::any_of(look.parts.begin(), look.parts.end(), [](const SimPart& p) { return !p.jointAdjusts.empty(); })) {
+    if (actor.rig && std::any_of(look.parts.begin(), look.parts.end(), [](const SimPart& p) { return !p.jointAdjusts.empty() || !p.hairJoints.empty(); })) {
         auto own = std::make_shared<Rig>(*actor.rig);
         wearPartJoints(*own, look);
         actor.rig = std::move(own);

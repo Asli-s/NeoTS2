@@ -539,6 +539,31 @@ std::int16_t Vm::objectFromToken(std::uint32_t guid, std::uint32_t archive, std:
     }
 }
 
+std::int16_t newCharacterAge(int flag) {
+    switch (flag) {
+    case 0x20: return 1;
+    case 0x01: return 2;
+    case 0x02: return 3;
+    case 0x04: return 16;
+    case 0x08: return 19;
+    case vm_detail::kYoungAdultAgeFlag: return 19;
+    default: return 51;
+    }
+}
+
+std::optional<std::int16_t> Vm::addNewCharacter(int age, int gender) {
+    if (world_ == nullptr) {
+        return std::nullopt;
+    }
+    ThreadState scratch;
+    Execution ex(code_, globals, scratch, world_, nullptr, rng);
+    try {
+        return ex.addNewCharacter({.age = age, .gender = gender});
+    } catch (const Stop&) {
+        return std::nullopt;
+    }
+}
+
 RunResult Vm::checkFromTree(SimObject& who, std::uint32_t codeOwner, std::uint16_t tree, std::int16_t stackObject,
                             std::span<const std::int16_t> callArgs, const ttab::Interaction& line, ttab::Interaction& changed,
                             InteractionIcon* icon, std::vector<OfferedAction>* offeredOut) {

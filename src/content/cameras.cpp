@@ -76,6 +76,19 @@ std::optional<camera::Config> findCamera(const fs::path& installRoot, std::strin
     return found;
 }
 
+std::optional<fs::path> globalLot(const fs::path& installRoot, std::string_view name) {
+    const auto folders = resFolders(installRoot);
+    for (auto res = folders.rbegin(); res != folders.rend(); ++res) {
+        fs::path file = *res / "GlobalLots" / name;
+        file += ".package";
+        std::error_code ec;
+        if (fs::is_regular_file(file, ec)) {
+            return file;
+        }
+    }
+    return std::nullopt;
+}
+
 EffectsFiles::EffectsFiles(const fs::path& installRoot) {
     const auto folders = resFolders(installRoot);
     for (auto res = folders.rbegin(); res != folders.rend(); ++res) {

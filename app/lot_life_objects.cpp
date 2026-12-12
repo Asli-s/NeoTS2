@@ -353,6 +353,11 @@ std::optional<ts2::scene::Transform> LotLife::slotPlace(const ts2::scene::Placed
     // seat drives off with the car.
     const auto* object = placed.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(placed.object))
                                                                                : nullptr;
+    // A podium's slot stands in the middle of the platform, so it turns on the spot with it.
+    const auto turned = [&](const ts2::scene::Transform& at) {
+        const float turn = object != nullptr ? platformTurn(*object) : 0.0f;
+        return turn != 0 ? at * ts2::scene::Transform::at(0, 0, 0, turn) : at;
+    };
     if (object != nullptr && !object->removed && object->animation) {
         const std::string bone = ts2::scene::lower(assets_.slotBone(object->definition.guid(), slot));
         const double nowMs = drawnMs();
@@ -365,10 +370,27 @@ std::optional<ts2::scene::Transform> LotLife::slotPlace(const ts2::scene::Placed
         }
         if (const auto posed = bone.empty() ? std::nullopt
                                             : objectMaterials_.jointPose(*object, nowMs, animations_, placed.model, bone, nullptr, heldJoints)) {
-            return base * *posed;
+            return turned(base * *posed);
         }
     }
-    return base * *placed.slots[slot];
+    return turned(base * *placed.slots[slot]);
+}
+
+// In radians, 0 for any object but Create a Sim's podium.
+float LotLife::platformTurn(const ts2::sim::SimObject& object) {
+    const auto& clip = object.animation;
+    const auto id = static_cast<std::uint32_t>(object.id);
+    auto it = platformTurns_.find(id);
+    if (it == platformTurns_.end()) {
+        if (!clip || ts2::scene::platformTurnSpeed(clip->name) == 0) {
+            return 0;
+        }
+        it = platformTurns_.try_emplace(id).first;
+    }
+    if (clip) {
+        it->second.follow(clip->name, clip->startMs, clip->lengthMs, clip->speed, drawnMs());
+    }
+    return it->second.radians;
 }
 
 // Where a lot object stands without its clip, which moves its model from there (see followClips).
@@ -472,6 +494,8 @@ void LotLife::animateObjects(ts2::scene::Scene& scene) {
             actor = scene.objectActors.end() - 1;
         }
         actor->place = standingPlace(placed, scene);
+        actor->jointTurn = platformTurn(*object);
+        actor->turnedNode = actor->jointTurn != 0 ? actor->rig->find(std::string(ts2::scene::kPlatformJoint)) : -1;
         // The clip its latest replaced plays on under it while the game keeps it: until the latest
         // has crossfaded it, else to its own end.
         const auto& latest = object->animation;

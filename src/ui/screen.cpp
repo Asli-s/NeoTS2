@@ -101,10 +101,23 @@ void pushTiles(std::vector<Quad>& out, int texture, float x0, float y0, float x1
 // the parts between them repeated at their own size, as the game draws it (a dotted line stays
 // dotted however long). A window smaller than two corners, or one that would take more than
 // kMaxTiles pieces, gets the stretched thirds instead.
-void pushEdgeTiled(std::vector<Quad>& out, int texture, float x0, float y0, float x1, float y1, float iw, float ih, bool buffered) {
+// `cut` is the script's imagerect (left, top, right, bottom). Its nine pieces end at thirds of its right
+// and bottom, so they stop short of them, which Create a Sim's name boxes need.
+void pushEdgeTiled(std::vector<Quad>& out, int texture, float x0, float y0, float x1, float y1, float iw, float ih, bool buffered,
+                   const std::array<int, 4>& cut) {
     constexpr float kMaxTiles = 4096;
-    const float cw = std::floor(iw / 3), ch = std::floor(ih / 3);
-    const float mw = iw - 2 * cw, mh = ih - 2 * ch;
+    float left = 0, top = 0, right = iw, bottom = ih;
+    float cw = std::floor(iw / 3), ch = std::floor(ih / 3);
+    const int pieceW = cut[2] / 3 - cut[0], pieceH = cut[3] / 3 - cut[1];
+    if (cut[0] >= 0 && cut[1] >= 0 && pieceW > 0 && pieceH > 0 && static_cast<float>(cut[2]) <= iw && static_cast<float>(cut[3]) <= ih) {
+        left = static_cast<float>(cut[0]);
+        top = static_cast<float>(cut[1]);
+        cw = static_cast<float>(pieceW);
+        ch = static_cast<float>(pieceH);
+        right = left + 3 * cw;
+        bottom = top + 3 * ch;
+    }
+    const float mw = right - left - 2 * cw, mh = bottom - top - 2 * ch;
     const float innerW = x1 - x0 - 2 * cw, innerH = y1 - y0 - 2 * ch;
     // Each axis counts as at least one piece, so a flat window can't hide a very long one.
     const auto tooMany = [&] { return std::max(1.0f, std::ceil(innerW / mw)) * std::max(1.0f, std::ceil(innerH / mh)) > kMaxTiles; };
@@ -116,15 +129,15 @@ void pushEdgeTiled(std::vector<Quad>& out, int texture, float x0, float y0, floa
     struct Piece {
         float at, size, from;  // screen start, length, source start (pixels)
     };
-    const auto pieces = [](float start, float end, float corner, float middle, float image) {
-        std::vector<Piece> list{{start, corner, 0}};
+    const auto pieces = [](float start, float end, float corner, float middle, float from, float to) {
+        std::vector<Piece> list{{start, corner, from}};
         for (float p = start + corner; p < end - corner; p += middle) {
-            list.push_back({p, std::min(middle, end - corner - p), corner});
+            list.push_back({p, std::min(middle, end - corner - p), from + corner});
         }
-        list.push_back({end - corner, corner, image - corner});
+        list.push_back({end - corner, corner, to - corner});
         return list;
     };
-    const auto columns = pieces(x0, x1, cw, mw, iw), rows = pieces(y0, y1, ch, mh, ih);
+    const auto columns = pieces(x0, x1, cw, mw, left, right), rows = pieces(y0, y1, ch, mh, top, bottom);
     for (const Piece& r : rows) {
         for (const Piece& c : columns) {
             if (c.size <= 0 || r.size <= 0) {
@@ -1070,6 +1083,12 @@ void Screen::setCovers(int window, bool covers) {
     }
 }
 
+void Screen::setSeeThrough(int window, bool seeThrough) {
+    if (window >= 0 && static_cast<std::size_t>(window) < windows_.size()) {
+        windows_[static_cast<std::size_t>(window)].seeThrough = seeThrough;
+    }
+}
+
 void Screen::setTiled(int window, bool tiled) {
     if (window >= 0 && static_cast<std::size_t>(window) < windows_.size()) {
         windows_[static_cast<std::size_t>(window)].tiled = tiled;
@@ -1946,7 +1965,7 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
         } else if (w.tiled && img.width != 0 && img.height != 0) {
             pushTiles(out, w.image, x0, y0, x1, y1, iw, ih);
         } else if (w.edge && w.edgeMargin == 0) {
-            pushEdgeTiled(out, w.image, x0, y0, x1, y1, iw, ih, w.inBuffer);
+            pushEdgeTiled(out, w.image, x0, y0, x1, y1, iw, ih, w.inBuffer, w.imageRect);
         } else if (w.edge) {
             pushThirds(out, w.image, x0, y0, x1, y1, 0, 1, iw, ih, w.edgeMargin, w.inBuffer);
         } else if (w.part[2] > w.part[0] && w.part[3] > w.part[1]) {
@@ -2260,7 +2279,7 @@ void Screen::quads(double seconds, std::vector<Quad>& out) const {
     // The frame draws a dark blue border and a see-through beige inside on all but its last 2 columns and
     // 3 rows, which hold a soft shadow.
     constexpr double kTipDelay = 0.4, kTipTimeout = 3;
-    if (hover_ < 0 || pressed_ >= 0 || seconds - hoverSince_ < kTipDelay) {
+    if (hover_ < 0 || !shown(hover_) || pressed_ >= 0 || seconds - hoverSince_ < kTipDelay) {
         return;
     }
     const Window& b = windows_[static_cast<std::size_t>(hover_)];

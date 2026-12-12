@@ -7,8 +7,7 @@ namespace app {
 
 namespace {
 
-// The bar's pictures, from the preview's script (containerimage, thumbimage).
-constexpr std::uint32_t kImages = 0x499DB772, kTrackImage = 0x0DDD0150, kThumbImage = 0xCCC30015;
+constexpr std::uint32_t kImages = 0x499DB772;
 // A second press on the text within this long selects a word, wherever it is.
 constexpr std::uint64_t kWordPressMs = 500;
 
@@ -22,6 +21,21 @@ bool endsWord(char c) {
 
 std::size_t characters(const std::string& text) {
     return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) { return !continuation(c); }));
+}
+
+// The bytes of the UTF-8 character at `at`, 0 for a byte that doesn't start a whole one.
+std::size_t characterBytes(const std::string& text, std::size_t at) {
+    const auto lead = static_cast<unsigned char>(text[at]);
+    const std::size_t bytes = lead < 0x80 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 0;
+    if (bytes == 0 || bytes > text.size() - at) {
+        return 0;
+    }
+    for (std::size_t i = 1; i < bytes; ++i) {
+        if (!continuation(text[at + i])) {
+            return 0;
+        }
+    }
+    return bytes;
 }
 
 std::size_t previous(const std::string& text, std::size_t at) {
@@ -55,7 +69,7 @@ std::size_t wordEnd(const std::string& text, std::size_t at) {
 
 } // namespace
 
-void DescriptionBox::attach(ts2::ui::Screen& screen, int box, std::size_t maxCharacters, bool singleLine) {
+void DescriptionBox::attach(ts2::ui::Screen& screen, int box, std::size_t maxCharacters, bool singleLine, BarPictures pictures) {
     box_ = box;
     maxCharacters_ = maxCharacters;
     singleLine_ = singleLine;
@@ -64,10 +78,10 @@ void DescriptionBox::attach(ts2::ui::Screen& screen, int box, std::size_t maxCha
     }
     // The bar is as wide as its widest picture, at the box's right edge.
     const int bar = screen.children(box).front();
-    const int width = GameScrollBar::width(screen, kImages, kTrackImage, kThumbImage);
+    const int width = GameScrollBar::width(screen, kImages, pictures.track, pictures.thumb);
     screen.resize(bar, width, screen.height(bar));
     screen.move(bar, screen.width(box) - width, 0);
-    scroll_.attach(screen, bar, kImages, kTrackImage, kThumbImage);
+    scroll_.attach(screen, bar, kImages, pictures.track, pictures.thumb);
 }
 
 void DescriptionBox::replaceText(ts2::ui::Screen& screen, const std::string& text) {
@@ -95,6 +109,16 @@ void DescriptionBox::selectAll(ts2::ui::Screen& screen) {
     }
     anchor_ = 0;
     caret_ = text_.size();
+    show(screen);
+}
+
+void DescriptionBox::focus(ts2::ui::Screen& screen) {
+    if (box_ < 0 || focused_) {
+        return;
+    }
+    focused_ = true;
+    ts2::platform::startTextInput();
+    caret_ = anchor_ = text_.size();
     show(screen);
 }
 
@@ -241,12 +265,18 @@ void DescriptionBox::type(ts2::ui::Screen& screen, const std::string& typed) {
         return;
     }
     eraseSelection();
-    // Characters past the box's limit are left out.
-    for (std::size_t at = 0; at < typed.size() && characters(text_) < maxCharacters_;) {
-        const std::size_t end = next(typed, at);
-        text_.insert(caret_, typed, at, end - at);
-        caret_ += end - at;
-        at = end;
+    // Characters past the box's limit are left out, and so are broken UTF-8 bytes.
+    std::size_t count = characters(text_);
+    for (std::size_t at = 0; at < typed.size() && count < maxCharacters_;) {
+        const std::size_t bytes = characterBytes(typed, at);
+        if (bytes == 0) {
+            ++at;
+            continue;
+        }
+        text_.insert(caret_, typed, at, bytes);
+        caret_ += bytes;
+        at += bytes;
+        ++count;
     }
     anchor_ = caret_;
     show(screen);

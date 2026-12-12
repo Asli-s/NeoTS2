@@ -1,5 +1,7 @@
 #pragma once
 
+#include "formats/fcns.hpp"
+
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -42,6 +44,11 @@ std::optional<LotValue> readLotValue(std::span<const std::uint8_t> data);
 // A lot's value as the game adds it: the first three parts and the fourth times 0.8 with its fraction dropped.
 // A lot whose description has flag 8 set (flags from version 5) leaves out the second part.
 std::int32_t lotValue(const LotValue& parts, bool leaveOutSecond);
+
+// What a lot's value counts for in a college neighborhood: nothing for a dorm (lot type 2), and for a
+// house (0) or a lot of type 3 the tuning "ResidentialLotInUniversity_AsRentalPropertyDepositFactor"
+// (FCNS instance 4 of the global group) of it, the fraction dropped. Other types keep it all.
+std::int32_t collegeLotValue(std::int32_t value, std::uint8_t lotType, const fcns::Tunings* tunings);
 
 // The household's funds as the simulator state keeps them: the value after the globals' ten bytes
 // plus the one after the random states. They always add up to the Budget globals. None for a

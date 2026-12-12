@@ -221,8 +221,7 @@ std::array<float, 4> clipOf(const Mat4& m, float x, float y, float z) {
     return r;
 }
 
-// A mirror's glass keeps its plane, facing the side its corners run counterclockwise from. A bent
-// or skinned glass, and a flat surface of another material, get none.
+// A mirror glass keeps its plane only while flat and on one joint.
 void aMirrorGlassKeepsItsPlane() {
     std::vector<scene::Material> materials(2);
     materials[1].mirror = true;
@@ -238,6 +237,17 @@ void aMirrorGlassKeepsItsPlane() {
     scene::Mesh skinned = quad(1);
     skinned.primitives[0].joints.assign(16, 0);
     skinned.primitives[0].weights.assign(16, 0.25f);
+    CHECK(!packMesh(skinned, materials, 0, data).primitives[0].mirror);
+    auto& p = skinned.primitives[0];
+    for (std::size_t i = 0; i < 4; ++i) {
+        const std::array<std::uint8_t, 4> joints{2, 255, 255, 255};
+        const std::array<float, 4> weights{1, 0, 0, 0};
+        std::copy(joints.begin(), joints.end(), p.joints.begin() + static_cast<std::ptrdiff_t>(i * 4));
+        std::copy(weights.begin(), weights.end(), p.weights.begin() + static_cast<std::ptrdiff_t>(i * 4));
+    }
+    const auto held = packMesh(skinned, materials, 0, data).primitives[0];
+    CHECK(held.mirror && held.glassJoint == 2 && held.plane == plane && glass.primitives[0].glassJoint == -1);
+    p.joints[4] = 1;
     CHECK(!packMesh(skinned, materials, 0, data).primitives[0].mirror);
 }
 
@@ -268,7 +278,7 @@ void aMirrorGlassInViewIsFound() {
     const Draw d{&mesh.primitives[0], &glass, &materials[0], 0, 0, 1};
     const Camera camera = front();
     const FrameView f = FrameView::make(camera, 1280, 800);
-    const auto found = mirrorGlass(f, d, 1280, 800);
+    const auto found = mirrorGlass(f, d, glass.transform, 1280, 800);
     CHECK(found.has_value());
     if (found) {
         CHECK(std::fabs(found->plane[1] + 1) < 1e-5f && std::fabs(found->plane[3] - 3) < 1e-5f);
@@ -277,7 +287,7 @@ void aMirrorGlassInViewIsFound() {
     }
     Camera back = camera;
     back.eye = {0, 10, 0};
-    CHECK(!mirrorGlass(FrameView::make(back, 1280, 800), d, 1280, 800).has_value());
+    CHECK(!mirrorGlass(FrameView::make(back, 1280, 800), d, glass.transform, 1280, 800).has_value());
 }
 
 // Glasses in one plane share a mirror image, their areas joined. Images in different planes whose

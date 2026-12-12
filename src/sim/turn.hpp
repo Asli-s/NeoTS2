@@ -15,6 +15,8 @@ namespace ts2::sim {
 // A Sim's facing ("heading"): radians about the up axis, 0 facing the world's +y, growing towards
 // the world's -x. Compass direction d (object data 1) faces (2 - d) * pi / 4.
 float compassHeading(int direction);
+// In radians.
+float compassTurn(int steps);
 // The compass direction nearest a heading, as the game rounds it.
 std::int16_t compassDirection(float heading);
 // One of 8 directions for a vector, split at 22.5 degrees from each axis: 0 is -y, 2 +x, 4 +y,

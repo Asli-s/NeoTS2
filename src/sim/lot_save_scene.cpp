@@ -67,10 +67,16 @@ struct Playing {
     std::string type;
     std::int32_t layer = 0;
     float rate = 1;
+    float hurryRate = 1;
+    float turn = 0;
     float weight = 1;
     std::int32_t plays = 1;
     double playedMs = 0;
+    double clipMs = 0;    // as playedMs, had it always played at its speed now
     double lengthMs = 0;  // one play, 0 or infinite when not known
+    // For a hurried clip, how long all its plays take from its start.
+    std::optional<double> hurriedMs;
+    float fadesPast = 0;
     bool flipped = false;
     std::int32_t category = 1;
     std::int16_t eventObject = 0;
@@ -106,13 +112,19 @@ bool clipEnded(const std::string& name, float lengthMs, float speed, double play
     return std::isfinite(lengthMs) && playedMs >= lengthMs;
 }
 
+double pacedMs(const SimObject::ResumedClip& clip, const World& world) {
+    const auto ms = clip.atMs && world.animationLengths() ? world.animationLengths()(clip.name) : std::nullopt;
+    return ms ? msToReach(*clip.atMs, *ms, clip.speed) : clip.playedMs;
+}
+
 // A looping clip ends only where its length says: the plays it was given, or the time it played
 // once Animate Stop stopped it. One played until stopped has no end before then.
 bool objectClipEnded(const PlayingAnimation& clip, const World& world, double nowMs) {
     if (clip.loops) {
         return std::isfinite(clip.lengthMs) && nowMs - clip.startMs >= clip.lengthMs;
     }
-    return clipEnded(clip.name, clip.lengthMs, clip.speed, nowMs - clip.startMs, world);
+    // A restored clip's length goes by its speed now, so its time does too.
+    return clipEnded(clip.name, clip.lengthMs, clip.speed, nowMs - (std::isfinite(clip.lengthMs) ? clip.startMs : clip.clipStartMs()), world);
 }
 
 // What the object is playing now. A walk or a turn, which plays on layer 0, is left out: the game's
@@ -129,8 +141,16 @@ std::vector<Playing> playingNow(const SimObject& object, const World& world, dou
         Playing p;
         p.name = &clip.name;
         p.rate = clip.speed;
+        p.hurryRate = clip.pace.hurryRate;
+        p.turn = clip.turn;
+        p.weight = clip.weight;
         p.playedMs = nowMs - clip.startMs;
+        p.clipMs = nowMs - clip.clipStartMs();
         p.lengthMs = clip.lengthMs;
+        p.fadesPast = clip.pace.fadesPast;
+        if (clip.pace.fromMs && std::isfinite(clip.lengthMs)) {
+            p.hurriedMs = clip.lengthMs - clip.pace.fadesPast * clip.fadeOutMs;
+        }
         p.flipped = clip.flipped;
         p.plays = clip.loops ? -1 : 1;
         p.category = clip.category;
@@ -156,12 +176,17 @@ std::vector<Playing> playingNow(const SimObject& object, const World& world, dou
             out.push_back(clipOf(*object.ending));
         }
         out.push_back(clipOf(*object.animation));
-    } else if (object.resumedClip &&
-               !clipEnded(object.resumedClip->name, std::numeric_limits<float>::infinity(), object.resumedClip->speed, object.resumedClip->playedMs, world)) {
+    } else if (object.resumedClip && !clipEnded(object.resumedClip->name, std::numeric_limits<float>::infinity(), object.resumedClip->speed,
+                                                pacedMs(*object.resumedClip, world), world)) {
         Playing p;
         p.name = &object.resumedClip->name;
         p.rate = object.resumedClip->speed;
+        p.hurryRate = object.resumedClip->hurryRate;
+        p.turn = object.resumedClip->turn;
+        p.weight = object.resumedClip->weight;
         p.playedMs = object.resumedClip->playedMs;
+        p.clipMs = pacedMs(*object.resumedClip, world);
+        p.fadesPast = object.resumedClip->fadesPast;
         p.anchor = object.resumedClip->anchor.value_or(AnimationAnchor{});
         const cobject::Animation* was = templateFor(animations, *p.name, "sim", otherwise);
         p.type = was != nullptr && isSimClip(*was) ? was->request.type : "sim";
@@ -175,10 +200,17 @@ std::vector<Playing> playingNow(const SimObject& object, const World& world, dou
         p.type = kOverlayLayers[at].first;
         p.layer = kOverlayLayers[at].second;
         p.rate = overlay.speed;
+        p.hurryRate = overlay.pace.hurryRate;
         p.weight = overlay.weight;
         p.plays = overlay.plays;
         p.playedMs = nowMs - overlay.startMs;
+        p.clipMs = nowMs - overlay.clipStartMs();
         p.lengthMs = overlay.plays > 0 ? overlay.lengthMs / overlay.plays : overlay.lengthMs;
+        p.fadesPast = overlay.pace.fadesPast;
+        if (overlay.pace.fromMs && overlay.plays > 0) {
+            const float fadeOut = overlay.blendsOut ? overlay.blendOutMs.value_or(kOverlayBlendMs) : 0.0f;
+            p.hurriedMs = overlay.lengthMs - overlay.pace.fadesPast * fadeOut;
+        }
         p.flipped = overlay.flipped;
         p.category = overlay.category;
         p.eventTree = overlay.eventTree;
@@ -268,20 +300,23 @@ cobject::Word clipHandle(const cobject::Animation& was, const Playing& playing, 
 // The blend curve the game saves with a clip: rising from 0.001 to its weight over its fade in,
 // holding the weight, then falling to 0.001 over its fade out, the three as long as all its plays.
 // One that plays until stopped holds for the game's "until stopped" length, the float just under
-// 2^31. A load takes the clip's length and fades from it, so a curve another clip's entry held ended
-// this one at once.
+// 2^31. A hurried clip's fades can run past its ends, so its curve starts before the clip and ends
+// after it. A load takes the clip's length and fades from the curve, so one another clip's entry held
+// ended this clip at once.
 cobject::Curve blendCurve(const Playing& playing, float fadeIn, float fadeOut) {
     const float kUntilStopped = std::bit_cast<float>(cobject::Word{0x4EFFFFFE});
     constexpr float kFloor = 0.001f;
     const auto word = [](float v) { return std::bit_cast<cobject::Word>(v); };
     float hold = kUntilStopped;
     if (playing.plays >= 0) {
-        const double all = std::isfinite(playing.lengthMs) ? playing.lengthMs * std::max(playing.plays, 1) : 0.0;
-        hold = static_cast<float>(std::max(0.0, all - fadeIn - fadeOut));
+        const double own = std::isfinite(playing.lengthMs) ? playing.lengthMs * std::max(playing.plays, 1) : 0.0;
+        const double all = playing.hurriedMs.value_or(own);
+        hold = static_cast<float>(std::max(0.0, all - (1.0 - playing.fadesPast) * (static_cast<double>(fadeIn) + fadeOut)));
     }
     const float weight = playing.weight;
     cobject::Curve curve;
     curve.value = 1;
+    curve.start = word(playing.fadesPast > 0 ? -playing.fadesPast * fadeIn : 0.0f);
     curve.segments = {{0, {word(kFloor), word(weight)}, word(fadeIn)},
                       {1, {word(weight), word(weight)}, word(hold)},
                       {2, {word(weight), word(kFloor)}, word(fadeOut)}};
@@ -349,7 +384,9 @@ cobject::Animation playedAnimation(const cobject::Animation& was, const Playing&
     out.request.name = *playing.name;
     out.request.type = playing.type;
     out.request.flags = clipHandle(was, playing, handles);
-    out.request.rate = std::bit_cast<cobject::Word>(playing.rate);
+    out.request.hurryRate = std::bit_cast<cobject::Word>(playing.hurryRate);
+    out.instance.words4[0] = std::bit_cast<cobject::Word>(playing.rate);
+    out.instance.words4[1] = std::bit_cast<cobject::Word>(playing.turn);
     out.request.category = playing.category;
     out.request.eventTree = playing.eventTree;
     out.request.eventObject = playing.eventObject;
@@ -364,7 +401,7 @@ cobject::Animation playedAnimation(const cobject::Animation& was, const Playing&
     out.instance.weight = std::bit_cast<cobject::Word>(playing.weight);
     // An object's clip carried on from the game's entry of the same clip keeps the curve the game wrote.
     const bool objectClipCarriedOn = playing.type == "obj" && clip && sameName(was.request.name, *playing.name);
-    if (playing.fades && !objectClipCarriedOn) {
+    if (playing.fades && (!objectClipCarriedOn || playing.hurriedMs)) {
         out.instance.curve = blendCurve(playing, playing.fades->first, playing.fades->second);
     }
     // A load moves every tick of an entry onto its own clock by one amount, so they go together: the
@@ -379,13 +416,16 @@ cobject::Animation playedAnimation(const cobject::Animation& was, const Playing&
     // Ticks are whole milliseconds, and so is the time into a clip, as the game's saves hold it.
     const double played = std::floor(std::clamp(playing.playedMs, 0.0, 1.0e9));
     out.instance.startTick = out.instance.savedTick - static_cast<std::int32_t>(played);
-    // The time into the clip: into its current play for one that repeats, held at its end for one
-    // that plays once, and 0 when its length isn't known (an object's clip of unknown length plays
-    // on without end). A load wraps the time by the clip's length and never finishes when the
-    // length is 0 and the time isn't.
+    // In the clip's own milliseconds, down to 0 for one played backwards. 0 when the length isn't
+    // known, as a load wraps the time by the length and never finishes when the length is 0.
     double time = 0;
     if (std::isfinite(playing.lengthMs) && playing.lengthMs > 0) {
-        time = std::floor(playing.plays == 1 ? std::min(played, playing.lengthMs) : std::fmod(played, playing.lengthMs));
+        const double speed = std::abs(playing.rate);
+        const double into = std::clamp(playing.clipMs, 0.0, 1.0e9);
+        const double shown = playing.plays == 1 ? std::min(into, playing.lengthMs) : std::fmod(into, playing.lengthMs);
+        // Other speeds give thirds and the like, which floats can leave a hair under a whole millisecond.
+        const double rounding = speed != 1 ? 0.001 : 0.0;
+        time = std::floor((playing.rate < 0 ? playing.lengthMs - shown : shown) * speed + rounding);
     }
     out.instance.time = std::bit_cast<cobject::Word>(static_cast<float>(time));
     return out;

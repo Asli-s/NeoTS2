@@ -70,8 +70,8 @@ constexpr std::size_t kMaxStepsPerRun = 100000;
 constexpr std::size_t kMaxLoggedStops = 32;
 constexpr std::size_t kMaxLoggedStarts = 5000;  // a long play session's worth. The log file has its own cap too
 
-// The install's object packages, the save folder's Downloads and the lot's neighborhood's character files.
-content::ResourceIndex loadCode(const std::filesystem::path& install, const std::filesystem::path& lot) {
+// The install's object packages, the save folder's Downloads and the neighborhood's character files.
+content::ResourceIndex loadCode(const std::filesystem::path& install, const std::filesystem::path& neighborhood) {
     content::ResourceIndex index;
     const auto products = content::findProducts(install);
     // First, so that the few resources they share with the object packages stay those packages'.
@@ -82,7 +82,7 @@ content::ResourceIndex loadCode(const std::filesystem::path& install, const std:
         index.addPackage(path);
     }
     content::addDownloads(index);
-    content::addCharacters(index, content::neighborhoodOfLot(lot));
+    content::addCharacters(index, neighborhood);
     return index;
 }
 
@@ -172,8 +172,8 @@ std::function<bool(std::size_t)> objectTypePackages(const content::ResourceIndex
 LotSimulation::LotSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                              std::function<void(const StepInfo&)> onLoadStep, std::optional<std::uint32_t> seed,
                              std::optional<std::int16_t> lastNeighborhood,
-                             const std::function<void(LotSimulation&)>& beforeLoad)
-    : index_(loadCode(install, lot)), code_(index_), vm_(code_, {kMaxStepsPerRun, 64}, &world_),
+                             const std::function<void(LotSimulation&)>& beforeLoad, const std::filesystem::path& neighborhoodPackage)
+    : index_(loadCode(install, neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path())), code_(index_), vm_(code_, {kMaxStepsPerRun, 64}, &world_),
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
     vm_.onInteractionStart = [this](const SimObject& sim, const QueuedInteraction& started) { logInteractionStart(sim, started); };
     code_.setDefinitionPackages(definitionPackages(index_, install), definitionRanks(index_));
@@ -256,11 +256,12 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             world_.setWantTrees(std::make_shared<const std::vector<want_trees::Tree>>(content::loadWantTrees(*trees)));
         }
     }
-    const auto hood = content::neighborhoodPackage(content::neighborhoodOfLot(lot));
+    const auto hoodFolder = neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path();
+    const auto hood = content::neighborhoodPackage(hoodFolder);
     if (std::filesystem::exists(hood)) {
         const content::Neighborhood loaded = content::loadNeighborhood(hood);
         findHousehold(loaded, lot);
-        const auto records = content::neighborhoodRecords(content::neighborhoodOfLot(lot).parent_path());
+        const auto records = content::neighborhoodRecords(hoodFolder.parent_path());
         world_.setNeighborhood(savedNeighborhood(loaded, code_, records, world_.wantDefinitions()));
         try {
             dbpf::Package package{hood};
@@ -282,6 +283,11 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                 current = &*it;
             }
         }
+        std::optional<nhoodid::NeighborhoodId> openedFrom;
+        if (!neighborhoodPackage.empty()) {
+            openedFrom = content::neighborhoodIdentity(neighborhoodPackage);
+            current = openedFrom ? &*openedFrom : current;
+        }
         if (current != nullptr && kNeighborhoodTypeGlobal < vm_.globals.size()) {
             vm_.globals[kCurrentNeighborhoodGlobal] = static_cast<std::int16_t>(current->id);
             vm_.globals[kNeighborhoodTypeGlobal] = static_cast<std::int16_t>(current->type);
@@ -292,6 +298,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         if (number) {
             world_.setLotNumber(*number);
             vm_.globals[kCurrentHouseGlobal] = static_cast<std::int16_t>(*number);
+        } else if (!neighborhoodPackage.empty()) {
+            // Create a Sim's backdrop runs only on house 0, its own lot.
+            vm_.globals[kCurrentHouseGlobal] = 0;
         }
         if (number && loaded.lotTypes.contains(*number)) {
             world_.setLotType(loaded.lotTypes.at(*number));
@@ -337,7 +346,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             }
             return std::nullopt;
         });
-        world_.setSavedLotMoneyReader([hood, businesses = loaded.businessLots](std::int32_t lot) -> std::optional<World::SavedLotMoney> {
+        world_.setSavedLotMoneyReader([hood, businesses = loaded.businesses](std::int32_t lot) -> std::optional<World::SavedLotMoney> {
             std::filesystem::path file = hood.parent_path() / "Lots" / hood.parent_path().filename();
             file += "_Lot" + std::to_string(lot) + ".package";
             std::error_code ec;
@@ -366,8 +375,8 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                 if (money && parts && flags) {
                     money->value = simi::lotValue(*parts, (*flags & kLeaveOutSecond) == kLeaveOutSecond);
                 }
-                if (money) {
-                    money->business = businesses.contains(lot);
+                if (const auto business = businesses.find(lot); money && business != businesses.end()) {
+                    money->business = business->second;
                 }
                 return money;
             } catch (const std::exception& ex) {
@@ -2389,6 +2398,9 @@ void LotSimulation::tick() {
             cleanUpDestinations(world_, *o, false);
         }
         stepObject(id);
+        if (SimObject* o = world_.find(id)) {
+            hurryAnimations(*o, world_.clockMs());
+        }
         runTimers(id);
         if (SimObject* o = world_.findIncludingRemoved(id); o != nullptr && o->removed && !o->destinations.empty()) {
             cleanUpDestinations(world_, *o, true);

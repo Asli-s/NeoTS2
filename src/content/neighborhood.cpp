@@ -29,7 +29,14 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::uint32_t kBusinessRecord = 0x104F6A6E;
+void addBusiness(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& entry) {
+    auto& business = hood.businesses[static_cast<std::int32_t>(entry.key.instance)];
+    try {
+        business = business::parse(package.read(entry));
+    } catch (const std::exception& ex) {
+        hood.problems.push_back("business of lot " + std::to_string(entry.key.instance) + ": " + ex.what());
+    }
+}
 
 } // namespace
 
@@ -177,8 +184,8 @@ void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage) {
             for (const auto& e : package.entries()) {
                 if (e.key.type == nhood::kLotDescriptionType && addLot(hood, package, e)) {
                     lots.push_back(static_cast<std::int32_t>(e.key.instance));
-                } else if (e.key.type == kBusinessRecord) {
-                    hood.businessLots.insert(static_cast<std::int32_t>(e.key.instance));
+                } else if (e.key.type == business::kType) {
+                    addBusiness(hood, package, e);
                 } else if (e.key.type == nhoodid::kType) {
                     id = nhoodid::parse(package.read(e)).id;
                 } else if (e.key.type == types::kNeighborhoodRecord || e.key.type == weather::kType) {
@@ -266,8 +273,8 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
             if (addLot(hood, package, e)) {
                 mainLots.push_back(static_cast<std::int32_t>(e.key.instance));
             }
-        } else if (e.key.type == kBusinessRecord) {
-            hood.businessLots.insert(static_cast<std::int32_t>(e.key.instance));
+        } else if (e.key.type == business::kType) {
+            addBusiness(hood, package, e);
         } else if (e.key.type == lotrecords::kShortRecordType) {
             try {
                 hood.nextNeighborId = lotrecords::readShortRecord(package.read(e));
@@ -398,6 +405,16 @@ std::vector<fs::directory_entry> listedInNameOrder(const fs::path& folder) {
 
 } // namespace
 
+std::optional<nhoodid::NeighborhoodId> neighborhoodIdentity(const fs::path& neighborhoodPackage) {
+    dbpf::Package package{neighborhoodPackage};
+    for (const auto& e : package.entries()) {
+        if (e.key.type == nhoodid::kType) {
+            return nhoodid::parse(package.read(e));
+        }
+    }
+    return std::nullopt;
+}
+
 std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const fs::path& neighborhoods) {
     // A limit on packages opened, so a cluttered folder can't stall a lot's loading.
     constexpr std::size_t kMaxPackages = 1024;
@@ -418,12 +435,8 @@ std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const fs::path& neighbo
                     return found;
                 }
                 try {
-                    dbpf::Package p{item.path()};
-                    for (const auto& e : p.entries()) {
-                        if (e.key.type == nhoodid::kType) {
-                            found.push_back(nhoodid::parse(p.read(e)));
-                            break;
-                        }
+                    if (auto identity = neighborhoodIdentity(item.path())) {
+                        found.push_back(std::move(*identity));
                     }
                 } catch (const std::exception& ex) {
                     diag::warnOnce(std::string("neighborhoods: a broken package is left out of the list: ") + ex.what());

@@ -68,10 +68,11 @@ public:
     // none), which the game gives the lot as global 0x2B. Without it the lot keeps its saved value.
     // `beforeLoad` runs just before the objects' load scripts, to give the world the lookups they may
     // ask, such as the Sims' looks.
+    // `neighborhoodPackage`: the neighborhood a lot outside one is opened from (Create a Sim's).
     LotSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                   std::function<void(const StepInfo&)> onLoadStep = {}, std::optional<std::uint32_t> seed = std::nullopt,
                   std::optional<std::int16_t> lastNeighborhood = std::nullopt,
-                  const std::function<void(LotSimulation&)>& beforeLoad = {});
+                  const std::function<void(LotSimulation&)>& beforeLoad = {}, const std::filesystem::path& neighborhoodPackage = {});
 
     // Moves a family from the family bin into this lot, as the game's move-in does. Call it from
     // beforeLoad. The family pays `cost` (the lot's value) and becomes the lot's household. Once the

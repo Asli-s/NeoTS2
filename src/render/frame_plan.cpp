@@ -150,23 +150,38 @@ Mat4 planeMirror(const Mat4& viewProjection, const std::array<float, 4>& plane, 
     return r;
 }
 
-MirrorUniforms FramePlan::mirrorUniformsFor(const FrameView& f, const Draw& d) {
+scene::Transform FramePlan::glassPlace(const RendererState& s, const Draw& d) {
+    const int joint = d.primitive->glassJoint;
+    const auto i = static_cast<std::size_t>(d.instance - s.instances_.data());
+    if (joint < 0 || i >= s.jointBase_.size() || s.jointBase_[i] < 0 || joint >= s.jointCount_[i]) {
+        return d.instance->transform;
+    }
+    const std::size_t start = (static_cast<std::size_t>(s.jointBase_[i]) + static_cast<std::size_t>(joint)) * 12;
+    if (start + 12 > s.jointData_.size()) {
+        return d.instance->transform;
+    }
+    scene::Transform posed;
+    std::copy_n(s.jointData_.begin() + static_cast<std::ptrdiff_t>(start), 12, posed.m.begin());
+    return d.instance->transform * posed;
+}
+
+MirrorUniforms FramePlan::mirrorUniformsFor(const FrameView& f, const scene::Transform& place) {
     MirrorUniforms u{};
     std::copy(f.viewProjection.m.begin(), f.viewProjection.m.end(), u.viewProjection);
-    const auto& t = d.instance->transform.m;
+    const auto& t = place.m;
     const float model[16] = {t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], 0, 0, 0, 1};
     std::copy(std::begin(model), std::end(model), u.model);
     return u;
 }
 
-std::optional<MirrorGlass> mirrorGlass(const FrameView& f, const Draw& d, unsigned width, unsigned height) {
+std::optional<MirrorGlass> mirrorGlass(const FrameView& f, const Draw& d, const scene::Transform& place, unsigned width, unsigned height) {
     const GpuPrimitive& p = *d.primitive;
     if (!p.mirror || !p.hasBox || width == 0 || height == 0 || !d.material || !d.material->mirror) {
         return std::nullopt;
     }
     // The plane goes to world space by the placement's inverse transpose: its cofactors, signed by its
     // determinant.
-    const auto& t = d.instance->transform.m;
+    const auto& t = place.m;
     const auto a = [&](std::size_t r, std::size_t c) { return t[r * 4 + c]; };
     const std::array<float, 9> cof{a(1, 1) * a(2, 2) - a(1, 2) * a(2, 1), a(1, 2) * a(2, 0) - a(1, 0) * a(2, 2), a(1, 0) * a(2, 1) - a(1, 1) * a(2, 0),
                                    a(0, 2) * a(2, 1) - a(0, 1) * a(2, 2), a(0, 0) * a(2, 2) - a(0, 2) * a(2, 0), a(0, 1) * a(2, 0) - a(0, 0) * a(2, 1),

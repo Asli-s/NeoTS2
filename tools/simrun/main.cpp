@@ -3045,15 +3045,15 @@ int printSceneRecord(const char* lot, std::uint32_t id) {
                         static_cast<std::int16_t>(an.request.words1[5]), an.request.words3[0], an.request.words3[1], an.request.eventTree,
                         an.request.eventObject, an.request.eventObjectGuid);
             const auto& in = an.instance;
-            std::printf("    ticks start %d stop %u saved %d, time %g (0x%08X), word1 %08X word3 %08X word6 %08X weight %g rate %g, %s curve, words5",
+            std::printf("    ticks start %d stop %u saved %d, time %g (0x%08X), word1 %08X word3 %08X word6 %08X weight %g hurry rate %g, %s curve, words5",
                         in.startTick, in.stopTick, in.savedTick, f(in.time), in.time, in.word1, in.word3, in.word6, f(in.weight),
-                        f(an.request.rate), in.curve ? "a" : "no");
+                        f(an.request.hurryRate), in.curve ? "a" : "no");
             for (const auto w : in.words5) {
                 std::printf(" %08X", w);
             }
             std::printf("\n");
             if (in.curve) {
-                std::printf("    curve value %d word %08X:", in.curve->value, in.curve->word);
+                std::printf("    curve value %d start %g:", in.curve->value, f(in.curve->start));
                 for (const auto& s : in.curve->segments) {
                     std::printf(" [kind %d %g %g length %g]", s.kind, f(s.values[0]), f(s.values[1]), f(s.length));
                 }

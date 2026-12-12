@@ -2,6 +2,7 @@
 
 #include "content/wants.hpp"
 #include "formats/bhav.hpp"
+#include "formats/business.hpp"
 #include "formats/famt.hpp"
 #include "formats/lot_records.hpp"
 #include "formats/neighborhood_id.hpp"
@@ -420,6 +421,10 @@ struct SimObject {
     std::int32_t x = kOffLot;
     std::int32_t y = kOffLot;
     std::int32_t level = 1;  // 1 = ground
+    // Object data 0x6E as of the last placing, in hundredths of a tile. Scripts set the field, then
+    // snap the object to show it.
+    static constexpr std::size_t kDrawnHeightField = 0x6E;
+    std::int16_t drawnHeight = 0;
     // A stair piece's staircase number (saved as its record's header value 4), -1 for other objects,
     // and the height its step stands at (header value 3), which needn't be its storey's floor.
     std::int32_t staircase = -1;
@@ -436,6 +441,9 @@ struct SimObject {
         std::uint32_t categoryFlag() const;
     };
     std::optional<OutfitChange> outfitChange;
+    // None before the Sim is dressed. Person data 0x08 can be ahead of it, as a dresser sets that
+    // before the clothes change.
+    std::optional<std::int16_t> wornOutfit;
     // Special outfit looks (Seasons' frost, sunburn and rosy cheeks) Generic Sims Call 0x4E toggled
     // since the scene last dressed the Sim, oldest first. The collection is an instance of type
     // 0x6C4F359D, group 0x4F184AA9.
@@ -470,6 +478,11 @@ struct SimObject {
         float speed = 1;
         double playedMs = 0;
         std::optional<AnimationAnchor> anchor;  // the one it was saved with
+        float hurryRate = 1;
+        float fadesPast = 0;
+        std::optional<float> atMs;              // set only for a hurried clip
+        float turn = 0;
+        float weight = 1;
     };
     Boxed<ResumedClip> resumedClip;
     // Two moments of the last Animate Sim clip that let its script go on, on the world's clock: when
@@ -542,6 +555,7 @@ struct SimObject {
         std::uint8_t keep = 0;
     };
     std::vector<SavedEffect> savedEffects;
+    std::uint32_t simResets = 0;
     // Why a tree another object ran on it at once failed. The simulation resets it on its next turn.
     std::optional<std::string> failedRun;
     // Whether that was a primitive the engine doesn't run yet, which never asks the player.
@@ -1249,6 +1263,7 @@ public:
     std::optional<std::int16_t> addNeighbor(SavedNeighbor neighbor);
     // The neighbors addNeighbor made this run, which the saved neighborhood does not hold.
     const std::set<std::int16_t>& addedNeighbors() const { return addedNeighbors_; }
+    void dropAddedNeighbor(std::int16_t id);
     // Where the next new neighbor's id search starts, which the neighborhood saves.
     std::int16_t nextNeighborId() const { return nextNeighborId_; }
     // Every neighbor's family ties, null without a neighborhood.
@@ -1378,7 +1393,8 @@ public:
     struct SavedLotMoney {
         std::int32_t funds = 0;
         std::optional<std::int32_t> value;
-        bool business = false;  // the neighborhood keeps a business record (0x104F6A6E) for the lot
+        // The inner one is empty when the record can't be read.
+        std::optional<std::optional<business::Business>> business = {};
     };
     using SavedLotMoneyReader = std::function<std::optional<SavedLotMoney>(std::int32_t lot)>;
     void setSavedLotMoneyReader(SavedLotMoneyReader f) { savedLotMoneyReader_ = std::move(f); }

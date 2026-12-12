@@ -26,6 +26,8 @@ struct Config {
     std::vector<float> orientations;  // yaw angles
     // A camera without zoom levels (the free camera) gives one near and far clip.
     std::optional<std::array<float, 2>> clip;
+    // Create a Sim's cameras, which have no zoom levels, give one field of view too.
+    std::optional<float> fov;
     // How far in from each edge of the neighborhood the camera's target is kept, as fractions of its
     // size (`constrain`). Which value is which edge is not known yet. Every file gives four equal values.
     std::optional<std::array<float, 4>> constrain;

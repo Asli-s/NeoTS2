@@ -241,13 +241,13 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                     light.conePenumbra = attrs && attrs->conePenumbra ? *attrs->conePenumbra * kRadians : own->conePenumbra;
                     // With lights following their type a beam with a hard edge fades over half its
                     // angle more, as whole plants and wall texels would else pop in and out of it.
-                    if (objectlights::lightsByType()) {
+                    if (queries.beams) {
                         constexpr float kWidest = 3.0f;  // radians, under a half turn
                         light.conePenumbra = std::clamp(std::max(light.conePenumbra, light.coneAngle * 0.5f), 0.0f,
                                                         std::max(kWidest - light.coneAngle, 0.0f));
                     }
                     // The floor and walls take the same beam.
-                    if (source && objectlights::lightsByType()) {
+                    if (source && queries.beams) {
                         auto& lamp = out.lamps[*source];
                         const float floor = lamps.floorHeight ? lamps.floorHeight(lamp.level, p[0], p[1]) : 0.0f;
                         lamp.beam.position = {p[0], p[1], std::isfinite(floor) ? p[2] - floor : p[2]};

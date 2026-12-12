@@ -257,6 +257,36 @@ std::optional<std::string> restoreStack(const content::Lot& lot, const content::
     return std::nullopt;
 }
 
+// 0 (never hurried) up to the largest Hurry Speed's rate, anything else 1.
+float savedHurryRate(const cobject::SavedAnimation& a) {
+    const float most = *hurriedRate(std::numeric_limits<std::int16_t>::max());
+    return a.hurryRate >= 0 && a.hurryRate <= most ? a.hurryRate : 1.0f;
+}
+
+bool wasHurried(const cobject::SavedAnimation& a) {
+    const float rate = savedHurryRate(a);
+    return rate > 0 && rate != 1;
+}
+
+// Whether a saved clip's speed, before it was hurried, is one an Animate primitive's speed byte can give.
+bool playableRate(const cobject::SavedAnimation& a) {
+    constexpr float kMinRate = -128.0f / 32, kMaxRate = 127.0f / 32;
+    const float hurry = savedHurryRate(a);
+    const float rate = hurry > 0 ? a.rate / hurry : a.rate;
+    // A hurried speed is rounded, so the limits have a little room.
+    constexpr float kRoom = 0.001f;
+    return std::isfinite(rate) && rate >= kMinRate - kRoom && rate <= kMaxRate + kRoom;
+}
+
+// A clip played backwards goes by its start alone, as its length isn't known while the lot loads.
+void restorePace(const cobject::SavedAnimation& a, ClipPace& pace, double nowMs) {
+    pace.hurryRate = savedHurryRate(a);
+    pace.fadesPast = a.fadesPast;
+    if (wasHurried(a) && a.atMs && a.rate > 0) {
+        pace.fromMs = nowMs - msToReach(*a.atMs, 0, a.rate);
+    }
+}
+
 // The overlays an object was playing when the lot was saved, carrying on from where they were. Only
 // playing ("state 1") overlays come back. A Sim's Animate Sim clip comes back by restoreSimClip and
 // an object's Animate Object clip by restoreObjectClip. Attached animations are not restored yet.
@@ -276,6 +306,10 @@ void restoreOverlays(const content::Lot& lot, std::uint32_t id, SimObject& objec
         PlayingOverlay o;
         o.name = a.name;
         o.flipped = a.flipped;
+        if (playableRate(a) && a.rate != 0) {
+            o.speed = a.rate;
+        }
+        restorePace(a, o.pace, nowMs);
         // Saved values out of range are read as Animate Overlay reads its own (a weight outside 0-1 is 1).
         const double played = a.startedMsAgo;
         o.startMs = nowMs - played;
@@ -319,13 +353,13 @@ void restoreSimClip(const content::Lot& lot, std::uint32_t id, SimObject& object
     if (saved == lot.savedAnimations.end()) {
         return;
     }
-    constexpr float kMinRate = -128.0f / 32, kMaxRate = 127.0f / 32;
     const auto animateSim = [](const std::string& type) { return type == "sil" || type == "sim" || type == "sih" || type == "siu"; };
     for (const auto& a : saved->second) {
-        if (a.kind == cobject::SavedAnimation::Kind::Clip && a.state == 1 && animateSim(a.type) && std::isfinite(a.rate) &&
-            a.rate != 0 && a.rate >= kMinRate && a.rate <= kMaxRate) {
+        if (a.kind == cobject::SavedAnimation::Kind::Clip && a.state == 1 && animateSim(a.type) && a.rate != 0 && playableRate(a)) {
             object.resumedClip = SimObject::ResumedClip{a.name, a.rate, static_cast<double>(a.startedMsAgo),
-                                                        AnimationAnchor{a.anchorObject, a.anchorName}};
+                                                        AnimationAnchor{a.anchorObject, a.anchorName}, savedHurryRate(a), a.fadesPast,
+                                                        wasHurried(a) ? a.atMs : std::nullopt, a.turn,
+                                                        a.weight > 0 && a.weight <= 1 ? a.weight : 1.0f};
             return;
         }
     }
@@ -344,13 +378,12 @@ void restoreObjectClip(const content::Lot& lot, std::uint32_t id, SimObject& obj
     if (saved == lot.savedAnimations.end() || object.isPerson()) {
         return;
     }
-    constexpr float kMinRate = -128.0f / 32, kMaxRate = 127.0f / 32;
     for (auto it = saved->second.rbegin(); it != saved->second.rend(); ++it) {
         const auto& a = *it;
         if (a.kind != cobject::SavedAnimation::Kind::Clip || a.state != 1 || a.type != "obj") {
             continue;
         }
-        if ((a.plays != 1 && a.plays != -1) || !std::isfinite(a.rate) || a.rate < kMinRate || a.rate > kMaxRate) {
+        if ((a.plays != 1 && a.plays != -1) || !playableRate(a)) {
             return;
         }
         PlayingAnimation play;
@@ -358,6 +391,7 @@ void restoreObjectClip(const content::Lot& lot, std::uint32_t id, SimObject& obj
         play.startMs = nowMs - a.startedMsAgo;
         play.restoredAtMs = nowMs;
         play.speed = a.rate;
+        restorePace(a, play.pace, nowMs);
         play.flipped = a.flipped;
         play.loops = a.plays == -1;
         // Its saved kind. One without a kind is Normal, or Carry for a carry pose, as the game makes it.
@@ -419,6 +453,7 @@ std::vector<std::string> applySavedState(SimObject& object, const xobj::SavedObj
         problems.push_back("more saved semi-attributes than the engine keeps");
     }
     std::copy(state.data.begin(), state.data.end(), object.data.begin());
+    object.drawnHeight = object.data[SimObject::kDrawnHeightField];
     notePausedRun(object);
     object.thread.temps = state.temps;
     const auto& s = state.tokenSource;
@@ -459,6 +494,8 @@ std::vector<std::string> applySavedState(SimObject& object, const xobj::SavedObj
             }
         }
         copyInto(object.personData, state.person->personData);
+        constexpr std::size_t kCurrentOutfit = 0x08;
+        object.wornOutfit = object.personData[kCurrentOutfit];
     }
     return problems;
 }

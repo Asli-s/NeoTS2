@@ -28,9 +28,9 @@ class LotLife;
 class LotDaylight {
 public:
     // `state` is what the lot was lit with (with `environment`, its environment colour), `place`
-    // where the lot stands in the scene.
+    // where the lot stands in the scene. Without `followsClock` the state never changes.
     LotDaylight(std::shared_ptr<LotLightBase> base, std::string state, const std::array<float, 3>& environment,
-                const ts2::scene::Transform& place);
+                const ts2::scene::Transform& place, bool followsClock = true);
     ~LotDaylight();
     LotDaylight(const LotDaylight&) = delete;
     LotDaylight& operator=(const LotDaylight&) = delete;
@@ -63,6 +63,7 @@ private:
     std::string state_;  // the state the lot is lit with, or being lit with
     std::string skyShown_;  // the skybox put in last (lotLightSky)
     ts2::scene::Transform place_;
+    bool followsClock_ = true;
     int timeOfDay_ = -1;
     // The season the state was picked for, none without Seasons.
     std::optional<int> season_;

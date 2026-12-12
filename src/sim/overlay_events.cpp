@@ -90,12 +90,12 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
         // whether its clip's events come again each play is not known yet.
         const auto& marks = found->plays == 1 && world.animationEvents() ? world.animationEvents()(found->name) : kNoEvents;
         const double speed = std::abs(found->speed) > 0 ? std::abs(found->speed) : 1.0;
-        const double start = found->startMs;
+        const double start = found->clipStartMs();
         skipRestoredEvents(found->restoredAtMs, found->eventsTold, marks, start, speed);
         for (std::size_t told = 0; found != nullptr && told < kMaxEventsPerClip; ++told) {
             constexpr double kNever = std::numeric_limits<double>::infinity();
             const double markAt = found->eventsTold < marks.size() ? start + marks[found->eventsTold].timeMs / speed : kNever;
-            const double blendOutAt = found->blendingOut ? kNever : start + length - blendOut;
+            const double blendOutAt = found->blendingOut ? kNever : found->startMs + length - blendOut;
             if (std::min(markAt, blendOutAt) > now) {
                 break;
             }
@@ -128,6 +128,24 @@ void tellOverlayEvents(World& world, Vm& vm, std::int16_t id, const std::functio
     }
 }
 
+void hurryAnimations(SimObject& object, double nowMs) {
+    constexpr std::size_t kHurrySpeed = 0x55;
+    const std::optional<float> rate = hurriedRate(object.data[kHurrySpeed]);
+    if (!rate) {
+        return;
+    }
+    if (object.animation) {
+        hurryClip(*object.animation, *rate, nowMs);
+    }
+    if (object.ending) {
+        hurryClip(*object.ending, *rate, nowMs);
+    }
+    for (PlayingOverlay& overlay : object.overlays) {
+        hurryClip(overlay, *rate, nowMs);
+    }
+    object.look.hurry(*rate);
+}
+
 void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::function<void(const RunResult&)>& onStop, double now) {
     // An event tree can start another animation or remove the object, so each event looks again.
     for (std::size_t told = 0; told < kMaxEventsPerClip; ++told) {
@@ -149,7 +167,7 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
             const auto& list = world.animationEvents()(candidate->name);
             const double speed = std::abs(candidate->speed) > 0 ? std::abs(candidate->speed) : 1.0;
             const double end = candidate->startMs + candidate->lengthMs;
-            skipRestoredEvents(candidate->restoredAtMs, candidate->eventsTold, list, candidate->startMs, speed);
+            skipRestoredEvents(candidate->restoredAtMs, candidate->eventsTold, list, candidate->clipStartMs(), speed);
             std::int16_t next = 0;
             bool replacedNext = false;
             std::string nextSound;
@@ -157,7 +175,7 @@ void tellAnimateSimEvents(World& world, Vm& vm, std::int16_t id, const std::func
             if (candidate->eventsTold < list.size()) {
                 next = static_cast<std::int16_t>(list[candidate->eventsTold].id);
                 nextSound = list[candidate->eventsTold].sound;
-                when = candidate->startMs + list[candidate->eventsTold].timeMs / speed;
+                when = candidate->clipStartMs() + list[candidate->eventsTold].timeMs / speed;
             }
             if (candidate->tellsEnd && candidate->endEventsTold == 0 && candidate->skipsBlendingOut) {
                 candidate->endEventsTold = 1;

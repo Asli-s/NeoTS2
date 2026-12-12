@@ -114,6 +114,23 @@ std::int32_t lotValue(const LotValue& parts, bool leaveOutSecond) {
     return static_cast<std::int32_t>(std::clamp<std::int64_t>(sum, INT32_MIN, INT32_MAX));
 }
 
+std::int32_t collegeLotValue(std::int32_t value, std::uint8_t lotType, const fcns::Tunings* tunings) {
+    constexpr std::uint8_t kHouse = 0, kDorm = 2, kType3 = 3;
+    constexpr float kDefaultFactor = 0.25f;  // the game's own value when the tuning lacks one
+    if (lotType == kDorm) {
+        return 0;
+    }
+    if (lotType != kHouse && lotType != kType3) {
+        return value;
+    }
+    const float factor = tunings != nullptr
+        ? tunings->find("ResidentialLotInUniversity_AsRentalPropertyDepositFactor").value_or(kDefaultFactor)
+        : kDefaultFactor;
+    const double part = static_cast<double>(value) * factor;
+    // A part that is not a number, as a broken tuning file could give, is worth nothing.
+    return part == part ? static_cast<std::int32_t>(std::clamp<double>(part, INT32_MIN, INT32_MAX)) : 0;
+}
+
 namespace {
 
 constexpr std::uint32_t kMagic = 0x53494D49;  // "IMIS" in the file

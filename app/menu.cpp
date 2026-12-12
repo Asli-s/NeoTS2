@@ -2,6 +2,7 @@
 // it opens.
 #include "menu.hpp"
 #include "game.hpp"
+#include "sims_in_view.hpp"
 #include "key_commands.hpp"
 #include "first_load.hpp"
 #include "baby_name_dialog.hpp"
@@ -32,6 +33,7 @@
 #include "content/cameras.hpp"
 #include "imposter_baker.hpp"
 #include "render/frame_plan.hpp"
+#include "scene/hair_swing.hpp"
 #include "scene/imposters.hpp"
 #include "scene/object_effects.hpp"
 #include "scene/portrait.hpp"
@@ -175,32 +177,6 @@ std::optional<ts2::tga::Pixels> readImage(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     return bytes.empty() ? std::nullopt : ts2::image::decode(bytes);
-}
-
-// The Sims (object ids) the camera sees: their middle inside the view.
-// Kept between frames so the list reuses its storage.
-const std::vector<std::int16_t>& simsInView(const ts2::scene::Scene& scene, const ts2::render::Camera& c, int width, int height) {
-    using ts2::render::Vec3;
-    thread_local std::vector<std::int16_t> seen;
-    seen.clear();
-    if (width <= 0 || height <= 0) {
-        return seen;
-    }
-    const float aspect = static_cast<float>(width) / static_cast<float>(height);
-    const float tx = c.fovX > 0 ? std::tan(c.fovX / 2) : std::tan(c.fovY / 2) * aspect;
-    const float ty = tx / aspect;
-    const Vec3 f = ts2::render::normalize(ts2::render::sub(c.target, c.eye));
-    const Vec3 s = ts2::render::normalize(ts2::render::cross(f, {0, 0, 1}));
-    const Vec3 u = ts2::render::cross(s, f);
-    constexpr float kMiddleHeight = 0.8f;
-    for (const auto& actor : scene.actors) {
-        const Vec3 p = ts2::render::sub({actor.place.m[3], actor.place.m[7], actor.place.m[11] + kMiddleHeight}, c.eye);
-        const float z = ts2::render::dot(p, f);
-        if (actor.object != 0 && z > 0 && std::abs(ts2::render::dot(p, s)) <= z * tx && std::abs(ts2::render::dot(p, u)) <= z * ty) {
-            seen.push_back(static_cast<std::int16_t>(actor.object));
-        }
-    }
-    return seen;
 }
 
 // The direction of the camera's ray through a point of the screen (it starts at the eye).
@@ -393,6 +369,8 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
     description_.attach(screen_, screen_.find(preview_, kPreviewDescription), kDescriptionCharacters);
     auto products = ts2::content::findProducts(install);
     installedPacks_ = ts2::content::installedPacksMask(products);
+    constexpr std::uint32_t kSeasonsPack = 7;
+    hoodUi_.setSeasonsInstalled((installedPacks_ & (1u << kSeasonsPack)) != 0);
     for (const auto& button : kSubHoodButtons) {
         subHoodTips_.push_back(screen_.tip(shownChild(screen_, preview_, button.id)));
     }
@@ -858,11 +836,13 @@ std::future<Game::Built> Game::startNeighborhoodBuild(const std::filesystem::pat
     return std::async(std::launch::async, [assets = assets_, install = install_, folder, hoodPackage, user = options_.user, seed = options_.seed,
                                                 lock = options_.lock, firstLoadTexts = firstLoadTexts(), drawnBefore = std::move(drawnBefore),
                                                 highImposters, poolStyleSea = realisticSea_, poolStylePonds = realisticPonds_, realisticSky = realisticSky_,
+                                                smoothLotSkirts = options_.smoothLotSkirts,
                                                 &renderer = renderer_] {
         assets.get()->setRealisticSky(realisticSky);
         ts2::scene::SceneBuilder builder(*assets.get());
         builder.setPoolStyleSea(poolStyleSea);
         builder.setPoolStylePonds(poolStylePonds);
+        builder.setSmoothLotSkirts(smoothLotSkirts);
         Built b;
         b.welcomePack = app::setUpFirstLoad(install, user, folder, lock, *assets.get(), firstLoadTexts, seed.value_or(0));
         app::moveStoryAlbums(user, hoodPackage, lock);
@@ -919,6 +899,7 @@ void Game::showNeighborhood(Built built) {
     hood_ = std::move(built);
     keepUnsavedHoodPictures();
     hoodPictures_.reset();
+    tenantPortraits_.reset();
     // Showing another neighborhood makes the one shown before it the last one. Showing the same one
     // again changes neither.
     if (hood_.id && static_cast<std::int16_t>(*hood_.id) != currentHoodId_) {
@@ -948,6 +929,7 @@ void Game::showNeighborhood(Built built) {
     const bool subNeighborhood = openPackage_ != ts2::content::neighborhoodPackage(openFolder_);
     hoodUi_.open(openFolder_, openName_, std::move(hood_.panel), subNeighborhood && openHood_ < hoods_.size() ? hoods_[openHood_].name : std::string{});
     startFamilyPictures(std::move(hood_.pictures));
+    startTenantPortraits();
     if (options_.bin == "families") {
         hoodUi_.showBin(app::NeighborhoodUi::Bin::Families);
         drawMissingBinPictures();
@@ -1004,7 +986,9 @@ void Game::showNeighborhood(Built built) {
         audio_->startMusic("nhood");
     }
     startImposterBaker(hoodHighImposters());
-    if (options_.lot > 0) {
+    if (options_.createSim) {
+        enterCreateSim();
+    } else if (options_.lot > 0) {
         enterLot(static_cast<std::uint32_t>(options_.lot));
     } else if (options_.clickX >= 0) {
         const auto id = lotAt(orbit_.camera(), width_, height_, static_cast<float>(options_.clickX), static_cast<float>(options_.clickY),
@@ -1070,7 +1054,7 @@ void Game::closeChooser() {
 
 // The quit box, with any tile click still waiting for its second click dropped, so no preview
 // opens over the box. The camera takes no input while it is open.
-void Game::openQuitBox(bool askSave, bool leaving) {
+void Game::openQuitBox(bool askSave, bool leaving, bool newNeighborhood) {
     clickedTile_.reset();
     clickedLot_ = 0;
     // The box takes the mouse, so a camera drag or turn under way ends here, as its button coming
@@ -1086,7 +1070,7 @@ void Game::openQuitBox(bool askSave, bool leaving) {
         pausedBeforeQuitBox_ = lotLife_->paused();
         lotLife_->setPaused(true);
     }
-    quitBox_.open(screen_, data_, uiWidth_, uiHeight_, askSave, leaving);
+    quitBox_.open(screen_, data_, uiWidth_, uiHeight_, askSave, leaving, newNeighborhood);
 }
 
 // The game asks for names when a baby is born, and pauses while it asks. OK puts the speed back as it
@@ -1446,7 +1430,7 @@ void Game::updateChangeAppearance() {
         closeChangeAppearance();
     }
     if (changeAppearance_.isOpen()) {
-        changeAppearance_.update(screen_);
+        changeAppearance_.update(screen_, appearanceShown_ && tickViewSim(appearanceShown_->sim));
         return;
     }
     if (changeAppearance_.open(screen_, uiWidth_, uiHeight_)) {
@@ -1520,7 +1504,7 @@ void Game::updatePlanOutfit() {
         closePlanOutfit();
     }
     if (planOutfit_.isOpen()) {
-        planOutfit_.update(screen_);
+        planOutfit_.update(screen_, planOutfitShown_ && tickViewSim(planOutfitShown_->sim));
         return;
     }
     if (!planOutfit_.open(screen_, uiWidth_, uiHeight_)) {
@@ -1597,16 +1581,55 @@ void Game::closePlanOutfit() {
     planOutfit_.close(screen_);
 }
 
+Game::ViewSim Game::keepViewSim(ts2::scene::Actor actor) {
+    renderer_.addMaterials(lot_);
+    renderer_.addMeshes(lot_);
+    // Hidden, it is drawn in the view only and never on the lot.
+    const auto hide = [&](std::size_t instance) {
+        lot_.instances[instance].hidden = true;
+        renderer_.setInstance(lot_, instance);
+    };
+    for (const auto& s : actor.skinned) {
+        hide(s.instance);
+    }
+    for (const auto& h : actor.held) {
+        hide(h.instance);
+    }
+    return {std::move(actor), {}};
+}
+
+void Game::dropViewSim(const ViewSim& sim) {
+    if (!lotLife_) {
+        return;
+    }
+    lotLife_->removePictureSim(lot_, sim.actor);
+    for (const auto& s : sim.actor.skinned) {
+        renderer_.setInstance(lot_, s.instance);
+    }
+    for (const auto& h : sim.actor.held) {
+        renderer_.setInstance(lot_, h.instance);
+    }
+}
+
+// The view runs on real time, at most 100 ms a frame.
+bool Game::tickViewSim(ViewSim& sim) {
+    constexpr std::uint64_t kLongestNs = 100'000'000;
+    const std::uint64_t now = ts2::platform::ticksNs();
+    sim.frame = static_cast<double>(std::min(now - viewSimTickedAt_, kLongestNs)) / 1e9;
+    viewSimTickedAt_ = now;
+    return ts2::scene::hairSwings(sim.hair.motion);
+}
+
+void Game::dropAppearanceSim() {
+    if (appearanceShown_) {
+        dropViewSim(appearanceShown_->sim);
+    }
+    appearanceShown_.reset();
+}
+
 void Game::dropPlanOutfitSim() {
-    if (lotLife_ && planOutfitShown_) {
-        const ts2::scene::Actor& actor = planOutfitShown_->actor;
-        lotLife_->removePictureSim(lot_, actor);
-        for (const auto& s : actor.skinned) {
-            renderer_.setInstance(lot_, s.instance);
-        }
-        for (const auto& h : actor.held) {
-            renderer_.setInstance(lot_, h.instance);
-        }
+    if (planOutfitShown_) {
+        dropViewSim(planOutfitShown_->sim);
     }
     planOutfitShown_.reset();
 }
@@ -1635,23 +1658,12 @@ std::optional<ts2::tga::Pixels> Game::drawPlanOutfitView(const LotLife::Appearan
         if (!built) {
             return std::nullopt;
         }
-        renderer_.addMaterials(lot_);
-        renderer_.addMeshes(lot_);
-        // Hidden, it is drawn in the view only and never on the lot.
-        const auto hide = [&](std::size_t instance) {
-            lot_.instances[instance].hidden = true;
-            renderer_.setInstance(lot_, instance);
-        };
-        for (const auto& s : built->skinned) {
-            hide(s.instance);
-        }
-        for (const auto& h : built->held) {
-            hide(h.instance);
-        }
-        planOutfitShown_ = PlanOutfitShown{planned, std::move(*built)};
+        planOutfitShown_ = PlanOutfitShown{planned, keepViewSim(std::move(*built))};
     }
-    const ts2::scene::Actor& actor = planOutfitShown_->actor;
-    auto view = app::drawOutfitView(lot_, renderer_, lotLife_->animations(), actor, ts2::scene::simViewPose(actor.age), width, height, turn);
+    auto& shown = planOutfitShown_->sim;
+    shown.hair.seconds += std::exchange(shown.frame, 0);
+    auto view = app::drawOutfitView(lot_, renderer_, lotLife_->animations(), shown.actor, ts2::scene::simViewPose(shown.actor.age), width,
+                                    height, turn, shown.hair);
     renderer_.show(lotShown());
     return view;
 }
@@ -1747,25 +1759,20 @@ std::optional<ts2::tga::Pixels> Game::drawSimView(const LotLife::AppearanceHairs
     if (!lotLife_) {
         return std::nullopt;
     }
-    const auto actor = lotLife_->addSimViewSim(lot_, sim, slots, faceFamilies, faceTone, tone);
-    if (!actor) {
-        return std::nullopt;
+    // The Sim is rebuilt only when its looks change. Its hair then starts anew.
+    AppearanceLooks looks{slots, faceFamilies, faceTone, tone};
+    if (!appearanceShown_ || appearanceShown_->looks != looks) {
+        dropAppearanceSim();
+        auto built = lotLife_->addSimViewSim(lot_, sim, slots, faceFamilies, faceTone, tone);
+        if (!built) {
+            return std::nullopt;
+        }
+        appearanceShown_ = AppearanceShown{std::move(looks), keepViewSim(std::move(*built))};
     }
-    const auto send = [&] {
-        for (const auto& s : actor->skinned) {
-            renderer_.setInstance(lot_, s.instance);
-        }
-        for (const auto& h : actor->held) {
-            renderer_.setInstance(lot_, h.instance);
-        }
-    };
-    renderer_.addMaterials(lot_);
-    renderer_.addMeshes(lot_);
-    send();
-    auto view = app::drawSimView(lot_, renderer_, lotLife_->animations(), *actor, ts2::scene::simViewPose(actor->age), width, height, turn);
-    // The Sim leaves the lot at once, so it is never drawn there.
-    lotLife_->removePictureSim(lot_, *actor);
-    send();
+    auto& shown = appearanceShown_->sim;
+    shown.hair.seconds += std::exchange(shown.frame, 0);
+    auto view = app::drawSimView(lot_, renderer_, lotLife_->animations(), shown.actor, ts2::scene::simViewPose(shown.actor.age), width, height,
+                                 turn, shown.hair);
     renderer_.show(lotShown());
     return view;
 }
@@ -1795,6 +1802,7 @@ void Game::closeChangeAppearance() {
     }
     pausedBeforeChangeAppearance_.reset();
     changeAppearanceSim_.reset();
+    dropAppearanceSim();
     changeAppearance_.close(screen_);
 }
 
@@ -1979,13 +1987,13 @@ void Game::updateTravel() {
     leaveFor(std::nullopt);
 }
 
-void Game::askToLeave(std::optional<std::size_t> hood) {
+void Game::askToLeave(std::optional<std::size_t> hood, bool newNeighborhood) {
     if (!lotChanged()) {
         leaveFor(hood);
         return;
     }
     leaveTo_ = hood;
-    openQuitBox(true, true);
+    openQuitBox(true, true, newNeighborhood);
 }
 
 void Game::leaveFor(std::optional<std::size_t> hood) {
@@ -2004,6 +2012,12 @@ void Game::leaveFor(std::optional<std::size_t> hood) {
 
 void Game::leaveLotFor(std::optional<std::size_t> hood) {
     leaveLot();
+    if (!collegesAfterLot_.empty()) {
+        lotAfterColleges_ = enteredLot_;
+        const auto templates = app::collegeTemplates(install_, openFolder_);
+        const auto first = std::find_if(templates.begin(), templates.end(), [&](const auto& t) { return t.id == collegesAfterLot_.front(); });
+        showCollegeLoading(first != templates.end() ? first->name : std::string{});
+    }
     auto college = std::exchange(leaveToCollege_, std::nullopt);
     if (hood && college && *hood < hoods_.size()) {
         chosen_ = *hood;
@@ -2186,10 +2200,36 @@ void Game::collegeClicked(int window) {
     collegeAnswer(colleges_.clicked(screen_, window));
 }
 
+void Game::openCollegeChooser() {
+    if (inLot_) {
+        endCameraDrag();
+        lotUi_.hideForFreeCamera(true);
+        orbit_.keysOn = false;
+        cursors_.show(app::Cursors::kArrow);
+    } else {
+        hoodUi_.hideCard();
+        hoodUi_.showBin(app::NeighborhoodUi::Bin::None);
+        hoodUi_.showOptions(false);
+    }
+    // The title names the main neighborhood, also in a college. Quit is off on a lot.
+    const std::string& name = openHood_ < hoods_.size() ? hoods_[openHood_].name : openName_;
+    if (!colleges_.openChooser(screen_, data_, uiWidth_, uiHeight_, name, chooserColleges(), !inLot_)) {
+        closeCollegeChooser();
+    }
+}
+
+void Game::closeCollegeChooser() {
+    colleges_.close(screen_);
+    if (inLot_) {
+        lotUi_.hideForFreeCamera(false);
+        orbit_.keysOn = true;
+    }
+}
+
 void Game::collegeAnswer(const app::CollegeDialogs::Answer& answer) {
     using Kind = app::CollegeDialogs::Answer::Kind;
     if (answer.kind == Kind::Closed) {
-        colleges_.close(screen_);
+        closeCollegeChooser();
     } else if (answer.kind == Kind::Quit) {
         colleges_.close(screen_);
         openQuitBox();
@@ -2203,19 +2243,43 @@ void Game::collegeAnswer(const app::CollegeDialogs::Answer& answer) {
         const bool addAll = (ts2::content::installedPacksMask(ts2::content::inGameOrder(ts2::content::findProducts(install_))) & kBonVoyage) != 0;
         colleges_.openCreate(screen_, data_, uiWidth_, uiHeight_, std::move(templates), addAll);
     } else if (answer.kind == Kind::Play && !answer.college.empty() && !collegeMaking_.valid()) {
-        openCollege(answer.college, answer.collegeName);
-    } else if (answer.kind == Kind::Make && !answer.templates.empty() && !collegeMaking_.valid()) {
-        colleges_.close(screen_);
-        collegeFolder_ = openFolder_;
-        collegesToMake_.clear();
-        const auto templates = app::collegeTemplates(install_, openFolder_);
-        for (const auto& id : answer.templates) {
-            const auto t = std::find_if(templates.begin(), templates.end(), [&](const auto& t) { return t.id == id; });
-            collegesToMake_.push_back({id, t != templates.end() ? t->name : std::string{}});
+        if (!inLot_) {
+            openCollege(answer.college, answer.collegeName);
+            return;
         }
-        madeCollege_.reset();
-        makeNextCollege();
+        closeCollegeChooser();
+        if (answer.college == openPackage_) {
+            askToLeave(std::nullopt);
+        } else {
+            leaveToCollege_ = CollegePick{answer.college, answer.collegeName};
+            askToLeave(openHood_);
+        }
+    } else if (answer.kind == Kind::Make && !answer.templates.empty() && !collegeMaking_.valid()) {
+        closeCollegeChooser();
+        if (!inLot_) {
+            makeColleges(answer.templates);
+            return;
+        }
+        collegesAfterLot_ = answer.templates;
+        askToLeave(std::nullopt, true);
     }
+}
+
+void Game::makeColleges(const std::vector<std::string>& ids) {
+    collegeFolder_ = openFolder_;
+    collegesToMake_.clear();
+    const auto templates = app::collegeTemplates(install_, openFolder_);
+    for (const auto& id : ids) {
+        const auto t = std::find_if(templates.begin(), templates.end(), [&](const auto& t) { return t.id == id; });
+        collegesToMake_.push_back({id, t != templates.end() ? t->name : std::string{}});
+    }
+    madeCollege_.reset();
+    makeNextCollege();
+}
+
+void Game::showCollegeLoading(const std::string& name) {
+    loadingScreen_.open(screen_, uiWidth_, uiHeight_, {kHoodVideo, kHoodIcon, data_.text(kNeighborhoodText, kLoadingText), name, kHoodVideoSweep},
+                        ts2::platform::ticksNs());
 }
 
 // Makes the next college Play asked for in the background, under the loading screen with its name.
@@ -2226,8 +2290,7 @@ void Game::makeNextCollege() {
     for (const auto& c : app::neighborhoodColleges(openFolder_)) {
         collegesBefore_.push_back(c.picture);
     }
-    loadingScreen_.open(screen_, uiWidth_, uiHeight_, {kHoodVideo, kHoodIcon, data_.text(kNeighborhoodText, kLoadingText), name, kHoodVideoSweep},
-                        ts2::platform::ticksNs());
+    showCollegeLoading(name);
     collegeMaking_ = std::async(std::launch::async, [assets = assets_, install = install_, user = options_.user, folder = openFolder_, lock = options_.lock,
                                                      texts = firstLoadTexts(), seed = options_.seed, ids = std::vector<std::string>{id}] {
         return app::addColleges(install, user, folder, lock, *assets.get(), texts, seed.value_or(0), ids);
@@ -2235,6 +2298,14 @@ void Game::makeNextCollege() {
 }
 
 void Game::finishCollege() {
+    if (!collegesAfterLot_.empty() && !inLot_ && !collegeMaking_.valid()) {
+        if (inNeighborhood_ && !hoodSavedInLot_ && !householdsReading_.valid() && !hoodRefreshing_.valid()) {
+            makeColleges(std::exchange(collegesAfterLot_, {}));
+        } else {
+            loadingScreen_.tick(screen_, ts2::platform::ticksNs());
+        }
+        return;
+    }
     if (!collegeMaking_.valid()) {
         return;
     }
@@ -2256,6 +2327,7 @@ void Game::finishCollege() {
         collegesToMake_.clear();
         loadingScreen_.close(screen_);
         madeCollege_.reset();
+        lotAfterColleges_.reset();
         if (here) {
             hoodUi_.showSubNeighborhoodChoosers(openFolder_);
         }
@@ -2272,6 +2344,12 @@ void Game::finishCollege() {
     }
     hoodUi_.showSubNeighborhoodChoosers(openFolder_);
     loadingScreen_.close(screen_);
+    // Colleges made from a lot aren't entered. The player goes back to the lot.
+    if (lotAfterColleges_) {
+        madeCollege_.reset();
+        travelTo_ = lotAfterColleges_;
+        return;
+    }
     if (madeCollege_) {
         const auto [package, name] = *std::exchange(madeCollege_, std::nullopt);
         openCollege(package, name);
@@ -2544,7 +2622,6 @@ void Game::showLotCard(std::uint32_t lot) {
     }
     if (const auto ui = lotCentreOnUi(lot)) {
         drawMissingFamilyPicture(lot);
-        drawMissingTenantPortraits(lot);
         hoodUi_.showCard(lot, (*ui)[0], (*ui)[1]);
     }
 }
@@ -2772,32 +2849,17 @@ void Game::openSecondaryAspiration() {
     in.pleasureAvailable = (lotLife_->simulation().installedPacks() & kNightlife) != 0;
     // The question (STR# 0xC9 of the Live texts, line 10 for a Sim whose person data 0x41 is 1,
     // else 9) names the Sim.
-    constexpr std::uint32_t kQuestions = 0xC9, kDescriptions = 0x91;
+    constexpr std::uint32_t kQuestions = 0xC9;
     const auto name = lotLife_->simName(state.sim);
     const std::string full = name.last.empty() ? name.first : name.first + " " + name.last;
     const std::uint32_t questionLine = personValue(kGender) == 1 ? 10 : 9;
     in.question = ts2::content::formatted(screen_.data().text(kLiveText, kQuestions << 16 | questionLine), {full});
-    // The panel's title and description lines of STR# 0x91, and the lifetime wants' icons, by flag.
-    static constexpr std::array<std::array<int, 3>, 8> kLines{{{1, 13, 6}, {2, 9, 1}, {4, 11, 3}, {0x10, 10, 2}, {0x20, 12, 4},
-                                                              {0x40, 14, 7}, {0x80, 40, 42}, {0x100, 41, 43}}};
-    for (const auto& [flag, title, text] : kLines) {
-        in.descriptions[flag] = {screen_.data().text(kLiveText, kDescriptions << 16 | static_cast<std::uint32_t>(title)),
-                                 screen_.data().text(kLiveText, kDescriptions << 16 | static_cast<std::uint32_t>(text))};
-    }
-    if (const auto* wants = lotLife_->simulation().world().wantDefinitions()) {
-        for (const auto& [flag, guids] : wants->lifetimeGoals) {
-            for (const std::uint32_t guid : guids) {
-                const auto it = wants->byGuid.find(guid);
-                if (it == wants->byGuid.end() || it->second.primaryIcon == 0) {
-                    continue;
-                }
-                // A badge as the wants panel shows it. A want not yet held has no argument, so only one
-                // that takes none shows its badge.
-                const auto& d = it->second;
-                constexpr std::uint32_t kNoBadge = 0xC0050000;
-                const bool badge = d.secondaryIcon != 0 && d.secondaryIcon != kNoBadge && d.argument == ts2::content::WantArgument::None;
-                in.wants[flag].push_back({d.primaryIcon, badge ? d.secondaryIcon : 0, d.isFear, d.level == ts2::content::WantLevel::Power});
-            }
+    const auto* wants = lotLife_->simulation().world().wantDefinitions();
+    for (const int flag : {1, 2, 4, 0x10, 0x20, 0x40, 0x80, 0x100}) {
+        auto text = app::aspirationText(screen_.data(), flag);
+        in.descriptions[flag] = {std::move(text.title), std::move(text.description)};
+        if (wants != nullptr) {
+            in.wants[flag] = app::lifetimeWants(*wants, flag);
         }
     }
     if (const auto* portrait = lotUi_.portrait(state.sim)) {
@@ -3257,6 +3319,10 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
     lotFile_ = file;
     ts2::diag::step(std::format("entering lot {}", id));
     buildNeverEnteredLot(id, file);
+    buildLot(id, file, moveIn, {});
+}
+
+void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::optional<app::MoveIn> moveIn, const std::filesystem::path& neighborhoodPackage) {
     lotLoadStarted_ = ts2::platform::ticksNs();
     // The ground around it, as in the game's lot view.
     const auto where = std::find_if(hood_.stats.lotFootprints.begin(), hood_.stats.lotFootprints.end(),
@@ -3267,14 +3333,14 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
     }
     const ts2::scene::Scene* hoodScene = &hood_.scene;
     const std::string terrainType = hood_.stats.terrainType;
-    lotSimBuilding_ = std::async(std::launch::async, [install = install_, file, last = lastHoodId_, moveIn, trip = std::exchange(travelTrip_, std::nullopt),
+    lotSimBuilding_ = std::async(std::launch::async, [install = install_, file, neighborhoodPackage, last = lastHoodId_, moveIn, trip = std::exchange(travelTrip_, std::nullopt),
                                                       stations = audio_ ? audio_->customStationNames() : std::vector<std::string>{}]() mutable {
-        return app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations), trip);
+        return app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations), trip, neighborhoodPackage);
     });
     lotUi_.setObjectThumbnails(openFolder_.parent_path().parent_path() / "Thumbnails" / "ObjectThumbnails.package");
     const app::GameOptionsPanel::LotView lotViewOptions = lotUi_.gameOptions().lotView();
     for (HouseWorker& worker : houseWorkers_) {
-        if (lotViewOptions.realHouses && !worker.assets && !worker.opening.valid()) {
+        if (footprint && lotViewOptions.realHouses && !worker.assets && !worker.opening.valid()) {
             worker.opening = std::async(std::launch::async, [install = install_] {
                 ts2::diag::Timer timer("house: open assets");
                 return std::make_shared<ts2::scene::Assets>(install);
@@ -3291,7 +3357,7 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
         lotCasters_ = std::make_shared<app::LotCasters>(std::move(lots));
     }
     lotBuilding_ = std::async(std::launch::async, [assets = assets_, file, install = install_, footprint, hoodScene, terrainType, &renderer = renderer_,
-                                                 lotViewOptions, casters = lotCasters_,
+                                                 lotViewOptions, casters = lotCasters_, createSim = createSim_.has_value(),
                                                  poolStylePonds = realisticPonds_, poolStyleSea = realisticSea_,
                                                  smoothLotSkirts = options_.smoothLotSkirts, realisticSky = realisticSky_] {
         assets.get()->setRealisticSky(realisticSky);
@@ -3322,7 +3388,7 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
             builder.setFloorAllowed([&support](int level, int x, int y) { return support.allowed(level, x, y); });
             ts2::scene::addLot(builder, lot, file);
             builder.setFloorAllowed({});
-            built.lightState = app::savedLightingState(assets.get()->lighting(), lot);
+            built.lightState = createSim ? app::kCreateSimLighting : app::savedLightingState(assets.get()->lighting(), lot);
             const auto standing = footprint ? std::optional<app::LotStanding>(app::LotStanding{footprint->id, footprint->place, casters}) : std::nullopt;
             built.light = app::lightLot(*assets.get(), builder.scene(), lot, file, built.lightState, true, standing ? &*standing : nullptr);
             built.imageKeys = builder.imageKeys();
@@ -3346,6 +3412,10 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
             built.savedView = savedLotView(file, *built.camera.rig);
             if (built.savedView) {
                 app::restoreView(built.camera, built.view, ts2::savedcamera::swappedAxes(*built.savedView));
+            }
+            // The studio is saved on its ground storey, but the game shows the walls above too.
+            if (createSim) {
+                built.view.view.level = built.view.top;
             }
         }
         built.freeRig = ts2::content::findCamera(install, "CameraMan");
@@ -3404,6 +3474,7 @@ void Game::showLot(LotBuilt& built) {
     endCameraDrag();
     // Play changes the households, so the family pictures read them again back in the neighborhood.
     hoodPictures_.reset();
+    tenantPortraits_.reset();
     unsavedHoodPictures_.clear();
     lot_ = std::move(built.lot);
     pixelsKeptFrom_ = lot_.images.size();
@@ -3486,7 +3557,7 @@ void Game::showLot(LotBuilt& built) {
         const auto* state = ts2::content::findState(assets_.get()->lighting(), built.lightState);
         const std::array<float, 3> environment = state ? state->environment : std::array<float, 3>{1, 1, 1};
         renderer_.setImposterLight(environment);
-        lotDaylight_ = std::make_unique<app::LotDaylight>(std::move(built.light), built.lightState, environment, built.place);
+        lotDaylight_ = std::make_unique<app::LotDaylight>(std::move(built.light), built.lightState, environment, built.place, !createSim_);
     }
     surroundings_.clear();
     skirtSource_ = built.skirt;
@@ -3557,6 +3628,11 @@ void Game::showLot(LotBuilt& built) {
     hoodUi_.showOptions(false);
     hoodUi_.showBin(app::NeighborhoodUi::Bin::None);
     hoodUi_.showTag(0, 0, 0);
+    if (createSim_) {
+        inNeighborhood_ = false;
+        inLot_ = true;
+        return;
+    }
     lotUi_.setTestingCheats(cheats_.testingCheats());
     lotUi_.open();
     if (options_.bin == "audiooptions") {
@@ -3564,7 +3640,11 @@ void Game::showLot(LotBuilt& built) {
         lotUi_.showOptions(true);
         lotUi_.audioOptions().show(true);
     }
+    if (std::exchange(lotAfterColleges_, std::nullopt) == enteredLot_) {
+        lotUi_.showOptions(true);
+    }
     lotUi_.setNeighborhood(openName_);
+    lotUi_.setChoosersWithoutPlus(app::choosersWithoutPlus(openFolder_));
     inNeighborhood_ = false;
     inLot_ = true;
 }
@@ -3572,6 +3652,7 @@ void Game::showLot(LotBuilt& built) {
 // Back to the neighborhood, as it was.
 void Game::leaveLot() {
     ts2::diag::step("back to the neighborhood");
+    closeCreateSim();
     restoreUnsavedNewLot();
     saveDecorations();
     if (audio_) {
@@ -3651,6 +3732,7 @@ void Game::leaveLot() {
     pausedBeforePlanOutfit_.reset();
     planOutfitSim_.reset();
     planOutfitShown_.reset();
+    appearanceShown_.reset();
     planOutfit_.close(screen_);
     pausedBeforeMessage_.reset();
     messageBox_.close(screen_);
@@ -3738,6 +3820,7 @@ void Game::showRefreshedNeighborhood(Built built) {
     hood_.times = std::move(built.times);
     hood_.effects = std::move(built.effects);
     hoodUi_.takeHouseholds(std::move(built.panel));
+    startTenantPortraits();
     hoodSea_ = built.realisticSea;
     hoodPonds_ = built.realisticPonds;
     renderer_.upload(std::move(built.gpu));
@@ -3801,6 +3884,10 @@ void Game::lotAction(app::LotUi::Action action) {
     }
     if (action == Action::MainMenu) {
         showChooser();
+        return;
+    }
+    if (action == Action::CollegeChooser) {
+        openCollegeChooser();
         return;
     }
     if (action == Action::Quit) {
@@ -4269,7 +4356,7 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
         }
         return;
     }
-    if (quitBox_.isOpen() || errorBox_.isOpen()) {
+    if (quitBox_.isOpen() || errorBox_.isOpen() || colleges_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         if (const auto clicked = screen_.mouse(ix, iy, down_, static_cast<double>(ts2::platform::ticksNs()) / 1e9)) {
             windowClicked(*clicked);
@@ -5281,6 +5368,10 @@ void Game::startLotLife() {
         startTvStations();
         lotLife_->traceIn(lot_, lotPose_, lotVisible_);
         startLotEffects();
+        if (createSim_) {
+            startCreateSim();
+            return;
+        }
         // As the game, a lot a household has just moved into, or one placed from the lots bin, is saved
         // with the neighborhood at once, before its first tick. The move-in or the placed lot's import
         // then holds even if the lot is left without a save.
@@ -5560,7 +5651,7 @@ void Game::run() {
             hoodShownNext_ = std::move(opened);
         } else if (building_.valid()) {
             loadingScreen_.tick(screen_, ts2::platform::ticksNs());
-        } else if (loadingScreen_.isOpen() && !hoodShownNext_ && !collegeMaking_.valid()) {  // the build failed
+        } else if (loadingScreen_.isOpen() && !hoodShownNext_ && !createSim_ && !collegeMaking_.valid() && collegesAfterLot_.empty()) {  // the build failed
             loadingScreen_.close(screen_);
         }
         // One that finishes while a lot opens or plays waits until the lot is left and freed, as the
@@ -5599,13 +5690,14 @@ void Game::run() {
             enterLot(*std::exchange(travelTo_, std::nullopt));
         }
         // The lot's panels load while the lot does, in a frame of their own.
-        if (loading(lotBuilding_)) {
+        if (loading(lotBuilding_) && !createSim_) {
             lotUi_.setTestingCheats(cheats_.testingCheats());
             lotUi_.load();
         }
         if (auto done = finished(lotBuilding_, "lot")) {
             showLot(*done);
         }
+        updateCreateSimLoading(ts2::platform::ticksNs());
         if (auto around = finished(surroundingsBuilding_, "lot surroundings")) {
             addSurroundings(std::move(*around));
         }
@@ -5649,7 +5741,11 @@ void Game::run() {
         }
         updateAudio();
         if (inLot_) {
-            updateLot(now);
+            if (createSim_) {
+                updateCreateSim(now);
+            } else {
+                updateLot(now);
+            }
             // Pictures the lot gains after it loads (Sims, bought objects, walls) keep no decoded
             // pixels once uploaded either.
             const std::size_t uploaded = std::min(renderer_.imagesUploaded(), lot_.images.size());
@@ -5696,6 +5792,7 @@ void Game::run() {
             }
             if (!freeCam_) {
                 showLotTag();
+                showFriendArcs();
             }
             if (clickedLot_ != 0 && now - clickedAt_ > kDoubleClickNs) {
                 showLotCard(clickedLot_);
@@ -5706,6 +5803,7 @@ void Game::run() {
             updateHoodEffects(std::min(0.1f, static_cast<float>(now - lastFrame_) / 1e9f));
             stepImposterBaker();
             drawPreparedFamilyPicture();
+            drawTenantPortrait();
             moveWorldTip(now);
         }
         // The chooser's tiles play their videos over the neighborhood and over a lot too.
@@ -5733,7 +5831,11 @@ void Game::run() {
         showSprites(static_cast<double>(ts2::platform::ticksNs()) / 1e9, inNeighborhood_ || inLot_);
         // Clicks on the lot's panels wait for the household to be in them.
         const bool panelsReady = options_.uiClicks.empty() || householdShown_;
-        if (!options_.shot.empty() && (options_.lot > 0 || options_.clickX >= 0 ? inLot_ && panelsReady : inNeighborhood_)) {
+        const bool runOver = runStarted_ && secondsSince(*runStarted_) >= options_.runSeconds;
+        if (!options_.shot.empty() && (createSim_                                  ? createSim_->window.isOpen() || runOver
+                                       : options_.createSim                       ? inNeighborhood_ && runStarted_.has_value()
+                                       : options_.lot > 0 || options_.clickX >= 0 ? inLot_ && panelsReady
+                                                                                  : inNeighborhood_)) {
             if (takePicture()) {
                 running_ = false;
             }
@@ -5803,6 +5905,10 @@ void Game::handleEvent(const pf::Event& e) {
         mouseHeld_ = e.type == pf::Event::Type::MouseDown ? mouseHeld_ | bit : mouseHeld_ & ~bit;
     }
     if (blockedWhileLoading(e)) {
+        return;
+    }
+    if (createSim_) {
+        createSimEvent(e);
         return;
     }
     // Mouse movement, clicks, the wheel and keys all end the neighborhood camera's drift.
@@ -6400,6 +6506,10 @@ void Game::mouseEvent(const pf::Event& e) {
 }
 
 void Game::windowClicked(int window) {
+    if (createSim_) {
+        createSimClicked(window);
+        return;
+    }
     if (colleges_.isOpen()) {
         collegeClicked(window);
         return;
@@ -6445,6 +6555,7 @@ void Game::windowClicked(int window) {
                     leaveFor(leaveTo_);
                 } else {
                     leaveToCollege_.reset();
+                    collegesAfterLot_.clear();
                 }
                 leaveTo_.reset();
                 return;
@@ -6461,6 +6572,7 @@ void Game::windowClicked(int window) {
                     ts2::diag::error("the lot could not be saved: " + problem);
                     leaveTo_.reset();
                     leaveToCollege_.reset();
+                    collegesAfterLot_.clear();
                     return;
                 }
                 finish();
@@ -6508,11 +6620,10 @@ void Game::windowClicked(int window) {
             chosen_ = openHood_;
             openNeighborhood();
         } else if (action == app::NeighborhoodUi::Action::CollegeChooser && !collegeMaking_.valid()) {
-            hoodUi_.hideCard();
-            // The puck's open bin and options menu close under the chooser, as in the game.
-            hoodUi_.showBin(app::NeighborhoodUi::Bin::None);
-            hoodUi_.showOptions(false);
-            colleges_.openChooser(screen_, data_, uiWidth_, uiHeight_, openName_, chooserColleges());
+            openCollegeChooser();
+        } else if (action == app::NeighborhoodUi::Action::CreateFamily && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
+                   !collegeMaking_.valid()) {
+            enterCreateSim();
         } else if (action == app::NeighborhoodUi::Action::EnterLot && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
                    !collegeMaking_.valid()) {
             const std::uint32_t lot = hoodUi_.lotToEnter();
@@ -6679,6 +6790,10 @@ bool Game::takePicture() {
             if (kind == 1 && (mouseHeld_ & (1u << static_cast<unsigned>(pf::MouseButton::Left))) != 0) {
                 e.buttons = static_cast<std::uint8_t>(1u << static_cast<unsigned>(pf::MouseButton::Left));
             }
+            if (kind == 3) {
+                e.type = pf::Event::Type::Text;
+                e.text = std::string(1, static_cast<char>(std::clamp(m[2], 32.0, 126.0)));
+            }
             scriptedMouse_ = true;
             handleEvent(e);
             scriptedMouse_ = false;
@@ -6793,7 +6908,7 @@ void Game::leftClickPanel(int cx, int cy) {
             familyTreeClicked(*clicked);
             return;
         }
-        if (quitBox_.isOpen() || inNeighborhood_) {
+        if (quitBox_.isOpen() || colleges_.isOpen() || inNeighborhood_) {
             windowClicked(*clicked);
         } else if (chooserOpen()) {
             menuClicked(*clicked, screen_.id(*clicked));

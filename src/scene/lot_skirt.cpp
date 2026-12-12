@@ -172,7 +172,7 @@ std::vector<std::array<int, 2>> addSkirtSea(SceneBuilder& builder, const Painted
             }
         }
     }
-    if (auto* i = builder.place(builder.addMesh("lot skirt sea", std::move(sea)), "lot skirt sea",
+    if (auto* i = builder.place(builder.addMesh(kLotSeaName, std::move(sea)), kLotSeaName,
                                 Transform::at(0, 0, -kGroundDrop, 0) * lot.place, Part::Other);
         i != nullptr && poolStyle) {
         i->poolWater = true;
@@ -354,7 +354,7 @@ void addPoolStyleSea(SceneBuilder& builder, const PaintedTerrain& terrain, const
         }
     }
     if (!surfaces.empty()) {
-        const std::string name = lot ? "lot skirt sea depth" : kNeighborhoodSeaDepthName;
+        const std::string name = lot ? kLotSeaDepthName : kNeighborhoodSeaDepthName;
         builder.place(builder.addMesh(name, std::move(surfaces)), name, lot ? Transform::at(0, 0, -kGroundDrop, 0) * lot->place : Transform{}, Part::Other);
     }
 }
@@ -924,7 +924,7 @@ std::optional<LotSea> lotSea(const PaintedTerrain& terrain, const LotFootprint& 
     const Transform toLot = lot.place.rigidInverse();
     float level[3] = {0, 0, terrain.waterLevel};
     toLot.apply(level, true);
-    LotSea sea{level[2], {}};
+    LotSea sea{level[2], {}, lot.beachSide.has_value()};
     for (int y = tileAt(lot.y0, terrain.rows); y < tileAt(lot.y1, terrain.rows); ++y) {
         for (int x = tileAt(lot.x0, terrain.columns); x < tileAt(lot.x1, terrain.columns); ++x) {
             if (!tiles.covers(x, y)) {
@@ -1181,7 +1181,7 @@ std::vector<std::size_t> lightLotSkirt(Scene& scene, const std::string& state) {
     std::vector<std::size_t> changed;
     for (std::size_t i = 0; i < scene.instances.size(); ++i) {
         auto& instance = scene.instances[i];
-        if (instance.name == "lot skirt sea") {
+        if (instance.name == kLotSeaName) {
             if (instance.seaNight != !day) {
                 instance.seaNight = !day;
                 changed.push_back(i);

@@ -2,16 +2,19 @@
 
 #include "content/ui_data.hpp"
 #include "audio_options_panel.hpp"
+#include "card_sims.hpp"
 #include "decoration_bin.hpp"
 #include "description_box.hpp"
 #include "game_options_panel.hpp"
 #include "game_scroll_bar.hpp"
 #include "graphics_options_panel.hpp"
+#include "household_info_page.hpp"
 #include "ui/screen.hpp"
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <optional>
 #include <set>
@@ -31,6 +34,10 @@ public:
     // What a lot's card and tag show: a household's name, picture and bio, a community lot's
     // description, or a lot for sale's price, with the lot's name (its address).
     struct LotCard {
+        struct Friends {
+            bool any = false;
+            std::set<std::uint32_t> lots;
+        };
         bool community = false;
         std::string address, name, text;
         ts2::tga::Pixels picture;
@@ -45,21 +52,27 @@ public:
         // An apartment lot's households in the neighborhood's order. A household is none when no
         // family has the apartment as its home.
         struct Tenant {
-            std::string name;
+            std::string name, bio;
             std::int64_t funds = 0;
             bool atHome = false;  // its current lot is its home
             std::uint32_t lot = 0;  // its apartment's own lot, which entering it loads
-            // Its Sims' portraits in the family's order, empty for a Sim without one, and their GUIDs.
-            std::vector<ts2::tga::Pixels> sims;
-            std::vector<std::uint32_t> guids;
+            std::vector<CardSim> sims;  // in the family's order
+            Friends friends;
         };
         std::vector<std::optional<Tenant>> households;
         // Its apartments, at most 4 while any is lived in, and its rent range, lowest first.
         int apartments = 0;
         std::pair<std::int64_t, std::int64_t> rent;
         std::uint32_t family = 0;  // the household living there, 0 for none
+        // Their character files are read when the card first opens.
+        std::vector<CardSim> sims;
+        Friends friends;
+        bool simsComplete = false;
         std::uint8_t lotType = 0;   // the lot description's type
         bool owned = false;         // a neighbor owns the lot, as with an owned business
+        // From the top: the lot's season (0 spring to 3 winter), or each household's on a lived-in
+        // apartment lot, then 4, an empty picture, when an apartment is free.
+        std::vector<std::uint8_t> tagIcons;
     };
     // An item a bin's strip shows: its picture and, for a lot, what its tile and description show.
     struct BinItem {
@@ -94,6 +107,9 @@ public:
         std::map<std::uint32_t, LotCard> cards;  // by lot id
         std::int32_t hoodType = 1;               // the neighborhood's type (1 a main neighborhood, 2 a college)
         std::vector<DecorationBin::Item> decorations;  // what the decorations bin lists
+        std::shared_future<CharacterFiles> characters;
+        std::filesystem::path user, install;
+        bool houseInfo = false;
     };
     // Reads what a neighborhood shows from its own package (see scene::addNeighborhood) and the
     // main neighborhood's households beside it.
@@ -131,9 +147,10 @@ public:
     AudioOptionsPanel& audioOptions() { return audioOptions_; }
     // The screen has a new size: what sits at its bottom edge moves with it.
     void setSize(int width, int height);
-    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, DayNight, CollegeChooser, ReturnToMain };
+    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, DayNight, CollegeChooser, ReturnToMain, CreateFamily };
     // A button released: what the player asked for.
     Action clicked(int window);
+    bool collegeOpen() const;
     // The tool the mouse works as in the neighborhood: one of the lots bin's (Move House is not
     // ported) or the decorations bin's placing.
     enum class Tool { None, MoveLot, Bulldoze, PlaceLot, Decorate };
@@ -168,6 +185,15 @@ public:
     // The puck's camera button held down. They turn and zoom while held, as the lot puck's do.
     enum class CameraButton { None, RotateLeft, RotateRight, ZoomIn, ZoomOut };
     CameraButton heldCameraButton() const;
+
+    // `home` is the household's lot and `lots` its friends' and relatives'.
+    struct Friends {
+        std::uint32_t home = 0;
+        std::set<std::uint32_t> lots;
+        bool operator==(const Friends&) const = default;
+    };
+    // None while the card's friends button isn't pressed.
+    std::optional<Friends> shownFriends() const;
 
     // Whether a click on a lot does something: lived-in lots, lots for sale and community lots.
     bool clickable(std::uint32_t lot) const;
@@ -210,13 +236,14 @@ public:
     // apartment. 0 when there is none to enter.
     std::uint32_t lotToEnter() const;
     // The household bio box of the card on screen, or null when no household card shows.
-    DescriptionBox* cardBio() { return cardLot_ != 0 && bioShown_ ? &bio_ : nullptr; }
+    DescriptionBox* cardBio() { return cardLot_ != 0 ? shownBio_ : nullptr; }
     // The text box that takes the mouse and keyboard now: the lot card's bio, else the description
     // or bio of the lot description popup shown.
     DescriptionBox* textBox() { return cardBio() ? cardBio() : popupShown_ ? popupBox_ : nullptr; }
 
     // Shows the tag of the lot under the mouse (0: none) over the lot's centre, at (x, y) on screen.
     void showTag(std::uint32_t lot, int x, int y);
+    void setSeasonsInstalled(bool installed) { seasonsInstalled_ = installed; }
 
     int root() const { return panel_; }
     // The lots a household lives on: those that can be played.
@@ -232,9 +259,13 @@ public:
             it->second.picture = std::move(picture);
         }
     }
-    // Gives an apartment household's Sim the portrait drawn for it (256 pixels square, straight
-    // alpha), as the card's thumbnail.
-    void setTenantPortrait(std::uint32_t lot, std::size_t household, std::size_t sim, const ts2::tga::Pixels& portrait);
+    // True once after the cards learn of new Sims, some of whom may have no portrait.
+    bool takeNewCardSims() { return std::exchange(newCardSims_, false); }
+    // The Sims the cards have no portrait of, by GUID, with their character files.
+    std::map<std::uint32_t, std::filesystem::path> simsWithoutPortraits() const;
+    // Gives a Sim on the cards the portrait drawn for it (256 pixels square, straight
+    // alpha), as its thumbnail. An open card shows it at once.
+    void setSimPortrait(std::uint32_t guid, const ts2::tga::Pixels& portrait);
     // The left button went down (or up) at screen (x, y). True when a bin's scroll bar took it.
     bool mouseButton(int x, int y, bool down);
     // Every mouse move. True while a bin's scroll bar holds the mouse.
@@ -306,8 +337,28 @@ private:
     void tickPopup(std::uint64_t ms);
     // Puts a glow picture in its window at (x, y) on screen, or hides the window for an empty one.
     void showGlow(int window, ts2::tga::Pixels picture, int x, int y);
+    // Returns the shown layout's id.
+    std::uint32_t fillCard(const LotCard& card);
+    void surroundCard(std::uint32_t layout);
+    void refillCard();
+    void showInfo(const LotCard& card);
+    // Also saves the choice.
+    void setHouseInfo(bool info);
+    // Null without a household.
+    std::pair<const LotCard::Friends*, std::uint32_t> cardFriends() const;
+    void setFriendsShown(bool shown);
+    // The friends button can't be pressed for a household without friends or relatives.
+    void enableFriendsButton();
+    // The script has two in each layout, a college's and any other neighborhood's.
+    std::vector<int> friendsButtons() const;
+    void readCardSims();
     // Fills the Apartment Info layout for an apartment lot's card.
     void showApartments(const LotCard& card);
+    // Shows the thumbnails of the Sims of the household in apartment row `n`.
+    void showApartmentSims(int n, const LotCard::Tenant& household);
+    // Whether a lot's tag shows the lot's own name, lived in or not: community lots, dorms, Greek
+    // houses, hotels, and houses a Sim owns in a vacation neighborhood.
+    bool tagShowsLotName(const LotCard& card) const;
     // Fills the Unoccupied Lot layout for a lot for sale's card.
     void showForSale(const LotCard& card);
     // The card of an apartment lot no household lives in.
@@ -340,8 +391,10 @@ private:
     AudioOptionsPanel audioOptions_{screen_, optionsMenu_};
     std::vector<std::pair<int, bool>> hidden_;  // the panels hideAll hid, and whether each was shown
     std::set<int> scriptShown_;                  // the top bar's windows its script shows
-    int tag_ = -1, tagIcon_ = -1;
-    std::vector<std::array<int, 3>> tagLines_;  // each line's text in the name font, in the price font, and its sun
+    int tag_ = -1;
+    std::vector<std::array<int, 2>> tagLines_;  // each line's text in the name font and in the price font
+    std::vector<int> tagIcons_;
+    bool seasonsInstalled_ = true;
     std::uint32_t tagLot_ = 0;
     int puck_ = -1;
     std::int32_t hoodType_ = 1;  // the open neighborhood's type (Neighborhood ID)
@@ -377,7 +430,16 @@ private:
     DescriptionBox popupBio_, popupDescription_;  // the lot description popup's household bio and community description
     DescriptionBox familyPopupBio_;               // the family bin popup's bio
     DescriptionBox* popupBox_ = nullptr;  // the one of them the popup shows, if any
-    bool bioShown_ = false;
+    DescriptionBox* shownBio_ = nullptr;
+    HouseholdInfoPage infoPage_;
+    bool houseInfo_ = false;      // the saved lotInfoAdvancedMode
+    bool friendsShown_ = false;
+    bool apartmentInfo_ = false;
+    std::filesystem::path user_, install_;
+    std::shared_future<CharacterFiles> characters_;
+    std::future<std::vector<CardSim>> simsReading_;
+    std::uint32_t simsReadingLot_ = 0;  // whose Sims it reads, 0 when they are no longer wanted
+    bool newCardSims_ = false;
     int apartmentRow_ = 0;  // the apartment card's chosen row, 0 for none
     std::optional<std::uint64_t> apartmentRowClicked_;  // when a household's row was last clicked, in ns
 };

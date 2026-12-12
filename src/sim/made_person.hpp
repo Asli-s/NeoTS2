@@ -1,0 +1,40 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+
+namespace ts2::sim {
+
+struct MadePerson {
+    static constexpr std::int16_t kMostTrait = 1000, kTraitStep = 100;
+    static constexpr int kPoints = 2500;
+    static constexpr std::size_t kTurnOnSlots = 2;
+
+    std::array<std::int16_t, 5> traits{};  // 0 to kMostTrait, in kPersonalityTraits' order
+    std::int16_t sign = 0;                 // 1 to 12
+    std::int16_t aspiration = 0;
+    std::array<int, 3> turnOns{};          // two turn-ons and a turn-off by number, 0 for none
+    std::string bio;
+
+    bool operator==(const MadePerson&) const = default;
+
+    static MadePerson fromPersonData(std::span<const std::int16_t> personData);
+    void toPersonData(std::span<std::int16_t> personData) const;
+
+    int pointsLeft() const;
+    // Cut to the points left. Also sets the sign nearest the new personality.
+    void setTrait(std::size_t trait, std::int16_t value);
+    void setSign(std::int16_t newSign);
+};
+
+// In the order they are asked for.
+enum class MadeSimProblem : std::uint8_t { None, Aspiration, TurnOns, Points, FirstName, LastName, FirstNameLetters, LastNameLetters };
+
+// A toddler or child (`age` flags 1 and 2) needs no aspiration and no turn-ons. Only a `student` needs
+// a last name, as a family's Sims get the family's.
+MadeSimProblem madeSimProblem(const MadePerson& person, int age, const std::string& firstName, const std::string& lastName, bool student);
+
+} // namespace ts2::sim

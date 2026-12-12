@@ -716,8 +716,8 @@ void animateSimEndEventsFollowTheFade() {
     }
 }
 
-// Animate Stop: by kind (overlays) and priority (layers 2p-2, 2p-1) at once, or fading out without
-// telling the overlay's event tree.
+// Animate Stop: by kind (overlays) and priority (layers 2p-2, 2p-1) at once, telling the overlay's event
+// tree -1, or fading out without telling it.
 void animateStopEndsOverlaysByKindAndPriority() {
     auto stop = [](std::uint8_t flags, std::uint8_t kind, std::uint8_t priority) {
         Instruction in;
@@ -731,21 +731,30 @@ void animateStopEndsOverlaysByKindAndPriority() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({stop(0x40, 1, 1)}));
     code.add(kObjectGroup, 0x1001, bhav({stop(0x42, 3, 0)}));
+    // Data 0x20 gets the event, data 0x21 counts them and data 0x22 gets the percent.
+    code.add(kObjectGroup, 0x1234, bhav({
+        expr(owner::kMyData, 0x20, op::kAssign, owner::kParam, 0, 1, E),
+        expr(owner::kMyData, 0x21, op::kAdd, owner::kLiteral, 1, 2, E),
+        expr(owner::kMyData, 0x22, op::kAssign, owner::kParam, 2, T, E),
+    }, 5));
     ts2::sim::World world;
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     for (const auto& [name, priority] : std::vector<std::pair<std::string, std::uint8_t>>{{"a-low", std::uint8_t{0}}, {"a-high", std::uint8_t{2}}}) {
         ts2::sim::PlayingOverlay overlay;
         overlay.name = name;
         overlay.priority = priority;
-        overlay.lengthMs = 3000;
+        overlay.lengthMs = 4000;
         overlay.eventTree = 0x1234;
+        overlay.codeOwner = kObjectGroup;
         sim.overlays.push_back(overlay);
     }
     Vm vm(code, {}, &world);
     world.advanceClock(1000);
     CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
     CHECK(sim.overlays.size() == 1 && sim.overlays[0].name == "a-high");
+    CHECK(sim.data[0x20] == -1 && sim.data[0x21] == 1 && sim.data[0x22] == 25);
     CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True);
+    CHECK(sim.data[0x21] == 1);
     CHECK(sim.overlays.size() == 1 && sim.overlays[0].stopped && std::fabs(sim.overlays[0].lengthMs - 1233.33f) < 0.1f);
     world.advanceClock(300);
     ts2::sim::tellOverlayEvents(world, vm, sim.id, [](const ts2::sim::RunResult&) {});
@@ -887,8 +896,8 @@ void animateObjectPlaysUntilStopped() {
 }
 
 // Animate Object byte 10 flags 0x04 and 0x08 only choose the start time, from the running object's
-// last Animate Sim clip, and the clip plays with flags 0x40 and 0x80 too. "Read - Loop Reading"
-// starts a book's page clips with byte 10 0xF6.
+// last Animate Sim clip. The clip plays with flag 0x40 (not known yet) and 0x80 (not hurryable) too.
+// "Read - Loop Reading" starts a book's page clips with byte 10 0xF6.
 void animateObjectAtAKeptTimePlays() {
     auto animate = [](std::uint8_t more) {
         Instruction in;
@@ -928,6 +937,106 @@ void animateObjectAtAKeptTimePlays() {
         book.animation.reset();
         CHECK(vm.run(book, kObjectGroup, tree).outcome == Outcome::True && book.animation->startMs == now);
     }
+}
+
+// Object data 0x55, Hurry Speed: percent faster above 0, slower by the same share below.
+void hurrySpeedGivesARate() {
+    using ts2::sim::hurriedRate;
+    CHECK(!hurriedRate(0));
+    CHECK(hurriedRate(200) == 3.0f && hurriedRate(50) == 1.5f && hurriedRate(-100) == 0.5f);
+    for (const int extreme : {-32768, 32767}) {
+        const auto rate = hurriedRate(static_cast<std::int16_t>(extreme));
+        CHECK(rate && std::isfinite(*rate) && *rate > 0);
+    }
+}
+
+void hurriedClipsPlayOnFromTheirFrame() {
+    const auto near = [](double a, double b) { return std::abs(a - b) < 0.01; };
+    ts2::sim::PlayingAnimation clip;
+    clip.startMs = 1000;
+    clip.lengthMs = 4000;
+    clip.fadeInMs = clip.fadeOutMs = 200;
+    const auto frame = [](const auto& c, double now) { return (now - c.clipStartMs()) * c.speed; };
+
+    auto fixed = clip;  // a walk or a clip marked not hurryable
+    ts2::sim::hurryClip(fixed, 3, 2000);
+    CHECK(fixed.speed == 1 && fixed.lengthMs == 4000 && !fixed.pace.fromMs);
+
+    clip.pace.hurryRate = 1;
+    auto fast = clip;
+    ts2::sim::hurryClip(fast, 3, 2000);
+    CHECK(near(fast.speed, 3) && near(fast.lengthMs, 2000) && fast.startMs == 1000 && fast.pace.fadesPast == 0);
+    CHECK(near(frame(fast, 2000), 1000) && near(frame(fast, 3000), 4000));
+    const auto once = fast;
+    ts2::sim::hurryClip(fast, 3, 2500);  // at that rate already
+    CHECK(fast.lengthMs == once.lengthMs && fast.pace.fromMs == once.pace.fromMs);
+    ts2::sim::hurryClip(fast, 0.5f, 2500);  // 2500 ms into the clip, 1500 left at half speed
+    CHECK(near(fast.speed, 0.5) && near(fast.lengthMs, 1500 + 3000) && near(frame(fast, 2500), 2500));
+
+    auto ended = clip;
+    ts2::sim::hurryClip(ended, 3, 5000);
+    CHECK(ended.speed == 1 && ended.lengthMs == 4000);
+
+    auto brief = clip;
+    brief.lengthMs = 900;
+    ts2::sim::hurryClip(brief, 3, 1000);
+    CHECK(brief.pace.fadesPast == 0.5f && near(brief.lengthMs, 300 + 100));
+    ts2::sim::hurryClip(brief, 9, 1000);
+    CHECK(brief.pace.fadesPast == 1 && near(brief.lengthMs, 100 + 200));
+
+    auto loop = clip;
+    loop.lengthMs = std::numeric_limits<float>::infinity();
+    ts2::sim::hurryClip(loop, 3, 2000);
+    CHECK(near(loop.speed, 3) && std::isinf(loop.lengthMs) && near(frame(loop, 2000), 1000));
+    ts2::sim::PlayingOverlay overlay;
+    overlay.plays = -1;
+    overlay.lengthMs = 500;
+    overlay.pace.hurryRate = 1;
+    ts2::sim::hurryClip(overlay, 2, 3000);
+    CHECK(near(overlay.speed, 2) && overlay.lengthMs == 500 && near(frame(overlay, 3000), 3000));
+}
+
+void hurrySpeedChangesWhatAnObjectPlays() {
+    constexpr std::size_t kHurrySpeed = 0x55;
+    const auto primitive = [](std::uint16_t opcode, std::initializer_list<std::uint8_t> bytes) {
+        Instruction in;
+        in.opcode = opcode;
+        in.trueTarget = T;
+        in.falseTarget = E;
+        std::copy(bytes.begin(), bytes.end(), in.operands.begin());
+        return in;
+    };
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x86, {"o-spin"});
+    const auto object = [&](std::uint8_t flags) {
+        return primitive(0x0069, {0x00, 0x00, 0x00, 0x20, 0x00, 0x00, owner::kMyData, 0x0B, 0x00, 0x00, flags});
+    };
+    const auto overlay = [&](std::uint8_t flags) {
+        return primitive(0x006B, {0x00, 0x00, 0x00, 0x20, 0x00, 0x00, owner::kMyData, 0x0B, 0x00, 0x86, 0x64, 0x00, flags});
+    };
+    code.add(kObjectGroup, 0x1000, bhav({object(0x00)}));
+    code.add(kObjectGroup, 0x1001, bhav({object(0x80)}));
+    code.add(kObjectGroup, 0x1002, bhav({overlay(0x00)}));
+    code.add(kObjectGroup, 0x1003, bhav({overlay(0x01)}));
+    ts2::sim::World world;
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 3000.0f; });
+    auto& spinner = world.create(kObjectGroup, definition("Spinner", 0));
+    Vm vm(code, {}, &world);
+    spinner.data[kHurrySpeed] = 200;
+    CHECK(vm.run(spinner, kObjectGroup, 0x1000).outcome == Outcome::True);
+    CHECK(vm.run(spinner, kObjectGroup, 0x1002).outcome == Outcome::True);
+    CHECK(vm.run(spinner, kObjectGroup, 0x1003).outcome == Outcome::True);
+    CHECK(spinner.animation && spinner.animation->speed == 1 && spinner.overlays.size() == 2);
+    ts2::sim::hurryAnimations(spinner, world.clockMs());
+    CHECK(spinner.animation->speed == 3 && std::abs(spinner.animation->lengthMs - 1000) < 0.01f);
+    CHECK(spinner.overlays[0].speed == 3 && spinner.overlays[1].speed == 1);
+    spinner.data[kHurrySpeed] = 0;
+    ts2::sim::hurryAnimations(spinner, world.clockMs());
+    CHECK(spinner.animation->speed == 3);
+    spinner.data[kHurrySpeed] = 200;
+    CHECK(vm.run(spinner, kObjectGroup, 0x1001).outcome == Outcome::True);
+    ts2::sim::hurryAnimations(spinner, world.clockMs());
+    CHECK(spinner.animation->speed == 1);
 }
 
 // Animate Overlay byte 15 flags 0x10 and 0x20 start the overlay where the running object's last
@@ -1133,6 +1242,69 @@ void animateSimCarriesOnTheSavedClip() {
     sim.resumedClip = ts2::sim::SimObject::ResumedClip{"a-other", 1.0f, 2000};
     CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::Sleeping && !sim.resumedClip);
     CHECK(sim.animation && sim.animation->speed == 0.5f && sim.animation->startMs == world.clockMs());
+
+    for (const bool backwards : {false, true}) {
+        sim.thread = {};
+        sim.animation.reset();
+        ts2::sim::SimObject::ResumedClip hurried{"a-soc-talkListen-side-loop150-agree-wow", backwards ? -3.0f : 3.0f, 1500};
+        hurried.hurryRate = 3;
+        hurried.atMs = backwards ? 1500.0f : 2850.0f;  // 1500 ms left either way
+        sim.resumedClip = hurried;
+        CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::Sleeping && sim.animation);
+        const auto& a = *sim.animation;
+        CHECK(a.startMs == world.clockMs() - 1500 && std::fabs(a.lengthMs - 2000) < 0.01f);
+        CHECK(std::fabs((world.clockMs() - a.clipStartMs()) * 3 - 2850) < 0.01 && std::fabs(a.fadeInMs - 233.333f) < 0.01f);
+        CHECK(a.eventsTold == 1);
+    }
+}
+
+// Animate Sim byte 8 flag 0x04 turns the clip by temp 4 eighths of a turn. 4 and 180 are both half a turn.
+void animateSimTurnsTheClipByTemp4() {
+    const auto animate = [](std::uint8_t more) {
+        Instruction in;
+        in.opcode = 0x006A;
+        in.trueTarget = T;
+        in.falseTarget = E;
+        in.operands[3] = 32;
+        in.operands[6] = 0x81;
+        in.operands[8] = more;
+        return in;
+    };
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x81, {"a2o-toiletStall-getOut"});
+    code.add(kObjectGroup, 0x1000, bhav({animate(0x04)}));
+    code.add(kObjectGroup, 0x1001, bhav({animate(0x00)}));
+    ts2::sim::World world;
+    world.setAnimationLengths([](const std::string&) -> std::optional<float> { return 4000.0f; });
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    const auto turnOf = [&](std::uint16_t tree, std::int16_t steps, std::optional<float> saved = std::nullopt) {
+        sim.thread = {};
+        sim.animation.reset();
+        sim.thread.temps[4] = steps;
+        if (saved) {
+            sim.resumedClip = ts2::sim::SimObject::ResumedClip{"a2o-toiletStall-getOut", 1.0f, 500};
+            sim.resumedClip->turn = *saved;
+        }
+        CHECK(vm.run(sim, kObjectGroup, tree).outcome == Outcome::Sleeping && sim.animation);
+        return sim.animation ? sim.animation->turn : 100.0f;
+    };
+    constexpr float kPi = 3.14159265f;
+    CHECK(std::fabs(turnOf(0x1000, 1) + kPi / 4) < 1e-5f && std::fabs(turnOf(0x1000, 4) + kPi) < 1e-5f);
+    CHECK(std::fabs(std::cos(turnOf(0x1000, 180)) + 1) < 1e-5f);
+    CHECK(turnOf(0x1000, 0) == 0 && turnOf(0x1001, 4) == 0);
+    CHECK(turnOf(0x1000, 0, 1.5f) == 1.5f);
+}
+
+// Animate Sim byte 13: weight in hundredths, outside 1 to 100 the whole weight.
+void animateSimWeighsTheClipByByte13() {
+    const auto weightOf = [](std::uint8_t byte) {
+        std::array<std::uint8_t, 16> operands{};
+        operands[13] = byte;
+        return ts2::sim::animateOperands(operands).weight;
+    };
+    CHECK(std::fabs(weightOf(1) - 0.01f) < 1e-6f && std::fabs(weightOf(50) - 0.5f) < 1e-6f);
+    CHECK(weightOf(100) == 1 && weightOf(101) == 1 && weightOf(0) == 1 && weightOf(0xFF) == 1);
 }
 
 // An Animate Sim clip fades in and out over 233.33 ms each, both shortened alike to fit a shorter
@@ -1214,10 +1386,15 @@ std::vector<Test> vmAnimationTests() {
         {"Animate Stop list 0x80 names the clip for me", animateStopSpecialListNamesTheClipForMe},
         {"Animate Sim flips from temp 3", animateSimFlipsFromTemp3},
         {"Animate Sim clips fade to fit", animateFadesFitTheClip},
+        {"Animate Sim turns the clip by temp 4", animateSimTurnsTheClipByTemp4},
+        {"Animate Sim weighs the clip by byte 13", animateSimWeighsTheClipByByte13},
         {"Animate Sim carries on the saved clip", animateSimCarriesOnTheSavedClip},
         {"Animate Object plays once, a count from temp 1, or until stopped", animateObjectPlaysUntilStopped},
         {"Animate Object keeps an earlier clip still playing", animateObjectKeepsAnEarlierClipStillPlaying},
         {"Animate Object at a kept time plays", animateObjectAtAKeptTimePlays},
+        {"Hurry Speed gives a rate", hurrySpeedGivesARate},
+        {"Hurried clips play on from their frame", hurriedClipsPlayOnFromTheirFrame},
+        {"Hurry Speed changes what an object plays", hurrySpeedChangesWhatAnObjectPlays},
         {"Animate Overlay starts at a kept time", animateOverlayAtAKeptTimeStarts},
         {"Animate Sim follows on as the clip before ends", animateSimFollowsOnAsTheClipBeforeEnds},
         {"Animate Object events reach their tree", animateObjectEventsReachTheirTree},

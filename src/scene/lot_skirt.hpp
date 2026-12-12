@@ -39,6 +39,8 @@ void addLotSkirt(SceneBuilder& builder, const PaintedTerrain& terrain, const Lot
 // its beach.
 std::optional<LotSea> lotSea(const PaintedTerrain& terrain, const LotFootprint& lot, const content::WorldBounds* bounds);
 
+inline constexpr const char* kLotSeaName = "lot skirt sea";
+inline constexpr const char* kLotSeaDepthName = "lot skirt sea depth";
 // The names of the neighborhood view's pool-style sea and its depth haze (see addNeighborhoodSea).
 inline constexpr const char* kNeighborhoodSeaName = "neighborhood sea";
 inline constexpr const char* kNeighborhoodSeaDepthName = "neighborhood sea depth";

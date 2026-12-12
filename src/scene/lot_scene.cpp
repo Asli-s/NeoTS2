@@ -57,6 +57,44 @@ float Heights::corner(int level, float x, float y) const {
     return at(level, static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)), found);
 }
 
+namespace {
+
+// A beach lot's bed drops 3 within 2 tiles of the shore, but its sides' edges fall evenly over 10
+// tiles, which leaves a wall under water. Raises the marked points until the bed falls no faster than
+// those edges, up to the sea's `level`. `steps` is points to a tile.
+void raiseBeachBed(std::vector<float>& h, const std::vector<char>& moves, std::uint32_t columns, std::uint32_t rows, std::uint32_t steps, float level) {
+    constexpr float kFall = 0.3f;  // per tile
+    const float beside = kFall / static_cast<float>(steps), across = beside * 1.41421356f;
+    const auto raise = [&](std::uint32_t i, std::uint32_t j, int di, int dj, float fall) {
+        float& here = h[static_cast<std::size_t>(i) * rows + j];
+        const std::size_t from = static_cast<std::size_t>(static_cast<int>(i) + di) * rows + static_cast<std::size_t>(static_cast<int>(j) + dj);
+        here = std::max(here, std::min(h[from], level) - fall);
+    };
+    // Once from each corner of the grid to the other carries every point's height to all the others.
+    for (std::uint32_t i = 1; i + 1 < columns; ++i) {
+        for (std::uint32_t j = 1; j + 1 < rows; ++j) {
+            if (moves[static_cast<std::size_t>(i) * rows + j]) {
+                raise(i, j, -1, 0, beside);
+                raise(i, j, 0, -1, beside);
+                raise(i, j, -1, -1, across);
+                raise(i, j, -1, 1, across);
+            }
+        }
+    }
+    for (std::uint32_t i = columns - 2; i > 0; --i) {
+        for (std::uint32_t j = rows - 2; j > 0; --j) {
+            if (moves[static_cast<std::size_t>(i) * rows + j]) {
+                raise(i, j, 1, 0, beside);
+                raise(i, j, 0, 1, beside);
+                raise(i, j, 1, 1, across);
+                raise(i, j, 1, -1, across);
+            }
+        }
+    }
+}
+
+} // namespace
+
 std::vector<float> Heights::drawnGrid(int level, std::uint32_t steps, const std::optional<LotSea>& sea) const {
     if (grid_ == nullptr || grid_->width < 2 || grid_->height < 2 || steps == 0) {
         return {};
@@ -88,6 +126,9 @@ std::vector<float> Heights::drawnGrid(int level, std::uint32_t steps, const std:
             const std::size_t k = static_cast<std::size_t>(i) * rows + j;
             moves[k] = h[k] < sea->level + kAboveSea && sea->covers(static_cast<float>(i) / static_cast<float>(steps), static_cast<float>(j) / static_cast<float>(steps));
         }
+    }
+    if (sea->beachLot) {
+        raiseBeachBed(h, moves, columns, rows, steps, sea->level);
     }
     std::vector<float> next = h;
     for (int pass = 0; pass < kPasses; ++pass) {

@@ -3,6 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <set>
+#include <utility>
 #include <vector>
 
 namespace ts2::content {
@@ -30,5 +33,13 @@ std::int16_t familyFriends(const std::vector<std::uint32_t>& members, const std:
                            const RelationshipValue& relationship);
 // The same from a neighborhood's saved records.
 std::int16_t familyFriends(const Neighborhood& hood, std::uint32_t family);
+
+using RelationshipMap = std::map<std::pair<std::int16_t, std::int16_t>, std::vector<std::int32_t>>;
+
+// Neighbors outside the family, with a family of their own, who share saved relationships both ways
+// with a member and are friends (value 1 bit 4 or 5, or value 9 bit 0, both ways) or kin (value 3
+// either way). `neighbors` come in id order.
+std::set<std::uint32_t> friendsAndRelatives(const std::vector<std::uint32_t>& members, const std::vector<FriendNeighbor>& neighbors,
+                                            const RelationshipMap& relationships);
 
 } // namespace ts2::content

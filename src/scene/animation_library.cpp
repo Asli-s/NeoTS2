@@ -1,5 +1,6 @@
 #include "scene/animation_library.hpp"
 
+#include "scene/platform_turn.hpp"
 #include "scene/sims.hpp"
 
 #include <algorithm>
@@ -13,7 +14,13 @@ std::shared_ptr<const anim::Animation> AnimationLibrary::find(const std::string&
         return it->second;
     }
     std::shared_ptr<const anim::Animation> found;
-    if (auto loaded = loadAnimation(assets_, name)) {
+    if (platformTurnSpeed(name) != 0) {
+        // It moves no joint itself.
+        auto turning = std::make_shared<anim::Animation>();
+        turning->name = name;
+        turning->duration = kPlatformTurnLength;
+        found = std::move(turning);
+    } else if (auto loaded = loadAnimation(assets_, name)) {
         found = std::make_shared<const anim::Animation>(std::move(*loaded));
     }
     return animations_[name] = found;

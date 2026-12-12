@@ -985,7 +985,7 @@ void SdlGpuRenderer::drawMirrorImages(const Frame& f, std::initializer_list<std:
     inView.clear();
     for (const auto& list : lists) {
         for (const Draw& d : list) {
-            if (const auto glass = mirrorGlass(f, d, f.width, f.height)) {
+            if (const auto glass = mirrorGlass(f, d, FramePlan::glassPlace(*this, d), f.width, f.height)) {
                 glasses.push_back(&d);
                 inView.push_back(*glass);
             }
@@ -1027,7 +1027,7 @@ void SdlGpuRenderer::bindVertices(SDL_GPURenderPass* pass, const MeshBuffers& bu
 // A mirror's glass over its mirror image (see mirror.frag.hlsl).
 void SdlGpuRenderer::drawMirrorGlass(const Frame& f, const Draw& d, int target) {
     const MeshBuffers& buffers = gpu_->meshBuffers[d.primitive->buffers];
-    const MirrorUniforms u = FramePlan::mirrorUniformsFor(f, d);
+    const MirrorUniforms u = FramePlan::mirrorUniformsFor(f, FramePlan::glassPlace(*this, d));
     SDL_BindGPUGraphicsPipeline(f.pass, drawing_->mirror);
     SDL_PushGPUVertexUniformData(f.cmd, 0, &u, sizeof(u));
     const SDL_GPUTextureSamplerBinding image{mirrorTargets_[static_cast<std::size_t>(target)].color, clampedSampler_};
@@ -1050,6 +1050,7 @@ bool SdlGpuRenderer::drawPoolCaustics(const Frame& f, const Draw& pool, ShadowUn
         std::copy(light.texture.m.begin(), light.texture.m.end(), shadows.poolShadow);
         std::copy(light.toLot.m.begin(), light.toLot.m.end(), shadows.toLot);
         std::copy(toSun.begin(), toSun.end(), shadows.poolSun);
+        shadows.poolSun[3] = time_;
         return true;
     }
 
@@ -1066,6 +1067,7 @@ bool SdlGpuRenderer::drawPoolCaustics(const Frame& f, const Draw& pool, ShadowUn
     SDL_BindGPUFragmentSamplers(pass, 0, &book, 1);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
+    SDL_GenerateMipmapsForGPUTexture(f.cmd, causticsTile_);
 
     // The shadow map: what the game draws into its pool render target, seen from the sun.
     thread_local std::vector<Draw> casters;
@@ -1123,6 +1125,7 @@ bool SdlGpuRenderer::drawPoolCaustics(const Frame& f, const Draw& pool, ShadowUn
     std::copy(light.texture.m.begin(), light.texture.m.end(), shadows.poolShadow);
     std::copy(light.toLot.m.begin(), light.toLot.m.end(), shadows.toLot);
     std::copy(toSun.begin(), toSun.end(), shadows.poolSun);
+    shadows.poolSun[3] = time_;
     return true;
 }
 
@@ -1332,7 +1335,8 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
         samplers[u.samplers.size() + 1] = {objectPictures_, shadowSampler_};
         samplers[u.samplers.size() + 2] = {objectPlaces_, shadowPoint_};
         samplers[u.samplers.size() + 3] = {objectGrid_, shadowPoint_};
-        samplers[u.samplers.size() + 4] = {causticsTile_, sampler_};
+        // Only a pool-style sea, not in the original game, reads the tile's smaller levels.
+        samplers[u.samplers.size() + 4] = {causticsTile_, m && m->caustics == 4 ? sampler_ : causticsSampler_};
         samplers[u.samplers.size() + 5] = {poolShadow_, shadowPoint_};
         samplers[u.samplers.size() + 6] = {occlusionBound_, shadowPoint_};
         samplers[u.samplers.size() + 7] = {objectFloors_, shadowPoint_};

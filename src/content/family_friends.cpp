@@ -3,17 +3,35 @@
 #include "content/neighborhood.hpp"
 
 #include <algorithm>
+#include <limits>
 
 namespace ts2::content {
 
-bool neighborsAreFriends(std::int16_t a, std::int16_t b, const RelationshipValue& relationship) {
+namespace {
+
+bool bothFriends(std::int16_t a, std::int16_t b, const RelationshipValue& relationship) {
     const auto friendOf = [&](std::int16_t from, std::int16_t to) {
         return (relationship(from, to, 1) & 0x30) != 0 || (relationship(from, to, 9) & 0x01) != 0;
     };
-    if (relationship(a, b, 3) != 0 || relationship(b, a, 3) != 0) {
-        return false;
-    }
     return friendOf(a, b) && friendOf(b, a);
+}
+
+bool kin(std::int16_t a, std::int16_t b, const RelationshipValue& relationship) {
+    return relationship(a, b, 3) != 0 || relationship(b, a, 3) != 0;
+}
+
+// Read as 16-bit values, as the simulator reads them.
+RelationshipValue savedValues(const RelationshipMap& relationships) {
+    return [&relationships](std::int16_t from, std::int16_t to, std::size_t index) {
+        const auto r = relationships.find({from, to});
+        return r != relationships.end() && index < r->second.size() ? std::int32_t{static_cast<std::int16_t>(r->second[index])} : 0;
+    };
+}
+
+} // namespace
+
+bool neighborsAreFriends(std::int16_t a, std::int16_t b, const RelationshipValue& relationship) {
+    return !kin(a, b, relationship) && bothFriends(a, b, relationship);
 }
 
 std::int16_t familyFriends(const std::vector<std::uint32_t>& members, const std::vector<FriendNeighbor>& neighbors,
@@ -48,12 +66,35 @@ std::int16_t familyFriends(const Neighborhood& hood, std::uint32_t family) {
     for (const auto& [id, n] : hood.neighbors) {
         neighbors.push_back({id, n.guid, n.personData.size() > kFamilyPersonData ? n.personData[kFamilyPersonData] : std::int16_t{0}});
     }
-    const RelationshipValue relationship = [&](std::int16_t from, std::int16_t to, std::size_t index) {
-        const auto r = hood.relationships.find({from, to});
-        // Read as the simulator reads them, as 16-bit values.
-        return r != hood.relationships.end() && index < r->second.size() ? std::int32_t{static_cast<std::int16_t>(r->second[index])} : 0;
-    };
-    return familyFriends(f->second.members, neighbors, relationship);
+    return familyFriends(f->second.members, neighbors, savedValues(hood.relationships));
+}
+
+std::set<std::uint32_t> friendsAndRelatives(const std::vector<std::uint32_t>& members, const std::vector<FriendNeighbor>& neighbors,
+                                            const RelationshipMap& relationships) {
+    const RelationshipValue relationship = savedValues(relationships);
+    std::set<std::uint32_t> out;
+    for (const std::uint32_t guid : members) {
+        const auto member = std::find_if(neighbors.begin(), neighbors.end(), [&](const FriendNeighbor& n) { return n.guid == guid; });
+        if (member == neighbors.end()) {
+            continue;
+        }
+        const std::int16_t from = member->id;
+        for (auto r = relationships.lower_bound({from, std::numeric_limits<std::int16_t>::min()}); r != relationships.end() && r->first.first == from; ++r) {
+            const std::int16_t to = r->first.second;
+            const auto back = relationships.find({to, from});
+            if (r->second.empty() || back == relationships.end() || back->second.empty()) {
+                continue;
+            }
+            const auto other = std::lower_bound(neighbors.begin(), neighbors.end(), to, [](const FriendNeighbor& n, std::int16_t id) { return n.id < id; });
+            if (other == neighbors.end() || other->id != to || other->family == 0 || std::find(members.begin(), members.end(), other->guid) != members.end()) {
+                continue;
+            }
+            if (bothFriends(from, to, relationship) || kin(from, to, relationship)) {
+                out.insert(other->guid);
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace ts2::content

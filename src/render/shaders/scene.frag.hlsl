@@ -84,7 +84,7 @@ cbuffer Shadows : register(b1, space3) {
     float4 objectGrid;                     // the objects' grid: its first tile (xy) and its size in tiles (zw)
     row_major float4x4 poolShadow;         // world to the pool shadow map's texture coordinates and depth
     row_major float4x4 toLot;              // world to the lot
-    float4 poolSun;                        // toward the sun
+    float4 poolSun;                        // xyz: toward the sun, w: the time in seconds
     float4 ambientOcclusion;               // x: 1 when these surfaces are multiplied by it, y: 1 when only their bounce light is, z: 1 when it holds the objects' bounce light (not in the original game)
     float4 neighborGround[32];             // the lots of neighbors drawn as real houses: x0, x1, y0, y1 (kMaxNeighborGrounds of them)
     float4 neighborGrounds;                // x: how many
@@ -534,6 +534,34 @@ float poolSunAt(float3 world, float bias) {
     return sun;
 }
 
+float smoothNoise(float2 at) {
+    const float2 cell = floor(at), f = at - cell;
+    float4 v;
+    [unroll] for (int i = 0; i < 4; ++i) {
+        const uint2 corner = (uint2)((int2)cell + int2(i & 1, i >> 1));
+        uint h = corner.x * 0x8da6b343u ^ corner.y * 0xd8163841u;
+        h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+        h = (h ^ (h >> 12)) * 0x297a2d39u;
+        v[i] = ((h ^ (h >> 15)) & 0xffff) / 65535.0;
+    }
+    const float2 t = f * f * (3 - 2 * f);
+    return lerp(lerp(v.x, v.y, t.x), lerp(v.z, v.w, t.x), t.y);
+}
+
+// Not in the original game: caustics over a pool-style sea's bottom. The darker of two copies of the
+// pools' tile hides how often it repeats along a coast.
+float3 seaCaustics(float2 at, float2 lot) {
+    const float time = poolSun.w;
+    const float2 first = 0.3 * at;
+    const float2 second = 0.19 * float2(0.8 * at.x - 0.6 * at.y, 0.6 * at.x + 0.8 * at.y) + time * float2(0.013, 0.008);
+    const float3 caustic = min(causticsTexture.Sample(causticsSampler, first).rgb, causticsTexture.Sample(causticsSampler, second).rgb);
+    // The darker of two is dimmer than one. From far off both blur to the tile's average, which is not.
+    const float texels = 64 * max(length(ddx(first)), length(ddy(first)));
+    const float gain = lerp(1.6, 1, saturate(log2(max(texels, 1)) / 4));
+    const float patches = 0.65 * smoothNoise(lot / 42 + time * 0.01) + 0.35 * smoothNoise(lot / 15 - time * 0.02);
+    return caustic * gain * lerp(0.2, 0.85, smoothstep(0.25, 0.75, patches));
+}
+
 // A pool's floor or wall as the game's caustics shaders draw it: the texture lit by the light map
 // at night (by day by half, so as it is), most of it whatever the sun, the rest and the caustics
 // tile where the sun reaches. On walls only faces toward the sun get it, and the caustics fade
@@ -551,14 +579,17 @@ float4 poolCaustics(Input input, float4 texel, float3 map) {
         const float3 toSun = normalize(mul((float3x3)toLot, poolSun.xyz));
         const float3 across = normalize(cross(toSun, abs(toSun.z) < 0.99 ? float3(0, 0, 1) : float3(1, 0, 0)));
         const float3 along = cross(toSun, across);
-        const float3 caustic = causticsTexture.Sample(causticsSampler, 0.3 * float2(dot(lot, across), dot(lot, along))).rgb;
+        const float2 at = float2(dot(lot, across), dot(lot, along));
+        const float3 caustic = caustics.x > 3.5 ? seaCaustics(at, lot.xy) : causticsTexture.Sample(causticsSampler, 0.3 * at).rgb;
         const float facing = saturate(dot(normalize(mul((float3x3)toLot, input.normal)), toSun));
         // The vertex alpha is the depth under the water over 0.75: 0 at the waterline, 1 at 0.75 down.
         // The murky water dims them deeper down.
         const float murk = exp(-0.45 * max(input.alpha, 0));
         // A beach sea's (4) light steep faces as fully as the bottom.
         const float turned = caustics.x > 3.5 ? 1 : lerp(0.35, 1, sqrt(facing));
-        const float sun = poolSunAt(input.world, 0.003) * turned * saturate(input.alpha) * murk;
+        // The sea's come in slowly from the waterline, where its water is still too clear to see.
+        const float shore = caustics.x > 3.5 ? smoothstep(0.05, 1, input.alpha) : saturate(input.alpha);
+        const float sun = poolSunAt(input.world, 0.003) * turned * shore * murk;
         return float4(caustic * sun * textureLight, 1);
     }
     if (caustics.x < 1.5) {

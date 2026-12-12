@@ -1,0 +1,73 @@
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <optional>
+
+namespace ts2::sim {
+
+enum class CreateSimEvent : std::int16_t {
+    EditSim = 1,
+    DoneEditSim = 2,
+    EditFace = 3,
+    DoneEditFace = 4,
+    Age = 5,
+    Gender = 6,
+    Hair = 7,
+    RotateClockwise = 13,
+    RotateCounterClockwise = 14,
+    RotateStop = 15,
+    Personality = 16,
+    UsedHeadBin = 19,
+    UsedSimBin = 20,
+    SimDeleted = 21,
+    SimRotated = 22,
+    Zodiac = 23,
+};
+
+// Some events take the place of ones still waiting, as their scripts do the older one's work too.
+class CreateSimEvents {
+public:
+    struct Raised {
+        CreateSimEvent event;
+        std::int16_t sim = 0;  // object id, 0 for none
+    };
+
+    void raise(CreateSimEvent event, std::int16_t sim) {
+        switch (event) {
+        case CreateSimEvent::EditSim: waiting_.clear(); break;
+        case CreateSimEvent::Age:
+        case CreateSimEvent::UsedSimBin: drop(event); break;
+        case CreateSimEvent::EditFace: drop(CreateSimEvent::DoneEditFace); break;
+        case CreateSimEvent::SimDeleted: drop(CreateSimEvent::DoneEditSim); break;
+        default: break;
+        }
+        waiting_.push_back({event, sim});
+    }
+
+    std::optional<Raised> next() {
+        if (waiting_.empty()) {
+            return std::nullopt;
+        }
+        const Raised first = waiting_.front();
+        waiting_.pop_front();
+        return first;
+    }
+
+    bool empty() const { return waiting_.empty(); }
+
+private:
+    // Only the first one waiting goes.
+    void drop(CreateSimEvent event) {
+        for (auto it = waiting_.begin(); it != waiting_.end(); ++it) {
+            if (it->event == event) {
+                waiting_.erase(it);
+                return;
+            }
+        }
+    }
+
+    std::deque<Raised> waiting_;
+};
+
+} // namespace ts2::sim

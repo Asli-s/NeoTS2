@@ -3027,6 +3027,47 @@ void aNewObjectGetsTheGamesSceneRecord() {
            std::array<ts2::cobject::Word, 7>{0, 0, 0x7FFFFF00, 0x7FFFFF00, word(0.5f), 0, 0}));
 }
 
+// A save holds a hurried clip's own time, its rates and its fade curve.
+void hurriedClipsSaveTheMomentTheyShow() {
+    const auto near = [](double a, double b) { return std::abs(a - b) < 0.01; };
+    ts2::sim::World world;
+    float length = 4000;
+    world.setAnimationLengths([&](const std::string&) -> std::optional<float> { return length; });
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    const auto saved = [&](float speed, double hurriedAt, double savedAt) {
+        ts2::sim::PlayingAnimation clip;
+        clip.name = "a-cheer";
+        clip.startMs = 1000;
+        clip.speed = speed;
+        clip.lengthMs = length;
+        clip.layer = 2;
+        clip.fades = true;
+        clip.fadeInMs = clip.fadeOutMs = ts2::sim::kAnimateFadeMs;
+        clip.turn = -1.5f;
+        clip.weight = 0.01f;
+        clip.pace.hurryRate = 1;
+        ts2::sim::hurryClip(clip, 3, hurriedAt);
+        sim.animation = clip;
+        ts2::cobject::Record loaded;
+        loaded.chain = ts2::cobject::Chain::Animatable;
+        loaded.animatable.animations = {ts2::cobject::Animation{}};
+        const auto record = ts2::sim::lot_save_detail::sceneRecord(loaded, sim, world, savedAt, nullptr);
+        const auto back = ts2::cobject::parse(ts2::cobject::writeRecord(record));
+        return back.animations.empty() ? ts2::cobject::SavedAnimation{} : back.animations.front();
+    };
+    const auto forward = saved(1, 2000, 2500);
+    CHECK(forward.hurryRate == 3 && forward.rate == 3 && forward.startedMsAgo == 1500 && forward.atMs == 2500.0f);
+    CHECK(forward.turn == -1.5f && forward.weight == 0.01f && forward.fadesPast == 0 && forward.lengthMs && near(*forward.lengthMs, 2000));
+    const auto backward = saved(-1, 2000, 2500);
+    CHECK(backward.hurryRate == 3 && backward.rate == -3 && backward.atMs == 1500.0f);
+    length = 900;
+    const auto brief = saved(1, 1000, 1150);
+    CHECK(brief.atMs == 450.0f && brief.fadesPast == 0.5f && brief.lengthMs && near(*brief.lengthMs, 300 + ts2::sim::kAnimateFadeMs / 2));
+    length = 600;
+    const auto briefest = saved(1, 1000, 1100);
+    CHECK(briefest.fadesPast == 1 && briefest.lengthMs && near(*briefest.lengthMs, 200 + ts2::sim::kAnimateFadeMs));
+}
+
 // An object's clip played until stopped is saved while it plays, and left out once Animate Stop has
 // stopped it, as the game's saves keep no clip that has ended. A video game console stopped by its
 // turn off came back from the save with its disc spinning.
@@ -4151,6 +4192,7 @@ std::vector<Test> simulationTests() {
         {"animations hang from the seat they started in", animationsHangFromTheSeatTheyStartedIn},
         {"a clip built from an empty entry starts as the game makes one", aClipBuiltFromAnEmptyEntryStartsAsTheGameMakesOne},
         {"a stopped looping clip is not saved", aStoppedLoopingClipIsNotSaved},
+        {"Hurried clips save the moment they show", hurriedClipsSaveTheMomentTheyShow},
         {"a clip under the latest is saved before it", aClipUnderTheLatestIsSavedBeforeIt},
         {"a new object gets the game's scene record", aNewObjectGetsTheGamesSceneRecord},
         {"saves keep morph weights", savesKeepMorphWeights},

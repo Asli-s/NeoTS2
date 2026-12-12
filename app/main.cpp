@@ -1,6 +1,6 @@
 // NeoTS2: opens a saved lot in a window, or shows the game's main menu.
 //   neots2 <install folder> --menu [--user <user folder>] [--size w h | --fit-screen] [--preview n]
-//          [--play n [--bin families|lots|options|gameoptions|chooser|quit] [--lot id] [--click x y] [--card x y]]
+//          [--play n [--bin families|lots|options|gameoptions|chooser|quit] [--lot id | --create-sim] [--click x y] [--card x y]]
 //          [--hover x y (on the neighborhood, or the lot before the picture)] [--ui-click x y | --ui-right-click x y | --ui-hover x y
 //          (on the lot's panels before the picture, repeatable)]
 //          [--shot <out.png>] [--seed n (the neighborhood ground's variants, so pictures repeat)]
@@ -403,6 +403,8 @@ int main(int argc, char** argv) {
                 menu.bin = argv[++i];
             } else if (arg == "--lot" && i + 1 < argc) {
                 menu.lot = std::stoi(argv[++i]);
+            } else if (arg == "--create-sim") {
+                menu.createSim = true;
             } else if (arg == "--view" && i + 3 < argc) {
                 menu.view = std::array<float, 3>{std::stof(argv[i + 1]), std::stof(argv[i + 2]), std::stof(argv[i + 3])};
                 i += 3;

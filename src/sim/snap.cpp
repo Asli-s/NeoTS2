@@ -192,6 +192,7 @@ void snapTo(World& world, SimObject& object, const SnapTarget& target) {
     object.x = target.x;
     object.y = target.y;
     object.level = target.level;
+    object.drawnHeight = object.data[SimObject::kDrawnHeightField];
     if (onLot(tiles(target.x), tiles(target.y))) {
         object.tile = Tile{static_cast<std::uint8_t>(target.x >> 16), static_cast<std::uint8_t>(target.y >> 16),
                            static_cast<std::uint8_t>(target.level)};

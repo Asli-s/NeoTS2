@@ -26,14 +26,18 @@ struct SavedAnimation {
     std::int16_t eventObject = 0;       // the event tree's stack object
     std::uint16_t eventTree = 0;
     std::uint32_t eventObjectGuid = 0;  // the type whose code holds the event tree
-    float rate = 1;                     // as Animate Sim's speed / 32 gives it (negative: backwards)
+    float rate = 1;                     // hurried or not (negative: backwards)
+    float hurryRate = 1;                // 0 for a clip Hurry Speed never changes
     std::int32_t state = 0;             // 1 playing
     std::int32_t layer = 0;
     std::int32_t plays = 1;             // -1: until stopped
     float weight = 1;
-    std::optional<float> lengthMs;      // all of its plays, blends included, none without a blend curve
+    std::optional<float> lengthMs;      // from its start to its blend curve's end, none without a curve
     float fadeInMs = 0, fadeOutMs = 0;  // its blend curve's rise at the start and fall at the end
+    float fadesPast = 0;                // how much of each fade runs past the clip's ends: 0, 0.5 or 1
+    std::optional<float> atMs;          // in the clip's own milliseconds
     bool flipped = false;               // played mirrored
+    float turn = 0;                     // radians, about the one playing it
     std::int32_t startedMsAgo = 0;      // when the lot was saved (game ticks are milliseconds)
     std::int16_t ikObject = 0;          // the object its IK reaches for (Animate Overlay's temp 6), 0 for none
     // The seat or holder the Sim was in when it started, and the hash of the slot bone it hangs

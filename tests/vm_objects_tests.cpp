@@ -6,6 +6,7 @@
 #include "sim/global_objects.hpp"
 #include "sim/hood_save.hpp"
 #include "sim/lot_value.hpp"
+#include "sim/made_person.hpp"
 #include "sim/object_model.hpp"
 #include "sim/object_reset.hpp"
 #include "sim/recolour_rows.hpp"
@@ -212,6 +213,16 @@ void aSimResetForgetsItsInteractionObject() {
     ts2::sim::resetSim(w.world, sim, type, code, rng);
     CHECK(sim.personData[0x50] == 0 && sim.personData[0x66] == 0 && sim.personData[0x67] == 0);
     CHECK(sim.personData[0x4B] == 0 && sim.personData[0x4E] == 0 && sim.personData[0x1A] == 0);
+    ts2::sim::resetSim(w.world, sim, type, code, rng);
+    CHECK(sim.simResets == 2);
+    // A reset between a dresser's choice and the change keeps the worn outfit.
+    sim.personData[0x08] = 2;
+    ts2::sim::resetSim(w.world, sim, type, code, rng);
+    CHECK(sim.personData[0x08] == 0);
+    sim.wornOutfit = std::int16_t{8};
+    sim.personData[0x08] = 2;
+    ts2::sim::resetSim(w.world, sim, type, code, rng);
+    CHECK(sim.personData[0x08] == 8);
 }
 
 // A Sim who goes takes its head slot holder with it, and what the holder holds goes too. A Sim in
@@ -641,6 +652,52 @@ void madeSimsTakeTheirSignsPersonality() {
     std::vector<std::int16_t> pet(231, 0);
     pet[0xBA] = 1;
     CHECK(ts2::sim::fillMadeSimPersonData(pet, 7, random).empty() && pet[0xC7] == ts2::sim::signPetValue(pet[0x46]) && pet[2] == 0);
+}
+
+void madePersonKeepsItsPointsAndSign() {
+    ts2::sim::MadePerson person;
+    person.setSign(1);
+    CHECK(person.traits == (std::array<std::int16_t, 5>{800, 300, 300, 500, 600}) && person.pointsLeft() == 0);
+    person.setSign(13);
+    CHECK(person.sign == 1);
+    person.setTrait(1, 900);
+    CHECK(person.traits[1] == 300 && person.sign == 1);
+    person.setTrait(0, 200);
+    CHECK(person.pointsLeft() == 600);
+    person.setTrait(1, 1000);
+    CHECK(person.traits[1] == 900 && person.pointsLeft() == 0 && person.sign != 1);
+    person.setTrait(5, 100);
+    CHECK(person.pointsLeft() == 0);
+    person.aspiration = 4;
+    person.turnOns = {14, 34, 15};
+    std::vector<std::int16_t> pd(0xCB, 0);
+    person.toPersonData(pd);
+    CHECK(pd[6] == 200 && pd[2] == 900 && pd[0x2E] == 4 && pd[0x46] == person.sign);
+    CHECK(pd[0xB6] == 0x2000 && pd[0xB7] == 0 && pd[0xC9] == 8 && pd[0xB8] == 0 && pd[0xB9] == 1 && pd[0xCA] == 0);
+    CHECK(ts2::sim::MadePerson::fromPersonData(pd) == person);
+    std::vector<std::int16_t> few(4, 0);
+    person.toPersonData(few);
+    CHECK(few[2] == 900 && ts2::sim::MadePerson::fromPersonData(few).turnOns == (std::array<int, 3>{}));
+}
+
+void madeSimIsCheckedInTheGamesOrder() {
+    using ts2::sim::madeSimProblem;
+    using ts2::sim::MadeSimProblem;
+    constexpr int kChild = 2, kAdult = 8;
+    ts2::sim::MadePerson person;
+    CHECK(madeSimProblem(person, kAdult, "", "", false) == MadeSimProblem::Aspiration);
+    CHECK(madeSimProblem(person, kChild, "", "", false) == MadeSimProblem::Points);
+    person.aspiration = 1;
+    person.turnOns = {1, 2, 0};
+    CHECK(madeSimProblem(person, kAdult, "", "", false) == MadeSimProblem::TurnOns);
+    person.turnOns[2] = 3;
+    CHECK(madeSimProblem(person, kAdult, "", "", false) == MadeSimProblem::Points);
+    person.setSign(5);
+    CHECK(madeSimProblem(person, kAdult, "", "", false) == MadeSimProblem::FirstName);
+    CHECK(madeSimProblem(person, kAdult, "Ada", "", false) == MadeSimProblem::None);
+    CHECK(madeSimProblem(person, kAdult, "Ada", "", true) == MadeSimProblem::LastName);
+    CHECK(madeSimProblem(person, kAdult, "A?", "B*", true) == MadeSimProblem::FirstNameLetters);
+    CHECK(madeSimProblem(person, kAdult, "Ada", "B*", true) == MadeSimProblem::LastNameLetters);
 }
 
 void babyGenesFollowTheGameRules() {
@@ -1084,12 +1141,13 @@ void neighborFamilyShareReadsTheSavedFunds() {
     addNeighbor(23, 0x0D0000A3);
     addNeighbor(24, 0x0D0000A4);
     addNeighbor(25, 0x0D0000A5);
+    addNeighbor(26, 0x0D0000A6);
     // Neighbor 20 is also listed by family 2, which the game lists after family 7 (a lower rank).
-    hood->familyMembers = {{2, {0x0D0000A0}}, {3, {0x0D0000A4}}, {7, {0x0D0000A0}}, {8, {0x0D0000A2}}, {9, {0x0D0000A3}}, {10, {0x0D0000A5}}};
+    hood->familyMembers = {{2, {0x0D0000A0}}, {3, {0x0D0000A4}}, {7, {0x0D0000A0}}, {8, {0x0D0000A2}}, {9, {0x0D0000A3}}, {10, {0x0D0000A5}}, {11, {0x0D0000A6}}};
     hood->familyRanks = {{2, 4}, {7, 9}};
-    hood->familyLots = {{2, 12}, {3, 10}, {7, 11}, {8, 12}, {9, 14}, {10, 15}};
+    hood->familyLots = {{2, 12}, {3, 10}, {7, 11}, {8, 12}, {9, 14}, {10, 15}, {11, 16}};
     hood->familyFunds = {{7, 5000}, {9, 400}};
-    for (const std::int32_t lot : {10, 11, 12, 15}) {
+    for (const std::int32_t lot : {10, 11, 12, 15, 16}) {
         hood->lotTypes[lot] = 0;
     }
     hood->lotTypes[14] = 9;
@@ -1104,7 +1162,11 @@ void neighborFamilyShareReadsTheSavedFunds() {
             return ts2::sim::World::SavedLotMoney{1000, 50000};
         }
         if (lot == 15) {
-            return ts2::sim::World::SavedLotMoney{1000, 50000, true};
+            return ts2::sim::World::SavedLotMoney{1000, 50000, ts2::business::Business{3, {}}};
+        }
+        if (lot == 16) {
+            // an unreadable record
+            return ts2::sim::World::SavedLotMoney{1000, 50000, std::optional<ts2::business::Business>{}};
         }
         return std::nullopt;
     });
@@ -1129,6 +1191,7 @@ void neighborFamilyShareReadsTheSavedFunds() {
     shareTree(0x1007, {0, 20, 0, 7, 7, 0});
     shareTree(0x1008, {0, 24, 100, 7, 7, 1});
     shareTree(0x1009, {0, 25, 100, 7, 7, 1});
+    shareTree(0x100A, {0, 26, 100, 7, 7, 1});
     ts2::sim::SimObject& runner = world.create(kObjectGroup, typed(0x0BADF00D));
     Vm vm(code, {}, &world);
     vm.globals[ts2::sim::global::kBudgetHigh] = 2;
@@ -1145,7 +1208,8 @@ void neighborFamilyShareReadsTheSavedFunds() {
     CHECK(vm.run(runner, 0x1006).outcome == Outcome::Error);
     CHECK(vm.run(runner, 0x1007).outcome == Outcome::True && t[3] == 7 && t[4] == 7);
     CHECK(vm.run(runner, 0x1008).outcome == Outcome::Unsupported);
-    CHECK(vm.run(runner, 0x1009).outcome == Outcome::Unsupported);
+    CHECK(vm.run(runner, 0x1009).outcome == Outcome::True && t[3] == 5 && t[4] == 3);
+    CHECK(vm.run(runner, 0x100A).outcome == Outcome::Unsupported);
     // The household playing the lot has the live funds and the lot's value as it stands.
     world.setLotValueParts(ts2::sim::LotValueParts{6800, 1000, 200, 101});
     CHECK(vm.run(runner, 0x1008).outcome == Outcome::True && t[3] == 3 && t[4] == 1167);
@@ -2740,7 +2804,7 @@ void changeOutfitAsksTheSim() {
     Vm vm(code, {}, &world);
     CHECK(vm.run(dresser, 0x1000).outcome == Outcome::True);
     CHECK(sim.outfitChange && sim.outfitChange->category == 8 && !sim.outfitChange->sourceGuid);
-    CHECK(sim.personData[0x08] == 8 && sim.personData[0x77] == 0 && sim.personData[0x78] == 0);
+    CHECK(sim.personData[0x08] == 8 && sim.personData[0x77] == 0 && sim.personData[0x78] == 0 && sim.wornOutfit == 8);
     sim.personData[0x77] = 5;
     CHECK(vm.run(dresser, 0x1005).outcome == Outcome::True);  // formal has no bottom
     CHECK(sim.personData[0x08] == 8 && sim.outfitChange->category == 8 && sim.personData[0x77] == 5);
@@ -4781,6 +4845,8 @@ std::vector<Test> vmObjectTests() {
         {"an empty graphic row keeps the made model", emptyGraphicRowKeepsTheMadeModel},
         {"loaded Placeholders and TemplatePersons are kept until unload", loadedPlaceholdersAreKeptUntilUnload},
         {"loaded objects keep their saved attributes", loadedObjectsKeepTheirSavedAttributes},
+        {"a made person keeps its points and sign", madePersonKeepsItsPointsAndSign},
+        {"a made Sim is checked in the game's order", madeSimIsCheckedInTheGamesOrder},
         {"a saved Idle for Input runs again after its interaction", savedIdleForInputRunsAgainAfterItsInteraction},
         {"removing me ends the run unless return immediately", removingMeEndsTheRunUnlessReturnImmediately},
         {"A SimObject keeps what only Sims use on the heap", aSimObjectKeepsWhatOnlySimsUseOnTheHeap},

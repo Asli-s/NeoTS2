@@ -103,6 +103,8 @@ public:
     // Inside a buffered window, the window takes the place of what was drawn under it before it,
     // instead of blending over it.
     void setCovers(int window, bool covers);
+    // The mouse goes through the empty parts of the window's picture.
+    void setSeeThrough(int window, bool seeThrough);
     // Multiplies the window's image by a colour (its alpha fades it).
     void setImageColor(int window, const std::array<float, 4>& color);
     // Draws the window and everything in it at `opacity` (0 to 1), as a window with fade effects

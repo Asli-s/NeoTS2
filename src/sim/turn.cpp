@@ -111,6 +111,10 @@ float compassHeading(int direction) {
     return static_cast<float>(2 - direction) * kQuarterPi;
 }
 
+float compassTurn(int steps) {
+    return static_cast<float>(-steps) * kQuarterPi;
+}
+
 std::int16_t compassDirection(float heading) {
     const float h = heading - 2 * kPi * std::floor(heading / (2 * kPi));
     return static_cast<std::int16_t>(static_cast<int>(std::floor(2.5f - h / kQuarterPi)) & 7);

@@ -5,6 +5,7 @@
 #include "sim/want_refill.hpp"
 
 #include "formats/propset.hpp"
+#include "formats/simi.hpp"
 
 #include <array>
 #include <bit>
@@ -816,14 +817,11 @@ bool Execution::neighborFamilyShare() {
     const bool household = world().lotHousehold() == family && globals_.size() > global::kBudgetHigh;
     float base = static_cast<float>(saved->funds);
     if (thread_.temps[5] != 0) {
-        // A home value: none for an apartment, the lot's saved value for any other lot. In a college
-        // neighborhood a dorm (type 2) is worth nothing, and a house or a lot of type 3 the tuning
-        // "ResidentialLotInUniversity_AsRentalPropertyDepositFactor" of its value, its fraction dropped.
-        // A lot with a business also adds the business's value, whose record isn't read yet.
-        constexpr std::uint8_t kHouse = 0, kDorm = 2, kType3 = 3, kApartment = 9;
+        // None for an apartment, else the lot's saved value, only its part in a college neighborhood.
+        // A business on the lot adds its own value.
+        constexpr std::uint8_t kApartment = 9;
         constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
         constexpr std::int16_t kCollege = 2;
-        constexpr float kDefaultRentalFactor = 0.25f;  // the game's own value when the tuning lacks one
         std::int32_t home = 0;
         const std::optional<std::uint8_t> type = world().placedLotType(lot);
         // The household playing the lot has the value the lot had as it last entered Live mode, in an
@@ -836,18 +834,14 @@ bool Execution::neighborFamilyShare() {
             }
             home = *value;
             if (globals_.size() > kNeighborhoodTypeGlobal && globals_[kNeighborhoodTypeGlobal] == kCollege) {
-                if (type == kDorm) {
-                    home = 0;
-                } else if (type == kHouse || type == kType3) {
-                    const fcns::Tunings* tunings = code_.familyTunings();
-                    const float factor = tunings != nullptr
-                        ? tunings->find("ResidentialLotInUniversity_AsRentalPropertyDepositFactor").value_or(kDefaultRentalFactor)
-                        : kDefaultRentalFactor;
-                    home = static_cast<std::int32_t>(std::clamp(static_cast<double>(home) * factor, -2147483648.0, 2147483647.0));
-                }
+                home = simi::collegeLotValue(home, *type, code_.familyTunings());
             }
             if (saved->business) {
-                throw Stop{Outcome::Unsupported, "worth of a family whose lot has a business", std::to_string(lot)};
+                if (!*saved->business) {
+                    throw Stop{Outcome::Unsupported, "worth of a family whose lot's business can't be read", std::to_string(lot)};
+                }
+                const std::int32_t business = business::value(**saved->business, code_.familyTunings());
+                home = static_cast<std::int32_t>(static_cast<std::uint32_t>(home) + static_cast<std::uint32_t>(business));
             }
         }
         const std::int32_t funds = household ? sim::funds(globals_) : world().familyFunds(*family).value_or(0);
@@ -865,6 +859,47 @@ bool Execution::neighborFamilyShare() {
     thread_.temps[3] = static_cast<std::int16_t>(share / 10000);
     thread_.temps[4] = static_cast<std::int16_t>(share % 10000);
     return true;
+}
+
+// Nothing when the template type is missing or the neighborhood has no free id.
+std::optional<std::int16_t> Execution::addNewCharacter(const NewCharacterKind& who) {
+    // Human, large dog, small dog and cat templates.
+    constexpr std::array<std::uint32_t, 4> kSpeciesTemplates{0x7FD96B54, 0x0F83C946, 0x111D8FFF, 0x911D900A};
+    if (!who.templateGuid && (who.species < 0 || static_cast<std::size_t>(who.species) >= kSpeciesTemplates.size())) {
+        return std::nullopt;
+    }
+    const ObjectType* type =
+        code_.objectType(who.templateGuid ? *who.templateGuid : kSpeciesTemplates[static_cast<std::size_t>(who.species)]);
+    // Without a neighborhood there is no neighbor to add, so nothing is made. Otherwise each retry
+    // would keep a new definition.
+    if (type == nullptr || world().neighbors() == nullptr) {
+        return std::nullopt;
+    }
+    SavedNeighbor made;
+    const auto top = static_cast<std::uint32_t>((static_cast<std::uint64_t>(static_cast<std::uint32_t>(rng_())) * 8) >> 32);
+    made.guid = madeCharacterType(*type, top);
+    made.personData.assign(kNeighborPersonDataCount, 0);
+    made.personData[kSpeciesPersonData] = static_cast<std::int16_t>(who.species);
+    made.personData[kNewAgePersonData] = newCharacterAge(who.age);
+    if (who.age == kYoungAdultAgeFlag) {
+        made.personData[kYoungAdultPersonData] = 1;
+    }
+    made.personData[kGenderPersonData] = who.gender == 1 ? 1 : 0;
+    // Its sign gives its personality and aspiration. The face gene drawn with them belongs in its
+    // DNA, which a made Sim doesn't get yet.
+    fillMadeSimPersonData(made.personData, made.guid, world().geneticsRandom());
+    // Its fitness (0x52) and body flags (0x51) follow its look's body shape, which Make New Character
+    // leaves normal: 500 and 0. A fit body would give 0 and 16, a fat one 1000 and 1.
+    constexpr std::size_t kFitness = 0x52;
+    constexpr std::int16_t kNormalFitness = 500;
+    made.personData[kFitness] = kNormalFitness;
+    made.madeAs = SavedNeighbor::MadeAs{who.age, who.gender, who.skin, who.outfit};
+    const std::optional<std::int16_t> id = world().addNeighbor(std::move(made));
+    if (!id) {
+        return std::nullopt;
+    }
+    nameNewCharacter(*id, *type, who.species, who.gender);
+    return id;
 }
 
 // Make New Character: a new neighbor of the age, gender and species in my locals (bytes 1, 2 and 14).
@@ -925,37 +960,10 @@ std::optional<bool> Execution::makeNewCharacter(const bhav::Instruction& in, Fra
                      : static_cast<std::uint32_t>(o[10] | o[11] << 8 | o[12] << 16 | o[13] << 24);
     }
 
-    // Human, large dog, small dog and cat templates.
-    constexpr std::array<std::uint32_t, 4> kSpeciesTemplates{0x7FD96B54, 0x0F83C946, 0x111D8FFF, 0x911D900A};
-    const ObjectType* type = code_.objectType(templateGuid.value_or(kSpeciesTemplates[static_cast<std::size_t>(species)]));
-    // Without a neighborhood there is no neighbor to add, so nothing is made. Otherwise each retry
-    // would keep a new definition.
-    if (type == nullptr || world().neighbors() == nullptr) {
-        return false;
-    }
-    SavedNeighbor made;
-    made.guid = madeCharacterType(*type, random(8));
-    made.personData.assign(kNeighborPersonDataCount, 0);
-    made.personData[kSpeciesPersonData] = static_cast<std::int16_t>(species);
-    made.personData[kNewAgePersonData] = newCharacterAge(age);
-    if (age == kYoungAdultAgeFlag) {
-        made.personData[kYoungAdultPersonData] = 1;
-    }
-    made.personData[kGenderPersonData] = gender == 1 ? 1 : 0;
-    // Its sign gives its personality and aspiration. The face gene drawn with them belongs in its
-    // DNA, which a made Sim doesn't get yet.
-    fillMadeSimPersonData(made.personData, made.guid, world().geneticsRandom());
-    // Its fitness (0x52) and body flags (0x51) follow its look's body shape, which Make New Character
-    // leaves normal: 500 and 0. A fit body would give 0 and 16, a fat one 1000 and 1.
-    constexpr std::size_t kFitness = 0x52;
-    constexpr std::int16_t kNormalFitness = 500;
-    made.personData[kFitness] = kNormalFitness;
-    made.madeAs = SavedNeighbor::MadeAs{age, gender, skin, outfit};
-    const std::optional<std::int16_t> id = world().addNeighbor(std::move(made));
+    const std::optional<std::int16_t> id = addNewCharacter({species, age, gender, skin, outfit, templateGuid});
     if (!id) {
         return false;
     }
-    nameNewCharacter(*id, *type, species, gender);
     holder->arrays[0].assign(1, *id);
     return true;
 }
@@ -1339,20 +1347,6 @@ std::uint32_t Execution::madeCharacterType(const ObjectType& from, std::uint32_t
     return guid;
 }
 
-// Person data "age" of a new character from its age flag: baby 0x20, toddler 1, child 2, teen 4,
-// adult 8, young adult 0x40, anything else an elder.
-std::int16_t Execution::newCharacterAge(int flag) {
-    switch (flag) {
-    case 0x20: return 1;
-    case 0x01: return 2;
-    case 0x02: return 3;
-    case 0x04: return 16;
-    case 0x08: return 19;
-    case kYoungAdultAgeFlag: return 19;
-    default: return 51;
-    }
-}
-
 // Relationship. Missing variables are created unless flag 0x01 is set. Operands:
 //   byte 0     variable
 //   byte 1     flags: 0x01 fail if the variable doesn't exist, 0x02 neighbor ids, 0x04 write,
@@ -1489,6 +1483,7 @@ bool Execution::changeOutfit(const bhav::Instruction& in, Frame& f) {
             if (hasClothesFor(built->lists, change.categoryFlag())) {
                 personData(*sim, kCurrentOutfit) = change.category;
                 sim->outfitChange = change;
+                sim->wornOutfit = change.category;
             }
             return true;
         }
@@ -1505,6 +1500,7 @@ bool Execution::changeOutfit(const bhav::Instruction& in, Frame& f) {
     }
     personData(*sim, kCurrentOutfit) = change.category;
     sim->outfitChange = change;
+    sim->wornOutfit = change.category;
     return true;
 }
 

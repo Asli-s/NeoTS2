@@ -1,6 +1,8 @@
 #include "lot_ui.hpp"
 
+#include "lifetime_wants.hpp"
 #include "platform/platform.hpp"
+#include "aspiration_names.hpp"
 #include "content/build_scripts.hpp"
 #include "content/catalog_sort.hpp"
 #include "content/college_marks.hpp"
@@ -12,6 +14,7 @@
 #include "diagnostics.hpp"
 #include "formats/hash.hpp"
 #include "names.hpp"
+#include "neighborhood.hpp"
 #include "sim/want_refill.hpp"
 #include "sim/selection.hpp"
 #include "ui/edge_upscale.hpp"
@@ -54,8 +57,7 @@ constexpr std::uint32_t kWallMenu = 0x00004000, kWallMenuArea = 0x00000005;
 // Advanced Neighborhood Options: a panel at (0, 40) with a button that opens and closes a strip of
 // neighborhood buttons ending in the neighborhood's name. The name takes the first of its three
 // texts (large, medium, small) no wider than 200, the small one when none is, at least 50 wide, and
-// the strip's background ends 20 past it. Each chooser keeps the versions its script shows, so the
-// unattached one (the plus) is drawn over the attached one.
+// the strip's background ends 20 past it.
 constexpr std::uint32_t kHoodOptions = 0x0BB40010, kHoodStrip = 0x46BE0001, kHoodButtonHolder = 0x46BE0000, kHoodButton = 0x46000005;
 constexpr std::uint32_t kHoodBackground = 0x00000001, kHoodReturn = 0x00000005, kHoodMainMenu = 0x00000002;
 // The open and close button's tip: Advanced Neighborhood Options while the strip is closed, Minimize
@@ -228,6 +230,15 @@ void LotUi::load() {
         hoodStrip_ = screen_.find(hoodPanel_, kHoodStrip);
         hoodButtonHolder_ = screen_.find(hoodPanel_, kHoodButtonHolder);
         hoodReturnTip_ = screen_.tip(screen_.find(hoodStrip_, kHoodReturn));
+        if (hoodStrip_ >= 0) {
+            for (const int button : screen_.children(hoodStrip_)) {
+                const std::uint32_t id = screen_.id(button);
+                const bool chooser = id == kUniversityChooser || id == kDowntownChooser || id == kVacationChooser || id == kShoppingChooser;
+                if (chooser && screen_.visible(button)) {
+                    hoodChoosers_[id].push_back(button);
+                }
+            }
+        }
         close();
         // Without all three there is nothing more to set up.
         loaded_ = puck_ < 0 || live_ < 0 || options_ < 0 ? 2 : 1;
@@ -400,6 +411,15 @@ void LotUi::setNeighborhood(const std::string& name) {
     screen_.resize(background, screen_.x(picked) + screen_.width(picked) + kHoodNameToEnd - screen_.x(background), screen_.height(background));
 }
 
+void LotUi::setChoosersWithoutPlus(const std::set<std::uint32_t>& choosers) {
+    for (const auto& [id, versions] : hoodChoosers_) {
+        if (versions.size() == 2) {
+            screen_.setVisible(versions[0], choosers.contains(id));
+            screen_.setVisible(versions[1], !choosers.contains(id));
+        }
+    }
+}
+
 // The panel shows while the options menu and the puck do, and it always opens with its strip closed.
 void LotUi::showHoodPanel(bool show) {
     if (hoodPanel_ < 0) {
@@ -423,6 +443,7 @@ void LotUi::hideForFreeCamera(bool hide) {
     skewer_.setHidden(hide);
     if (hide) {
         modeBeforeHide_ = mode_;
+        stripBeforeHide_ = hoodStrip_ >= 0 && screen_.visible(hoodStrip_);
         closeWallMenu();
         queue_.setVisible(false);
         for (const int panel : {puck_, live_, petLive_, options_, buy_, build_, held_, version_}) {
@@ -440,6 +461,9 @@ void LotUi::hideForFreeCamera(bool hide) {
     }
     showLivePanel(true);
     setMode(modeBeforeHide_);
+    if (stripBeforeHide_) {
+        showHoodStrip(true);
+    }
 }
 
 int LotUi::left(int window) const {
@@ -732,14 +756,19 @@ LotUi::Action LotUi::clicked(int window) {
         }
     }
     // Advanced Neighborhood Options opens and closes its strip. In the strip, Return goes back to the
-    // neighborhood as the Neighborhood button does, and Main Menu opens the neighborhood chooser. The
-    // choosers don't act yet.
+    // neighborhood as the Neighborhood button does, Main Menu opens the neighborhood chooser, and
+    // University the college chooser. The downtown, shopping and vacation choosers don't act yet.
     if (id == kHoodButton && hoodButtonHolder_ >= 0 && screen_.parent(window) == hoodButtonHolder_) {
         showHoodStrip(!screen_.visible(hoodStrip_));
         return Action::None;
     }
     if (hoodStrip_ >= 0 && screen_.parent(window) == hoodStrip_) {
-        return id == kHoodReturn ? Action::Neighborhood : id == kHoodMainMenu ? Action::MainMenu : Action::None;
+        switch (id) {
+        case kHoodReturn: return Action::Neighborhood;
+        case kHoodMainMenu: return Action::MainMenu;
+        case kUniversityChooser: return Action::CollegeChooser;
+        default: return Action::None;
+        }
     }
     if (id == kOptions && screen_.parent(window) == puck_) {
         const bool wasLive = liveMode();
@@ -1063,23 +1092,16 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
     auto value = [&](std::uint32_t label, std::int32_t v) {
         return "\n" + screen_.data().text(kLiveText, kValues << 16 | label) + (v < 0 ? " " : " +") + ts2::content::groupedNumber(v);
     };
-    // The icon's tooltip: the name, then a line for each value that isn't 0, the number first ("+" when
-    // above 0) and then entry 0xE "Aspiration" or 0xD "Influence" of the same table.
-    auto tipValue = [&](std::uint32_t label, std::int32_t v) {
-        return "\n" + std::string(v > 0 ? "+" : "") + ts2::content::groupedNumber(v) + " " + screen_.data().text(kLiveText, kValues << 16 | label);
-    };
     // Wants saved before version 6 have no aspiration value and those before version 9 no influence.
     // The game takes them from the want's score and influence.
     const std::int32_t aspiration = w.tail.size() > 1 ? w.tail[1] : d.score;
     const std::int32_t influence = w.tail.size() > 2 ? w.tail[2] : d.influence;
-    p.tip = name;
+    p.tip = wantTip(screen_.data(), name, aspiration, influence);
     // (Rows 0xB and 8, counted from 0.)
     if (aspiration != 0) {
-        p.tip += tipValue(0xE, aspiration);
         name += value(0xC, aspiration);
     }
     if (influence != 0) {
-        p.tip += tipValue(0xD, influence);
         name += value(0x9, influence);
     }
     p.popupName = name;
@@ -2759,38 +2781,11 @@ AspirationPopup::Content LotUi::aspirationPopupContent(LotLife& life, std::int16
     content.levelLine = ts2::content::formatted(text(kPanelText, kLevelLine), {first});
     content.lifetimeLine = ts2::content::formatted(text(kValues, kLifetimeLine), {first});
 
-    // The level's name: a table by age, a block in it by aspiration (toddlers and children have one
-    // block each), then two rows a level, male first.
     std::int16_t aspiration = value(kAspiration);
     if (const auto secondary = life.inventoryValue(sim, kAspirationToken); secondary && *secondary > 0) {
         aspiration = static_cast<std::int16_t>(aspiration ^ *secondary);
     }
-    auto blockOf = [](std::int16_t a) -> std::uint32_t {
-        switch (a) {
-        case 1: return 0x01;     // Romance
-        case 2: return 0x0E;     // Family
-        case 0x10: return 0x1B;  // Popularity
-        case 4: return 0x28;     // Fortune
-        case 0x20: return 0x35;  // Knowledge
-        case 0x80: return 0x42;  // Pleasure
-        case 0x100: return 0x4F; // Grilled Cheese
-        default: return 0;
-        }
-    };
-    constexpr std::int16_t kToddler = 2, kChild = 3, kTeen = 16, kAdult = 19, kElder = 51;
     const std::int16_t stage = value(kLifeStage);
-    std::uint32_t table = 0, block = 0;
-    if (stage == kAdult) {
-        table = 0x9A, block = blockOf(aspiration);
-    } else if (stage == kTeen) {
-        table = 0x9C, block = blockOf(aspiration);
-    } else if (stage == kElder) {
-        table = 0x9D, block = blockOf(aspiration);
-    } else if (stage == kToddler) {
-        table = 0x9B, block = 0x01;
-    } else if (stage == kChild) {
-        table = 0x9B, block = 0x0E;
-    }
     const std::array<std::int32_t, 7>* levels = nullptr;
     if (const auto* definitions = life.simulation().world().wantDefinitions()) {
         if (const auto it = definitions->aspirationLevels.find(ts2::sim::wantAgeCode(stage)); it != definitions->aspirationLevels.end()) {
@@ -2800,8 +2795,8 @@ AspirationPopup::Content LotUi::aspirationPopupContent(LotLife& life, std::int16
     const std::int32_t score = value(kScore) * 10;
     // Without its age's levels a Sim counts as normal.
     const std::int32_t band = levels != nullptr ? ts2::sim::aspirationBand(*levels, score) : 2;
-    if (table != 0 && block != 0) {
-        content.level = text(table, block + 2 * static_cast<std::uint32_t>(band) + (value(kGender) == 1 ? 1 : 0));
+    if (const std::uint32_t name = aspirationLevelName(stage, value(kGender) != 0, aspiration, band)) {
+        content.level = screen_.data().text(kAspirationTextGroup, name);
     }
     const std::int32_t meter = levels != nullptr ? ts2::sim::aspirationLevel(*levels, score) : 0;
     if (meter >= 75) {

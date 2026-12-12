@@ -49,6 +49,30 @@ std::optional<std::array<float, 4>> flatPlane(const scene::Primitive& p) {
     return std::array<float, 4>{static_cast<float>(normal[0]), static_cast<float>(normal[1]), static_cast<float>(normal[2]), static_cast<float>(offset)};
 }
 
+std::optional<int> onlyJoint(const scene::Primitive& p) {
+    constexpr float kWhole = 0.999f;
+    constexpr std::uint8_t kNoJoint = 255;
+    const std::size_t n = p.positions.size() / 3;
+    if (n == 0 || p.joints.size() != n * 4 || p.weights.size() != n * 4) {
+        return std::nullopt;
+    }
+    std::optional<int> joint;
+    for (std::size_t i = 0; i < n; ++i) {
+        std::optional<int> own;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const std::uint8_t j = p.joints[i * 4 + k];
+            if (j != kNoJoint && p.weights[i * 4 + k] > kWhole) {
+                own = j;
+            }
+        }
+        if (!own || (joint && *joint != *own)) {
+            return std::nullopt;
+        }
+        joint = own;
+    }
+    return joint;
+}
+
 std::vector<float> vertexCurvature(const scene::Primitive& p) {
     const std::size_t n = p.positions.size() / 3;
     if (n == 0 || p.normals.size() != p.positions.size() || p.indices.size() % 3 != 0) {
@@ -379,10 +403,13 @@ GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> mater
         }
         const auto finite = [](const std::array<float, 3>& a) { return std::isfinite(a[0]) && std::isfinite(a[1]) && std::isfinite(a[2]); };
         g.hasBox = finite(g.low) && finite(g.high);
-        if (g.material >= 0 && materials[static_cast<std::size_t>(g.material)].mirror && !g.skinned) {
-            if (const auto plane = p.mirrorPlane ? p.mirrorPlane : flatPlane(p)) {
+        if (g.material >= 0 && materials[static_cast<std::size_t>(g.material)].mirror) {
+            const std::optional<int> joint = g.skinned ? onlyJoint(p) : std::optional<int>(-1);
+            const auto plane = p.mirrorPlane ? p.mirrorPlane : flatPlane(p);
+            if (joint && plane) {
                 g.mirror = true;
                 g.plane = *plane;
+                g.glassJoint = *joint;
             }
         }
         g.cullable = !g.skinned && g.hasBox;

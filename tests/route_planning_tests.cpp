@@ -10,6 +10,7 @@
 #include "sim/walking.hpp"
 #include "sim/path_passes.hpp"
 #include "sim/route_world.hpp"
+#include "sim/snap.hpp"
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/walk_plan.hpp"
@@ -912,6 +913,39 @@ void groundClicksStayClearOfWalls() {
     CHECK(clear.x == 5.3f && clear.y == 5.6f);
     const GroundPoint off = clearOfWalls(walls, {-1.0f, 5.2f, 1});
     CHECK(off.x == -1.0f && off.y == 5.2f);
+}
+
+// Beach at the far x end: 8 tiles of sea, 4 of slope, 8 of sand.
+void beachPointsFollowTheBands() {
+    using namespace ts2::sim;
+    constexpr int kSea = 1, kSlope = 2, kSand = 4;
+    World world;
+    World::TileBounds bounds;
+    bounds.maxX = 29;
+    bounds.maxY = 59;
+    world.setTileBounds(bounds);
+    CHECK(!isBeachPoint(world, 56, 15.5, kSea));
+    world.setLotShape({std::uint8_t{3}});
+    CHECK(isBeachPoint(world, 56, 15.5, kSea) && !isBeachPoint(world, 56, 15.5, kSand));
+    CHECK(isBeachPoint(world, 50, 15.5, kSlope) && !isBeachPoint(world, 50, 15.5, kSea) && !isBeachPoint(world, 50, 15.5, kSand));
+    CHECK(isBeachPoint(world, 42, 15.5, kSand) && !isBeachPoint(world, 42, 15.5, kSea));
+    CHECK(!isBeachPoint(world, 30.5, 15.5, kSand) && !isBeachPoint(world, 56, 31, kSea));
+}
+
+// Object data 0x6E takes effect when the object is placed, not when set.
+void drawnHeightIsTakenWhenPlaced() {
+    using namespace ts2::sim;
+    World world;
+    SimObject& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType));
+    const SnapTarget here{360448, 360448, 1, std::nullopt};
+    sim.data[SimObject::kDrawnHeightField] = 300;
+    CHECK(sim.drawnHeight == 0);
+    snapTo(world, sim, here);
+    CHECK(sim.drawnHeight == 300);
+    sim.data[SimObject::kDrawnHeightField] = 0;
+    CHECK(sim.drawnHeight == 300);
+    snapTo(world, sim, here);
+    CHECK(sim.drawnHeight == 0);
 }
 
 // Is It Ok to Idle Here: another Sim standing within 0.6 tiles makes a spot not ok, one partway
@@ -1972,6 +2006,8 @@ std::vector<Test> routePlanningTests() {
         {"route search goes through doors", routeSearchGoesThroughDoors},
         {"bone slot goals follow the joints", boneSlotGoalsFollowTheJoints},
         {"ground clicks stay clear of walls", groundClicksStayClearOfWalls},
+        {"beach points follow the bands", beachPointsFollowTheBands},
+        {"drawn height is taken when placed", drawnHeightIsTakenWhenPlaced},
         {"idle spot ignores Sims on their way", idleSpotIgnoresSimsOnTheirWay},
         {"swept slot goals circle the owner", sweptSlotGoalsCircleTheOwner},
         {"swept slot goals offer seats", sweptSlotGoalsOfferSeats},

@@ -18,6 +18,19 @@ namespace ts2::scene {
 
 class Assets;
 
+struct HairJoint {
+    // Boom and constraint joints turn, and a constraint joint is kept out of the head. A bounce joint
+    // moves without turning.
+    enum class Kind { Boom = 0, Bounce = 1, Constraint = 2 };
+    std::string name;
+    Kind kind = Kind::Constraint;
+    std::array<float, 3> restPlace{};  // relative to the head
+    std::array<float, 4> restTurn{0, 0, 0, 1};
+    std::array<float, 3> low{}, high{};  // radians, or tiles for a bounce joint
+    int node = -1;
+    float arm = 0;  // how far along the joint the hair's weight sits, in tiles
+};
+
 // A skeleton ready to be posed: its nodes parents first, each with its rest place relative to its
 // parent. Joints are the named transform and shape nodes (lowercase names).
 struct Rig {
@@ -44,6 +57,8 @@ struct Rig {
     static constexpr int kStretchNone = 3, kStretchAll = 4;
     std::vector<Node> nodes;
     float stretch = 1;  // how much longer its bones are than the skeleton's own (see stretched)
+    std::vector<HairJoint> hair;
+    int hairHead = -1;
 
     // The first node with this (lowercase) name, -1 when there is none.
     int find(const std::string& name) const;
@@ -163,7 +178,7 @@ void poseRig(const Rig& rig, const RigAnimation* animation, float ms, std::vecto
 // The joint matrices a skinned mesh is drawn with (see Mesh::skin), for a rig posed by `animation`
 // (null: at rest). `nodes` maps each of the mesh's skin entries to a rig node (-1: the entry's joint
 // isn't in the rig and stays at rest). A joint the animation doesn't move keeps the mesh's own rest
-// place under its posed parent.
+// place under its posed parent, except the joints of Rig::hair, which are always placed as posed.
 void skinMatrices(const Mesh& mesh, const std::vector<int>& nodes, const Rig& rig, const RigAnimation* animation,
                   const std::vector<Transform>& world, std::vector<Transform>& out);
 // The same for a rig posed by several animations at once. With `ownRig` (a lot object's rig, made
@@ -184,6 +199,20 @@ void posedPositions(const Primitive& p, const std::vector<Transform>& joints, st
 struct HeldJoint {
     std::array<float, 3> translation{};
     std::array<float, 4> rotation{0, 0, 0, 1};
+};
+
+struct HairMotion {
+    struct Joint {
+        std::array<float, 3> swing{}, speed{};
+        std::array<float, 3> shown{};
+    };
+    bool started = false;
+    std::uint32_t start = 0;
+    double ms = 0;
+    double movedMs = 0;
+    Transform head;
+    std::array<float, 3> headSpeed{}, headSpin{};
+    std::vector<Joint> joints;
 };
 
 // Which morph of a mesh each morph channel of a clip weighs (see mixMorphWeights), found once per
@@ -225,6 +254,7 @@ struct ScenePose {
     std::unordered_map<std::uint32_t, std::vector<Transform>> objectNodes;
     // The rig each actor was last posed with, by object, so a pose kept from another rig is dropped.
     std::unordered_map<std::uint32_t, const Rig*> heldRig;
+    std::unordered_map<std::uint32_t, HairMotion> hair;
     // Each skinned instance's morph weights (by Mesh::morphs), by instance. Kept between calls, as a
     // morph no clip weighs keeps its weight.
     std::unordered_map<std::size_t, std::vector<float>> morphs;
