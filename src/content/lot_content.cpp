@@ -15,6 +15,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 
 namespace ts2::content {
@@ -96,13 +97,18 @@ std::vector<ReadResource> readDescriptions(const ResourceIndex& downloads, const
         }
     };
     constexpr unsigned kMostThreads = 8;
-    {
-        std::vector<std::jthread> threads;
-        const unsigned count = std::clamp(std::thread::hardware_concurrency(), 1u, kMostThreads);
+    std::vector<std::thread> threads;
+    const unsigned count = std::clamp(std::thread::hardware_concurrency(), 1u, kMostThreads);
+    threads.reserve(count);
+    try {
         for (unsigned i = 1; i < count && i < packages.size(); ++i) {
             threads.emplace_back(work);
         }
-        work();
+    } catch (const std::system_error&) {
+    }
+    work();
+    for (std::thread& thread : threads) {
+        thread.join();
     }
     if (unread) {
         diag::warnOnce("lot pack: custom content that can't be read is left out");
