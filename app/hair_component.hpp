@@ -2,6 +2,8 @@
 
 #include "formats/scenegraph.hpp"
 #include "formats/tga.hpp"
+#include "game_scroll_bar.hpp"
+#include "platform/platform.hpp"
 #include "scene/outfit_hair.hpp"
 #include "ui/screen.hpp"
 
@@ -34,7 +36,11 @@ public:
         std::function<bool(const ts2::scenegraph::Link&)> downloaded;
     };
 
-    void attach(ts2::ui::Screen& screen, int root);
+    // `bar` names the page bar's track and thumb pictures. Without them the bar stays hidden.
+    void attach(ts2::ui::Screen& screen, int root, std::optional<std::array<std::uint32_t, 2>> bar = std::nullopt);
+    // True when the page bar took the event.
+    bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
+    void tick(ts2::ui::Screen& screen);
     void clear();
     void setHairs(ts2::ui::Screen& screen, const std::string& tone, const ts2::scene::HairSlots& slots, Source source);
     // Nullopt when the button isn't the component's, else whether the hair colour or hairs changed.
@@ -61,6 +67,7 @@ private:
     std::vector<ts2::scenegraph::Link> customHairs_;
     std::size_t first_ = 0;
     std::size_t columns_ = 2, perPage_ = 8;
+    GameScrollBar bar_;
     std::uint32_t itemScript_ = 0;
     std::vector<int> items_;
     std::string workingTone_;  // the Sim's hair colour as picked

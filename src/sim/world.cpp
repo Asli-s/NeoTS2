@@ -85,6 +85,9 @@ SimObject& World::create(std::uint32_t group, objd::ObjectDefinition definition,
     linkBefore(ref.id, listNext_[0]);
     objectsChanged();
     footprintChanges_.insert(ref.id);
+    if (objectMade_) {
+        objectMade_(ref);
+    }
     return ref;
 }
 

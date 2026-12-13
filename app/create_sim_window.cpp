@@ -20,7 +20,7 @@ constexpr std::uint32_t kNameFrame = 0x6C6AE0BD, kNameBox = 1, kWholeName = 0x2C
 constexpr std::uint32_t kZoomIn = 0x2D486AC2, kZoomOut = 0x2D486ACD, kTurnLeft = 0x2CAFB772, kTurnRight = 0x4CAFB7AA;
 constexpr std::uint32_t kControls = 0x8C6B1CA2, kPages = 0xCCB7BD6A, kTabs = 0x4C6B1D69, kFirstTab = 0x8C6B0000, kTabCount = 6,
                         kAcceptSim = 0xEC6B2109, kCancelSim = 0xED012A1C, kUndo = 0x8D24D87A, kRedo = 0x8D24D88D;
-constexpr std::uint32_t kHousehold = 0x0C327D9F, kTurnArea = 0x4D097B6D;
+constexpr std::uint32_t kHousehold = 0x0C327D9F, kTurnArea = 0x4D097B6D, kWizardPane = 0xACB7BA47;
 // The first page. Its marker window's bottom left corner goes on the window's own page anchor.
 constexpr std::uint32_t kFirstPage = 0xCB980E81, kPersonalityPage = 0xCB980E83, kCosmeticsPage = 0xCB980E85, kClothesPage = 0xCB980E84, kHairPage = 0xCB980E82, kHeadBinPage = 0xCB980E88, kPageMarker = 0xAAAA, kPageAnchor = 0x2D050914;
 // The tabs that are done, counted from 0.
@@ -48,6 +48,14 @@ constexpr std::array<SkinButton, 4> kSkinButtons{{{0x2CB70000, "00000001-0000-00
                                                   {0x2CB70003, "00000004-0000-0000-0000-000000000000"}}};
 constexpr int kScriptHeight = 768;
 
+// Collections are not done yet, so adding to one and taking out of one stay greyed.
+void greyCollections(ts2::ui::Screen& screen, int page) {
+    constexpr std::uint32_t kAddToCollection = 0xECFD6F92, kRemoveFromCollection = 0xCDEBBAEC;
+    for (const std::uint32_t id : {kAddToCollection, kRemoveFromCollection}) {
+        screen.setEnabled(screen.find(page, id), false);
+    }
+}
+
 void showVersion(ts2::ui::Screen& screen, int parent, std::uint32_t id, int index) {
     int n = 0;
     for (const int c : screen.children(parent)) {
@@ -59,7 +67,7 @@ void showVersion(ts2::ui::Screen& screen, int parent, std::uint32_t id, int inde
 
 } // namespace
 
-void CreateSimWindow::open(ts2::ui::Screen& screen, int height, bool college, bool pets, bool pleasure,
+void CreateSimWindow::open(ts2::ui::Screen& screen, int width, int height, bool college, bool pets, bool pleasure,
                            const ts2::content::WantDefinitions* wants) {
     close(screen);
     root_ = screen.load(kScripts, kWindow, 0, height - kScriptHeight);
@@ -79,12 +87,6 @@ void CreateSimWindow::open(ts2::ui::Screen& screen, int height, bool college, bo
     // Create Family's second version is the one with Pets. A college has Create New Students instead.
     showVersion(screen, puck, kCreateFamily, college ? -1 : pets ? 1 : 0);
     showVersion(screen, puck, kCreateStudents, college ? 0 : -1);
-    for (const int c : screen.children(puck)) {
-        const std::uint32_t id = screen.id(c);
-        if (id == kAccept || id == kRelationships || id == kOptions) {
-            screen.setEnabled(c, false);  // not done yet
-        }
-    }
     // The script has an empty window of the same id before the one with the controls.
     for (const int c : screen.children(root_)) {
         if (screen.id(c) == kControls && !screen.children(c).empty()) {
@@ -92,18 +94,17 @@ void CreateSimWindow::open(ts2::ui::Screen& screen, int height, bool college, bo
         }
     }
     sides_.attach(screen, root_, controls_);
+    // The pane's two pictures don't blend, so the see-through slash between Cancel and Accept
+    // shows the scene.
+    for (const int c : screen.children(screen.find(controls_, kWizardPane))) {
+        screen.setCovers(c, true);
+    }
     page_ = loadPage(screen, kFirstPage);
     openFirstPage(screen);
+    loadSkinBin(screen);
     personalityPage_ = loadPage(screen, kPersonalityPage);
     personality_.attach(screen, personalityPage_, pleasure, wants);
-    cosmeticsPage_ = loadPage(screen, kCosmeticsPage);
-    cosmetics_.attach(screen, cosmeticsPage_);
-    clothesPage_ = loadPage(screen, kClothesPage);
-    clothes_.attach(screen, clothesPage_);
-    hairPage_ = loadPage(screen, kHairPage);
-    hair_.attach(screen, hairPage_);
-    headBinPage_ = loadPage(screen, kHeadBinPage);
-    headBin_.attach(screen, headBinPage_);
+    fit(screen, width, height);
     const int tabs = screen.find(controls_, kTabs);
     for (std::uint32_t i = 0; i < kTabCount; ++i) {
         screen.setEnabled(screen.find(tabs, kFirstTab + i), true);
@@ -115,12 +116,116 @@ void CreateSimWindow::open(ts2::ui::Screen& screen, int height, bool college, bo
     showHousehold(screen);
 }
 
-void CreateSimWindow::fit(ts2::ui::Screen& screen, int width, int height, bool pagesRight) {
+bool CreateSimWindow::fit(ts2::ui::Screen& screen, int width, int height) {
     if (root_ < 0) {
-        return;
+        return false;
     }
     screen.move(root_, 0, height - kScriptHeight);
-    sides_.move(screen, pagesRight ? std::max(0, width / 2 - sides_.gameLeft(screen)) : 0);
+    const int shift = std::max(0, sides_.gameLeft(screen) * (height - kScriptHeight) / kScriptHeight);
+    const bool rebuilt = width != fitSize_[0] || height != fitSize_[1];
+    if (rebuilt) {
+        fitSize_ = {width, height};
+        sides_.move(screen, 0);
+        widenPages(screen, width - shift);
+    }
+    sides_.move(screen, shift);
+    return rebuilt;
+}
+
+// The pages that list things are loaded again and widened, so their grids lay out afresh. `width`
+// is the screen's right edge before fit moves the pages.
+void CreateSimWindow::widenPages(ts2::ui::Screen& screen, int width) {
+    constexpr int kRightMargin = 16;
+    const auto room = [&](int window) { return std::max(0, width - kRightMargin - screen.position(window)[0] - screen.width(window)); };
+    std::array<bool, 5> shown{};
+    std::array<int*, 5> pages{&cosmeticsPage_, &clothesPage_, &hairPage_, &headBinPage_, &simBinPage_};
+    for (std::size_t i = 0; i < pages.size(); ++i) {
+        shown[i] = *pages[i] >= 0 && screen.visible(*pages[i]);
+    }
+    cosmetics_.detach();
+    clothes_.detach();
+    hair_.detach();
+    headBin_.detach();
+    simBin_.detach();
+    widening_.undo(screen);
+    for (int* page : pages) {
+        if (*page >= 0) {
+            screen.remove(*page);
+        }
+    }
+    if (const int holder = screen.find(controls_, kPages); holder >= 0) {
+        const int by = room(holder);
+        for (const int window : {root_, controls_}) {
+            widening_.grow(screen, window, by);
+        }
+        widening_.widenPage(screen, holder, by, {page_, personalityPage_});
+    }
+    cosmeticsPage_ = loadPage(screen, kCosmeticsPage);
+    clothesPage_ = loadPage(screen, kClothesPage);
+    hairPage_ = loadPage(screen, kHairPage);
+    headBinPage_ = loadPage(screen, kHeadBinPage);
+    loadSimBin(screen);
+    for (const int* page : pages) {
+        if (*page >= 0) {
+            widening_.widenPage(screen, *page, room(*page));
+        }
+    }
+    cosmetics_.attach(screen, cosmeticsPage_);
+    clothes_.attach(screen, clothesPage_);
+    hair_.attach(screen, hairPage_);
+    headBin_.attach(screen, headBinPage_);
+    simBin_.attach(screen, simBinPage_, {4, 8, 0xCB980E54, 0xCA2B0260});
+    for (std::size_t i = 0; i < pages.size(); ++i) {
+        screen.setVisible(*pages[i], shown[i]);
+    }
+    if (shown[0]) { cosmetics_.open(screen); }
+    if (shown[1]) { clothes_.open(screen); }
+    if (shown[2]) { hair_.open(screen); }
+    if (shown[3]) { headBin_.open(screen); }
+    if (shown[4]) { simBin_.open(screen); }
+}
+
+// The Sim bin sits on the window itself, its top left on the Sim bin anchor.
+void CreateSimWindow::loadSimBin(ts2::ui::Screen& screen) {
+    constexpr std::uint32_t kSimBinPage = 0xCB980E86, kSimBinAnchor = 0x2D016E9F;
+    const int anchor = screen.find(root_, kSimBinAnchor);
+    simBinPage_ = anchor >= 0 ? screen.load(kScripts, kSimBinPage, 0, 0, root_) : -1;
+    if (simBinPage_ < 0) {
+        return;
+    }
+    if (const int marker = screen.find(simBinPage_, kPageMarker); marker >= 0) {
+        const auto from = screen.position(marker), to = screen.position(anchor);
+        screen.move(simBinPage_, to[0] - from[0], to[1] - from[1]);
+    }
+    greyCollections(screen, simBinPage_);
+    screen.setVisible(simBinPage_, false);
+}
+
+void CreateSimWindow::loadSkinBin(ts2::ui::Screen& screen) {
+    constexpr std::uint32_t kSkinBinPage = 0xCB980E92, kSkinBinAnchor = 0xEEE16E9F;
+    const int anchor = screen.find(root_, kSkinBinAnchor);
+    skinBinPage_ = anchor >= 0 ? screen.load(kScripts, kSkinBinPage, 0, 0, root_) : -1;
+    if (skinBinPage_ < 0) {
+        return;
+    }
+    if (const int marker = screen.find(skinBinPage_, kPageMarker); marker >= 0) {
+        const auto from = screen.position(marker), to = screen.position(anchor);
+        screen.move(skinBinPage_, to[0] - from[0], to[1] - from[1]);
+    }
+    screen.setVisible(skinBinPage_, false);
+    skinBin_.attach(screen, skinBinPage_, {5, 10, 0xCB980E93, 0xCB002255, true});
+}
+
+void CreateSimWindow::closeSkinBin(ts2::ui::Screen& screen) {
+    screen.setVisible(skinBinPage_, false);
+}
+
+void CreateSimWindow::setCustomSkins(ts2::ui::Screen& screen, bool any) {
+    screen.setEnabled(screen.find(page_, kCustomSkins), any);
+}
+
+void CreateSimWindow::closeSimBin(ts2::ui::Screen& screen) {
+    screen.setVisible(simBinPage_, false);
 }
 
 // -1 when the page or its marker is missing.
@@ -131,6 +236,7 @@ int CreateSimWindow::loadPage(ts2::ui::Screen& screen, std::uint32_t script) {
         const auto from = screen.position(marker), to = screen.position(anchor);
         screen.move(page, to[0] - from[0], to[1] + screen.height(anchor) - from[1] - screen.height(marker));
     }
+    greyCollections(screen, page);
     return page;
 }
 
@@ -139,9 +245,7 @@ void CreateSimWindow::openFirstPage(ts2::ui::Screen& screen) {
     screen.setVisible(screen.find(page_, kGenders), !college_);
     screen.setVisible(screen.find(page_, kCollegeGenders), college_);
     screen.setVisible(screen.find(page_, kLastName), college_);
-    for (const std::uint32_t id : {kSimBin, kThin, kFat, kCustomSkins}) {
-        screen.setEnabled(screen.find(page_, id), false);  // not done yet
-    }
+    screen.setEnabled(screen.find(page_, kCustomSkins), false);
     screen.setVisible(screen.find(page_, kCustomSkinsGlow), false);
 }
 
@@ -176,6 +280,9 @@ void CreateSimWindow::openTab(ts2::ui::Screen& screen, std::uint32_t tab) {
     if (tab == kHeadBinTab && !screen.visible(headBinPage_)) {
         screen.setVisible(headBinPage_, true);
         headBin_.open(screen);
+    }
+    if (tab != kClothesTab && screen.visible(clothesPage_)) {
+        clothesLeft_ = true;
     }
     if (tab == kClothesTab && !screen.visible(clothesPage_)) {
         screen.setVisible(clothesPage_, true);
@@ -304,9 +411,14 @@ void CreateSimWindow::tick(ts2::ui::Screen& screen) {
         box->tick(screen, ts2::platform::ticksNs() / 1'000'000);
     }
     personality_.tick();
+    clothes_.tick(screen);
+    cosmetics_.tick(screen);
+    hair_.tick(screen);
 }
 
 void CreateSimWindow::showHousehold(ts2::ui::Screen& screen) {
+    closeSimBin(screen);
+    closeSkinBin(screen);
     showBiography(screen, false);
     openTab(screen, kFirstPageTab);
     bar_.setVisible(screen, true);
@@ -338,6 +450,11 @@ void CreateSimWindow::showSim(ts2::ui::Screen& screen, const Sim& sim) {
     for (const auto& button : kGenderButtons) {
         screen.setChecked(screen.find(page_, button.id), button.flag == sim.gender);
     }
+    for (const auto [id, fat] : {std::pair{kThin, false}, std::pair{kFat, true}}) {
+        const int button = screen.find(page_, id);
+        screen.setChecked(button, fat == sim.fat);
+        screen.setEnabled(button, sim.age != kToddler);
+    }
     bool custom = true;
     for (const auto& button : kSkinButtons) {
         const bool worn = ts2::scene::catalogGuid(sim.skin) == ts2::scene::catalogGuid(button.tone);
@@ -347,19 +464,60 @@ void CreateSimWindow::showSim(ts2::ui::Screen& screen, const Sim& sim) {
     screen.setChecked(screen.find(page_, kCustomSkins), custom);
 }
 
-// Create Family is on in the household view, also with no Sims, and its checks say what is missing.
+void CreateSimWindow::showMembers(ts2::ui::Screen& screen, const std::vector<CreateSimBar::Member>& members) {
+    bar_.showMembers(screen, members);
+    members_ = members.size();
+    enableRelationships(screen);
+}
+
+void CreateSimWindow::enableRelationships(ts2::ui::Screen& screen) {
+    for (const int c : screen.children(puck_)) {
+        if (screen.id(c) == kRelationships) {
+            screen.setEnabled(c, householdShown_ && members_ > 1);
+        }
+    }
+}
+
+void CreateSimWindow::showRelationships(ts2::ui::Screen& screen, bool open) {
+    for (const int c : screen.children(puck_)) {
+        const std::uint32_t id = screen.id(c);
+        if (id == kRelationships) {
+            screen.setChecked(c, open);
+        } else if (id == kCreateFamily || id == kCreateStudents) {
+            screen.setChecked(c, !open);
+        }
+    }
+}
+
+void CreateSimWindow::setOptionsShown(ts2::ui::Screen& screen, bool shown) {
+    optionsShown_ = shown;
+    for (const int c : screen.children(puck_)) {
+        if (const std::uint32_t id = screen.id(c); id == kCreateFamily || id == kCreateStudents) {
+            screen.setChecked(c, !shown);
+        } else if (id == kOptions) {
+            screen.setChecked(c, shown);
+        }
+    }
+    screen.setVisible(screen.find(root_, kHousehold), !shown);
+    bar_.setVisible(screen, !shown);
+}
+
+// The accept button, Create Family and Options are on in the household view, also with no Sims.
 void CreateSimWindow::enableTools(ts2::ui::Screen& screen, bool enabled) {
+    householdShown_ = !enabled;
+    enableRelationships(screen);
     for (const std::uint32_t id : {kZoomIn, kZoomOut, kTurnLeft, kTurnRight}) {
         screen.setEnabled(screen.find(puck_, id), enabled);
     }
     for (const int c : screen.children(puck_)) {
-        if (const std::uint32_t id = screen.id(c); id == kCreateFamily || id == kCreateStudents) {
+        if (const std::uint32_t id = screen.id(c); id == kAccept || id == kCreateFamily || id == kCreateStudents || id == kOptions) {
             screen.setEnabled(c, !enabled);
         }
     }
 }
 
 void CreateSimWindow::close(ts2::ui::Screen& screen) {
+    optionsShown_ = false;
     leaveNames(screen);
     firstName_ = lastName_ = familyName_ = biography_ = {};
     personality_.close();
@@ -367,10 +525,14 @@ void CreateSimWindow::close(ts2::ui::Screen& screen) {
     clothes_.detach();
     hair_.detach();
     headBin_.detach();
+    simBin_.detach();
+    skinBin_.detach();
     faceEvents_.clear();
+    widening_ = {};
+    fitSize_ = {};
     sides_ = {};
     bar_ = {};
-    puck_ = controls_ = page_ = personalityPage_ = cosmeticsPage_ = clothesPage_ = hairPage_ = headBinPage_ = -1;
+    puck_ = controls_ = page_ = personalityPage_ = cosmeticsPage_ = clothesPage_ = hairPage_ = headBinPage_ = simBinPage_ = skinBinPage_ = -1;
     if (const int root = std::exchange(root_, -1); root >= 0) {
         screen.remove(root);
     }
@@ -389,8 +551,19 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
         if (id == kCancel) {
             return {Action::CancelHousehold, 0, {}};
         }
-        if (id == kCreateFamily || id == kCreateStudents) {
-            return {Action::CreateFamily, 0, {}};
+        // Create Family and Create New Students close the options menu. What else a click on them
+        // does isn't known yet.
+        if ((id == kCreateFamily || id == kCreateStudents) && optionsShown_) {
+            return {Action::Options, 0, {}};
+        }
+        if (id == kAccept) {
+            return {Action::AcceptHousehold, 0, {}};
+        }
+        if (id == kRelationships) {
+            return {Action::Relationships, 0, {}};
+        }
+        if (id == kOptions) {
+            return {Action::Options, 0, {}};
         }
     }
     const auto bar = bar_.clicked(screen, window);
@@ -408,6 +581,45 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
     case kRedo: return {Action::Redo, 0, {}};
     case kRandom: return {Action::Random, 0, {}};
     default: break;
+    }
+    constexpr std::uint32_t kSkinBinAccept = 0x4C6CA66D, kSkinBinCancel = 0x2C6CA64E;
+    if (id == kCustomSkins && screen.find(page_, kCustomSkins) == window) {
+        // The flag is set when the panel opens, not on a second click while it shows.
+        const bool opening = !screen.visible(skinBinPage_);
+        if (opening) {
+            screen.setVisible(skinBinPage_, true);
+            skinBin_.open(screen);
+        }
+        return {Action::SkinBin, opening ? 1u : 0u, {}};
+    }
+    if (skinBinPage_ >= 0 && screen.visible(skinBinPage_)) {
+        if ((id == kSkinBinAccept || id == kSkinBinCancel) && screen.find(skinBinPage_, id) == window) {
+            closeSkinBin(screen);
+            return {Action::SkinBinDone, id == kSkinBinAccept ? 1u : 0u, {}};
+        }
+        if (const auto skin = skinBin_.clicked(screen, window)) {
+            return {Action::SkinBinPick, static_cast<std::uint32_t>(*skin), {}};
+        }
+    }
+    // A second click while the Sim bin is open only lists it again.
+    constexpr std::uint32_t kSimBinAccept = 0x4C6CA66D, kSimBinCancel = 0x2C6CA64E;
+    if (id == kSimBin && screen.find(page_, kSimBin) == window) {
+        if (!screen.visible(simBinPage_)) {
+            screen.setEnabled(screen.find(simBinPage_, kSimBinAccept), false);
+            screen.setVisible(simBinPage_, true);
+            simBin_.open(screen);
+        }
+        return {Action::SimBin, 0, {}};
+    }
+    if (simBinPage_ >= 0 && screen.visible(simBinPage_)) {
+        if ((id == kSimBinAccept || id == kSimBinCancel) && screen.find(simBinPage_, id) == window) {
+            closeSimBin(screen);
+            return {Action::SimBinDone, id == kSimBinAccept ? 1u : 0u, {}};
+        }
+        if (const auto sim = simBin_.clicked(screen, window)) {
+            screen.setEnabled(screen.find(simBinPage_, kSimBinAccept), true);
+            return {Action::SimBinPick, static_cast<std::uint32_t>(*sim), {}};
+        }
     }
     if (id >= kFirstTab && id < kFirstTab + kTabCount) {
         openTab(screen, id - kFirstTab);
@@ -436,6 +648,9 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
         if (button.id == id) {
             return {Action::Age, button.flag, {}};
         }
+    }
+    if (id == kThin || id == kFat) {
+        return {Action::Fitness, id == kFat ? 1u : 0u, {}};
     }
     for (const auto& button : kGenderButtons) {
         if (button.id == id) {

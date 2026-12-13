@@ -34,6 +34,9 @@ struct Lighting {
     struct UnlitRoom {
         std::array<float, 3> color{0, 0, 0};
         float threshold = 0;
+        // Not in the original game: the colour for the things and Sims in a room a lamp is lit in,
+        // where it differs (realistic nights keep the game's own there).
+        std::optional<std::array<float, 3>> lampLit;
     };
     struct State {
         std::map<std::string, Light> lights;     // by name ("sun", "sky", ...)

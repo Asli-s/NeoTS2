@@ -380,6 +380,28 @@ void aMaterialSetToHiddenIsNotDrawn() {
     CHECK(a.size() == 1);
 }
 
+void instancesSentOutOfOrderAreDrawn() {
+    scene::Scene s;
+    s.materials = {scene::Material{}};
+    s.meshes = {quad(0)};
+    s.instances = {at(0, 0, 0, 0)};
+    StateOnly r;
+    r.load(s);
+    s.instances.push_back(at(0, 0, 0, 0));
+    s.instances.push_back(at(0, 0, 0, 0));
+    r.setInstance(s, 2);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> a, b, c;
+    FramePlan::collectDraws(r, r, f, a, b, c);
+    CHECK(a.size() == 3);
+    s.instances[1].mesh = -1;
+    r.setInstance(s, 1);
+    a.clear();
+    FramePlan::collectDraws(r, r, f, a, b, c);
+    CHECK(a.size() == 2);
+}
+
 void textureReferencesFollowWhatIsUploaded() {
     scene::Scene s;
     scene::Material m;
@@ -773,6 +795,7 @@ std::vector<Test> renderPlanTests() {
         {"A frame view takes its fov and near plane as the game does", aFrameViewTakesItsFovAndNearPlane},
         {"Draws are sorted as the game sorts them", drawsAreSortedAsTheGameSortsThem},
         {"A hidden material is not drawn", aMaterialSetToHiddenIsNotDrawn},
+        {"Instances sent out of order are drawn", instancesSentOutOfOrderAreDrawn},
         {"Texture references follow what is uploaded", textureReferencesFollowWhatIsUploaded},
         {"The texture light scales only the materials that take it", textureLightScalesOnlyTheMaterialsThatTakeIt},
         {"A shape colour only changes the materials that take it", shapeColourOnlyChangesTheMaterialsThatTakeIt},

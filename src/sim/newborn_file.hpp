@@ -62,7 +62,7 @@ struct MadeLookParts {
     std::string faceFamily, browFamily;
     // A head bin template's face shape, written in place of the one the face template makes.
     std::shared_ptr<const faceshape::FaceShape> faceShape;
-    // The GUIDs of its facial hair overlays' families, in the order it wears them.
+    // Its facial hair and makeup families' GUIDs.
     std::vector<std::string> facialHairFamilies;
     // Its mesh overlays (a mesh beard, glasses), after the facial hair: each catalog part, its
     // family's GUID and its outfit categories.
@@ -72,6 +72,8 @@ struct MadeLookParts {
         std::uint32_t category = 0;
     };
     std::vector<MeshOverlay> meshOverlays;
+    // Every overlay after the eyebrows and eyes in the order it wears them, mesh ones mixed in.
+    std::vector<std::string> overlayOrder;
     std::uint32_t group = 0x6F000000;
     std::uint32_t materialCounter = 0;
     std::set<std::uint64_t> takenMaterials;

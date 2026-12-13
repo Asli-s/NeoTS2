@@ -52,9 +52,11 @@ struct CatalogBins {
     std::vector<CatalogCollection> collections;
     std::vector<std::vector<CatalogBinEntry>> packages;
     std::vector<SimTemplate> templates;
-    // The name lists (string tables) by name, with their US English texts. A name in several
-    // packages keeps the first read.
+    // The bins' name lists (string tables) by their first US English text, such as "modifiers_1brow",
+    // with the rest of their US English texts. A name in several packages keeps the first read.
     std::map<std::string, std::vector<std::string>, std::less<>> nameLists;
+    // Each name list's group, which is the group of the collection it names.
+    std::map<std::string, std::uint32_t, std::less<>> nameListGroups;
 };
 
 // "gamesim". NPC templates are "gamenpcsim".

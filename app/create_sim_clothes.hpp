@@ -36,9 +36,12 @@ public:
     void attach(ts2::ui::Screen& screen, int page);
     void detach();
     void setSim(ts2::ui::Screen& screen, Source source, bool listsChanged);
-    // Opens on tops, or full outfits when the category has no tops. The category is kept.
+    // Opens on everyday tops, or full outfits when everyday has no tops.
     void open(ts2::ui::Screen& screen);
     Click clicked(ts2::ui::Screen& screen, int window);
+    // True when the page bar took the event.
+    bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
+    void tick(ts2::ui::Screen& screen);
     std::uint32_t category() const { return category_; }
 
 private:

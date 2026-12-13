@@ -20,7 +20,7 @@ constexpr std::uint32_t kFacialHairKind = 0, kEyebrowsKind = 1, kCostumeKind = 4
 void CreateSimCosmetics::attach(ts2::ui::Screen& screen, int page) {
     page_ = page;
     if (page_ >= 0) {
-        rows_.attach(screen, page_, kRows);
+        rows_.attach(screen, page_, kRows, OverlayRows::kCreateSimBar);
     }
 }
 

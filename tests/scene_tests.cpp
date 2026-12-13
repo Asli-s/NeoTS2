@@ -4079,6 +4079,40 @@ void compositeMaskedLayersBlendAsTheGame() {
 
 // For soft skin light, the alpha keeps how much of the skin under clothes still shows: each layer
 // over it takes off as much as it covers of the colour.
+void smoothingFollowsMovedVertices() {
+    ts2::scene::Primitive p;
+    // An octahedron, closed so every vertex is smoothed.
+    p.positions = {1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1};
+    p.normals = p.positions;
+    p.indices = {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5};
+    const auto follow = ts2::scene::smoothFollow(p);
+    CHECK(follow != nullptr);
+    if (!follow) {
+        return;
+    }
+    auto moved = p;
+    std::vector<float> moves(p.positions.size(), 0.0f);
+    moves[4 * 3 + 2] = 0.3f;
+    moves[0] = -0.1f;
+    for (std::size_t i = 0; i < moves.size(); ++i) {
+        moved.positions[i] += moves[i];
+    }
+    moved.normals[4 * 3] = 0.3f;
+    const auto movedNormals = moved.normals;
+    auto smoothed = p;
+    ts2::scene::smoothSubdivide(smoothed);
+    ts2::scene::smoothSubdivide(moved);
+    CHECK(ts2::scene::smoothedVertices(*follow) * 3 == smoothed.positions.size());
+    auto positions = smoothed.positions;
+    auto normals = smoothed.normals;
+    CHECK(ts2::scene::followSmoothing(*follow, moves, movedNormals, positions, normals));
+    bool same = positions.size() == moved.positions.size();
+    for (std::size_t i = 0; same && i < positions.size(); ++i) {
+        same = std::fabs(positions[i] - moved.positions[i]) < 1e-5f;
+    }
+    CHECK(same);
+}
+
 // Smoothing splits each triangle in four, keeps a flat surface flat and its border where it was,
 // and gives new vertices the middle of their edge's texture coordinates and merged joint weights.
 void smoothingKeepsFlatSurfacesAndBorders() {
@@ -4587,14 +4621,25 @@ void faceSlidersFollowTheGame() {
     const auto shown = partSliders(bins, catalog, "modifiers_1brow", 0x08, 2);
     CHECK(shown.size() == 2 && shown[0]->family == "f2" && shown[1] == &catalog.faceSliders[2]);
     CHECK(partSliders(bins, catalog, "modifiers_0face", 0x08, 2).empty());
-    CatalogPart preset;
-    preset.name = "amarchebrow";
-    preset.family = "p1";
-    preset.age = 0x08;
-    preset.gender = 2;
-    catalog.faceTemplates = {preset};
-    bins.nameLists["archetypes_1brows"] = {"afarchebrow", "amarchebrow"};
-    CHECK(partPresets(bins, catalog, "archetypes_1brows", 0x08, 2).size() == 1 && partPresets(bins, catalog, "archetypes_1brows", 0x08, 1).empty());
+    const auto preset = [](std::uint32_t instance, const char* family, std::uint32_t gender) {
+        CatalogPart p;
+        p.key = {0x8C93E35C, 0x10, instance, 0};
+        p.family = family;
+        p.age = 0x08;
+        p.gender = gender;
+        return p;
+    };
+    catalog.faceTemplates = {preset(1, "p1", 2), preset(2, "p2", 2), preset(3, "p2", 2), preset(4, "p3", 1)};
+    bins.nameListGroups["archetypes_1brows"] = 0x7F;
+    bins.collections = {{{0x6C4F359D, 0x7F, 0x55, 0}, collectionKind("archetype"), 0, 32}};
+    const ts2::scenegraph::Link bin{0x6C4F359D, 0x7F, 0x55, 0};
+    bins.packages = {{{{0x8C93E35C, 0x10, 1, 0}, bin, 2, std::nullopt},
+                      {{0x8C93E35C, 0x10, 3, 0}, bin, 0, std::nullopt},
+                      {{0x8C93E35C, 0x10, 2, 0}, bin, 1, std::nullopt},
+                      {{0x8C93E35C, 0x10, 4, 0}, bin, 3, std::nullopt}}};
+    const auto presets = partPresets(bins, catalog, "archetypes_1brows", 0x08, 2);
+    CHECK(presets.size() == 2 && presets[0] == &catalog.faceTemplates[2] && presets[1]->family == "p1");
+    CHECK(partPresets(bins, catalog, "archetypes_2eyes", 0x08, 2).empty());
 }
 
 void createSimCameraZooms() {
@@ -5336,6 +5381,7 @@ std::vector<Test> sceneTests() {
         {"composite alpha keeps how much skin shows", compositeAlphaKeepsHowMuchSkinShows},
         {"the alien skin is the fifth skin colour", theAlienSkinIsTheFifthSkinColour},
         {"smoothing keeps flat surfaces and borders", smoothingKeepsFlatSurfacesAndBorders},
+        {"smoothing follows moved vertices", smoothingFollowsMovedVertices},
         {"smoothing keeps hard edges sharp", smoothingKeepsHardEdgesSharp},
         {"lit ground holds the light sent up", litGroundHoldsTheLightSentUp},
         {"composite blocks follow the game", compositeBlocksFollowTheGame},

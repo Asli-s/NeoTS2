@@ -26,7 +26,7 @@ struct VertexUniforms {
     float lightDirections[kObjectLights][4];  // w: a point light's range squared (0: directional)
     float lightColors[kObjectLights][4];
     float lightPositions[kObjectLights][4];   // a point light's position and falloff
-    float lightCones[kObjectLights][4];       // a spot light's edge cosine, 1 / (inner - edge) cosines, 1
+    float lightCones[kObjectLights][4];       // a spot light's edge cosine, 1 / (inner - edge) cosines, 1, the share of a soft reach it fades over
     float thumbnail[4];  // the material's diffuse and the thumbnail scale (see scene::ObjectLighting)
     float pixelLights[4];         // how many lights are lit per pixel through the normal map, and which (whole numbers)
     float eye[4];                 // the camera's position

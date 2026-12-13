@@ -19,6 +19,7 @@
 #include <bit>
 #include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -65,6 +66,22 @@ bool canSaveLot(const dbpf::PackageImage& package) {
 }
 
 namespace {
+
+std::vector<std::filesystem::path> otherLotsOf(const std::filesystem::path& lot) {
+    std::vector<std::filesystem::path> lots;
+    if (lot.empty()) {
+        return lots;
+    }
+    std::error_code error;
+    for (std::filesystem::directory_iterator it(lot.parent_path(), error), end; !error && it != end; it.increment(error)) {
+        const std::filesystem::path& path = it->path();
+        if (path.extension() == ".package" && path.filename() != lot.filename()) {
+            lots.push_back(path);
+        }
+    }
+    std::sort(lots.begin(), lots.end());
+    return lots;
+}
 
 // A Sim made this run whose character file this save doesn't write would be left out of the
 // neighborhood, so the game would load a Sim on the lot with nothing behind it. Throws when the lot
@@ -579,6 +596,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
     owners.madeAsLoaded = simulation.madeAsLoaded();
     owners.tunings = AutonomyTunings::from(simulation.code().tunings());
     owners.writtenNewSims = writtenNewSims;
+    owners.otherLots = otherLotsOf(simulation.lotFile());
     owners.drawnPlace = std::move(drawnPlace);
     owners.modelJoints = std::move(modelJoints);
     // The model name as the game keeps it: the one a script gave, else the row of the type's model

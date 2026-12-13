@@ -252,8 +252,9 @@ struct ScenePose {
     // Each lot object's actor's rig nodes in its model's space as last posed, by object. Effects
     // on its bones follow them: a plumbob's glow rises with it.
     std::unordered_map<std::uint32_t, std::vector<Transform>> objectNodes;
-    // The rig each actor was last posed with, by object, so a pose kept from another rig is dropped.
-    std::unordered_map<std::uint32_t, const Rig*> heldRig;
+    // The rig each actor was last posed with and its skeleton's shape, by object. A pose kept from
+    // another skeleton is dropped, but a copy of the same skeleton (a Sim dressed again) keeps it.
+    std::unordered_map<std::uint32_t, std::pair<const Rig*, std::size_t>> heldRig;
     std::unordered_map<std::uint32_t, HairMotion> hair;
     // Each skinned instance's morph weights (by Mesh::morphs), by instance. Kept between calls, as a
     // morph no clip weighs keeps its weight.

@@ -350,6 +350,28 @@ struct FamilyPictureWorker {
     }
 };
 
+std::optional<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> withoutFamilyPictures(const std::filesystem::path& folder,
+                                                                                                const std::vector<std::uint32_t>& families) {
+    const auto path = familyPicturesPackage(folder);
+    const std::vector<std::uint8_t> file = readFile(path);
+    if (file.empty()) {
+        return std::nullopt;
+    }
+    try {
+        ts2::dbpf::PackageImage package = ts2::dbpf::readImage(file);
+        const auto named = [&](const ts2::dbpf::ResourceKey& key) {
+            return key.type == kFamilyPictureType && std::find(families.begin(), families.end(), key.instance) != families.end();
+        };
+        if (std::none_of(package.resources.begin(), package.resources.end(), [&](const auto& r) { return named(r.key); })) {
+            return std::nullopt;
+        }
+        ts2::dbpf::removeResources(package, named);
+        return std::pair{path, ts2::dbpf::writeImage(package)};
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 std::shared_ptr<FamilyPictureWorker> startFamilyPictureWorker(const std::filesystem::path& install, const std::filesystem::path& folder,
                                                               std::vector<std::uint32_t> families) {
     if (families.empty()) {
@@ -562,6 +584,19 @@ std::optional<ts2::tga::Pixels> Game::drawHoodFamilyPicture(std::uint32_t family
 void Game::keepUnsavedHoodPictures() {
     if (hoodPictures_ && !hoodPictures_->drawn.empty()) {
         unsavedHoodPictures_[hoodPictures_->folder].merge(hoodPictures_->drawn);
+    }
+}
+
+void Game::forgetUnsavedFamilyPictures(const std::vector<std::uint32_t>& families) {
+    const auto kept = unsavedHoodPictures_.find(openFolder_);
+    const bool drawnHere = hoodPictures_ && hoodPictures_->folder == openFolder_;
+    for (const std::uint32_t family : families) {
+        if (kept != unsavedHoodPictures_.end()) {
+            kept->second.erase(family);
+        }
+        if (drawnHere) {
+            hoodPictures_->drawn.erase(family);
+        }
     }
 }
 

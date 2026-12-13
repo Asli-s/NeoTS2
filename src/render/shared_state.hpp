@@ -94,6 +94,11 @@ public:
             instances_[instance].refusedLook = on;
         }
     }
+    void setObjectShadow(std::size_t instance, scene::objectshadow::Kind shadow) override {
+        if (instance < instances_.size()) {
+            instances_[instance].shadow = shadow;
+        }
+    }
 
 protected:
     // Takes the light sets the scene has gained (they only ever grow).

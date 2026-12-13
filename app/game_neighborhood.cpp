@@ -20,6 +20,7 @@
 #include "formats/dbpf_writer.hpp"
 #include "platform/platform.hpp"
 #include "scene/builder.hpp"
+#include "sim/household_combine.hpp"
 #include "sim/lot_bulldoze.hpp"
 
 #include <algorithm>
@@ -448,8 +449,7 @@ void Game::answerBulldoze(bool yes) {
     bulldozeFrames_ = 2;
 }
 
-// A household must afford the lot's value. Merging, apartments, dorms and other lot kinds are not
-// done yet, so those lots take no click.
+// Apartments, dorms and other lot kinds are not done yet, so those lots take no click.
 void Game::moveInClicked(std::uint32_t lot) {
     constexpr std::uint32_t kMoveInAskText = 0x00820006, kMoveInCostText = 0x00820007;  // string ids, leakcheck: ok
     constexpr std::uint32_t kUiText = 0x7FA7DC7C, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
@@ -457,11 +457,18 @@ void Game::moveInClicked(std::uint32_t lot) {
     constexpr std::uint8_t kResidential = 0;
     const app::NeighborhoodUi::BinItem* family = hoodUi_.movingFamily();
     const auto* card = hoodUi_.card(lot);
-    if (family == nullptr || card == nullptr || card->lotType != kResidential || card->family != 0 || card->apartmentLot || !card->value ||
-        *card->value > family->funds) {
+    if (family == nullptr || card == nullptr || card->lotType != kResidential || card->apartmentLot) {
+        return;
+    }
+    if (card->family != 0) {
+        combineClicked(lot, *family, *card);
+        return;
+    }
+    if (!card->value || *card->value > family->funds) {
         return;
     }
     endCameraDrag();
+    combineWith_ = 0;
     moveInLot_ = lot;
     moveIn_ = app::MoveIn{family->household, static_cast<std::int32_t>(*card->value)};
     const std::string text = withValue(data_.text(kNeighborhoodText, kMoveInAskText), family->familyName) + "\n" +
@@ -471,15 +478,102 @@ void Game::moveInClicked(std::uint32_t lot) {
                     picture ? &*picture : nullptr);
 }
 
+void Game::combineClicked(std::uint32_t lot, const app::NeighborhoodUi::BinItem& family, const app::NeighborhoodUi::LotCard& card) {
+    constexpr std::uint32_t kCombineAskText = 0x00C90013, kTooManyText = 0x00C90014, kTooManyWithBabiesText = 0x00C9001D;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kNoHumansText = 0x00C90023, kAwayText = 0x00D20017;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kUiText = 0x7FA7DC7C, kYesText = 0x008E0003, kNoText = 0x008E0004, kOkText = 0x008E0001;  // string ids, leakcheck: ok
+    constexpr std::uint32_t kForSaleIcon = 0xA9601494, kAwayIcon = 0xA9601497;
+    constexpr std::uint32_t kOkButton = 2;
+    endCameraDrag();
+    using Refusal = ts2::sim::CombineRefusal;
+    const Refusal refusal = ts2::sim::combineRefusal(card.count, family.count, card.away, hoodUi_.householdLimits());
+    if (refusal != Refusal::None) {
+        std::string text;
+        if (refusal == Refusal::Away) {
+            text = withValue(withValue(data_.text(kNeighborhoodText, kAwayText), card.name), family.familyName);
+        } else if (refusal == Refusal::TooMany) {
+            text = withValue(data_.text(kNeighborhoodText, kTooManyText), family.familyName);
+        } else if (refusal == Refusal::TooManyWithBabies) {
+            text = data_.text(kNeighborhoodText, kTooManyWithBabiesText);
+        } else {
+            text = data_.text(kNeighborhoodText, kNoHumansText);
+        }
+        const auto picture = refusal == Refusal::Away ? data_.image(kImages, kAwayIcon) : std::nullopt;
+        hoodMessage_.open(screen_, uiWidth_, uiHeight_, {}, text, {{kOkButton, data_.text(kUiText, kOkText)}}, picture ? &*picture : nullptr);
+        return;
+    }
+    moveInLot_ = lot;
+    combineWith_ = card.family;
+    moveIn_ = app::MoveIn{family.household, 0};
+    const std::string text = withValue(withValue(data_.text(kNeighborhoodText, kCombineAskText), family.familyName), card.name);
+    const auto picture = data_.image(kImages, kForSaleIcon);
+    moveInAsk_.open(screen_, uiWidth_, uiHeight_, {}, text, {{kYesButton, data_.text(kUiText, kYesText)}, {kNoButton, data_.text(kUiText, kNoText)}},
+                    picture ? &*picture : nullptr);
+}
+
 void Game::answerMoveIn(bool yes) {
     moveInAsk_.close(screen_);
     const std::uint32_t lot = std::exchange(moveInLot_, 0);
+    const std::uint32_t with = std::exchange(combineWith_, 0);
     if (!yes || lot == 0) {
         return;
     }
     hoodUi_.hideCard();
     hoodUi_.dropMovingFamily();
+    if (with != 0) {
+        combineMoving_ = moveIn_.family;
+        combineLot_ = with;
+        combiningPopup_.open(screen_, uiWidth_, uiHeight_);
+        combineFrames_ = 2;
+        return;
+    }
     enterLot(lot, moveIn_);
+}
+
+void Game::runShownCombine() {
+    if (combineFrames_ == 0 || --combineFrames_ > 0) {
+        return;
+    }
+    const std::uint32_t moving = std::exchange(combineMoving_, 0), lot = std::exchange(combineLot_, 0);
+    std::string problem;
+    try {
+        if (options_.lock == nullptr) {
+            throw std::runtime_error("the save folder is not held by this game");
+        }
+        saveDecorations();
+        // The households live in the main neighborhood's package, also when a college or downtown is open.
+        const auto hoodFile = ts2::content::neighborhoodPackage(openFolder_);
+        // Read in a scope of its own, so the file is closed before the writer replaces it.
+        const std::vector<std::uint8_t> hoodBytes = [&] {
+            std::ifstream in(hoodFile, std::ios::binary);
+            return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }();
+        if (hoodBytes.empty()) {
+            throw std::runtime_error("the neighborhood's package could not be read");
+        }
+        ts2::dbpf::PackageImage hood = ts2::dbpf::readImage(hoodBytes);
+        if (const std::string why = ts2::sim::combineHouseholds(hood, moving, lot); !why.empty()) {
+            throw std::runtime_error(why);
+        }
+        ts2::content::SaveWriter writer(*options_.lock);
+        writer.add(hoodFile, ts2::dbpf::writeImage(hood), ts2::content::SaveTarget::Replace);
+        // The joined household gets a new family picture, drawn when the neighborhood is read again.
+        if (auto pictures = app::withoutFamilyPictures(openFolder_, {moving, lot})) {
+            writer.add(pictures->first, std::move(pictures->second), ts2::content::SaveTarget::Replace);
+        }
+        writer.commit();
+        forgetUnsavedFamilyPictures({moving, lot});
+        ts2::diag::info(std::format("combined household {} into household {}", moving, lot));
+    } catch (const std::exception& ex) {
+        problem = ex.what();
+    }
+    if (!problem.empty()) {
+        ts2::diag::error("the households could not be combined: " + problem);
+    }
+    refreshNeighborhood();
+    if (!hoodRefreshing_.valid()) {
+        combiningPopup_.close(screen_);
+    }
 }
 
 std::vector<app::CollegeDialogs::College> Game::chooserColleges() {
@@ -651,6 +745,7 @@ void Game::finishCollege() {
 }
 
 void Game::runShownBulldoze() {
+    runShownCombine();
     if (bulldozeFrames_ == 0 || --bulldozeFrames_ > 0) {
         return;
     }
@@ -836,6 +931,7 @@ void Game::showRefreshedNeighborhood(Built built) {
         bulldozedLot_ = 0;
         renderer_.setImpostersLeftOut({});
         bulldozingPopup_.close(screen_);
+        combiningPopup_.close(screen_);
         return;
     }
     // Read before the bulldoze, so it is read again.
@@ -855,6 +951,7 @@ void Game::showRefreshedNeighborhood(Built built) {
         renderer_.setImpostersLeftOut({});
         bulldozingPopup_.close(screen_);
     }
+    combiningPopup_.close(screen_);
     hoodEffectPlayer_.reset();
     freeImposterBaker();
     const bool atNight = hood_.times.atNight;

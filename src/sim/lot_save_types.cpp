@@ -88,8 +88,9 @@ void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, T
             return false;
         }
         const objt::Entry entry = typeEntry(simulation.code(), *type, static_cast<std::uint16_t>(last + 1));
-        // A Sim made this run is saved only with its character file.
-        if (entry.kind == objt::kPersonKind && !owners.writtenNewSims.contains(simulation.world().neighborIdOf(object))) {
+        // A Sim is saved only with a character file, one already there or one this save writes.
+        const std::int16_t neighbor = simulation.world().neighborIdOf(object);
+        if (entry.kind == objt::kPersonKind && !owners.writtenNewSims.contains(neighbor) && !simulation.characterFile(neighbor)) {
             return false;
         }
         known.insert(guid);

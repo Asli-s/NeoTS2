@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <set>
@@ -73,6 +74,8 @@ struct TypeOwners {
     // Neighbors made since the neighborhood loaded whose character files this save writes. Only
     // those can be saved on the lot, as the game loads a Sim through its file.
     std::set<std::int16_t> writtenNewSims;
+    // The neighborhood's other lot packages, for a Sim's record to start from when the lot holds none.
+    std::vector<std::filesystem::path> otherLots;
     // The height a Sim stands at (x, y) in the scene's tiles on a storey (1 = ground), higher on a
     // stage than on the floor. Without it a Sim stands at height 0.
     std::function<float(std::int32_t, float, float)> floorHeight;
@@ -148,7 +151,7 @@ bool canSaveLot(const dbpf::PackageImage& package);
 
 // Gives `owners` an entry for each type of an object on the running lot that the lot's type table
 // does not hold yet, numbered after the table's last, as the game adds them when it saves. A Sim's
-// type is added only when its character file is written (writtenNewSims).
+// type is added only when it has a character file, or the same save writes one (writtenNewSims).
 void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, TypeOwners& owners);
 
 // An object archive (0x4F6FD33D) the save built for objects put away in a Sim's own inventory, for

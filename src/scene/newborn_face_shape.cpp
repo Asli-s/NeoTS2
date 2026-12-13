@@ -1073,6 +1073,7 @@ struct EditBase {
     FaceMesh mesh;
     std::vector<float> hairNeck;
     FaceMasks masks;
+    std::vector<float> normals, keepNormals;
 };
 
 std::string meshName(std::uint8_t age, std::uint8_t gender, bool far, const std::string& tone) {
@@ -1093,8 +1094,12 @@ std::shared_ptr<const EditBase> editBase(Assets& assets, std::uint8_t age, std::
     FaceMasks masks = cornerMasks(assets, kAgeFlags[age], far);
     const auto hairNeck = masks.find("hairneck");
     std::vector<float> hairNeckWeights = hairNeck != masks.end() ? mesh->weights(hairNeck->second) : std::vector<float>(mesh->vertices(), 0.0f);
-    return std::static_pointer_cast<const EditBase>(
-        assets.keepDerived(name, std::make_shared<const EditBase>(EditBase{std::move(*mesh), std::move(hairNeckWeights), std::move(masks)})));
+    auto normals = sg::vertexFloats(*base, base->links[faceGroup(*base)->link], sg::kNormals);
+    const auto keep = masks.find("normals");
+    auto keepNormals = keep != masks.end() ? mesh->weights(keep->second) : std::vector<float>(mesh->vertices(), 0.0f);
+    return std::static_pointer_cast<const EditBase>(assets.keepDerived(
+        name, std::make_shared<const EditBase>(EditBase{std::move(*mesh), std::move(hairNeckWeights), std::move(masks), std::move(normals),
+                                                        std::move(keepNormals)})));
 }
 
 using Floats = std::vector<float>;
@@ -1110,8 +1115,6 @@ std::shared_ptr<const Floats> presetFace(Assets& assets, const EditBase& base, c
     return std::static_pointer_cast<const Floats>(assets.keepDerived(name, face));
 }
 
-// Each base vertex's offset to the slider shape's vertex at its texture coordinates (the last one
-// there wins), 0 where the shape has none. Empty when the record has no mesh.
 std::shared_ptr<const Floats> sliderMoves(Assets& assets, const EditBase& base, const FaceSlider& record, bool far, const std::string& tone,
                                           std::uint8_t age, std::uint8_t gender) {
     const auto& k = record.key;
@@ -1120,10 +1123,18 @@ std::shared_ptr<const Floats> sliderMoves(Assets& assets, const EditBase& base, 
     if (auto kept = assets.derived(name)) {
         return std::static_pointer_cast<const Floats>(kept);
     }
+    // The shape is the slider's far negative end, made on the record's compare age and gender. So a
+    // value of 1 moves each vertex by that base face's offset from the shape.
+    const auto shapeAge = std::find(kAgeFlags.begin(), kAgeFlags.end(), record.compareAge);
+    const bool own = shapeAge == kAgeFlags.end() || (record.compareGender != 1 && record.compareGender != 2);
+    const auto compare = own ? nullptr
+                             : editBase(assets, static_cast<std::uint8_t>(shapeAge - kAgeFlags.begin()),
+                                        record.compareGender == 1 ? std::uint8_t{1} : std::uint8_t{0}, far, tone);
+    const EditBase& made = compare ? *compare : base;
     Floats moves;
     if (const auto shape = recordMesh(assets, record.key, far)) {
         moves.assign(base.mesh.base().size(), 0.0f);
-        const auto& from = base.mesh.base();
+        const auto& from = made.mesh.base();
         for (const auto& link : shape->links) {
             const auto points = sg::vertexFloats(*shape, link, sg::kPositions);
             const auto coords = sg::vertexFloats(*shape, link, sg::kTextureCoordinates);
@@ -1135,9 +1146,14 @@ std::shared_ptr<const Floats> sliderMoves(Assets& assets, const EditBase& base, 
                 if (!std::isfinite(points[t * 3]) || !std::isfinite(points[t * 3 + 1]) || !std::isfinite(points[t * 3 + 2])) {
                     continue;
                 }
+                std::optional<std::size_t> at;
+                made.mesh.forEachAt(coords[t * 2], coords[t * 2 + 1], [&](std::size_t v) { at = v; });
+                if (!at) {
+                    continue;
+                }
                 base.mesh.forEachAt(coords[t * 2], coords[t * 2 + 1], [&](std::size_t v) {
                     for (std::size_t c = 0; c < 3; ++c) {
-                        moves[v * 3 + c] = points[t * 3 + c] - from[v * 3 + c];
+                        moves[v * 3 + c] = from[*at * 3 + c] - points[t * 3 + c];
                     }
                 });
             }
@@ -1168,69 +1184,96 @@ Floats regionShare(const EditBase& base, const std::string& regions) {
 
 } // namespace
 
-std::optional<faceshape::FaceShape> editedFaceShape(Assets& assets, const OutfitCatalog& catalog, const faceshape::FaceShape& start,
-                                                    std::span<const FaceStep> steps, const std::string& skinTone) {
+namespace {
+
+std::optional<std::pair<Floats, std::shared_ptr<const EditBase>>> editedFace(Assets& assets, const OutfitCatalog& catalog,
+                                                                             const faceshape::FaceShape& start, std::span<const FaceStep> steps,
+                                                                             const std::string& skinTone, std::uint8_t age, std::uint8_t gender,
+                                                                             std::uint8_t group) {
     constexpr std::uint32_t kHuman = 1;
     constexpr std::uint8_t kBabyAge = 5;
+    const std::uint32_t genderFlag = gender == 0 ? 2 : 1;
+    const bool far = group == kFarGroup;
+    const auto base = editBase(assets, age, gender, far, skinTone);
+    if (!base) {
+        return std::nullopt;
+    }
+    const FaceMesh& mesh = base->mesh;
+    const auto* own = start.find(age, gender, group);
+    Floats face = own != nullptr && own->points.size() == mesh.corners().size() ? mesh.parentFace(*own) : mesh.base();
+    std::map<std::string, float> values;
+    for (const auto& step : steps) {
+        if (!step.slider) {
+            values.clear();
+            const auto target = presetFace(assets, *base, catalog.faceTemplates, step.family, age, gender, far, skinTone);
+            const Floats share = regionShare(*base, step.regions);
+            for (std::size_t v = 0; v < mesh.vertices(); ++v) {
+                if (base->hairNeck[v] > 0) {
+                    continue;
+                }
+                const float t = share[v] * step.weight;
+                for (std::size_t c = 0; c < 3; ++c) {
+                    face[v * 3 + c] += ((*target)[v * 3 + c] - face[v * 3 + c]) * t;
+                }
+            }
+            continue;
+        }
+        const float before = values[step.family];
+        const float after = values[step.family] = before + step.weight;
+        // A baby's face doesn't take the sliders.
+        if (age == kBabyAge) {
+            continue;
+        }
+        const auto record = std::find_if(catalog.faceSliders.begin(), catalog.faceSliders.end(), [&](const FaceSlider& s) {
+            return s.family == step.family && (s.species & kHuman) && (s.age & kAgeFlags[age]) && (s.gender & genderFlag);
+        });
+        if (record == catalog.faceSliders.end()) {
+            continue;
+        }
+        const auto moves = sliderMoves(assets, *base, *record, far, skinTone, age, gender);
+        const float by = sliderEffect(after, *record) - sliderEffect(before, *record);
+        for (std::size_t i = 0; i < moves->size() && i < face.size(); ++i) {
+            face[i] += (*moves)[i] * by;
+        }
+    }
+    return std::pair{std::move(face), base};
+}
+
+std::optional<faceshape::FaceShape::Mesh> editedMesh(Assets& assets, const OutfitCatalog& catalog, const faceshape::FaceShape& start,
+                                                     std::span<const FaceStep> steps, const std::string& skinTone, std::uint8_t age,
+                                                     std::uint8_t gender, std::uint8_t group) {
+    const auto edited = editedFace(assets, catalog, start, steps, skinTone, age, gender, group);
+    if (!edited) {
+        return std::nullopt;
+    }
+    const auto& [face, base] = *edited;
+    const FaceMesh& mesh = base->mesh;
+    std::vector<faceshape::Point> points;
+    points.reserve(mesh.corners().size());
+    for (const std::uint16_t v : mesh.corners()) {
+        const std::size_t i = v * 3u;
+        points.push_back({{face[i] - mesh.base()[i], face[i + 1] - mesh.base()[i + 1], face[i + 2] - mesh.base()[i + 2]},
+                          {mesh.uv()[v * 2u], mesh.uv()[v * 2u + 1]}});
+    }
+    return faceshape::FaceShape::Mesh{age, gender, group, std::move(points)};
+}
+
+} // namespace
+
+std::optional<faceshape::FaceShape> editedFaceShape(Assets& assets, const OutfitCatalog& catalog, const faceshape::FaceShape& start,
+                                                    std::span<const FaceStep> steps, const std::string& skinTone) {
     faceshape::FaceShape shape;
     shape.version = 5;
     try {
         for (const std::uint8_t age : kAgeOrder) {
             for (const std::uint8_t gender : {std::uint8_t{0}, std::uint8_t{1}}) {
-                const std::uint32_t genderFlag = gender == 0 ? 2 : 1;
                 for (const std::uint8_t group : {std::uint8_t{0}, kFarGroup}) {
-                    const bool far = group == kFarGroup;
-                    const auto base = editBase(assets, age, gender, far, skinTone);
-                    if (!base) {
+                    auto mesh = editedMesh(assets, catalog, start, steps, skinTone, age, gender, group);
+                    if (!mesh) {
                         diag::warnOnce("edited face shape: a base face is missing, so the face isn't changed");
                         return std::nullopt;
                     }
-                    const FaceMesh& mesh = base->mesh;
-                    const auto* own = start.find(age, gender, group);
-                    Floats face = own != nullptr && own->points.size() == mesh.corners().size() ? mesh.parentFace(*own) : mesh.base();
-                    std::map<std::string, float> values;
-                    for (const auto& step : steps) {
-                        if (!step.slider) {
-                            values.clear();
-                            const auto target = presetFace(assets, *base, catalog.faceTemplates, step.family, age, gender, far, skinTone);
-                            const Floats share = regionShare(*base, step.regions);
-                            for (std::size_t v = 0; v < mesh.vertices(); ++v) {
-                                if (base->hairNeck[v] > 0) {
-                                    continue;
-                                }
-                                const float t = share[v] * step.weight;
-                                for (std::size_t c = 0; c < 3; ++c) {
-                                    face[v * 3 + c] += ((*target)[v * 3 + c] - face[v * 3 + c]) * t;
-                                }
-                            }
-                            continue;
-                        }
-                        const float before = values[step.family];
-                        const float after = values[step.family] = before + step.weight;
-                        // A baby's face doesn't take the sliders.
-                        if (age == kBabyAge) {
-                            continue;
-                        }
-                        const auto record = std::find_if(catalog.faceSliders.begin(), catalog.faceSliders.end(), [&](const FaceSlider& s) {
-                            return s.family == step.family && (s.species & kHuman) && (s.age & kAgeFlags[age]) && (s.gender & genderFlag);
-                        });
-                        if (record == catalog.faceSliders.end()) {
-                            continue;
-                        }
-                        const auto moves = sliderMoves(assets, *base, *record, far, skinTone, age, gender);
-                        const float by = sliderEffect(after, *record) - sliderEffect(before, *record);
-                        for (std::size_t i = 0; i < moves->size() && i < face.size(); ++i) {
-                            face[i] += (*moves)[i] * by;
-                        }
-                    }
-                    std::vector<faceshape::Point> points;
-                    points.reserve(mesh.corners().size());
-                    for (const std::uint16_t v : mesh.corners()) {
-                        const std::size_t i = v * 3u;
-                        points.push_back({{face[i] - mesh.base()[i], face[i + 1] - mesh.base()[i + 1], face[i + 2] - mesh.base()[i + 2]},
-                                          {mesh.uv()[v * 2u], mesh.uv()[v * 2u + 1]}});
-                    }
-                    shape.meshes.push_back({age, gender, group, std::move(points)});
+                    shape.meshes.push_back(std::move(*mesh));
                 }
             }
         }
@@ -1239,6 +1282,29 @@ std::optional<faceshape::FaceShape> editedFaceShape(Assets& assets, const Outfit
         return std::nullopt;
     }
     return shape;
+}
+
+std::optional<NewbornFaceVertices> editedFaceVertices(Assets& assets, const OutfitCatalog& catalog, const faceshape::FaceShape& start,
+                                                      std::span<const FaceStep> steps, const std::string& skinTone, std::uint8_t age,
+                                                      std::uint8_t gender) {
+    if (age >= kAgeFlags.size()) {
+        return std::nullopt;
+    }
+    try {
+        auto edited = editedFace(assets, catalog, start, steps, skinTone, age, gender, 0);
+        if (!edited) {
+            return std::nullopt;
+        }
+        auto& [face, base] = *edited;
+        NewbornFaceVertices out;
+        out.normals = base->normals.size() == face.size() ? faceNormals(face, base->mesh.corners(), base->normals, base->keepNormals) : base->normals;
+        out.positions = std::move(face);
+        out.uvs = base->mesh.uv();
+        return out;
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("edited face vertices: a face record can't be read: ") + ex.what());
+        return std::nullopt;
+    }
 }
 
 } // namespace ts2::scene

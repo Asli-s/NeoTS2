@@ -175,6 +175,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                              const std::function<void(LotSimulation&)>& beforeLoad, const std::filesystem::path& neighborhoodPackage)
     : index_(loadCode(install, neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path())), code_(index_), vm_(code_, {kMaxStepsPerRun, 64}, &world_),
       installedPacks_(content::installedPacksMask(content::findProducts(install))), motiveUpdate_(code_, installedPacks_) {
+    lotFile_ = lot;
     vm_.onInteractionStart = [this](const SimObject& sim, const QueuedInteraction& started) { logInteractionStart(sim, started); };
     code_.setDefinitionPackages(definitionPackages(index_, install), definitionRanks(index_));
     code_.setTypePackages(objectTypePackages(index_, install));

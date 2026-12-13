@@ -64,8 +64,8 @@ std::string modelName(ts2::scene::Assets& assets, const ts2::sim::SimObject& obj
 // The groups scripts last gave a material that shows (Change Material), as overrides by group name.
 // A group whose last material is "_null" stays hidden. A model leaves out the groups its shape gives
 // a Null material, as nothing would draw them, so these overrides build them into it: a skill meter's
-// tube is all Null until its script sets the skill's materials.
-std::vector<ts2::scenegraph::MaterialOverride> shownGroups(const ts2::sim::SimObject& o) {
+// tube is all Null until its script sets the skill's materials. A material no file has shows no group.
+std::vector<ts2::scenegraph::MaterialOverride> shownGroups(const ts2::sim::SimObject& o, ObjectMaterials& materials, ts2::scene::Scene& scene) {
     std::vector<ts2::scenegraph::MaterialOverride> out;
     for (const auto& change : o.materialChanges) {
         if (change.group.empty()) {
@@ -73,7 +73,7 @@ std::vector<ts2::scenegraph::MaterialOverride> shownGroups(const ts2::sim::SimOb
         }
         const std::string group = ts2::scene::lower(change.group);
         std::erase_if(out, [&](const ts2::scenegraph::MaterialOverride& m) { return m.group == group; });
-        if (ts2::scene::lower(change.material).find("_null") == std::string::npos) {
+        if (ts2::scene::lower(change.material).find("_null") == std::string::npos && materials.material(change.material, scene) >= 0) {
             out.push_back({change.material, group});
         }
     }
@@ -81,8 +81,8 @@ std::vector<ts2::scenegraph::MaterialOverride> shownGroups(const ts2::sim::SimOb
 }
 
 // Whether a script showed a group `mesh` has no primitive for (see shownGroups).
-bool lacksShownGroup(const ts2::sim::SimObject& o, const ts2::scene::Scene& scene, int mesh) {
-    const auto shown = shownGroups(o);
+bool lacksShownGroup(const ts2::sim::SimObject& o, ObjectMaterials& materials, ts2::scene::Scene& scene, int mesh) {
+    const auto shown = shownGroups(o, materials, scene);
     if (shown.empty()) {
         return false;
     }
@@ -272,6 +272,7 @@ void LotLife::shadeCreated(ts2::scene::Scene& scene, std::size_t index, const ts
     }
     // A shadow it had before a Sim took it gives way to this one.
     heldShadows_.erase(index);
+    shaded_.push_back(index);
 }
 
 // Lays a placed or moved rug again on the floor and in the light where it stands (see scene::layRug).
@@ -650,11 +651,9 @@ void LotLife::hangInAnimated(ts2::scene::Scene& scene) {
     }
 }
 
-// An object a Sim holds that asks for a sun picture draws no shadow indoors, as the game's do. Outdoors
-// the game may give it another kind of shadow, not known yet, so none is drawn there either. Put
-// down, it has its own again.
+// An object a Sim holds draws no shadow of its own, whatever shadow type it asks for, and gets it
+// back when put down. Outdoors the game may give it a live picture, which isn't drawn yet.
 void LotLife::shadeHeld(ts2::scene::Scene& scene) {
-    using ts2::scene::objectshadow::Kind;
     for (const auto& placed : scene.placedObjects) {
         if (placed.instance >= scene.instances.size()) {
             continue;
@@ -665,10 +664,17 @@ void LotLife::shadeHeld(ts2::scene::Scene& scene) {
             if (was != heldShadows_.end()) {
                 instance.shadow = was->second;
                 heldShadows_.erase(was);
+                shaded_.push_back(placed.instance);
             }
-        } else if (was == heldShadows_.end() && ts2::scene::objectshadow::requested(instance.shadowFacts) == Kind::Sun) {
+            continue;
+        }
+        if (was == heldShadows_.end()) {
             heldShadows_.emplace(placed.instance, instance.shadow);
-            instance.shadow = Kind::None;
+        }
+        // Checked every frame, as relighting the lot gives every object its own shadow back.
+        if (instance.shadow != ts2::scene::objectshadow::Kind::None) {
+            instance.shadow = ts2::scene::objectshadow::Kind::None;
+            shaded_.push_back(placed.instance);
         }
     }
 }
@@ -849,7 +855,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             continue;
         }
         checked->second = object->materialVersion;
-        if (lacksShownGroup(*object, scene, scene.instances[placed.instance].mesh)) {
+        if (lacksShownGroup(*object, objectMaterials_, scene, scene.instances[placed.instance].mesh)) {
             regroup_.insert(object->id);
             createdFor_.reset();
         }
@@ -958,7 +964,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         std::vector<ts2::scenegraph::MaterialOverride> kept, masks;
         // The groups a script showed that the drawn model leaves out, built into the new one. Groups
         // it has keep their own materials and masks, as a counter top under a sink keeps its hole.
-        auto scriptShown = shownGroups(o);
+        auto scriptShown = shownGroups(o, objectMaterials_, scene);
         if (const auto drawn = drawnTypes_.find(o.id); drawn != drawnTypes_.end()) {
             const auto drawnModel = drawnModels_.find(o.id);
             const bool sameModel = drawnModel != drawnModels_.end() ? drawnModel->second == o.model : o.model.empty();

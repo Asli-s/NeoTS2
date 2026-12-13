@@ -401,12 +401,13 @@ void Vm::startCreated(SimObject& created, const ObjectType& type) {
 
 // The game tells the lot's household of every object it makes, and the household makes a new Sim of
 // Person Type 0 (person data 0x20) a visitor (1), unless it is one of the household's Sims. A
-// visitor passes outside doors only once greeted. Not known yet: when the game sets its own Sims back
-// to 0, so they are kept at 0 here.
+// visitor passes outside doors only once greeted. Create a Sim's backdrop makes no visitors. Not
+// known yet: when the game sets its own Sims back to 0, so they are kept at 0 here.
 void Vm::markVisitor(SimObject& created) {
     constexpr std::size_t kPersonTypePersonData = 0x20;
     constexpr std::int16_t kVisitor = 1;
-    if (!created.isPerson() || world_ == nullptr || created.personData[kPersonTypePersonData] != 0 || inLotHousehold(created)) {
+    if (!created.isPerson() || world_ == nullptr || world_->createSimLot() || created.personData[kPersonTypePersonData] != 0 ||
+        inLotHousehold(created)) {
         return;
     }
     created.personData[kPersonTypePersonData] = kVisitor;

@@ -21,6 +21,8 @@
 #include "diagnostics.hpp"
 #include "camera_height.hpp"
 #include "click_gate.hpp"
+#include "create_sim_family_tree.hpp"
+#include "create_sim_options.hpp"
 #include "create_sim_window.hpp"
 #include "turn_on_dialog.hpp"
 #include "cursors.hpp"
@@ -78,6 +80,7 @@
 #include "formats/reia.hpp"
 #include "scene/assets.hpp"
 #include "scene/builder.hpp"
+#include "scene/sim_subdivide.hpp"
 #include "scene/create_sim_camera.hpp"
 #include "scene/edit_history.hpp"
 #include "scene/edited_sim.hpp"
@@ -124,6 +127,9 @@ namespace app {
 struct FamilyPictureWorker;
 std::shared_ptr<FamilyPictureWorker> startFamilyPictureWorker(const std::filesystem::path& install, const std::filesystem::path& folder,
                                                               std::vector<std::uint32_t> families);
+// Nullopt when it holds none of them or can't be read.
+std::optional<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> withoutFamilyPictures(const std::filesystem::path& folder,
+                                                                                                const std::vector<std::uint32_t>& families);
 
 // The game in its window: the main menu, a neighborhood opened from it, and a lot entered from
 // that neighborhood.
@@ -364,6 +370,7 @@ private:
     std::optional<ts2::tga::Pixels> drawOverlayPicture(std::uint32_t age, std::uint32_t gender, const std::string& family, bool brows,
                                                        const std::string& hairTone);
     std::optional<ts2::tga::Pixels> drawHeadPicture(std::uint32_t age, const ts2::scene::MadeLook& look);
+    std::optional<ts2::tga::Pixels> drawWholeSimPicture(std::uint32_t age, const ts2::scene::MadeLook& look);
     // Overlay pictures are read from the game's picture cache, else drawn and added to it.
     app::OverlayRows::Source overlaySource(std::shared_ptr<const LotLife::AppearanceHairs> sim);
     // Draws a picture Sim (put in the lot by LotLife) with `view` and takes it out of the lot again.
@@ -413,10 +420,15 @@ private:
     // Bulldozes the lot the question was answered Yes for, once the box has been drawn.
     void runShownBulldoze();
     // A click on a lot while a household is chosen in the family bin: the game's question whether to
-    // move it in, with the cost. A lot it can't move into takes no click, as in the game.
+    // move it in, with the cost. A lot it can't move into takes no click. On a lived-in lot, the
+    // question whether to combine the two, or the message why not.
     void moveInClicked(std::uint32_t lot);
-    // The question answered: Yes enters the lot with the household moving in.
+    void combineClicked(std::uint32_t lot, const app::NeighborhoodUi::BinItem& family, const app::NeighborhoodUi::LotCard& card);
+    // The question answered: Yes enters the lot with the household moving in, or combines the two
+    // behind the "Combining Households" box.
     void answerMoveIn(bool yes);
+    // Combines the households the question was answered Yes for, once the box has been drawn.
+    void runShownCombine();
     // A click while the college chooser or Create a College shows.
     void collegeClicked(int window);
     std::vector<app::CollegeDialogs::College> chooserColleges();
@@ -493,7 +505,8 @@ private:
     void finishNewLot();
     // A lot never entered gets built from its lot template as the game builds it on first entry, into
     // its own file so that it loads as any other lot. Leaving it unsaved puts the file back as it was.
-    void buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& file);
+    // False when such a lot couldn't be built, which has no ground to show.
+    bool buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& file);
     void restoreUnsavedNewLot();
     // The decorations bin's tool (game_decorations.cpp): the decoration `guid` is held and follows
     // the ground under the mouse, a press and drag turns it, and a release where it may stand places
@@ -571,6 +584,9 @@ private:
     void createSimClicked(int window);
     void answerCreateSimAsk(bool yes);
     void askCreateSimCancel(bool sim);
+    void openCreateSimFamilyTree();
+    void closeCreateSimFamilyTree(bool accept);
+    void cutCreateSimTies(std::int16_t neighbor);
     void startCreateSimSim();
     void finishCreateSimSim();
     void updateCreateSimSim();
@@ -581,6 +597,11 @@ private:
     void showCreateSimClothes();
     void showCreateSimHair();
     void editCreateSimHair();
+    void showCreateSimFaceSliders();
+    void showCreateSimFacePresets();
+    void pickCreateSimFacePreset(const std::string& family, bool nudge = false);
+    void editCreateSimFace(const FaceSliderComponent::Change& change);
+    void dragCreateSimFace(const FaceSliderComponent::Change& change);
     void showCreateSimHeadBin();
     void editCreateSimHead(std::size_t head);
     void editCreateSimClothes(const app::CreateSimClothes::Click& click);
@@ -588,6 +609,12 @@ private:
     void cancelCreateSimSim();
     void acceptCreateSimSim();
     void stopEditingCreateSim();
+    void showCreateSimSimBin();
+    void editCreateSimFromBin(std::size_t sim);
+    void closeCreateSimSimBin(bool accept);
+    void showCreateSimSkinBin();
+    void editCreateSimSkin(std::size_t skin);
+    void closeCreateSimSkinBin(bool accept);
     void showCreateSimMembers();
     void editCreateSimMember(std::size_t index);
     void revertCreateSimMember();
@@ -899,6 +926,9 @@ private:
     // Draws the given households' missing family pictures (each tried once per neighborhood) and
     // saves them all in one write. Returns the pictures as saved.
     std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> drawMissingFamilyPictures(const std::vector<std::uint32_t>& families);
+    // Drops the given households' pictures drawn in the open neighborhood but not saved yet, as they
+    // show the households as they were.
+    void forgetUnsavedFamilyPictures(const std::vector<std::uint32_t>& families);
     // Starts making the portraits of the Sims on the lot cards whose character files hold
     // none for their life stage, as the game draws them. A thread dresses them so that no card waits
     // for them, and nothing is saved.
@@ -985,6 +1015,7 @@ private:
     void applyGraphicsOptions();
     void applyEffectOptions();
     void applyDisplayOptions();
+    void applyDisplay(const app::GraphicsOptionsPanel::Display& display);
     // Lays the game out again when the window's size has changed, or always when `force` is set.
     void takeWindowSize(bool force = false);
     void paceFrame();
@@ -1163,6 +1194,10 @@ private:
     app::DialogBox moveInAsk_;  // "Move %s family into this lot?" with the cost
     std::uint32_t moveInLot_ = 0;  // the lot the open move-in question is for
     app::MoveIn moveIn_;           // and the household and cost it asks about
+    std::uint32_t combineWith_ = 0;  // the lot's household an open question would add the chosen one to
+    app::SavingPopup combiningPopup_{app::SavingPopup::kCombiningHouseholds};
+    std::uint32_t combineMoving_ = 0, combineLot_ = 0;  // the households the shown combine joins
+    int combineFrames_ = 0;  // frames until the shown combine runs, 0 for none
     int bulldozeFrames_ = 0;  // frames until the shown bulldoze runs, 0 for none
     std::uint32_t bulldozedLot_ = 0;  // a lot bulldozed whose neighborhood is being read again without it
     std::uint32_t highlightedLot_ = 0;  // the lot whose highlight shows (under the mouse), 0 for none
@@ -1294,6 +1329,7 @@ private:
         std::optional<ts2::sim::CreateSimLot::Made> leaving;  // a cancelled or deleted Sim the scripts still send away
         ts2::sim::CreateSimEvents events;
         app::TurnOnDialog turnOns;
+        app::CreateSimFamilyTree familyTree;
         std::size_t turnOnSlot = 0;  // the slot it chooses for
         ts2::sim::MadeSimProblem problem = ts2::sim::MadeSimProblem::None;  // what the open message asks to put right
         enum class Asking { CancelHousehold, CancelSim, DeleteSim } asking = Asking::CancelHousehold;
@@ -1301,6 +1337,16 @@ private:
         int turning = 0;         // the turn button held, as CreateSimWindow::turning tells it
         std::optional<float> dragX;  // where the mouse last turned the Sim
         std::pair<float, float> dragFrom{};  // where the turning drag began, in window pixels
+        // The drawn face as a slider drag began. `match` holds the made face's vertex for each drawn
+        // vertex, -1 for none, and `face` the made face's vertices then.
+        struct FaceDrag {
+            std::size_t mesh = 0;
+            std::vector<std::vector<float>> positions, normals;
+            std::vector<std::vector<int>> match;
+            std::vector<std::shared_ptr<const ts2::scene::SmoothFollow>> follow;
+            std::vector<float> face;
+        };
+        std::optional<FaceDrag> faceDrag;
         bool dragged = false;        // the scripts haven't heard of the mouse's last turn
         std::optional<std::chrono::steady_clock::time_point> saving;
         std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string>> faceListsFor;
@@ -1308,12 +1354,21 @@ private:
         std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string, ts2::scene::HairSlots>> hairShownFor;
         std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string>> headsFor;
         std::vector<ts2::scene::SimTemplate> heads;
+        std::optional<std::pair<std::uint32_t, std::uint32_t>> simBinFor;  // the age and gender listed
+        std::vector<ts2::scene::SimTemplate> simBinSims;
+        bool simBinPicked = false;  // a pick since the bin opened, for Cancel to take back
+        std::optional<std::pair<std::uint32_t, std::uint32_t>> skinBinFor;
+        std::vector<ts2::scene::CatalogPart> skinBinTones;
+        std::string skinBinStart;  // the skin when the panel opened, for Cancel to put back
     };
     std::mt19937 createSimRandom_{std::random_device{}()};
     ts2::scene::OutfitRandom lookRandom_{static_cast<std::uint32_t>(std::random_device{}())};  // for looks made in Create a Sim
     std::optional<CreateSim> createSim_;  // set from opening Create a Sim until it is left
     app::DialogBox createSimMessage_;     // what is missing before a Sim can be accepted
     app::DialogBox createSimAsk_;         // "Cancel this family and return to the neighborhood?"
+    app::CreateSimOptions createSimOptions_{screen_};
+    void loadCreateSimOptions();
+    void createSimOptionChanged(app::CreateSimOptions::Result result);
     ts2::scene::Scene lot_;
     std::shared_ptr<const app::RouteModelTable> lotRouteModels_;
     bool inLot_ = false;

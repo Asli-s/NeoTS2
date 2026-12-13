@@ -35,15 +35,19 @@ bool isShadowGroup(const std::string& group) {
 }
 
 Kind requested(const Facts& f) {
-    // Object data 0x44: 1 for none, 2 for the shadow groups, 3 for a live picture, else the sun's.
-    if (f.data68 == 1) {
-        return Kind::Model;
-    }
+    // Object data 0x44, the shadow type: 1 for none, 2 for the shadow groups, 3 for a live picture,
+    // else the sun's. None hides the model's shadow groups too.
     if (portalType(f.type)) {
-        return f.hasShadowGroups ? Kind::Quad : Kind::Model;
+        if (!f.hasShadowGroups) {
+            return Kind::Model;
+        }
+        return f.data68 == 1 ? Kind::None : Kind::Quad;
     }
     if (!f.drawable) {
         return Kind::Model;
+    }
+    if (f.data68 == 1) {
+        return Kind::None;
     }
     if (keepsShadowGroups(f) || f.data68 == 2) {
         return Kind::Quad;

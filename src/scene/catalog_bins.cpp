@@ -132,11 +132,14 @@ void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded)
         }
         try {
             if (key.type == kNameList) {
+                // The list's first US English text is its name.
                 const auto table = str::parse(index.read(r));
-                if (!bins.nameLists.contains(table.name)) {
-                    auto& names = bins.nameLists[table.name];
-                    for (const auto* e : table.forLanguage(1)) {
-                        names.push_back(e->value);
+                const auto texts = table.forLanguage(1);
+                if (!texts.empty() && !bins.nameLists.contains(texts[0]->value)) {
+                    bins.nameListGroups[texts[0]->value] = key.group;
+                    auto& names = bins.nameLists[texts[0]->value];
+                    for (std::size_t i = 1; i < texts.size(); ++i) {
+                        names.push_back(texts[i]->value);
                     }
                 }
                 continue;

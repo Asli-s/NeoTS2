@@ -285,12 +285,6 @@ void launcherSettingsRoundTrip() {
     noTips.noGameTips = true;
     const auto keptTips = parseLauncherSettings(formatLauncherSettings(noTips));
     CHECK(keptTips && keptTips->noGameTips);
-    // Create a Sim's pages stay beside the name unless the file turns that on, and it is kept when saved.
-    CHECK(drawn && !drawn->createSimRight);
-    LauncherSettings right;
-    right.createSimRight = true;
-    const auto keptRight = parseLauncherSettings(formatLauncherSettings(right));
-    CHECK(keptRight && keptRight->createSimRight && !keptRight->noGameTips);
     // Soft skin light is off unless the file turns it on, and is kept when saved.
     CHECK(drawn && !drawn->softSkinLight);
     LauncherSettings softSkin;

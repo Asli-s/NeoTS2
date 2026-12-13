@@ -12,20 +12,26 @@ namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kGrid = 0x4011, kPrevious = 0x4008, kNext = 0x4009, kBar = 0xEC8D06FF;
-constexpr std::uint32_t kBarTrack = 0xCF091020, kBarThumb = 0xCF091010;
-constexpr std::uint32_t kItemPicture = 0x6, kItemButton = 0x5, kItemShape = 0xCA200705;
-constexpr std::uint32_t kHeadItem = 0xCB980E53;
+constexpr std::uint32_t kBarTrack = 0xCA200405, kBarThumb = 0xCA200400;
+constexpr std::uint32_t kItemPicture = 0x6, kItemButton = 0x5;
 
 } // namespace
 
-void CreateSimHeadBin::attach(ts2::ui::Screen& screen, int page) {
+void CreateSimHeadBin::attach(ts2::ui::Screen& screen, int page, Defaults defaults) {
     detach();
     page_ = page;
     if (page_ >= 0) {
         bar_.attach(screen, screen.find(page_, kBar), kImages, kBarTrack, kBarThumb, true);
-        const auto constants = screen.childTexts(page_);
-        std::tie(columns_, perPage_) = scriptGridSize(constants, "kCASBinGridNumColumns", "kCASBinGridNumPerPage", 3, 9);
-        itemScript_ = tableNumber(constants, "kCASBinThumbnailScriptId", kHeadItem);
+        auto constants = screen.childTexts(page_);
+        for (const int child : screen.children(page_)) {
+            const auto table = screen.childTexts(child);
+            constants.insert(constants.end(), table.begin(), table.end());
+        }
+        std::tie(columns_, perPage_) =
+            scriptGridSize(constants, "kCASBinGridNumColumns", "kCASBinGridNumPerPage", defaults.columns, defaults.perPage);
+        itemScript_ = tableNumber(constants, "kCASBinThumbnailScriptId", defaults.itemScript);
+        itemShape_ = defaults.itemShape;
+        marksDownloaded_ = defaults.marksDownloaded;
     }
 }
 
@@ -69,7 +75,7 @@ void CreateSimHeadBin::showPage(ts2::ui::Screen& screen) {
     const std::string worn = source_.worn ? source_.worn() : std::string();
     const auto& heads = source_.heads;
     if (const int grid = screen.find(page_, kGrid); grid >= 0) {
-        const auto shape = screen.data().image(kImages, kItemShape);
+        const auto shape = screen.data().image(kImages, itemShape_);
         const std::size_t last = std::min(heads.size(), first_ + perPage_);
         for (std::size_t i = first_; i < last; ++i) {
             const int item = screen.load(kScripts, itemScript_, 0, 0, grid);
@@ -90,6 +96,14 @@ void CreateSimHeadBin::showPage(ts2::ui::Screen& screen) {
             }
             if (const int button = screen.find(item, kItemButton); button >= 0) {
                 screen.setChecked(button, heads[i] == worn);
+                if (i < source_.names.size()) {
+                    screen.setTip(button, source_.names[i]);
+                }
+            }
+            if (marksDownloaded_) {
+                constexpr std::uint32_t kCustomContentMark = 0x100, kStandInPicture = 0x3;
+                screen.setVisible(screen.find(item, kCustomContentMark), i < source_.downloaded.size() && source_.downloaded[i]);
+                screen.setVisible(screen.find(item, kStandInPicture), !kept->second);
             }
         }
     }

@@ -21,4 +21,14 @@ bool smoothSims();
 // a face keeps its rounding as it changes. A primitive without normals or triangles is left as it is.
 void smoothSubdivide(Primitive& p);
 
+// Made once from a primitive before smoothing. Null when smoothSubdivide leaves it as it is.
+struct SmoothFollow;
+std::shared_ptr<const SmoothFollow> smoothFollow(const Primitive& unsmoothed);
+std::size_t smoothedVertices(const SmoothFollow& follow);
+
+// Moves a smoothed primitive as smoothing would when its original vertices move by `moves` and take
+// `normals`. Morphs aren't made again. False, changing nothing, when the sizes don't fit.
+bool followSmoothing(const SmoothFollow& follow, const std::vector<float>& moves, const std::vector<float>& normals,
+                     std::vector<float>& positions, std::vector<float>& smoothedNormals);
+
 } // namespace ts2::scene

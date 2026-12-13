@@ -14,7 +14,7 @@ namespace app {
 namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11, kComponent = 0x2CED6A8D;
-constexpr std::uint32_t kGrid = 0x8CB8C2B9, kNextPage = 0xACB8C2CF, kPreviousPage = 0x8CB8C2C3;
+constexpr std::uint32_t kGrid = 0x8CB8C2B9, kNextPage = 0xACB8C2CF, kPreviousPage = 0x8CB8C2C3, kPageBar = 0xACB8C2E2;
 // The colour swatches and their hair tones (Black, Brown, Blond, Red), then the custom colour's.
 constexpr std::pair<std::uint32_t, const char*> kSwatches[] = {{0x8800, "00000001-0000-0000-0000-000000000000"},
                                                              {0x8801, "00000002-0000-0000-0000-000000000000"},
@@ -46,7 +46,7 @@ bool inside(const ts2::ui::Screen& screen, int window, int ancestor) {
 
 } // namespace
 
-void HairComponent::attach(ts2::ui::Screen& screen, int root) {
+void HairComponent::attach(ts2::ui::Screen& screen, int root, std::optional<std::array<std::uint32_t, 2>> bar) {
     clear();
     component_ = root >= 0 ? screen.find(root, kComponent) : -1;
     if (component_ < 0) {
@@ -59,6 +59,9 @@ void HairComponent::attach(ts2::ui::Screen& screen, int root) {
     screen.setVisible(screen.find(component_, kForAllOutfits), false);
     const auto constants = screen.childTexts(component_);
     std::tie(columns_, perPage_) = scriptGridSize(constants, "kHairGridNumColumns", "kHairGridNumPerPage", 2, 8);
+    if (bar) {
+        bar_.attach(screen, screen.find(component_, kPageBar), kImages, (*bar)[0], (*bar)[1], true);
+    }
     itemScript_ = tableNumber(constants, "kHairTemplateScript", kMirrorItem);
     const auto mask = screen.data().image(kImages, kSwatchMask);
     if (!mask) {
@@ -80,6 +83,7 @@ void HairComponent::clear() {
     tone_.clear();
     customHairs_.clear();
     first_ = 0;
+    bar_ = {};
     items_.clear();
     workingTone_.clear();
     slots_ = {};
@@ -150,6 +154,26 @@ void HairComponent::showPage(ts2::ui::Screen& screen) {
     }
     if (const int previous = screen.find(component_, kPreviousPage); previous >= 0) {
         screen.setVisible(previous, first_ != 0);
+    }
+    bar_.set(screen, static_cast<int>((hairs_.size() + perPage_ - 1) / perPage_), 1, static_cast<int>(first_ / perPage_));
+}
+
+bool HairComponent::mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y) {
+    if (component_ < 0) {
+        return false;
+    }
+    const bool on = e.type == ts2::platform::Event::Type::MouseDown && bar_.hit(screen, x, y) != GameScrollBar::Part::None;
+    if (bar_.mouseEvent(screen, e, x, y, ts2::platform::ticksNs() / 1'000'000)) {
+        first_ = static_cast<std::size_t>(bar_.value()) * perPage_;
+        showPage(screen);
+    }
+    return on || bar_.holdsMouse();
+}
+
+void HairComponent::tick(ts2::ui::Screen& screen) {
+    if (component_ >= 0 && bar_.tick(screen, ts2::platform::ticksNs() / 1'000'000)) {
+        first_ = static_cast<std::size_t>(bar_.value()) * perPage_;
+        showPage(screen);
     }
 }
 

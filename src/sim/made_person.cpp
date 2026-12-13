@@ -10,7 +10,7 @@ namespace ts2::sim {
 
 namespace {
 
-constexpr std::size_t kSign = 0x46, kAspiration = 0x2E;
+constexpr std::size_t kSign = 0x46, kAspiration = 0x2E, kFitness = 0x52, kBodyFlags = 0x51;
 
 void set(std::span<std::int16_t> data, std::size_t index, std::int16_t value) {
     if (index < data.size()) {
@@ -33,6 +33,8 @@ MadePerson MadePerson::fromPersonData(std::span<const std::int16_t> personData) 
     }
     person.sign = at(kSign);
     person.aspiration = at(kAspiration);
+    person.fitness = at(kFitness);
+    person.bodyFlags = at(kBodyFlags);
     content::listTurnOns(personData, false, std::span(person.turnOns).first(kTurnOnSlots));
     content::listTurnOns(personData, true, std::span(person.turnOns).subspan(kTurnOnSlots));
     return person;
@@ -44,6 +46,8 @@ void MadePerson::toPersonData(std::span<std::int16_t> personData) const {
     }
     set(personData, kSign, sign);
     set(personData, kAspiration, aspiration);
+    set(personData, kFitness, fitness);
+    set(personData, kBodyFlags, bodyFlags);
     const auto ons = content::turnOnBits(std::span(turnOns).first(kTurnOnSlots));
     const auto offs = content::turnOnBits(std::span(turnOns).subspan(kTurnOnSlots));
     for (std::size_t g = 0; g < content::kTurnOnGroups.size(); ++g) {

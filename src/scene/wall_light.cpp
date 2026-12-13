@@ -279,9 +279,13 @@ bool beamOnRun(Run& run, const LightSource& light) {
                     const Pixel add = pack({light.color[0] * share, light.color[1] * share, light.color[2] * share});
                     Pixel& to = s.halves[half][row];
                     const Pixel was = to;
-                    to.b = static_cast<std::uint8_t>(std::min(to.b + add.b, 255));
-                    to.g = static_cast<std::uint8_t>(std::min(to.g + add.g, 255));
-                    to.r = static_cast<std::uint8_t>(std::min(to.r + add.r, 255));
+                    // Each beam fills part of what is left up to full light, as on the floor.
+                    auto filled = [](std::uint8_t now, std::uint8_t more) {
+                        return static_cast<std::uint8_t>(std::min(now + more * (255 - now) / 255, 255));
+                    };
+                    to.b = filled(to.b, add.b);
+                    to.g = filled(to.g, add.g);
+                    to.r = filled(to.r, add.r);
                     changed |= !(to == was);
                 }
             }

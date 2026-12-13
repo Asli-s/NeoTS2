@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -157,8 +160,37 @@ std::optional<cobject::AnimatablePart> anotherObjectAnimatable(const SaveState& 
     return found;
 }
 
+// The first Sim's record with `attributes` attributes in `lots`. A lot that can't be read is skipped.
+std::optional<xobj::SavedObject> otherLotSimRecord(const std::vector<std::filesystem::path>& lots, std::size_t attributes) {
+    for (const auto& path : lots) {
+        try {
+            std::ifstream in(path, std::ios::binary);
+            const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            const dbpf::PackageImage lot = dbpf::readImage(bytes);
+            const auto map = mapOf(lot);
+            if (!map) {
+                continue;
+            }
+            for (const auto& resource : lot.resources) {
+                if (resource.key.type != types::kSavedPerson) {
+                    continue;
+                }
+                try {
+                    xobj::SavedObject record = readSaved(resource, map->version, xobj::RecordKind::Person);
+                    if (record.person && record.attributes.size() == attributes) {
+                        return record;
+                    }
+                } catch (const std::exception&) {
+                }
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    return std::nullopt;
+}
+
 // The record of a Sim of another type with the attribute count a Sim of `entry`'s type gets, and its
-// semi-global attributes as many as `entry` gives. Empty when the lot has none.
+// semi-global attributes as many as `entry` gives, else one of another lot. Empty when none has one.
 std::optional<xobj::SavedObject> anotherSimRecord(SaveState& save, const SimObject& object, const objt::Entry& entry) {
     std::vector<std::pair<std::uint16_t, std::size_t>> sims;
     for (const auto& [index, at] : save.templates) {
@@ -179,7 +211,11 @@ std::optional<xobj::SavedObject> anotherSimRecord(SaveState& save, const SimObje
         } catch (const std::exception&) {
         }
     }
-    return std::nullopt;
+    auto record = otherLotSimRecord(save.owners.otherLots, attributeCount(object.definition));
+    if (record) {
+        record->semiAttributes.resize(semiAttributeCount(entry), 0);
+    }
+    return record;
 }
 
 // The record to start a new object's record from. A record left at its id by an object of the same type,

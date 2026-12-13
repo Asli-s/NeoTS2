@@ -61,6 +61,9 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
     actor.place = at;
     actor.age = look.age;
     actor.gender = look.gender;
+    if (look.fat) {
+        actor.heldMorphs = {{"topmorphs", "fattop", 1.0f}, {"botmorphs", "fatbot", 1.0f}};
+    }
     // The game gives teen humans' upper arms the body stretch (age 4, species 1).
     const bool teenArms = look.age == kTeenAge && look.species == 1;
     actor.rig = rigs.rig(look.skeleton, look.stretch, teenArms);
@@ -80,9 +83,9 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
         const SimPart& part = look.parts[index];
         auto overrides = part.overrides;
         if (part.part == kHairPart) {
-            // A hair's scalp is drawn over the Sim's bald head (its strands' alpha layers are not).
+            // A hair's scalp (its SimSkin materials) is drawn over the Sim's bald head.
             for (auto& o : overrides) {
-                if (lower(o.group) == "hair" && o.material != look.skinHair) {
+                if (o.material != look.skinHair) {
                     o.material = hairOverScalp(builder, assets, look, o.material);
                 }
             }

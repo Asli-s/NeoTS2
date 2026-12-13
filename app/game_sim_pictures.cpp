@@ -362,6 +362,16 @@ std::optional<ts2::tga::Pixels> Game::drawHeadPicture(std::uint32_t age, const t
     return actor ? drawCasPicture(age, *actor, *view) : std::nullopt;
 }
 
+// Which camera the game draws the Sim bin's pictures with is not known yet.
+std::optional<ts2::tga::Pixels> Game::drawWholeSimPicture(std::uint32_t age, const ts2::scene::MadeLook& look) {
+    if (!lotLife_) {
+        return std::nullopt;
+    }
+    const auto view = lotLife_->wholeSimPictureView(age);
+    const auto actor = view ? lotLife_->addHeadPictureSim(lot_, age, look) : std::nullopt;
+    return actor ? drawCasPicture(age, *actor, *view) : std::nullopt;
+}
+
 app::OverlayRows::Source Game::overlaySource(std::shared_ptr<const LotLife::AppearanceHairs> sim) {
     app::OverlayRows::Source overlays;
     overlays.overlaysOf = [this, sim](const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins,

@@ -41,6 +41,10 @@ float3 towardLight(int i, float3 world, out float reach) {
         const float d2 = dot(v, v);
         const float3 l = v * rsqrt(max(d2, 1e-12));
         reach = d2 <= lightDirections[i].w ? 1 / (1 + lightPositions[i].w * d2) : 0;
+        // A soft reach: the light fades to nothing over the last share w of its range squared.
+        if (lightCones[i].w > 0) {
+            reach *= saturate((1 - d2 / max(lightDirections[i].w, 1e-12)) / lightCones[i].w);
+        }
         if (lightCones[i].z > 0.5) {
             reach *= saturate((dot(l, lightDirections[i].xyz) - lightCones[i].x) * lightCones[i].y);
         }

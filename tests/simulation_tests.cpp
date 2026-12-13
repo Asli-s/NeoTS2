@@ -19,6 +19,7 @@
 #include "sim/linked_interactions.hpp"
 #include "sim/hood_save.hpp"
 #include "sim/hood_save_detail.hpp"
+#include "sim/household_combine.hpp"
 #include "sim/lot_world.hpp"
 #include "formats/swaf.hpp"
 #include "sim/family_picture.hpp"
@@ -2593,9 +2594,47 @@ void aNameRowIsTakenInEveryLanguage() {
     CHECK(ts2::sim::inEveryLanguage(lists, 2).empty() && ts2::sim::inEveryLanguage({}, 0).empty());
 }
 
+void householdCombineRefusals() {
+    using ts2::sim::CombineRefusal;
+    using ts2::sim::combineRefusal;
+    const ts2::sim::HouseholdLimits limits{8, 6, 10};
+    const ts2::sim::HouseholdCount four{4, 0, 0, 0}, five{5, 0, 0, 0}, pets{0, 5, 0, 0}, carrying{3, 0, 2, 0};
+    CHECK(combineRefusal(four, four, false, limits) == CombineRefusal::None);
+    CHECK(combineRefusal(four, four, true, limits) == CombineRefusal::Away);
+    CHECK(combineRefusal(four, five, false, limits) == CombineRefusal::TooMany);
+    CHECK(combineRefusal(pets, pets, false, limits) == CombineRefusal::TooMany);
+    CHECK(combineRefusal(ts2::sim::HouseholdCount{6, 0, 0, 0}, pets, false, limits) == CombineRefusal::TooMany);
+    CHECK(combineRefusal(four, carrying, false, limits) == CombineRefusal::TooManyWithBabies);
+    CHECK(combineRefusal(ts2::sim::HouseholdCount{0, 1, 0, 0}, ts2::sim::HouseholdCount{0, 2, 0, 0}, false, limits) == CombineRefusal::NoHumans);
+    CHECK(combineRefusal(four, four, false, {}) == CombineRefusal::TooMany);
+}
+
+void familyNumbersFollowTheMemberLists() {
+    ts2::sim::SavedNeighborhood hood;
+    const auto neighbor = [](std::uint32_t guid, std::int16_t family) {
+        ts2::sim::SavedNeighbor n;
+        n.guid = guid;
+        n.personData.assign(0xE7, 0);
+        n.personData[0x3D] = family;
+        return n;
+    };
+    hood.neighbors[1] = neighbor(0xA1, 25);
+    hood.neighbors[2] = neighbor(0xA2, 24);
+    hood.neighbors[3] = neighbor(0xA3, 7);
+    hood.neighbors[4] = neighbor(0xA4, 0);
+    hood.familyMembers[24] = {0xA1, 0xA2};
+    hood.familyMembers[5] = {0xA4};
+    ts2::sim::repairFamilyNumbers(hood);
+    CHECK(hood.neighbors[1].personData[0x3D] == 24);
+    CHECK(hood.neighbors[2].personData[0x3D] == 24);
+    CHECK(hood.neighbors[3].personData[0x3D] == 0);
+    CHECK(hood.neighbors[4].personData[0x3D] == 5);
+}
+
 // A made Sim's look records, as in Brenda's file: the age data's lists point into a resource list of
 // its face model, an empty key, its skeleton, then each part once in the order the lists (in key
-// order) first name it. Every face list takes the Sim's own face part, and an empty list is left out.
+// order) first name it. The skin keeps the catalog's face, every other category but 0x400 and 0x800
+// takes the Sim's own face, and categories 0x02 and 0x04 and an empty list are left out.
 void madeLookRecordsListEachPartOnce() {
     ts2::sim::MadeAgeLook look;
     look.ageFlag = 0x10;
@@ -2607,7 +2646,8 @@ void madeLookRecordsListEachPartOnce() {
     look.skeleton = {0xE519C933, 0x1C0532FA, 0xFF6B8A91, 0x3CC1ADAA};
     const ts2::dbpf::ResourceKey hair{0xEBCF3E27, 0x2C17B74A, 0x2F920455, 0}, body{0xEBCF3E27, 0x2C17B74A, 0x2F920450, 0},
         catalogFace{0xEBCF3E27, 0x2C17B74A, 0x11111111, 0};
-    look.lists = {{0x10001, {hair}}, {0x10002, {catalogFace}}, {0x10008, {body}}, {0x80001, {hair, body}}, {0x80002, {catalogFace}}, {0x100001, {}}};
+    look.lists = {{0x10001, {hair}},       {0x10002, {catalogFace}}, {0x10008, {body}}, {0x20001, {hair}},
+                  {0x800001, {hair, body}}, {0x800002, {catalogFace}}, {0x100001, {}}};
     ts2::dbpf::PackageImage package;
     ts2::sim::addMadeLookRecords(package, look);
     CHECK(package.resources.size() == 3);
@@ -2616,18 +2656,21 @@ void madeLookRecordsListEachPartOnce() {
         return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
     };
     const auto aged = ts2::propset::parse(body0(0));
-    CHECK(ts2::propset::number(aged, "product") == 0xFFFF && ts2::propset::number(aged, "listcnt") == 5 && ts2::propset::number(aged, "age") == 0x10);
+    CHECK(ts2::propset::number(aged, "product") == 0xFFFF && ts2::propset::number(aged, "listcnt") == 12 && ts2::propset::number(aged, "age") == 0x10);
     CHECK(aged.at("lk1") == std::to_string(0x10002) && ts2::propset::number(aged, "le0_0") == 3 && ts2::propset::number(aged, "le1_0") == 4 &&
-          ts2::propset::number(aged, "le2_0") == 5 && aged.at("ls3") == "2" && ts2::propset::number(aged, "le3_1") == 5 &&
-          ts2::propset::number(aged, "le4_0") == 4 && !aged.contains("ls5"));
+          ts2::propset::number(aged, "le2_0") == 5 && aged.at("lk3") == std::to_string(0x80002) && ts2::propset::number(aged, "le3_0") == 4 &&
+          aged.at("lk7") == std::to_string(0x800001) && aged.at("ls7") == "2" && ts2::propset::number(aged, "le7_1") == 5 &&
+          aged.at("lk8") == std::to_string(0x800002) && ts2::propset::number(aged, "le8_0") == 6 &&
+          aged.at("lk11") == std::to_string(0x10000002) && ts2::propset::number(aged, "le11_0") == 4 && !aged.contains("ls12"));
     const auto list = ts2::reflist::parse(body0(1));
-    CHECK(list.size() == 6 && list[0].instance == ts2::sim::newFaceModelKey(4).instance && list[1].type == 0 && list[2].instance == 0xFF6B8A91 &&
-          list[3].instance == hair.instance && list[4].group == 0xFFFFFFFF && list[4].instance == 1 && list[5].instance == body.instance);
+    CHECK(list.size() == 7 && list[0].instance == ts2::sim::newFaceModelKey(4).instance && list[1].type == 0 && list[2].instance == 0xFF6B8A91 &&
+          list[3].instance == hair.instance && list[4].group == 0xFFFFFFFF && list[4].instance == 1 && list[5].instance == body.instance &&
+          list[6].instance == catalogFace.instance);
     const auto face = ts2::propset::parse(body0(2));
     CHECK(package.resources[2].key.type == 0xEBCF3E27 && face.at("hairtone") == look.hairTone && ts2::propset::number(face, "age") == 0x10);
 
     // Glasses: a face part of their own (instance 2) with their categories and a list naming their
-    // model, worn after the face in every face list.
+    // model, worn after the face in every own face list.
     look.overlayCategories = {0x1327};
     ts2::dbpf::PackageImage withGlasses;
     ts2::sim::addMadeLookRecords(withGlasses, look);
@@ -2638,7 +2681,8 @@ void madeLookRecordsListEachPartOnce() {
     };
     const auto agedGlasses = ts2::propset::parse(glassesBody(0));
     CHECK(agedGlasses.at("ls1") == "2" && ts2::propset::number(agedGlasses, "le1_0") == 4 && ts2::propset::number(agedGlasses, "le1_1") == 5 &&
-          agedGlasses.at("ls4") == "2" && ts2::propset::number(agedGlasses, "le4_1") == 5 && ts2::propset::number(agedGlasses, "le2_0") == 6);
+          agedGlasses.at("ls3") == "2" && ts2::propset::number(agedGlasses, "le3_1") == 5 && ts2::propset::number(agedGlasses, "le2_0") == 6 &&
+          agedGlasses.at("ls8") == "1" && ts2::propset::number(agedGlasses, "le8_0") == 7);
     const auto glassesPart = ts2::propset::parse(glassesBody(3));
     CHECK(withGlasses.resources[3].key.instance == 2 && ts2::propset::number(glassesPart, "category") == 0x1327 &&
           ts2::propset::number(glassesPart, "parts") == 2);
@@ -4527,6 +4571,8 @@ std::vector<Test> simulationTests() {
         {"a kept name takes the template's name text", aKeptNameTakesTheTemplatesNameText},
         {"edited names are committed in the game's language", editedNamesAreCommittedInTheGamesLanguage},
         {"a name row is taken in every language", aNameRowIsTakenInEveryLanguage},
+        {"household combine refusals", householdCombineRefusals},
+        {"family numbers follow the member lists", familyNumbersFollowTheMemberLists},
         {"made look records list each part once", madeLookRecordsListEachPartOnce},
         {"newborn look records cover every age", newbornLookRecordsCoverEveryAge},
         {"a changed look rewrites the age data and its list", aChangedLookRewritesTheAgeDataAndItsList},

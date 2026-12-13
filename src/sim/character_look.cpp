@@ -582,19 +582,27 @@ void addMadeLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look) {
         used.push_back(key);
         return static_cast<std::uint32_t>(used.size() - 1);
     };
+    // The skin's face list (0x80) keeps the catalog's face. Categories 0x02 and 0x04 are dropped last.
+    constexpr int kCategories = 13;
+    constexpr std::uint32_t kOtherFaces = 0xC80, kEmptied = 0x02 | 0x04;
+    std::map<std::uint32_t, std::vector<dbpf::ResourceKey>> outfits = look.lists;
+    std::vector<dbpf::ResourceKey> faceList{ownFace};
+    faceList.insert(faceList.end(), ownOverlays.begin(), ownOverlays.end());
+    for (int i = 0; i < kCategories; ++i) {
+        const std::uint32_t category = 1u << i;
+        if ((category & kOtherFaces) == 0) {
+            outfits[category << 16 | kFacePart] = faceList;
+        }
+    }
+    std::erase_if(outfits, [](const auto& list) { return ((list.first >> 16) & kEmptied) != 0; });
     std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> lists;
-    for (const auto& [key, parts] : look.lists) {
+    for (const auto& [key, parts] : outfits) {
         if (parts.empty()) {
             continue;
         }
         std::vector<std::uint32_t> entries;
         for (const auto& part : parts) {
-            entries.push_back(indexOf((key & 0xFFFF) == kFacePart ? ownFace : part));
-        }
-        if ((key & 0xFFFF) == kFacePart) {
-            for (const auto& overlay : ownOverlays) {
-                entries.push_back(indexOf(overlay));
-            }
+            entries.push_back(indexOf(part));
         }
         lists.emplace_back(key, std::move(entries));
     }

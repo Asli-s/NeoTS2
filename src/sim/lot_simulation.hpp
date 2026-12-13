@@ -179,6 +179,7 @@ public:
     // A neighbor's character file (by neighbor id), on the lot or not: the one whose object
     // definition has the neighbor's GUID. Nullopt when unknown. Only looks it up, reads nothing.
     [[nodiscard]] std::optional<std::filesystem::path> characterFile(std::int16_t neighbor) const;
+    [[nodiscard]] const std::filesystem::path& lotFile() const { return lotFile_; }
     // The floor height at (x, y) in the lot's tiles (the scene's x and y) on storey `level` (1 = ground),
     // blended between its tile's corners, from the height grid the lot was saved with.
     [[nodiscard]] float floorHeight(std::int32_t level, float x, float y) const;
@@ -259,6 +260,7 @@ private:
     content::RecolourCatalog recolours_;
     // Character files by their Sim's GUID, gathered while the simulation is built.
     std::map<std::uint32_t, std::filesystem::path> characterFiles_;
+    std::filesystem::path lotFile_;
     IndexCodeSource code_;
     std::unordered_set<std::int16_t> madeAsLoaded_;
     std::optional<std::uint32_t> movingIn_;  // the family moveIn set

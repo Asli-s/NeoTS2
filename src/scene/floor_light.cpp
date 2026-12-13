@@ -321,7 +321,7 @@ void lightByBeam(Grid& grid, const LightSource& s, long long& budget) {
     // Where the beam's light falls below a hundredth, or 64 tiles at most, so odd settings stay cheap.
     constexpr float kFaint = 0.01f, kMaxReach = 64;
     const auto& b = s.beam;
-    const float strength = std::max({s.color[0], s.color[1], s.color[2]}) * s.floorIntensity;
+    const float strength = std::max({s.color[0], s.color[1], s.color[2]}) * s.floorIntensity * b.gain;
     if (!(strength > kFaint) || !std::isfinite(b.position[0]) || !std::isfinite(b.position[1]) || !std::isfinite(b.position[2]) ||
         std::fabs(b.position[0]) > 1e6f || std::fabs(b.position[1]) > 1e6f) {
         return;
@@ -351,8 +351,10 @@ void lightByBeam(Grid& grid, const LightSource& s, long long& budget) {
             }
             for (auto& half : cell->halves) {
                 if (half.valid && half.room == s.room) {
+                    // Each beam fills part of what is left up to full light, so several lamps over one
+                    // spot don't light it far past any of them, as the game's spread doesn't.
                     for (std::size_t c = 0; c < 3; ++c) {
-                        half.light[c] += s.color[c] * share;
+                        half.light[c] += s.color[c] * share * std::clamp(1.0f - half.light[c], 0.0f, 1.0f);
                     }
                 }
             }

@@ -774,6 +774,25 @@ void dropNeighbor(SavedNeighborhood& hood, std::int16_t id) {
 
 } // namespace
 
+void repairFamilyNumbers(SavedNeighborhood& hood) {
+    constexpr std::size_t kFamilyPersonData = 0x3D;
+    std::map<std::uint32_t, SavedNeighbor*> byGuid;
+    for (auto& [id, n] : hood.neighbors) {
+        byGuid.try_emplace(n.guid, &n);
+        if (n.personData.size() > kFamilyPersonData) {
+            n.personData[kFamilyPersonData] = 0;
+        }
+    }
+    for (const auto& [family, members] : hood.familyMembers) {
+        for (const std::uint32_t guid : members) {
+            const auto it = byGuid.find(guid);
+            if (it != byGuid.end() && it->second->personData.size() > kFamilyPersonData) {
+                it->second->personData[kFamilyPersonData] = static_cast<std::int16_t>(family);
+            }
+        }
+    }
+}
+
 std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighborhood& hood, CodeSource& code,
                                                           std::vector<nhoodid::NeighborhoodId> all,
                                                           const content::WantDefinitions* wantDefs) {
@@ -842,6 +861,7 @@ std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighb
         saved->neighbors[id] = SavedNeighbor{n.guid, n.personData, dna != hood.dna.end() ? genomeFromProperties(dna->second) : Genome{}};
         saved->neighbors[id].relationshipTable = loadedRelationshipTable(n.relationshipList);
     }
+    repairFamilyNumbers(*saved);
     saved->familyTies = hood.familyTies;
     for (const auto& [id, w] : hood.wants) {
         const auto slots = swaf::slots(w);

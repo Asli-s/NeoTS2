@@ -1154,6 +1154,12 @@ public:
     // Makes neighbor `a` neighbor `b`'s `type` (father, mother, spouse, sibling or child), as the game's
     // family ties do, and returns whether every step took. See World::setFamilyTie.
     bool setFamilyTie(std::int16_t a, std::int16_t b, famt::TieType type);
+    // Puts `ties` in place of neighbor `id`'s family ties, as Create a Sim's Family Tree page does.
+    void setFamilyTies(std::int16_t id, std::vector<famt::Tie> ties) {
+        if (hood_) {
+            ownNeighborhood().familyTies[id] = std::move(ties);
+        }
+    }
     // The neighbors neighbor `id` has a family tie of `type` with, in the order the record lists them.
     std::vector<std::int16_t> familyTies(std::int16_t id, famt::TieType type) const {
         std::vector<std::int16_t> out;
@@ -1796,6 +1802,10 @@ public:
     // No when this is set.
     void setDeclinesGameTips(bool declines) { declinesGameTips_ = declines; }
     bool declinesGameTips() const { return declinesGameTips_; }
+    // Create a Sim's backdrop makes no Sim a visitor (person data 0x20 stays 0), so its lines that
+    // visitors may not run, as the college's face line, still run.
+    void setCreateSimLot(bool createSim) { createSimLot_ = createSim; }
+    bool createSimLot() const { return createSimLot_; }
     void setAsksPhoneBook(bool asks) { asksPhoneBook_ = asks; }
     bool asksPhoneBook() const { return asksPhoneBook_; }
     // Asks anew for the asker, closing its earlier request. One still waiting or answered is kept.
@@ -2081,6 +2091,17 @@ public:
     void setAnimationMovesSkeleton(AnimationMovesSkeleton moves) { animationMovesSkeleton_ = std::move(moves); }
     const AnimationMovesSkeleton& animationMovesSkeleton() const { return animationMovesSkeleton_; }
     void setAnimationTurns(AnimationTurns turns) { animationTurns_ = std::move(turns); }
+    // The mesh groups whose material follows `group`'s, each lowercase with the material the model
+    // draws on it.
+    struct LinkedGroup {
+        std::string group, material;
+    };
+    using LinkedGroups = std::function<std::vector<LinkedGroup>(const SimObject& object, const std::string& group)>;
+    void setLinkedGroups(LinkedGroups linked) { linkedGroups_ = std::move(linked); }
+    // Called for each object create makes, before any of its scripts run.
+    using ObjectMade = std::function<void(SimObject& object)>;
+    void setObjectMade(ObjectMade made) { objectMade_ = std::move(made); }
+    const LinkedGroups& linkedGroups() const { return linkedGroups_; }
     // A locomotion clip's header as the walk planner reads it (see walk_plan.hpp). Without it,
     // walking Sims move at a fixed pace without clips.
     using LocoClips = std::function<std::optional<LocoClip>(const std::string& name)>;
@@ -2469,7 +2490,7 @@ private:
     };
     std::vector<NameRequest> nameRequests_;  // in the order asked
     bool asksPhoneBook_ = false, asksTypePicker_ = false, asksMessages_ = false, declinesGameTips_ = false,
-         asksChangeAppearance_ = false, asksDestination_ = false, asksPlanOutfit_ = false;
+         asksChangeAppearance_ = false, asksDestination_ = false, asksPlanOutfit_ = false, createSimLot_ = false;
     DialogQueue<PhoneBookRequest, std::int16_t> phoneBooks_;     // answers: the neighbor, 0 for Cancel
     DialogQueue<DestinationRequest, std::optional<Destination>> destinations_;  // answers: none for Cancel
     DialogQueue<TypePickerRequest, std::uint32_t> typePickers_;  // answers: the GUID, 0 for Cancel
@@ -2499,6 +2520,8 @@ private:
     std::optional<std::int64_t> lastGuidCount_;
     GuidClock guidClock_;
     AnimationTurns animationTurns_;
+    LinkedGroups linkedGroups_;
+    ObjectMade objectMade_;
     OutfitProperty outfitProperty_;
     HasCharacterFile hasCharacterFile_;
     ArchiveReader archiveReader_;

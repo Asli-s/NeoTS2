@@ -95,6 +95,7 @@ CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string,
     part.skinTone = text("skintone");
     part.hairTone = text("hairtone");
     part.family = text("family");
+    part.creator = text("creator");
     if (const auto name = p.find("name"); name != p.end()) {
         part.name = name->second;
     }
@@ -225,6 +226,8 @@ FaceSlider faceSlider(const scenegraph::Link& key, const std::map<std::string, s
     s.negativeScale = decimal(p, "negativescale", s.negativeScale);
     s.positiveScale = decimal(p, "positivescale", s.positiveScale);
     s.images = {propset::number(p, "image0id"), propset::number(p, "image1id")};
+    s.compareAge = propset::number(p, "compareage");
+    s.compareGender = propset::number(p, "comparegender");
     return s;
 }
 

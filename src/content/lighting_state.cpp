@@ -89,7 +89,10 @@ void makeNightsRealistic(Lighting& lighting) {
         }
         state.skylight = moonlit(state.skylight, kOutdoor);
         state.environment = moonlit(state.environment, kOutdoor);
+        // A room with a lamp on keeps the game's own, as its Sims and furniture would else go dim
+        // under the lamp.
         if (state.unlitRoom) {
+            state.unlitRoom->lampLit = state.unlitRoom->color;
             state.unlitRoom->color = moonlit(state.unlitRoom->color, kUnlitRoom);
         }
     }

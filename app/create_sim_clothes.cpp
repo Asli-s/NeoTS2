@@ -12,7 +12,7 @@ namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kGrid = 0x0BD73DA0, kPrevious = 0x121, kNext = 0x120, kBar = 0xEC8D06FF, kConstantsTable = 0x0BD726B1;
-constexpr std::uint32_t kBarTrack = 0xCF091020, kBarThumb = 0xCF091010;
+constexpr std::uint32_t kBarTrack = 0xCA200405, kBarThumb = 0xCA200400;
 constexpr std::uint32_t kTop = 0x04, kBody = 0x08, kBottom = 0x10;
 constexpr std::uint32_t kTopsButton = 0x01000000, kBottomsButton = 0x01000001, kBodiesButton = 0x01000002;  // window ids, leakcheck: ok
 constexpr std::uint32_t kFirstCategoryButton = 0x02000000, kFirstTitle = 0x0DE60000;
@@ -93,6 +93,8 @@ void CreateSimClothes::open(ts2::ui::Screen& screen) {
     if (page_ < 0) {
         return;
     }
+    // Leaving the page put the Sim back in everyday.
+    category_ = kEveryday;
     const bool tops = offers(category_, kTop);
     partsOffered_ = tops && offers(category_, kBottom) && offers(category_, kBody);
     part_ = tops ? kTop : kBody;
@@ -167,6 +169,25 @@ void CreateSimClothes::showPage(ts2::ui::Screen& screen) {
     screen.setVisible(screen.find(page_, kNext), list_.size() > first_ + perPage_);
     screen.setVisible(screen.find(page_, kPrevious), first_ != 0);
     bar_.set(screen, static_cast<int>((list_.size() + perPage_ - 1) / perPage_), 1, static_cast<int>(first_ / perPage_));
+}
+
+bool CreateSimClothes::mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y) {
+    if (page_ < 0 || !screen.visible(page_)) {
+        return false;
+    }
+    const bool on = e.type == ts2::platform::Event::Type::MouseDown && bar_.hit(screen, x, y) != GameScrollBar::Part::None;
+    if (bar_.mouseEvent(screen, e, x, y, ts2::platform::ticksNs() / 1'000'000)) {
+        first_ = static_cast<std::size_t>(bar_.value()) * perPage_;
+        showPage(screen);
+    }
+    return on || bar_.holdsMouse();
+}
+
+void CreateSimClothes::tick(ts2::ui::Screen& screen) {
+    if (page_ >= 0 && bar_.tick(screen, ts2::platform::ticksNs() / 1'000'000)) {
+        first_ = static_cast<std::size_t>(bar_.value()) * perPage_;
+        showPage(screen);
+    }
 }
 
 CreateSimClothes::Click CreateSimClothes::clicked(ts2::ui::Screen& screen, int window) {

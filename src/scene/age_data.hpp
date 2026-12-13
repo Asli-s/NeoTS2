@@ -73,6 +73,8 @@ struct MadeLook {
     std::shared_ptr<const faceshape::FaceShape> faceShape;
     std::string faceShapeName;
     std::vector<scenegraph::Link> faceOverlays;
+    // The age data's fitness 2.
+    bool fat = false;
     std::vector<std::string> problems;
 };
 

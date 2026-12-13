@@ -119,9 +119,12 @@ FrameView FrameView::make(const Camera& camera, unsigned width, unsigned height)
     f.fovY = camera.fovX > 0 ? 2 * std::atan(std::tan(camera.fovX / 2) / f.aspect) : camera.fovY;
     f.nearZ = camera.nearPlane > 0 ? camera.nearPlane : camera.farPlane / 10000;
     const auto& box = camera.orthographic;
-    f.viewProjection = (box[1] > box[0] ? Mat4::orthographic(box[0], box[1], box[2], box[3], f.nearZ, camera.farPlane)
-                                        : Mat4::perspective(f.fovY, f.aspect, f.nearZ, camera.farPlane)) *
-                       Mat4::lookAt(camera.eye, camera.target, camera.up);
+    Mat4 projection = box[1] > box[0] ? Mat4::orthographic(box[0], box[1], box[2], box[3], f.nearZ, camera.farPlane)
+                                      : Mat4::perspective(f.fovY, f.aspect, f.nearZ, camera.farPlane);
+    for (int i = 0; i < 4; ++i) {
+        projection.m[i] += camera.shiftX * projection.m[12 + i];
+    }
+    f.viewProjection = projection * Mat4::lookAt(camera.eye, camera.target, camera.up);
     f.sun = normalize({0.4f, -0.5f, 0.75f});
     return f;
 }
@@ -357,7 +360,8 @@ std::array<float, 12> skyCamera(const FrameView& f, float up) {
     // A square-on view's rays all run the same way.
     const bool square = camera.orthographic[1] != camera.orthographic[0];
     const float ty = square ? 0 : std::tan(f.fovY / 2), tx = ty * f.aspect;
-    return {s[0] * tx, s[1] * tx, s[2] * tx, 0, u[0] * ty, u[1] * ty, u[2] * ty, 0, forward[0], forward[1], forward[2], up};
+    const Vec3 middle = sub(forward, scale(s, tx * camera.shiftX));
+    return {s[0] * tx, s[1] * tx, s[2] * tx, 0, u[0] * ty, u[1] * ty, u[2] * ty, 0, middle[0], middle[1], middle[2], up};
 }
 
 std::array<float, 12> mirroredSkyCamera(const FrameView& f, const std::array<float, 4>& plane) {
@@ -751,6 +755,7 @@ void FramePlan::setLights(const RendererState& s, DrawUniforms& u, const Draw& d
             vu.frame.lightDirections[i][3] = light.range * light.range;
             std::copy(light.position.begin(), light.position.end(), vu.frame.lightPositions[i]);
             vu.frame.lightPositions[i][3] = light.falloff;
+            vu.frame.lightCones[i][3] = light.softReach ? 0.35f : 0.0f;
             if (light.spot) {
                 const float width = light.coneInner - light.coneOuter;
                 vu.frame.lightCones[i][0] = light.coneOuter;

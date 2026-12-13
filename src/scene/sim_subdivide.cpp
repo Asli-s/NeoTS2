@@ -117,6 +117,18 @@ constexpr double kLeastTurn = 1e-4;
 
 std::atomic<bool> smoothSimsOn{false};
 
+bool canSmooth(const Primitive& p) {
+    const std::size_t n = p.positions.size() / 3;
+    // Split, a primitive has four times the triangles and up to about twice the vertices, so one this
+    // big would outgrow its 32-bit vertex numbers. No Sim's comes near it.
+    constexpr std::size_t kMaxIndices = 1u << 26;
+    if (n == 0 || p.normals.size() != p.positions.size() || p.indices.size() < 3 || p.indices.size() % 3 != 0 ||
+        p.indices.size() > kMaxIndices || n > kMaxIndices) {
+        return false;
+    }
+    return std::none_of(p.indices.begin(), p.indices.end(), [n](std::uint32_t k) { return k >= n; });
+}
+
 // How a primitive's surface is joined up, worked out once from its resting shape: vertices split at
 // texture seams joined by place, and which edges are borders or creases.
 struct Topology {
@@ -301,7 +313,84 @@ std::vector<Vec> normalsAll(const Topology& t, const std::vector<Vec>& places, c
     return out;
 }
 
+std::vector<std::uint32_t> splitTriangles(Topology& t, const std::vector<std::uint32_t>& triangles) {
+    std::unordered_map<std::uint64_t, std::uint32_t> middles;
+    const auto middle = [&](std::uint32_t a, std::uint32_t b) {
+        const auto key = edgeKey(a, b);
+        if (const auto it = middles.find(key); it != middles.end()) {
+            return it->second;
+        }
+        t.ends.push_back({a, b});
+        t.newEdge.push_back(t.edgeIndex.at(edgeKey(t.weld[a], t.weld[b])));
+        return middles[key] = static_cast<std::uint32_t>(t.n + t.ends.size() - 1);
+    };
+    std::vector<std::uint32_t> out;
+    out.reserve(triangles.size() * 4);
+    for (std::size_t k = 0; k < triangles.size(); k += 3) {
+        const std::uint32_t a = triangles[k], b = triangles[k + 1], c = triangles[k + 2];
+        const std::uint32_t ab = middle(a, b), bc = middle(b, c), ca = middle(c, a);
+        out.insert(out.end(), {a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca});
+    }
+    return out;
+}
+
+std::vector<float> unitNormals(const Primitive& p) {
+    std::vector<float> normals = p.normals;
+    for (std::uint32_t i = 0; i < normals.size() / 3; ++i) {
+        put(normals, i, normalized(at(normals, i)));
+    }
+    return normals;
+}
+
 } // namespace
+
+struct SmoothFollow {
+    Topology topology;
+    std::vector<float> positions;
+};
+
+std::shared_ptr<const SmoothFollow> smoothFollow(const Primitive& unsmoothed) {
+    if (!canSmooth(unsmoothed)) {
+        return nullptr;
+    }
+    auto follow = std::make_shared<SmoothFollow>();
+    follow->positions = unsmoothed.positions;
+    follow->topology = joinUp(unsmoothed.positions, unitNormals(unsmoothed), unsmoothed.indices);
+    splitTriangles(follow->topology, unsmoothed.indices);
+    return follow;
+}
+
+std::size_t smoothedVertices(const SmoothFollow& follow) {
+    return follow.topology.n + follow.topology.ends.size();
+}
+
+bool followSmoothing(const SmoothFollow& follow, const std::vector<float>& moves, const std::vector<float>& normals,
+                     std::vector<float>& positions, std::vector<float>& smoothedNormals) {
+    const Topology& t = follow.topology;
+    const std::size_t total = smoothedVertices(follow);
+    if (moves.size() != t.n * 3 || normals.size() != t.n * 3 || positions.size() != total * 3 || smoothedNormals.size() != total * 3) {
+        return false;
+    }
+    std::vector<float> moved = follow.positions, unit = normals;
+    for (std::uint32_t i = 0; i < t.n; ++i) {
+        put(moved, i, add(at(moved, i), at(moves, i)));
+        put(unit, i, normalized(at(normals, i)));
+    }
+    const std::vector<Vec> placed = placeAll(t, moved, unit);
+    for (std::uint32_t i = 0; i < total; ++i) {
+        put(positions, i, placed[i]);
+        if (i < t.n) {
+            put(smoothedNormals, i, normalized(at(normals, i)));
+            continue;
+        }
+        const auto [a, b] = t.ends[i - t.n];
+        const Vec middle = scale(add(normalized(at(normals, a)), normalized(at(normals, b))), 0.5);
+        if (dot(middle, middle) > 0.25) {
+            put(smoothedNormals, i, normalized(middle));
+        }
+    }
+    return true;
+}
 
 void setSmoothSims(bool on) {
     smoothSimsOn = on;
@@ -312,48 +401,20 @@ bool smoothSims() {
 }
 
 void smoothSubdivide(Primitive& p) {
+    if (!canSmooth(p)) {
+        return;
+    }
     const std::size_t n = p.positions.size() / 3;
-    // Split, a primitive has four times the triangles and up to about twice the vertices, so one this
-    // big would outgrow its 32-bit vertex numbers. No Sim's comes near it.
-    constexpr std::size_t kMaxIndices = 1u << 26;
-    if (n == 0 || p.normals.size() != p.positions.size() || p.indices.size() < 3 || p.indices.size() % 3 != 0 ||
-        p.indices.size() > kMaxIndices || n > kMaxIndices) {
-        return;
-    }
-    if (std::any_of(p.indices.begin(), p.indices.end(), [n](std::uint32_t k) { return k >= n; })) {
-        return;
-    }
     constexpr std::size_t streams = Primitive::kMorphStreams;
     const bool morphed = p.morphs.size() == n * streams && p.positionDeltas.size() == n * streams * 3 && p.normalDeltas.size() == n * streams * 3;
     const std::vector<std::uint32_t> triangles = p.indices;
     const std::vector<float> positions = p.positions;
-    std::vector<float> normals = p.normals;
-    for (std::uint32_t i = 0; i < n; ++i) {
-        put(normals, i, normalized(at(normals, i)));
-    }
+    const std::vector<float> normals = unitNormals(p);
     Topology t = joinUp(positions, normals, triangles);
-
-    // Split every triangle in four through its edges' middles.
-    std::unordered_map<std::uint64_t, std::uint32_t> middles;
-    const auto middle = [&](std::uint32_t a, std::uint32_t b) {
-        const auto key = edgeKey(a, b);
-        if (const auto it = middles.find(key); it != middles.end()) {
-            return it->second;
-        }
-        const std::uint32_t m = appendMidpoint(p, a, b);
-        const std::uint32_t edge = t.edgeIndex.at(edgeKey(t.weld[a], t.weld[b]));
-        t.ends.push_back({a, b});
-        t.newEdge.push_back(edge);
-        return middles[key] = m;
-    };
-    std::vector<std::uint32_t> out;
-    out.reserve(triangles.size() * 4);
-    for (std::size_t k = 0; k < triangles.size(); k += 3) {
-        const std::uint32_t a = triangles[k], b = triangles[k + 1], c = triangles[k + 2];
-        const std::uint32_t ab = middle(a, b), bc = middle(b, c), ca = middle(c, a);
-        out.insert(out.end(), {a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca});
+    p.indices = splitTriangles(t, triangles);
+    for (const auto& [a, b] : t.ends) {
+        appendMidpoint(p, a, b);
     }
-    p.indices = std::move(out);
 
     const std::vector<Vec> rest = placeAll(t, positions, normals);
     const std::vector<Vec> restNormals = normalsAll(t, rest, p.indices, normals);

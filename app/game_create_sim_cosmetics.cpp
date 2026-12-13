@@ -42,6 +42,15 @@ void Game::showCreateSimFace() {
     const bool rebuilt = listsChanged || look.faceOverlays() != page.worn();
     page.setSim(screen_, rebuilt ? overlaySource(std::make_shared<const LotLife::AppearanceHairs>(sim)) : OverlayRows::Source{},
                 look.faceOverlays(), faceTone, offered, listsChanged);
+    // The face's overlays need not hold the eye colour.
+    auto& eyes = createSim_->window.hair();
+    std::vector<std::string> eyeWorn = look.faceOverlays();
+    if (!look.eyeColour().empty() && std::ranges::find(eyeWorn, look.eyeColour()) == eyeWorn.end()) {
+        eyeWorn.push_back(look.eyeColour());
+    }
+    const bool eyesRebuilt = listsChanged || eyeWorn != eyes.eyeWorn();
+    eyes.setEyes(screen_, eyesRebuilt ? overlaySource(std::make_shared<const LotLife::AppearanceHairs>(sim)) : OverlayRows::Source{},
+                 std::move(eyeWorn), faceTone, eyesRebuilt);
 }
 
 void Game::editCreateSimFace() {

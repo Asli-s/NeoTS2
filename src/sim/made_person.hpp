@@ -18,6 +18,14 @@ struct MadePerson {
     std::int16_t aspiration = 0;
     std::array<int, 3> turnOns{};          // two turn-ons and a turn-off by number, 0 for none
     std::string bio;
+    static constexpr std::int16_t kNormalFitness = 500, kFatFitness = 1000;
+    // Person data 0x52 and 0x51, the body flags (1 fat).
+    std::int16_t fitness = kNormalFitness, bodyFlags = 0;
+    // Writes the body flags whole, so a fit or pregnant Sim's other flags go.
+    void setFitness(std::int16_t value) {
+        fitness = value;
+        bodyFlags = value > 501 ? 1 : 0;
+    }
 
     bool operator==(const MadePerson&) const = default;
 

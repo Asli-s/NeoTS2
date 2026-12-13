@@ -474,9 +474,9 @@ void floorLightFollowsASpotBeam() {
     lamp.beam.falloff = 0.25f;
     auto g = testFloor(4, 1);
     CHECK(light(g, {lamp}, nullptr));
-    // Under it: 0.05 ambient plus the light at 2.06 tiles (a half's centre is a quarter tile off).
+    // Under it: 0.05 ambient plus the light at 2.06 tiles, which fills its share of what is left up to full light (a half's centre is a quarter tile off).
     const float d2 = 2 * 0.25f * 0.25f + 4;
-    CHECK(std::abs(floorLight(g, 0, 0) - (0.05f + (2 / std::sqrt(d2)) / (1 + 0.25f * d2))) < 1e-5f);
+    CHECK(std::abs(floorLight(g, 0, 0) - (0.05f + 0.95f * (2 / std::sqrt(d2)) / (1 + 0.25f * d2))) < 1e-5f);
     // Four tiles along is far outside the cone: ambient only, as the beam isn't spread.
     CHECK(floorLight(g, 7, 0) == 0.05f);
     // Aimed up, the floor gets none of it.
@@ -1782,7 +1782,11 @@ void objectShadowsFollowTheGame() {
 
     Facts none = pinball;
     none.data68 = 1;
-    CHECK(requested(none) == Kind::Model && showsShadowGroups(Kind::Model));
+    CHECK(requested(none) == Kind::None && !showsShadowGroups(Kind::None));
+    CHECK(resolved(requested(none), false, none) == Kind::None && resolved(requested(none), true, none) == Kind::None);
+    Facts noneOnWall = wall;
+    noneOnWall.data68 = 1;
+    CHECK(requested(noneOnWall) == Kind::None);
     Facts live = pinball;
     live.data68 = 3;
     CHECK(resolved(requested(live), true, live) == Kind::Live);
@@ -1791,10 +1795,15 @@ void objectShadowsFollowTheGame() {
     door.type = 8;
     door.hasShadowGroups = true;
     CHECK(resolved(requested(door), true, door) == Kind::Quad);
+    Facts noneDoor = door;
+    noneDoor.data68 = 1;
+    CHECK(requested(noneDoor) == Kind::None);
     door.hasShadowGroups = false;
+    door.data68 = 1;
     CHECK(requested(door) == Kind::Model);
     Facts empty;
     empty.type = 4;
+    empty.data68 = 1;
     CHECK(requested(empty) == Kind::Model);
     CHECK(isShadowGroup("GroundShadow") && isShadowGroup("westwallshadow") && !isShadowGroup("shadows"));
 

@@ -861,7 +861,7 @@ public:
     std::string objectName(const SimObject& object);
     std::optional<std::array<std::string, 2>> neighborNames(std::int16_t id);
     std::optional<bool> cameraControl(const bhav::Instruction& in, Frame& f);
-    static void setMaterial(SimObject& object, MaterialChange change);
+    void setMaterial(SimObject& object, MaterialChange change);
     std::optional<CreateSpot> tileBeside(const SimObject& sim, std::int16_t turn);
     bool onLotTile(std::int32_t level, int x, int y);
     bool tileRefuses(const CreateSpot& spot, std::uint8_t flags, std::uint32_t guid);

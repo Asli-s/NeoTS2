@@ -135,6 +135,11 @@ CreateSimBar::Click CreateSimBar::clicked(ts2::ui::Screen& screen, int window) {
         if (id == kSelect || (id == kAdd && !college_)) {
             const int menu = screen.find(tile, id == kSelect ? kSimMenu : kNewMenu);
             const bool open = !screen.visible(menu);
+            for (const int other : tiles_) {
+                if (other != tile) {
+                    closeMenus(screen, other);
+                }
+            }
             screen.setVisible(menu, open);
             screen.setChecked(window, open);
             return {};

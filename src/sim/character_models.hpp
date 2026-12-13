@@ -63,11 +63,13 @@ struct FaceMaterialLook {
     std::string name;
     FaceTexture eye, brow;
     std::string eyeColour, browFamily, hairTone, skinTone;
-    // Facial hair, after the eye colour and eyebrows in the overlay list, each family with its texture.
+    // Facial hair and makeup, each family with its texture.
     std::vector<std::string> facialHairFamilies;
     std::vector<FaceTexture> facialHair;
     // Mesh overlays (glasses) last in the overlay list, with no texture.
     std::vector<std::string> meshOverlayFamilies;
+    // When not empty, the overlay list in the Sim's own order, in place of the two lists above.
+    std::vector<std::string> overlayOrder;
     int age = 0;
     std::uint32_t paramGender = 0;
     // A made Sim's material lists its overlays eyebrows first, a newborn's eye colour first. The

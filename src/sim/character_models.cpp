@@ -338,11 +338,17 @@ std::vector<std::uint8_t> newFaceMaterial(std::span<const std::uint8_t> catalogM
             overlays.push_back(*family + ",");
         }
     }
-    for (const std::string& family : look.facialHairFamilies) {
-        overlays.push_back(family + ",");
-    }
-    for (const std::string& family : look.meshOverlayFamilies) {
-        overlays.push_back(family + ",");
+    if (!look.overlayOrder.empty()) {
+        for (const std::string& family : look.overlayOrder) {
+            overlays.push_back(family + ",");
+        }
+    } else {
+        for (const std::string& family : look.facialHairFamilies) {
+            overlays.push_back(family + ",");
+        }
+        for (const std::string& family : look.meshOverlayFamilies) {
+            overlays.push_back(family + ",");
+        }
     }
     properties["cafHairTone"] = look.hairTone;
     properties["cafNumOverlays"] = std::to_string(overlays.size());

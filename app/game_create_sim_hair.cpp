@@ -49,7 +49,28 @@ void Game::editCreateSimHair() {
         return;
     }
     auto& editing = *createSim_->editing;
-    const auto& page = createSim_->window.hair();
+    auto& page = createSim_->window.hair();
+    // A new eye colour tells the scripts nothing.
+    if (const auto eyes = page.takeEyeColour()) {
+        constexpr std::uint32_t kLookChanged = 1;
+        if (eyes->family != editing.now.look.eyeColour() && editing.now.look.setEyeColour(eyes->family, eyes->overlays)) {
+            editing.history.push(editing.now, kLookChanged);
+            redrawCreateSimSim(kLookChanged);
+        }
+        return;
+    }
+    if (const auto preset = page.takePresetPick()) {
+        pickCreateSimFacePreset(*preset);
+        return;
+    }
+    if (const auto change = page.takeFaceChange()) {
+        editCreateSimFace(*change);
+        return;
+    }
+    if (page.faceSliders() != nullptr) {
+        showCreateSimFaceSliders();
+        return;
+    }
     if (editing.now.look.setHairs(page.hairTone(), page.hairSlots(), lotLife_->outfitCatalog().get())) {
         const auto& look = editing.now.look;
         createSim_->hairShownFor = std::make_tuple(look.age(), look.gender(), look.hairColour(), look.hairSlots());

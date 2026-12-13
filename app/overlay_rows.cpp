@@ -17,8 +17,8 @@ constexpr std::uint32_t kOverlayGrid = 0x4011, kOverlayPrevious = 0x4008, kOverl
 constexpr std::uint32_t kOverlayIcon = 0xADA5FB3D, kOverlayItem = 0xCB980E93, kConstantsTable = 0xACA52919;
 constexpr std::uint32_t kNoneSlash = 0x3, kOverlayButton = 0x5, kOverlayPicture = 0x6, kOverlayShape = 0xCB002255;
 constexpr std::uint32_t kDrawnPicture = 0x6, kDrawnShape = 0xCF090965, kCasItem = 0xCB980E53, kCasShape = 0xCA200705;
+constexpr std::uint32_t kEyeItem = 0xCB980E65, kEyeShape = 0xCA200870;
 constexpr std::uint32_t kUiImageType = 0x856DDBAC;
-constexpr std::uint32_t kBarTrack = 0xCF091020, kBarThumb = 0xCF091010;
 constexpr int kOverlayColumns = 4, kOverlaysPerPage = 4;
 constexpr int kMaxPerPage = 64;
 
@@ -53,7 +53,7 @@ std::pair<std::size_t, std::size_t> scriptGridSize(const std::vector<std::string
     return {static_cast<std::size_t>(across), static_cast<std::size_t>(page)};
 }
 
-void OverlayRows::attach(ts2::ui::Screen& screen, int root, std::span<const Kinds> rows) {
+void OverlayRows::attach(ts2::ui::Screen& screen, int root, std::span<const Kinds> rows, BarPictures bar) {
     clear();
     root_ = root;
     rows_.resize(rows.size());
@@ -62,8 +62,9 @@ void OverlayRows::attach(ts2::ui::Screen& screen, int root, std::span<const Kind
         row.component = rows[i].component;
         row.subtypes = rows[i].subtypes;
         row.bins = rows[i].bins;
+        row.swap = rows[i].swap;
         const int component = screen.find(root, row.component);
-        row.bar.attach(screen, component >= 0 ? screen.find(component, kOverlayBar) : -1, kImages, kBarTrack, kBarThumb, true);
+        row.bar.attach(screen, component >= 0 ? screen.find(component, kOverlayBar) : -1, kImages, bar.track, bar.thumb, true);
         const auto constants = screen.childTexts(component >= 0 ? screen.find(component, kConstantsTable) : -1);
         std::tie(row.columns, row.perPage) =
             scriptGridSize(constants, "kOverlayGridNumColumns", "kOverlayGridNumPerPage", kOverlayColumns, kOverlaysPerPage);
@@ -163,8 +164,9 @@ void OverlayRows::show(ts2::ui::Screen& screen, Row& row) {
             if (const int button = screen.find(item, kOverlayButton); button >= 0) {
                 screen.setChecked(button, choice.family.empty() ? !wornAny : wears(choice.family));
             }
-            // The makeup rows show catalog icons, the other rows pictures of the face wearing them.
-            if (!choice.family.empty() && row.itemScript != kOverlayItem) {
+            // The makeup and eye colour rows show catalog icons, the others pictures of the face wearing them.
+            const bool icons = row.itemScript == kOverlayItem || row.itemScript == kEyeItem;
+            if (!choice.family.empty() && !icons) {
                 auto [kept, drawn] = pictures_.try_emplace({choice.family, faceTone_});
                 if (drawn) {
                     if (auto picture = source_.pictureOf ? source_.pictureOf(choice, faceTone_) : std::nullopt) {
@@ -178,7 +180,7 @@ void OverlayRows::show(ts2::ui::Screen& screen, Row& row) {
             } else if (!choice.family.empty() && choice.icon && choice.icon->type == kUiImageType) {
                 auto [kept, made] = swatches_.try_emplace(choice.family);
                 if (made) {
-                    const auto shape = screen.data().image(kImages, kOverlayShape);
+                    const auto shape = screen.data().image(kImages, row.itemScript == kEyeItem ? kEyeShape : kOverlayShape);
                     const auto icon = screen.data().image(choice.icon->group, choice.icon->instance);
                     if (shape && icon) {
                         kept->second = ts2::content::masked(ts2::content::cubicScaled(*icon, shape->width, shape->height), *shape);
@@ -217,7 +219,16 @@ void OverlayRows::pick(ts2::ui::Screen& screen, Row& row, const Choice& choice) 
         return std::any_of(row.choices.begin(), row.choices.end(), [&](const Choice& c) { return !c.family.empty() && c.family == family; });
     };
     const bool wasWorn = !choice.family.empty() && std::find(worn_.begin(), worn_.end(), choice.family) != worn_.end();
-    if (choice.family.empty()) {
+    picked_ = choice.family;
+    if (row.swap) {
+        if (!wasWorn && !choice.family.empty()) {
+            if (const auto old = std::find_if(worn_.begin(), worn_.end(), inRow); old != worn_.end()) {
+                *old = choice.family;
+            } else {
+                worn_.push_back(choice.family);
+            }
+        }
+    } else if (choice.family.empty()) {
         std::erase_if(worn_, inRow);
     } else if (wasWorn) {
         std::erase(worn_, choice.family);
@@ -244,6 +255,28 @@ OverlayRows::Row* OverlayRows::rowOf(const ts2::ui::Screen& screen, int window) 
         }
     }
     return nullptr;
+}
+
+bool OverlayRows::mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y) {
+    bool took = false;
+    for (auto& row : rows_) {
+        took = took || (e.type == ts2::platform::Event::Type::MouseDown && row.bar.hit(screen, x, y) != GameScrollBar::Part::None);
+        if (row.bar.mouseEvent(screen, e, x, y, ts2::platform::ticksNs() / 1'000'000)) {
+            row.first = static_cast<std::size_t>(row.bar.value()) * row.perPage;
+            show(screen, row);
+        }
+        took = took || row.bar.holdsMouse();
+    }
+    return took;
+}
+
+void OverlayRows::tick(ts2::ui::Screen& screen) {
+    for (auto& row : rows_) {
+        if (row.bar.tick(screen, ts2::platform::ticksNs() / 1'000'000)) {
+            row.first = static_cast<std::size_t>(row.bar.value()) * row.perPage;
+            show(screen, row);
+        }
+    }
 }
 
 std::optional<bool> OverlayRows::clicked(ts2::ui::Screen& screen, int window) {

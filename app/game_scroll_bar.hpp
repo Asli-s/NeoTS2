@@ -1,5 +1,6 @@
 #pragma once
 
+#include "platform/platform.hpp"
 #include "ui/screen.hpp"
 
 #include <algorithm>
@@ -138,6 +139,19 @@ public:
         pressed_ = Part::None;
         hover_ = hit(screen, x, y);
         showFrame(screen);
+    }
+    // True when the value changed.
+    bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y, std::uint64_t ms) {
+        using Type = ts2::platform::Event::Type;
+        const int before = value_;
+        if (e.type == Type::MouseDown && e.button == ts2::platform::MouseButton::Left) {
+            mouseDown(screen, x, y, ms);
+        } else if (e.type == Type::MouseUp && e.button == ts2::platform::MouseButton::Left) {
+            mouseUp(screen, x, y);
+        } else if (e.type == Type::MouseMotion) {
+            mouseMove(screen, x, y);
+        }
+        return value_ != before;
     }
     // Called each frame with the time in milliseconds: repeats a held press on the track. True when
     // the value changed.

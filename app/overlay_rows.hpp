@@ -26,6 +26,11 @@ std::uint32_t tableNumber(const std::vector<std::string>& lines, std::string_vie
 std::pair<std::size_t, std::size_t> scriptGridSize(const std::vector<std::string>& constants, const char* columnsName,
                                                    const char* perPageName, int columns, int perPage);
 
+// The page bars' pictures differ between Create a Sim and Change Appearance.
+struct OverlayRowsBar {
+    std::uint32_t track = 0xCF091020, thumb = 0xCF091010;
+};
+
 // The face overlay rows ("overlays component" windows) of Create a Sim's makeup page and the
 // mirror's Change Appearance dialog.
 class OverlayRows {
@@ -46,12 +51,16 @@ public:
         std::function<std::optional<std::uint32_t>(const std::string& family)> binOf;
         std::function<std::optional<ts2::tga::Pixels>(const Choice& choice, const std::string& hairTone)> pictureOf;
     };
+    // A `swap` row always has one worn. A pick takes its place, and picking the worn one keeps it.
     struct Kinds {
         std::uint32_t component;
         std::vector<std::uint32_t> subtypes, bins;
+        bool swap = false;
     };
 
-    void attach(ts2::ui::Screen& screen, int root, std::span<const Kinds> rows);
+    using BarPictures = OverlayRowsBar;
+    static constexpr BarPictures kCreateSimBar{0xCA200405, 0xCA200400};
+    void attach(ts2::ui::Screen& screen, int root, std::span<const Kinds> rows, BarPictures bar = {});
     void clear();
     // `faceTone` colours eyebrows and facial hair. Every row lists anew.
     void setSource(Source source, std::vector<std::string> worn, std::string faceTone);
@@ -61,9 +70,14 @@ public:
     void fill(ts2::ui::Screen& screen, std::size_t row);
     // A released button. Nullopt when it isn't a row's, else whether a pick changed the worn list.
     std::optional<bool> clicked(ts2::ui::Screen& screen, int window);
+    // True when a page bar took the event.
+    bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
+    void tick(ts2::ui::Screen& screen);
     bool offers(const std::vector<std::uint32_t>& subtypes, const std::vector<std::uint32_t>& bins) const;
 
     const std::vector<std::string>& worn() const { return worn_; }
+    // The family the last pick put on, empty for none.
+    const std::string& picked() const { return picked_; }
     const std::string& faceTone() const { return faceTone_; }
 
 private:
@@ -72,6 +86,7 @@ private:
         std::vector<std::uint32_t> subtypes, bins;
         bool none = true;
         bool built = false;
+        bool swap = false;
         std::vector<Choice> choices;  // the none button's has no family
         std::size_t first = 0;
         std::size_t columns = 4, perPage = 4;
@@ -87,6 +102,7 @@ private:
     std::vector<Row> rows_;
     Source source_;
     std::vector<std::string> worn_;
+    std::string picked_;
     std::string faceTone_;
     std::map<std::string, std::optional<ts2::tga::Pixels>> swatches_;
     std::map<std::pair<std::string, std::string>, std::optional<ts2::tga::Pixels>> pictures_;

@@ -37,9 +37,6 @@ struct LauncherSettings {
     // beam, night light is a dim grey moonlight, and rooms with no lamp on are dark. The original game
     // does none of this, so it is off by default.
     bool lightingImprovements = false;
-    // Create a Sim's pages start at the middle of the screen instead of beside the name. Not in the
-    // original game, so off unless the player turns it on.
-    bool createSimRight = false;
     // The game's "Do you want Game Tips?" question is answered No. NeoTS2 can't ask it yet and
     // otherwise answers Yes.
     bool noGameTips = false;

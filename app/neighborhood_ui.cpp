@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <array>
 #include <cmath>
@@ -495,6 +496,28 @@ std::map<std::uint32_t, ts2::business::Business> lotBusinesses(const fs::path& h
         }
     }
     return out;
+}
+
+// A limit the file doesn't hold is 0, which refuses every combine.
+ts2::sim::HouseholdLimits readHouseholdLimits(const fs::path& install) {
+    ts2::sim::HouseholdLimits limits;
+    const auto file = ts2::content::newestDataFile(ts2::content::findProducts(install), "Res/Config/globalProps.xml");
+    if (!file) {
+        return limits;
+    }
+    const auto props = ts2::content::readPropsFile(*file);
+    const auto value = [&](const char* key) {
+        const auto it = props.values.find(key);
+        int number = 0;
+        if (it != props.values.end()) {
+            std::from_chars(it->second.data(), it->second.data() + it->second.size(), number);
+        }
+        return std::max(0, number);
+    };
+    limits.humans = value("maxTotalHumans");
+    limits.pets = value("maxTotalPets");
+    limits.sims = value("maxTotalSims");
+    return limits;
 }
 
 // The cards of the lots a household lives on and of the community lots. The lots are those the
@@ -1184,11 +1207,13 @@ NeighborhoodUi::Content NeighborhoodUi::read(const fs::path& hoodPackage, const 
     const std::int32_t type = identity.type;
     // A college's bin holds the households of value 8 2, every other neighborhood's those of 1.
     std::vector<BinItem> families = homelessFamilies(folder, type == kUniversity ? 2 : 1);
+    std::optional<ts2::content::Neighborhood> hood;
     if (!families.empty()) {
         try {
-            const auto hood = ts2::content::loadNeighborhood(ts2::content::neighborhoodPackage(folder));
+            hood = ts2::content::loadNeighborhood(ts2::content::neighborhoodPackage(folder));
             for (auto& item : families) {
-                item.friends = ts2::content::familyFriends(hood, item.household);
+                item.friends = ts2::content::familyFriends(*hood, item.household);
+                item.count = ts2::sim::householdCount(*hood, item.household);
             }
         } catch (const std::exception& ex) {
             ts2::diag::warnOnce(std::string("neighborhood: the family friends can't be counted: ") + ex.what());
@@ -1196,11 +1221,20 @@ NeighborhoodUi::Content NeighborhoodUi::read(const fs::path& hoodPackage, const 
     }
     const auto characters = charactersOnDemand(folder);
     auto cards = lotCards(folder, hoodPackage, identity, install, characters);
+    if (hood) {
+        for (auto& [lot, card] : cards) {
+            const auto family = hood->families.find(card.family);
+            if (card.family != 0 && family != hood->families.end()) {
+                card.count = ts2::sim::householdCount(*hood, card.family);
+                card.away = family->second.currentLot != family->second.lot;
+            }
+        }
+    }
     const bool secretSocietyPlaced =
         std::ranges::any_of(cards, [](const auto& card) { return card.second.lotType == kSecretSocietyLot; });
     return {std::move(families), catalogLots(user), specialtyLots(install, type == kUniversity, secretSocietyPlaced), livedInLots(folder),
             std::move(cards), type, DecorationBin::read(user, install), characters, user, install,
-            ts2::content::readUserProps(user).flag(kHouseInfoKey).value_or(false)};
+            ts2::content::readUserProps(user).flag(kHouseInfoKey).value_or(false), hood ? readHouseholdLimits(install) : ts2::sim::HouseholdLimits{}};
 }
 
 void NeighborhoodUi::showSubNeighborhoodChoosers(const fs::path& folder) {
@@ -1369,6 +1403,7 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
     install_ = std::move(content.install);
     simsReadingLot_ = 0;
     cards_ = std::move(content.cards);
+    householdLimits_ = content.householdLimits;
     cardLot_ = 0;
     binBeforeCard_ = Bin::None;
     tag_ = screen_.addWindows({tagWindow("IGZWinGen", {{"image", std::format("{{{:08x},{:08x}}}", kTagImageGroup, kTagBox)}, {"edgeimage", "yes"}})}, 0, 0);
@@ -2885,6 +2920,7 @@ void NeighborhoodUi::takeHouseholds(Content content) {
     }
     occupied_ = std::move(content.occupied);
     cards_ = std::move(content.cards);
+    householdLimits_ = content.householdLimits;
     characters_ = std::move(content.characters);
     simsReadingLot_ = 0;
     newCardSims_ = true;

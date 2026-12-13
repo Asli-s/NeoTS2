@@ -609,6 +609,26 @@ void clipsAt(const Actor& actor, double seconds, std::vector<LayeredClip>& clips
     }
 }
 
+// Two skeletons with the same joints and rest pose give the same number.
+std::size_t skeletonShape(const Rig* rig) {
+    if (rig == nullptr) {
+        return 0;
+    }
+    std::size_t h = std::hash<float>{}(rig->stretch);
+    const auto add = [&](std::size_t v) { h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2); };
+    for (const auto& node : rig->nodes) {
+        add(std::hash<std::string>{}(node.name));
+        add(static_cast<std::size_t>(node.parent + 1));
+        for (const float v : node.translation) {
+            add(std::hash<float>{}(v));
+        }
+        for (const float v : node.rotation) {
+            add(std::hash<float>{}(v));
+        }
+    }
+    return h;
+}
+
 } // namespace
 
 void poseActors(const Scene& scene, double seconds, ScenePose& out) {
@@ -633,7 +653,8 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
     std::unordered_map<std::size_t, std::vector<float>> morphs;
     std::unordered_map<std::size_t, int> morphMeshes;
     std::unordered_map<std::size_t, std::array<float, 4>> eyes;
-    const auto weighMorphs = [&](std::size_t instance, const Mesh& mesh, std::span<const cobject::SavedBlend> start) {
+    const auto weighMorphs = [&](std::size_t instance, const Mesh& mesh, std::span<const cobject::SavedBlend> start,
+                                 std::span<const cobject::SavedBlend> held) {
         if (std::any_of(mesh.primitives.begin(), mesh.primitives.end(), [](const Primitive& p) { return !p.eyeUvs.empty(); })) {
             auto& values = eyes.try_emplace(instance).first->second;
             if (const auto was = out.eyes.find(instance); was != out.eyes.end()) {
@@ -675,6 +696,13 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
             }
         }
         mixMorphWeights(mesh, clips, weights, &out.morphBindings, meshIndex);
+        for (std::size_t m = 0; m < mesh.morphs.size() && !held.empty(); ++m) {
+            for (const auto& b : held) {
+                if (b.group == mesh.morphs[m].group && b.name == mesh.morphs[m].name) {
+                    weights[m] = b.weight;
+                }
+            }
+        }
     };
     // A Sim's bones as last posed: this call's pose for a Sim posed before the one asking, else the
     // last call's, each at the place it was posed at. A lot object's bones as this call posed them, as
@@ -758,16 +786,22 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
     std::unordered_map<std::uint32_t, Transform> carried;
     std::unordered_map<std::uint32_t, HairMotion> hair;
     // A pose kept from another rig (a Sim that aged onto a new skeleton) doesn't fit this one.
-    std::unordered_map<std::uint32_t, const Rig*> rigs;
+    std::unordered_map<std::uint32_t, std::pair<const Rig*, std::size_t>> rigs;
     for (const auto* list : {&scene.objectActors, &scene.actors}) {
         for (const auto& actor : *list) {
-            if (const auto was = out.heldRig.find(actor.object); was != out.heldRig.end() && was->second != actor.rig.get()) {
+            const auto was = out.heldRig.find(actor.object);
+            if (was != out.heldRig.end() && was->second.first == actor.rig.get()) {
+                rigs[actor.object] = was->second;
+                continue;
+            }
+            const std::size_t shape = skeletonShape(actor.rig.get());
+            if (was != out.heldRig.end() && was->second.second != shape) {
                 out.held.erase(actor.object);
                 out.frozen.erase(actor.object);
-                // Another rig is another body or other hair, which starts at rest.
+                // Another skeleton is another body or other hair, which starts at rest.
                 out.hair.erase(actor.object);
             }
-            rigs[actor.object] = actor.rig.get();
+            rigs[actor.object] = {actor.rig.get(), shape};
         }
     }
     out.heldRig = std::move(rigs);
@@ -795,7 +829,7 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
             }
             auto& joints = jointsFor(s.instance);
             skinMatrices(scene.meshes[static_cast<std::size_t>(mesh)], s.nodes, *actor.rig, playing, world, joints, true);
-            weighMorphs(s.instance, scene.meshes[static_cast<std::size_t>(mesh)], actor.startMorphs);
+            weighMorphs(s.instance, scene.meshes[static_cast<std::size_t>(mesh)], actor.startMorphs, actor.heldMorphs);
             // One a Sim holds is placed at the Sim's hand below.
             if (!isInHand(s.instance)) {
                 out.places.emplace_back(s.instance, actor.place);
@@ -914,7 +948,7 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
             }
             auto& joints = jointsFor(s.instance);
             skinMatrices(scene.meshes[static_cast<std::size_t>(mesh)], s.nodes, *actor.rig, playing, world, joints);
-            weighMorphs(s.instance, scene.meshes[static_cast<std::size_t>(mesh)], actor.startMorphs);
+            weighMorphs(s.instance, scene.meshes[static_cast<std::size_t>(mesh)], actor.startMorphs, actor.heldMorphs);
             // The body goes where the actor stands now (it walks).
             out.places.emplace_back(s.instance, place);
         }

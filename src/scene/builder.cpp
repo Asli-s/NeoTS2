@@ -336,8 +336,15 @@ int SceneBuilder::skinnedModel(const std::string& name, const std::vector<sg::Ma
                 smoothed.push_back(&p);
             }
         }
-        // Each part is smoothed on its own, so all are smoothed in parallel.
-        forEachIndex(smoothed.size(), [&](std::size_t i) { smoothSubdivide(*smoothed[i]); });
+        // Each part is smoothed on its own, so all are smoothed in parallel. A face built with an edit
+        // keeps its unsmoothed copy for Create a Sim's slider drags.
+        forEachIndex(smoothed.size(), [&](std::size_t i) {
+            auto& p = *smoothed[i];
+            if (edit != nullptr) {
+                p.beforeSmoothing = std::make_shared<const Primitive>(p);
+            }
+            smoothSubdivide(p);
+        });
     }
     return mesh;
 }
@@ -2058,8 +2065,13 @@ std::optional<Primitive> SceneBuilder::groupPrimitive(const ModelRequest& reques
     }
     std::string materialName = named != overrides.rend() ? named->material : part->material;
     // A Null material draws nothing: the game's Null shader has no passes. A fire's box is one.
-    material(materialName, request.hair);
+    const int found = material(materialName, request.hair);
     if (nullMaterials_.contains(lower(materialName)) || nullMaterials_.contains(lower(materialName) + "|hair")) {
+        return std::nullopt;
+    }
+    // A shape part whose material no file has draws nothing. Materials from a part set or a saved
+    // override, and hair's, may be made while playing, so those parts are kept.
+    if (found < 0 && named == overrides.rend() && !request.hair) {
         return std::nullopt;
     }
     // A "_null" material hides its group. The one exception is blended glass with some opacity (a

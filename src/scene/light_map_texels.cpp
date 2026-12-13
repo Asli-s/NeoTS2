@@ -1,5 +1,7 @@
 #include "scene/light_map_texels.hpp"
 
+#include "scene/object_lights.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -182,7 +184,15 @@ void sample(std::vector<Pixel>& out, const std::array<walllight::Column, 4>& t, 
     struct Across {
         std::size_t lu = 0, hu = 0;
         float fu = 0;
+        // With lights following their type: the nearest of the face's own two columns and the weights
+        // of the column before it, itself and the one after (see below).
+        std::size_t near = 1;
+        std::array<float, 3> weights{0, 1, 0};
     };
+    // Not in the original game, which joins the columns with straight lines: a lamp close to a wall
+    // then shows a band per half tile. A quadratic curve through them has no kinks, and meets the
+    // next face's the same way, as both read the same columns there.
+    const bool smooth = objectlights::lightsByType();
     std::array<Across, 64> across{};  // panelTexels keeps w at most 64
     const float ustep = r24(2.0 / (w - 1));
     float u = 0.5f;
@@ -191,6 +201,9 @@ void sample(std::vector<Pixel>& out, const std::array<walllight::Column, 4>& t, 
         a.lu = static_cast<std::size_t>(std::clamp(std::floor(u), 0.0f, 3.0f));
         a.hu = static_cast<std::size_t>(std::clamp(std::ceil(u), 0.0f, 3.0f));
         a.fu = r24(static_cast<double>(u) - std::floor(u));
+        a.near = u < 1.5f ? 1 : 2;
+        const float d = std::clamp(u - static_cast<float>(a.near), -0.5f, 0.5f);
+        a.weights = {0.5f * (0.5f - d) * (0.5f - d), 0.75f - d * d, 0.5f * (0.5f + d) * (0.5f + d)};
         u = r24(static_cast<double>(u) + ustep);
     }
     float v = 6.5f;
@@ -198,11 +211,18 @@ void sample(std::vector<Pixel>& out, const std::array<walllight::Column, 4>& t, 
         const auto lv = static_cast<std::size_t>(std::clamp(std::floor(v), 0.0f, 7.0f)), hv = static_cast<std::size_t>(std::clamp(std::ceil(v), 0.0f, 7.0f));
         const double fv = static_cast<double>(v) - std::floor(v);
         for (int x = 0; x < w && x < 64; ++x) {
-            const auto [lu, hu, fu] = across[static_cast<std::size_t>(x)];
+            const Across& at = across[static_cast<std::size_t>(x)];
+            const std::size_t lu = at.lu, hu = at.hu;
+            const float fu = at.fu;
             const auto &a0 = texel[lu][lv], &b0 = texel[hu][lv], &a1 = texel[lu][hv], &b1 = texel[hu][hv];
             Color o{};
             for (std::size_t c = 0; c < 3; ++c) {
-                const float p1 = lerp(a1[c], b1[c], fu), p0 = lerp(a0[c], b0[c], fu);
+                float p1 = lerp(a1[c], b1[c], fu), p0 = lerp(a0[c], b0[c], fu);
+                if (smooth) {
+                    const auto& k = at.weights;
+                    p0 = k[0] * texel[at.near - 1][lv][c] + k[1] * texel[at.near][lv][c] + k[2] * texel[at.near + 1][lv][c];
+                    p1 = k[0] * texel[at.near - 1][hv][c] + k[1] * texel[at.near][hv][c] + k[2] * texel[at.near + 1][hv][c];
+                }
                 o[c] = lerp(p0, p1, fv);
             }
             // R and G keep the difference unrounded before scaling. B stores it first.

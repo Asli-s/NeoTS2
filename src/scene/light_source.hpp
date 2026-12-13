@@ -33,6 +33,9 @@ struct LightSource {
         std::array<float, 3> direction{0, 0, -1};  // the way its light goes, unit length
         float coneInner = 1, coneOuter = 1;       // cosines of half the cone and of half the cone and its penumbra
         float falloff = 1;                        // as on things: 1 / (1 + falloff * distance squared)
+        // What its light is multiplied by, so that the floor straight under it gets the lamp's full
+        // colour as it does from the game's own spread, however high the lamp hangs.
+        float gain = 1;
     };
     bool spot = false;
     Beam beam;
@@ -51,7 +54,8 @@ inline float beamShare(const LightSource::Beam& beam, const std::array<float, 3>
     if (along < beam.coneInner && beam.coneInner > beam.coneOuter) {
         cone = std::clamp((along - beam.coneOuter) / (beam.coneInner - beam.coneOuter), 0.0f, 1.0f);
     }
-    return facing * cone / (1 + beam.falloff * d2);
+    // No more than the lamp's full colour, so a wall right beside a high lamp isn't lit past it.
+    return std::min(beam.gain * facing * cone / (1 + beam.falloff * d2), 1.0f);
 }
 
 } // namespace ts2::scene

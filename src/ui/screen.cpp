@@ -432,6 +432,7 @@ int Screen::add(const ui::Window& source, int parent) {
              : iid == "IGZWinFlatRect" ? Kind::Rect
                                       : Kind::Other;
     w.id = source.number("id").value_or(0);
+    w.grid = iid == "IGZWinGrid";
     w.parent = parent;
     const auto area = source.list("area");
     if (area.size() == 4) {
@@ -689,9 +690,22 @@ void Screen::setTextSharpness(float sharpness) {
 // A window's text as lines. Wrapped text, and a button caption with wrapcaption, breaks between
 // words to fit the area inside the gutters,
 // each paragraph (a line break in the text) on its own, and loses its blank lines at the end.
+// A text window that isn't wrapped still breaks at each line break.
 std::vector<std::string> Screen::wrapLines(const Window& w, const FontStyle& style) const {
     if (!w.wrapped && !w.wrapCaption) {
-        return {w.text};
+        if (w.kind != Kind::Text || w.text.find_first_of("\r\n") == std::string::npos) {
+            return {w.text};
+        }
+        std::vector<std::string> lines;
+        for (std::size_t from = 0;;) {
+            const std::size_t end = w.text.find_first_of("\r\n", from);
+            lines.push_back(w.text.substr(from, end == std::string::npos ? std::string::npos : end - from));
+            if (end == std::string::npos) {
+                break;
+            }
+            from = end + (w.text.compare(end, 2, "\r\n") == 0 ? 2 : 1);
+        }
+        return lines;
     }
     // A scroll bar inside the window takes its share of the width.
     int room = w.w - 2 * w.gutters[0];
@@ -1390,6 +1404,10 @@ int Screen::constantOf(const std::vector<std::string>& lines, std::string_view n
     return fallback;
 }
 
+bool Screen::isGrid(int window) const {
+    return window >= 0 && windows_[static_cast<std::size_t>(window)].grid;
+}
+
 int Screen::x(int window) const {
     return window >= 0 ? windows_[static_cast<std::size_t>(window)].x : 0;
 }
@@ -2059,11 +2077,13 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
         const float iw = static_cast<float>(img.width), ih = static_cast<float>(img.height);
         if (w.kind == Kind::Button && w.radioCheck) {
             // A radio button's picture holds 8 frames, a chosen and an unchosen one for each look,
-            // drawn at their own size at the button's top left with the caption after them.
+            // drawn at their own size at the button's left, centred in its height without the gutters,
+            // with the caption after them.
             const int pair = kRadioFrame[static_cast<int>(w.state)];
             const int frame = pair * 2 + (w.checked ? 0 : 1);
             const float fw = iw / kRadioFrames;
-            out.push_back({x0, y0, x0 + fw, y0 + ih, static_cast<float>(frame) / kRadioFrames, 0,
+            const float fy = y0 + static_cast<float>((w.h - static_cast<int>(img.height)) / 2);
+            out.push_back({x0, fy, x0 + fw, fy + ih, static_cast<float>(frame) / kRadioFrames, 0,
                            static_cast<float>(frame + 1) / kRadioFrames, 1, w.image});
         } else if (w.kind == Kind::Button) {
             // Holding a toggle button down shows it hovered. It looks pressed only while checked, or
@@ -2139,7 +2159,9 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
         if (w.captionLine) {
             const int height = w.wrapCaption ? w.lineStep * w.lines : w.captionLine->height;
             const int inner = w.h - w.gutters[1] - w.gutters[3];
-            ty = y0 + static_cast<float>(w.gutters[1] + (inner - height) / 2 + w.firstBaseline - w.baseline);
+            // A radio button's caption isn't centred: it starts at the top gutter.
+            const int pen = w.radioCheck && w.image >= 0 ? w.gutters[1] : w.gutters[1] + (inner - height) / 2;
+            ty = y0 + static_cast<float>(pen + w.firstBaseline - w.baseline);
             top = y0;
             bottom = y1;
         }

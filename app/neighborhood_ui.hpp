@@ -9,6 +9,7 @@
 #include "game_scroll_bar.hpp"
 #include "graphics_options_panel.hpp"
 #include "household_info_page.hpp"
+#include "sim/household_combine.hpp"
 #include "ui/screen.hpp"
 
 #include <array>
@@ -64,6 +65,9 @@ public:
         int apartments = 0;
         std::pair<std::int64_t, std::int64_t> rent;
         std::uint32_t family = 0;  // the household living there, 0 for none
+        // Counted only while the family bin holds a household.
+        ts2::sim::HouseholdCount count;
+        bool away = false;  // the household is visiting another lot
         // Their character files are read when the card first opens.
         std::vector<CardSim> sims;
         Friends friends;
@@ -97,6 +101,7 @@ public:
         std::uint32_t household = 0;  // in the family bin, the family's id
         std::filesystem::path file;   // a catalog lot's package
         std::int16_t friends = 0;     // and its family friends (see content::familyFriends)
+        ts2::sim::HouseholdCount count;
     };
     // What the bins show from a neighborhood's files and the user folder's lot catalog. Reading it
     // takes a while, so it is read with the neighborhood, off the main thread.
@@ -110,6 +115,7 @@ public:
         std::shared_future<CharacterFiles> characters;
         std::filesystem::path user, install;
         bool houseInfo = false;
+        ts2::sim::HouseholdLimits householdLimits;  // read only while the family bin holds a household
     };
     // Reads what a neighborhood shows from its own package (see scene::addNeighborhood) and the
     // main neighborhood's households beside it.
@@ -248,6 +254,7 @@ public:
     int root() const { return panel_; }
     // The lots a household lives on: those that can be played.
     const std::vector<std::uint32_t>& occupiedLots() const { return occupied_; }
+    const ts2::sim::HouseholdLimits& householdLimits() const { return householdLimits_; }
     // A placed lot's card, nullptr for a lot the neighborhood has none of.
     const LotCard* card(std::uint32_t lot) const {
         const auto it = cards_.find(lot);
@@ -427,6 +434,7 @@ private:
     std::optional<DecorationBin::Choice> decorationChoice_;
     std::vector<std::uint32_t> occupied_;
     std::map<std::uint32_t, LotCard> cards_;
+    ts2::sim::HouseholdLimits householdLimits_;
     std::uint32_t cardLot_ = 0;
     DescriptionBox bio_;
     DescriptionBox popupBio_, popupDescription_;  // the lot description popup's household bio and community description

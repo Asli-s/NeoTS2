@@ -147,7 +147,6 @@ settings::LauncherSettings chosenSettings(const LauncherState& state) {
     out.smoothSims = state.smoothSims;
     out.neighborhoodSun = state.neighborhoodSun;
     out.lightingImprovements = state.lightingImprovements;
-    out.createSimRight = state.createSimRight;
     out.noGameTips = state.noGameTips;
     out.language = state.language;
     return out;
@@ -553,7 +552,7 @@ void startPlaying(LauncherState& state, bool addNeighborhoods) {
         return;
     }
     state.game = startGame(install.root, folder, addNeighborhoods, builtRenderer(state.renderer), state.smoothFollow, state.smoothLotSkirts,
-                           state.softSkinLight, state.smoothSims, state.neighborhoodSun, state.lightingImprovements, state.createSimRight, state.noGameTips, chosenLanguage(state), state.message);
+                           state.softSkinLight, state.smoothSims, state.neighborhoodSun, state.lightingImprovements, state.noGameTips, chosenLanguage(state), state.message);
     state.folderNotes.clear();
 }
 
@@ -728,7 +727,6 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     state.smoothSims = remembered.smoothSims;
     state.neighborhoodSun = remembered.neighborhoodSun;
     state.lightingImprovements = remembered.lightingImprovements;
-    state.createSimRight = remembered.createSimRight;
     state.noGameTips = remembered.noGameTips;
     state.language = remembered.language;
     if (const auto recorded = paths::recordedLanguage()) {
@@ -853,10 +851,6 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
     ImGui::Checkbox("Lighting improvements (experimental)", &state.lightingImprovements);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Lights only light where their beam falls. Nights and unlit rooms are darker. Moonlight is less blue.");
-    }
-    ImGui::Checkbox("Create a Sim panel on the right", &state.createSimRight);
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Starts Create a Sim's pages at the middle of the screen, so they cover less of the Sim.");
     }
     ImGui::Checkbox("No Game Tips", &state.noGameTips);
     if (ImGui::IsItemHovered()) {

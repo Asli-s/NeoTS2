@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scene/age_data.hpp"
+#include "scene/face_sliders.hpp"
 #include "scene/outfit_catalog.hpp"
 #include "scene/outfit_hair.hpp"
 #include "scene/sim_heads.hpp"
@@ -38,7 +39,11 @@ public:
 
     // Setters from here on tell whether anything changed.
     const std::vector<std::string>& faceOverlays() const { return faceOverlays_; }
+    // The age data's "eyecolor" overlay family.
+    const std::string& eyeColour() const { return eyes_; }
     bool setFaceOverlays(std::vector<std::string> families);
+    // `overlays` wear the eye colour in the old colour's place.
+    bool setEyeColour(const std::string& family, std::vector<std::string> overlays);
     // The hair tone its eyebrows and facial hair show: grey for an elder.
     std::string faceHairTone() const;
 
@@ -56,13 +61,26 @@ public:
 
     // An elder keeps its own hair colour when the head's is grey.
     bool useHead(const SimHead& head, const OutfitCatalog& catalog);
+    // The Sim bin's pick: the head, the template's skin tone and its clothes in each category it has.
+    bool useSim(const SimHead& head, const OutfitCatalog& catalog);
     const std::string& headName() const { return faceShapeName_; }
+
+    // The face its sliders and presets start from: a head's face shape, else its face template.
+    const std::shared_ptr<const faceshape::FaceShape>& startFace() const { return faceShape_; }
+    const std::string& faceTemplate() const { return faceTemplate_; }
+    // Its face changes in Create a Sim, in order. A new head or random face starts them again.
+    const std::vector<FaceStep>& faceSteps() const { return faceSteps_; }
+    void setEditedFace(std::vector<FaceStep> steps, std::shared_ptr<const faceshape::FaceShape> face);
 
     // Parts are 4 top, 8 body, 16 bottom.
     const std::vector<scenegraph::Link>& clothes(std::uint32_t category, std::uint32_t part) const;
     // A body takes the place of the category's top and bottom, and a top or bottom of its body. A top
     // or bottom with nothing for the other half also gets the catalog's first piece for it.
     bool wearClothing(const scenegraph::Link& piece, std::uint32_t category, std::uint32_t part, const OutfitCatalog& catalog);
+
+    // The age data's fitness: 0 normal, 2 fat (1 fit is never made in Create a Sim).
+    std::uint32_t fitness() const { return fitness_; }
+    bool setFitness(std::uint32_t fitness);
 
     MadeLook look(const OutfitCatalog& catalog) const;
 
@@ -77,9 +95,13 @@ private:
     std::string firstName_, lastName_;
     std::uint32_t age_ = 8, gender_ = 2;
     std::string skin_, hairColour_, eyes_;
+    std::uint32_t fitness_ = 0;
     std::string faceTemplate_;                // a face template's family, empty for the plain face
     std::shared_ptr<const faceshape::FaceShape> faceShape_;  // wins over the face template
     std::string faceShapeName_;
+    std::vector<FaceStep> faceSteps_;
+    std::shared_ptr<const faceshape::FaceShape> editedFace_;
+    std::uint64_t editedFaceId_ = 0;  // so each edited face is drawn as its own
     std::vector<std::string> faceOverlays_;   // families of its eyes, eyebrows, facial hair and so on
     std::vector<std::uint32_t> ages_;
     std::map<std::pair<std::uint32_t, std::uint32_t>, Lists> wardrobes_;  // hairs and clothes by age and gender

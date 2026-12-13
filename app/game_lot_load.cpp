@@ -67,12 +67,14 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
     if (freeCam_ && hoodOrbitBefore_) {
         toggleFreeCamera();
     }
+    const auto file = openFolder_ / "Lots" / (openFolder_.filename().u8string() + u8"_Lot" + std::u8string(reinterpret_cast<const char8_t*>(std::to_string(id).c_str())) + u8".package");
+    ts2::diag::step(std::format("entering lot {}", id));
+    if (!buildNeverEnteredLot(id, file)) {
+        return;
+    }
     enteredLot_ = id;
     hoodSavedInLot_ = false;
-    const auto file = openFolder_ / "Lots" / (openFolder_.filename().u8string() + u8"_Lot" + std::u8string(reinterpret_cast<const char8_t*>(std::to_string(id).c_str())) + u8".package");
     lotFile_ = file;
-    ts2::diag::step(std::format("entering lot {}", id));
-    buildNeverEnteredLot(id, file);
     buildLot(id, file, moveIn, {});
 }
 
@@ -561,6 +563,7 @@ void Game::startLotLife() {
             return ts2::sim::LotSimulation::FenceKind{fenceHeight(style, *fence), fence->greenhouse};
         });
         lotLife_->simulation().world().setDeclinesGameTips(options_.noGameTips);
+        lotLife_->simulation().world().setCreateSimLot(createSim_.has_value());
         lotLife_->simulation().world().setGameWideInventory(gameWide_->inventory());
         lotLife_->simulation().world().setBabyFirstNames(data_.text(kLiveText, kBabyBoyText), data_.text(kLiveText, kBabyGirlText));
         std::map<std::uint16_t, std::vector<std::string>> nameTables;

@@ -427,6 +427,8 @@ public:
     // Draws an uploaded instance in Buy mode's refused look from the next frame on, or stops (see
     // scene::Instance::refusedLook).
     virtual void setRefusedLook(std::size_t instance, bool on) = 0;
+    // Gives an uploaded lot object this shadow from the next frame on.
+    virtual void setObjectShadow(std::size_t instance, scene::objectshadow::Kind shadow) = 0;
 };
 
 } // namespace ts2::render

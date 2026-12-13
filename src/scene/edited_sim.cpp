@@ -4,13 +4,14 @@
 #include "scene/sims.hpp"
 
 #include <algorithm>
+#include <atomic>
 
 namespace ts2::scene {
 
 namespace {
 
 constexpr std::uint32_t kTeen = 0x04, kAdult = 0x08, kElder = 0x10, kYoungAdult = 0x40;
-constexpr std::uint32_t kHuman = 1, kEveryday = 1;
+constexpr std::uint32_t kHuman = 1, kEveryday = 1, kFat = 2;
 constexpr const char* kGreyHair = "00000005-0000-0000-0000-000000000000";
 
 std::uint32_t listKey(std::uint32_t category, std::uint32_t part) {
@@ -68,7 +69,7 @@ AgeData EditedSim::wardrobeData(std::uint32_t age, std::uint32_t gender, const O
     data.properties = {{"age", std::to_string(age)},
                        {"gender", std::to_string(gender)},
                        {"species", std::to_string(kHuman)},
-                       {"fitness", "0"},
+                       {"fitness", std::to_string(fitness_)},
                        {"stretch", age == kTeen ? "0.94" : "1"},
                        {"skincolor", skin_},
                        {"haircolor", shownHairColour(catalog, hairColour_, age, gender)},
@@ -103,6 +104,8 @@ void EditedSim::randomize(std::uint32_t parts, const OutfitCatalog& catalog, Out
         faceTemplate_ = main.faceFamily;
         faceShape_.reset();
         faceShapeName_.clear();
+        faceSteps_.clear();
+        editedFace_.reset();
         faceOverlays_.clear();
         for (const auto& key : main.faceOverlays) {
             if (const CatalogPart* overlay = findPart(catalog, key)) {
@@ -198,6 +201,10 @@ bool EditedSim::setGender(std::uint32_t gender, const OutfitCatalog& catalog) {
     return true;
 }
 
+bool EditedSim::setFitness(std::uint32_t fitness) {
+    return std::exchange(fitness_, fitness) != fitness;
+}
+
 bool EditedSim::setSkin(const std::string& tone, const OutfitCatalog& catalog) {
     if (catalogGuid(tone) == catalogGuid(skin_)) {
         return false;
@@ -225,6 +232,8 @@ bool EditedSim::useHead(const SimHead& head, const OutfitCatalog& catalog) {
     faceTemplate_.clear();
     faceShape_ = head.faceShape;
     faceShapeName_ = head.name;
+    faceSteps_.clear();
+    editedFace_.reset();
     faceOverlays_ = head.overlays;
     eyes_ = head.eyes;
     const bool keepColour = age_ == kElder && catalogGuid(head.hairColour) == catalogGuid(kGreyHair);
@@ -236,11 +245,47 @@ bool EditedSim::useHead(const SimHead& head, const OutfitCatalog& catalog) {
     return true;
 }
 
+bool EditedSim::useSim(const SimHead& head, const OutfitCatalog& catalog) {
+    bool changed = useHead(head, catalog);
+    if (!head.skinTone.empty() && catalogGuid(head.skinTone) != catalogGuid(skin_)) {
+        skin_ = head.skinTone;
+        changed = true;
+    }
+    auto& lists = wardrobes_[{age_, gender_}];
+    for (const auto& entry : head.clothes) {
+        // A category the template dresses takes its tops, bodies and bottoms whole.
+        constexpr std::uint32_t kClothingParts[] = {4, 8, 16};
+        for (const std::uint32_t part : kClothingParts) {
+            const std::uint32_t at = (entry.first & 0xFFFF0000) | part;
+            const auto theirs = head.clothes.find(at);
+            if (theirs == head.clothes.end()) {
+                changed = lists.erase(at) != 0 || changed;
+            } else if (auto& mine = lists[at]; mine != theirs->second) {
+                mine = theirs->second;
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        fitHairs(catalog);
+    }
+    return changed;
+}
+
 bool EditedSim::setFaceOverlays(std::vector<std::string> families) {
     if (families == faceOverlays_) {
         return false;
     }
     faceOverlays_ = std::move(families);
+    return true;
+}
+
+bool EditedSim::setEyeColour(const std::string& family, std::vector<std::string> overlays) {
+    if (family.empty() || (family == eyes_ && overlays == faceOverlays_)) {
+        return false;
+    }
+    eyes_ = family;
+    faceOverlays_ = std::move(overlays);
     return true;
 }
 
@@ -287,13 +332,22 @@ bool EditedSim::wearClothing(const scenegraph::Link& piece, std::uint32_t catego
     return lists != before;
 }
 
+void EditedSim::setEditedFace(std::vector<FaceStep> steps, std::shared_ptr<const faceshape::FaceShape> face) {
+    // Shared by every edited Sim, so no id names two faces, also after an undo.
+    static std::atomic<std::uint64_t> lastId{0};
+    faceSteps_ = std::move(steps);
+    editedFace_ = std::move(face);
+    editedFaceId_ = ++lastId;
+}
+
 MadeLook EditedSim::look(const OutfitCatalog& catalog) const {
     MadeLook look;
     look.data = wardrobeData(age_, gender_, catalog);
     defaultSkinOutfits(look.data, catalog);
     look.faceFamily = faceTemplate_;
-    look.faceShape = faceShape_;
-    look.faceShapeName = faceShapeName_;
+    look.fat = fitness_ == kFat;
+    look.faceShape = editedFace_ ? editedFace_ : faceShape_;
+    look.faceShapeName = editedFace_ ? faceShapeName_ + "|edited " + std::to_string(editedFaceId_) : faceShapeName_;
     look.faceOverlays = faceOverlayKeys(catalog, faceOverlays_, catalogAge(age_), gender_, kHuman,
                                         age_ == kElder ? std::string(kGreyHair) : hairColour_);
     return look;

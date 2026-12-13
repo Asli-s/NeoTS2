@@ -192,6 +192,7 @@ public:
     void setWorldTip(const std::string& text);
     void moveWorldTip(int x, int y);
     std::uint32_t id(int window) const;
+    bool isGrid(int window) const;
     int parent(int window) const;
     // A window's top left on screen, in UI pixels.
     std::array<int, 2> position(int window) const { return origin(window); }
@@ -237,6 +238,7 @@ private:
         std::array<float, 4> imageColor{1, 1, 1, 1};
         float opacity = 1;
         bool edge = false;               // the image is stretched around its border (edgeimage)
+        bool grid = false;               // a script's grid (IGZWinGrid)
         bool tiled = false;              // the image repeats across the window from its top left (see setTiled)
         int edgeMargin = 0;              // the corners' size in pixels when set, a third of the image otherwise
         bool passive = false;            // shown only: the mouse goes through it to what is under it

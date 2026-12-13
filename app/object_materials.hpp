@@ -128,6 +128,9 @@ public:
                                                    const std::string& joint,
                                                    std::vector<std::pair<std::uint32_t, ts2::scene::Transform>>* bones = nullptr,
                                                    const std::vector<ts2::scene::HeldJoint>* held = nullptr);
+    // The scene's material of that name, added from the game's files on first use. -1 when the
+    // game has no such material.
+    int material(const std::string& name, ts2::scene::Scene& scene);
 
 private:
     std::map<std::string, std::shared_ptr<const ts2::scene::Rig>> rigs_;  // by lower-case model name
@@ -135,9 +138,6 @@ private:
 
     std::vector<int> materialsOf(const ts2::sim::SimObject& object, const ts2::scene::Mesh& mesh,
                                  const std::vector<ts2::scenegraph::MaterialOverride>& saved, ts2::scene::Scene& scene);
-    // The scene's material of that name, added from the game's files on first use. -1 when the
-    // game has no such material.
-    int material(const std::string& name, ts2::scene::Scene& scene);
     int stationMaterial(const std::string& name, ts2::scene::Scene& scene);
     // A builder whose contents move into the scene, with maps from its indexes to the scene's.
     struct Transfer {

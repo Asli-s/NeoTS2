@@ -164,11 +164,14 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
         if (resource.key.type == sdsc::kType) {
             const auto id = static_cast<std::int16_t>(resource.key.instance);
             const auto sim = onLot.find(id);
-            if (sim == onLot.end() && !changed.contains(id)) {
-                continue;
-            }
             std::optional<sdsc::Record> record = sdsc::readRecord(bodyOf(resource));
             if (!record) {
+                continue;
+            }
+            constexpr std::size_t kFamilyPersonData = 0x3D;
+            const bool renumbered = world.neighbor(id) != nullptr && record->personData.size() > kFamilyPersonData &&
+                                    world.neighborPersonValue(id, kFamilyPersonData) != record->personData[kFamilyPersonData];
+            if (sim == onLot.end() && !changed.contains(id) && !renumbered) {
                 continue;
             }
             // The neighbor's working copy holds what scripts changed in it while the lot ran.

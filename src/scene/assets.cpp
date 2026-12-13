@@ -240,6 +240,15 @@ void Assets::useCharacterFile(const fs::path& file) {
     }
 }
 
+sg::Link Assets::ownLink(const sg::Link& link) const {
+    const std::lock_guard lock(mutex_);
+    sg::Link own = link;
+    if (link.group == kLocalGroup && character().localGroup) {
+        own.group = *character().localGroup;
+    }
+    return own;
+}
+
 void Assets::refreshCharacterFile(const fs::path& file) {
     const std::lock_guard lock(mutex_);
     models_.refreshPackage(file);
@@ -994,90 +1003,155 @@ std::optional<Image> Assets::patternTexture(const std::string& name, bool wall) 
     }
 }
 
-std::vector<Assets::DesignSubset> Assets::designSubsets(const std::string& model) {
-    const std::lock_guard lock(mutex_);
-    constexpr std::size_t kMostSubsets = 2, kMostNodes = 256;
-    std::vector<DesignSubset> out;
+std::vector<Assets::ShapeLists> Assets::shapeLists(const std::string& model) {
+    constexpr std::size_t kMostNodes = 256;
+    std::vector<ShapeLists> out;
     const auto cres = byName(kCres, model + "_cres");
     if (!cres) {
         return out;
     }
+    const auto tree = sg::parseResourceNode(*cres);
+    // The shape references in the tree's order, from the root down.
+    std::vector<std::uint32_t> order;
+    std::vector<std::uint32_t> stack{0};
+    std::set<std::uint32_t> seen;
+    while (!stack.empty() && order.size() < kMostNodes) {
+        const std::uint32_t at = stack.back();
+        stack.pop_back();
+        if (at >= tree.nodes.size() || !seen.insert(at).second) {
+            continue;
+        }
+        order.push_back(at);
+        const auto& children = tree.nodes[at].children;
+        stack.insert(stack.end(), children.rbegin(), children.rend());
+    }
+    for (const std::uint32_t at : order) {
+        const auto& node = tree.nodes[at];
+        if (node.kind != sg::SceneNode::Kind::ShapeRef) {
+            continue;
+        }
+        for (const auto l : node.shapeLinks) {
+            if (l >= tree.container.links.size() || tree.container.links[l].type != kShpe) {
+                continue;
+            }
+            const auto shpe = byKey(tree.container.links[l]);
+            if (!shpe) {
+                continue;
+            }
+            auto shape = std::make_shared<const sg::Shape>(sg::parseShape(*shpe));
+            for (std::size_t item = 0; item < shape->geometryNodes.size(); ++item) {
+                const auto linked = item < shape->geometryLinks.size() ? shape->geometryLinks[item] : std::nullopt;
+                const auto gmnd = !linked ? byName(kGmnd, shape->geometryNodes[item])
+                                          : *linked < shape->container.links.size() ? byKey(shape->container.links[*linked]) : std::nullopt;
+                if (gmnd) {
+                    out.push_back({shape, sg::parseDataLists(*gmnd)});
+                }
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<Assets::DesignSubset> Assets::designSubsets(const std::string& model) {
+    const std::lock_guard lock(mutex_);
+    constexpr std::size_t kMostSubsets = 2;
+    std::vector<DesignSubset> out;
     const auto same = [](const std::string& a, const std::string& b) { return lower(a) == lower(b); };
     try {
-        const auto tree = sg::parseResourceNode(*cres);
-        // The shape references in the tree's order, from the root down.
-        std::vector<std::uint32_t> order;
-        std::vector<std::uint32_t> stack{0};
-        std::set<std::uint32_t> seen;
-        while (!stack.empty() && order.size() < kMostNodes) {
-            const std::uint32_t at = stack.back();
-            stack.pop_back();
-            if (at >= tree.nodes.size() || !seen.insert(at).second) {
+        for (const auto& [shape, lists] : shapeLists(model)) {
+            const sg::DataValue* enabled = nullptr;
+            const sg::DataValue* meshes = nullptr;
+            for (const auto& list : lists) {
+                if (list.name == "tsDesignModeEnabled") {
+                    enabled = &list;
+                } else if (list.name == "tsMaterialsMeshName") {
+                    meshes = &list;
+                }
+            }
+            if (enabled == nullptr) {
                 continue;
             }
-            order.push_back(at);
-            const auto& children = tree.nodes[at].children;
-            stack.insert(stack.end(), children.rbegin(), children.rend());
-        }
-        for (const std::uint32_t at : order) {
-            const auto& node = tree.nodes[at];
-            if (node.kind != sg::SceneNode::Kind::ShapeRef) {
-                continue;
-            }
-            for (const auto l : node.shapeLinks) {
-                if (l >= tree.container.links.size() || tree.container.links[l].type != kShpe) {
+            for (const auto& item : enabled->items) {
+                const std::string& subset = item.name;
+                if (subset.empty() || lower(subset).find("shadow") != std::string::npos ||
+                    std::any_of(out.begin(), out.end(), [&](const DesignSubset& d) { return same(d.subset, subset); })) {
                     continue;
                 }
-                const auto shpe = byKey(tree.container.links[l]);
-                if (!shpe) {
-                    continue;
+                std::string mesh;
+                if (meshes != nullptr) {
+                    for (const auto& m : meshes->items) {
+                        if (same(m.name, subset) && !m.text.empty()) {
+                            mesh = lower(m.text).ends_with("_cres") ? m.text : m.text + "_cres";
+                            break;
+                        }
+                    }
                 }
-                const auto shape = sg::parseShape(*shpe);
-                for (std::size_t item = 0; item < shape.geometryNodes.size(); ++item) {
-                    const auto linked = item < shape.geometryLinks.size() ? shape.geometryLinks[item] : std::nullopt;
-                    const auto gmnd = !linked ? byName(kGmnd, shape.geometryNodes[item])
-                                              : *linked < shape.container.links.size() ? byKey(shape.container.links[*linked]) : std::nullopt;
-                    if (!gmnd) {
-                        continue;
+                std::string material;
+                for (const auto& part : shape->parts) {
+                    if (same(part.group, subset)) {
+                        material = part.material;
+                        break;
                     }
-                    const auto lists = sg::parseDataLists(*gmnd);
-                    const sg::DataValue* enabled = nullptr;
-                    const sg::DataValue* meshes = nullptr;
-                    for (const auto& list : lists) {
-                        if (list.name == "tsDesignModeEnabled") {
-                            enabled = &list;
-                        } else if (list.name == "tsMaterialsMeshName") {
-                            meshes = &list;
-                        }
-                    }
-                    if (enabled == nullptr) {
-                        continue;
-                    }
-                    for (const auto& item2 : enabled->items) {
-                        const std::string& subset = item2.name;
-                        if (subset.empty() || lower(subset).find("shadow") != std::string::npos ||
-                            std::any_of(out.begin(), out.end(), [&](const DesignSubset& d) { return same(d.subset, subset); })) {
-                            continue;
-                        }
-                        std::string mesh;
-                        if (meshes != nullptr) {
-                            for (const auto& m : meshes->items) {
-                                if (same(m.name, subset) && !m.text.empty()) {
-                                    mesh = lower(m.text).ends_with("_cres") ? m.text : m.text + "_cres";
-                                    break;
-                                }
-                            }
-                        }
-                        out.push_back({subset, std::move(mesh)});
-                        if (out.size() == kMostSubsets) {
-                            return out;
-                        }
-                    }
+                }
+                out.push_back({subset, std::move(mesh), std::move(material)});
+                if (out.size() == kMostSubsets) {
+                    return out;
                 }
             }
         }
     } catch (const std::exception& ex) {
         diag::warnOnce(std::string("design: a model that can't be read has no recolourable parts: ") + ex.what());
+    }
+    return out;
+}
+
+std::map<std::string, std::vector<Assets::LinkedSubset>> Assets::linkedSubsets(const std::string& model) {
+    const std::lock_guard lock(mutex_);
+    constexpr std::size_t kMostLinks = 16;
+    std::map<std::string, std::vector<std::string>> names;
+    std::map<std::string, std::string> drawn;  // each subset's material, by lowercase subset
+    std::map<std::string, std::vector<LinkedSubset>> out;
+    try {
+        const auto shapes = shapeLists(model);
+        for (const auto& [shape, lists] : shapes) {
+            for (const auto& part : shape->parts) {
+                drawn.emplace(lower(part.group), part.material);
+            }
+        }
+        for (const auto& [shape, lists] : shapes) {
+            for (const auto& list : lists) {
+                if (list.name != "tsDesignModeSlaveSubsets") {
+                    continue;
+                }
+                for (const auto& item : list.items) {
+                    auto& linked = names[lower(item.name)];
+                    if (!linked.empty()) {
+                        continue;
+                    }
+                    // "frame, frameInside": names split at commas, spaces trimmed.
+                    std::size_t from = 0;
+                    while (from <= item.text.size() && linked.size() < kMostLinks) {
+                        const std::size_t comma = std::min(item.text.find(',', from), item.text.size());
+                        std::string name = item.text.substr(from, comma - from);
+                        name.erase(0, name.find_first_not_of(' '));
+                        name.erase(name.find_last_not_of(' ') + 1);
+                        if (!name.empty()) {
+                            linked.push_back(lower(name));
+                        }
+                        from = comma + 1;
+                    }
+                }
+            }
+        }
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("design: a model that can't be read has no linked parts: ") + ex.what());
+    }
+    for (const auto& [subset, linked] : names) {
+        for (const auto& name : linked) {
+            if (const auto it = drawn.find(name); it != drawn.end() && !it->second.empty()) {
+                out[subset].push_back({name, it->second});
+            }
+        }
     }
     return out;
 }

@@ -8,6 +8,7 @@
 #include "create_sim_hair.hpp"
 #include "create_sim_personality.hpp"
 #include "create_sim_sides.hpp"
+#include "create_sim_widen.hpp"
 #include "name_box.hpp"
 #include "platform/platform.hpp"
 #include "sim/made_person.hpp"
@@ -26,7 +27,7 @@ namespace app {
 class CreateSimWindow {
 public:
     enum class Action {
-        None, CancelHousehold, CreateFamily, NewSim, EditMember, DeleteMember, AcceptSim, CancelSim, Random, Age, Gender, Skin, Undo, Redo, Aspiration, Zodiac, TurnOnSlot, Face, Clothes, Hair, Head
+        None, CancelHousehold, AcceptHousehold, Relationships, NewSim, EditMember, DeleteMember, AcceptSim, CancelSim, Random, Age, Gender, Skin, Fitness, SimBin, SimBinPick, SimBinDone, SkinBin, SkinBinPick, SkinBinDone, Options, Undo, Redo, Aspiration, Zodiac, TurnOnSlot, Face, Clothes, Hair, Head
     };
     struct Click {
         Action action = Action::None;
@@ -41,19 +42,27 @@ public:
         ts2::sim::MadePerson person;
         bool canUndo = false, canRedo = false;
         bool inHousehold = false;  // hides the dice and the Sim bin
+        bool fat = false;
     };
 
     // `college` picks the versions of the buttons a college shows, for a household of students, and
     // `pets` the ones shown with Pets installed, as `pleasure` does for the Pleasure aspiration. `wants`,
     // which may be null, gives the aspirations' lifetime wants and has to outlive the window.
-    void open(ts2::ui::Screen& screen, int height, bool college, bool pets, bool pleasure, const ts2::content::WantDefinitions* wants);
+    void open(ts2::ui::Screen& screen, int width, int height, bool college, bool pets, bool pleasure, const ts2::content::WantDefinitions* wants);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
-    // With `pagesRight` the tabs start at the screen's middle, unless the game has them further right.
-    void fit(ts2::ui::Screen& screen, int width, int height, bool pagesRight);
+    int root() const { return root_; }
+    int puck() const { return puck_; }
+    // Shows the Options button pressed and the household hidden while the options menu is open.
+    void setOptionsShown(ts2::ui::Screen& screen, bool shown);
+    // Places and widens the pages for the screen. True when the pages that list things were loaded
+    // again, and so need their lists again.
+    bool fit(ts2::ui::Screen& screen, int width, int height);
 
     void showHousehold(ts2::ui::Screen& screen);
-    void showMembers(ts2::ui::Screen& screen, const std::vector<CreateSimBar::Member>& members) { bar_.showMembers(screen, members); }
+    void showMembers(ts2::ui::Screen& screen, const std::vector<CreateSimBar::Member>& members);
+    // Checks Family Relationships while its page is open, else Create Family.
+    void showRelationships(ts2::ui::Screen& screen, bool open);
     void showSim(ts2::ui::Screen& screen, const Sim& sim);
 
     // A released button. Those that only change what the window shows are done here.
@@ -71,6 +80,11 @@ public:
     CreateSimClothes& clothes() { return clothes_; }
     CreateSimHair& hair() { return hair_; }
     CreateSimHeadBin& headBin() { return headBin_; }
+    CreateSimHeadBin& simBin() { return simBin_; }
+    CreateSimHeadBin& skinBin() { return skinBin_; }
+    void closeSimBin(ts2::ui::Screen& screen);
+    void closeSkinBin(ts2::ui::Screen& screen);
+    void setCustomSkins(ts2::ui::Screen& screen, bool any);
     // Offers the text boxes a mouse or key event at (x, y) of the UI. True when one took it.
     bool nameEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
     void leaveNames(ts2::ui::Screen& screen);  // no text box has the keyboard any more
@@ -80,6 +94,8 @@ public:
     int turning(const ts2::ui::Screen& screen) const;
     // In order: true for EditFace as a face page shows, false for DoneEditFace as one hides.
     std::vector<bool> takeFaceEvents() { return std::exchange(faceEvents_, {}); }
+    // True once after the clothes page was left for another tab.
+    bool takeClothesLeft() { return std::exchange(clothesLeft_, false); }
     int zooming(const ts2::ui::Screen& screen) const;
     // Whether a press at (x, y) of the UI starts turning the Sim with the mouse.
     bool turnsAt(const ts2::ui::Screen& screen, int x, int y) const;
@@ -88,6 +104,10 @@ private:
     int heldWay(const ts2::ui::Screen& screen, std::uint32_t one, std::uint32_t other) const;
     void enableTools(ts2::ui::Screen& screen, bool enabled);
     int loadPage(ts2::ui::Screen& screen, std::uint32_t script);
+    void loadSimBin(ts2::ui::Screen& screen);
+    void loadSkinBin(ts2::ui::Screen& screen);
+    void widenPages(ts2::ui::Screen& screen, int width);
+    void enableRelationships(ts2::ui::Screen& screen);
     void openFirstPage(ts2::ui::Screen& screen);
     void openTab(ts2::ui::Screen& screen, std::uint32_t tab);
     void showBiography(ts2::ui::Screen& screen, bool shown);
@@ -101,16 +121,26 @@ private:
     int cosmeticsPage_ = -1;
     int clothesPage_ = -1;
     int headBinPage_ = -1;
+    int simBinPage_ = -1;
+    int skinBinPage_ = -1;
     std::vector<bool> faceEvents_;
+    bool clothesLeft_ = false;
     int hairPage_ = -1;
     CreateSimPersonality personality_;
     CreateSimCosmetics cosmetics_;
     CreateSimClothes clothes_;
     CreateSimHair hair_;
     CreateSimHeadBin headBin_;
+    CreateSimHeadBin simBin_;
+    CreateSimHeadBin skinBin_;
     CreateSimSides sides_;
+    PageWidening widening_;
+    std::array<int, 2> fitSize_{};
     CreateSimBar bar_;
+    std::size_t members_ = 0;
+    bool householdShown_ = false;
     bool college_ = false;
+    bool optionsShown_ = false;
     NameBox firstName_, lastName_, familyName_, biography_;
 };
 

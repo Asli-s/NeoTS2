@@ -184,8 +184,9 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
     }
     SimPart part;
     part.part = kind;
-    if (links[resource].group != kLocalGroup) {
-        part.modelKey = links[resource];
+    // Two Sims' files can give their face models the same names, so the file's group names them.
+    if (const sg::Link own = assets.ownLink(links[resource]); own.group != kLocalGroup) {
+        part.modelKey = own;
     }
     try {
         const auto tree = sg::parseResourceNode(*cres);
@@ -830,12 +831,12 @@ bool wornInOutfit(const CatalogPart& overlay, std::uint32_t category) {
     return overlay.category == 0 || (category & kFitsAllCategory) || (overlay.category & category);
 }
 
-// Whether a made Sim's mesh overlay is drawn: a beard or glasses (subtype 0 or 5) the outfit
-// `category` keeps on. A problem is noted for other mesh overlays.
+// Whether a made Sim's mesh overlay is drawn: a beard, eyebrows or glasses (subtype 0, 1 or 5) the
+// outfit `category` keeps on. A problem is noted for other mesh overlays.
 bool drawnMeshOverlay(const CatalogPart& overlay, std::uint32_t category, std::vector<std::string>& problems) {
-    constexpr std::uint32_t kBeardSubtype = 0, kGlassesSubtype = 5;
-    if (overlay.subtype != kBeardSubtype && overlay.subtype != kGlassesSubtype) {
-        problems.push_back("a mesh overlay that isn't a beard or glasses isn't drawn yet");
+    constexpr std::uint32_t kBeardSubtype = 0, kEyebrowSubtype = 1, kGlassesSubtype = 5;
+    if (overlay.subtype != kBeardSubtype && overlay.subtype != kEyebrowSubtype && overlay.subtype != kGlassesSubtype) {
+        problems.push_back("a mesh overlay that isn't a beard, eyebrows or glasses isn't drawn yet");
         return false;
     }
     return wornInOutfit(overlay, category);
@@ -932,6 +933,7 @@ SimLook madeSimLook(Assets& assets, const OutfitCatalog& catalog, const MadeLook
     constexpr std::uint32_t kMeshOverlay = 0x0C1FE246;
     SimLook look = simLook(assets, made.data, category);
     look.problems.insert(look.problems.end(), made.problems.begin(), made.problems.end());
+    look.fat = made.fat && look.age != kToddlerAge && look.age != kBabyAge;
     // The game gives the made Sim a face of its own, built on the bare skin outfit's and worn in
     // every outfit (its part property set has no category).
     const auto skinFace = made.data.lists.find(kSkinCategory << 16 | kFacePart);
@@ -1009,9 +1011,11 @@ SimLook pictureSim(Assets& assets, const OutfitCatalog& catalog, std::uint32_t a
     constexpr float kTeenStretch = 0.94f;
     look.stretch = age == kTeenAge ? kTeenStretch : 1.0f;
     // The first bare skin set of each part in catalog order, of medium skin at the default fitness.
+    // A young adult wears the adults' skin.
+    const std::uint32_t skinAge = age == kYoungAdultAge ? kAdultAge : age;
     std::map<std::uint32_t, sg::Link> skin;
     for (const auto& p : catalog.parts) {
-        if (!(p.category & kSkinCategory) || !(p.age & age) || !(p.gender & gender) || !(p.species & kHuman) || p.skinTone != look.skinTone ||
+        if (!(p.category & kSkinCategory) || !(p.age & skinAge) || !(p.gender & gender) || !(p.species & kHuman) || p.skinTone != look.skinTone ||
             p.fitness != kDefaultFitness) {
             continue;
         }
@@ -1054,6 +1058,19 @@ SimLook clothingPictureLook(Assets& assets, const OutfitCatalog& catalog, std::u
     std::erase_if(look.parts, [&](const SimPart& p) { return (p.part & covers) != 0; });
     if (auto worn = readPart(assets, piece, kind, look.problems)) {
         look.parts.push_back(std::move(*worn));
+    }
+    return look;
+}
+
+SimLook presetPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& family) {
+    SimLook look = facePictureLook(assets, catalog, age, gender);
+    if (auto edit = faceTemplateEdit(assets, catalog, family, age == kYoungAdultAge ? kAdultAge : age, gender, look.problems)) {
+        auto shared = std::make_shared<const MeshEdit>(std::move(*edit));
+        for (auto& part : look.parts) {
+            if (part.part == kFacePart) {
+                part.meshEdit = shared;
+            }
+        }
     }
     return look;
 }
@@ -1524,9 +1541,8 @@ std::string faceWithOverlays(SceneBuilder& builder, const SimLook& look, const s
 }
 
 std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& look, const std::string& material) {
-    // The game composites a hair's scalp as it does clothes: only a SimSkin material is laid over
-    // the skin, and a layer without a texture it can find is left out. A custom scalp that names no
-    // texture, or one its package lacks, so shows the bald head's skin.
+    // A scalp is composited as clothes are, and a layer without a texture it can find is left out.
+    // The bald head's material is the base, so a scalp that blends is drawn solid.
     if (!isSimSkinMaterial(assets, material)) {
         return material;
     }
@@ -1543,7 +1559,8 @@ std::string hairOverScalp(SceneBuilder& builder, Assets& assets, const SimLook& 
             skinLayers += layer != &material ? 1 : 0;
         }
     }
-    if (textures.empty() || builder.compositeMaterial(name, material, textures, skinLayers) < 0) {
+    const std::string& base = look.skinHair.empty() ? material : look.skinHair;
+    if (textures.empty() || builder.compositeMaterial(name, base, textures, skinLayers, "SimSkin") < 0) {
         return material;
     }
     return name;

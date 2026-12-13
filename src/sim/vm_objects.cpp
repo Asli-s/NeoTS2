@@ -1,4 +1,5 @@
 #include "diag/log.hpp"
+#include "sim/recolour_rows.hpp"
 #include "sim/simulator_ids.hpp"
 #include "sim/vm_execution.hpp"
 
@@ -764,14 +765,7 @@ void Execution::setMaterial(SimObject& object, MaterialChange change) {
     if (!object.materialChanges.empty() && object.materialChanges.back() == change) {
         return;  // some objects set the same material every few ticks
     }
-    auto& changes = object.materialChanges;
-    if (change.group.empty()) {
-        changes.clear();
-    } else {
-        std::erase_if(changes, [&](const MaterialChange& c) { return c.group == change.group; });
-    }
-    changes.push_back(std::move(change));
-    ++object.materialVersion;
+    putMaterial(world(), object, std::move(change), true);
 }
 
 // The centre of the tile next to `sim` the way (its direction + `turn`) points, facing back at it

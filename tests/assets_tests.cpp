@@ -426,6 +426,38 @@ void characterFilesFindTheirSessionGroupNames() {
     std::filesystem::remove_all(root);
 }
 
+// Create a Sim's files can give their own models the same names.
+void ownModelsOfTwoFilesStayApart() {
+    std::vector<testres::Resource> shared;
+    for (const char* shape : {"one", "two"}) {
+        auto parts = testres::squareModel(shape);
+        shared.insert(shared.end(), parts.begin() + 1, parts.end());
+    }
+    const auto root = testres::gameFolder("neots2-own-link-test", shared);
+    sg::Link link = testres::keyOf(testres::kCres, "face_cres");
+    link.group = 0xFFFFFFFF;
+    const auto first = root / "N001_User00001.package", second = root / "N001_User00002.package";
+    testres::writeFile(first, testres::package({{link, testres::resourceNode("one_shpe")}}));
+    testres::writeFile(second, testres::package({{link, testres::resourceNode("two_shpe")}}));
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        CHECK(assets.ownLink(link).group == 0xFFFFFFFF);
+        const auto build = [&](const std::filesystem::path& file, sg::Link& at) {
+            const ts2::scene::Assets::CharacterInUse inUse(assets, file);
+            at = assets.ownLink(link);
+            return builder.model("face", {}, nullptr, &at);
+        };
+        sg::Link a, b;
+        const int firstModel = build(first, a);
+        const int secondModel = build(second, b);
+        CHECK(a.group != 0xFFFFFFFF && b.group != 0xFFFFFFFF && a.group != b.group);
+        CHECK(firstModel >= 0 && secondModel >= 0 && firstModel != secondModel);
+        CHECK(assets.byKey(a).has_value() && assets.byKey(b).has_value());
+    }
+    std::filesystem::remove_all(root);
+}
+
 // The answers a Sim's looks gave stay once their reader moves onto other assets, as the answers the
 // lot's load scripts got carry on into play. Here the character file changes in between, so only a
 // kept answer is still 1.
@@ -1888,8 +1920,7 @@ void jointHullsAreClickedWhereTheirJointsRest() {
     std::filesystem::remove_all(root);
 }
 
-// A model whose material is missing is still built, without a material. One whose mesh is missing
-// has nothing to draw.
+// A part whose material is missing draws nothing, and neither does a model whose mesh is missing.
 void modelsWithMissingPartsAreHandled() {
     auto resources = testres::squareModel("square");
     std::erase_if(resources, [](const testres::Resource& r) { return r.key.type == testres::kTxmt; });
@@ -1900,12 +1931,7 @@ void modelsWithMissingPartsAreHandled() {
     {
         ts2::scene::Assets assets(root);
         ts2::scene::SceneBuilder builder(assets);
-        const int model = builder.model("square", {});
-        CHECK(model >= 0);
-        if (model >= 0) {
-            const auto& mesh = builder.scene().meshes[static_cast<std::size_t>(model)];
-            CHECK(mesh.primitives.size() == 1 && mesh.primitives[0].material < 0);
-        }
+        CHECK(builder.model("square", {}) == -1);
         CHECK(builder.missingMaterials == 1);
         CHECK(builder.model("broken", {}) == -1);
     }
@@ -2232,6 +2258,7 @@ std::vector<Test> assetTests() {
         {"a null group is built with a script material", aNullGroupIsBuiltWithAScriptMaterial},
         {"a hair part draws its strands as SimHair", aHairPartDrawsItsStrandsAsSimHair},
         {"character files find their session group names", characterFilesFindTheirSessionGroupNames},
+        {"own models of two files stay apart", ownModelsOfTwoFilesStayApart},
         {"outfit answers stay on other assets", outfitAnswersStayOnOtherAssets},
         {"clothes are drawn over the skin by group", clothesAreDrawnOverTheSkinByGroup},
         {"outfits fall back to default parts", outfitsFallBackToDefaultParts},

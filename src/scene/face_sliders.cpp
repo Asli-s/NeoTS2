@@ -42,17 +42,35 @@ std::vector<const FaceSlider*> partSliders(const CatalogBins& bins, const Outfit
     return out;
 }
 
+// The presets are the entries filed in the collection the list names, by sort index. The game's own
+// order is not known for certain.
 std::vector<const CatalogPart*> partPresets(const CatalogBins& bins, const OutfitCatalog& catalog, std::string_view list, std::uint32_t age,
                                             std::uint32_t gender) {
     std::vector<const CatalogPart*> out;
-    const auto* names = nameList(bins, list);
-    if (names == nullptr) {
+    const auto group = bins.nameListGroups.find(list);
+    if (group == bins.nameListGroups.end()) {
         return out;
     }
+    const auto collection = std::find_if(bins.collections.begin(), bins.collections.end(), [&](const CatalogCollection& c) {
+        return c.key.group == group->second && c.kind == collectionKind("archetype");
+    });
+    if (collection == bins.collections.end()) {
+        return out;
+    }
+    std::vector<const CatalogBinEntry*> entries;
+    for (const auto& package : bins.packages) {
+        for (const auto& e : package) {
+            if (e.bin.group == collection->key.group && e.bin.instance == collection->key.instance) {
+                entries.push_back(&e);
+            }
+        }
+    }
+    std::stable_sort(entries.begin(), entries.end(), [](const CatalogBinEntry* a, const CatalogBinEntry* b) { return a->sortIndex < b->sortIndex; });
     std::set<std::string> families;
-    for (const auto& name : *names) {
+    for (const auto* e : entries) {
         const auto fits = std::find_if(catalog.faceTemplates.begin(), catalog.faceTemplates.end(), [&](const CatalogPart& p) {
-            return p.name == name && (p.species & kHuman) && (p.age & age) && (p.gender & gender);
+            return p.key.group == e->object.group && p.key.instance == e->object.instance && (p.species & kHuman) && (p.age & age) &&
+                   (p.gender & gender);
         });
         if (fits != catalog.faceTemplates.end() && families.insert(fits->family).second) {
             out.push_back(&*fits);

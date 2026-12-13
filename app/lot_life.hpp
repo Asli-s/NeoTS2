@@ -6,6 +6,9 @@
 #include "scene/animation_library.hpp"
 #include "scene/cas_picture.hpp"
 #include "scene/catalog_bins.hpp"
+#include "scene/edited_sim.hpp"
+#include "scene/face_sliders.hpp"
+#include "scene/newborn_face_shape.hpp"
 #include "scene/object_effects.hpp"
 #include "scene/outfit_hair.hpp"
 #include "scene/outfit_properties.hpp"
@@ -143,6 +146,10 @@ public:
     void setMadeLook(std::int16_t neighbor, ts2::scene::MadeLook look);
     // The outfit category flag such a Sim is drawn in instead of its person data's. None goes back.
     void setMadeCategory(std::int16_t neighbor, std::optional<std::uint32_t> category);
+    std::optional<std::uint32_t> madeCategory(std::int16_t neighbor) const {
+        const auto it = madeCategories_.find(neighbor);
+        return it != madeCategories_.end() ? std::optional{it->second} : std::nullopt;
+    }
     // Builds such a Sim's body again from its look, in the background. takeRemadeSim tells once the
     // Sim wears it (or keeps its old body after trouble, which is logged).
     void remakeSim(const ts2::scene::Scene& scene, std::int16_t sim);
@@ -529,6 +536,9 @@ public:
     // part), then every piece given the first number the lot's staircase list has no entry for, and
     // that entry added.
     void finishStaircase(std::span<const std::uint32_t> pieces, std::span<const std::uint32_t> steps);
+    // Run on an object's first model load: each Design tool subset with no chosen colour takes the
+    // colour family of the material the model draws on it, whatever its material names list.
+    void giveModelColours(ts2::sim::SimObject& part);
     // The first recolour `object` or another of its parts has, with the object group that files its picture.
     std::optional<std::pair<ts2::sim::ChosenRecolour, std::uint32_t>> handRecolourOf(std::uint32_t object);
     // Gives `object` and its other parts colour choices, each replacing any colour its subset had. The
@@ -644,6 +654,7 @@ public:
     const std::vector<std::size_t>& relitInstances() const { return relit_; }
     // The lot instances whose shape colour the last update changed (see Renderer::setShapeColor).
     const std::vector<std::size_t>& shapeColored() const { return shapeColored_; }
+    const std::vector<std::size_t>& shaded() const { return shaded_; }
     // Lights every lot object again where it stands, after the scene's light changed (doors and
     // windows keep theirs). They join relitInstances.
     void relightAll(ts2::scene::Scene& scene);
@@ -669,6 +680,17 @@ public:
     // Parts are 4 top, 8 body, 16 bottom.
     std::vector<ts2::scenegraph::Link> clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category);
     std::vector<ts2::scene::SimTemplate> headBinTemplates(std::uint32_t age, std::uint32_t gender, const std::string& skinTone);
+    std::vector<ts2::scene::SimTemplate> simBinTemplates(std::uint32_t age, std::uint32_t gender);
+    // `part` runs from 0 (face) to 5 (chin). Empty while the catalogs are still being read.
+    std::vector<const ts2::scene::FaceSlider*> faceSliders(int part, std::uint32_t age, std::uint32_t gender);
+    std::vector<const ts2::scene::CatalogPart*> facePresets(const std::string& list, std::uint32_t age, std::uint32_t gender);
+    // `region` is brow, eyes, nose, mouth, jaw, or empty for the whole face.
+    std::optional<ts2::scene::Actor> addPresetPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender, const std::string& family);
+    std::optional<ts2::scene::PictureView> presetPictureView(std::uint32_t age, const std::string& region);
+    // Null when it can't be made.
+    std::shared_ptr<const ts2::faceshape::FaceShape> editedFace(const ts2::scene::EditedSim& sim, const std::vector<ts2::scene::FaceStep>& steps);
+    std::optional<ts2::scene::NewbornFaceVertices> editedFaceVertices(const ts2::scene::EditedSim& sim,
+                                                                     const std::vector<ts2::scene::FaceStep>& steps);
     // Which of the appearance editor's tabs a Sim like `sim` is offered, in the dialog's tab order
     // (app::ChangeAppearanceDialog::Tab): a face overlay tab when the cosmetics bins hold one of its
     // kinds for the Sim, and jewelry when the family's wardrobe owns a piece.
@@ -798,6 +820,7 @@ public:
     std::optional<ts2::scene::PictureView> hairPictureView(std::uint32_t age);
     // The same for a face overlay's picture: the eyebrows' close-up for `brows`, else the whole face.
     std::optional<ts2::scene::PictureView> overlayPictureView(std::uint32_t age, bool brows);
+    std::optional<ts2::scene::PictureView> wholeSimPictureView(std::uint32_t age);
     // The name the game files that picture under in its cache (see ts2::scene::overlayPictureName).
     std::string overlayPictureName(std::uint32_t age, std::uint32_t gender, const std::string& family, const std::string& hairTone);
     // The family picture's stage seen from camera `camera`. Nullopt when the game's files can't give it.
@@ -911,6 +934,9 @@ private:
     std::size_t definitionChangesFollowed_ = 0;
     ts2::scene::Assets& assets_;
     std::map<std::string, std::vector<ts2::scene::Assets::DesignSubset>> designSubsetsByModel_;  // by lowercase model
+    std::map<std::string, std::map<std::string, std::vector<ts2::scene::Assets::LinkedSubset>>> linkedSubsetsByModel_;  // by lowercase model
+    // The groups of `object`'s model that follow `group` (see World::LinkedGroups).
+    std::vector<ts2::sim::World::LinkedGroup> linkedGroups(const ts2::sim::SimObject& object, const std::string& group);
     std::unique_ptr<ts2::sim::LotSimulation> sim_;
     ts2::scene::AnimationLibrary animations_;
     // Each animation's SimAntics events, made once as the animations are.
@@ -1051,6 +1077,10 @@ private:
     std::map<std::int16_t, std::vector<std::size_t>> createdSims_;  // Sims created during play: id -> instances
     std::shared_future<ts2::scene::BabyCatalog> babyCatalog_;  // read in the background from the start
     std::shared_future<ts2::scene::OutfitCatalog> outfitCatalog_;  // the same, for aging Sims' new outfits and made Sims' looks
+    // Kept for the face template and skin tone it was made for, as making it takes a while.
+    std::pair<std::string, std::string> faceStartFor_;
+    std::shared_ptr<const ts2::faceshape::FaceShape> faceStart_;
+    std::shared_ptr<const ts2::faceshape::FaceShape> faceStart(const ts2::scene::EditedSim& sim);
     std::shared_future<ts2::scene::CatalogBins> catalogBins_;      // the catalog bins, for the parts the game offers
     std::optional<std::vector<const ts2::scene::CatalogPart*>> clothing_;  // the clothing bins' parts in the game's order, made when first asked
     std::optional<std::vector<const ts2::scene::CatalogPart*>> cosmetics_;  // the cosmetics bins' overlays, made when first asked
@@ -1108,6 +1138,7 @@ private:
     bool shownChanged_ = false;
     std::vector<std::size_t> relit_;
     std::vector<std::size_t> shapeColored_;
+    std::vector<std::size_t> shaded_;
     std::set<std::uint32_t> handRefusedParts_;  // the refused object and its other parts
     std::uint32_t designHovered_ = 0;           // see setDesignHovered
     struct KeptColours {

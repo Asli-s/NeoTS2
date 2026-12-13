@@ -5,6 +5,8 @@
 #include "sim/chemistry.hpp"
 #include "sim/cheats.hpp"
 #include "sim/create_sim_events.hpp"
+#include "sim/create_sim_ties.hpp"
+#include "sim/create_sim_tree_layout.hpp"
 #include "sim/find_best_interaction.hpp"
 #include "sim/game_sort.hpp"
 #include "sorted_choices_data.hpp"
@@ -3991,6 +3993,86 @@ void wantSatisfyWithASimListSatisfiesTheListedSims() {
     CHECK(filled(world.neighborWants(27)) == 1 && filled(world.neighborWants(30)) == 1);
 }
 
+// The Family Tree page puts Sims without ties in rows by age, and a family as a tree joined by lines.
+void createSimFamilyTreeLayout() {
+    using namespace ts2::sim::castie;
+    const auto at = [](const TreeLayout& l, std::int16_t id, int x, int y) { return l.nodes.at(id).left == x && l.nodes.at(id).top == y; };
+    const Member elder{60, 1, {}}, adult{30, 1, {}}, child{10, 1, {}}, toddler{2, 1, {}};
+    // 1 e elder, 2 b, 3 a and 4 c adults, 5 d child, 6 f toddler.
+    Household h;
+    h[1] = elder;
+    h[2] = h[3] = h[4] = adult;
+    h[5] = child;
+    h[6] = toddler;
+    const TreeLayout rows = layoutTree(h, 50, 46);
+    CHECK(at(rows, 1, 0, 0) && at(rows, 2, 0, 83) && at(rows, 3, 50, 83) && at(rows, 4, 100, 83) && at(rows, 5, 0, 166) && at(rows, 6, 50, 166));
+    CHECK(rows.width == 150 && rows.height == 212 && rows.lines.empty());
+
+    apply(h, 2, 3, Choice::Spouse);
+    apply(h, 5, 2, Choice::ChildOf);
+    apply(h, 6, 5, Choice::Sibling);
+    apply(h, 1, 2, Choice::ParentOf);
+    const TreeLayout tree = layoutTree(h, 50, 46);
+    CHECK(at(tree, 1, 0, 0) && at(tree, 2, 0, 83) && at(tree, 3, 50, 83) && at(tree, 5, 0, 166) && at(tree, 6, 50, 166) && at(tree, 4, 100, 83));
+    CHECK(tree.width == 150 && tree.height == 212);
+    const auto has = [&](LinePiece::Kind kind, int left, int top, int right, int bottom) {
+        return std::any_of(tree.lines.begin(), tree.lines.end(), [&](const LinePiece& p) {
+            return p.kind == kind && p.rect.left == left && p.rect.top == top && p.rect.right == right && p.rect.bottom == bottom;
+        });
+    };
+    // The elder down to b, the couple down to their children, the bracket over the children and the
+    // one under the couple.
+    CHECK(has(LinePiece::Kind::Vertical, 22, 46, 28, 83) && has(LinePiece::Kind::Vertical, 47, 136, 53, 159));
+    CHECK(has(LinePiece::Kind::Horizontal, 29, 159, 71, 162) && has(LinePiece::Kind::Horizontal, 29, 133, 71, 136));
+
+    // A broken file's child ties that loop, and a node of no width, still lay out.
+    Household loop;
+    loop[1] = Member{30, 1, {{4, 2}, {0, 2}}};
+    loop[2] = Member{30, 1, {{4, 1}, {0, 1}}};
+    const TreeLayout looped = layoutTree(loop, 0, 46);
+    CHECK(looped.nodes.size() == 2);
+}
+
+// The Family Tree page offers ties by age, and a choice gives the dragged Sim the target's family.
+void createSimFamilyTreeTies() {
+    using namespace ts2::sim::castie;
+    // Accepting a Sim whose age moved into, out of or between the adult ages cuts its ties.
+    CHECK(ageChangeCutsTies(8, 0x10) && ageChangeCutsTies(0x40, 8) && ageChangeCutsTies(4, 8) && ageChangeCutsTies(8, 2));
+    CHECK(!ageChangeCutsTies(1, 4) && !ageChangeCutsTies(2, 1) && !ageChangeCutsTies(8, 8));
+    using T = ts2::famt::Tie;
+    const auto has = [](const Household& h, std::int16_t sim, std::uint32_t type, std::int16_t other) {
+        const auto& ties = h.at(sim).ties;
+        return std::any_of(ties.begin(), ties.end(), [&](const T& t) { return t.type == type && t.other == other; });
+    };
+    const Member adult{30, 1, {}}, elder{60, 1, {}}, child{10, 1, {}}, teen{17, 1, {}};
+    CHECK((offered(adult, adult, false) == std::vector<Choice>{Choice::Roomie, Choice::Sibling, Choice::Spouse}));
+    CHECK((offered(adult, adult, true) == std::vector<Choice>{Choice::Roomie, Choice::Sibling}));
+    CHECK((offered(child, adult, false) == std::vector<Choice>{Choice::Roomie, Choice::ChildOf}));
+    CHECK((offered(adult, child, false) == std::vector<Choice>{Choice::Roomie, Choice::ParentOf}));
+    CHECK((offered(elder, child, false) == std::vector<Choice>{Choice::Roomie}));
+    CHECK((offered(child, teen, false) == std::vector<Choice>{Choice::Roomie, Choice::Sibling}));
+    CHECK(preselected(child, adult) == Choice::ChildOf && preselected(elder, child) == Choice::Roomie && preselected(child, teen) == Choice::Sibling);
+    CHECK(!opensChooser(Member{30, 1, {}}, Member{30, 8, {}}) && opensChooser(Member{30, 2, {}}, Member{30, 4, {}}));
+
+    // A couple (1, 2), then a child (3) dragged onto the mother: both become its parents.
+    Household h;
+    h[1] = h[2] = adult;
+    h[3] = h[4] = child;
+    apply(h, 2, 1, Choice::Spouse);
+    CHECK(has(h, 1, 2, 2) && has(h, 2, 2, 1) && current(h, 2, 1) == Choice::Spouse);
+    apply(h, 3, 2, Choice::ChildOf);
+    CHECK(has(h, 3, 0, 2) && has(h, 3, 1, 1) && has(h, 2, 4, 3) && has(h, 1, 4, 3) && current(h, 3, 2) == Choice::ChildOf);
+    // A second child as a sibling of the first takes the same parents.
+    apply(h, 4, 3, Choice::Sibling);
+    CHECK(has(h, 4, 0, 2) && has(h, 4, 1, 1) && has(h, 4, 3, 3) && has(h, 3, 3, 4) && has(h, 1, 4, 4));
+    // Dragging the father onto the mother as a roomie takes every tie he had.
+    apply(h, 1, 2, Choice::Roomie);
+    CHECK(h.at(1).ties.empty() && !has(h, 2, 2, 1) && !has(h, 3, 1, 1) && !has(h, 4, 1, 1));
+    // The page copies a Sim's ties spouse first, then parents, siblings and children.
+    const auto copy = pageCopy({T{4, 9}, T{3, 8}, T{1, 7}, T{2, 6}, T{0, 5}});
+    CHECK(copy.size() == 5 && copy[0].other == 6 && copy[1].other == 5 && copy[2].other == 7 && copy[3].other == 8 && copy[4].other == 9);
+}
+
 // An age event replaces one still waiting, and a new Sim clears all that wait.
 void createSimEventsReplaceWaitingOnes() {
     using ts2::sim::CreateSimEvent;
@@ -4142,5 +4224,7 @@ std::vector<Test> vmInteractionTests() {
         {"a tree table override replaces the interaction table", treeTableOverrideReplacesTheTable},
         {"other Generic Sims Calls report their id", otherGenericCallsReportTheirId},
         {"Create a Sim events replace waiting ones", createSimEventsReplaceWaitingOnes},
+        {"Create a Sim family tree ties follow the game", createSimFamilyTreeTies},
+        {"Create a Sim family tree is laid out as the game does", createSimFamilyTreeLayout},
     };
 }

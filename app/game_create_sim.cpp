@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <future>
 
@@ -107,6 +108,17 @@ std::optional<ts2::render::Camera> Game::createSimView() const {
     c.target = {view->eye[0] + forward[0], view->eye[1] + forward[1], view->eye[2] + forward[2]};
     c.up = view->up();
     c.fovX = view->fov * kPi / 180;
+    // The game's cameras give the width a 4:3 screen shows. A wider screen shows the height a 4:3
+    // one would, so the Sim isn't cut off. While the pages show, that view sits at the screen's left.
+    constexpr float kGameAspect = 4.0f / 3.0f;
+    if (width_ > 0 && height_ > 0) {
+        const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
+        if (aspect > kGameAspect) {
+            c.fovY = 2 * std::atan(std::tan(c.fovX / 2) / kGameAspect);
+            c.fovX = 0;
+            c.shiftX = createSim_->editing || createSim_->members.empty() ? kGameAspect / aspect - 1 : 0;
+        }
+    }
     c.nearPlane = view->nearClip;
     c.farPlane = view->farClip;
     return c;
@@ -144,9 +156,10 @@ void Game::updateCreateSimLoading(std::uint64_t now) {
     }
     loadingScreen_.close(screen_);
     constexpr std::uint32_t kNightlifePack = 2, kPetsPack = 6;
-    createSim_->window.open(screen_, uiHeight_, createSim_->college, (installedPacks_ & (1u << kPetsPack)) != 0,
+    createSim_->window.open(screen_, uiWidth_, uiHeight_, createSim_->college, (installedPacks_ & (1u << kPetsPack)) != 0,
                             (installedPacks_ & (1u << kNightlifePack)) != 0, lotLife_->simulation().world().wantDefinitions());
-    createSim_->window.fit(screen_, uiWidth_, uiHeight_, options_.createSimRight);
+    createSim_->window.fit(screen_, uiWidth_, uiHeight_);
+    loadCreateSimOptions();
     cursors_.show(app::Cursors::kArrow);
 }
 
@@ -159,9 +172,23 @@ void Game::updateCreateSim(std::uint64_t now) {
         moveCreateSimCamera(static_cast<float>(ms));
     }
     const auto camera = viewCamera();
-    createSim_->window.fit(screen_, uiWidth_, uiHeight_, options_.createSimRight);
+    if (createSim_->window.fit(screen_, uiWidth_, uiHeight_)) {
+        createSim_->faceListsFor.reset();
+        createSim_->clothesListsFor.reset();
+        createSim_->hairShownFor.reset();
+        createSim_->headsFor.reset();
+        createSim_->simBinFor.reset();
+        createSim_->skinBinFor.reset();
+        if (createSim_->editing) {
+            showCreateSimSim();
+        }
+    }
+    createSimOptions_.fit(width_, height_, uiWidth_, uiHeight_);
     createSim_->window.tick(screen_);
     createSim_->turnOns.tick(screen_);
+    if (createSimOptions_.tick(ts2::platform::ticksNs() / 1'000'000) == app::CreateSimOptions::Result::GraphicsChanged) {
+        createSimOptionChanged(app::CreateSimOptions::Result::GraphicsChanged);
+    }
     if (lotLife_) {
         updateCreateSimSim();
         lotLife_->markOnScreen(simsInView(lot_, camera, width_, height_));
@@ -197,9 +224,24 @@ void Game::createSimEvent(const pf::Event& e) {
     if (!createSim_->window.isOpen()) {
         return;
     }
+    if (e.type == pf::Event::Type::KeyDown && quitBox_.isOpen()) {
+        if (e.key == pf::Key::Escape && !e.repeat) {
+            closeQuitBox();
+        }
+        return;
+    }
     if (e.type == pf::Event::Type::KeyDown && createSimAsk_.isOpen()) {
         if ((e.key == pf::Key::Return || e.key == pf::Key::Escape) && !e.repeat && !e.shift && !e.ctrl && !e.alt && mouseHeld_ == 0) {
             answerCreateSimAsk(e.key == pf::Key::Return);
+        }
+        return;
+    }
+    if (e.type == pf::Event::Type::KeyDown && createSim_->familyTree.isOpen() && !createSimAsk_.isOpen() && !createSimMessage_.isOpen()) {
+        if ((e.key == pf::Key::Return || e.key == pf::Key::Escape) && !e.repeat && !e.shift && !e.ctrl && !e.alt && mouseHeld_ == 0) {
+            using Result = app::CreateSimFamilyTree::Result;
+            if (const auto result = createSim_->familyTree.key(screen_, e.key == pf::Key::Return); result != Result::None) {
+                closeCreateSimFamilyTree(result == Result::Accept);
+            }
         }
         return;
     }
@@ -223,17 +265,41 @@ void Game::createSimEvent(const pf::Event& e) {
         down_ = e.type == pf::Event::Type::MouseDown;
     }
     const auto [ux, uy] = toUi(x, y);
-    if (createSim_->turnOns.isOpen()) {
+    const bool turning = createSim_->dragX.has_value();
+    if (createSim_->familyTree.isOpen()) {
+        if (createSim_->familyTree.mouseEvent(screen_, e, ux, uy)) {
+            return;
+        }
+    } else if (createSim_->turnOns.isOpen()) {
         if (createSim_->turnOns.mouseEvent(screen_, e, ux, uy)) {
             return;
         }
-    } else if (!createSimAsk_.isOpen() && !createSimMessage_.isOpen()) {
+    } else if (!createSimAsk_.isOpen() && !createSimMessage_.isOpen() && !quitBox_.isOpen()) {
+        const bool optionsTook = createSimOptions_.mouseEvent(e, ux, uy);
+        if (createSimOptions_.takeAudioChanged()) {
+            createSimOptionChanged(app::CreateSimOptions::Result::AudioChanged);
+        }
+        if (optionsTook) {
+            return;
+        }
         if (createSim_->window.nameEvent(screen_, e, ux, uy)) {
             return;
         }
         const bool held = createSim_->window.personality().mouseEvent(e, ux, uy);
         followCreateSimSliders();
-        if (held) {
+        const bool faceHeld = createSim_->window.hair().mouseEvent(screen_, e, ux, uy) ||
+                              createSim_->window.clothes().mouseEvent(screen_, e, ux, uy) ||
+                              createSim_->window.cosmetics().mouseEvent(screen_, e, ux, uy);
+        if (const auto drag = createSim_->window.hair().takeFaceDrag()) {
+            dragCreateSimFace(*drag);
+        }
+        if (const auto change = createSim_->window.hair().takeFaceChange()) {
+            editCreateSimFace(*change);
+        }
+        if (const auto nudge = createSim_->window.hair().takePresetNudge()) {
+            pickCreateSimFacePreset(*nudge, true);
+        }
+        if (held || faceHeld) {
             return;
         }
     }
@@ -272,12 +338,56 @@ void Game::createSimEvent(const pf::Event& e) {
             pf::hideCursor();
         }
     }
+    // The hidden pointer of a turn doesn't light the buttons or play their sound.
+    if (turning) {
+        return;
+    }
     if (const auto clicked = screen_.mouse(ux, uy, down_, static_cast<double>(ts2::platform::ticksNs()) / 1e9)) {
         createSimClicked(*clicked);
     }
 }
 
+void Game::loadCreateSimOptions() {
+    createSimOptions_.load(createSim_->window.root(), createSim_->window.puck());
+    createSimOptions_.gameOptions().takeSettings(lotUi_.gameOptions());
+    createSimOptions_.graphicsOptions().takeSettings(lotUi_.graphicsOptions());
+    createSimOptions_.audioOptions().takeSettings(lotUi_.audioOptions());
+    createSimOptions_.audioOptions().setMusic(audio_.get());
+    createSimOptions_.graphicsOptions().setWindowSize(width_, height_);
+    createSimOptions_.graphicsOptions().setScreenRefreshRate(refreshRate_);
+}
+
+void Game::createSimOptionChanged(app::CreateSimOptions::Result result) {
+    using Result = app::CreateSimOptions::Result;
+    if (result == Result::GraphicsChanged) {
+        lotUi_.graphicsOptions().takeSettings(createSimOptions_.graphicsOptions());
+        hoodUi_.graphicsOptions().takeSettings(createSimOptions_.graphicsOptions());
+        applyGraphicsOptions();
+        if (createSimOptions_.graphicsOptions().takeDisplayChanged()) {
+            applyDisplay(createSimOptions_.graphicsOptions().display());
+        }
+    } else if (result == Result::AudioChanged) {
+        lotUi_.audioOptions().takeSettings(createSimOptions_.audioOptions());
+        hoodUi_.audioOptions().takeSettings(createSimOptions_.audioOptions());
+        applyAudioOptions();
+    } else if (result == Result::GameChanged) {
+        lotUi_.gameOptions().takeSettings(createSimOptions_.gameOptions());
+        hoodUi_.gameOptions().takeSettings(createSimOptions_.gameOptions());
+        sims1Turn_ = lotUi_.gameOptions().flag("rotateCameraSims1Mode", sims1Turn_);
+    }
+}
+
 void Game::createSimClicked(int window) {
+    if (quitBox_.isOpen()) {
+        if (const auto answer = quitBox_.clicked(screen_, window)) {
+            closeQuitBox();
+            if (*answer == app::QuitBox::Answer::Yes) {
+                ts2::diag::step("quitting (Create a Sim)");
+                running_ = false;
+            }
+        }
+        return;
+    }
     if (const auto button = createSimAsk_.clicked(screen_, window)) {
         answerCreateSimAsk(*button == kYesButton);
         return;
@@ -288,6 +398,13 @@ void Game::createSimClicked(int window) {
         }
         return;
     }
+    if (createSim_->familyTree.isOpen()) {
+        using Result = app::CreateSimFamilyTree::Result;
+        if (const auto result = createSim_->familyTree.clicked(screen_, window); result != Result::None) {
+            closeCreateSimFamilyTree(result == Result::Accept);
+        }
+        return;
+    }
     if (createSim_->turnOns.isOpen()) {
         if (const auto number = createSim_->turnOns.clicked(screen_, window)) {
             pickCreateSimTurnOn(*number);
@@ -295,9 +412,24 @@ void Game::createSimClicked(int window) {
         return;
     }
     keepCreateSimNames();
+    bool handled = false;
+    if (const auto result = createSimOptions_.clicked(window, handled); handled) {
+        if (result == app::CreateSimOptions::Result::Quit) {
+            endCameraDrag();
+            quitBox_.open(screen_, data_, uiWidth_, uiHeight_, false, false, false, true);
+        } else {
+            createSimOptionChanged(result);
+        }
+        return;
+    }
     using Action = app::CreateSimWindow::Action;
     const auto click = createSim_->window.clicked(screen_, window);
-    if (click.action == Action::CancelHousehold || click.action == Action::CancelSim) {
+    if (click.action == Action::Options) {
+        createSimOptions_.toggle();
+        createSim_->window.setOptionsShown(screen_, createSimOptions_.shown());
+    } else if (click.action == Action::Relationships) {
+        openCreateSimFamilyTree();
+    } else if (click.action == Action::CancelHousehold || click.action == Action::CancelSim) {
         askCreateSimCancel(click.action == Action::CancelSim);
     } else if (click.action != Action::None) {
         editCreateSimSim(click);
@@ -340,6 +472,8 @@ void Game::closeCreateSim() {
     createSimAsk_.close(screen_);
     createSimMessage_.close(screen_);
     createSim_->turnOns.close(screen_);
+    createSim_->familyTree.close(screen_);
+    createSimOptions_.remove();
     createSim_->window.close(screen_);
     createSim_.reset();
 }

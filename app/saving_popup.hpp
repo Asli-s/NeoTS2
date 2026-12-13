@@ -11,7 +11,7 @@ namespace app {
 // while it works are built the same way from their own scripts, such as "Bulldozing Lot" (0x49001055).
 class SavingPopup {
 public:
-    static constexpr std::uint32_t kSavingLot = 0x49065010, kBulldozingLot = 0x49001055;
+    static constexpr std::uint32_t kSavingLot = 0x49065010, kBulldozingLot = 0x49001055, kCombiningHouseholds = 0xCE920EE0;
     explicit SavingPopup(std::uint32_t script = kSavingLot) : script_(script) {}
 
     // Shows the box in the middle of a `width` x `height` screen. Closing it makes the window that

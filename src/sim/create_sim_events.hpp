@@ -6,6 +6,7 @@
 
 namespace ts2::sim {
 
+// The numbers the backdrop's scripts get.
 enum class CreateSimEvent : std::int16_t {
     EditSim = 1,
     DoneEditSim = 2,
@@ -14,13 +15,14 @@ enum class CreateSimEvent : std::int16_t {
     Age = 5,
     Gender = 6,
     Hair = 7,
+    RelationshipsChanged = 11,
     SaveFamily = 12,
     RotateClockwise = 13,
     RotateCounterClockwise = 14,
     RotateStop = 15,
     Personality = 16,
-    UsedHeadBin = 19,
-    UsedSimBin = 20,
+    UsedSimBin = 19,
+    UsedHeadBin = 20,
     SimDeleted = 21,
     SimRotated = 22,
     Zodiac = 23,

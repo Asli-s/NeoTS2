@@ -38,7 +38,10 @@ void Game::applyDisplayOptions() {
     if (!lotChanged && !hoodChanged) {
         return;
     }
-    const auto display = (lotChanged ? lot : hood).display();
+    applyDisplay((lotChanged ? lot : hood).display());
+}
+
+void Game::applyDisplay(const app::GraphicsOptionsPanel::Display& display) {
     ts2::platform::setFirstWindowFullscreen(display.fullscreen);
     if (!display.fullscreen) {
         ts2::platform::resizeFirstWindow(display.width, display.height);

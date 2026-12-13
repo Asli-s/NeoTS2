@@ -67,6 +67,7 @@ struct AgeFace {
     std::string skinTone, hairTone, eyeColour, browFamily;
     std::vector<std::string> facialHairFamilies;
     std::vector<MadeLookParts::MeshOverlay> meshOverlays;
+    std::vector<std::string> overlayOrder;
     bool browFirst = false;
     std::uint32_t group = 0;
     const std::set<std::uint64_t>* takenMaterials = nullptr;
@@ -139,6 +140,7 @@ void addAge(dbpf::PackageImage& package, scene::Assets& assets, const AgeFace& l
     material.paramGender = look.gender == kFemale ? 1 : 0;
     material.browFirst = look.browFirst;
     material.facialHairFamilies = look.facialHairFamilies;
+    material.overlayOrder = look.overlayOrder;
     const auto catalog = scene::newbornFaceMaterialParts(assets, ageFlag, look.gender, look.skinTone, look.eyeColour, material.hairTone,
                                                          look.browFamily, look.facialHairFamilies);
     if (!catalog) {
@@ -323,6 +325,7 @@ dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::Outf
     face.browFamily = parts.browFamily;
     face.facialHairFamilies = parts.facialHairFamilies;
     face.meshOverlays = parts.meshOverlays;
+    face.overlayOrder = parts.overlayOrder;
     face.browFirst = parts.browFirst;
     face.group = parts.group;
     face.takenMaterials = &parts.takenMaterials;

@@ -498,6 +498,7 @@ void LotLife::wearNewBody(ts2::scene::Scene& scene, ts2::scene::Actor& actor, ts
     }
     actor.age = built.age;
     actor.gender = built.gender;
+    actor.heldMorphs = std::move(built.heldMorphs);
     actor.rig = built.rig;
     actor.animation = built.animation;
     actor.clips.clear();
@@ -782,6 +783,7 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
     if (fits) {
         actor->age = dressed.actor.age;
         actor->gender = dressed.actor.gender;
+        actor->heldMorphs = dressed.actor.heldMorphs;
     }
     auto& gone = fits ? actor->skinned : dressed.actor.skinned;
     for (const auto& s : gone) {
@@ -1370,8 +1372,101 @@ std::vector<ts2::scenegraph::Link> LotLife::appearanceHairs(const AppearanceHair
     return hairs;
 }
 
+std::vector<ts2::scene::SimTemplate> LotLife::simBinTemplates(std::uint32_t age, std::uint32_t gender) {
+    return ts2::scene::simBinTemplates(catalogBins_.get(), age, gender);
+}
+
+std::optional<ts2::scene::PictureView> LotLife::wholeSimPictureView(std::uint32_t age) {
+    return ts2::scene::casPictureView(assets_, ts2::scene::pictureAge(age), "entireSim_cropH");
+}
+
 std::vector<ts2::scene::SimTemplate> LotLife::headBinTemplates(std::uint32_t age, std::uint32_t gender, const std::string& skinTone) {
     return ts2::scene::headBinTemplates(catalogBins_.get(), age, gender, skinTone);
+}
+
+// A part's sliders are those of the bins' name list named "modifiers_" and the part's number.
+std::vector<const ts2::scene::FaceSlider*> LotLife::faceSliders(int part, std::uint32_t age, std::uint32_t gender) {
+    const auto ready = [](const auto& future) { return future.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+    if (!ready(catalogBins_) || !ready(outfitCatalog_)) {
+        return {};
+    }
+    const auto& bins = catalogBins_.get();
+    const std::string prefix = "modifiers_" + std::to_string(part);
+    const auto list = std::find_if(bins.nameLists.begin(), bins.nameLists.end(), [&](const auto& l) { return l.first.starts_with(prefix); });
+    return list != bins.nameLists.end() ? ts2::scene::partSliders(bins, outfitCatalog_.get(), list->first, age, gender)
+                                        : std::vector<const ts2::scene::FaceSlider*>{};
+}
+
+std::vector<const ts2::scene::CatalogPart*> LotLife::facePresets(const std::string& list, std::uint32_t age, std::uint32_t gender) {
+    const auto ready = [](const auto& future) { return future.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+    if (!ready(catalogBins_) || !ready(outfitCatalog_)) {
+        return {};
+    }
+    return ts2::scene::partPresets(catalogBins_.get(), outfitCatalog_.get(), list, age, gender);
+}
+
+std::optional<ts2::scene::Actor> LotLife::addPresetPictureSim(ts2::scene::Scene& scene, std::uint32_t age, std::uint32_t gender,
+                                                              const std::string& family) {
+    try {
+        ts2::scene::SimLook look = ts2::scene::presetPictureLook(assets_, outfitCatalog_.get(), age, gender, family);
+        for (const auto& problem : look.problems) {
+            ts2::diag::warnOnce("Create a Sim: a face preset picture's Sim: " + problem);
+        }
+        if (look.parts.empty()) {
+            return std::nullopt;
+        }
+        return objectMaterials_.sim(look, "picture", ts2::scene::Transform{}, scene.groundLevel,
+                                    ts2::scene::picturePose(ts2::scene::pictureAge(age)), scene, freeSimInstances_);
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("Create a Sim: a face preset picture can't be drawn: ") + ex.what());
+        return std::nullopt;
+    }
+}
+
+// Which camera the game uses for each region's preset pictures is not known yet. These are the CAS
+// cameras named after the regions.
+std::optional<ts2::scene::PictureView> LotLife::presetPictureView(std::uint32_t age, const std::string& region) {
+    const char* camera = region == "brow"    ? "face_brow_square"
+                         : region == "eyes"  ? "face_eyes_cropV"
+                         : region == "nose"  ? "face_nose_cropH"
+                         : region == "mouth" ? "face_lips_cropV"
+                         : region == "jaw"   ? "face_chin_cropV"
+                                             : "face_fullFace_cropH";
+    return ts2::scene::casPictureView(assets_, ts2::scene::pictureAge(age), camera);
+}
+
+std::shared_ptr<const ts2::faceshape::FaceShape> LotLife::editedFace(const ts2::scene::EditedSim& sim,
+                                                                           const std::vector<ts2::scene::FaceStep>& steps) {
+    const auto start = faceStart(sim);
+    auto face = start ? ts2::scene::editedFaceShape(assets_, outfitCatalog_.get(), *start, steps, sim.skin()) : std::nullopt;
+    return face ? std::make_shared<const ts2::faceshape::FaceShape>(std::move(*face)) : nullptr;
+}
+
+std::shared_ptr<const ts2::faceshape::FaceShape> LotLife::faceStart(const ts2::scene::EditedSim& sim) {
+    if (sim.startFace()) {
+        return sim.startFace();
+    }
+    auto wanted = std::make_pair(sim.faceTemplate(), sim.skin());
+    if (!faceStart_ || faceStartFor_ != wanted) {
+        auto made = ts2::scene::madeFaceShape(assets_, outfitCatalog_.get().faceTemplates, sim.faceTemplate(), sim.skin());
+        faceStart_ = made ? std::make_shared<const ts2::faceshape::FaceShape>(std::move(*made)) : nullptr;
+        faceStartFor_ = std::move(wanted);
+    }
+    return faceStart_;
+}
+
+std::optional<ts2::scene::NewbornFaceVertices> LotLife::editedFaceVertices(const ts2::scene::EditedSim& sim,
+                                                                           const std::vector<ts2::scene::FaceStep>& steps) {
+    // Face shape ages by age flag: toddler, child, teen, adult, elder, baby, then a young adult's adult.
+    constexpr std::array<std::uint32_t, 7> kAgeFlags{0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40};
+    const auto flag = std::find(kAgeFlags.begin(), kAgeFlags.end(), sim.age());
+    const auto start = faceStart(sim);
+    if (flag == kAgeFlags.end() || !start) {
+        return std::nullopt;
+    }
+    const auto index = flag - kAgeFlags.begin();
+    const auto age = static_cast<std::uint8_t>(index == 6 ? 3 : index);
+    return ts2::scene::editedFaceVertices(assets_, outfitCatalog_.get(), *start, steps, sim.skin(), age, sim.gender() == 1 ? 1 : 0);
 }
 
 std::vector<ts2::scenegraph::Link> LotLife::clothingPieces(const AppearanceHairs& sim, std::uint32_t part, std::uint32_t category) {

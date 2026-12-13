@@ -210,19 +210,19 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
     if (look.faceOverlays.size() < 2 || !subtypeIs(0, kEyebrows) || !subtypeIs(1, kEyes)) {
         throw std::runtime_error("a made Sim's face overlays aren't its eyebrows and eyes");
     }
-    // Facial hair, then glasses, as Make New Character picks them. A mesh beard is written as glasses
-    // are, as the face's next part.
-    std::vector<std::string> facialHair;
+    std::vector<std::string> facialHair, overlayOrder;
     std::vector<MadeLookParts::MeshOverlay> meshOverlays;
     for (std::size_t i = 2; i < look.faceOverlays.size(); ++i) {
         const scene::CatalogPart* part = partOf(i);
-        if (meshOverlays.empty() && subtypeIs(i, kFacialHair)) {
-            facialHair.push_back(familyOf(i));
+        const std::string family = familyOf(i);
+        if (part != nullptr && part->key.type == kTextureOverlayType && part->subtype != kEyebrows && part->subtype != kEyes) {
+            facialHair.push_back(family);
         } else if (part != nullptr && part->key.type == kMeshOverlayType && (part->subtype == kFacialHair || part->subtype == kGlasses)) {
-            meshOverlays.push_back({part->key, familyOf(i), part->category});
+            meshOverlays.push_back({part->key, family, part->category});
         } else {
-            throw std::runtime_error("a made Sim's face overlay isn't facial hair or glasses");
+            throw std::runtime_error("a made Sim's face overlay isn't facial hair, makeup or glasses");
         }
+        overlayOrder.push_back(family);
     }
     const std::string browFamily = familyOf(0);
     FileStart start = fileStart(simulation, hoodFolder, folder, id, *neighbor);
@@ -245,6 +245,7 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
     parts.facialHairFamilies = std::move(facialHair);
     parts.laterAges = laterAges;
     parts.meshOverlays = std::move(meshOverlays);
+    parts.overlayOrder = std::move(overlayOrder);
     parts.group = group;
     parts.materialCounter = neighbor->guid;
     parts.takenMaterials = folder.materials;

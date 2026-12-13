@@ -298,6 +298,7 @@ struct Primitive {
     // A face's second texture coordinates (two per vertex), with its material's eyes: u is 1 on the
     // eyes' vertices, v how far each is stretched, below 1 on the right eye, above on the left.
     std::vector<float> eyeUvs;
+    std::shared_ptr<const Primitive> beforeSmoothing;
     static constexpr std::uint8_t kNoMorph = 255;
     // A mesh file gives a vertex four morphs at most. Smoothing (see smoothSubdivide) can leave a
     // vertex moved by more, so a primitive holds eight.
@@ -690,6 +691,8 @@ struct Actor {
     // The morph weights its skinned meshes start with, by name, until a clip weighs them (an object
     // loaded with an eaten cake slice's weights). Each mesh starts from these once.
     std::vector<cobject::SavedBlend> startMorphs;
+    // Morph weights its clips never change (a fat Sim's body), by lower case group and name.
+    std::vector<cobject::SavedBlend> heldMorphs;
     // A Sim another Sim carries, or one in a slot of a lot object drawn by its clips (a car's seat):
     // that Sim or object (its object id, 0 for none) and the container slot it is in. It hangs at
     // that slot's bone as the carrier is posed, the way a held object does (see poseActors).
@@ -745,6 +748,9 @@ struct ObjectLighting {
         std::array<float, 3> position{0, 0, 0};
         float falloff = 0;
         float range = 0;
+        // Not in the original game, which stops the light at `range`: it fades to nothing over the
+        // last third of its reach instead, so no edge shows across a Sim standing there.
+        bool softReach = false;
         // A spot light is a point light shining along -`direction` within a cone: full outside
         // coneInner, fading to nothing at coneOuter (cosines of the half-angles).
         bool spot = false;

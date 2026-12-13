@@ -57,6 +57,10 @@ std::vector<std::string> applySavedState(SimObject& object, const xobj::SavedObj
 // region grid. The lookup keeps its own copy of the grid.
 World::PlatformRegion platformRegions(const content::Lot& lot);
 
+// Sets every neighbor's family number (person data 0x3D) from the family member lists, 0 for a
+// neighbor in no family. A Sim two families list takes the higher id. The game's order is not known yet.
+void repairFamilyNumbers(SavedNeighborhood& hood);
+
 // The neighborhood's neighbors and relationships, ready to share between worlds. As the game loads
 // a neighborhood it drops every neighbor whose Sim isn't a person (OBJD type 2) or a family-tree-only
 // Sim (type 0x11), its type unknown included, with its relationships both ways and its family ties.

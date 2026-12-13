@@ -36,7 +36,7 @@ struct SimPart {
     std::uint32_t part = 0;  // one of the kinds above
     std::string model;       // resource node name, without "_cres"
     // Where the part's reference list says the model is. Custom meshes are rarely where their name
-    // alone would lead. Empty for a model inside the character file, found by its name.
+    // alone would lead. Empty when no file is in use, and the model is then found by its name.
     std::optional<scenegraph::Link> modelKey;
     std::vector<scenegraph::MaterialOverride> overrides;
     std::shared_ptr<const MeshEdit> meshEdit;  // a change to its mesh first, or none
@@ -69,6 +69,7 @@ struct SimLook {
     std::vector<std::vector<scenegraph::MaterialOverride>> plantBodySets;
     std::string skeleton;      // its skeleton's model (e.g. "auskel"), without "_cres"
     float stretch = 1;         // its skeleton's bones are this much longer (teens 0.94: the adult skeleton, smaller)
+    bool fat = false;
     std::vector<SimPart> parts;
     std::vector<std::string> problems;
 };
@@ -132,6 +133,7 @@ SimLook madeSimLook(Assets& assets, const OutfitCatalog& catalog, const MadeLook
 SimLook hairPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const scenegraph::Link& hair);
 // The same Sim bald, as a face overlay's picture shows it.
 SimLook facePictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender);
+SimLook presetPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& family);
 // The Sim Plan Outfit draws a clothing piece's picture on: the game's Create-A-Sim mannequin (the bare
 // skin outfit of its own skin tone) of the age and gender, wearing the piece `piece` in place of its
 // top, bottom and body as the piece covers them.

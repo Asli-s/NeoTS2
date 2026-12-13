@@ -136,7 +136,9 @@ std::vector<std::string> faceOverlays(TemplateFiles& files, const sg::Link& face
 
 } // namespace
 
-std::vector<SimTemplate> headBinTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender, const std::string& skinTone) {
+namespace {
+
+std::vector<SimTemplate> binTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender, const std::string* skinTone) {
     std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, const SimTemplate*> templates;
     for (const auto& t : bins.templates) {
         templates.emplace(std::tuple(t.ageData.group, t.ageData.instance, t.ageData.instanceHigh), &t);
@@ -159,7 +161,7 @@ std::vector<SimTemplate> headBinTemplates(const CatalogBins& bins, std::uint32_t
     };
     std::vector<Found> found;
     std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> seen;
-    const std::string tone = guidText(skinTone);
+    const std::string tone = skinTone != nullptr ? guidText(*skinTone) : std::string();
     for (const auto& package : bins.packages) {
         for (const auto& e : package) {
             const auto collection = rank.find({e.bin.group, e.bin.instance});
@@ -173,7 +175,7 @@ std::vector<SimTemplate> headBinTemplates(const CatalogBins& bins, std::uint32_t
             }
             const SimTemplate& sim = *t->second;
             const std::uint32_t species = sim.species == 0 ? 1 : sim.species;
-            if ((sim.age & age) && (sim.gender & gender) && (species & 1) && guidText(sim.skinTone) == tone) {
+            if ((sim.age & age) && (sim.gender & gender) && (species & 1) && (skinTone == nullptr || guidText(sim.skinTone) == tone)) {
                 found.push_back({collection->second, e.sortIndex, &sim});
             }
         }
@@ -187,6 +189,16 @@ std::vector<SimTemplate> headBinTemplates(const CatalogBins& bins, std::uint32_t
         out.push_back(*f.sim);
     }
     return out;
+}
+
+} // namespace
+
+std::vector<SimTemplate> headBinTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender, const std::string& skinTone) {
+    return binTemplates(bins, age, gender, &skinTone);
+}
+
+std::vector<SimTemplate> simBinTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender) {
+    return binTemplates(bins, age, gender, nullptr);
 }
 
 std::optional<SimHead> readSimHead(const SimTemplate& sim) {
@@ -210,6 +222,14 @@ std::optional<SimHead> readSimHead(const SimTemplate& sim) {
             return it != data.properties.end() ? it->second : std::string();
         };
         head.eyes = property("eyecolor");
+        head.skinTone = property("skincolor");
+        // The bare skin outfit is picked anew for the Sim's skin, so it isn't taken.
+        constexpr std::uint32_t kClothingParts = 4 | 8 | 16, kSkinOutfit = 0x80;
+        for (const auto& [key, list] : data.lists) {
+            if ((key & 0xFFFF & kClothingParts) != 0 && (key >> 16) != kSkinOutfit && !list.empty()) {
+                head.clothes.emplace(key, list);
+            }
+        }
         head.hairColour = property("haircolor");
         const auto listOf = [&](std::uint32_t category, std::uint32_t part) -> const std::vector<sg::Link>* {
             const auto it = data.lists.find(category << 16 | part);

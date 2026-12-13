@@ -41,7 +41,11 @@ void Game::acceptCreateSimSim() {
     auto& editing = *create.editing;
     CreateSim::Member accepted{editing.sim, std::move(editing.now), std::nullopt, true};
     if (editing.member && *editing.member < create.members.size()) {
+        const std::uint32_t before = create.members[*editing.member].state.look.age(), after = accepted.state.look.age();
         create.members[*editing.member] = std::move(accepted);
+        if (ts2::sim::castie::ageChangeCutsTies(before, after)) {
+            cutCreateSimTies(editing.sim.neighbor);
+        }
     } else {
         create.members.push_back(std::move(accepted));
     }
@@ -125,6 +129,7 @@ void Game::deleteCreateSimMember() {
     }
     const auto at = std::next(create.members.begin(), static_cast<std::ptrdiff_t>(create.deleting));
     create.events.raise(CreateSimEvent::SimDeleted, at->sim.object);
+    cutCreateSimTies(at->sim.neighbor);
     create.leaving = at->sim;
     std::erase_if(create.rebuilding, [&](const auto& r) { return r.sim.object == at->sim.object; });
     create.members.erase(at);
@@ -169,6 +174,80 @@ bool Game::checkCreateSimFamily() {
     createSimMessage_.open(screen_, uiWidth_, uiHeight_, data_.text(title.group, title.text), data_.text(message.group, message.text),
                            {{kOkButton, data_.text(kUiText, kOkText)}});
     return false;
+}
+
+// The Family Tree page starts from the ties the neighborhood holds.
+void Game::openCreateSimFamilyTree() {
+    CreateSim& create = *createSim_;
+    if (!lotLife_ || create.members.size() < 2) {
+        return;
+    }
+    constexpr std::size_t kLifeStage = 0x3A;
+    const auto& world = lotLife_->simulation().world();
+    const auto* ties = world.allFamilyTies();
+    std::vector<app::CreateSimFamilyTree::Sim> sims;
+    for (const auto& member : create.members) {
+        app::CreateSimFamilyTree::Sim sim;
+        sim.neighbor = member.sim.neighbor;
+        const std::string last = create.college ? member.state.look.lastName() : create.window.lastName();
+        const std::string& first = member.state.look.firstName();
+        sim.name = last.empty() ? first : first + " " + last;
+        sim.portrait = member.portrait ? &*member.portrait : nullptr;
+        if (const auto* object = world.find(member.sim.object)) {
+            sim.member.lifeStage = object->personData[kLifeStage];
+        }
+        if (ties != nullptr) {
+            if (const auto it = ties->find(sim.neighbor); it != ties->end()) {
+                sim.member.ties = it->second;
+            }
+        }
+        sims.push_back(std::move(sim));
+    }
+    create.familyTree.open(screen_, uiWidth_, uiHeight_, sims, create.college);
+    create.window.showRelationships(screen_, true);
+}
+
+// Cuts the family ties between a household Sim and every other one, both ways.
+void Game::cutCreateSimTies(std::int16_t neighbor) {
+    CreateSim& create = *createSim_;
+    if (!lotLife_) {
+        return;
+    }
+    auto& world = lotLife_->simulation().world();
+    const auto* all = world.allFamilyTies();
+    if (all == nullptr) {
+        return;
+    }
+    const auto without = [&](std::int16_t id, std::int16_t other) {
+        auto ties = all->contains(id) ? all->at(id) : std::vector<ts2::famt::Tie>{};
+        std::erase_if(ties, [&](const ts2::famt::Tie& t) { return t.other == other; });
+        return ties;
+    };
+    for (const auto& member : create.members) {
+        const std::int16_t other = member.sim.neighbor;
+        if (other == neighbor || (!all->contains(neighbor) && !all->contains(other))) {
+            continue;
+        }
+        auto mine = without(neighbor, other);
+        auto theirs = without(other, neighbor);
+        world.setFamilyTies(neighbor, std::move(mine));
+        world.setFamilyTies(other, std::move(theirs));
+    }
+    create.events.raise(CreateSimEvent::RelationshipsChanged, 0);
+}
+
+// Accept tells the scripts once, for the whole page.
+void Game::closeCreateSimFamilyTree(bool accept) {
+    CreateSim& create = *createSim_;
+    if (accept && lotLife_) {
+        auto& world = lotLife_->simulation().world();
+        for (const auto& [neighbor, member] : create.familyTree.household()) {
+            world.setFamilyTies(neighbor, member.ties);
+        }
+        create.events.raise(CreateSimEvent::RelationshipsChanged, 0);
+    }
+    create.familyTree.close(screen_);
+    create.window.showRelationships(screen_, false);
 }
 
 } // namespace app

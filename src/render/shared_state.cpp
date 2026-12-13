@@ -91,19 +91,24 @@ void RendererState::setMaterials(std::size_t instance, std::vector<int> material
 }
 
 void RendererState::setInstance(const scene::Scene& scene, std::size_t index) {
-    if (index > instances_.size() || index >= scene.instances.size()) {
+    if (index >= scene.instances.size()) {
         return;
     }
     const scene::Instance& instance = scene.instances[index];
     addLightSets(scene);
-    if (index == instances_.size()) {
-        instances_.push_back(instance);
+    if (index < instances_.size()) {
+        instances_[index] = instance;
+    }
+    // A Sim's new parts can come before instances made just before them. Those are taken from the
+    // scene as it is now.
+    while (instances_.size() <= index) {
+        const std::size_t at = instances_.size();
+        instances_.push_back(scene.instances[at]);
         jointBase_.push_back(-1);
         jointCount_.push_back(0);
         morphBase_.push_back(-1);
         morphRoom_.push_back(0);
-    } else {
-        instances_[index] = instance;
+        instanceChanged(at);
     }
     instanceChanged(index);
     if (index < instanceMaterials_.size()) {

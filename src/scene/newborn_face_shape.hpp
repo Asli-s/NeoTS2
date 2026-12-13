@@ -54,7 +54,13 @@ std::optional<std::vector<std::uint8_t>> baseFaceNode(Assets& assets, std::uint3
 // above 0, and each vertex the unit-length sum of its corners' normals.
 struct NewbornFaceVertices {
     std::vector<float> positions, normals;
+    std::vector<float> uvs;  // two per vertex, from editedFaceVertices only
 };
+
+// The near mesh of one age and gender of editedFaceShape's face, quick enough for a slider's drag.
+std::optional<NewbornFaceVertices> editedFaceVertices(Assets& assets, const OutfitCatalog& catalog, const faceshape::FaceShape& start,
+                                                      std::span<const FaceStep> steps, const std::string& skinTone, std::uint8_t age,
+                                                      std::uint8_t gender);
 
 // None when a base face or a parent's mesh is missing or doesn't fit.
 std::optional<NewbornFaceVertices> newbornFaceVertices(Assets& assets, const faceshape::FaceShape& a, const faceshape::FaceShape& b,

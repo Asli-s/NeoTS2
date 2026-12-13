@@ -1197,6 +1197,9 @@ void Game::sendLotChanges() {
         renderer_.setShapeColor(instance, lot_.instances[instance].shapeColor);
         renderer_.setRefusedLook(instance, lot_.instances[instance].refusedLook);
     }
+    for (const std::size_t instance : lotLife_->shaded()) {
+        renderer_.setObjectShadow(instance, lot_.instances[instance].shadow);
+    }
     if (!lotLife_->changedMaterials().empty()) {
         renderer_.addMaterials(lot_);
         for (const auto& [instance, materials] : lotLife_->changedMaterials()) {

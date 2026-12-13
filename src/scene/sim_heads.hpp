@@ -5,6 +5,7 @@
 #include "scene/outfit_hair.hpp"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,6 +16,7 @@ namespace ts2::scene {
 // The Sim templates "gamesim" collections file whose age, gender and species share a bit with the
 // Sim's and whose skin tone is the Sim's, by collection, then sort index. A template comes once.
 std::vector<SimTemplate> headBinTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender, const std::string& skinTone);
+std::vector<SimTemplate> simBinTemplates(const CatalogBins& bins, std::uint32_t age, std::uint32_t gender);
 
 // What picking a head gives a Sim. An outfit the template has no hair for takes its everyday hair.
 struct SimHead {
@@ -23,6 +25,9 @@ struct SimHead {
     std::vector<std::string> overlays;
     std::string eyes, hairColour;
     HairSlots hairs;
+    // For the Sim bin: tops, bodies and bottoms by age data list key (category << 16 | part).
+    std::string skinTone;
+    std::map<std::uint32_t, std::vector<scenegraph::Link>> clothes;
 };
 
 // None, with a warning, when the template can't be read.

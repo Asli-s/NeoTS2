@@ -26,6 +26,15 @@ public:
                 const std::array<bool, kPartCount>& offered, bool listsChanged);
     void open(ts2::ui::Screen& screen);
     bool clicked(ts2::ui::Screen& screen, int window);
+    // True when a page bar took the event.
+    bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y) {
+        return page_ >= 0 && screen.visible(page_) && rows_.mouseEvent(screen, e, x, y);
+    }
+    void tick(ts2::ui::Screen& screen) {
+        if (page_ >= 0) {
+            rows_.tick(screen);
+        }
+    }
     const std::vector<std::string>& worn() const { return rows_.worn(); }
 
 private:

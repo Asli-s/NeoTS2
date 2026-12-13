@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <format>
 #include <random>
 #include <utility>
 
@@ -15,7 +14,7 @@ namespace {
 using ts2::scene::EditedSim;
 using ts2::sim::CreateSimEvent;
 
-constexpr std::uint32_t kAgeChanged = 2, kGenderChanged = 4, kSkinChanged = 0x10, kNameChanged = 0x80, kPersonalityChanged = 0x400, kEverythingChanged = ~0u;
+constexpr std::uint32_t kAgeChanged = 2, kGenderChanged = 4, kSkinChanged = 0x10, kFitnessChanged = 0x90, kNameChanged = 0x80, kPersonalityChanged = 0x400, kEverythingChanged = ~0u;
 constexpr std::uint32_t kAdult = 8, kYoungAdult = 0x40, kFemale = 1, kMale = 2;
 
 } // namespace
@@ -89,6 +88,14 @@ void Game::updateCreateSimSim() {
                                           : CreateSimEvent::RotateStop,
                                 sim);
         }
+        // Leaving the clothes page puts the Sim back in everyday, with no undo step and no event.
+        constexpr std::uint32_t kEveryday = 1, kLookChanged = 1;
+        if (create.window.takeClothesLeft() && lotLife_) {
+            if (const auto shown = lotLife_->madeCategory(create.editing->sim.neighbor); shown && *shown != kEveryday) {
+                lotLife_->setMadeCategory(create.editing->sim.neighbor, kEveryday);
+                redrawCreateSimSim(kLookChanged);
+            }
+        }
         for (const bool shown : create.window.takeFaceEvents()) {
             create.events.raise(shown ? CreateSimEvent::EditFace : CreateSimEvent::DoneEditFace, sim);
         }
@@ -99,7 +106,6 @@ void Game::updateCreateSimSim() {
     }
     if (const auto event = create.events.next()) {
         ts2::sim::CreateSimLot lot(lotLife_->simulation(), create.college);
-        ts2::diag::step(std::format("Create a Sim tells its scripts event {}", static_cast<int>(event->event)));
         std::string problem;
         if (!lot.tell(*event, problem)) {
             ts2::diag::warnOnce("Create a Sim: its scripts missed an event: " + problem);
@@ -120,11 +126,14 @@ void Game::showCreateSimSim() {
     const auto& editing = *createSim_->editing;
     createSim_->window.showSim(screen_, {editing.now.look.age(), editing.now.look.gender(), editing.now.look.skin(), editing.now.look.firstName(),
                                          editing.now.look.lastName(), editing.now.person, editing.history.canUndo(), editing.history.canRedo(),
-                                         editing.member.has_value()});
+                                         editing.member.has_value(), editing.now.look.fitness() == 2});
     showCreateSimFace();
     showCreateSimClothes();
     showCreateSimHair();
+    showCreateSimFaceSliders();
     showCreateSimHeadBin();
+    showCreateSimSimBin();
+    showCreateSimSkinBin();
 }
 
 // Any button pressed keeps the names typed since the last one, as one change that can be undone. The
@@ -166,7 +175,7 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
         return;
     }
     switch (click.action) {
-    case Action::CreateFamily:
+    case Action::AcceptHousehold:
         if (!createSim_->saving && checkCreateSimFamily()) {
             startCreateSimSave();
         }
@@ -186,6 +195,18 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
     case Action::Age: changed = editing.now.look.setAge(click.flag, catalog) ? kAgeChanged : 0; break;
     case Action::Gender: changed = editing.now.look.setGender(click.flag, catalog) ? kGenderChanged : 0; break;
     case Action::Skin: changed = editing.now.look.setSkin(click.tone, catalog) ? kSkinChanged : 0; break;
+    case Action::Fitness: {
+        // No event is raised.
+        using ts2::sim::MadePerson;
+        const std::int16_t fitness = click.flag != 0 ? MadePerson::kFatFitness : MadePerson::kNormalFitness;
+        if (editing.now.person.fitness == fitness) {
+            break;
+        }
+        editing.now.person.setFitness(fitness);
+        editing.now.look.setFitness(click.flag != 0 ? 2 : 0);
+        changed = kFitnessChanged;
+        break;
+    }
     case Action::Random:
         editing.now.look.randomize(EditedSim::kEverything, catalog, lookRandom_);
         changed = kEverythingChanged;
@@ -204,6 +225,20 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
     case Action::Clothes: editCreateSimClothes(click.clothes); return;
     case Action::Hair: editCreateSimHair(); return;
     case Action::Head: editCreateSimHead(click.flag); return;
+    case Action::SimBin:
+        createSim_->simBinPicked = false;
+        showCreateSimSimBin();
+        return;
+    case Action::SimBinPick: editCreateSimFromBin(click.flag); return;
+    case Action::SimBinDone: closeCreateSimSimBin(click.flag != 0); return;
+    case Action::SkinBin:
+        if (createSim_->editing && click.flag != 0) {
+            createSim_->skinBinStart = ts2::scene::catalogGuid(createSim_->editing->now.look.skin());
+        }
+        showCreateSimSkinBin();
+        return;
+    case Action::SkinBinPick: editCreateSimSkin(click.flag); return;
+    case Action::SkinBinDone: closeCreateSimSkinBin(click.flag != 0); return;
     case Action::Aspiration:
     case Action::Zodiac:
     case Action::TurnOnSlot: editCreateSimPerson(click); return;

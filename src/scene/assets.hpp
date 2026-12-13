@@ -117,6 +117,9 @@ public:
     // the file (group 0xFFFFFFFF).
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> byName(std::uint32_t type, const std::string& name);
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> byKey(const scenegraph::Link& link);
+    // A link into the character file in use (group 0xFFFFFFFF) with that file's own group, as two
+    // files may hold resources of the same names. Other links are returned as given.
+    [[nodiscard]] scenegraph::Link ownLink(const scenegraph::Link& link) const;
     // A texture (TXTR) by name, without its "_txtr". As the game does, one its own group lacks is
     // looked up again in the game's group 0x1C0532FA, so custom content may name a texture a
     // replacement holds there under its own group.
@@ -249,11 +252,19 @@ public:
     // The subsets of model `model` (without "_cres") the Design tool recolours, at most two: in the
     // order its shapes' geometry nodes list them in their "tsDesignModeEnabled" lists, each once, none
     // with "shadow" in its name. Each comes with the model its recolours are filed under, the node's
-    // "tsMaterialsMeshName" for that subset with "_cres", empty when the node names none.
+    // "tsMaterialsMeshName" for that subset with "_cres", empty when the node names none, and with the
+    // material the shape draws on the subset (empty when it draws none).
     struct DesignSubset {
-        std::string subset, mesh;
+        std::string subset, mesh, material;
     };
     [[nodiscard]] std::vector<DesignSubset> designSubsets(const std::string& model);
+    // The subsets of `model` whose material follows another's ("tsDesignModeSlaveSubsets"), by the
+    // lowercase subset they follow. Each is lowercase, with the material the model draws on it.
+    // Subsets the model doesn't draw are left out.
+    struct LinkedSubset {
+        std::string subset, material;
+    };
+    [[nodiscard]] std::map<std::string, std::vector<LinkedSubset>> linkedSubsets(const std::string& model);
 
     // A fence's models: one tile of rail along +x, the same diagonally (1.41 long), and a post, and
     // whether Sims may walk over it (flowerbed edging). A half wall (XFNC ishalfwall) also has a
@@ -283,6 +294,12 @@ public:
 
 private:
     std::atomic<bool> realisticSky_ = false;
+    // Each geometry node of a model's shapes, from the root down. The caller holds the lock.
+    struct ShapeLists {
+        std::shared_ptr<const scenegraph::Shape> shape;
+        std::vector<scenegraph::DataValue> lists;
+    };
+    std::vector<ShapeLists> shapeLists(const std::string& model);
     void readMaterialNames(const std::filesystem::path& path);
     // The material names of a catalog bundle, which has no name map: each material's own name.
     void readBundleMaterialNames(const std::filesystem::path& path);

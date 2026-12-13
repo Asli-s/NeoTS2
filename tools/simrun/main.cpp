@@ -48,6 +48,7 @@
 #include "sim/character_models.hpp"
 #include "sim/newborn_file.hpp"
 #include "sim/newborn_save.hpp"
+#include "sim/household_combine.hpp"
 #include "sim/lot_bulldoze.hpp"
 #include "sim/lot_move.hpp"
 #include "sim/lot_first_entry.hpp"
@@ -2873,6 +2874,70 @@ int checkNewNeighborRecords(const char* before, const char* after) {
         }
     }
     std::printf("%d of the records compared differ\n", differ);
+    return differ == 0 ? 0 : 1;
+}
+
+// Compares the family numbers (person data 0x3D) set on load with the game's save of the same files.
+int checkFamilyNumbers(ts2::content::ResourceIndex& index, const char* before, const char* after) {
+    const std::filesystem::path folder(before);
+    ts2::content::addCharacters(index, folder);
+    ts2::sim::IndexCodeSource code(index);
+    const auto hood = ts2::sim::savedNeighborhood(ts2::content::loadNeighborhood(ts2::content::neighborhoodPackage(folder)), code);
+    const auto game = ts2::content::loadNeighborhood(ts2::content::neighborhoodPackage(after));
+    constexpr std::size_t kFamily = 0x3D;
+    int same = 0, differ = 0;
+    for (const auto& [id, n] : hood->neighbors) {
+        const auto theirs = game.neighbors.find(id);
+        if (theirs == game.neighbors.end() || n.personData.size() <= kFamily || theirs->second.personData.size() <= kFamily) {
+            continue;
+        }
+        const std::int16_t loaded = n.personData[kFamily], saved = theirs->second.personData[kFamily];
+        if (loaded == saved) {
+            ++same;
+            continue;
+        }
+        ++differ;
+        std::printf("neighbor %d: loaded %d, game %d\n", id, loaded, saved);
+    }
+    std::printf("%d family numbers the same, %d differ\n", same, differ);
+    return differ == 0 ? 0 : 1;
+}
+
+// Combines two households and compares every record with the game's save after the same combine.
+int checkCombine(const char* before, const char* after, std::uint32_t moving, std::uint32_t lot) {
+    const auto readFile = [](const char* path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    ts2::dbpf::PackageImage ours = ts2::dbpf::readImage(readFile(before));
+    if (const std::string why = ts2::sim::combineHouseholds(ours, moving, lot); !why.empty()) {
+        std::printf("not combined: %s\n", why.c_str());
+        return 1;
+    }
+    const ts2::dbpf::PackageImage game = ts2::dbpf::readImage(readFile(after));
+    const auto bodies = [](const ts2::dbpf::PackageImage& image) {
+        std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::vector<std::uint8_t>> out;
+        for (const auto& r : image.resources) {
+            out[{r.key.type, r.key.group, r.key.instance}] = r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+        }
+        return out;
+    };
+    const auto a = bodies(ours), b = bodies(game);
+    int differ = 0;
+    for (const auto& [key, body] : a) {
+        const auto it = b.find(key);
+        if (it == b.end() || it->second != body) {
+            std::printf("  %08X %08X %08X %s\n", std::get<0>(key), std::get<1>(key), std::get<2>(key), it == b.end() ? "only ours" : "differs");
+            ++differ;
+        }
+    }
+    for (const auto& [key, body] : b) {
+        if (!a.contains(key)) {
+            std::printf("  %08X %08X %08X only the game's\n", std::get<0>(key), std::get<1>(key), std::get<2>(key));
+            ++differ;
+        }
+    }
+    std::printf("%d records differ\n", differ);
     return differ == 0 ? 0 : 1;
 }
 
@@ -6805,6 +6870,15 @@ int main(int argc, char** argv) {
         }
         if (mode == "--guid") {
             return lookupGuids(index, argc - 3, argv + 3);
+        }
+        if (mode == "--check-combine" && argc >= 7) {
+            // simrun <install> --check-combine <neighborhood package> <the game's save after combining> <moving family> <lot family>
+            return checkCombine(argv[3], argv[4], static_cast<std::uint32_t>(std::stoul(argv[5], nullptr, 0)),
+                                static_cast<std::uint32_t>(std::stoul(argv[6], nullptr, 0)));
+        }
+        if (mode == "--check-family-numbers" && argc >= 5) {
+            // simrun <install> --check-family-numbers <neighborhood folder before> <the game's save of it>
+            return checkFamilyNumbers(index, argv[3], argv[4]);
         }
         if (mode == "--family-pictures" && argc >= 4) {
             // simrun <install> --family-pictures <neighborhood folder>

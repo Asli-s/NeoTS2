@@ -1267,7 +1267,8 @@ void Game::keyPressed(const pf::Event& e, const std::optional<ts2::ui::Accelerat
         return;
     }
     if (inNeighborhood_ && !e.repeat && command == app::command::kCancel &&
-        (hoodUi_.tool() != app::NeighborhoodUi::Tool::None || hoodUi_.movingFamily() != nullptr) && !bulldozingPopup_.isOpen()) {
+        (hoodUi_.tool() != app::NeighborhoodUi::Tool::None || hoodUi_.movingFamily() != nullptr) && !bulldozingPopup_.isOpen() &&
+        !combiningPopup_.isOpen()) {
         hoodUi_.setTool(app::NeighborhoodUi::Tool::None);
         return;
     }
@@ -1474,7 +1475,7 @@ void Game::mouseEvent(const pf::Event& e) {
         down_ = false;
         const auto [ux, uy] = toUi(x, y);
         if (inNeighborhood_ && !neighborhoodCovered() && !hoodMessage_.isOpen() && !welcome_.isOpen() && !storyAlbum_.isOpen() && !bulldozeAsk_.isOpen() &&
-            !moveInAsk_.isOpen() && !bulldozingPopup_.isOpen() && !colleges_.isOpen() && !collegeMaking_.valid() &&
+            !moveInAsk_.isOpen() && !bulldozingPopup_.isOpen() && !combiningPopup_.isOpen() && !colleges_.isOpen() && !collegeMaking_.valid() &&
             !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() && std::abs(x - downX_) < 4 && std::abs(y - downY_) < 4 &&
             !screen_.over(ux, uy)) {
             if (hoodUi_.tool() == app::NeighborhoodUi::Tool::Bulldoze) {

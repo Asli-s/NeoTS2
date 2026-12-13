@@ -3252,6 +3252,44 @@ void aRecolourMaterialFindsItsRow() {
     CHECK(!recolourRow(kLanternRows, "lampother_cres", "outsideshade", "lampother_outsideshade_turq_lit"));
 }
 
+void aMaterialSetsItsLinkedGroups() {
+    SmallWorld w;
+    ts2::sim::SimObject& lamp = *w.world.find(3);
+    w.world.setLinkedGroups([](const ts2::sim::SimObject&, const std::string& group) {
+        std::vector<ts2::sim::World::LinkedGroup> out;
+        if (group == "shade") {
+            out = {{"frame", "lamp_frame_white_lit"}, {"frameinside", "lamp_NULL"}};
+        }
+        return out;
+    });
+    const auto shown = [&](const std::string& group) {
+        for (const auto& c : lamp.materialChanges) {
+            if (c.group == group) {
+                return c.material;
+            }
+        }
+        return std::string();
+    };
+    ts2::sim::putMaterial(w.world, lamp, {"shade", "lamp_shade_red_unlit"}, true);
+    CHECK(shown("shade") == "lamp_shade_red_unlit");
+    CHECK(shown("frame") == "lamp_frame_red_unlit");
+    CHECK(shown("frameinside") == "lamp_frameinside_red_unlit");
+    ts2::sim::putMaterial(w.world, lamp, {"shade", "lamp_shade_red_unlit_extra"}, true);
+    CHECK(shown("frame") == "lamp_frame_red_unlit");
+    ts2::sim::putMaterial(w.world, lamp, {"shade", "lamp_red"}, true);
+    CHECK(shown("frame") == "lamp_frame_red");
+    lamp.materialChanges.clear();
+    ts2::sim::putMaterial(w.world, lamp, {"shade", "lamp_shade_white_lit"}, false);
+    CHECK(shown("frame") == "lamp_frame_white_lit");
+    CHECK(shown("frameinside").empty());
+    const auto version = lamp.materialVersion;
+    ts2::sim::putMaterial(w.world, lamp, {"shade", "lamp_shade_white_lit"}, false);
+    CHECK(lamp.materialVersion == version);
+    lamp.materialChanges.clear();
+    ts2::sim::putMaterial(w.world, lamp, {"shade", "lamp"}, true);
+    CHECK(lamp.materialChanges.size() == 1);
+}
+
 // A lot's chosen recolour fills the object's material names for every state of its family, so the
 // lamp's unlit shade keeps the colour, as the game does. Other families are left out.
 void chosenRecoloursFillTheMaterialNames() {
@@ -4846,6 +4884,7 @@ std::vector<Test> vmObjectTests() {
         {"Change Light sets how strongly an object's lights shine", changeLightSetsLightStrength},
         {"Change Material names a material for a mesh group", changeMaterialNamesAMaterialForAMeshGroup},
         {"A recolour material finds its row", aRecolourMaterialFindsItsRow},
+        {"A material sets its linked groups", aMaterialSetsItsLinkedGroups},
         {"Chosen recolours fill the material names", chosenRecoloursFillTheMaterialNames},
         {"Design strips come from the materials mesh", designStripsComeFromTheMaterialsMesh},
         {"Play/Stop Sound Event names the sound and its source", soundEventNamesTheSoundAndItsSource},

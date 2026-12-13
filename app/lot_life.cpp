@@ -304,6 +304,12 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
     : assets_(assets), sim_(std::move(loaded.sim)), animations_(assets), outfits_(assets), objectMaterials_(assets) {
     followDefinitionChanges();  // those the lot's loading made
     sim_->setRouteSources(routeSources(assets, std::move(routeModels)));
+    sim_->world().setObjectMade([this](ts2::sim::SimObject& object) {
+        if (!object.isPerson()) {
+            giveModelColours(object);
+        }
+    });
+    sim_->world().setLinkedGroups([this](const ts2::sim::SimObject& object, const std::string& group) { return linkedGroups(object, group); });
     // A birth then finds the baby outfits read and doesn't stop the game to read them.
     babyCatalog_ = std::async(std::launch::async, [packages = assets.skinPackages()] { return ts2::scene::readBabyCatalog(packages); }).share();
     outfitCatalog_ = std::async(std::launch::async, [packages = assets.skinCatalog(), products = assets.skinCatalogProducts()] {
@@ -324,6 +330,11 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
         }
         return false;
     });
+    for (const auto& [id, type] : drawnTypes_) {
+        if (auto* part = sim_->world().find(id)) {
+            giveModelColours(*part);
+        }
+    }
     sim_->world().setAnimationLengths([this](const std::string& name) { return animations_.length(name); });
     sim_->world().setAnimationCarries([this](const std::string& name) { return animations_.hasTargetType(name, 2); });
     sim_->world().setAnimationMovesSkeleton([this](const std::string& name) { return animations_.hasTargetType(name, 1); });
@@ -647,6 +658,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     changedMeshes_.clear();
     relit_.clear();
     shapeColored_.clear();
+    shaded_.clear();
     if (paused()) {
         // The time already run towards the next tick is kept, so the Sims hold the moment they were
         // drawn at instead of stepping back to the last tick.

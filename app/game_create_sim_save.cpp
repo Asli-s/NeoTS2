@@ -139,7 +139,13 @@ std::string Game::saveCreateSimFamily() {
             }
             writer.add(file.path, std::move(file.bytes), ts2::content::SaveTarget::Create);
         }
+        // A family number another household left can still have that household's picture.
+        const auto number = static_cast<std::uint32_t>(family);
+        if (auto pictures = withoutFamilyPictures(openFolder_, {number})) {
+            writer.add(pictures->first, std::move(pictures->second), ts2::content::SaveTarget::Replace);
+        }
         writer.commit();
+        forgetUnsavedFamilyPictures({number});
         ts2::diag::info(std::format("Create a Sim: saved the {} family as household {} with {} Sims and {} character files", familyName, family,
                                     sims.size(), made.files.size()));
         return {};

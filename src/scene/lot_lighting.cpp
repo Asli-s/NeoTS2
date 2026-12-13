@@ -4,6 +4,7 @@
 #include "diag/log.hpp"
 #include "scene/light_corners.hpp"
 #include "scene/light_grid.hpp"
+#include "scene/object_lights.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -390,6 +391,16 @@ Result compute(const Inputs& in, const Settings& s) {
             pl.conePenumbra = in.portals[list[k]].conePenumbra;
             const auto L = wallruns::portalSample(r.walls.runs, r.layout, portalKey(portals[k]), s.dimOutside, outsideWall, s.outsideWallAmbient);
             pl.lights = windowlight::lightsFor(portals[k], room == 0, s.day, L);
+            // With lights following their type the walls by a window are lit more strongly, and the
+            // window would throw that much more onto the ground outside. A cut keeps the pool
+            // outside a little under the game's own, as it stands out on the darker ground.
+            if (pl.lights && pl.into == 0 && objectlights::lightsByType()) {
+                for (auto& source : pl.lights->sources) {
+                    for (auto& channel : source.color) {
+                        channel *= 0.7f;
+                    }
+                }
+            }
             if (pl.lights) {
                 sources.insert(sources.end(), pl.lights->sources.begin(), pl.lights->sources.end());
             }
@@ -429,6 +440,12 @@ Result compute(const Inputs& in, const Settings& s) {
     }
     std::set<std::int16_t> litBySource;
     for (const auto& src : sources) litBySource.insert(src.room);
+    std::set<std::int16_t> lampLit;
+    for (const auto& lamp : in.lamps) {
+        if (lamp.color[0] > 0 || lamp.color[1] > 0 || lamp.color[2] > 0) {
+            lampLit.insert(lamp.room);
+        }
+    }
     auto gathered = roomsamples::gather(lot, si, portalInputs, s.samples);
     for (int id = 1; id < std::min(in.roomCount, 4096); ++id) {
         gathered[static_cast<std::int16_t>(id)];  // rooms nothing reaches still get the unlit room light
@@ -440,7 +457,8 @@ Result compute(const Inputs& in, const Settings& s) {
         Room out;
         out.samples = samples.averages();
         out.unlitShare = roomlight::unlitShare(out.samples, s.unlit.color, s.unlit.threshold, litBySource.count(room) != 0);
-        roomlight::addUnlitLight(out.samples, s.unlit.color, s.unlit.threshold, litBySource.count(room) != 0);
+        const auto& unlit = s.unlit.lampLit && lampLit.count(room) != 0 ? *s.unlit.lampLit : s.unlit.color;
+        roomlight::addUnlitLight(out.samples, unlit, s.unlit.threshold, litBySource.count(room) != 0);
         for (std::size_t g = 0; g < 3; ++g) out.groups[g] = roomlight::lightsFor(out.samples, s.groups[g]);
         out.average = roomlight::average(out.samples);
         r.rooms[room] = out;

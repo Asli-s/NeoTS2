@@ -1,6 +1,7 @@
 #include "game.hpp"
 #include "first_load.hpp"
 #include "lot_view.hpp"
+#include "message_box.hpp"
 #include "neighborhood.hpp"
 
 #include "content/save_writer.hpp"
@@ -643,15 +644,15 @@ bool Game::showNewLot(app::MoveLotTool::Placed& placed) {
     return true;
 }
 
-void Game::buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& file) {
+bool Game::buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& file) {
     unsavedNewLot_.reset();
     std::vector<std::uint8_t> before = readWhole(file);
     if (before.empty() || options_.lock == nullptr) {
-        return;
+        return true;
     }
     try {
         if (!ts2::sim::neverEntered(ts2::dbpf::readImage(before))) {
-            return;
+            return true;
         }
         std::string why;
         const ts2::dbpf::PackageImage hoodPackage = ts2::dbpf::readImage(readWhole(openPackage_));
@@ -676,8 +677,15 @@ void Game::buildNeverEnteredLot(std::uint32_t id, const std::filesystem::path& f
         writer.commit();
         unsavedNewLot_ = std::move(before);
         ts2::diag::info(std::format("built lot {} from {}", id, name));
+        return true;
     } catch (const std::exception& ex) {
         ts2::diag::error(std::format("lot {} could not be built from its lot template: {}", id, ex.what()));
+        app::showMessage(app::MessageKind::Warning,
+                         std::format("This lot can't be entered yet. It has never been entered, and its ground can't be made: {}.\n\n"
+                                     "If The Sims 2 is open with this save folder, close it and try again.",
+                                     ex.what()),
+                         pf::mouseFocus());
+        return false;
     }
 }
 

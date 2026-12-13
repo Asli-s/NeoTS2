@@ -27,6 +27,7 @@ struct CatalogPart {
     // which orders Create-A-Sim's lists newest first. 0xFFFF when not known.
     std::uint32_t product = 0xFFFF;
     std::string skinTone, hairTone, family;
+    std::string creator;  // empty or all zeros for the game's own parts
     std::string name;
     bool downloaded = false;
 };
@@ -40,6 +41,8 @@ struct FaceSlider {
     // The value's range, and how far a value of 1 moves the face on each side of 0.
     float negativeLimit = -1.5f, positiveLimit = 1.5f, negativeScale = 1.0f, positiveScale = 1.0f;
     std::array<std::uint32_t, 2> images{};
+    // The age and gender flags of the face its offsets were made from, 0 for the Sim's own.
+    std::uint32_t compareAge = 0, compareGender = 0;
 };
 
 // One copy of a part property set: the product number of the package that holds it, and its own
