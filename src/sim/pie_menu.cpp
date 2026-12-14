@@ -230,6 +230,9 @@ std::optional<QueuedInteraction> queuedChoice(CodeSource& code, const World& wor
 }
 
 bool runsAtOnce(CodeSource& code, const SimObject& object, const PieChoice& choice) {
+    if (choice.interaction == kForceErrorLine) {
+        return true;
+    }
     const auto found = interactionsOf(code, object);
     const ttab::Interaction* line = found.table ? ttab::find(*found.table, choice.interaction) : nullptr;
     return line != nullptr && (line->flags & kRunsAtOnce) != 0;
@@ -262,6 +265,10 @@ RunResult runAtOnce(Vm& vm, CodeSource& code, World& world, SimObject& sim, SimO
         sim.running->index == running->index && sim.running->action == running->action) {
         sim.running->autonomous = running->autonomous;
         sim.running->markedAutonomous = running->markedAutonomous;
+    }
+    if (r.outcome != Outcome::True && r.outcome != Outcome::False && r.outcome != Outcome::Unsupported && r.outcome != Outcome::MissingCode) {
+        sim.failedRun = (r.outcome == Outcome::Sleeping ? "an interaction run at once waited" : r.reason + " " + r.detail) + " in " +
+                        vm_detail::hex(r.group, 8) + " " + vm_detail::hex(r.instance, 4) + " at " + std::to_string(r.pc);
     }
     return r;
 }

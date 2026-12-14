@@ -910,9 +910,10 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             undraw(id);
         }
     }
+    // A Sim's id can pass to a new object before this runs, such as the next carpool's parts.
     for (auto it = createdSims_.begin(); it != createdSims_.end();) {
         const auto* sim = world.find(it->first);
-        if (!removeSims || (sim != nullptr && !sim->removed)) {
+        if (!removeSims || (sim != nullptr && !sim->removed && sim->isPerson())) {
             ++it;
             continue;
         }
@@ -932,7 +933,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             return false;
         }
         const auto* sim = world.findIncludingRemoved(static_cast<std::int16_t>(a.object));
-        if (sim != nullptr && (!sim->removed || sim->keptUntilUnload)) {
+        if (sim != nullptr && sim->isPerson() && (!sim->removed || sim->keptUntilUnload)) {
             return false;
         }
         for (const auto& s : a.skinned) {
@@ -981,6 +982,13 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         // The groups a script showed that the drawn model leaves out, built into the new one. Groups
         // it has keep their own materials and masks, as a counter top under a sink keeps its hole.
         auto scriptShown = shownGroups(o, objectMaterials_, scene);
+        // Kept when only its groups change, as the lot saved some objects above their storey's floor.
+        struct KeptPlace {
+            ts2::scene::Transform transform;
+            int level = 0;
+            KnownPlace known;
+        };
+        std::optional<KeptPlace> keptPlace;
         if (const auto drawn = drawnTypes_.find(o.id); drawn != drawnTypes_.end()) {
             const auto drawnModel = drawnModels_.find(o.id);
             const bool sameModel = drawnModel != drawnModels_.end() ? drawnModel->second == o.model : o.model.empty();
@@ -1002,7 +1010,12 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
                 kept = shown->chosen;
                 // Only the same model keeps its own groups. A new model may lack a group the old one drew.
                 if (sameModel && drawn->second == o.definition.guid() && shown->instance < scene.instances.size()) {
-                    const int mesh = scene.instances[shown->instance].mesh;
+                    const auto& old = scene.instances[shown->instance];
+                    const auto slot = static_cast<std::size_t>(o.id);
+                    if (regroup && slot < objectPlaces_.size() && objectPlaces_[slot].known && !objectPlaces_[slot].place.gone) {
+                        keptPlace = KeptPlace{old.transform, old.level, objectPlaces_[slot]};
+                    }
+                    const int mesh = old.mesh;
                     if (mesh >= 0 && static_cast<std::size_t>(mesh) < scene.meshes.size()) {
                         const auto& primitives = scene.meshes[static_cast<std::size_t>(mesh)].primitives;
                         std::erase_if(scriptShown, [&](const ts2::scenegraph::MaterialOverride& m) {
@@ -1069,12 +1082,23 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         // its shape doesn't have would otherwise draw it again every frame.
         groupsCheckedAt_[o.id] = o.materialVersion;
         objectMaterials_.showAgain(o.id);
-        // Never placed yet, so placeObjects places it.
         const auto slot = static_cast<std::size_t>(o.id);
         if (slot >= objectPlaces_.size()) {
             objectPlaces_.resize(slot + 1);
         }
-        objectPlaces_[slot] = {ObjectPlace{.gone = true}, true};
+        if (keptPlace) {
+            auto& now = scene.instances[index];
+            now.transform = keptPlace->transform;
+            now.level = keptPlace->level;
+            objectPlaces_[slot] = keptPlace->known;
+            const auto inLot = lotFrame_.rigidInverse() * now.transform;
+            unshaded_.erase(index);
+            shadeCreated(scene, index, inLot, keptPlace->known.place.direction);
+            relight(scene, index, inLot, now.level - scene.groundLevel);
+        } else {
+            // Never placed yet, so placeObjects places it.
+            objectPlaces_[slot] = {ObjectPlace{.gone = true}, true};
+        }
         changedInstances_.push_back(index);
         return false;
     });

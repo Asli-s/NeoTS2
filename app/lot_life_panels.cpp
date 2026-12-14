@@ -121,10 +121,12 @@ void LotLife::choose(std::uint32_t object, const ts2::sim::PieChoice& choice) {
     }
     if (ts2::sim::runsAtOnce(sim_->code(), *found, choice)) {
         ts2::diag::step(std::format("Sim {} does \"{}\" on {} {} at once", actor->id, choice.name, found->definition.name, found->id));
+        const std::int16_t actorId = actor->id;
         const auto r = ts2::sim::runAtOnce(sim_->vm(), sim_->code(), sim_->world(), *actor, *found, choice);
         if (r.outcome != ts2::sim::Outcome::True && r.outcome != ts2::sim::Outcome::False) {
             ts2::diag::warning(std::format("simulation: \"{}\" stopped: {} {}", choice.name, r.reason, r.detail));
         }
+        sim_->settleFailedRun(actorId);
         return;
     }
     if (const auto queued = ts2::sim::queuedChoice(sim_->code(), sim_->world(), *found, choice)) {

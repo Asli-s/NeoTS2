@@ -3046,11 +3046,12 @@ void pieMenuOffersWhatChecksAllow() {
 
     // Debug lines alone, named as any other line, on a shift-click with testing cheats.
     menu = ts2::sim::pieMenu(vm, code, sim, chair, {.debug = true});
-    // The game's own "Force Error" comes last and queues its global tree, with an id no table line has.
+    // The game's own "Force Error" comes last, with its global tree and an id no table line has.
     CHECK(menu.choices.size() == 2 && menu.choices[0].name == "Debug" && menu.choices[1].name == "Force Error");
     if (menu.choices.size() == 2) {
         const auto forced = ts2::sim::queuedChoice(code, world, chair, menu.choices[1]);
         CHECK(forced && forced->action == 0x02DA && forced->index == 0xFFFE && forced->object == chair.id);
+        CHECK(ts2::sim::runsAtOnce(code, chair, menu.choices[1]) && !ts2::sim::runsAtOnce(code, chair, menu.choices[0]));
     }
 
     // Children see the children's line. Nothing is offered by an object with its interactions off.

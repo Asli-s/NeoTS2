@@ -423,9 +423,11 @@ void readFloorTiles(const sg::Material& m, Material& out) {
 }
 
 // Without lighting the colour is the diffuse, plus the emissive colour on a texture, clamped to 1
-// as the game's pixel shader clamps it.
+// as the game's pixel shader clamps it. An additive material is never lit, whatever its
+// stdMatLightingEnabled says. Needs readAlpha first.
 void readUnlit(const sg::Material& m, const std::string& name, Material& out) {
-    if (const std::string lighting = property(m, "stdMatLightingEnabled"); lighting != "0" && lighting != "false") {
+    if (const std::string lighting = property(m, "stdMatLightingEnabled");
+        lighting != "0" && lighting != "false" && out.alpha != AlphaMode::Add) {
         return;
     }
     out.unlit = true;

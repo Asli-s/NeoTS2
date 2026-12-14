@@ -83,7 +83,7 @@ bool overrideTreeTable(CodeSource& code, SimObject& object, std::uint8_t instanc
                                                             const PieChoice& choice);
 
 // Whether a choice of `object`'s menu runs at once when picked instead of waiting in the Sim's queue
-// (interaction table flag 0x4, as the lights' Turn On and Turn Off have).
+// (interaction table flag 0x4, as the lights' Turn On and Turn Off have). Force Error always does.
 [[nodiscard]] bool runsAtOnce(CodeSource& code, const SimObject& object, const PieChoice& choice);
 
 // Runs such a choice as the game does when it is picked: its line is checked again and dropped
