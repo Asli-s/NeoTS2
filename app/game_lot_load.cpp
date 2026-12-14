@@ -75,6 +75,8 @@ void Game::enterLot(std::uint32_t id, std::optional<app::MoveIn> moveIn) {
     enteredLot_ = id;
     hoodSavedInLot_ = false;
     lotFile_ = file;
+    // The lot reads its seasons from the neighborhood package, so picked ones are written first.
+    saveSeasons();
     buildLot(id, file, moveIn, {});
 }
 
@@ -497,6 +499,8 @@ void Game::leaveLot() {
     phoneBook_.close(screen_);
     pausedBeforeTypePicker_.reset();
     typePicker_.close(screen_);
+    pausedBeforeSimPicker_.reset();
+    simPicker_.close(screen_);
     pausedBeforeChangeAppearance_.reset();
     changeAppearance_.close(screen_);
     pausedBeforePlanOutfit_.reset();
@@ -549,6 +553,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksNames(true);
         lotLife_->simulation().world().setAsksPhoneBook(true);
         lotLife_->simulation().world().setAsksTypePicker(true);
+        lotLife_->simulation().world().setAsksSimPicker(true);
         lotLife_->simulation().world().setAsksDestination(true);
         lotLife_->simulation().world().setAsksChangeAppearance(true);
         lotLife_->simulation().world().setAsksPlanOutfit(true);
@@ -561,6 +566,10 @@ void Game::startLotLife() {
                 return std::nullopt;
             }
             return ts2::sim::LotSimulation::FenceKind{fenceHeight(style, *fence), fence->greenhouse};
+        });
+        lotLife_->simulation().setHiddenPosts([this](std::int32_t level, std::int32_t x, std::int32_t y) {
+            return lot_.lotWalls && lotContent_ &&
+                   lot_.lotWalls->hiddenPosts.contains({ts2::content::gridIndex(*lotContent_, level), static_cast<float>(x), static_cast<float>(y)});
         });
         lotLife_->simulation().world().setDeclinesGameTips(options_.noGameTips);
         lotLife_->simulation().world().setCreateSimLot(createSim_.has_value());

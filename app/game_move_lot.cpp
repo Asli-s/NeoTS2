@@ -122,7 +122,7 @@ void plantChanges(const std::vector<ts2::nhood::PlacedRecord>& before, const std
 }
 
 void Game::turnCarriedLot(int param) {
-    const bool busy = neighborhoodCovered() || dialogOpen() || hoodRefreshing_.valid() || lotBuilding_.valid() || loading(lotSimBuilding_) ||
+    const bool busy = neighborhoodCovered() || dialogOpen() || hoodRefreshing_.valid() || hoodSceneInUse() || loading(lotSimBuilding_) ||
                       moveLot_.saved.valid() || moveLot_.writing.valid() || placeLot_.saved.valid();
     if (busy) {
         return;
@@ -141,7 +141,7 @@ void Game::moveLotMouse(const ts2::platform::Event& e, float x, float y, const s
     auto& tool = moveLot_;
     const auto [ux, uy] = toUi(x, y);
     const bool free = !neighborhoodCovered() && !dialogOpen() && !bulldozeAsk_.isOpen() && !bulldozingPopup_.isOpen() && !hoodRefreshing_.valid() &&
-                      !lotBuilding_.valid() && !loading(lotSimBuilding_) && !tool.saved.valid() && !tool.writing.valid();
+                      !hoodSceneInUse() && !loading(lotSimBuilding_) && !tool.saved.valid() && !tool.writing.valid();
     const auto ground = [&]() -> std::optional<std::array<float, 3>> {
         if (!hood_.scene.terrain) {
             return std::nullopt;
@@ -503,8 +503,7 @@ void Game::finishLotPlacing() {
             }
         }
     }
-    // A lot being built reads the neighborhood's scene on another thread, so the placing waits for it.
-    if (!tool.saved.valid() || tool.saved.wait_for(std::chrono::seconds(0)) != std::future_status::ready || lotBuilding_.valid()) {
+    if (!tool.saved.valid() || tool.saved.wait_for(std::chrono::seconds(0)) != std::future_status::ready || hoodSceneInUse()) {
         return;
     }
     auto placed = tool.saved.get();

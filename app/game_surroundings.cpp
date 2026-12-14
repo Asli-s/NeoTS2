@@ -14,8 +14,10 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <set>
 
 namespace {
@@ -52,10 +54,11 @@ float skirtHeight(const ts2::scene::PaintedTerrain& hood, float wx, float wy) {
 }
 
 // Not in the original game, which shows no neighbor's house in lot view: a strip of the house's ground
-// standing along its lot's edge, from its own ground there to the lot skirt's. The skirt leaves out
-// the house's lot, and where the two grounds differ in height this closes the side of that hole.
-// It is drawn both ways round, as it may be seen from either side. `place` puts the lot in the world.
-void closeGroundEdge(ts2::scene::Scene& scene, const ts2::scene::PaintedTerrain& hood, const ts2::scene::Transform& place) {
+// standing along its lot's edge, from its own ground there to the ground beside it. The skirt leaves
+// out the house's lot, and where the two grounds differ in height this closes the side of that hole.
+// It is drawn both ways round, as it may be seen from either side. `place` puts the lot in the world
+// and `beside` gives the ground's height beside it at a world point.
+void closeGroundEdge(ts2::scene::Scene& scene, const std::function<float(float, float)>& beside, const ts2::scene::Transform& place) {
     using namespace ts2::scene;
     const auto terrain = std::find_if(scene.instances.begin(), scene.instances.end(), [](const Instance& i) { return i.name == "terrain"; });
     if (terrain == scene.instances.end() || terrain->mesh < 0 || static_cast<std::size_t>(terrain->mesh) >= scene.meshes.size()) {
@@ -90,7 +93,7 @@ void closeGroundEdge(ts2::scene::Scene& scene, const ts2::scene::PaintedTerrain&
     const auto skirt = [&](float x, float y) {
         float p[3] = {x, y, 0};
         toWorld.apply(p, true);
-        return skirtHeight(hood, p[0], p[1]) - kGroundDrop - p[2];
+        return beside(p[0], p[1]) - kGroundDrop - p[2];
     };
     for (std::size_t e = 0; e < 4; ++e) {
         const float fixed = e == 0 ? 0 : e == 1 ? width : e == 2 ? height : 0;
@@ -174,13 +177,79 @@ void leaveOutUnusedImages(ts2::scene::Scene& scene, std::vector<std::string>& im
     }
 }
 
+// Not in the original game: moves a neighbor's ground, and the floors lying on it, onto the skirt's
+// ground. Each point moves by the skirt's offset from the lot's own ground at the corners of `hood`'s
+// tile around it (`skirtCorner` in world units), eased across the tile as the skirt splits it.
+void followHoodGround(ts2::scene::Scene& scene, const ts2::content::Lot& lot, const ts2::scene::PaintedTerrain& hood,
+                      const std::function<float(int, int)>& skirtCorner, const ts2::scene::Transform& place) {
+    using namespace ts2::scene;
+    const Heights heights(lot);
+    const auto terrain = std::find_if(scene.instances.begin(), scene.instances.end(), [](const Instance& i) { return i.name == "terrain"; });
+    if (heights.grid() == nullptr || terrain == scene.instances.end() || terrain->mesh < 0 || static_cast<std::size_t>(terrain->mesh) >= scene.meshes.size() ||
+        hood.columns < 2 || hood.rows < 2 || hood.tileSize <= 0 || hood.heights.size() < static_cast<std::size_t>(hood.columns) * hood.rows) {
+        return;
+    }
+    const int level = ts2::content::groundGridLevel(lot);
+    const float tile = hood.tileSize;
+    const Transform toLot = place.rigidInverse();
+    const Transform toWorld = place * terrain->transform;
+    std::map<std::pair<int, int>, float> deltas;
+    const auto delta = [&](int x, int y) {
+        const auto [at, added] = deltas.try_emplace({x, y}, 0.0f);
+        if (added) {
+            float p[3] = {static_cast<float>(x) * tile, static_cast<float>(y) * tile, 0};
+            toLot.apply(p, true);
+            p[2] = heights.corner(level, p[0], p[1]);
+            place.apply(p, true);
+            at->second = skirtCorner(x, y) - p[2];
+        }
+        return at->second;
+    };
+    const auto lift = [&](const float p[3]) {
+        const float gx = p[0] / tile, gy = p[1] / tile;
+        const int x = std::clamp(static_cast<int>(std::floor(gx)), 0, static_cast<int>(hood.columns) - 2);
+        const int y = std::clamp(static_cast<int>(std::floor(gy)), 0, static_cast<int>(hood.rows) - 2);
+        const float fx = std::clamp(gx - static_cast<float>(x), 0.0f, 1.0f), fy = std::clamp(gy - static_cast<float>(y), 0.0f, 1.0f);
+        const float a = delta(x, y), b = delta(x + 1, y), c = delta(x + 1, y + 1), d = delta(x, y + 1);
+        return fx >= fy ? a + fx * (b - a) + fy * (c - b) : a + fy * (d - a) + fx * (c - d);
+    };
+    // The lot only turns about the vertical, so a height change carries over as it is.
+    for (Primitive& prim : scene.meshes[static_cast<std::size_t>(terrain->mesh)].primitives) {
+        for (std::size_t v = 0; v + 2 < prim.positions.size(); v += 3) {
+            float p[3] = {prim.positions[v], prim.positions[v + 1], prim.positions[v + 2]};
+            toWorld.apply(p, true);
+            prim.positions[v + 2] += lift(p);
+        }
+    }
+    constexpr float kOnGround = 0.05f;
+    std::set<int> moved{terrain->mesh};
+    for (const Instance& floor : scene.instances) {
+        if (floor.part != Part::Floor || floor.mesh < 0 || static_cast<std::size_t>(floor.mesh) >= scene.meshes.size() ||
+            !moved.insert(floor.mesh).second) {
+            continue;
+        }
+        for (Primitive& prim : scene.meshes[static_cast<std::size_t>(floor.mesh)].primitives) {
+            for (std::size_t v = 0; v + 2 < prim.positions.size(); v += 3) {
+                float p[3] = {prim.positions[v], prim.positions[v + 1], prim.positions[v + 2]};
+                floor.transform.apply(p, true);
+                if (std::abs(p[2] - heights.blended(level, p[0], p[1])) > kOnGround) {
+                    continue;
+                }
+                place.apply(p, true);
+                prim.positions[v + 2] += lift(p);
+            }
+        }
+    }
+}
+
 // Builds a neighbor's lot as seen from outside, lit as the played lot is: light maps in lighting state
 // `state` with lamps off, objects and roofs by the played lot's outdoor lights. It keeps what shows with
 // walls up and roofs on. `standing` is the house's lot in the neighborhood and `band` takes its shadow
-// around it (see lightLot). Ponds are drawn like pools with `poolStylePonds`. Its ground keeps off
-// `taken` (see keepGroundOff). `part` picks the shell or the interior.
+// around it (see lightLot). Ponds are drawn like pools with `poolStylePonds`. Its ground lies on
+// the skirt's and keeps off `taken`. `part` picks the shell or the interior.
 ts2::scene::Scene neighborHouse(ts2::scene::Assets& assets, const std::filesystem::path& file, const std::string& state,
                                 std::vector<std::string>& imageKeys, bool poolStylePonds, const ts2::scene::PaintedTerrain* hood,
+                                const std::function<float(int, int)>& skirtCorner, const std::function<float(float, float)>& beside,
                                 const ts2::scene::Transform& place, const std::vector<std::array<float, 4>>& taken, HousePart part,
                                 const app::LotStanding& standing, app::LotShadowBand* band) {
     using namespace ts2::scene;
@@ -201,7 +270,22 @@ ts2::scene::Scene neighborHouse(ts2::scene::Assets& assets, const std::filesyste
     imageKeys = builder.imageKeys();
     Scene scene = std::move(builder.scene());
     if (hood != nullptr) {
-        closeGroundEdge(scene, *hood, place);
+        followHoodGround(scene, lot, *hood, skirtCorner, place);
+    }
+    // Terrain paints lie a little above the ground, or the moved ground shows through them in patches.
+    constexpr float kPaintAbove = 0.005f;
+    for (const auto& instance : scene.instances) {
+        if (instance.name == "terrain" && instance.mesh >= 0 && static_cast<std::size_t>(instance.mesh) < scene.meshes.size()) {
+            auto& primitives = scene.meshes[static_cast<std::size_t>(instance.mesh)].primitives;
+            for (std::size_t n = 1; n < primitives.size(); ++n) {
+                for (std::size_t v = 2; v < primitives[n].positions.size(); v += 3) {
+                    primitives[n].positions[v] += kPaintAbove;
+                }
+            }
+        }
+    }
+    if (beside) {
+        closeGroundEdge(scene, beside, place);
     }
     keepGroundOff(scene, place, taken);
     // A terrain paint copies all the ground's points but covers only part. The house is never
@@ -403,10 +487,10 @@ void Game::startImposterBaker(bool high) {
 }
 
 // Moves the imposters' baking on between neighborhood frames, showing each lot as it is done. It
-// waits while a lot is being built, as that build reads the neighborhood's scene on another thread,
-// and while the Move or Rotate Lot tool carries or places a lot, whose imposter it has moved.
+// waits while a worker reads the neighborhood's scene, and while the Move or Rotate Lot tool carries
+// or places a lot, whose imposter it has moved.
 void Game::stepImposterBaker() {
-    if (!imposterBaker_ || !hood_.scene.terrain || lotBuilding_.valid() || moveLot_.lot != 0 || moveLot_.placing != 0 || placeLot_.hood || placeLot_.placing != 0) {
+    if (!imposterBaker_ || !hood_.scene.terrain || hoodSceneInUse() || moveLot_.lot != 0 || moveLot_.placing != 0 || placeLot_.hood || placeLot_.placing != 0) {
         return;
     }
     auto baked = imposterBaker_->step(app::ImposterBaker::kStepBudget);
@@ -619,7 +703,32 @@ void Game::buildNextNeighborHouse(std::size_t w) {
                 assets = std::make_shared<ts2::scene::Assets>(install);
             }
             built.assets = std::move(assets);
-            built.scene = neighborHouse(*built.assets, file, state, built.imageKeys, poolStylePonds, hood, place, taken,
+            std::function<float(float, float)> beside;
+            std::function<float(int, int)> skirtCorner;
+            if (hood != nullptr) {
+                // On and inside the played lot's edge the skirt takes the played lot's own heights.
+                // The shared edge of two lots is on both, so the test reaches a little past it.
+                const auto played = keepHood.get();
+                const auto toPlayed = played->footprint.place.rigidInverse();
+                const auto playedGround = [played, toPlayed](float wx, float wy, bool atCorner) -> std::optional<float> {
+                    const auto& f = played->footprint;
+                    constexpr float kOnEdge = 0.01f;
+                    if (!played->lotHeights || wx < f.x0 - kOnEdge || wx > f.x1 + kOnEdge || wy < f.y0 - kOnEdge || wy > f.y1 + kOnEdge) {
+                        return std::nullopt;
+                    }
+                    float p[3] = {wx, wy, 0};
+                    toPlayed.apply(p, true);
+                    p[2] = atCorner ? played->lotHeights->corner(played->groundLevel, p[0], p[1]) : played->lotHeights->blended(played->groundLevel, p[0], p[1]);
+                    f.place.apply(p, true);
+                    return p[2];
+                };
+                skirtCorner = [hood, playedGround](int x, int y) {
+                    return playedGround(static_cast<float>(x) * hood->tileSize, static_cast<float>(y) * hood->tileSize, true)
+                        .value_or(hood->heights[static_cast<std::size_t>(y) * hood->columns + static_cast<std::size_t>(x)]);
+                };
+                beside = [hood, playedGround](float wx, float wy) { return playedGround(wx, wy, false).value_or(skirtHeight(*hood, wx, wy)); };
+            }
+            built.scene = neighborHouse(*built.assets, file, state, built.imageKeys, poolStylePonds, hood, skirtCorner, beside, place, taken,
                                         interior ? HousePart::Interior : HousePart::Shell, {id, place, casters}, interior ? nullptr : &built.band);
             compressLightMaps(built.scene);
             if (uploader != nullptr) {

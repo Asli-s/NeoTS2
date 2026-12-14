@@ -486,6 +486,9 @@ std::vector<std::pair<std::uint32_t, ts2::tga::Pixels>> Game::drawMissingFamilyP
     if (!options_.lock) {
         return shown;
     }
+    if (hoodSceneInUse()) {
+        return shown;
+    }
     if (!hoodPictures_ || hoodPictures_->folder != openFolder_) {
         hoodPictures_ = std::make_shared<HoodPictures>();
         hoodPictures_->folder = openFolder_;

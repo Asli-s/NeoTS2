@@ -76,7 +76,12 @@ void Game::updateHoodEffects(float realSeconds) {
     effectVertices_.clear();
     effectBatches_.clear();
     bool newImages = false;
+    const bool sceneFree = !hoodSceneInUse();
     ts2::scene::appendEffectSprites(*hoodEffectPlayer_, sprites, [&](const std::string& name) {
+        if (!sceneFree) {
+            const auto known = hoodEffectImages_.find(name);
+            return known != hoodEffectImages_.end() ? known->second : -1;
+        }
         const auto [known, isNew] = hoodEffectImages_.try_emplace(name, -1);
         if (isNew) {
             if (const auto image = assets_.get()->texture(name)) {

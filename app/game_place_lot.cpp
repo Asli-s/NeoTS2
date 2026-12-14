@@ -216,7 +216,7 @@ void Game::placeLotMouse(const ts2::platform::Event& e, float x, float y, const 
     if (!tool.carrying()) {
         return;
     }
-    const bool free = !neighborhoodCovered() && !dialogOpen() && !placeLotDialog_.isOpen() && !hoodRefreshing_.valid() && !lotBuilding_.valid() &&
+    const bool free = !neighborhoodCovered() && !dialogOpen() && !placeLotDialog_.isOpen() && !hoodRefreshing_.valid() && !hoodSceneInUse() &&
                       !loading(lotSimBuilding_) && !tool.saved.valid() && !moveLot_.saved.valid() && !moveLot_.writing.valid();
     const auto ground = [&]() -> std::optional<std::array<float, 3>> {
         if (!hood_.scene.terrain) {
@@ -577,8 +577,7 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
 
 void Game::finishNewLot() {
     auto& tool = placeLot_;
-    // A lot being built reads the neighborhood's scene on another thread, so the placing waits for it.
-    if (!tool.saved.valid() || tool.saved.wait_for(std::chrono::seconds(0)) != std::future_status::ready || lotBuilding_.valid()) {
+    if (!tool.saved.valid() || tool.saved.wait_for(std::chrono::seconds(0)) != std::future_status::ready || hoodSceneInUse()) {
         return;
     }
     auto placed = tool.saved.get();
