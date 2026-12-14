@@ -408,18 +408,23 @@ std::vector<ts2::scene::AgeData> LotLife::outfitAgeData(std::uint32_t guid) {
 
 // Change Outfit's work on a Sim's working copy of its age data. The copy is made from the Sim's own
 // age data at the Sim's first outfit change (the game makes it as the Sim loads) or when asked anew.
+// A Sim made since the lot loaded has no character file yet, and its made look's age data is its own.
 // A source's age data is listed in instance order, though the game lists it package by package in
 // each package's own order (PR-63).
 std::optional<ts2::sim::World::BuiltOutfit> LotLife::buildOutfit(const ts2::sim::SimObject& sim,
                                                                  const ts2::sim::World::OutfitBuildRequest& request) {
     const std::int16_t neighbor = sim_->world().neighborIdOf(sim);
     const auto file = neighbor != 0 ? sim_->characterFile(neighbor) : std::nullopt;
-    if (!file) {
+    const auto made = !file ? madeLooks_.find(neighbor) : madeLooks_.end();
+    const bool isMade = made != madeLooks_.end();
+    if (!file && !isMade) {
         return std::nullopt;
     }
     try {
         auto working = outfitData_.find(neighbor);
-        if (working == outfitData_.end() || request.renew) {
+        if (isMade && (working == outfitData_.end() || request.renew)) {
+            working = outfitData_.insert_or_assign(neighbor, ts2::scene::workingCopy(made->second.data)).first;
+        } else if (working == outfitData_.end() || request.renew) {
             const ts2::scene::Assets::CharacterInUse inUse(assets_, *file);
             const auto aged = agedData_.find(neighbor);
             auto own = aged != agedData_.end() ? std::optional(aged->second) : ts2::scene::characterAgeData(assets_, *file);
@@ -435,8 +440,16 @@ std::optional<ts2::sim::World::BuiltOutfit> LotLife::buildOutfit(const ts2::sim:
         } else if (request.sourceGuid != 0) {
             // The Sim's own type gives its age data as last saved, with the outfits planned or changed
             // since it loaded, as the game stores a Sim's changed age data back among its resources.
-            const auto aged = request.sourceGuid == sim.definition.guid() ? agedData_.find(neighbor) : agedData_.end();
-            const auto outfits = aged != agedData_.end() ? std::vector<ts2::scene::AgeData>{aged->second} : outfitAgeData(request.sourceGuid);
+            const bool own = request.sourceGuid == sim.definition.guid();
+            const auto aged = own ? agedData_.find(neighbor) : agedData_.end();
+            std::vector<ts2::scene::AgeData> outfits;
+            if (aged != agedData_.end()) {
+                outfits.push_back(aged->second);
+            } else if (own && isMade) {
+                outfits.push_back(made->second.data);
+            } else {
+                outfits = outfitAgeData(request.sourceGuid);
+            }
             const std::uint32_t age = ts2::propset::number(data.properties, "age");
             const std::uint32_t gender = ts2::propset::number(data.properties, "gender");
             if (const auto* outfit = ts2::scene::pickOutfit(outfits, age, gender, sim.definition.guid())) {
@@ -446,7 +459,9 @@ std::optional<ts2::sim::World::BuiltOutfit> LotLife::buildOutfit(const ts2::sim:
                 built.sourceFound = true;
             }
         }
-        if (request.commit) {
+        if (request.commit && isMade) {
+            made->second.data = data;
+        } else if (request.commit) {
             agedData_[neighbor] = data;
         }
         for (const auto& [key, parts] : data.lists) {
@@ -595,7 +610,12 @@ void LotLife::dressMadeSim(const ts2::scene::Scene& scene, const ts2::scene::Act
     const auto category = shown != madeCategories_.end()
                               ? shown->second
                               : ts2::sim::SimObject::OutfitChange{sim.personData[kCurrentOutfit], std::nullopt}.categoryFlag();
-    job.look = [&assets = assets_, look = made->second, catalog = outfitCatalog_, category] {
+    // Its outfits as last changed, kept or not.
+    ts2::scene::MadeLook look = made->second;
+    if (const auto working = outfitData_.find(made->first); working != outfitData_.end()) {
+        look.data = working->second;
+    }
+    job.look = [&assets = assets_, look = std::move(look), catalog = outfitCatalog_, category] {
         return ts2::scene::madeSimLook(assets, catalog.get(), look, category);
     };
     objectMaterials_.dressLater(std::move(job));
@@ -1439,6 +1459,18 @@ std::shared_ptr<const ts2::faceshape::FaceShape> LotLife::editedFace(const ts2::
                                                                            const std::vector<ts2::scene::FaceStep>& steps) {
     const auto start = faceStart(sim);
     auto face = start ? ts2::scene::editedFaceShape(assets_, outfitCatalog_.get(), *start, steps, sim.skin()) : std::nullopt;
+    return face ? std::make_shared<const ts2::faceshape::FaceShape>(std::move(*face)) : nullptr;
+}
+
+std::shared_ptr<const ts2::faceshape::FaceShape> LotLife::childFace(const ts2::scene::EditedSim& father, const ts2::scene::EditedSim& mother,
+                                                                    const std::vector<std::pair<std::string, bool>>& picks, const std::string& skin) {
+    const auto faceOf = [&](const ts2::scene::EditedSim& sim) {
+        auto face = sim.look(outfitCatalog_.get()).faceShape;
+        return face ? face : faceStart(sim);
+    };
+    const auto a = faceOf(father);
+    const auto b = faceOf(mother);
+    auto face = a && b ? ts2::scene::newbornFaceShape(assets_, *a, *b, picks, skin) : std::nullopt;
     return face ? std::make_shared<const ts2::faceshape::FaceShape>(std::move(*face)) : nullptr;
 }
 

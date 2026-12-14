@@ -274,6 +274,10 @@ void Game::createSimEvent(const pf::Event& e) {
         if (createSim_->turnOns.mouseEvent(screen_, e, ux, uy)) {
             return;
         }
+    } else if (createSim_->makeChild.isOpen()) {
+        if (!createSimAsk_.isOpen() && createSimMakeChildMouse(e, ux, uy, x, y)) {
+            return;
+        }
     } else if (!createSimAsk_.isOpen() && !createSimMessage_.isOpen() && !quitBox_.isOpen()) {
         const bool optionsTook = createSimOptions_.mouseEvent(e, ux, uy);
         if (createSimOptions_.takeAudioChanged()) {
@@ -303,7 +307,7 @@ void Game::createSimEvent(const pf::Event& e) {
             return;
         }
     }
-    if (e.type == pf::Event::Type::MouseWheel && e.wheel != 0 && createSim_->window.turnsAt(screen_, ux, uy)) {
+    if (e.type == pf::Event::Type::MouseWheel && e.wheel != 0 && !createSim_->makeChild.isOpen() && createSim_->window.turnsAt(screen_, ux, uy)) {
         createSim_->camera.wheel(e.wheel);
     }
     if (e.type == pf::Event::Type::KeyDown || e.type == pf::Event::Type::Text || e.type == pf::Event::Type::MouseWheel) {
@@ -321,7 +325,7 @@ void Game::createSimEvent(const pf::Event& e) {
             }
             createSim_->dragX = static_cast<float>(ux);
         } else {
-            const bool turns = createSim_->editing && createSim_->window.turnsAt(screen_, ux, uy);
+            const bool turns = createSim_->editing && !createSim_->makeChild.isOpen() && createSim_->window.turnsAt(screen_, ux, uy);
             cursors_.show(turns ? app::Cursors::kSimsRotate : app::Cursors::kArrow);
         }
     } else if (e.button == pf::MouseButton::Left) {
@@ -332,7 +336,7 @@ void Game::createSimEvent(const pf::Event& e) {
                 window->warpMouse(createSim_->dragFrom.first, createSim_->dragFrom.second);
             }
         }
-        if (down_ && createSim_->editing && createSim_->window.turnsAt(screen_, ux, uy)) {
+        if (down_ && createSim_->editing && !createSim_->makeChild.isOpen() && createSim_->window.turnsAt(screen_, ux, uy)) {
             createSim_->dragX = static_cast<float>(ux);
             createSim_->dragFrom = {x, y};
             pf::hideCursor();
@@ -396,6 +400,10 @@ void Game::createSimClicked(int window) {
         if (createSimMessage_.clicked(screen_, window)) {
             closeCreateSimMessage();
         }
+        return;
+    }
+    if (createSim_->makeChild.isOpen()) {
+        createSimMakeChildClicked(createSim_->makeChild.clicked(screen_, window));
         return;
     }
     if (createSim_->familyTree.isOpen()) {
@@ -471,8 +479,12 @@ void Game::closeCreateSim() {
     }
     createSimAsk_.close(screen_);
     createSimMessage_.close(screen_);
+    if (createSim_->flash >= 0) {
+        screen_.remove(std::exchange(createSim_->flash, -1));
+    }
     createSim_->turnOns.close(screen_);
     createSim_->familyTree.close(screen_);
+    closeCreateSimMakeChild();
     createSimOptions_.remove();
     createSim_->window.close(screen_);
     createSim_.reset();

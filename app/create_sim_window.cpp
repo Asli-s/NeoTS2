@@ -569,6 +569,7 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
     const auto bar = bar_.clicked(screen, window);
     switch (const auto member = static_cast<std::uint32_t>(bar.member); bar.kind) {
     case CreateSimBar::Click::Kind::NewSim: return {Action::NewSim, 0, {}};
+    case CreateSimBar::Click::Kind::MakeChild: return {Action::MakeChild, 0, {}};
     case CreateSimBar::Click::Kind::Edit: return {Action::EditMember, member, {}};
     case CreateSimBar::Click::Kind::Delete: return {Action::DeleteMember, member, {}};
     case CreateSimBar::Click::Kind::None: break;

@@ -63,6 +63,63 @@ void Game::startCreateSimSave() {
     create.window.leaveNames(screen_);
     create.events.raise(ts2::sim::CreateSimEvent::SaveFamily, 0);
     create.saving = std::chrono::steady_clock::now();
+    startCreateSimFlash();
+}
+
+namespace {
+
+// The flash's opacity every kFlashStepMs from the click, 1 all white.
+constexpr float kFlashWhite[] = {1.0f, 0.94f, 0.81f, 0.66f, 0.51f, 0.36f, 0.23f, 0.19f, 0.15f, 0.11f, 0.07f, 0.04f, 0.0f};
+constexpr float kFlashStepMs = 60;
+
+ts2::ui::Window whiteWindow(int width, int height) {
+    ts2::ui::Window out;
+    out.attributes = {{"iid", "IGZWinGen"}, {"area", std::format("(0,0,{},{})", width, height)}, {"winflag_visible", "yes"}, {"paint", "yes"}};
+    return out;
+}
+
+} // namespace
+
+void Game::startCreateSimFlash() {
+    CreateSim& create = *createSim_;
+    endCreateSimFlash();
+    if (create.window.isOpen()) {
+        screen_.setVisible(create.window.root(), false);
+    }
+    create.flash = screen_.addWindows({whiteWindow(uiWidth_, uiHeight_)}, 0, 0);
+    screen_.setImage(create.flash, ts2::tga::Pixels{1, 1, {255, 255, 255, 255}});
+    screen_.setPassive(create.flash);
+    if (audio_) {
+        (void)audio_->playUi("ui_cas_camera");
+    }
+}
+
+void Game::stepCreateSimFlash() {
+    CreateSim& create = *createSim_;
+    if (create.flash < 0 || !create.saving) {
+        return;
+    }
+    const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - *create.saving).count();
+    const float at = ms / kFlashStepMs;
+    const auto last = std::size(kFlashWhite) - 1;
+    if (at >= static_cast<float>(last)) {
+        screen_.remove(std::exchange(create.flash, -1));
+        return;
+    }
+    const auto i = static_cast<std::size_t>(at);
+    const float t = at - static_cast<float>(i);
+    screen_.setOpacity(create.flash, kFlashWhite[i] + (kFlashWhite[i + 1] - kFlashWhite[i]) * t);
+}
+
+// Shows the pages again, for the message when the household could not be saved.
+void Game::endCreateSimFlash() {
+    CreateSim& create = *createSim_;
+    if (create.flash >= 0) {
+        screen_.remove(std::exchange(create.flash, -1));
+    }
+    if (create.window.isOpen()) {
+        screen_.setVisible(create.window.root(), true);
+    }
 }
 
 void Game::finishCreateSimSave() {
@@ -72,6 +129,7 @@ void Game::finishCreateSimSave() {
         leaveFor(std::nullopt);
         return;
     }
+    endCreateSimFlash();
     ts2::diag::warning("Create a Sim: the family was not saved: " + problem);
     constexpr std::uint32_t kUiText = 0x7FA7DC7C, kOkText = 0x008E0001, kOkButton = 2;  // a string id, leakcheck: ok
     constexpr std::uint32_t kFamilyTexts = 0x7F549C7F, kTitle = 0x008C0004;  // a string id, leakcheck: ok
@@ -113,7 +171,8 @@ std::string Game::saveCreateSimFamily() {
             lotLife_->setMadeLook(member.sim.neighbor, looks.back());
             const auto eyes = looks.back().data.properties.find("eyecolor");
             sims.push_back({member.sim, member.state.look.firstName(), familyName, &looks.back().data, member.state.look.skin(),
-                            member.state.look.hairColour(), eyes != looks.back().data.properties.end() ? eyes->second : std::string()});
+                            member.state.look.hairColour(), eyes != looks.back().data.properties.end() ? eyes->second : std::string(),
+                            member.state.fromParents});
             if (!member.state.person.bio.empty()) {
                 bios[member.sim.neighbor] = member.state.person.bio;
             }

@@ -55,6 +55,7 @@ void Game::acceptCreateSimSim() {
 
 void Game::stopEditingCreateSim() {
     CreateSim& create = *createSim_;
+    closeCreateSimMakeChild();
     create.editing.reset();
     create.turning = 0;
     if (std::exchange(create.dragX, std::nullopt)) {
@@ -73,7 +74,10 @@ void Game::showCreateSimMembers() {
     for (const auto& member : create.members) {
         const std::string last = create.college ? member.state.look.lastName() : create.window.lastName();
         const std::string& first = member.state.look.firstName();
-        shown.push_back({last.empty() ? first : first + " " + last, member.portrait ? &*member.portrait : nullptr});
+        constexpr std::uint32_t kAdult = 0x08, kFemale = 1, kMale = 2;
+        const auto& look = member.state.look;
+        shown.push_back({last.empty() ? first : first + " " + last, member.portrait ? &*member.portrait : nullptr,
+                         look.age() == kAdult && look.gender() == kMale, look.age() == kAdult && look.gender() == kFemale});
     }
     createSim_->window.showMembers(screen_, shown);
 }
@@ -161,7 +165,7 @@ bool Game::checkCreateSimFamily() {
     CreateSim& create = *createSim_;
     std::vector<ts2::sim::FamilySim> sims;
     for (const auto& member : create.members) {
-        sims.push_back({member.state.look.age(), false});
+        sims.push_back({member.state.look.age(), member.state.fromParents});
     }
     const auto problem = ts2::sim::madeFamilyProblem(sims, create.window.familyName());
     if (problem == MadeFamilyProblem::None) {

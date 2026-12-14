@@ -15,9 +15,8 @@ struct GeneticColour {
     float genetic = 0;
 };
 
-// The colours babies inherit, from the skin catalogs (Res/Catalog/Skins) of every product: skin
-// tones, hair tones and eye colours (texture overlays of subtype 3). Each GUID is listed once, in
-// the order the packages are read.
+// The colours babies inherit: skin tones, hair tones and eye colours (texture overlays of subtype 3)
+// from every product's Res/Catalog/Skins, then Downloads. Each GUID is listed once, the first read.
 struct GeneticsCatalog {
     std::vector<GeneticColour> skins, hairs, eyes;
 };

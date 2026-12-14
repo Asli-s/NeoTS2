@@ -18,9 +18,11 @@ public:
     struct Member {
         std::string name;
         const ts2::tga::Pixels* portrait = nullptr;
+        // An adult man or woman, not a young adult or an elder.
+        bool man = false, woman = false;
     };
     struct Click {
-        enum class Kind { None, NewSim, Edit, Delete } kind = Kind::None;
+        enum class Kind { None, NewSim, MakeChild, Edit, Delete } kind = Kind::None;
         std::size_t member = 0;
     };
 

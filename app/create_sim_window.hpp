@@ -27,7 +27,7 @@ namespace app {
 class CreateSimWindow {
 public:
     enum class Action {
-        None, CancelHousehold, AcceptHousehold, Relationships, NewSim, EditMember, DeleteMember, AcceptSim, CancelSim, Random, Age, Gender, Skin, Fitness, SimBin, SimBinPick, SimBinDone, SkinBin, SkinBinPick, SkinBinDone, Options, Undo, Redo, Aspiration, Zodiac, TurnOnSlot, Face, Clothes, Hair, Head
+        None, CancelHousehold, AcceptHousehold, Relationships, NewSim, MakeChild, EditMember, DeleteMember, AcceptSim, CancelSim, Random, Age, Gender, Skin, Fitness, SimBin, SimBinPick, SimBinDone, SkinBin, SkinBinPick, SkinBinDone, Options, Undo, Redo, Aspiration, Zodiac, TurnOnSlot, Face, Clothes, Hair, Head
     };
     struct Click {
         Action action = Action::None;

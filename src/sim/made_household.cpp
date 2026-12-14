@@ -34,6 +34,16 @@ void put(dbpf::PackageImage& hood, const dbpf::ResourceKey& key, std::span<const
     hood.dataOrder.push_back(hood.resources.size() - 1);
 }
 
+// The game keeps family records' data newest first, so a new household's goes ahead of the others'.
+void putFamilyFirst(dbpf::PackageImage& hood, std::uint32_t instance) {
+    const auto isFamily = [&](std::size_t i) { return hood.resources[i].key.type == fami::kType; };
+    const auto own = std::ranges::find_if(hood.dataOrder, [&](std::size_t i) { return isFamily(i) && hood.resources[i].key.instance == instance; });
+    const auto first = std::ranges::find_if(hood.dataOrder, isFamily);
+    if (own != hood.dataOrder.end() && first < own) {
+        std::rotate(first, own, own + 1);
+    }
+}
+
 // The Sim's place in the "Additional Money" table, none for a baby or an unknown age.
 std::optional<std::size_t> amountIndex(const HouseholdSim& sim) {
     constexpr std::int16_t kToddler = 2, kChild = 3, kTeen = 0x10, kAdult = 0x13, kElder = 0x33;
@@ -148,6 +158,7 @@ void addHousehold(dbpf::PackageImage& hood, std::int16_t id, const NewHousehold&
     family.members = household.members;
     family.id7 = household.album;
     put(hood, {fami::kType, kPackageGroup, instance, 0}, fami::write(family));
+    putFamilyFirst(hood, instance);
     // The name, then an empty description, in US English alone.
     constexpr std::uint8_t kEnglish = 1;
     str::Record texts;

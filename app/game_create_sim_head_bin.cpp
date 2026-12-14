@@ -2,6 +2,7 @@
 
 #include "formats/image.hpp"
 #include "formats/resource_types.hpp"
+#include "sim/genetics.hpp"
 
 #include <cstdio>
 #include <memory>
@@ -192,6 +193,7 @@ void Game::editCreateSimSkin(std::size_t i) {
     }
     auto& editing = *createSim_->editing;
     constexpr std::uint32_t kSkinChanged = 0x10;
+    chooseCreateSimGene(ts2::sim::kSkinGene, createSim_->skinBinTones[i].family);
     if (editing.now.look.setSkin(createSim_->skinBinTones[i].family, lotLife_->outfitCatalog().get())) {
         redrawCreateSimSim(kSkinChanged);
     }

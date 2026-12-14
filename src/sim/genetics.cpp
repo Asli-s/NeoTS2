@@ -164,6 +164,14 @@ Genome childGenome(const Genome& a, const Genome& b, const content::GeneticsCata
     return child;
 }
 
+std::int16_t mixedChildData(std::int16_t a, std::int16_t b, SimRandom& random) {
+    constexpr std::uint32_t kLowBits = 0x5555;
+    const std::uint32_t low = draw(random, 0xFFFF) & kLowBits;
+    const std::uint32_t mask = low | low << 1;
+    const auto bits = (static_cast<std::uint16_t>(a) & mask) | (static_cast<std::uint16_t>(b) & ~mask & 0xFFFF);
+    return static_cast<std::int16_t>(bits);
+}
+
 Personality childPersonality(const std::function<std::int16_t(bool fromA, std::size_t index)>& parentValue, SimRandom& random, bool baby) {
     constexpr std::int32_t kTraitMax = 1000, kPoint = 100, kMiddleLow = 400, kMiddleHigh = 600, kFirstBudget = 2500;
     std::vector<std::size_t> left(kPersonalityTraits.begin(), kPersonalityTraits.end());

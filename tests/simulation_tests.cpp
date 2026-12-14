@@ -4491,6 +4491,9 @@ void newHouseholdsTakeTheFirstFreeId() {
     const auto made = ts2::fami::parse(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
     CHECK(made.lot == 0 && made.currentLot == 0 && made.value4 == 10 && made.value8 == 1 && made.id7 == 0x38283980);
     CHECK(made.funds == 27000 && made.funds2 == 27000 && made.members == std::vector<std::uint32_t>({0x0A000103, 0x0A000104}));
+    CHECK(hood.dataOrder == std::vector<std::size_t>({1, 0, 2, 3}));
+    ts2::sim::addHousehold(hood, 3, {"Lee", {0x0A000105}, 20000, 0});
+    CHECK(hood.dataOrder == std::vector<std::size_t>({4, 1, 0, 2, 3, 5}));
     bool refused = false;
     try {
         ts2::sim::addHousehold(hood, 32000, {});

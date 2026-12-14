@@ -1,6 +1,7 @@
 #include "sim/create_sim_save.hpp"
 
 #include "scene/age_data.hpp"
+#include "scene/outfit_catalog.hpp"
 #include "sim/character_models.hpp"
 #include "sim/genetics.hpp"
 #include "sim/hood_save.hpp"
@@ -10,6 +11,7 @@
 #include "sim/template_households.hpp"
 
 #include <algorithm>
+#include <initializer_list>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -29,6 +31,21 @@ std::uint32_t newNumber(LotSimulation& simulation) {
 }
 
 } // namespace
+
+Genome madeSimGenes(Genome genes, const std::string& skin, const std::string& hair, const std::string& eyes, bool inherited) {
+    const auto show = [&](std::initializer_list<std::uint32_t> numbers, const std::string& shown) {
+        const auto kept = genes.find(*numbers.begin());
+        if (!inherited || kept == genes.end() || scene::catalogGuid(kept->second.dominant) != scene::catalogGuid(shown)) {
+            for (const std::uint32_t number : numbers) {
+                genes[number] = Gene{shown, shown};
+            }
+        }
+    };
+    show({kSkinGene, kSkinAllelesGene}, dashedGuid(skin));
+    show({kHairGene}, dashedGuid(hair));
+    show({kEyeGene}, dashedGuid(eyes));
+    return genes;
+}
 
 void dropOtherMadeSims(LotSimulation& simulation, std::span<const MadeFamilySim> sims) {
     World& world = simulation.world();
@@ -59,14 +76,8 @@ void joinMadeFamily(LotSimulation& simulation, std::span<const MadeFamilySim> si
             object->personData[kFamily] = family;
             object->personData[kClearedOnJoin] = 0;
         }
-        // Both alleles of a made Sim's skin, hair and eyes are what it shows.
         if (const SavedNeighbor* neighbor = world.neighbor(made.sim.neighbor); neighbor != nullptr && !made.skin.empty()) {
-            Genome genes = neighbor->genes;
-            const std::string skin = dashedGuid(made.skin), hair = dashedGuid(made.hair), eyes = dashedGuid(made.eyes);
-            genes[kSkinGene] = genes[kSkinAllelesGene] = Gene{skin, skin};
-            genes[kHairGene] = Gene{hair, hair};
-            genes[kEyeGene] = Gene{eyes, eyes};
-            world.setNeighborGenes(made.sim.neighbor, std::move(genes));
+            world.setNeighborGenes(made.sim.neighbor, madeSimGenes(neighbor->genes, made.skin, made.hair, made.eyes, made.inherited));
         }
         world.setNeighborFirstName(made.sim.neighbor, made.firstName);
         world.setNeighborSurname(made.sim.neighbor, made.surname);

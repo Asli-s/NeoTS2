@@ -1,6 +1,7 @@
 #include "game.hpp"
 
 #include "diag/log.hpp"
+#include "sim/genetics.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -20,14 +21,16 @@ constexpr std::uint32_t kAdult = 8, kYoungAdult = 0x40, kFemale = 1, kMale = 2;
 } // namespace
 
 // A new Sim is an adult, or a young adult in a college, and as often a woman as a man.
-void Game::startCreateSimSim() {
+void Game::startCreateSimSim(bool child) {
     CreateSim& create = *createSim_;
     // One sent away just now still has to go.
     if (create.editing || create.making || create.leaving || create.members.size() >= CreateSimBar::kMostSims) {
         return;
     }
     const auto catalog = lotLife_->outfitCatalog();
-    const std::uint32_t age = create.college ? kYoungAdult : kAdult;
+    constexpr std::uint32_t kChild = 0x02;
+    const std::uint32_t age = child ? kChild : create.college ? kYoungAdult : kAdult;
+    create.childWanted = child;
     const std::uint32_t gender = std::uniform_int_distribution<int>(0, 99)(createSimRandom_) > 49 ? kFemale : kMale;
     const auto ages = create.college ? std::vector<std::uint32_t>{kYoungAdult} : std::vector<std::uint32_t>{1, 2, 4, 8, 0x10};
     create.making = EditedSim::made(age, gender, ages, catalog.get(), lookRandom_);
@@ -53,6 +56,9 @@ void Game::finishCreateSimSim() {
     create.events.raise(CreateSimEvent::EditSim, editing.sim.object);
     create.editing = std::move(editing);
     showCreateSimSim();
+    if (std::exchange(create.childWanted, false)) {
+        openCreateSimMakeChild();
+    }
 }
 
 // Each frame: the scripts hear of one thing at a time, in order.
@@ -114,6 +120,7 @@ void Game::updateCreateSimSim() {
             lot.removeSim(*std::exchange(create.leaving, std::nullopt));
         }
     }
+    stepCreateSimFlash();
     // The family is saved a little after the scripts set it up.
     constexpr auto kSaveDelay = std::chrono::milliseconds(950);
     if (create.saving && create.events.empty() && std::chrono::steady_clock::now() - *create.saving >= kSaveDelay) {
@@ -181,6 +188,7 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
         }
         return;
     case Action::NewSim: startCreateSimSim(); return;
+    case Action::MakeChild: startCreateSimSim(true); return;
     case Action::EditMember: editCreateSimMember(click.flag); return;
     case Action::DeleteMember: askDeleteCreateSimMember(click.flag); return;
     default: break;
@@ -194,7 +202,10 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
     switch (click.action) {
     case Action::Age: changed = editing.now.look.setAge(click.flag, catalog) ? kAgeChanged : 0; break;
     case Action::Gender: changed = editing.now.look.setGender(click.flag, catalog) ? kGenderChanged : 0; break;
-    case Action::Skin: changed = editing.now.look.setSkin(click.tone, catalog) ? kSkinChanged : 0; break;
+    case Action::Skin:
+        chooseCreateSimGene(ts2::sim::kSkinGene, click.tone);
+        changed = editing.now.look.setSkin(click.tone, catalog) ? kSkinChanged : 0;
+        break;
     case Action::Fitness: {
         // No event is raised.
         using ts2::sim::MadePerson;

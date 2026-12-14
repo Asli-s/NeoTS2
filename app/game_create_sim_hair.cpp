@@ -1,5 +1,7 @@
 #include "game.hpp"
 
+#include "sim/genetics.hpp"
+
 #include <memory>
 #include <tuple>
 #include <utility>
@@ -53,6 +55,7 @@ void Game::editCreateSimHair() {
     // A new eye colour tells the scripts nothing.
     if (const auto eyes = page.takeEyeColour()) {
         constexpr std::uint32_t kLookChanged = 1;
+        chooseCreateSimGene(ts2::sim::kEyeGene, eyes->family);
         if (eyes->family != editing.now.look.eyeColour() && editing.now.look.setEyeColour(eyes->family, eyes->overlays)) {
             editing.history.push(editing.now, kLookChanged);
             redrawCreateSimSim(kLookChanged);
@@ -70,6 +73,9 @@ void Game::editCreateSimHair() {
     if (page.faceSliders() != nullptr) {
         showCreateSimFaceSliders();
         return;
+    }
+    if (ts2::scene::catalogGuid(page.hairTone()) != ts2::scene::catalogGuid(editing.now.look.hairColour())) {
+        chooseCreateSimGene(ts2::sim::kHairGene, page.hairTone());
     }
     if (editing.now.look.setHairs(page.hairTone(), page.hairSlots(), lotLife_->outfitCatalog().get())) {
         const auto& look = editing.now.look;

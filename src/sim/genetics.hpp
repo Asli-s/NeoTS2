@@ -62,6 +62,10 @@ using Personality = std::map<std::size_t, std::int16_t>;
 // `parentValue(fromA, index)` gives a parent's trait.
 Personality childPersonality(const std::function<std::int16_t(bool fromA, std::size_t index)>& parentValue, SimRandom& random, bool baby);
 
+// Make a Child's person data 0xC7: each two-bit field from parent `a` or `b` by one random draw.
+// It is drawn after the genes and before the personality, on the same generator.
+std::int16_t mixedChildData(std::int16_t a, std::int16_t b, SimRandom& random);
+
 // The zodiac sign (1 to 12) a personality is nearest to, as person data 0x46 holds it.
 std::int16_t zodiacSign(const Personality& personality);
 

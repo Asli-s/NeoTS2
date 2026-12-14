@@ -1,5 +1,6 @@
 #include "content/genetics_catalog.hpp"
 
+#include "content/downloads.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/propset.hpp"
@@ -33,6 +34,23 @@ std::string value(const std::map<std::string, std::string>& set, const char* key
 GeneticsCatalog loadGeneticsCatalog(const std::vector<Product>& products) {
     GeneticsCatalog catalog;
     std::set<std::string> seenSkins, seenHairs, seenEyes;
+    const auto isColour = [](std::uint32_t type) { return type == kSkinTone || type == kHairTone || type == kTextureOverlay; };
+    const auto take = [&](std::uint32_t type, const std::vector<std::uint8_t>& bytes) {
+        const auto set = propset::parse(bytes);
+        if (!set.contains("genetic") || (type == kTextureOverlay && value(set, "subtype") != "3")) {
+            return;
+        }
+        GeneticColour colour{lower(value(set, "family")), std::strtof(value(set, "genetic").c_str(), nullptr)};
+        // A broken file's value that isn't a number would match no range of values.
+        if (!std::isfinite(colour.genetic)) {
+            return;
+        }
+        auto& list = type == kSkinTone ? catalog.skins : type == kHairTone ? catalog.hairs : catalog.eyes;
+        auto& seen = type == kSkinTone ? seenSkins : type == kHairTone ? seenHairs : seenEyes;
+        if (seen.insert(colour.guid).second) {
+            list.push_back(std::move(colour));
+        }
+    };
     std::set<fs::path> folders;
     for (const auto& objects : objectLoadOrder(products)) {
         const fs::path folder = objects.parent_path().parent_path() / "Catalog" / "Skins";
@@ -51,30 +69,24 @@ GeneticsCatalog loadGeneticsCatalog(const std::vector<Product>& products) {
             try {
                 dbpf::Package package{path};
                 for (const auto& e : package.entries()) {
-                    if (e.key.type != kSkinTone && e.key.type != kHairTone && e.key.type != kTextureOverlay) {
-                        continue;
-                    }
-                    const auto set = propset::parse(package.read(e));
-                    if (!set.contains("genetic")) {
-                        continue;
-                    }
-                    if (e.key.type == kTextureOverlay && value(set, "subtype") != "3") {
-                        continue;
-                    }
-                    GeneticColour colour{lower(value(set, "family")), std::strtof(value(set, "genetic").c_str(), nullptr)};
-                    // A broken file's value that isn't a number would match no range of values.
-                    if (!std::isfinite(colour.genetic)) {
-                        continue;
-                    }
-                    auto& list = e.key.type == kSkinTone ? catalog.skins : e.key.type == kHairTone ? catalog.hairs : catalog.eyes;
-                    auto& seen = e.key.type == kSkinTone ? seenSkins : e.key.type == kHairTone ? seenHairs : seenEyes;
-                    if (seen.insert(colour.guid).second) {
-                        list.push_back(std::move(colour));
+                    if (isColour(e.key.type)) {
+                        take(e.key.type, package.read(e));
                     }
                 }
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("genetics: a skin catalog that can't be read is left out: ") + ex.what());
             }
+        }
+    }
+    ResourceIndex downloads;
+    addDownloads(downloads);
+    for (const auto& r : downloads.resources()) {
+        try {
+            if (isColour(r.entry.key.type)) {
+                take(r.entry.key.type, downloads.read(r));
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("genetics: a custom colour that can't be read is left out: ") + ex.what());
         }
     }
     return catalog;

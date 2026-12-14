@@ -94,6 +94,10 @@ std::vector<const CatalogPart*> filterParts(const OutfitCatalog& catalog, const 
 // Whether the catalog has the skin tone `tone` (its family) for a Sim of this species, age and gender.
 bool hasSkinTone(const OutfitCatalog& catalog, const std::string& tone, std::uint32_t species, std::uint32_t age, std::uint32_t gender);
 
+// The family of the first eyebrows in catalog order, not hidden, that a human of `age` and `gender`
+// can wear with facial hair tone `tone`. Empty when there are none.
+std::string firstEyebrows(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& tone);
+
 // The packages the game reads its skin catalog from: every product's Skins.package, then every
 // product's Jewelry.package, each in the game's product order.
 std::vector<std::filesystem::path> skinCatalogPackages(const std::vector<content::Product>& products);

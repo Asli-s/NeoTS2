@@ -2,6 +2,7 @@
 
 #include "formats/dbpf_writer.hpp"
 #include "sim/create_sim.hpp"
+#include "sim/genetics.hpp"
 #include "sim/made_wardrobe.hpp"
 
 #include <cstdint>
@@ -21,7 +22,12 @@ struct MadeFamilySim {
     std::string firstName, surname;
     const scene::AgeData* look = nullptr;
     std::string skin, hair, eyes;  // GUIDs of its skin tone, own hair colour and eye family
+    bool inherited = false;        // made by Make a Child
 };
+
+// A made Sim's genes: both alleles of its skin, hair and eyes are what it shows (GUIDs in any form).
+// An `inherited` Sim keeps each gene whose dominant colour it shows.
+Genome madeSimGenes(Genome genes, const std::string& skin, const std::string& hair, const std::string& eyes, bool inherited);
 
 // Drops every Sim made since the neighborhood loaded but the household's, as only those are saved.
 void dropOtherMadeSims(LotSimulation& simulation, std::span<const MadeFamilySim> sims);

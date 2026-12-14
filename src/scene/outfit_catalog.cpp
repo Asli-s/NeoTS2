@@ -350,6 +350,18 @@ std::vector<const CatalogPart*> filterParts(const OutfitCatalog& catalog, const 
     return out;
 }
 
+std::string firstEyebrows(const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const std::string& tone) {
+    constexpr std::uint32_t kEyebrows = 1, kHuman = 1, kHidden = 1;
+    const std::string anyTone = catalogGuid(""), wanted = catalogGuid(tone);
+    for (const CatalogPart& p : catalog.faceOverlays) {
+        if (p.subtype == kEyebrows && !(p.flags & kHidden) && (p.species & kHuman) && (p.age & age) && (p.gender & gender) &&
+            (p.hairTone == anyTone || p.hairTone == wanted)) {
+            return p.family;
+        }
+    }
+    return {};
+}
+
 bool hasSkinTone(const OutfitCatalog& catalog, const std::string& tone, std::uint32_t species, std::uint32_t age, std::uint32_t gender) {
     const std::string family = catalogGuid(tone);
     return std::any_of(catalog.skinTones.begin(), catalog.skinTones.end(), [&](const CatalogPart& t) {

@@ -14,7 +14,7 @@ namespace {
 constexpr std::uint32_t kScripts = 0xA99D8A11, kTile = 0xCB980E56, kImages = 0x499DB772, kPortraitShape = 0xA9300115;
 constexpr std::uint32_t kBar = 0x4BDEFFAB, kAnchor = 0x4BDEFFAC, kTop = 1, kMiddle = 2, kBottom = 3;
 constexpr std::uint32_t kPortrait = 0x1000, kSelect = 4, kAdd = 5;
-constexpr std::uint32_t kNewMenu = 0x2DE6B57C, kNewHuman = 0xCDE6B91F;
+constexpr std::uint32_t kNewMenu = 0x2DE6B57C, kNewHuman = 0xCDE6B91F, kMakeChild = 0xEDE6B92F;
 constexpr std::uint32_t kSimMenu = 0xADE6B8F0, kEdit = 0xEDE6B942, kDelete = 0x0DE6B957;
 constexpr std::uint32_t kTexts = 0x7F549C7F, kEditText = 0x00800010, kDeleteText = 0x00830010;  // string ids, leakcheck: ok
 
@@ -61,6 +61,11 @@ void CreateSimBar::showMembers(ts2::ui::Screen& screen, const std::vector<Member
     for (std::size_t i = 0; i < count; ++i) {
         fillTile(screen, tiles_[first + i], members[i]);
     }
+    if (emptyTile_) {
+        const bool man = std::ranges::any_of(members, [](const Member& m) { return m.man; });
+        const bool woman = std::ranges::any_of(members, [](const Member& m) { return m.woman; });
+        screen.setEnabled(screen.find(tiles_.front(), kMakeChild), members.size() > 1 && man && woman);
+    }
 }
 
 int CreateSimBar::addTile(ts2::ui::Screen& screen, bool empty) {
@@ -69,8 +74,8 @@ int CreateSimBar::addTile(ts2::ui::Screen& screen, bool empty) {
     screen.setVisible(tileButton(screen, tile, kAdd), empty);
     closeMenus(screen, tile);
     for (const int c : screen.children(screen.find(tile, kNewMenu))) {
-        if (const std::uint32_t id = screen.id(c); id != 0 && id != kNewHuman) {
-            screen.setEnabled(c, false);  // children and pets aren't done yet
+        if (const std::uint32_t id = screen.id(c); id != 0 && id != kNewHuman && id != kMakeChild) {
+            screen.setEnabled(c, false);  // pets aren't done yet
         }
     }
     return tile;
@@ -148,6 +153,7 @@ CreateSimBar::Click CreateSimBar::clicked(ts2::ui::Screen& screen, int window) {
         switch (id) {
         case kAdd:
         case kNewHuman: return {Click::Kind::NewSim, 0};
+        case kMakeChild: return {Click::Kind::MakeChild, 0};
         case kEdit: return {Click::Kind::Edit, member};
         case kDelete: return {Click::Kind::Delete, member};
         default: return {};
