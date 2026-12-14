@@ -53,6 +53,8 @@ public:
     // region 0.
     void assignLayer(int layer, const RoomMap& regions);
     const std::map<std::int32_t, RoomInfo>& rooms() const { return rooms_; }
+    // The rooms that gained or lost a quarter tile since `before`, all of them when the sizes differ.
+    std::set<std::int32_t> changedSince(const RoomMap& before) const;
 
     std::int32_t width() const { return width_; }
     std::int32_t height() const { return height_; }

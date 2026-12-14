@@ -449,4 +449,15 @@ std::optional<std::int16_t> placementCode(const World& world, const SimObject& o
     return std::nullopt;
 }
 
+bool passesPlacementTest(const World& world, const SimObject& object, const SnapTarget& target) {
+    constexpr float kFixed = 65536.0f;
+    if (placementCode(world, object, target, true)) {
+        return false;
+    }
+    const auto& fits = world.objectFits();
+    return object.isPerson() || !fits ||
+           fits(object, static_cast<float>(target.x) / kFixed, static_cast<float>(target.y) / kFixed, target.level,
+                target.facing.value_or(object.data[1]));
+}
+
 } // namespace ts2::sim

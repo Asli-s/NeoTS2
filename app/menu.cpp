@@ -939,6 +939,13 @@ void Game::runLotLife(std::uint64_t now) {
     lotLife_->markOnScreen(simsInView(lot_, viewCamera(), width_, height_));
     lotLife_->setCamera(viewCamera().eye);
     lotLife_->simulation().setLiveTool(lotUi_.mode() == app::LotUi::Mode::Live);
+    using SimMode = ts2::sim::LotSimulation::Mode;
+    const auto mode = lotUi_.mode();
+    lotLife_->simulation().setMode(mode == app::LotUi::Mode::Buy       ? SimMode::Buy
+                                   : mode == app::LotUi::Mode::Build   ? SimMode::Build
+                                   : mode == app::LotUi::Mode::Options ? SimMode::Options
+                                   : lotUi_.inventoryHand()            ? SimMode::Rewards
+                                                                       : SimMode::Live);
     lotLife_->update(std::min(100.0, static_cast<double>(now - lastFrame_) / 1e6), lot_);
     // A carried door or window already cuts the wall.
     const bool carrying = buyHand_.carrying();

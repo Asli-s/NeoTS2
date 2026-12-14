@@ -231,6 +231,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     takeLotShape(saved);
     world_.setNeighborRemap(saved.neighborRemap ? std::optional(saved.neighborRemap->neighborIds) : std::nullopt);
     std::copy_n(saved.globals.begin(), std::min(saved.globals.size(), vm_.globals.size()), vm_.globals.begin());
+    setMode(Mode::Loading);
     // A lot saved without a random state starts from the clock, as the game seeds its generator.
     vm_.rng.seed(saved.randomState ? *saved.randomState : seed ? *seed : clockSeed());
     updateTimeOfDay(vm_.globals);
@@ -630,8 +631,67 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
     placementRoofs_.emplace(lot);
 }
 
+// Every object in a room the rebuild changed takes its room again. One whose room is now another, or a
+// door whose lead has data 0x0D bit 0x10 or 0x40, runs Room Changed (OBJf 7).
+void LotSimulation::takeRooms(const content::Lot& lot) {
+    constexpr std::size_t kRoomField = 0x1D;
+    constexpr std::uint16_t kRoomChanged = 7;  // OBJf entry
+    constexpr int kDoorType = 8;
+    constexpr std::size_t kWallFlagsField = 0x0D;
+    constexpr std::int16_t kDoorWallFlags = 0x50;
+    RoomMap rooms = lotRooms(lot);
+    const std::set<std::int32_t> changed = rooms.changedSince(world_.rooms());
+    world_.setRooms(std::move(rooms));
+    if (changed.empty()) {
+        return;
+    }
+    std::vector<std::int16_t> ids;
+    world_.nextAfter(0, [&](const SimObject& o) {
+        ids.push_back(o.id);
+        return false;
+    });
+    for (const std::int16_t id : ids) {
+        SimObject* o = world_.find(id);
+        if (o == nullptr || o->data[kRoomField] == -1 || o->x < 0 || o->y < 0) {
+            continue;
+        }
+        const std::int32_t room = world_.rooms().roomAtPosition(o->level - 1, static_cast<float>(o->x) / 65536.0f,
+                                                                static_cast<float>(o->y) / 65536.0f);
+        if (!changed.contains(room)) {
+            continue;
+        }
+        const std::int16_t before = o->data[kRoomField];
+        world_.updateRoom(*o);
+        const ObjectType* type = code_.objectType(o->definition.guid());
+        if (type == nullptr) {
+            continue;
+        }
+        const SimObject* lead = o->data[kLeadTileField] > 0 ? world_.find(o->data[kLeadTileField]) : nullptr;
+        const SimObject& flagsOf = lead != nullptr ? *lead : *o;
+        const bool flaggedDoor = type->definition.field(objd::field::kType) == kDoorType && (flagsOf.data[kWallFlagsField] & kDoorWallFlags) != 0;
+        if (o->data[kRoomField] == before && !flaggedDoor) {
+            continue;
+        }
+        bool hasPortals = false;
+        const auto portalRooms = portalRoomsChanged(world_, code_, *o, &hasPortals);
+        if (hasPortals && !portalRooms) {
+            continue;
+        }
+        const auto* functions = code_.objectFunctions(*type);
+        if (functions == nullptr || kRoomChanged >= functions->size() || (*functions)[kRoomChanged].action == 0 ||
+            !vm_.hasTree(type->group, (*functions)[kRoomChanged].action)) {
+            continue;
+        }
+        const std::int16_t first = portalRooms ? (*portalRooms)[0] : o->data[kRoomField];
+        const std::int16_t second = portalRooms ? (*portalRooms)[1] : std::int16_t{-1};
+        const std::int16_t args[] = {first, second, 0, 0};
+        note(vm_.runEvent(*o, type->group, (*functions)[kRoomChanged].action, id, args, true), id);
+    }
+}
+
 void LotSimulation::lotChanged(const content::Lot& lot) {
     takeLotShape(lot);
+    takeRooms(lot);
     if (!routeWorld_) {
         // Not built yet: it is built from this lot when first asked for.
         lot_ = std::make_shared<const content::Lot>(lot);
@@ -2075,32 +2135,49 @@ void LotSimulation::note(const RunResult& r, std::int16_t object) {
     }
 }
 
+bool LotSimulation::settleFailedRun(std::int16_t id) {
+    SimObject* object = world_.find(id);
+    if (object == nullptr || !object->failedRun) {
+        return false;
+    }
+    RunResult failed;
+    failed.outcome = Outcome::Error;
+    failed.reason = "a tree run on it from another object failed";
+    failed.detail = *object->failedRun;
+    note(failed, id);
+    object->failedRun.reset();
+    // The dialog names the error of the tree that failed on it.
+    RunResult inner = failed;
+    inner.reason = failed.detail;
+    inner.detail.clear();
+    const bool gap = std::exchange(object->failedRunGap, false);
+    if (!gap && holdForDialog(*object, inner)) {
+        return true;
+    }
+    if (const ObjectType* type = code_.objectType(object->definition.guid())) {
+        resetAfterFailure(*object, *type);
+        return true;
+    }
+    world_.releaseUses(object->thread.frames);
+    object->thread.frames.clear();
+    object->runDepths.clear();
+    return true;
+}
+
+// Object data 0x19, the lockout, counts ticks. Find Best Object skips an object while it is above 0.
+void LotSimulation::countDownLockout(std::int16_t id) {
+    constexpr std::size_t kLockoutField = 0x19;
+    if (SimObject* o = world_.find(id); o != nullptr && o->data[kLockoutField] > 0) {
+        --o->data[kLockoutField];
+    }
+}
+
 // One object's turn in a tick: its thread runs until it waits.
 void LotSimulation::stepObject(std::int16_t id) {
-    SimObject* object = world_.find(id);
-    if (object != nullptr && object->failedRun) {
-        RunResult failed;
-        failed.outcome = Outcome::Error;
-        failed.reason = "a tree run on it from another object failed";
-        failed.detail = *object->failedRun;
-        note(failed, id);
-        object->failedRun.reset();
-        // The dialog names the error of the tree that failed on it.
-        RunResult inner = failed;
-        inner.reason = failed.detail;
-        inner.detail.clear();
-        const bool gap = std::exchange(object->failedRunGap, false);
-        if (!gap && holdForDialog(*object, inner)) {
-            return;
-        }
-        if (const ObjectType* type = code_.objectType(object->definition.guid())) {
-            resetAfterFailure(*object, *type);
-            return;
-        }
-        world_.releaseUses(object->thread.frames);
-        object->thread.frames.clear();
-        object->runDepths.clear();
+    if (settleFailedRun(id)) {
+        return;
     }
+    SimObject* object = world_.find(id);
     if (object == nullptr || !object->thread.isRunning()) {
         return;
     }
@@ -2439,6 +2516,7 @@ void LotSimulation::tick() {
         if (SimObject* o = world_.find(id); o != nullptr && !o->destinations.empty()) {
             cleanUpDestinations(world_, *o, false);
         }
+        countDownLockout(id);
         stepObject(id);
         if (SimObject* o = world_.find(id)) {
             hurryAnimations(*o, world_.clockMs());
@@ -2465,6 +2543,21 @@ void LotSimulation::tick() {
     markShownNames(world_, vm_.globals);
     world_.countTick();
     ++ticks_;
+}
+
+void LotSimulation::setMode(Mode mode) {
+    struct Pair {
+        std::int16_t scripts, screen;
+    };
+    const Pair pair = mode == Mode::Live         ? Pair{0, 2}
+                      : mode == Mode::Buy        ? Pair{2, 3}
+                      : mode == Mode::Build      ? Pair{1, 4}
+                      : mode == Mode::Options    ? Pair{3, 6}
+                      : mode == Mode::Rewards    ? Pair{2, 11}
+                      : mode == Mode::CreateASim ? Pair{0, 1}
+                                                 : Pair{3, 0};
+    vm_.globals.at(global::kMode) = pair.scripts;
+    vm_.globals.at(global::kScreenMode) = pair.screen;
 }
 
 void LotSimulation::setLiveTool(bool on) {

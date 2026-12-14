@@ -311,7 +311,11 @@ void Execution::write(std::uint8_t owner, std::uint16_t data, Frame& f, std::int
     case owner::kStackObjectTemp: stackTemp(data) = value; return;
     case owner::kStackObjectMasterDefinition:
         throw Stop{Outcome::Unsupported, "writing a master definition not implemented", hex(owner, 2)};
-    case owner::kGlobal:        slotAt(globals_, data, "global") = value; return;
+    case owner::kGlobal:
+        if (data != global::kMode && data != global::kScreenMode) {
+            slotAt(globals_, data, "global") = value;
+        }
+        return;
     case owner::kTemp:          slotAt(thread_.temps, data, "temp") = value; return;
     case owner::kParam:         slotAt(f.params, data, "param") = value; return;
     case owner::kStackObjectId: stackObject() = value; return;

@@ -158,7 +158,7 @@ int canMoveObjectToLocation(lua_State* L) {
     SimObject& o = objectOrError(L, argShort(L, 1));
     constexpr std::int16_t kPlacementDirectionZero = 2;
     const auto target = scriptLocation(L, kPlacementDirectionZero);
-    lua_pushboolean(L, target && !placementCode(*call(L).world, o, *target, true));
+    lua_pushboolean(L, target && passesPlacementTest(*call(L).world, o, *target));
     return 1;
 }
 
@@ -173,7 +173,7 @@ int moveObjectToLocation(lua_State* L) {
         return 1;
     }
     World& world = *call(L).world;
-    const bool fits = !placementCode(world, o, *location, true);
+    const bool fits = passesPlacementTest(world, o, *location);
     // The game puts the object at the spot, then turns it, each running its Placement.
     if (fits && call(L).putAndTurn) {
         SnapTarget at = *location;

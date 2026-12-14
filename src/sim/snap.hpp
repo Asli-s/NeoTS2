@@ -113,4 +113,8 @@ void moveParts(World& world, const SimObject& moved);
 [[nodiscard]] std::optional<std::int16_t> placementCode(const World& world, const SimObject& object, const SnapTarget& target,
                                                         bool testSim = false);
 
+// The whole placement test: placementCode, then the ground, wall and room rules on every part
+// (World::objectFits). A Sim is tested by placementCode alone.
+[[nodiscard]] bool passesPlacementTest(const World& world, const SimObject& object, const SnapTarget& target);
+
 } // namespace ts2::sim

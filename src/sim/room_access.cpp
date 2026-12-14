@@ -98,8 +98,12 @@ RoomGraph roomGraph(const World& world, CodeSource& code, const std::vector<Wall
     return roomGraph(world, code, joining, portals);
 }
 
-std::optional<std::array<std::int16_t, 2>> portalRoomsChanged(World& world, CodeSource& code, const SimObject& object) {
+std::optional<std::array<std::int16_t, 2>> portalRoomsChanged(World& world, CodeSource& code, const SimObject& object,
+                                                              bool* hasPortals) {
     constexpr std::uint16_t kPortalFunction = 15;  // OBJf entry
+    if (hasPortals != nullptr) {
+        *hasPortals = false;
+    }
     if (object.x == kOffLot || !object.tile) {
         return std::nullopt;
     }
@@ -127,6 +131,9 @@ std::optional<std::array<std::int16_t, 2>> portalRoomsChanged(World& world, Code
         portals = doorPortals(world, code, *lead);
     } else {
         std::erase_if(portals = stairPortals(world, code), [&](const StairPortal& p) { return p.owner != leadId; });
+    }
+    if (hasPortals != nullptr) {
+        *hasPortals = !portals.empty();
     }
     std::vector<std::int32_t> found;
     for (const StairPortal& p : portals) {

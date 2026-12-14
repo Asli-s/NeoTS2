@@ -1961,6 +1961,11 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
     // Overlays started after this time are new. Event trees start theirs at the event's moment inside a tick.
     double overlaysSince = world.clockMs();
     for (std::size_t tick = 0; tick < ticks; ++tick) {
+        // The app runs a lot's first 10 ticks while it loads.
+        constexpr std::size_t kLoadTicks = 10;
+        if (tick == kLoadTicks) {
+            sim.setMode(ts2::sim::LotSimulation::Mode::Live);
+        }
         if (auto* actor = queueChoice ? world.find(static_cast<std::int16_t>((*queueChoice)[0])) : nullptr) {
             const std::uint32_t running = actor->running ? actor->running->id : 0;
             if (running != lastRunning) {

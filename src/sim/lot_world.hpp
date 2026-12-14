@@ -31,6 +31,9 @@ struct LotWorldReport {
     std::vector<LotWorldProblem> problems;
 };
 
+// The saved room grid, or with none the rooms built from the room wall graph.
+RoomMap lotRooms(const content::Lot& lot);
+
 // Recreates a loaded lot's objects in `world` under their saved ids, with their saved
 // attributes, semi-attributes, temps, object data, motives, person data and script stack
 // (each frame with its own stack object).

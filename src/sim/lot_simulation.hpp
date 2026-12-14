@@ -100,6 +100,10 @@ public:
     // game turns the tool on as Live mode starts and off for Buy, Build and Options, so a save never
     // holds it.
     void setLiveTool(bool on);
+    // The screen the player is on. A lot loads in Mode::Loading, so scripts waiting for Live mode wait
+    // until the first other call.
+    enum class Mode { Loading, Live, Buy, Build, Options, Rewards, CreateASim };
+    void setMode(Mode mode);
     // Runs one pass while the game is paused, as the game does on each frame then: only objects that
     // run while paused (SimObject::runsWhilePaused) count their sleeps down or run, then their timers.
     // Neither clock moves.
@@ -208,6 +212,10 @@ public:
     // Answers the oldest error. Cancel leaves the object as it is, Reset gives it the reset it gets
     // with the cheat off, and Delete removes it.
     void answerObjectError(ErrorAnswer answer);
+    // Answers now a failure that a run outside an object's thread left on it, as its next turn would:
+    // the Object Error dialog with testingCheatsEnabled on, else a reset. The game answers a choice
+    // run at once from the pie menu this way, while paused too. Returns whether there was one.
+    bool settleFailedRun(std::int16_t id);
 
     const LotWorldReport& report() const { return report_; }
     // Objects reset when the lot loaded because their type changed since the save.
@@ -348,6 +356,8 @@ private:
     void forgetRemoved();
     void purgeRemoved();
     void forget(SimObject& sim, std::int16_t removed);
+    void countDownLockout(std::int16_t id);
+    void takeRooms(const content::Lot& lot);
     void stepObject(std::int16_t id);
     void runTimers(std::int16_t id);
     void findHousehold(const content::Neighborhood& hood, const std::filesystem::path& lot);

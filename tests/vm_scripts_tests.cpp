@@ -185,6 +185,28 @@ void scriptsMoveObjectsFacingTheirNumber() {
     CHECK(chair.x == static_cast<std::int32_t>(4.5 * 65536) && chair.y == static_cast<std::int32_t>(3.5 * 65536));
 }
 
+void scriptsMoveObjectsOnlyWhereTheyFit() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Move", R"(
+        local id = GetTemp(0)
+        local can = nWorld.CanMoveObjectToLocation(id, 3.5, 4.5, 0)
+        local moved = nWorld.MoveObjectToLocation(id, 3.5, 4.5, 0)
+        SetTemp(1, (can and 1 or 0) + (moved and 10 or 0))
+    )")});
+    CHECK(runtime->problems.empty());
+    ts2::sim::World world;
+    world.setObjectFits([](const ts2::sim::SimObject&, float x, float y, std::int32_t, std::int16_t) { return !(x == 4.5f && y == 3.5f); });
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    const std::int32_t startX = chair.x, startY = chair.y;
+    std::array<std::int16_t, 8> temps{chair.id};
+    ts2::sim::ScriptCall call;
+    call.world = &world;
+    call.temps = &temps;
+    CHECK(runtime->run("Move", call));
+    CHECK(temps[1] == 0);
+    CHECK(chair.x == startX && chair.y == startY);
+}
+
 // A tree a script runs can run a script of its own. The outer script then goes on with its own
 // temps and objects.
 void scriptsGoOnAfterANestedScript() {
@@ -2604,6 +2626,7 @@ std::vector<Test> vmScriptTests() {
         {"scripts run trees by name", scriptsRunTreesByName},
         {"RunTreeWithGuid runs another type's tree", scriptsRunTreesOfAnotherType},
         {"MoveObjectToLocation faces the object its number", scriptsMoveObjectsFacingTheirNumber},
+        {"MoveObjectToLocation only where the placement test passes", scriptsMoveObjectsOnlyWhereTheyFit},
         {"scripts go on after a nested script", scriptsGoOnAfterANestedScript},
         {"GetLoadBearingRoomAtLocation gives the tile's region", loadBearingRoomIsTheTilesRegion},
         {"definition fields as scripts number them", definitionFieldsAsScriptsNumberThem},

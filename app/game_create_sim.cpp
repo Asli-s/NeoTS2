@@ -55,6 +55,7 @@ void Game::startCreateSim() {
     for (int i = 0; i < kLoadTicks; ++i) {
         lotLife_->simulation().tick();
     }
+    lotLife_->simulation().setMode(ts2::sim::LotSimulation::Mode::CreateASim);
     lotLife_->setPaused(false);
     if (audio_ && options_.shot.empty()) {
         audio_->startMusic("cas");

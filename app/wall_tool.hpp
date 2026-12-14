@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -24,9 +25,16 @@ public:
 
     // One tile's length of wall between two corners.
     using Section = std::array<Corner, 2>;
+    // `sections` index the plan's sections and may point either way along the run.
+    struct Run {
+        Corner from, to;
+        std::vector<std::size_t> sections;
+    };
     struct Plan {
         Corner end;
+        // Their order decides the new rooms' numbers.
         std::vector<Section> sections;
+        std::vector<Run> runs;
         bool diagonal = false;
         // Rooms also level the ground inside them.
         enum class Shape { Line, Rectangle, Diamond, Octagon };

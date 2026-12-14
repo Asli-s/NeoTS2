@@ -45,8 +45,10 @@ RoomGraph roomGraph(const World& world, CodeSource& code, const std::vector<Wall
 // object standing on the lot whose object (any part of it) has a Portal function (OBJf 15) and has
 // portals counts. The ends are looked up at their points, outdoors (room 0) included: the first room
 // found, then the first one unlike it, or the first again. Fewer than two ends with a room gives
-// none. The pair is kept on the object's lead.
-std::optional<std::array<std::int16_t, 2>> portalRoomsChanged(World& world, CodeSource& code, const SimObject& object);
+// none. The pair is kept on the object's lead. `hasPortals`, when given, is set to whether the
+// object counts at all.
+std::optional<std::array<std::int16_t, 2>> portalRoomsChanged(World& world, CodeSource& code, const SimObject& object,
+                                                              bool* hasPortals = nullptr);
 
 // The rooms a Sim in room `start` can reach, `start` among them, as the game finds them: from room
 // to room over the graph's ways, breadth first. A wall is always open. A portal is open when bits

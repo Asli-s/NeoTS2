@@ -342,6 +342,26 @@ const RoomInfo* RoomMap::room(std::int32_t id) const {
     return it != rooms_.end() ? &it->second : nullptr;
 }
 
+std::set<std::int32_t> RoomMap::changedSince(const RoomMap& before) const {
+    std::set<std::int32_t> changed;
+    if (quarterRoom_.size() != before.quarterRoom_.size() || firstLevel_ != before.firstLevel_) {
+        for (const auto& [id, info] : rooms_) {
+            changed.insert(id);
+        }
+        return changed;
+    }
+    for (std::size_t i = 0; i < quarterRoom_.size(); ++i) {
+        if (quarterRoom_[i] != before.quarterRoom_[i]) {
+            changed.insert(quarterRoom_[i]);
+            if (rooms_.contains(before.quarterRoom_[i])) {
+                changed.insert(before.quarterRoom_[i]);
+            }
+        }
+    }
+    changed.erase(kNoRoom);
+    return changed;
+}
+
 } // namespace ts2::sim
 
 namespace ts2::sim {

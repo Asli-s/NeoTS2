@@ -325,11 +325,9 @@ void Game::showPlannedWalls(const WallTool::Plan& plan) {
         });
         const ts2::content::TerrainCorner start{wallStart_->y, wallStart_->x, wallStart_->storey - 1};
         const float h = edit.height(start);
-        // The plan goes in run by run: each straight run of sections, as each side of a room, then for
-        // a fence, half wall or arch the run's posts.
+        // A fence, half wall or arch run gets its posts once its last section is in.
         const bool fenceKind = assets_.get()->fence(style) != nullptr || scripts.fenceArches.contains(style);
         const auto rules = wallRules(*assets_.get(), scripts, style);
-        std::size_t runStart = 0;
         for (std::size_t i = 0; i < wanted.size() && wallPlanOk_; ++i) {
             const auto& s = wanted[i];
             // A section whose first refusal is a wall already on its edge is left out and the plan goes
@@ -347,29 +345,31 @@ void Game::showPlannedWalls(const WallTool::Plan& plan) {
             if (passes && !wallManager_->has(s) && wallManager_->add(style, pattern, pattern, s)) {
                 wallPlanned_.push_back({s, style, pattern, pattern});
             }
-            const bool runEnds = i + 1 == wanted.size() || wanted[i + 1].ax != s.bx || wanted[i + 1].ay != s.by ||
-                                 wanted[i + 1].bx - wanted[i + 1].ax != s.bx - s.ax || wanted[i + 1].by - wanted[i + 1].ay != s.by - s.ay;
-            if (!runEnds) {
+            if (!fenceKind) {
                 continue;
             }
-            if (fenceKind) {
+            for (const auto& run : plan.runs) {
+                if (run.sections.empty() || *std::max_element(run.sections.begin(), run.sections.end()) != i) {
+                    continue;
+                }
                 // Only the ends of this run's sections that went in get posts.
                 const auto built = [&](float x, float y) {
                     return std::any_of(wallPlanned_.begin(), wallPlanned_.end(), [&](const auto& w) {
                         const auto& g = w.segment;
-                        const bool inRun = std::any_of(wanted.begin() + static_cast<std::ptrdiff_t>(runStart), wanted.begin() + static_cast<std::ptrdiff_t>(i) + 1,
-                                                       [&](const auto& r) { return r.ax == g.ax && r.ay == g.ay && r.bx == g.bx && r.by == g.by; });
+                        const bool inRun = std::any_of(run.sections.begin(), run.sections.end(), [&](std::size_t k) {
+                            const auto& r = wanted[k];
+                            return r.ax == g.ax && r.ay == g.ay && r.bx == g.bx && r.by == g.by;
+                        });
                         return inRun && ((g.ax == x && g.ay == y) || (g.bx == x && g.by == y));
                     });
                 };
-                const auto& first = wanted[runStart];
-                auto changes = wallManager_->addRunPosts(style, first.ax, first.ay, s.bx, s.by, s.level, static_cast<int>(i + 1 - runStart), built);
+                const auto ends = segmentOf(WallTool::Section{run.from, run.to});
+                auto changes = wallManager_->addRunPosts(style, ends.ax, ends.ay, ends.bx, ends.by, ends.level, static_cast<int>(run.sections.size()), built);
                 wallPlanPosts_.insert(wallPlanPosts_.end(), changes.added.begin(), changes.added.end());
                 for (const auto& was : changes.replaced) {
                     wallPlanPostsChanged_.push_back({was, *wallManager_->postAt(was.x, was.y, was.level)});
                 }
             }
-            runStart = i + 1;
         }
         if (!wallPlanOk_) {
             takeOutPlannedWalls();

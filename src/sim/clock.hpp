@@ -21,6 +21,11 @@ constexpr std::size_t kBudgetLow = 0x0D;   // funds % 10000
 constexpr std::size_t kBudgetHigh = 0x0E;  // funds / 10000
 constexpr std::size_t kSpeed = 0x10;
 constexpr std::size_t kPaused = 0x11;
+// The mode as scripts test it (0 Live or Create a Sim, 1 Build, 2 Buy or the Rewards panel, 3 loading
+// or Options) and the game's own number for the screen it shows. The game sets both together (see
+// LotSimulation::setMode), and scripts can't write either.
+constexpr std::size_t kMode = 0x13;
+constexpr std::size_t kScreenMode = 0x37;
 constexpr std::size_t kGameEdition = 0x14;  // the installed packs, one bit each (see setGameEdition)
 constexpr std::size_t kGameEditionHigh = 0x3A;  // the installed packs past the first 16
 constexpr std::size_t kLotHasHouse = 0x16;
