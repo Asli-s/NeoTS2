@@ -82,10 +82,14 @@ std::shared_ptr<LotLightBase> lotLightChanged(ts2::scene::Assets& assets, const 
 // saved, all off without it. `roomPercent` gives each room's light percent, the lot's saved ones
 // without it. Lamps in a room below 100 stay off. The skybox isn't read again when it is `shownSky`
 // (a lotLightSky name), the one the scene shows.
+// The names of the materials each object's model wears in the scene, by object id. The scene must
+// outlive the function.
+std::function<std::vector<std::string>(std::uint32_t object)> wornMaterials(const ts2::scene::Scene& scene);
 std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared_ptr<LotLightBase> base, const std::string& state,
                                          const std::function<float(std::uint32_t object, std::uint32_t guid)>& strength = {},
                                          const std::function<std::int16_t(std::int16_t room)>& roomPercent = {},
                                          const std::string& shownSky = {},
+                                         const std::function<std::vector<std::string>(std::uint32_t object)>& lampMaterials = {},
                                          const std::vector<ts2::scene::lotlightobjects::LiveObject>* live = nullptr);
 // Then the light worked out, on any thread (one at a time for a lot).
 void workOutLotLight(LotLight& light);

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -48,6 +49,8 @@ struct Queries {
     std::function<bool(std::int16_t room)> roomLit;
     // Spot lamps light the floor only inside their beams.
     bool beams = false;
+    // The names of the materials an object's model wears now, by its id.
+    std::function<std::vector<std::string>(std::uint32_t object)> materials;
     // One the saved lot doesn't have, or has elsewhere, shines from where it stands now.
     const std::vector<LiveObject>* live = nullptr;
 };

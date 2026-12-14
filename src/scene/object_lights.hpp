@@ -42,16 +42,19 @@ struct PointLight {
     bool plane = false;
     std::array<float, 3> planePoint{0, 0, 0};
     std::array<float, 2> planeNormal{0, 0};
+    // A thing none of whose box the lamp sees past these walls doesn't take its light.
+    std::shared_ptr<const LightBlockers> blockers;
 };
 
 // The point lights of the lamps and of the windows and doors (`portals`), their reach ending where
 // their light falls to `rangeCutoff`. Lights too weak to reach anything are left out.
-std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float rangeCutoff);
+std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float rangeCutoff,
+                                    const std::shared_ptr<const LightBlockers>& blockers = {});
 
 // Whether a spot lamp lights the floor by its beam as it lights things, only inside its cone (not in
 // the original game, which lights the floor around every lamp evenly, so a garden light's beam on a
 // bush leaves the bush dark in a round pool of light). Off by default. Point lamps and doors' and
-// windows' light keep the game's spread on the floor.
+// windows' light keep the game's spread on the floor. With it on, walls also stand in a lamp's way.
 void setLightsByType(bool on);
 bool lightsByType();
 
@@ -62,7 +65,7 @@ bool lightsByType();
 // `outdoor` and the lights reaching outdoors, else keeps plain daylight. `groundLevel` is the ground storey's grid level.
 void light(Scene& scene, const std::map<std::int16_t, lotlighting::Room>& rooms, const ObjectLighting& outdoor,
            const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float rangeCutoff, const RoomAt& roomAt,
-           int groundLevel);
+           int groundLevel, const std::shared_ptr<const LightBlockers>& blockers = {});
 
 // The lights of a door's or window's parts standing at `inLot` (in lot coordinates, `storey` from the
 // ground storey) as light() gives them: none for a part that keeps the daylight, and empty when every
@@ -87,7 +90,8 @@ int lightStorey(const std::function<float(int, float, float)>& floorHeight, cons
 // its "sim:" lights and the same windows and lamps. A Sim outdoors also picks from the daylight's
 // Sim-only lights. `roomAt` is kept, so it must hold what it uses.
 ThingLights thingLights(std::map<std::int16_t, lotlighting::Room> rooms, ObjectLighting outdoor, const std::vector<lotlighting::PortalLight>& portals,
-                        const std::vector<LampLight>& lamps, float rangeCutoff, RoomAt roomAt);
+                        const std::vector<LampLight>& lamps, float rangeCutoff, RoomAt roomAt,
+                        const std::shared_ptr<const LightBlockers>& blockers = {});
 
 // Drops the light sets no instance uses and renumbers the instances' sets. A number past the sets
 // becomes -1, which draws the same daylight. Sets are only added as things are lit again, so without

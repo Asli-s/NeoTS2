@@ -368,13 +368,28 @@ Result compute(const Inputs& in, const Settings& s) {
     r.walls.runs = r.layout.runs;
     r.complete = r.layout.complete;
 
+    std::vector<LightSource> lamps = in.lamps;
+    if (objectlights::lightsByType()) {
+        auto blockers = std::make_shared<LightBlockers>();
+        for (const auto& run : r.layout.runs) {
+            auto& inWay = blockers->walls[{run.room, run.level}];
+            for (const auto& segment : run.segments) {
+                inWay.push_back({segment.x0, segment.y0, segment.x1, segment.y1});
+            }
+        }
+        r.blockers = blockers;
+        for (auto& lamp : lamps) {
+            lamp.blockers = blockers;
+        }
+    }
+
     // The lamps alone. The windows and doors take their light from those walls.
     const FloorStops stops(lot);
-    r.complete = lightPass(r, s, in.lamps, stops) && r.complete;
+    r.complete = lightPass(r, s, lamps, stops) && r.complete;
     const std::array<float, 3> outsideWall = s.outsideColor;
     std::map<std::int16_t, std::vector<std::size_t>> byRoom;
     for (std::size_t i = 0; i < in.portals.size(); ++i) byRoom[in.portals[i].room].push_back(i);
-    std::vector<LightSource> sources = in.lamps;
+    std::vector<LightSource> sources = lamps;
     for (const auto& [room, list] : byRoom) {
         std::vector<windowlight::Portal> portals;
         for (const auto i : list) portals.push_back(in.portals[i].portal);
@@ -457,7 +472,16 @@ Result compute(const Inputs& in, const Settings& s) {
         Room out;
         out.samples = samples.averages();
         out.unlitShare = roomlight::unlitShare(out.samples, s.unlit.color, s.unlit.threshold, litBySource.count(room) != 0);
-        const auto& unlit = s.unlit.lampLit && lampLit.count(room) != 0 ? *s.unlit.lampLit : s.unlit.color;
+        // A room with lamps on takes the lamp-lit colour by how far their light fills the room,
+        // so one small light doesn't brighten everything in a large dark room.
+        auto unlit = s.unlit.color;
+        if (s.unlit.lampLit && lampLit.count(room) != 0) {
+            constexpr float kFullAt = 0.35f;  // the lit share at which the room counts as fully lit
+            const float lit = std::clamp((1 - out.unlitShare) / kFullAt, 0.0f, 1.0f);
+            for (std::size_t c = 0; c < 3; ++c) {
+                unlit[c] += ((*s.unlit.lampLit)[c] - unlit[c]) * lit;
+            }
+        }
         roomlight::addUnlitLight(out.samples, unlit, s.unlit.threshold, litBySource.count(room) != 0);
         for (std::size_t g = 0; g < 3; ++g) out.groups[g] = roomlight::lightsFor(out.samples, s.groups[g]);
         out.average = roomlight::average(out.samples);

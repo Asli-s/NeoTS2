@@ -1413,6 +1413,9 @@ void lotSunShadowIsCastAsTheGame() {
         lotshadow::addCasters(same, 4, {{caster, {}}, {broken, {1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 1}}, {caster, {1, 0, 0, 900, 0, 1, 0, 0, 0, 0, 1, 0}}, {nullptr, {}}});
         CHECK(same.heights == before);
         CHECK(lotshadow::inner(merged, 2, 4).width == 0);
+        // A caster's bare ground stays out, so ground a unit higher casts no line along its edge.
+        CHECK(merged.heights[static_cast<std::size_t>((32 + 12) * 96 + 32 + 32 + 20)] == 0.0f &&
+              merged.groundAt(32 + 32 + 20, 32 + 12) == 0.0f);
     }
     // Under the shadow the sun fades over a unit. Above it, all of it.
     CHECK(lotshadow::sunVisible(-1, 1) == 1 && lotshadow::sunVisible(0.25f, 1) == 0.75f && lotshadow::sunVisible(2, 1) == 0);
@@ -1970,6 +1973,56 @@ void simShadowsFollowTheGame() {
     CHECK(std::abs(inPicture(10, 20, 9.005f, 2)) < 1e-5f && std::abs(inPicture(10, 20, 0.005f, 2) - 1) < 1e-5f);
 }
 
+void wallsStandInALampsWay() {
+    using namespace ts2::scene;
+    // Room 3 on the ground storey: a partition along y = 5 from x = 2 to 6, and a wall along x = 0.
+    auto blockers = std::make_shared<LightBlockers>();
+    const std::pair<std::int16_t, int> room3{std::int16_t{3}, 0};
+    blockers->walls[room3] = {{2, 5, 6, 5}, {0, 0, 0, 10}};
+    // A lamp below the partition sees its own side, nothing behind the middle of it and part past its end.
+    CHECK(blockers->seen(0, 3, 4, 3, 4, 4) == 1);
+    CHECK(blockers->seen(0, 3, 4, 3, 4, 7) == 0);
+    const float edge = blockers->seen(0, 3, 5.8f, 4.5f, 6.6f, 5.5f);
+    CHECK(edge > 0 && edge < 1);
+    // Other rooms, other levels and outdoors are not in the way.
+    CHECK(blockers->seen(0, 4, 4, 3, 4, 7) == 1 && blockers->seen(1, 3, 4, 3, 4, 7) == 1);
+    CHECK(!blockers->seesInRoom(3, 4, 3, 4, 7) && blockers->seesInRoom(3, 4, 3, 4, 4) && blockers->seesInRoom(0, 4, 3, 4, 7));
+    // A wall lamp on the wall along x = 0 lights the room on its side.
+    CHECK(blockers->seen(0, 3, 0.3f, 2, 3, 2) == 1);
+    CHECK(blockers->seen(0, 3, 4, 3, std::nanf(""), 7) == 1);
+
+    // The far face of the partition takes no light from the lamp, with the blockers only.
+    walllight::Walls walls;
+    walllight::Run run;
+    run.room = 3;
+    for (int i = 0; i < 4; ++i) {
+        walllight::Segment s;
+        s.x0 = 6.0f - static_cast<float>(i);
+        s.x1 = s.x0 - 1;
+        s.y0 = s.y1 = 5;
+        run.segments.push_back(s);
+    }
+    walls.runs.push_back(run);
+    LightSource lamp;
+    lamp.room = 3;
+    lamp.x0 = 6.2f;
+    lamp.x1 = 7.2f;
+    lamp.y0 = 2.5f;
+    lamp.y1 = 3.5f;
+    lamp.color = {1, 1, 1};
+    lamp.wallIntensity = 1;
+    lamp.falloff = 0.5f;
+    std::set<int> changed;
+    CHECK(walllight::lightFromSources(walls, {lamp}, {}, changed) && changed.empty());
+    lamp.y0 = 5.5f;
+    lamp.y1 = 6.5f;
+    lamp.blockers = blockers;
+    blockers->walls[room3].push_back({6, 5, 6, 8});
+    CHECK(walllight::lightFromSources(walls, {lamp}, {}, changed) && changed.empty());
+    lamp.blockers.reset();
+    CHECK(walllight::lightFromSources(walls, {lamp}, {}, changed) && changed.size() == 1);
+}
+
 std::vector<Test> lightingTests() {
     return {
         {"Per-pixel lights follow the shader scripts", perPixelLightsFollowTheShaderScripts},
@@ -2005,5 +2058,6 @@ std::vector<Test> lightingTests() {
         {"ground normals use the lot's own triangles", groundNormalsUseTheLotsOwnTriangles},
         {"drawn ground normals follow the drawn slope", drawnGroundNormalsFollowTheDrawnSlope},
         {"fences cast from their models' top", fencesCastFromTheirModelsTop},
+        {"walls stand in a lamp's way when lights follow their type", wallsStandInALampsWay},
     };
 }

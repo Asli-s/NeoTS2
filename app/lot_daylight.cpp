@@ -10,6 +10,7 @@
 #include <chrono>
 #include <exception>
 #include <format>
+#include <map>
 #include <tuple>
 
 namespace app {
@@ -199,7 +200,7 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
             const float strength = strengthOf(id, guid);
             lamps_.push_back({id, guid, strength});
             return strength;
-        }, [&world](std::int16_t room) { return world.roomLightPercent(room); }, skyShown_, &live_);
+        }, [&world](std::int16_t room) { return world.roomLightPercent(room); }, skyShown_, wornMaterials(scene), &live_);
     } catch (const std::exception& ex) {
         ts2::diag::error(std::format("lot light: reading the lot's lights for {} failed: {}", wanted, ex.what()));
     }

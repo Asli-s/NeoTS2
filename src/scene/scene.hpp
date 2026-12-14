@@ -352,8 +352,9 @@ enum class Part : std::uint8_t { Other, Object, Floor, Roof, Wall, WallHub, Skir
 // Where a lot object is tested against the buildings' sun shadow: the centre of its box, each of its
 // model's nodes where it sits (doors and windows, which stand in walls), just above the middle of its
 // box's top (fences), or not at all: always in the sun (Never) or never in it (NoSun, the floors'
-// edges).
-enum class SunTest : std::uint8_t { BoxCentre, NodePosition, AboveBox, Never, NoSun };
+// edges). AboveTop tests where AboveBox does but is otherwise a plain object. Standing tests a
+// metre above where the instance stands.
+enum class SunTest : std::uint8_t { BoxCentre, NodePosition, AboveBox, Never, NoSun, AboveTop, Standing };
 
 // Which of a room's lights a lot object takes, as the game groups them: things ("object:"), Sims
 // ("sim:"), doors and windows ("wall:").
@@ -620,6 +621,8 @@ struct HeadPlace {
 // with it and the instances it holds at its joints.
 struct Actor {
     std::uint32_t object = 0;  // the lot object it shows (its id), 0 for none
+    // A lot object's own instance, which a Sim's hand places when the Sim holds it. -1 for none.
+    std::size_t instance = static_cast<std::size_t>(-1);
     std::uint32_t age = 0, gender = 0;  // as its look has them (see SimLook)
     std::shared_ptr<const Rig> rig;
     std::shared_ptr<const RigAnimation> animation;

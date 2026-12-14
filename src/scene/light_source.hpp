@@ -4,8 +4,87 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <map>
+#include <memory>
+#include <utility>
+#include <vector>
 
 namespace ts2::scene {
+
+// The walls of each room that stand in a lamp's way (not in the original game, which lets a lamp
+// light every wall face of its room it stands in front of, also one round the end of a partition).
+struct LightBlockers {
+    struct Wall {
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // in tiles
+    };
+    using Walls = std::vector<Wall>;
+    std::map<std::pair<std::int16_t, int>, Walls> walls;  // by the room their face looks into and their level
+
+    // How much of a lamp at (lx, ly) a point (px, py) of `room` on `level` sees, 0 to 1. The lamp
+    // counts as a small disc, so a shadow's edge is soft. Parts of the disc behind a wall lamp's own
+    // wall don't count, so it lights its side only.
+    float seen(int level, std::int16_t room, float lx, float ly, float px, float py) const {
+        constexpr float kDisc = 0.4f;  // the lamp's radius, in tiles
+        const auto found = walls.find({room, level});
+        if (found == walls.end() || !std::isfinite(lx) || !std::isfinite(ly) || !std::isfinite(px) || !std::isfinite(py)) {
+            return 1;
+        }
+        constexpr float kOffsets[5][2] = {{0, 0}, {kDisc, 0}, {-kDisc, 0}, {0, kDisc}, {0, -kDisc}};
+        int parts = 0, clear = 0;
+        for (const auto& offset : kOffsets) {
+            const bool middle = offset[0] == 0 && offset[1] == 0;
+            const float ax = lx + offset[0], ay = ly + offset[1];
+            if (!middle && crossed(found->second, lx, ly, ax, ay, kAtLamp, 0)) {
+                continue;
+            }
+            ++parts;
+            clear += crossed(found->second, ax, ay, px, py, middle ? kAtLamp : 0.0f, kAtPoint) ? 0 : 1;
+        }
+        return parts > 0 ? static_cast<float>(clear) / static_cast<float>(parts) : 1.0f;
+    }
+
+    // Whether the middle of a lamp in `room` sees a point, past the room's walls on every level.
+    // Outdoors nothing is in the way, as the walls of every level face outdoors.
+    bool seesInRoom(std::int16_t room, float lx, float ly, float px, float py) const {
+        if (room == 0 || !std::isfinite(lx) || !std::isfinite(ly) || !std::isfinite(px) || !std::isfinite(py)) {
+            return true;
+        }
+        for (auto it = walls.lower_bound({room, std::numeric_limits<int>::min()}); it != walls.end() && it->first.first == room; ++it) {
+            if (crossed(it->second, lx, ly, px, py, kAtLamp, kAtPoint)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+private:
+    static constexpr float kAtLamp = 0.1f;   // tiles, a wall this near the lamp's middle is one it stands in
+    static constexpr float kAtPoint = 0.01f;
+
+    // Whether a wall crosses the way from a to b, leaving out `nearA` and `nearB` tiles at the way's ends.
+    static bool crossed(const Walls& in, float ax, float ay, float bx, float by, float nearA, float nearB) {
+        const float dx = bx - ax, dy = by - ay;
+        const float length = std::sqrt(dx * dx + dy * dy);
+        if (!(length > nearA + nearB)) {
+            return false;
+        }
+        const float from = nearA / length, to = 1 - nearB / length;
+        for (const Wall& w : in) {
+            const float ex = w.x1 - w.x0, ey = w.y1 - w.y0;
+            const float cross = dx * ey - dy * ex;
+            if (std::fabs(cross) < 1e-9f) {
+                continue;
+            }
+            const float t = ((w.x0 - ax) * ey - (w.y0 - ay) * ex) / cross;
+            const float u = ((w.x0 - ax) * dy - (w.y0 - ay) * dx) / cross;
+            if (t > from && t < to && u >= 0 && u <= 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
 
 // A light that lights a lot's floors and walls indoors: a lamp, or the sun beam or sky spill
 // coming in through a window.
@@ -39,6 +118,7 @@ struct LightSource {
     };
     bool spot = false;
     Beam beam;
+    std::shared_ptr<const LightBlockers> blockers;  // null with lights by type off
 };
 
 // The share of a spot lamp's colour a surface gets from its beam. `toLamp` goes from the surface to

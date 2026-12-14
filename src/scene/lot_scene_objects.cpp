@@ -7,6 +7,7 @@
 #include "formats/dbpf.hpp"
 #include "formats/objd.hpp"
 #include "formats/resource_types.hpp"
+#include "scene/object_lights.hpp"
 #include "scene/sim_builder.hpp"
 #include "scene/sims.hpp"
 #include "scene/terrain_water.hpp"
@@ -318,7 +319,9 @@ void LotSceneBuilder::drawRug(Instance& instance, const Shown& shown) {
     layRug(b_.scene(), instance, texinfo, texture, instance.mesh, instance.transform, false);
 }
 
-// Doors and windows are tested where their parts stand in their wall. Stairs never are.
+// Doors and windows are tested where their parts stand in their wall. The game never tests stairs,
+// so they stay sunlit in a building's shadow. With lights by type they are tested just above their
+// top, as a step's middle lies under the floor it leads to.
 SunTest LotSceneBuilder::sunTestOf(const content::LotObject& object) {
     constexpr std::uint16_t kDoor = 8, kWindow = 9, kStairs = 10, kModularStairs = 11, kModularStairsPortal = 12;
     const auto* d = object.type ? assets_.objectDefinition(object.type->guid) : nullptr;
@@ -326,7 +329,11 @@ SunTest LotSceneBuilder::sunTestOf(const content::LotObject& object) {
     if (kind == kDoor || kind == kWindow) {
         return SunTest::NodePosition;
     }
-    return kind == kStairs || kind == kModularStairs || kind == kModularStairsPortal ? SunTest::Never : SunTest::BoxCentre;
+    const bool stairs = kind == kStairs || kind == kModularStairs || kind == kModularStairsPortal;
+    if (stairs) {
+        return objectlights::lightsByType() ? SunTest::AboveTop : SunTest::Never;
+    }
+    return SunTest::BoxCentre;
 }
 
 // The Sims saved on the lot, each in what it wears: its parts from its character file, found by

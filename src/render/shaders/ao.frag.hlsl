@@ -75,7 +75,8 @@ float main(float4 position : SV_Position) : SV_Target {
     const float3 here = worldAt(pixel);
     // The drawn normal, so a low-poly surface shades smoothly. The one from depth is flat on each face.
     const float4 drawn = normalTexture.Load(int3(pixel, 0));
-    float3 n = normalAt(pixel, here);
+    const float3 face = normalAt(pixel, here);
+    float3 n = face;
     if (drawn.a > 0.5) {
         const float3 smooth = normalize(drawn.xyz * 2 - 1);
         n = dot(smooth, eye.xyz - here) < 0 ? -smooth : smooth;
@@ -89,7 +90,13 @@ float main(float4 position : SV_Position) : SV_Target {
         const float t = (i + 0.5) / kSamples;
         const float angle = 2.3999632 * i + turn;
         const float flat = sqrt(t);
-        const float3 direction = side * (flat * cos(angle)) + other * (flat * sin(angle)) + n * sqrt(1 - t);
+        float3 direction = side * (flat * cos(angle)) + other * (flat * sin(angle)) + n * sqrt(1 - t);
+        // Where the drawn normal leans away from the face, a sample can dip under it and the
+        // surface would shade itself. It is mirrored back above the face.
+        const float under = dot(direction, face);
+        if (under < 0) {
+            direction -= 2 * under * face;
+        }
         // More samples close by, where corners and contacts are.
         const float3 point_ = here + n * (radius * 0.02) + direction * (radius * lerp(0.1, 1, t * t));
         const float4 clip = mul(worldToClip, float4(point_, 1));

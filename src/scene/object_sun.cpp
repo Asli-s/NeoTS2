@@ -68,9 +68,13 @@ std::vector<std::array<float, 3>> testPoints(const Scene& scene, const Instance&
         }
         return out;
     }
-    if (const auto box = placedBox(mesh, instance.transform)) {
+    if (instance.sunTest == SunTest::Standing) {
+        // A Sim's box is its pose at rest, so its chest is tested instead.
+        constexpr float kChest = 1.0f;
+        point[2] += kChest;
+    } else if (const auto box = placedBox(mesh, instance.transform)) {
         point = {(box->low[0] + box->high[0]) * 0.5f, (box->low[1] + box->high[1]) * 0.5f,
-                 instance.sunTest == SunTest::AboveBox ? box->high[2] + kAboveBox : (box->low[2] + box->high[2]) * 0.5f};
+                 instance.sunTest == SunTest::AboveBox || instance.sunTest == SunTest::AboveTop ? box->high[2] + kAboveBox : (box->low[2] + box->high[2]) * 0.5f};
     }
     return std::vector<std::array<float, 3>>(mesh.primitives.size(), point);
 }

@@ -543,9 +543,27 @@ bool neighborhoodSun() { return gNeighborhoodSun; }
 
 void setLampsOnWithoutPlay(bool on) { gLampsOn = on; }
 
+std::function<std::vector<std::string>(std::uint32_t object)> wornMaterials(const ts2::scene::Scene& scene) {
+    return [&scene](std::uint32_t object) {
+        std::vector<std::string> names;
+        for (const auto& instance : scene.instances) {
+            if (instance.object != object || instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
+                continue;
+            }
+            for (const auto& primitive : scene.meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
+                if (primitive.material >= 0 && static_cast<std::size_t>(primitive.material) < scene.materials.size()) {
+                    names.push_back(scene.materials[static_cast<std::size_t>(primitive.material)].name);
+                }
+            }
+        }
+        return names;
+    };
+}
+
 std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared_ptr<LotLightBase> base, const std::string& stateName,
                                          const std::function<float(std::uint32_t object, std::uint32_t guid)>& strength,
                                          const std::function<std::int16_t(std::int16_t room)>& roomPercent, const std::string& shownSky,
+                                         const std::function<std::vector<std::string>(std::uint32_t object)>& lampMaterials,
                                          const std::vector<ts2::scene::lotlightobjects::LiveObject>* live) {
     using namespace ts2::scene;
     if (!base) {
@@ -565,6 +583,7 @@ std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared
     lotlightobjects::Queries queries;
     queries.roomAt = base->roomAt;
     queries.beams = objectlights::lightsByType() && stateName != kCreateSimLighting;
+    queries.materials = lampMaterials;
     queries.live = live;
     queries.strength = strength ? strength : [](std::uint32_t, std::uint32_t) { return gLampsOn ? 1.0f : 0.0f; };
     queries.roomLit = [description = &base->description, roomPercent](std::int16_t room) {
@@ -623,7 +642,7 @@ std::shared_ptr<LotLightBase> lightLot(ts2::scene::Assets& assets, ts2::scene::S
         base->standing = *standing;
         base->pagodas = assets.pagodaTuning();
     }
-    const auto light = gatherLotLight(assets, base, state);
+    const auto light = gatherLotLight(assets, base, state, {}, {}, {}, wornMaterials(scene));
     if (!light) {
         return nullptr;
     }
@@ -638,9 +657,9 @@ std::shared_ptr<LotLightBase> lightLot(ts2::scene::Assets& assets, ts2::scene::S
         scene.skybox = light->sky;
     }
     objectsun::shade(scene, *light->shadow, light->zone);
-    objectlights::light(scene, light->light.rooms, light->outdoor, light->light.portals, light->found.lampLights, light->rangeCutoff, base->roomAt, ts2::content::groundGridLevel(saved));
+    objectlights::light(scene, light->light.rooms, light->outdoor, light->light.portals, light->found.lampLights, light->rangeCutoff, base->roomAt, ts2::content::groundGridLevel(saved), light->light.blockers);
     scene.thingSun = objectsun::thingSun(light->shadow, light->zone);
-    scene.thingLights = objectlights::thingLights(light->light.rooms, light->outdoor, light->light.portals, light->found.lampLights, light->rangeCutoff, base->roomAt);
+    scene.thingLights = objectlights::thingLights(light->light.rooms, light->outdoor, light->light.portals, light->found.lampLights, light->rangeCutoff, base->roomAt, light->light.blockers);
     scene.roomAt = base->roomAt;
     scene.shadowLook = shadowLook(*light, Transform{});
     resolveObjectShadows(scene, ts2::content::groundGridLevel(saved));
@@ -709,7 +728,7 @@ PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2:
     if (scene.objectShadows) {
         scene.objectShadows = std::make_shared<const objectshadow::Layout>(objectshadow::layout(scene, light.settings.day.sunDirection, place));
     }
-    scene.thingLights = [lights = objectlights::thingLights(light.light.rooms, light.outdoor, light.light.portals, light.found.lampLights, light.rangeCutoff, light.base->roomAt),
+    scene.thingLights = [lights = objectlights::thingLights(light.light.rooms, light.outdoor, light.light.portals, light.found.lampLights, light.rangeCutoff, light.base->roomAt, light.light.blockers),
                          place](const Mesh& mesh, const Transform& inLot, int storey, LightGroup group) {
         auto sets = lights(mesh, inLot, storey, group);
         for (auto& set : sets) {
@@ -738,7 +757,7 @@ PutLight putLotLight(ts2::scene::Scene& scene, const LotLight& light, const ts2:
         }
     }
     const auto toLot = place.rigidInverse();
-    const auto points = objectlights::pointLights(light.light.portals, light.found.lampLights, light.rangeCutoff);
+    const auto points = objectlights::pointLights(light.light.portals, light.found.lampLights, light.rangeCutoff, light.light.blockers);
     for (std::size_t i = 0; i < scene.instances.size(); ++i) {
         auto& instance = scene.instances[i];
         // A neighbor's real house keeps the light it was built with (see neighborHouse).

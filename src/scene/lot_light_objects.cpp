@@ -19,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 
 namespace ts2::scene::lotlightobjects {
@@ -30,6 +31,133 @@ namespace sg = scenegraph;
 std::string lowered(std::string s) {
     for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
+}
+
+// Not in the original game: a colour for a lamp whose light the light files leave white. `wears` is
+// part of the name of the material the lamp must wear, empty for every look of the lamp.
+struct LampColor {
+    std::string_view light;
+    std::string_view wears;
+    std::array<float, 3> color;      // on Sims and things
+    std::array<float, 3> diffusion;  // on floors and walls
+};
+
+// Red, green and blue are the light files' own. The rest are made to match the lamps' looks.
+constexpr std::array<float, 3> kRed{1, 0.25f, 0.25f}, kRedFloor{1, 0.2f, 0.2f};
+constexpr std::array<float, 3> kGreen{0.25f, 1, 0.25f}, kGreenFloor{0.2f, 1, 0.2f};
+constexpr std::array<float, 3> kBlue{0.25f, 0.25f, 1}, kBlueFloor{0.2f, 0.2f, 1};
+constexpr std::array<float, 3> kSkyBlue{0.68f, 0.8f, 1}, kSkyBlueFloor{0.62f, 0.77f, 1};
+constexpr std::array<float, 3> kCandle{1, 0.81f, 0.47f}, kCandleFloor{1, 0.78f, 0.43f};
+constexpr std::array<float, 3> kPinkPurple{0.8f, 0.3f, 1}, kPinkPurpleFloor{0.75f, 0.25f, 1};
+constexpr std::array<float, 3> kOrangeRed{1, 0.4f, 0.2f}, kOrangeRedFloor{1, 0.35f, 0.15f};
+constexpr std::array<float, 3> kBluePink{0.85f, 0.6f, 1}, kBluePinkFloor{0.8f, 0.55f, 1};
+constexpr std::array<float, 3> kOrange{1, 0.6f, 0.25f}, kOrangeFloor{1, 0.55f, 0.2f};
+constexpr std::array<float, 3> kCyan{0.3f, 0.9f, 1}, kCyanFloor{0.25f, 0.85f, 1};
+constexpr std::array<float, 3> kPaleBlue{0.8f, 0.88f, 1}, kPaleBlueFloor{0.75f, 0.85f, 1};
+constexpr std::array<float, 3> kRust{1, 0.64f, 0.44f}, kRustFloor{1, 0.6f, 0.4f};
+constexpr std::array<float, 3> kYellow{1, 0.9f, 0.25f}, kYellowFloor{1, 0.85f, 0.2f};
+constexpr std::array<float, 3> kSoftRed{1, 0.5f, 0.45f}, kSoftRedFloor{1, 0.45f, 0.4f};
+constexpr std::array<float, 3> kCyanBlue{0.35f, 0.7f, 1}, kCyanBlueFloor{0.3f, 0.65f, 1};
+constexpr std::array<float, 3> kOlive{0.75f, 0.85f, 0.35f}, kOliveFloor{0.7f, 0.8f, 0.3f};
+
+constexpr LampColor kLampColors[] = {
+    {"lightingtablelampan_light", "_red", kRed, kRedFloor},
+    {"lightingtablemylonit_light", "_red", kSoftRed, kSoftRedFloor},
+    {"lightingtablemylonit_light", "_blue", kCyanBlue, kCyanBlueFloor},
+    {"lightingtablemylonit_light", "_green", kOlive, kOliveFloor},
+    {"lightingfloorum_light", "_red", kRed, kRedFloor},
+    {"lightingfloorum_light", "_blue", kBlue, kBlueFloor},
+    {"lightingfloorum_light", "_green", kGreen, kGreenFloor},
+    {"lightingfloormarek_light", "_red", kOrangeRed, kOrangeRedFloor},
+    {"lightingfloormarek_light", "_blue", kCyanBlue, kCyanBlueFloor},
+    {"lightingfloormarek_light", "_green", kOlive, kOliveFloor},
+    {"lightingfloormarek_light", "_purple", kPinkPurple, kPinkPurpleFloor},
+    {"lightingfloormarek_light", "_yellow", kYellow, kYellowFloor},
+    {"lightingwallvalue2_light", "", kSkyBlue, kSkyBlueFloor},
+    // The SaunaSoothe Wall Light, also under the sconce's name its object lists.
+    {"lightingwallsauna_light", "", kRust, kRustFloor},
+    {"lightingwallsconceclamshell_light", "wallsauna", kRust, kRustFloor},
+    {"lightingwallsconceclamshell", "wallsauna", kRust, kRustFloor},
+    // The Chinese Riddle Lantern.
+    {"lightingceilingcentralasian_light", "_pink", kBluePink, kBluePinkFloor},
+    {"lightingceilingcentralasian_light", "_blue", kPaleBlue, kPaleBlueFloor},
+    {"lightingceilingcentralasian_light", "_red", kOrange, kOrangeFloor},
+    {"lightingceilingcentralasian_light", "_turq", kCyan, kCyanFloor},
+    // Pete's Postlight, whose light goes by a club torch's name.
+    {"lightingfloorclublamptorch_light", "tikitorch", kCandle, kCandleFloor},
+    {"lightingtablepartyhurricane_light", "", kCandle, kCandleFloor},
+    {"lightingtablecandlegoth_light", "", kCandle, kCandleFloor},
+    {"lightingtabletealightikeaps_light", "", kCandle, kCandleFloor},
+    // The same candle holder where its light goes by the name its object lists.
+    {"lightingtablevalue_01_light", "candlegoth", kCandle, kCandleFloor},
+};
+
+// A material's name in lower case without its _lit or _unlit ending.
+std::string designOf(const std::string& material) {
+    std::string name = lowered(material);
+    for (const std::string_view ending : {"_unlit", "_lit"}) {
+        if (name.size() > ending.size() && name.compare(name.size() - ending.size(), ending.size(), ending) == 0) {
+            name.resize(name.size() - ending.size());
+            break;
+        }
+    }
+    return name;
+}
+
+// Which of a lamp's lights don't count. A light named "<material>_designmodelight" counts only while
+// the lamp wears that material. When none matches, the first is kept so the lamp isn't left dark.
+std::vector<bool> hiddenDesignLights(const std::vector<lamplights::LightNode>& nodes, const std::function<std::vector<std::string>()>& materials) {
+    constexpr std::string_view kDesignLight = "_designmodelight";
+    std::vector<bool> hidden(nodes.size(), false);
+    std::optional<std::set<std::string>> worn;
+    std::optional<std::size_t> first;
+    bool shown = false;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const std::string name = lowered(nodes[i].name);
+        const auto at = name.find(kDesignLight);
+        if (at == std::string::npos) {
+            continue;
+        }
+        if (!worn) {
+            worn.emplace();
+            for (const auto& material : materials()) {
+                worn->insert(designOf(material));
+            }
+        }
+        if (!first) {
+            first = i;
+        }
+        hidden[i] = worn->count(designOf(name.substr(0, at))) == 0;
+        shown = shown || !hidden[i];
+    }
+    if (!shown && first) {
+        hidden[*first] = false;
+    }
+    return hidden;
+}
+
+// The colour of its own a lamp's light has, null for most lamps. `materials` gives the names of
+// the materials the lamp wears and is only asked for a lamp sold in several colours.
+const LampColor* lampColor(const std::string& light, const std::function<std::vector<std::string>()>& materials) {
+    const std::string name = lowered(light);
+    std::optional<std::vector<std::string>> worn;
+    for (const auto& entry : kLampColors) {
+        if (entry.light != name) {
+            continue;
+        }
+        if (entry.wears.empty()) {
+            return &entry;
+        }
+        if (!worn) {
+            worn = materials ? materials() : std::vector<std::string>{};
+        }
+        for (const auto& material : *worn) {
+            if (lowered(material).find(entry.wears) != std::string::npos) {
+                return &entry;
+            }
+        }
+    }
+    return nullptr;
 }
 
 // Object kinds (the object definition's type) whose lights are portals: doors and windows.
@@ -246,7 +374,12 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
 
         if (kind != kDoorKind && kind != kWindowKind) {
             const float strength = queries.strength ? queries.strength(lit.id, lit.guid) : 1.0f;
-            for (const auto& node : nodes) {
+            const auto hidden = queries.materials ? hiddenDesignLights(nodes, [&] { return queries.materials(lit.id); }) : std::vector<bool>(nodes.size(), false);
+            for (std::size_t n = 0; n < nodes.size(); ++n) {
+                const auto& node = nodes[n];
+                if (hidden[n]) {
+                    continue;
+                }
                 const auto& p = node.place.position;
                 const auto room = roomAt(p[0], p[1], lamplights::levelAt(lamps, p[0], p[1], p[2]));
                 if (queries.roomLit && !queries.roomLit(room)) {
@@ -254,7 +387,17 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                 }
                 const auto& mod = room != 0 ? (inside != state.modifiers.end() ? inside->second : none)
                                             : (outside != state.modifiers.end() ? outside->second : none);
-                const auto settings = lamplights::scaled(lamplights::settingsFor(lighting.light(node.name)), mod, strength);
+                content::Lighting::LightAttributes colored;
+                const auto* attrs = lighting.light(node.name);
+                if (queries.beams && queries.materials) {
+                    if (const auto* own = lampColor(node.name, [&] { return queries.materials(lit.id); })) {
+                        colored = attrs ? *attrs : content::Lighting::LightAttributes{};
+                        colored.color = own->color;
+                        colored.diffusionColor = own->diffusion;
+                        attrs = &colored;
+                    }
+                }
+                const auto settings = lamplights::scaled(lamplights::settingsFor(attrs), mod, strength);
                 std::optional<std::size_t> source;
                 if (const auto s = lamplights::sourceFor(settings, node.place, lamps)) {
                     source = out.lamps.size();
@@ -262,7 +405,6 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                 }
                 // Its light on things: the light files' settings over the light resource's, times the
                 // state's practical strength and falloff for lamps indoors or outdoors.
-                const auto* attrs = lighting.light(node.name);
                 const auto res = model->lights.find(lowered(node.name));
                 if (res == model->lights.end() && !attrs) {
                     continue;
@@ -289,6 +431,16 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                         light.conePenumbra = std::clamp(std::max(light.conePenumbra, light.coneAngle * 0.5f), 0.0f,
                                                         std::max(kWidest - light.coneAngle, 0.0f));
                     }
+                    // Things take the beam as strongly as the floor does, up to two and a half times,
+                    // so Sims under a ceiling spot aren't left dim beside the lit floor.
+                    if (queries.beams && std::isfinite(light.falloff)) {
+                        const float floor = lamps.floorHeight ? lamps.floorHeight(lamplights::levelAt(lamps, p[0], p[1], p[2]), p[0], p[1]) : 0.0f;
+                        const float above = std::clamp(std::isfinite(floor) ? p[2] - floor : 0.0f, 0.0f, 4.5f);
+                        const float gain = std::min(1 + std::max(light.falloff, 0.0f) * above * above, 2.5f);
+                        for (auto& c : light.color) {
+                            c *= gain;
+                        }
+                    }
                     // The floor and walls take the same beam.
                     if (source && queries.beams) {
                         auto& lamp = out.lamps[*source];
@@ -304,6 +456,9 @@ Found gather(Assets& assets, const content::Lot& lot, const Objects& objects, co
                         lamp.beam.coneInner = std::cos(light.coneAngle / 2);
                         lamp.beam.coneOuter = std::cos((light.coneAngle + light.conePenumbra) / 2);
                         lamp.beam.falloff = light.falloff;
+                        // At most a storey and a half above the floor, against odd places.
+                        const float above = std::clamp(lamp.beam.position[2], 0.0f, 4.5f);
+                        lamp.beam.gain = std::isfinite(light.falloff) ? 1 + std::max(light.falloff, 0.0f) * above * above : 1.0f;
                         lamp.spot = length > 0;
                     }
                 }

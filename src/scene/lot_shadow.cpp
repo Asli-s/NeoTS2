@@ -107,6 +107,8 @@ void sweep(Grid& g, const std::array<float, 3>& sun) {
     }
 }
 
+constexpr float kStandsOnGround = 0.01f;
+
 void addCasters(Grid& g, int margin, const std::vector<Caster>& casters) {
     const int edge = margin * kSamplesPerTile;
     if (margin <= 0 || g.width <= 2 * edge || g.height <= 2 * edge ||
@@ -133,6 +135,9 @@ void addCasters(Grid& g, int margin, const std::vector<Caster>& casters) {
                 if (tc >= edge && tr >= edge && tc < g.width - edge && tr < g.height - edge) continue;
                 const std::size_t s = static_cast<std::size_t>(r) * static_cast<std::size_t>(from.width) + static_cast<std::size_t>(c);
                 if (!(from.heights[s] > kNone) || !(from.ground[s] > kNone)) continue;
+                // Bare ground stays out. The ground around the lot is its own edge carried out flat, so
+                // a higher lot's ground would cast a hard line of shadow along that lot's edge.
+                if (!(from.heights[s] > from.ground[s] + kStandsOnGround)) continue;
                 const std::size_t t = static_cast<std::size_t>(tr) * static_cast<std::size_t>(g.width) + static_cast<std::size_t>(tc);
                 g.heights[t] = from.heights[s] + m[11];
                 g.ground[t] = from.ground[s] + m[11];

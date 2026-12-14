@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <map>
 #include <optional>
 #include <utility>
 
@@ -102,16 +103,19 @@ void setLightsByType(bool on) { gLightsByType = on; }
 
 bool lightsByType() { return gLightsByType; }
 
-std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float cutoff) {
+std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float cutoff,
+                                    const std::shared_ptr<const LightBlockers>& blockers) {
     std::vector<PointLight> out;
     for (const auto& lamp : lamps) {
         PointLight p;
         p.room = lamp.room;
+        p.blockers = blockers;
         p.light.point = true;
         p.light.position = lamp.position;
         p.light.color = lamp.color;
         p.light.falloff = lamp.falloff;
         p.light.range = rangeOf(lamp.color, lamp.falloff, cutoff);
+        p.light.softReach = lightsByType();
         p.strength = 0.25f * length(lamp.color);
         if (lamp.spot) {
             if (!(length(lamp.axis) > 0)) {
@@ -135,6 +139,7 @@ std::vector<PointLight> pointLights(const std::vector<lotlighting::PortalLight>&
             p.light.color = from.color;
             p.light.falloff = from.falloff;
             p.light.range = rangeOf(from.color, from.falloff, cutoff);
+            p.light.softReach = lightsByType();
             p.strength = 0.25f * length(from.color);
             p.plane = spill;
             p.planePoint = portal.spillPoint;
@@ -177,6 +182,20 @@ Corners boxCorners(const Primitive& primitive, const Transform& transform) {
     return out;
 }
 
+// Whether a lamp sees the middle or any corner of a box past the walls of its room.
+bool sees(const PointLight& p, const Corners& corners) {
+    const float lx = p.light.position[0], ly = p.light.position[1];
+    float x = 0, y = 0;
+    for (const auto& c : corners) {
+        x += c[0] / 8;
+        y += c[1] / 8;
+    }
+    if (p.blockers->seesInRoom(p.room, lx, ly, x, y)) {
+        return true;
+    }
+    return std::any_of(corners.begin(), corners.end(), [&](const auto& c) { return p.blockers->seesInRoom(p.room, lx, ly, c[0], c[1]); });
+}
+
 // The game's score of a point light for a box: the best of its corners.
 float score(const PointLight& p, const Corners& corners) {
     float best = 0;
@@ -203,6 +222,9 @@ float score(const PointLight& p, const Corners& corners) {
             }
         }
         best = std::max(best, s);
+    }
+    if (best > 0 && p.blockers && !sees(p, corners)) {
+        return 0;
     }
     return best;
 }
@@ -292,11 +314,12 @@ std::vector<ObjectLighting> thingSets(const std::map<std::int16_t, lotlighting::
 } // namespace
 
 ThingLights thingLights(std::map<std::int16_t, lotlighting::Room> rooms, ObjectLighting outdoor, const std::vector<lotlighting::PortalLight>& portals,
-                        const std::vector<LampLight>& lamps, float rangeCutoff, RoomAt roomAt) {
+                        const std::vector<LampLight>& lamps, float rangeCutoff, RoomAt roomAt,
+                        const std::shared_ptr<const LightBlockers>& blockers) {
     if (!roomAt) {
         return {};
     }
-    return [rooms = std::move(rooms), outdoor = std::move(outdoor), points = pointLights(portals, lamps, rangeCutoff), roomAt = std::move(roomAt)](
+    return [rooms = std::move(rooms), outdoor = std::move(outdoor), points = pointLights(portals, lamps, rangeCutoff, blockers), roomAt = std::move(roomAt)](
                const Mesh& mesh, const Transform& inLot, int storey, LightGroup group) {
         return thingSets(rooms, outdoor, points, roomAt, mesh, inLot, storey, {inLot.m[3], inLot.m[7]}, group);
     };
@@ -403,8 +426,8 @@ std::vector<ObjectLighting> propLights(const Scene& scene, const Instance& inLot
 
 void light(Scene& scene, const std::map<std::int16_t, lotlighting::Room>& rooms, const ObjectLighting& outdoor,
            const std::vector<lotlighting::PortalLight>& portals, const std::vector<LampLight>& lamps, float rangeCutoff, const RoomAt& roomAt,
-           int groundLevel) {
-    const auto points = pointLights(portals, lamps, rangeCutoff);
+           int groundLevel, const std::shared_ptr<const LightBlockers>& blockers) {
+    const auto points = pointLights(portals, lamps, rangeCutoff, blockers);
     std::map<std::vector<float>, int> setOf;
     auto add = [&](ObjectLighting&& set) {
         auto [it, added] = setOf.emplace(key(set), static_cast<int>(scene.lightSets.size()));

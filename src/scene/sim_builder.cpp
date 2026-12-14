@@ -1,6 +1,7 @@
 #include "scene/sim_builder.hpp"
 
 #include "scene/hair_swing.hpp"
+#include "scene/object_lights.hpp"
 
 #include <algorithm>
 
@@ -107,8 +108,9 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
         const std::size_t instance = builder.scene().instances.size();
         auto* placed = builder.place(mesh, name + " " + part.model, at, Part::Object, level);
         if (placed) {
-            // A Sim moves, and where it stands isn't tested against the buildings' shadow as it does yet.
-            placed->sunTest = SunTest::Never;
+            // Whether the game tests Sims against the buildings' shadow is not known yet, so they keep
+            // all of the sun unless lights follow their type.
+            placed->sunTest = objectlights::lightsByType() ? SunTest::Standing : SunTest::Never;
             placed->lightGroup = LightGroup::Sims;
             placed->alienSkin = alienSkin(look.skinTone);
         }

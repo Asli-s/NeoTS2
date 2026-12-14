@@ -203,14 +203,74 @@ void markLamplit(Walls& walls, int run, int depth) {
     }
 }
 
+// How much of a lamp at (x, y) a point of the run sees, 0 to 1, the point moved a little off the face.
+float seenFrom(const Run& run, const LightSource& light, float x, float y, float px, float py) {
+    const float dx = x - px, dy = y - py;
+    const float d = std::sqrt(dx * dx + dy * dy);
+    const float step = d > 0 ? std::min(0.2f, d * 0.5f) / d : 0.0f;
+    return light.blockers->seen(run.level, run.room, x, y, px + dx * step, py + dy * step);
+}
+
+// How much of the lamp the run sees where its light lands. When the nearest point is hidden, `f`
+// moves to the nearest half of the run that sees the lamp. 0 when none does.
+float seenOnRun(const Run& run, const LightSource& light, float x, float y, Facing& f) {
+    // The middle of the nearest half, as the run's very end is also seen from round its corner.
+    const std::size_t at = std::min(static_cast<std::size_t>(std::max(f.half, 0)) / 2, run.segments.size() - 1);
+    const Segment& near = run.segments[at];
+    const float part = 0.25f + 0.5f * static_cast<float>(f.half & 1);
+    const float nearest = seenFrom(run, light, x, y, near.x0 + (near.x1 - near.x0) * part, near.y0 + (near.y1 - near.y0) * part);
+    if (nearest > 0) {
+        return nearest;
+    }
+    // About sixteen halves are tried, spread along the run, so a long run stays cheap.
+    const std::size_t halves = 2 * std::min(run.segments.size(), kMaxSegments);
+    const std::size_t step = std::max<std::size_t>(halves / 16, 1);
+    float best = 0, bestDistance = 0;
+    for (std::size_t h = 0; h < halves; h += step) {
+        const Segment& s = run.segments[h / 2];
+        const float along = 0.25f + 0.5f * static_cast<float>(h & 1);
+        const float px = s.x0 + (s.x1 - s.x0) * along, py = s.y0 + (s.y1 - s.y0) * along;
+        const float distance = std::sqrt((px - x) * (px - x) + (py - y) * (py - y));
+        if (best > 0 && distance >= bestDistance) {
+            continue;
+        }
+        const float share = seenFrom(run, light, x, y, px, py);
+        if (share > 0) {
+            best = share;
+            bestDistance = distance;
+            f.nearestX = px;
+            f.nearestY = py;
+            f.half = static_cast<int>(h);
+            f.distance = std::max(distance, 1e-3f);
+        }
+    }
+    return best;
+}
+
+// Whether a light can still show on a face `distance` tiles away, so walls in its way need testing.
+bool showsAt(const Walls& walls, const LightSource& light, float distance) {
+    // A light with a direction fades half as fast the way it points.
+    const double reach = std::max((light.directional ? 1.0 : 2.0) * static_cast<double>(distance), 1.0);
+    const double falloff = std::max(static_cast<double>(light.falloff) * walls.falloffScale, 0.0);
+    const double strength = portable::power(1.0 / (1.0 + falloff), reach) * light.wallIntensity;
+    return std::max({light.color[0], light.color[1], light.color[2]}) * strength * 255 >= 0.5;
+}
+
 // One light on one run. Returns whether it reached the run at all.
 bool lightRun(Walls& walls, Run& run, const LightSource& light, const FloorAt& floorAt) {
     const float x = (light.x0 + light.x1) * 0.5f, y = (light.y0 + light.y1) * 0.5f;
-    const Facing f = facing(run, x, y);
+    Facing f = facing(run, x, y);
     if (!(f.distance > 0)) {
         return false;  // behind the face
     }
     float intensity = light.wallIntensity;
+    if (light.blockers && run.level == light.level && showsAt(walls, light, f.distance)) {
+        const float share = seenOnRun(run, light, x, y, f);
+        if (!(share > 0)) {
+            return false;
+        }
+        intensity *= share;
+    }
     for (int level = light.level; level > run.level; --level) {
         if (floorAt && floorAt(x, y, level)) {
             break;
@@ -269,11 +329,18 @@ bool beamOnRun(Run& run, const LightSource& light) {
         for (std::size_t half = 0; half < 2; ++half) {
             const float along = 0.25f + 0.5f * static_cast<float>(half);
             const float x = s.x0 + dx * along, y = s.y0 + dy * along;
+            float seen = -1;  // not tested yet
             for (std::size_t row = 0; row < 6; ++row) {
                 const std::array<float, 3> v{light.beam.position[0] - x, light.beam.position[1] - y,
                                              light.beam.position[2] - (5.5f - static_cast<float>(row)) * kRowHeight};
                 const float d = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-                const float share = d > 0 ? beamShare(light.beam, v, (v[0] * nx + v[1] * ny) / d) * light.wallIntensity : 0.0f;
+                float share = d > 0 ? beamShare(light.beam, v, (v[0] * nx + v[1] * ny) / d) * light.wallIntensity : 0.0f;
+                if (share > 0 && light.blockers) {
+                    if (seen < 0) {
+                        seen = seenFrom(run, light, light.beam.position[0], light.beam.position[1], x, y);
+                    }
+                    share *= seen;
+                }
                 if (share > 0) {
                     // Added to the light already there, as a beam no brighter than the night's ambient would else not show.
                     const Pixel add = pack({light.color[0] * share, light.color[1] * share, light.color[2] * share});

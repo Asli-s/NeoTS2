@@ -345,7 +345,10 @@ void lightByBeam(Grid& grid, const LightSource& s, long long& budget) {
             if (!(d2 > 1e-8f) || d2 > reach * reach) {
                 continue;
             }
-            const float share = beamShare(b, v, v[2] / std::sqrt(d2)) * s.floorIntensity;
+            float share = beamShare(b, v, v[2] / std::sqrt(d2)) * s.floorIntensity;
+            if (share > 0 && s.blockers && hasRoom(*cell, s.room)) {
+                share *= s.blockers->seen(grid.level, s.room, b.position[0], b.position[1], b.position[0] - v[0], b.position[1] - v[1]);
+            }
             if (!(share > 0)) {
                 continue;
             }

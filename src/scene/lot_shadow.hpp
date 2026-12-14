@@ -103,8 +103,9 @@ struct Caster {
     std::array<float, 12> place{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 };
 // Lays each caster's heights and ground over the samples around the lot in `grid`, which was made
-// with `margin` tiles around the lot (see around). The lot's own samples are left as they are. Lots
-// stand a whole number of quarter turns from each other, so samples fall on samples.
+// with `margin` tiles around the lot (see around), where something stands on the caster's ground.
+// The lot's own samples are left as they are. Lots stand a whole number of quarter turns from each
+// other, so samples fall on samples.
 void addCasters(Grid& grid, int margin, const std::vector<Caster>& casters);
 
 // The middle of a grid made with `margin` tiles around a lot, with `keep` of them left on each side.

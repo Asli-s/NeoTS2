@@ -104,6 +104,7 @@ struct Result {
     std::map<std::int16_t, Room> rooms;
     std::vector<PortalLight> portals;
     bool complete = true;                   // false when a pass stopped at its safety limit
+    std::shared_ptr<const LightBlockers> blockers;  // null with lights by type off
     // The ground storey with aroundMargin tiles of ground around the lot, lit by the lamps and windows
     // and left unlit, for their light on the lot skirt. The game stops their light at the lot's edge.
     floorlight::Grid around, aroundUnlit;
