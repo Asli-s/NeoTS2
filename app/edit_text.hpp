@@ -1,0 +1,93 @@
+#pragma once
+
+#include <cstddef>
+#include <string>
+
+// The game's text box rules for moving through UTF-8 text and for words, shared by the boxes that
+// take typing. Places are byte indexes between characters.
+namespace app::edit_text {
+
+inline bool continuation(char c) {
+    return (static_cast<unsigned char>(c) & 0xC0) == 0x80;
+}
+
+// Only spaces and line breaks end a word, so punctuation is part of one.
+inline bool endsWord(char c) {
+    return c == ' ' || c == '\n';
+}
+
+// The bytes of the UTF-8 character at `at`, 0 for a byte that doesn't start a whole one.
+inline std::size_t characterBytes(const std::string& text, std::size_t at) {
+    const auto lead = static_cast<unsigned char>(text[at]);
+    const std::size_t bytes = lead < 0x80 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 0;
+    if (bytes == 0 || bytes > text.size() - at) {
+        return 0;
+    }
+    for (std::size_t i = 1; i < bytes; ++i) {
+        if (!continuation(text[at + i])) {
+            return 0;
+        }
+    }
+    return bytes;
+}
+
+inline std::size_t previous(const std::string& text, std::size_t at) {
+    while (at > 0 && continuation(text[--at])) {
+    }
+    return at;
+}
+
+inline std::size_t next(const std::string& text, std::size_t at) {
+    if (at >= text.size()) {
+        return text.size();
+    }
+    while (++at < text.size() && continuation(text[at])) {
+    }
+    return at;
+}
+
+inline std::size_t wordStart(const std::string& text, std::size_t at) {
+    while (at > 0 && !endsWord(text[at - 1])) {
+        --at;
+    }
+    return at;
+}
+
+inline std::size_t wordEnd(const std::string& text, std::size_t at) {
+    while (at < text.size() && !endsWord(text[at])) {
+        ++at;
+    }
+    return at;
+}
+
+inline std::size_t wordLeft(const std::string& text, std::size_t at) {
+    while (at > 0 && endsWord(text[at - 1])) {
+        --at;
+    }
+    return wordStart(text, at);
+}
+
+inline std::size_t wordRight(const std::string& text, std::size_t at) {
+    at = wordEnd(text, at);
+    while (at < text.size() && endsWord(text[at])) {
+        ++at;
+    }
+    return at;
+}
+
+// A double click at `caret`: the word there, from `anchor` to `caret`. On a space just after a word,
+// that word. On other spaces, or in empty text, nothing changes.
+inline void selectWord(const std::string& text, std::size_t& anchor, std::size_t& caret) {
+    const std::size_t at = caret;
+    if (at >= text.size() || endsWord(text[at])) {
+        if (at == 0 || endsWord(text[at - 1])) {
+            return;
+        }
+        anchor = wordStart(text, at);
+        return;
+    }
+    anchor = wordStart(text, at);
+    caret = wordEnd(text, at);
+}
+
+} // namespace app::edit_text

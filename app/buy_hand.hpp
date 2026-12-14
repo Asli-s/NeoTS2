@@ -21,10 +21,10 @@ std::optional<float> groundHit(const ts2::scene::Scene& scene, const ts2::conten
                                const std::array<float, 3>& ray, bool poolTops = false);
 
 // Buy mode's hand. A click lifts an object, which then follows the mouse from tile centre to tile
-// centre. "," and "." or a drag turn it, and the next click or letting go puts it down. Over a
-// refused spot it follows the mouse unsnapped, drawn red. A catalog item comes in as a new object
-// and is bought as it is put down, and the hand puts it into a container slot on the tile before
-// the floor. Not done yet: wall objects.
+// centre, or as the snap cheats set. "," and "." or a drag turn it, and the next click or letting go
+// puts it down. Over a refused spot it follows the mouse unsnapped, drawn red. A catalog item comes
+// in as a new object and is bought as it is put down, and the hand puts it into a container slot on
+// the tile before the floor. Not done yet: wall objects.
 class BuyHand {
 public:
     struct FloorPoint {
@@ -99,9 +99,17 @@ public:
     // The sledgehammer on `object`: sells all of it with undo, as the hand does. Returns what it sold
     // for, none when it wasn't sold. What else stops a smash in the game is not known yet.
     std::optional<std::int32_t> smash(LotLife& lot, std::uint32_t object);
-    // The mouse moved over `at`: the held object goes to the middle of that tile, or to `at` itself
-    // where it can't stand.
+    // The mouse moved over `at`: the held object goes to the spot it snaps to there, or to `at`
+    // itself where it can't stand.
     void moved(LotLife& lot, const FloorPoint& at);
+    // `grid` is snapObjectsToGrid. `quarters` is the hand's Ctrl+F toggle with
+    // quarterTilePlacementEnabled on, for objects that allow quarter tiles.
+    struct Snap {
+        bool grid = true;
+        bool quarters = false;
+        bool operator==(const Snap&) const = default;
+    };
+    void setSnap(LotLife& lot, Snap snap);
     // "," (+1, clockwise) or "." (-1): turns the held object a quarter where it stands.
     void turn(LotLife& lot, int way);
     // Turns the held object to `facing` (object data 1) where it stands, as dragging with the button
@@ -177,6 +185,7 @@ private:
     // when it fits. With `turnToWalls`, an object hung on walls first turns to the first facing that
     // fits from `facing` on, as it does when carried onto a new tile and after each turn.
     void retest(LotLife& lot, std::int16_t facing, bool turnToWalls = false);
+    LotLife::HandSnap snapping(LotLife& lot);
     // The game's test of a spot for the held object: it leaves the spot it stood at, then is put at
     // `spot` when that fits, or else stands out of the world, drawn at `shown`.
     void place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::HandSpot& shown);
@@ -196,7 +205,8 @@ private:
     std::optional<LotLife::HandSpot> from_;  // where the held object was lifted from
     // The lifted object, put aside where it stood while the hand holds its other version instead.
     std::uint32_t lifted_ = 0;
-    std::optional<std::array<int, 3>> lastTile_;  // the tile the mouse was last over, with its storey
+    std::optional<std::array<float, 3>> lastSpot_;  // x, y and storey
+    Snap snap_;
     std::optional<FloorPoint> point_;  // where the mouse last was
     bool bad_ = false;
     bool inWorld_ = false;  // whether the held object stands at a spot, as after a put that fit

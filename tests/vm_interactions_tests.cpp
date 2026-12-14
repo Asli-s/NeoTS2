@@ -3084,7 +3084,9 @@ void cheatWindowRunsTheGamesCommands() {
         "TSCheatSystem: lockAspiration      : lockAspiration [on/off]: Locks/Unlocks the aspiration score of sims on the lot.",
         "TSCheatSystem: maxMotives          : Sets all the motives to maximum for all sims on the lot",
         "TSCheatSystem: motiveDecay         : motiveDecay [on/off]: Turns motive decay on/off for all sims on the lot ",
-        "TSCheatSystem: setHour             : [0-23] sets the hour of the day"};
+        "TSCheatSystem: moveObjects         : [on|off] Allows user to move objects that are normally unmoveable.",
+        "TSCheatSystem: setHour             : [0-23] sets the hour of the day",
+        "TSCheatSystem: setQuarterTilePlacement: args: [on | off] Turns quarter tile placement on/off."};
     result = runCheat(properties, nullptr, "help");
     CHECK(result.ok && result.output == help);
     const std::vector<std::string> unknown{"Unknown command"};
@@ -3094,6 +3096,23 @@ void cheatWindowRunsTheGamesCommands() {
     CHECK(runCheat(properties, nullptr, "hide").window == CheatResult::Window::Hide);
     CHECK(runCheat(properties, nullptr, "   ").ok);
     CHECK(!runCheat(properties, nullptr, std::string(5000, 'a')).ok);
+}
+
+// snapObjectsToGrid starts on. setQuarterTilePlacement takes only a single "on" or "off", in any case.
+void cheatWindowSetsTheHandsSnap() {
+    using ts2::sim::runCheat;
+    ts2::sim::CheatProperties properties;
+    CHECK(properties.snapObjectsToGrid() && !properties.quarterTilePlacement());
+    CHECK(runCheat(properties, nullptr, "boolProp snapobjectstogrid false").ok && !properties.snapObjectsToGrid());
+    CHECK(runCheat(properties, nullptr, "boolProp snapObjectsToGrid true").ok && properties.snapObjectsToGrid());
+    CHECK(runCheat(properties, nullptr, "setQuarterTilePlacement ON").ok && properties.quarterTilePlacement());
+    CHECK(runCheat(properties, nullptr, "setquartertileplacement true").ok && properties.quarterTilePlacement());
+    CHECK(runCheat(properties, nullptr, "setQuarterTilePlacement off extra").ok && properties.quarterTilePlacement());
+    CHECK(runCheat(properties, nullptr, "setQuarterTilePlacement off").ok && !properties.quarterTilePlacement());
+    CHECK(runCheat(properties, nullptr, "boolProp quarterTilePlacementEnabled on").ok && properties.quarterTilePlacement());
+    CHECK(!runCheat(properties, nullptr, "moveObjects").ok);
+    CHECK(!runCheat(properties, nullptr, "moveObjects maybe").ok);
+    CHECK(runCheat(properties, nullptr, "moveobjects on").ok && !properties.moveObjects);
 }
 
 // maxMotives sets motives 0-15 to 100 on every Sim, all but 2 and 10-13. motiveDecay off sets person
@@ -3128,6 +3147,8 @@ void lotCheatsSetEverySim() {
     CHECK(runCheat(properties, &lot, "lockAspiration on").ok);
     CHECK(runCheat(properties, &lot, "lockAspiration").ok && first.personData[0xC1] == 1);
     CHECK(!runCheat(properties, &lot, "lockAspiration maybe").ok && first.personData[0xC1] == 1);
+    CHECK(runCheat(properties, &lot, "moveObjects on").ok && properties.moveObjects);
+    CHECK(runCheat(properties, &lot, "MOVEOBJECTS off").ok && !properties.moveObjects);
     // setHour sets the hour, minute 0, global 0x1D to 30 and the Time Of Day. 24 and up change nothing.
     globals[0x00] = 9;
     globals[0x05] = 41;
@@ -4193,6 +4214,7 @@ std::vector<Test> vmInteractionTests() {
         {"Add/Change the Action String sets text and icon", actionStringSetsTextAndIcon},
         {"pie menu offers what checks allow", pieMenuOffersWhatChecksAllow},
         {"cheat window runs the game's commands", cheatWindowRunsTheGamesCommands},
+        {"cheat window sets the hand's snap", cheatWindowSetsTheHandsSnap},
         {"lot cheats set every Sim's motives and fields, and the hour", lotCheatsSetEverySim},
         {"debug lines start from Shift-clicked objects", debugLinesStartFromShiftClickedObjects},
         {"choices flagged to run at once skip the queue", choicesFlaggedToRunAtOnceSkipTheQueue},

@@ -834,6 +834,47 @@ std::optional<LotSimulation::PlaceRefusal> LotSimulation::groupRefusal(const Sim
     return PlaceRefusal{kMixedStage, x, y, level};
 }
 
+std::optional<std::array<float, 2>> LotSimulation::fencePostSpot(const SimObject& placed, float x, float y, std::int32_t level) const {
+    constexpr std::size_t kPlacementFlagsField = 0x2A, kContainerField = 2;
+    constexpr std::uint16_t kOnFenceTop = 0x2000;
+    constexpr float kFixed = 65536.0f;
+    // A 16.16 position holds no corner past this, and NaN fails the test too.
+    constexpr float kFarthest = 32767.0f;
+    if ((placed.data[kPlacementFlagsField] & kOnFenceTop) == 0 || !placementWalls_ || !(std::abs(x) < kFarthest) || !(std::abs(y) < kFarthest)) {
+        return std::nullopt;
+    }
+    const float cx = std::floor(x + 0.5f), cy = std::floor(y + 0.5f);
+    // The walls' grid runs on the game's axes, swapped from a position's.
+    const auto gx = static_cast<std::int32_t>(cy), gy = static_cast<std::int32_t>(cx);
+    const auto fence = placementWalls_->post(gx, gy, level - 1);
+    const auto kind = fence && fenceKinds_ ? fenceKinds_(*fence) : std::nullopt;
+    if (!kind || kind->greenhouse || !(kind->height > 0) || (hiddenPosts_ && hiddenPosts_(level - 1, gx, gy)) ||
+        placementWalls_->lightWallAt(gx, gy, level - 1)) {
+        return std::nullopt;
+    }
+    const auto fx = static_cast<std::int32_t>(cx * kFixed), fy = static_cast<std::int32_t>(cy * kFixed);
+    const SimObject* taken = world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        return !o.removed && o.id != placed.id && o.level == level && o.x == fx && o.y == fy && o.data[kContainerField] <= 0;
+    });
+    if (taken != nullptr) {
+        return std::nullopt;
+    }
+    return std::array<float, 2>{cx, cy};
+}
+
+float LotSimulation::fencePostLift(const SimObject& object) const {
+    constexpr std::size_t kPlacementFlagsField = 0x2A;
+    constexpr std::uint16_t kOnFenceTop = 0x2000, kFixedTile = 0x10000 - 1;
+    if ((object.data[kPlacementFlagsField] & kOnFenceTop) == 0 || !placementWalls_ || object.x == kOffLot || object.y == kOffLot ||
+        (object.x & kFixedTile) != 0 || (object.y & kFixedTile) != 0) {
+        return 0;
+    }
+    // On the game's axes, swapped from a position's.
+    const auto fence = placementWalls_->post(object.y >> 16, object.x >> 16, object.level - 1);
+    const auto kind = fence && fenceKinds_ ? fenceKinds_(*fence) : std::nullopt;
+    return kind && kind->height > 0 ? kind->height : 0;
+}
+
 // Each rule's code: the ground rules give theirs, a low roof 0x2F, a wall 8, an object 0xC and a spot
 // the object may not stand on 0x19. The inside and outside rule's codes are not known yet.
 std::optional<LotSimulation::PlaceRefusal> LotSimulation::oneTileRefusal(const SimObject& placed, const ObjectType& type, float x, float y,
@@ -2125,12 +2166,14 @@ void LotSimulation::purgeRemoved() {
         const bool kept = o->keptUntilUnload;
         o->removed = false;
         o->keptUntilUnload = false;
+        o->deleting = true;
         world_.removedFlagChanged();
         // On Delete runs on the object's own stack and reads its temps, where a car keeps the lot it goes to.
         const std::uint16_t tree = (*functions)[entry].action;
         note(entry == kOnDelete ? vm_.runEvent(*o, type->group, tree, 0, {}, false) : vm_.runOnce(*o, type->group, tree), id);
         o->removed = true;
         o->keptUntilUnload = kept;
+        o->deleting = false;
         world_.removedFlagChanged();
         return true;
     };
@@ -2161,6 +2204,7 @@ void LotSimulation::purgeRemoved() {
         objectModels_.erase(key);
         savedGuids_.erase(key);
         savedJoints_.erase(key);
+        madeAsLoaded_.erase(id);
         if (routeWorld_) {
             routeWorld_->forgetModel(key);
         }

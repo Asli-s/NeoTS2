@@ -1265,6 +1265,19 @@ std::optional<std::uint32_t> WallManager::styleOn(const WallSegment& segment) co
     return styleOf(segment);
 }
 
+int WallManager::partingDiagonal(std::int32_t x, std::int32_t y, std::int32_t level) const {
+    constexpr std::uint32_t kWall300 = 300, kWall301 = 301;
+    const float fx = static_cast<float>(x), fy = static_cast<float>(y);
+    const auto parts = [&](const WallSegment& d) {
+        const auto style = styleOn(d);
+        return (style && *style != kWall300 && *style != kWall301) || stageSideOn(d);
+    };
+    if (parts({fx, fy + 1, fx + 1, fy, level})) {
+        return 2;
+    }
+    return parts({fx, fy, fx + 1, fy + 1, level}) ? 1 : 0;
+}
+
 std::optional<WallManager::Kept> WallManager::keptOn(const WallSegment& segment) const {
     const auto& all = layers_->layers[kAllWalls];
     const auto stored = all ? all->storedOf(segment) : std::nullopt;

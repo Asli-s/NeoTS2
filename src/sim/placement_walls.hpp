@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <tuple>
 #include <vector>
 
@@ -46,6 +47,13 @@ public:
                                                    std::int16_t direction, bool standsInFor, bool fencesAllowed = false,
                                                    const std::function<bool(std::uint32_t fence)>& standsOn = {}) const;
 
+    // The fence or half wall GUID of the post at the grid point (x, y) on `level`.
+    [[nodiscard]] std::optional<std::uint32_t> post(std::int32_t x, std::int32_t y, std::int32_t level) const;
+    // Whether a wall of wall graph 7, the light-blocking walls, touches the grid point (x, y).
+    [[nodiscard]] bool lightWallAt(std::int32_t x, std::int32_t y, std::int32_t level) const {
+        return lightWallPoints_.contains({level, x, y});
+    }
+
     // The tile edges of the sides that need a wall, each as (x0, y0, x1, y1).
     [[nodiscard]] static std::vector<std::array<std::int32_t, 4>> neededEdges(std::uint16_t sides, std::int32_t x, std::int32_t y,
                                                                               std::int16_t direction);
@@ -61,6 +69,8 @@ private:
     std::vector<std::uint8_t> bits_, built_, solid_;
     // The fence or half wall on each edge that has one, by level, tile and edge bit as above.
     std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::uint8_t>, std::uint32_t> fences_;
+    std::set<std::tuple<std::int32_t, std::int32_t, std::int32_t>> lightWallPoints_;
+    std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t>, std::uint32_t> posts_;  // by level and grid point
 };
 
 } // namespace ts2::sim

@@ -125,7 +125,8 @@ public:
     World& world() { return world_; }
     CodeSource& code() { return code_; }
     // The objects the lot made as it loaded, its controllers among them, as opposed to those the
-    // save held or play made since.
+    // save held or play made since. A deleted one leaves the set, so an object made later at its
+    // id, such as the travel controller of a trip, is saved as new.
     const std::unordered_set<std::int16_t>& madeAsLoaded() const { return madeAsLoaded_; }
     // Whether a model's node tree has a node named "post_trans", for the placement test.
     void setPostTransTest(std::function<bool(const std::string& model)> test) { postTrans_ = std::move(test); }
@@ -136,6 +137,9 @@ public:
         bool greenhouse = false;
     };
     void setFenceKinds(std::function<std::optional<FenceKind>(std::uint32_t style)> kinds) { fenceKinds_ = std::move(kinds); }
+    // Whether the fence post at the grid point (x, y) on wall graph level `level` is left out, as a
+    // double gate's middle post is.
+    void setHiddenPosts(std::function<bool(std::int32_t level, std::int32_t x, std::int32_t y)> hidden) { hiddenPosts_ = std::move(hidden); }
     // See IndexCodeSource::setTextTables.
     void setTextTables(std::function<std::vector<std::string>(std::uint32_t group, std::uint16_t instance)> lookup) {
         code_.setTextTables(std::move(lookup));
@@ -227,6 +231,11 @@ public:
     // With fencesAllowed, fences and half walls don't count in the wall rules (see PlacementWalls).
     std::optional<PlaceRefusal> groupRefusal(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction,
                                              bool fencesAllowed = false);
+    // The nearest tile corner to (x, y) for an object that stands on fence posts (data 0x2A bit
+    // 0x2000), when a free post of a fence or half wall stands there. That spot skips the placement test.
+    std::optional<std::array<float, 2>> fencePostSpot(const SimObject& placed, float x, float y, std::int32_t level) const;
+    // How far above the floor an object on a fence post sits: that fence's height. 0 for others.
+    float fencePostLift(const SimObject& object) const;
     bool groupFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
         return !groupRefusal(placed, x, y, level, direction);
     }
@@ -284,6 +293,7 @@ private:
     std::function<float(std::int32_t, float, float)> floorHeight_;
     std::function<bool(const std::string&)> postTrans_;
     std::function<std::optional<FenceKind>(std::uint32_t)> fenceKinds_;
+    std::function<bool(std::int32_t, std::int32_t, std::int32_t)> hiddenPosts_;
     std::vector<content::Product> products_;
     content::BuildScripts buildScripts_;
     std::shared_future<std::optional<content::BuildingPrices>> buildingPrices_;  // none when they can't be read

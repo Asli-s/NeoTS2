@@ -153,7 +153,11 @@ ts2::content::StairWorld Game::stairWorld(ts2::content::TerrainEdit& edit) {
             for (const auto& wall : graph.walls) {
                 const auto* a = graph.point(wall.from);
                 const auto* b = graph.point(wall.to);
-                if (a != nullptr && b != nullptr) {
+                // The room graph also holds a stage's edges with no wall on them, which stairs go over
+                // onto the stage.
+                const bool bareStageSide = a != nullptr && b != nullptr && wallManager_->stageSideOn({a->x, a->y, b->x, b->y, a->level}) &&
+                                           !wallManager_->has({a->x, a->y, b->x, b->y, a->level});
+                if (a != nullptr && b != nullptr && !bareStageSide) {
                     walls.push_back({a->y, a->x, b->y, b->x, a->level});
                 }
             }

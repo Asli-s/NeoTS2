@@ -96,6 +96,31 @@ PlacementWalls::PlacementWalls(const content::Lot& lot) {
             }
         }
     }
+    constexpr std::uint32_t kLightBlockingLayer = 7;
+    if (const auto layer = lot.wallLayers.find(kLightBlockingLayer); layer != lot.wallLayers.end()) {
+        const wallgraph::PointIndex at(layer->second);
+        for (const auto& w : layer->second.walls) {
+            const auto* a = at(w.from);
+            const auto* b = at(w.to);
+            if (a == nullptr || b == nullptr || a->level != b->level || !std::isfinite(a->x) || !std::isfinite(a->y) || !std::isfinite(b->x) ||
+                !std::isfinite(b->y) || std::abs(a->x) > 2 * kMaxSide || std::abs(a->y) > 2 * kMaxSide || std::abs(b->x) > 2 * kMaxSide ||
+                std::abs(b->y) > 2 * kMaxSide) {
+                continue;
+            }
+            // Every grid point along it, for a wall saved as one run of several tiles.
+            const auto steps = static_cast<std::int32_t>(std::lround(std::max(std::abs(b->x - a->x), std::abs(b->y - a->y))));
+            for (std::int32_t i = 0; i <= steps; ++i) {
+                const float t = steps > 0 ? static_cast<float>(i) / static_cast<float>(steps) : 0.0f;
+                lightWallPoints_.insert({a->level, static_cast<std::int32_t>(std::lround(a->x + (b->x - a->x) * t)),
+                                         static_cast<std::int32_t>(std::lround(a->y + (b->y - a->y) * t))});
+            }
+        }
+    }
+    for (const auto& p : lot.fencePosts) {
+        if (std::isfinite(p.x) && std::isfinite(p.y) && std::abs(p.x) <= 2 * kMaxSide && std::abs(p.y) <= 2 * kMaxSide) {
+            posts_[{p.level, static_cast<std::int32_t>(std::lround(p.x)), static_cast<std::int32_t>(std::lround(p.y))}] = p.fence;
+        }
+    }
 }
 
 std::uint8_t PlacementWalls::at(const std::vector<std::uint8_t>& grid, std::int32_t level, std::int32_t x, std::int32_t y) const {
@@ -150,6 +175,11 @@ std::optional<PlacementWalls::SideRefusal> PlacementWalls::sides(std::uint16_t s
         }
     }
     return std::nullopt;
+}
+
+std::optional<std::uint32_t> PlacementWalls::post(std::int32_t x, std::int32_t y, std::int32_t level) const {
+    const auto found = posts_.find({level, x, y});
+    return found != posts_.end() ? std::optional{found->second} : std::nullopt;
 }
 
 std::optional<std::array<float, 2>> PlacementWalls::crossing(const GameRect& r, std::int32_t level, bool fencesAllowed) const {

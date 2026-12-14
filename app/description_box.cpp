@@ -1,5 +1,7 @@
 #include "description_box.hpp"
 
+#include "edit_text.hpp"
+
 #include <algorithm>
 #include <format>
 
@@ -11,60 +13,13 @@ constexpr std::uint32_t kImages = 0x499DB772;
 // A second press on the text within this long selects a word, wherever it is.
 constexpr std::uint64_t kWordPressMs = 500;
 
-bool continuation(char c) {
-    return (static_cast<unsigned char>(c) & 0xC0) == 0x80;
-}
-
-bool endsWord(char c) {
-    return c == ' ' || c == '\n';
-}
+using edit_text::characterBytes;
+using edit_text::continuation;
+using edit_text::next;
+using edit_text::previous;
 
 std::size_t characters(const std::string& text) {
     return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) { return !continuation(c); }));
-}
-
-// The bytes of the UTF-8 character at `at`, 0 for a byte that doesn't start a whole one.
-std::size_t characterBytes(const std::string& text, std::size_t at) {
-    const auto lead = static_cast<unsigned char>(text[at]);
-    const std::size_t bytes = lead < 0x80 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 0;
-    if (bytes == 0 || bytes > text.size() - at) {
-        return 0;
-    }
-    for (std::size_t i = 1; i < bytes; ++i) {
-        if (!continuation(text[at + i])) {
-            return 0;
-        }
-    }
-    return bytes;
-}
-
-std::size_t previous(const std::string& text, std::size_t at) {
-    while (at > 0 && continuation(text[--at])) {
-    }
-    return at;
-}
-
-std::size_t next(const std::string& text, std::size_t at) {
-    if (at >= text.size()) {
-        return text.size();
-    }
-    while (++at < text.size() && continuation(text[at])) {
-    }
-    return at;
-}
-
-std::size_t wordStart(const std::string& text, std::size_t at) {
-    while (at > 0 && !endsWord(text[at - 1])) {
-        --at;
-    }
-    return at;
-}
-
-std::size_t wordEnd(const std::string& text, std::size_t at) {
-    while (at < text.size() && !endsWord(text[at])) {
-        ++at;
-    }
-    return at;
 }
 
 } // namespace
@@ -202,17 +157,7 @@ bool DescriptionBox::mouseDown(ts2::ui::Screen& screen, int x, int y, std::uint6
 }
 
 void DescriptionBox::selectWord() {
-    std::size_t at = caret_;
-    if (at >= text_.size() || endsWord(text_[at])) {
-        // On a space just after a word, that word. On other spaces, nothing.
-        if (at == 0 || endsWord(text_[at - 1])) {
-            return;
-        }
-        anchor_ = wordStart(text_, at);
-        return;
-    }
-    anchor_ = wordStart(text_, at);
-    caret_ = wordEnd(text_, at);
+    edit_text::selectWord(text_, anchor_, caret_);
 }
 
 void DescriptionBox::mouseMove(ts2::ui::Screen& screen, int x, int y) {
@@ -331,22 +276,14 @@ void DescriptionBox::key(ts2::ui::Screen& screen, ts2::platform::Key key, bool s
         if (key == Key::Left) {
             // Ctrl goes to the start of the word, or of the one before.
             if (ctrl) {
-                std::size_t at = caret_;
-                while (at > 0 && endsWord(text_[at - 1])) {
-                    --at;
-                }
-                caret_ = wordStart(text_, at);
+                caret_ = edit_text::wordLeft(text_, caret_);
             } else {
                 caret_ = previous(text_, caret_);
             }
         } else if (key == Key::Right) {
             // Ctrl goes to the start of the next word.
             if (ctrl) {
-                std::size_t at = wordEnd(text_, caret_);
-                while (at < text_.size() && endsWord(text_[at])) {
-                    ++at;
-                }
-                caret_ = at;
+                caret_ = edit_text::wordRight(text_, caret_);
             } else {
                 caret_ = next(text_, caret_);
             }

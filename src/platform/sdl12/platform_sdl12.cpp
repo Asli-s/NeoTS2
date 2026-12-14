@@ -37,6 +37,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::S, SDLK_s},
     {Key::T, SDLK_t},
     {Key::W, SDLK_w},
+    {Key::V, SDLK_v},
     {Key::X, SDLK_x},
     {Key::Y, SDLK_y},
     {Key::Z, SDLK_z},
@@ -242,6 +243,13 @@ void stopTextInput() {
     gTextInput = false;
     SDL_EnableUNICODE(0);
 }
+
+// SDL 1.2 has no clipboard.
+std::string clipboardText() {
+    return {};
+}
+
+void setClipboardText(const std::string&) {}
 
 void mousePosition(float& x, float& y) {
     int ix = 0, iy = 0;

@@ -5,6 +5,7 @@
 #include "formats/objd.hpp"
 #include "scene/lot_parts.hpp"
 #include "sim/recolour_rows.hpp"
+#include "sim/selection.hpp"
 #include "sim/snap.hpp"
 
 #include <algorithm>
@@ -61,15 +62,16 @@ std::string modelKey(const std::string& model) {
 
 // The game lets the hand lift an object only while bit 0x02 of its data 0x2B is set, then while no
 // part of it is in use, no Sim sits in its slots (unless bit 0x80 of its data 0x2B is set) and
-// nothing in its slots is in use, and last while bit 0x20 of its data 0x2B is clear. Not done yet:
-// one more rule for some lot types.
+// nothing in its slots is in use, and last while bit 0x20 of its data 0x2B is clear. The moveObjects
+// cheat skips all but the last rule and lets the hand take Sims, which keep their interaction and pose.
+// Not done yet: one more rule for some lot types.
 std::optional<LotLife::HandRefusal> LotLife::handRefusal(std::uint32_t object) {
     constexpr std::size_t kMoveFlagsField = 0x2B;
     constexpr std::int16_t kMovable = 0x02, kNotMovable = 0x20, kSimsInSlotsAllowed = 0x80;
     constexpr int kCantMove = 0x26, kInUse = 0x27, kSimInSlots = 0x39, kSlotsInUse = 0x3A;
     const std::uint32_t lead = handLead(object);
     const auto* o = lotObject(lead);
-    if (o == nullptr || o->removed || o->isPerson() || o->x == ts2::sim::kOffLot) {
+    if (o == nullptr || o->removed || (o->isPerson() && !moveObjects_) || o->x == ts2::sim::kOffLot) {
         return HandRefusal{};
     }
     // What sits in another object's slot can be lifted from there. Whether one a Sim holds can is not
@@ -84,6 +86,9 @@ std::optional<LotLife::HandRefusal> LotLife::handRefusal(std::uint32_t object) {
         return HandRefusal{};
     }
     const std::int16_t move = o->data[kMoveFlagsField];
+    if (moveObjects_) {
+        return (move & kNotMovable) != 0 ? std::optional{HandRefusal{kCantMove, lead}} : std::nullopt;
+    }
     if ((move & kMovable) == 0) {
         return HandRefusal{kCantMove, lead};
     }
@@ -198,19 +203,53 @@ std::optional<LotLife::HandSpot> LotLife::handSpotOf(std::uint32_t object) {
     return spot;
 }
 
-// The game snaps the hand to the middle of the tile under the cursor.
-LotLife::HandSpot LotLife::handSpotAt(const std::array<float, 3>& scenePoint, int storey, std::int16_t facing, bool snap) const {
+LotLife::HandSpot LotLife::handSpotAt(const std::array<float, 3>& scenePoint, int storey, std::int16_t facing, HandSnap snap) const {
     const auto [x, y] = routePoint(scenePoint);
-    if (!snap) {
-        return {x, y, storey, facing};
+    switch (snap) {
+    case HandSnap::None: return {x, y, storey, facing};
+    case HandSnap::Quarter: {
+        // Truncated, not floored, so negative values round toward zero.
+        const auto quarter = [](float v) { return std::trunc(v * 4.0f + 0.5f) * 0.25f; };
+        return {quarter(x), quarter(y), storey, facing};
+    }
+    case HandSnap::Tile: break;
     }
     return {std::floor(x) + 0.5f, std::floor(y) + 0.5f, storey, facing};
+}
+
+bool LotLife::handQuarterTiles(std::uint32_t object) {
+    constexpr std::size_t kNoQuarterTilesField = 0x22;
+    constexpr int kWholeTileTypes[] = {8, 9, 0x13};
+    const auto* o = lotObject(object);
+    if (o == nullptr || o->definition.field(kNoQuarterTilesField) == 1) {
+        return false;
+    }
+    return std::ranges::find(kWholeTileTypes, static_cast<int>(o->definition.field(ts2::objd::field::kType))) == std::end(kWholeTileTypes);
+}
+
+std::optional<LotLife::HandSpot> LotLife::handFencePostSpot(std::uint32_t object, const HandSpot& at) {
+    const auto* o = lotObject(object);
+    const auto corner = o != nullptr ? sim_->fencePostSpot(*o, at.x, at.y, at.storey) : std::nullopt;
+    if (!corner) {
+        return std::nullopt;
+    }
+    return HandSpot{(*corner)[0], (*corner)[1], at.storey, at.facing};
+}
+
+bool LotLife::handStandsOnPosts(std::uint32_t object) {
+    constexpr std::size_t kPlacementFlagsField = 0x2A;
+    constexpr std::uint16_t kOnFenceTop = 0x2000;
+    const auto* o = lotObject(object);
+    return o != nullptr && (o->data[kPlacementFlagsField] & kOnFenceTop) != 0;
 }
 
 std::optional<ts2::sim::LotSimulation::PlaceRefusal> LotLife::handPlaceRefusal(std::uint32_t object, const HandSpot& spot, bool fencesAllowed) {
     const auto* o = lotObject(object);
     if (o == nullptr) {
         return ts2::sim::LotSimulation::PlaceRefusal{0, spot.x, spot.y, spot.storey};
+    }
+    if (moveObjects_) {
+        return std::nullopt;
     }
     // The game's hand tests the lot's locked tiles before the placement test.
     constexpr float kFixed = 65536.0f;
@@ -265,6 +304,14 @@ void LotLife::handMove(std::uint32_t object, const HandSpot& spot) {
     ts2::sim::snapTo(world, *o,
                      ts2::sim::SnapTarget{static_cast<std::int32_t>(std::lround(spot.x * kFixed)), static_cast<std::int32_t>(std::lround(spot.y * kFixed)),
                                           spot.storey, spot.facing, false, false});
+    // A Sim's clips start again from its new spot, so none draws it back where it was.
+    if (o->isPerson()) {
+        if (const auto own = ownAnimations_.find(object); own != ownAnimations_.end()) {
+            own->second.started.clear();
+            own->second.settledAt.reset();
+            own->second.tail.reset();
+        }
+    }
 }
 
 void LotLife::handUserPlacement(std::uint32_t object) {
@@ -388,7 +435,7 @@ std::optional<LotLife::HandSpot> LotLife::handSlotAt(std::uint32_t object, const
         }
         // The slot found is the one tested, and a refusal sends the hand to the floor.
         const auto slot = static_cast<std::int16_t>(at % count);
-        if (!sim_->takesInSlot(held->id, container->id, slot)) {
+        if (!moveObjects_ && !sim_->takesInSlot(held->id, container->id, slot)) {
             return forget();
         }
         handSlotMemory_ = {slot, container->id};
@@ -496,6 +543,8 @@ bool LotLife::handKeep(std::uint32_t object, std::int32_t fundsChange) {
     }
     handKeptWith_[o->id] = std::move(kept);
     changeFunds(fundsChange);
+    // Buy mode pauses the ticks that move the selection on, but a sold Sim stops being selected at once.
+    ts2::sim::keepSelection(world, sim_->code(), sim_->globals());
     return true;
 }
 
@@ -695,14 +744,43 @@ void LotLife::handRecolour(std::uint32_t object, std::span<const ts2::content::R
                 });
             });
         };
+        constexpr std::uint16_t kMaterialNames = 0x88;
+        // Against a broken table.
+        constexpr std::size_t kMostRows = 1024;
+        const auto shown = [&](std::size_t row) {
+            if (row + 1 < part->materialNames.size() && !part->materialNames[row + 1].empty()) {
+                return part->materialNames[row + 1];
+            }
+            return code.string(part->group, kMaterialNames, row).value_or(std::string());
+        };
         for (const auto& choice : choices) {
-            if (!takes(choice) ||
-                !ts2::sim::applyRecolour(code, *part, sim_->recolours(), choice.model, choice.subset, choice.material)) {
+            if (!takes(choice)) {
+                continue;
+            }
+            std::vector<std::string> before;
+            for (std::size_t row = 0; row < kMostRows && (row + 1 < part->materialNames.size() || code.string(part->group, kMaterialNames, row)); ++row) {
+                before.push_back(shown(row));
+            }
+            if (!ts2::sim::applyRecolour(code, *part, sim_->recolours(), choice.model, choice.subset, choice.material)) {
                 continue;
             }
             std::erase_if(part->recolours, [&](const ts2::sim::ChosenRecolour& had) { return bare(had.model) == bare(choice.model) && had.subset == choice.subset; });
             part->recolours.push_back({choice.model, choice.subset, choice.material});
-            ts2::sim::putMaterial(sim_->world(), *part, {choice.subset, choice.material}, false);
+            // A lamp its script has lit takes the recolour's lit material, not the catalog's unlit one.
+            // What the game passes here is not known yet.
+            std::string material = choice.material;
+            for (const auto& change : part->materialChanges) {
+                if (bare(change.group) != bare(choice.subset)) {
+                    continue;
+                }
+                for (std::size_t row = 0; row < before.size(); ++row) {
+                    if (!before[row].empty() && change.material == before[row] && !shown(row).empty()) {
+                        material = shown(row);
+                        break;
+                    }
+                }
+            }
+            ts2::sim::putMaterial(sim_->world(), *part, {choice.subset, material}, false);
         }
     }
 }

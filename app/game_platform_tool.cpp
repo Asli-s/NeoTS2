@@ -407,45 +407,9 @@ void Game::planPlatform() {
                 }
             }
         }
-        // Taking a stage out, every tile: no deck or foundation on any quarter, and where the tile is
-        // all one stage, no object that can't stay and no fence or half wall on a quarter's edge.
         for (const auto& [tile, mask] : stage ? byTile : std::map<std::array<std::int32_t, 2>, std::uint8_t>{}) {
-            const auto [gx, gy] = tile;
-            bool platform = false;
-            for (int q = 0; q < 4; ++q) {
-                const auto kind = kindAt(level, gx, gy, q);
-                platform = platform || kind == PlatformKind::Deck || kind == PlatformKind::Foundation;
-            }
-            if (platform) {
-                refuse(kStagePlatformOnTile, gx, gy);
-            }
-            std::optional<std::int32_t> shared;
-            bool oneStage = true;
-            for (int q = 0; q < 4; ++q) {
-                if ((mask >> q & 1) == 0) {
-                    continue;
-                }
-                const std::int32_t id = regionAt(lot, gridGround + level, gx, gy, q);
-                oneStage = oneStage && kindAt(level, gx, gy, q) == PlatformKind::Stage && (!shared || *shared == id);
-                shared = id;
-            }
-            if (!oneStage) {
-                continue;
-            }
-            for (const auto* o : objectsOn(gx, gy)) {
-                if (!mayStandOnStage(*o)) {
-                    refuse(kStageObjectStays, gx, gy);
-                }
-            }
-            for (int q = 0; q < 4; ++q) {
-                if ((mask >> q & 1) == 0) {
-                    continue;
-                }
-                for (const auto& piece : quarterEdges(gx, gy, q, false)) {
-                    if (wallManager_->halfWallOn(piece, true) || wallManager_->halfWallOn(piece, false) || fenceOn(piece)) {
-                        refuse(kStageWallStays, gx, gy);
-                    }
-                }
+            if (const auto code = stageRemovalRefusal(level, tile[0], tile[1], mask)) {
+                refuse(*code, tile[0], tile[1]);
             }
         }
     }
@@ -524,6 +488,63 @@ void Game::planPlatform() {
         hideWorldTip();
         platformTipShown_ = false;
     }
+}
+
+// Taking a stage out: no deck or foundation on any quarter of the tile, and where the masked quarters
+// are all one stage, no object that can't stay and no fence or half wall on a quarter's edge.
+std::optional<int> Game::stageRemovalRefusal(int storey, std::int32_t gx, std::int32_t gy, std::uint8_t mask) {
+    const auto& lot = *lotContent_;
+    const auto& scripts = assets_.get()->buildScripts();
+    const std::int32_t level = ts2::content::groundGridLevel(lot) + storey;
+    const auto kindAt = [&](int q) -> std::optional<PlatformKind> {
+        const auto found = scripts.platforms.find(regionAt(lot, level, gx, gy, q));
+        return found != scripts.platforms.end() ? std::optional(found->second.kind) : std::nullopt;
+    };
+    for (int q = 0; q < 4; ++q) {
+        const auto kind = kindAt(q);
+        if (kind == PlatformKind::Deck || kind == PlatformKind::Foundation) {
+            return kStagePlatformOnTile;
+        }
+    }
+    std::optional<std::int32_t> shared;
+    for (int q = 0; q < 4; ++q) {
+        if ((mask >> q & 1) == 0) {
+            continue;
+        }
+        const std::int32_t id = regionAt(lot, level, gx, gy, q);
+        if (kindAt(q) != PlatformKind::Stage || (shared && *shared != id)) {
+            return std::nullopt;
+        }
+        shared = id;
+    }
+    std::optional<int> refused;
+    lotLife_->simulation().world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
+        // The simulation's tiles run the other way round from the floor grid.
+        if (!o.removed && o.tile && o.tile->y == gx && o.tile->x == gy && o.tile->level - 1 == storey && !mayStandOnStage(o)) {
+            refused = kStageObjectStays;
+            return true;
+        }
+        return false;
+    });
+    if (refused) {
+        return refused;
+    }
+    startWallManager();
+    const float x = static_cast<float>(gx), y = static_cast<float>(gy);
+    const std::array<ts2::content::WallSegment, 4> edges{{{x, y + 1, x, y, storey}, {x + 1, y + 1, x, y + 1, storey},
+                                                          {x + 1, y, x + 1, y + 1, storey}, {x, y, x + 1, y, storey}}};
+    for (int q = 0; q < 4; ++q) {
+        if ((mask >> q & 1) == 0) {
+            continue;
+        }
+        const auto& piece = edges[static_cast<std::size_t>(q)];
+        const auto style = wallManager_->styleOn(piece);
+        const auto* fence = style ? assets_.get()->fence(*style) : nullptr;
+        if (wallManager_->halfWallOn(piece, true) || wallManager_->halfWallOn(piece, false) || (fence != nullptr && !fence->halfWall)) {
+            return kStageWallStays;
+        }
+    }
+    return std::nullopt;
 }
 
 void Game::platformButton(bool down) {

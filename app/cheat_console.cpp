@@ -1,11 +1,13 @@
 #include "cheat_console.hpp"
 
 #include "diag/log.hpp"
+#include "edit_text.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <format>
 #include <optional>
+#include <utility>
 
 namespace app {
 
@@ -32,24 +34,11 @@ const std::string kOutputFont = "CheatConsole";
 // How much history the game keeps by default isn't known yet.
 constexpr std::size_t kMaxLine = 1024, kMaxOutput = 200, kMaxHistory = 100;
 
-bool continuation(char c) {
-    return (static_cast<unsigned char>(c) & 0xC0) == 0x80;
-}
+constexpr std::uint64_t kWordPressMs = 500;
+constexpr std::array<float, 4> kHighlight{0, 0, 0, 1}, kSelectedText{1, 1, 1, 1};
 
-std::size_t previous(const std::string& text, std::size_t at) {
-    while (at > 0 && continuation(text[--at])) {
-    }
-    return at;
-}
-
-std::size_t next(const std::string& text, std::size_t at) {
-    if (at >= text.size()) {
-        return text.size();
-    }
-    while (++at < text.size() && continuation(text[at])) {
-    }
-    return at;
-}
+using app::edit_text::next;
+using app::edit_text::previous;
 
 ts2::ui::Window window(const char* iid, int x, int y, int w, int h, const std::string& font = kFont) {
     ts2::ui::Window out;
@@ -86,6 +75,7 @@ void CheatConsole::build(ts2::ui::Screen& screen, int width) {
     screen.setImage(field, shade(255, 255, 255, 255));
     lineText_ = screen.addWindows({window("IGZWinText", 2, 1, fieldW - 6, kFieldHeight - 2, kOutputFont)}, 2, 1, field);
     screen.setTextColor(lineText_, {0, 0, 0, 1});
+    screen.setSelectionColors(lineText_, kHighlight, kSelectedText);
     pane_ = screen.addWindows({window("IGZWinGen", kOutputX, kOutputY, width - kOutputX - kOutputRight, kOutputBottom - kOutputY)}, kOutputX, kOutputY, bar_);
     screen.setImage(pane_, shade(232, 233, 255, 255));
     paneLines_.clear();
@@ -171,12 +161,27 @@ void CheatConsole::focus(ts2::ui::Screen& screen, bool on) {
     showLine(screen);
 }
 
-bool CheatConsole::mouseDown(ts2::ui::Screen& screen, int x, int y, bool left, std::uint64_t ms) {
+bool CheatConsole::mouseDown(ts2::ui::Screen& screen, int x, int y, bool left, std::uint64_t ms, bool shift) {
     if (!open_) {
         return false;
     }
     const auto [fx, fy, fw, fh] = fieldArea_;
-    focus(screen, x >= fx && x < fx + fw && y >= fy && y < fy + fh);
+    const bool inField = x >= fx && x < fx + fw && y >= fy && y < fy + fh;
+    if (inField && left) {
+        caret_ = screen.textIndexAt(lineText_, x);
+        if (!shift) {
+            anchor_ = caret_;
+        }
+        if (timing_ && ms - pressedAt_ <= kWordPressMs) {
+            timing_ = false;
+            edit_text::selectWord(line_, anchor_, caret_);
+        } else {
+            timing_ = true;
+            pressedAt_ = ms;
+        }
+        selecting_ = true;
+    }
+    focus(screen, inField);
     if (left && onScrollBar(x, y)) {
         scroll_.press(scrollY(y), ms);
         showOutput(screen);
@@ -185,12 +190,23 @@ bool CheatConsole::mouseDown(ts2::ui::Screen& screen, int x, int y, bool left, s
 }
 
 void CheatConsole::mouseMove(ts2::ui::Screen& screen, int x, int y) {
+    if (selecting_) {
+        const std::size_t at = screen.textIndexAt(lineText_, x);
+        if (at != caret_) {
+            caret_ = at;
+            showLine(screen);
+        }
+        return;
+    }
     if (scroll_.move(scrollY(y), onScrollBar(x, y))) {
         showOutput(screen);
     }
 }
 
 void CheatConsole::mouseUp(ts2::ui::Screen& screen, int, int y) {
+    if (std::exchange(selecting_, false)) {
+        return;
+    }
     scroll_.release(scrollY(y));
     showOutput(screen);
 }
@@ -211,45 +227,105 @@ int CheatConsole::scrollY(int y) const {
 }
 
 void CheatConsole::text(ts2::ui::Screen& screen, const std::string& typed) {
-    if (!focused_ || line_.size() + typed.size() > kMaxLine) {
+    if (!focused_) {
         return;
     }
-    line_.insert(caret_, typed);
-    caret_ += typed.size();
+    insert(typed);
     showLine(screen);
 }
 
-void CheatConsole::key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim::CheatLot* lot) {
+bool CheatConsole::eraseSelection() {
+    if (caret_ == anchor_) {
+        return false;
+    }
+    const std::size_t begin = std::min(anchor_, caret_), end = std::max(anchor_, caret_);
+    line_.erase(begin, end - begin);
+    caret_ = anchor_ = begin;
+    return true;
+}
+
+void CheatConsole::insert(const std::string& typed) {
+    eraseSelection();
+    for (std::size_t at = 0; at < typed.size();) {
+        // What the game does with a line break pasted into its one-line box is not known yet.
+        if (typed[at] == '\n' || typed[at] == '\r') {
+            break;
+        }
+        const std::size_t bytes = edit_text::characterBytes(typed, at);
+        if (bytes == 0 || static_cast<unsigned char>(typed[at]) < 0x20) {
+            at += std::max<std::size_t>(bytes, 1);
+            continue;
+        }
+        if (line_.size() + bytes > kMaxLine) {
+            break;
+        }
+        line_.insert(caret_, typed, at, bytes);
+        caret_ += bytes;
+        at += bytes;
+    }
+    anchor_ = caret_;
+}
+
+void CheatConsole::key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim::CheatLot* lot, bool shift, bool ctrl) {
     using ts2::platform::Key;
     if (!focused_) {
         return;
     }
+    // The clipboard keys take Ctrl alone, so Ctrl+Shift+C still closes the window.
+    const bool ctrlOnly = ctrl && !shift && !ts2::platform::altHeld();
     switch (key) {
     case Key::Return: run(screen, lot); return;
     case Key::Escape: close(screen); return;
     case Key::Backspace:
-        if (caret_ > 0) {
+        if (!eraseSelection() && caret_ > 0) {
             const std::size_t from = previous(line_, caret_);
             line_.erase(from, caret_ - from);
-            caret_ = from;
+            caret_ = anchor_ = from;
         }
         break;
     case Key::Delete:
-        if (caret_ < line_.size()) {
+        if (!eraseSelection() && caret_ < line_.size()) {
             line_.erase(caret_, next(line_, caret_) - caret_);
         }
         break;
-    case Key::Left: caret_ = previous(line_, caret_); break;
-    case Key::Right: caret_ = next(line_, caret_); break;
-    case Key::Home: caret_ = 0; break;
-    case Key::End: caret_ = line_.size(); break;
+    case Key::Left:
+    case Key::Right:
+    case Key::Home:
+    case Key::End:
+        if (key == Key::Left) {
+            caret_ = ctrl ? edit_text::wordLeft(line_, caret_) : previous(line_, caret_);
+        } else if (key == Key::Right) {
+            caret_ = ctrl ? edit_text::wordRight(line_, caret_) : next(line_, caret_);
+        } else {
+            caret_ = key == Key::Home ? 0 : line_.size();
+        }
+        if (!shift) {
+            anchor_ = caret_;
+        }
+        break;
+    case Key::C:
+    case Key::X:
+        if (!ctrlOnly || caret_ == anchor_) {
+            return;
+        }
+        ts2::platform::setClipboardText(line_.substr(std::min(anchor_, caret_), std::max(anchor_, caret_) - std::min(anchor_, caret_)));
+        if (key == Key::X) {
+            eraseSelection();
+        }
+        break;
+    case Key::V:
+        if (!ctrlOnly) {
+            return;
+        }
+        insert(ts2::platform::clipboardText());
+        break;
     // Up shows the line run before the one shown. Down the one after it, and past the last an empty line.
     case Key::Up:
         if (historyAt_ == 0) {
             return;
         }
         line_ = history_[--historyAt_];
-        caret_ = line_.size();
+        caret_ = anchor_ = line_.size();
         break;
     case Key::Down:
         if (historyAt_ + 1 < history_.size()) {
@@ -260,7 +336,7 @@ void CheatConsole::key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim
         } else {
             return;
         }
-        caret_ = line_.size();
+        caret_ = anchor_ = line_.size();
         break;
     default: return;
     }
@@ -298,7 +374,7 @@ void CheatConsole::run(ts2::ui::Screen& screen, ts2::sim::CheatLot* lot) {
     }
     historyAt_ = history_.size();
     line_.clear();
-    caret_ = 0;
+    caret_ = anchor_ = 0;
     if (result.window == ts2::sim::CheatResult::Window::Hide || (!expanded_ && !wasExpanded)) {
         close(screen);
         return;
@@ -310,6 +386,7 @@ void CheatConsole::run(ts2::ui::Screen& screen, ts2::sim::CheatLot* lot) {
 
 void CheatConsole::showLine(ts2::ui::Screen& screen) {
     screen.setText(lineText_, line_);
+    screen.setSelection(lineText_, focused_ ? anchor_ : 0, focused_ ? caret_ : 0);
     screen.setCaret(lineText_, focused_ ? std::optional<std::size_t>(caret_) : std::nullopt);
 }
 

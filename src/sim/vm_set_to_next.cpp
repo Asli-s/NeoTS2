@@ -258,7 +258,7 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
                                  searchType == kSearchNonHuman || searchType == kSearchSpecies1Or2 ||
                                  searchType == kSearchSpecies1 || searchType == kSearchSpecies2 ||
                                  searchType == kSearchSpecies3;
-    const auto accepted = [&](const SimObject& s) { return matches(s) && passesFilters(s); };
+    const auto accepted = [&](const SimObject& s) { return !s.deleting && matches(s) && passesFilters(s); };
     const std::int16_t from = read(targetOwner, targetData, f);
     SimObject* next = walksObjectList ? world().nextInList(from, accepted)
                       : walksPersonList ? world().nextPerson(from, accepted)

@@ -687,25 +687,12 @@ void Screen::setTextSharpness(float sharpness) {
     setWorldTip(std::exchange(worldTip_.text, {}));
 }
 
-// A window's text as lines. Wrapped text, and a button caption with wrapcaption, breaks between
-// words to fit the area inside the gutters,
-// each paragraph (a line break in the text) on its own, and loses its blank lines at the end.
-// A text window that isn't wrapped still breaks at each line break.
+// A window's text as lines. A text window, wrapped text and a button caption with wrapcaption break
+// between words to fit the area inside the gutters, each paragraph on its own, and lose their blank
+// lines at the end. A text window breaks its lines even when its script says it isn't wrapped.
 std::vector<std::string> Screen::wrapLines(const Window& w, const FontStyle& style) const {
-    if (!w.wrapped && !w.wrapCaption) {
-        if (w.kind != Kind::Text || w.text.find_first_of("\r\n") == std::string::npos) {
-            return {w.text};
-        }
-        std::vector<std::string> lines;
-        for (std::size_t from = 0;;) {
-            const std::size_t end = w.text.find_first_of("\r\n", from);
-            lines.push_back(w.text.substr(from, end == std::string::npos ? std::string::npos : end - from));
-            if (end == std::string::npos) {
-                break;
-            }
-            from = end + (w.text.compare(end, 2, "\r\n") == 0 ? 2 : 1);
-        }
-        return lines;
+    if (!w.wrapped && !w.wrapCaption && w.kind != Kind::Text) {
+        return {w.text};
     }
     // A scroll bar inside the window takes its share of the width.
     int room = w.w - 2 * w.gutters[0];
@@ -715,7 +702,20 @@ std::vector<std::string> Screen::wrapLines(const Window& w, const FontStyle& sty
             room = std::min(room, child.x - 2 * w.gutters[0]);
         }
     }
-    return wrapAt(w.text, style, room);
+    if (w.text.find('\r') == std::string::npos) {
+        return wrapAt(w.text, style, room);
+    }
+    // A carriage return breaks the line too, alone or before a line feed.
+    std::string text;
+    text.reserve(w.text.size());
+    for (std::size_t i = 0; i < w.text.size(); ++i) {
+        if (w.text[i] != '\r') {
+            text += w.text[i];
+        } else if (i + 1 == w.text.size() || w.text[i + 1] != '\n') {
+            text += '\n';
+        }
+    }
+    return wrapAt(text, style, room);
 }
 
 std::vector<std::size_t> Screen::wrapStarts(const Window& w, const FontStyle& style) const {
@@ -949,6 +949,14 @@ void Screen::setSelection(int window, std::size_t begin, std::size_t end) {
     }
 }
 
+void Screen::setSelectionColors(int window, const std::array<float, 4>& highlight, const std::array<float, 4>& text) {
+    if (window >= 0) {
+        Window& w = windows_[static_cast<std::size_t>(window)];
+        w.highlightColor = highlight;
+        w.selectedTextColor = text;
+    }
+}
+
 void Screen::setCaret(int window, std::optional<std::size_t> at) {
     if (window >= 0) {
         windows_[static_cast<std::size_t>(window)].caret = at;
@@ -1144,7 +1152,7 @@ void Screen::resize(int window, int w, int h) {
         const bool widthChanged = target.w != w;
         target.w = w;
         target.h = h;
-        if (widthChanged && target.wrapped) {
+        if (widthChanged && (target.wrapped || target.kind == Kind::Text)) {
             layoutText(window);
         }
     }
@@ -1235,7 +1243,10 @@ void Screen::fitToText(int window) {
         return;
     }
     const Window& w = windows_[static_cast<std::size_t>(window)];
-    resize(window, textWidth(window) + 2 * w.gutters[0], textHeight(window) + 2 * w.gutters[1]);
+    // The width first, as the height follows the lines it breaks.
+    const int width = textWidth(window) + 2 * w.gutters[0];
+    resize(window, width, w.h);
+    resize(window, width, textHeight(window) + 2 * w.gutters[1]);
 }
 
 int Screen::textWidth(int window) {
@@ -2190,7 +2201,7 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
             // A text box's selection is a highlighted stretch on each line it covers, from the
             // line's text start to its text end at most (an empty line gets none), as tall as a
             // line, with its text in the selected colour.
-            if (w.kind == Kind::TextEdit && w.selectionEnd > w.selectionBegin) {
+            if ((w.kind == Kind::TextEdit || w.kind == Kind::Text) && w.selectionEnd > w.selectionBegin) {
                 const FontStyle& style = fonts_.style(w.font);
                 auto span = [&](std::size_t begin, std::size_t end, float lineTop, float lineBottom) {
                     const std::size_t a = std::max(begin, w.selectionBegin), b = std::min(end, w.selectionEnd);
@@ -2362,6 +2373,26 @@ void Screen::emitLines(const Window& w, float x0, float y0, std::vector<Quad>& o
         if (cx1 > cx0 && cy1 > cy0) {
             out.push_back({cx0, cy0, cx1, cy1, (cx0 - tx) / tw, (band + cy0 - ty) / th, (cx1 - tx) / tw, (band + cy1 - ty) / th, w.textImage,
                            w.textColor});
+        }
+        // A one-line text given a selection or a caret, as the cheat window's field is, shows them.
+        if (lines != 1 || cy1 <= cy0 || (w.selectionEnd <= w.selectionBegin && !w.caret)) {
+            continue;
+        }
+        const FontStyle& style = fonts_.style(w.font);
+        const auto at = [&](std::size_t index) {
+            return tx + static_cast<float>(fonts_.width(style, w.text.substr(0, std::min(index, w.text.size()))));
+        };
+        if (w.selectionEnd > w.selectionBegin) {
+            const float sx0 = std::clamp(at(w.selectionBegin), cx0, cx1), sx1 = std::clamp(at(w.selectionEnd), cx0, cx1);
+            if (sx1 > sx0) {
+                out.push_back({sx0, cy0, sx1, cy1, 0, 0, 1, 1, white_, w.highlightColor});
+                out.push_back({sx0, cy0, sx1, cy1, (sx0 - tx) / tw, (band + cy0 - ty) / th, (sx1 - tx) / tw, (band + cy1 - ty) / th, w.textImage,
+                               w.selectedTextColor});
+            }
+        }
+        if (w.caret) {
+            const float cx = std::min(at(*w.caret), x1 - 1);
+            out.push_back({cx, cy0, cx + 1, cy1, 0, 0, 1, 1, white_, w.caretColor});
         }
     }
 }

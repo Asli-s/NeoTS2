@@ -69,8 +69,13 @@ constexpr Command kCommands[] = {
     {"lockAspiration", "lockAspiration [on/off]: Locks/Unlocks the aspiration score of sims on the lot."},
     {"maxMotives", "Sets all the motives to maximum for all sims on the lot"},
     {"motiveDecay", "motiveDecay [on/off]: Turns motive decay on/off for all sims on the lot "},
+    {"moveObjects", "[on|off] Allows user to move objects that are normally unmoveable."},
     {"setHour", "[0-23] sets the hour of the day"},
+    {"setQuarterTilePlacement", "args: [on | off] Turns quarter tile placement on/off."},
 };
+
+constexpr std::string_view kQuarterTiles = "quarterTilePlacementEnabled";
+constexpr std::string_view kOnByDefault[] = {"snapObjectsToGrid"};
 
 // Person data 0x1D: 2 stops a Sim's motives from decaying and from moving by their motive changes.
 constexpr std::size_t kMotivesPaused = 0x1D;
@@ -139,7 +144,10 @@ bool CheatProperties::NoCase::operator()(std::string_view a, std::string_view b)
 
 bool CheatProperties::get(std::string_view name) const {
     const auto found = values_.find(name);
-    return found != values_.end() && found->second;
+    if (found != values_.end()) {
+        return found->second;
+    }
+    return std::ranges::any_of(kOnByDefault, [&](std::string_view on) { return sameNoCase(on, name); });
 }
 
 void CheatProperties::set(std::string_view name, bool value) {
@@ -219,6 +227,29 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
     }
     if (sameNoCase(name, "lockAspiration")) {
         result.ok = setOnLot(lot, args, kAspirationLocked, 1, 0);
+        return result;
+    }
+    if (sameNoCase(name, "moveObjects")) {
+        if (args.size() < 2) {
+            return result;
+        }
+        const auto on = boolValue(args[1]);
+        if (!on) {
+            return result;
+        }
+        result.ok = true;
+        if (lot != nullptr) {
+            properties.moveObjects = *on;
+        }
+        return result;
+    }
+    if (sameNoCase(name, "setQuarterTilePlacement")) {
+        // Only a single "on" or "off" changes it, not true or false. What the game writes in its window
+        // for other words is not known yet.
+        result.ok = true;
+        if (args.size() == 2 && (sameNoCase(args[1], "on") || sameNoCase(args[1], "off"))) {
+            properties.set(kQuarterTiles, sameNoCase(args[1], "on"));
+        }
         return result;
     }
     result.output.emplace_back("Unknown command");

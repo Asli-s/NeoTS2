@@ -69,6 +69,7 @@ public:
     // A text box's selection (bytes `begin` to `end` of its text, shown in its highlight colour, none
     // when they are equal) and its caret (before byte `at`, none when not given).
     void setSelection(int window, std::size_t begin, std::size_t end);
+    void setSelectionColors(int window, const std::array<float, 4>& highlight, const std::array<float, 4>& text);
     void setCaret(int window, std::optional<std::size_t> at);
     // The place in a window's text (a byte index between characters) nearest to screen x.
     std::size_t textIndexAt(int window, int x);

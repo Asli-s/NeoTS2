@@ -19,6 +19,8 @@ namespace app {
 // help. After any other line the window closes, unless the output was open already. Escape closes it,
 // Up and Down recall earlier lines, and a press elsewhere takes the keyboard until a press in its field.
 // The output uses Lucida Console when present, which has the width of the game's Lucida Sans Typewriter.
+// The field takes selection and the clipboard as the game's one-line text box does. Not done yet:
+// Ctrl+Z and Ctrl+Y, which undo and redo in the game.
 class CheatConsole {
 public:
     explicit CheatConsole(ts2::sim::CheatProperties& properties) : properties_(properties) {}
@@ -29,11 +31,9 @@ public:
     // Whether typing goes to the window. Then the camera's keys are left alone.
     bool takesKeys() const { return open_ && focused_; }
     // A mouse button pressed at (x, y) in UI units at time `ms`. The window stays open, and it takes
-    // the keyboard only when the press is in its text field. A left press on the scroll bar works it.
-    // True when the press is on the window's bar.
-    bool mouseDown(ts2::ui::Screen& screen, int x, int y, bool left, std::uint64_t ms);
-    // While the scroll bar holds the mouse it takes its moves and its release.
-    bool holdsMouse() const { return scroll_.pressed() != ts2::ui::ScrollBar::Part::None; }
+    // the keyboard only when the press is in its text field. True when the press is on the window's bar.
+    bool mouseDown(ts2::ui::Screen& screen, int x, int y, bool left, std::uint64_t ms, bool shift = false);
+    bool holdsMouse() const { return selecting_ || scroll_.pressed() != ts2::ui::ScrollBar::Part::None; }
     void mouseMove(ts2::ui::Screen& screen, int x, int y);
     void mouseUp(ts2::ui::Screen& screen, int x, int y);
     // Called each frame: a held scroll arrow or track press repeats.
@@ -45,7 +45,7 @@ public:
     // Typing into the line and the keys the window uses while it is open. Enter runs the line on
     // `lot`, null outside a lot.
     void text(ts2::ui::Screen& screen, const std::string& typed);
-    void key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim::CheatLot* lot);
+    void key(ts2::ui::Screen& screen, ts2::platform::Key key, ts2::sim::CheatLot* lot, bool shift = false, bool ctrl = false);
 
 private:
     void build(ts2::ui::Screen& screen, int width);
@@ -56,6 +56,9 @@ private:
     void showLine(ts2::ui::Screen& screen);
     void showOutput(ts2::ui::Screen& screen);
     void addOutput(std::string line);
+    // Leaves out control characters and broken UTF-8, and stops at the line's limit.
+    void insert(const std::string& typed);
+    bool eraseSelection();
 
     ts2::sim::CheatProperties& properties_;
     bool open_ = false;
@@ -73,7 +76,10 @@ private:
     std::vector<int> paneLines_;  // the output part's rows, top first
     int width_ = 0;
     std::string line_;
-    std::size_t caret_ = 0;  // in bytes, between characters
+    std::size_t caret_ = 0, anchor_ = 0;  // in bytes, the selection runs from the anchor to the caret
+    bool selecting_ = false;
+    std::uint64_t pressedAt_ = 0;
+    bool timing_ = false;
     std::deque<std::string> output_;
     std::vector<std::string> history_;
     std::size_t historyAt_ = 0;  // the line shown from the history, history_.size() for a new one

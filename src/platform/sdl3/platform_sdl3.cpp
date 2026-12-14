@@ -127,6 +127,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::R, SDLK_R, SDL_SCANCODE_R},
     {Key::S, SDLK_S, SDL_SCANCODE_S},
     {Key::T, SDLK_T, SDL_SCANCODE_T},
+    {Key::V, SDLK_V, SDL_SCANCODE_V},
     {Key::W, SDLK_W, SDL_SCANCODE_W},
     {Key::X, SDLK_X, SDL_SCANCODE_X},
     {Key::Y, SDLK_Y, SDL_SCANCODE_Y},
@@ -319,6 +320,19 @@ void startTextInput() {
 void stopTextInput() {
     for (Window* w : windows()) {
         SDL_StopTextInput(w->impl().window);
+    }
+}
+
+std::string clipboardText() {
+    char* text = SDL_GetClipboardText();
+    std::string out = text != nullptr ? text : "";
+    SDL_free(text);
+    return out;
+}
+
+void setClipboardText(const std::string& text) {
+    if (!SDL_SetClipboardText(text.c_str())) {
+        diag::warning(std::string("clipboard: the text could not be copied: ") + SDL_GetError());
     }
 }
 

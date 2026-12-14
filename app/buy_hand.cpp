@@ -121,7 +121,7 @@ void BuyHand::release(LotLife& lot) {
     stashed_ = false;
     takingOut_ = false;
     careerOwner_ = 0;
-    lastTile_.reset();
+    lastSpot_.reset();
     point_.reset();
     inWorld_ = false;
     lot.handForgetSlot();
@@ -129,7 +129,7 @@ void BuyHand::release(LotLife& lot) {
 
 void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
     // A new catalog object stands off the lot until the mouse first moves over it.
-    auto spot = point_ ? std::optional{lot.handSpotAt(point_->point, point_->storey, facing)} : lot.handSpotOf(carried_);
+    auto spot = point_ ? std::optional{lot.handSpotAt(point_->point, point_->storey, facing, snapping(lot))} : lot.handSpotOf(carried_);
     if (!spot) {
         return;
     }
@@ -203,7 +203,7 @@ void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
             facing = fit->facing;
         }
     }
-    place(lot, *spot, point_ ? lot.handSpotAt(point_->point, point_->storey, facing, false) : *spot);
+    place(lot, *spot, point_ ? lot.handSpotAt(point_->point, point_->storey, facing, LotLife::HandSnap::None) : *spot);
 }
 
 // The game runs this for every test: Pickup as the object leaves its spot, User Placement before the
@@ -213,6 +213,13 @@ void BuyHand::place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::
     if (inWorld_) {
         lot.handLeave(carried_, false);
         inWorld_ = false;
+    }
+    // A fence post comes before a slot or the floor.
+    if (const auto post = lot.handFencePostSpot(carried_, shown)) {
+        lot.handPut(carried_, *post);
+        inWorld_ = true;
+        setBad(lot, std::nullopt);
+        return;
     }
     // A container slot on the tile comes before the floor.
     if (const auto slot = lot.handSlotAt(carried_, spot)) {
@@ -258,7 +265,7 @@ void BuyHand::takeNew(LotLife& lot, std::optional<LotLife::HandSpot> at) {
     // It stands at no spot until its first test.
     lot.handSettle(carried_);
     if (at) {
-        lastTile_ = std::array<int, 3>{static_cast<int>(std::floor(at->x)), static_cast<int>(std::floor(at->y)), at->storey};
+        lastSpot_ = std::array<float, 3>{at->x, at->y, static_cast<float>(at->storey)};
         place(lot, *at, *at);
     } else {
         setBad(lot, std::nullopt);
@@ -332,7 +339,7 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
     lot.handUserPickup(carried_);
     inWorld_ = true;
     from_ = lot.handSpotOf(carried_);
-    lastTile_.reset();
+    lastSpot_.reset();
     setBad(lot, std::nullopt);
     return {Paid::What::Lifted};
 }
@@ -741,23 +748,44 @@ void BuyHand::moved(LotLife& lot, const FloorPoint& at) {
     }
     point_ = at;
     const std::int16_t facing = lot.handFacing(carried_);
-    const LotLife::HandSpot spot = lot.handSpotAt(at.point, at.storey, facing);
-    // The game tests the object again only when the tile under the mouse changes. Where it can't
-    // stand, it is shown at the mouse itself, not snapped to the tile.
-    const std::array<int, 3> tile{static_cast<int>(std::floor(spot.x)), static_cast<int>(std::floor(spot.y)), spot.storey};
-    const bool newTile = lastTile_ != tile;
-    if (newTile && lot.handTurnsToWalls(carried_)) {
-        lastTile_ = tile;
+    const LotLife::HandSpot spot = lot.handSpotAt(at.point, at.storey, facing, snapping(lot));
+    const LotLife::HandSpot raw = lot.handSpotAt(at.point, at.storey, facing, LotLife::HandSnap::None);
+    // The object is tested again only when its snapped spot changes. An object that stands on fence
+    // posts snaps to the nearest tile corner.
+    std::array<float, 3> key{spot.x, spot.y, static_cast<float>(spot.storey)};
+    if (lot.handStandsOnPosts(carried_)) {
+        key = {std::floor(raw.x + 0.5f), std::floor(raw.y + 0.5f), static_cast<float>(raw.storey)};
+    }
+    const bool newSpot = lastSpot_ != key;
+    if (newSpot && lot.handTurnsToWalls(carried_)) {
+        lastSpot_ = key;
         retest(lot, facing, true);
         return;
     }
     // Connecting columns join their neighbours as they are carried, in the put's User Placement.
-    if (newTile) {
-        lastTile_ = tile;
-        place(lot, spot, lot.handSpotAt(at.point, at.storey, facing, false));
+    if (newSpot) {
+        lastSpot_ = key;
+        place(lot, spot, raw);
     } else if (bad_) {
-        lot.handMove(carried_, lot.handSpotAt(at.point, at.storey, facing, false));
+        lot.handMove(carried_, raw);
     }
+}
+
+void BuyHand::setSnap(LotLife& lot, Snap snap) {
+    if (snap == snap_) {
+        return;
+    }
+    snap_ = snap;
+    if (carried_ != 0 && point_) {
+        moved(lot, *point_);
+    }
+}
+
+LotLife::HandSnap BuyHand::snapping(LotLife& lot) {
+    if (!snap_.grid) {
+        return LotLife::HandSnap::None;
+    }
+    return snap_.quarters && lot.handQuarterTiles(carried_) ? LotLife::HandSnap::Quarter : LotLife::HandSnap::Tile;
 }
 
 void BuyHand::face(LotLife& lot, std::int16_t facing) {

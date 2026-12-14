@@ -25,7 +25,7 @@ void delayMs(std::uint32_t milliseconds);
 // The keys the game uses. A key it doesn't use is Unknown.
 enum class Key : std::uint8_t {
     Unknown,
-    A, C, D, E, F, G, H, I, J, L, P, Q, R, S, T, W, X, Y, Z,
+    A, C, D, E, F, G, H, I, J, L, P, Q, R, S, T, V, W, X, Y, Z,
     Num1, Num2, Num3,
     Pad0, Pad1, Pad2, Pad3, PadPlus, PadMinus,
     Comma, Period, Minus, Equals, Grave,
@@ -71,6 +71,9 @@ struct Event {
 // Text events for typing (with the system's keyboard layout and input methods), off until started.
 void startTextInput();
 void stopTextInput();
+// The system clipboard's text (UTF-8). Empty when it holds none or the system has no clipboard.
+[[nodiscard]] std::string clipboardText();
+void setClipboardText(const std::string& text);
 // The pointer's place in the window that has it.
 void mousePosition(float& x, float& y);
 

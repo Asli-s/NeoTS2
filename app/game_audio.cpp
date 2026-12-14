@@ -445,9 +445,8 @@ bool Game::eyedropStaircase(std::uint32_t object) {
 }
 
 void Game::smashObject(std::uint32_t object) {
-    // A Sim in its slots keeps an object from being smashed (unless the moveObjects cheat is on,
-    // which isn't ported).
-    if (lotLife_->simInSlots(object)) {
+    // A Sim in its slots keeps an object from being smashed, unless moveObjects is on.
+    if (!lotLife_->moveObjects() && lotLife_->simInSlots(object)) {
         constexpr int kCantDelete = 0x24;  // placement error code
         refusedHand({app::BuyHand::Paid::What::Refused, 0, kCantDelete, lotLife_->handLead(object)});
         return;

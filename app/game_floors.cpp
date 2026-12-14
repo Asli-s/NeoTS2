@@ -325,23 +325,13 @@ void Game::updateFloorTool(std::span<const std::uint8_t>, const std::optional<st
     const auto allowed = [&](std::int32_t level, std::int32_t x, std::int32_t y) {
         return (level <= ground || support.allowed(level, x, y)) && !floorObjectsBlock(level, x, y);
     };
-    // A diagonal wall across the tile: 1 from its low corner, 2 the other way.
+    // A wall, fence, half wall or stage side across the tile: 1 from its low corner, 2 the other way.
+    // The wall manager counts tiles from the lot's world bounds and levels from the ground storey.
+    startWallManager();
+    const auto wallBounds = lotContent_->worldBounds.value_or(ts2::content::WorldBounds{});
+    const std::int32_t firstLevel = lotContent_->roomGraph ? lotContent_->roomGraph->firstLevel : 0;
     const auto diagonal = [&](std::int32_t level, std::int32_t x, std::int32_t y) {
-        if (!lot_.lotWalls) {
-            return 0;
-        }
-        const float fx = static_cast<float>(x), fy = static_cast<float>(y);
-        for (const auto& w : lot_.lotWalls->walls) {
-            if (w.level != level) {
-                continue;
-            }
-            const float lowX = std::min(w.q.x0, w.q.x1), lowY = std::min(w.q.y0, w.q.y1);
-            if (std::abs(w.q.x1 - w.q.x0) != 1 || std::abs(w.q.y1 - w.q.y0) != 1 || lowX != fx || lowY != fy) {
-                continue;
-            }
-            return (w.q.x1 - w.q.x0) * (w.q.y1 - w.q.y0) > 0 ? 1 : 2;
-        }
-        return 0;
+        return wallManager_ ? wallManager_->partingDiagonal(x + wallBounds.minX, y + wallBounds.minY, level + firstLevel) : 0;
     };
     const auto plan = app::keepPlatformFloors(*lotContent_, app::floorStroke(*lotContent_, from, *floorHover_, pattern, {quarterTiles_, room}, diagonal, allowed),
                                               assets_.get()->buildScripts().platformFloors);
@@ -471,8 +461,8 @@ void Game::smashFloor(std::int32_t level, const std::array<float, 2>& at) {
     if (!lotLife_ || !lotContent_) {
         return;
     }
-    // The game takes up the whole tile's floor, all four quarters. Over a foundation or deck it takes
-    // out the platform's tile instead. Pools and stages are not done yet.
+    // The game takes up the whole tile's floor, all four quarters. Over a foundation, deck or stage it takes
+    // out the platform's tile instead. Pools are not done yet.
     const auto spot = app::floorSpotAt(at[1], at[0], level);
     if (smashPlatform(spot.level, spot.x, spot.y) || app::platformTile(*lotContent_, spot.level, spot.x, spot.y)) {
         return;

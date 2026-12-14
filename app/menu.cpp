@@ -516,8 +516,9 @@ void Game::menuClicked(int window, std::uint32_t id) {
             askToLeave(chosen_);
         } else if (id == kPreviewPlay) {
             openNeighborhood();
-        } else if (id == kSubHoodButtons[0].id && window == shownChild(screen_, preview_, id)) {
-            openSubHoodChooser();
+        } else if (const auto button = std::ranges::find(kSubHoodButtons, id, &SubHoodButton::id);
+                   button != std::end(kSubHoodButtons) && window == shownChild(screen_, preview_, id)) {
+            openSubHoodChooser(static_cast<std::uint32_t>(button->type));
         }
     } else if (id == kChooserClose && chooserOpen()) {
         closeChooser();
@@ -713,8 +714,7 @@ void Game::moveLotCamera(float dt) {
 }
 
 bool Game::toolLights() const {
-    return (buyTool_ == app::LotUi::Tool::Sledgehammer && lotUi_.mode() == app::LotUi::Mode::Build) ||
-           buyTool_ == app::LotUi::Tool::Eyedropper;
+    return buyTool_ == app::LotUi::Tool::Sledgehammer || buyTool_ == app::LotUi::Tool::Eyedropper;
 }
 
 void Game::updateHand(const std::vector<std::uint8_t>& shown) {
@@ -805,7 +805,7 @@ void Game::hoverTool(const std::vector<std::uint8_t>& shown, const std::array<fl
     const std::array<float, 3> point = hit ? std::array<float, 3>{eye[0] + ray[0] * hit->distance, eye[1] + ray[1] * hit->distance,
                                                                   eye[2] + ray[2] * hit->distance}
                                            : std::array<float, 3>{};
-    if (hit && object == 0 && buyTool_ == app::LotUi::Tool::Sledgehammer && lotUi_.mode() == app::LotUi::Mode::Build) {
+    if (hit && object == 0 && buyTool_ == app::LotUi::Tool::Sledgehammer) {
         smashLit_ = smashHighlight(*hit, point);
     }
     // A fence's rail lights, an arch's pieces don't.
@@ -1110,6 +1110,7 @@ void Game::updateLotRequests() {
     updateBabyNames();
     updatePhoneBook();
     updateTypePicker();
+    updateSimPicker();
     updateDestination();
     updateChangeAppearance();
     updatePlanOutfit();
@@ -1117,6 +1118,7 @@ void Game::updateLotRequests() {
     updateMessage();
     updateExitLot();
     updateTravel();
+    updateBuildBuyBlock();
     updateObjectErrors();
     followSimStorey();
 }
@@ -1133,6 +1135,8 @@ void Game::updateLot(std::uint64_t now) {
     lotUi_.showCeilings(lotView_.view.ceilings);
     if (lotLife_) {
         lotLife_->setTestingCheats(cheats_.testingCheats());
+        lotLife_->setMoveObjects(cheats_.moveObjects);
+        buyHand_.setSnap(*lotLife_, {cheats_.snapObjectsToGrid(), handQuarterTiles_ && cheats_.quarterTilePlacement()});
     }
     updateHand(shown);
     updateBuildTools(shown);
@@ -1343,6 +1347,11 @@ void Game::tickPanels(std::uint64_t now) {
     if (typePicker_.isOpen()) {
         typePicker_.list().tick(now / 1'000'000);
     }
+    if (simPicker_.isOpen()) {
+        for (auto* list : simPicker_.lists()) {
+            list->tick(now / 1'000'000);
+        }
+    }
     if (destination_.isOpen()) {
         destination_.list().tick(now / 1'000'000);
     }
@@ -1379,10 +1388,12 @@ void Game::moveHoodCamera(std::uint64_t now) {
 
 void Game::updateNeighborhood(std::uint64_t now) {
     finishNewLot();
-    if (const auto choice = hoodUi_.takePlaceChoice()) {
+    // These change the neighborhood's scene, so they wait while a worker reads it.
+    const bool sceneFree = !hoodSceneInUse();
+    if (const auto choice = sceneFree ? hoodUi_.takePlaceChoice() : std::nullopt) {
         startPlacingLot(*choice);
     }
-    if (const auto choice = hoodUi_.takeDecorationChoice()) {
+    if (const auto choice = sceneFree ? hoodUi_.takeDecorationChoice() : std::nullopt) {
         using Kind = app::DecorationBin::Choice::Kind;
         if (choice->kind == Kind::Undo || choice->kind == Kind::Redo) {
             stepDecorationHistory(choice->kind == Kind::Undo);
@@ -1393,12 +1404,12 @@ void Game::updateNeighborhood(std::uint64_t now) {
         }
     }
     hoodUi_.setDecorationHistory(!decorating_.done.empty(), !decorating_.undone.empty());
-    if (renderer_.uploaded()) {
+    if (renderer_.uploaded() && sceneFree) {
         if (const auto asked = hoodUi_.decorationPictureToDraw()) {
             hoodUi_.setDrawnDecorationPicture(asked->first, drawDecorationPicture(asked->first, asked->second));
         }
     }
-    if (!freeCam_) {
+    if (!freeCam_ && sceneFree) {
         showLotTag();
         showFriendArcs();
     }
@@ -1410,8 +1421,10 @@ void Game::updateNeighborhood(std::uint64_t now) {
     placePlumbobs(now);
     updateHoodEffects(std::min(0.1f, static_cast<float>(now - lastFrame_) / 1e9f));
     stepImposterBaker();
-    drawPreparedFamilyPicture();
-    drawTenantPortrait();
+    if (sceneFree) {
+        drawPreparedFamilyPicture();
+        drawTenantPortrait();
+    }
     moveWorldTip(now);
 }
 

@@ -162,15 +162,26 @@ bool Game::smashPlatform(std::int32_t level, std::int32_t x, std::int32_t y) {
     const auto& scripts = assets_.get()->buildScripts();
     const std::int32_t ground = ts2::content::groundGridLevel(*lotContent_);
     const std::int32_t below = level - 1;
-    // A foundation stands only on the ground storey, a deck on any. Stages are not done yet.
+    // A foundation stands only on the ground storey, a deck on any, each a storey under its top. A
+    // stage is on its own storey and is tested after them.
     const auto found = below >= ground ? scripts.platforms.find(sharedRegion(*grid, below, x, y, kWholeTile)) : scripts.platforms.end();
-    if (found == scripts.platforms.end() ||
-        !((found->second.kind == PlatformKind::Foundation && below == ground) || found->second.kind == PlatformKind::Deck)) {
+    const bool held = found != scripts.platforms.end() &&
+                      ((found->second.kind == PlatformKind::Foundation && below == ground) || found->second.kind == PlatformKind::Deck);
+    bool stage = false;
+    for (int q = 0; q < kQuarters && !held && level >= ground; ++q) {
+        const auto on = scripts.platforms.find(readRegion(*grid, level, x, y, q));
+        stage = stage || (on != scripts.platforms.end() && on->second.kind == PlatformKind::Stage);
+    }
+    if (!held && !stage) {
         return false;
     }
+    const std::int32_t storey = stage ? level - ground : below - ground;
+    // A stage tile its check keeps stays without a message.
+    if (stage && stageRemovalRefusal(storey, x, y, kWholeTile)) {
+        return true;
+    }
     // The platform tool's demolish of the one tile, which says why when refused.
-    const std::int32_t storey = below - ground;
-    if (const auto refused = demolishPlatform(PlatformArea::square(x, y, x + 1, y + 1), storey)) {
+    if (const auto refused = demolishPlatform(PlatformArea::square(x, y, x + 1, y + 1), storey, stage)) {
         constexpr std::uint32_t kUiText = 0x7FA7DC7C;  // string id, leakcheck: ok
         const std::string text = app::placementErrorText(
             [&](std::uint32_t table, std::uint32_t line) { return screen_.data().text(kUiText, table << 16 | line); }, *refused, 0, 0);
@@ -280,8 +291,9 @@ void Game::relayColumns(const std::vector<ts2::content::WallSegment>& edges, std
 bool Game::smashPlatformSide(const ts2::content::WallSegment& segment) {
     constexpr std::uint32_t kFoundationSide = 23, kDeckSide = 16;
     const auto style = wallManager_ ? wallManager_->styleOn(segment) : std::nullopt;
+    const bool stageSide = wallManager_ && wallManager_->stageSideOn(segment);
     auto* grid = lotContent_ ? regionGrid(*lotContent_) : nullptr;
-    if (!style || (*style != kFoundationSide && *style != kDeckSide) || grid == nullptr) {
+    if ((!stageSide && (!style || (*style != kFoundationSide && *style != kDeckSide))) || grid == nullptr) {
         return false;
     }
     // The side stands where a platform meets no platform, so one side has it.
@@ -289,8 +301,12 @@ bool Game::smashPlatformSide(const ts2::content::WallSegment& segment) {
     const std::int32_t level = segment.level + ts2::content::groundGridLevel(*lotContent_);
     for (const auto& side : sidesOf(segment)) {
         const auto found = scripts.platforms.find(sharedRegion(*grid, level, side.x, side.y, side.mask));
-        if (found != scripts.platforms.end() && (found->second.kind == PlatformKind::Foundation || found->second.kind == PlatformKind::Deck)) {
-            smashPlatform(level + 1, side.x, side.y);
+        if (found == scripts.platforms.end()) {
+            continue;
+        }
+        const auto kind = found->second.kind;
+        if (stageSide ? kind == PlatformKind::Stage : kind == PlatformKind::Foundation || kind == PlatformKind::Deck) {
+            smashPlatform(stageSide ? level : level + 1, side.x, side.y);
             return true;
         }
     }

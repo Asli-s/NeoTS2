@@ -12,7 +12,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <string_view>
 #include <vector>
 
@@ -401,6 +403,8 @@ struct LotWalls {
         std::vector<std::size_t> tied;
     };
     std::vector<Gone> gone;
+    // The fence posts a gate leaves out, by grid level and point.
+    std::set<std::tuple<int, float, float>> hiddenPosts;
 };
 
 // A light-map rect a wall face reads, as texture coordinates: u0, v0 (its top) and u1, v1 (its bottom).

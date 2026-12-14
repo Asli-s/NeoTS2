@@ -573,6 +573,9 @@ struct SimObject {
     // Whether its On Delete function (OBJf entry 0x31) has run since it was last deleted, so an object
     // kept for its archive runs it once, when the script deletes it, as the game does.
     bool onDeleteRan = false;
+    // While its delete runs its functions. Set to Next passes over it then, so the new plumbob a
+    // plumbob's Cleanup makes doesn't find the old one still in its holder and delete itself.
+    bool deleting = false;
     // The two rooms its portals joined when it last checked (see portalRoomsChanged), -1 before.
     // Not saved, as in the game.
     std::array<std::int16_t, 2> portalRooms{-1, -1};
@@ -1878,6 +1881,26 @@ public:
     void answerTypePicker(std::optional<std::uint32_t> picked) { typePickers_.answer(picked.value_or(0)); }
     // The asker's answer once given: the GUID picked, or 0 for Cancel (and for an asker with none).
     std::optional<std::uint32_t> takeTypePickerAnswer(std::int16_t asker) { return typePickers_.take(asker, 0); }
+    // The Sim picker (Dialog type 0x46, "Pick Sims" before a trip). With asking off the dialog waits
+    // a tick and is true, leaving the array as it was.
+    struct SimPickerRequest {
+        std::int16_t asker = 0;
+        std::vector<std::int16_t> neighbors;
+        // Texts are entries of string table 0x12D of this group, numbered from 1, 0 for none.
+        std::uint32_t textGroup = 0;
+        std::uint16_t title = 0, available = 0, picked = 0, most = 0;
+        std::int16_t limit = 0;  // the most Sims that can be picked, none when 0 or less
+    };
+    void setAsksSimPicker(bool asks) { asksSimPicker_ = asks; }
+    bool asksSimPicker() const { return asksSimPicker_; }
+    void askSimPicker(SimPickerRequest request) { simPickers_.ask(std::move(request)); }
+    const SimPickerRequest* simPickerAsked() const { return simPickers_.shown(); }
+    void answerSimPicker(std::optional<std::vector<std::int16_t>> picked) { simPickers_.answer(std::move(picked)); }
+    // The asker's answer once given: the neighbors picked, or nothing inside for Cancel and for an
+    // asker with none. Nothing while it waits.
+    std::optional<std::optional<std::vector<std::int16_t>>> takeSimPickerAnswer(std::int16_t asker) {
+        return simPickers_.take(asker, std::nullopt);
+    }
     // The appearance editor (Dialog type 0x15, Change Appearance at a mirror or dresser) for the Sim
     // that runs it. Asking and the order of requests work as for the phone book. With asking off the
     // dialog waits a tick and is true, as OK on an unchanged look would be.
@@ -2490,10 +2513,11 @@ private:
     };
     std::vector<NameRequest> nameRequests_;  // in the order asked
     bool asksPhoneBook_ = false, asksTypePicker_ = false, asksMessages_ = false, declinesGameTips_ = false,
-         asksChangeAppearance_ = false, asksDestination_ = false, asksPlanOutfit_ = false, createSimLot_ = false;
+         asksChangeAppearance_ = false, asksDestination_ = false, asksPlanOutfit_ = false, asksSimPicker_ = false, createSimLot_ = false;
     DialogQueue<PhoneBookRequest, std::int16_t> phoneBooks_;     // answers: the neighbor, 0 for Cancel
     DialogQueue<DestinationRequest, std::optional<Destination>> destinations_;  // answers: none for Cancel
     DialogQueue<TypePickerRequest, std::uint32_t> typePickers_;  // answers: the GUID, 0 for Cancel
+    DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
     DialogQueue<PlanOutfitRequest, bool> planOutfits_;  // answers: true for OK
     DialogQueue<MessageRequest, std::uint8_t> messages_;         // answers: the button, from 0

@@ -383,6 +383,7 @@ void LotSceneBuilder::keepWalls() {
             g = copy->second;
         }
     }
+    kept->hiddenPosts = hiddenPosts_;
     b_.scene().lotWalls = std::move(kept);
 }
 
@@ -450,6 +451,7 @@ void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps
     kept->instances = wallParts_;
     kept->gables = before.gables;
     kept->gone = before.gone;
+    kept->hiddenPosts = hiddenPosts_;
     b_.scene().lotWalls = std::move(kept);
 }
 

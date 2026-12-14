@@ -310,6 +310,8 @@ public:
     // on a Shift-click gives the debug lines alone. Empty when it offers nothing.
     std::vector<ts2::sim::PieChoice> pieMenu(std::uint32_t object, bool shift = false);
     void setTestingCheats(bool on) { sim_->world().testingCheats = on; }
+    void setMoveObjects(bool on) { moveObjects_ = on; }
+    bool moveObjects() const { return moveObjects_; }
     bool testingCheats() const { return sim_->world().testingCheats; }
     // Only when the relationship has that value already.
     void setRelationshipValue(std::int16_t sim, std::int16_t neighbor, std::size_t index, int value);
@@ -375,12 +377,17 @@ public:
     std::optional<std::array<float, 3>> handScenePoint(std::uint32_t object, const ts2::scene::Scene& scene) const;
     // Where `object` stands now, if on the lot.
     std::optional<HandSpot> handSpotOf(std::uint32_t object);
-    // The centre of the tile under a scene point (or the point itself, unless `snap`), on `storey`,
-    // with `facing`.
-    HandSpot handSpotAt(const std::array<float, 3>& scenePoint, int storey, std::int16_t facing, bool snap = true) const;
+    // To the middle of the tile, to the nearest quarter of a tile on each axis, or not at all.
+    enum class HandSnap { Tile, Quarter, None };
+    HandSpot handSpotAt(const std::array<float, 3>& scenePoint, int storey, std::int16_t facing, HandSnap snap = HandSnap::Tile) const;
+    // Not when OBJD field 0x22 is 1 or the object type is 8, 9 or 0x13.
+    bool handQuarterTiles(std::uint32_t object);
     // Why `object` fails the game's placement test at `spot`, with all its parts, if it does. With
     // `fencesAllowed`, fences and half walls don't count in its wall rules.
     std::optional<ts2::sim::LotSimulation::PlaceRefusal> handPlaceRefusal(std::uint32_t object, const HandSpot& spot, bool fencesAllowed = false);
+    std::optional<HandSpot> handFencePostSpot(std::uint32_t object, const HandSpot& at);
+    // Fence lamps and the like, with object data 0x2A bit 0x2000.
+    bool handStandsOnPosts(std::uint32_t object);
     bool handFits(std::uint32_t object, const HandSpot& spot, bool fencesAllowed = false) {
         return !handPlaceRefusal(object, spot, fencesAllowed);
     }
@@ -689,6 +696,10 @@ public:
     std::optional<ts2::scene::PictureView> presetPictureView(std::uint32_t age, const std::string& region);
     // Null when it can't be made.
     std::shared_ptr<const ts2::faceshape::FaceShape> editedFace(const ts2::scene::EditedSim& sim, const std::vector<ts2::scene::FaceStep>& steps);
+    // Make a Child's face on the base face of skin tone `skin`, each region from `father` or `mother`
+    // as `picks` say. Null when it can't be made.
+    std::shared_ptr<const ts2::faceshape::FaceShape> childFace(const ts2::scene::EditedSim& father, const ts2::scene::EditedSim& mother,
+                                                               const std::vector<std::pair<std::string, bool>>& picks, const std::string& skin);
     std::optional<ts2::scene::NewbornFaceVertices> editedFaceVertices(const ts2::scene::EditedSim& sim,
                                                                      const std::vector<ts2::scene::FaceStep>& steps);
     // Which of the appearance editor's tabs a Sim like `sim` is offered, in the dialog's tab order
@@ -1156,6 +1167,7 @@ private:
         std::int16_t container = -1;
     };
     HandSlotMemory handSlotMemory_;  // see handSlotAt
+    bool moveObjects_ = false;
     // The objects inventoryTake() made since the last inventoryCommit(), with their tokens.
     struct MadeFromToken {
         std::weak_ptr<ts2::sim::InventoryToken> token;

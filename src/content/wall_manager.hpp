@@ -166,6 +166,9 @@ public:
     };
     std::vector<WallAt> wallsAt(float x, float y, std::int32_t level) const;
     std::optional<std::uint32_t> styleOn(const WallSegment& segment) const;
+    // The diagonal that halves the tile for the floor tool: 1 from (x, y) to (x + 1, y + 1), 2 the
+    // other, 0 none. Fence arches and wall styles 300 and 301 don't count. With both, 2 wins.
+    int partingDiagonal(std::int32_t x, std::int32_t y, std::int32_t level) const;
     // Fence arches, which stand in a layer of their own: whether one stands on the segment, either way
     // round, and those with an end at (x, y).
     bool archOn(const WallSegment& segment) const;

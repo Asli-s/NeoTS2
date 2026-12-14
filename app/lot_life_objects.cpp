@@ -206,9 +206,11 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         } else {
             const float x = static_cast<float>(now.y) / 65536.0f;  // the lot's x and y are the position's y and x
             const float y = static_cast<float>(now.x) / 65536.0f;
+            // A stage's top is 0.75 above its storey's floor heights.
             const float z = object->staircase >= 0 ? object->stairHeight
-                            : scene.objectHeight ? scene.objectHeight(now.level, x, y, now.direction, object->data[kWallPlacementField], object->data[kPlacementField])
-                                               : scene.floorHeight(now.level, x, y);
+                            : (scene.objectHeight ? scene.objectHeight(now.level, x, y, now.direction, object->data[kWallPlacementField], object->data[kPlacementField])
+                                                  : scene.floorHeight(now.level, x, y)) +
+                                  sim_->world().standingLift(now.level - 1, x, y) + sim_->fencePostLift(*object);
             place = placed.lotFrame * ts2::scene::Transform::at(x, y, z, ts2::sim::compassHeading(now.direction));
         }
         if (!now.gone) {
@@ -248,8 +250,13 @@ void LotLife::hideModels(ts2::scene::Scene& scene) {
     for (const auto& placed : scene.placedObjects) {
         hide(placed.instance, hiddenId(placed.object));
     }
+    // A Sim sold in Buy mode is kept for undo until the mode ends, and isn't drawn meanwhile.
+    const auto sold = [&](std::uint32_t id) {
+        const auto* object = id <= static_cast<std::uint32_t>(INT16_MAX) ? world.findIncludingRemoved(static_cast<std::int16_t>(id)) : nullptr;
+        return object != nullptr && object->removed && object->keptUntilUnload;
+    };
     for (const auto& actor : scene.actors) {
-        const bool hidden = hiddenId(actor.object);
+        const bool hidden = hiddenId(actor.object) || sold(actor.object);
         for (const auto& part : actor.skinned) {
             hide(part.instance, hidden);
         }
@@ -473,22 +480,31 @@ void LotLife::animateObjects(ts2::scene::Scene& scene) {
             if ((!object->animation && object->overlays.empty() && !savedMorphs) || unskinned_.contains(placed.object)) {
                 continue;
             }
-            const int mesh = objectMaterials_.skinnedModel(placed.model, placed.overrides, scene);
-            auto rig = mesh >= 0 ? objectMaterials_.objectRig(placed.model, placed.savedJoints) : nullptr;
+            // A model that is only a skeleton (the juggling marker) draws nothing but still moves what
+            // hangs in its slots.
+            const bool skeletonOnly = scene.instances[placed.instance].mesh < 0 && !placed.model.empty();
+            const int mesh = skeletonOnly ? -1 : objectMaterials_.skinnedModel(placed.model, placed.overrides, scene);
+            auto rig = mesh >= 0 || skeletonOnly ? objectMaterials_.objectRig(placed.model, placed.savedJoints) : nullptr;
             if (!rig || rig->nodes.empty()) {
                 unskinned_.insert(placed.object);
                 continue;
             }
             ts2::scene::Actor added;
             added.object = placed.object;
-            added.skinned.push_back({placed.instance, ts2::scene::skinNodes(scene.meshes[static_cast<std::size_t>(mesh)], *rig)});
+            added.instance = placed.instance;
+            if (mesh >= 0) {
+                added.skinned.push_back({placed.instance, ts2::scene::skinNodes(scene.meshes[static_cast<std::size_t>(mesh)], *rig)});
+            }
             added.rig = std::move(rig);
             added.startMorphs = placed.savedBlends;
-            for (std::size_t slot = 0; slot < placed.slots.size(); ++slot) {
+            const std::size_t slots = skeletonOnly ? assets_.containerSlotCount(object->definition.guid()) : placed.slots.size();
+            for (std::size_t slot = 0; slot < slots; ++slot) {
                 const std::string bone = ts2::scene::lower(assets_.slotBone(object->definition.guid(), slot));
                 added.slotNodes.push_back(!bone.empty() ? added.rig->find(bone) : -1);
             }
-            scene.instances[placed.instance].mesh = mesh;
+            if (!skeletonOnly) {
+                scene.instances[placed.instance].mesh = mesh;
+            }
             changedInstances_.push_back(placed.instance);
             objectMaterials_.showAgain(object->id);
             scene.objectActors.push_back(std::move(added));

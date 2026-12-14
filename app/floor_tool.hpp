@@ -48,7 +48,7 @@ bool floorFillable(const ts2::content::Lot& lot, const FloorSpot& from);
 enum class FloorStroke { Lay, Remove };
 
 // The quarters a stroke from `from` to `to` changes, with `pattern` (empty takes floors up): the quarter
-// at `to`, the room at `from` (Shift), or the rectangle's tiles, half a tile where a diagonal wall
+// at `to`, the room at `from` (Shift), or the rectangle's tiles, half a tile where a diagonal wall or fence
 // crosses a single one (`diagonal` 1 from its low corner, 2 the other way). Quarters that would not
 // change, and empty ones `allowed` refuses, are left out.
 struct FloorStrokeShape {
