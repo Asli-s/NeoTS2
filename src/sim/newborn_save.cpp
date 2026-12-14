@@ -94,14 +94,13 @@ FileStart fileStart(LotSimulation& simulation, const std::filesystem::path& hood
     const auto first = world.neighborFirstName(id);
     const auto surname = world.neighborSurname(id);
     const ObjectType* type = simulation.code().objectType(neighbor.guid);
-    if (!first || first->empty() || type == nullptr) {
-        throw std::runtime_error("a new Sim has no name or object type yet");
+    if (type == nullptr) {
+        throw std::runtime_error("a new Sim has no object type yet");
     }
     const auto& fields = type->definition.fields;
     FileStart out;
     NewCharacter& character = out.character;
     character.fileName = newCharacterFileName(hoodFolder.filename().string(), folder.names);
-    character.firstName = *first;
     character.surname = surname.value_or("");
     character.guid = neighbor.guid;
     character.templateGuid = fields.size() > kTemplateGuid2 ? static_cast<std::uint32_t>(fields[kTemplateGuid1] | fields[kTemplateGuid2] << 16) : 0;
@@ -111,6 +110,16 @@ FileStart fileStart(LotSimulation& simulation, const std::filesystem::path& hood
     }
     for (auto& [key, bytes] : simulation.code().everyGroupResource(templateType->group)) {
         out.templ.push_back({key, std::move(bytes)});
+    }
+    // A template whose definition field 0x30 is set (the Unsavory Charlatan's) gives its Sims its own
+    // name text, and their files are named after its first name.
+    constexpr std::size_t kKeepsName = 0x30;
+    character.firstName = first.value_or("");
+    if (character.firstName.empty() && templateType->definition.field(kKeepsName) != 0) {
+        character.firstName = templateFirstName(out.templ);
+    }
+    if (character.firstName.empty()) {
+        throw std::runtime_error("a new Sim has no name yet");
     }
     return out;
 }
@@ -227,7 +236,6 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
     }
     const std::string browFamily = look.outfitFaceGroup ? std::string() : familyOf(0);
     FileStart start = fileStart(simulation, hoodFolder, folder, id, *neighbor);
-    // A template whose definition field 0x30 is set gives its Sims its own name text.
     constexpr std::size_t kKeepsName = 0x30;
     const ObjectType* templateType = simulation.code().objectType(start.character.templateGuid);
     start.character.keepsTemplateNames = templateType != nullptr && templateType->definition.field(kKeepsName) != 0;
@@ -262,6 +270,7 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
                                     bool laterAges) {
     NewCharacterFiles out;
     const std::set<std::int16_t>& made = simulation.world().addedNeighbors();
+    std::int16_t current = 0;
     if (made.empty()) {
         return out;
     }
@@ -270,6 +279,7 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
         // The game numbers each package it opens in a run from 0x6F000000.
         std::uint32_t group = 0x6F000000;
         for (const std::int16_t id : made) {
+            current = id;
             if (simulation.characterFile(id)) {
                 out.neighbors.insert(id);
                 continue;
@@ -294,7 +304,10 @@ NewCharacterFiles newCharacterFiles(LotSimulation& simulation, scene::Assets& as
     } catch (const std::exception& ex) {
         out.files.clear();
         out.neighbors.clear();
-        out.problem = ex.what();
+        const SavedNeighbor* neighbor = simulation.world().neighbor(current);
+        const ObjectType* type = neighbor != nullptr ? simulation.code().objectType(neighbor->guid) : nullptr;
+        out.problem = std::format("{} (neighbor {}, GUID 0x{:08X}, {})", ex.what(), current, neighbor != nullptr ? neighbor->guid : 0,
+                                  type != nullptr ? type->definition.name : std::string("no type"));
     }
     return out;
 }

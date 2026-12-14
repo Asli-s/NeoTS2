@@ -500,8 +500,7 @@ std::vector<std::string> applySavedState(SimObject& object, const xobj::SavedObj
     return problems;
 }
 
-LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& world) {
-    LotWorldReport report;
+RoomMap lotRooms(const content::Lot& lot) {
     RoomMap rooms;
     if (const auto saved = lot.grids.find(content::kRoomGridInstance); saved != lot.grids.end()) {
         rooms = RoomMap(saved->second, lot.roomGraph ? lot.roomGraph->firstLevel : 0);
@@ -514,7 +513,12 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
             rooms.assignLayer(layer, RoomMap(graph->second));
         }
     }
-    world.setRooms(std::move(rooms));
+    return rooms;
+}
+
+LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& world) {
+    LotWorldReport report;
+    world.setRooms(lotRooms(lot));
     if (lot.worldBounds) {
         const auto& b = *lot.worldBounds;
         world.setTileBounds(World::TileBounds{b.minX, b.minY, b.maxX, b.maxY, b.minLevel, b.maxLevel});
@@ -563,6 +567,9 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         }
         if (auto problem = restoreStack(lot, saved, object, code)) {
             report.problems.push_back({saved.id, *problem});
+        } else if (state.person && state.person->stateUnread) {
+            object.currentInteraction = SimObject::CurrentInteraction::Blank;
+            persons.push_back(object.id);
         } else if (state.person) {
             restoreRuns(state.person->state, object);
             restoreQueue(state.person->state, object, world);

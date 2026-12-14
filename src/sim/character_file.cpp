@@ -35,6 +35,16 @@ std::uint16_t fieldAt(std::span<const std::uint8_t> objd, std::size_t field) {
     return static_cast<std::uint16_t>(objd[at] | objd[at + 1] << 8);
 }
 
+std::optional<std::uint16_t> templateNameText(std::span<const TemplateResource> templ) {
+    std::optional<std::uint16_t> strings;
+    for (const TemplateResource& resource : templ) {
+        if (resource.key.type == types::kObjectDefinition && resource.body.size() >= kFieldsStart + 2 * (kCatalogStringsField + 1)) {
+            strings = fieldAt(resource.body, kCatalogStringsField);
+        }
+    }
+    return strings;
+}
+
 void setField(std::vector<std::uint8_t>& objd, std::size_t field, std::uint16_t value) {
     const std::size_t at = kFieldsStart + 2 * field;
     objd[at] = static_cast<std::uint8_t>(value);
@@ -150,6 +160,24 @@ std::vector<str::Entry> keptNames(const str::Record& templ) {
 
 } // namespace
 
+std::string templateFirstName(std::span<const TemplateResource> templ) {
+    constexpr std::uint8_t kUsEnglish = 1;
+    const std::optional<std::uint16_t> strings = templateNameText(templ);
+    for (const TemplateResource& resource : templ) {
+        if (resource.key.type != types::kCatalogString || !strings || resource.key.instance != *strings) {
+            continue;
+        }
+        if (const std::optional<str::Record> names = str::readRecord(resource.body)) {
+            for (const str::Entry& e : names->entries) {
+                if (e.language == kUsEnglish) {
+                    return e.value;
+                }
+            }
+        }
+    }
+    return {};
+}
+
 dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, const NewCharacter& character,
                                        std::span<const std::uint8_t> installedPacks) {
     if (character.firstName.empty()) {
@@ -158,13 +186,8 @@ dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, 
     dbpf::PackageImage out;
     std::optional<std::uint16_t> catalogStrings;
     // The template's own name text gives way to the new Sim's, as the game's files hold one.
-    std::optional<std::uint16_t> templateStrings;
+    const std::optional<std::uint16_t> templateStrings = templateNameText(templ);
     const TemplateResource* templateNames = nullptr;
-    for (const TemplateResource& resource : templ) {
-        if (resource.key.type == types::kObjectDefinition && resource.body.size() >= kFieldsStart + 2 * (kCatalogStringsField + 1)) {
-            templateStrings = fieldAt(resource.body, kCatalogStringsField);
-        }
-    }
     for (const TemplateResource& resource : templ) {
         // A template's own installed packs record gives way to the new file's.
         if (resource.key.type == kNameMapType || resource.key.type == kInstalledPacksType) {

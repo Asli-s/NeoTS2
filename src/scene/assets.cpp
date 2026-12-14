@@ -328,16 +328,18 @@ std::optional<std::vector<std::uint8_t>> Assets::byKey(const sg::Link& link) {
     key.group = link.group == kLocalGroup && character().localGroup ? *character().localGroup : link.group;
     key.instance = link.instance;
     key.instanceHigh = link.instanceHigh;
+    // A high instance of 0 on either side matches any other. Files may store a resource without the
+    // high instance its link gives it (Bella Goth's face shape and material).
     const auto* r = models_.find(key);
     if (r == nullptr && key.instanceHigh == 0) {
-        // Reference lists may leave out the high instance (a Sim's skeleton): any resource with the
-        // rest of the key.
         for (const auto& candidate : models_.resources()) {
             const auto& k = candidate.entry.key;
             if (k.type == key.type && k.group == key.group && k.instance == key.instance) {
                 r = &candidate;
             }
         }
+    } else if (r == nullptr) {
+        r = models_.find({key.type, key.group, key.instance, 0});
     }
     if (r == nullptr) {
         // The object packages hold the rest: a character group's looks (an NPC's age data, outfit
@@ -346,8 +348,6 @@ std::optional<std::vector<std::uint8_t>> Assets::byKey(const sg::Link& link) {
         if (const auto* own = objects_.find(key)) {
             return objects_.read(*own);
         }
-        // They file those with high instance 0, so a name, whose key has one, is found by the rest
-        // (the Therapist's face material).
         if (key.instanceHigh != 0) {
             key.instanceHigh = 0;
             if (const auto* own = objects_.find(key)) {

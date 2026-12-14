@@ -202,11 +202,13 @@ std::optional<xobj::SavedObject> otherLotSimRecord(const std::vector<std::filesy
             const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
             const dbpf::PackageImage lot = dbpf::readImage(bytes);
             const auto map = mapOf(lot);
-            if (!map) {
+            const auto typeTable = typesOf(lot);
+            if (!map || !typeTable) {
                 continue;
             }
+            const std::unordered_set<std::uint32_t> sims = listedSims(*map, *typeTable);
             for (const auto& resource : lot.resources) {
-                if (resource.key.type != types::kSavedPerson) {
+                if (resource.key.type != types::kSavedPerson || !sims.contains(resource.key.instance)) {
                     continue;
                 }
                 try {
@@ -337,6 +339,32 @@ std::optional<lotrecords::RouteObject> routeInProgress(const SimObject& sim) {
     return route;
 }
 
+void clearInteractions(xobj::PersonState& state) {
+    state.running = blankInteraction(0);
+    state.interrupted = blankInteraction(0);
+    state.queue.clear();
+    state.runs.clear();
+    state.entries.clear();
+    state.runningSub.reset();
+    state.subQueue.clear();
+    state.text.clear();
+    state.pickedIconIndex = 0;
+    state.pickedIconGuid = 0;
+    state.pickedIconObject = 0;
+    state.values = {};
+    state.list.clear();
+}
+
+// Saved interactions that didn't read are stale and can be in another version's layout.
+void dropUnreadInteractions(xobj::SavedObject& record) {
+    if (record.person && record.person->stateUnread) {
+        record.person->state = {};
+        clearInteractions(record.person->state);
+        record.person->stateUnread = false;
+        record.rest.clear();
+    }
+}
+
 } // namespace
 
 namespace lot_save_detail {
@@ -360,27 +388,13 @@ xobj::SavedObject asTemplate(const xobj::SavedObject& record) {
         out.person->motives = {};
         out.person->motives2 = {};
         out.person->personData.assign(out.person->personData.size(), 0);
-        // A Sim just made has done nothing yet: its tail's first value is 0, both its running and
-        // interrupted interactions are blank with id 0, and the queues, runs, motive changes and
-        // autonomy's last pick are empty.
-        // The engine fills its running interaction and queues from the Sim as it is now.
+        // A Sim just made has done nothing yet: its tail's first value is 0 and it holds no
+        // interactions. The engine fills its running interaction and queues from the Sim as it is now.
         if (out.tail) {
             out.tail->value1 = 0;
         }
-        xobj::PersonState& state = out.person->state;
-        state.running = blankInteraction(0);
-        state.interrupted = blankInteraction(0);
-        state.queue.clear();
-        state.runs.clear();
-        state.entries.clear();
-        state.runningSub.reset();
-        state.subQueue.clear();
-        state.text.clear();
-        state.pickedIconIndex = 0;
-        state.pickedIconGuid = 0;
-        state.pickedIconObject = 0;
-        state.values = {};
-        state.list.clear();
+        dropUnreadInteractions(out);
+        clearInteractions(out.person->state);
     }
     return out;
 }
@@ -506,6 +520,7 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
         }
     }
     if (record.person) {
+        dropUnreadInteractions(record);
         SaveCounters none;
         saveQueue(record.person->state, object, counters != nullptr ? *counters : none, owners.tunings);
         record.person->state.collectiblesLow = object.vacationCollectibles[0];

@@ -624,6 +624,15 @@ void brokenNumbersAreLeftOut() {
     CHECK(table.size() == 2 && table.at(nan).i == 2 && table.begin()->first.f == 1);
 }
 
+// Splitting the square room in two changes both halves. The yard keeps every quarter and is left out.
+void roomsChangedByASplit() {
+    const ts2::sim::RoomMap whole(squareRoom(false));
+    const ts2::sim::RoomMap split(squareRoom(true));
+    const std::set<std::int32_t> halves{5, 6};
+    CHECK(split.changedSince(whole) == halves);
+    CHECK(whole.changedSince(whole).empty());
+}
+
 // The room on each side of a wall, found in the room map beside the wall, is the room the wall
 // graph names on that side: its left room walking from `from` to `to`, its right room the other way.
 // The four walls of the square and its diagonal cover every direction a wall can run.
@@ -998,6 +1007,47 @@ void dataTableKeysAreSavedInTheGamesOrder() {
     CHECK((keys(ts2::sim::savedDataTables(tables)) == std::vector<std::uint32_t>{5, 0xB1A6F168}));
     tables[3].values.clear();
     CHECK(ts2::sim::savedDataTables(tables).tables.at(0).values.empty());
+}
+
+// Saved interactions that didn't read are not written back as their bytes.
+void aSimWhoseInteractionsDidNotReadIsSavedWithItsOwn() {
+    ts2::sim::World world;
+    ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(0x1000));
+    ts2::sim::QueuedInteraction running;
+    running.object = 61;
+    running.action = 0x200E;
+    running.priority = 50;
+    running.name = "Go to Work";
+    sim.running = ts2::sim::Boxed<ts2::sim::QueuedInteraction>(running);
+
+    ts2::xobj::SavedObject loaded;
+    loaded.tail.emplace();
+    loaded.person.emplace();
+    loaded.person->stateUnread = true;
+    loaded.rest = {0x6E, 0x63, 0x74, 0x69, 0xFF, 0xFF};
+    const ts2::xobj::SavedObject record = ts2::sim::objectRecord(loaded, sim, {});
+    CHECK(!record.person->stateUnread && record.rest.empty());
+    CHECK(record.person->state.running.target == 61 && record.person->state.running.tree == 0x200E);
+    CHECK(record.person->state.running.name == "Go to Work");
+    CHECK(ts2::xobj::isBlank(record.person->state.interrupted));
+
+    sim.running.reset();
+    CHECK(ts2::xobj::isBlank(ts2::sim::objectRecord(loaded, sim, {}).person->state.running));
+}
+
+// A lot can keep a stale Sim record at an id another object now holds.
+void onlyListedSimsStartANewSimsRecord() {
+    ts2::objt::ObjectTypeTable types;
+    ts2::objt::Entry person;
+    person.index = 1;
+    person.kind = ts2::objt::kPersonKind;
+    ts2::objt::Entry plumbob;
+    plumbob.index = 2;
+    types.entries = {person, plumbob};
+    ts2::objm::MapRecord map;
+    map.objects = {{160, 1}, {143, 2}, {386, 1}};
+    const auto sims = ts2::sim::lot_save_detail::listedSims(map, types);
+    CHECK(sims.size() == 2 && sims.contains(160) && sims.contains(386) && !sims.contains(143));
 }
 
 // A Sim's record keeps the interaction it is running and the ones waiting in its queue, with the
@@ -2511,6 +2561,7 @@ void aKeptNameTakesTheTemplatesNameText() {
     own.entries = {{1, "Social Worker", "us"}, {3, "Travailleur social", "fr"}};
     const std::vector<ts2::sim::TemplateResource> templ{{{ts2::types::kObjectDefinition, 0x7F118C4F, 0x80, 0}, definition},
                                                         {{ts2::types::kCatalogString, 0x7F118C4F, 0x7D0, 0}, ts2::str::writeRecord(own)}};
+    CHECK(ts2::sim::templateFirstName(templ) == "Social Worker");
     ts2::sim::NewCharacter worker;
     worker.fileName = "E001_User00078";
     worker.firstName = "Social Worker";
@@ -4547,6 +4598,8 @@ std::vector<Test> simulationTests() {
         {"a staircase piece's scene height is its step", staircasePieceSceneHeightIsItsStep},
         {"the object record follows the running object", theObjectRecordFollowsTheRunningObject},
         {"the object record keeps a Sim's interactions", theObjectRecordKeepsASimsInteractions},
+        {"a Sim whose interactions didn't read is saved with its own", aSimWhoseInteractionsDidNotReadIsSavedWithItsOwn},
+        {"only listed Sims start a new Sim's record", onlyListedSimsStartANewSimsRecord},
         {"wants saved by an older game are saved anew", wantsSavedByAnOlderGameAreSavedAnew},
         {"neighbor data tables are saved when changed", neighborDataTablesAreSavedWhenChanged},
         {"data table keys are saved in the game's order", dataTableKeysAreSavedInTheGamesOrder},
@@ -4609,6 +4662,7 @@ std::vector<Test> simulationTests() {
         {"the speed clock moves at most 200 ms an update", speedClockMovesAtMost200MsAnUpdate},
         {"ticks keep up with the speed clock", ticksKeepUpWithTheSpeedClock},
         {"rooms are filled between walls", roomsAreFilledBetweenWalls},
+        {"rooms a split changes", roomsChangedByASplit},
         {"the room on a side of a wall matches the wall graph", roomOnSideOfWallMatchesTheWallGraph},
         {"greenhouse rooms are mostly greenhouse walls", greenhouseRoomsAreMostlyGreenhouseWalls},
         {"broken numbers are left out", brokenNumbersAreLeftOut},

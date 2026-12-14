@@ -63,6 +63,9 @@ std::vector<std::string> inEveryLanguage(const std::vector<std::vector<std::stri
 dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, const NewCharacter& character,
                                        std::span<const std::uint8_t> installedPacks);
 
+// The first US English line of a template's name text. Empty when the template has none.
+std::string templateFirstName(std::span<const TemplateResource> templ);
+
 // A character file with the Sim's bio replaced, as the game's save writes it. The game commits first
 // name, bio and surname together, as shown in `language` (1 US English), into that language and
 // into US English. Other languages are kept. Throws std::runtime_error when the US English names

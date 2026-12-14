@@ -426,6 +426,33 @@ void characterFilesFindTheirSessionGroupNames() {
     std::filesystem::remove_all(root);
 }
 
+// A file may store a resource without the high instance its link gives it (Bella Goth's face).
+void aResourceWithoutHighInstanceIsFound() {
+    auto resources = testres::squareModel("face");
+    for (auto& r : resources) {
+        if (r.key.type == testres::kShpe || r.key.type == testres::kTxmt) {
+            r.key.instanceHigh = 0;
+        }
+    }
+    const auto root = testres::gameFolder("neots2-no-high-instance-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const int model = builder.model("face", {});
+        CHECK(model >= 0);
+        if (model >= 0) {
+            const auto& scene = builder.scene();
+            const auto& primitives = scene.meshes[static_cast<std::size_t>(model)].primitives;
+            CHECK(primitives.size() == 1 && primitives[0].material >= 0 &&
+                  scene.materials[static_cast<std::size_t>(primitives[0].material)].image >= 0);
+        }
+        sg::Link other = resources[1].key;
+        other.instance += 1;
+        CHECK(!assets.byKey(other).has_value());
+    }
+    std::filesystem::remove_all(root);
+}
+
 // Create a Sim's files can give their own models the same names.
 void ownModelsOfTwoFilesStayApart() {
     std::vector<testres::Resource> shared;
@@ -2270,6 +2297,7 @@ std::vector<Test> assetTests() {
         {"a null group is built with a script material", aNullGroupIsBuiltWithAScriptMaterial},
         {"a hair part draws its strands as SimHair", aHairPartDrawsItsStrandsAsSimHair},
         {"character files find their session group names", characterFilesFindTheirSessionGroupNames},
+        {"a resource without high instance is found", aResourceWithoutHighInstanceIsFound},
         {"own models of two files stay apart", ownModelsOfTwoFilesStayApart},
         {"outfit answers stay on other assets", outfitAnswersStayOnOtherAssets},
         {"clothes are drawn over the skin by group", clothesAreDrawnOverTheSkinByGroup},

@@ -90,9 +90,17 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
     }
     const ts2::scene::Scene* hoodScene = &hood_.scene;
     const std::string terrainType = hood_.stats.terrainType;
+    app::NameTexts names;
+    names.babyBoy = data_.text(kLiveText, kBabyBoyText);
+    names.babyGirl = data_.text(kLiveText, kBabyGirlText);
+    for (const std::uint16_t table : kNameTables) {
+        names.tables[table] = data_.texts(kLiveText, table);
+        names.languageTables[table] = data_.languageTexts(kLiveText, table);
+    }
     lotSimBuilding_ = std::async(std::launch::async, [install = install_, file, neighborhoodPackage, last = lastHoodId_, moveIn, trip = std::exchange(travelTrip_, std::nullopt),
-                                                      stations = audio_ ? audio_->customStationNames() : std::vector<std::string>{}]() mutable {
-        return app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations), trip, neighborhoodPackage);
+                                                      stations = audio_ ? audio_->customStationNames() : std::vector<std::string>{},
+                                                      names = std::move(names)]() mutable {
+        return app::loadSimulation(install, file, std::nullopt, last, moveIn, std::move(stations), trip, neighborhoodPackage, std::move(names));
     });
     lotUi_.setObjectThumbnails(openFolder_.parent_path().parent_path() / "Thumbnails" / "ObjectThumbnails.package");
     const app::GameOptionsPanel::LotView lotViewOptions = lotUi_.gameOptions().lotView();
@@ -574,17 +582,6 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setDeclinesGameTips(options_.noGameTips);
         lotLife_->simulation().world().setCreateSimLot(createSim_.has_value());
         lotLife_->simulation().world().setGameWideInventory(gameWide_->inventory());
-        lotLife_->simulation().world().setBabyFirstNames(data_.text(kLiveText, kBabyBoyText), data_.text(kLiveText, kBabyGirlText));
-        std::map<std::uint16_t, std::vector<std::string>> nameTables;
-        for (const std::uint16_t table : kNameTables) {
-            nameTables[table] = data_.texts(kLiveText, table);
-        }
-        lotLife_->simulation().world().setNameTables(std::move(nameTables));
-        std::map<std::uint16_t, ts2::sim::World::LanguageLists> languageTables;
-        for (const std::uint16_t table : kNameTables) {
-            languageTables[table] = data_.languageTexts(kLiveText, table);
-        }
-        lotLife_->simulation().world().setLanguageNameTables(std::move(languageTables));
         ensureAudio();
         lotLife_->simulation().world().setSoundEvents([this](const ts2::sim::SoundEvent& event) { onSoundEvent(event); });
         lotLife_->simulation().world().setCustomStationNames([this] {

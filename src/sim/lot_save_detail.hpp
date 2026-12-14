@@ -96,6 +96,18 @@ inline std::optional<objt::ObjectTypeTable> typesOf(const dbpf::PackageImage& pa
     return table;
 }
 
+// The ids `map` lists as Sims. A lot may keep stale records of objects it no longer has.
+inline std::unordered_set<std::uint32_t> listedSims(const objm::MapRecord& map, const objt::ObjectTypeTable& types) {
+    std::unordered_set<std::uint32_t> sims;
+    for (const auto& [id, typeIndex] : map.objects) {
+        if (const objt::Entry* entry = types.find(static_cast<std::uint16_t>(typeIndex));
+            entry != nullptr && entry->kind == objt::kPersonKind) {
+            sims.insert(static_cast<std::uint32_t>(id));
+        }
+    }
+    return sims;
+}
+
 // The handles a save gives its Sims' clips, which the game finds a clip by. An overlay's is
 // 0x60000000 and a Sim clip's 0x40000000 with an 8-bit serial from bit 21, both with bit 0 for a
 // mirrored clip. The serials come from a counter each Sim's scene record saves as its first setting,

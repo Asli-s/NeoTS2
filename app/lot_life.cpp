@@ -270,10 +270,16 @@ void LotLife::OwnAnimations::noteStarts(const ts2::sim::SimObject& object, const
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                                 std::optional<std::uint32_t> seed, std::optional<std::int16_t> lastNeighborhood, std::optional<MoveIn> moveIn,
                                 std::vector<std::string> customStations, std::optional<ts2::sim::World::LotTrip> trip,
-                                const std::filesystem::path& neighborhoodPackage) {
+                                const std::filesystem::path& neighborhoodPackage, std::optional<NameTexts> names) {
     LoadedSimulation loaded;
     loaded.looks = std::make_shared<LoadLooks>();
-    const auto lookup = [install, looks = loaded.looks, moveIn, customStations = std::move(customStations), trip](ts2::sim::LotSimulation& sim) {
+    const auto lookup = [install, looks = loaded.looks, moveIn, customStations = std::move(customStations), trip,
+                         names = std::move(names)](ts2::sim::LotSimulation& sim) {
+        if (names) {
+            sim.world().setBabyFirstNames(names->babyBoy, names->babyGirl);
+            sim.world().setNameTables(names->tables);
+            sim.world().setLanguageNameTables(names->languageTables);
+        }
         if (moveIn) {
             sim.moveIn(moveIn->family, moveIn->cost);
         }

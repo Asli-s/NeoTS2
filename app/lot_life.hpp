@@ -66,13 +66,19 @@ struct MoveIn {
     std::uint32_t family = 0;
     std::int32_t cost = 0;
 };
+// The texts new Sims are named from. The lot's load scripts can make Sims, so they are given first.
+struct NameTexts {
+    std::map<std::uint16_t, std::vector<std::string>> tables;
+    std::map<std::uint16_t, ts2::sim::World::LanguageLists> languageTables;
+    std::string babyBoy, babyGirl;
+};
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                                 std::optional<std::uint32_t> seed = std::nullopt,
                                 std::optional<std::int16_t> lastNeighborhood = std::nullopt,
                                 std::optional<MoveIn> moveIn = std::nullopt,
                                 std::vector<std::string> customStations = {},
                                 std::optional<ts2::sim::World::LotTrip> trip = std::nullopt,
-                                const std::filesystem::path& neighborhoodPackage = {});
+                                const std::filesystem::path& neighborhoodPackage = {}, std::optional<NameTexts> names = std::nullopt);
 
 // A lot's Sims driven by their own scripts: the lot's simulation, run in step with real time, and
 // each Sim's actor playing the animation its scripts started last (its idle loop until then).
