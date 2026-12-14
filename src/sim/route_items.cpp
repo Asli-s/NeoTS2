@@ -292,12 +292,22 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
         return false;
     };
 
-    // The tiles that have floor: on the ground, every lot tile but those under water or a raised
-    // floor, which block instead (water first).
+    // A ground tile open over a pool: no surface in any quarter and floor on the level below.
+    auto overPool = [&](int x, int y) {
+        const int ground = -lowestLevel;
+        const auto open = surface != nullptr && ground >= 1 ? surface->at(ground, y, x) : std::span<const std::uint8_t>{};
+        return open.size() == 4 && std::all_of(open.begin(), open.end(), [](std::uint8_t q) { return q == 0; }) && floored(-1, x, y);
+    };
+
+    // The tiles that have floor: on the ground, every lot tile but those over a pool and those under
+    // water or a raised floor, which block instead (water first).
     std::set<std::pair<int, int>> tiles;
     std::vector<RouteItem> items;
     for (int x = 0; x < width; ++x) {
         for (int y = 0; y < height; ++y) {
+            if (level == 0 && overPool(x, y)) {
+                continue;
+            }
             const bool hasFloor = floored(level, x, y);
             const bool wet = level == 0 && underWater(x, y);
             const bool raised = level == 0 && !wet && raisedAbove(x, y);
@@ -318,14 +328,14 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
         }
     }
     // A strip inside each tile along every edge without floor beyond it, and a small square in each
-    // inside corner. On the ground only the lot's border counts as an edge.
+    // inside corner. On the ground only the lot's border and pools count as edges.
     const float s = kEdgeWidth;
     auto strip = [&](RouteRect r) { items.push_back({r, kFloorCost, kEdgeType, RouteItemKind::Floor, true, 0}); };
     for (const auto& [x, y] : tiles) {
         const float fx = static_cast<float>(x), fy = static_cast<float>(y);
         auto has = [&](int dx, int dy) {
             const int nx = x + dx, ny = y + dy;
-            return level == 0 ? nx >= 0 && ny >= 0 && nx < width && ny < height : tiles.contains({nx, ny});
+            return level == 0 ? nx >= 0 && ny >= 0 && nx < width && ny < height && !overPool(nx, ny) : tiles.contains({nx, ny});
         };
         if (!has(-1, 0)) strip({fx, fy, fx + s, fy + 1});
         if (!has(1, 0)) strip({fx + 1 - s, fy, fx + 1, fy + 1});

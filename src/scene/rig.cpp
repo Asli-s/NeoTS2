@@ -629,6 +629,11 @@ std::size_t skeletonShape(const Rig* rig) {
     return h;
 }
 
+bool showsInstance(const Actor& actor, std::size_t instance) {
+    return actor.instance == instance ||
+           std::any_of(actor.skinned.begin(), actor.skinned.end(), [&](const Actor::Skinned& s) { return s.instance == instance; });
+}
+
 } // namespace
 
 void poseActors(const Scene& scene, double seconds, ScenePose& out) {
@@ -759,7 +764,7 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
             const auto posed = std::find_if(objectNodes.begin(), objectsEnd, [&](const auto& n) { return n.first->object == object; });
             if (posed != objectsEnd) {
                 const Actor& a = *posed->first;
-                const bool held = std::any_of(a.skinned.begin(), a.skinned.end(), [&](const Actor::Skinned& s) { return isInHand(s.instance); });
+                const bool held = isInHand(a.instance) || std::any_of(a.skinned.begin(), a.skinned.end(), [&](const Actor::Skinned& s) { return isInHand(s.instance); });
                 const auto hung = held ? lastDrawn(a) : std::nullopt;
                 return boneIn(a, hung.value_or(a.place), posed->second, bone);
             }
@@ -964,7 +969,7 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
             const Transform at = (known ? place * world[static_cast<std::size_t>(h.node)] : place) * h.offset;
             out.places.emplace_back(h.instance, at);
             for (const auto& o : scene.objectActors) {
-                if (std::any_of(o.skinned.begin(), o.skinned.end(), [&](const Actor::Skinned& s) { return s.instance == h.instance; })) {
+                if (showsInstance(o, h.instance)) {
                     drawnAt[o.object] = at;
                 }
             }
@@ -1001,7 +1006,7 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
                 }
                 changed = true;
                 for (const auto& inner : scene.objectActors) {
-                    if (std::any_of(inner.skinned.begin(), inner.skinned.end(), [&](const Actor::Skinned& s) { return s.instance == h.instance; })) {
+                    if (showsInstance(inner, h.instance)) {
                         drawnAt[inner.object] = at;
                     }
                 }
