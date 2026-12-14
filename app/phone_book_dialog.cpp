@@ -80,6 +80,10 @@ ts2::ui::Window markWindow(std::uint32_t image, int x, int y) {
 
 } // namespace
 
+int PhoneBookDialog::compare(const Entry& a, const Entry& b, Sort sort) {
+    return sort == Sort::Name ? compareByName(a, b) : sort == Sort::Relationship ? compareByRelationship(a, b) : compareByChemistry(a, b);
+}
+
 bool PhoneBookDialog::open(ts2::ui::Screen& screen, int width, int height, const std::string& title, const std::string& caption,
                            std::vector<Entry> entries) {
     close(screen);

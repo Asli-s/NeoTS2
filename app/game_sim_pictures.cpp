@@ -580,13 +580,30 @@ void Game::redrawPortrait(std::uint64_t now) {
     renderer_.show(lotShown());
 }
 
+std::optional<ts2::tga::Pixels> Game::portraitToSave(std::int16_t neighbor) {
+    std::mt19937 poseRandom(static_cast<unsigned>(ts2::platform::ticksNs()));
+    std::optional<ts2::tga::Pixels> portrait;
+    if (const auto actor = lotLife_->addFamilyPictureSim(lot_, neighbor, ts2::scene::Transform{})) {
+        portrait = drawPictureSimPortrait(*actor, poseRandom);
+    }
+    renderer_.show(lotShown());
+    return portrait && app::showsSim(*portrait) ? portrait : std::nullopt;
+}
+
 // A Sim's portrait in its everyday outfit. A Sim wearing another is drawn as a copy.
 std::optional<ts2::tga::Pixels> Game::drawSimPortrait(std::int16_t sim, std::mt19937& random, bool fromData) {
     const auto actor = lotLife_->addEverydaySim(lot_, sim, fromData);
-    if (!actor) {
-        return app::drawPortrait(lot_, renderer_, lotLife_->animations(), static_cast<std::uint32_t>(sim), random);
+    if (actor) {
+        return drawPictureSimPortrait(*actor, random);
     }
-    return drawPictureSimPortrait(*actor, random);
+    auto portrait = app::drawPortrait(lot_, renderer_, lotLife_->animations(), static_cast<std::uint32_t>(sim), random);
+    // A Sim off the lot, or one whose model isn't on the lot yet, comes out empty and is drawn as a copy.
+    if (!portrait || !app::showsSim(*portrait)) {
+        if (const auto copy = lotLife_->addFamilyPictureSim(lot_, lotLife_->neighborId(sim), ts2::scene::Transform{})) {
+            return drawPictureSimPortrait(*copy, random);
+        }
+    }
+    return portrait;
 }
 
 std::optional<ts2::tga::Pixels> Game::drawPictureSimPortrait(const ts2::scene::Actor& actor, std::mt19937& random) {

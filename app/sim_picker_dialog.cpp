@@ -1,0 +1,228 @@
+#include "sim_picker_dialog.hpp"
+
+#include "content/ui_meters.hpp"
+#include "content/ui_text.hpp"
+#include "dialog_fills.hpp"
+#include "names.hpp"
+
+#include <algorithm>
+#include <format>
+
+namespace app {
+
+namespace {
+
+constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772, kScript = 0x8C159242;
+constexpr std::uint32_t kTitle = 0xD000, kAvailableHeading = 0xA000, kPickedHeading = 0xB000, kMost = 0xC000;
+constexpr std::uint32_t kAdd = 0x2000, kRemove = 0x1000, kOk = 0xAAAA, kCancel = 0xBBBB;
+constexpr std::uint32_t kPortraitFrame = 0x9000, kPortrait = 0x9002, kPortraitShape = 0xA9590995;
+// Each side's sort buttons are A-Z, relationship and chemistry.
+constexpr std::array<std::uint32_t, 2> kLists{0x5000, 0x6000};
+constexpr std::array<std::array<std::uint32_t, 3>, 2> kSorts{{{0x3000, 0x4000, 0xE000}, {0x7000, 0x8000, 0xF000}}};
+constexpr int kRowHeight = 20, kRowTextX = 4;
+constexpr std::array<std::uint32_t, 2> kFirstRowIds{0x00C30000, 0x00C38000};  // window ids, leakcheck: ok
+constexpr ListBoxRows::BarImages kBar{kImages, 0xA9591035, 0xA9591040};
+constexpr std::array<float, 4> kRowColor{5 / 255.0f, 6 / 255.0f, 113 / 255.0f, 1}, kPickedRowColor{0, 1, 0, 1};
+
+PhoneBookDialog::Sort sortOf(std::size_t button) {
+    return button == 0 ? PhoneBookDialog::Sort::Name : button == 1 ? PhoneBookDialog::Sort::Relationship : PhoneBookDialog::Sort::Chemistry;
+}
+
+} // namespace
+
+bool SimPickerDialog::open(ts2::ui::Screen& screen, int width, int height, const Texts& texts, int limit, std::vector<Entry> entries) {
+    close(screen);
+    root_ = screen.load(kScripts, kScript, 0, 0);
+    if (root_ < 0) {
+        return false;
+    }
+    modalBefore_ = screen.modal();
+    limit_ = limit;
+    paintFills(screen, root_, kScripts, kScript);
+    const auto set = [&](std::uint32_t id, const std::string& text) {
+        if (!text.empty()) {
+            screen.setText(screen.find(root_, id), text);
+        }
+    };
+    set(kTitle, texts.title);
+    set(kAvailableHeading, texts.available);
+    set(kPickedHeading, texts.picked);
+    const int most = screen.find(root_, kMost);
+    screen.setText(most, ts2::content::formatted(texts.most, {std::to_string(limit)}));
+    screen.setVisible(most, !texts.most.empty());
+    for (std::size_t s = 0; s < side_.size(); ++s) {
+        side_[s].list.attach(screen, screen.find(root_, kLists[s]), kRowHeight, kBar);
+    }
+    side_[0].entries = std::move(entries);
+    sortSide(screen, 0, Sort::Name);
+    sortSide(screen, 1, Sort::Name);
+    pick(screen, 0, side_[0].entries.empty() ? std::nullopt : std::optional<std::size_t>(0));
+    screen.move(root_, (width - screen.width(root_)) / 2, (height - screen.height(root_)) / 2);
+    screen.raise(root_);
+    screen.setModal(root_);
+    return true;
+}
+
+void SimPickerDialog::close(ts2::ui::Screen& screen) {
+    if (root_ < 0) {
+        return;
+    }
+    screen.remove(root_);
+    screen.setModal(modalBefore_);
+    root_ = -1;
+    modalBefore_ = -1;
+    for (Side& side : side_) {
+        side.entries.clear();
+        side.rows.clear();
+        side.picked.reset();
+        side.sort = Sort::Name;
+    }
+}
+
+void SimPickerDialog::makeRows(ts2::ui::Screen& screen, std::size_t s) {
+    Side& side = side_[s];
+    for (const int row : side.rows) {
+        screen.remove(row);
+    }
+    side.rows.clear();
+    const int list = screen.find(root_, kLists[s]);
+    for (std::size_t i = 0; i < side.entries.size(); ++i) {
+        ts2::ui::Window row{{{"iid", "IGZWinBtn"}, {"winflag_visible", "yes"}, {"id", std::format("0x{:08x}", kFirstRowIds[s] + i)},
+                             {"area", std::format("(0,0,{},{})", side.list.width(), kRowHeight)}, {"showcaption", "yes"},
+                             {"font", "PhoneBooksListBox"}, {"colorfontnormal", "(5,6,113)"}, {"colorfonthilited", "(204,214,255)"},
+                             {"gutters", std::format("({},0,0,0)", kRowTextX)}, {"align", "left"}},
+                            {}};
+        const int made = screen.addWindows({row}, 0, 0, list);
+        screen.setText(made, fullName(side.entries[i].first, side.entries[i].last));
+        side.rows.push_back(made);
+    }
+    side.list.setRows(side.rows);
+}
+
+void SimPickerDialog::sortSide(ts2::ui::Screen& screen, std::size_t s, Sort sort) {
+    Side& side = side_[s];
+    side.sort = sort;
+    const std::optional<std::int16_t> picked = side.picked ? std::optional(side.entries[*side.picked].neighbor) : std::nullopt;
+    std::stable_sort(side.entries.begin(), side.entries.end(),
+                     [&](const Entry& a, const Entry& b) { return PhoneBookDialog::compare(a, b, sort) < 0; });
+    if (picked) {
+        const auto it = std::ranges::find_if(side.entries, [&](const Entry& e) { return e.neighbor == *picked; });
+        side.picked = static_cast<std::size_t>(it - side.entries.begin());
+    }
+    makeRows(screen, s);
+    for (std::size_t b = 0; b < kSorts[s].size(); ++b) {
+        screen.setChecked(screen.find(root_, kSorts[s][b]), sortOf(b) == sort);
+    }
+    showPicked(screen);
+}
+
+bool SimPickerDialog::hasRoom() const {
+    return limit_ <= 0 || side_[1].entries.size() < static_cast<std::size_t>(limit_);
+}
+
+void SimPickerDialog::pick(ts2::ui::Screen& screen, std::size_t s, std::optional<std::size_t> row) {
+    side_[s].picked = row;
+    side_[1 - s].picked.reset();
+    screen.setEnabled(screen.find(root_, kAdd), side_[0].picked.has_value() && hasRoom());
+    screen.setEnabled(screen.find(root_, kRemove), side_[1].picked.has_value());
+    if (row) {
+        side_[s].list.showRow(static_cast<int>(*row));
+    }
+    showPicked(screen);
+}
+
+// The row taking the moved Sim's place is picked, or the other list's first row when the list is
+// left empty.
+void SimPickerDialog::move(ts2::ui::Screen& screen, std::size_t from) {
+    Side& side = side_[from];
+    if (!side.picked || (from == 0 && !hasRoom())) {
+        return;
+    }
+    const std::size_t at = *side.picked;
+    side_[1 - from].entries.push_back(std::move(side.entries[at]));
+    side.entries.erase(side.entries.begin() + static_cast<std::ptrdiff_t>(at));
+    side.picked.reset();
+    makeRows(screen, from);
+    sortSide(screen, 1 - from, side_[1 - from].sort);
+    if (!side.entries.empty()) {
+        pick(screen, from, std::min(at, side.entries.size() - 1));
+    } else {
+        pick(screen, 1 - from, side_[1 - from].entries.empty() ? std::nullopt : std::optional<std::size_t>(0));
+    }
+}
+
+void SimPickerDialog::showPicked(ts2::ui::Screen& screen) {
+    const Entry* shown = nullptr;
+    for (const Side& side : side_) {
+        for (std::size_t i = 0; i < side.rows.size(); ++i) {
+            screen.setTextColor(side.rows[i], i == side.picked ? kPickedRowColor : kRowColor);
+        }
+        if (side.picked) {
+            shown = &side.entries[*side.picked];
+        }
+    }
+    const int frame = screen.find(root_, kPortraitFrame);
+    screen.setVisible(frame, shown != nullptr && shown->picture != nullptr);
+    if (shown != nullptr && shown->picture != nullptr) {
+        const ts2::tga::Pixels shape = screen.data().image(kImages, kPortraitShape).value_or(ts2::tga::Pixels{});
+        const ts2::tga::Pixels& picture = *shown->picture;
+        screen.setImage(screen.find(root_, kPortrait),
+                        shape.width > 0 ? ts2::content::fadedToShape(ts2::content::scaled(picture, shape.width, shape.height), shape) : picture);
+    }
+}
+
+void SimPickerDialog::updatePictures(ts2::ui::Screen& screen, const std::function<const ts2::tga::Pixels*(std::int16_t)>& pictureOf) {
+    if (root_ < 0) {
+        return;
+    }
+    bool changed = false;
+    for (Side& side : side_) {
+        for (Entry& e : side.entries) {
+            const ts2::tga::Pixels* picture = pictureOf(e.neighbor);
+            changed = changed || picture != e.picture;
+            e.picture = picture;
+        }
+    }
+    if (changed) {
+        showPicked(screen);
+    }
+}
+
+bool SimPickerDialog::clicked(ts2::ui::Screen& screen, int window, std::optional<std::vector<std::int16_t>>& answer) {
+    if (root_ < 0 || window < 0) {
+        return false;
+    }
+    const std::uint32_t id = screen.id(window);
+    if (id == kOk) {
+        std::vector<std::int16_t> picked;
+        for (const Entry& e : side_[1].entries) {
+            picked.push_back(e.neighbor);
+        }
+        answer = std::move(picked);
+        return true;
+    }
+    if (id == kCancel) {
+        answer.reset();
+        return true;
+    }
+    if (id == kAdd || id == kRemove) {
+        move(screen, id == kAdd ? 0 : 1);
+        return false;
+    }
+    for (std::size_t s = 0; s < side_.size(); ++s) {
+        for (std::size_t b = 0; b < kSorts[s].size(); ++b) {
+            if (id == kSorts[s][b]) {
+                sortSide(screen, s, sortOf(b));
+                return false;
+            }
+        }
+        const auto row = std::ranges::find(side_[s].rows, window);
+        if (row != side_[s].rows.end()) {
+            pick(screen, s, static_cast<std::size_t>(row - side_[s].rows.begin()));
+            return false;
+        }
+    }
+    return false;
+}
+
+} // namespace app

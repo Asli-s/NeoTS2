@@ -30,7 +30,7 @@
 namespace app {
 
 // A tile click still waiting is dropped, so no preview opens over the quit box.
-void Game::openQuitBox(bool askSave, bool leaving, bool newNeighborhood) {
+void Game::coverForQuitBox() {
     clickedTile_.reset();
     clickedLot_ = 0;
     // The box takes the mouse, so a drag would never see its button come up.
@@ -44,7 +44,61 @@ void Game::openQuitBox(bool askSave, bool leaving, bool newNeighborhood) {
         pausedBeforeQuitBox_ = lotLife_->paused();
         lotLife_->setPaused(true);
     }
+}
+
+void Game::openQuitBox(bool askSave, bool leaving, bool newNeighborhood) {
+    coverForQuitBox();
     quitBox_.open(screen_, data_, uiWidth_, uiHeight_, askSave, leaving, newNeighborhood);
+}
+
+void Game::openQuitBoxWithoutSaving(std::uint32_t group, std::uint32_t text, bool leaving) {
+    coverForQuitBox();
+    quitBox_.openWithoutSaving(screen_, data_, uiWidth_, uiHeight_, group, text, leaving);
+}
+
+namespace {
+
+constexpr std::uint32_t kUiText = 0x7FA7DC7C;
+constexpr std::uint32_t kExitLosesChanges = 0x00990011, kQuitLosesChanges = 0x00990012,  // string ids, leakcheck: ok
+                        kExitWithoutSaving = 0x0099001F, kQuitWithoutSaving = 0x00990020,      // string ids, leakcheck: ok
+                        kQuitAwayFromHome = 0x00D20013;                                        // a string id, leakcheck: ok
+
+} // namespace
+
+// An unchanged lot away from home that may be saved asks whether to quit from there, as the game
+// then starts on that lot.
+void Game::askToQuitLot() {
+    if (!lotLife_) {
+        openQuitBox(lotChanged());
+        return;
+    }
+    const auto& world = lotLife_->simulation().world();
+    const bool save = world.saveLotEnabled(), onTrip = world.lotTrip().onTrip;
+    if (save && (lotChanged() || !onTrip)) {
+        openQuitBox(lotChanged());
+    } else if (onTrip) {
+        openQuitBoxWithoutSaving(save ? kNeighborhoodText : kUiText, save ? kQuitAwayFromHome : kQuitLosesChanges, false);
+    } else {
+        openQuitBoxWithoutSaving(kUiText, kQuitWithoutSaving, false);
+    }
+}
+
+// Lot changes turned off by the lot's scripts (Generic Sims Call 0x28) leave the lot without saving.
+void Game::askToLeaveLot() {
+    if (!lotLife_) {
+        askToLeave(std::nullopt);
+        return;
+    }
+    const auto& world = lotLife_->simulation().world();
+    const bool transitions = world.transitionsEnabled(), onTrip = world.lotTrip().onTrip;
+    leaveTo_.reset();
+    if (!transitions && !onTrip) {
+        openQuitBoxWithoutSaving(kUiText, kExitWithoutSaving, true);
+    } else if (onTrip && !world.saveLotEnabled()) {
+        openQuitBoxWithoutSaving(kUiText, transitions ? kExitLosesChanges : kExitWithoutSaving, true);
+    } else {
+        askToLeave(std::nullopt);
+    }
 }
 
 // Asks for a newborn's name, paused. Only babies' panels show so far, others keep their names.
@@ -92,7 +146,7 @@ constexpr std::uint32_t kErrorCancel = 1, kErrorReset = 2, kErrorDelete = 3;
 
 void Game::updateObjectErrors() {
     if (!lotLife_ || errorBox_.isOpen() || quitBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-        destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || messageBox_.isOpen()) {
+        simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || messageBox_.isOpen()) {
         return;
     }
     auto& sim = lotLife_->simulation();
@@ -274,6 +328,73 @@ void Game::closeTypePicker() {
     typePicker_.close(screen_);
 }
 
+void Game::updateSimPicker() {
+    constexpr std::uint16_t kDialogTexts = 0x12D;
+    auto& world = lotLife_->simulation().world();
+    const auto* asked = world.simPickerAsked();
+    if (asked == nullptr) {
+        closeSimPicker();
+        return;
+    }
+    auto pictureOf = [&](std::int16_t neighbor) { return lotUi_.phoneBookPicture(*lotLife_, neighbor); };
+    if (simPicker_.isOpen()) {
+        simPicker_.updatePictures(screen_, pictureOf);
+        return;
+    }
+    // Relationship bits: crush 0, love 1, friend 4, best friend 5, enemy 7.
+    std::map<std::int16_t, app::LotLife::Relationship> relationships;
+    for (const auto& r : lotLife_->relationships(asked->asker)) {
+        relationships[r.neighbor] = r;
+    }
+    std::vector<app::SimPickerDialog::Entry> entries;
+    for (const std::int16_t neighbor : asked->neighbors) {
+        app::SimPickerDialog::Entry e;
+        e.neighbor = neighbor;
+        if (const auto name = lotLife_->neighborName(e.neighbor)) {
+            e.first = name->first;
+            e.last = name->last;
+        }
+        e.picture = pictureOf(e.neighbor);
+        if (const auto it = relationships.find(e.neighbor); it != relationships.end()) {
+            const int flags = it->second.flags;
+            e.friendMark = (flags & 0x30) != 0;
+            e.enemy = (flags & 0x80) != 0;
+            e.love = (flags & 0x02) != 0;
+            e.crush = (flags & 0x01) != 0;
+            e.relationship = it->second.daily + it->second.lifetime;
+        }
+        entries.push_back(std::move(e));
+    }
+    auto& code = lotLife_->simulation().code();
+    auto text = [&](std::uint16_t number) {
+        return number == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, number - 1u).value_or(std::string{});
+    };
+    const app::SimPickerDialog::Texts texts{text(asked->title), text(asked->available), text(asked->picked), text(asked->most)};
+    if (simPicker_.open(screen_, uiWidth_, uiHeight_, texts, asked->limit, std::move(entries))) {
+        endCameraDrag();
+        pausedBeforeSimPicker_ = lotLife_->paused();
+        lotLife_->setPaused(true);
+    } else {
+        ts2::diag::warnOnce("Sim picker: its UI script is missing, nobody is picked");
+        world.answerSimPicker(std::vector<std::int16_t>{});
+    }
+}
+
+void Game::answerSimPicker(std::optional<std::vector<std::int16_t>> picked) {
+    if (lotLife_) {
+        lotLife_->simulation().world().answerSimPicker(std::move(picked));
+    }
+    closeSimPicker();
+}
+
+void Game::closeSimPicker() {
+    if (lotLife_ && pausedBeforeSimPicker_) {
+        lotLife_->setPaused(*pausedBeforeSimPicker_);
+    }
+    pausedBeforeSimPicker_.reset();
+    simPicker_.close(screen_);
+}
+
 // "Where would you like to go?" (Dialog type 0x1E). Pauses the game.
 void Game::updateDestination() {
     constexpr std::uint16_t kDialogTexts = 0x12D;
@@ -304,14 +425,52 @@ void Game::updateDestination() {
             ts2::diag::warnOnce(std::string("destination box: a neighborhood package that can't be read is left out: ") + ex.what());
         }
     }
+    // The lot's picture with roofs is image 0x35CA0002, or image 2 in some lots.
+    constexpr std::uint32_t kImageType = 0x856DDBAC;
+    constexpr std::array<std::uint32_t, 2> kLotPictures{0x35CA0002, 0x00000002};
+    const auto lotPicture = [&](std::int32_t id) {
+        const std::filesystem::path package = folder / "Lots" / (folder.filename().string() + "_Lot" + std::to_string(id) + ".package");
+        try {
+            ts2::dbpf::Package p{package};
+            for (const std::uint32_t instance : kLotPictures) {
+                for (const auto& e : p.entries()) {
+                    if (e.key.type == kImageType && e.key.instance == instance) {
+                        if (auto picture = ts2::image::decode(p.read(e))) {
+                            return std::move(*picture);
+                        }
+                    }
+                }
+            }
+        } catch (const std::exception& ex) {
+            ts2::diag::warnOnce(std::string("destination box: a lot's picture can't be read: ") + ex.what());
+        }
+        return ts2::tga::Pixels{};
+    };
     std::vector<app::DestinationDialog::Lot> lots;
     for (const std::int32_t id : asked->lots) {
-        const auto it = descriptions.find(id);
-        lots.push_back({id, it != descriptions.end() ? it->second.name : std::string{}, it != descriptions.end() ? it->second.description : std::string{}});
+        app::DestinationDialog::Lot lot;
+        lot.id = id;
+        if (const auto it = descriptions.find(id); it != descriptions.end()) {
+            lot.name = it->second.name;
+            lot.description = it->second.description;
+        }
+        lot.picture = lotPicture(id);
+        lots.push_back(std::move(lot));
+    }
+    // A trip from a sub-neighborhood lists no neighborhood, as its own picture and text are not read yet.
+    std::optional<app::DestinationDialog::Place> hood;
+    try {
+        const auto identity = ts2::content::neighborhoodIdentity(ts2::content::neighborhoodPackage(folder));
+        if (identity && identity->id == asked->neighborhood) {
+            auto entry = ts2::content::neighborhoodEntry(folder);
+            hood = app::DestinationDialog::Place{std::move(entry.name), std::move(entry.description), readImage(entry.thumbnail).value_or(ts2::tga::Pixels{})};
+        }
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("destination box: the neighborhood can't be read: ") + ex.what());
     }
     auto& code = lotLife_->simulation().code();
     const std::string message = asked->message == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, asked->message - 1u).value_or(std::string{});
-    if (destination_.open(screen_, uiWidth_, uiHeight_, message, std::move(lots))) {
+    if (destination_.open(screen_, uiWidth_, uiHeight_, message, std::move(hood), std::move(lots))) {
         endCameraDrag();
         pausedBeforeDestination_ = lotLife_->paused();
         lotLife_->setPaused(true);
@@ -341,7 +500,6 @@ void Game::closeDestination() {
 // Message boxes. Button ids start at 2, and an empty label reads OK, Yes, No or Cancel. Pauses the
 // game.
 void Game::updateMessage() {
-    constexpr std::uint32_t kUiText = 0x7FA7DC7C;
     constexpr std::uint32_t kOkText = 0x008E0001, kCancelText = 0x008E0002, kYesText = 0x008E0003, kNoText = 0x008E0004;  // string ids, leakcheck: ok
     constexpr std::uint32_t kFirstButton = 2;
     auto& world = lotLife_->simulation().world();
@@ -442,6 +600,19 @@ void Game::closeMessage() {
     messageAskedAt_ = 0;
     messageTimeoutNs_ = 0;
     messageBox_.close(screen_);
+}
+
+void Game::updateBuildBuyBlock() {
+    constexpr std::uint8_t kSecretSocietyLot = 4;
+    const auto& world = lotLife_->simulation().world();
+    const bool blocked = world.buildBuyBlocked();
+    if (blocked != buildBuyBlocked_) {
+        buildBuyBlocked_ = blocked;
+        ts2::diag::step(blocked ? "Build/Buy blocked by the lot's scripts" : "Build/Buy open");
+    }
+    lotUi_.allowBuildBuy(!blocked);
+    const bool save = world.saveLotEnabled();
+    lotUi_.allowSaving(save, save && world.lotType() != kSecretSocietyLot);
 }
 
 // A script's Exit Lot: saves a changed lot, then opens the neighborhood, with no question. A failed

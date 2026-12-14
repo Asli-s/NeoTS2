@@ -1219,6 +1219,18 @@ void outfitsArePickedAndPutOn() {
     CHECK(putOn(sim, outfits[0]).empty());
     CHECK(sim.lists.at(0x10008).front().instance == 1 && !sim.lists.contains(0x10004) && !sim.lists.contains(0x10010));
     CHECK(sim.lists.at(0x80008).front().instance == 12);
+    // A face lock (bit 8) puts on the outfit's faces where it has them, but not in the bare skin outfit.
+    AgeData villain;
+    villain.properties = {{"age", "8"}, {"gender", "2"}, {"validparts", "4294967295"}};
+    villain.lists[0x10002] = {key(20), key(21), key(22)};
+    villain.lists[0x800002] = {key(23)};
+    AgeData charlatan;
+    charlatan.lists[0x10002] = {key(30)};
+    charlatan.lists[0x800002] = {key(31)};
+    charlatan.lists[0x80002] = {key(32)};
+    putOn(charlatan, villain);
+    CHECK(charlatan.lists.at(0x10002).size() == 3 && charlatan.lists.at(0x10002)[2].instance == 22);
+    CHECK(charlatan.lists.at(0x800002).front().instance == 31 && charlatan.lists.at(0x80002).front().instance == 32);
 }
 
 // A townie made onto a lot gets the outfits the game's check gives it: a coat drawn among those it

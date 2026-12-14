@@ -66,6 +66,15 @@ std::optional<ts2::tga::Pixels> drawPortrait(const ts2::scene::Scene& lot, ts2::
     return ts2::content::unpremultiplied(ts2::tga::Pixels{image->width, image->height, std::move(image->rgba)});
 }
 
+bool showsSim(const ts2::tga::Pixels& portrait) {
+    for (std::size_t i = 3; i < portrait.rgba.size(); i += 4) {
+        if (portrait.rgba[i] != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::optional<ts2::tga::Pixels> drawPartPicture(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                                 ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
                                                 const std::string& pose, const ts2::scene::PictureView& view) {

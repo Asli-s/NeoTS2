@@ -339,6 +339,31 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
     return hood;
 }
 
+NeighborhoodEntry neighborhoodEntry(const fs::path& folder) {
+    NeighborhoodEntry n;
+    n.folder = folder;
+    n.thumbnail = folder / (folder.filename().u8string() + u8"_Neighborhood.png");
+    try {
+        dbpf::Package p{neighborhoodPackage(folder)};
+        for (const auto& e : p.entries()) {
+            if (e.key.type == 0x43545353) {  // catalog string set: the name first
+                const auto table = str::parse(p.read(e));
+                const auto names = table.inLanguage(str::textLanguage());
+                if (!names.empty()) {
+                    n.name = names.front()->value;
+                }
+                if (names.size() > 1) {
+                    n.description = names[1]->value;
+                }
+                break;
+            }
+        }
+    } catch (const std::exception& ex) {
+        diag::warnOnce(std::string("neighborhoods: a neighborhood is listed without its name: ") + ex.what());
+    }
+    return n;
+}
+
 std::vector<NeighborhoodEntry> listNeighborhoods(const fs::path& neighborhoods) {
     std::vector<NeighborhoodEntry> out;
     if (!fs::is_directory(neighborhoods)) {
@@ -351,28 +376,7 @@ std::vector<NeighborhoodEntry> listNeighborhoods(const fs::path& neighborhoods) 
         if (!item.is_directory(ec) || item.path().filename() == "Tutorial" || !fs::exists(package, ec)) {
             continue;
         }
-        NeighborhoodEntry n;
-        n.folder = item.path();
-        n.thumbnail = item.path() / (item.path().filename().u8string() + u8"_Neighborhood.png");
-        try {
-            dbpf::Package p{package};
-            for (const auto& e : p.entries()) {
-                if (e.key.type == 0x43545353) {  // catalog string set: the name first
-                    const auto table = str::parse(p.read(e));
-                    const auto names = table.inLanguage(str::textLanguage());
-                    if (!names.empty()) {
-                        n.name = names.front()->value;
-                    }
-                    if (names.size() > 1) {
-                        n.description = names[1]->value;
-                    }
-                    break;
-                }
-            }
-        } catch (const std::exception& ex) {
-            diag::warnOnce(std::string("neighborhoods: a neighborhood is listed without its name: ") + ex.what());
-        }
-        out.push_back(std::move(n));
+        out.push_back(neighborhoodEntry(item.path()));
     }
     const auto upper = [](const fs::path& folder) {
         std::string name = folder.filename().string();

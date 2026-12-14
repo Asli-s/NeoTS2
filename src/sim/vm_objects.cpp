@@ -450,8 +450,8 @@ bool Execution::cinematic(const bhav::Instruction& in, Frame& f) {
 // Dialog. Byte 5 is the type, byte 7 bit 0 shows it and goes on, bits 4-6 name the temp holding a
 // notification's id (or a yes-no-cancel answer). A text notification puts a new id there and goes on
 // (see textNotification). Stop is true when it was shown (and removes it). Tutorial popups
-// and hints go on. "Set Baby Name", the phone book, the type picker, Change Appearance and the
-// message box wait for the player when shown (see babyNameDialog and messageDialog). Others wait a
+// and hints go on. "Set Baby Name", the phone book, the type and Sim pickers, Change Appearance and
+// the message box wait for the player when shown (see babyNameDialog and messageDialog). Others wait a
 // tick and answer their first button (true), except the Game Tips question when the world declines
 // them (false). Pickers need the stack object to have object arrays.
 std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
@@ -482,6 +482,9 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     }
     if (type == kObjectTypePicker && world().asksTypePicker()) {
         return typePickerDialog(in, f);
+    }
+    if (type == kSimPicker && world().asksSimPicker()) {
+        return simPickerDialog(in, f);
     }
     if (type == kChangeAppearance && world().asksChangeAppearance()) {
         return changeAppearanceDialog(f);
@@ -591,6 +594,36 @@ std::optional<bool> Execution::phoneBookDialog(const bhav::Instruction& in, Fram
     const std::uint32_t owner = f.codeOwner;
     const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
     world().askPhoneBook({me().id, stack->arrays[0], textGroup, static_cast<std::uint16_t>(o[13] | o[14] << 8), o[6]});
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// The Sim picker (type 0x46) lists the neighbors in object array 0. OK puts the picked ones there
+// in order and is true, Cancel is false. Temp 5 is the most that can be picked. Bytes 4, 6, 13-14 and 10 number the title,
+// the two lists' headings and the line under the picked list.
+std::optional<bool> Execution::simPickerDialog(const bhav::Instruction& in, Frame& f) {
+    SimObject* stack = world().find(stackObject());
+    if (f.dialogOpen) {
+        auto answer = world().takeSimPickerAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (!*answer) {
+            return false;
+        }
+        if (stack != nullptr && !stack->arrays.empty()) {
+            stack->arrays[0] = std::move(**answer);
+        }
+        return true;
+    }
+    if (stack == nullptr || stack->arrays.empty()) {
+        throw Stop{Outcome::Error, "bad object array", "Dialog picker"};
+    }
+    const auto& o = in.operands;
+    const std::uint32_t owner = f.codeOwner;
+    const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
+    world().askSimPicker({me().id, stack->arrays[0], textGroup, o[4], o[6], static_cast<std::uint16_t>(o[13] | o[14] << 8), o[10], thread_.temps[5]});
     f.dialogOpen = true;
     return std::nullopt;
 }

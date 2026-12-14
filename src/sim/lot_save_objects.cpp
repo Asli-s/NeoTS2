@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -125,7 +126,40 @@ void putResource(dbpf::PackageImage& package, const dbpf::ResourceKey& key, std:
     }
 }
 
-// The scene record of the Sim with the lowest id the lot was loaded with. Empty when none reads.
+std::optional<cobject::Record> otherLotSimScene(const std::vector<std::filesystem::path>& lots) {
+    for (const auto& path : lots) {
+        try {
+            std::ifstream in(path, std::ios::binary);
+            const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            const dbpf::PackageImage lot = dbpf::readImage(bytes);
+            std::set<std::uint32_t> sims;
+            for (const auto& resource : lot.resources) {
+                if (resource.key.type == types::kSavedPerson) {
+                    sims.insert(resource.key.instance);
+                }
+            }
+            std::optional<cobject::Record> found;
+            std::uint32_t lowest = UINT32_MAX;
+            for (const auto& resource : lot.resources) {
+                if (resource.key.type != types::kSceneObject || resource.key.instance >= lowest || !sims.contains(resource.key.instance)) {
+                    continue;
+                }
+                if (auto record = cobject::readRecord(bodyOf(resource)); record && record->chain == cobject::Chain::Person) {
+                    found = std::move(record);
+                    lowest = resource.key.instance;
+                }
+            }
+            if (found) {
+                return found;
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    return std::nullopt;
+}
+
+// The scene record of the Sim with the lowest id the lot was loaded with, else of another lot.
+// Empty when none reads.
 std::optional<cobject::Record> anotherSimScene(const SaveState& save) {
     std::optional<cobject::Record> found;
     std::uint32_t lowest = UINT32_MAX;
@@ -139,7 +173,7 @@ std::optional<cobject::Record> anotherSimScene(const SaveState& save) {
             lowest = resource.key.instance;
         }
     }
-    return found;
+    return found ? found : otherLotSimScene(save.owners.otherLots);
 }
 
 // The animatable part of the record of the object with the lowest id the lot was loaded with whose
@@ -403,6 +437,16 @@ std::optional<std::vector<xobj::StackFrame>> stackOf(const xobj::SavedObject& lo
     return frames;
 }
 
+std::optional<cobject::Record> freshSimScene(SaveState& save, const SimObject& sim) {
+    const auto another = anotherSimScene(save);
+    if (!another) {
+        return std::nullopt;
+    }
+    const float x = static_cast<float>(sim.y) / 65536.0f, y = static_cast<float>(sim.x) / 65536.0f;
+    const float floor = save.owners.floorHeight ? save.owners.floorHeight(sim.level, x, y) : 0.0f;
+    return newSimSceneRecord(*another, sim, save.world, save.world.clockMs(), save.anyAnimation, floor, save.owners, &save.clipHandles);
+}
+
 } // namespace lot_save_detail
 
 xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject& object, const TypeOwners& owners,
@@ -495,6 +539,17 @@ void addNewObjects(SaveState& save) {
         entryByGuid.emplace(entry.guid, &entry);
     }
     const std::unordered_set<std::int32_t> remade = remadeTypes(save);
+    // The objects other objects' saved frames run on. These are never left out: the game crashes
+    // loading a Sim whose interaction runs on an object the lot doesn't hold.
+    std::unordered_set<std::int16_t> runOn;
+    save.world.nextAfter(0, [&](const SimObject& object) {
+        for (const Frame& f : object.thread.frames) {
+            if (f.runningOnId != object.id) {
+                runOn.insert(f.runningOnId);
+            }
+        }
+        return false;
+    });
     // Read once, when the first new cAnimatable object needs it. New objects are not listed, so the
     // records written here never change it.
     std::optional<std::optional<cobject::AnimatablePart>> animatable;
@@ -508,7 +563,8 @@ void addNewObjects(SaveState& save) {
             ++save.counts.objectsUnnamed;
             return false;
         }
-        if (save.owners.madeAsLoaded.contains(object.id) && remade.contains(static_cast<std::int32_t>(entry->second->index))) {
+        if (save.owners.madeAsLoaded.contains(object.id) && remade.contains(static_cast<std::int32_t>(entry->second->index)) &&
+            !runOn.contains(object.id)) {
             ++save.counts.objectsRemade;
             return false;
         }
@@ -546,12 +602,8 @@ void addNewObjects(SaveState& save) {
         if (*kind == xobj::RecordKind::Person) {
             putResource(save.package, {lotrecords::kRoutingAggregateType, 0xFFFFFFFF, static_cast<std::uint32_t>(id), 0},
                         lotrecords::writeRoutingAggregate({}));
-            if (const auto another = anotherSimScene(save)) {
-                const float x = static_cast<float>(object.y) / 65536.0f, y = static_cast<float>(object.x) / 65536.0f;
-                const float floor = save.owners.floorHeight ? save.owners.floorHeight(object.level, x, y) : 0.0f;
-                putResource(save.package, {types::kSceneObject, 0xFFFFFFFF, static_cast<std::uint32_t>(id), 0},
-                            cobject::writeRecord(newSimSceneRecord(*another, object, save.world, save.world.clockMs(), save.anyAnimation, floor,
-                                                                  save.owners, &save.clipHandles)));
+            if (const auto scene = freshSimScene(save, object)) {
+                putResource(save.package, {types::kSceneObject, 0xFFFFFFFF, static_cast<std::uint32_t>(id), 0}, cobject::writeRecord(*scene));
                 ++save.counts.scenes;
             }
         } else if (const auto chain = sceneChainOf(object); chain && save.owners.modelName &&

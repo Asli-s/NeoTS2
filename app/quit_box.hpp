@@ -37,6 +37,16 @@ public:
         box_.open(screen, width, height, data.text(kUiText, kTitle), data.text(kUiText, question), buttons);
     }
 
+    // Asks string `text` (table and entry) of text package `group` with Yes and No. Yes leaves the
+    // lot, or quits when not `leaving`, without saving.
+    void openWithoutSaving(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, std::uint32_t group,
+                           std::uint32_t text, bool leaving) {
+        askSave_ = false;
+        leaving_ = leaving;
+        const std::vector<DialogBox::Button> buttons{{kYes, data.text(kUiText, kYesText)}, {kNo, data.text(kUiText, kNoText)}};
+        box_.open(screen, width, height, data.text(kUiText, kTitle), data.text(group, text), buttons);
+    }
+
     void close(ts2::ui::Screen& screen) { box_.close(screen); }
     bool isOpen() const { return box_.isOpen(); }
 

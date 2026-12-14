@@ -54,6 +54,9 @@ struct NeighborhoodEntry {
     std::filesystem::path thumbnail;
 };
 
+// The main neighborhood in `folder` as the main menu shows it.
+NeighborhoodEntry neighborhoodEntry(const std::filesystem::path& folder);
+
 // The neighborhoods in a Neighborhoods folder, by their folders' names with letters compared as
 // capitals, as the game's main menu lists them, leaving out the tutorial.
 std::vector<NeighborhoodEntry> listNeighborhoods(const std::filesystem::path& neighborhoods);

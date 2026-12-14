@@ -931,6 +931,11 @@ std::optional<SimPart> fittedMeshOverlay(Assets& assets, const OutfitCatalog& ca
 
 SimLook madeSimLook(Assets& assets, const OutfitCatalog& catalog, const MadeLook& made, std::uint32_t category) {
     constexpr std::uint32_t kMeshOverlay = 0x0C1FE246;
+    // The face parts an outfit brought are found by their object's group, as an NPC's are.
+    std::optional<Assets::CharacterInUse> outfitParts;
+    if (made.outfitFaceGroup) {
+        outfitParts.emplace(assets, *made.outfitFaceGroup);
+    }
     SimLook look = simLook(assets, made.data, category);
     look.problems.insert(look.problems.end(), made.problems.begin(), made.problems.end());
     look.fat = made.fat && look.age != kToddlerAge && look.age != kBabyAge;

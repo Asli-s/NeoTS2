@@ -372,6 +372,9 @@ void LotUi::close() {
             screen_.setVisible(panel, false);
         }
     }
+    // The skewer isn't in the puck, so hiding the puck leaves it up.
+    hasMembers_ = false;
+    skewer_.setHousehold({});
     showHoodPanel(false);
 }
 
@@ -515,7 +518,22 @@ LotUi::Action LotUi::modeKey(Mode mode) {
     }
     const std::uint32_t id = mode == Mode::Live ? kLiveMode : mode == Mode::Buy ? kBuyMode : mode == Mode::Build ? kBuildMode : 0;
     const int button = id == kLiveMode ? liveButton_ : id != 0 ? screen_.find(puck_, id) : -1;
+    if ((mode == Mode::Buy || mode == Mode::Build) && !buildBuyAllowed_) {
+        return Action::None;
+    }
     return button >= 0 ? clicked(button) : Action::None;
+}
+
+// Set every frame, as the puck may not be loaded yet when the block starts.
+void LotUi::allowBuildBuy(bool allowed) {
+    buildBuyAllowed_ = allowed;
+    screen_.setEnabled(child(screen_, puck_, kBuyMode), allowed);
+    screen_.setEnabled(child(screen_, puck_, kBuildMode), allowed);
+}
+
+void LotUi::allowSaving(bool save, bool hoodOptions) {
+    screen_.setEnabled(screen_.find(options_, kSave), save);
+    screen_.setEnabled(screen_.find(hoodButtonHolder_, kHoodButton), hoodOptions);
 }
 
 void LotUi::setMode(Mode mode) {
@@ -553,6 +571,8 @@ void LotUi::setMode(Mode mode) {
     screen_.setChecked(child(screen_, puck_, kBuildMode), mode == Mode::Build);
     screen_.setEnabled(liveButton_, hasMembers_);
     screen_.setChecked(liveButton_, live && hasMembers_);
+    screen_.setEnabled(child(screen_, puck_, kBuyMode), buildBuyAllowed_);
+    screen_.setEnabled(child(screen_, puck_, kBuildMode), buildBuyAllowed_);
 }
 
 // The puck's windows follow their neighborhood type conditions (wparam 0x030000f0, as
@@ -756,17 +776,21 @@ LotUi::Action LotUi::clicked(int window) {
         }
     }
     // Advanced Neighborhood Options opens and closes its strip. In the strip, Return goes back to the
-    // neighborhood as the Neighborhood button does, Main Menu opens the neighborhood chooser, and
-    // University the college chooser. The downtown, shopping and vacation choosers don't act yet.
+    // neighborhood, asking to save first as the Neighborhood button does, Main Menu opens the
+    // neighborhood chooser, and the University, Downtown, shopping district and vacation buttons
+    // their choosers.
     if (id == kHoodButton && hoodButtonHolder_ >= 0 && screen_.parent(window) == hoodButtonHolder_) {
         showHoodStrip(!screen_.visible(hoodStrip_));
         return Action::None;
     }
     if (hoodStrip_ >= 0 && screen_.parent(window) == hoodStrip_) {
         switch (id) {
-        case kHoodReturn: return Action::Neighborhood;
+        case kHoodReturn: return Action::ReturnToNeighborhood;
         case kHoodMainMenu: return Action::MainMenu;
         case kUniversityChooser: return Action::CollegeChooser;
+        case kDowntownChooser: return Action::DowntownChooser;
+        case kShoppingChooser: return Action::ShoppingChooser;
+        case kVacationChooser: return Action::VacationChooser;
         default: return Action::None;
         }
     }

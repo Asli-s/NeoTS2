@@ -232,10 +232,11 @@ void World::removeOne(SimObject& object) {
         // Its namings are cancelled and no names change.
         std::erase_if(nameRequests_, [&](const NameRequest& r) { return r.asker == object.id; });
         showNextNames();
-        // So are its phone book, destination box, object type picker, appearance editor and message box.
+        // So are its phone book, destination box, pickers, appearance editor and message box.
         phoneBooks_.forget(object.id);
         destinations_.forget(object.id);
         typePickers_.forget(object.id);
+        simPickers_.forget(object.id);
         changeAppearances_.forget(object.id);
         planOutfits_.forget(object.id);
         messages_.forget(object.id);

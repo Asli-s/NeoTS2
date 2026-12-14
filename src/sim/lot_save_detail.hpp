@@ -228,6 +228,8 @@ cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& obje
 cobject::Record newSimSceneRecord(const cobject::Record& another, const SimObject& sim, const World& world, double nowMs,
                                   const cobject::Animation* otherwise, float floorHeight, const TypeOwners& owners,
                                   ClipHandles* handles = nullptr);
+// A new Sim's scene record for `sim`. Empty when no Sim of this or another lot has one to start from.
+std::optional<cobject::Record> freshSimScene(SaveState& save, const SimObject& sim);
 
 // The class of scene record the game makes for an object of its type, by its OBJD's type (field
 // 0x09) and, for a plain object, field 0x63: a Sim's is cPerson, a plain object's cObject or

@@ -237,6 +237,14 @@ std::optional<std::vector<std::uint8_t>> rewrittenScene(SaveState& save, const d
     if (!loaded) {
         return std::nullopt;
     }
+    // The game places a Sim by its scene record, and another object's would stand it at the lot's corner.
+    if (object->isPerson() && loaded->chain != cobject::Chain::Person) {
+        if (auto fresh = lot_save_detail::freshSimScene(save, *object)) {
+            ++save.counts.scenes;
+            return cobject::writeRecord(*fresh);
+        }
+        return std::nullopt;
+    }
     cobject::Record record = lot_save_detail::currentScene(save, std::move(*loaded), *object, anyAnimation);
     std::vector<std::uint8_t> written = cobject::writeRecord(record);
     ++save.counts.scenes;

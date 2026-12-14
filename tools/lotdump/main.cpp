@@ -105,6 +105,16 @@ int showObject(const std::filesystem::path& path, std::uint32_t id) {
     return 1;
 }
 
+// Prints the lot's object type table: the index that saved objects and stack frames name, the GUID,
+// the kind and the name.
+int showTypes(const std::filesystem::path& path) {
+    const Lot lot = ts2::content::loadLot(path);
+    for (const auto& e : lot.types.entries) {
+        std::printf("%5u  0x%08X  kind %u  %s\n", e.index, e.guid, e.kind, e.name.c_str());
+    }
+    return 0;
+}
+
 int listLot(const std::filesystem::path& path, IndexCodeSource* code) {
     const Lot lot = ts2::content::loadLot(path);
     std::printf("version 0x%X, object types %zu, objects %zu, stale records %zu, problems %zu\n",
@@ -829,6 +839,7 @@ int main(int argc, char** argv) {
                      "  lotdump <lot.package> --object <id>\n"
                      "  lotdump <lot.package> --graphs\n"
                      "  lotdump <lot.package> --walls\n"
+                     "  lotdump <lot.package> --types\n"
                      "  lotdump <lot.package> --floor-allowed <install>\n"
                      "  lotdump <lot.package> --ground-codes <data 0x2A> <data 0x52> <data 8>, with \"x y level\" lines on stdin\n"
                      "  lotdump <neighborhood-folder> --neighbors | --neighbor <id> [--install <folder>]\n"
@@ -878,6 +889,8 @@ int main(int argc, char** argv) {
                 return showGraphs(std::filesystem::path(argv[1]));
             } else if (arg == "--walls") {
                 return showWalls(std::filesystem::path(argv[1]));
+            } else if (arg == "--types") {
+                return showTypes(std::filesystem::path(argv[1]));
             } else {
                 std::fprintf(stderr, "unknown argument: %s\n", argv[i]);
                 return 1;

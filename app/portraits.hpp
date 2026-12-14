@@ -22,6 +22,8 @@ namespace app {
 // Sim's joints are changed, and the next frame sets them again.
 [[nodiscard]] std::optional<ts2::tga::Pixels> drawPortrait(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                              ts2::scene::AnimationLibrary& animations, std::uint32_t sim, std::mt19937& random);
+// False for an empty portrait, as one drawn before its Sim's models reached the graphics card is.
+[[nodiscard]] bool showsSim(const ts2::tga::Pixels& portrait);
 // The same for an actor kept out of the lot's actors, such as a Sim's copy in its everyday outfit.
 [[nodiscard]] std::optional<ts2::tga::Pixels> drawPortrait(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                              ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,

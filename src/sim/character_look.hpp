@@ -64,6 +64,10 @@ struct MadeAgeLook {
 // skin part of its own (instance 2 on). Each later age then gets parts of its own, numbered on.
 void addMadeLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look);
 
+// Puts the age data and its resource list over the template's copies, for a made Sim that wears the
+// face parts its outfit brought. `references` is the template's list for its age data, extended as needed.
+void putOutfitFaceLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look, std::vector<dbpf::ResourceKey> references);
+
 // Adds a Sim's face shape record (LxNR, as faceshape::write makes it) to its character file, as
 // instance 1 of the file's own group.
 void addFaceShapeRecord(dbpf::PackageImage& package, std::span<const std::uint8_t> record);
@@ -95,6 +99,11 @@ struct OutfitLook {
 // held and its shadow are left out, for the game to draw anew. Throws std::runtime_error when the
 // file has no age data, it can't be read or it lacks a field the game needs.
 std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> characterFile, const OutfitLook& look);
+
+// A character file with the portrait for life stage flag `age` (image `age`) and its shadow (image
+// `age` << 8) put in over any it held. Throws std::runtime_error when the file can't be read.
+std::vector<std::uint8_t> withPortrait(std::span<const std::uint8_t> characterFile, std::uint32_t age,
+                                       std::span<const std::uint8_t> portrait, std::span<const std::uint8_t> shadow);
 
 // A character file with the Sim's face built anew for `face`, as the game's save writes it after a
 // makeup change. Every part property set, model, shape, geometry node, material, texture, resource

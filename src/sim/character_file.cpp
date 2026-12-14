@@ -166,7 +166,8 @@ dbpf::PackageImage newCharacterPackage(std::span<const TemplateResource> templ, 
         }
     }
     for (const TemplateResource& resource : templ) {
-        if (resource.key.type == kNameMapType) {
+        // A template's own installed packs record gives way to the new file's.
+        if (resource.key.type == kNameMapType || resource.key.type == kInstalledPacksType) {
             continue;
         }
         if (resource.key.type == types::kCatalogString && templateStrings && resource.key.instance == *templateStrings) {

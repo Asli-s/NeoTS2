@@ -650,7 +650,8 @@ std::uint32_t lockOf(const AgeData& d) {
 }
 
 // What an outfit's lock names is put on. Its tops, bottoms and bodies replace the Sim's in each
-// outfit it has them for (a top or bottom takes the body off, a body takes both off), and its
+// outfit it has them for (a top or bottom takes the body off, a body takes both off), its faces
+// replace the Sim's in each outfit but the bare skin and the PlantSim's where it has them, and its
 // PlantSim lists replace the Sim's outright. The lock bits in `handled` are put on by the caller.
 void putOnOutfit(AgeData& data, const AgeData& outfit, std::vector<std::string>& problems, std::uint32_t handled = 0) {
     const std::uint32_t lock = lockOf(outfit) | kLockSpecies | kLockLocks;
@@ -669,13 +670,22 @@ void putOnOutfit(AgeData& data, const AgeData& outfit, std::vector<std::string>&
     if (lock & kLockFitness) {
         copy("fitness");
     }
-    if (lock & (kLockSkin | kLockHairColour | kLockHair | kLockFace | kLockEyes) & ~handled) {
-        problems.push_back("an outfit's skin, hair or face isn't put on yet");
+    if (lock & (kLockSkin | kLockHairColour | kLockHair | kLockEyes) & ~handled) {
+        problems.push_back("an outfit's skin, hair or eyes aren't put on yet");
     }
     const auto listOf = [&](std::uint32_t key) -> const std::vector<sg::Link>* {
         const auto it = outfit.lists.find(key);
         return it != outfit.lists.end() && !it->second.empty() ? &it->second : nullptr;
     };
+    if (lock & kLockFace) {
+        for (int i = 0; i < kCategories; ++i) {
+            const std::uint32_t c = 1u << i;
+            const auto* faces = listOf(listKey(c, kFace));
+            if (faces != nullptr && !(c & (kSkinCategory | kPlantCategory))) {
+                data.lists[listKey(c, kFace)] = *faces;
+            }
+        }
+    }
     if (lock & kLockPlant) {
         for (const std::uint32_t part : {kBody, kBottom, kTop, kHair}) {
             data.lists.erase(listKey(kPlantCategory, part));
@@ -721,11 +731,11 @@ public:
         draw(~kLockOutfits, 4, 0);
         // An outfit of exactly the Sim's kind that brings its own face keeps the face from being drawn.
         std::uint32_t lock = ~(kLockHairColour | kLockHair | kLockFace | kLockEyes | kLockOutfits);
-        bool outfitFace = false;
+        const AgeData* faceOutfit = nullptr;
         for (const auto& outfit : outfits_) {
             if (fits(outfit) && (lockOf(outfit) & kLockFace)) {
                 lock |= kLockFace;
-                outfitFace = true;
+                faceOutfit = &outfit;
                 break;
             }
         }
@@ -741,8 +751,14 @@ public:
             }
         }
         spreadHair(n_, families_);
-        if (outfitFace) {
-            look_.problems.push_back("the face an outfit brings isn't made yet");
+        // The face is the first part of the outfit's face list in its active category.
+        if (faceOutfit != nullptr) {
+            const auto list = faceOutfit->lists.find(listKey(propset::number(faceOutfit->properties, "activecat"), kFace));
+            if (list != faceOutfit->lists.end() && !list->second.empty()) {
+                look_.outfitFaceGroup = list->second.front().group;
+            } else {
+                look_.problems.push_back("the outfit that brings the face has no face in its active outfit");
+            }
         }
         defaultOutfits(n_);
         look_.data = std::move(n_);
@@ -875,14 +891,30 @@ private:
         }
     }
 
-    // The outfit put on as the game copies it. Beyond what putOnOutfit does: its hair colour, its
-    // eye colour with its glasses in every outfit (bit 0x8000 too), its faces where it has them,
-    // and its hairs in the outfits that take a copied hair, in the Sim's hair colour. Its skin isn't
-    // put on yet.
+    // Beyond what putOnOutfit does: its skin tone with its bare skin outfit, its hair colour, its eye
+    // colour with its glasses in every outfit (bit 0x8000 too), and its hairs in the outfits that take
+    // a copied hair, in the Sim's hair colour. A skin tone the catalog lacks becomes tone 2.
     void putOn(const AgeData& outfit) {
         constexpr std::uint32_t kLockEyesToo = 0x8000, kNoCopy = kSkinCategory | kPlantCategory;
         const std::uint32_t lock = lockOf(outfit);
-        putOnOutfit(n_, outfit, look_.problems, kLockHairColour | kLockHair | kLockFace | kLockEyes);
+        putOnOutfit(n_, outfit, look_.problems, kLockSkin | kLockHairColour | kLockHair | kLockEyes);
+        if (lock & kLockSkin) {
+            const auto tone = outfit.properties.find("skincolor");
+            if (tone != outfit.properties.end() && hasSkinTone(catalog_, tone->second, kHuman, who_.age, who_.gender)) {
+                n_.properties["skincolor"] = tone->second;
+                for (const std::uint32_t part : {kBody, kBottom, kTop, kHair, kFace, kGlasses}) {
+                    const auto it = outfit.lists.find(listKey(kSkinCategory, part));
+                    if (it != outfit.lists.end() && !it->second.empty()) {
+                        n_.lists[listKey(kSkinCategory, part)] = it->second;
+                    } else {
+                        n_.lists.erase(listKey(kSkinCategory, part));
+                    }
+                }
+            } else {
+                n_.properties["skincolor"] = kNoSkinTone;
+                defaultOutfits(n_);
+            }
+        }
         const auto copy = [&](const char* name) {
             if (const auto it = outfit.properties.find(name); it != outfit.properties.end()) {
                 n_.properties[name] = it->second;
@@ -907,11 +939,6 @@ private:
                 n_.lists.erase(listKey(c, kGlasses));
                 if (const auto* glasses = listOf(listKey(c, kGlasses))) {
                     n_.lists[listKey(c, kGlasses)] = *glasses;
-                }
-            }
-            if (lock & kLockFace) {
-                if (const auto* faces = listOf(listKey(c, kFace))) {
-                    n_.lists[listKey(c, kFace)] = *faces;
                 }
             }
         }

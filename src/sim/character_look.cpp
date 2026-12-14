@@ -254,6 +254,17 @@ std::vector<std::uint8_t> rewriteOutfitLook(std::span<const std::uint8_t> charac
     return dbpf::writeImage(package);
 }
 
+std::vector<std::uint8_t> withPortrait(std::span<const std::uint8_t> characterFile, std::uint32_t age,
+                                       std::span<const std::uint8_t> portrait, std::span<const std::uint8_t> shadow) {
+    constexpr std::uint32_t kPortraitType = 0x856DDBAC;
+    dbpf::PackageImage package = dbpf::readImage(characterFile);
+    const dbpf::ResourceKey portraitKey{kPortraitType, kOwnGroup, age, 0}, shadowKey{kPortraitType, kOwnGroup, age << 8, 0};
+    dbpf::removeResources(package, [&](const dbpf::ResourceKey& key) { return key == portraitKey || key == shadowKey; });
+    add(package, portraitKey, portrait);
+    add(package, shadowKey, shadow);
+    return dbpf::writeImage(package);
+}
+
 namespace {
 
 // The record types the game deletes from a Sim's character file when it builds its face anew: part
@@ -564,6 +575,31 @@ std::vector<propset::Property> ageHead(std::uint32_t product, std::uint32_t ageF
             number("listcnt", static_cast<std::uint32_t>(lists))};
 }
 
+// Each list is a key and the resource list indices of its parts.
+std::vector<std::uint8_t> madeAgeData(const MadeAgeLook& look, const std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>>& lists) {
+    std::vector<propset::Property> age =
+        ageHead(0xFFFF, look.ageFlag, look.gender, look.stretch, look.skinTone, look.hairTone, look.eyeColour, lists.size());
+    for (std::size_t i = 0; i < lists.size(); ++i) {
+        const std::string n = std::to_string(i);
+        age.push_back(text("ls" + n, std::to_string(lists[i].second.size())));
+        age.push_back(text("lk" + n, std::to_string(lists[i].first)));
+        for (std::size_t j = 0; j < lists[i].second.size(); ++j) {
+            age.push_back({propset::kUintType, "le" + n + "_" + std::to_string(j), lists[i].second[j], {}, {}});
+        }
+    }
+    return propset::writeBinary(age);
+}
+
+void replaceOrAdd(dbpf::PackageImage& package, const dbpf::ResourceKey& key, std::span<const std::uint8_t> body) {
+    for (auto& resource : package.resources) {
+        if (resource.key == key) {
+            resource = dbpf::storeResource(key, body);
+            return;
+        }
+    }
+    add(package, key, body);
+}
+
 } // namespace
 
 void addMadeLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look) {
@@ -606,17 +642,7 @@ void addMadeLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look) {
         }
         lists.emplace_back(key, std::move(entries));
     }
-    std::vector<propset::Property> age =
-        ageHead(0xFFFF, look.ageFlag, look.gender, look.stretch, look.skinTone, look.hairTone, look.eyeColour, lists.size());
-    for (std::size_t i = 0; i < lists.size(); ++i) {
-        const std::string n = std::to_string(i);
-        age.push_back(text("ls" + n, std::to_string(lists[i].second.size())));
-        age.push_back(text("lk" + n, std::to_string(lists[i].first)));
-        for (std::size_t j = 0; j < lists[i].second.size(); ++j) {
-            age.push_back({propset::kUintType, "le" + n + "_" + std::to_string(j), lists[i].second[j], {}, {}});
-        }
-    }
-    add(package, {kAgeDataType, kOwnGroup, 1, 0}, propset::writeBinary(age));
+    add(package, {kAgeDataType, kOwnGroup, 1, 0}, madeAgeData(look, lists));
     add(package, {kResourceListType, kOwnGroup, 1, 0}, resourceList(used));
     add(package, ownFace, ownFacePart(look.ageFlag, look.gender, look.skinTone, look.hairTone));
     for (std::size_t k = 0; k < ownOverlays.size(); ++k) {
@@ -637,6 +663,30 @@ void addMadeLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look) {
             ++instance;
         }
     }
+}
+
+void putOutfitFaceLookRecords(dbpf::PackageImage& package, const MadeAgeLook& look, std::vector<dbpf::ResourceKey> references) {
+    const auto indexOf = [&](const dbpf::ResourceKey& key) {
+        const auto it = findKey(references, key);
+        if (it != references.end()) {
+            return static_cast<std::uint32_t>(it - references.begin());
+        }
+        references.push_back(key);
+        return static_cast<std::uint32_t>(references.size() - 1);
+    };
+    std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> lists;
+    for (const auto& [key, parts] : look.lists) {
+        if (parts.empty()) {
+            continue;
+        }
+        std::vector<std::uint32_t> entries;
+        for (const auto& part : parts) {
+            entries.push_back(indexOf(part));
+        }
+        lists.emplace_back(key, std::move(entries));
+    }
+    replaceOrAdd(package, {kAgeDataType, kOwnGroup, 1, 0}, madeAgeData(look, lists));
+    replaceOrAdd(package, {kResourceListType, kOwnGroup, 1, 0}, resourceList(references));
 }
 
 void addBabyLookRecords(dbpf::PackageImage& package, const BabyLook& look) {

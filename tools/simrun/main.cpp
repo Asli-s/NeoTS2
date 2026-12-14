@@ -935,6 +935,16 @@ int printEffect(const std::filesystem::path& install, const std::string& name, b
                                     block.spawnHigh[0], block.spawnHigh[1], block.spawnHigh[2], block.speed[0], block.speed[1], static_cast<unsigned>(block.alignment));
                     }
                 }
+                if (c.type == static_cast<std::uint8_t>(ts2::effects::BlockType::Camera) && c.index >= 0 && static_cast<std::size_t>(c.index) < file->cameras.size()) {
+                    const auto& block = file->cameras[static_cast<std::size_t>(c.index)];
+                    std::printf(" camera \"%s\" flags 0x%X length %.2f", block.name.c_str(), block.flags, block.length);
+                    for (std::size_t i = 0; detailed && i < block.curves.size(); ++i) {
+                        std::printf("\n%s    curve %zu:", pad.c_str(), i);
+                        for (const float v : block.curves[i].values) {
+                            std::printf(" %.3f", v);
+                        }
+                    }
+                }
                 std::printf("\n");
                 if (depth < 6 && (c.type == 0 || meta)) {
                     print(meta ? file->metaParticles[static_cast<std::size_t>(c.index)].effect : c.name, depth + 2);
@@ -2263,6 +2273,7 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
             return false;
         });
     }
+    std::printf("Build/Buy %s\n", world.buildBuyBlocked() ? "blocked" : "open");
     return 0;
 }
 
@@ -5577,6 +5588,42 @@ int checkMadeFile(ResourceIndex& index, const char* install, const char* gameFil
         ts2::sim::madeCharacterPackage(assets, catalog, made->templ, made->character, made->packs, parts), theirs);
 }
 
+// Writes a made Sim's character file whose outfit brings its own face, from the template named in a
+// character file the game wrote, and compares it with that file. The look is the template's own age
+// data, as an outfit that locks every field gives it.
+int checkOutfitFace(ResourceIndex& index, const char* install, const char* gameFile) {
+    using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;
+    auto made = gameCharacter(index, gameFile);
+    if (!made) {
+        return 1;
+    }
+    std::map<Key, std::vector<std::uint8_t>> theirs;
+    ts2::dbpf::Package game{gameFile};
+    for (const auto& e : game.entries()) {
+        theirs[{e.key.type, e.key.instance, e.key.instanceHigh}] = game.read(e);
+    }
+    const ts2::sim::TemplateResource* aged = nullptr;
+    const ts2::sim::TemplateResource* refs = nullptr;
+    for (const auto& r : made->templ) {
+        aged = r.key.type == 0xAC598EAC && r.key.instance == 1 ? &r : aged;
+        refs = r.key.type == 0xAC506764 && r.key.instance == 1 ? &r : refs;
+        if (r.key.type == ts2::types::kObjectDefinition && r.body.size() >= 0x40 + 2 * 0x31) {
+            made->character.keepsTemplateNames = (r.body[0x40 + 2 * 0x30] | r.body[0x41 + 2 * 0x30]) != 0;
+        }
+    }
+    if (aged == nullptr || refs == nullptr) {
+        std::fprintf(stderr, "the template has no age data of its own\n");
+        return 1;
+    }
+    ts2::sim::MadeLookParts parts;
+    parts.data = ts2::scene::readAgeData(ts2::propset::parse(aged->body), ts2::reflist::parse(refs->body));
+    parts.outfitFaceGroup = made->templ.front().key.group;
+    std::printf("template group 0x%08X, keeps its names %s\n", *parts.outfitFaceGroup, made->character.keepsTemplateNames ? "yes" : "no");
+    ts2::scene::Assets assets(install);
+    const auto catalog = ts2::scene::readOutfitCatalog(assets.skinCatalog(), assets.skinCatalogProducts());
+    return compareCharacterFile(ts2::sim::madeCharacterPackage(assets, catalog, made->templ, made->character, made->packs, parts), theirs);
+}
+
 // Writes the glasses (mesh overlay) records of age number `age` of a character file the game wrote,
 // fitted to that file's own face, and compares each with the game's: node, mesh, shape, model and
 // materials. The names' group and the material counter come from the file's face material.
@@ -6863,6 +6910,10 @@ int main(int argc, char** argv) {
         if (mode == "--check-made-file" && argc >= 5) {
             // simrun <install> --check-made-file <game file> <face template family>
             return checkMadeFile(index, argv[1], argv[3], argv[4]);
+        }
+        if (mode == "--check-outfit-face" && argc >= 4) {
+            // simrun <install> --check-outfit-face <game file>
+            return checkOutfitFace(index, argv[1], argv[3]);
         }
         if (mode == "--check-made-shape" && argc >= 6) {
             // simrun <install> --check-made-shape <game file> <face template family> <skin tone>

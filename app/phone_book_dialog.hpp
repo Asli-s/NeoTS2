@@ -30,6 +30,8 @@ public:
         int chemistry = 0;
     };
     enum class Sort { Name, Relationship, Chemistry };
+    // Below 0 when `a` comes first under `sort`.
+    static int compare(const Entry& a, const Entry& b, Sort sort);
 
     // Shows the dialog over everything, in the middle of a `width` x `height` screen (half the room
     // left, rounded down). `caption` is the line over the picked Sim with %s for its name. False

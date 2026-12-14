@@ -47,12 +47,13 @@ double keptStart(const SimObject& runner, bool atEnd, bool atHandOver, double no
 
 } // namespace
 
-// The animation entry [entry] of string list [list] names, from the frame's code owner, its
-// semi-global code or the global code, the first that has the entry, nullopt when that entry is
-// empty or (unless `orMissing`) names an animation the game doesn't have.
+// The animation entry [entry] of string list [list] names, from the frame's code owner, the
+// template its code comes from, its semi-global code or the global code, the first that has the
+// entry. Nullopt when that entry is empty or (unless `orMissing`) names an animation the game
+// doesn't have.
 std::optional<std::string> Execution::animationEntry(const Frame& f, std::uint16_t list, std::uint16_t entry, bool orMissing,
                                           std::uint8_t* category) {
-    for (const auto group : {f.codeOwner, code_.semiGlobalGroup(f.codeOwner), kGlobalGroup}) {
+    for (const auto group : {f.codeOwner, code_.ownCodeGroup(f.codeOwner), code_.semiGlobalGroup(f.codeOwner), kGlobalGroup}) {
         const auto text = code_.string(group, list, entry);
         if (!text || text->empty()) {
             continue;
@@ -70,13 +71,13 @@ std::optional<std::string> Execution::animationEntry(const Frame& f, std::uint16
     return std::nullopt;
 }
 
-// A social animation: entry [entry] of list 0x83 from the code owner or its semi-global code,
+// A social animation: entry [entry] of list 0x83 from the code owner, its template or its semi-global code,
 // named for me and the Sim my interaction is with ("a2t-" + entry). A teen or elder plays the
 // adult's animation when the game has none of its own: tried in turn as me, then the partner,
 // then both. Pets are not done yet. nullopt for an empty entry.
 std::optional<std::string> Execution::socialAnimation(const Frame& f, const SimObject& sim, std::uint16_t entry) {
     std::optional<std::string> text;
-    for (const auto group : {f.codeOwner, code_.semiGlobalGroup(f.codeOwner)}) {
+    for (const auto group : {f.codeOwner, code_.ownCodeGroup(f.codeOwner), code_.semiGlobalGroup(f.codeOwner)}) {
         text = code_.string(group, content::animation_list::kSocial, entry);
         if (text && !text->empty()) {
             break;

@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -81,6 +82,8 @@ struct MadeLookParts {
     bool laterAges = false;
     // Make New Character lists the eyebrows before the eyes. Create a Sim's files have either order.
     bool browFirst = true;
+    // Set when the Sim wears the face parts an outfit brought, in this group.
+    std::optional<std::uint32_t> outfitFaceGroup;
 };
 
 // Age flags from `ageFlag` on, youngest first. Empty for a baby or an unknown flag.
@@ -92,7 +95,8 @@ std::vector<std::uint32_t> agesFrom(std::uint32_t ageFlag);
 // order, then facial hair and mesh overlays. Each mesh overlay is fitted to the face
 // (scene::fitMeshOverlay) and written as a part of its own: node, mesh, a material per subset
 // named on from the face's, shape and model. With `laterAges` each age ahead follows the same way,
-// with the catalog's mesh overlays of the same families for that age. Portraits are left out.
+// with the catalog's mesh overlays of the same families for that age. A Sim wearing its template's
+// own face keeps the template's face records instead. Portraits are left out.
 //
 // Throws std::runtime_error when the catalog lacks a base face, skeleton or material the Sim
 // needs or a piece of a mesh overlay, its age or gender isn't known, or a face template can't be read.

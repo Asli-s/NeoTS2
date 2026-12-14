@@ -141,7 +141,7 @@ public:
     void hideForFreeCamera(bool hide);
 
     // What a released button asks for.
-    enum class Action { None, Neighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, RewardsOpened, RewardsClosed, SelectSim, TrackSim, CentreOnNeighbor, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, MainMenu, CollegeChooser };
+    enum class Action { None, Neighborhood, ReturnToNeighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, RewardsOpened, RewardsClosed, SelectSim, TrackSim, CentreOnNeighbor, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, MainMenu, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser };
     Action clicked(int window);
     // The puck's camera button held down under the mouse.
     enum class CameraButton { None, RotateLeft, RotateRight, ZoomIn, ZoomOut };
@@ -171,6 +171,9 @@ public:
     void showStoreyLimits(bool canGoUp, bool canGoDown);
     // Shows the puck's Toggle Ceiling button lit while the ceilings are on.
     void showCeilings(bool on);
+    // Disables the puck's Buy and Build buttons and their keys while an object blocks Build/Buy.
+    void allowBuildBuy(bool allowed);
+    void allowSaving(bool save, bool hoodOptions);
 
     // The puck's modes. Each but Live shows its own panel in the live panel's place.
     enum class Mode { Live, Buy, Build, Options };
@@ -579,6 +582,7 @@ private:
     Mode modeBeforeHide_ = Mode::Live;
     bool stripBeforeHide_ = false;
     bool hasMembers_ = false;  // the household is known and has anyone in it
+    bool buildBuyAllowed_ = true;
     std::int16_t clickedSim_ = 0;
     std::int16_t clickedNeighbor_ = 0;
     std::optional<std::int16_t> closedNotification_;

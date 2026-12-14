@@ -1,0 +1,61 @@
+#pragma once
+
+#include "list_box_rows.hpp"
+#include "phone_book_dialog.hpp"
+#include "ui/screen.hpp"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace app {
+
+// The game's Sim picker (Dialog type 0x46, "Pick Sims" before a trip), in the party guest list's UI
+// script 0x8C159242. Both lists open sorted A-Z with the first Sim on the left picked.
+class SimPickerDialog {
+public:
+    using Entry = PhoneBookDialog::Entry;
+    struct Texts {
+        std::string title, available, picked;
+        // The line under the picked list, with %d for the limit. Empty hides it.
+        std::string most;
+    };
+
+    // `limit` is the most Sims that can be picked, none when 0 or less. An empty title or heading
+    // keeps the script's own. False when the script is missing.
+    bool open(ts2::ui::Screen& screen, int width, int height, const Texts& texts, int limit, std::vector<Entry> entries);
+    void close(ts2::ui::Screen& screen);
+    bool isOpen() const { return root_ >= 0; }
+    void updatePictures(ts2::ui::Screen& screen, const std::function<const ts2::tga::Pixels*(std::int16_t)>& pictureOf);
+    // A released button or a click on a row. True when the dialog is answered: then `answer` is the
+    // neighbors picked in the picked list's order, or nothing for Cancel.
+    bool clicked(ts2::ui::Screen& screen, int window, std::optional<std::vector<std::int16_t>>& answer);
+    std::array<ListBoxRows*, 2> lists() { return {&side_[0].list, &side_[1].list}; }
+
+private:
+    using Sort = PhoneBookDialog::Sort;
+    struct Side {
+        std::vector<Entry> entries;
+        std::vector<int> rows;
+        ListBoxRows list;
+        Sort sort = Sort::Name;
+        std::optional<std::size_t> picked;
+    };
+
+    void makeRows(ts2::ui::Screen& screen, std::size_t side);
+    void sortSide(ts2::ui::Screen& screen, std::size_t side, Sort sort);
+    void pick(ts2::ui::Screen& screen, std::size_t side, std::optional<std::size_t> row);
+    void move(ts2::ui::Screen& screen, std::size_t from);
+    bool hasRoom() const;
+    void showPicked(ts2::ui::Screen& screen);
+
+    int root_ = -1;
+    int modalBefore_ = -1;
+    int limit_ = 0;
+    std::array<Side, 2> side_;  // the Sims to choose from, then those picked
+};
+
+} // namespace app

@@ -8,6 +8,7 @@
 #include "content/save_writer.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/propset.hpp"
 #include "sim/character_file.hpp"
 #include "sim/hood_save.hpp"
 #include "sim/lot_place.hpp"
@@ -25,6 +26,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -239,6 +241,20 @@ bool Game::addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::st
                 edits.faces.push_back(changed.neighbor);
             } catch (const std::exception& ex) {
                 ts2::diag::warning("save: a Sim's new face is left out: " + std::string(ex.what()));
+            }
+        }
+        // The rewrite took out the portrait of the Sim's age and its shadow, which are drawn anew.
+        if (const std::uint32_t age = ts2::propset::number(changed.look.properties, "age"); age != 0) {
+            const auto portrait = portraitToSave(changed.neighbor);
+            const auto picture = portrait ? ts2::image::encodeJpegWithAlpha(*portrait) : std::vector<std::uint8_t>{};
+            const auto shadow = portrait ? ts2::image::encodeJpegWithAlpha(ts2::content::portraitSilhouette(*portrait)) : std::vector<std::uint8_t>{};
+            try {
+                if (picture.empty() || shadow.empty()) {
+                    throw std::runtime_error("it can't be drawn");
+                }
+                bytes = ts2::sim::withPortrait(bytes, age, picture, shadow);
+            } catch (const std::exception& ex) {
+                ts2::diag::warning("save: a Sim's portrait is left out: " + std::string(ex.what()));
             }
         }
         if (const auto bio = bios.find(changed.neighbor); bio != bios.end()) {

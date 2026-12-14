@@ -1,6 +1,7 @@
 #include "sim/newborn_file.hpp"
 
 #include "formats/hash.hpp"
+#include "formats/reference_list.hpp"
 #include "formats/scenegraph.hpp"
 #include "scene/assets.hpp"
 #include "scene/newborn_face_shape.hpp"
@@ -262,6 +263,55 @@ dbpf::PackageImage newbornCharacterPackage(scene::Assets& assets, std::span<cons
     return package;
 }
 
+namespace {
+
+// A made Sim that wears its template's own face parts keeps the template's records, with the
+// template's group in each resource list made the file's own.
+dbpf::PackageImage withOutfitFace(dbpf::PackageImage package, std::span<const TemplateResource> templ, MadeAgeLook look,
+                                  std::uint32_t faceGroup) {
+    constexpr std::uint32_t kResourceListType = 0xAC506764;
+    if (templ.empty() || templ.front().key.group != faceGroup) {
+        throw std::runtime_error("made character file: a face from an outfit other than the template isn't known yet");
+    }
+    const auto own = [&](std::uint32_t group) { return group == faceGroup ? kOwnGroup : group; };
+    for (auto& [category, list] : look.lists) {
+        for (auto& key : list) {
+            key.group = own(key.group);
+        }
+    }
+    std::optional<std::vector<dbpf::ResourceKey>> references;
+    for (const TemplateResource& resource : templ) {
+        if (resource.key.type != kResourceListType) {
+            continue;
+        }
+        std::vector<scenegraph::Link> links = reflist::parse(resource.body);
+        std::vector<dbpf::ResourceKey> keys;
+        for (auto& l : links) {
+            l.group = own(l.group);
+            keys.push_back({l.type, l.group, l.instance, l.instanceHigh});
+        }
+        const dbpf::ResourceKey key{kResourceListType, kOwnGroup, resource.key.instance, resource.key.instanceHigh};
+        for (auto& stored : package.resources) {
+            if (stored.key == key) {
+                stored = dbpf::storeResource(key, reflist::write(links));
+            }
+        }
+        if (resource.key.instance == 1 && resource.key.instanceHigh == 0) {
+            references = std::move(keys);
+        }
+    }
+    if (!references) {
+        throw std::runtime_error("made character file: the template that brings the face has no resource list for its age data");
+    }
+    // The face build deletes the portraits, and a save draws them anew.
+    constexpr std::uint32_t kPortraitType = 0x856DDBAC;
+    dbpf::removeResources(package, [](const dbpf::ResourceKey& key) { return key.type == kPortraitType; });
+    putOutfitFaceLookRecords(package, look, std::move(*references));
+    return package;
+}
+
+} // namespace
+
 dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::OutfitCatalog& catalog,
                                         std::span<const TemplateResource> templ, const NewCharacter& character,
                                         std::span<const std::uint8_t> installedPacks, const MadeLookParts& parts) {
@@ -293,6 +343,9 @@ dbpf::PackageImage madeCharacterPackage(scene::Assets& assets, const scene::Outf
     }
 
     dbpf::PackageImage package = newCharacterPackage(templ, character, installedPacks);
+    if (parts.outfitFaceGroup) {
+        return withOutfitFace(std::move(package), templ, look, *parts.outfitFaceGroup);
+    }
     for (const auto& overlay : parts.meshOverlays) {
         look.overlayCategories.push_back(overlay.category);
     }

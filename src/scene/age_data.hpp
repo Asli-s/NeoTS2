@@ -75,6 +75,9 @@ struct MadeLook {
     std::vector<scenegraph::Link> faceOverlays;
     // The age data's fitness 2.
     bool fat = false;
+    // Set when an outfit brought its own face (lock bit 8). The Sim wears the face parts of this
+    // group as they are, and no face is drawn or built for it.
+    std::optional<std::uint32_t> outfitFaceGroup;
     std::vector<std::string> problems;
 };
 
@@ -105,8 +108,8 @@ void redrawLook(MadeLook& look, const LookDraw& what, const OutfitCatalog& catal
 const AgeData* pickOutfit(const std::vector<AgeData>& outfits, std::uint32_t age, std::uint32_t gender, std::uint32_t simGuid);
 
 // Puts on `data` what `outfit`'s "validparts" names, as the game copies an outfit into a Sim's age
-// data: its tops, bottoms and bodies replace the Sim's in each outfit it has them for. Gives what
-// isn't put on yet.
+// data: its tops, bottoms, bodies and faces replace the Sim's in each outfit it has them for. Gives
+// what isn't put on yet.
 std::vector<std::string> putOn(AgeData& data, const AgeData& outfit);
 
 // Picks the bare skin outfit (category 0x80) anew for the Sim's skin tone, as the game does after a

@@ -207,7 +207,8 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
         const scene::CatalogPart* part = partOf(i);
         return part != nullptr && part->subtype == subtype && part->key.type == kTextureOverlayType;
     };
-    if (look.faceOverlays.size() < 2 || !subtypeIs(0, kEyebrows) || !subtypeIs(1, kEyes)) {
+    // A Sim wearing an outfit's own face wears no drawn overlays.
+    if (!look.outfitFaceGroup && (look.faceOverlays.size() < 2 || !subtypeIs(0, kEyebrows) || !subtypeIs(1, kEyes))) {
         throw std::runtime_error("a made Sim's face overlays aren't its eyebrows and eyes");
     }
     std::vector<std::string> facialHair, overlayOrder;
@@ -224,7 +225,7 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
         }
         overlayOrder.push_back(family);
     }
-    const std::string browFamily = familyOf(0);
+    const std::string browFamily = look.outfitFaceGroup ? std::string() : familyOf(0);
     FileStart start = fileStart(simulation, hoodFolder, folder, id, *neighbor);
     // A template whose definition field 0x30 is set gives its Sims its own name text.
     constexpr std::size_t kKeepsName = 0x30;
@@ -241,6 +242,7 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
     parts.data = look.data;
     parts.faceFamily = look.faceFamily;
     parts.faceShape = look.faceShape;
+    parts.outfitFaceGroup = look.outfitFaceGroup;
     parts.browFamily = browFamily;
     parts.facialHairFamilies = std::move(facialHair);
     parts.laterAges = laterAges;
