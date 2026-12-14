@@ -49,6 +49,15 @@ constexpr std::string_view kVisitedNeighborhoods = "visitedNeighborhoods";
 // The neighborhood loading screen. Its video's sweep starts at frame 101.
 constexpr std::uint32_t kLoadingText = 0x00840010, kHoodVideo = 0x8DA3ADEB, kHoodIcon = 0x8DA3ADF3;  // a string id, leakcheck: ok
 constexpr std::size_t kHoodVideoSweep = 101;
+constexpr std::uint32_t kUniversityType = 2, kDowntownType = 3, kSuburbType = 4, kVacationType = 5;
+
+const char* customName(std::uint32_t type) {
+    switch (type) {
+    case kDowntownType: return "Create Custom Downtown";
+    case kSuburbType: return "Create Custom Shopping District";
+    default: return "Create Custom College";
+    }
+}
 
 } // namespace
 
@@ -72,15 +81,15 @@ void Game::openNeighborhood(std::optional<CollegePick> college) {
                         {kHoodVideo, kHoodIcon, data_.text(kNeighborhoodText, kLoadingText), openName_, kHoodVideoSweep}, hoodLoadStarted_);
 }
 
-void Game::openSubHoodChooser() {
+void Game::openSubHoodChooser(std::uint32_t type) {
     if (chosen_ >= hoods_.size()) {
         return;
     }
     std::vector<app::SubHoodChooser::Item> items;
-    for (const auto& c : app::neighborhoodColleges(hoods_[chosen_].folder)) {
+    for (const auto& c : app::subNeighborhoods(hoods_[chosen_].folder, type)) {
         items.push_back({c.name, c.description, readImage(c.picture), std::filesystem::path(c.picture).replace_extension(".package")});
     }
-    subHoods_.open(screen_, data_, preview_, hoods_[chosen_].name, std::move(items));
+    subHoods_.open(screen_, data_, preview_, hoods_[chosen_].name, std::move(items), type);
 }
 
 void Game::subHoodAnswer(const app::SubHoodChooser::Answer& answer) {
@@ -576,9 +585,9 @@ void Game::runShownCombine() {
     }
 }
 
-std::vector<app::CollegeDialogs::College> Game::chooserColleges() {
+std::vector<app::CollegeDialogs::College> Game::chooserColleges(std::uint32_t type) {
     std::vector<app::CollegeDialogs::College> colleges;
-    for (const auto& c : app::neighborhoodColleges(openFolder_)) {
+    for (const auto& c : app::subNeighborhoods(openFolder_, type)) {
         colleges.push_back({c.name, c.description, readImage(c.picture), std::filesystem::path(c.picture).replace_extension(".package")});
     }
     return colleges;
@@ -589,7 +598,7 @@ void Game::collegeClicked(int window) {
     collegeAnswer(colleges_.clicked(screen_, window));
 }
 
-void Game::openCollegeChooser() {
+void Game::openCollegeChooser(std::uint32_t type) {
     if (inLot_) {
         endCameraDrag();
         lotUi_.hideForFreeCamera(true);
@@ -602,7 +611,7 @@ void Game::openCollegeChooser() {
     }
     // The title names the main neighborhood, in a college too. Quit can't be pressed on a lot.
     const std::string& name = openHood_ < hoods_.size() ? hoods_[openHood_].name : openName_;
-    if (!colleges_.openChooser(screen_, data_, uiWidth_, uiHeight_, name, chooserColleges(), !inLot_)) {
+    if (!colleges_.openChooser(screen_, data_, uiWidth_, uiHeight_, name, chooserColleges(type), !inLot_, type)) {
         closeCollegeChooser();
     }
 }
@@ -615,6 +624,40 @@ void Game::closeCollegeChooser() {
     }
 }
 
+void Game::openSeasonChooser() {
+    std::optional<ts2::nhoodid::NeighborhoodId> identity;
+    try {
+        identity = ts2::content::neighborhoodIdentity(openPackage_);
+    } catch (const std::exception& ex) {
+        ts2::diag::warning(std::string("neighborhood: its seasons can't be read: ") + ex.what());
+    }
+    if (!identity) {
+        return;
+    }
+    app::SeasonChooser::Seasons seasons{};
+    std::copy(identity->seasons.begin(), identity->seasons.end(), seasons.begin());
+    if (unsavedSeasons_ && unsavedSeasons_->package == openPackage_) {
+        seasons = unsavedSeasons_->seasons;
+    }
+    hoodUi_.hideCard();
+    hoodUi_.showBin(app::NeighborhoodUi::Bin::None);
+    hoodUi_.showOptions(false);
+    if (!seasonChooser_.open(screen_, uiWidth_, uiHeight_, seasons)) {
+        ts2::diag::warning("neighborhood: the Season Chooser can't open");
+    }
+}
+
+void Game::seasonChooserClicked(int window) {
+    const auto answer = seasonChooser_.clicked(screen_, window);
+    using Kind = app::SeasonChooser::Answer::Kind;
+    if (answer.kind == Kind::Cancel) {
+        seasonChooser_.close(screen_);
+    } else if (answer.kind == Kind::Ok) {
+        seasonChooser_.close(screen_);
+        unsavedSeasons_ = UnsavedSeasons{openPackage_, answer.seasons};
+    }
+}
+
 void Game::collegeAnswer(const app::CollegeDialogs::Answer& answer) {
     using Kind = app::CollegeDialogs::Answer::Kind;
     if (answer.kind == Kind::Closed) {
@@ -624,12 +667,20 @@ void Game::collegeAnswer(const app::CollegeDialogs::Answer& answer) {
         openQuitBox();
     } else if (answer.kind == Kind::Create) {
         std::vector<app::CollegeDialogs::Template> templates;
-        for (const auto& t : app::collegeTemplates(install_, openFolder_)) {
+        for (const auto& t : app::neighborhoodTemplates(install_, openFolder_, colleges_.type())) {
             templates.push_back({t.id, t.name, t.description, readImage(t.picture)});
         }
+        // With every template used, only the vacation dialog shows (with its all-used message). The
+        // others go straight to Create Custom.
+        if (templates.empty() && colleges_.type() != kVacationType) {
+            ts2::diag::info(std::string(customName(colleges_.type())) + " is not done yet");
+            return;
+        }
         constexpr std::uint32_t kBonVoyage = 0x400;
-        const bool addAll = (ts2::content::installedPacksMask(ts2::content::inGameOrder(ts2::content::findProducts(install_))) & kBonVoyage) != 0;
-        colleges_.openCreate(screen_, data_, uiWidth_, uiHeight_, std::move(templates), addAll);
+        const bool addAll = (colleges_.type() == kUniversityType || colleges_.type() == kVacationType) &&
+                            (ts2::content::installedPacksMask(ts2::content::inGameOrder(ts2::content::findProducts(install_))) & kBonVoyage) != 0;
+        const std::string& name = openHood_ < hoods_.size() ? hoods_[openHood_].name : openName_;
+        colleges_.openCreate(screen_, data_, uiWidth_, uiHeight_, std::move(templates), addAll, name);
     } else if (answer.kind == Kind::Play && !answer.college.empty() && !collegeMaking_.valid()) {
         if (!inLot_) {
             openCollege(answer.college, answer.collegeName);
@@ -642,6 +693,8 @@ void Game::collegeAnswer(const app::CollegeDialogs::Answer& answer) {
             leaveToCollege_ = CollegePick{answer.college, answer.collegeName};
             askToLeave(openHood_);
         }
+    } else if (answer.kind == Kind::Make && colleges_.type() != kUniversityType) {
+        ts2::diag::info("making a sub-neighborhood other than a college from its template is not done yet");
     } else if (answer.kind == Kind::Make && !answer.templates.empty() && !collegeMaking_.valid()) {
         closeCollegeChooser();
         if (!inLot_) {

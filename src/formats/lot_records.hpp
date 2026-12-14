@@ -162,8 +162,8 @@ std::vector<std::uint8_t> writeKeyedLists(const KeyedLists& lists);
 // the neighborhood package writes them): the neighborhood's id ("N001"), its number (unique in the
 // save folder), its type (1 main, 2 university, 3 downtown, 4 suburb, 5 to 7 vacation), the template
 // a sub-neighborhood was made from ("P001", empty for a main one), the newest pack of the game that
-// wrote it, the pack it came with and numbers not known yet. readNeighborhoodInfo also reads version
-// 9, which has no bytes at the end.
+// wrote it, the pack it came with and numbers not known yet. readNeighborhoodInfo also reads older
+// versions, which end sooner and get the game's defaults for the fields they lack.
 constexpr std::uint32_t kNeighborhoodInfoType = 0xAC8A7A2E;
 struct NeighborhoodInfo {
     std::string id;

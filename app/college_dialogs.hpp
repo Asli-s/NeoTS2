@@ -18,9 +18,9 @@ class UiData;
 
 namespace app {
 
-// The University pack's college dialogs over a neighborhood or a lot. The top bar's University button opens
-// the college chooser ("Choose a %s College to Play"), whose plus tile opens Create a College: the
-// University templates the neighborhood has no college of, each with its picture and description.
+// The sub-neighborhood choosers over a neighborhood or a lot, for colleges, downtowns, shopping
+// districts and vacation destinations. A chooser's plus tile opens its create dialog, which lists
+// the templates the neighborhood has none of yet.
 class CollegeDialogs {
 public:
     // A template Create a College lists.
@@ -36,16 +36,18 @@ public:
         std::filesystem::path package;  // its <hood>_University package
     };
 
-    // Shows the chooser in the middle of a `width` x `height` screen, over everything, with a tile
-    // per college and the plus tile last. A college's tile opens its preview. False when the
-    // chooser's script is missing. `quit` is whether its Quit button can be pressed.
+    // Shows the chooser of neighborhood type `type` (2 colleges, 3 downtowns, 4 shopping districts,
+    // 5 vacation destinations) centred on a `width` x `height` screen, with the plus tile last.
+    // False when the type has no chooser or its script is missing.
     bool openChooser(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, const std::string& hoodName,
-                     std::vector<College> colleges, bool quit);
-    // Shows Create a College over the chooser. `addAll` adds the row that makes every template at
-    // once, as the game does when Bon Voyage is installed.
-    bool openCreate(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, std::vector<Template> templates, bool addAll);
+                     std::vector<College> colleges, bool quit, std::uint32_t type);
+    // Shows the open chooser's create dialog over it. `addAll` adds the row that makes every
+    // template at once.
+    bool openCreate(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, std::vector<Template> templates, bool addAll,
+                    const std::string& hoodName);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return chooser_ >= 0; }
+    std::uint32_t type() const { return type_; }
     // Shows the chooser's plumbob frame whose time has come.
     void tick(ts2::ui::Screen& screen);
 
@@ -70,9 +72,13 @@ private:
     void openPreview(ts2::ui::Screen& screen, std::size_t college);
     void closePreview(ts2::ui::Screen& screen);
     void pick(ts2::ui::Screen& screen, std::size_t row);
+    void unpick(ts2::ui::Screen& screen);
 
     ts2::content::UiData* data_ = nullptr;
+    std::uint32_t type_ = 0;
     int chooser_ = -1, create_ = -1;
+    int toggle_ = -1;
+    std::string intro_;  // the create dialog's own text, shown while no template is picked
     int plumbob_ = -1;
     std::optional<ts2::ui::AnimatedBitmap> plumbobFrames_;
     std::uint64_t plumbobStart_ = 0;  // ms

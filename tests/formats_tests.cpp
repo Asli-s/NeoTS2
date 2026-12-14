@@ -2970,6 +2970,16 @@ void smallLotRecordsWriteBack() {
     CHECK(infoBytes.size() == 44 && infoBytes[0] == 10 && infoBytes[4] == 4 && infoBytes[8] == 'E');
     const auto infoSeen = readNeighborhoodInfo(infoBytes);
     CHECK(infoSeen && infoSeen->id == "E001" && infoSeen->products == 0x11 && writeNeighborhoodInfo(*infoSeen) == infoBytes);
+    // Version 7, whose pack follows from its type.
+    const std::vector<std::uint8_t> version7{7, 0, 0, 0, 4, 0, 0, 0, 'N', '0', '0', '6', 8, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0};
+    const auto downtown = readNeighborhoodInfo(version7);
+    CHECK(downtown && downtown->id == "N006" && downtown->value2 == 3u && downtown->value3 == 1u && downtown->products == 2u && downtown->value4 == 2u);
+    // Version 3, with no type and no seasons.
+    const std::vector<std::uint8_t> version3{3, 0, 0, 0, 4, 0, 0, 0, 'N', '0', '0', '2', 2, 0, 0, 0};
+    const auto strangetown = readNeighborhoodInfo(version3);
+    const std::array<std::uint8_t, 4> firstSeasons{1, 2, 3, 0};
+    CHECK(strangetown && strangetown->id == "N002" && strangetown->value1 == 2 && strangetown->value2 == 1u && strangetown->linked.empty() &&
+          strangetown->value4 == 0u && strangetown->bytes == firstSeasons);
     const std::vector<std::uint8_t> shortRecord = writeShortRecord(0x300);
     CHECK(shortRecord.size() == 14 && readShortRecord(shortRecord) == std::uint16_t{0x300});
     KeyedLists keyed;

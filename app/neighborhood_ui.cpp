@@ -357,10 +357,9 @@ std::vector<int> childrenWithId(const ts2::ui::Screen& screen, int window, std::
 // their names and bios (entries 0 and 1 of the string list whose instance is the family's id), funds
 // and pictures (Thumbnails/<hood>_FamilyThumbnails). Every household is kept in the main
 // neighborhood's package, and value 8 tells whose bin it is in: 1 the main neighborhood's, 2 a
-// college's. They come in the order the game loads the families, which is the order of their
-// records' data in the package.
+// college's. They come in the game's family list order.
 std::vector<NeighborhoodUi::BinItem> homelessFamilies(const fs::path& folder, std::uint32_t kind) {
-    std::vector<std::pair<std::uint32_t, NeighborhoodUi::BinItem>> placed;  // data offset, item
+    std::vector<std::pair<ts2::fami::Family, NeighborhoodUi::BinItem>> placed;
     try {
         ts2::dbpf::Package package{ts2::content::neighborhoodPackage(folder)};
         std::map<std::uint32_t, ts2::str::StringTable> strings;
@@ -381,10 +380,10 @@ std::vector<NeighborhoodUi::BinItem> homelessFamilies(const fs::path& folder, st
                 NeighborhoodUi::BinItem item;
                 item.household = e.key.instance;
                 item.funds = family.funds;
-                placed.emplace_back(e.offset, std::move(item));
+                placed.emplace_back(family, std::move(item));
             }
         }
-        for (auto& [offset, item] : placed) {
+        for (auto& [family, item] : placed) {
             if (const auto table = strings.find(item.household); table != strings.end()) {
                 const auto texts = table->second.inLanguage(ts2::str::textLanguage());
                 item.familyName = texts.size() > 0 ? texts[0]->value : std::string{};
@@ -394,9 +393,11 @@ std::vector<NeighborhoodUi::BinItem> homelessFamilies(const fs::path& folder, st
     } catch (const std::exception&) {
         return {};
     }
-    std::sort(placed.begin(), placed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::sort(placed.begin(), placed.end(), [](const auto& a, const auto& b) {
+        return ts2::fami::comesBefore(a.first, a.second.household, b.first, b.second.household);
+    });
     std::vector<NeighborhoodUi::BinItem> out;
-    for (auto& [offset, item] : placed) {
+    for (auto& [family, item] : placed) {
         out.push_back(std::move(item));
     }
     const fs::path pictures = folder / "Thumbnails" / (folder.filename().u8string() + u8"_FamilyThumbnails.package");
@@ -1583,6 +1584,20 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
     }
     if (id == kUniversityChooser && screen_.id(screen_.parent(window)) == kTopBar) {
         return Action::CollegeChooser;
+    }
+    if (id == kDowntownChooser && screen_.id(screen_.parent(window)) == kTopBar) {
+        return Action::DowntownChooser;
+    }
+    if (id == kShoppingChooser && screen_.id(screen_.parent(window)) == kTopBar) {
+        return Action::ShoppingChooser;
+    }
+    if (id == kVacationChooser && screen_.id(screen_.parent(window)) == kTopBar) {
+        return Action::VacationChooser;
+    }
+    // The season button is a pack button, and opens the Season Chooser in place of a chooser.
+    constexpr std::uint32_t kSeasonChooser = 0x10000007;
+    if (id == kSeasonChooser && screen_.id(screen_.parent(window)) == kTopBar) {
+        return Action::SeasonChooser;
     }
     if (id == kReturn && screen_.id(screen_.parent(window)) == kTopBar) {
         return Action::ReturnToMain;

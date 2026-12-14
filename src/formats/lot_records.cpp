@@ -564,35 +564,46 @@ std::vector<std::uint8_t> writeKeyedLists(const KeyedLists& lists) {
 }
 
 namespace {
-constexpr std::uint32_t kNeighborhoodInfoVersion = 10, kNeighborhoodInfoOldVersion = 9, kNeighborhoodInfoTemplateVersion = 5;
+constexpr std::uint32_t kNeighborhoodInfoVersion = 10;
 } // namespace
 
 std::optional<NeighborhoodInfo> readNeighborhoodInfo(std::span<const std::uint8_t> data) {
     try {
         Reader r(data, Reader::NoName{});
-        // Version 9 (older neighborhood templates) lacks the four bytes at the end. Version 5 (the
-        // University templates) ends after the linked id.
         const Word version = r.word();
-        if (version != kNeighborhoodInfoVersion && version != kNeighborhoodInfoOldVersion && version != kNeighborhoodInfoTemplateVersion) {
+        if (version > kNeighborhoodInfoVersion) {
             return std::nullopt;
         }
         NeighborhoodInfo n;
+        if (version < 2) {
+            r.fullText();  // not known yet
+        }
         n.id = r.fullText();
         n.value1 = r.i32();
-        n.value2 = r.word();
-        n.linked = r.fullText();
-        if (version == kNeighborhoodInfoTemplateVersion) {
-            r.end();
-            return n;
+        // A record without a type is a main neighborhood.
+        n.value2 = version >= 4 ? r.word() : 1;
+        if (version >= 5) {
+            n.linked = r.fullText();
         }
-        n.value3 = r.word();
-        n.products = r.word();
-        n.value4 = r.word();
-        n.value5 = r.word();
+        // Older downtowns are shown at night.
+        n.value3 = version >= 6 ? r.word() : (n.value2 == 3 ? 1 : 0);
+        if (version >= 7) {
+            n.products = r.word();
+        }
+        if (version >= 8) {
+            n.value4 = r.word();
+        } else {
+            n.value4 = n.value2 == 2 ? 1 : n.value2 == 3 ? 2 : n.value2 >= 5 && n.value2 <= 7 ? 10 : 0;
+        }
+        if (version >= 9) {
+            n.value5 = r.word();
+        }
         if (version == kNeighborhoodInfoVersion) {
             for (std::uint8_t& b : n.bytes) {
                 b = r.u8();
             }
+        } else {
+            n.bytes = {1, 2, 3, 0};  // summer, fall, winter, spring
         }
         r.end();
         return n;

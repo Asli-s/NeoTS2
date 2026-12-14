@@ -16,9 +16,8 @@ class UiData;
 
 namespace app {
 
-// The chooser the main menu's neighborhood preview opens from its College button ("Choose a %s
-// College to Play"): a list of the neighborhood's colleges with the picked one's picture and
-// description, Play and Close.
+// The chooser the main menu's neighborhood preview opens from a sub-neighborhood button: a list of
+// the neighborhood's sub-neighborhoods of that kind with the picked one's picture and description.
 class SubHoodChooser {
 public:
     struct Item {
@@ -27,9 +26,10 @@ public:
         std::filesystem::path package;
     };
 
-    // Shows the chooser centered over `parent`, over everything, with the first item picked.
-    // `hoodName` fills the title. False when there is nothing to list or the script is missing.
-    bool open(ts2::ui::Screen& screen, ts2::content::UiData& data, int parent, const std::string& hoodName, std::vector<Item> items);
+    // Shows the chooser of neighborhood type `type` (2 to 5) centered over `parent`, with the first
+    // item picked. False when there is nothing to list or the type has no chooser.
+    bool open(ts2::ui::Screen& screen, ts2::content::UiData& data, int parent, const std::string& hoodName, std::vector<Item> items,
+              std::uint32_t type);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
 

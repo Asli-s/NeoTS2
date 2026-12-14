@@ -15,15 +15,23 @@ namespace {
 constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A;
 
-// The college chooser: the Main Menu table's Script_2_1, the menu laid out for the University pack.
-constexpr std::uint32_t kChooser = 0x49000015, kTile = 0x49001018;
+// Each pack's dialogs from the main menu constants table: Script_<type>_<product>, ThumbImage and
+// TipText of the plus tile, and Create NBH's Script.
+struct PackDialogs {
+    std::uint32_t type, chooser, plusPicture, plusTip, create;
+};
+constexpr PackDialogs kPackDialogs[] = {
+    {2, 0x49000015, 0xCCC29096, 0x00C8000B, 0x49000013},  // University (the tip is a string id), leakcheck: ok
+    {3, 0xCAFE5030, 0xCCA00055, 0x00CD0006, 0xCAFE5010},  // Nightlife (the tip is a string id), leakcheck: ok
+    {4, 0xABBA5030, 0xABBA1026, 0x00860032, 0xABBA5010},  // Open for Business (the tip is a string id), leakcheck: ok
+    {5, 0xACDC0000, 0xACDC0013, 0x00CD001C, 0xACDC0001},  // Bon Voyage (the tip is a string id), leakcheck: ok
+};
+constexpr std::uint32_t kTile = 0x49001018;
 constexpr std::uint32_t kChooserTitle = 0x0000100b, kThumbs = 0x00001006, kPrevious = 0x00001004, kNext = 0x00001005, kClose = 0x000000a3,
                         kQuit = 0x000000a4, kPlumbob = 0x00000abc,
                         kAnimationConstants = 0x8d9df6d4;
 constexpr std::uint32_t kTilePicture = 0x000000a1, kTileButton = 0x000000a2, kTileName = 0x000000a5,
                         kTileNameBox = 0x000000b3;
-// The plus tile's picture and tip, the table's ThumbImage_2_1 and TipText_2_1 ("Create College").
-constexpr std::uint32_t kPlusPicture = 0xCCC29096, kPlusTip = 0x00C8000B;  // a string id, leakcheck: ok
 constexpr std::uint32_t kShade = 0x0000100a;  // darkens the chooser under a preview
 // The main menu's neighborhood preview and its windows.
 constexpr std::uint32_t kPreview = 0x49001021;
@@ -37,10 +45,12 @@ constexpr int kTileGap = 4;
 // The Sim pictures in the upper left and lower right, each one of those its constants list.
 constexpr std::uint32_t kConstants = 0x4dc1dce2, kUpperLeftSim = 0x000000e1, kLowerRightSim = 0x000000e3;
 
-// Create a College.
-constexpr std::uint32_t kCreate = 0x49000013;
+// The create dialogs.
 constexpr std::uint32_t kList = 0x00004000, kPicture = 0x000000c4, kDescription = 0xae9f3bce, kAllUsed = 0x8eb0383a,
                         kAllUsedPicture = 0x8eb0383b, kPlay = 0x000000c2, kCreateClose = 0x000000c3;
+// A dialog with the Downtown toggle keeps its template list hidden. The toggle picks the first
+// template while pressed and none when not.
+constexpr std::uint32_t kTemplateToggle = 0x2fb4389c, kNoPickPicture = 0x000000c5;
 // The row that makes every template: "Add All" when all three are listed, else "Add Remaining",
 // and the texts it shows, which the game shares with its vacation dialog.
 constexpr std::uint32_t kAddAll = 0x00DD000F, kAddRemaining = 0x00DD0010, kAddAllText = 0x00DD0014, kAddRemainingText = 0x00DD0015;  // string ids, leakcheck: ok
@@ -54,6 +64,33 @@ constexpr std::array<std::uint8_t, 4> kListColor{109, 165, 182, 255}, kPickedRow
 
 ts2::tga::Pixels colorPixel(const std::array<std::uint8_t, 4>& c) {
     return {1, 1, {c[0], c[1], c[2], c[3]}};
+}
+
+const PackDialogs* packDialogs(std::uint32_t type) {
+    for (const PackDialogs& p : kPackDialogs) {
+        if (p.type == type) {
+            return &p;
+        }
+    }
+    return nullptr;
+}
+
+// The vacation dialog has two windows with the all-used message's id, and the game uses the later one.
+int lastChild(const ts2::ui::Screen& screen, int root, std::uint32_t id) {
+    int found = -1;
+    for (const int child : screen.children(root)) {
+        if (screen.id(child) == id) {
+            found = child;
+        }
+    }
+    return found;
+}
+
+std::string named(std::string text, const std::string& name) {
+    if (const auto at = text.find("%s"); at != std::string::npos) {
+        text.replace(at, 2, name);
+    }
+    return text;
 }
 
 // Picks each Sim picture from the ids its constants table lists after "kUpperLeft=" and "kLowerRight=". Which
@@ -84,21 +121,19 @@ void pickSims(ts2::ui::Screen& screen, ts2::content::UiData& data, int root) {
 } // namespace
 
 bool CollegeDialogs::openChooser(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, const std::string& hoodName,
-                                 std::vector<College> colleges, bool quit) {
+                                 std::vector<College> colleges, bool quit, std::uint32_t type) {
     close(screen);
-    chooser_ = screen.load(kScripts, kChooser, 0, 0);
+    const PackDialogs* pack = packDialogs(type);
+    chooser_ = pack != nullptr ? screen.load(kScripts, pack->chooser, 0, 0) : -1;
     if (chooser_ < 0) {
         return false;
     }
     data_ = &data;
+    type_ = type;
     modalBefore_ = screen.modal();
     screen.move(chooser_, (width - screen.width(chooser_)) / 2, (height - screen.height(chooser_)) / 2);
     const int title = screen.find(chooser_, kChooserTitle);
-    std::string text = screen.text(title);
-    if (const auto at = text.find("%s"); at != std::string::npos) {
-        text.replace(at, 2, hoodName);
-    }
-    screen.setText(title, text);
+    screen.setText(title, named(screen.text(title), hoodName));
     screen.setEnabled(screen.find(chooser_, kQuit), quit);
     // The chooser is the main menu laid out for the pack, and its plumbob spins as the main menu's
     // does: the frames its table of constants lists, over and over, by the clock.
@@ -169,9 +204,11 @@ void CollegeDialogs::showPage(ts2::ui::Screen& screen) {
             }
         } else {
             screen.setText(name, {});
-            screen.setImage(picture, kImages, kPlusPicture);
-            if (data_ != nullptr) {
-                screen.setTip(button, data_->text(kNeighborhoodText, kPlusTip));
+            if (const PackDialogs* pack = packDialogs(type_)) {
+                screen.setImage(picture, kImages, pack->plusPicture);
+                if (data_ != nullptr) {
+                    screen.setTip(button, data_->text(kNeighborhoodText, pack->plusTip));
+                }
             }
         }
     }
@@ -224,14 +261,21 @@ void CollegeDialogs::closePreview(ts2::ui::Screen& screen) {
     screen.setModal(chooser_);
 }
 
-bool CollegeDialogs::openCreate(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, std::vector<Template> templates, bool addAll) {
+bool CollegeDialogs::openCreate(ts2::ui::Screen& screen, ts2::content::UiData& data, int width, int height, std::vector<Template> templates, bool addAll,
+                                const std::string& hoodName) {
     closeCreate(screen);
-    create_ = screen.load(kScripts, kCreate, 0, 0);
+    const PackDialogs* pack = packDialogs(type_);
+    create_ = pack != nullptr ? screen.load(kScripts, pack->create, 0, 0) : -1;
     if (create_ < 0) {
         return false;
     }
     data_ = &data;
-    paintFills(screen, create_, kScripts, kCreate);
+    paintFills(screen, create_, kScripts, pack->create);
+    toggle_ = screen.find(create_, kTemplateToggle);
+    // Only the downtown and shopping district dialogs name the neighborhood.
+    const int description = screen.find(create_, kDescription);
+    intro_ = type_ == 3 || type_ == 4 ? named(screen.text(description), hoodName) : screen.text(description);
+    screen.setText(description, intro_);
     templates_ = std::move(templates);
     addAll_ = addAll && !templates_.empty();
     const int list = screen.find(create_, kList);
@@ -267,8 +311,8 @@ bool CollegeDialogs::openCreate(ts2::ui::Screen& screen, ts2::content::UiData& d
         containers.push_back(made);
     }
     list_.setRows(containers);
-    screen.setVisible(list, !names.empty());
-    screen.setVisible(screen.find(create_, kAllUsed), names.empty());
+    screen.setVisible(list, !names.empty() && toggle_ < 0);
+    screen.setVisible(lastChild(screen, create_, kAllUsed), names.empty());
     screen.setVisible(screen.find(create_, kAllUsedPicture), names.empty());
     screen.setEnabled(screen.find(create_, kPlay), false);
     picked_.reset();
@@ -300,6 +344,22 @@ void CollegeDialogs::pick(ts2::ui::Screen& screen, std::size_t row) {
     }
     screen.setTopLine(description, 0);
     screen.setEnabled(screen.find(create_, kPlay), true);
+    screen.setVisible(screen.find(create_, kPicture), true);
+    screen.setVisible(screen.find(create_, kNoPickPicture), false);
+}
+
+void CollegeDialogs::unpick(ts2::ui::Screen& screen) {
+    picked_.reset();
+    for (std::size_t i = 0; i < rows_.size(); ++i) {
+        screen.setTextColor(rows_[i], kRowColor);
+        screen.setVisible(rowMarks_[i], false);
+    }
+    screen.setEnabled(screen.find(create_, kPlay), false);
+    screen.setVisible(screen.find(create_, kPicture), false);
+    screen.setVisible(screen.find(create_, kNoPickPicture), true);
+    const int description = screen.find(create_, kDescription);
+    screen.setText(description, intro_);
+    screen.setTopLine(description, 0);
 }
 
 void CollegeDialogs::closeCreate(ts2::ui::Screen& screen) {
@@ -308,6 +368,8 @@ void CollegeDialogs::closeCreate(ts2::ui::Screen& screen) {
     }
     screen.remove(create_);
     create_ = -1;
+    toggle_ = -1;
+    intro_.clear();
     templates_.clear();
     rows_.clear();
     rowMarks_.clear();
@@ -361,7 +423,15 @@ CollegeDialogs::Answer CollegeDialogs::clicked(ts2::ui::Screen& screen, int wind
             }
             return answer;
         }
-        // Create Custom College, which starts a college from a terrain, is not ported yet.
+        if (window == toggle_) {
+            screen.setChecked(toggle_, !screen.checked(toggle_));
+            if (screen.checked(toggle_) && !rows_.empty()) {
+                pick(screen, 0);
+            } else {
+                unpick(screen);
+            }
+            return {};
+        }
         for (std::size_t i = 0; i < rows_.size(); ++i) {
             if (window == rows_[i]) {
                 pick(screen, i);

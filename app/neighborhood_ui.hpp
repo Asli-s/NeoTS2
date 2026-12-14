@@ -153,7 +153,7 @@ public:
     AudioOptionsPanel& audioOptions() { return audioOptions_; }
     // The screen has a new size: what sits at its bottom edge moves with it.
     void setSize(int width, int height);
-    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, DayNight, CollegeChooser, ReturnToMain, CreateFamily, RenameLot, PackageLot };
+    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, RenameLot, PackageLot };
     // A button released: what the player asked for.
     Action clicked(int window);
     bool collegeOpen() const;

@@ -47,15 +47,15 @@ std::function<std::uint32_t(std::uint32_t counts)> guidCountDraws();
 // can't be read.
 std::vector<std::uint8_t> installedPacksRecordOf(const std::filesystem::path& install, const std::vector<std::string>& packTitles);
 
-// A University template Create a College lists: its name and description (language 1's) and its
-// picture's file.
+// A template a create dialog lists: its name and description (language 1's) and its picture's file.
 struct CollegeTemplate {
     std::string id, name, description;
     std::filesystem::path picture;
 };
 
-// The University templates of the install in its order, without those the neighborhood in
-// `hoodFolder` already has a college of, as Create a College lists them.
+// The install's templates of neighborhood type `type` in its order, without those the neighborhood
+// in `hoodFolder` already has. Type 5 takes all three vacation types.
+std::vector<CollegeTemplate> neighborhoodTemplates(const std::filesystem::path& install, const std::filesystem::path& hoodFolder, std::uint32_t type);
 std::vector<CollegeTemplate> collegeTemplates(const std::filesystem::path& install, const std::filesystem::path& hoodFolder);
 
 // A sub-neighborhood as a chooser shows it: its name and description (language 1's) and its
@@ -65,8 +65,9 @@ struct NamedNeighborhood {
     std::filesystem::path picture;
 };
 
-// The colleges of the neighborhood in `hoodFolder` (its <hood>_University files), in the game's
-// order.
+// The sub-neighborhoods of type `type` of the neighborhood in `hoodFolder`, in the game's order, as a
+// chooser lists them. Type 5 takes all three vacation types, and type 4 only Open for Business's.
+std::vector<NamedNeighborhood> subNeighborhoods(const std::filesystem::path& hoodFolder, std::uint32_t type);
 std::vector<NamedNeighborhood> neighborhoodColleges(const std::filesystem::path& hoodFolder);
 
 // Makes a college of the neighborhood from each template in `ids`, as Create a College's Play does,

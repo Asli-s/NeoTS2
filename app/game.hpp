@@ -9,8 +9,10 @@
 #include "family_tree_dialog.hpp"
 #include "phone_book_dialog.hpp"
 #include "type_picker_dialog.hpp"
+#include "sim_picker_dialog.hpp"
 #include "destination_dialog.hpp"
 #include "college_dialogs.hpp"
+#include "season_chooser.hpp"
 #include "sub_hood_chooser.hpp"
 #include "first_load.hpp"
 #include "change_appearance_dialog.hpp"
@@ -22,6 +24,7 @@
 #include "camera_height.hpp"
 #include "click_gate.hpp"
 #include "create_sim_family_tree.hpp"
+#include "create_sim_make_child.hpp"
 #include "create_sim_options.hpp"
 #include "create_sim_window.hpp"
 #include "turn_on_dialog.hpp"
@@ -285,8 +288,9 @@ private:
     };
     // Builds the chosen neighborhood, or `college` of it, in the background. It shows once built.
     void openNeighborhood(std::optional<CollegePick> college = std::nullopt);
-    // The preview's College button: the chooser of the chosen neighborhood's colleges.
-    void openSubHoodChooser();
+    // A preview's sub-neighborhood button: the chooser of the chosen neighborhood's sub-neighborhoods
+    // of `type` (2 colleges, 3 downtowns, 4 shopping districts, 5 vacation destinations).
+    void openSubHoodChooser(std::uint32_t type);
     void subHoodAnswer(const app::SubHoodChooser::Answer& answer);
     // Opens a college of the open neighborhood (its <hood>_University package) in the neighborhood
     // view, as the college preview's Play does.
@@ -312,6 +316,12 @@ private:
     // Buy or Build mode changed it (bought, moved, sold or built, even when undone since).
     bool lotChanged() const { return lotRan_ || buyHand_.changedLot(); }
     void openQuitBox(bool askSave = false, bool leaving = false, bool newNeighborhood = false);
+    void openQuitBoxWithoutSaving(std::uint32_t group, std::uint32_t text, bool leaving);
+    void coverForQuitBox();
+    // Quit and the options panel's Neighborhood button on a lot. Where the lot may not be saved, or
+    // its scripts have turned lot changes off, they warn that its changes will be lost.
+    void askToQuitLot();
+    void askToLeaveLot();
     // Shows the baby naming dialog when the lot's scripts ask for names, and closes it when answered.
     void updateBabyNames();
     // Shows the game's "Object Error" dialog for the oldest script error the lot holds for it.
@@ -326,6 +336,9 @@ private:
     void answerTypePicker(std::optional<std::uint32_t> picked);
     void closeTypePicker();
     void updateDestination();
+    void updateSimPicker();
+    void answerSimPicker(std::optional<std::vector<std::int16_t>> picked);
+    void closeSimPicker();
     void answerDestination(std::optional<std::int32_t> lot);
     void closeDestination();
     // Shows the appearance editor when a mirror's or dresser's script asks, and closes it when answered.
@@ -396,8 +409,8 @@ private:
     // lot's naming or the move-in question. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
-               lotUi_.designDialog().isOpen() || welcome_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || lifetimeBenefits_.isOpen() ||
+               simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               lotUi_.designDialog().isOpen() || welcome_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || createSimAsk_.isOpen() ||
                createSimMessage_.isOpen() || (createSim_ && createSim_->turnOns.isOpen());
     }
@@ -429,12 +442,20 @@ private:
     void answerMoveIn(bool yes);
     // Combines the households the question was answered Yes for, once the box has been drawn.
     void runShownCombine();
-    // A click while the college chooser or Create a College shows.
+    // A click while a sub-neighborhood chooser or its create dialog shows.
     void collegeClicked(int window);
-    std::vector<app::CollegeDialogs::College> chooserColleges();
+    std::vector<app::CollegeDialogs::College> chooserColleges(std::uint32_t type);
     void collegeAnswer(const app::CollegeDialogs::Answer& answer);
-    void openCollegeChooser();
+    // Opens the chooser of the open neighborhood's sub-neighborhoods of `type` (2 colleges, 3 downtowns,
+    // 4 shopping districts, 5 vacation destinations).
+    void openCollegeChooser(std::uint32_t type = 2);
     void closeCollegeChooser();
+    // The Season Chooser for the open neighborhood, from the top bar's season button.
+    void openSeasonChooser();
+    void seasonChooserClicked(int window);
+    // Writes the seasons the Season Chooser picked into their neighborhood's identity record. The
+    // game keeps them in memory until it next writes the neighborhood, as leaving it does.
+    void saveSeasons();
     void makeColleges(const std::vector<std::string>& ids);
     void showCollegeLoading(const std::string& name);
     // Once a college is made, makes the next one Play asked for. After the last, the top bar's
@@ -587,7 +608,8 @@ private:
     void openCreateSimFamilyTree();
     void closeCreateSimFamilyTree(bool accept);
     void cutCreateSimTies(std::int16_t neighbor);
-    void startCreateSimSim();
+    // `child` makes the Sim for Make a Child, which opens once it is made.
+    void startCreateSimSim(bool child = false);
     void finishCreateSimSim();
     void updateCreateSimSim();
     void editCreateSimSim(const app::CreateSimWindow::Click& click);
@@ -615,6 +637,16 @@ private:
     void showCreateSimSkinBin();
     void editCreateSimSkin(std::size_t skin);
     void closeCreateSimSkinBin(bool accept);
+    // Make a Child (game_create_sim_make_child.cpp).
+    void openCreateSimMakeChild();
+    void showCreateSimMakeChild();
+    void makeCreateSimChild();
+    void createSimMakeChildClicked(const app::CreateSimMakeChild::Click& click);
+    void drawCreateSimChildView(app::CreateSimMakeChild::View view, bool rebuild);
+    // `x`, `y` in UI units and `windowX`, `windowY` in window pixels. True when it took the event.
+    bool createSimMakeChildMouse(const ts2::platform::Event& e, int x, int y, float windowX, float windowY);
+    void closeCreateSimMakeChild();
+    void chooseCreateSimGene(std::uint32_t gene, const std::string& colour);
     void showCreateSimMembers();
     void editCreateSimMember(std::size_t index);
     void revertCreateSimMember();
@@ -630,6 +662,10 @@ private:
     bool checkCreateSimFamily();
     void pickCreateSimFamily();
     void startCreateSimSave();
+    // The camera flash of an accepted household, stepped each frame until it has faded.
+    void startCreateSimFlash();
+    void stepCreateSimFlash();
+    void endCreateSimFlash();
     void finishCreateSimSave();
     std::string saveCreateSimFamily();
     void closeCreateSimMessage();
@@ -682,6 +718,10 @@ private:
     void askToLeave(std::optional<std::size_t> hood, bool newNeighborhood = false);
     // Acts on a script's Exit Lot (Generic Sims Call 0x00) once the tick is done.
     void updateExitLot();
+    // Keeps the puck's Buy and Build buttons in step with the objects blocking Build/Buy, and the
+    // options panel's Save and neighborhood options buttons with whether the lot may be saved.
+    void updateBuildBuyBlock();
+    bool buildBuyBlocked_ = false;
     // Acts on a script's ask to go to another lot (see World::requestTravel) once the tick is done.
     void updateTravel();
     std::optional<std::uint32_t> travelTo_;  // the lot a travel opens once the neighborhood shows
@@ -843,13 +883,16 @@ private:
     const ts2::content::Covering* eyedropCovering(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point);
     // The eyedropper's name tip over what it would take, at `point`. Empty text takes it away.
     void showEyedropTip(const std::string& text, const std::array<float, 3>& point);
-    // The sledgehammer on a foundation or deck tile under floor tile (x, y) of grid level `level`
-    // (game_platforms.cpp): the game's platform tool takes that tile out. False when no foundation or
-    // deck holds the tile up, for the plain floor smash.
+    // The sledgehammer on floor tile (x, y) of grid level `level` (game_platforms.cpp): a foundation or
+    // deck holding it up, else a stage it is on, loses that tile as the platform tool takes it out.
+    // False when none is there, for the plain floor smash.
     bool smashPlatform(std::int32_t level, std::int32_t x, std::int32_t y);
-    // The sledgehammer on a foundation's or deck's side: the platform's tile beside it goes. False for
-    // any other wall.
+    // The sledgehammer on a foundation's, deck's or stage's side: the platform's tile beside it goes.
+    // False for any other wall.
     bool smashPlatformSide(const ts2::content::WallSegment& segment);
+    // Why stage tile (x, y) of storey `storey` (0 the ground) may not lose the quarters in `mask`
+    // (game_platform_tool.cpp): its placement error, none when it may.
+    std::optional<int> stageRemovalRefusal(int storey, std::int32_t x, std::int32_t y, std::uint8_t mask);
     // Undo puts the platform tile back (`in` false) and redo takes it out again.
     void togglePlatform(std::uint32_t id, bool in);
     // The platform tool builds `product` on `area` of storey `storey` (0 the ground), its top levelled
@@ -908,6 +951,9 @@ private:
     std::optional<ts2::tga::Pixels> drawSimPortrait(std::int16_t sim, std::mt19937& random, bool fromData = false);
     // Draws the portrait of a picture Sim put on the lot, then takes it out again.
     std::optional<ts2::tga::Pixels> drawPictureSimPortrait(const ts2::scene::Actor& actor, std::mt19937& random);
+    // A neighbor's portrait as a save writes it, drawn from a copy in its everyday outfit. Nullopt
+    // when it can't be drawn.
+    std::optional<ts2::tga::Pixels> portraitToSave(std::int16_t neighbor);
     // The household's family picture, drawn as the game draws it at a save. Nullopt, with the reason
     // logged, when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawFamilyPicture();
@@ -1010,6 +1056,9 @@ private:
     // neighborhood's loading screen yet and keeps the last screen up for the others, so it shows the
     // hourglass and drops clicks itself.
     bool loadingScene() const { return building_.valid() || hoodShownNext_.has_value() || lotBuilding_.valid() || loading(lotSimBuilding_); }
+    // Whether a worker reads the neighborhood's scene, a lot being built or a lot just left still
+    // finishing its neighbors' houses. The main thread must not change the scene meanwhile.
+    bool hoodSceneInUse() const { return lotBuilding_.valid() || loading(lotFreeing_); }
     bool blockedWhileLoading(const ts2::platform::Event& e);
     void tickGraphicsOptions(std::uint64_t ms);
     void applyGraphicsOptions();
@@ -1167,7 +1216,14 @@ private:
     std::vector<std::string> lifetimeBenefitLines_;  // STR# 0x95 of the benefits' controller
     app::TypePickerDialog typePicker_;  // the game's object type picker ("Call Sim Options")
     app::DestinationDialog destination_;  // "Where would you like to go?"
-    app::CollegeDialogs colleges_;      // the college chooser and Create a College
+    app::SimPickerDialog simPicker_;
+    app::CollegeDialogs colleges_;      // the sub-neighborhood choosers and their create dialogs
+    app::SeasonChooser seasonChooser_;
+    struct UnsavedSeasons {
+        std::filesystem::path package;  // the neighborhood's own package
+        app::SeasonChooser::Seasons seasons{};
+    };
+    std::optional<UnsavedSeasons> unsavedSeasons_;
     std::future<std::string> collegeMaking_;  // the colleges Play makes, and why they failed
     std::filesystem::path collegeFolder_;     // the neighborhood they are made in
     std::vector<std::pair<std::string, std::string>> collegesToMake_;  // the templates still to make, id and name
@@ -1241,6 +1297,7 @@ private:
     std::optional<std::int16_t> changeAppearanceSim_;   // the Sim the open appearance editor shows
     std::optional<bool> pausedBeforePlanOutfit_;        // and the outfit planner
     std::optional<std::int16_t> planOutfitSim_;          // the Sim the open outfit planner shows
+    std::optional<bool> pausedBeforeSimPicker_;         // and the Sim picker
     struct PlanOutfitShown {
         std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>> outfit;
         ViewSim sim;
@@ -1299,6 +1356,7 @@ private:
         struct SimState {
             ts2::scene::EditedSim look;
             ts2::sim::MadePerson person;
+            bool fromParents = false;  // made by Make a Child
         };
         // The Sims accepted so far, as they were accepted.
         struct Member {
@@ -1325,6 +1383,19 @@ private:
             bool traitsMoved = false;           // a slider changed it since it was last let go
         };
         std::optional<Editing> editing;
+        app::CreateSimMakeChild makeChild;
+        bool childWanted = false;
+        std::uint32_t childMixes = 0;
+        // Make a Child while it is open. Views and turns are father, mother, child.
+        struct MakingChild {
+            std::size_t father = 0, mother = 0;
+            std::array<std::optional<ViewSim>, 3> views;
+            std::array<float, 3> turns{};
+            std::optional<std::pair<std::size_t, int>> drag;
+            std::pair<float, float> dragFrom{};
+            bool drawGender = true;
+        };
+        std::optional<MakingChild> makingChild;
         std::optional<ts2::scene::EditedSim> making;  // a new Sim whose body is being built
         std::optional<ts2::sim::CreateSimLot::Made> leaving;  // a cancelled or deleted Sim the scripts still send away
         ts2::sim::CreateSimEvents events;
@@ -1349,6 +1420,7 @@ private:
         std::optional<FaceDrag> faceDrag;
         bool dragged = false;        // the scripts haven't heard of the mouse's last turn
         std::optional<std::chrono::steady_clock::time_point> saving;
+        int flash = -1;  // the flash's white window, -1 for none
         std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string>> faceListsFor;
         std::optional<std::pair<std::uint32_t, std::uint32_t>> clothesListsFor;
         std::optional<std::tuple<std::uint32_t, std::uint32_t, std::string, ts2::scene::HairSlots>> hairShownFor;
@@ -1717,9 +1789,11 @@ private:
     // The grid levels of the plan shown, drawn again when it changes.
     std::set<std::int32_t> floorPlanLevels_;
     std::vector<std::uint64_t> twistedFloors() const;
-    // The quarter tile toggle (Ctrl+F): the floor tool lays one quarter at a time. The game's hand
-    // places objects on quarter tiles with it too, which is not done yet.
+    // The quarter tile toggles (Ctrl+F), one for the floor tool and one for the hand, each flipped
+    // while its own tool is in use. The floor tool lays one quarter at a time. The hand snaps objects
+    // to quarter tiles once the setQuarterTilePlacement cheat is on.
     bool quarterTiles_ = false;
+    bool handQuarterTiles_ = false;
     // What each floor stroke laid and what was there, by the id the history holds.
     struct LaidFloors {
         std::vector<ts2::content::FloorQuarter> before, after;

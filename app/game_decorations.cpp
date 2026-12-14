@@ -3,12 +3,15 @@
 #include "content/save_writer.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/lot_records.hpp"
+#include "formats/qfs.hpp"
 #include "content/object_thumbnails.hpp"
 #include "scene/builder.hpp"
 #include "scene/cas_picture.hpp"
 #include "sim/decoration_place.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cfloat>
 #include <cmath>
 #include <format>
@@ -540,7 +543,46 @@ void Game::stepDecorationHistory(bool back) {
     }
 }
 
+void Game::saveSeasons() {
+    if (!unsavedSeasons_) {
+        return;
+    }
+    const auto& [file, seasons] = *unsavedSeasons_;
+    try {
+        if (options_.lock == nullptr) {
+            throw std::runtime_error("the save folder is not held by this game");
+        }
+        ts2::dbpf::PackageImage package = ts2::dbpf::readImage(readWhole(file));
+        const auto record = std::ranges::find(package.resources, ts2::lotrecords::kNeighborhoodInfoType,
+                                              [](const ts2::dbpf::StoredResource& r) { return r.key.type; });
+        if (record == package.resources.end()) {
+            throw std::runtime_error("the neighborhood has no identity record");
+        }
+        auto info = ts2::lotrecords::readNeighborhoodInfo(record->compressed ? ts2::qfs::decompress(record->bytes) : record->bytes);
+        if (!info) {
+            throw std::runtime_error("its identity record can't be read");
+        }
+        for (std::size_t q = 0; q < seasons.size(); ++q) {
+            info->bytes[q] = static_cast<std::uint8_t>(seasons[q]);
+        }
+        // The record is written with the newest pack installed.
+        if (installedPacks_ != 0) {
+            info->products = 31u - static_cast<std::uint32_t>(std::countl_zero(installedPacks_));
+        }
+        *record = ts2::dbpf::storeResource(record->key, ts2::lotrecords::writeNeighborhoodInfo(*info));
+        ts2::content::SaveWriter writer(*options_.lock);
+        writer.add(file, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
+        writer.commit();
+        ts2::diag::info(std::format("saved the neighborhood's seasons {} {} {} {}", seasons[0], seasons[1], seasons[2], seasons[3]));
+        unsavedSeasons_.reset();
+    } catch (const std::exception& ex) {
+        ts2::diag::error(std::string("the neighborhood's seasons could not be saved, they are tried again at the next save: ") + ex.what());
+    }
+}
+
+// Writes the picked seasons too, as both are saved when the neighborhood is left.
 void Game::saveDecorations() {
+    saveSeasons();
     auto& tool = decorating_;
     if (tool.unsaved.empty()) {
         return;

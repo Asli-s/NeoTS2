@@ -3,6 +3,7 @@
 #include "content/ui_data.hpp"
 #include "dialog_fills.hpp"
 
+#include <algorithm>
 #include <array>
 #include <format>
 
@@ -12,9 +13,12 @@ namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11, kImages = 0x499DB772;
 constexpr std::uint32_t kNeighborhoodText = 0x7F3A262A;
-// The Sub-NBH Preview Constants Table's Script_2_1 and TitleText_2_1, for the University pack's
-// colleges.
-constexpr std::uint32_t kChooser = 0x49000017, kTitleText = 0x00C80004;  // a string id, leakcheck: ok
+// The Sub-NBH Preview Constants Table's Script_<type>_<product> and TitleText_<type>_<product>.
+struct Chooser {
+    std::uint32_t type, script, title;
+};
+constexpr Chooser kChoosers[] = {
+    {2, 0x49000017, 0x00C80004}, {3, 0xCAFE5050, 0x00CD0004}, {4, 0xABBA5050, 0x00D30017}, {5, 0xACDC5050, 0x00DD0003}};  // string ids, leakcheck: ok
 constexpr std::uint32_t kList = 0x00002007, kPicture = 0x00002001, kDescription = 0x00002002, kTitle = 0x00002003, kPlay = 0x000000c2,
                         kClose = 0x000000c3;
 // What the picture shows for a college without one.
@@ -32,18 +36,20 @@ ts2::tga::Pixels colorPixel(const std::array<std::uint8_t, 4>& c) {
 
 } // namespace
 
-bool SubHoodChooser::open(ts2::ui::Screen& screen, ts2::content::UiData& data, int parent, const std::string& hoodName, std::vector<Item> items) {
+bool SubHoodChooser::open(ts2::ui::Screen& screen, ts2::content::UiData& data, int parent, const std::string& hoodName, std::vector<Item> items,
+                          std::uint32_t type) {
     close(screen);
-    if (items.empty()) {
+    const auto chooser = std::ranges::find(kChoosers, type, &Chooser::type);
+    if (items.empty() || chooser == std::end(kChoosers)) {
         return false;
     }
-    root_ = screen.load(kScripts, kChooser, 0, 0);
+    root_ = screen.load(kScripts, chooser->script, 0, 0);
     if (root_ < 0) {
         return false;
     }
-    paintFills(screen, root_, kScripts, kChooser);
+    paintFills(screen, root_, kScripts, chooser->script);
     items_ = std::move(items);
-    std::string title = data.text(kNeighborhoodText, kTitleText);
+    std::string title = data.text(kNeighborhoodText, chooser->title);
     if (const auto at = title.find("%s"); at != std::string::npos) {
         title.replace(at, 2, hoodName);
     }

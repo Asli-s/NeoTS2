@@ -10,6 +10,7 @@
 #include "diag/timing.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/fami.hpp"
+#include "formats/neighborhood_id.hpp"
 #include "formats/pe_version.hpp"
 #include "formats/str.hpp"
 #include "paths/names.hpp"
@@ -38,6 +39,9 @@ namespace {
 
 // A University neighborhood template's type, and the pack of the Create a College dialog.
 constexpr std::uint32_t kUniversityType = 2, kUniversityPack = 1;
+constexpr std::uint32_t kSuburbType = 4, kFirstVacationType = 5, kLastVacationType = 7;
+// The shopping district chooser lists only the suburbs of its own pack, Open for Business.
+constexpr std::int32_t kShoppingPack = 3;
 constexpr std::uint32_t kCatalogStrings = 0x43545353;  // a neighborhood's name and description
 
 std::vector<std::uint8_t> readFile(const fs::path& path) {
@@ -297,39 +301,66 @@ void moveStoryAlbums(const fs::path& user, const fs::path& hoodPackage, const ts
     }
 }
 
-std::vector<CollegeTemplate> collegeTemplates(const fs::path& install, const fs::path& hoodFolder) {
+std::vector<CollegeTemplate> neighborhoodTemplates(const fs::path& install, const fs::path& hoodFolder, std::uint32_t type) {
     std::vector<CollegeTemplate> out;
     try {
         const auto used = ts2::sim::subNeighborhoodTemplates(hoodFolder);
-        for (const auto& t : installTemplates(ts2::content::inGameOrder(ts2::content::findProducts(install)))) {
-            if (t.type != kUniversityType || used.contains(t.id)) {
-                continue;
+        const auto templates = installTemplates(ts2::content::inGameOrder(ts2::content::findProducts(install)));
+        // A vacation dialog lists the templates of all three vacation types, one type after another.
+        const std::uint32_t last = type == kFirstVacationType ? kLastVacationType : type;
+        for (std::uint32_t kind = type; kind <= last; ++kind) {
+            for (const auto& t : templates) {
+                if (t.type != kind || used.contains(t.id)) {
+                    continue;
+                }
+                CollegeTemplate c;
+                c.id = t.id;
+                c.picture = t.folder / (t.id + "_Neighborhood.png");
+                try {
+                    readCatalogNames(t.folder / (t.id + "_Neighborhood.package"), c.name, c.description);
+                } catch (const std::exception& ex) {
+                    ts2::diag::warning("a neighborhood template's name can't be read: " + std::string(ex.what()));
+                }
+                out.push_back(std::move(c));
             }
-            CollegeTemplate c;
-            c.id = t.id;
-            c.picture = t.folder / (t.id + "_Neighborhood.png");
-            try {
-                readCatalogNames(t.folder / (t.id + "_Neighborhood.package"), c.name, c.description);
-            } catch (const std::exception& ex) {
-                ts2::diag::warning("a college template's name can't be read: " + std::string(ex.what()));
-            }
-            out.push_back(std::move(c));
         }
     } catch (const std::exception& ex) {
-        ts2::diag::error(std::string("the college templates can't be listed: ") + ex.what());
+        ts2::diag::error(std::string("the neighborhood templates can't be listed: ") + ex.what());
     }
     return out;
 }
 
-std::vector<NamedNeighborhood> neighborhoodColleges(const fs::path& hoodFolder) {
+std::vector<CollegeTemplate> collegeTemplates(const fs::path& install, const fs::path& hoodFolder) {
+    return neighborhoodTemplates(install, hoodFolder, kUniversityType);
+}
+
+std::vector<NamedNeighborhood> subNeighborhoods(const fs::path& hoodFolder, std::uint32_t type) {
     std::vector<NamedNeighborhood> out;
-    const std::string prefix = ts2::paths::utf8Text(hoodFolder.filename()) + "_University";
+    const std::string prefix = ts2::paths::utf8Text(hoodFolder.filename()) + "_";
     std::vector<fs::path> files;
     std::error_code error;
     for (fs::directory_iterator it(hoodFolder, error), end; !error && it != end; it.increment(error)) {
         const std::string name = ts2::paths::utf8Text(it->path().filename());
-        if (name.starts_with(prefix) && it->path().extension() == ".package") {
-            files.push_back(it->path());
+        if (!name.starts_with(prefix) || it->path().extension() != ".package") {
+            continue;
+        }
+        try {
+            ts2::dbpf::Package package{it->path()};
+            for (const auto& e : package.entries()) {
+                if (e.key.type != ts2::nhoodid::kType) {
+                    continue;
+                }
+                const auto id = ts2::nhoodid::parse(package.read(e));
+                const auto idType = static_cast<std::uint32_t>(id.type);
+                const bool matches = type == kFirstVacationType ? idType >= kFirstVacationType && idType <= kLastVacationType
+                                                                : idType == type && (type != kSuburbType || id.pack == kShoppingPack);
+                if (!id.subPrefix.empty() && matches) {
+                    files.push_back(it->path());
+                }
+                break;
+            }
+        } catch (const std::exception& ex) {
+            ts2::diag::warning("a sub-neighborhood's identity can't be read: " + std::string(ex.what()));
         }
     }
     // The game lists a neighborhood's sub-neighborhoods by their file names' prefix, letters compared
@@ -346,11 +377,15 @@ std::vector<NamedNeighborhood> neighborhoodColleges(const fs::path& hoodFolder) 
         try {
             readCatalogNames(file, n.name, n.description);
         } catch (const std::exception& ex) {
-            ts2::diag::warning("a college's name can't be read: " + std::string(ex.what()));
+            ts2::diag::warning("a sub-neighborhood's name can't be read: " + std::string(ex.what()));
         }
         out.push_back(std::move(n));
     }
     return out;
+}
+
+std::vector<NamedNeighborhood> neighborhoodColleges(const fs::path& hoodFolder) {
+    return subNeighborhoods(hoodFolder, kUniversityType);
 }
 
 std::string addColleges(const fs::path& install, const fs::path& user, const fs::path& hoodFolder, const ts2::paths::SaveFolderLock* lock,

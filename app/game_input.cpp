@@ -163,6 +163,10 @@ app::LotUi::Action Game::lotKey(const ts2::ui::Accelerators::Binding& binding) {
 void Game::lotAction(app::LotUi::Action action) {
     using Action = app::LotUi::Action;
     if (action == Action::Neighborhood) {
+        askToLeaveLot();
+        return;
+    }
+    if (action == Action::ReturnToNeighborhood) {
         askToLeave(std::nullopt);
         return;
     }
@@ -170,12 +174,15 @@ void Game::lotAction(app::LotUi::Action action) {
         showChooser();
         return;
     }
-    if (action == Action::CollegeChooser) {
-        openCollegeChooser();
+    if (action == Action::CollegeChooser || action == Action::DowntownChooser || action == Action::ShoppingChooser || action == Action::VacationChooser) {
+        openCollegeChooser(action == Action::DowntownChooser   ? 3
+                           : action == Action::ShoppingChooser ? 4
+                           : action == Action::VacationChooser ? 5
+                                                                : 2);
         return;
     }
     if (action == Action::Quit) {
-        openQuitBox(lotChanged());
+        askToQuitLot();
         return;
     }
     if (action == Action::Save) {
@@ -558,7 +565,7 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
-    if (quitBox_.isOpen() || errorBox_.isOpen() || colleges_.isOpen()) {
+    if (quitBox_.isOpen() || errorBox_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         if (const auto clicked = clickAt(ix, iy)) {
             windowClicked(*clicked);
@@ -619,6 +626,14 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         std::optional<std::int32_t> picked;
         if (const auto clicked = clickAt(ix, iy); clicked && destination_.clicked(screen_, *clicked, picked)) {
             answerDestination(picked);
+        }
+        return true;
+    }
+    if (simPicker_.isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        std::optional<std::vector<std::int16_t>> picked;
+        if (const auto clicked = clickAt(ix, iy); clicked && simPicker_.clicked(screen_, *clicked, picked)) {
+            answerSimPicker(std::move(picked));
         }
         return true;
     }
@@ -775,7 +790,8 @@ bool Game::pickToolMouse(const pf::Event& e, float x, float y) {
             const auto* covering = hit && buyTool_ == app::LotUi::Tool::Eyedropper ? eyedropCovering(*hit, point) : nullptr;
             const auto* hitObject = hit && hit->object != 0 && lotLife_ ? lotLife_->simulation().world().find(static_cast<std::int16_t>(hit->object)) : nullptr;
             const bool stairPiece = hitObject != nullptr && hitObject->staircase >= 0;
-            if (hit && (hit->object == 0 || stairPiece) && buyTool_ == app::LotUi::Tool::Sledgehammer && lotUi_.mode() == app::LotUi::Mode::Build) {
+            // The sledgehammer takes walls, floors and platforms in Buy mode too.
+            if (hit && (hit->object == 0 || stairPiece) && buyTool_ == app::LotUi::Tool::Sledgehammer) {
                 smashBuilt(*hit, point);
                 smashLit_.reset();
             } else if (const auto fence = hit && buyTool_ == app::LotUi::Tool::Eyedropper ? fenceAt(*hit, point) : std::nullopt) {
@@ -875,7 +891,7 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
     }
     if (!screen_.over(ix, iy)) {
         app::orbitEvent(orbit_, e);
-        const bool smashing = buyTool_ == app::LotUi::Tool::Sledgehammer && lotUi_.mode() == app::LotUi::Mode::Build;
+        const bool smashing = buyTool_ == app::LotUi::Tool::Sledgehammer;
         if (e.type == pf::Event::Type::MouseMotion && (!down_ || smashing) && !dragFrom_) {
             hoverAt_ = {x, y};
         }
@@ -899,11 +915,18 @@ bool Game::blockedWhileLoading(const pf::Event& e) {
 }
 
 bool Game::openListEvent(const pf::Event& e) {
-    if (app::ListBoxRows* list = phoneBook_.isOpen()    ? &phoneBook_.list()
-                                 : typePicker_.isOpen() ? &typePicker_.list()
-                                 : destination_.isOpen() ? &destination_.list()
-                                 : subHoods_.isOpen()   ? subHoods_.list()
-                                                        : colleges_.list()) {
+    std::vector<app::ListBoxRows*> lists;
+    if (simPicker_.isOpen()) {
+        const auto both = simPicker_.lists();
+        lists.assign(both.begin(), both.end());
+    } else if (app::ListBoxRows* list = phoneBook_.isOpen()     ? &phoneBook_.list()
+                                        : typePicker_.isOpen()  ? &typePicker_.list()
+                                        : destination_.isOpen() ? &destination_.list()
+                                        : subHoods_.isOpen()    ? subHoods_.list()
+                                                                : colleges_.list()) {
+        lists.push_back(list);
+    }
+    for (app::ListBoxRows* list : lists) {
         const auto [ux, uy] = mouseOnUi();
         if (e.type == pf::Event::Type::MouseMotion) {
             const bool held = list->holdsMouse();
@@ -997,7 +1020,7 @@ bool Game::cheatConsoleEvent(const pf::Event& e) {
     }
     if (e.type == pf::Event::Type::MouseDown && cheatConsole_.isOpen()) {
         const auto [ux, uy] = mouseOnUi();
-        const bool onBar = cheatConsole_.mouseDown(screen_, ux, uy, e.button == pf::MouseButton::Left, ts2::platform::ticksNs() / 1'000'000);
+        const bool onBar = cheatConsole_.mouseDown(screen_, ux, uy, e.button == pf::MouseButton::Left, ts2::platform::ticksNs() / 1'000'000, e.shift);
         keepBabyNameTyping();
         if (onBar) {
             return true;
@@ -1017,7 +1040,7 @@ bool Game::cheatConsoleEvent(const pf::Event& e) {
             if (lotLife_) {
                 lot.emplace(lotLife_->simulation().world(), lotLife_->simulation().globals());
             }
-            cheatConsole_.key(screen_, e.key, lot ? &*lot : nullptr);
+            cheatConsole_.key(screen_, e.key, lot ? &*lot : nullptr, e.shift, e.ctrl);
             keepBabyNameTyping();
         } else if (freeCam_) {
             freeCam_->key(e.scancode, false);
@@ -1360,8 +1383,10 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
                                                       : app::LotUi::Tool::Sledgehammer);
     } else if ((command == cmd::kUndo || command == cmd::kRedo) && tools && (lotUi_.buyOrBuild() || lotUi_.inventoryHand())) {
         undoHand(command == cmd::kRedo);
-    } else if (command == cmd::kQuarterTileToggle && !e.repeat && tools && lotUi_.buyOrBuild()) {
+    } else if (command == cmd::kQuarterTileToggle && !e.repeat && tools && lotUi_.buyOrBuild() && buyTool_ == app::LotUi::Tool::Floor) {
         quarterTiles_ = !quarterTiles_;
+    } else if (command == cmd::kQuarterTileToggle && !e.repeat && tools && lotUi_.buyOrBuild() && buyTool_ == app::LotUi::Tool::Hand) {
+        handQuarterTiles_ = !handQuarterTiles_;
     } else if (command == cmd::kRotateObject && tools && buyHand_.carrying() && lotUi_.handMode()) {
         // With an object in hand "," and "." turn it, once a press. Sims 1 Style turns the
         // other way.
@@ -1514,6 +1539,10 @@ void Game::windowClicked(int window) {
         collegeClicked(window);
         return;
     }
+    if (seasonChooser_.isOpen()) {
+        seasonChooserClicked(window);
+        return;
+    }
     if (welcome_.clicked(screen_, window)) {
         welcome_.close(screen_);
         return;
@@ -1620,6 +1649,14 @@ void Game::windowClicked(int window) {
             openNeighborhood();
         } else if (action == app::NeighborhoodUi::Action::CollegeChooser && !collegeMaking_.valid()) {
             openCollegeChooser();
+        } else if (action == app::NeighborhoodUi::Action::DowntownChooser && !collegeMaking_.valid()) {
+            openCollegeChooser(3);
+        } else if (action == app::NeighborhoodUi::Action::ShoppingChooser && !collegeMaking_.valid()) {
+            openCollegeChooser(4);
+        } else if (action == app::NeighborhoodUi::Action::VacationChooser && !collegeMaking_.valid()) {
+            openCollegeChooser(5);
+        } else if (action == app::NeighborhoodUi::Action::SeasonChooser) {
+            openSeasonChooser();
         } else if (action == app::NeighborhoodUi::Action::CreateFamily && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
                    !collegeMaking_.valid()) {
             enterCreateSim();
