@@ -1564,7 +1564,6 @@ void SdlGpuRenderer::drawWater(const Frame& f) {
     SDL_DrawGPUIndexedPrimitives(f.pass, gpu_->waterIndexCount, 1, 0, 0, 0);
 }
 
-// Sprites in order, one draw per run of the same texture.
 void SdlGpuRenderer::drawSpritesOver(Frame& f, SDL_GPUTexture* target, SDL_GPUTexture* depthTexture) {
     if (sprites_.empty() || !spriteVertices_) {
         return;
@@ -1586,6 +1585,7 @@ void SdlGpuRenderer::drawSpritesOver(Frame& f, SDL_GPUTexture* target, SDL_GPUTe
     SDL_EndGPURenderPass(f.pass);
 }
 
+// Sprites in order, one draw per run of the same texture.
 void SdlGpuRenderer::drawSprites(const Frame& f) {
     SDL_BindGPUGraphicsPipeline(f.pass, drawing_->sprite);
     const float screen[4] = {static_cast<float>(f.width), static_cast<float>(f.height), 0, 0};

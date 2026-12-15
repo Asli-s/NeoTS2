@@ -45,11 +45,11 @@ void Game::startHoodEffects() {
     }
 }
 
-// The level of detail by the camera's zoom, and the state bits the effects ask for, which follow
-// the Day/Night Toggle.
+// The level of detail by the camera's zoom, 1 in the free camera as it has no zoom levels, and the state
+// bits the effects ask for, which follow the Day/Night Toggle.
 void Game::updateHoodEffectState() {
     if (hoodEffectPlayer_) {
-        hoodEffectPlayer_->setDetail(orbit_.rig ? ts2::camera::effectDetailAt(*orbit_.rig, orbit_.distance) : 1.0f);
+        hoodEffectPlayer_->setDetail(!freeCam_ && orbit_.rig ? ts2::camera::effectDetailAt(*orbit_.rig, orbit_.distance) : 1.0f);
         hoodEffectPlayer_->setState(app::neighborhoodEffectState(hood_.times.atNight));
     }
 }
@@ -59,7 +59,7 @@ void Game::updateHoodEffects(float realSeconds) {
     if (!hoodEffectPlayer_) {
         return;
     }
-    const auto camera = orbit_.camera();
+    const auto camera = viewCamera();
     const auto ahead = ts2::render::normalize(ts2::render::sub(camera.target, camera.eye));
     const auto beside = ts2::render::normalize(ts2::render::cross(ahead, {0, 0, 1}));
     const auto over = ts2::render::cross(beside, ahead);

@@ -1,4 +1,3 @@
-// The controllers as SDL 3 reports them.
 #include "platform/sdl3/gamepad_sdl3.hpp"
 
 #include "diag/log.hpp"

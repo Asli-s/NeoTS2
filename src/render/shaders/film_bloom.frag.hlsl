@@ -12,7 +12,7 @@ cbuffer Bloom : register(b0, space3) {
     float2 unused;
 };
 
-// The game reads the blurred view this far off, so its glow sits a little to the left.
+// The blurred view is read this far off, so the glow sits a little to the left.
 static const float2 kGlowOffset = float2(0.009125, -0.001953125);
 
 float4 main(float4 position : SV_Position) : SV_Target {

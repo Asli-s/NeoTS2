@@ -86,6 +86,7 @@ public:
         heading_ = orbit.yaw + kPi / 2;
         pitch_ = limitPitch(-orbit.pitch);
         turnNow_ = turnGoal_ = turnOf(heading_, pitch_);
+        mouseLeft_ = {0, 0};
         velocity_ = velocityGoal_ = move = {0, 0, 0};
         cornersAt_.fill(-200);
         cornersGoal_.fill(-200);
@@ -126,10 +127,10 @@ public:
     }
 
     // The mouse `dx`, `dy` pixels from the middle of the window: right turns right, down looks down.
+    // The turn is spread over the next frames (see spreadMouse).
     void look(float dx, float dy) {
-        heading_ -= dx * headingSensitivity_;
-        pitch_ = limitPitch(pitch_ - dy * pitchSensitivity_);
-        turnToward(turnOf(heading_, pitch_));
+        mouseLeft_[0] += dx;
+        mouseLeft_[1] += dy;
     }
 
     // Where it was when the player saved the angle to a key (Ctrl+4 to 9), and the lot view's storey
@@ -145,6 +146,7 @@ public:
     // Goes back to an angle, easing there. The field of view goes to the list's one chosen then.
     void returnTo(const Angle& angle) {
         goal_ = angle.at;
+        mouseLeft_ = {0, 0};
         turnToward(angle.turn);
         fovIndex_ = std::min(angle.fovIndex, fovs_.size() - 1);
         fovGoal_ = fovs_[fovIndex_];
@@ -159,14 +161,15 @@ public:
     void run(float dt, const std::function<float(float, float, std::array<float, 4>&, unsigned&)>& ground,
              const std::function<void(Vec3&)>& keepInside) {
         constexpr float kStep = 1.0f / 120;
-        stepTime_ += dt;
+        const float frame = frameTimes_.average(dt);
+        spreadMouse(frame);
+        followMouse();
+        stepTime_ += frame;
         while (stepTime_ >= kStep) {
             stepTime_ -= kStep;
             previous_ = Pose{at_, turnNow_, fov_};
-            easeCarry_ += 1000.0 / 120;
-            const auto ms = static_cast<unsigned>(std::floor(easeCarry_));
-            easeCarry_ -= ms;
-            step(std::min(ms, static_cast<unsigned>(tickLimit_)), ground, keepInside);
+            // The whole step, as whole milliseconds would make steps of 8 and 9 and walk unevenly.
+            step(std::min(kStep * 1000, tickLimit_), ground, keepInside);
         }
         between_ = stepTime_ / kStep;
     }
@@ -264,7 +267,8 @@ private:
     unsigned corner_ = 0;
     std::optional<Pose> previous_;
     float stepTime_ = 0, between_ = 1;
-    double easeCarry_ = 0;
+    FrameTimes frameTimes_;
+    std::array<float, 2> mouseLeft_{0, 0};  // mouse pixels not turned by yet
 
     float limitPitch(float pitch) const {
         if (upperPitch_ != 0) {
@@ -297,6 +301,39 @@ private:
         turnGoal_ = turn;
     }
 
+    // Turns by a share of the mouse movement left, most of it within 50 ms. One mouse pixel turns the
+    // neighborhood's view by several pixels of the screen, so a slow turn taken at once would jump.
+    void spreadMouse(float dt) {
+        constexpr float kSpread = 0.025f;  // seconds
+        constexpr float kLeast = 0.01f;
+        if (mouseLeft_[0] == 0 && mouseLeft_[1] == 0) {
+            return;
+        }
+        const bool last = std::abs(mouseLeft_[0]) < kLeast && std::abs(mouseLeft_[1]) < kLeast;
+        const float share = last ? 1 : 1 - std::exp(-dt / kSpread);
+        const float dx = mouseLeft_[0] * share, dy = mouseLeft_[1] * share;
+        mouseLeft_[0] -= dx;
+        mouseLeft_[1] -= dy;
+        heading_ -= dx * headingSensitivity_;
+        pitch_ = limitPitch(pitch_ - dy * pitchSensitivity_);
+        turnToward(turnOf(heading_, pitch_));
+    }
+
+    // A turn no longer than the least step is done at once. Taking it here each frame and not in the
+    // steps keeps a steady mouse turn even at any frame rate. Longer ones ease in the steps.
+    void followMouse() {
+        float left = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            left += (turnGoal_[k] - turnNow_[k]) * (turnGoal_[k] - turnNow_[k]);
+        }
+        if (left <= turn_.least * turn_.least) {
+            turnNow_ = turnGoal_;
+            if (previous_) {
+                previous_->turn = turnNow_;
+            }
+        }
+    }
+
     static Quat normalised(const Quat& q) {
         const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
         return length > 0 ? Quat{q[0] / length, q[1] / length, q[2] / length, q[3] / length} : Quat{1, 0, 0, 0};
@@ -309,10 +346,10 @@ private:
                 v[2] + q[0] * t[2] + (u[0] * t[1] - u[1] * t[0])};
     }
 
-    // One step `ms` milliseconds long, as the game's: set the goal ahead by the eased speed along the
+    // One step `ms` milliseconds long: set the goal ahead by the eased speed along the
     // keys' directions (forward along the ground, slower the more it looks down), ease everything,
     // then keep the eye and the goal within their heights above the ground under them.
-    void step(unsigned ms, const std::function<float(float, float, std::array<float, 4>&, unsigned&)>& ground, const std::function<void(Vec3&)>& keepInside) {
+    void step(float ms, const std::function<float(float, float, std::array<float, 4>&, unsigned&)>& ground, const std::function<void(Vec3&)>& keepInside) {
         const float scale = slowest_ + (1 - slowest_) * heightShare_;
         velocityGoal_ = {move[0] * maxVelocity_ * scale, move[1] * maxVelocity_ * scale, move[2] * maxVelocity_ * scale};
         if (velocityGoal_[0] != 0 || velocityGoal_[1] != 0 || velocityGoal_[2] != 0) {

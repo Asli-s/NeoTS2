@@ -536,7 +536,10 @@ void setFirstWindowFullscreen(bool on) {
 
 void showFirstWindow() {
     if (!windows().empty()) {
-        SDL_ShowWindow(sdlWindow(*windows().front()));
+        SDL_Window* window = sdlWindow(*windows().front());
+        SDL_ShowWindow(window);
+        // Some systems go fullscreen a little later, and the window's size must be right after this.
+        SDL_SyncWindow(window);
     }
 }
 

@@ -4,7 +4,7 @@
 
 namespace ts2::platform {
 
-// Takes SDL's events about controllers. They come only after useGamepads(true).
+// Takes SDL's events about controllers.
 void gamepadEvent(const SDL_Event& event);
 
 } // namespace ts2::platform

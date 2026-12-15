@@ -25,10 +25,10 @@ constexpr float kPi = 3.14159265358979f;
 // step is 0.02/`period` of the way left per millisecond, at least `least` units (the length of
 // the step for several values), and lands on the goal once it would reach or pass it.
 template <std::size_t N>
-void easeToward(std::array<float, N>& value, const std::array<float, N>& goal, unsigned ms, float period, float least) {
+void easeToward(std::array<float, N>& value, const std::array<float, N>& goal, float ms, float period, float least) {
     std::array<float, N> left{}, step{};
     float leftSq = 0, stepSq = 0;
-    const float f = static_cast<float>(ms) * 0.02f / period;
+    const float f = ms * 0.02f / period;
     for (std::size_t k = 0; k < N; ++k) {
         left[k] = goal[k] - value[k];
         step[k] = left[k] * f;
@@ -51,9 +51,9 @@ void easeToward(std::array<float, N>& value, const std::array<float, N>& goal, u
 }
 
 // Eases the scalar `value` toward `goal` the same way.
-inline void easeToward(float& value, float goal, unsigned ms, float period, float least) {
+inline void easeToward(float& value, float goal, float ms, float period, float least) {
     const float left = goal - value;
-    const float step = static_cast<float>(ms) * left * 0.02f / period;
+    const float step = ms * left * 0.02f / period;
     if (step * step < least * least) {
         value = left * left <= least * least ? goal : value + (left > 0 ? least : left < 0 ? -least : 0.0f);
     } else {
@@ -74,13 +74,36 @@ inline float wrapAngle(float a) {
 }
 
 // Eases the angle `value` toward `goal` the same way, the short way round.
-inline void easeAngleToward(float& value, float goal, unsigned ms, float period, float least) {
+inline void easeAngleToward(float& value, float goal, float ms, float period, float least) {
     value = wrapAngle(value);
     const float left = std::remainder(wrapAngle(goal) - value, 2 * kPi);
     float eased = value;
     easeToward(eased, value + left, ms, period, least);
     value = eased;
 }
+
+// The last frames' lengths in seconds. Cameras move by their average, as the time between frames can
+// swing widely while the screen still shows them evenly.
+class FrameTimes {
+public:
+    FrameTimes() { recent_.fill(1.0f / 60); }
+
+    // The average with this frame, `dt` seconds, added. Over time it adds up to the same as the
+    // frames themselves.
+    float average(float dt) {
+        recent_[next_] = dt;
+        next_ = (next_ + 1) % recent_.size();
+        float sum = 0;
+        for (const float frame : recent_) {
+            sum += frame;
+        }
+        return sum / static_cast<float>(recent_.size());
+    }
+
+private:
+    std::array<float, 8> recent_{};
+    std::size_t next_ = 0;
+};
 
 // A camera circling a point: its distance, and its angles around and above the point. Quarter
 // turns ease toward `yawGoal`.
@@ -138,14 +161,7 @@ struct Orbit {
     // The yaw a step before `previous`. The view is drawn by the average of two steps, as a slow turn
     // taken every second step would otherwise move in stairs.
     float yawBeforePrevious = 0;
-    // The last frames' lengths in seconds. A camera with a goal moves by their average, as the time
-    // between frames can swing widely while the screen still shows them evenly.
-    std::array<float, 8> recentFrames = [] {
-        std::array<float, 8> frames{};
-        frames.fill(1.0f / 60);
-        return frames;
-    }();
-    std::size_t nextRecentFrame = 0;
+    FrameTimes frameTimes;  // for a camera with a goal
     // Added to the yaw where the camera stands, by the neighborhood camera's drift.
     float yawOffset = 0;
     // Where the zoom distance is easing to, for a camera with a goal.
@@ -390,7 +406,7 @@ inline bool orbitEvent(Orbit& orbit, const ts2::platform::Event& e) {
 
 // One step of a camera with a goal, `ms` milliseconds long, as the game's lot camera steps: the
 // keys, the drag's turn, then everything easing toward its goal.
-inline void orbitGameStep(Orbit& orbit, unsigned ms, int width, int height) {
+inline void orbitGameStep(Orbit& orbit, float ms, int width, int height) {
     using ts2::platform::Key;
     using ts2::platform::keyHeld;
     // As the game's keys: along each axis the last key pressed wins, and letting go of any key stops
@@ -430,7 +446,7 @@ inline void orbitGameStep(Orbit& orbit, unsigned ms, int width, int height) {
     if (zoom != 0) {
         // What the main row's = does in the game, and the keypad's + and - over the neighborhood,
         // are not known yet. These move the goal the eased zoom follows.
-        orbit.distanceGoal = std::clamp(orbit.distanceGoal * std::exp(static_cast<float>(zoom) * 1.5f * static_cast<float>(ms) / 1000),
+        orbit.distanceGoal = std::clamp(orbit.distanceGoal * std::exp(static_cast<float>(zoom) * 1.5f * ms / 1000),
                                         orbit.minDistance, orbit.maxDistance);
     }
     if (const float held = static_cast<float>(orbit.puckZoom) + (padOn ? orbit.padZoom : 0.0f); held != 0) {
@@ -497,18 +513,6 @@ inline void orbitGameStep(Orbit& orbit, unsigned ms, int width, int height) {
     easeToward(orbit.target, *orbit.goal, ms, 7, orbit.subject && orbit.smoothFollow ? 0.0f : orbit.minChange);
 }
 
-// The average length of the last frames with this one, `dt` seconds, added. Over time it adds up to
-// the same as the frames themselves.
-inline float averageFrameTime(Orbit& orbit, float dt) {
-    orbit.recentFrames[orbit.nextRecentFrame] = dt;
-    orbit.nextRecentFrame = (orbit.nextRecentFrame + 1) % orbit.recentFrames.size();
-    float sum = 0;
-    for (const float frame : orbit.recentFrames) {
-        sum += frame;
-    }
-    return sum / static_cast<float>(orbit.recentFrames.size());
-}
-
 // Takes this frame's mouse turn, to be spread over the camera steps of `stepSeconds` each at the
 // speed it arrived at. Once the mouse stops, what the skipped step held is lost, as the game sees no
 // later move to carry it. What is left goes on top of the goal, as a new goal set from where the
@@ -543,7 +547,7 @@ inline void takeMouseTurn(Orbit& orbit, float frameTime, float stepSeconds) {
 inline void orbitStep(Orbit& orbit, float dt, int width = 0, int height = 0, const std::function<void()>& beforeStep = {}) {
     if (orbit.goal) {
         constexpr float kStep = 1.0f / 120;
-        const float frameTime = averageFrameTime(orbit, dt);
+        const float frameTime = orbit.frameTimes.average(dt);
         takeMouseTurn(orbit, frameTime, kStep);
         orbit.stepTime += frameTime;
         while (orbit.stepTime >= kStep) {
@@ -555,7 +559,7 @@ inline void orbitStep(Orbit& orbit, float dt, int width = 0, int height = 0, con
             orbit.previous = Orbit::Pose{orbit.target, orbit.yaw, orbit.pitch, orbit.distance};
             // The game eases by whole milliseconds. The rest carries to the next step.
             orbit.easeCarry += 1000.0 / 120;
-            const auto ms = static_cast<unsigned>(std::floor(orbit.easeCarry));
+            const auto ms = static_cast<float>(std::floor(orbit.easeCarry));
             orbit.easeCarry -= ms;
             orbitGameStep(orbit, ms, width, height);
         }

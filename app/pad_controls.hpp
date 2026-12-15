@@ -39,7 +39,6 @@ struct PadAction {
     ts2::ui::Accelerators::Binding command;
 };
 
-// What pressing a button does, and what letting go of it does.
 PadAction padPressed(ts2::platform::PadButton button, const PadSituation& now);
 PadAction padReleased(ts2::platform::PadButton button);
 

@@ -1333,8 +1333,12 @@ void Game::showAngleView(int storey, int wallMode) {
     if (!inLot_ || storey < 0 || wallMode < 0) {
         return;
     }
-    lotView_.changeLevel(lotView_.ground + storey - lotView_.view.level, orbit_);
-    lotView_.setWallMode(wallMode);
+    if (storey <= lotView_.top - lotView_.ground) {
+        lotView_.changeLevel(lotView_.ground + storey - lotView_.view.level, orbit_);
+    }
+    if (wallMode <= 3) {
+        lotView_.setWallMode(wallMode);
+    }
 }
 
 bool Game::cameraAngleKey(const ts2::ui::Accelerators::Binding& binding) {

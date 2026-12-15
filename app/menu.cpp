@@ -1462,6 +1462,8 @@ void Game::drawFrame() {
         if (!windowShown_) {
             ts2::platform::showFirstWindow();
             windowShown_ = true;
+            // A hidden window only goes fullscreen once it is shown.
+            takeWindowSize();
         }
         if (renderer_.deviceLost()) {
             app::showMessage(app::MessageKind::Error,

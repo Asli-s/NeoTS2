@@ -19,16 +19,14 @@ using namespace render_detail;
 
 namespace {
 
-// The bloom's blurred view and the vignette's, both square.
 constexpr unsigned kBloomSide = 256, kVignetteSide = 128;
-// The weights from three steps away to the middle sample, as the game's shaders have them. The
-// vignette's sum to 0.98, so its blurred edges are a touch darker.
+// The weights from three steps away to the middle sample. The vignette's sum to 0.98, so its blur is a
+// touch darker.
 constexpr std::array<float, 4> kBloomWeights{0.025089606f, 0.143369176f, 0.215053763f, 0.23297491f};
 constexpr std::array<float, 4> kVignetteWeights{0.14f, 0.14f, 0.14f, 0.14f};
 // The blurs' steps, as shares of the picture.
 constexpr float kBloomStep = 1.0f / 512, kVignetteStep = 1.0f / 256;
 
-// What the film shaders are given, field for field.
 struct BlurUniforms {
     float weights[4];
     float step[2];

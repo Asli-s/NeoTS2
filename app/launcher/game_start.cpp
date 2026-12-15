@@ -4,8 +4,12 @@
 
 #include <SDL3/SDL.h>
 
+#include <exception>
+#include <filesystem>
 #include <optional>
+#include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace ts2::launcher {
@@ -25,9 +29,7 @@ std::optional<std::string> exactUtf8(const std::filesystem::path& path) {
 
 } // namespace
 
-SDL_Process* startGame(const std::filesystem::path& install, const std::filesystem::path& saveFolder, bool addNeighborhoods,
-                       const std::string& renderer, bool smoothFollow, bool smoothLotSkirts, bool softSkinLight,
-                       bool smoothSims, bool neighborhoodSun, bool lightingImprovements, bool noGameTips, bool gamepad, std::uint8_t language, std::string& error) {
+SDL_Process* startGame(const settings::LauncherSettings& settings, bool addNeighborhoods, std::uint8_t language, std::string& error) {
     const char* base = SDL_GetBasePath();
     const auto baseFolder = base ? paths::pathFromUtf8(base) : std::nullopt;
     if (!baseFolder) {
@@ -45,8 +47,8 @@ SDL_Process* startGame(const std::filesystem::path& install, const std::filesyst
         return nullptr;
     }
     const auto gameText = exactUtf8(game);
-    const auto installText = exactUtf8(install);
-    const auto saveText = exactUtf8(saveFolder);
+    const auto installText = exactUtf8(settings.install);
+    const auto saveText = exactUtf8(settings.saveFolder);
     if (!gameText || !installText || !saveText) {
         error = "A folder has a name the game can't be given. Rename it, or choose another folder.";
         return nullptr;
@@ -57,34 +59,25 @@ SDL_Process* startGame(const std::filesystem::path& install, const std::filesyst
     if (addNeighborhoods) {
         args.push_back("--add-neighborhoods");
     }
-    if (!renderer.empty()) {
+    if (!settings.renderer.empty()) {
         args.push_back("--renderer");
-        args.push_back(renderer.c_str());
+        args.push_back(settings.renderer.c_str());
     }
-    if (smoothFollow) {
-        args.push_back("--smooth-follow");
-    }
-    if (smoothLotSkirts) {
-        args.push_back("--smooth-lot-skirts");
-    }
-    if (softSkinLight) {
-        args.push_back("--soft-skin-light");
-    }
-    if (smoothSims) {
-        args.push_back("--smooth-sims");
-    }
-    if (neighborhoodSun) {
-        args.push_back("--neighborhood-sun");
-    }
-    if (lightingImprovements) {
-        args.push_back("--lights-by-type");
-        args.push_back("--realistic-nights");
-    }
-    if (noGameTips) {
-        args.push_back("--no-game-tips");
-    }
-    if (gamepad) {
-        args.push_back("--gamepad");
+    const std::pair<bool, const char*> options[] = {
+        {settings.smoothFollow, "--smooth-follow"},
+        {settings.smoothLotSkirts, "--smooth-lot-skirts"},
+        {settings.softSkinLight, "--soft-skin-light"},
+        {settings.smoothSims, "--smooth-sims"},
+        {settings.neighborhoodSun, "--neighborhood-sun"},
+        {settings.lightingImprovements, "--lights-by-type"},
+        {settings.lightingImprovements, "--realistic-nights"},
+        {settings.noGameTips, "--no-game-tips"},
+        {settings.gamepad, "--gamepad"},
+    };
+    for (const auto& [on, option] : options) {
+        if (on) {
+            args.push_back(option);
+        }
     }
     // Without one, the game takes its own language.
     const std::string languageText = std::to_string(language);

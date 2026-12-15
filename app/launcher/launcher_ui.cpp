@@ -552,8 +552,9 @@ void startPlaying(LauncherState& state, bool addNeighborhoods) {
         state.message = "NeoTS2 is already playing with this save folder.";
         return;
     }
-    state.game = startGame(install.root, folder, addNeighborhoods, builtRenderer(state.renderer), state.smoothFollow, state.smoothLotSkirts,
-                           state.softSkinLight, state.smoothSims, state.neighborhoodSun, state.lightingImprovements, state.noGameTips, state.gamepad, chosenLanguage(state), state.message);
+    settings::LauncherSettings settings = chosenSettings(state);
+    settings.renderer = builtRenderer(settings.renderer);
+    state.game = startGame(settings, addNeighborhoods, chosenLanguage(state), state.message);
     state.folderNotes.clear();
 }
 

@@ -862,7 +862,7 @@ void Game::placePlumbobs(std::uint64_t now) {
     if (hood_.plumbobs.empty()) {
         return;
     }
-    const auto camera = orbit_.camera();
+    const auto camera = viewCamera();
     const auto forward = ts2::render::normalize(ts2::render::sub(camera.target, camera.eye));
     // Looking straight down, y stands in for up.
     const auto side = ts2::render::cross(forward, {0, 0, 1});

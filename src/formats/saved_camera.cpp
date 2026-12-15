@@ -196,6 +196,7 @@ Record withAngles(const Record& record, const camera::Config& rig, const Angles&
     }
     return filled;
 }
+
 std::optional<ViewState> savedView(const Record& record, const camera::Config& rig, std::size_t slot) {
     if (record.kind != kOrbitKind || slot >= kSlots || !record.orbit[slot]) {
         return std::nullopt;
