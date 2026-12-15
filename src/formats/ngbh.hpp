@@ -76,11 +76,17 @@ constexpr std::uint32_t kGameWideGroup = 0xFFFFFFFF;
 constexpr std::uint32_t kGameWideInstance = 1;
 constexpr std::uint32_t kGameWideVersion = 0xD8;
 
-// Empty for another version, an inventory of another version, or bytes cut short or left over.
-// The tokens are as stored, with no properties added.
+// The oldest version readGameWideRecord reads. Seasons ships a record of this version, and every new
+// save folder starts with it. Its layout is that of kGameWideVersion.
+constexpr std::uint32_t kFirstGameWideVersion = 0xCB;
+
+// Reads versions kFirstGameWideVersion to kGameWideVersion. Empty for another version, an inventory
+// of another version, or bytes cut short or left over. The tokens are as stored, with no properties
+// added.
 std::optional<Inventory> readGameWideRecord(std::span<const std::uint8_t> data);
 
-// Writes the record at kGameWideVersion. Throws std::runtime_error for a list too long to write.
+// Writes the record at kGameWideVersion, whatever version it was read at. Throws std::runtime_error
+// for a list too long to write.
 std::vector<std::uint8_t> writeGameWideRecord(const Inventory& inventory);
 
 // A packaged lot's inventory (instance 1): the neighborhood record's version, then the inventory as

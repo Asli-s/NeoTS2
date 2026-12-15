@@ -2268,9 +2268,12 @@ void gameWideInventoryKeepsTheGameTipsFlags() {
     CHECK(saved->singular[0].guid == 0xAEF5633A && (saved->singular[0].properties == std::vector<std::int16_t>{1, 0x81}));
     CHECK((saved->singular[1].properties == std::vector<std::int16_t>{1, -1}));
     CHECK(ts2::ngbh::writeGameWideRecord(*saved) == record);
-    std::vector<std::uint8_t> otherVersion = record;
-    otherVersion[0] = 0xD7;
-    CHECK(!ts2::ngbh::readGameWideRecord(otherVersion) && !ts2::ngbh::readGameWideRecord(std::span(record).first(59)));
+    for (const std::uint8_t version : std::array<std::uint8_t, 2>{0xCA, 0xD9}) {
+        std::vector<std::uint8_t> otherVersion = record;
+        otherVersion[0] = version;
+        CHECK(!ts2::ngbh::readGameWideRecord(otherVersion));
+    }
+    CHECK(!ts2::ngbh::readGameWideRecord(std::span(record).first(59)));
 
     ts2::dbpf::PackageImage image;
     const std::vector<std::uint8_t> other(100, 7);
@@ -2290,6 +2293,63 @@ void gameWideInventoryKeepsTheGameTipsFlags() {
     const ts2::dbpf::PackageImage reread = ts2::dbpf::readImage(written);
     CHECK(reread.resources.size() == 2 && reread.resources[0].key.type == 0x8CC0A14B &&
           ts2::sim::lot_save_detail::bodyOf(reread.resources[0]) == other);
+}
+
+// A new save folder's NeighborhoodManager.package holds the game-wide record at version 0xCB. The
+// store reads its one flag token, leaves the file alone while nothing changes, and writes a change at
+// version 0xD8 with every other byte of the record kept. A broken record leaves the file alone.
+void gameWideStoreReadsANewFoldersRecord() {
+    const std::vector<std::uint8_t> record = {
+        0xCB, 0x00, 0x00, 0x00, 0xBE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x3A, 0x63, 0xF5, 0xAE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+        0x00, 0x00, 0x01, 0x00, 0x81, 0x00};
+    const auto saved = ts2::ngbh::readGameWideRecord(record);
+    CHECK(saved && saved->counted.empty() && saved->singular.size() == 1);
+    CHECK(saved->singular[0].guid == 0xAEF5633A && (saved->singular[0].properties == std::vector<std::int16_t>{1, 0x81}));
+    std::vector<std::uint8_t> newest = record;
+    newest[0] = 0xD8;
+    CHECK(ts2::ngbh::writeGameWideRecord(*saved) == newest);
+
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "ts2_game_wide_store_test";
+    const std::filesystem::path file = folder / "Neighborhoods" / "NeighborhoodManager.package";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(file.parent_path());
+    const auto put = [&](std::span<const std::uint8_t> body) {
+        ts2::dbpf::PackageImage image;
+        image.resources = {ts2::dbpf::storeResource({ts2::ngbh::kGameWideType, 0xFFFFFFFF, 1, 0}, body)};
+        image.dataOrder = {0};
+        const std::vector<std::uint8_t> bytes = ts2::dbpf::writeImage(image);
+        std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return bytes;
+    };
+    const auto onDisk = [&] {
+        std::ifstream in(file, std::ios::binary);
+        return std::vector<std::uint8_t>{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    };
+    const auto flag = [](std::int16_t id) {
+        return std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{0xAEF5633A, 0, 0, 0, 0, {id}});
+    };
+    {
+        const ts2::paths::SaveFolderLock lock(folder);
+        CHECK(lock.held());
+        const std::vector<std::uint8_t> before = put(record);
+        const ts2::sim::GameWideStore store(folder);
+        CHECK(store.inventory()->singular.size() == 1);
+        store.save(&lock);
+        CHECK(onDisk() == before);
+        store.inventory()->singular.push_back(flag(2));
+        store.save(&lock);
+        const ts2::sim::GameWideStore again(folder);
+        CHECK(again.inventory()->singular.size() == 2 && again.inventory()->singular[1]->properties == std::vector<std::int16_t>{2});
+
+        const std::vector<std::uint8_t> broken = put(std::span(record).first(record.size() - 1));
+        const ts2::sim::GameWideStore refused(folder);
+        CHECK(refused.inventory()->singular.empty());
+        refused.inventory()->singular.push_back(flag(2));
+        refused.save(&lock);
+        CHECK(onDisk() == broken);
+    }
+    std::filesystem::remove_all(folder);
 }
 
 // The family living on the lot saves the lot's funds as both its funds and its last saved funds,
@@ -4703,6 +4763,7 @@ std::vector<Test> simulationTests() {
         {"motives are shown as whole numbers", motivesAreShownAsWholeNumbers},
         {"family pictures arrange households as the game", familyPictureArrangesHouseholdsAsTheGame},
         {"game-wide inventory keeps the Game Tips flags", gameWideInventoryKeepsTheGameTipsFlags},
+        {"game-wide store reads a new folder's record", gameWideStoreReadsANewFoldersRecord},
         {"moved lots follow the game's rules", movedLotsFollowTheGameRules},
         {"a renamed lot keeps its other texts", aRenamedLotKeepsItsOtherTexts},
         {"a lot is packed as the game does", aLotIsPackedAsTheGameDoes},

@@ -266,10 +266,11 @@ std::vector<std::uint8_t> writeRecord(const Record& record) {
 std::optional<Inventory> readGameWideRecord(std::span<const std::uint8_t> data) {
     try {
         BinaryReader r(data);
-        if (r.u32() != kGameWideVersion) {
+        const std::uint32_t version = r.u32();
+        if (version < kFirstGameWideVersion || version > kGameWideVersion) {
             return std::nullopt;
         }
-        auto inventory = readStoredInventory(r, kGameWideVersion);
+        auto inventory = readStoredInventory(r, version);
         if (!inventory || r.remaining() != 0) {
             return std::nullopt;
         }
