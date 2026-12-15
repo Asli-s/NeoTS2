@@ -100,13 +100,13 @@ cbuffer Shadows : register(b1, space3) {
 
 // Whether the sea lies over each of the neighborhood's tiles in lot view, 1 or 0 (see
 // scene::PaintedTerrain::seaCover).
-StructuredBuffer<float> seaCover : register(t16, space2);
+ByteAddressBuffer seaCover : register(t16, space2);
 
 // Not in the original game: the light the lot's ground and floors send back up (see scene::LitGround),
 // by level, then y, then x. rgb: the sun's light, a: the floor's height (below -1000 where there is
 // none). Then the same again for the rest of the light (a: the texel's room), their average (see
 // scene::LitGround::average), then the walls (see scene::LitGround::walls).
-StructuredBuffer<float4> litGroundMap : register(t17, space2);
+ByteAddressBuffer litGroundMap : register(t17, space2);
 
 // Whether the sea lies over the ground at `world`. Ground lower than the sea can be dry.
 bool underSea(float3 world) {
@@ -115,7 +115,7 @@ bool underSea(float3 world) {
         return true;
     }
     const int2 at = clamp((int2)floor(world.xy / seaTile.x), int2(0, 0), tiles - 1);
-    return seaCover[at.y * tiles.x + at.x] > 0.5;
+    return asfloat(seaCover.Load(4 * (at.y * tiles.x + at.x))) > 0.5;
 }
 
 // The depth the pool-style sea's haze takes at `world` (x), and the depth it comes in over (y): the
@@ -335,11 +335,11 @@ float3 wallBounce(float3 lot, float3 n, int level, int width, int height, out fl
                     break;
                 }
                 const int i = ((level * perLevel + (onX ? perLevel / 2 : 0)) + y * across + x) * kWallTexels;
-                const float4 wall = litGroundMap[wallsAt + i];
+                const float4 wall = ROW(litGroundMap, wallsAt + i);
                 // Not above its top, so wall tops don't take their own sides' light.
                 if (wall.z > 0.5 && lot.z > wall.x - 0.05 && lot.z < wall.y - 0.05) {
                     // The face looking back toward the point.
-                    sum += litGroundMap[wallsAt + i + (dir > 0 ? 2 : 1)].rgb * toward * (1 - smoothstep(0, kBounceReach, far)) * share;
+                    sum += ROW(litGroundMap, wallsAt + i + (dir > 0 ? 2 : 1)).rgb * toward * (1 - smoothstep(0, kBounceReach, far)) * share;
                     // Only the point's own row of tiles stops the floor's light being read past the wall.
                     if (row == (int)floor(onX ? lot.y : lot.x)) {
                         blocked[d] = far;
@@ -371,7 +371,7 @@ float3 floorAndWallBounce(float3 world, float3 normal, float2 pixel) {
     int level = -1;
     float above = 0;
     for (int l = levels - 1; l >= 0; --l) {
-        const float floorAt = litGroundMap[(l * height + under.y) * width + under.x].w;
+        const float floorAt = ROW(litGroundMap, (l * height + under.y) * width + under.x).w;
         if (floorAt > -1000 && floorAt <= lot.z + 0.05) {
             level = l;
             above = max(lot.z - floorAt, 0);
@@ -403,7 +403,7 @@ float3 floorAndWallBounce(float3 world, float3 normal, float2 pixel) {
     const float2 f = at - corner;
     // The sun's part is taken away where Sims' and objects' shadows lie, tested at four points around
     // the spot so it fades across a shadow's edge.
-    const float floorHeight = litGroundMap[(level * height + under.y) * width + under.x].w;
+    const float floorHeight = ROW(litGroundMap, (level * height + under.y) * width + under.x).w;
     float sunLeft = 0;
     [unroll] for (int s = 0; s < 4; ++s) {
         const float2 p = spot + float2(s == 0 ? -0.35 : s == 1 ? 0.35 : 0, s == 2 ? -0.35 : s == 3 ? 0.35 : 0);
@@ -411,17 +411,17 @@ float3 floorAndWallBounce(float3 world, float3 normal, float2 pixel) {
     }
     // Only the floor of the spot's own room, so floor across a wall plays no part.
     const int2 near = clamp(int2(floor(spot * kLitPerTile)), int2(0, 0), int2(width - 1, height - 1));
-    const float room = litGroundMap[restAt + (level * height + near.y) * width + near.x].a;
+    const float room = ROW(litGroundMap, restAt + (level * height + near.y) * width + near.x).a;
     float3 sum = float3(0, 0, 0);
     float weight = 0;
     [unroll] for (int k = 0; k < 4; ++k) {
         const int2 c = clamp(corner + int2(k & 1, k >> 1), int2(0, 0), int2(width - 1, height - 1));
-        const float4 texel = litGroundMap[(level * height + c.y) * width + c.x];
+        const float4 texel = ROW(litGroundMap, (level * height + c.y) * width + c.x);
         const float share = ((k & 1) ? f.x : 1 - f.x) * ((k >> 1) ? f.y : 1 - f.y);
-        if (texel.w > -1000 && abs(litGroundMap[restAt + (level * height + c.y) * width + c.x].a - room) < 0.5) {
+        if (texel.w > -1000 && abs(ROW(litGroundMap, restAt + (level * height + c.y) * width + c.x).a - room) < 0.5) {
             // In a room, only how much it differs from the floors around it (see scene::LitGround::average).
-            const float4 average = litGroundMap[2 * restAt + (level * height + c.y) * width + c.x];
-            sum += (texel.rgb * sunLeft + litGroundMap[restAt + (level * height + c.y) * width + c.x].rgb * kRestSent - average.rgb * average.a) * share;
+            const float4 average = ROW(litGroundMap, 2 * restAt + (level * height + c.y) * width + c.x);
+            sum += (texel.rgb * sunLeft + ROW(litGroundMap, restAt + (level * height + c.y) * width + c.x).rgb * kRestSent - average.rgb * average.a) * share;
             weight += share;
         }
     }

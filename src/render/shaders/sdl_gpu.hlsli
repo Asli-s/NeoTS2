@@ -14,3 +14,7 @@
 #else
 #define LOCATION(n)
 #endif
+
+// A storage buffer is a ByteAddressBuffer. SDL gives Direct3D 12 raw buffers, and some graphics cards
+// read a StructuredBuffer over one from the wrong place. This reads its four floats at a row.
+#define ROW(buffer, row) asfloat(buffer.Load4(16 * (uint)(row)))

@@ -11,11 +11,11 @@ COMBINED SamplerState depthSampler : register(s0, space2);
 COMBINED Texture2D<float4> normalTexture : register(t1, space2);
 COMBINED SamplerState normalSampler : register(s1, space2);
 // The objects' grid, four of its packed values to each.
-StructuredBuffer<float4> gridMap : register(t2, space2);
+ByteAddressBuffer gridMap : register(t2, space2);
 // The Sims' balls, three rows each (see scene::litground::simBalls).
-StructuredBuffer<float4> simMap : register(t3, space2);
+ByteAddressBuffer simMap : register(t3, space2);
 // The lit ground, as the scene shader reads it: its floors' heights and its walls.
-StructuredBuffer<float4> litGroundMap : register(t4, space2);
+ByteAddressBuffer litGroundMap : register(t4, space2);
 
 cbuffer Bounce : register(b0, space3) {
     row_major float4x4 clipToWorld;
@@ -46,7 +46,7 @@ float4 gridCell(int3 c, int level, float3 dir) {
     float4 sum = float4(0, 0, 0, 0);
     [unroll] for (int a = 0; a < 3; ++a) {
         const int j = i + face[a];
-        const uint packed = asuint(gridMap[j >> 2][j & 3]);
+        const uint packed = gridMap.Load(4 * j);
         sum += float4(float3(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255) * (4.0 / 255) - 2, (packed >> 24) / 255.0) * share[a];
     }
     return sum;
@@ -84,7 +84,7 @@ float floorHeightAt(float2 lot, int level) {
     if (level < 0 || level >= (int)litGround[0].z || any(t < 0) || t.x >= width || t.y >= height) {
         return -1e4;
     }
-    return litGroundMap[(level * height + t.y) * width + t.x].w;
+    return ROW(litGroundMap, (level * height + t.y) * width + t.x).w;
 }
 
 // The storey a point in the lot's frame is on: the highest with floor at or below it, -1 for none.
@@ -133,7 +133,7 @@ bool crossesWallOrFloor(float3 a, float3 b, int level) {
             if (x < 0 || y < 0 || x >= across || y >= along) {
                 continue;
             }
-            const float4 wall = litGroundMap[wallsAt + ((level * perLevel + (axis == 0 ? perLevel / 2 : 0)) + y * across + x) * kWallTexels];
+            const float4 wall = ROW(litGroundMap, wallsAt + ((level * perLevel + (axis == 0 ? perLevel / 2 : 0)) + y * across + x) * kWallTexels);
             if (wall.z > 0.5 && p.z > wall.x - 0.05 && p.z < wall.y) {
                 return true;
             }
@@ -198,7 +198,7 @@ bool wallAt(float3 lot) {
     if (any(c < 0) || any(c >= size)) {
         return false;
     }
-    const uint packed = asuint(gridMap[((c.z * size.y + c.y) * size.x + c.x) * 6 >> 2][(((c.z * size.y + c.y) * size.x + c.x) * 6) & 3]);
+    const uint packed = gridMap.Load(4 * (((c.z * size.y + c.y) * size.x + c.x) * 6));
     return (packed >> 24) > 127 && (packed & 0xFFFFFF) == 0x808080;
 }
 
@@ -210,7 +210,7 @@ float3 simBounce(float3 lot, float3 n) {
     const int count = (int)sims.x;
     float3 sum = float3(0, 0, 0);
     [loop] for (int i = 0; i < count; ++i) {
-        const float4 ball = simMap[i * 3];
+        const float4 ball = ROW(simMap, i * 3);
         const float3 d = ball.xyz - lot;
         const float distance2 = dot(d, d);
         if (distance2 > kSimReach * kSimReach || distance2 <= ball.w * ball.w * 0.25) {
@@ -222,7 +222,7 @@ float3 simBounce(float3 lot, float3 n) {
             continue;
         }
         // Looking along +x shows the side toward -x.
-        const float4 faces0 = simMap[i * 3 + 1], faces1 = simMap[i * 3 + 2];
+        const float4 faces0 = ROW(simMap, i * 3 + 1), faces1 = ROW(simMap, i * 3 + 2);
         const float3 share = dir * dir;
         const float3 light = unpackLight(dir.x > 0 ? faces0.y : faces0.x) * share.x + unpackLight(dir.y > 0 ? faces0.w : faces0.z) * share.y +
                              unpackLight(dir.z > 0 ? faces1.y : faces1.x) * share.z;

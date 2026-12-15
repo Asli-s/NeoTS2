@@ -24,10 +24,10 @@ cbuffer Frame : register(b0, space1) {
     float4 eyes;  // a face's eye direction (x, y) and the left and right eye's stretch
 };
 
-StructuredBuffer<float4> joints : register(t0, space0);
+ByteAddressBuffer joints : register(t0, space0);
 // Per morphing vertex, eight rows: each stream's position delta and morph (w), then each stream's
 // normal delta.
-StructuredBuffer<float4> morphs : register(t1, space0);
+ByteAddressBuffer morphs : register(t1, space0);
 
 #include "object_light.hlsli"
 #include "sdl_gpu.hlsli"
@@ -57,7 +57,7 @@ float2 eyeShift(float2 eyeUv) {
 
 float3x4 jointMatrix(uint j) {
     const uint row = (jointBase + j) * 3;
-    return float3x4(joints[row], joints[row + 1], joints[row + 2]);
+    return float3x4(ROW(joints, row), ROW(joints, row + 1), ROW(joints, row + 2));
 }
 
 Output main(Input input) {
@@ -65,11 +65,11 @@ Output main(Input input) {
         // Eight streams (scene::Primitive::kMorphStreams), their position deltas, then their normal deltas.
         const uint row = input.morphVertex * 16;
         [unroll] for (int s = 0; s < 8; ++s) {
-            const float4 move = morphs[row + s];
+            const float4 move = ROW(morphs, row + s);
             const uint morph = (uint)move.w;
-            const float weight = joints[morphBase + morph / 4][morph % 4];
+            const float weight = asfloat(joints.Load(16 * morphBase + 4 * morph));
             input.position += weight * move.xyz;
-            input.normal += weight * morphs[row + 8 + s].xyz;
+            input.normal += weight * ROW(morphs, row + 8 + s).xyz;
         }
     }
     float3 position = 0, normal = 0, tangent = 0;
