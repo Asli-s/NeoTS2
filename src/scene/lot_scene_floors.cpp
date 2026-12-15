@@ -582,11 +582,12 @@ void LotSceneBuilder::drawFloors() {
     }
     stats_.floorPatterns = patterns.size();
 
-    // The slab under each floored quarter tile above the ground: a ceiling under it and a band down each
-    // edge where the floor stops (see visibleInstances), shown even under a wall with none under it, as
-    // over a porch. Bands use the game's FloorThickness material (floor-edge at diffuse 0.5), the texture
-    // once across each tile edge or half diagonal, left to right from outside. Ceilings take the White
-    // Top Ceiling pattern lit by the storey below's light map (where the game finds it is not known yet).
+    // The slab under each floored quarter tile of the storeys above the ground storey, which has none
+    // itself, not even over a pool: a ceiling under it and a band down each edge where the floor stops
+    // (see visibleInstances), shown even under a wall with none under it, as over a porch. Bands use
+    // the game's FloorThickness material (floor-edge at diffuse 0.5), the texture once across each tile
+    // edge or half diagonal, left to right from outside. Ceilings take the White Top Ceiling pattern lit
+    // by the storey below's light map (where the game finds it is not known yet).
     const int ceiling = b_.material(assets_.patternMaterial("ceilingfuzzywhite", false));
     std::array<float, 2> ceilingSpan{1, 1};
     if (ceiling >= 0) {
@@ -608,7 +609,7 @@ void LotSceneBuilder::drawFloors() {
     };
     const std::array<std::array<float, 2>, 4> bandUv{{{0, 1}, {1, 1}, {1, 0}, {0, 0}}};
     constexpr float kHalf = 0.70710678f;  // a diagonal band's normal (1 / sqrt 2 each way)
-    for (std::int32_t level = 1; level < static_cast<std::int32_t>(g.levels); ++level) {
+    for (std::int32_t level = ground + 1; level < static_cast<std::int32_t>(g.levels); ++level) {
         if (!drawsLevel(level)) {
             continue;
         }

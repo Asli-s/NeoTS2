@@ -1269,6 +1269,20 @@ void lotLightingIsWorkedOutAsTheGame() {
         const auto unlitMap = lightmaptexels::floorTexels(lit.aroundUnlit, {0, 0, 0, 255});
         const int edgeShare = lotMap.at(15, 4)->r - unlitMap.at(128 + 15, 132)->r;
         CHECK(edgeShare > 0 && red(143, 132) == edgeShare && std::abs(red(144, 132) - edgeShare) <= edgeShare / 4);
+        // A shadow reaching the image's edge stops a texel short of it.
+        lotshadow::Grid shaded;
+        shaded.width = 272;
+        shaded.height = 264;
+        shaded.ground.assign(std::size_t{272} * 264, 0.0f);
+        shaded.shadow.assign(std::size_t{272} * 264, 10.0f);
+        lotlightmaps::Sunlight sunlight;
+        sunlight.around = &shaded;
+        sunlight.zone = 1;
+        const Image& picture = around.images[1];
+        lotlightmaps::fill(around, lit, *s, &sunlight);
+        const auto sun = [&](std::size_t x, std::size_t y) { return picture.rgba[(y * picture.width + x) * 4 + 3]; };
+        CHECK(sun(1, 1) == 0 && sun(270, 262) == 0);
+        CHECK(sun(0, 132) == 255 && sun(271, 132) == 255 && sun(136, 0) == 255 && sun(136, 263) == 255);
         Instance skirt;
         skirt.part = Part::Skirt;
         around.instances.push_back(skirt);

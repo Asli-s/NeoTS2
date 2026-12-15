@@ -12,7 +12,6 @@
 #include "scene/neighborhood_scene.hpp"
 #include "scene/object_lights.hpp"
 #include "scene/object_shadow_picture.hpp"
-#include "scene/pool_water.hpp"
 #include "scene/rig.hpp"
 #include "scene/scene.hpp"
 #include "scene/view.hpp"
@@ -398,9 +397,6 @@ inline ts2::scene::Scene lotInNeighborhood(const ts2::scene::Scene& hood, ts2::s
     }
     appendScene(out, std::move(lot), where.place);
     ts2::scene::lotlightmaps::linkSkirtLamps(out, where.place);
-    if (poolStyleSea) {
-        ts2::scene::poolwater::sharePoolBoxes(out);
-    }
     if (out.terrain) {
         auto& t = *out.terrain;
         // The neighborhood view's pool-style sea isn't drawn in lot view, where the skirt brings its own.

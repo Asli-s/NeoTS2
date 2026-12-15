@@ -10,6 +10,9 @@
 
 #include "sdl_gpu.hlsli"
 #include "pool_sea.hlsli"
+#ifndef GL2
+#include "ground_tiling.hlsli"
+#endif
 
 #ifdef GL2
 // OpenGL 2 has no texture arrays, so the terrain is drawn in one pass per paint texture, added
@@ -64,7 +67,7 @@ cbuffer Terrain : register(b0, space3) {
     float seaHaze;       // 1 under the neighborhood view's pool-style sea, 2 around the lot in lot view's
     float seaLevel;      // its surface, which its haze is deepened from
     float seaLight;      // how bright its haze is now: 1 by day, less at night
-    float unused;
+    float breakTiling;   // 1 to hide how the paints repeat (OpenGL 2 leaves them repeating)
 };
 
 // The pool-style sea's haze at `depth` under it (see pool_sea.hlsli): coming in over its first unit
@@ -118,10 +121,18 @@ float4 main(Input input) : SV_Target {
     }
     float3 color = float3(0, 0, 0);
     const int2 cell = clamp(int2(floor(input.grid / cellTiles)), int2(0, 0), int2(int(cellsX) - 1, int(cellsY) - 1));
+    const float2 paintAt = input.grid / textureRepeat;
+    const GroundTiling tiling = groundTilingAt(paintAt);
     for (int i = 0; i < int(layers); ++i) {
         const float a = alphas.Sample(alphaSampler, float3(input.grid / alphaSize, i)).r;
         const float slice = round(cells.Load(int4(cell, i, 0)).r * 255);
-        color += paints.Sample(paintSampler, float3(input.grid / textureRepeat, slice)).rgb * a;
+        if (breakTiling < 0.5) {
+            color += paints.Sample(paintSampler, float3(paintAt, slice)).rgb * a;
+        } else if (a > 0) {
+            const float4 first = paints.SampleGrad(paintSampler, float3(tiling.first, slice), tiling.dx, tiling.dy);
+            const float4 second = paints.SampleGrad(paintSampler, float3(tiling.second, slice), tiling.dx, tiling.dy);
+            color += mixGroundTiling(first, second, tiling.blend).rgb * a;
+        }
     }
     if (reflected < 0.5) {
         color *= gradient.Sample(gradientSampler, float2(0.5, (litFrom - input.height) / gradientDepth)).rgb;

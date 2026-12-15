@@ -18,6 +18,7 @@
 #include "scene/game_sort.hpp"
 #include "scene/imposters.hpp"
 #include "scene/beach_sea_bed.hpp"
+#include "scene/lot_scene.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/edited_sim.hpp"
 #include "scene/outfit_catalog.hpp"
@@ -2120,6 +2121,42 @@ void lotSkirtMeetsTheLotsEdges() {
     std::filesystem::remove_all(root);
 }
 
+// On a lot with a level under the ground, as a pool brings, only the storey above the ground storey
+// has floor sides and ceilings.
+void theGroundStoreyHasNoFloorSides() {
+    using namespace ts2;
+    using namespace ts2::scene;
+    content::Lot lot;
+    array3d::Array3D floors;
+    floors.width = floors.height = 2;
+    floors.levels = 3;
+    floors.elementSize = 8;
+    floors.elements.assign(std::size_t{2} * 2 * 3 * 8, 0);
+    for (const std::size_t level : {1, 2}) {
+        for (std::size_t q = 0; q < 4; ++q) floors.elements[level * 4 * 8 + q * 2] = 1;  // tile (0, 0)
+    }
+    lot.grids[content::kFloorGridInstance] = floors;
+    lot.floorPatterns[1] = {"abc", 1};
+    lot.roomGraph.emplace();
+    lot.roomGraph->firstLevel = -1;
+    CHECK(content::groundGridLevel(lot) == 1);
+    const auto root = testres::gameFolder("neots2-floor-sides-test", {});
+    {
+        Assets assets(root);
+        SceneBuilder builder(assets);
+        rebuildLotFloors(builder, lot, LightMaps{});
+        int sides = 0, ceilings = 0;
+        for (const auto& instance : builder.scene().instances) {
+            if (instance.name == "floor edges" || instance.name == "ceilings") {
+                ++(instance.name == "ceilings" ? ceilings : sides);
+                CHECK(instance.level == 2);
+            }
+        }
+        CHECK(sides == 1 && ceilings == 1);
+    }
+    std::filesystem::remove_all(root);
+}
+
 // The sea bed goes on around a beach lot's sea end and eases out beside it. Nothing is raised.
 void theSeaBedGoesOnAroundABeachLot() {
     using namespace ts2::scene;
@@ -2343,5 +2380,6 @@ std::vector<Test> assetTests() {
         {"only the sea bed is rounded", onlyTheSeaBedIsRounded},
         {"a beach lot's bed meets its edges", aBeachLotsBedMeetsItsEdges},
         {"every container slot is kept", everyContainerSlotIsKept},
+        {"the ground storey has no floor sides", theGroundStoreyHasNoFloorSides},
     };
 }

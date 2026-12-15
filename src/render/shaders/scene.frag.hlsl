@@ -4,6 +4,9 @@
 
 #include "sdl_gpu.hlsli"
 #include "pool_sea.hlsli"
+#ifndef GL2
+#include "ground_tiling.hlsli"
+#endif
 
 COMBINED Texture2D<float4> baseTexture : register(t0, space2);
 COMBINED SamplerState baseSampler : register(s0, space2);
@@ -65,7 +68,7 @@ cbuffer Material : register(b0, space3) {
     float4 caustics;        // x: 1 for a pool floor, 2 for a pool wall, 3 for the caustics alone over a pond's ground, 4 the same over a beach sea's, 0 for none, yzw: the texture light
     float4 neighborLight;   // w: 2 for the ground around the lot, which leaves out the neighbors' real houses' lots
     float4 wallMask;        // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u
-    float4 terrainTexture;  // x: 1 for terrain (the texture's alpha plays no part), y: 1 with a detail texture, z: how many times it repeats over the texture
+    float4 terrainTexture;  // x: 1 for terrain (the texture's alpha plays no part), y: 1 with a detail texture, z: how many times it repeats over the texture, w: 1 to hide how the texture itself repeats (not under OpenGL 2)
     float4 underwaterShade; // x: 1 when darkened below the water by the underwater gradient, y: 1 when hazed under a pool-style sea, z: 1 for the ground lot view hazes
     float4 skirtLamps[3];   // a lot skirt's lamp light from the light map: the rows giving its coordinates, then x the gain (0: none)
     float4 skinLight;       // x: 1 to light it as skin lit softly, y: 1 when the texture's alpha is how much of it is skin, z: 1 for an alien's
@@ -516,9 +519,12 @@ float3 skinWrapPixelLight(Input input) {
 
 // How much of the sun reaches a point of a pool's floor or wall past what the pool shadow map holds,
 // 0 to 1: sixteen texels around it, each counted with the game's weight when its depth lies beyond
-// the point's (less `bias`).
+// the point's (less `bias`). The map covers only the lot's pools, so a point outside it is in the sun.
 float poolSunAt(float3 world, float bias) {
     const float3 at = mul(poolShadow, float4(world, 1)).xyz;
+    if (any(at.xy < 0) || any(at.xy > 1)) {
+        return 1;
+    }
     const float depth = at.z - bias;
     static const float kNear = 0.000244141, kFar = 0.000732422;
     static const float4 kWeights[4] = {float4(0.0479224, 0.0615335, 0.0615335, 0.0479224), float4(0.0615335, 0.0790106, 0.0790106, 0.0615335),
@@ -589,7 +595,8 @@ float4 poolCaustics(Input input, float4 texel, float3 map) {
         const float turned = caustics.x > 3.5 ? 1 : lerp(0.35, 1, sqrt(facing));
         // The sea's come in slowly from the waterline, where its water is still too clear to see.
         const float shore = caustics.x > 3.5 ? smoothstep(0.05, 1, input.alpha) : saturate(input.alpha);
-        const float sun = poolSunAt(input.world, 0.003) * turned * shore * murk;
+        // The sea is too wide for the shadow map to show a shadow's shape.
+        const float sun = (caustics.x > 3.5 ? 1 : poolSunAt(input.world, 0.003)) * turned * shore * murk;
         return float4(caustic * sun * textureLight, 1);
     }
     if (caustics.x < 1.5) {
@@ -603,6 +610,23 @@ float4 poolCaustics(Input input, float4 texel, float3 map) {
     const float sun = poolSunAt(input.world, 0.011) * facing;
     const float3 caustic = causticsTexture.Sample(causticsSampler, uv).rgb;
     return float4(result * 0.8 + caustic * textureLight * sun * input.uv.y + 0.2 * result * sun, texel.a);
+}
+#endif
+
+#ifndef GL2
+// A ground picture and its detail texture without their repeats. The detail repeats many times over
+// the picture, so it is slid on its own.
+float3 groundWithoutRepeats(float2 uv) {
+    const GroundTiling at = groundTilingAt(uv);
+    const float3 ground = mixGroundTiling(baseTexture.SampleGrad(baseSampler, at.first, at.dx, at.dy),
+                                          baseTexture.SampleGrad(baseSampler, at.second, at.dx, at.dy), at.blend).rgb;
+    if (terrainTexture.y < 0.5) {
+        return ground;
+    }
+    const GroundTiling near = groundTilingAt(uv * terrainTexture.z);
+    const float4 detail = mixGroundTiling(detailTexture.SampleGrad(detailSampler, near.first, near.dx, near.dy),
+                                          detailTexture.SampleGrad(detailSampler, near.second, near.dx, near.dy), near.blend);
+    return lerp(ground, detail.rgb, detail.a);
 }
 #endif
 
@@ -620,6 +644,14 @@ float4 shade(Input input) {
     if (skinLight.y > 0.5) {
         texel.a = 1;
     }
+#ifndef GL2
+    if (terrainTexture.w > 0.5 && hasTexture > 0.5) {
+        texel.rgb = groundWithoutRepeats(input.uv);
+        if (terrainTexture.x > 0.5) {
+            texel.a = 1;
+        }
+    } else
+#endif
     // As the game's lot terrain: the detail over the texture by the detail's alpha.
     if (terrainTexture.x > 0.5) {
         if (terrainTexture.y > 0.5) {

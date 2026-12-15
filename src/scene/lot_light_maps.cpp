@@ -231,6 +231,12 @@ void fillSkirtLamps(Image& target, const lotlighting::Result& light, const Sunli
                                         : nullptr;
     for (int y = 0; y < lit.height; ++y) {
         for (int x = 0; x < lit.width; ++x) {
+            // The ground beyond the image reads its outermost texels, so light or shadow there would
+            // run on across the whole neighborhood.
+            if (x == 0 || y == 0 || x == lit.width - 1 || y == lit.height - 1) {
+                put(target, static_cast<std::size_t>(x), static_cast<std::size_t>(y), {0, 0, 0, 255});
+                continue;
+            }
             const int lx = std::clamp(x - x0, 0, lot.width - 1), ly = std::clamp(y - y0, 0, lot.height - 1);
             const bool inside = lx == x - x0 && ly == y - y0;
             const auto* at = lit.at(x, y);

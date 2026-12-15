@@ -928,6 +928,14 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
         fu.uvTile[0] = 1.0f / static_cast<float>(m->tiles);
         fu.uvTile[2] = static_cast<float>(frame) * fu.uvTile[0];
     }
+    // The ground on and around a lot changes with the neighborhood's (see setTerrainTiles), all of it
+    // alike, so the lot meets the ground around it without a line.
+    if (s.terrainTiles_ > 0 && d.instance &&
+        (d.instance->skirtSand != 0 || (m && m->terrain) ||
+         (d.instance->part == scene::Part::Skirt && !d.instance->skirtRoad && !(m && m->skirtSea)))) {
+        fu.uvTile[0] = fu.uvTile[1] = scene::PaintedTerrain::kTextureRepeat / s.terrainTiles_;
+        fu.terrainTexture[3] = 1;
+    }
     // The environment cube, black for materials without one so the binding rarely changes. A shape
     // colour turns reflections off, as the game's material scripts do.
     TextureRef cube{TextureRef::Kind::BlackCube, 0};

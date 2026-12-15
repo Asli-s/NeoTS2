@@ -1228,6 +1228,7 @@ void SdlGpuRenderer::drawTerrain(const Frame& f, SDL_GPURenderPass* on, const Ma
     TerrainUniforms u = gpu_->terrainUniforms;
     if (terrainTiles_ > 0) {
         u.textureRepeat = terrainTiles_;
+        u.breakTiling = 1;
     }
     u.reflected = reflected ? 1.0f : 0.0f;
     SDL_PushGPUFragmentUniformData(f.cmd, 0, &u, sizeof(u));

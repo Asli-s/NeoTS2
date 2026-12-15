@@ -59,7 +59,7 @@ constexpr std::uint32_t kOcclusionSizeGroup = 0xD2, kOcclusionFullSize = 0xD0, k
 // Water and Sky, not in the original game: Classic as the game draws it, or Realistic.
 constexpr std::uint32_t kWaterGroup = 0xE0, kSkyGroup = 0xE8, kClassicRow = 0xE1, kRealisticRow = 0xE2;
 // Terrain Detail, not in the original game: the tiles one picture of the neighborhood ground's paints
-// covers, the game's own 13 first. Fewer show more of each picture's detail, and repeat it more often.
+// covers, the game's own 13 first. Fewer show more of each picture's detail.
 constexpr std::uint32_t kTerrainGroup = 0xEC, kFirstTerrainRow = 0xF0;
 constexpr float kTerrainTiles[] = {0, 9, 6.5f};
 // In Background, not in the original game, under UI Size.
@@ -379,8 +379,8 @@ int GraphicsOptionsPanel::addOwnGroups() {
     const int terrain = under(water, kTerrainGroup, "Terrain Detail", steps);
     for (std::size_t i = 1; i < std::size(kTerrainTiles); ++i) {
         screen_.setTip(screen_.find(terrain, kFirstTerrainRow + static_cast<std::uint32_t>(i)),
-                       "Not in the original game: the neighborhood's ground pictures are drawn smaller, so more of their detail shows, "
-                       "and they repeat more often.");
+                       "Not in the original game: the ground pictures of neighborhoods and lots are drawn smaller, so more of their "
+                       "detail shows, and they no longer show a repeating pattern.");
     }
     Rows rates;
     for (std::size_t i = 0; i < std::size(kBackgroundRates); ++i) {

@@ -70,7 +70,7 @@ struct FragmentUniforms {
     float caustics[4];        // x: 1 for a pool floor, 2 for a pool wall, 3 for the caustics alone over a pond's ground, 0 for none (see scene::Material), yzw: the texture light
     float neighborLight[4];   // w: 2 for the ground around the lot, which leaves out the neighbors' real houses' lots
     float wallMask[4];        // x: 1 when a wall mask cuts it, y: 1 when the mask runs the other way along u (see scene::Material::mask)
-    float terrainTexture[4];  // x: 1 for terrain, y: 1 with a detail texture, z: its repeats (see scene::Material::terrain)
+    float terrainTexture[4];  // x: 1 for terrain, y: 1 with a detail texture, z: its repeats (see scene::Material::terrain), w: 1 to hide how the texture itself repeats
     float underwaterShade[4];  // x: 1 when darkened below the water (see scene::Material::partlyUnderwater), y: 1 when hazed under a pool-style sea, z: 1 for the ground lot view hazes
     float skirtLamps[3][4];    // a lot skirt's lamp light from the light map: its coordinates' rows, then x the gain (see scene::Instance::skirtLampMap)
     float skinLight[4];        // x: 1 to light it as skin (see IRenderer::setSoftSkinLight), y: 1 when its texture's alpha is how much is skin, z: 1 for an alien's
@@ -183,7 +183,7 @@ struct TerrainUniforms {
     float seaHaze;           // 1 under the neighborhood view's pool-style sea, 2 around the lot in lot view's
     float seaLevel;          // its surface, which its haze is deepened from
     float seaLight;          // how bright its haze is now (see scene::PaintedTerrain::seaLight)
-    float unused;
+    float breakTiling;       // 1 to hide how the paints repeat (OpenGL 2 leaves them repeating)
 };
 
 struct WaterUniforms {

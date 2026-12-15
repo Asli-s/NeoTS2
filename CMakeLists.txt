@@ -879,6 +879,7 @@ else()
                     DEPENDS ${source} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/sdl_gpu.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/pool_sea.hlsli
+                            ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/ground_tiling.hlsli
                     COMMENT "Compiling ${shader}.hlsl")
             else()
                 add_custom_command(OUTPUT ${output}
@@ -887,6 +888,7 @@ else()
                     DEPENDS ${source} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/sdl_gpu.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/pool_sea.hlsli
+                            ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/ground_tiling.hlsli
                     COMMENT "Compiling ${shader}.hlsl")
             endif()
             list(APPEND shader_outputs ${output})
@@ -939,6 +941,7 @@ else()
                     DEPENDS ${source} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/sdl_gpu.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/pool_sea.hlsli
+                            ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/ground_tiling.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/cmake/glsl_shader.cmake
                     COMMENT "Making GLSL for ${shader}.hlsl")
                 list(APPEND gl_shader_outputs ${output})

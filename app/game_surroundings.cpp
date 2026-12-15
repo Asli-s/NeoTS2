@@ -9,6 +9,7 @@
 #include "scene/lot_light_maps.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/object_lights.hpp"
+#include "scene/pool_water.hpp"
 
 #include <algorithm>
 #include <array>

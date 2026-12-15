@@ -524,7 +524,8 @@ struct PaintedTerrain {
     std::vector<std::uint8_t> alphas;    // one map per paint, in paint order
     std::vector<std::uint8_t> paintIds;  // the paint each alpha map is for (NeighborhoodTerrain.ini's id)
     SharedImages textures;               // every paint's every variant, all the same size
-    float textureRepeat = 13;            // tiles a paint texture covers
+    static constexpr float kTextureRepeat = 13;
+    float textureRepeat = kTextureRepeat;  // tiles a paint texture covers
     std::uint32_t cellTiles = 13, cellsX = 0, cellsY = 0;  // the variant grid
     std::vector<std::uint8_t> cellTextures;  // per paint, per cell (row by row): index into textures
     // The light map the painted terrain is multiplied by (a texel per tile), where the terrain is at

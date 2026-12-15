@@ -387,7 +387,8 @@ public:
     // The filming cheats' effects on the view, none by default. The UI is drawn over them.
     virtual void setFilmEffects(const std::optional<FilmEffects>& effects) { (void)effects; }
     // Not in the original game: how many tiles one picture of the neighborhood ground's paints covers,
-    // fewer for sharper ground, or 0 for the ground's own (13). The next frame draws with it.
+    // fewer for sharper ground, or 0 for the ground's own (13). The ground on and around a lot gets
+    // finer by as much, and all of it hides how its pictures repeat. The next frame draws with it.
     virtual void setTerrainTiles(float tiles) { (void)tiles; }
     // Whether a lot's sea shows them too (enableOceanReflection in Graphics Rules).
     virtual void setSeaReflections(bool on) = 0;

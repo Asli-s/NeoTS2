@@ -544,6 +544,39 @@ void tiledTexturesStepThroughTheirFrames() {
     CHECK(FramePlan::uniformsFor(r, r, f, blended[0], 1).fragment.uvTile[2] == 0);
 }
 
+// With Terrain Detail on, the ground of a lot, the ground around it and the sand over that get finer
+// together and hide their repeats. Roads and everything else stay as they are.
+void terrainDetailChangesOnlyTheGround() {
+    scene::Scene s;
+    scene::Material ground, plain;
+    ground.terrain = true;
+    s.materials = {ground, plain};
+    s.meshes = {quad(0), quad(1)};
+    // Told apart by where they stand.
+    s.instances = {at(0, 0, 0, 0), at(1, 1, 0, 0), at(1, 2, 0, 0), at(1, 3, 0, 0), at(1, 4, 0, 0)};
+    s.instances[1].part = scene::Part::Skirt;
+    s.instances[2].skirtSand = 1;
+    s.instances[3].part = scene::Part::Skirt;
+    s.instances[3].skirtRoad = true;
+    StateOnly r;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 5);
+    const auto finer = [&](int x) {
+        const auto d = std::find_if(draws.begin(), draws.end(), [&](const Draw& draw) { return draw.instance->transform.m[3] == static_cast<float>(x); });
+        if (d == draws.end()) return false;
+        const FragmentUniforms u = FramePlan::uniformsFor(r, r, f, *d, 0).fragment;
+        CHECK((u.uvTile[0] == 2 && u.uvTile[1] == 2) == (u.terrainTexture[3] == 1));
+        return u.uvTile[0] == 2;
+    };
+    for (int x = 0; x < 5; ++x) CHECK(!finer(x));
+    r.setTerrainTiles(6.5f);
+    CHECK(finer(0) && finer(1) && finer(2) && !finer(3) && !finer(4));
+}
+
 // The game's hair state keeps only alpha above 60 out of 255, where other blended surfaces keep
 // nearly everything.
 void blendedHairDropsLowAlpha() {
@@ -801,6 +834,7 @@ std::vector<Test> renderPlanTests() {
         {"A shape colour only changes the materials that take it", shapeColourOnlyChangesTheMaterialsThatTakeIt},
         {"A fading object sorts and writes depth as the game's", aFadingObjectSortsAndWritesDepthAsTheGames},
         {"Tiled textures step through their frames", tiledTexturesStepThroughTheirFrames},
+        {"Terrain Detail changes only the ground", terrainDetailChangesOnlyTheGround},
         {"Blended hair drops low alpha", blendedHairDropsLowAlpha},
         {"Opaque draws group by material", opaqueDrawsGroupByMaterial},
         {"Blended groups draw by their sort numbers", blendedGroupsDrawByTheirSortNumbers},
