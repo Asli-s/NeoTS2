@@ -116,6 +116,8 @@ public:
     // The selected Sim's object id (0: none), and picking another Sim.
     std::int16_t selected();
     void select(std::int16_t sim);
+    // Passes control to the next Sim in the game's order (see sim::nextSelected).
+    void selectNext();
     // The household's Sims (object ids, in family order), and a Sim's portrait for its life stage
     // from its character file.
     const std::vector<std::int16_t>& household() const { return sim_->household(); }

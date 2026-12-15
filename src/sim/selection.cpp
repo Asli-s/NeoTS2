@@ -76,6 +76,22 @@ std::vector<std::int16_t> selectionOrder(World& world, CodeSource& code) {
     return order;
 }
 
+std::int16_t nextSelected(World& world, CodeSource& code, std::span<const std::int16_t> globals) {
+    if (globals.size() <= global::kSelectedPerson) {
+        return 0;
+    }
+    const std::vector<std::int16_t> order = selectionOrder(world, code);
+    const auto at = std::find(order.begin(), order.end(), globals[global::kSelectedPerson]);
+    const std::size_t start = at != order.end() ? static_cast<std::size_t>(at - order.begin()) + 1 : 0;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const std::int16_t id = order[(start + i) % order.size()];
+        if (!passedOver(*world.find(id))) {
+            return id;
+        }
+    }
+    return 0;
+}
+
 void keepSelection(World& world, CodeSource& code, std::span<std::int16_t> globals) {
     if (globals.size() <= global::kSelectedPerson) {
         return;
@@ -85,18 +101,7 @@ void keepSelection(World& world, CodeSource& code, std::span<std::int16_t> globa
     if (current != nullptr && current->isPerson() && isSelectable(*current) && !passedOver(*current)) {
         return;
     }
-    const std::vector<std::int16_t> order = selectionOrder(world, code);
-    const auto at = std::find(order.begin(), order.end(), selected);
-    const std::size_t start = at != order.end() ? static_cast<std::size_t>(at - order.begin()) + 1 : 0;
-    std::int16_t next = 0;
-    for (std::size_t i = 0; i < order.size(); ++i) {
-        const std::int16_t id = order[(start + i) % order.size()];
-        if (!passedOver(*world.find(id))) {
-            next = id;
-            break;
-        }
-    }
-    selected = next;
+    selected = nextSelected(world, code, globals);
 }
 
 bool queueShows(const World& world, std::int16_t object, std::uint32_t guid) {

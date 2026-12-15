@@ -6,6 +6,7 @@
 #include "scene/pool_water.hpp"
 #include "sim/object_model.hpp"
 #include "sim/route_goals.hpp"
+#include "sim/selection.hpp"
 #include "sim/snap.hpp"
 #include "sim/turn.hpp"
 
@@ -473,6 +474,10 @@ void LotLife::select(std::int16_t sim) {
         ts2::diag::step(std::format("selected Sim {}", sim));
     }
     sim_->globals()[ts2::sim::global::kSelectedPerson] = sim;
+}
+
+void LotLife::selectNext() {
+    select(ts2::sim::nextSelected(sim_->world(), sim_->code(), sim_->globals()));
 }
 
 bool LotLife::paused() { return sim_->globals()[ts2::sim::global::kPaused] != 0; }

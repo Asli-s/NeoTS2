@@ -285,6 +285,12 @@ void launcherSettingsRoundTrip() {
     noTips.noGameTips = true;
     const auto keptTips = parseLauncherSettings(formatLauncherSettings(noTips));
     CHECK(keptTips && keptTips->noGameTips);
+    // So is controller support.
+    CHECK(drawn && !drawn->gamepad);
+    LauncherSettings controller;
+    controller.gamepad = true;
+    const auto keptController = parseLauncherSettings(formatLauncherSettings(controller));
+    CHECK(keptController && keptController->gamepad && !keptController->noGameTips);
     // Soft skin light is off unless the file turns it on, and is kept when saved.
     CHECK(drawn && !drawn->softSkinLight);
     LauncherSettings softSkin;

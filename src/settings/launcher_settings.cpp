@@ -111,6 +111,10 @@ std::optional<LauncherSettings> parseLauncherSettings(std::string_view text) {
             settings.neighborhoodSun = line.substr(equals + 1) == "on";
             continue;
         }
+        if (key == "controller") {
+            settings.gamepad = line.substr(equals + 1) == "on";
+            continue;
+        }
         if (key == "no-game-tips") {
             settings.noGameTips = line.substr(equals + 1) == "on";
             continue;
@@ -185,6 +189,9 @@ std::string formatLauncherSettings(const LauncherSettings& settings) {
     }
     if (settings.lightingImprovements) {
         out += "lighting-improvements=on\n";
+    }
+    if (settings.gamepad) {
+        out += "controller=on\n";
     }
     if (settings.noGameTips) {
         out += "no-game-tips=on\n";

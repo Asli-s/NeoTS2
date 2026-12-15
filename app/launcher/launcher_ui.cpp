@@ -148,6 +148,7 @@ settings::LauncherSettings chosenSettings(const LauncherState& state) {
     out.neighborhoodSun = state.neighborhoodSun;
     out.lightingImprovements = state.lightingImprovements;
     out.noGameTips = state.noGameTips;
+    out.gamepad = state.gamepad;
     out.language = state.language;
     return out;
 }
@@ -552,7 +553,7 @@ void startPlaying(LauncherState& state, bool addNeighborhoods) {
         return;
     }
     state.game = startGame(install.root, folder, addNeighborhoods, builtRenderer(state.renderer), state.smoothFollow, state.smoothLotSkirts,
-                           state.softSkinLight, state.smoothSims, state.neighborhoodSun, state.lightingImprovements, state.noGameTips, chosenLanguage(state), state.message);
+                           state.softSkinLight, state.smoothSims, state.neighborhoodSun, state.lightingImprovements, state.noGameTips, state.gamepad, chosenLanguage(state), state.message);
     state.folderNotes.clear();
 }
 
@@ -728,6 +729,7 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     state.neighborhoodSun = remembered.neighborhoodSun;
     state.lightingImprovements = remembered.lightingImprovements;
     state.noGameTips = remembered.noGameTips;
+    state.gamepad = remembered.gamepad;
     state.language = remembered.language;
     if (const auto recorded = paths::recordedLanguage()) {
         state.gameLanguage = std::max<std::uint8_t>(paths::languageFromRecord(*recorded), 1);
@@ -851,6 +853,11 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
     ImGui::Checkbox("Lighting improvements (experimental)", &state.lightingImprovements);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Lights only light where their beam falls. Nights and unlit rooms are darker. Moonlight is less blue.");
+    }
+    ImGui::Checkbox("Controller support", &state.gamepad);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Play with a game controller. The left stick moves the pointer and A clicks, the right stick moves "
+                          "the camera, the shoulder buttons turn it and the triggers zoom. The mouse and keyboard still work.");
     }
     ImGui::Checkbox("No Game Tips", &state.noGameTips);
     if (ImGui::IsItemHovered()) {

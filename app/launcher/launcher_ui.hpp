@@ -45,6 +45,7 @@ struct LauncherState {
     bool neighborhoodSun = false;     // see LauncherSettings::neighborhoodSun
     bool lightingImprovements = false; // see LauncherSettings::lightingImprovements
     bool noGameTips = false;          // see LauncherSettings::noGameTips
+    bool gamepad = false;             // see LauncherSettings::gamepad
     std::string language;             // see LauncherSettings::language
     std::uint8_t gameLanguage = 1;    // the language the game itself would use, found once at start
     // The languages the chosen install is translated into and those the chosen save folder has fan

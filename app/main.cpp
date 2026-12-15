@@ -6,6 +6,7 @@
 //          [--shot <out.png>] [--seed n (the neighborhood ground's variants, so pictures repeat)]
 //          [--renderer sdlgpu|gl2 (what draws: SDL's GPU API, or OpenGL 2.1)]
 //          [--smooth-follow (the camera glides after a followed Sim, not in the original game)]
+//          [--gamepad (game controllers work, not in the original game)]
 //          [--pool-style-ponds (lots' ponds drawn like pools, not in the original game)]
 //          [--pool-style-sea (the sea with a depth colour and caustics, not in the original game)]
 //          [--smooth-lot-skirts (lots joined to the ground around them without seams, not in the original game)]
@@ -469,6 +470,8 @@ int main(int argc, char** argv) {
                 menu.speed = speed == "ultra" ? ts2::sim::Speed::Ultra : speed == "high" ? ts2::sim::Speed::High : ts2::sim::Speed::Normal;
             } else if (arg == "--no-game-tips") {
                 menu.noGameTips = true;
+            } else if (arg == "--gamepad") {
+                menu.gamepad = true;
             } else if (arg == "--smooth-follow") {
                 menu.smoothFollow = true;
             } else if (arg == "--pool-style-ponds") {

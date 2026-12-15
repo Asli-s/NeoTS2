@@ -46,6 +46,7 @@ struct MenuOptions {
     bool unpaused = false;       // the lot starts with time running (the game opens lots paused)
     std::optional<ts2::sim::Speed> speed;  // the lot's game speed once it runs, Normal when not given
     bool noGameTips = false;     // the Game Tips question is answered No (see World::setDeclinesGameTips)
+    bool gamepad = false;        // game controllers work (see game_gamepad.cpp)
     bool smoothFollow = false;   // the camera glides after a followed Sim (see Orbit::smoothFollow)
     // Realistic ponds and sea whatever the Graphics options keep (see
     // SceneBuilder::setPoolStylePonds and setPoolStyleSea).

@@ -134,6 +134,11 @@ void selectionPassesToTheNextSelectableSim() {
     CHECK(globals[3] == adam.id);
     ts2::sim::keepSelection(world, code, globals);
     CHECK(globals[3] == adam.id);
+    // Stepping on goes through the order and round again.
+    CHECK(ts2::sim::nextSelected(world, code, globals) == zoe.id);
+    globals[3] = dog.id;
+    CHECK(ts2::sim::nextSelected(world, code, globals) == adam.id);
+    globals[3] = adam.id;
     // Selection Flags bit 1 is passed over, as is a Sim no longer selectable.
     world.find(adam.id)->personData[0x9E] = 3;
     world.find(zoe.id)->personData[0x9E] = 3;

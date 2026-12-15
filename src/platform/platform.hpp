@@ -3,6 +3,8 @@
 // where there is no SDL 3 (Mac OS X on PowerPC), chosen when the game is built (NEOTS2_PLATFORM).
 #pragma once
 
+#include "platform/gamepad.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -25,11 +27,11 @@ void delayMs(std::uint32_t milliseconds);
 // The keys the game uses. A key it doesn't use is Unknown.
 enum class Key : std::uint8_t {
     Unknown,
-    A, C, D, E, F, G, H, I, J, L, P, Q, R, S, T, V, W, X, Y, Z,
+    A, C, D, E, F, G, H, I, J, L, N, P, Q, R, S, T, V, W, X, Y, Z,
     Num1, Num2, Num3,
     Pad0, Pad1, Pad2, Pad3, PadPlus, PadMinus,
     Comma, Period, Minus, Equals, Grave,
-    Tab, Escape, Pause, Backspace, Delete, Return,
+    Tab, Escape, Pause, Backspace, Delete, Return, Space,
     PageUp, PageDown, Home, End,
     F1, F2, F3, F5,
     Up, Down, Left, Right,
@@ -76,6 +78,12 @@ void stopTextInput();
 void setClipboardText(const std::string& text);
 // The pointer's place in the window that has it.
 void mousePosition(float& x, float& y);
+
+// Starts listening to game controllers, plugged in now or later. Until then none is looked for.
+// Does nothing where the system under the game has no support for them.
+void useGamepads();
+// What the controllers did since the last call. pollEvent must run first, as it reads them.
+[[nodiscard]] GamepadFrame takeGamepadFrame();
 
 // The OpenGL context a window was asked for.
 struct GlRequest {
@@ -141,6 +149,8 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// Puts the pointer at a point of the first window, in the window's own units.
+void warpMouseInFirstWindow(float x, float y);
 // The window the pointer is over, if it is one of the game's.
 [[nodiscard]] Window* mouseFocus();
 // True while the first window the game opened is minimized.

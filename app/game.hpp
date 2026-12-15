@@ -740,6 +740,12 @@ private:
     // object tools' first while the hand holds an object) or the neighborhood's, then the one shared
     // by most game modes. None for a key they don't bind.
     std::optional<ts2::ui::Accelerators::Binding> keyBinding(const ts2::platform::Event& e) const;
+    // The controller, in game_gamepad.cpp.
+    bool turnsHeld() const;
+    void updateGamepad();
+    void movePadPointer(const std::array<float, 2>& stick, float seconds);
+    void gamepadButton(ts2::platform::PadButton button, bool down);
+    void addPadClick(ts2::platform::Event& e) const;
     app::LotUi::Action lotKey(const ts2::ui::Accelerators::Binding& binding);
     void lotAction(app::LotUi::Action action);
     void trackSim(std::int16_t sim);
@@ -2093,6 +2099,10 @@ private:
     bool menuChoiceMade_ = false;  // the --choose menu choice is made
     bool lotHovered_ = false;
     std::uint8_t mouseHeld_ = 0;  // one bit for each MouseButton held
+    std::uint64_t padTime_ = 0;  // when updateGamepad last ran
+    std::array<float, 2> padPointerRest_{0, 0};  // the part of a pixel the pointer still has to move
+    bool padClicking_ = false;  // the controller holds the left mouse button
+    std::optional<ts2::ui::Accelerators::Binding> padCommand_;  // what the controller's button does, while it is handled
     std::optional<std::uint64_t> runStarted_;
 };
 

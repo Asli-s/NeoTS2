@@ -51,6 +51,7 @@ std::uint16_t virtualKey(const pf::Event& e) {
     case K::I: return 'I';
     case K::J: return 'J';
     case K::L: return 'L';
+    case K::N: return 'N';
     case K::P: return 'P';
     case K::Q: return 'Q';
     case K::R: return 'R';
@@ -92,6 +93,7 @@ std::uint16_t virtualKey(const pf::Event& e) {
     case K::Down: return 0x28;
     case K::Left: return 0x25;
     case K::Right: return 0x27;
+    case K::Space: return 0x20;
     case K::Shift: return 0x10;
     case K::Unknown: return 0;
     }
@@ -101,16 +103,17 @@ std::uint16_t virtualKey(const pf::Event& e) {
 } // namespace
 
 std::optional<ts2::ui::Accelerators::Binding> Game::keyBinding(const pf::Event& e) const {
+    if (padCommand_) {
+        return padCommand_;
+    }
     const std::uint16_t key = virtualKey(e);
     const bool released = e.type == pf::Event::Type::KeyUp;
     // Which table the game asks first is not known yet. It matters for C and V.
     std::array<const ts2::ui::Accelerators*, 3> tables{};
     if (inLot_) {
-        const bool holding = lotLife_ && buyHand_.carrying() && lotUi_.handMode();
-        tables = {holding ? &objectKeys_ : nullptr, &lotKeys_, &mostModesKeys_};
+        tables = {turnsHeld() ? &objectKeys_ : nullptr, &lotKeys_, &mostModesKeys_};
     } else if (inNeighborhood_) {
-        const bool carrying = moveLot_.lot != 0 || placeLot_.carrying();
-        tables = {carrying ? &objectKeys_ : nullptr, &hoodKeys_, &mostModesKeys_};
+        tables = {turnsHeld() ? &objectKeys_ : nullptr, &hoodKeys_, &mostModesKeys_};
     }
     for (const ts2::ui::Accelerators* table : tables) {
         if (table == nullptr) {
@@ -1358,6 +1361,12 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
             lotAction(action);
             playKeySound(action, wasPaused);
         }
+    } else if (command == cmd::kNextSim && !e.repeat && tools) {
+        // Whether a held key goes on to more Sims in the game is not known yet.
+        lotLife_->selectNext();
+        centreOnSim(lotLife_->selected());
+    } else if (command == cmd::kCenterOnSim && !e.repeat && tools && lotUi_.liveMode()) {
+        centreOnSim(lotLife_->selected());
     } else if (command == cmd::kCancel && tools && buyHand_.carrying() && lotUi_.handMode()) {
         buyHand_.cancel(*lotLife_);
         cursors_.show(app::Cursors::kArrow);

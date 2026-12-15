@@ -23,6 +23,11 @@ bool passedOver(const SimObject& sim);
 // length (0x9C) first, then catalog names (line 0 of the catalog strings) A to Z, then the higher GUID.
 std::vector<std::int16_t> selectionOrder(World& world, CodeSource& code);
 
+// The Sim control passes to after the selected one (global 3): the next in selection order that
+// Selection Flags bit 1 doesn't pass over, starting again from the first after the last. From the
+// first when no Sim is selected, and 0 when none can be.
+std::int16_t nextSelected(World& world, CodeSource& code, std::span<const std::int16_t> globals);
+
 // The game's check after every lot update: when no Sim is selected (global 3), or the selected one
 // isn't selectable or has Selection Flags bit 1, control passes to the next Sim in selection order
 // that lacks bit 1, from the start when there is no selected Sim. A Sim moved in fresh has never been

@@ -31,6 +31,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::I, SDLK_i},
     {Key::J, SDLK_j},
     {Key::L, SDLK_l},
+    {Key::N, SDLK_n},
     {Key::P, SDLK_p},
     {Key::Q, SDLK_q},
     {Key::R, SDLK_r},
@@ -62,6 +63,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::Backspace, SDLK_BACKSPACE},
     {Key::Delete, SDLK_DELETE},
     {Key::Return, SDLK_RETURN},
+    {Key::Space, SDLK_SPACE},
     {Key::PageUp, SDLK_PAGEUP},
     {Key::PageDown, SDLK_PAGEDOWN},
     {Key::Home, SDLK_HOME},
@@ -234,6 +236,13 @@ bool altHeld() {
     return (SDL_GetModState() & KMOD_ALT) != 0;
 }
 
+// SDL 1.2 knows joysticks but not which button is which, so it has no controller support.
+void useGamepads() {}
+
+GamepadFrame takeGamepadFrame() {
+    return {};
+}
+
 void startTextInput() {
     gTextInput = true;
     SDL_EnableUNICODE(1);
@@ -402,6 +411,12 @@ void GlContextDeleter::operator()(GlContext* context) const {
     }
     delete context;
     gContextMade = false;
+}
+
+void warpMouseInFirstWindow(float x, float y) {
+    if (gWindow != nullptr) {
+        gWindow->warpMouse(x, y);
+    }
 }
 
 Window* mouseFocus() {

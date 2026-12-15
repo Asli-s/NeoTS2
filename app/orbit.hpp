@@ -171,6 +171,10 @@ struct Orbit {
     // is 0.02 times the camera file's keyboardzoomscale: 0.04 on a lot, 0.06 over the neighborhood.
     int puckZoom = 0;
     float puckZoomShare = 0.04f;
+    // The controller's scroll stick (right and down positive, each -1 to 1) and its zoom (-1 in, 1
+    // out), both added to the keys' and the puck's. 0 without a controller.
+    std::array<float, 2> padScroll{0, 0};
+    float padZoom = 0;
     // The puck's arrow held: -1 the left one, 1 the right one, 0 none. They turn as comma and period
     // do, the left one as comma.
     int puckTurn = 0;
@@ -406,7 +410,11 @@ inline void orbitGameStep(Orbit& orbit, unsigned ms, int width, int height) {
             orbit.keyGoal[k.axis] = held ? k.way : 0;
         }
     }
-    easeToward(orbit.keyOffset, {orbit.keyGoal[0] * orbit.keySpeed, orbit.keyGoal[1] * orbit.keySpeed, 0}, ms, orbit.keyPeriod, orbit.keyMinChange);
+    const bool padOn = orbit.keysOn && !orbit.keysTaken && !orbit.cameraHeld;
+    const auto scrollGoal = [&](std::size_t k) {
+        return padOn ? std::clamp(orbit.keyGoal[k] + orbit.padScroll[k], -1.0f, 1.0f) : orbit.keyGoal[k];
+    };
+    easeToward(orbit.keyOffset, {scrollGoal(0) * orbit.keySpeed, scrollGoal(1) * orbit.keySpeed, 0}, ms, orbit.keyPeriod, orbit.keyMinChange);
     if (orbit.keyOffset[0] != 0 || orbit.keyOffset[1] != 0) {
         orbit.scrollBy(orbit.keyOffset[0] * orbit.gamePixel, orbit.keyOffset[1] * orbit.gamePixel, width, height);
         orbit.keyScrolling = true;
@@ -425,9 +433,9 @@ inline void orbitGameStep(Orbit& orbit, unsigned ms, int width, int height) {
         orbit.distanceGoal = std::clamp(orbit.distanceGoal * std::exp(static_cast<float>(zoom) * 1.5f * static_cast<float>(ms) / 1000),
                                         orbit.minDistance, orbit.maxDistance);
     }
-    if (orbit.puckZoom != 0) {
+    if (const float held = static_cast<float>(orbit.puckZoom) + (padOn ? orbit.padZoom : 0.0f); held != 0) {
         const float z = orbit.distanceGoal;
-        orbit.distanceGoal = std::clamp(z + static_cast<float>(orbit.puckZoom) * orbit.puckZoomShare * (z + 10), orbit.minDistance, orbit.maxDistance);
+        orbit.distanceGoal = std::clamp(z + held * orbit.puckZoomShare * (z + 10), orbit.minDistance, orbit.maxDistance);
         orbit.freeZoom = true;
     }
     if (orbit.levelKeys) {

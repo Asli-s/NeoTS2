@@ -1467,6 +1467,9 @@ void Game::drawFrame() {
 
 void Game::run() {
     startFromOptions();
+    if (options_.gamepad) {
+        pf::useGamepads();
+    }
     running_ = options_.shot.empty() || building_.valid();
     lastFrame_ = ts2::platform::ticksNs();
     lastTimings_ = lastFrame_;
@@ -1475,8 +1478,10 @@ void Game::run() {
         stepTaken_ = false;
         pf::Event e;
         while (pf::pollEvent(e)) {
+            addPadClick(e);
             handleEvent(e);
         }
+        updateGamepad();
         runShownSave();
         runShownBulldoze();
         finishCollege();

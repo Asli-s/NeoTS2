@@ -2,6 +2,7 @@
 #include "platform/platform.hpp"
 
 #include "diag/log.hpp"
+#include "platform/sdl3/gamepad_sdl3.hpp"
 #include "platform/sdl3/sdl3_window.hpp"
 #include "platform/sdl3/window_frame.hpp"
 
@@ -122,6 +123,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::I, SDLK_I, SDL_SCANCODE_I},
     {Key::J, SDLK_J, SDL_SCANCODE_J},
     {Key::L, SDLK_L, SDL_SCANCODE_L},
+    {Key::N, SDLK_N, SDL_SCANCODE_N},
     {Key::P, SDLK_P, SDL_SCANCODE_P},
     {Key::Q, SDLK_Q, SDL_SCANCODE_Q},
     {Key::R, SDLK_R, SDL_SCANCODE_R},
@@ -153,6 +155,7 @@ constexpr KeyInfo kKeys[] = {
     {Key::Backspace, SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE},
     {Key::Delete, SDLK_DELETE, SDL_SCANCODE_DELETE},
     {Key::Return, SDLK_RETURN, SDL_SCANCODE_RETURN},
+    {Key::Space, SDLK_SPACE, SDL_SCANCODE_SPACE},
     {Key::PageUp, SDLK_PAGEUP, SDL_SCANCODE_PAGEUP},
     {Key::PageDown, SDLK_PAGEDOWN, SDL_SCANCODE_PAGEDOWN},
     {Key::Home, SDLK_HOME, SDL_SCANCODE_HOME},
@@ -283,6 +286,7 @@ bool pollEvent(Event& out) {
             out.text = e.text.text != nullptr ? e.text.text : "";
             return true;
         default:
+            gamepadEvent(e);
             break;
         }
     }
@@ -445,6 +449,12 @@ void GlContextDeleter::operator()(GlContext* context) const {
 
 SDL_Window* sdlWindow(Window& window) {
     return window.impl().window;
+}
+
+void warpMouseInFirstWindow(float x, float y) {
+    if (!windows().empty()) {
+        windows().front()->warpMouse(x, y);
+    }
 }
 
 Window* mouseFocus() {
