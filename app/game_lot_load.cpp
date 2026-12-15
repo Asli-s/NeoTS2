@@ -44,15 +44,14 @@ namespace app {
 
 namespace {
 
-// The view saved in the lot for this camera. Empty when there is none or it can't be read.
-std::optional<ts2::savedcamera::ViewState> savedLotView(const std::filesystem::path& lot, const ts2::camera::Config& rig) {
+// The camera record saved in the lot for this camera. Empty when there is none or it can't be read.
+std::optional<ts2::savedcamera::Record> savedLotCamera(const std::filesystem::path& lot, const ts2::camera::Config& rig) {
     try {
         ts2::dbpf::Package package{lot};
         const std::uint32_t instance = ts2::savedcamera::instanceOf(rig.name);
         for (const auto& e : package.entries()) {
             if (e.key.type == ts2::savedcamera::kType && e.key.instance == instance) {
-                const auto record = ts2::savedcamera::readRecord(package.read(e));
-                return record ? ts2::savedcamera::savedView(*record, rig) : std::nullopt;
+                return ts2::savedcamera::readRecord(package.read(e));
             }
         }
     } catch (const std::exception& ex) {
@@ -170,7 +169,12 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
             built.camera.zoomTo(built.camera.distance);
             built.camera.distanceGoal = built.camera.distance;
             built.camera.levelKeys = built.camera.lotKeys = true;
-            built.savedView = savedLotView(file, *built.camera.rig);
+            if (const auto record = savedLotCamera(file, *built.camera.rig)) {
+                built.savedView = ts2::savedcamera::savedView(*record, *built.camera.rig);
+                for (std::size_t slot = 1; slot < ts2::savedcamera::kSlots; ++slot) {
+                    built.savedAngles[slot] = ts2::savedcamera::savedView(*record, *built.camera.rig, slot);
+                }
+            }
             if (built.savedView) {
                 app::restoreView(built.camera, built.view, ts2::savedcamera::swappedAxes(*built.savedView));
             }
@@ -348,6 +352,14 @@ void Game::takeLotView(LotBuilt& built) {
     orbit_.useRigEasing();
     cameraHeight_ = {};
     lotPlace_ = built.place;
+    lotAngles_ = {};
+    lotFreeAngles_ = {};
+    liveAnglesNew_ = {};
+    for (std::size_t slot = 1; slot < built.savedAngles.size(); ++slot) {
+        if (built.savedAngles[slot]) {
+            lotAngles_[static_cast<std::size_t>(LotCamera::Live)][slot] = app::loadedAngle(*built.savedAngles[slot], lotPlace_);
+        }
+    }
     streetShadow_ = built.streetShadow;
     streetArea_ = built.streetArea;
     renderer_.setStreetShadow(streetShadow_, app::streetShadowRows(streetArea_));

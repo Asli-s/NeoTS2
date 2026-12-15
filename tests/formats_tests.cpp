@@ -3610,6 +3610,18 @@ void savedCameraViewsFollowTheCamera() {
     // A camera with no view left leaves the record alone.
     Record empty;
     CHECK(!viewRecord(empty, rig, state).orbit[0]);
+
+    // An angle saved to a key goes to its slot and comes back from it. The other slots keep what they hold.
+    Angles angles;
+    state.freeZoom = false;
+    angles[3] = state;
+    const Record kept = withAngles(loaded, rig, angles);
+    CHECK(kept.orbit[3] && kept.orbit[3]->byte1 == 0 && kept.orbit[3]->byte2 == 1 && !kept.orbit[1]);
+    CHECK(kept.orbit[0]->byte1 == 1 && kept.orbit[2]->value2 == -9);
+    const auto back = savedView(kept, rig, 3);
+    CHECK(back && back->target == state.target && back->distance == 31.5f && back->yaw == state.yaw && back->storey == 1 && back->wallMode == 3);
+    CHECK(!savedView(kept, rig, 1) && !savedView(kept, rig, kSlots));
+    CHECK(!withAngles(empty, rig, angles).orbit[3]);
 }
 
 // A lot's saved view comes back on load: slot 0's target, distance, yaw, pitch, storey and wall

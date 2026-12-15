@@ -4,6 +4,8 @@
 #include "sim/world.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <climits>
 #include <cstdint>
 #include <iterator>
@@ -61,17 +63,22 @@ struct Command {
 
 // The game's own help texts, sorted by name as help lists them.
 constexpr Command kCommands[] = {
+    {"bloom", "[R G B X] Changes color of screen visual. RGB is color [0,1], and X is the bloom amount [0,1]. Must use 'boolProp enablePostProcessing true' first."},
     {"boolProp", "*<name:string> <value:bool>"},
     {"clear", "*Clears the text in the cheat window."},
     {"expand", "Expands or contracts the output portion of the cheat console."},
     {"help", "[wildcard] [-all]  Logs this help output."},
     {"hide", "*Hides the cheat window."},
+    {"letterBox", "[X] letterbox the screen (add black borders on top and bottom). X is the letterbox value [0,0.4]. Must use 'boolProp enablePostProcessing true' first."},
     {"lockAspiration", "lockAspiration [on/off]: Locks/Unlocks the aspiration score of sims on the lot."},
     {"maxMotives", "Sets all the motives to maximum for all sims on the lot"},
     {"motiveDecay", "motiveDecay [on/off]: Turns motive decay on/off for all sims on the lot "},
     {"moveObjects", "[on|off] Allows user to move objects that are normally unmoveable."},
+    {"PlumbBobToggle", "Toggle the showing of plumbBob"},
     {"setHour", "[0-23] sets the hour of the day"},
     {"setQuarterTilePlacement", "args: [on | off] Turns quarter tile placement on/off."},
+    {"slowMotion", "[0-8] slows the animation timer (0=normal speed)"},
+    {"vignette", "[centerX centerY X] Blur rendering from specified center (upper left is 0,0, lower right is 1,1).  X is the amoung of blurring [0,1]. Must use 'boolProp enablePostProcessing true' first."},
 };
 
 constexpr std::string_view kQuarterTiles = "quarterTilePlacementEnabled";
@@ -109,6 +116,37 @@ std::optional<bool> boolValue(std::string_view word) {
         return false;
     }
     return std::nullopt;
+}
+
+// A plain decimal number. What the game makes of other words is not known yet.
+std::optional<float> numberValue(std::string_view word) {
+    const std::string text(word);
+    char* end = nullptr;
+    const float value = std::strtof(text.c_str(), &end);
+    if (text.empty() || end != text.c_str() + text.size() || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+// bloom, vignette and letterBox: a number for each of `values` after the name, each brought into 0 to
+// `most`. With another count of words the game does nothing, and the line still counts as done.
+bool setFilm(const CheatProperties& properties, const std::vector<std::string_view>& args, std::span<float> values, float most) {
+    if (args.size() != values.size() + 1) {
+        return true;
+    }
+    std::array<float, 4> read{};
+    for (std::size_t i = 0; i < values.size() && i < read.size(); ++i) {
+        const auto value = numberValue(args[i + 1]);
+        if (!value) {
+            return false;
+        }
+        read[i] = std::clamp(*value, 0.0f, most);
+    }
+    if (properties.postProcessing()) {
+        std::copy_n(read.begin(), std::min(values.size(), read.size()), values.begin());
+    }
+    return true;
 }
 
 // Each person on the lot, as the lot's cheats go over them.
@@ -170,6 +208,9 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
         if (args.size() == 3) {
             if (const auto value = boolValue(args[2])) {
                 properties.set(args[1], *value);
+                if (!properties.postProcessing()) {
+                    properties.film = {};
+                }
                 result.ok = true;
             }
         }
@@ -222,6 +263,40 @@ CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_vie
             lot->globals[global::kMinute] = 0;
             lot->globals[kTimeSetGlobal] = kTimeSetValue;
             updateTimeOfDay(lot->globals);
+        }
+        return result;
+    }
+    if (sameNoCase(name, "bloom")) {
+        result.ok = setFilm(properties, args, properties.film.bloom, 1);
+        return result;
+    }
+    if (sameNoCase(name, "vignette")) {
+        result.ok = setFilm(properties, args, properties.film.vignette, 1);
+        return result;
+    }
+    if (sameNoCase(name, "letterBox")) {
+        result.ok = setFilm(properties, args, {&properties.film.letterBox, 1}, 0.4f);
+        return result;
+    }
+    if (sameNoCase(name, "slowMotion")) {
+        // The step for each slowness, 0 to 8. Anything past 8 is taken as 8.
+        constexpr int kSteps[] = {200, 84, 42, 25, 12, 6, 3, 2, 1};
+        result.ok = true;
+        if (args.size() >= 2) {
+            const auto value = numberValue(args[1]);
+            result.ok = value && *value >= 0;
+            if (result.ok) {
+                properties.slowMotionStepMs = kSteps[static_cast<std::size_t>(std::min(*value, 8.0f))];
+            }
+        }
+        return result;
+    }
+    if (sameNoCase(name, "PlumbBobToggle")) {
+        // The plumbob's own tree shows or hides it. The game doesn't read the words after the name.
+        constexpr std::uint32_t kPlumbBob = 0xF37E5AE0;
+        result.ok = true;
+        if (lot != nullptr && lot->runTree) {
+            lot->runTree(kPlumbBob, "PlumbBobToggle - Cheat");
         }
         return result;
     }

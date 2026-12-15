@@ -2,6 +2,7 @@
 #include "lot_life.hpp"
 
 #include "formats/hash.hpp"
+#include "sim/object_model.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -140,7 +141,7 @@ ts2::scene::ObjectEffects::Where LotLife::effectPlace(const ts2::scene::Scene& s
     }
     // An object in no room is out of the world, like one in an inventory. Effects also hide on the
     // storeys above the view, and those below it keep playing.
-    where.hidden = object->data[kRoomField] == -1 || object->level > highestLevelShown;
+    where.hidden = object->data[kRoomField] == -1 || object->level > highestLevelShown || ts2::sim::effectsHidden(*object);
     const std::string joint = ts2::scene::lower(bone);
     const bool onNode = joint.empty() || joint == "locator";
     const auto drawn = pose.drawnAt.find(static_cast<std::uint32_t>(id));

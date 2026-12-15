@@ -42,6 +42,36 @@ void putAll(std::vector<std::uint8_t>& out, const std::array<std::uint32_t, N>& 
     }
 }
 
+void fillView(OrbitView& view, const camera::Config& rig, const ViewState& state) {
+    view.target = {std::bit_cast<std::uint32_t>(state.target[0]), std::bit_cast<std::uint32_t>(state.target[1]),
+                   std::bit_cast<std::uint32_t>(state.target[2])};
+    view.distance = std::bit_cast<std::uint32_t>(state.distance);
+    view.yaw = std::bit_cast<std::uint32_t>(state.yaw);
+    view.pitchBlend = std::bit_cast<std::uint32_t>(state.pitchBlend);
+    const int step = camera::zoomLevelAt(rig, state.zoomingTo);
+    if (step >= 0) {
+        view.zoomStep = step;
+    }
+    if (!rig.orientations.empty()) {
+        constexpr float kTurn = 360;
+        float degrees = std::fmod(state.yaw * 180 / std::numbers::pi_v<float>, kTurn);
+        if (degrees < 0) {
+            degrees += kTurn;
+        }
+        // The camera turns to the first orientation at or past where it points, and past the last
+        // one it turns to the first. A thousandth of a degree counts as the same angle, so a yaw
+        // that came from an orientation finds it again.
+        constexpr float kSame = 0.001f;
+        std::size_t at = 0;
+        while (at + 1 < rig.orientations.size() && rig.orientations[at] < degrees - kSame) {
+            ++at;
+        }
+        view.orientation = static_cast<std::int32_t>(rig.orientations[at] < degrees - kSame ? 0 : at);
+    }
+    view.value1 = state.storey;
+    view.value2 = state.wallMode;
+}
+
 } // namespace
 
 std::uint32_t instanceOf(std::string_view cameraName) {
@@ -146,42 +176,31 @@ Record viewRecord(const Record& loaded, const camera::Config& rig, const ViewSta
         return loaded;
     }
     Record record = loaded;
-    OrbitView& view = *record.orbit[0];
-    view.target = {std::bit_cast<std::uint32_t>(state.target[0]), std::bit_cast<std::uint32_t>(state.target[1]),
-                   std::bit_cast<std::uint32_t>(state.target[2])};
-    view.distance = std::bit_cast<std::uint32_t>(state.distance);
-    view.yaw = std::bit_cast<std::uint32_t>(state.yaw);
-    view.pitchBlend = std::bit_cast<std::uint32_t>(state.pitchBlend);
-    const int step = camera::zoomLevelAt(rig, state.zoomingTo);
-    if (step >= 0) {
-        view.zoomStep = step;
-    }
-    if (!rig.orientations.empty()) {
-        constexpr float kTurn = 360;
-        float degrees = std::fmod(state.yaw * 180 / std::numbers::pi_v<float>, kTurn);
-        if (degrees < 0) {
-            degrees += kTurn;
-        }
-        // The camera turns to the first orientation at or past where it points, and past the last
-        // one it turns to the first. A thousandth of a degree counts as the same angle, so a yaw
-        // that came from an orientation finds it again.
-        constexpr float kSame = 0.001f;
-        std::size_t at = 0;
-        while (at + 1 < rig.orientations.size() && rig.orientations[at] < degrees - kSame) {
-            ++at;
-        }
-        view.orientation = static_cast<std::int32_t>(rig.orientations[at] < degrees - kSame ? 0 : at);
-    }
-    view.value1 = state.storey;
-    view.value2 = state.wallMode;
+    fillView(*record.orbit[0], rig, state);
     return record;
 }
 
-std::optional<ViewState> savedView(const Record& record, const camera::Config& rig) {
+Record withAngles(const Record& record, const camera::Config& rig, const Angles& angles) {
     if (record.kind != kOrbitKind || !record.orbit[0]) {
+        return record;
+    }
+    Record filled = record;
+    for (std::size_t slot = 1; slot < kSlots; ++slot) {
+        if (angles[slot]) {
+            // Byte2 is the camera's own, which slot 0 holds too.
+            OrbitView view = *record.orbit[0];
+            fillView(view, rig, *angles[slot]);
+            view.byte1 = angles[slot]->freeZoom ? 1 : 0;
+            filled.orbit[slot] = view;
+        }
+    }
+    return filled;
+}
+std::optional<ViewState> savedView(const Record& record, const camera::Config& rig, std::size_t slot) {
+    if (record.kind != kOrbitKind || slot >= kSlots || !record.orbit[slot]) {
         return std::nullopt;
     }
-    const OrbitView& view = *record.orbit[0];
+    const OrbitView& view = *record.orbit[slot];
     ViewState state;
     state.target = {std::bit_cast<float>(view.target[0]), std::bit_cast<float>(view.target[1]), std::bit_cast<float>(view.target[2])};
     state.distance = std::bit_cast<float>(view.distance);
@@ -199,6 +218,7 @@ std::optional<ViewState> savedView(const Record& record, const camera::Config& r
     state.zoomingTo = state.distance;
     state.storey = view.value1;
     state.wallMode = view.value2;
+    state.freeZoom = view.byte1 != 0;
     return state;
 }
 

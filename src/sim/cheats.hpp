@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <span>
 #include <string>
@@ -15,6 +17,8 @@ class World;
 struct CheatLot {
     World& world;
     std::span<std::int16_t> globals;
+    // Runs a tree by its name on the first object with the GUID (see LotSimulation::runNamedTree).
+    std::function<void(std::uint32_t guid, const std::string& tree)> runTree = {};
 };
 
 // The game's on/off properties that cheats set with boolProp. Names are compared without case, so
@@ -37,6 +41,20 @@ public:
     // sledgehammer then smashes objects with Sims in their slots.
     bool moveObjects = false;
 
+    // enablePostProcessing: with it on, the view goes through the filming cheats' effects below.
+    [[nodiscard]] bool postProcessing() const { return get(kPostProcessing); }
+    static constexpr std::string_view kPostProcessing = "enablePostProcessing";
+    // What bloom, vignette and letterBox were last given. They take values only with enablePostProcessing
+    // on, and turning it off puts them back.
+    struct Film {
+        std::array<float, 4> bloom{0, 0, 0, 1};
+        std::array<float, 3> vignette{0.5f, 0.5f, 0};
+        float letterBox = 0;
+    };
+    Film film;
+    // slowMotion: the real ms the game's clock takes in each time it updates, 200 for normal speed.
+    int slowMotionStepMs = 200;
+
 private:
     struct NoCase {
         using is_transparent = void;
@@ -58,8 +76,9 @@ struct CheatResult {
 // Runs one line of the cheat window as the game's cheat system does. Command names are compared
 // without case. The commands kept so far: boolProp <name> <on|off>, help, the window's own expand,
 // clear and hide, setQuarterTilePlacement <on|off>, and on a lot maxMotives, motiveDecay <on|off>,
-// lockAspiration <on|off>, moveObjects <on|off> and setHour <0-23>. help lists every command, as its
-// pattern and -all aren't kept yet. `lot` is null outside a lot, and then the lot's commands do nothing.
+// lockAspiration <on|off>, moveObjects <on|off>, setHour <0-23> and PlumbBobToggle. For filming there are
+// slowMotion <0-8>, bloom <r g b x>, vignette <x y amount> and letterBox <0-0.4>. help lists every
+// command, as its pattern and -all aren't kept yet. `lot` is null outside a lot, and then the lot's commands do nothing.
 CheatResult runCheat(CheatProperties& properties, CheatLot* lot, std::string_view line);
 
 } // namespace ts2::sim

@@ -150,6 +150,12 @@ std::optional<ts2::sim::LotCameraView> Game::cameraToSave() const {
         if (loadedView_ && orbit_.yaw == loadedView_->yaw) {
             view->state.yaw = loadedView_->saved.yaw;
         }
+        const auto& angles = lotAngles_[static_cast<std::size_t>(LotCamera::Live)];
+        for (std::size_t slot = 1; slot < angles.size(); ++slot) {
+            if (angles[slot] && liveAnglesNew_[slot]) {
+                view->angles[slot] = app::savedAngle(*angles[slot], lotPlace_);
+            }
+        }
     }
     return view;
 }

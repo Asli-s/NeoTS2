@@ -31,7 +31,7 @@ std::uint32_t instanceOf(std::string_view cameraName);
 struct OrbitView {
     // The zoom level the camera is zooming to, counted from the first one the camera file lists.
     std::int32_t zoomStep = 0;
-    std::uint8_t byte1 = 0;  // not known yet
+    std::uint8_t byte1 = 0;  // 1 when the wheel left the zoom between the camera file's levels
     std::uint32_t distance = 0;  // from the camera to the point it circles
     // The orientation the camera is turning to, counted from the first one the camera file lists.
     // Once the turn settles the yaw is that angle.
@@ -85,6 +85,7 @@ struct ViewState {
     float pitchBlend = 0;
     std::int32_t storey = -1;    // the Live camera's value1, see OrbitView
     std::int32_t wallMode = -1;  // the Live camera's value2
+    bool freeZoom = false;       // byte1
 };
 
 // `loaded` with slot 0 holding the camera's own view, which is what the game saves after the player
@@ -94,10 +95,17 @@ struct ViewState {
 // slot 0 holds no view.
 Record viewRecord(const Record& loaded, const camera::Config& rig, const ViewState& state);
 
-// The view in slot 0 as loading a lot brings it back: the distance kept between the camera file's
-// nearest and farthest zoom levels, and the zoom easing to that same distance. Empty for a camera
-// of another kind, one whose slot 0 holds no view, or a value that is not a finite number.
-std::optional<ViewState> savedView(const Record& record, const camera::Config& rig);
+// The angles the player saved to keys, by slot. Slot 0 stays empty.
+using Angles = std::array<std::optional<ViewState>, kSlots>;
+
+// `record` with each angle in `angles` in its slot. The rest keep what they hold. Returns `record`
+// unchanged for a camera of another kind or one whose slot 0 holds no view.
+Record withAngles(const Record& record, const camera::Config& rig, const Angles& angles);
+
+// The view in a slot as loading a lot brings back slot 0: the distance kept between the camera
+// file's nearest and farthest zoom levels, and the zoom easing to that same distance. Empty for a
+// camera of another kind, a slot that holds no view, or a value that is not a finite number.
+std::optional<ViewState> savedView(const Record& record, const camera::Config& rig, std::size_t slot = 0);
 
 // NeoTS2's lot scene has the game's lot x and y swapped. This turns a lot camera's view from one
 // to the other, either way: the target's x and y trade places, and the yaw is mirrored to match,

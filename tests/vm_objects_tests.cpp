@@ -4358,6 +4358,11 @@ void hiddenFlagsHideTheModel() {
         object.data[0x22] = static_cast<std::int16_t>(flags);
         CHECK(ts2::sim::modelHidden(object) == hidden);
     }
+    // The object's effects hide by bits 0x04 and 0x20, so an emitter's 0x01 leaves them playing.
+    for (const auto& [flags, hidden] : {std::pair{0, false}, {0x01, false}, {0x02, false}, {0x04, true}, {0x20, true}, {-1, true}}) {
+        object.data[0x22] = static_cast<std::int16_t>(flags);
+        CHECK(ts2::sim::effectsHidden(object) == hidden);
+    }
 }
 
 // Food changes its model as it is cooked by writing its graphic (object data 0): the object takes

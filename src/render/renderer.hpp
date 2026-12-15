@@ -56,6 +56,7 @@ public:
     void setSmoothEdges(int samples) override;
     void setAmbientOcclusion(float strength) override;
     void setAmbientOcclusionHalfSize(bool half) override;
+    void setFilmEffects(const std::optional<FilmEffects>& effects) override;
     [[nodiscard]] Prepared prepare(const scene::Scene& scene) const override;
     void upload(Prepared prepared) override;
     [[nodiscard]] Prepared swap(Prepared prepared) override;
@@ -210,6 +211,7 @@ private:
     // Whether the main view uses the smooth-edge targets, occlusion, and occlusion's depth to start from.
     struct MainPass {
         bool smooth = false, occluded = false, overDepth = false;
+        bool film = false;  // drawn into film_.scene for the filming cheats, the UI left for after them
     };
     void drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTexture* depthTexture, const Camera& camera, const FrameLists& lists,
                       ShadowUniforms& shadows, const MainPass& how);
@@ -260,6 +262,14 @@ private:
     void drawRoads(const Frame& f);
     void drawWater(const Frame& f);
     void drawSprites(const Frame& f);
+    // The sprites in a pass of their own over what `target` holds.
+    void drawSpritesOver(Frame& f, SDL_GPUTexture* target, SDL_GPUTexture* depthTexture);
+    // The filming cheats (renderer_film.cpp): whether the view goes through them, with their pipelines and
+    // textures made, and the effects drawn from film_.scene into `target`.
+    [[nodiscard]] bool filmReady(unsigned width, unsigned height);
+    void makeFilmPipelines();
+    void releaseFilm();
+    void drawFilm(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target);
     // Ambient occlusion (renderer_occlusion.cpp).
     void makeOcclusionPipelines();
     void releaseOcclusion();
@@ -444,6 +454,21 @@ private:
         bool half = false;
     };
     Occlusion occlusion_;
+    // The filming cheats' pipelines and textures, made when one is first used.
+    struct Film {
+        SDL_GPUGraphicsPipeline* blur = nullptr;
+        SDL_GPUGraphicsPipeline* bloom = nullptr;
+        SDL_GPUGraphicsPipeline* view = nullptr;
+        SDL_GPUTexture* scene = nullptr;  // the main view, at the size drawn at
+        SDL_GPUTexture* bloomScratch = nullptr;
+        SDL_GPUTexture* bloomBlur = nullptr;
+        SDL_GPUTexture* vignetteScratch = nullptr;
+        SDL_GPUTexture* vignetteBlur = nullptr;
+        unsigned width = 0, height = 0;
+    };
+    Film film_;
+    std::optional<FilmEffects> filmEffects_;
+    bool filmFailed_ = false;  // its pipelines couldn't be made, so it isn't tried each frame
     float occlusionStrength_ = 0;
     bool bounceOcclusion_ = false;  // occlusion drawn for bounce light alone, with the option off
     bool occlusionHalf_ = false;

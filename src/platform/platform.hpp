@@ -28,7 +28,7 @@ void delayMs(std::uint32_t milliseconds);
 enum class Key : std::uint8_t {
     Unknown,
     A, C, D, E, F, G, H, I, J, L, N, P, Q, R, S, T, V, W, X, Y, Z,
-    Num1, Num2, Num3,
+    Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9,
     Pad0, Pad1, Pad2, Pad3, PadPlus, PadMinus,
     Comma, Period, Minus, Equals, Grave,
     Tab, Escape, Pause, Backspace, Delete, Return, Space,

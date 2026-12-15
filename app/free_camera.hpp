@@ -129,7 +129,28 @@ public:
     void look(float dx, float dy) {
         heading_ -= dx * headingSensitivity_;
         pitch_ = limitPitch(pitch_ - dy * pitchSensitivity_);
-        turnGoal_ = turnOf(heading_, pitch_);
+        turnToward(turnOf(heading_, pitch_));
+    }
+
+    // Where it was when the player saved the angle to a key (Ctrl+4 to 9), and the lot view's storey
+    // and wall mode then, -1 for none.
+    struct Angle {
+        Vec3 at{0, 0, 0};
+        Quat turn{1, 0, 0, 0};
+        std::size_t fovIndex = 0;
+        int storey = -1, wallMode = -1;
+    };
+    Angle angle() const { return {at_, turnNow_, fovIndex_}; }
+
+    // Goes back to an angle, easing there. The field of view goes to the list's one chosen then.
+    void returnTo(const Angle& angle) {
+        goal_ = angle.at;
+        turnToward(angle.turn);
+        fovIndex_ = std::min(angle.fovIndex, fovs_.size() - 1);
+        fovGoal_ = fovs_[fovIndex_];
+        const Vec3 f = rotate(angle.turn, {0, 1, 0});
+        heading_ = std::atan2(-f[0], f[1]);
+        pitch_ = std::asin(std::clamp(f[2], -1.0f, 1.0f));
     }
 
     // Runs `dt` seconds in steps 120 times a second, as the lot camera does. `ground` gives the world
@@ -259,6 +280,21 @@ private:
     static Quat turnOf(float heading, float pitch) {
         const float cz = std::cos(heading / 2), sz = std::sin(heading / 2), cx = std::cos(pitch / 2), sx = std::sin(pitch / 2);
         return {cz * cx, cz * sx, sz * sx, sz * cx};
+    }
+
+    // Opposite quaternions are the same turn. The goal keeps to the side of the last one, so the view
+    // turns the short way there.
+    void turnToward(Quat turn) {
+        float alike = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            alike += turn[k] * turnGoal_[k];
+        }
+        if (alike < 0) {
+            for (float& part : turn) {
+                part = -part;
+            }
+        }
+        turnGoal_ = turn;
     }
 
     static Quat normalised(const Quat& q) {

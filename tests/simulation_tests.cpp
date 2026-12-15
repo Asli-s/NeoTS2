@@ -817,6 +817,14 @@ void speedClockMovesAtMost200MsAnUpdate() {
     CHECK(clock.timeMs() == 600);
     clock.update(426);
     CHECK(clock.timeMs() == 610);
+    // In slow motion an update takes in less, and the rest of its time is dropped.
+    clock.setMaxStep(3);
+    clock.update(442);
+    clock.update(458);
+    CHECK(clock.timeMs() == 616);
+    clock.setMaxStep(200);
+    clock.update(474);
+    CHECK(clock.timeMs() == 632);
 }
 
 // An object's saved record takes what the running object holds: its attributes, data, position,

@@ -26,6 +26,8 @@ inline float seaHazeMode(const scene::PaintedTerrain& t) {
 
 // How open each pixel is, for ambient occlusion.
 constexpr SDL_GPUTextureFormat kOcclusionFormat = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+// The blurred copies the filming cheats read.
+constexpr SDL_GPUTextureFormat kFilmBlurFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 // The objects' bounce light, traced and brought up to the view's size (see bounce.frag).
 constexpr SDL_GPUTextureFormat kBounceFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 constexpr SDL_GPUTextureFormat kHalfDepthFormat = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;

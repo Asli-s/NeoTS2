@@ -64,6 +64,12 @@ std::uint16_t virtualKey(const pf::Event& e) {
     case K::Num1: return '1';
     case K::Num2: return '2';
     case K::Num3: return '3';
+    case K::Num4: return '4';
+    case K::Num5: return '5';
+    case K::Num6: return '6';
+    case K::Num7: return '7';
+    case K::Num8: return '8';
+    case K::Num9: return '9';
     case K::Pad0: return 0x60;
     case K::Pad1: return 0x61;
     case K::Pad2: return 0x62;
@@ -1041,7 +1047,9 @@ bool Game::cheatConsoleEvent(const pf::Event& e) {
         } else if (e.type == pf::Event::Type::KeyDown) {
             std::optional<ts2::sim::CheatLot> lot;
             if (lotLife_) {
-                lot.emplace(lotLife_->simulation().world(), lotLife_->simulation().globals());
+                lot.emplace(lotLife_->simulation().world(), lotLife_->simulation().globals(), [this](std::uint32_t guid, const std::string& tree) {
+                    lotLife_->simulation().runNamedTree(guid, tree);
+                });
             }
             cheatConsole_.key(screen_, e.key, lot ? &*lot : nullptr, e.shift, e.ctrl);
             keepBabyNameTyping();
@@ -1312,9 +1320,70 @@ void Game::keyPressed(const pf::Event& e, const std::optional<ts2::ui::Accelerat
         }
         return;
     }
+    if (binding && !e.repeat && cameraAngleKey(*binding)) {
+        return;
+    }
     if (!hoodKey(e, binding) && inLot_ && binding) {
         lotKeyPressed(e, *binding);
     }
+}
+
+// Brings back the storey and wall mode an angle was saved with, when the lot has that storey.
+void Game::showAngleView(int storey, int wallMode) {
+    if (!inLot_ || storey < 0 || wallMode < 0) {
+        return;
+    }
+    lotView_.changeLevel(lotView_.ground + storey - lotView_.view.level, orbit_);
+    lotView_.setWallMode(wallMode);
+}
+
+bool Game::cameraAngleKey(const ts2::ui::Accelerators::Binding& binding) {
+    namespace cmd = app::command;
+    const bool save = binding.command == cmd::kSaveCamera, snap = binding.command == cmd::kSnapToCamera;
+    if (!save && !snap && binding.command != cmd::kRestoreCamera) {
+        return false;
+    }
+    if (dialogOpen() || (inNeighborhood_ && neighborhoodCovered()) || !(inLot_ || inNeighborhood_) || binding.param < 0 ||
+        binding.param + 1 >= static_cast<int>(ts2::savedcamera::kSlots)) {
+        return true;
+    }
+    const auto slot = static_cast<std::size_t>(binding.param) + 1;
+    const int storey = inLot_ ? lotView_.view.level - lotView_.ground : -1, wallMode = inLot_ ? lotView_.wallMode() : -1;
+    if (freeCam_) {
+        auto& kept = (inLot_ ? lotFreeAngles_ : hoodFreeAngles_)[slot];
+        if (save) {
+            kept = freeCam_->angle();
+            kept->storey = storey;
+            kept->wallMode = wallMode;
+        } else if (!snap && kept) {
+            // The free camera has no snap.
+            freeCam_->returnTo(*kept);
+            showAngleView(kept->storey, kept->wallMode);
+        }
+        return true;
+    }
+    if (!orbit_.rig || !orbit_.goal) {
+        return true;
+    }
+    auto& kept = (inLot_ ? lotAngles_[static_cast<std::size_t>(lotCamera_)] : hoodAngles_)[slot];
+    if (save) {
+        kept = app::angleOf(orbit_);
+        kept->storey = storey;
+        kept->wallMode = wallMode;
+        if (inLot_ && lotCamera_ == LotCamera::Live) {
+            liveAnglesNew_[slot] = true;
+        }
+        return true;
+    }
+    if (kept) {
+        app::returnTo(orbit_, *kept);
+        showAngleView(kept->storey, kept->wallMode);
+    }
+    // Snap finishes a move under way even when the key has no angle.
+    if (snap) {
+        app::finishMove(orbit_);
+    }
+    return true;
 }
 
 bool Game::hoodKey(const pf::Event& e, const std::optional<ts2::ui::Accelerators::Binding>& binding) {

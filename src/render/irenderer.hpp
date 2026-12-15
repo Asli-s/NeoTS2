@@ -52,6 +52,13 @@ struct Capabilities {
     bool keptFrames = false;               // frames can be drawn first and shown later (drawKept)
 };
 
+// What the game's filming cheats do to the view, all from 0 to 1. As it starts out it changes nothing.
+struct FilmEffects {
+    std::array<float, 4> bloom{0, 0, 0, 1};       // a blurred copy of the view tinted by the first three is added to the view times the last
+    std::array<float, 3> vignette{0.5f, 0.5f, 0};  // where the view stays sharp (0, 0 the upper left), and how blurred it gets away from there
+    float letterBox = 0;                          // the height of each black bar, as a share of the view's
+};
+
 class IRenderer {
 public:
     virtual ~IRenderer() = default;
@@ -377,6 +384,8 @@ public:
     // Whether ambient occlusion is worked out at half the view's size, which costs less and is a little
     // softer, or at its full size. Half by default.
     virtual void setAmbientOcclusionHalfSize(bool half) { (void)half; }
+    // The filming cheats' effects on the view, none by default. The UI is drawn over them.
+    virtual void setFilmEffects(const std::optional<FilmEffects>& effects) { (void)effects; }
     // Not in the original game: how many tiles one picture of the neighborhood ground's paints covers,
     // fewer for sharper ground, or 0 for the ground's own (13). The next frame draws with it.
     virtual void setTerrainTiles(float tiles) { (void)tiles; }

@@ -2057,6 +2057,15 @@ bool LotSimulation::takesInSlot(std::int16_t object, std::int16_t container, std
     return r.outcome != Outcome::True;
 }
 
+void LotSimulation::runNamedTree(std::uint32_t guid, const std::string& name) {
+    const std::int16_t id = world_.firstWithGuid(guid, false);
+    SimObject* me = id != 0 ? world_.find(id) : nullptr;
+    const ObjectType* type = me != nullptr ? code_.objectType(guid) : nullptr;
+    if (const auto tree = type != nullptr ? code_.behaviorByName(type->group, name) : std::nullopt) {
+        note(vm_.runOnce(*me, type->group, *tree), id);
+    }
+}
+
 void LotSimulation::runObjectFunction(std::int16_t id, std::uint16_t entry) {
     SimObject* me = world_.find(id);
     const ObjectType* type = me ? code_.objectType(me->definition.guid()) : nullptr;

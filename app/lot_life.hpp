@@ -319,6 +319,7 @@ public:
     std::vector<ts2::sim::PieChoice> pieMenu(std::uint32_t object, bool shift = false);
     void setTestingCheats(bool on) { sim_->world().testingCheats = on; }
     void setMoveObjects(bool on) { moveObjects_ = on; }
+    void setSlowMotion(std::int64_t stepMs) { pacer_.setMaxStep(stepMs); }
     bool moveObjects() const { return moveObjects_; }
     bool testingCheats() const { return sim_->world().testingCheats; }
     // Only when the relationship has that value already.

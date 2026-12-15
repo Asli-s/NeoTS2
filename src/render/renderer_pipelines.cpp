@@ -689,6 +689,32 @@ void SdlGpuRenderer::makeOcclusionPipelines() {
     }
 }
 
+// The filming cheats: their blur, the bloom blended over the view, and the view drawn into the frame.
+void SdlGpuRenderer::makeFilmPipelines() {
+    const Shader vertex = loadShader(device_, shaderFolder_, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    const Shader blur = loadShader(device_, shaderFolder_, "film_blur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    const Shader bloom = loadShader(device_, shaderFolder_, "film_bloom.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    const Shader view = loadShader(device_, shaderFolder_, "film_view.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
+    SDL_GPUColorTargetDescription color{};
+    color.format = kFilmBlurFormat;
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(vertex, blur, nullptr, 0, nullptr, 0, &color, SDL_GPU_SAMPLECOUNT_1);
+    info.depth_stencil_state.enable_depth_test = false;
+    info.depth_stencil_state.enable_depth_write = false;
+    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_INVALID;
+    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+    info.target_info.has_depth_stencil_target = false;
+    film_.blur = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+    info.fragment_shader = view;
+    film_.view = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    info.fragment_shader = bloom;
+    color.blend_state = blendBy(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE);
+    film_.bloom = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    if (film_.blur == nullptr || film_.view == nullptr || film_.bloom == nullptr) {
+        throw sdlError("filming effects pipeline");
+    }
+}
+
 // The pools' caustics: the tile drawn over its whole target, and the shadow map, where the nearest
 // depth along the sun wins.
 void SdlGpuRenderer::makeCausticsPipelines(const std::filesystem::path& shaders) {

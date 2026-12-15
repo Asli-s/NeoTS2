@@ -14,6 +14,8 @@ constexpr std::uint32_t kZoomIn = 0xCCA298C4, kZoomOut = 0x2CA298E9;
 constexpr std::uint32_t kStartRotateLeft = 0x0CA29915, kStartRotateRight = 0x4CA2991E;
 constexpr std::uint32_t kStopRotateLeft = 0x0CA29916, kStopRotateRight = 0x4CA2991F;
 constexpr std::uint32_t kToggleCheatWindow = 0x6818C3C7;
+// The saved camera angles, with the parameter 0 to 5 for the keys 4 to 9. Restore eases there, Snap jumps.
+constexpr std::uint32_t kSaveCamera = 0xACA2982A, kRestoreCamera = 0xCCA29895, kSnapToCamera = 0x6DD2FA03;
 
 // Both the neighborhood's table and the lot's.
 constexpr std::uint32_t kCycleCameraController = 0x0CA8D3F3;

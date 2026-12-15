@@ -34,10 +34,20 @@ std::string createdModelName(const SimObject& object, const std::function<std::o
     return name ? drawnModelName(*name) : std::string{};
 }
 
+namespace {
+
+constexpr std::size_t kHiddenFlags = 0x22;  // object data
+
+} // namespace
+
 bool modelHidden(const SimObject& object) {
-    constexpr std::size_t kHiddenFlags = 0x22;
     constexpr std::int16_t kHidesModel = 0x21;
     return (object.data[kHiddenFlags] & kHidesModel) != 0;
+}
+
+bool effectsHidden(const SimObject& object) {
+    constexpr std::int16_t kHidesEffects = 0x24;
+    return (object.data[kHiddenFlags] & kHidesEffects) != 0;
 }
 
 } // namespace ts2::sim

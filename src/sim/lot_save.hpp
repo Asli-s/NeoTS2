@@ -142,6 +142,7 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
 struct LotCameraView {
     savedcamera::ViewState state;
     camera::Config rig;  // the camera file the view follows, for its zoom levels and orientations
+    savedcamera::Angles angles;  // those saved to keys since the lot was opened
 };
 
 // Whether the lot holds the records a save writes, at the version the game writes or at the

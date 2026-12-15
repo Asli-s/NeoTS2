@@ -29,6 +29,7 @@
 #include "create_sim_window.hpp"
 #include "turn_on_dialog.hpp"
 #include "cursors.hpp"
+#include "camera_angle.hpp"
 #include "free_camera.hpp"
 #include "neighborhood.hpp"
 #include "lot_daylight.hpp"
@@ -235,6 +236,7 @@ private:
         std::optional<ts2::camera::Config> freeRig;  // the free camera's settings
         // The view the lot was saved with, in the game's coordinates, when the camera came from it.
         std::optional<ts2::savedcamera::ViewState> savedView;
+        ts2::savedcamera::Angles savedAngles;  // the Live camera's, saved to keys
         std::size_t decorations = 0;  // the scene's first instances: the neighborhood's plants and decorations
         std::size_t surroundings = 0;  // those and the skirt's instances after them
         std::shared_ptr<const SkirtSource> skirt;  // none for a lot shown without its neighborhood
@@ -933,6 +935,16 @@ private:
     // when it is on.
     void toggleLotCamera(LotCamera camera);
     std::array<LotCameraState, 3> lotCameras_{};
+    // The angles saved to keys. Each camera has its own.
+    std::array<app::CameraAngles, 3> lotAngles_;  // by LotCamera
+    app::CameraAngles hoodAngles_;
+    std::filesystem::path hoodAnglesOf_;  // the neighborhood package they were saved in
+    std::array<std::optional<app::FreeCamera::Angle>, ts2::savedcamera::kSlots> lotFreeAngles_, hoodFreeAngles_;
+    // The Live camera's angles saved since the lot was opened, which its save writes.
+    std::array<bool, ts2::savedcamera::kSlots> liveAnglesNew_{};
+    // Does a key command that saves the camera's angle or goes back to a saved one. Returns whether it was one.
+    bool cameraAngleKey(const ts2::ui::Accelerators::Binding& binding);
+    void showAngleView(int storey, int wallMode);
     LotCamera lotCamera_ = LotCamera::Live;
     // The view Buy and Build mode show. Live mode puts the Live camera back and the view comes on
     // again on going back to Buy or Build.

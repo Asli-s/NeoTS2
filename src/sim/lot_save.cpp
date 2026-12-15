@@ -315,7 +315,8 @@ void rewriteLoadedRecords(SaveState& save, std::span<const std::int16_t> globals
             written = rewrittenScene(save, resource, anyAnimation);
         } else if (view && resource.key.type == savedcamera::kType && resource.key.instance == liveCamera) {
             if (const auto loaded = savedcamera::readRecord(bodyOf(resource))) {
-                written = savedcamera::writeRecord(savedcamera::viewRecord(*loaded, view->rig, view->state));
+                written = savedcamera::writeRecord(
+                    savedcamera::withAngles(savedcamera::viewRecord(*loaded, view->rig, view->state), view->rig, view->angles));
                 ++save.counts.camera;
             }
         }

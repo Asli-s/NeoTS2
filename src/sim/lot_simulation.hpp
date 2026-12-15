@@ -253,6 +253,8 @@ public:
     // Runs object function `entry` (an OBJf entry) of object `id` there and then, to its end within the
     // usual step limit. Nothing happens when the object is gone or the function or its tree is missing.
     void runObjectFunction(std::int16_t id, std::uint16_t entry);
+    // Runs the tree `name` from the code of the first object with the GUID, there and then.
+    void runNamedTree(std::uint32_t guid, const std::string& name);
     // Placement (OBJf 9), then Room Changed (OBJf 7) when the rooms the object's portals join changed,
     // with the object as its stack object and the two rooms as its params (see portalRoomsChanged).
     void runPlacement(std::int16_t id);

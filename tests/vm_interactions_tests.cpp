@@ -3080,14 +3080,19 @@ void cheatWindowRunsTheGamesCommands() {
     CHECK(!runCheat(properties, nullptr, "boolProp testingCheatsEnabled maybe").ok && properties.testingCheats());
     CHECK(!runCheat(properties, nullptr, "boolProp testingCheatsEnabled").ok);
     const std::vector<std::string> help{
+        "TSCheatSystem: bloom               : [R G B X] Changes color of screen visual. RGB is color [0,1], and X is the bloom amount [0,1]. Must use 'boolProp enablePostProcessing true' first.",
         "TSCheatSystem: expand              : Expands or contracts the output portion of the cheat console.",
         "TSCheatSystem: help                : [wildcard] [-all]  Logs this help output.",
+        "TSCheatSystem: letterBox           : [X] letterbox the screen (add black borders on top and bottom). X is the letterbox value [0,0.4]. Must use 'boolProp enablePostProcessing true' first.",
         "TSCheatSystem: lockAspiration      : lockAspiration [on/off]: Locks/Unlocks the aspiration score of sims on the lot.",
         "TSCheatSystem: maxMotives          : Sets all the motives to maximum for all sims on the lot",
         "TSCheatSystem: motiveDecay         : motiveDecay [on/off]: Turns motive decay on/off for all sims on the lot ",
         "TSCheatSystem: moveObjects         : [on|off] Allows user to move objects that are normally unmoveable.",
+        "TSCheatSystem: PlumbBobToggle      : Toggle the showing of plumbBob",
         "TSCheatSystem: setHour             : [0-23] sets the hour of the day",
-        "TSCheatSystem: setQuarterTilePlacement: args: [on | off] Turns quarter tile placement on/off."};
+        "TSCheatSystem: setQuarterTilePlacement: args: [on | off] Turns quarter tile placement on/off.",
+        "TSCheatSystem: slowMotion          : [0-8] slows the animation timer (0=normal speed)",
+        "TSCheatSystem: vignette            : [centerX centerY X] Blur rendering from specified center (upper left is 0,0, lower right is 1,1).  X is the amoung of blurring [0,1]. Must use 'boolProp enablePostProcessing true' first."};
     result = runCheat(properties, nullptr, "help");
     CHECK(result.ok && result.output == help);
     const std::vector<std::string> unknown{"Unknown command"};
@@ -3114,6 +3119,38 @@ void cheatWindowSetsTheHandsSnap() {
     CHECK(!runCheat(properties, nullptr, "moveObjects").ok);
     CHECK(!runCheat(properties, nullptr, "moveObjects maybe").ok);
     CHECK(runCheat(properties, nullptr, "moveobjects on").ok && !properties.moveObjects);
+}
+
+// bloom, vignette and letterBox take their numbers only with enablePostProcessing on, each kept within its
+// limits, and turning it off puts them back. slowMotion sets the clock's step for 0 to 8. PlumbBobToggle
+// runs the plumbob's own tree.
+void filmingCheatsSetTheView() {
+    using ts2::sim::runCheat;
+    ts2::sim::CheatProperties properties;
+    CHECK(runCheat(properties, nullptr, "letterBox 0.1").ok && properties.film.letterBox == 0);
+    CHECK(runCheat(properties, nullptr, "boolProp enablePostProcessing true").ok && properties.postProcessing());
+    CHECK(runCheat(properties, nullptr, "letterbox 0.1").ok && properties.film.letterBox == 0.1f);
+    CHECK(runCheat(properties, nullptr, "letterBox 3").ok && properties.film.letterBox == 0.4f);
+    CHECK(runCheat(properties, nullptr, "letterBox 0.1 0.2").ok && properties.film.letterBox == 0.4f);
+    CHECK(!runCheat(properties, nullptr, "letterBox wide").ok && properties.film.letterBox == 0.4f);
+    CHECK(runCheat(properties, nullptr, "bloom 0.2 0.1 -1 0.8").ok && properties.film.bloom == (std::array<float, 4>{0.2f, 0.1f, 0, 0.8f}));
+    CHECK(runCheat(properties, nullptr, "vignette 0.5 0.4 1").ok && properties.film.vignette == (std::array<float, 3>{0.5f, 0.4f, 1}));
+    CHECK(runCheat(properties, nullptr, "boolProp enablePostProcessing false").ok && properties.film.letterBox == 0 && properties.film.vignette[2] == 0);
+
+    CHECK(runCheat(properties, nullptr, "slowMotion 1").ok && properties.slowMotionStepMs == 84);
+    CHECK(runCheat(properties, nullptr, "slowMotion 99").ok && properties.slowMotionStepMs == 1);
+    CHECK(runCheat(properties, nullptr, "slowMotion").ok && properties.slowMotionStepMs == 1);
+    CHECK(!runCheat(properties, nullptr, "slowMotion very").ok && properties.slowMotionStepMs == 1);
+    CHECK(runCheat(properties, nullptr, "slowMotion 0").ok && properties.slowMotionStepMs == 200);
+
+    ts2::sim::World world;
+    std::array<std::int16_t, 256> globals{};
+    std::string ran;
+    const ts2::sim::CheatLot noTrees{world, globals};
+    ts2::sim::CheatLot lot = noTrees;
+    CHECK(runCheat(properties, &lot, "PlumbBobToggle").ok);
+    lot.runTree = [&](std::uint32_t guid, const std::string& tree) { ran = guid == 0xF37E5AE0 ? tree : ""; };
+    CHECK(runCheat(properties, &lot, "plumbbobtoggle").ok && ran == "PlumbBobToggle - Cheat");
 }
 
 // maxMotives sets motives 0-15 to 100 on every Sim, all but 2 and 10-13. motiveDecay off sets person
@@ -4216,6 +4253,7 @@ std::vector<Test> vmInteractionTests() {
         {"pie menu offers what checks allow", pieMenuOffersWhatChecksAllow},
         {"cheat window runs the game's commands", cheatWindowRunsTheGamesCommands},
         {"cheat window sets the hand's snap", cheatWindowSetsTheHandsSnap},
+        {"filming cheats set the view, the clock and the plumbob", filmingCheatsSetTheView},
         {"lot cheats set every Sim's motives and fields, and the hour", lotCheatsSetEverySim},
         {"debug lines start from Shift-clicked objects", debugLinesStartFromShiftClickedObjects},
         {"choices flagged to run at once skip the queue", choicesFlaggedToRunAtOnceSkipTheQueue},

@@ -15,7 +15,7 @@ namespace ts2::sim {
 // dropped, so at ultra speed the clock falls behind real time whenever frames are slow.
 class SpeedClock {
 public:
-    static constexpr std::int64_t kMaxStepMs = 200;     // real ms one update takes in
+    static constexpr std::int64_t kMaxStepMs = 200;     // real ms one update takes in at most, less in slow motion
     static constexpr std::int64_t kMaxCarryMs = 1000;   // real ms carried to later updates
     static constexpr double kMaxClockStepMs = 200.0;    // clock ms one update moves
 
@@ -27,17 +27,20 @@ public:
         rate_ = rate;
     }
     float rate() const { return rate_; }
+    // The slowMotion cheat: an update takes in at most `ms` of real time, kMaxStepMs for none. How slow the
+    // game gets depends on its frame rate, as the clock updates about once a frame.
+    void setMaxStep(std::int64_t ms) { maxStepMs_ = std::clamp<std::int64_t>(ms, 1, kMaxStepMs); }
 
     // Moves the clock by the real time since the last update. `watchMs` is the real time the clock
     // has run in all (ms), which stops while the game is paused.
     void update(std::int64_t watchMs) {
-        std::int64_t d = std::min(watchMs - lastWatch_, kMaxStepMs);
+        std::int64_t d = std::min(watchMs - lastWatch_, maxStepMs_);
         lastWatch_ = watchMs;
         d += carry_;
         carry_ = 0;
-        if (d > kMaxStepMs) {
-            carry_ = std::min(d - kMaxStepMs, kMaxCarryMs);
-            d = kMaxStepMs;
+        if (d > maxStepMs_) {
+            carry_ = std::min(d - maxStepMs_, kMaxCarryMs);
+            d = maxStepMs_;
         }
         const double f = std::min(static_cast<double>(d) * rate_ + frac_, kMaxClockStepMs);
         const auto whole = static_cast<std::int64_t>(f);
@@ -48,6 +51,7 @@ public:
 
 private:
     float rate_ = 1.0f;
+    std::int64_t maxStepMs_ = kMaxStepMs;
     std::int64_t lastWatch_ = 0;
     std::int64_t carry_ = 0;
     float frac_ = 0.0f;
@@ -75,6 +79,7 @@ public:
         }
         clock_.setRate(rate);
     }
+    void setMaxStep(std::int64_t ms) { clock_.setMaxStep(ms); }
     // Unpausing owes no time.
     void resume() {
         owedMs_ = 0;

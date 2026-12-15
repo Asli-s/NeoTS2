@@ -234,6 +234,12 @@ void Game::showNeighborhood(Built built) {
     orbit_ = hood_.camera;
     hoodDrift_ = hood_.drift;
     hoodFreeRig_ = std::move(hood_.freeRig);
+    // Coming back from a lot keeps the saved camera angles, another neighborhood starts without any.
+    if (hoodAnglesOf_ != openPackage_) {
+        hoodAngles_ = {};
+        hoodFreeAngles_ = {};
+        hoodAnglesOf_ = openPackage_;
+    }
     hoodSea_ = hood_.realisticSea;
     hoodPonds_ = hood_.realisticPonds;
     const std::int32_t hoodType = hood_.panel.hoodType;

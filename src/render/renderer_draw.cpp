@@ -677,7 +677,15 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     opaqueUniforms.clear();
     const bool overDepth = occluded && drawOcclusionPasses(f, opaque, opaqueUniforms, shadows, smooth);
 
-    drawMainPass(f, target, depthTexture, camera, {opaque, layers, blended, opaqueUniforms}, shadows, {smooth, occluded, overDepth});
+    // The filming cheats need a depth texture for the UI's pass, which the smooth-edge one can't be.
+    SDL_GPUTexture* const uiDepth = f.extras && !picturing_ && filmReady(width, height) ? depthFor(windowDepth_, width, height) : nullptr;
+    const bool film = uiDepth != nullptr;
+    drawMainPass(f, film ? film_.scene : target, depthTexture, camera, {opaque, layers, blended, opaqueUniforms}, shadows,
+                 {smooth, occluded, overDepth, film});
+    if (film) {
+        drawFilm(cmd, target);
+        drawSpritesOver(f, target, uiDepth);
+    }
     return true;
 }
 
@@ -842,7 +850,7 @@ void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTextu
     } else {
         drawList(f, lists.blended, 1);
     }
-    if (!instancesOnly_ && !sprites_.empty() && spriteVertices_) {
+    if (!how.film && !instancesOnly_ && !sprites_.empty() && spriteVertices_) {
         drawSprites(f);
     }
     SDL_EndGPURenderPass(f.pass);
@@ -1557,6 +1565,27 @@ void SdlGpuRenderer::drawWater(const Frame& f) {
 }
 
 // Sprites in order, one draw per run of the same texture.
+void SdlGpuRenderer::drawSpritesOver(Frame& f, SDL_GPUTexture* target, SDL_GPUTexture* depthTexture) {
+    if (sprites_.empty() || !spriteVertices_) {
+        return;
+    }
+    SDL_GPUColorTargetInfo color{};
+    color.texture = target;
+    color.load_op = SDL_GPU_LOADOP_LOAD;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    // The sprites don't test depth, but their pipeline is made for a pass that has it.
+    SDL_GPUDepthStencilTargetInfo depth{};
+    depth.texture = depthTexture;
+    depth.load_op = SDL_GPU_LOADOP_LOAD;
+    depth.store_op = SDL_GPU_STOREOP_STORE;
+    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    drawing_ = &single_;
+    f.pass = SDL_BeginGPURenderPass(f.cmd, &color, 1, &depth);
+    drawSprites(f);
+    SDL_EndGPURenderPass(f.pass);
+}
+
 void SdlGpuRenderer::drawSprites(const Frame& f) {
     SDL_BindGPUGraphicsPipeline(f.pass, drawing_->sprite);
     const float screen[4] = {static_cast<float>(f.width), static_cast<float>(f.height), 0, 0};

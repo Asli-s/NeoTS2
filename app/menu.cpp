@@ -180,6 +180,14 @@ void sprites(const ts2::ui::Screen& screen, double seconds, float scale, std::ve
     }
 }
 
+// The filming cheats' effects on the view, none unless enablePostProcessing is on.
+std::optional<ts2::render::FilmEffects> filmEffects(const ts2::sim::CheatProperties& cheats) {
+    if (!cheats.postProcessing()) {
+        return std::nullopt;
+    }
+    return ts2::render::FilmEffects{cheats.film.bloom, cheats.film.vignette, cheats.film.letterBox};
+}
+
 } // namespace
 
 Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRenderer& renderer, const std::filesystem::path& install,
@@ -1143,6 +1151,7 @@ void Game::updateLot(std::uint64_t now) {
     if (lotLife_) {
         lotLife_->setTestingCheats(cheats_.testingCheats());
         lotLife_->setMoveObjects(cheats_.moveObjects);
+        lotLife_->setSlowMotion(cheats_.slowMotionStepMs);
         buyHand_.setSnap(*lotLife_, {cheats_.snapObjectsToGrid(), handQuarterTiles_ && cheats_.quarterTilePlacement()});
     }
     updateHand(shown);
@@ -1436,6 +1445,7 @@ void Game::updateNeighborhood(std::uint64_t now) {
 }
 
 void Game::drawFrame() {
+    renderer_.setFilmEffects(filmEffects(cheats_));
     showSprites(static_cast<double>(ts2::platform::ticksNs()) / 1e9, inNeighborhood_ || inLot_);
     const bool panelsReady = options_.uiClicks.empty() || householdShown_;
     const bool runOver = runStarted_ && secondsSince(*runStarted_) >= options_.runSeconds;

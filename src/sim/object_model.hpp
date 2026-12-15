@@ -22,7 +22,11 @@ struct SimObject;
 
 // Whether scripts have hidden an object's or a Sim's model: bit 0x01 or 0x20 of object data 0x22, the
 // Hidden Flags. Emitters and thought balloons set it as they start, which is why their placeholder
-// models never show. A script shows the model again by clearing it. Effects play either way.
+// models never show. A script shows the model again by clearing it.
 [[nodiscard]] bool modelHidden(const SimObject& object);
+
+// Whether scripts have hidden the effects an object plays: bit 0x04 or 0x20 of the same flags, so an
+// emitter's bit 0x01 hides only its model. They play on unseen.
+[[nodiscard]] bool effectsHidden(const SimObject& object);
 
 } // namespace ts2::sim
