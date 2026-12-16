@@ -60,7 +60,8 @@ public:
 
     // Uploads `size` bytes of `texels`, region `to`'s rows with no gaps. Each row is staged at a pitch
     // of whole 256 bytes, which Direct3D 12 copies from on every GPU, so SDL needs no buffer of its
-    // own. False when the GPU is out of memory. Data short of the region is left out with a warning.
+    // own. On Metal the rows stay without gaps. False when the GPU is out of memory. Data short of the
+    // region is left out with a warning.
     [[nodiscard]] bool texture(const void* texels, std::size_t size, const SDL_GPUTextureRegion& to, SDL_GPUTextureFormat format,
                                const char* kind, bool cycle = false);
     // False when the GPU is out of memory.
@@ -100,6 +101,7 @@ private:
     SDL_GPUCommandBuffer* cmd_;
     SDL_GPUCopyPass* copy_;
     Uint32 perSubmit_;
+    bool padRows_;
     Uint32 inBatch_ = 0;
     std::vector<SDL_GPUTransferBuffer*> transfers_;
     SDL_GPUTransferBuffer* shared_ = nullptr;  // the one being filled

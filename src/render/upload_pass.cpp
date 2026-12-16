@@ -88,6 +88,13 @@ std::string sizeText(std::size_t bytes) {
     return std::format("{} bytes", bytes);
 }
 
+// SDL 3.4.22 ignores the row width it is given on Metal and reads rows with no gaps, so padded
+// pictures would come out slanted.
+bool takesPaddedRows(SDL_GPUDevice* device) {
+    const char* driver = SDL_GetGPUDeviceDriver(device);
+    return driver == nullptr || std::strcmp(driver, "metal") != 0;
+}
+
 } // namespace
 
 Uint32 batchSize() {
@@ -160,7 +167,7 @@ std::string describe(const UploadItem& item) {
 }
 
 UploadPass::UploadPass(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, Uint32 copiesPerSubmit)
-    : device_(device), cmd_(cmd), copy_(SDL_BeginGPUCopyPass(cmd)), perSubmit_(copiesPerSubmit) {}
+    : device_(device), cmd_(cmd), copy_(SDL_BeginGPUCopyPass(cmd)), perSubmit_(copiesPerSubmit), padRows_(takesPaddedRows(device)) {}
 
 UploadPass::~UploadPass() {
     unmap();
@@ -237,7 +244,7 @@ bool UploadPass::texture(const void* texels, std::size_t size, const SDL_GPUText
         diag::warnOnce("renderer: a texture's data is shorter than its size, so it is left out");
         return true;
     }
-    const bool padded = block > 0 && kRowPitch % blockBytes == 0;
+    const bool padded = padRows_ && block > 0 && kRowPitch % blockBytes == 0;
     const std::size_t pitch = padded ? (rowBytes + kRowPitch - 1) / kRowPitch * kRowPitch : rowBytes;
     const std::size_t total = pitch * rows;
     if (total > std::numeric_limits<Uint32>::max()) {
