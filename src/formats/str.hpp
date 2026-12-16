@@ -21,10 +21,13 @@ struct StringTable {
     bool supported = true;
     std::vector<Entry> entries;
 
-    std::vector<const Entry*> forLanguage(std::uint8_t language) const;
+    // The texts point into the table, so neither of these can be asked of a table about to go away.
+    std::vector<const Entry*> forLanguage(std::uint8_t language) const&;
+    std::vector<const Entry*> forLanguage(std::uint8_t language) const&& = delete;
     // The texts the game shows in `language`, by place: the language's own text, or US English's at
     // that place when the language has none there or an empty one. As long as the longer of the two.
-    std::vector<const Entry*> inLanguage(std::uint8_t language) const;
+    std::vector<const Entry*> inLanguage(std::uint8_t language) const&;
+    std::vector<const Entry*> inLanguage(std::uint8_t language) const&& = delete;
 };
 
 // The language the game's text is shown in, as a string table numbers it (1 is US English, 5 is

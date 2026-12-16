@@ -2329,19 +2329,22 @@ int checkTypeTables(ResourceIndex& index, int count, char** lots) {
                 // The fifth value: the entries of the type's string table 0x100, if it has one.
                 std::size_t strings = 0;
                 if (const auto* r = index.find({ts2::types::kStringTable, type->group, 0x100, 0})) {
-                    strings = ts2::str::parse(index.read(*r)).forLanguage(1).size();
+                    const auto textTable = ts2::str::parse(index.read(*r));
+                    strings = textTable.forLanguage(1).size();
                 }
                 mark("word4 is the count of string table 0x100", word(4) == strings, std::string(detail) + " strings " + std::to_string(strings));
                 std::size_t semiStrings = 0;
                 const std::uint32_t semi = code.semiGlobalGroup(type->group);
                 if (const auto* r = semi != 0 ? index.find({ts2::types::kStringTable, semi, 0x100, 0}) : nullptr) {
-                    semiStrings = ts2::str::parse(index.read(*r)).forLanguage(1).size();
+                    const auto textTable = ts2::str::parse(index.read(*r));
+                    semiStrings = textTable.forLanguage(1).size();
                 }
                 mark("word4 is the count of the semi-global's string table 0x100", word(4) == semiStrings,
                      std::string(detail) + " semi strings " + std::to_string(semiStrings));
                 std::uint32_t firstNumber = 0;
                 if (const auto* r = semi != 0 ? index.find({ts2::types::kStringTable, semi, 0x100, 0}) : nullptr) {
-                    const auto texts = ts2::str::parse(index.read(*r)).forLanguage(1);
+                    const auto textTable = ts2::str::parse(index.read(*r));
+                    const auto texts = textTable.forLanguage(1);
                     if (!texts.empty()) {
                         firstNumber = static_cast<std::uint32_t>(std::strtoul(texts[0]->value.c_str(), nullptr, 10));
                     }
@@ -2383,7 +2386,8 @@ int checkTypeTables(ResourceIndex& index, int count, char** lots) {
                 const auto* catalog = index.find({ts2::types::kCatalogString, type->group, d.field(ts2::objd::field::kCatalogStringsId), 0});
                 std::string catalogName;
                 if (catalog != nullptr) {
-                    const auto texts = ts2::str::parse(index.read(*catalog)).forLanguage(1);
+                    const auto textTable = ts2::str::parse(index.read(*catalog));
+                    const auto texts = textTable.forLanguage(1);
                     if (!texts.empty()) {
                         catalogName = texts[0]->value;
                     }
@@ -2564,7 +2568,8 @@ int checkAttributeCounts(ResourceIndex& index, int count, char** lots) {
             std::size_t labels = 0;
             const std::uint32_t semiGroup = code.semiGlobalGroup(type->group);
             if (const auto* r = semiGroup != 0 ? index.find({ts2::types::kStringTable, semiGroup, 0x100, 0}) : nullptr) {
-                labels = ts2::str::parse(index.read(*r)).forLanguage(1).size();
+                const auto textTable = ts2::str::parse(index.read(*r));
+                labels = textTable.forLanguage(1).size();
             }
             ++tally[semi == labels ? "semi = the semi-global's string table 0x100" : "semi != the semi-global's string table 0x100"];
             const std::size_t rule = semiGroup != type->group ? labels : 0;

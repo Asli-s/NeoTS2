@@ -133,7 +133,8 @@ std::optional<DecorationEntry> decorationEntry(std::span<const std::uint8_t> byt
         entry.pictureGroup = propset::number(p, "thumbnailgroupid");
         entry.picture = propset::number(p, "thumbnailinstanceid");
         if (const auto text = strings(propset::number(p, "stringsetgroupid"), propset::number(p, "stringsetid")); !text.empty()) {
-            const auto shown = str::parse(text).inLanguage(str::textLanguage());
+            const auto table = str::parse(text);
+            const auto shown = table.inLanguage(str::textLanguage());
             entry.name = !shown.empty() ? shown[0]->value : std::string{};
             entry.description = shown.size() > 1 ? shown[1]->value : std::string{};
         }

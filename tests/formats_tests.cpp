@@ -3156,7 +3156,8 @@ void smallLotRecordsWriteBack() {
     CHECK(strBytes.size() == 68 + 4 + 7 + 8 + 3 + 7 && strBytes[3] == 0 && strBytes[64] == 0xFD && strBytes[65] == 0xFF && strBytes[66] == 5);
     const auto strAgain = ts2::str::readRecord(strBytes);
     CHECK(strAgain && strAgain->name == "Sim" && strAgain->entries.size() == 5 && strAgain->entries[2].description == "d");
-    CHECK(ts2::str::parse(strBytes).forLanguage(1).size() == 2);
+    const auto strTable = ts2::str::parse(strBytes);
+    CHECK(strTable.forLanguage(1).size() == 2);
     // A language shows its own text where it has a non-empty one, else US English's at that place.
     ts2::str::StringTable shown;
     shown.entries = {{1, "Play", ""}, {1, "Quit", ""}, {1, "Help", ""}, {5, "Gioca", ""}, {5, "", ""}};

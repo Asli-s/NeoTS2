@@ -22,7 +22,7 @@ std::atomic<std::uint8_t> shownLanguage{kUsEnglish};
 
 } // namespace
 
-std::vector<const Entry*> StringTable::forLanguage(std::uint8_t language) const {
+std::vector<const Entry*> StringTable::forLanguage(std::uint8_t language) const& {
     std::vector<const Entry*> out;
     for (const auto& e : entries) {
         if (e.language == language) {
@@ -32,7 +32,7 @@ std::vector<const Entry*> StringTable::forLanguage(std::uint8_t language) const 
     return out;
 }
 
-std::vector<const Entry*> StringTable::inLanguage(std::uint8_t language) const {
+std::vector<const Entry*> StringTable::inLanguage(std::uint8_t language) const& {
     std::vector<const Entry*> out = forLanguage(language);
     if (language == kUsEnglish) {
         return out;
