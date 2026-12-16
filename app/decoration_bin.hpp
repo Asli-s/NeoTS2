@@ -39,6 +39,8 @@ public:
     int load(ts2::ui::Screen& screen, ts2::content::UiData& data, std::vector<Item> items);
     void remove();
     int window() const { return root_; }
+    // Closes the description popup of the decoration clicked, if it is open.
+    void closeDescription() { grid_.closeDescription(); }
     // Shows or hides the bin. Showing it picks the Hand Tool, as the game does.
     void show(bool show);
     bool shown() const;

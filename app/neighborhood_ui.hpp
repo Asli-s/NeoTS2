@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <future>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
@@ -142,12 +143,9 @@ public:
     void showOptions(bool show);
     // Hides every neighborhood panel (under the neighborhood chooser), or shows them again as they were.
     void hideAll(bool hide);
-    // Hides the puck in the lower left corner while the free camera is on, or shows it again.
-    void hidePuck(bool hide) {
-        if (puck_ >= 0) {
-            screen_.setVisible(puck_, !hide);
-        }
-    }
+    // Hides the puck and the bin or options it has open while the free camera is on, or shows them
+    // again as they were. The top bar stays.
+    void hideForFreeCamera(bool hide);
     GameOptionsPanel& gameOptions() { return gameOptions_; }
     GraphicsOptionsPanel& graphicsOptions() { return graphicsOptions_; }
     AudioOptionsPanel& audioOptions() { return audioOptions_; }
@@ -398,7 +396,10 @@ private:
     GameOptionsPanel gameOptions_{screen_, optionsMenu_};
     GraphicsOptionsPanel graphicsOptions_{screen_, optionsMenu_};
     AudioOptionsPanel audioOptions_{screen_, optionsMenu_};
-    std::vector<std::pair<int, bool>> hidden_;  // the panels hideAll hid, and whether each was shown
+    using HiddenWindows = std::vector<std::pair<int, bool>>;  // windows hidden for a while, and whether each was shown
+    void hideWindows(HiddenWindows& hidden, std::initializer_list<int> windows);
+    void showHidden(HiddenWindows& hidden);
+    HiddenWindows hidden_, hiddenForCamera_;  // by hideAll, and by hideForFreeCamera
     std::set<int> scriptShown_;                  // the top bar's windows its script shows
     int tag_ = -1;
     std::vector<std::array<int, 2>> tagLines_;  // each line's text in the name font and in the price font

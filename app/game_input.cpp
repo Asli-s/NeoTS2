@@ -436,7 +436,7 @@ void Game::toggleFreeCamera() {
         freeMouse_.reset();
         orbit_ = std::move(*hoodOrbitBefore_);
         hoodOrbitBefore_.reset();
-        hoodUi_.hidePuck(false);
+        hoodUi_.hideForFreeCamera(false);
         pf::showCursor();
         return;
     }
@@ -449,8 +449,7 @@ void Game::toggleFreeCamera() {
         freeCam_.emplace(*hoodFreeRig_);
         freeCam_->enter(orbit_);
         hoodUi_.showTag(0, 0, 0);
-        // The game hides only the puck.
-        hoodUi_.hidePuck(true);
+        hoodUi_.hideForFreeCamera(true);
         pf::hideCursor();
         return;
     }

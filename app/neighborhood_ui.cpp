@@ -1507,6 +1507,7 @@ void NeighborhoodUi::close() {
     cardLot_ = 0;
     binBeforeCard_ = Bin::None;
     hidden_.clear();
+    hiddenForCamera_.clear();
     scriptShown_.clear();
     familyStrip_ = {};
     lotStrip_ = {};
@@ -1678,19 +1679,39 @@ void NeighborhoodUi::setLotName(std::uint32_t lot, const std::string& name) {
     }
 }
 
+void NeighborhoodUi::hideWindows(HiddenWindows& hidden, std::initializer_list<int> windows) {
+    if (!hidden.empty()) {
+        return;
+    }
+    for (const int w : windows) {
+        if (w >= 0) {
+            hidden.emplace_back(w, screen_.visible(w));
+            screen_.setVisible(w, false);
+        }
+    }
+}
+
+void NeighborhoodUi::showHidden(HiddenWindows& hidden) {
+    for (const auto& [w, shown] : hidden) {
+        screen_.setVisible(w, shown);
+    }
+    hidden.clear();
+}
+
 void NeighborhoodUi::hideAll(bool hide) {
-    if (hide && hidden_.empty()) {
-        for (const int w : {panel_, families_, lots_, glow_, glowTail_, movingPicture_, card_, tag_, options_, decorations_.window()}) {
-            if (w >= 0) {
-                hidden_.emplace_back(w, screen_.visible(w));
-                screen_.setVisible(w, false);
-            }
-        }
-    } else if (!hide) {
-        for (const auto& [w, shown] : hidden_) {
-            screen_.setVisible(w, shown);
-        }
-        hidden_.clear();
+    if (hide) {
+        hideWindows(hidden_, {panel_, families_, lots_, glow_, glowTail_, movingPicture_, card_, tag_, options_, decorations_.window()});
+    } else {
+        showHidden(hidden_);
+    }
+}
+
+void NeighborhoodUi::hideForFreeCamera(bool hide) {
+    if (hide) {
+        decorations_.closeDescription();
+        hideWindows(hiddenForCamera_, {puck_, families_, lots_, decorations_.window(), options_, movingPicture_});
+    } else {
+        showHidden(hiddenForCamera_);
     }
 }
 
