@@ -852,6 +852,11 @@ else()
         set(shader_outputs)
         # The shaders the OpenGL 2 renderer draws with (skinned ones are posed on the CPU there).
         set(gl2_shaders scene.vert scene.frag ui.vert ui.frag particle.vert particle.frag terrain.vert terrain.frag sky.vert sky.frag road.vert road.frag imposter.vert imposter.frag water.vert water.frag)
+        # Metal numbers storage buffers its own way (see STORAGE in sdl_gpu.hlsli).
+        set(metal_define)
+        if(APPLE)
+            set(metal_define -DNEOTS2_METAL=1)
+        endif()
         if(sdlgpu_enabled)
         foreach(shader ao_depth.frag ao_solid.frag ao.frag ao_blur.frag ao_halfdepth.frag ao_upsample.frag bounce.frag bounce_up.frag scene.vert skinned.vert scene.frag ui.vert ui.frag particle.vert particle.frag terrain.vert terrain.frag sky.vert sky.frag water.vert water.frag pool.vert pool.frag sea.vert sea.frag pond.vert pond.frag mirror.vert mirror.frag caustics.frag pool_shadow.frag road.vert road.frag imposter.vert imposter.frag shadow_caster.frag shadow_blur.frag object_blur.frag film_blur.frag film_bloom.frag film_view.frag)
             if(shader MATCHES "vert$")
@@ -875,7 +880,7 @@ else()
                 endif()
                 add_custom_command(OUTPUT ${output}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${shader_dir}
-                    COMMAND ${NEOTS2_SHADER_COMPILER} -x hlsl -DNEOTS2_SPIRV=1 -fshader-stage=${stage} -fentry-point=main --target-env=vulkan1.1 -o ${output} ${source}
+                    COMMAND ${NEOTS2_SHADER_COMPILER} -x hlsl -DNEOTS2_SPIRV=1 ${metal_define} -fshader-stage=${stage} -fentry-point=main --target-env=vulkan1.1 -o ${output} ${source}
                     DEPENDS ${source} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/sdl_gpu.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/pool_sea.hlsli
@@ -884,7 +889,7 @@ else()
             else()
                 add_custom_command(OUTPUT ${output}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${shader_dir}
-                    COMMAND ${NEOTS2_SHADER_COMPILER} -nologo ${shader_target} -T ${profile} -E main -Fo ${output} ${source}
+                    COMMAND ${NEOTS2_SHADER_COMPILER} -nologo ${shader_target} ${metal_define} -T ${profile} -E main -Fo ${output} ${source}
                     DEPENDS ${source} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/object_light.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/sdl_gpu.hlsli
                             ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/pool_sea.hlsli

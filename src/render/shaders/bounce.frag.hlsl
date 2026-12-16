@@ -11,11 +11,11 @@ COMBINED SamplerState depthSampler : register(s0, space2);
 COMBINED Texture2D<float4> normalTexture : register(t1, space2);
 COMBINED SamplerState normalSampler : register(s1, space2);
 // The objects' grid, four of its packed values to each.
-ByteAddressBuffer gridMap : register(t2, space2);
+ByteAddressBuffer gridMap : STORAGE(t2, t1);
 // The Sims' balls, three rows each (see scene::litground::simBalls).
-ByteAddressBuffer simMap : register(t3, space2);
+ByteAddressBuffer simMap : STORAGE(t3, t2);
 // The lit ground, as the scene shader reads it: its floors' heights and its walls.
-ByteAddressBuffer litGroundMap : register(t4, space2);
+ByteAddressBuffer litGroundMap : STORAGE(t4, t3);
 
 cbuffer Bounce : register(b0, space3) {
     row_major float4x4 clipToWorld;

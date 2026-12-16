@@ -103,13 +103,13 @@ cbuffer Shadows : register(b1, space3) {
 
 // Whether the sea lies over each of the neighborhood's tiles in lot view, 1 or 0 (see
 // scene::PaintedTerrain::seaCover).
-ByteAddressBuffer seaCover : register(t16, space2);
+ByteAddressBuffer seaCover : STORAGE(t16, t2);
 
 // Not in the original game: the light the lot's ground and floors send back up (see scene::LitGround),
 // by level, then y, then x. rgb: the sun's light, a: the floor's height (below -1000 where there is
 // none). Then the same again for the rest of the light (a: the texel's room), their average (see
 // scene::LitGround::average), then the walls (see scene::LitGround::walls).
-ByteAddressBuffer litGroundMap : register(t17, space2);
+ByteAddressBuffer litGroundMap : STORAGE(t17, t3);
 
 // Whether the sea lies over the ground at `world`. Ground lower than the sea can be dry.
 bool underSea(float3 world) {
