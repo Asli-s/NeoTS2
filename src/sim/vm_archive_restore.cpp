@@ -58,7 +58,8 @@ std::vector<SimObject*> makeArchived(World& world, CodeSource& code, const Objec
 
 // Restores the objects of the object archive `archive`, as the game does when a token that names an
 // archive is made into an object again. An archive put away this session and not saved yet gives
-// back its own objects. Otherwise each archived object is made from its type
+// back its own objects, unless they never left the lot: a shop archives what stays on its shelf, and
+// what it takes out are new objects. Otherwise each archived object is made from its type
 // (a multi-tile one with all its parts, its saved parts loaded into them in order) and given its
 // saved state. Ids it saved are then mapped to the new ones: its own id and lead, its container
 // (object data 0x02, 0x5A and 0x5F) and what its slots hold, an id not in the archive becoming 0.
@@ -74,6 +75,9 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
     // It stays waiting until the inventory's commit, which hides its objects again when they weren't
     // put down.
     const World::PendingArchive* pending = world().findPendingArchive(archiveId, owner);
+    if (pending != nullptr && !pending->putAway) {
+        world().keepOnlyCopied(archiveId, owner);
+    }
     if (pending != nullptr && pending->copied && pending->record.empty()) {
         return restoreCopied(*pending, params);
     }

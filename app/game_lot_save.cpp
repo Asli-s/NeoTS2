@@ -511,9 +511,15 @@ std::string Game::saveLot(bool writeLot) {
             writer.add(openPackage_, ts2::dbpf::writeImage(own), ts2::content::SaveTarget::Replace);
         }
         for (const std::filesystem::path& other : otherChangedNeighborhoods(openFolder_, {hoodFile, openPackage_}, lotLife_->simulation().world())) {
-            ts2::dbpf::PackageImage image = ts2::dbpf::readImage(readFile(other));
-            hoodCounts.changedLots += ts2::sim::saveLotChanges(image, lotLife_->simulation().world());
-            writer.add(other, ts2::dbpf::writeImage(image), ts2::content::SaveTarget::Replace);
+            try {
+                const auto& world = lotLife_->simulation().world();
+                ts2::dbpf::PackageImage image = ts2::dbpf::readImage(readFile(other));
+                const int changed = ts2::sim::saveLotChanges(image, world, made.problem.empty() ? std::set<std::int16_t>{} : world.addedNeighbors());
+                writer.add(other, ts2::dbpf::writeImage(image), ts2::content::SaveTarget::Replace);
+                hoodCounts.changedLots += changed;
+            } catch (const std::exception& ex) {  // the lot being played is still saved
+                ts2::diag::warning(std::string("save: a changed lot's neighborhood can't be read, so the change is left out: ") + ex.what());
+            }
         }
         for (ts2::sim::NewCharacterFile& newFile : made.files) {
             writer.add(newFile.path, std::move(newFile.bytes), ts2::content::SaveTarget::Create);

@@ -14,6 +14,9 @@ namespace pf = ts2::platform;
 // The page works in Buy and Build mode. It opens Buy mode from the others, and closing it goes back.
 void Game::updateBuildShop() {
     using Tool = LotUi::Tool;
+    if (freeCam_) {
+        return;  // the panel is only hidden and comes back with the mode
+    }
     auto& panel = lotUi_.businessPanel();
     const bool open = panel.page() == BusinessPanel::Page::BuildTools;
     if (open && !shopFrom_) {
@@ -59,12 +62,20 @@ void Game::closeBuildTools() {
     lotUi_.businessPanel().endWholesale();
     lotLife_->buyWholesale(0);
     if (!lotUi_.buyOrBuild()) {
+        lotUi_.endWholesale();
         return;
     }
     lotAction(LotUi::Action::HandTool);
     lotUi_.reopenMode();
     if (from != lotUi_.mode()) {
         lotAction(lotUi_.modeKey(from));
+    }
+}
+
+void Game::answerBusinessPerks(bool accepted) {
+    lotUi_.answerBusinessPerks(*lotLife_, accepted);
+    if (accepted) {
+        buyHand_.noteChange();
     }
 }
 
@@ -100,7 +111,11 @@ bool Game::forSaleToolMouse(const pf::Event& e, float x, float y) {
         forSalePressed_ = true;
         hoverForSale(object, point);
     } else if (std::exchange(forSalePressed_, false) && object != 0) {
-        showSaleMark(lotLife_->toggleForSale(object, lotUi_.businessPanel().priceLevel()), point);
+        const LotLife::SaleMark mark = lotLife_->toggleForSale(object, lotUi_.businessPanel().priceLevel());
+        if (mark.what == LotLife::SaleMark::What::Price || mark.what == LotLife::SaleMark::What::Unmarked) {
+            buyHand_.noteChange();
+        }
+        showSaleMark(mark, point);
     }
     return true;
 }

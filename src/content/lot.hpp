@@ -21,6 +21,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -135,6 +136,7 @@ struct Lot {
     // The lot ids of kNeighborRemap's first table, which the other tables don't have.
     std::unordered_map<std::uint32_t, std::uint32_t> lotRemap;
     LotOutfits outfits;
+    std::set<std::uint32_t> outfitNumbers;  // those of every work outfit saved, read or not
     // Routes of Sims saved part way through a walk, by Sim id (the routing aggregate's instance).
     std::map<std::uint32_t, lotrecords::RouteObject> savedRoutes;
     // The pause along those routes asked for by Generic Sims Call 0x43: the caller's id, then the
@@ -198,8 +200,7 @@ Lot loadLot(const std::filesystem::path& path);
 constexpr std::uint32_t kDebugHugGuid = 0x6DB7E00F;
 
 // Gives each object whose type isn't installed, such as one from a removed mod, the fallback type saved
-// with it, when that one is installed, as the game does. Sims keep their type. `installed` answers for
-// types other than Sims.
+// with it, when that one is installed. Sims keep their type. `installed` answers for types other than Sims.
 // BUGFIX: the debug hug is never a fallback, and an object of that type gets no type, so the lot
 // loads without it. The original puts it on the lot, saves it there, and Sims hug without end.
 void useFallbackTypes(Lot& lot, const std::function<bool(std::uint32_t)>& installed);

@@ -314,9 +314,11 @@ int inventoryTokenArchiveGuids(lua_State* L) {
         const bool neighbor = self->kind == static_cast<int>(InventoryKind::Neighbor);
         const auto owner = static_cast<std::int16_t>(neighbor ? self->id : 0);
         const std::uint32_t id = token ? token->value2 : 0;
-        if (const World::PendingArchive* pending = id != 0 ? world.findPendingArchive(id, owner) : nullptr) {
+        const World::PendingArchive* pending = id != 0 ? world.findPendingArchive(id, owner) : nullptr;
+        const bool copied = pending != nullptr && !pending->record.empty();
+        if (pending != nullptr && !copied) {
             std::ranges::transform(pending->objects, std::back_inserter(guids), &World::PendingObject::guid);
-        } else if (const auto bytes = id != 0 ? world.archive(id, owner) : std::nullopt) {
+        } else if (const auto bytes = copied ? std::optional(pending->record) : id != 0 ? world.archive(id, owner) : std::nullopt) {
             if (const auto record = archive::readRecord(*bytes)) {
                 std::ranges::transform(record->objects, std::back_inserter(guids), &archive::Object::guid);
             }

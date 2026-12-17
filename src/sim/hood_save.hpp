@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <span>
 #include <utility>
 
@@ -76,6 +77,6 @@ HoodSaveCounts fillMadeHouseholdPackage(dbpf::PackageImage& hood, const World& w
 
 // Writes what scripts changed of lots (see LotChanges) and of the businesses on them into the package
 // of a neighborhood that has nothing else to save. Gives how many records it changed.
-int saveLotChanges(dbpf::PackageImage& hood, const World& world);
+int saveLotChanges(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut = {});
 
 } // namespace ts2::sim

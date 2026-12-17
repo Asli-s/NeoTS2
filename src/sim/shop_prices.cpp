@@ -18,10 +18,10 @@ constexpr int kPriceKey = 1, kValueKey = 2;
 // "Token - Secret Network - Cheap Catalog" and "Expensive Catalog".
 constexpr std::uint32_t kCheapCatalog = 0x74D328A8, kDearCatalog = 0xF4D3289F;
 
-// To the nearest whole number, halves to the even one.
+// To the nearest whole number, halves to the even one. 0 for what is not a number.
 std::int32_t rounded(double value) {
     constexpr double kMost = 2000000000;
-    return static_cast<std::int32_t>(std::nearbyint(std::clamp(value, -kMost, kMost)));
+    return std::isnan(value) ? 0 : static_cast<std::int32_t>(std::nearbyint(std::clamp(value, -kMost, kMost)));
 }
 
 // Value 1 of the first such token that has one.

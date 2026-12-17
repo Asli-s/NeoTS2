@@ -2,6 +2,8 @@
 // A setter changes the world's copy, which the next save writes.
 #include "sim/lua_internals.hpp"
 
+#include <cmath>
+
 namespace ts2::sim::lua_detail {
 
 namespace {
@@ -81,7 +83,9 @@ int getMultiplier(lua_State* L) {
 
 int setMultiplier(lua_State* L) {
     const float value = singleOf(lua_tonumber(L, 2));
-    changedInfo(L).wholesaleMultiplier = value;
+    if (std::isfinite(value)) {
+        changedInfo(L).wholesaleMultiplier = value;
+    }
     return 0;
 }
 

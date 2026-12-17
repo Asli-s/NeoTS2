@@ -74,7 +74,8 @@ bool Execution::leavesWithContainer(const SimObject& object) const {
         if (holder == nullptr) {
             return false;
         }
-        if (holder->removed || holder->removing) {
+        // One kept until the lot unloads, as in an inventory, doesn't take its contents with it.
+        if (holder->removing || (holder->removed && !holder->keptUntilUnload)) {
             return true;
         }
     }
@@ -156,7 +157,8 @@ void Execution::takeAway(SimObject& object, bool cleanUpAll) {
 bool Execution::changeLight(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const std::int16_t id = read(o[2], static_cast<std::uint16_t>(o[3] | o[4] << 8), f);
-    SimObject* target = world().find(id);
+    // An object being deleted is still there until the tick ends.
+    SimObject* target = world().findIncludingRemoved(id);
     if (target == nullptr) {
         throw Stop{Outcome::Error, "object not found for Change Light", std::to_string(id)};
     }
@@ -167,7 +169,7 @@ bool Execution::changeLight(const bhav::Instruction& in, Frame& f) {
     if (o[8] != 0xFF) {
         // The light names come from the stack object's table, so a Sim lighting a cake's candles
         // reads the cake's.
-        const SimObject* named = world().find(stackObject());
+        const SimObject* named = world().findIncludingRemoved(stackObject());
         if (named == nullptr) {
             throw Stop{Outcome::Error, "Change Light needs a stack object to name its light", std::to_string(stackObject())};
         }

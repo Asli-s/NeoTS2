@@ -341,6 +341,7 @@ private:
             it->second.stale = true;
         }
     }
+    bool routing_ = false;  // while a route is being searched for
     RouteRandom routeJitter_{1};             // the search's small step costs run on from plan to plan, as the game's
     std::uint32_t routePlans_ = 0;
     // The last start each Sim logged (object and interaction), so a loop of the same one is logged once.

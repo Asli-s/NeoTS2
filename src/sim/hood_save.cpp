@@ -313,7 +313,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
     return counts;
 }
 
-int saveLotChanges(dbpf::PackageImage& hood, const World& world) {
+int saveLotChanges(dbpf::PackageImage& hood, const World& world, const std::set<std::int16_t>& leftOut) {
     int changed = 0;
     for (dbpf::StoredResource& resource : hood.resources) {
         if (resource.key.type != nhood::kLotDescriptionType) {
@@ -329,7 +329,7 @@ int saveLotChanges(dbpf::PackageImage& hood, const World& world) {
             ++changed;
         }
     }
-    return changed + saveBusinesses(hood, world);
+    return changed + saveBusinesses(hood, world, leftOut);
 }
 
 } // namespace ts2::sim

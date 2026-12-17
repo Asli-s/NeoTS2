@@ -1725,7 +1725,7 @@ bool Execution::wantSatisfy(const bhav::Instruction& in, Frame& f) {
         const bool queued = world().wantsState().queue.contains(neighbor);
         auto& wants = world().neighborWants(neighbor);
         auto& fears = world().neighborFears(neighbor);
-        bool satisfied = false;
+        bool satisfied = false, listsSaved = queued;
         std::int64_t points = 0, influence = 0;
         // The record keeps the numbers of the last want it met, and the Sim gets them all.
         const auto meet = [&](const swaf::Want& met) {
@@ -1746,7 +1746,7 @@ bool Execution::wantSatisfy(const bhav::Instruction& in, Frame& f) {
             if (w.guid == 0 || !wantMatches(w, request, def->op)) {
                 continue;
             }
-            if (!satisfied && !queued) {
+            if (!std::exchange(listsSaved, true)) {
                 saveWantsForRefill(world(), neighbor);
             }
             meet(w);

@@ -55,7 +55,8 @@ bool World::businessUnreadable(std::int32_t lot) const {
 }
 
 bool World::createBusiness(std::int32_t lot) {
-    if (business(lot) != nullptr) {
+    // One that can't be read stays as it is in the save.
+    if (business(lot) != nullptr || businessUnreadable(lot)) {
         return false;
     }
     changedBusinesses_[lot] = business::Business{};

@@ -203,7 +203,7 @@ private:
     // nearest texture coordinates.
     [[nodiscard]] std::uint32_t counterpart(std::uint32_t vertex, std::uint32_t to) const {
         std::uint32_t best = vertex;
-        float nearest = std::numeric_limits<float>::max();
+        float nearest = std::numeric_limits<float>::infinity();
         for (const std::uint32_t t : around_[to]) {
             for (const std::uint32_t v : triangles_[t]) {
                 if (cornerOf_[v] != to) {
@@ -220,6 +220,9 @@ private:
                     }
                     apart += 1 - facing;
                 }
+                if (!std::isfinite(apart)) {
+                    apart = std::numeric_limits<float>::max();  // a broken mesh's normals or texture coordinates
+                }
                 if (apart < nearest) {
                     nearest = apart;
                     best = v;
@@ -229,7 +232,8 @@ private:
         return best;
     }
 
-    // Moves a corner onto another. Returns false when a triangle would turn over.
+    // Moves a corner onto another. Returns false when a triangle would turn over or can't
+    // be moved.
     bool close(std::uint32_t from, std::uint32_t to) {
         std::vector<std::pair<std::uint32_t, Triangle>> moved;
         for (const std::uint32_t t : around_[from]) {
@@ -241,6 +245,9 @@ private:
             for (std::uint32_t& v : after) {
                 if (cornerOf_[v] == from) {
                     v = counterpart(v, to);
+                    if (cornerOf_[v] != to) {
+                        return false;
+                    }
                 }
             }
             if (!flat(after) && dot(before, normalOf(after)) <= 0) {

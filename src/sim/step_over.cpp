@@ -16,14 +16,16 @@ bool onLot(const SimObject& object) { return object.x != kOffLot && object.y != 
 } // namespace
 
 void updateStepOver(World& world, CodeSource& code, Vm& vm, SimObject& object) {
-    if (object.isPerson() || object.removed || (object.data[kPlacementFlagsField] & kOnWall) != 0) {
+    // A portal never gets one of its own, whatever its scripts set.
+    if (object.isPerson() || object.removed || object.definition.guid() == kStepOverGuid ||
+        (object.data[kPlacementFlagsField] & kOnWall) != 0) {
         return;
     }
     if ((object.data[kFlagsField] & kSteppedOver) == 0 || object.data[kContainerField] != 0) {
         world.removeStepOver(object);
         return;
     }
-    SimObject* portal = object.stepOver != 0 ? world.find(object.stepOver) : nullptr;
+    SimObject* portal = world.stepOverPortal(object);
     if (!onLot(object)) {
         if (portal != nullptr && onLot(*portal)) {
             snapTo(world, *portal, SnapTarget{kOffLot, kOffLot, portal->level});

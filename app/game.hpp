@@ -737,6 +737,7 @@ private:
     void updateBuildShop();
     void openBuildTools();
     void closeBuildTools();
+    void answerBusinessPerks(bool accepted);
     // The mouse with the For Sale tool. True when the event was the tool's alone.
     bool forSaleToolMouse(const ts2::platform::Event& e, float x, float y);
     void hoverForSale(std::uint32_t object, const std::array<float, 3>& point);

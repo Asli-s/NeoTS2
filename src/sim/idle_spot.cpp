@@ -96,7 +96,8 @@ WallTiles WallTiles::stoppingWalls(const content::Lot& lot, const std::function<
     // A stage wall's place: its level and its two ends, the lower end first.
     using Place = std::tuple<int, float, float, float, float>;
     const auto placeOf = [](const wallgraph::Point& a, const wallgraph::Point& b) {
-        const auto [lo, hi] = std::minmax(std::pair{a.x, a.y}, std::pair{b.x, b.y});
+        const std::pair one{a.x, a.y}, other{b.x, b.y};
+        const auto& [lo, hi] = std::minmax(one, other);
         return Place{a.level, lo.first, lo.second, hi.first, hi.second};
     };
     std::set<Place> stagePlaces;

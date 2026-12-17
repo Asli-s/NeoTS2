@@ -824,6 +824,9 @@ public:
     std::set<std::int16_t> takeFootprintChanges() { return std::exchange(footprintChanges_, {}); }
     // The same objects for the portals Sims step over them by (see updateStepOver).
     std::set<std::int16_t> takeStepOverChanges() { return std::exchange(stepOverChanges_, {}); }
+    // The portal Sims step over the object by, null without one. Another object can have its id once a
+    // script deleted it.
+    SimObject* stepOverPortal(const SimObject& object);
     // Deletes the object's step over portal, if it has one.
     void removeStepOver(SimObject& object);
 
@@ -932,7 +935,11 @@ public:
     void setLotRemap(NeighborRemap lots) { lotRemap_ = std::move(lots); }
     const NeighborRemap& lotRemap() const { return lotRemap_; }
     // The work outfits saved with the lot, by number.
-    void setLotOutfits(content::LotOutfits outfits) { lotOutfits_ = std::move(outfits); }
+    // `unread` are the numbers of those that couldn't be read, which no new outfit gets.
+    void setLotOutfits(content::LotOutfits outfits, std::set<std::uint32_t> unread = {}) {
+        lotOutfits_ = std::move(outfits);
+        unreadLotOutfits_ = std::move(unread);
+    }
     const content::LotOutfits& lotOutfits() const { return lotOutfits_; }
     // Adds a work outfit under the first free number, which it gives.
     std::uint32_t addLotOutfit(content::LotOutfit outfit);
@@ -1592,6 +1599,8 @@ public:
         // The objects were only copied (Inventory:createTokenFromObject, or a token copied into another
         // inventory), so the archive doesn't own them. Taking it out makes new ones from `state`.
         bool copied = false;
+        // Whether an object of it left the lot since, as it does when it is put away.
+        bool putAway = false;
         // A copy of an archive the files hold: its bytes, in place of `objects` and `state`.
         std::vector<std::uint8_t> record;
     };
@@ -1620,6 +1629,7 @@ public:
             for (const std::int16_t id : object.parts) {
                 if (const SimObject* part = findIncludingRemoved(id)) {
                     archive.state.push_back(*part);
+                    archive.putAway = archive.putAway || part->removed;
                 }
             }
         }
@@ -1643,6 +1653,12 @@ public:
     const std::vector<std::pair<std::uint32_t, std::int16_t>>& deletedArchives() const { return deletedArchives_; }
     void forgetDeletedArchives(std::int16_t owner) {
         std::erase_if(deletedArchives_, [&](const auto& a) { return a.second == owner; });
+    }
+    // The objects of the archive never left the lot, so it only copied them (see PendingArchive).
+    void keepOnlyCopied(std::uint32_t id, std::int16_t owner) {
+        for (PendingArchive& archive : pendingArchives_) {
+            archive.copied = archive.copied || (archive.id == id && archive.owner == owner);
+        }
     }
     const std::vector<PendingArchive>& pendingArchives() const { return pendingArchives_; }
     const PendingArchive* findPendingArchive(std::uint32_t id, std::int16_t owner) const {
@@ -2714,7 +2730,7 @@ private:
     std::optional<NeighborRemap> neighborRemap_;
     NeighborRemap lotRemap_;
     content::LotOutfits lotOutfits_;
-    std::set<std::uint32_t> removedLotOutfits_;
+    std::set<std::uint32_t> removedLotOutfits_, unreadLotOutfits_;
     std::optional<std::int64_t> lastGuidCount_;
     GuidClock guidClock_;
     AnimationTurns animationTurns_;

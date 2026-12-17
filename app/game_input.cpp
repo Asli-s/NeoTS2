@@ -623,15 +623,6 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
-    if (lotUi_.businessPerks().isOpen()) {
-        cursors_.show(app::Cursors::kArrow);
-        lotUi_.businessPerks().mouseAt(screen_, ix, iy);
-        bool accepted = false;
-        if (const auto clicked = clickAt(ix, iy); clicked && lotUi_.businessPerks().clicked(screen_, *clicked, accepted) && lotLife_) {
-            lotUi_.answerBusinessPerks(*lotLife_, accepted);
-        }
-        return true;
-    }
     if (lotUi_.designDialog().isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         bool accepted = false;
@@ -684,6 +675,16 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         if (const auto ok = simViewMouse(window, e, ix, iy)) {
             answerBusinessOutfit(*ok);
+        }
+        return true;
+    }
+    // Last, as the lot goes on behind it and a script can open any of the others over it.
+    if (lotUi_.businessPerks().isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        lotUi_.businessPerks().mouseAt(screen_, ix, iy);
+        bool accepted = false;
+        if (const auto clicked = clickAt(ix, iy); clicked && lotUi_.businessPerks().clicked(screen_, *clicked, accepted) && lotLife_) {
+            answerBusinessPerks(accepted);
         }
         return true;
     }
@@ -1844,7 +1845,7 @@ void Game::leftClickPanel(int cx, int cy) {
         if (lotUi_.businessPerks().isOpen() && lotLife_) {
             bool accepted = false;
             if (lotUi_.businessPerks().clicked(screen_, *clicked, accepted)) {
-                lotUi_.answerBusinessPerks(*lotLife_, accepted);
+                answerBusinessPerks(accepted);
             }
             return;
         }

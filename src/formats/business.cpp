@@ -220,7 +220,8 @@ Business parse(std::span<const std::uint8_t> data) {
     BinaryReader r(data);
     constexpr std::uint32_t kOldestVersion = 3, kMergedVersion = 4;
     const std::uint32_t version = r.u32();
-    if (version < kOldestVersion) {
+    // A newer one could hold more than is written back.
+    if (version < kOldestVersion || version > kWrittenVersion) {
         throw std::runtime_error("business: version " + std::to_string(version) + " can't be read");
     }
     Business out;

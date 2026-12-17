@@ -357,6 +357,16 @@ void BusinessPanel::showCashFlow(const ts2::business::Business& business) {
     s.setText(part(kLeast), ts2::content::moneyText(-std::int64_t{range}));
 }
 
+void BusinessPanel::forgetSims() {
+    for (Grid* grid : {&customers_, &employees_}) {
+        for (Grid::Tile& tile : grid->tiles) {
+            tile.shown.reset();
+            tile.picture = false;
+        }
+    }
+    employee_ = 0;
+}
+
 void BusinessPanel::showGrid(Grid& grid, const Looks& looks) {
     auto& s = *screen_;
     const std::size_t size = std::max<std::size_t>(grid.tiles.size(), 1);

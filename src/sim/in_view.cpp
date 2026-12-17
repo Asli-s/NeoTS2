@@ -108,6 +108,7 @@ void watchPeople(World& world, SimObject& sim, const std::function<void(const Si
         return;
     }
     auto& seen = sim.peopleInSight;
+    std::erase_if(seen, [&](std::int16_t id) { return world.find(id) == nullptr; });
     // Copied, as a change may run a script that adds Sims.
     const std::vector<std::int16_t> persons = world.personList();
     for (const std::int16_t id : persons) {

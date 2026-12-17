@@ -116,7 +116,7 @@ std::int16_t savedEyeAttractor(const World& world, std::int16_t id) {
 }
 
 void dropEyeAttractor(World& world, std::int16_t& id) {
-    const std::int16_t had = std::exchange(id, std::int16_t{0});
+    const std::int16_t had = savedEyeAttractor(world, std::exchange(id, std::int16_t{0}));
     if (SimObject* object = had != 0 ? world.find(had) : nullptr) {
         world.remove(*object);
     }

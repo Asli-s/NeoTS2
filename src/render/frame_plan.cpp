@@ -419,21 +419,26 @@ void FramePlan::refreshInstanceBlocks(RendererState& s, const ResourceQuery& q) 
                 continue;
             }
             const GpuMesh& mesh = meshes[static_cast<std::size_t>(instance.mesh)];
-            if (mesh.primitives.empty()) {
+            // Either of a plant's two meshes may be drawn.
+            const bool detailed = instance.detailMesh >= 0 && static_cast<std::size_t>(instance.detailMesh) < meshes.size();
+            const GpuMesh* detail = detailed ? &meshes[static_cast<std::size_t>(instance.detailMesh)] : nullptr;
+            if (detail != nullptr && detail->primitives.empty()) {
+                detail = nullptr;
+            }
+            if (mesh.primitives.empty() && detail == nullptr) {
                 continue;
             }
             const auto allCullable = [](const GpuMesh& m) {
                 return m.anyCullable && std::all_of(m.primitives.begin(), m.primitives.end(), [](const auto& p) { return p.cullable; });
             };
-            auto low = mesh.low, high = mesh.high;
-            bool cullable = allCullable(mesh);
-            // Either of a plant's two meshes may be drawn.
-            if (instance.detailMesh >= 0 && static_cast<std::size_t>(instance.detailMesh) < meshes.size()) {
-                const GpuMesh& detail = meshes[static_cast<std::size_t>(instance.detailMesh)];
-                cullable = cullable && allCullable(detail);
+            const GpuMesh& first = mesh.primitives.empty() ? *detail : mesh;
+            auto low = first.low, high = first.high;
+            bool cullable = allCullable(first);
+            if (detail != nullptr) {
+                cullable = cullable && allCullable(*detail);
                 for (std::size_t k = 0; k < 3; ++k) {
-                    low[k] = std::min(low[k], detail.low[k]);
-                    high[k] = std::max(high[k], detail.high[k]);
+                    low[k] = std::min(low[k], detail->low[k]);
+                    high[k] = std::max(high[k], detail->high[k]);
                 }
             }
             if (!cullable) {

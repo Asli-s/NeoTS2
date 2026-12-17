@@ -130,8 +130,8 @@ namespace {
 
 constexpr std::size_t kSittingPersonData = 0x00;
 
-// Whether `sim` may go back into slot `slot` of `container`, by the checks Snap Into makes. The
-// slot's allowed kinds and the container's own say are not checked yet, as in Snap Into.
+// Whether `sim` may go back into slot `slot` of `container`, by the checks Snap Into makes, but
+// not yet by the slot's allowed kinds and the container's own say, which Snap Into also asks.
 bool fitsSlot(const World& world, const SimObject& sim, const SimObject& container, std::int16_t slot) {
     constexpr std::size_t kContainerField = 2, kCapacityField = 0x1C, kSizeField = 0x1B;
     constexpr int kDepthLimit = 16;  // containers inside containers, and a broken save can make a loop

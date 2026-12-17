@@ -456,6 +456,7 @@ Lot loadLot(const std::filesystem::path& path) {
                 lot.problems.push_back({e.key.instance, std::string("neighbor remap: ") + ex.what()});
             }
         } else if (e.key.type == types::kAgeData && e.key.instanceHigh == types::kLotOutfitInstanceHigh) {
+            lot.outfitNumbers.insert(e.key.instance);
             try {
                 lot.outfits[e.key.instance].properties = propset::parse(package.read(e));
             } catch (const std::exception& ex) {

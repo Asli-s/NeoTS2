@@ -62,10 +62,9 @@ struct WantContext {
 // level asked for (see WantsState::queue). A Sim not queued yet has its lists saved for levels 0 and 1.
 void queueWantRefill(World& world, std::int16_t neighbor, int level);
 
-// Gets a Sim's wants ready as it is made or comes with the lot, as the game does when it links the Sim
-// to its neighbor. A lifetime want the installed packs don't offer is dropped, and the Sim gets at
-// least 4 places for wants and 3 for fears. A Sim that lacked any of these is queued for new wants.
-// Pets have none.
+// Gets a Sim's wants ready as it is made or comes with the lot, once it is linked to its neighbor. A
+// lifetime want the installed packs don't offer is dropped, and the Sim gets at least 4 places for wants and 3
+// for fears. A Sim that lacked any of these is queued for new wants. Pets have none.
 void loadSimWants(const WantContext& context, const SimObject& sim);
 
 // Saves the Sim's wants and fears for its next refill and sets their times to 0. A satisfied want

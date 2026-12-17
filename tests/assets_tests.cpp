@@ -35,6 +35,7 @@
 #include <bit>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 
 namespace {
@@ -2553,6 +2554,14 @@ void smallMeshesTakeFewerTriangles() {
     }
     Mesh mesh;
     mesh.primitives = {grid, crown};
+    // Broken normals and texture coordinates don't keep it going without end.
+    Mesh unlit = mesh;
+    for (Primitive& p : unlit.primitives) {
+        std::ranges::fill(p.normals, std::numeric_limits<float>::quiet_NaN());
+        std::ranges::fill(p.uvs, std::numeric_limits<float>::quiet_NaN());
+    }
+    makeLighter(unlit);
+    CHECK(unlit.primitives[0].indices == grid.indices);
     makeLighter(mesh);
     const Primitive& flat = mesh.primitives[0];
     const Primitive& leaves = mesh.primitives[1];

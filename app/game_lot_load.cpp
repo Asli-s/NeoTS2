@@ -513,6 +513,7 @@ void Game::leaveLot() {
         pf::showCursor();
     }
     lotUi_.close();
+    shopFrom_.reset();
     pieMenu_.close();
     babyNames_.close(screen_);
     pausedBeforeBabyNames_.reset();

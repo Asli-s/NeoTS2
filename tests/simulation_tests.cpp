@@ -78,6 +78,7 @@
 #include "sim/walk_plan.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <array>
 #include <atomic>
 #include <format>
@@ -243,6 +244,11 @@ void simsNoticePeopleInFront() {
     CHECK(look() == "came");  // 45 degrees to the side
     other.tile.reset();
     CHECK(look() == "far" && sim.peopleInSight.empty());
+    // A deleted Sim is no longer in sight, so one that gets its id is noticed.
+    put(other, 11.5f, 11.5f, 1);
+    CHECK(look() == "came");
+    world.remove(other);
+    CHECK(look().empty() && sim.peopleInSight.empty());
 }
 
 // Mood is the weighted average of the motives plus person data 0xA3, worked out every 60 ticks,
@@ -1465,6 +1471,9 @@ void savingALotWritesItsBusinessOutfits() {
     outfit.references = {{0xE519C933, 1, 2, 3}, {0xEBCF3E27, 4, 5, 6}};
     CHECK(world.addLotOutfit(outfit) == 1);
     CHECK(world.removedLotOutfits() == std::set<std::uint32_t>({1, 3}));
+    ts2::sim::World broken;
+    broken.setLotOutfits({{1, {}}}, {2});  // the second couldn't be read and keeps its number
+    CHECK(broken.addLotOutfit(outfit) == 3);
 
     ts2::dbpf::PackageImage package;
     const std::vector<std::uint8_t> old{1, 2, 3, 4};
@@ -2573,10 +2582,12 @@ void businessPerksAreBoughtLikeTheGame() {
     bp::choose(state, 0, 2, true);
     std::vector<std::int16_t> given;
     const std::vector<std::int16_t> expected{4};
+    // A point earned while the dialog is open is kept.
+    table.values[DataValue::ofString("Reward Points")] = DataValue::ofInt(3);
     bp::accept(world, tables, state, [&](std::int16_t perk) { given.push_back(perk); });
     CHECK(given == expected && world.neighborDataTablesChanged(kOwner));
     const bp::State after = bp::load(world, tables, kOwner);
-    CHECK(after.points == 1 && after.owned == bought);
+    CHECK(after.points == 2 && after.owned == bought);
 }
 
 void shopPricesFollowTheGame() {
@@ -2587,7 +2598,7 @@ void shopPricesFollowTheGame() {
     CHECK(shop::baseCost(prices, 1000) == 900 && shop::baseCost(prices, 0) == 1);
     // Halves go to the even number.
     CHECK(shop::baseCost(prices, 5) == 4 && shop::baseCost(prices, 15) == 14);
-    CHECK(shop::wholesaleCost(1000, 0.7f) == 700);
+    CHECK(shop::wholesaleCost(1000, 0.7f) == 700 && shop::wholesaleCost(1000, std::numeric_limits<float>::quiet_NaN()) == 1);
     CHECK(shop::percentOverCost(prices, 4, 0.9f) == 15 && shop::percentOverCost(prices, 1, 0.9f) == -50);
     CHECK(shop::percentOverCost(prices, 4, 0.7f) == 37);
 

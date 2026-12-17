@@ -158,6 +158,8 @@ public:
     // Whether a change was recorded since the lot loaded or was saved, undone or not.
     bool changedLot() const { return changedLot_; }
     void lotSaved() { changedLot_ = false; }
+    // Notes a change to the lot that has no undo step.
+    void noteChange() { changedLot_ = true; }
     // Whether the hand works for Build mode, where every catalog item it buys gives it another.
     void setInBuild(bool build) { inBuild_ = build; }
     // Ctrl `down` while the hand holds a door or window from the catalog puts it away, and letting go

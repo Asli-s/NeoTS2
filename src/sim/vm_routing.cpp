@@ -108,7 +108,7 @@ bool Execution::rayTrace(const bhav::Instruction& in, Frame& f) {
 //              (effect not known yet). These replace the slot's own flags 0x4000 and 0x8000.
 // Walks me to the stack object's slot, waiting a tick at a time, and is true, or false with no route
 // (person data 0x3E says why). My pre-route tree runs before and my post-route tree after (it seats
-// me). A blocked step stops me and routeBlocked decides what next. Along-route trees are not run yet.
+// me). A blocked step stops me and routeBlocked decides what next.
 Execution::WalkStep Execution::goToRoutingSlot(const bhav::Instruction& in, Frame& f, const slot::Entry* relative) {
     SimObject& sim = me();
     if (!sim.isPerson()) {

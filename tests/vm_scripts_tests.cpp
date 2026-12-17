@@ -876,6 +876,43 @@ void manageInventoryTakesAnObjectOut() {
     CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::False);
 }
 
+// A shop puts the object on its shelf into the customer's bag and takes it out again while the object
+// stays where it is. What comes out is a new object, and deleting that leaves the one on the shelf.
+// An object that did leave the lot comes back itself.
+void takingOutWhatStaysOnTheLotMakesACopy() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({manageInventory(0x13, 0x10, 0x0C, 0, 0, 0, 0)}));
+    code.add(kObjectGroup, 0x1001, bhav({manageInventory(0x13, 0x11, 0x0C, owner::kTemp, 0, 0, 0)}));
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    auto record = std::make_shared<ts2::ngbh::Neighborhood>();
+    record->neighbors[8];
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->record = record;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    auto& sim = world.create(kSimGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& shelf = world.create(kObjectGroup, typed(kFridgeGuid));
+    const auto& tokens = world.inventory(ts2::sim::InventoryKind::Neighbor, 8)->singular;
+    Vm vm(code, {}, &world);
+    const auto putAwayAndTakeOut = [&](bool leaves) {
+        sim.thread.stackObjectId = shelf.id;
+        CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+        if (leaves) {
+            world.remove(shelf);
+        }
+        sim.thread.temps[0] = static_cast<std::int16_t>(tokens.size());
+        CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True);
+        return world.find(sim.thread.stackObjectId);
+    };
+    ts2::sim::SimObject* bought = putAwayAndTakeOut(false);
+    CHECK(bought != nullptr && bought != &shelf && bought->definition.guid() == kFridgeGuid);
+    if (bought != nullptr) {
+        world.remove(*bought);
+    }
+    CHECK(!shelf.removed);
+    CHECK(putAwayAndTakeOut(true) == &shelf && !shelf.removed);
+}
+
 // Manage Inventory works on the saved inventories: singular tokens by GUID (0: the stack object's)
 // and flags, their properties, and counted tokens per GUID and kind.
 void manageInventoryChangesTokens() {
@@ -2300,6 +2337,7 @@ void scriptsKeepBusinesses() {
     hood->businesses[12] = std::nullopt;  // a record that can't be read
     ts2::sim::World world;
     world.setNeighborhood(hood);
+    CHECK(!world.createBusiness(12) && world.changedBusinesses().empty());
     std::array<std::int16_t, 8> temps{};
     ts2::sim::ScriptCall call;
     call.world = &world;
@@ -3348,6 +3386,7 @@ std::vector<Test> vmScriptTests() {
         {"death memories without an owner are no gossip", ownerlessDeathMemoriesAreNoGossip},
         {"restored objects are told of new ids", restoredObjectsAreToldOfNewIds},
         {"Manage Inventory takes an object out", manageInventoryTakesAnObjectOut},
+        {"Taking out what stays on the lot makes a copy", takingOutWhatStaysOnTheLotMakesACopy},
         {"Manage Inventory copies a token with its objects", manageInventoryCopiesATokenWithItsObjects},
         {"saved object archives are copied as they are", savedArchivesAreCopiedAsTheyAre},
         {"Manage Inventory adds counts to another inventory", manageInventoryAddsCountsToAnotherInventory},

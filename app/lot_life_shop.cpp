@@ -5,9 +5,18 @@
 #include "formats/objd.hpp"
 #include "sim/lot_businesses.hpp"
 
+#include <algorithm>
+
 namespace app {
 
 namespace shop = ts2::sim::shop;
+
+namespace {
+
+// What was paid is kept in object data, which holds no more than this.
+std::int32_t keepable(std::int32_t price) { return std::clamp(price, 0, 32767); }
+
+} // namespace
 
 const shop::Prices& LotLife::shopPrices() {
     if (!shopPrices_) {
@@ -76,7 +85,7 @@ LotLife::SaleMark LotLife::saleMark(std::uint32_t object) {
 }
 
 void LotLife::toggleSellBit(std::uint32_t object, int level) {
-    const std::int32_t price = householdPrice(shop::baseCost(shopPrices(), handPrice(object)));
+    const std::int32_t price = keepable(householdPrice(shop::baseCost(shopPrices(), handPrice(object))));
     const std::int16_t args[] = {static_cast<std::int16_t>(level), static_cast<std::int16_t>(price), 0, 0};
     (void)sim_->askObjectTree(static_cast<std::int16_t>(object), "Debug - Toggle Sell Bit", args);
 }
@@ -115,7 +124,7 @@ LotLife::SaleMark LotLife::toggleForSale(std::uint32_t object, int level) {
     if (after) {
         const SaleMark mark{What::Price, shop::askedPrice(shopPrices(), *marked)};
         if (!ownCost) {
-            const std::int32_t cost = householdPrice(shop::wholesaleCost(value, wholesaleMultiplier()));
+            const std::int32_t cost = keepable(householdPrice(shop::wholesaleCost(value, wholesaleMultiplier())));
             marked->data[shop::kPaidField] = static_cast<std::int16_t>(cost);
             handPay(cost - value);
         }
@@ -130,7 +139,7 @@ LotLife::SaleMark LotLife::toggleForSale(std::uint32_t object, int level) {
 void LotLife::keepWholesaleCost(std::uint32_t object) {
     auto* lead = wholesaleLevel_ != 0 ? lotObject(handLead(object)) : nullptr;
     if (lead != nullptr) {
-        lead->data[shop::kPaidField] = static_cast<std::int16_t>(handPurchasePrice(object));
+        lead->data[shop::kPaidField] = static_cast<std::int16_t>(keepable(handPurchasePrice(object)));
     }
 }
 

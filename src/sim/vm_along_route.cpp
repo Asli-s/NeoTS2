@@ -85,6 +85,7 @@ std::optional<Execution::WalkStep> Execution::alongRoute(SimObject& sim, Walking
 // route. One already within a quarter tile of its new spot stays.
 void Execution::placeEyeAttractor(SimObject& sim, Walking& walk, float walked) {
     const auto [x, y] = eyeAttractorSpot(world().snapWalls(), sim.level - 1, walk, walked);
+    walk.eyeAttractor = savedEyeAttractor(world(), walk.eyeAttractor);
     SimObject* attractor = walk.eyeAttractor != 0 ? world().find(walk.eyeAttractor) : nullptr;
     const SnapTarget spot{static_cast<std::int32_t>(std::lround(x * kFixedPoint)), static_cast<std::int32_t>(std::lround(y * kFixedPoint)),
                           sim.level, std::nullopt};

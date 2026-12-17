@@ -247,12 +247,12 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             resetAfterFailure(sim, *type);
         }
     };
-    content::Lot loaded = content::loadLot(lot);
-    content::useFallbackTypes(loaded, [this](std::uint32_t guid) {
+    content::Lot readLot = content::loadLot(lot);
+    content::useFallbackTypes(readLot, [this](std::uint32_t guid) {
         const ObjectType* type = code_.objectType(guid);
         return type != nullptr && type->definition.field(objd::field::kType) != kPersonType;
     });
-    lot_ = std::make_shared<const content::Lot>(std::move(loaded));
+    lot_ = std::make_shared<const content::Lot>(std::move(readLot));
     // Held here too, as the route world lets lot_ go when a load script first needs it.
     const std::shared_ptr<const content::Lot> held = lot_;
     const content::Lot& saved = *held;
@@ -287,7 +287,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     takeLotShape(saved);
     world_.setNeighborRemap(saved.neighborRemap ? std::optional(saved.neighborRemap->neighborIds) : std::nullopt);
     world_.setLotRemap(saved.lotRemap);
-    world_.setLotOutfits(saved.outfits);
+    std::set<std::uint32_t> unreadOutfits = saved.outfitNumbers;
+    std::erase_if(unreadOutfits, [&](std::uint32_t number) { return saved.outfits.contains(number); });
+    world_.setLotOutfits(saved.outfits, std::move(unreadOutfits));
     std::copy_n(saved.globals.begin(), std::min(saved.globals.size(), vm_.globals.size()), vm_.globals.begin());
     writeMode();
     // A lot saved without a random state starts from the clock, as the game seeds its generator.
@@ -1572,6 +1574,11 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     constexpr std::int16_t kPathNotFound = 2, kNoValidGoals = 6, kDestinationOccupied = 7;
     constexpr int kDoorType = 8;
     SlotRoute route;
+    // A door's or stair's check tree can ask for a route of its own in the middle of a search.
+    if (routing_) {
+        route.failure = kPathNotFound;
+        return route;
+    }
     const RouteWorld* routes = routeWorld();
     ringSims(sim, owner.id);
     const int level = owner.level - 1;
@@ -1582,6 +1589,11 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     }
     // A slot on another level is routed to over stairs whatever its flag 0x8000 says. The game sends a
     // Sim upstairs to bed with that flag clear. What the flag changes is not known yet.
+    struct Searching {
+        bool& on;
+        explicit Searching(bool& flag) : on(flag) { on = true; }
+        ~Searching() { on = false; }
+    } const searching(routing_);
     const RouteIntersects intersects = intersectionsFor(sim);
     SlotGoalWorld goalWorld;
     goalWorld.walls = &world_.walls();
@@ -2490,6 +2502,7 @@ void LotSimulation::forgetRemoved() {
     for (const std::int16_t gone : removed) {
         for (const std::int16_t id : sims) {
             if (SimObject* sim = world_.find(id); sim != nullptr && sim->id != gone) {
+                std::erase(sim->peopleInSight, gone);
                 forget(*sim, gone);
             }
         }

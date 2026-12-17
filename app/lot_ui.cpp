@@ -374,6 +374,8 @@ void LotUi::close() {
     pauseFrame_.show(false);
     businessPanel_.enableBuildTools(false);
     businessPanel_.show(false);
+    businessPanel_.forgetSims();
+    endWholesale();
     businessPerks_.close(screen_);
     queue_.setVisible(false);
     for (const int panel : {puck_, live_, petLive_, options_, buy_, build_, held_, version_}) {
@@ -457,6 +459,7 @@ void LotUi::hideForFreeCamera(bool hide) {
         modeBeforeHide_ = mode_;
         stripBeforeHide_ = hoodStrip_ >= 0 && screen_.visible(hoodStrip_);
         closeWallMenu();
+        businessBeforeHide_ = businessPanel_.shown();
         businessPanel_.show(false);
         queue_.setVisible(false);
         for (const int panel : {puck_, live_, petLive_, options_, buy_, build_, held_, version_}) {
@@ -474,6 +477,7 @@ void LotUi::hideForFreeCamera(bool hide) {
     }
     showLivePanel(true);
     setMode(modeBeforeHide_);
+    businessPanel_.show(businessBeforeHide_);
     if (stripBeforeHide_) {
         showHoodStrip(true);
     }
@@ -583,6 +587,12 @@ void LotUi::setMode(Mode mode) {
     screen_.setChecked(liveButton_, live && hasMembers_);
     screen_.setEnabled(child(screen_, puck_, kBuyMode), buildBuyAllowed_);
     screen_.setEnabled(child(screen_, puck_, kBuildMode), buildBuyAllowed_);
+}
+
+void LotUi::endWholesale() {
+    businessPanel_.endWholesale();
+    buyPanel_.setWholesale(false);
+    buildPanel_.setWholesale(false);
 }
 
 void LotUi::reopenMode() {
@@ -3319,6 +3329,7 @@ void LotUi::showHousehold(std::vector<Skewer::Member> members) {
     customerPictures_.clear();
     employeePictures_.clear();
     businessSeen_.reset();
+    businessPanel_.forgetSims();
     phoneBookPortraits_.clear();
     memoryPortraits_.clear();
     wantPopupPortraits_.clear();

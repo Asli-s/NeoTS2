@@ -5,6 +5,7 @@
 #include "sim/motives.hpp"
 #include "sim/relationship_table.hpp"
 #include "sim/route_destinations.hpp"
+#include "sim/step_over.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -143,7 +144,7 @@ bool World::requestTravel(std::int32_t lot, std::int32_t neighborhood, std::int1
 
 std::uint32_t World::addLotOutfit(content::LotOutfit outfit) {
     std::uint32_t number = 1;
-    while (lotOutfits_.contains(number)) {
+    while (lotOutfits_.contains(number) || unreadLotOutfits_.contains(number)) {
         ++number;
     }
     lotOutfits_.emplace(number, std::move(outfit));
@@ -254,11 +255,16 @@ void World::remove(SimObject& object) {
     }
 }
 
+SimObject* World::stepOverPortal(const SimObject& object) {
+    SimObject* portal = object.stepOver != 0 ? find(object.stepOver) : nullptr;
+    return portal != nullptr && portal->definition.guid() == kStepOverGuid ? portal : nullptr;
+}
+
 void World::removeStepOver(SimObject& object) {
     if (object.stepOver == 0) {
         return;
     }
-    SimObject* portal = find(object.stepOver);
+    SimObject* portal = stepOverPortal(object);
     object.stepOver = 0;
     object.data[SimObject::kStepOverField] = 0;
     object.data[SimObject::kStepOverOwnerField] = 0;
@@ -301,6 +307,11 @@ void World::removeOne(SimObject& object) {
         if (inPendingArchive(object.id)) {
             object.keptUntilUnload = true;
             object.keptForArchive = true;
+            for (PendingArchive& archive : pendingArchives_) {
+                archive.putAway = archive.putAway || std::ranges::any_of(archive.objects, [&](const PendingObject& o) {
+                    return std::ranges::find(o.parts, object.id) != o.parts.end();
+                });
+            }
             ++keptCount_;
             newlyKept_.push_back(object.id);
         } else {

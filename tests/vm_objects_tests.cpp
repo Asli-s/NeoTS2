@@ -3428,6 +3428,11 @@ void changeLightSetsLightStrength() {
     w.controller->thread.stackObjectId = cake.id;
     Vm vm(code, {}, &w.world);
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && w.world.find(3)->lightStrength == static_cast<float>(40 * 0.01));
+    // An object removed this tick still takes it.
+    ts2::sim::SimObject& taken = *w.world.find(3);
+    taken.lightStrength = 1;
+    w.world.remove(taken);
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True && taken.lightStrength == static_cast<float>(40 * 0.01));
 }
 
 Instruction changeMaterial(std::uint16_t material, std::uint8_t flags, std::uint16_t meshGroup, std::int16_t object,

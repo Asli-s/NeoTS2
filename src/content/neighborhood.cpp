@@ -20,6 +20,7 @@
 #include <array>
 #include <cctype>
 #include <fstream>
+#include <set>
 #include <string>
 #include <system_error>
 
@@ -37,6 +38,22 @@ void addBusiness(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEn
         business = business::parse(package.read(entry));
     } catch (const std::exception& ex) {
         hood.problems.push_back("business of lot " + std::to_string(entry.key.instance) + ": " + ex.what());
+    }
+}
+
+// Reads the businesses of the lots a package places. One left behind by a bulldozed lot is not the
+// business of a lot that got the same id later.
+void addBusinesses(Neighborhood& hood, dbpf::Package& package) {
+    std::set<std::uint32_t> placed;
+    for (const auto& e : package.entries()) {
+        if (e.key.type == nhood::kLotDescriptionType) {
+            placed.insert(e.key.instance);
+        }
+    }
+    for (const auto& e : package.entries()) {
+        if (e.key.type == business::kType && placed.contains(e.key.instance)) {
+            addBusiness(hood, package, e);
+        }
     }
 }
 
@@ -212,8 +229,6 @@ void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage) {
             for (const auto& e : package.entries()) {
                 if (e.key.type == nhood::kLotDescriptionType && addLot(hood, package, e)) {
                     lots.push_back(static_cast<std::int32_t>(e.key.instance));
-                } else if (e.key.type == business::kType) {
-                    addBusiness(hood, package, e);
                 } else if (e.key.type == nhoodid::kType) {
                     id = nhoodid::parse(package.read(e)).id;
                 } else if (e.key.type == types::kNeighborhoodRecord || e.key.type == weather::kType) {
@@ -229,6 +244,7 @@ void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage) {
                     }
                 }
             }
+            addBusinesses(hood, package);
             for (const std::int32_t lot : lots) {
                 if (id) {
                     hood.lotNeighborhoods[lot] = *id;
@@ -263,6 +279,7 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
             }
         }
     }
+    addBusinesses(hood, package);
     std::vector<std::int32_t> mainLots;
     for (const auto& e : package.entries()) {
         if (e.key.type == types::kSimDescription) {
@@ -301,8 +318,6 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
             if (addLot(hood, package, e)) {
                 mainLots.push_back(static_cast<std::int32_t>(e.key.instance));
             }
-        } else if (e.key.type == business::kType) {
-            addBusiness(hood, package, e);
         } else if (e.key.type == lotrecords::kShortRecordType) {
             try {
                 hood.nextNeighborId = lotrecords::readShortRecord(package.read(e));

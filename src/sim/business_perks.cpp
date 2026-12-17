@@ -104,7 +104,12 @@ void accept(World& world, const Tables& tables, const State& state, const std::f
             }
         }
     }
-    put(kPoints, DataValue::ofInt(state.points));
+    // From the points there are now, as the lot goes on while the dialog is open.
+    int spent = 0;
+    for (std::size_t track = 0; track < state.chosen.size(); ++track) {
+        spent += state.chosen[track] - state.owned[track];
+    }
+    put(kPoints, DataValue::ofInt(load(world, tables, state.neighbor).points - spent));
 }
 
 } // namespace ts2::sim::business_perks

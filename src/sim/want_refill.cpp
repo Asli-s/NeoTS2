@@ -48,7 +48,9 @@ constexpr std::int32_t kHour = 3600;
 // The history's clock at the wants clock's time. Moving it by at least `step` makes each new
 // record's time later than the last.
 std::int32_t historyNow(WantHistory& history, std::int32_t clock, std::int32_t step) {
-    history.time += std::max(clock - history.lastClock, step);
+    // Wraps, as moving the clock by script does.
+    const std::int64_t passed = std::max<std::int64_t>(std::int64_t{clock} - history.lastClock, step);
+    history.time = static_cast<std::int32_t>(static_cast<std::uint32_t>(history.time + passed));
     history.lastClock = clock;
     return history.time;
 }
@@ -306,6 +308,9 @@ public:
     // one tree node still uses, the newest about each Sim, object and so on counts, with the records
     // it was reached from. The start want and Memorable and Power wants are never marked.
     void markUnused() {
+        if (cutShort_) {
+            return;  // what the trees left out still use is not known
+        }
         std::set<std::pair<std::uint32_t, std::size_t>> used;
         for (const auto& [node, items] : usefulItems_) {
             std::map<std::int32_t, std::int32_t> newest;
@@ -415,6 +420,7 @@ private:
             if ((found.empty() || root.regeneration) && root.visible) {
                 if (candidates_.size() >= kMaxItems) {
                     diag::warnOnce("wants: a refill made too many candidates and stops there");
+                    cutShort_ = true;
                     return;
                 }
                 candidates_.push_back({makeItem(tree, 0, -1)});
@@ -423,6 +429,7 @@ private:
             for (const Event& event : found) {
                 if (items_.size() >= kMaxItems) {
                     diag::warnOnce("wants: a refill made too many candidates and stops there");
+                    cutShort_ = true;
                     return;
                 }
                 items_.push_back({*event.want, &tree, 0, -1, event.record});
@@ -442,6 +449,7 @@ private:
                     for (const Event& event : found) {
                         if (items_.size() >= kMaxItems) {
                             diag::warnOnce("wants: a refill made too many candidates and stops there");
+                            cutShort_ = true;
                             return;
                         }
                         items_.push_back({*event.want, &tree, child, static_cast<std::int32_t>(at), event.record});
@@ -458,6 +466,7 @@ private:
                     }
                     if (candidates_.size() >= kMaxItems) {
                         diag::warnOnce("wants: a refill made too many candidates and stops there");
+                        cutShort_ = true;
                         return;
                     }
                     candidates_.push_back({makeItem(tree, child, static_cast<std::int32_t>(at))});
@@ -864,6 +873,7 @@ private:
     // By tree node, the items that still lead to a want, offered or hidden. A record of a node
     // without children is one while it is within the node's lifetime.
     std::map<std::pair<const Tree*, std::int32_t>, std::vector<std::int32_t>> usefulItems_;
+    bool cutShort_ = false;  // whether a limit ended the candidates early
     std::vector<std::pair<swaf::Want, bool>> checked_;
 };
 

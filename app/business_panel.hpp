@@ -107,6 +107,8 @@ public:
         std::vector<ts2::sim::TalentBadge> badges;
     };
     void showEmployee(const Employee& employee, const BadgeList::Picture& badgePicture);
+    // Draws every card afresh next time, as another neighborhood's Sims can have the same neighbor ids.
+    void forgetSims();
 
 private:
     // A page of cards at a time, laid out in the columns and rows its script gives.

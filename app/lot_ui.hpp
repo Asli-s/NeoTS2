@@ -175,6 +175,8 @@ public:
     const BusinessPerksDialog& businessPerks() const { return businessPerks_; }
     // Gives the business's owner the perks chosen in the open dialog when `accepted`, and closes it.
     void answerBusinessPerks(LotLife& life, bool accepted);
+    // Puts wholesale buying and its look off in both modes' panels.
+    void endWholesale();
     // Shows the wall mode in use on the puck's wall button.
     void showWallMode(int mode);
     // Greys the puck's storey buttons when the view can't go further that way.
@@ -612,6 +614,7 @@ private:
     bool rewardsPaused_ = false;
     // Hidden for the free camera, and the mode in use then.
     bool hidden_ = false;
+    bool businessBeforeHide_ = false;  // whether the business panel showed before the free camera hid it
     Mode modeBeforeHide_ = Mode::Live;
     bool stripBeforeHide_ = false;
     bool hasMembers_ = false;  // the household is known and has anyone in it

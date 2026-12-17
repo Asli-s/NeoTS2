@@ -816,6 +816,12 @@ void thingsSteppedOverHaveAPortal() {
     updateStepOver(world, code, vm, lamp);
     const std::int16_t again = lamp.stepOver;
     CHECK(again != 0 && world.find(again) != nullptr);
+    // Another object that got the portal's id is left alone.
+    SimObject& other = world.create(kObjectGroup, typed(kGnomeGuid, 4));
+    lamp.stepOver = other.id;
+    world.removeStepOver(lamp);
+    CHECK(!other.removed && lamp.stepOver == 0);
+    lamp.stepOver = again;
     world.remove(lamp);
     CHECK(world.find(again) == nullptr);
 }
