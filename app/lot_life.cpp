@@ -750,6 +750,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
         }
     }
     wearLookToggles(scene);
+    wearBoughtClothes(scene);
     wearHairOverrides(scene);
     wearFaceOverrides(scene);
     wearSkinChanges(scene);

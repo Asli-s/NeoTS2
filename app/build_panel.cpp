@@ -9,9 +9,10 @@ namespace {
 
 // The strip: the categories' background, its stretching middle and end cap. A category with no
 // buttons of its own (Garage, Architecture) shows the no subsort background instead, which runs on
-// into its catalog. The other backgrounds (collections and the wholesale ones) aren't shown yet.
-constexpr std::uint32_t kArt = 0x000000B1, kNoSubsortArt = 0x000000B2, kMiddle = 0x000000B4, kEndCap = 0x000000B5;
-constexpr std::uint32_t kOtherArt[] = {0x000000B3, 0x000000F1, 0x000000F2, 0x000000F3, 0x000000F4, 0x000000F5};
+// into its catalog. Each has a twin shown while buying at wholesale. The collections' backgrounds
+// aren't shown yet.
+constexpr std::uint32_t kArt[] = {0xB1, 0xF1}, kNoSubsortArt[] = {0xB2, 0xF2}, kMiddle[] = {0xB4, 0xF4}, kEndCap[] = {0xB5, 0xF5};
+constexpr std::uint32_t kOtherArt[] = {0x000000B3, 0x000000F3};
 // The sort container, its category buttons and each category's own buttons (button N010 of each
 // goes back). The categories: wall tool, foundations, doors and windows, flooring, wall coverings,
 // stairs, terrain, garden center, roofs, miscellaneous, garage and architecture.
@@ -144,15 +145,21 @@ void BuildPanel::attach(ts2::ui::Screen& screen, int root) {
             chosen_[b.category] = b.button;
         }
     }
-    s.setTiled(s.find(root, kMiddle), true);
+    for (const std::uint32_t id : kMiddle) {
+        s.setTiled(s.find(root, id), true);
+    }
     for (const std::uint32_t id : kOtherArt) {
         s.setVisible(s.find(root, id), false);
     }
-    s.setVisible(s.find(root, kArt), true);
     for (const std::uint32_t id : kToolOptions) {
         s.setVisible(s.find(root, id), false);
     }
     grid_.attach(screen, s.find(root, kCatalog));
+}
+
+void BuildPanel::setWholesale(bool wholesale) {
+    wholesale_ = wholesale;
+    grid_.setWholesale(wholesale);
 }
 
 void BuildPanel::setCatalog(std::vector<Entry> entries) {
@@ -474,10 +481,14 @@ void BuildPanel::layout() {
         }
     }
     const bool noSubsort = listing != nullptr && listing->button == 0;
-    s.setVisible(s.find(root_, kArt), !noSubsort);
-    s.setVisible(s.find(root_, kNoSubsortArt), noSubsort);
+    const std::size_t look = wholesale_ ? 1 : 0;
+    s.setVisible(s.find(root_, kArt[look]), !noSubsort);
+    s.setVisible(s.find(root_, kNoSubsortArt[look]), noSubsort);
+    for (const std::uint32_t id : {kArt[1 - look], kNoSubsortArt[1 - look], kMiddle[1 - look], kEndCap[1 - look]}) {
+        s.setVisible(s.find(root_, id), false);
+    }
     grid_.setJoined(noSubsort);
-    const int art = s.find(root_, noSubsort ? kNoSubsortArt : kArt), middle = s.find(root_, kMiddle), endCap = s.find(root_, kEndCap);
+    const int art = s.find(root_, noSubsort ? kNoSubsortArt[look] : kArt[look]), middle = s.find(root_, kMiddle[look]), endCap = s.find(root_, kEndCap[look]);
     const int right = s.x(sorts_) + s.width(sorts_);
     s.move(middle, s.x(art) + s.width(art), s.y(middle));
     const bool middleShown = right > s.x(middle);

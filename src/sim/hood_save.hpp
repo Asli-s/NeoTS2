@@ -37,7 +37,7 @@ enum class HoodPart { All, Sims, Place };
 struct HoodSaveCounts {
     int descriptions = 0;     // Sim descriptions rewritten
     bool lotDescription = false;  // the lot's description rewritten
-    int changedLots = 0;          // lots whose description took what scripts changed
+    int changedLots = 0;          // lot descriptions and businesses that took what scripts changed
     bool family = false;          // the lot's family rewritten
     // The lot's family and the funds it saved, which become its last saved funds.
     std::optional<std::pair<std::uint32_t, std::int32_t>> savedFunds;
@@ -74,8 +74,8 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
 // neighbor made this run must belong to the household.
 HoodSaveCounts fillMadeHouseholdPackage(dbpf::PackageImage& hood, const World& world);
 
-// Writes what scripts changed of lots (see LotChanges) into the package of a neighborhood that has
-// nothing else to save. Gives how many lots it changed.
+// Writes what scripts changed of lots (see LotChanges) and of the businesses on them into the package
+// of a neighborhood that has nothing else to save. Gives how many records it changed.
 int saveLotChanges(dbpf::PackageImage& hood, const World& world);
 
 } // namespace ts2::sim

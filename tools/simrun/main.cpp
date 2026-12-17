@@ -1782,6 +1782,20 @@ void writeSaveFolder(ts2::sim::LotSimulation& sim, const std::filesystem::path& 
                 hoodCounts.newDna);
 }
 
+// The books of the business on the lot, with the day it is in.
+void printBusiness(const ts2::sim::World& world) {
+    using Total = ts2::business::ProfitAndLoss::Total;
+    const auto* business = world.lotNumber() ? world.business(*world.lotNumber()) : nullptr;
+    if (business == nullptr) {
+        return;
+    }
+    const ts2::business::ProfitAndLoss& day = business->periods.back();
+    std::printf("business: rank %d, %zu customers, %zu employees, %zu days (%u folded), %u hours, profit %d. Today %u hours, income %d, expenses %d%s\n",
+                business->rank, business->customers.size(), business->employees.size(), business->periods.size(), business->mergedPeriods,
+                business->hours(), business->total(Total::Profit), day.hours, day.total(Total::Income), day.total(Total::Expenses),
+                world.lotTrip().ownsLot ? ", visited by its owner" : "");
+}
+
 // Brings a saved lot to life and runs it for a number of ticks, then says why scripts stopped.
 int runLot(ResourceIndex& index, const std::filesystem::path& install, const std::filesystem::path& lotPath,
            std::size_t ticks, std::optional<std::size_t> traceTick, std::optional<std::int16_t> traceObject, bool onScreen,
@@ -2209,6 +2223,7 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
     if (saveCompare) {
         compareSave(index, sim, lotPath, *saveCompare);
     }
+    printBusiness(sim.world());
     if (saveTo) {
         writeLot(sim, lotPath, *saveTo);
     }

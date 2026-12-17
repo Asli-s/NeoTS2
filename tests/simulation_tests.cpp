@@ -3,6 +3,7 @@
 #include "test_resources.hpp"
 #include "content/household_wardrobes.hpp"
 
+#include "formats/business.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "sim/in_view.hpp"
 #include "sim/lot_place.hpp"
@@ -10,13 +11,16 @@
 #include "sim/ground_click.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/lot_value.hpp"
+#include "formats/propset.hpp"
 #include "formats/qfs.hpp"
+#include "formats/reference_list.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/decoration_place.hpp"
 #include "sim/lot_move.hpp"
 #include "sim/lot_save.hpp"
 #include "sim/lot_save_detail.hpp"
 #include "sim/route_goals.hpp"
+#include "sim/shop_prices.hpp"
 #include "sim/simulator_ids.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/hood_save.hpp"
@@ -67,7 +71,10 @@
 #include "sim/template_wardrobes.hpp"
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
+#include "sim/business_perks.hpp"
 #include "sim/lifetime_benefits.hpp"
+#include "sim/lua_runtime.hpp"
+#include "sim/talent_badges.hpp"
 #include "sim/walk_plan.hpp"
 
 #include <algorithm>
@@ -1439,6 +1446,68 @@ void savingALotGivesNewObjectsARecord() {
     CHECK(read.attributes.size() == 8 && read.data[0x20] == 55);
 }
 
+// A save writes a business outfit made since the lot loaded with its catalog entry and collection,
+// the age data and reference list as the game reads them back, and drops a deleted one's records.
+// A new outfit can take a deleted one's number.
+void savingALotWritesItsBusinessOutfits() {
+    namespace ps = ts2::propset;
+    constexpr std::uint32_t kHigh = ts2::types::kLotOutfitInstanceHigh, kGroup = 0xFFFFFFFF;
+    const auto key = [](std::uint32_t type, std::uint32_t instance) { return ts2::dbpf::ResourceKey{type, 0xFFFFFFFF, instance, 0xB0858C5F}; };
+    ts2::sim::World world;
+    world.setLotOutfits({{1, {}}, {2, {}}, {3, {}}});
+    world.removeLotOutfit(1);
+    world.removeLotOutfit(3);
+    world.removeLotOutfit(9);
+    ts2::content::LotOutfit outfit;
+    outfit.made = true;
+    outfit.properties = {{"product", "65535"}, {"age", "8"},      {"gender", "1"},    {"species", "1"}, {"stretch", "1"},
+                         {"validparts", "934"}, {"listcnt", "1"}, {"ls0", "1"},       {"lk0", "67108872"}, {"le0_0", "1"}};
+    outfit.references = {{0xE519C933, 1, 2, 3}, {0xEBCF3E27, 4, 5, 6}};
+    CHECK(world.addLotOutfit(outfit) == 1);
+    CHECK(world.removedLotOutfits() == std::set<std::uint32_t>({1, 3}));
+
+    ts2::dbpf::PackageImage package;
+    const std::vector<std::uint8_t> old{1, 2, 3, 4};
+    for (const std::uint32_t number : {1u, 2u, 3u}) {
+        for (const std::uint32_t type : {0xAC598EACu, 0xAC506764u, 0x0C560F39u, 0x0C7E9A76u}) {
+            package.resources.push_back(ts2::dbpf::storeResource(key(type, number), old));
+            package.dataOrder.push_back(package.dataOrder.size());
+        }
+    }
+    const std::array<std::int16_t, ts2::simi::kGlobalCount> globals{};
+    ts2::sim::fillLotPackage(package, world, globals, 0, {}, nullptr);
+    const auto find = [&](std::uint32_t type, std::uint32_t instance) -> std::optional<std::vector<std::uint8_t>> {
+        for (const auto& r : package.resources) {
+            if (r.key == key(type, instance)) {
+                return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+            }
+        }
+        return std::nullopt;
+    };
+    CHECK(package.resources.size() == 9);  // the new outfit's 3, the kept one's 4, the collection's 2
+    CHECK(find(0xAC598EAC, 2) == old && find(0x0C7E9A76, 2) == old);
+    CHECK(!find(0xAC598EAC, 3) && !find(0xAC506764, 3) && !find(0x0C560F39, 3) && !find(0x0C7E9A76, 3) && !find(0x0C7E9A76, 1));
+    const auto data = find(0xAC598EAC, 1), refs = find(0xAC506764, 1), entry = find(0x0C560F39, 1);
+    const auto shelf = find(0x6C4F359D, 0xB08EF162), shelfRefs = find(0xAC506764, 0xB08EF162);
+    CHECK(data && refs && entry && shelf && shelfRefs);
+    if (!data || !refs || !entry || !shelf || !shelfRefs) {
+        return;
+    }
+    const auto properties = ps::parse(*data);
+    CHECK(properties.at("gender") == "1" && properties.at("lk0") == "67108872" && properties.at("le0_0") == "1");
+    const auto links = ts2::reflist::parse(*refs);
+    CHECK(links.size() == 5 && links[1] == outfit.references[1] && links[2] == ts2::scenegraph::Link{});
+    CHECK((links[3] == ts2::scenegraph::Link{0x6C4F359D, kGroup, 0xB08EF162, kHigh}));
+    CHECK((links[4] == ts2::scenegraph::Link{0xAC598EAC, kGroup, 1, kHigh}));
+    const auto catalogEntry = ps::parse(*entry);
+    CHECK(catalogEntry.at("iconidx") == "2" && catalogEntry.at("binidx") == "3" && catalogEntry.at("objectidx") == "4");
+    CHECK(ps::parse(*shelf).at("flags") == "29" && ts2::reflist::parse(*shelfRefs).size() == 1);
+
+    // Saved again, nothing doubles.
+    ts2::sim::fillLotPackage(package, world, globals, 0, {}, nullptr);
+    CHECK(package.resources.size() == 9 && package.dataOrder.size() == 9);
+}
+
 // A save writes the effects each object plays now in its record, in the list's second version as
 // the game writes it: the plumbob's glow, kept by its saved byte. One whose effects have all ended
 // keeps an empty list.
@@ -2355,6 +2424,25 @@ void movedLotsFollowTheGameRules() {
     CHECK(hood.terrain.heights[10 * 17 + 8] == 100.9375f);
 }
 
+// A new lot that takes an old lot's id doesn't take over the business it ran.
+void aNewLotHasNoBusiness() {
+    ts2::sim::MoveHood hood = smallMoveHood();
+    hood.newLots = {1};
+    ts2::dbpf::PackageImage package;
+    const auto put = [&](std::uint32_t type, std::uint32_t instance, const std::vector<std::uint8_t>& bytes) {
+        package.dataOrder.push_back(package.resources.size());
+        package.resources.push_back(ts2::dbpf::storeResource({type, 0xFFFFFFFF, instance, 0}, bytes));
+    };
+    put(ts2::business::kType, 1, ts2::business::write({}));
+    put(ts2::business::kType, 2, ts2::business::write({}));
+    put(ts2::ngbh::kType, 1, ts2::ngbh::writeRecord({}));
+    CHECK(ts2::sim::writeNewLots(hood, package).empty());
+    const auto has = [&](std::uint32_t type, std::uint32_t instance) {
+        return std::ranges::any_of(package.resources, [&](const auto& r) { return r.key.type == type && r.key.instance == instance; });
+    };
+    CHECK(!has(ts2::business::kType, 1) && has(ts2::business::kType, 2) && has(ts2::nhood::kLotDescriptionType, 1));
+}
+
 // A household's wardrobe is every binary index naming its collection, each object once in key
 // order. Entries naming a missing collection, and collections of special households, count for
 // nothing. Older binary indexes name their keys in fields of their own.
@@ -2436,6 +2524,104 @@ void lifetimeBenefitCostsFollowTheGame() {
     CHECK(lb::cost(t, 3) == 0 && lb::cost(t, -1) == 0);
     t = {};
     CHECK(lb::cost(t, 3) == 1 && lb::cost(t, -1) == 1);
+}
+
+void talentBadgesFollowTheirTokens() {
+    ts2::sim::Inventory inventory;
+    const auto add = [&](std::uint32_t guid, std::vector<std::int16_t> values) {
+        auto token = std::make_shared<ts2::sim::InventoryToken>();
+        token->guid = guid;
+        token->properties = std::move(values);
+        inventory.singular.push_back(std::move(token));
+    };
+    constexpr std::uint32_t kRegister = 0x505FDC28, kSales = 0xB05FDC1B, kSewing = 0xD3DB2A27, kFishing = 0x12297157;
+    add(kSewing, {999});
+    add(kSales, {666});
+    add(kRegister, {333});
+    add(kFishing, {332});
+    // Listed in the game's order, without the badge that isn't bronze yet.
+    const auto badges = ts2::sim::talentBadges(inventory);
+    const std::vector<ts2::sim::TalentBadge> expected{{kRegister, 0, 1}, {kSales, 4, 2}, {kSewing, 10, 3}};
+    CHECK(badges == expected);
+    CHECK(badges.size() == 3 && ts2::sim::talentBadgeName(badges[0]) == 1 && ts2::sim::talentBadgeName(badges[2]) == 33);
+    // A motivational speech raises every badge by one, up to gold.
+    add(0xF087AC5C, {});
+    const auto raised = ts2::sim::talentBadges(inventory);
+    CHECK(raised.size() == 4 && raised[0].level == 2 && raised[1].level == 3 && raised[2].token == kFishing && raised[2].level == 1 && raised[3].level == 3);
+}
+
+void businessPerksAreBoughtLikeTheGame() {
+    namespace bp = ts2::sim::business_perks;
+    using ts2::sim::DataValue;
+    const bp::Tables tables{{{2, 3, 4}, {5, 6}}, {"Reward Points", "Two", "Three", "Four", "Five", "Six"}};
+    ts2::sim::World world;
+    constexpr std::int16_t kOwner = 66;
+    auto& table = world.neighborDataTables(kOwner)[bp::kDataTable];
+    table.values[DataValue::ofString("Reward Points")] = DataValue::ofInt(2);
+    // A track is owned up to its highest perk, even past one that is missing.
+    table.values[DataValue::ofString("Three")] = DataValue::ofBool(true);
+    bp::State state = bp::load(world, tables, kOwner);
+    const std::vector<int> before{2, 0}, bought{3, 0};
+    CHECK(state.points == 2 && state.owned == before && state.chosen == before);
+    CHECK(!bp::canChoose(state, 0, 1) && bp::canChoose(state, 0, 2) && bp::canChoose(state, 1, 0) && !bp::canChoose(state, 1, 1));
+    bp::choose(state, 1, 0, true);
+    bp::choose(state, 1, 1, true);
+    CHECK(state.points == 0 && !bp::canChoose(state, 0, 2) && bp::canChoose(state, 1, 0));
+    // Taking the lower level back takes the one above it too.
+    bp::choose(state, 1, 0, false);
+    CHECK(state.points == 2 && state.chosen[1] == 0);
+    bp::choose(state, 0, 2, true);
+    std::vector<std::int16_t> given;
+    const std::vector<std::int16_t> expected{4};
+    bp::accept(world, tables, state, [&](std::int16_t perk) { given.push_back(perk); });
+    CHECK(given == expected && world.neighborDataTablesChanged(kOwner));
+    const bp::State after = bp::load(world, tables, kOwner);
+    CHECK(after.points == 1 && after.owned == bought);
+}
+
+void shopPricesFollowTheGame() {
+    namespace shop = ts2::sim::shop;
+    using ts2::sim::DataValue;
+    // The game's own markups and wholesale share.
+    const shop::Prices prices{0.9f, {0.5, 0.8, 1.05, 1.15, 1.25, 1.5, 2.0}};
+    CHECK(shop::baseCost(prices, 1000) == 900 && shop::baseCost(prices, 0) == 1);
+    // Halves go to the even number.
+    CHECK(shop::baseCost(prices, 5) == 4 && shop::baseCost(prices, 15) == 14);
+    CHECK(shop::wholesaleCost(1000, 0.7f) == 700);
+    CHECK(shop::percentOverCost(prices, 4, 0.9f) == 15 && shop::percentOverCost(prices, 1, 0.9f) == -50);
+    CHECK(shop::percentOverCost(prices, 4, 0.7f) == 37);
+
+    ts2::sim::SimObject object;
+    CHECK(shop::askedPrice(prices, object).price == 0);
+    auto& table = object.dataTables[1];
+    table.values[DataValue::ofInt(1)] = DataValue::ofInt(1125);
+    table.values[DataValue::ofInt(2)] = DataValue::ofInt(900);
+    CHECK(shop::askedPrice(prices, object).price == 1125 && shop::askedPrice(prices, object).level == 5);
+    table.values[DataValue::ofInt(1)] = DataValue::ofInt(1000);
+    CHECK(shop::askedPrice(prices, object).level == shop::kCustomPrice);
+
+    // The Secret Network's cheaper and dearer catalogs add up.
+    ts2::sim::Inventory household;
+    CHECK(shop::householdPrice(household, 999) == 999);
+    const auto give = [&](std::uint32_t guid, std::int16_t percent) {
+        auto token = std::make_shared<ts2::sim::InventoryToken>();
+        token->guid = guid;
+        token->properties = {0, percent};
+        household.singular.push_back(token);
+    };
+    give(0x74D328A8, 20);
+    CHECK(shop::householdPrice(household, 999) == 799 && shop::householdPrice(household, 1) == 1);
+    give(0xF4D3289F, 30);
+    CHECK(shop::householdPrice(household, 1000) == 1100);
+}
+
+void scriptTextListsAreRead() {
+    ts2::sim::LuaRuntime runtime;
+    ts2::sim::ScriptCall call;
+    CHECK(runtime.runSource("Setup", "names = {'One', 'Two', 3, 'Four'}", call));
+    const std::vector<std::string> expected{"One", "Two"};
+    CHECK(runtime.textList("names", 10) == expected);
+    CHECK(runtime.textList("names", 1).size() == 1 && runtime.textList("missing", 10).empty());
 }
 
 void decorationsPlaceByTheGameRules() {
@@ -4954,6 +5140,7 @@ std::vector<Test> simulationTests() {
         {"mesh overlays follow the face", meshOverlaysFollowTheFace},
         {"saving a lot keeps stale types' values", savingALotKeepsStaleTypesValues},
         {"saving a lot writes the effects playing now", savingALotWritesTheEffectsPlayingNow},
+        {"saving a lot writes its business outfits", savingALotWritesItsBusinessOutfits},
         {"saving a lot writes the types' values now", savingALotWritesTheTypesValuesNow},
         {"shipped object records upgrade", shippedObjectRecordsUpgrade},
         {"saving a shipped lot upgrades it", savingAShippedLotUpgradesIt},
@@ -4970,6 +5157,7 @@ std::vector<Test> simulationTests() {
         {"score curves interpolate and clamp", scoreCurvesInterpolateAndClamp},
         {"selection passes to the next selectable Sim", selectionPassesToTheNextSelectableSim},
         {"bulldozing a lot moves its graves", bulldozingALotMovesItsGraves},
+        {"a new lot has no business", aNewLotHasNoBusiness},
         {"bulldozing an unopened lot finds its graves", bulldozingAnUnopenedLotFindsItsGraves},
         {"motives decay by their rates", motivesDecayByTheirRates},
         {"motive changes stop at their limits", motiveChangesStopAtTheirLimits},
@@ -5001,6 +5189,10 @@ std::vector<Test> simulationTests() {
         {"a household is packed with its relatives", aHouseholdIsPackedWithItsRelatives},
         {"decorations place by the game's rules", decorationsPlaceByTheGameRules},
         {"lifetime benefit costs follow the game", lifetimeBenefitCostsFollowTheGame},
+        {"talent badges follow their tokens", talentBadgesFollowTheirTokens},
+        {"business perks are bought like the game", businessPerksAreBoughtLikeTheGame},
+        {"shop prices follow the game", shopPricesFollowTheGame},
+        {"script text lists are read", scriptTextListsAreRead},
         {"household wardrobes read as the game", householdWardrobesReadAsTheGame},
         {"new households start with the game's money", newHouseholdsStartWithTheGamesMoney},
         {"households are checked before they are made", householdsAreCheckedBeforeTheyAreMade},

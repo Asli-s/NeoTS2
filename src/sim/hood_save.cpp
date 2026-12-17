@@ -11,6 +11,7 @@
 #include "formats/weather.hpp"
 #include "sim/clock.hpp"
 #include "sim/hood_save_detail.hpp"
+#include "sim/lot_businesses.hpp"
 #include "sim/relationship_table.hpp"
 #include "sim/world.hpp"
 
@@ -297,6 +298,7 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
             resource = dbpf::storeResource(resource.key, nhood::writeLotDescriptionRecord(*record));
         }
     }
+    counts.changedLots += saveBusinesses(hood, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
     if (!sims) {
         return counts;
     }
@@ -327,7 +329,7 @@ int saveLotChanges(dbpf::PackageImage& hood, const World& world) {
             ++changed;
         }
     }
-    return changed;
+    return changed + saveBusinesses(hood, world);
 }
 
 } // namespace ts2::sim

@@ -1,6 +1,7 @@
 // Generic Sims Calls about families, their clothes, the game speed and starting objects over.
 #include "sim/vm_execution.hpp"
 #include "sim/clock.hpp"
+#include "sim/clothing_token.hpp"
 #include "sim/lot_businesses.hpp"
 
 #include "formats/propset.hpp"
@@ -18,7 +19,7 @@ namespace {
 
 constexpr std::uint8_t kJoinFunds = 0x05, kSetGlobal1F = 0x0E, kTravelToLot = 0x11, kGameSpeed = 0x12, kTravelToFamilyHome = 0x13,
                        kMakeSpouse = 0x16, kFamilyAtLot = 0x24, kZits = 0x29, kAddOutfitObject = 0x3D, kScaledPersonData = 0x42,
-                       kFitsWhereItStands = 0x44, kRemappedLot = 0x4A, kWorkOutfitFits = 0x4C, kStartOver = 0x4F,
+                       kFitsWhereItStands = 0x44, kTakeBoughtClothes = 0x46, kRemappedLot = 0x4A, kWorkOutfitFits = 0x4C, kStartOver = 0x4F,
                        kAddOutfit = 0x52, kOwnsOutfit = 0x53, kOutfitExists = 0x54;
 
 // The age flag an outfit is made for, from a Sim's years (person data 0x3A). A human of an adult's
@@ -71,6 +72,7 @@ std::optional<bool> Execution::familyAndClothesCall(std::uint8_t call) {
         }
         return fitsWhereItStands(*object);
     }
+    case kTakeBoughtClothes: return takeBoughtClothes();
     case kRemappedLot: {
         const auto& lots = world().lotRemap();
         const auto it = lots.find(static_cast<std::uint32_t>(std::int32_t{temps[0]}));
@@ -96,6 +98,55 @@ std::optional<bool> Execution::familyAndClothesCall(std::uint8_t call) {
     case kOutfitExists: return code_.hasResource(outfitInTemps());
     default: return std::nullopt;
     }
+}
+
+// The clothes on shopping token number temp 0 of the lot's inventory, as their buyer pays. With temp 1
+// at 0 they join the wardrobe of the buyer's household, and one it already has is left out. Otherwise I
+// put them on, as a shopper who isn't played. Temp 1 becomes how many didn't join a wardrobe, and temps
+// 2 and 3 what those cost the shop, in ten thousands and the rest, which the script pays its owner.
+// False for a token without clothes.
+bool Execution::takeBoughtClothes() {
+    constexpr std::int32_t kTenThousand = 10000;
+    auto& temps = thread_.temps;
+    const auto lot = world().lotNumber();
+    const Inventory* inventory = lot ? world().inventory(InventoryKind::Lot, *lot) : nullptr;
+    const std::int32_t index = temps[0] - 1;
+    if (inventory == nullptr || index < 0 || static_cast<std::size_t>(index) >= inventory->singular.size()) {
+        return false;
+    }
+    const auto& token = inventory->singular[static_cast<std::size_t>(index)];
+    const auto purchase = token ? readClothingToken(*token) : std::nullopt;
+    if (!purchase || purchase->pieces.empty()) {
+        return false;
+    }
+    std::vector<scenegraph::Link> found;
+    for (const auto& piece : purchase->pieces) {
+        if (code_.hasResource(piece)) {
+            found.push_back(piece);
+        }
+    }
+    std::int32_t joined = 0;
+    if (temps[1] != 0) {
+        if (!found.empty()) {
+            me().boughtClothes.push_back({purchase->choice.category, std::move(found)});
+        }
+    } else {
+        const auto* data = world().neighbor(purchase->choice.buyer) != nullptr ? world().livePersonData(purchase->choice.buyer) : nullptr;
+        const auto family = data != nullptr ? static_cast<std::uint32_t>(std::int32_t{(*data)[kFamilyPersonData]}) : 0u;
+        const bool household = family <= 31999 && world().hasFamily(family);
+        for (const auto& piece : found) {
+            if (household && !world().familyWardrobeHas(family, piece)) {
+                world().addToFamilyWardrobe(family, piece);
+                ++joined;
+            }
+        }
+    }
+    const std::int32_t others = static_cast<std::int32_t>(purchase->pieces.size()) - joined;
+    const std::int64_t worth = std::int64_t{purchase->choice.value} * others;
+    temps[1] = static_cast<std::int16_t>(others);
+    temps[2] = static_cast<std::int16_t>(worth / kTenThousand);
+    temps[3] = static_cast<std::int16_t>(worth % kTenThousand);
+    return true;
 }
 
 // The family (person data 0x3D) of a neighbor, which both must exist.

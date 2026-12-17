@@ -5,6 +5,7 @@
 #include "scene/outfit_hair.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <initializer_list>
 #include <tuple>
@@ -959,6 +960,34 @@ private:
     MadeLook look_;
 };
 
+class OutfitHair : CatalogDraws {
+public:
+    explicit OutfitHair(const OutfitCatalog& catalog) : CatalogDraws(catalog, unused_, 0) {}
+
+    void putOn(AgeData& data, const AgeData& outfit) {
+        const std::uint32_t lock = lockOf(outfit);
+        if (lock & kLockHairColour) {
+            if (const auto tone = outfit.properties.find("haircolor"); tone != outfit.properties.end()) {
+                data.properties["haircolor"] = tone->second;
+            }
+        }
+        if ((lock & kLockHair) == 0) {
+            return;
+        }
+        const Looks now = looksOf(data);
+        for (int i = 0; i < kCategories; ++i) {
+            const std::uint32_t c = 1u << i;
+            const auto hairs = outfit.lists.find(listKey(c, kHair));
+            if ((c & kHairCopyCategories) && hairs != outfit.lists.end() && !hairs->second.empty()) {
+                data.lists[listKey(c, kHair)] = inHairColour(hairs->second, c, now);
+            }
+        }
+    }
+
+private:
+    OutfitRandom unused_{0};  // nothing is drawn
+};
+
 } // namespace
 
 AgeData readAgeData(const std::map<std::string, std::string>& file, const std::vector<sg::Link>& references) {
@@ -1216,6 +1245,42 @@ std::vector<std::string> putOn(AgeData& data, const AgeData& outfit) {
     return problems;
 }
 
+std::vector<std::string> putOn(AgeData& data, const AgeData& outfit, const OutfitCatalog& catalog) {
+    std::vector<std::string> problems;
+    putOnOutfit(data, outfit, problems, kLockHairColour | kLockHair);
+    OutfitHair(catalog).putOn(data, outfit);
+    return problems;
+}
+
+bool wearPiece(std::map<std::uint32_t, std::vector<sg::Link>>& lists, const sg::Link& piece, std::uint32_t category, std::uint32_t part,
+               std::uint32_t age, std::uint32_t gender, const OutfitCatalog& catalog) {
+    if (part != kTop && part != kBottom && part != kBody) {
+        return false;
+    }
+    const auto before = lists;
+    if (part == kBody) {
+        lists.erase(listKey(category, kTop));
+        lists.erase(listKey(category, kBottom));
+    } else {
+        lists.erase(listKey(category, kBody));
+        const std::uint32_t other = part == kTop ? kBottom : kTop;
+        const auto worn = lists.find(listKey(category, other));
+        if (worn == lists.end() || worn->second.empty()) {
+            PartQuery query;
+            query.age = age == kYoungAdult ? kAdult : age;
+            query.gender = gender;
+            query.species = kHuman;
+            query.part = other;
+            query.category = category;
+            if (const auto found = findParts(catalog, query); !found.empty()) {
+                lists[listKey(category, other)] = {found.front()->key};
+            }
+        }
+    }
+    lists[listKey(category, part)] = {piece};
+    return lists != before;
+}
+
 namespace {
 
 constexpr std::uint32_t kPlannedParts[] = {kHair, kFace, kTop, kBody, kBottom, kGlasses};
@@ -1333,6 +1398,25 @@ bool wearPlannedOutfit(AgeData& sim, std::uint32_t category, const std::map<std:
         }
     }
     return true;
+}
+
+bool wearBoughtClothes(std::map<std::uint32_t, std::vector<sg::Link>>& lists, std::uint32_t category, const std::vector<sg::Link>& pieces,
+                       const OutfitCatalog& catalog) {
+    const auto before = lists;
+    for (const auto& piece : pieces) {
+        const CatalogPart* found = findPart(catalog, piece);
+        if (found == nullptr || !std::has_single_bit(found->parts)) {
+            continue;
+        }
+        if (found->parts == kBody) {
+            lists.erase(listKey(category, kTop));
+            lists.erase(listKey(category, kBottom));
+        } else if (found->parts == kTop || found->parts == kBottom) {
+            lists.erase(listKey(category, kBody));
+        }
+        lists[listKey(category, found->parts)] = {piece};
+    }
+    return lists != before;
 }
 
 } // namespace ts2::scene

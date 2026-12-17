@@ -95,6 +95,10 @@ std::uint16_t virtualKey(const pf::Event& e) {
     case K::F2: return 0x71;
     case K::F3: return 0x72;
     case K::F5: return 0x74;
+    case K::F6: return 0x75;
+    case K::F7: return 0x76;
+    case K::F8: return 0x77;
+    case K::F9: return 0x78;
     case K::Up: return 0x26;
     case K::Down: return 0x28;
     case K::Left: return 0x25;
@@ -619,6 +623,15 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
+    if (lotUi_.businessPerks().isOpen()) {
+        cursors_.show(app::Cursors::kArrow);
+        lotUi_.businessPerks().mouseAt(screen_, ix, iy);
+        bool accepted = false;
+        if (const auto clicked = clickAt(ix, iy); clicked && lotUi_.businessPerks().clicked(screen_, *clicked, accepted) && lotLife_) {
+            lotUi_.answerBusinessPerks(*lotLife_, accepted);
+        }
+        return true;
+    }
     if (lotUi_.designDialog().isOpen()) {
         cursors_.show(app::Cursors::kArrow);
         bool accepted = false;
@@ -662,6 +675,15 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
     if (planOutfit_.isOpen()) {
         if (const auto ok = simViewMouse(planOutfit_, e, ix, iy)) {
             answerPlanOutfit(*ok);
+        }
+        return true;
+    }
+    if (auto& window = businessOutfit_.window; window.isOpen()) {
+        if (window.mouseEvent(screen_, e, ix, iy)) {
+            return true;
+        }
+        if (const auto ok = simViewMouse(window, e, ix, iy)) {
+            answerBusinessOutfit(*ok);
         }
         return true;
     }
@@ -861,7 +883,7 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
         buyDragFrom_ = std::array<float, 2>{x, y};
         return;
     }
-    if (designToolMouse(e, x, y) || pickToolMouse(e, x, y)) {
+    if (designToolMouse(e, x, y) || pickToolMouse(e, x, y) || forSaleToolMouse(e, x, y)) {
         return;
     }
     // Ctrl with a catalog door or window in hand deletes the door or window clicked.
@@ -900,7 +922,7 @@ void Game::lotMouse(const pf::Event& e, float x, float y) {
     if (!screen_.over(ix, iy)) {
         app::orbitEvent(orbit_, e);
         const bool smashing = buyTool_ == app::LotUi::Tool::Sledgehammer;
-        if (e.type == pf::Event::Type::MouseMotion && (!down_ || smashing) && !dragFrom_) {
+        if (e.type == pf::Event::Type::MouseMotion && (!down_ || smashing) && !dragFrom_ && buyTool_ != app::LotUi::Tool::ForSale) {
             hoverAt_ = {x, y};
         }
     } else {
@@ -1425,7 +1447,12 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
     namespace cmd = app::command;
     const std::uint32_t command = binding.command;
     const bool tools = lotLife_ && !dialogOpen();
-    if (const auto action = lotKey(binding); action != Action::None) {
+    if (command == cmd::kBusinessTab || command == cmd::kCollapseBusiness) {
+        if (!e.repeat && tools) {
+            auto& panel = lotUi_.businessPanel();
+            command == cmd::kBusinessTab ? panel.tabKey(static_cast<int>(binding.param)) : panel.toggleExpanded();
+        }
+    } else if (const auto action = lotKey(binding); action != Action::None) {
         // The game ignores the speed keys while the Phonebook or a message box is open.
         const bool speedKey = action == Action::Pause || action == Action::Normal || action == Action::High || action == Action::Ultra;
         if (!(speedKey && (phoneBook_.isOpen() || messageBox_.isOpen()))) {
@@ -1462,6 +1489,8 @@ void Game::lotKeyPressed(const pf::Event& e, const ts2::ui::Accelerators::Bindin
         pickBuyTool(command == cmd::kDesignTool       ? app::LotUi::Tool::Design
                     : command == cmd::kEyedropperTool ? app::LotUi::Tool::Eyedropper
                                                       : app::LotUi::Tool::Sledgehammer);
+    } else if (command == cmd::kForSaleTool && !e.repeat && tools && shopFrom_ && lotUi_.buyOrBuild()) {
+        pickBuyTool(app::LotUi::Tool::ForSale);
     } else if ((command == cmd::kUndo || command == cmd::kRedo) && tools && (lotUi_.buyOrBuild() || lotUi_.inventoryHand())) {
         undoHand(command == cmd::kRedo);
     } else if (command == cmd::kQuarterTileToggle && !e.repeat && tools && lotUi_.buyOrBuild() && buyTool_ == app::LotUi::Tool::Floor) {
@@ -1765,6 +1794,7 @@ void Game::clickPanels() {
             lotUi_.mouseMoved(cx, cy);
             lifetimeBenefits_.mouseAt(screen_, cx, cy);
             secondaryAspiration_.mouseAt(screen_, cx, cy);
+            lotUi_.businessPerks().mouseAt(screen_, cx, cy);
         } else if (right != 0) {
             if (const auto button = screen_.buttonAt(cx, cy); button && lotLife_) {
                 lotAction(lotUi_.rightClicked(*button, *lotLife_, false));
@@ -1801,8 +1831,21 @@ void Game::leftClickPanel(int cx, int cy) {
             }
             return;
         }
+        if (businessOutfit_.window.isOpen()) {
+            if (const auto ok = businessOutfit_.window.clicked(screen_, *clicked)) {
+                answerBusinessOutfit(*ok);
+            }
+            return;
+        }
         if (lifetimeBenefits_.isOpen()) {
             lifetimeBenefitsClicked(*clicked);
+            return;
+        }
+        if (lotUi_.businessPerks().isOpen() && lotLife_) {
+            bool accepted = false;
+            if (lotUi_.businessPerks().clicked(screen_, *clicked, accepted)) {
+                lotUi_.answerBusinessPerks(*lotLife_, accepted);
+            }
             return;
         }
         if (familyTree_.isOpen()) {

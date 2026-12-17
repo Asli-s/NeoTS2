@@ -14,6 +14,7 @@ namespace ts2::content {
 struct LotOutfit {
     std::map<std::string, std::string> properties;
     std::vector<scenegraph::Link> references;
+    bool made = false;  // made since the lot loaded, so a save writes it
 };
 
 // A lot's outfits by number, from 1. A Sim's person data 0x69 holds the number of its work outfit.

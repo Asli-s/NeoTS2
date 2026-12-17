@@ -28,6 +28,9 @@ constexpr std::uint32_t kHoodDayNight = 0x0FE3CF23;
 constexpr std::uint32_t kSetMode = 0x6CA29ABA;  // parameter 0 Live, 1 Buy, 2 Build, 4 Options
 constexpr std::uint32_t kPause = 0x6CA29B13;
 constexpr std::uint32_t kSpeed = 0x6CA29B2D;      // parameter 0 Medium, 1 Fast, 2 Ultra
+constexpr std::uint32_t kBusinessTab = 0x3099B5F2;  // parameter 1 information, 2 cash flow, 3 employees, 4 customers
+constexpr std::uint32_t kCollapseBusiness = 0x3099B7DB;
+constexpr std::uint32_t kForSaleTool = 0x109A8D0E;
 constexpr std::uint32_t kNextSim = 0x4CA29B60, kCenterOnSim = 0xACECA4EE;
 constexpr std::uint32_t kNextFloor = 0x6CA29B91;  // parameter +1 up, -1 down
 constexpr std::uint32_t kNextWallMode = 0x4CB22952;  // parameter +1 Home, -1 End

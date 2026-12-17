@@ -584,6 +584,12 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kPlanOutfit && world().asksPlanOutfit()) {
         return planOutfitDialog(f);
     }
+    if (type == kSuggestOutfit && world().asksSuggestOutfit()) {
+        return suggestOutfitDialog(in, f);
+    }
+    if (type == kBusinessOutfit && world().asksBusinessOutfit()) {
+        return businessOutfitDialog(f);
+    }
     const bool message = type == kMessage || type == kYesNo || type == kYesNoCancel || type == kMessageNoTimeout;
     const bool declined = world().declinesGameTips() && f.group == kGameTipsGroup;
     if (message && world().asksMessages() && !declined && (o[7] & kCloseBox) == 0) {
@@ -592,8 +598,8 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (f.dialogOpen) {
         f.dialogOpen = false;
         // A grave stays where it is when nobody can pick its lot. True would move it to whatever lot
-        // temps 0 and 1 happen to name.
-        return !declined && type != kGraveDestinationPicker;
+        // temps 0 and 1 happen to name. Nobody picking clothes to suggest leaves the rack as it is.
+        return !declined && type != kGraveDestinationPicker && type != kSuggestOutfit;
     }
     if (type == kTutorialTasks) {
         return true;
@@ -787,6 +793,65 @@ std::optional<bool> Execution::planOutfitDialog(Frame& f) {
     constexpr std::int16_t kSameAsEveryday = 6;
     const std::int16_t number = thread_.temps[0] == kSameAsEveryday ? 0 : thread_.temps[0];
     world().askPlanOutfit({me().id, SimObject::OutfitChange{number, std::nullopt}.categoryFlag()});
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+// Suggest an Outfit (type 0x31) opens on me, a shopper, and waits: true for OK, false for Cancel.
+// Five locals from the one byte 11 numbers give the outfit's number (6 counts as 0), then the last
+// four digits of a piece's price and of its value to the shop, then their ten thousands. OK keeps the
+// pieces on a shopping token in the lot's inventory and puts how many were added in temp 0.
+std::optional<bool> Execution::suggestOutfitDialog(const bhav::Instruction& in, Frame& f) {
+    if (f.dialogOpen) {
+        const auto answer = world().takeSuggestOutfitAnswer(me().id);
+        if (!answer) {
+            return std::nullopt;
+        }
+        f.dialogOpen = false;
+        if (!*answer) {
+            return false;
+        }
+        const auto choice = suggestedChoice(in, f);
+        const auto lot = world().lotNumber();
+        Inventory* inventory = lot && choice.buyer != 0 ? world().inventory(InventoryKind::Lot, *lot) : nullptr;
+        if (inventory != nullptr) {
+            thread_.temps[0] = static_cast<std::int16_t>(storeSuggestedClothes(*inventory, choice, **answer));
+        }
+        return true;
+    }
+    thread_.temps[0] = 0;
+    world().askSuggestOutfit({me().id, suggestedChoice(in, f)});
+    f.dialogOpen = true;
+    return std::nullopt;
+}
+
+ClothingChoice Execution::suggestedChoice(const bhav::Instruction& in, const Frame& f) {
+    constexpr std::int16_t kSameAsEveryday = 6;
+    constexpr std::int32_t kTenThousand = 10000;
+    const auto local = [&](std::size_t i) {
+        const std::size_t at = in.operands[11] + i;
+        return at < f.locals.size() ? std::int32_t{f.locals[at]} : 0;
+    };
+    ClothingChoice choice;
+    choice.buyer = world().neighborIdOf(me());
+    choice.outfit = local(0) == kSameAsEveryday ? std::int16_t{0} : static_cast<std::int16_t>(local(0));
+    choice.category = SimObject::OutfitChange{choice.outfit, std::nullopt}.categoryFlag();
+    choice.price = local(1) % kTenThousand + local(3) * kTenThousand;
+    choice.value = local(2) % kTenThousand + local(4) * kTenThousand;
+    return choice;
+}
+
+// Plan Business Outfit (type 0x29) opens on me and waits: true for OK, false for Cancel. OK puts the
+// number of the outfit in my person data 0x69 first.
+std::optional<bool> Execution::businessOutfitDialog(Frame& f) {
+    if (f.dialogOpen) {
+        const std::optional<bool> answer = world().takeBusinessOutfitAnswer(me().id);
+        if (answer) {
+            f.dialogOpen = false;
+        }
+        return answer;
+    }
+    world().askBusinessOutfit({me().id});
     f.dialogOpen = true;
     return std::nullopt;
 }

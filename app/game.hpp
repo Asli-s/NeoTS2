@@ -17,6 +17,7 @@
 #include "first_load.hpp"
 #include "change_appearance_dialog.hpp"
 #include "plan_outfit_dialog.hpp"
+#include "business_outfit_dialog.hpp"
 #include "description_box.hpp"
 #include "cheat_console.hpp"
 #include "dialog_box.hpp"
@@ -351,6 +352,10 @@ private:
     void updatePlanOutfit();
     void answerPlanOutfit(bool ok);
     void closePlanOutfit();
+    // The same for Plan Business Outfit.
+    void updateBusinessOutfit();
+    void answerBusinessOutfit(bool ok);
+    void closeBusinessOutfit();
     // A clothing piece's picture for the outfit planner, drawn as the game draws it on its Create-A-Sim
     // mannequin of the age and gender, over a clear background. Nullopt when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawClothingPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& piece);
@@ -377,6 +382,10 @@ private:
     // Take the Sims kept for the appearance editor's and the outfit planner's view out of the lot.
     void dropAppearanceSim();
     void dropPlanOutfitSim();
+    void dropBusinessOutfitSim();
+    std::optional<ts2::tga::Pixels> drawBusinessOutfitView(const LotLife::AppearanceHairs& sim,
+                                                           const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& outfit,
+                                                           unsigned width, unsigned height, float turn, float zoom);
     // A hair's picture for the appearance editor, drawn as the game draws it on its stock Sim of the
     // age and gender, over a clear background. Nullopt when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawHairPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& hair);
@@ -411,8 +420,8 @@ private:
     // lot's naming or the move-in question. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
-               lotUi_.designDialog().isOpen() || welcome_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
+               simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || createSimAsk_.isOpen() ||
                createSimMessage_.isOpen() || (createSim_ && createSim_->turnOns.isOpen());
     }
@@ -724,6 +733,17 @@ private:
     // Keeps the puck's Buy and Build buttons in step with the objects blocking Build/Buy, and the
     // options panel's Save and neighborhood options buttons with whether the lot may be saved.
     void updateBuildBuyBlock();
+    // Follows Open for Business's build tools page: opens and closes its Buy mode, and picks its tool.
+    void updateBuildShop();
+    void openBuildTools();
+    void closeBuildTools();
+    // The mouse with the For Sale tool. True when the event was the tool's alone.
+    bool forSaleToolMouse(const ts2::platform::Event& e, float x, float y);
+    void hoverForSale(std::uint32_t object, const std::array<float, 3>& point);
+    void showSaleMark(const app::LotLife::SaleMark& mark, const std::array<float, 3>& point);
+    std::optional<app::LotUi::Mode> shopFrom_;  // the mode the open page was opened in
+    std::uint32_t saleHovered_ = 0;             // the object under the For Sale tool
+    bool forSalePressed_ = false;
     bool buildBuyBlocked_ = false;
     // Acts on a script's ask to go to another lot (see World::requestTravel) once the tick is done.
     void updateTravel();
@@ -1322,6 +1342,13 @@ private:
         ViewSim sim;
     };
     std::optional<PlanOutfitShown> planOutfitShown_;
+    struct BusinessOutfit {
+        app::BusinessOutfitDialog window;
+        std::optional<std::int16_t> sim;  // the Sim it is open for
+        std::optional<bool> pausedBefore;
+        std::optional<PlanOutfitShown> shown;
+    };
+    BusinessOutfit businessOutfit_;
     struct AppearanceLooks {
         ts2::scene::HairSlots slots;
         std::vector<std::string> faceFamilies;

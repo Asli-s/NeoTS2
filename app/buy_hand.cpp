@@ -164,6 +164,7 @@ void BuyHand::retest(LotLife& lot, std::int16_t facing, bool turnToWalls) {
         } else if (!fit && buying_ != 0) {
             const auto other = lot.otherVersion(buying_);
             if (const auto made = other ? lot.handCreate(*other) : std::nullopt) {
+                lot.keepWholesaleCost(*made);
                 lot.handRecolour(*made, colours_);
                 // The copy held, one tile back, mustn't stand in the other version's way.
                 const bool aside = lot.handKeep(carried_, 0);
@@ -260,6 +261,7 @@ void BuyHand::takeNew(LotLife& lot, std::optional<LotLife::HandSpot> at) {
     }
     carried_ = *made;
     buying_ = guid;
+    lot.keepWholesaleCost(carried_);
     lot.handUserPickup(carried_);
     lot.handRecolour(carried_, colours_);
     // It stands at no spot until its first test.
@@ -285,7 +287,7 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
         }
         const std::uint32_t sound = lot.handPutDownSound(carried_);
         if (buying_ != 0) {
-            const std::int32_t cost = lot.handPrice(carried_);
+            const std::int32_t cost = lot.handPurchasePrice(carried_);
             if (!lot.canPay(cost)) {
                 return {Paid::What::CantAfford, cost};
             }
@@ -300,6 +302,7 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
             record(purchase);
             lot.handPay(cost);
             lot.handComeAndSee(carried_, *to, false);
+            lot.stockWholesale(carried_);
             // Build mode, Shift held in Buy mode, or the item itself (chairs, for one) gives the hand
             // another to place.
             if (lot.handRepeats(carried_, buying_, inBuild_ || ts2::platform::keyHeld(ts2::platform::Key::Shift))) {

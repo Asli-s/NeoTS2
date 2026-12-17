@@ -470,6 +470,8 @@ int Screen::add(const ui::Window& source, int parent) {
     }
     // A generic window's picture drawn by its blttype "edge" is stretched around its border too.
     w.edge = source.flag("edgeimage") || source.get("blttype") == "edge";
+    // With "tiled" the script's picture repeats across it.
+    w.tiled = w.kind == Kind::Generic && w.image >= 0 && source.get("blttype") == "tiled";
     const auto style = source.text("style");
     w.toggle = style == "toggle";
     w.checkBox = style == "checkbox" || style == "radiobtn" || style == "radiocheck";

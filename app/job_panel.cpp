@@ -50,11 +50,10 @@ constexpr std::uint32_t kElderParts[] = {0xC1, 0xC2, 0xC3, 0xC4, 0xC5};
 
 // The skills page and the talent badges page, and the buttons that pick them.
 constexpr std::uint32_t kSkillsPage = 0xA6, kBadgesPage = 0xAE, kSkillsButton = 0x506E0940, kBadgesButton = 0x506E0941;
-// The badges page's texts for a Sim too young for badges and for one with none, and its list's
-// page buttons. The list shows three badges a page.
+// The badges page's texts for a Sim too young for badges and for one with none, and the script of a
+// badge in its list.
 constexpr std::uint32_t kTooYoungText = 0xF0AEAB42, kNoBadgesText = 0xF0AEAB43;
-constexpr std::uint32_t kBadgesPrevious = 0x1004, kBadgesNext = 0x1005;
-constexpr int kBadgesPerPage = 3;
+constexpr std::uint32_t kBadgeScript = 0xABBA4550;
 
 // The backgrounds: expanded (wants open) and minimized, each with its skills tab.
 constexpr std::uint32_t kExpanded[] = {0x8CB609AB, 0xD06E0E91, 0x306E0EF1};
@@ -126,6 +125,20 @@ std::string JobPanel::ObjectData::name() const {
     return code->catalogString(type->group, set, 0).value_or("");
 }
 
+// Titles come in pairs (title, description) a level, women's after all the men's.
+std::size_t JobPanel::ObjectData::titleLine(std::span<const std::int16_t> personData) const {
+    const bool female = at(personData, kGender) == 1;
+    return static_cast<std::size_t>(std::max(0, 2 * at(personData, kJobLevel) - 1 + (female ? 2 * value(kLevels, 0) : 0)));
+}
+
+std::string JobPanel::jobTitle(std::span<const std::int16_t> personData, ts2::sim::CodeSource& code) {
+    ObjectData career{&code, nullptr};
+    if (at(personData, kJobLevel) != 0) {
+        career.type = code.objectType(guid(personData, kCareerLow, kCareerHigh));
+    }
+    return career.text(0x93, career.titleLine(personData));
+}
+
 void JobPanel::attach(ts2::ui::Screen& screen, int content) {
     screen_ = &screen;
     content_ = content;
@@ -142,6 +155,7 @@ void JobPanel::attach(ts2::ui::Screen& screen, int content) {
     performanceFill_ = screen.data().image(kImages, kPerformancePicture).value_or(ts2::tga::Pixels{});
     performanceGradient_ = screen.data().image(kImages, kPerformanceGradient).value_or(ts2::tga::Pixels{});
     screen.setVisible(screen.find(content, kFriends), false);
+    badges_.attach(screen, screen.find(content, kBadgesPage), kBadgeScript);
     showSkillsPage(true);
 }
 
@@ -163,10 +177,11 @@ bool JobPanel::clicked(int window) {
         elderMode_ = id == kElderParts[3] ? 3 : 4;
         return true;
     }
-    return false;
+    return badges_.clicked(window);
 }
 
-void JobPanel::showBadges(std::span<const std::int16_t> personData, int badges) {
+void JobPanel::showBadges(std::span<const std::int16_t> personData, const std::vector<ts2::sim::TalentBadge>& badges,
+                          const BadgeList::Picture& picture) {
     if (screen_ == nullptr) {
         return;
     }
@@ -174,16 +189,9 @@ void JobPanel::showBadges(std::span<const std::int16_t> personData, int badges) 
     const int page = s.find(content_, kBadgesPage);
     // Babies and toddlers get the text saying toddlers can't learn badges and no list.
     const bool tooYoung = at(personData, kLifeStage) < kChild;
-    badges = tooYoung ? 0 : badges;
-    if (badgesShown_ == std::pair{tooYoung, badges}) {
-        return;
-    }
-    badgesShown_ = {tooYoung, badges};
     s.setVisible(s.find(page, kTooYoungText), tooYoung);
-    s.setVisible(s.find(page, kNoBadgesText), !tooYoung && badges == 0);
-    // The list stays on its first page, so Previous is hidden and Next shows while there are more.
-    s.setVisible(s.find(page, kBadgesPrevious), false);
-    s.setVisible(s.find(page, kBadgesNext), badges > kBadgesPerPage);
+    s.setVisible(s.find(page, kNoBadgesText), !tooYoung && badges.empty());
+    badges_.show(tooYoung ? std::vector<ts2::sim::TalentBadge>() : badges, picture);
 }
 
 void JobPanel::showSkillsPage(bool skills) {
@@ -387,11 +395,8 @@ void JobPanel::showCollegeMarkers(std::span<const std::int16_t> personData, cons
 
 void JobPanel::showJob(int page, std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, const ObjectData& career) {
     const int level = at(personData, kJobLevel);
-    const int levels = career.value(kLevels, 0);
     showIcon(screen_->find(page, kJobIcon), career, kPagePicture);
-    // Titles come in pairs (title, description) a level, women's after all the men's.
-    const bool female = at(personData, kGender) == 1;
-    const auto titleLine = static_cast<std::size_t>(std::max(0, 2 * level - 1 + (female ? 2 * levels : 0)));
+    const std::size_t titleLine = career.titleLine(personData);
     const std::string title = career.text(0x93, titleLine);
     setText(page, kJobTitle, title);
     screen_->setTip(screen_->find(page, kJobTitle), ts2::content::formatted(liveText(kJobTexts, kTitleTip), {title, career.text(0x93, titleLine + 1)}));

@@ -1,5 +1,6 @@
 #include "sim/vm_execution.hpp"
 #include "sim/linked_interactions.hpp"
+#include "sim/lot_businesses.hpp"
 #include "sim/pie_menu.hpp"
 
 namespace ts2::sim::vm_detail {
@@ -606,7 +607,7 @@ Execution::IdleResult Execution::idleForInput(const bhav::Instruction& in, Frame
 //   bytes 2-3    the amount's data
 //   byte 4       flags: 0x01 test only, 0x02 the amount is income, 0x04 times temp 2 instead of
 //                bytes 7-8, 0x08 the amount is temp 2 x 10000 + temp 3
-//   byte 6       the kind of transaction, 0-10 (not kept)
+//   byte 6       the kind of transaction, 0-10: the category a business on the lot books it under
 //   bytes 7-8    the multiplier (0 counts as 1)
 // False when the family can't pay, else true and the funds change unless only testing.
 bool Execution::alterBudget(const bhav::Instruction& in, Frame& f) {
@@ -635,7 +636,7 @@ bool Execution::alterBudget(const bhav::Instruction& in, Frame& f) {
         return false;
     }
     if ((o[4] & kTestOnly) == 0) {
-        setFunds(globals_, funds - amount);
+        spendFunds(world_, globals_, o[6], amount);
     }
     return true;
 }

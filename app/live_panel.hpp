@@ -78,7 +78,9 @@ public:
                 const JobPanel::Friends& friends, const CollegePage::Sim& college) {
         job_.show(personData, globals, code, friends, college);
     }
-    void setBadges(std::span<const std::int16_t> personData, int badges) { job_.showBadges(personData, badges); }
+    void setBadges(std::span<const std::int16_t> personData, const std::vector<ts2::sim::TalentBadge>& badges, const BadgeList::Picture& picture) {
+        job_.showBadges(personData, badges, picture);
+    }
     // Whether Simology's memories are open, and showing them.
     bool showsMemories() const { return sub_ == Sub::Simology && simology_.showsMemories(); }
     void setMemories(std::vector<MemoriesPage::Memory> memories) { simology_.showMemories(std::move(memories)); }

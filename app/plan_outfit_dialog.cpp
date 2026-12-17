@@ -15,6 +15,7 @@ constexpr std::uint32_t kScripts = 0xA99D8A11, kScript = 0x8C159250;
 constexpr std::uint32_t kOk = 0x6CC7318B, kCancel = 0x6CC73195;
 constexpr std::uint32_t kTopsTab = 0xECC70000, kBottomsTab = 0xECC70001, kOutfitsTab = 0xECC70002;
 constexpr std::uint32_t kSimView = 0x2CC7315A, kRack = 0x1006, kPrevious = 0x1004, kNext = 0x1005, kBar = 0x1008;
+constexpr std::uint32_t kPlanTitle = 0xECC000AA, kSuggestTitle = 0xECC000AB;
 constexpr std::uint32_t kConstantsTable = 0x0CC73D96;
 // The item scripts, which the constants table can name instead: a square one for tops and bottoms,
 // a tall one for outfits.
@@ -61,11 +62,17 @@ ts2::tga::Pixels framedClothingPicture(ts2::tga::Pixels picture, const ts2::tga:
     return ts2::content::masked(ts2::content::scaled(picture, shape.width, shape.height), shape);
 }
 
-bool PlanOutfitDialog::open(ts2::ui::Screen& screen, int width, int height) {
+bool PlanOutfitDialog::open(ts2::ui::Screen& screen, int width, int height, bool suggests) {
     close(screen);
     root_ = screen.load(kScripts, kScript, 0, 0);
     if (root_ < 0) {
         return false;
+    }
+    suggests_ = suggests;
+    for (const auto& [title, shows] : {std::pair{kPlanTitle, !suggests}, std::pair{kSuggestTitle, suggests}}) {
+        if (const int window = screen.find(root_, title); window >= 0) {
+            screen.setVisible(window, shows);
+        }
     }
     modalBefore_ = screen.modal();
     paintFills(screen, root_, kScripts, kScript);
@@ -118,6 +125,12 @@ void PlanOutfitDialog::setRack(ts2::ui::Screen& screen, ts2::scene::OutfitRack r
     if (const int button = screen.find(root_, kOutfitsTab); button >= 0) {
         screen.setEnabled(button, !rack_.bodies.empty());
     }
+    if (suggests_) {
+        tab_ = Tab::Outfits;
+        planned_ = source_.planned ? source_.planned(pick()) : planned_;
+        showTab(screen, tab_);
+        return;
+    }
     showTab(screen, body ? Tab::Outfits : top ? Tab::Tops : Tab::Outfits);
 }
 
@@ -143,6 +156,17 @@ ts2::scene::OutfitPick PlanOutfitDialog::pick() const {
         p.bottom = at(rack_.bottoms, bottomPick_);
     }
     return p;
+}
+
+std::vector<ts2::scenegraph::Link> PlanOutfitDialog::picked() const {
+    std::vector<ts2::scenegraph::Link> pieces;
+    const auto now = pick();
+    for (const auto& piece : {now.top, now.body, now.bottom}) {
+        if (piece) {
+            pieces.push_back(*piece);
+        }
+    }
+    return pieces;
 }
 
 void PlanOutfitDialog::markTab(ts2::ui::Screen& screen, Tab tab) {

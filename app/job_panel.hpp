@@ -1,5 +1,6 @@
 #pragma once
 
+#include "badge_list.hpp"
 #include "college_page.hpp"
 #include "formats/tga.hpp"
 #include "sim/code_source.hpp"
@@ -38,9 +39,12 @@ public:
     void show(std::span<const std::int16_t> personData, std::span<const std::int16_t> globals, ts2::sim::CodeSource& code,
               const Friends& friends, const CollegePage::Sim& college);
 
-    // Shows the talent badges page for a Sim with `badges` badges. The badges' own icons are not
-    // shown yet.
-    void showBadges(std::span<const std::int16_t> personData, int badges);
+    // Shows a Sim's badges on the talent badges page, with their pictures from `picture`.
+    void showBadges(std::span<const std::int16_t> personData, const std::vector<ts2::sim::TalentBadge>& badges,
+                    const BadgeList::Picture& picture);
+
+    // The title of a Sim's job, empty without one.
+    static std::string jobTitle(std::span<const std::int16_t> personData, ts2::sim::CodeSource& code);
 
 private:
     // An object's constant table (BCON) and string table, by its GUID.
@@ -49,6 +53,8 @@ private:
         const ts2::sim::ObjectType* type = nullptr;
         int value(std::uint16_t table, std::size_t index) const;
         std::string text(std::uint16_t table, std::size_t index) const;
+        // As a career, the line of the job title a Sim has in it.
+        std::size_t titleLine(std::span<const std::int16_t> personData) const;
         // The object's catalog name (its catalog strings' first entry).
         std::string name() const;
     };
@@ -80,7 +86,7 @@ private:
     int rowWidth_ = 0;            // a skill row
     ts2::tga::Pixels picture_;
     int teenMode_ = 1, elderMode_ = 3;  // teen: 1 school, 2 job. Elder: 3 retired, 4 job
-    std::optional<std::pair<bool, int>> badgesShown_;  // too young, and the badges, as last shown
+    BadgeList badges_;
     int performanceColumn_ = -1;
     CollegePage college_;
     ts2::tga::Pixels performanceFill_, performanceGradient_;

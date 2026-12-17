@@ -2,8 +2,6 @@
 
 namespace ts2::sim::lua_detail {
 
-namespace {
-
 LuaRuntime& runtime(lua_State* L) {
     lua_pushlightuserdata(L, &kRuntimeKey);
     lua_rawget(L, LUA_REGISTRYINDEX);
@@ -11,6 +9,8 @@ LuaRuntime& runtime(lua_State* L) {
     lua_pop(L, 1);
     return *r;
 }
+
+namespace {
 
 int installedPacksOrStop(lua_State* L, std::uint32_t& mask) {
     mask = runtime(L).installedPacks;
@@ -154,7 +154,7 @@ int isEpInstalled(lua_State* L) {
 int getLotTripInfo(lua_State* L) {
     const World* world = call(L).world;
     const World::LotTrip trip = world != nullptr ? world->lotTrip() : World::LotTrip{};
-    lua_pushboolean(L, trip.onTrip || trip.second);
+    lua_pushboolean(L, trip.onTrip || trip.ownsLot);
     lua_pushnumber(L, trip.homeNeighborhood);
     lua_pushnumber(L, trip.homeLot);
     return 3;
@@ -192,13 +192,6 @@ int refreshScreens(lua_State* L) {
 // nUI.DebugTNS is always -1.
 int debugNotificationType(lua_State* L) {
     lua_pushnumber(L, -1);
-    return 1;
-}
-
-// nBusiness.LotHasBusiness(lot id): whether the lot runs a business (only with Open for Business).
-// Owned businesses aren't read yet, and the neighborhoods as shipped have none, so no lot has one.
-int lotHasBusiness(lua_State* L) {
-    lua_pushboolean(L, 0);
     return 1;
 }
 

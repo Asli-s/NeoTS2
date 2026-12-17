@@ -1317,6 +1317,9 @@ void neighborFamilyShareReadsTheSavedFunds() {
         hood->lotTypes[lot] = 0;
     }
     hood->lotTypes[14] = 9;
+    hood->businesses[15] = ts2::business::Business{};
+    hood->businesses[15]->rank = 3;
+    hood->businesses[16] = std::nullopt;  // an unreadable record
     ts2::sim::World world;
     world.setNeighborhood(hood);
     world.setLotNumber(10);
@@ -1324,15 +1327,8 @@ void neighborFamilyShareReadsTheSavedFunds() {
         if (lot == 11) {
             return ts2::sim::World::SavedLotMoney{12347, 80000};
         }
-        if (lot == 10 || lot == 14) {
+        if (lot == 10 || lot >= 14) {
             return ts2::sim::World::SavedLotMoney{1000, 50000};
-        }
-        if (lot == 15) {
-            return ts2::sim::World::SavedLotMoney{1000, 50000, ts2::business::Business{3, {}}};
-        }
-        if (lot == 16) {
-            // an unreadable record
-            return ts2::sim::World::SavedLotMoney{1000, 50000, std::optional<ts2::business::Business>{}};
         }
         return std::nullopt;
     });
@@ -4398,6 +4394,106 @@ void planOutfitWaitsForTheAnswer() {
     CHECK(w.world.planOutfitAsked() == nullptr);
 }
 
+// Plan Business Outfit (type 0x29) opens on the Sim running it and waits like Plan Outfit.
+void businessOutfitWaitsForTheAnswer() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x29, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto start = [&] {
+        w.controller->thread = {};
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);  // nobody shows it
+    w.world.setAsksBusinessOutfit(true);
+    CHECK(start() == Outcome::Sleeping);
+    const auto* asked = w.world.businessOutfitAsked();
+    CHECK(asked != nullptr && asked->asker == w.controller->id);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::Sleeping);  // still open
+    w.world.answerBusinessOutfit(false);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+    CHECK(start() == Outcome::Sleeping);
+    w.world.answerBusinessOutfit(true);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(w.world.businessOutfitAsked() == nullptr);
+}
+
+// Suggest an Outfit (type 0x31) for a shopper, then Generic Sims Call 0x46 at the register. The locals
+// are swimwear (2) for 12 each, with the shop's value 13005 as 3005 and one ten thousand.
+void suggestedOutfitIsKeptUntilPaid() {
+    const ts2::scenegraph::Link top{0xEBCF3E27, 0x1C050000, 0x8001FFFE, 0}, bottom{0xEBCF3E27, 0x1C050000, 0x77, 1}, gone{0xEBCF3E27, 1, 2, 0};
+    MemoryCodeSource code;
+    code.resources = {top, bottom};
+    std::vector<Instruction> tree;
+    const std::array<std::uint16_t, 6> locals{99, 2, 12, 3005, 0, 1};
+    for (std::uint16_t i = 0; i < locals.size(); ++i) {
+        tree.push_back(expr(owner::kLocal, i, op::kAssign, owner::kLiteral, locals[i], static_cast<std::uint16_t>(i + 1), E));
+    }
+    Instruction suggest = dialog(0x31, 0x00);
+    suggest.operands[11] = 1;
+    tree.push_back(suggest);
+    code.add(kObjectGroup, 0x1000, bhav(tree, 0, 6));
+    addGenericCallTree(code, 0x1001, 0x46, {1, 1, 0, 0, 0});
+    addGenericCallTree(code, 0x1002, 0x46, {1, 0, 0, 0, 0});
+    addGenericCallTree(code, 0x1003, 0x46, {2, 0, 0, 0, 0});
+
+    ts2::sim::World world;
+    const auto hood = twoFamilies();
+    hood->lotNeighborhoods[10] = {};
+    world.setNeighborhood(hood);
+    world.setLotNumber(10);
+    ts2::sim::SimObject& shopper = world.create(kObjectGroup, typed(0x0D000008, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    const auto& t = shopper.thread.temps;
+    const auto start = [&] {
+        shopper.thread = {};
+        return vm.run(shopper, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(vm.resume(shopper).outcome == Outcome::False);  // nobody shows it
+    world.setAsksSuggestOutfit(true);
+    auto* lot = world.inventory(ts2::sim::InventoryKind::Lot, 10);
+    CHECK(lot != nullptr && lot->singular.empty());
+
+    CHECK(start() == Outcome::Sleeping);
+    const auto* asked = world.suggestOutfitAsked();
+    CHECK(asked != nullptr && asked->asker == shopper.id && asked->choice.buyer == 8 && asked->choice.outfit == 2);
+    CHECK(asked->choice.category == 0x08 && asked->choice.price == 12 && asked->choice.value == 13005);
+    world.answerSuggestOutfit(std::nullopt);
+    CHECK(vm.resume(shopper).outcome == Outcome::False && lot->singular.empty());
+
+    CHECK(start() == Outcome::Sleeping);
+    const std::vector three{top, bottom, gone}, two{top, gone}, one{top};
+    world.answerSuggestOutfit(three);
+    CHECK(vm.resume(shopper).outcome == Outcome::True && t[0] == 3 && lot->singular.size() == 1);
+    const auto token = lot->singular.front();
+    CHECK(token->guid == 0x1085F757 && token->flags == 9 && token->category == 0 && token->properties.size() == 13 + 3 * 8);
+    const auto firstValues = std::vector<std::int16_t>(token->properties.begin(), token->properties.begin() + 13);
+    const std::vector<std::int16_t> wanted{8, 0, 36, 3, 9015, 2, 0, 0, 0, 8, 2, 12, 13005};
+    CHECK(firstValues == wanted);
+    const auto kept = ts2::sim::readClothingToken(*token);
+    CHECK(kept && kept->pieces == three && kept->choice.value == 13005);
+
+    // The same suggestion again takes the token over, with only its own pieces.
+    CHECK(start() == Outcome::Sleeping);
+    world.answerSuggestOutfit(two);
+    CHECK(vm.resume(shopper).outcome == Outcome::True && t[0] == -1 && lot->singular.size() == 1);
+    CHECK(ts2::sim::readClothingToken(*token)->pieces == two);
+
+    // A shopper who isn't played puts them on, and the owner is paid back for each piece.
+    CHECK(vm.run(shopper, 0x1001).outcome == Outcome::True && t[1] == 2 && t[2] == 2 && t[3] == 6010);
+    CHECK(shopper.boughtClothes.size() == 1 && shopper.boughtClothes.front().category == 0x08);
+    CHECK(shopper.boughtClothes.front().pieces == one && !world.familyWardrobeHas(6, top));
+    // One who is played gets them in the family's wardrobe, where a missing piece doesn't go.
+    CHECK(vm.run(shopper, 0x1002).outcome == Outcome::True && t[1] == 1 && t[2] == 1 && t[3] == 3005);
+    CHECK(world.familyWardrobeHas(6, top) && !world.familyWardrobeHas(6, gone));
+    CHECK(vm.run(shopper, 0x1002).outcome == Outcome::True && t[1] == 2);  // already owned
+    CHECK(vm.run(shopper, 0x1003).outcome == Outcome::False);
+    token->properties.pop_back();
+    CHECK(vm.run(shopper, 0x1002).outcome == Outcome::False);
+}
+
 // The message box as the newspaper's job offer asks it: type 2 with the title, text and three
 // buttons from string table 0x12D, tokens filled. Take Job is true, Look Again false with 0 in the
 // temp byte 7 names, End Search false with 1. A missing button text is left empty for the usual one.
@@ -5479,6 +5575,8 @@ std::vector<Test> vmObjectTests() {
         {"object type picker waits for the pick", typePickerWaitsForThePick},
         {"change appearance waits for the answer", changeAppearanceWaitsForTheAnswer},
         {"plan outfit waits for the answer", planOutfitWaitsForTheAnswer},
+        {"suggested outfit is kept until paid", suggestedOutfitIsKeptUntilPaid},
+        {"business outfit waits for the answer", businessOutfitWaitsForTheAnswer},
         {"message box waits for a button", messageBoxWaitsForAButton},
         {"texts name households, lots and groups", textsNameHouseholdsLotsAndGroups},
         {"semi-global message box takes the owner's texts", semiGlobalMessageBoxTakesTheOwnersTexts},

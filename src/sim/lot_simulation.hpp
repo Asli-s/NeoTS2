@@ -258,6 +258,14 @@ public:
     void runObjectFunction(std::int16_t id, std::uint16_t entry);
     // Runs the tree `name` from the code of the first object with the GUID, there and then.
     void runNamedTree(std::uint32_t guid, const std::string& name);
+    // Runs the global tree `name` with `args` there and then, as the game's panels ask scripts for
+    // their numbers: temps 0 to 2 as the tree leaves them, none when there is no such tree or it fails.
+    // The object it runs on gets its own temps back.
+    std::optional<std::array<std::int16_t, 3>> askGlobalTree(const std::string& name, std::span<const std::int16_t> args);
+    // Runs the tree `name` on object `id` there and then, with the object as its own stack object: its
+    // own tree of that name, else its semi-global's or a global one. Gives temps 0 to 2 as
+    // askGlobalTree does.
+    std::optional<std::array<std::int16_t, 3>> askObjectTree(std::int16_t id, const std::string& name, std::span<const std::int16_t> args = {});
     // Placement (OBJf 9), then Room Changed (OBJf 7) when the rooms the object's portals join changed,
     // with the object as its stack object and the two rooms as its params (see portalRoomsChanged).
     void runPlacement(std::int16_t id);
@@ -384,6 +392,10 @@ private:
     bool portalRefused(const SimObject& sim, std::initializer_list<std::int16_t> parts, std::span<const std::int16_t> params);
     void findCharacterFiles();
     void note(const RunResult& r, std::int16_t object);
+    // The tree `name` of an object type's own code, else of its semi-global's or a global one.
+    std::optional<std::uint16_t> treeByName(const ObjectType& type, const std::string& name);
+    std::optional<std::array<std::int16_t, 3>> askTree(SimObject& me, std::uint32_t codeOwner, std::uint16_t tree, std::int16_t stackObject,
+                                                       std::span<const std::int16_t> args);
     std::vector<std::pair<float, float>> placementSpots(const SimObject& placed, const SimObject& owner, const slot::Entry& slot,
                                                         std::span<const std::optional<ModelBone>> joints);
     bool objectFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction);

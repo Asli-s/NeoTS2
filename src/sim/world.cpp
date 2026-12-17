@@ -141,6 +141,21 @@ bool World::requestTravel(std::int32_t lot, std::int32_t neighborhood, std::int1
     return true;
 }
 
+std::uint32_t World::addLotOutfit(content::LotOutfit outfit) {
+    std::uint32_t number = 1;
+    while (lotOutfits_.contains(number)) {
+        ++number;
+    }
+    lotOutfits_.emplace(number, std::move(outfit));
+    return number;
+}
+
+void World::removeLotOutfit(std::uint32_t number) {
+    if (lotOutfits_.erase(number) != 0) {
+        removedLotOutfits_.insert(number);
+    }
+}
+
 void World::linkBefore(std::int16_t id, std::int16_t before) {
     const auto at = static_cast<std::size_t>(id);
     const std::int16_t prev = listPrev_[static_cast<std::size_t>(before)];
@@ -272,6 +287,8 @@ void World::removeOne(SimObject& object) {
         simPickers_.forget(object.id);
         changeAppearances_.forget(object.id);
         planOutfits_.forget(object.id);
+        suggestOutfits_.forget(object.id);
+        businessOutfits_.forget(object.id);
         messages_.forget(object.id);
         tvLinks_.forget(object.id);
         if (object.walking) {

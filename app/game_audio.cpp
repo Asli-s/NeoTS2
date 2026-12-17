@@ -299,6 +299,7 @@ std::uint32_t Game::buyToolCursor() const {
     case Tool::Design: return app::Cursors::kDesignTool;
     case Tool::Eyedropper: return app::Cursors::kEyedropper;
     case Tool::Sledgehammer: return app::Cursors::kSledgehammer;
+    case Tool::ForSale: return app::Cursors::kForSale;
     case Tool::Hand:
     case Tool::Wall: break;  // the wall tool shows its marker at the corner, with the arrow
     case Tool::Floor: break;  // the game's floor tool cursor is not known yet

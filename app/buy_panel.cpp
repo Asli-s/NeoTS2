@@ -8,10 +8,11 @@ namespace app {
 namespace {
 
 // The strip: the function sort's background, its stretching middle and end cap.
-constexpr std::uint32_t kFunctionArt = 0x4CC48AA1, kMiddle = 0x4CC48AA6, kEndCap = 0x4CC48AA4;
-// The art of the other sorts and of wholesale (business) lots, not shown yet.
-constexpr std::uint32_t kOtherArt[] = {0x4CC48AA2, 0x4CC48AA3, 0x4CC48AA5, 0x4CC48AA7, 0x4CC48AA8, 0x5CC48AA1, 0x5CC48AA2,
-                                       0x5CC48AA3, 0x5CC48AA4, 0x5CC48AA5, 0x5CC48AA6, 0x5CC48AA8};
+// Each has a twin shown while buying at wholesale.
+constexpr std::uint32_t kFunctionArt[] = {0x4CC48AA1, 0x5CC48AA1}, kMiddle[] = {0x4CC48AA6, 0x5CC48AA6}, kEndCap[] = {0x4CC48AA4, 0x5CC48AA4};
+// The other sorts' art, not shown yet.
+constexpr std::uint32_t kOtherArt[] = {0x4CC48AA2, 0x4CC48AA3, 0x4CC48AA5, 0x4CC48AA7, 0x4CC48AA8,
+                                       0x5CC48AA2, 0x5CC48AA3, 0x5CC48AA5, 0x5CC48AA8};
 // The sort buttons and the other sorts' containers.
 constexpr std::uint32_t kFunctionSort = 0x2C584E6C, kCommunitySort = 0x0D87DCF9;
 constexpr std::uint32_t kOtherSorts[] = {0x00000C00, 0x00000E00, 0x00000F00};
@@ -78,7 +79,6 @@ void BuyPanel::attach(ts2::ui::Screen& screen, int root) {
         subPanels_.push_back(s.find(sorts_, c.panel));
     }
     subsorts_.assign(kCategoryList.size(), 0);
-    s.setTiled(s.find(root, kMiddle), true);
     for (const std::uint32_t id : kOtherArt) {
         s.setVisible(s.find(root, id), false);
     }
@@ -86,9 +86,13 @@ void BuyPanel::attach(ts2::ui::Screen& screen, int root) {
         s.setVisible(s.find(root, id), false);
     }
     s.setVisible(s.find(root, kCommunitySort), false);
-    s.setVisible(s.find(root, kFunctionArt), true);
     s.setVisible(sorts_, true);
     grid_.attach(screen, s.find(root, kCatalog));
+}
+
+void BuyPanel::setWholesale(bool wholesale) {
+    wholesale_ = wholesale;
+    grid_.setWholesale(wholesale);
 }
 
 void BuyPanel::setCatalog(std::vector<Entry> entries) {
@@ -217,7 +221,12 @@ void BuyPanel::layout() {
         }
     }
 
-    const int art = s.find(root_, kFunctionArt), middle = s.find(root_, kMiddle), endCap = s.find(root_, kEndCap);
+    const std::size_t look = wholesale_ ? 1 : 0;
+    const int art = s.find(root_, kFunctionArt[look]), middle = s.find(root_, kMiddle[look]), endCap = s.find(root_, kEndCap[look]);
+    s.setVisible(art, true);
+    for (const std::uint32_t id : {kFunctionArt[1 - look], kMiddle[1 - look], kEndCap[1 - look]}) {
+        s.setVisible(s.find(root_, id), false);
+    }
     const int right = s.x(sorts_) + s.width(sorts_);
     s.move(middle, s.x(art) + s.width(art), s.y(middle));
     const bool middleShown = right > s.x(middle);

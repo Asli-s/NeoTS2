@@ -54,7 +54,7 @@ namespace app {
 [[nodiscard]] std::optional<ts2::tga::Pixels> drawOutfitView(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,
                                                              ts2::scene::AnimationLibrary& animations, const ts2::scene::Actor& actor,
                                                              const std::string& pose, unsigned width, unsigned height, float turn,
-                                                             ts2::scene::ViewHair& hair);
+                                                             ts2::scene::ViewHair& hair, std::optional<float> zoom = std::nullopt);
 
 // The head in the middle of the pie menu, the Sim standing in `pose`.
 [[nodiscard]] std::optional<ts2::tga::Pixels> drawPieHead(const ts2::scene::Scene& lot, ts2::render::IRenderer& renderer,

@@ -99,7 +99,8 @@ public:
     // Draws the window's image in nine pieces with corners `margin` pixels square, kept at their
     // size while the edges and middle stretch. 0 stretches the whole image again.
     void setImageMargin(int window, int margin);
-    // The window's image repeats across it from its top left, as a script's "blttype=tiled" asks.
+    // Whether the window's image repeats across it from its top left. A script's generic window
+    // with "blttype=tiled" already does.
     void setTiled(int window, bool tiled);
     // Inside a buffered window, the window takes the place of what was drawn under it before it,
     // instead of blending over it.

@@ -100,12 +100,12 @@ std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatal
 // What the Sim builder's part search asks of a binned part. Age, gender, species and parts are
 // flags and a part needs a bit in common with each (a part's species 0 is human). A part with no
 // parts flags passes the parts test. A tone given asks
-// for parts of that tone or of none. A part with no category fits any. A part with flag 0x1 is
-// left out unless `withHidden`.
+// for parts of that tone or of none. A part with no category fits any. A part with one of
+// `leftOutFlags` is left out: 1 a hidden one, such as a career's uniform.
 struct BuilderQuery {
     std::uint32_t age = 0, gender = 0, species = 1, parts = 0, category = 0;
     std::optional<std::string> hairTone;
-    bool withHidden = false;
+    std::uint32_t leftOutFlags = 1;
 };
 
 std::vector<const CatalogPart*> builderParts(const std::vector<const CatalogPart*>& binned, const BuilderQuery& query);

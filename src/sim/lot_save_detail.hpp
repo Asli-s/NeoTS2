@@ -8,6 +8,7 @@
 #include "formats/guid_table.hpp"
 #include "formats/objm.hpp"
 #include "formats/objt.hpp"
+#include "formats/propset.hpp"
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/xobj.hpp"
@@ -289,5 +290,13 @@ void checkListedRecords(const dbpf::PackageImage& package, const objm::MapRecord
 // fifth value, the semi-global attribute count, is not compared, so it stays.
 objt::ObjectTypeTable typeTableRecord(const objt::ObjectTypeTable& loaded, const TypeOwners& owners,
                                       const std::unordered_set<std::uint32_t>& stale);
+
+// A business outfit's age data as the game writes it: its properties in the game's order, then its
+// part lists.
+std::vector<propset::Property> outfitProperties(const content::LotOutfit& outfit);
+
+// Writes the business outfits made since the lot loaded, each with its catalog entry, and drops the
+// records of those deleted. The game draws an outfit without a picture itself.
+void writeLotOutfits(SaveState& save);
 
 } // namespace ts2::sim::lot_save_detail

@@ -820,14 +820,15 @@ std::optional<std::int32_t> Execution::lotWorth(std::int32_t lot, bool played) {
     if (globals_.size() > kNeighborhoodTypeGlobal && globals_[kNeighborhoodTypeGlobal] == kCollege) {
         home = simi::collegeLotValue(*home, type, code_.familyTunings());  // only its part
     }
-    if (!saved->business) {
-        return home;
-    }
-    if (!*saved->business) {
+    if (world().businessUnreadable(lot)) {
         return std::nullopt;
     }
-    const std::int32_t business = business::value(**saved->business, code_.familyTunings());
-    return static_cast<std::int32_t>(static_cast<std::uint32_t>(*home) + static_cast<std::uint32_t>(business));
+    const business::Business* business = world().business(lot);
+    if (business == nullptr) {
+        return home;
+    }
+    const std::int32_t value = business::value(*business, code_.familyTunings());
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(*home) + static_cast<std::uint32_t>(value));
 }
 
 // The neighbor in temp 1's household is the first family listing its Sim (a missing neighbor is

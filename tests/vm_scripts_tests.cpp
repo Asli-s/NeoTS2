@@ -6,8 +6,10 @@
 #include "formats/lot_description.hpp"
 #include "formats/object_archive.hpp"
 #include "formats/qfs.hpp"
+#include "sim/clock.hpp"
 #include "sim/hood_save.hpp"
 #include "sim/index_code_source.hpp"
+#include "sim/lot_businesses.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/room_access.hpp"
 
@@ -2248,6 +2250,147 @@ void lotChangesOfScriptsAreSaved() {
     CHECK(world.lotChanges().at(5).flagsCleared == 0x40);
 }
 
+// Scripts make, read, change and remove a lot's business, and a save writes it into the package that
+// places the lot.
+void scriptsKeepBusinesses() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Open", R"(
+        local had = nBusiness.LotHasBusiness(5)
+        local made = nBusiness.CreateBusiness(5)
+        local b = BusinessInfo.new(5)
+        b:setRank(3)
+        b:setHighestRank(4)
+        b:setWholesaleMultiplier(0.5)
+        b:setBusinessFlags(4294967295)
+        local day = b:getCurrentPnLData()
+        day:setHoursInPeriod(6)
+        day:spendAmount(6, 500)
+        day:refundAmount(1, 800)
+        local profit, income, expenses, hours = b:getTotals()
+        SetTemp(0, profit)
+        SetTemp(1, income)
+        SetTemp(2, expenses)
+        SetTemp(3, hours)
+        local c = b:addCustomer(8)
+        c:setLoyalty(250)
+        b:addCustomer(8):setLoyaltyStars(2)
+        c:addUsedObjectGUID(111)
+        c:addUsedObjectGUID(222)
+        SetTemp(4, c:returnUsedObjectGUIDs()[1] * 10 + c:getUsedObjectGUID(0) / 111)
+        b:addEmployee(-3):setFairWage(57)
+        SetTemp(5, b:getEmployeeIds()[1] * 1000 + b:getAllCustomerData()[8]:getLoyalty())
+        SetTemp(6, b:getAllEmployeeData()[-3]:getId())
+        SetScriptReturnValue(not had and made and nBusiness.LotHasBusiness(5) and b:isCustomer(8) and not b:isEmployee(8)
+            and b:getBusinessFlags() == 4294967295 and b:getWholesaleMultiplier() == 0.5)
+    )"), compileScript("Close", "SetScriptReturnValue(nBusiness.RemoveBusiness(5) and not nBusiness.RemoveBusiness(5))"),
+                         compileScript("Twice", "nBusiness.CreateBusiness(5)"), compileScript("NoLot", "nBusiness.LotHasBusiness(99)"),
+                         compileScript("NoBusiness", "BusinessInfo.new(12)"), compileScript("Direct", "CustomerData.new(5)"),
+                         compileScript("Gone", R"(
+        local b = BusinessInfo.new(5)
+        local c = b:getCustomerDataById(8)
+        b:removeCustomer(8)
+        c:getLoyalty()
+    )"), compileScript("NoCustomer", "BusinessInfo.new(5):getCustomerDataById(77)"),
+                         compileScript("WrongSelf", "BusinessInfo.getRank(CachedFamily)"),
+                         compileScript("BadIndex", "BusinessInfo.new(5):getCustomerDataById(8):getUsedServiceId(10)"),
+                         compileScript("NotOwned", "SetScriptReturnValue(nBusiness.LotHasBusiness(99))")});
+    CHECK(runtime->problems.empty());
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->lotTypes = {{5, std::uint8_t{0}}, {12, std::uint8_t{0}}};
+    hood->businesses[12] = std::nullopt;  // a record that can't be read
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    std::array<std::int16_t, 8> temps{};
+    ts2::sim::ScriptCall call;
+    call.world = &world;
+    call.temps = &temps;
+    // Without Open for Business no lot has one, whatever the lot.
+    runtime->installedPacks = 1;
+    CHECK(runtime->run("NotOwned", call) && !call.returnValue);
+    runtime->installedPacks = 1 | 8;
+    CHECK(runtime->run("Open", call) && call.returnValue);
+    CHECK(temps[0] == 300 && temps[1] == 800 && temps[2] == 500 && temps[3] == 6);
+    CHECK(temps[4] == 2221 && temps[5] == -2750 && temps[6] == -3);
+    for (const char* name : {"Twice", "NoLot", "NoBusiness", "Direct", "NoCustomer", "WrongSelf", "BadIndex"}) {
+        ts2::sim::ScriptCall bad;
+        bad.world = &world;
+        CHECK(!runtime->run(name, bad) && bad.errorCode == 0x9B);
+    }
+
+    ts2::dbpf::PackageImage places, other;
+    const auto put = [](ts2::dbpf::PackageImage& image, std::uint32_t type, std::uint32_t instance, const std::vector<std::uint8_t>& bytes) {
+        image.dataOrder.push_back(image.resources.size());
+        image.resources.push_back(ts2::dbpf::storeResource({type, 0xFFFFFFFF, instance, 0}, bytes));
+    };
+    put(places, ts2::nhood::kLotDescriptionType, 5, ts2::nhood::writeLotDescriptionRecord({}));
+    put(other, ts2::nhood::kLotDescriptionType, 12, ts2::nhood::writeLotDescriptionRecord({}));
+    const auto kept = [](const ts2::dbpf::PackageImage& image) {
+        for (const auto& r : image.resources) {
+            if (r.key.type == ts2::business::kType && r.key.instance == 5 && r.key.group == 0xFFFFFFFF) {
+                return std::optional(ts2::business::parse(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes));
+            }
+        }
+        return std::optional<ts2::business::Business>{};
+    };
+    CHECK(ts2::sim::saveLotChanges(places, world) == 1 && ts2::sim::saveLotChanges(other, world) == 0 && !kept(other));
+    CHECK(kept(places) == *world.business(5) && places.resources.size() == 2);
+    // A neighbor the save leaves out is no customer either, and a second save replaces the record.
+    CHECK(ts2::sim::saveBusinesses(places, world, {8}) == 1 && places.resources.size() == 2);
+    CHECK(kept(places) && kept(places)->customers.empty() && kept(places)->employees.size() == 1);
+
+    ts2::sim::ScriptCall gone;
+    gone.world = &world;
+    CHECK(!runtime->run("Gone", gone) && gone.errorCode == 0x9B);
+    CHECK(runtime->run("Close", call) && call.returnValue && world.business(5) == nullptr);
+    CHECK(ts2::sim::saveLotChanges(places, world) == 1 && !kept(places) && places.resources.size() == 1);
+}
+
+// What is spent and earned and the hours go into the books of the business on the lot being played:
+// with Open for Business, at home or on a community lot the trip's household owns.
+void businessBooksTheDay() {
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->lotTypes = {{5, std::uint8_t{1}}, {12, std::uint8_t{0}}};
+    hood->lotIds = {5, 12};
+    hood->lotOwners[5] = 8;
+    hood->familyLots[9] = 12;
+    hood->neighborIds = {8};
+    hood->neighbors[8].personData.assign(0x50, 0);
+    hood->neighbors[8].personData[0x3D] = 9;
+    hood->businesses[5] = ts2::business::Business{};
+    hood->businesses[12] = ts2::business::Business{};
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(12);
+    std::vector<std::int16_t> globals(0x60, 0);
+    ts2::sim::setFunds(globals, 1000);
+    ts2::sim::spendFunds(&world, globals, 3, 100);
+    CHECK(ts2::sim::funds(globals) == 900 && world.changedBusinesses().empty());  // no Open for Business
+    globals[ts2::sim::global::kGameEdition] = 8;
+    ts2::sim::spendFunds(&world, globals, 3, 100);
+    ts2::sim::spendFunds(&world, globals, 2, -50);
+    ts2::sim::countBusinessHour(world, globals, false);
+    CHECK(ts2::sim::funds(globals) == 850);
+    const ts2::business::Business* home = world.business(12);
+    CHECK(home->periods.back().amount(3) == 100 && home->periods.back().amount(2) == -50 && home->periods.back().hours == 1);
+    // The hour that ends at midnight belongs to the day it ends.
+    ts2::sim::countBusinessHour(world, globals, true);
+    CHECK(home->periods.size() == 2 && home->periods[0].hours == 2 && home->periods[1].hours == 0);
+
+    // On the shop's lot, owned by the trip's household or by someone else.
+    world.setLotNumber(5);
+    world.setLotType(1);
+    ts2::sim::World::LotTrip trip{true, false, 1, 12};
+    CHECK(world.tripOwnsLot(trip));
+    world.setLotTrip(trip);
+    CHECK(ts2::sim::currentBusiness(world, globals) == nullptr && !world.saveLotEnabled());
+    trip.ownsLot = true;
+    world.setLotTrip(trip);
+    CHECK(ts2::sim::currentBusiness(world, globals) == world.business(5) && world.saveLotEnabled());
+    trip.homeLot = 13;
+    CHECK(!world.tripOwnsLot(trip));
+    CHECK(!world.tripOwnsLot({false, false, 1, 12}));
+}
+
 // CachedNeighbor:setName, setSurname and setBio change a Sim with a character file, saved later, and
 // are error 0x9B for one without. addMemberClothing gives the family the Sim's outfits.
 void scriptsRenameSims() {
@@ -3235,6 +3378,8 @@ std::vector<Test> vmScriptTests() {
         {"Neighborhood:isApartmentDoor tests the category and OBJD field 0x4B", apartmentDoorIsFalseOffApartmentLots},
         {"Neighborhood lists an apartment lot's linked apartments", neighborhoodListsLinkedApartments},
         {"lot changes of scripts are saved", lotChangesOfScriptsAreSaved},
+        {"scripts keep businesses", scriptsKeepBusinesses},
+        {"a business books the day", businessBooksTheDay},
         {"scripts rename Sims", scriptsRenameSims},
         {"inventory scripts copy tokens and objects", inventoryScriptsCopyTokensAndObjects},
         {"nWorld.FindLocationForObject keeps clear", findLocationForObjectKeepsClear},

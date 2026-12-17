@@ -24,9 +24,11 @@
 #include "content/ui_meters.hpp"
 #include "formats/cobject_record.hpp"
 #include "formats/tga.hpp"
+#include "sim/lot_businesses.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/newborn_save.hpp"
 #include "sim/pie_menu.hpp"
+#include "sim/shop_prices.hpp"
 #include "sim/speed_clock.hpp"
 #include "route_sources.hpp"
 #include "sim_loader.hpp"
@@ -34,6 +36,7 @@
 #include <array>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -600,6 +603,33 @@ public:
     // What buying an object of `object`'s type costs: its OBJD price, or its master's for a part of a
     // multi-tile object.
     std::int32_t handPrice(std::uint32_t object);
+    // Buying at wholesale: what Buy and Build mode buy is stock, and goes for sale at price level
+    // `level` (1 to 7) as it is put down. 0 buys for the home.
+    void buyWholesale(int level) { wholesaleLevel_ = level; }
+    bool buysWholesale() const { return wholesaleLevel_ != 0; }
+    // What something of catalog price `price` costs now, at wholesale or not.
+    std::int32_t catalogPrice(std::int32_t price);
+    // What `object`'s type costs now.
+    std::int32_t handPurchasePrice(std::uint32_t object) { return catalogPrice(handPrice(object)); }
+    const ts2::sim::shop::Prices& shopPrices();
+    // The lot's business's wholesale multiplier, 1 without a business.
+    float wholesaleMultiplier();
+    // What the For Sale tool tells about an object.
+    struct SaleMark {
+        enum class What { None, OutOfStock, Price, CantAfford, NotSellable, EmptyDisplay, Unmarked } what = What::None;
+        ts2::sim::shop::Asked asked;  // for Price
+    };
+    // Whether `object` can be marked for sale.
+    bool sellable(std::uint32_t object);
+    // What resting the tool on `object` tells.
+    SaleMark saleMark(std::uint32_t object);
+    // Marks `object` for sale at price level `level`, or takes the mark off, as the tool's click does.
+    // Unmarked when the mark went, and None when nothing changed and there is nothing to tell.
+    SaleMark toggleForSale(std::uint32_t object, int level);
+    // Writes what a new object costs at wholesale on it.
+    void keepWholesaleCost(std::uint32_t object);
+    // Puts an object just bought at wholesale up for sale, at no further cost.
+    void stockWholesale(std::uint32_t object);
     // Whether the household can afford catalog item `guid` (see canPay).
     bool handAffords(std::uint32_t guid);
     // Whether the hand takes another of catalog item `guid` once one is bought (see the rule there).
@@ -699,6 +729,7 @@ public:
         std::filesystem::path characterFile;
         std::int16_t neighbor = 0;
         std::uint32_t family = 0;  // person data 0x3D
+        std::uint32_t leftOutFlags = 1;  // parts with one of these flags aren't offered (1 the hidden ones)
     };
     AppearanceHairs appearanceHairs(std::int16_t simId);
     // The hairs offered a Sim like `sim` in hair colour `tone` instead. With `onlyTone`, hairs of no
@@ -764,6 +795,9 @@ public:
     // Plan Outfit's rack for a Sim like `sim` planning outfit category `category`: its household's
     // wardrobe pieces it may wear there (see ts2::scene::outfitRack).
     ts2::scene::OutfitRack outfitRack(const AppearanceHairs& sim, std::uint32_t category);
+    // The rack of Suggest an Outfit: the catalog's clothes for a Sim like `sim` in that category, but
+    // for the top, bottom and body it wears there.
+    ts2::scene::OutfitRack shopRack(const AppearanceHairs& sim, std::uint32_t category);
     // A clothing piece's part flags (4 top, 8 body, 0x10 bottom), 0 when the catalog hasn't it.
     std::uint32_t pieceParts(const ts2::scenegraph::Link& piece);
     // Plan Outfit's OK: the Sim's lists of outfit `category` become `planned` (see
@@ -858,10 +892,10 @@ public:
     std::optional<ts2::scene::FamilyPictureStage> familyPictureStage(const std::string& camera);
 
 private:
-    // Adds `change` to the funds, unless in free build.
+    // Adds `change` to the funds for something bought or sold back, unless in free build.
     void changeFunds(std::int64_t change) {
         if (!freeBuild()) {
-            ts2::sim::setFunds(sim_->globals(), std::int64_t{funds()} + change);
+            ts2::sim::spendFunds(&sim_->world(), sim_->globals(), ts2::sim::kBuildingCategory, -change);
         }
     }
     // The clock's time the actors are posed at, in milliseconds (see seconds).
@@ -924,6 +958,11 @@ private:
     // categories (taking off removes one copy), each face overlay joins or leaves the face, and the
     // Sim wears its outfit again. A toggle waits while the catalogs load.
     void wearLookToggles(ts2::scene::Scene& scene);
+    // Puts what shoppers bought into their age data before their scripts' outfit changes draw it.
+    void wearBoughtClothes(const ts2::scene::Scene& scene);
+    // Changes a Sim's age data, saved with its look. The Sim is drawn with it only when its script
+    // changes outfit, as the dresser's spin does. False when `change` changed nothing.
+    bool changeAgeData(const ts2::sim::SimObject& sim, const std::function<bool(ts2::scene::AgeData&)>& change);
     // Applies the hair overrides scripts gave or took off (Generic Sims Calls 0x2E and 0x2F), as the
     // game does: of the catalog's hairs fitting the Sim's age, gender, species and tones, the last of
     // the override's family for each outfit category becomes that category's override. Taking it off
@@ -1188,6 +1227,14 @@ private:
     };
     HandSlotMemory handSlotMemory_;  // see handSlotAt
     bool moveObjects_ = false;
+    int wholesaleLevel_ = 0;  // see buyWholesale
+    std::optional<ts2::sim::shop::Prices> shopPrices_;
+    // A price with the household's own cheaper or dearer catalog.
+    std::int32_t householdPrice(std::int32_t price);
+    // What the game wants the household to have before it lets `object` be taken off sale: how much
+    // its catalog price is over the cost the price levels go by.
+    std::int32_t unmarkingCost(std::uint32_t object);
+    void toggleSellBit(std::uint32_t object, int level);
     // The objects inventoryTake() made since the last inventoryCommit(), with their tokens.
     struct MadeFromToken {
         std::weak_ptr<ts2::sim::InventoryToken> token;

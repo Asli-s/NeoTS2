@@ -4,6 +4,8 @@
 #include "graphics_options_panel.hpp"
 #include "audio_options_panel.hpp"
 #include "build_panel.hpp"
+#include "business_panel.hpp"
+#include "business_perks_dialog.hpp"
 #include "buy_panel.hpp"
 #include "design_dialog.hpp"
 #include "live_panel.hpp"
@@ -155,6 +157,9 @@ public:
     void showTracked(std::int16_t sim);
     // The Sim whose thumbnail was clicked (for SelectSim and TrackSim).
     std::int16_t clickedSim() const { return clickedSim_; }
+    // Shows Buy or Build mode again from its start, with its wholesale look while the business panel buys
+    // at wholesale.
+    void reopenMode();
     // The wall mode picked (for WallMode): 0 walls down, 1 cutaway, 2 walls up, 3 roofs.
     int pickedWallMode() const { return pickedWallMode_; }
 
@@ -165,6 +170,11 @@ public:
     void mouseButton(int x, int y, bool down, LotLife& life);
     // Simology's bio text box while its popup shows, for the mouse and the keyboard.
     DescriptionBox* textBox() { return panel_.textBox(); }
+    BusinessPanel& businessPanel() { return businessPanel_; }
+    BusinessPerksDialog& businessPerks() { return businessPerks_; }
+    const BusinessPerksDialog& businessPerks() const { return businessPerks_; }
+    // Gives the business's owner the perks chosen in the open dialog when `accepted`, and closes it.
+    void answerBusinessPerks(LotLife& life, bool accepted);
     // Shows the wall mode in use on the puck's wall button.
     void showWallMode(int mode);
     // Greys the puck's storey buttons when the view can't go further that way.
@@ -235,7 +245,7 @@ public:
         }
         buying_ = buying;
     }
-    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Platform, Level, Sculpt };
+    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Platform, Level, Sculpt, ForSale };
     // The tool in use, whose button shows pressed.
     void setTool(Tool tool) { tool_ = tool; }
     // Build mode's wall tool category, or Miscellaneous on Fences: whether it is open, and whether the
@@ -418,6 +428,16 @@ private:
         JobPanel::Friends friends;
     };
     KeptJobFriends keptJobFriends_;
+    // Shows the business panel while the lot being played has the player's business, and fills its
+    // open page.
+    void showBusiness(LotLife& life);
+    void placeBusinessPanel();
+    void openBusinessPerks(LotLife& life, std::int16_t owner);
+    BusinessPanel::Info businessInfo(LotLife& life, const ts2::business::Business& business, std::int32_t value) const;
+    BusinessPanel::Employee businessEmployee(LotLife& life, const ts2::business::Business& business, std::int16_t neighbor) const;
+    // A neighbor's talent badges. Its Sim needn't be on the lot.
+    static std::vector<ts2::sim::TalentBadge> talentBadges(LotLife& life, std::int16_t neighbor);
+    const ts2::tga::Pixels* badgePicture(LotLife& life, const ts2::sim::TalentBadge& badge);
     // Sets the Sims' names as the tips of their thumbnails and the live panel's portrait.
     void showNames(LotLife& life, std::int16_t sim);
     // The Sims' live panel and the pets' for the selected Sim and pet.
@@ -577,6 +597,12 @@ private:
     BuildPanel buildPanel_;
     Skewer skewer_;
     PauseFrame pauseFrame_;
+    BusinessPanel businessPanel_;
+    BusinessPerksDialog businessPerks_;
+    std::map<int, std::optional<ts2::tga::Pixels>> perkPictures_;  // by perk number
+    // The business the panel's information was last worked out from, as that runs a script.
+    std::optional<ts2::business::Business> businessSeen_;
+    std::int32_t businessLot_ = 0;
     QueuePanel queue_;
     std::optional<std::uint32_t> queuePressed_;  // the queue icon the left button went down on
     // The pause button blinks while paused: whether it shows pressed, and since when.
@@ -617,6 +643,7 @@ private:
     ts2::content::TargetPictures targets_;
     // Relationship thumbnails' pictures, at their portrait window's size.
     ts2::content::TargetPictures relationshipPictures_{ts2::content::readCharacterPortrait, 56};
+    ts2::content::TargetPictures customerPictures_{ts2::content::readCharacterPortrait, 56}, employeePictures_{ts2::content::readCharacterPortrait, 36};
     ts2::content::TargetPictures familyTreePictures_{ts2::content::readCharacterPortrait, 0};
     // Memory objects' pictures by group (nullopt: none).
     std::map<std::uint32_t, std::optional<ts2::tga::Pixels>> memoryPictures_;

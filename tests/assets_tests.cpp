@@ -7,9 +7,11 @@
 #include "formats/texture_float.hpp"
 #include "formats/objd.hpp"
 #include "formats/propset.hpp"
+#include "formats/reference_list.hpp"
 #include "formats/str.hpp"
 #include "scene/age_data.hpp"
 #include "scene/assets.hpp"
+#include "scene/business_outfit.hpp"
 #include "scene/builder.hpp"
 #include "content/lighting.hpp"
 #include "scene/cas_picture.hpp"
@@ -677,6 +679,93 @@ void outfitsFallBackToDefaultParts() {
     std::filesystem::remove_all(root);
 }
 
+// In its work outfit a Sim with no face there keeps its everyday face, not the one the bare skin
+// outfit has, and in any other outfit it takes the bare skin outfit's.
+void aWorkOutfitKeepsTheSimsOwnFace() {
+    using namespace ts2::scene;
+    namespace ps = ts2::propset;
+    constexpr std::uint32_t kGzps = 0xEBCF3E27, k3idr = 0xAC506764, kGroup = 0x2C17B74A, kFormal = 0x20, kSkin = 0x80;
+    std::vector<testres::Resource> models, skins;
+    const auto face = [&](std::uint32_t instance, const std::string& model) {
+        for (auto& r : testres::squareModel(model)) {
+            models.push_back(std::move(r));
+        }
+        const std::vector<ps::Property> props{{ps::kUintType, "age", 4, {}, {}},      {ps::kUintType, "gender", 2, {}, {}},
+                                              {ps::kUintType, "species", 1, {}, {}},  {ps::kUintType, "outfit", kFacePart, {}, {}},
+                                              {ps::kUintType, "category", 0xFFFF, {}, {}}, {ps::kUintType, "flags", 0, {}, {}},
+                                              {ps::kUintType, "resourcekeyidx", 0, {}, {}}, {ps::kUintType, "numoverrides", 0, {}, {}}};
+        skins.push_back({{kGzps, kGroup, instance, 0}, ps::writeBinary(props)});
+        const auto cres = testres::keyOf(0xE519C933, model + "_cres");
+        const std::vector<sg::Link> refs{{cres.type, cres.group, cres.instance, cres.instanceHigh}};
+        skins.push_back({{k3idr, kGroup, instance, 0}, ts2::reflist::write(refs)});
+        return sg::Link{kGzps, kGroup, instance, 0};
+    };
+    const sg::Link own = face(1, "ownface"), plain = face(2, "plainface");
+    const auto root = testres::gameFolder("neots2-work-face-test", models);
+    testres::writeFile(root / "base" / "TSData" / "Res" / "Catalog" / "Skins" / "Skins.package", testres::package(skins));
+    {
+        Assets assets(root);
+        const auto faceIn = [&](std::uint32_t category) {
+            AgeData data;
+            data.properties = {{"age", "4"}, {"gender", "2"}, {"species", "1"}};
+            data.lists = {{1u << 16 | kFacePart, {own}}, {kSkin << 16 | kFacePart, {plain}}};
+            for (const auto& p : simLook(assets, data, category).parts) {
+                if (p.modelKey) {
+                    return p.modelKey->instance;
+                }
+            }
+            return 0u;
+        };
+        CHECK(faceIn(kWorkOutfit) == testres::keyOf(0xE519C933, "ownface_cres").instance);
+        CHECK(faceIn(kFormal) == testres::keyOf(0xE519C933, "plainface_cres").instance);
+    }
+    std::filesystem::remove_all(root);
+}
+
+// A business outfit is made from the outfit the Sim wears now: its clothes, the everyday hair, the
+// hair colour and whom it suits. Put on, it gives that hair in the wearer's lists.
+void businessOutfitsAreMadeAndPutOn() {
+    using namespace ts2::scene;
+    const auto key = [](std::uint32_t instance) { return sg::Link{0xEBCF3E27, 0x2C17B74A, instance, 0}; };
+    const std::string tone = "00000002-0000-0000-0000-000000000000";
+    AgeData sim;
+    sim.properties = {{"age", "8"}, {"gender", "1"}, {"species", "1"}, {"haircolor", tone}, {"stretch", "1"}};
+    sim.lists = {{0x10001, {key(1)}}, {0x10002, {key(2)}}, {0x10008, {key(3)}}, {0x4000004, {key(4)}}, {0x4000010, {key(5)}}};
+
+    // From the everyday outfit its face goes along, and the work outfit's top and bottom go.
+    AgeData planned = businessOutfitStart(sim, 1, nullptr);
+    CHECK(planned.lists.at(0x4000002) == sim.lists.at(0x10002) && planned.lists.at(0x4000008) == sim.lists.at(0x10008));
+    CHECK(!planned.lists.contains(0x4000004) && !planned.lists.contains(0x4000010));
+    // A Sim in its work outfit starts from the hair and clothes of the business outfit it has.
+    AgeData uniform;
+    uniform.lists = {{0x4000001, {key(6)}}, {0x4000008, {key(7)}}};
+    const AgeData worn = businessOutfitStart(sim, kWorkOutfit, &uniform);
+    CHECK(worn.lists.at(0x4000001).front() == key(6) && worn.lists.at(0x4000008).front() == key(7));
+    CHECK(!worn.lists.contains(0x4000004));
+    CHECK(businessOutfitStart(sim, kWorkOutfit, nullptr).lists == sim.lists);
+
+    planned.lists[0x4000001] = {key(8)};
+    const auto outfit = businessOutfit(planned);
+    CHECK(outfit.made && outfit.properties.at("validparts") == "934" && outfit.properties.at("activecat") == "1024");
+    CHECK(outfit.properties.at("listcnt") == "2" && outfit.properties.at("lk0") == "67108865" && outfit.properties.at("lk1") == "67108872");
+    CHECK(outfit.references.size() == 3 && outfit.references[1] == key(1) && outfit.references[2] == key(3));  // the everyday hair
+    CHECK(businessOutfitSuits(outfit, 8, 1, 1) && !businessOutfitSuits(outfit, 8, 2, 1) && !businessOutfitSuits(outfit, 4, 1, 1));
+    CHECK(businessOutfitSuits({}, 4, 2, 1));
+
+    // Its hair goes on in the wearer's own work outfit only, as the outfit has it for no other.
+    OutfitCatalog catalog;
+    AgeData wearer;
+    wearer.properties = {{"age", "8"}, {"gender", "1"}, {"species", "1"}, {"haircolor", "00000001-0000-0000-0000-000000000000"}};
+    wearer.lists = {{0x10001, {key(20)}}, {0x10002, {key(21)}}};
+    AgeData made;
+    made.properties = outfit.properties;
+    made.lists = {{0x4000001, {key(1)}}, {0x4000008, {key(3)}}};
+    CHECK(putOn(wearer, made, catalog).empty());
+    CHECK(wearer.properties.at("haircolor") == tone && wearer.lists.at(0x4000008).front() == key(3));
+    CHECK(wearer.lists.at(0x4000001).front() == key(1) && wearer.lists.at(0x10001).front() == key(20));
+    CHECK(wearer.lists.at(0x10002).front() == key(21) && !wearer.lists.contains(0x4000002));
+}
+
 // The default skin is the first skin part the catalog lists in tone 2 (medium) for the Sim's age, a
 // young adult's asked as an adult's, among full bodies, then bottoms, then tops.
 void theDefaultSkinIsTheFirstMediumSkinPart() {
@@ -912,7 +1001,7 @@ void binnedPartsFollowTheGamesOrder() {
     q.category = 1;
     q.hairTone = "00000003-0000-0000-0000-000000000000";
     CHECK((keys(builderParts(binned, q)) == std::vector<std::uint32_t>{5, 4, 1}));
-    q.withHidden = true;
+    q.leftOutFlags = 0;
     q.hairTone.reset();
     CHECK((keys(builderParts(binned, q)) == std::vector<std::uint32_t>{5, 4, 3, 2, 1}));
 }
@@ -1383,6 +1472,15 @@ void outfitsArePlanned() {
     CHECK(wearPlannedOutfit(sim, 0x08, planned));
     CHECK(!sim.lists.contains(0x80008) && ids(sim.lists.at(0x80004)) == Ids({1}));
     CHECK(ids(sim.lists.at(0x80001)) == Ids({20}) && ids(sim.lists.at(0x10008)) == Ids({3}));
+
+    // Bought clothes: a body takes the place of the top and bottom, a top only that of a body.
+    CHECK(wearBoughtClothes(sim.lists, 0x08, {key(4)}, catalog));
+    CHECK(ids(sim.lists.at(0x80008)) == Ids({4}) && !sim.lists.contains(0x80004) && !sim.lists.contains(0x80010));
+    CHECK(wearBoughtClothes(sim.lists, 0x08, {key(1)}, catalog));
+    CHECK(ids(sim.lists.at(0x80004)) == Ids({1}) && !sim.lists.contains(0x80008) && !sim.lists.contains(0x80010));
+    CHECK(wearBoughtClothes(sim.lists, 0x08, {key(2)}, catalog) && ids(sim.lists.at(0x80004)) == Ids({1}));
+    CHECK(!wearBoughtClothes(sim.lists, 0x08, {key(6), key(9)}, catalog));  // two parts at once, not in the catalog
+    CHECK(ids(sim.lists.at(0x10008)) == Ids({3}) && ids(sim.lists.at(0x80001)) == Ids({20}));
 }
 
 // A face template's vertices take the place of the base face's at their texture coordinates, while
@@ -2706,6 +2804,8 @@ std::vector<Test> assetTests() {
         {"outfit answers stay on other assets", outfitAnswersStayOnOtherAssets},
         {"clothes are drawn over the skin by group", clothesAreDrawnOverTheSkinByGroup},
         {"outfits fall back to default parts", outfitsFallBackToDefaultParts},
+        {"a work outfit keeps the Sim's own face", aWorkOutfitKeepsTheSimsOwnFace},
+        {"business outfits are made and put on", businessOutfitsAreMadeAndPutOn},
         {"sims wear the last hair, top, bottom and body", simsWearTheLastHairTopBottomAndBody},
         {"catalog queries match as the game's", catalogQueriesMatchAsTheGames},
         {"outfits wear their version of a picked hair", outfitsWearTheirVersionOfAPickedHair},

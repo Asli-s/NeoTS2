@@ -281,10 +281,16 @@ namespace {
 std::vector<std::filesystem::path> otherChangedNeighborhoods(const std::filesystem::path& folder, const std::set<std::filesystem::path>& open,
                                                              const ts2::sim::World& world) {
     std::set<std::int32_t> changed;
-    for (const auto& [lot, changes] : world.lotChanges()) {
+    const auto add = [&](std::int32_t lot) {
         if (const auto neighborhood = world.placedLotNeighborhood(lot)) {
             changed.insert(*neighborhood);
         }
+    };
+    for (const auto& [lot, changes] : world.lotChanges()) {
+        add(lot);
+    }
+    for (const auto& [lot, business] : world.changedBusinesses()) {
+        add(lot);
     }
     const auto identityOf = [](const std::filesystem::path& package) -> std::optional<ts2::nhoodid::NeighborhoodId> {
         try {

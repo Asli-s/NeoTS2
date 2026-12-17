@@ -1,8 +1,7 @@
 #include "lifetime_benefits_dialog.hpp"
 
-#include "ui/edge_upscale.hpp"
+#include "benefit_cell.hpp"
 
-#include <algorithm>
 #include <string>
 
 namespace app {
@@ -15,13 +14,6 @@ constexpr std::uint32_t kScripts = 0xA99D8A11, kScript = 0x0BB40008, kCellScript
 constexpr std::uint32_t kTrackAreas[] = {0, 0xAB01, 0xAB02, 0xAB03, 0xAB04};
 constexpr std::uint32_t kAspirationHeader = 0x14063051, kSecondaryHeader = 0x14063052;
 constexpr std::uint32_t kRemaining = 0xA6006, kPoints = 0xAB07, kAccept = 0xA6002, kCancel = 0xA6003;
-// A cell's windows: the connections to the level below, the buttons and pictures for a level to
-// choose and one bought, the overlay of a level that can't be chosen and the checkmarks of a chosen
-// and a bought level.
-constexpr std::uint32_t kSolidLink = 0xAA01, kDottedLink = 0xAA02;
-constexpr std::uint32_t kImages = 0x499DB772, kShapeImage = 0xABBA5140;  // the shape window 0xAA0A's picture
-constexpr std::uint32_t kChoiceButton = 0xAA03, kBoughtButton = 0xAA04, kChoicePicture = 0xAA0C, kBoughtPicture = 0xAA0D;
-constexpr std::uint32_t kDisabled = 0xAA0B, kChosenMark = 0xAA10, kBoughtMark = 0xAA11;
 
 std::string withName(const std::string& text, const std::string& name) {
     std::string out = text;
@@ -45,7 +37,7 @@ bool LifetimeBenefitsDialog::open(ts2::ui::Screen& screen, int width, int height
     tables_ = std::move(tables);
     pictureOf_ = pictureOf;
     benefits_ = texts.benefits;
-    shape_ = screen.data().image(kImages, kShapeImage).value_or(ts2::tga::Pixels{});
+    shape_ = benefitShape(screen);
     const int remaining = screen.find(root_, kRemaining);
     screen.setText(remaining, withName(screen.text(remaining), texts.name));
     screen.setText(screen.find(root_, kAspirationHeader), texts.aspiration);
@@ -95,27 +87,10 @@ void LifetimeBenefitsDialog::refresh(ts2::ui::Screen& screen) {
             const bool bought = level <= state_.saved[static_cast<std::size_t>(track)];
             const bool chosen = lb::chosen(state_, track, level);
             const bool can = lb::canChoose(state_, tables_, track, level);
-            const int choice = screen.find(cell, kChoiceButton), boughtButton = screen.find(cell, kBoughtButton);
-            screen.setVisible(choice, !bought);
-            screen.setVisible(boughtButton, bought);
-            const int button = bought ? boughtButton : choice;
-            screen.setChecked(button, chosen);
-            screen.setEnabled(button, can);
             // A blocked track and a level with no benefit show no picture.
             const int index = lb::benefitIndex(tables_, track, level, state_.primary, state_.secondary);
             const ts2::tga::Pixels* picture = (track >= 3 && state_.aspirationTracksBlocked()) || index <= 0 || !pictureOf_ ? nullptr : pictureOf_(index);
-            const int choicePicture = screen.find(cell, kChoicePicture), boughtPicture = screen.find(cell, kBoughtPicture);
-            const int shown = bought ? boughtPicture : choicePicture;
-            screen.setVisible(bought ? choicePicture : boughtPicture, false);
-            screen.setVisible(shown, picture != nullptr);
-            if (picture != nullptr) {
-                screen.setImage(shown, shape_.width != 0 ? ts2::ui::cutToShape(*picture, shape_, screen.uiSize()) : *picture);
-            }
-            screen.setVisible(screen.find(cell, kChosenMark), chosen && !bought);
-            screen.setVisible(screen.find(cell, kBoughtMark), bought);
-            screen.setVisible(screen.find(cell, kDisabled), !can && !bought);
-            screen.setVisible(screen.find(cell, kSolidLink), (can || chosen) && level >= 2);
-            screen.setVisible(screen.find(cell, kDottedLink), !(can || chosen) && level >= 2);
+            showBenefitCell(screen, cell, {bought, chosen, can, level == 1, picture}, shape_);
         }
     }
     screen.setText(screen.find(root_, kPoints), std::to_string(state_.points));
@@ -125,26 +100,14 @@ void LifetimeBenefitsDialog::mouseAt(ts2::ui::Screen& screen, int x, int y) {
     if (root_ < 0) {
         return;
     }
-    // The button the mouse is over, with its track and level. A bought level's picture lies over
-    // its button, so the button's area counts, not the window under the mouse.
+    // The button the mouse is over, with its track and level.
     int button = -1, track = 0, level = 0;
     for (int t = 1; t <= lb::kTracks && button < 0; ++t) {
         for (int l = 1; l <= lb::kLevels && button < 0; ++l) {
             const int cell = cells_[static_cast<std::size_t>(t)][static_cast<std::size_t>(l)];
-            if (cell < 0) {
-                continue;
-            }
-            for (const std::uint32_t id : {kChoiceButton, kBoughtButton}) {
-                const int w = screen.find(cell, id);
-                if (w < 0 || !screen.visible(w) || button >= 0) {
-                    continue;
-                }
-                const auto [left, top] = screen.position(w);
-                if (x >= left && y >= top && x < left + screen.width(w) && y < top + screen.height(w)) {
-                    button = w;
-                    track = t;
-                    level = l;
-                }
+            if (cell >= 0 && (button = benefitButtonAt(screen, cell, x, y)) >= 0) {
+                track = t;
+                level = l;
             }
         }
     }
@@ -200,7 +163,7 @@ bool LifetimeBenefitsDialog::clicked(ts2::ui::Screen& screen, int window, bool& 
     for (int track = 1; track <= lb::kTracks; ++track) {
         for (int level = 1; level <= lb::kLevels; ++level) {
             const int cell = cells_[static_cast<std::size_t>(track)][static_cast<std::size_t>(level)];
-            if (cell < 0 || window != screen.find(cell, kChoiceButton) || !lb::canChoose(state_, tables_, track, level)) {
+            if (cell < 0 || window != screen.find(cell, BenefitCell::kChoiceButton) || !lb::canChoose(state_, tables_, track, level)) {
                 continue;
             }
             const bool checked = !lb::chosen(state_, track, level);

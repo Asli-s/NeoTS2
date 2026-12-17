@@ -105,6 +105,9 @@ std::string formatted(std::string_view pattern, std::initializer_list<std::strin
             ++i;
         } else {
             out += pattern[i];
+            if (pattern[i] == '%' && i + 1 < pattern.size() && pattern[i + 1] == '%') {
+                ++i;
+            }
         }
     }
     return out;

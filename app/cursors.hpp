@@ -34,6 +34,8 @@ public:
     static constexpr std::uint32_t kDesignTool = 0x39;
     // Buy mode's eyedropper and sledgehammer, the same over anything.
     static constexpr std::uint32_t kEyedropper = 0x38, kSledgehammer = 0x3C;
+    // Open for Business's For Sale tool, the same over anything.
+    static constexpr std::uint32_t kForSale = 0x3B;
     // Over a door or window Ctrl would delete while the hand holds one from the catalog.
     static constexpr std::uint32_t kDelete = 0x15;
     // The neighborhood's Bulldoze tool, the same over anything.

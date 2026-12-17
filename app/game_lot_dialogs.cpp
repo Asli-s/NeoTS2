@@ -146,7 +146,8 @@ constexpr std::uint32_t kErrorCancel = 1, kErrorReset = 2, kErrorDelete = 3;
 
 void Game::updateObjectErrors() {
     if (!lotLife_ || errorBox_.isOpen() || quitBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-        simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || messageBox_.isOpen()) {
+        simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() ||
+        messageBox_.isOpen()) {
         return;
     }
     auto& sim = lotLife_->simulation();
@@ -613,6 +614,7 @@ void Game::updateBuildBuyBlock() {
     lotUi_.allowBuildBuy(!blocked);
     const bool save = world.saveLotEnabled();
     lotUi_.allowSaving(save, save && world.lotType() != kSecretSocietyLot);
+    updateBuildShop();
 }
 
 // A script's Exit Lot: saves a changed lot, then opens the neighborhood, with no question. A failed

@@ -6,6 +6,7 @@
 #include "sim/ground_click.hpp"
 #include "sim/in_view.hpp"
 #include "sim/linked_interactions.hpp"
+#include "sim/lot_businesses.hpp"
 #include "sim/object_model.hpp"
 
 #include "content/build_scripts.hpp"
@@ -412,7 +413,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             }
             return std::nullopt;
         });
-        world_.setSavedLotMoneyReader([hood, businesses = loaded.businesses](std::int32_t lot) -> std::optional<World::SavedLotMoney> {
+        world_.setSavedLotMoneyReader([hood](std::int32_t lot) -> std::optional<World::SavedLotMoney> {
             std::filesystem::path file = hood.parent_path() / "Lots" / hood.parent_path().filename();
             file += "_Lot" + std::to_string(lot) + ".package";
             std::error_code ec;
@@ -447,9 +448,6 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                 }
                 if (money && parts && flags) {
                     money->value = simi::lotValue(*parts, (*flags & kLeaveOutSecond) == kLeaveOutSecond);
-                }
-                if (const auto business = businesses.find(lot); money && business != businesses.end()) {
-                    money->business = business->second;
                 }
                 return money;
             } catch (const std::exception& ex) {
@@ -2036,13 +2034,7 @@ void LotSimulation::runTreeOnEveryObject(const std::string& name, std::array<std
         if (type == nullptr) {
             continue;
         }
-        std::optional<std::uint16_t> tree;
-        for (const std::uint32_t group : {type->group, code_.semiGlobalGroup(type->group), kGlobalGroup}) {
-            if ((tree = code_.behaviorByName(group, name))) {
-                break;
-            }
-        }
-        if (tree) {
+        if (const auto tree = treeByName(*type, name)) {
             note(vm_.runEvent(*me, type->group, *tree, 0, args), id);
         }
     }
@@ -2051,7 +2043,9 @@ void LotSimulation::runTreeOnEveryObject(const std::string& name, std::array<std
 
 void LotSimulation::enterLot(const World::LotTrip& trip) {
     constexpr std::size_t kLotEntryMethodGlobal = 0x2C;
-    world_.setLotTrip(trip);
+    World::LotTrip here = trip;
+    here.ownsLot = world_.tripOwnsLot(trip);
+    world_.setLotTrip(here);
     if (trip.onTrip && kLotEntryMethodGlobal < vm_.globals.size()) {
         vm_.globals[kLotEntryMethodGlobal] = 1;
     }
@@ -2184,6 +2178,45 @@ void LotSimulation::runNamedTree(std::uint32_t guid, const std::string& name) {
     if (const auto tree = type != nullptr ? code_.behaviorByName(type->group, name) : std::nullopt) {
         note(vm_.runOnce(*me, type->group, *tree), id);
     }
+}
+
+std::optional<std::array<std::int16_t, 3>> LotSimulation::askGlobalTree(const std::string& name, std::span<const std::int16_t> args) {
+    constexpr std::size_t kGlobalSimObject = 0x2A;  // object definition field
+    const auto tree = code_.behaviorByName(kGlobalGroup, name);
+    const SimObject* runs = world_.nextAfter(0, [](const SimObject& o) { return o.definition.field(kGlobalSimObject) == 1; });
+    SimObject* me = runs != nullptr ? world_.find(runs->id) : nullptr;
+    return tree && me != nullptr ? askTree(*me, kGlobalGroup, *tree, 0, args) : std::nullopt;
+}
+
+std::optional<std::array<std::int16_t, 3>> LotSimulation::askObjectTree(std::int16_t id, const std::string& name, std::span<const std::int16_t> args) {
+    SimObject* me = world_.find(id);
+    const ObjectType* type = me != nullptr ? code_.objectType(me->definition.guid()) : nullptr;
+    const auto tree = type != nullptr ? treeByName(*type, name) : std::nullopt;
+    return tree ? askTree(*me, type->group, *tree, id, args) : std::nullopt;
+}
+
+std::optional<std::uint16_t> LotSimulation::treeByName(const ObjectType& type, const std::string& name) {
+    for (const std::uint32_t group : {type.group, code_.semiGlobalGroup(type.group), kGlobalGroup}) {
+        if (const auto tree = code_.behaviorByName(group, name)) {
+            return tree;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::array<std::int16_t, 3>> LotSimulation::askTree(SimObject& me, std::uint32_t codeOwner, std::uint16_t tree,
+                                                                  std::int16_t stackObject, std::span<const std::int16_t> args) {
+    const auto temps = me.thread.temps;
+    const std::int16_t id = me.id;
+    const RunResult r = vm_.runEvent(me, codeOwner, tree, stackObject, args);
+    note(r, id);
+    SimObject* after = world_.find(id);
+    if (after == nullptr) {
+        return std::nullopt;
+    }
+    const std::array<std::int16_t, 3> out{after->thread.temps[0], after->thread.temps[1], after->thread.temps[2]};
+    after->thread.temps = temps;
+    return r.outcome == Outcome::True ? std::optional(out) : std::nullopt;
 }
 
 void LotSimulation::runObjectFunction(std::int16_t id, std::uint16_t entry) {
@@ -2693,12 +2726,17 @@ void LotSimulation::tick() {
     // The wants manager steps once a tick. Where in the tick the game steps it is not known yet.
     stepWants({world_, code_, vm_, installedPacks_});
     const std::int16_t hour = vm_.globals[global::kHour], minute = vm_.globals[global::kMinute];
-    advanceClock(vm_.globals, [this] { dayPassed(); });
+    bool midnight = false;
+    advanceClock(vm_.globals, [&] {
+        dayPassed();
+        midnight = true;
+    });
     if (vm_.globals[global::kMinute] != minute) {
         countOutingMinute();
     }
     if (vm_.globals[global::kHour] != hour) {
         countCollegeHour();
+        countBusinessHour(world_, vm_.globals, midnight);
     }
     updateStepOvers();
     removeSlotContents(world_, vm_.resetSim);

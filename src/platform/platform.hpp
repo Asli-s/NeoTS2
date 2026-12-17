@@ -33,7 +33,7 @@ enum class Key : std::uint8_t {
     Comma, Period, Minus, Equals, Grave,
     Tab, Escape, Pause, Backspace, Delete, Return, Space,
     PageUp, PageDown, Home, End,
-    F1, F2, F3, F5,
+    F1, F2, F3, F5, F6, F7, F8, F9,
     Up, Down, Left, Right,
     Shift,  // either Shift key, as the game reads them
 };

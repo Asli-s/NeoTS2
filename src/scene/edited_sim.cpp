@@ -304,32 +304,7 @@ const std::vector<scenegraph::Link>& EditedSim::clothes(std::uint32_t category, 
 }
 
 bool EditedSim::wearClothing(const scenegraph::Link& piece, std::uint32_t category, std::uint32_t part, const OutfitCatalog& catalog) {
-    if (part != kTopPart && part != kBottomPart && part != kBodyPart) {
-        return false;
-    }
-    Lists& lists = wardrobes_[{age_, gender_}];
-    const Lists before = lists;
-    if (part == kBodyPart) {
-        lists.erase(listKey(category, kTopPart));
-        lists.erase(listKey(category, kBottomPart));
-    } else {
-        lists.erase(listKey(category, kBodyPart));
-        const std::uint32_t other = part == kTopPart ? kBottomPart : kTopPart;
-        const auto worn = lists.find(listKey(category, other));
-        if (worn == lists.end() || worn->second.empty()) {
-            PartQuery query;
-            query.age = catalogAge(age_);
-            query.gender = gender_;
-            query.species = kHuman;
-            query.part = other;
-            query.category = category;
-            if (const auto found = findParts(catalog, query); !found.empty()) {
-                lists[listKey(category, other)] = {found.front()->key};
-            }
-        }
-    }
-    lists[listKey(category, part)] = {piece};
-    return lists != before;
+    return wearPiece(wardrobes_[{age_, gender_}], piece, category, part, age_, gender_, catalog);
 }
 
 void EditedSim::setEditedFace(std::vector<FaceStep> steps, std::shared_ptr<const faceshape::FaceShape> face) {

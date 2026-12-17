@@ -251,7 +251,7 @@ constexpr std::uint16_t kUiEffectOpcode = 0x0022;
 constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModifyNotification = 0x0A,
                        kAppendNotification = 0x1C, kTutorialTasks = 0x12, kTutorialNext = 0x16, kTutorialNextModal = 0x19,
                        kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kGraveDestinationPicker = 0x1D, kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
-                       kSimPicker = 0x46,
+                       kSimPicker = 0x46, kBusinessOutfit = 0x29, kSuggestOutfit = 0x31,
                        kMessage = 0x00, kYesNo = 0x01, kYesNoCancel = 0x02, kMessageNoTimeout = 0x04;
 constexpr std::uint8_t kCloseBox = 0x80;  // byte 7: a close box in place of OK (not shown yet)
 // Pickers, which list the stack object's object arrays.
@@ -827,6 +827,7 @@ public:
     bool fitsWhereItStands(SimObject& object);
     // The Generic Sims Calls of vm_generic_calls.cpp, none for a call it doesn't know.
     std::optional<bool> familyAndClothesCall(std::uint8_t call);
+    bool takeBoughtClothes();
     std::uint32_t familyOfNeighbor(std::int16_t neighbor);
     scenegraph::Link outfitInTemps() const;
     bool addFamilyWorthToFunds();
@@ -898,6 +899,9 @@ public:
     std::optional<bool> simPickerDialog(const bhav::Instruction& in, Frame& f);
     std::optional<bool> changeAppearanceDialog(Frame& f);
     std::optional<bool> planOutfitDialog(Frame& f);
+    std::optional<bool> suggestOutfitDialog(const bhav::Instruction& in, Frame& f);
+    ClothingChoice suggestedChoice(const bhav::Instruction& in, const Frame& f);
+    std::optional<bool> businessOutfitDialog(Frame& f);
     std::optional<bool> messageDialog(const bhav::Instruction& in, Frame& f, std::int16_t& answerTemp);
     bool textNotification(const bhav::Instruction& in, Frame& f, std::int16_t& id);
     bool uiEffect(const bhav::Instruction& in, Frame& f);

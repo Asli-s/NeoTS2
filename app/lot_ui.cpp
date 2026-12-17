@@ -16,6 +16,7 @@
 #include "formats/objd.hpp"
 #include "names.hpp"
 #include "neighborhood.hpp"
+#include "sim/lot_businesses.hpp"
 #include "sim/want_refill.hpp"
 #include "sim/selection.hpp"
 #include "ui/edge_upscale.hpp"
@@ -97,11 +98,6 @@ constexpr std::int16_t kPlantSim = 0x100;
 // which aspiration's button shows.
 constexpr std::size_t kAge = 0x3A, kYoungAdult = 0xAF;
 constexpr std::uint32_t kAspirationToken = 0x53D08989;
-// The talent badges' tokens. A badge counts once its token's value 0 reaches bronze (333). The game
-// reads the value unsigned, so a negative one counts as gold.
-constexpr std::uint32_t kBadgeTokens[] = {0x505FDC28, 0x705FDC8F, 0x905FDBB5, 0x505FDBC6, 0xB05FDC1B, 0x105FDC52,
-                                          0xD05FDB91, 0x1215A8C1, 0x12297157, 0xF3D9B8DA, 0xD3DB2A27};
-constexpr std::int16_t kBronzeBadge = 333;
 // The token whose values list the hobbies (by person data index) whose Secret Lot the Sim has found.
 constexpr std::uint32_t kSecretLotToken = 0x53F9DF4E;
 // The sizes of the rewards panel's pictures: inventory and aspiration rewards, career rewards.
@@ -283,6 +279,8 @@ void LotUi::load() {
         portraitWindows_ = portraitWindows(screen_);
         skewer_.attach(screen_, puck_);
         pauseFrame_.attach(screen_, width_, height_);
+        businessPanel_.attach(screen_);
+        placeBusinessPanel();
         queue_.attach(screen_);
         screen_.setVisible(screen_.find(live_, kPortraitHolder), false);
         screen_.setVisible(screen_.find(live_, kVacationDays), false);
@@ -320,8 +318,15 @@ void LotUi::setSize(int width, int height) {
         }
     }
     pauseFrame_.layout(width, height);
+    placeBusinessPanel();
     if (version_ >= 0) {
         screen_.move(version_, width_ - screen_.width(version_) - kVersionInset, kVersionInset);
+    }
+}
+
+void LotUi::placeBusinessPanel() {
+    if (const int panel = businessPanel_.window(); panel >= 0) {
+        screen_.move(panel, width_ - screen_.width(panel), 0);
     }
 }
 
@@ -367,6 +372,9 @@ void LotUi::close() {
     notifications_.clear(screen_);
     closeWallMenu();
     pauseFrame_.show(false);
+    businessPanel_.enableBuildTools(false);
+    businessPanel_.show(false);
+    businessPerks_.close(screen_);
     queue_.setVisible(false);
     for (const int panel : {puck_, live_, petLive_, options_, buy_, build_, held_, version_}) {
         if (panel >= 0) {
@@ -449,6 +457,7 @@ void LotUi::hideForFreeCamera(bool hide) {
         modeBeforeHide_ = mode_;
         stripBeforeHide_ = hoodStrip_ >= 0 && screen_.visible(hoodStrip_);
         closeWallMenu();
+        businessPanel_.show(false);
         queue_.setVisible(false);
         for (const int panel : {puck_, live_, petLive_, options_, buy_, build_, held_, version_}) {
             if (panel >= 0) {
@@ -576,6 +585,14 @@ void LotUi::setMode(Mode mode) {
     screen_.setEnabled(child(screen_, puck_, kBuildMode), buildBuyAllowed_);
 }
 
+void LotUi::reopenMode() {
+    if (buyOrBuild()) {
+        buyPanel_.setWholesale(businessPanel_.wholesale());
+        buildPanel_.setWholesale(businessPanel_.wholesale());
+        setMode(mode_);
+    }
+}
+
 // The puck's windows follow their neighborhood type conditions (wparam 0x030000f0, as
 // "currentNeighborhoodtype=university" or "!=university"), as the game applies them when it loads the
 // puck. Of the Live buttons, the one whose condition holds is the button in use, as the game drops
@@ -687,6 +704,7 @@ void LotUi::closeWallMenu() {
 void LotUi::mouseMoved(int x, int y) {
     panel_.mouseMoved(x, y);
     petPanel_.mouseMoved(x, y);
+    businessPanel_.mouseAt(x, y);
     buyPanel_.grid().mouseAt(x, y);
     buildPanel_.grid().mouseAt(x, y);
     queue_.mouseAt(x, y);
@@ -846,6 +864,13 @@ LotUi::Action LotUi::clicked(int window) {
     }
     if (pauseFrame_.clicked(window)) {
         return Action::Resume;
+    }
+    if (businessPanel_.clicked(window)) {
+        if (const auto neighbor = businessPanel_.takeClicked()) {
+            clickedNeighbor_ = *neighbor;
+            return Action::CentreOnNeighbor;
+        }
+        return Action::None;
     }
     if (petShown_ && petPanel_.clicked(window)) {
         return Action::None;
@@ -2183,13 +2208,14 @@ void LotUi::showCatalog(LotLife& life, CatalogGrid& grid) {
             // A fireplace shows the texts of its catalog script, not its mantle's own.
             const auto& text = fireplace->second;
             described_[&grid] = *chosen;
-            grid.showDescription({text.name, fundsText(text.price), text.description, catalogRatings(code.objectType(*chosen)->definition),
+            grid.showDescription({text.name, fundsText(life.catalogPrice(text.price)), text.description, catalogRatings(code.objectType(*chosen)->definition),
                                   text.bigPicture ? &*text.bigPicture : sharpObjectPicture(life, *chosen, kDescriptionPictureSide),
                                   colourStrips(life, *chosen, &grid == boughtFrom_)});
         } else if (const auto* type = code.objectType(*chosen)) {
             const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
             described_[&grid] = *chosen;
-            grid.showDescription({code.catalogString(type->group, set, 0).value_or(""), fundsText(type->definition.field(ts2::objd::field::kPrice)),
+            grid.showDescription({code.catalogString(type->group, set, 0).value_or(""), 
+                                  fundsText(life.catalogPrice(type->definition.field(ts2::objd::field::kPrice))),
                                   code.catalogString(type->group, set, 1).value_or(""), catalogRatings(type->definition),
                                   sharpObjectPicture(life, *chosen, kDescriptionPictureSide), colourStrips(life, *chosen, &grid == boughtFrom_), true});
         }
@@ -2903,6 +2929,177 @@ JobPanel::Friends LotUi::shownJobFriends(LotLife& life, std::int16_t sim) {
     return kept.friends;
 }
 
+std::vector<ts2::sim::TalentBadge> LotUi::talentBadges(LotLife& life, std::int16_t neighbor) {
+    const auto* inventory = neighbor != 0 ? life.simulation().world().inventory(ts2::sim::InventoryKind::Neighbor, neighbor) : nullptr;
+    return inventory != nullptr ? ts2::sim::talentBadges(*inventory) : std::vector<ts2::sim::TalentBadge>();
+}
+
+const ts2::tga::Pixels* LotUi::badgePicture(LotLife& life, const ts2::sim::TalentBadge& badge) {
+    constexpr std::uint32_t kSide = 60;
+    return objectPicture(life, badge.token, kSide, kSide, static_cast<std::uint32_t>(badge.level));
+}
+
+BusinessPanel::Info LotUi::businessInfo(LotLife& life, const ts2::business::Business& business, std::int32_t value) const {
+    constexpr std::uint32_t kGlobalGroup = 0x7FD46CD0;
+    constexpr std::uint16_t kShopConstants = 0x157;
+    constexpr std::size_t kHighestRank = 18;
+    auto& sim = life.simulation();
+    BusinessPanel::Info info;
+    info.rank = business.rank;
+    info.value = value;
+    info.review = ts2::business::review(business);
+    if (const auto* constants = sim.code().constants(kGlobalGroup, kShopConstants); constants != nullptr && kHighestRank < constants->size()) {
+        info.highestRank = (*constants)[kHighestRank];
+    }
+    // The script leaves the stars still needed in temp 0 and those the customers have in temp 1.
+    const std::array<std::int16_t, 4> lot{static_cast<std::int16_t>(sim.world().lotNumber().value_or(0)), 0, 0, 0};
+    if (const auto temps = sim.askGlobalTree("CT - Shop Rank Values", lot)) {
+        info.stars = {(*temps)[1], (*temps)[0]};
+    }
+    return info;
+}
+
+BusinessPanel::Employee LotUi::businessEmployee(LotLife& life, const ts2::business::Business& business, std::int16_t neighbor) const {
+    constexpr std::size_t kGender = 0x41, kWage = 0xC4, kAssignment = 0xC6;
+    const auto& world = life.simulation().world();
+    const std::int16_t sim = world.neighborData(neighbor, 0).value_or(0);
+    std::span<const std::int16_t> data = sim > 0 ? life.personData(sim) : std::span<const std::int16_t>();
+    if (const auto* away = world.livePersonData(neighbor); data.empty() && away != nullptr) {
+        data = *away;
+    }
+    const auto value = [&](std::size_t index) { return index < data.size() ? data[index] : std::int16_t{0}; };
+    BusinessPanel::Employee out;
+    if (const auto name = life.neighborName(neighbor)) {
+        out.name = app::fullName(name->first, name->last);
+    }
+    out.title = JobPanel::jobTitle(data, life.simulation().code());
+    out.wage = value(kWage);
+    if (const auto employee = business.employees.find(neighbor); employee != business.employees.end()) {
+        out.wageLevel = employee->second.wageLevel;
+    }
+    out.assignment = value(kAssignment);
+    out.male = value(kGender) == 0;
+    for (std::size_t i = 0; i < out.skills.size(); ++i) {
+        out.skills[i] = value(BusinessPanel::kSkills[i]);
+    }
+    out.badges = talentBadges(life, neighbor);
+    return out;
+}
+
+void LotUi::openBusinessPerks(LotLife& life, std::int16_t owner) {
+    namespace bp = ts2::sim::business_perks;
+    constexpr std::uint16_t kTexts = 0x93;
+    constexpr std::uint32_t kMostPictureSide = 256;
+    auto& world = life.simulation().world();
+    auto& code = life.simulation().code();
+    const auto name = life.neighborName(owner);
+    auto tables = world.scripts() != nullptr ? bp::loadTables(code, *world.scripts()) : std::nullopt;
+    if (!name || !tables) {
+        return;
+    }
+    BusinessPerksDialog::Looks looks;
+    looks.picture = [this, &code](int perk) {
+        auto it = perkPictures_.find(perk);
+        if (it == perkPictures_.end()) {
+            it = perkPictures_.emplace(perk, code.image(bp::kGroup, static_cast<std::uint32_t>(perk), kMostPictureSide)).first;
+        }
+        return it->second ? &*it->second : nullptr;
+    };
+    looks.text = [&code](int perk) { return code.string(bp::kGroup, kTexts, static_cast<std::size_t>(perk - 1)).value_or(""); };
+    auto state = bp::load(world, *tables, owner);
+    const auto [width, height] = screen_.size();
+    businessPerks_.open(screen_, width, height, std::move(state), std::move(*tables), app::fullName(name->first, name->last), std::move(looks));
+}
+
+void LotUi::answerBusinessPerks(LotLife& life, bool accepted) {
+    namespace bp = ts2::sim::business_perks;
+    if (accepted) {
+        const bp::State state = businessPerks_.state();
+        auto& sim = life.simulation();
+        // The game's script gives what comes with a perk: money, influence or its interactions.
+        bp::accept(sim.world(), businessPerks_.tables(), state, [&](std::int16_t perk) {
+            sim.askGlobalTree("CT - Business Rewards Callback", std::array<std::int16_t, 4>{state.neighbor, perk, 0, 0});
+        });
+    }
+    businessPerks_.close(screen_);
+    perkPictures_.clear();
+}
+
+void LotUi::showBusiness(LotLife& life) {
+    using Page = BusinessPanel::Page;
+    using Total = ts2::business::ProfitAndLoss::Total;
+    if (businessPanel_.window() < 0) {
+        return;
+    }
+    auto& sim = life.simulation();
+    const auto& world = sim.world();
+    const ts2::business::Business* business = ts2::sim::seenBusiness(world, sim.globals());
+    businessPanel_.enableBuildTools(mode_ != Mode::Options);
+    businessPanel_.show(business != nullptr && !hidden_ && mode_ != Mode::Options);
+    businessPanel_.tick();
+    businessPerks_.tick();
+    if (!businessPanel_.shown()) {
+        return;
+    }
+    if (businessPanel_.takePerksClicked()) {
+        openBusinessPerks(life, static_cast<std::int16_t>(world.placedLotOwner(world.lotNumber().value_or(0))));
+    }
+    const std::int32_t value = ts2::business::value(*business, sim.code().familyTunings());
+    businessPanel_.showSummary(business->rank, value, business->total(Total::Profit));
+    const Page page = businessPanel_.page();
+    if (page == Page::BuildTools) {
+        businessPanel_.showBuildTools(tool_ == Tool::ForSale && buyOrBuild(),
+                                      ts2::sim::shop::percentOverCost(life.shopPrices(), businessPanel_.priceLevel(), business->wholesaleMultiplier));
+    }
+    if (page == Page::CashFlow) {
+        businessPanel_.showCashFlow(*business);
+    }
+    if (page == Page::Info && (businessSeen_ != *business || businessLot_ != world.lotNumber())) {
+        // The script could change the business, so what it was asked about is kept.
+        businessSeen_ = *business;
+        businessLot_ = *world.lotNumber();
+        businessPanel_.showInfo(businessInfo(life, *businessSeen_, value));
+    }
+    if (page != Page::Customers && page != Page::Employees) {
+        return;
+    }
+    const auto onLot = [&](std::int16_t neighbor) {
+        const auto* person = world.find(world.neighborData(neighbor, 0).value_or(0));
+        return person != nullptr && person->tile.has_value();
+    };
+    const bool customers = page == Page::Customers;
+    std::vector<std::int16_t> neighbors;
+    if (customers) {
+        for (const auto& [neighbor, customer] : business->customers) {
+            neighbors.push_back(neighbor);
+        }
+    } else {
+        for (const auto& [neighbor, employee] : business->employees) {
+            neighbors.push_back(neighbor);
+        }
+    }
+    std::vector<BusinessPanel::Card> cards;
+    for (const std::int16_t neighbor : ts2::business::panelOrder(std::move(neighbors), onLot)) {
+        const std::int32_t stars = customers ? business->customers.at(neighbor).loyaltyStars : 0;
+        cards.push_back({neighbor, onLot(neighbor), tracked_ != 0 && world.neighborData(neighbor, 0) == tracked_, stars});
+    }
+    BusinessPanel::Looks looks;
+    looks.name = [&](std::int16_t neighbor) {
+        const auto name = life.neighborName(neighbor);
+        return name ? app::fullName(name->first, name->last) : std::string();
+    };
+    looks.picture = [&](std::int16_t neighbor) { return targetPicture(customers ? customerPictures_ : employeePictures_, life, neighbor); };
+    if (customers) {
+        businessPanel_.showCustomers(std::move(cards), looks);
+        return;
+    }
+    businessPanel_.showEmployees(std::move(cards), looks);
+    if (const auto employee = businessPanel_.employee()) {
+        businessPanel_.showEmployee(businessEmployee(life, *business, *employee),
+                                    [&](const ts2::sim::TalentBadge& badge) { return badgePicture(life, badge); });
+    }
+}
+
 // The family friends a job's promotion counts. Those the Sim has are its family friends and its
 // contacts that aren't friends. The next level needs its career's constants 0x1003 entry, one more for
 // each Secret Network token saying so, and fewer for each token saying one less friend: one for a
@@ -3119,6 +3316,9 @@ void LotUi::showHousehold(std::vector<Skewer::Member> members) {
     portraits_.clear();
     targets_.clear();
     relationshipPictures_.clear();
+    customerPictures_.clear();
+    employeePictures_.clear();
+    businessSeen_.reset();
     phoneBookPortraits_.clear();
     memoryPortraits_.clear();
     wantPopupPortraits_.clear();
@@ -3192,6 +3392,7 @@ void LotUi::showLife(LotLife& life) {
     showCatalogs(life);
     showHeld(life);
     showBuyTools();
+    showBusiness(life);
     // A pet has its own live panel.
     constexpr std::size_t kSpecies = 0xBA;
     const auto selectedData = life.personData(sim);
@@ -3203,12 +3404,14 @@ void LotUi::showLife(LotLife& life) {
         portraitShown_ = -1;
     }
     // Portraits are made with as much detail as the UI Size shows.
-    for (auto* pictures : {&targets_, &relationshipPictures_, &memoryPortraits_, &wantPopupPortraits_, &queuePortraits_, &phoneBookPortraits_,
+    for (auto* pictures : {&targets_, &relationshipPictures_, &customerPictures_, &employeePictures_, &memoryPortraits_, &wantPopupPortraits_, &queuePortraits_, &phoneBookPortraits_,
                            &notificationSmallPortraits_}) {
         pictures->setDetail(screen_.uiSize());
     }
     targets_.collect();
     relationshipPictures_.collect();
+    customerPictures_.collect();
+    employeePictures_.collect();
     memoryPortraits_.collect();
     wantPopupPortraits_.collect();
     queuePortraits_.collect();
@@ -3415,14 +3618,8 @@ void LotUi::showSimPanel(LotLife& life, std::int16_t sim) {
     }
     panel_.setJob(life.personData(sim), life.simulation().globals(), life.simulation().code(), shownJobFriends(life, sim), student);
     if (panel_.sub() == LivePanel::Sub::Job) {
-        int badges = 0;
-        for (const std::uint32_t token : kBadgeTokens) {
-            // The game reads the first token of the badge, value 0 counting as none.
-            const auto values = life.inventoryValues(sim, token);
-            const std::int16_t value = values.empty() ? 0 : values.front();
-            badges += value < 0 || value >= kBronzeBadge;
-        }
-        panel_.setBadges(life.personData(sim), badges);
+        panel_.setBadges(life.personData(sim), talentBadges(life, life.neighborId(sim)),
+                         [&](const ts2::sim::TalentBadge& badge) { return badgePicture(life, badge); });
     }
     if (panel_.showsMemories()) {
         panel_.setMemories(panelMemories(life, sim));

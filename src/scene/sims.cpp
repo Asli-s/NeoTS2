@@ -309,7 +309,7 @@ PickedList defaultPart(Assets& assets, const SimLook& look, const std::map<std::
 }
 
 // The list a human outfit wears for one part, as the game picks it: the category's own list, else
-// the bare skin outfit's list for that part, else (only for the face of category 0x400) the everyday
+// the bare skin outfit's list for that part. The face of category 0x400 has a third, the everyday
 // face. The category's own list is its override list (a hair override's) when the age data has
 // one, and the other two never are. A list not found as it stands, or a missing one for a part
 // other than accessories, is replaced by the default part.
@@ -326,11 +326,14 @@ PickedList pickList(Assets& assets, const AgeData& data, SimLook& look, std::uin
         own = find(category << 16 | kind);
     }
     const std::vector<sg::Link>* list = own;
-    if (list == nullptr) {
-        list = find(kSkinCategory << 16 | kind);
-    }
+    // BUGFIX: the game asks the bare skin outfit for a uniform's face before the everyday outfit. For
+    // many Sims that is a face of the catalog, so in a uniform they lose their eyebrows, makeup and
+    // the shape of their own face. The everyday face comes first here.
     if (list == nullptr && kind == kFacePart && category == kFaceFromEveryday) {
         list = find(1u << 16 | kFacePart);
+    }
+    if (list == nullptr) {
+        list = find(kSkinCategory << 16 | kind);
     }
     out.addsSkin = list != nullptr && list != own;
     if (list == nullptr) {

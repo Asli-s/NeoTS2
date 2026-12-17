@@ -84,11 +84,6 @@ void countInstructions(lua_State* L, lua_Debug*) {
     }
 }
 
-struct Function {
-    const char* name;
-    lua_CFunction function;
-};
-
 constexpr Function kFunctions[] = {
     {"SetScriptReturnValue", setScriptReturnValue},
     {"GetStackObjectId", getStackObjectId},
@@ -197,8 +192,8 @@ const ScriptClass kClasses[] = {
      {"GetCurrentState"},
      {}},
     {"nBusiness", false, nullptr,
-     {{"LotHasBusiness", lotHasBusiness}},
-     {"CreateBusiness", "RemoveBusiness"},
+     {{"LotHasBusiness", lotHasBusiness}, {"CreateBusiness", createBusiness}, {"RemoveBusiness", removeBusiness}},
+     {},
      {}},
     {"CachedFamily", true, newCachedFamily,
      {{"getId", cachedFamilyId}, {"getLotId", cachedFamilyLotId}, {"getCurrentLotId", cachedFamilyCurrentLotId},
@@ -292,10 +287,10 @@ const ScriptClass kClasses[] = {
       {"setMaxApartments", neighborhoodSetMaxApartments}},
      {"getLotIds", "updateLotClass"},
      {}},
-    {"BusinessInfo", true, nullptr,
-     {},
-     {"getRank", "setRank", "getHighestRank", "setHighestRank", "getRemoteIncomeDecay", "setRemoteIncomeDecay", "getCurrentPnLData", "getAllPnLData", "getTotalProfit", "getTotals", "getAllCustomerData", "getCustomerIds", "getCustomerDataById", "isCustomer", "addCustomer", "removeCustomer", "getAllEmployeeData", "getEmployeeIds", "getEmployeeDataById", "isEmployee", "addEmployee", "removeEmployee", "getWholesaleMultiplier", "setWholesaleMultiplier", "getBusinessFlags", "setBusinessFlags"},
-     {}},
+    {"BusinessInfo", true, newBusinessInfo, businessInfoMethods(), {}, {}},
+    {"ProfitAndLossData", true, newProfitAndLossData, profitAndLossMethods(), {}, {}},
+    {"CustomerData", true, newCustomerData, customerMethods(), {}, {{"kNumUsedObjectGUIDs", 10}, {"kNumUsedServiceIds", 10}}},
+    {"EmployeeData", true, newEmployeeData, employeeMethods(), {}, {}},
     {"CachedNeighbor", true, newCachedNeighbor,
      {{"getPersonData", cachedNeighborGetData}, {"setPersonData", cachedNeighborSetData}, {"getGUID", cachedNeighborGuid},
       {"getOutfitProperty", cachedNeighborOutfitProperty}, {"getFullName", cachedNeighborFullName},
@@ -626,6 +621,26 @@ bool LuaRuntime::hasScript(const std::string& name) {
     const bool found = lua_isfunction(L_, -1);
     lua_pop(L_, 1);
     return found;
+}
+
+std::vector<std::string> LuaRuntime::textList(const std::string& name, std::size_t most) {
+    std::vector<std::string> texts;
+    lua_pushstring(L_, name.c_str());
+    lua_rawget(L_, LUA_GLOBALSINDEX);
+    while (lua_istable(L_, -1) && texts.size() < most) {
+        lua_rawgeti(L_, -1, static_cast<int>(texts.size()) + 1);
+        // Only a text is read: asking a number for its text would change it in the table.
+        const bool text = lua_type(L_, -1) == LUA_TSTRING;
+        if (text) {
+            texts.emplace_back(lua_tostring(L_, -1));
+        }
+        lua_pop(L_, 1);
+        if (!text) {
+            break;
+        }
+    }
+    lua_pop(L_, 1);
+    return texts;
 }
 
 bool LuaRuntime::run(const std::string& name, ScriptCall& c) {

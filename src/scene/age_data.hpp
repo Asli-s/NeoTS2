@@ -111,6 +111,15 @@ const AgeData* pickOutfit(const std::vector<AgeData>& outfits, std::uint32_t age
 // data: its tops, bottoms, bodies and faces replace the Sim's in each outfit it has them for. Gives
 // what isn't put on yet.
 std::vector<std::string> putOn(AgeData& data, const AgeData& outfit);
+// The same with the outfit's hair: its hair colour, and its hairs in the outfits it has them for.
+std::vector<std::string> putOn(AgeData& data, const AgeData& outfit, const OutfitCatalog& catalog);
+
+// Puts a piece of clothing in an outfit's lists (keyed as AgeData::lists) for a human of these age
+// and gender flags. `part` is 4 top, 8 body or 0x10 bottom. A body takes the place of the top and
+// bottom, and a top or bottom that of the body. A top or bottom with nothing for the other half also
+// gets the catalog's first piece for it. False when nothing changed.
+bool wearPiece(std::map<std::uint32_t, std::vector<scenegraph::Link>>& lists, const scenegraph::Link& piece, std::uint32_t category,
+               std::uint32_t part, std::uint32_t age, std::uint32_t gender, const OutfitCatalog& catalog);
 
 // Picks the bare skin outfit (category 0x80) anew for the Sim's skin tone, as the game does after a
 // skin change: per part, the catalog's first that matches the Sim's fitness, else the last of fitness
@@ -159,5 +168,11 @@ std::map<std::uint32_t, std::vector<scenegraph::Link>> plannedOutfit(const AgeDa
 // gives them). False with nothing changed when every list the Sim has there is still in the plan,
 // as the game then treats OK as Cancel.
 bool wearPlannedOutfit(AgeData& sim, std::uint32_t category, const std::map<std::uint32_t, std::vector<scenegraph::Link>>& planned);
+
+// Puts clothes bought in a shop on a Sim, each in outfit category `category` in place of the piece it
+// wears there. A body takes the place of the top and bottom, and a top or bottom that of the body.
+// Pieces the catalog lacks, or of several parts, are left out. False when nothing changed.
+bool wearBoughtClothes(std::map<std::uint32_t, std::vector<scenegraph::Link>>& lists, std::uint32_t category,
+                       const std::vector<scenegraph::Link>& pieces, const OutfitCatalog& catalog);
 
 } // namespace ts2::scene

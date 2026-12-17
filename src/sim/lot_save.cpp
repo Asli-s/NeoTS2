@@ -570,6 +570,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
         writeStaircaseList(save);
         writeTypeTable(save);
     }
+    writeLotOutfits(save);
     if (const auto changes = world.lotNumber() ? world.lotChanges().find(*world.lotNumber()) : world.lotChanges().end();
         changes != world.lotChanges().end()) {
         for (dbpf::StoredResource& resource : package.resources) {

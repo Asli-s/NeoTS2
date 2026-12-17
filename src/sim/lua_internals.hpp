@@ -52,6 +52,14 @@ struct ScriptStop {
 }
 
 ScriptCall& call(lua_State* L);
+// The runtime a script runs in (lua_game_state.cpp).
+LuaRuntime& runtime(lua_State* L);
+
+// A script function by name.
+struct Function {
+    const char* name;
+    lua_CFunction function;
+};
 std::int64_t wholeNumber(double v);
 std::int64_t argInteger(lua_State* L, int i);
 float singleOf(double v);
@@ -103,7 +111,7 @@ int createObjectGuid(lua_State* L);
 int splitObjectGuid(lua_State* L);
 int roundFloat(lua_State* L);
 
-// Messages, game properties, installed packs and businesses (lua_game_state.cpp).
+// Messages, game properties and installed packs (lua_game_state.cpp).
 int postMessage(lua_State* L);
 int invalidateSimThumbnail(lua_State* L);
 int addActionString(lua_State* L);
@@ -117,7 +125,20 @@ int getInstalledEps(lua_State* L);
 int getLotTripInfo(lua_State* L);
 int getTransitionsEnabled(lua_State* L);
 int getSaveLotEnabled(lua_State* L);
+
+// Owned businesses (lua_business.cpp).
 int lotHasBusiness(lua_State* L);
+int createBusiness(lua_State* L);
+int removeBusiness(lua_State* L);
+int newBusinessInfo(lua_State* L);
+// Only BusinessInfo makes these three, so they are always an error.
+int newProfitAndLossData(lua_State* L);
+int newCustomerData(lua_State* L);
+int newEmployeeData(lua_State* L);
+const std::vector<Function>& businessInfoMethods();
+const std::vector<Function>& profitAndLossMethods();
+const std::vector<Function>& customerMethods();
+const std::vector<Function>& employeeMethods();
 
 // Class instances and the ObjectManager searches (lua_object_manager.cpp).
 // An instance of a script class: what its constructor bound (an object or neighbor id).

@@ -37,6 +37,8 @@ public:
     // item the panel doesn't list.
     bool showItem(std::uint32_t guid);
     CatalogGrid& grid() { return grid_; }
+    // Whether the strip has the look of buying at wholesale.
+    void setWholesale(bool wholesale);
 
 private:
     void layout();
@@ -47,6 +49,7 @@ private:
     int root_ = -1;
     int sorts_ = -1, categories_ = -1;  // the function sort's container and its category buttons
     std::vector<int> subPanels_;        // a category's subcategory buttons, in the function bits' order
+    bool wholesale_ = false;
     int function_ = -1;                 // the chosen category's function bit, -1 for none
     // The subcategory chosen in each category (0: all), kept while Buy mode is left.
     std::vector<int> subsorts_;

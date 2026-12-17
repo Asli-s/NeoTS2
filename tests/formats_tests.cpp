@@ -1249,8 +1249,12 @@ void businessIsWorthItsRankAndWages() {
         put(2, 4);
         put(wage, 4);
     }
+    put(0, 4);  // periods
+    put(6, 4);  // merged ones
     const auto b = ts2::business::parse(d);
-    CHECK(b.rank == 3 && b.wages.size() == 2 && b.wages.at(271) == 22 && b.wages.at(287) == 57);
+    CHECK(b.rank == 3 && b.employees.size() == 2 && b.employees.at(271).fairWage == 22 && b.employees.at(287).fairWage == 57);
+    CHECK(b.employees.at(271).wageLevel == 2 && b.flags == 1 && b.mergedPeriods == 6 && b.periods.size() == 1);
+    CHECK(b.customers.at(0x73A).loyalty == 100 && b.customers.at(0x73A).objects.ids[1] == 7 && b.customers.at(0x73A).services.ids[0] == 7);
     CHECK(ts2::business::value(b, nullptr) == 82);
     ts2::fcns::Tunings tunings;
     tunings.values = {{"BusinessRankValue_RankMultiplier", 5000.0f}, {"BusinessRankValue_EmployeeWageMultiplier", 0.5f}};
@@ -1273,6 +1277,93 @@ void businessIsWorthItsRankAndWages() {
     CHECK(throws(d));
     d[0] = 2;
     CHECK(throws(d));
+}
+
+// What the business panel shows of the books, its lists' order and the review it tells of.
+void businessPanelNumbers() {
+    using ts2::business::Review;
+    ts2::business::Business b;
+    CHECK(ts2::business::panelProfitRange(b, 10) == 1000);  // nothing booked yet
+    b.current().add(1, -300);
+    CHECK(ts2::business::panelProfitRange(b, 10) == 1000);
+    b.startPeriod();
+    b.current().add(6, 2341);
+    CHECK(ts2::business::panelProfitRange(b, 10) == 2350 && ts2::business::panelProfitRange(b, 1) == 2341);
+    CHECK(b.dayBefore(0) == &b.current() && b.dayBefore(1)->amount(1) == -300 && b.dayBefore(2) == nullptr);
+    b.current().add(1, -9000);
+    CHECK(ts2::business::panelProfitRange(b, 10) == 6660);
+    // Only today and the five days before it count, and never the day others were folded into.
+    for (int day = 0; day < 5; ++day) {
+        b.startPeriod();
+    }
+    CHECK(ts2::business::panelProfitRange(b, 10) == 6660);
+    b.startPeriod();
+    CHECK(b.periods.size() == 7 && b.mergedPeriods == 1 && ts2::business::panelProfitRange(b, 10) == 1000);
+    CHECK(b.range(ts2::business::ProfitAndLoss::Total::Profit, 7).highest == std::numeric_limits<std::int32_t>::min());
+    b.current().ranges[2] = {std::numeric_limits<std::int32_t>::min(), 0};  // a broken file
+    CHECK(ts2::business::panelProfitRange(b, 10) == std::numeric_limits<std::int32_t>::max());
+
+    const auto order = ts2::business::panelOrder({5, 12, 40, 300}, [](std::int16_t id) { return id == 5 || id == 40; });
+    CHECK((order == std::vector<std::int16_t>{40, 5, 300, 12}));
+
+    CHECK(ts2::business::review(b) == Review::None);
+    b.flags = 3;
+    CHECK(ts2::business::review(b) == Review::Positive);
+    b.flags = 5;
+    CHECK(ts2::business::review(b) == Review::Negative);
+    b.flags = 6;
+    CHECK(ts2::business::review(b) == Review::None);
+}
+
+// A record written is read back the same, with the sizes the game's own records have.
+void businessSurvivesWriting() {
+    using Total = ts2::business::ProfitAndLoss::Total;
+    ts2::business::Business b;
+    CHECK(b.periods.size() == 1 && b.current().ranges[0].lowest == std::numeric_limits<std::int32_t>::max());
+    b.rank = 4;
+    b.highestRank = 6;
+    b.wholesaleMultiplier = 0.9f;
+    b.flags = 0x80000001;
+    b.customers[-5].loyalty = 300;
+    b.customers[12].objects.add(0x1234);
+    b.employees[40] = {3, 57};
+    b.current().hours = 5;
+    b.current().add(1, -300);
+    b.current().add(6, 120);
+    b.startPeriod();
+    const auto bytes = ts2::business::write(b);
+    CHECK(bytes.size() == 6 * 4 + 4 + 2 * 106 + 4 + 10 + 4 + 2 * 72 + 4);
+    CHECK(ts2::business::parse(bytes) == b);
+    CHECK(b.total(Total::Profit) == 180 && b.total(Total::Income) == 300 && b.total(Total::Expenses) == 120 && b.hours() == 5);
+}
+
+// The books keep seven days: an eighth folds the oldest into the one after it.
+void businessDaysFoldTogether() {
+    using Total = ts2::business::ProfitAndLoss::Total;
+    ts2::business::Business b;
+    for (int day = 1; day <= 8; ++day) {
+        b.current().hours = 24;
+        b.current().add(9, -day);
+        b.current().add(7, 1000);  // in neither income nor expenses
+        b.startPeriod();
+    }
+    CHECK(b.periods.size() == 7 && b.mergedPeriods == 2);
+    CHECK(b.periods[0].hours == 72 && b.periods[0].amount(9) == -6 && b.periods[1].amount(9) == -4 && b.current().hours == 0);
+    CHECK(b.total(Total::Profit) == 36 && b.hours() == 8 * 24);
+    CHECK(b.periods[0].ranges[2].highest == 6 && b.periods[0].ranges[2].lowest == 1);
+    // Categories that don't exist change nothing.
+    b.current().add(10, 5);
+    b.current().set(-1, 5);
+    CHECK(b.current().amount(10) == 0 && b.current().total(Total::Expenses) == 0);
+
+    ts2::business::UsedList used;
+    for (std::int32_t id = 1; id <= 12; ++id) {
+        used.add(id);
+    }
+    CHECK(used.next == 2 && used.newestFirst()[0] == 12 && used.newestFirst()[9] == 3);
+    used.next = 99;  // a broken file
+    used.add(50);
+    CHECK(used.ids[0] == 50 && used.next == 1);
 }
 
 void collegeLotsCountForLess() {
@@ -3946,6 +4037,9 @@ std::vector<Test> formatTests() {
         {"interactions are found by string index", interactionsAreFoundByStringIndex},
         {"Weather record reads its values", weatherRecordReadsItsValues},
         {"business is worth its rank and wages", businessIsWorthItsRankAndWages},
+        {"business survives writing", businessSurvivesWriting},
+        {"business days fold together", businessDaysFoldTogether},
+        {"business panel numbers", businessPanelNumbers},
         {"college lots count for less", collegeLotsCountForLess},
         {"Neighborhood id is read", neighborhoodIdIsRead},
         {"old operands are upgraded", oldOperandsAreUpgraded},

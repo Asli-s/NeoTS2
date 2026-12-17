@@ -289,7 +289,7 @@ std::vector<const CatalogPart*> builderParts(const std::vector<const CatalogPart
     for (const auto* p : binned) {
         if (!(query.age & p->age) || !(query.gender & p->gender) || !(query.species & p->species) ||
             (p->parts != 0 && !(p->parts & query.parts)) || (p->category != 0 && !(p->category & query.category)) ||
-            (!query.withHidden && (p->flags & 1)) || (tone && !noTone(p->hairTone) && p->hairTone != *tone)) {
+            (p->flags & query.leftOutFlags) != 0 || (tone && !noTone(p->hairTone) && p->hairTone != *tone)) {
             continue;
         }
         out.push_back(p);

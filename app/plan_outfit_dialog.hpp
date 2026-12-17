@@ -28,11 +28,13 @@ ts2::tga::Pixels framedClothingPicture(ts2::tga::Pixels picture, const ts2::tga:
 // picks a piece, which the Sim view shows: a top or bottom with the other picked, an outfit alone.
 // Until a piece or another tab is clicked the view shows the Sim's own clothes, and OK changes
 // nothing. Dragging the Sim view turns the Sim.
+// Suggest an Outfit (type 0x31) is the same window over a shop's clothes for a shopper. It opens on
+// Outfits with the first one on the Sim, and OK suggests what is picked.
 class PlanOutfitDialog {
 public:
     // Shows the dialog over everything, in the middle of a `width` x `height` screen. False when the
     // script is missing.
-    bool open(ts2::ui::Screen& screen, int width, int height);
+    bool open(ts2::ui::Screen& screen, int width, int height, bool suggests = false);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
     // What the dialog asks of the Sim builder: a piece's picture (asked the first time it is shown,
@@ -54,6 +56,8 @@ public:
                  const std::optional<ts2::scenegraph::Link>& bottom, const std::optional<ts2::scenegraph::Link>& body, Source source);
     // The outfit as planned, by part, for OK to give the Sim.
     const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& planned() const { return planned_; }
+    // The pieces picked on the open tab: a top and a bottom, or a body.
+    std::vector<ts2::scenegraph::Link> picked() const;
     // A released button. The answer once given: true for OK, false for Cancel.
     std::optional<bool> clicked(ts2::ui::Screen& screen, int window);
     // Whether a point (in UI units) is over the Sim view.
@@ -80,6 +84,7 @@ private:
 
     int root_ = -1;
     int modalBefore_ = -1;
+    bool suggests_ = false;
     ts2::scene::OutfitRack rack_;
     Source source_;
     std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>> planned_;

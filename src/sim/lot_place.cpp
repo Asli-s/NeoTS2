@@ -1,5 +1,6 @@
 #include "sim/lot_place.hpp"
 
+#include "formats/business.hpp"
 #include "formats/ngbh.hpp"
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
@@ -435,6 +436,10 @@ std::string writeNewLots(const MoveHood& hood, dbpf::PackageImage& package) {
     }
     const dbpf::ResourceKey recordKey = record->key;
     *record = dbpf::storeResource(recordKey, ngbh::writeRecord(*read));
+    // A business of an old lot with the same id doesn't come with the new one.
+    dbpf::removeResources(package, [&](const dbpf::ResourceKey& key) {
+        return key.type == business::kType && hood.newLots.contains(static_cast<std::int32_t>(key.instance));
+    });
     for (const std::int32_t id : hood.newLots) {
         const auto& d = hood.lots.at(id);
         put(package, {nhood::kLotDescriptionType, kLocalGroup, static_cast<std::uint32_t>(id), 0}, nhood::writeLotDescriptionRecord(d));

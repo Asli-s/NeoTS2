@@ -1,5 +1,6 @@
 // Text windows and button captions laid out by Screen, with our own tiny Type 1 font
 // (tests/data/neots2_test.pfa, made by make_test_font.py) in place of the game's fonts.
+#include "test_resources.hpp"
 #include "test_support.hpp"
 
 #include "content/ui_data.hpp"
@@ -382,6 +383,37 @@ void tiledImagesRepeat() {
     CHECK(quads[2].x0 == 42 && quads[2].x1 == 50 && std::abs(quads[2].u1 * 21 - 8) < 1e-4f && quads[2].v1 == 1);
 }
 
+// A script's generic window repeats its picture, stretches it with the blttype "normal", and a
+// script's bitmap shows it once.
+void scriptPicturesFollowTheirBlttype() {
+    constexpr std::uint32_t kImages = 0x499DB772, kPicture = 0x5;
+    // An uncompressed TGA of 10 x 4 pixels, 32 bits each.
+    std::vector<std::uint8_t> picture{0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 4, 0, 32, 8};
+    picture.resize(picture.size() + 10 * 4 * 4, 255);
+    const fs::path root = testres::gameFolder("neots2_blttype_tests", {});
+    testres::writeFile(root / "base" / "TSData" / "Res" / "UI" / "ui.package", testres::package({{{ts2::types::kImage, kImages, kPicture, 0}, picture}}));
+    ts2::content::UiData data(root);
+    Fonts fonts("[Font Styles]\n", {testFont()});
+    Screen screen(data, fonts);
+    const auto quadsOf = [&](const std::string& iid, const std::string& blttype) {
+        const int added = screen.addWindows({{{{"iid", iid},
+                                               {"paint", "yes"},
+                                               {"winflag_visible", "yes"},
+                                               {"area", "(0,0,25,4)"},
+                                               {"image", "{499db772,00000005}"},
+                                               {"blttype", blttype}},
+                                              {}}},
+                                            0, 0);
+        const auto quads = screen.quads();
+        screen.remove(added);
+        return quads;
+    };
+    const auto tiled = quadsOf("IGZWinGen", "tiled"), normal = quadsOf("IGZWinGen", "normal"), bitmap = quadsOf("IGZWinBMP", "tiled");
+    CHECK(tiled.size() == 3 && tiled.back().x0 == 20 && tiled.back().x1 == 25 && tiled.back().u1 == 0.5f);
+    CHECK(normal.size() == 1 && normal[0].x1 == 25 && normal[0].u1 == 1);
+    CHECK(bitmap.size() == 1 && bitmap[0].x1 == 10);
+}
+
 // An enlarged picture is twice as wide and tall, keeps a flat colour flat and a clear area clear,
 // and takes on only the picture's own colours or halfway mixes of two of them.
 void edgeEnlargingKeepsFlatAreas() {
@@ -455,6 +487,7 @@ std::vector<Test> textLayoutTests() {
         {"detached windows keep their place", detachedWindowsKeepTheirPlace},
         {"margined images keep their corners", marginedImagesKeepTheirCorners},
         {"tiled images repeat", tiledImagesRepeat},
+        {"script pictures follow their blttype", scriptPicturesFollowTheirBlttype},
         {"windows keep the mouse as in the game", windowsKeepTheMouseAsInTheGame},
         {"see-through windows let the mouse through", seeThroughWindowsLetTheMouseThrough},
         {"edge enlarging keeps flat areas", edgeEnlargingKeepsFlatAreas},

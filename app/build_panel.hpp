@@ -80,6 +80,8 @@ public:
     // Handles a click on one of the panel's own windows. Returns whether it was one.
     bool clicked(int window);
     CatalogGrid& grid() { return grid_; }
+    // Whether the strip has the look of buying at wholesale.
+    void setWholesale(bool wholesale);
     bool wallCategoryOpen() const { return category_ == kWallCategory; }
     bool floorCategoryOpen() const { return category_ == kFloorCategory; }
     bool wallCoveringCategoryOpen() const { return category_ == kWallCoveringCategory; }
@@ -110,6 +112,7 @@ private:
     int root_ = -1;
     int sorts_ = -1, categories_ = -1;
     std::vector<int> subPanels_;  // each category's buttons, in the category buttons' order
+    bool wholesale_ = false;
     int category_ = -1;           // the category open, -1 for the top level
     // The catalog button chosen in each category (0: none), kept while Build mode is left.
     std::vector<std::uint32_t> chosen_;

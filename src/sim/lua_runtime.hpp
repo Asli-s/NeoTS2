@@ -111,6 +111,8 @@ public:
     void load(const std::vector<luascript::Script>& modules, const std::vector<luascript::Script>& scripts,
               CodeSource* code = nullptr);
     bool hasScript(const std::string& name);
+    // The texts of a global table that lists them by number from 1, at most `most` of them.
+    std::vector<std::string> textList(const std::string& name, std::size_t most);
 
     // Calls script `name`. False when it couldn't run to the end (see the call's fields).
     [[nodiscard]] bool run(const std::string& name, ScriptCall& call);

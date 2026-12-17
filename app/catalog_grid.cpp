@@ -10,21 +10,21 @@ namespace {
 
 constexpr std::uint32_t kScripts = 0xA99D8A11;
 
-// The catalog, collapsed and expanded: page buttons, the cells' area, the scroll bar and the expand
-// and collapse buttons. The wholesale ones stay hidden.
+// The catalog, collapsed and expanded, and the same two with their wholesale look. The windows of each
+// half have its id plus these: the background's left end and its stretching middle, the page buttons,
+// the cells' area, the description popup's anchor, the scroll bar, the expand or collapse button and
+// the box of the Remove from Collection button.
 constexpr std::uint32_t kInfoText = 0x00004000;
-constexpr std::uint32_t kHalves[] = {0x1000, 0x2000}, kWholesaleHalves[] = {0x3300, 0x5500};
-constexpr std::uint32_t kPrevious[] = {0x1004, 0x2004}, kNext[] = {0x1005, 0x2005}, kAreas[] = {0x1006, 0x2006};
-constexpr std::uint32_t kScrollbars[] = {0x1008, 0x2008}, kExpand = 0x1009, kCollapse = 0x2009;
+constexpr std::uint32_t kHalves[] = {0x1000, 0x2000, 0x3300, 0x5500};
+constexpr std::uint32_t kLeftEnd = 1, kStretched = 2, kPrevious = 4, kNext = 5, kArea = 6, kPopupAnchor = 7, kScrollbar = 8, kResize = 9,
+                        kRemoveBox = 0xA;
 // The scroll bars' track and thumb pictures (the script's containerimage and thumbimage).
 constexpr std::uint32_t kBarImages = 0x499DB772, kBarTrack = 0xA9200330, kBarThumb = 0xA9200335;
 // The collections' Organize Items and Remove from Collection buttons. The game hides them in the
 // other sorts, and collections aren't shown yet.
-constexpr std::uint32_t kOrganize = 0x3001, kRemoveBoxes[] = {0x100A, 0x200A}, kRemove = 0x000A;
-// The background and the bitmaps that stretch with a half, as the catalog widens to the screen.
-constexpr std::uint32_t kStretched[2][2] = {{0x1002, 0x1008}, {0x2002, 0x2008}};
-// The collapsed catalog's rounded left end and the plain strip shown in its place when joined.
-constexpr std::uint32_t kLeftEnd = 0x1001, kJoinedLeft = 0x00B7;
+constexpr std::uint32_t kOrganize = 0x3001, kRemove = 0x000A;
+// The plain strip shown in place of the collapsed catalog's rounded left end when joined.
+constexpr std::uint32_t kJoinedLeft = 0x00B7;
 // A catalog cell (44 x 44): its background, which holds four 44 pixel frames, its picture and button.
 constexpr std::uint32_t kCell = 0x49063002, kCellBackground = 0x00000001, kCellPicture = 0x00000002, kCellButton = 0x00000003;
 constexpr int kCellSide = 44;
@@ -37,7 +37,7 @@ constexpr int kCellStep = 48;
 // name with the price after it, the description, the ratings and the strip of colour choices, the
 // button beside the strip centred on it, and its background ends 2 pixels into the bottom strip,
 // which closes it.
-constexpr std::uint32_t kPopup = 0x49063003, kPopupAnchor[] = {0x1007, 0x2007};
+constexpr std::uint32_t kPopup = 0x49063003;
 constexpr std::uint32_t kPopupBackground = 0x0001, kPopupBottom = 0x0002, kPopupName = 0x3000, kPopupText = 0x4000,
                         kPopupRatings = 0x5000, kPopupChoices = 0x9000, kPopupMoreChoices = 0xA000, kPopupButton = 0x7000,
                         kPopupPictureImage = 0x8001, kPopupShortBar = 0x1000, kPopupLongBar = 0x2000;
@@ -84,25 +84,25 @@ void CatalogGrid::attach(ts2::ui::Screen& screen, int catalog) {
     }
 
     s.setVisible(s.find(catalog, kInfoText), false);
-    for (const std::uint32_t id : kWholesaleHalves) {
-        s.setVisible(s.find(catalog, id), false);
-    }
-    for (int h = 0; h < 2; ++h) {
+    for (int h = 0; h < kHalfCount; ++h) {
         Half& half = geometry_[h];
         halves_[h] = s.find(catalog, kHalves[h]);
-        half.area = s.find(halves_[h], kAreas[h]);
+        if (halves_[h] < 0) {
+            continue;
+        }
+        half.area = s.find(halves_[h], kHalves[h] + kArea);
         half.width = s.width(halves_[h]);
         half.areaWidth = s.width(half.area);
         s.setVisible(half.area, true);
         s.setVisible(s.find(halves_[h], kOrganize), false);
-        s.setVisible(s.find(s.find(halves_[h], kRemoveBoxes[h]), kRemove), false);
-        bars_[h].attach(s, s.find(halves_[h], kScrollbars[h]), kBarImages, kBarTrack, kBarThumb, true);
+        s.setVisible(s.find(s.find(halves_[h], kHalves[h] + kRemoveBox), kRemove), false);
+        bars_[h].attach(s, s.find(halves_[h], kHalves[h] + kScrollbar), kBarImages, kBarTrack, kBarThumb, true);
         // What sits right of the area keeps its distance from the half's right edge, and the
         // background, area and scroll bar stretch.
         const int areaRight = s.x(half.area) + half.areaWidth;
         for (const int c : s.children(halves_[h])) {
             const std::uint32_t id = s.id(c);
-            const bool stretches = c == half.area || id == kStretched[h][0] || id == kStretched[h][1];
+            const bool stretches = c == half.area || id == kHalves[h] + kStretched || id == kHalves[h] + kScrollbar;
             if (stretches || s.x(c) >= areaRight) {
                 half.parts.push_back({c, s.x(c), s.width(c), stretches});
             }
@@ -111,11 +111,14 @@ void CatalogGrid::attach(ts2::ui::Screen& screen, int catalog) {
 }
 
 void CatalogGrid::setJoined(bool joined) {
-    if (screen_ == nullptr || catalog_ < 0 || halves_[0] < 0) {
+    if (screen_ == nullptr || catalog_ < 0) {
         return;
     }
-    screen_->setVisible(screen_->find(halves_[0], kLeftEnd), !joined);
-    screen_->setVisible(screen_->find(halves_[0], kJoinedLeft), joined);
+    // The wholesale half has no plain strip and keeps its left end.
+    if (const int strip = screen_->find(halves_[0], kJoinedLeft); strip >= 0) {
+        screen_->setVisible(screen_->find(halves_[0], kHalves[0] + kLeftEnd), !joined);
+        screen_->setVisible(strip, joined);
+    }
 }
 
 void CatalogGrid::setItems(std::vector<std::uint32_t> items, std::uint64_t list) {
@@ -134,7 +137,7 @@ void CatalogGrid::fit() {
         return;
     }
     auto& s = *screen_;
-    const int h = expanded_ ? 1 : 0;
+    const int h = shownHalf();
     Half& half = geometry_[h];
     if (halves_[h] < 0 || half.area < 0) {
         return;
@@ -193,7 +196,7 @@ bool CatalogGrid::clicked(int window) {
     const std::uint32_t id = s.id(window);
     const int parent = s.parent(window);
     // A cell's button picks its item, shown pressed, and opens its description.
-    const auto& slots = slots_[expanded_ ? 1 : 0];
+    const auto& slots = slots_[shownHalf()];
     for (std::size_t i = 0; i < slots.size() && i < shown_.size(); ++i) {
         if (id == kCellButton && parent == slots[i] && shown_[i].guid != 0) {
             chosen_ = chosenNow_ = shown_[i].guid;
@@ -204,14 +207,15 @@ bool CatalogGrid::clicked(int window) {
         }
     }
     closeDescription();
-    if (id == kPrevious[0] || id == kPrevious[1]) {
+    const std::uint32_t here = kHalves[shownHalf()];
+    if (id == here + kPrevious) {
         page_ = std::max(0, page_ - 1);
         showPage();
-    } else if (id == kNext[0] || id == kNext[1]) {
+    } else if (id == here + kNext) {
         ++page_;
         showPage();
-    } else if (id == kExpand || id == kCollapse) {
-        expanded_ = id == kExpand;
+    } else if (id == here + kResize) {
+        expanded_ = !expanded_;
         if (expanded_) {
             expandedLists_.insert(list_);
         } else {
@@ -236,7 +240,7 @@ void CatalogGrid::choose(std::uint32_t guid) {
     if (screen_ == nullptr) {
         return;
     }
-    const auto& slots = slots_[expanded_ ? 1 : 0];
+    const auto& slots = slots_[shownHalf()];
     for (std::size_t i = 0; i < slots.size() && i < shown_.size(); ++i) {
         screen_->setChecked(screen_->find(slots[i], kCellButton), shown_[i].guid != 0 && shown_[i].guid == guid);
     }
@@ -249,16 +253,17 @@ void CatalogGrid::showItem(std::uint32_t guid) {
         choose(guid);
         return;
     }
-    const std::size_t pageSize = std::max<std::size_t>(1, slots_[expanded_ ? 1 : 0].size());
+    const std::size_t pageSize = std::max<std::size_t>(1, slots_[shownHalf()].size());
     page_ = static_cast<int>(static_cast<std::size_t>(it - items_.begin()) / pageSize);
     showPage();
 }
 
 void CatalogGrid::showPage() {
     auto& s = *screen_;
-    const int h = expanded_ ? 1 : 0;
-    s.setVisible(halves_[0], h == 0);
-    s.setVisible(halves_[1], h == 1);
+    const int h = shownHalf();
+    for (int i = 0; i < kHalfCount; ++i) {
+        s.setVisible(halves_[i], i == h);
+    }
     const auto& slots = slots_[h];
     const std::size_t pageSize = std::max<std::size_t>(1, slots.size());
     // A page past the end goes back to the last one with items on it.
@@ -277,13 +282,13 @@ void CatalogGrid::showPage() {
         }
         s.setChecked(s.find(slots[i], kCellButton), shown && chosen_ == shown_[i].guid);
     }
-    s.setVisible(s.find(halves_[h], kPrevious[h]), page_ != 0);
-    s.setVisible(s.find(halves_[h], kNext[h]), first + pageSize < items_.size());
+    s.setVisible(s.find(halves_[h], kHalves[h] + kPrevious), page_ != 0);
+    s.setVisible(s.find(halves_[h], kHalves[h] + kNext), first + pageSize < items_.size());
     const int pages = static_cast<int>((items_.size() + pageSize - 1) / pageSize);
     bars_[h].set(s, pages, 1, page_);
     // Expand shows only when the collapsed catalog has more than one page. Collapse always shows.
-    if (h == 0) {
-        s.setVisible(s.find(halves_[0], kExpand), items_.size() > pageSize);
+    if (!expanded_) {
+        s.setVisible(s.find(halves_[h], kHalves[h] + kResize), items_.size() > pageSize);
     }
 }
 
@@ -291,7 +296,7 @@ void CatalogGrid::showPictures(const Picture& picture) {
     if (screen_ == nullptr || catalog_ < 0 || !screen_->visible(catalog_)) {
         return;
     }
-    const auto& slots = slots_[expanded_ ? 1 : 0];
+    const auto& slots = slots_[shownHalf()];
     for (std::size_t i = 0; i < shown_.size() && i < slots.size(); ++i) {
         if (shown_[i].guid == 0 || shown_[i].picture) {
             continue;
@@ -309,7 +314,7 @@ void CatalogGrid::showAffordable(const std::function<bool(std::uint32_t guid)>& 
     if (screen_ == nullptr || catalog_ < 0 || !screen_->visible(catalog_)) {
         return;
     }
-    const auto& slots = slots_[expanded_ ? 1 : 0];
+    const auto& slots = slots_[shownHalf()];
     for (std::size_t i = 0; i < shown_.size() && i < slots.size(); ++i) {
         if (shown_[i].guid == 0) {
             continue;
@@ -373,7 +378,7 @@ std::optional<std::uint32_t> CatalogGrid::itemAt(int window) const {
     if (screen_ == nullptr) {
         return std::nullopt;
     }
-    const auto& slots = slots_[expanded_ ? 1 : 0];
+    const auto& slots = slots_[shownHalf()];
     for (std::size_t i = 0; i < slots.size() && i < shown_.size(); ++i) {
         if (shown_[i].guid != 0 && (window == slots[i] || screen_->parent(window) == slots[i])) {
             return shown_[i].guid;
@@ -430,7 +435,7 @@ void CatalogGrid::closeDescription() {
     chosen_.reset();
     if (screen_ != nullptr && popup_ >= 0) {
         popupFade_.show(false);
-        for (const int slot : slots_[expanded_ ? 1 : 0]) {
+        for (const int slot : slots_[shownHalf()]) {
             screen_->setChecked(screen_->find(slot, kCellButton), false);
         }
     }
@@ -445,7 +450,7 @@ void CatalogGrid::remove() {
 
 void CatalogGrid::mouseAt(int x, int y) {
     if (screen_ != nullptr && catalog_ >= 0) {
-        bars_[expanded_ ? 1 : 0].mouseMove(*screen_, x, y);
+        bars_[shownHalf()].mouseMove(*screen_, x, y);
         followBar();
     }
     if (screen_ == nullptr || !popupFade_.shown()) {
@@ -471,7 +476,7 @@ void CatalogGrid::mouseButton(int x, int y, bool down) {
     if (screen_ == nullptr || catalog_ < 0) {
         return;
     }
-    auto& bar = bars_[expanded_ ? 1 : 0];
+    auto& bar = bars_[shownHalf()];
     if (down) {
         if (bar.mouseDown(*screen_, x, y, ts2::platform::ticksNs() / 1'000'000)) {
             closeDescription();
@@ -484,13 +489,13 @@ void CatalogGrid::mouseButton(int x, int y, bool down) {
 
 void CatalogGrid::tick() {
     popupFade_.tick();
-    if (screen_ != nullptr && catalog_ >= 0 && bars_[expanded_ ? 1 : 0].tick(*screen_, ts2::platform::ticksNs() / 1'000'000)) {
+    if (screen_ != nullptr && catalog_ >= 0 && bars_[shownHalf()].tick(*screen_, ts2::platform::ticksNs() / 1'000'000)) {
         followBar();
     }
 }
 
 void CatalogGrid::followBar() {
-    const int value = bars_[expanded_ ? 1 : 0].value();
+    const int value = bars_[shownHalf()].value();
     if (value != page_) {
         page_ = value;
         showPage();
@@ -548,8 +553,8 @@ void CatalogGrid::placeDescription() {
     const int frame = s.find(popup_, kPopupPicture);
     s.move(frame, s.x(frame), (s.height(background) + kBackgroundOverlap - s.height(frame)) / 2);
     s.resize(popup_, s.width(popup_), s.y(bottom) + s.height(bottom));
-    const int h = expanded_ ? 1 : 0;
-    const int area = geometry_[h].area, anchor = s.find(halves_[h], kPopupAnchor[h]);
+    const int h = shownHalf();
+    const int area = geometry_[h].area, anchor = s.find(halves_[h], kHalves[h] + kPopupAnchor);
     if (halves_[h] < 0 || area < 0 || anchor < 0) {
         return;
     }

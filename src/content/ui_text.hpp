@@ -33,7 +33,7 @@ std::string hourText(int hour, std::uint8_t language = str::textLanguage());
 std::string fullName(const std::string& first, const std::string& last, std::uint8_t language = str::textLanguage());
 
 // A game string with each "%s" (and "%d") replaced in turn by the given texts. A mark with no text
-// left is dropped.
+// left is dropped, and "%%" becomes "%".
 std::string formatted(std::string_view pattern, std::initializer_list<std::string_view> values);
 
 } // namespace ts2::content

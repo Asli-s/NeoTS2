@@ -111,27 +111,34 @@ void Game::updateChangeAppearance() {
 }
 
 void Game::updatePlanOutfit() {
+    updateBusinessOutfit();
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.planOutfitAsked();
-    if (asked == nullptr) {
+    const auto* suggested = asked == nullptr ? world.suggestOutfitAsked() : nullptr;
+    if (asked == nullptr && suggested == nullptr) {
         closePlanOutfit();
         return;
     }
-    if (planOutfit_.isOpen() && planOutfitSim_ != asked->asker) {
+    const std::int16_t asker = asked != nullptr ? asked->asker : suggested->asker;
+    if (planOutfit_.isOpen() && planOutfitSim_ != asker) {
         closePlanOutfit();
     }
     if (planOutfit_.isOpen()) {
         planOutfit_.update(screen_, planOutfitShown_ && tickViewSim(planOutfitShown_->sim));
         return;
     }
-    if (!planOutfit_.open(screen_, uiWidth_, uiHeight_)) {
+    if (!planOutfit_.open(screen_, uiWidth_, uiHeight_, suggested != nullptr)) {
         ts2::diag::warnOnce("Plan Outfit: its UI script is missing, the outfit is left as it is");
-        world.answerPlanOutfit(false);
+        if (suggested != nullptr) {
+            world.answerSuggestOutfit(std::nullopt);
+        } else {
+            world.answerPlanOutfit(false);
+        }
         return;
     }
-    planOutfitSim_ = asked->asker;
-    const std::uint32_t category = asked->category;
-    auto sim = std::make_shared<const LotLife::AppearanceHairs>(lotLife_->appearanceHairs(asked->asker));
+    planOutfitSim_ = asker;
+    const std::uint32_t category = asked != nullptr ? asked->category : suggested->choice.category;
+    auto sim = std::make_shared<const LotLife::AppearanceHairs>(lotLife_->appearanceHairs(asker));
     const auto worn = [&](std::uint32_t part) -> std::optional<ts2::scenegraph::Link> {
         const auto it = sim->data.lists.find(category << 16 | part);
         return it != sim->data.lists.end() && !it->second.empty() ? std::optional(it->second.front()) : std::nullopt;
@@ -144,7 +151,7 @@ void Game::updatePlanOutfit() {
     source.simView = [this, sim](const auto& planned, unsigned width, unsigned height, float turn) {
         return drawPlanOutfitView(*sim, planned, width, height, turn);
     };
-    planOutfit_.setRack(screen_, lotLife_->outfitRack(*sim, category), worn(kTop), worn(kBottom), worn(kBody), std::move(source));
+    planOutfit_.setRack(screen_, suggested != nullptr ? lotLife_->shopRack(*sim, category) : lotLife_->outfitRack(*sim, category), worn(kTop), worn(kBottom), worn(kBody), std::move(source));
     endCameraDrag();
     pausedBeforePlanOutfit_ = lotLife_->paused();
     lotLife_->setPaused(true);
@@ -154,6 +161,12 @@ void Game::answerPlanOutfit(bool ok) {
     if (lotLife_) {
         auto& world = lotLife_->simulation().world();
         const auto* asked = world.planOutfitAsked();
+        if (const auto* suggested = asked == nullptr ? world.suggestOutfitAsked() : nullptr) {
+            const bool picked = ok && planOutfit_.isOpen() && planOutfitSim_ == suggested->asker;
+            world.answerSuggestOutfit(picked ? std::optional(planOutfit_.picked()) : std::nullopt);
+            closePlanOutfit();
+            return;
+        }
         bool changed = false;
         if (ok && asked != nullptr && planOutfit_.isOpen() && planOutfitSim_ == asked->asker) {
             changed = lotLife_->wearPlannedOutfit(asked->asker, asked->category, planOutfit_.planned());

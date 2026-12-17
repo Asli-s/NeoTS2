@@ -52,6 +52,8 @@ public:
     // Joins the collapsed catalog to the art left of it: a plain strip takes the place of its
     // rounded left end, as for a Build mode category with no buttons of its own.
     void setJoined(bool joined);
+    // Whether the catalog has the look of buying at wholesale. The next setItems and fit show it.
+    void setWholesale(bool wholesale) { wholesale_ = wholesale; }
     // Puts the pictures on the cells shown that don't have theirs yet.
     void showPictures(const Picture& picture);
     // Shows each shown cell blue, or red when `affordable` says the household can't buy its item.
@@ -100,10 +102,14 @@ private:
     void showStrips();
     bool clickedPopup(int window);
 
+    // The half shown: 0 collapsed and 1 expanded, 2 and 3 the same at wholesale.
+    static constexpr int kHalfCount = 4;
+    int shownHalf() const { return (expanded_ ? 1 : 0) + (wholesale_ ? 2 : 0); }
+
     ts2::ui::Screen* screen_ = nullptr;
     int catalog_ = -1;
-    int halves_[2] = {-1, -1};   // collapsed and expanded
-    std::vector<int> slots_[2];  // the cells made in each half's area
+    int halves_[kHalfCount] = {-1, -1, -1, -1};
+    std::vector<int> slots_[kHalfCount];  // the cells made in each half's area
     // Each half's size as its script gives it, and the windows that move or stretch as it widens.
     struct Part {
         int window = -1, x = 0, width = 0;
@@ -113,7 +119,7 @@ private:
         int area = -1, width = 0, areaWidth = 0;
         std::vector<Part> parts;
     };
-    Half geometry_[2];
+    Half geometry_[kHalfCount];
     // What each cell of the half shown shows: the item and whether its picture is on it.
     struct Shown {
         std::uint32_t guid = 0;
@@ -121,12 +127,12 @@ private:
         std::optional<bool> affordable;  // which background frame the cell shows, once set
     };
     std::vector<Shown> shown_;
-    bool expanded_ = false;
+    bool expanded_ = false, wholesale_ = false;
     std::uint64_t list_ = 0;
     std::set<std::uint64_t> expandedLists_;
     int page_ = 0;
     // Each half's scroll bar, whose value is the page shown.
-    GameScrollBar bars_[2];
+    GameScrollBar bars_[kHalfCount];
     std::vector<std::uint32_t> items_;
     int popup_ = -1;  // the description popup (UI script 0x49063003)
     PopupFade popupFade_;

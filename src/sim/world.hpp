@@ -20,6 +20,7 @@
 #include "sim/data_tables.hpp"
 #include "sim/dialog_queue.hpp"
 #include "sim/genetics.hpp"
+#include "sim/clothing_token.hpp"
 #include "sim/inventory.hpp"
 #include "sim/message_subscriptions.hpp"
 #include "sim/ray_trace.hpp"
@@ -457,6 +458,13 @@ struct SimObject {
         bool on = false;
     };
     std::vector<LookToggle> lookToggles;
+    // Clothes bought in a shop since the scene last dressed the Sim, oldest first, for the outfit of
+    // this category flag. Only Sims who aren't played wear them at once.
+    struct BoughtClothes {
+        std::uint32_t category = 1;
+        std::vector<scenegraph::Link> pieces;
+    };
+    std::vector<BoughtClothes> boughtClothes;
     // Hair overrides Generic Sims Calls 0x2E and 0x2F gave or took off since the scene last dressed the
     // Sim, oldest first: the hair's family GUID as text, or none to take the override off.
     std::vector<std::optional<std::string>> hairOverrides;
@@ -690,6 +698,8 @@ struct SavedNeighborhood {
     std::map<std::int32_t, std::uint8_t> lotTypes;    // each placed lot's type (its description)
     std::map<std::int32_t, std::string> lotNames;     // and its name
     std::map<std::int32_t, std::int32_t> lotOwners;   // and its owner, a neighbor id
+    // The businesses by lot, empty for a record that can't be read.
+    std::map<std::int32_t, std::optional<business::Business>> businesses;
     std::map<std::int32_t, std::uint32_t> lotHobbies;  // and its hobby flags, bit 0 the first hobby
     std::map<std::int32_t, std::int32_t> lotBuildings;  // each apartment's building
     // Each building's apartments lived in: lot, family, control room and roommate (see content::Neighborhood).
@@ -924,6 +934,11 @@ public:
     // The work outfits saved with the lot, by number.
     void setLotOutfits(content::LotOutfits outfits) { lotOutfits_ = std::move(outfits); }
     const content::LotOutfits& lotOutfits() const { return lotOutfits_; }
+    // Adds a work outfit under the first free number, which it gives.
+    std::uint32_t addLotOutfit(content::LotOutfit outfit);
+    void removeLotOutfit(std::uint32_t number);
+    // The numbers taken off since the lot loaded, whether or not a new outfit has one now.
+    const std::set<std::uint32_t>& removedLotOutfits() const { return removedLotOutfits_; }
 
     // Where rain and snow reach (see OutsideGrid).
     const OutsideGrid& outside() const { return outside_; }
@@ -969,6 +984,7 @@ public:
         wants_ = {};
         neighborDataTables_.clear();
         neighborDataTablesChanged_.clear();
+        changedBusinesses_.clear();
         inventories_.clear();
         unlinkedNeighbors_.clear();
     }
@@ -1462,14 +1478,24 @@ public:
     struct SavedLotMoney {
         std::optional<std::int32_t> funds = 0;  // none for a lot never played, worth its land
         std::optional<std::int32_t> value;
-        // The inner one is empty when the record can't be read.
-        std::optional<std::optional<business::Business>> business = {};
     };
     using SavedLotMoneyReader = std::function<std::optional<SavedLotMoney>(std::int32_t lot)>;
     void setSavedLotMoneyReader(SavedLotMoneyReader f) { savedLotMoneyReader_ = std::move(f); }
     std::optional<SavedLotMoney> savedLotMoney(std::int32_t lot) const {
         return savedLotMoneyReader_ ? savedLotMoneyReader_(lot) : std::nullopt;
     }
+
+    // The business on a lot: the saved one until changed, null for none or one that can't be read.
+    // changeBusiness gives it for changing, which a save then writes (see saveBusinesses).
+    const business::Business* business(std::int32_t lot) const;
+    business::Business* changeBusiness(std::int32_t lot);
+    bool businessUnreadable(std::int32_t lot) const;
+    // False when the lot has one already.
+    bool createBusiness(std::int32_t lot);
+    // Whether there was one to remove.
+    bool removeBusiness(std::int32_t lot);
+    // The businesses changed since the neighborhood loaded by lot, empty for a removed one.
+    const std::map<std::int32_t, std::optional<business::Business>>& changedBusinesses() const { return changedBusinesses_; }
 
     // The value parts of the lot being played as it last entered Live mode, none when they weren't
     // worked out (a lot loaded without its neighborhood).
@@ -1996,6 +2022,32 @@ public:
     const PlanOutfitRequest* planOutfitAsked() const { return planOutfits_.shown(); }
     void answerPlanOutfit(bool ok) { planOutfits_.answer(ok); }
     std::optional<bool> takePlanOutfitAnswer(std::int16_t asker) { return planOutfits_.take(asker, false); }
+    // Suggest an Outfit (Dialog type 0x31, at a shop's clothing rack) for the Sim that runs it, a
+    // shopper the player doesn't play. The answer is the pieces picked, or none for Cancel. With
+    // asking off the dialog waits a tick and is false.
+    struct SuggestOutfitRequest {
+        std::int16_t asker = 0;
+        ClothingChoice choice;
+    };
+    void setAsksSuggestOutfit(bool asks) { asksSuggestOutfit_ = asks; }
+    bool asksSuggestOutfit() const { return asksSuggestOutfit_; }
+    void askSuggestOutfit(SuggestOutfitRequest request) { suggestOutfits_.ask(request); }
+    const SuggestOutfitRequest* suggestOutfitAsked() const { return suggestOutfits_.shown(); }
+    void answerSuggestOutfit(std::optional<std::vector<scenegraph::Link>> pieces) { suggestOutfits_.answer(std::move(pieces)); }
+    std::optional<std::optional<std::vector<scenegraph::Link>>> takeSuggestOutfitAnswer(std::int16_t asker) {
+        return suggestOutfits_.take(asker, std::nullopt);
+    }
+    // Plan Business Outfit (Dialog type 0x29) for the Sim that runs it. Asking, the order of requests
+    // and the answers work as for the appearance editor.
+    struct BusinessOutfitRequest {
+        std::int16_t asker = 0;
+    };
+    void setAsksBusinessOutfit(bool asks) { asksBusinessOutfit_ = asks; }
+    bool asksBusinessOutfit() const { return asksBusinessOutfit_; }
+    void askBusinessOutfit(BusinessOutfitRequest request) { businessOutfits_.ask(request); }
+    const BusinessOutfitRequest* businessOutfitAsked() const { return businessOutfits_.shown(); }
+    void answerBusinessOutfit(bool ok) { businessOutfits_.answer(ok); }
+    std::optional<bool> takeBusinessOutfitAnswer(std::int16_t asker) { return businessOutfits_.take(asker, false); }
     // The game's message box (Dialog types 0, 1, 2 and 4, the newspaper's job offer among them): a
     // title over a text, and buttons that answer it. Asking and the order of requests work as for the
     // phone book. With asking off the dialog waits a tick and answers its first button.
@@ -2023,12 +2075,14 @@ public:
     // The game also keeps the trip's start time and an error state, which nothing here reads.
     struct LotTrip {
         bool onTrip = false;
-        bool second = false;  // the record's second flag. What sets it is not known yet.
+        bool ownsLot = false;  // whether the trip's household owns the community lot it is on
         std::int32_t homeNeighborhood = 0;
         std::int32_t homeLot = 0;
     };
     const LotTrip& lotTrip() const { return lotTrip_; }
     void setLotTrip(const LotTrip& trip) { lotTrip_ = trip; }
+    // Whether this is a community lot whose owner's family lives on the trip's home lot.
+    bool tripOwnsLot(const LotTrip& trip) const;
     // Set when a travel request goes back to the trip's home lot. The app clears the trip before it
     // opens the next lot, as the game does.
     bool tripEnded() const { return tripEnded_; }
@@ -2037,14 +2091,14 @@ public:
     bool transitionsEnabled() const { return transitionsCount_ > 0; }
     // nGameState.GetSaveLotEnabled: whether the lot may be saved now. Its count works like the one
     // above and moves with it. Never on lot types 6, 7 and 10, nor on a community lot (type 1) while
-    // on a trip unless the record's second flag is set. The game also refuses in the tutorial
+    // on a trip unless the household owns it. The game also refuses in the tutorial
     // neighborhood and while Create-a-Sim is open.
     bool saveLotEnabled() const {
         constexpr std::uint8_t kCommunityLotType = 1;
         if (saveCount_ <= 0 || lotType_ == 6 || lotType_ == 7 || lotType_ == 10) {
             return false;
         }
-        return lotType_ != kCommunityLotType || !lotTrip_.onTrip || lotTrip_.second;
+        return lotType_ != kCommunityLotType || !lotTrip_.onTrip || lotTrip_.ownsLot;
     }
     // Generic Sims Call 0x28: moves both counts up by 1 for true, down by 1 for false.
     void enableTransitions(bool enable) {
@@ -2579,6 +2633,7 @@ private:
     std::set<std::int16_t> wantSlotsChanged_;
     std::map<std::int16_t, DataTables> neighborDataTables_;
     std::set<std::int16_t> neighborDataTablesChanged_;
+    std::map<std::int32_t, std::optional<business::Business>> changedBusinesses_;
     std::map<std::pair<InventoryKind, std::int32_t>, Inventory> inventories_;
     std::shared_ptr<Inventory> gameWide_;
     std::uint32_t lastArchiveId_ = 0;
@@ -2623,13 +2678,17 @@ private:
     };
     std::vector<NameRequest> nameRequests_;  // in the order asked
     bool asksPhoneBook_ = false, asksTypePicker_ = false, asksMessages_ = false, declinesGameTips_ = false,
-         asksChangeAppearance_ = false, asksDestination_ = false, asksPlanOutfit_ = false, asksSimPicker_ = false, createSimLot_ = false;
+         asksChangeAppearance_ = false, asksDestination_ = false, asksPlanOutfit_ = false, asksSimPicker_ = false, asksBusinessOutfit_ = false,
+         asksSuggestOutfit_ = false,
+         createSimLot_ = false;
     DialogQueue<PhoneBookRequest, std::int16_t> phoneBooks_;     // answers: the neighbor, 0 for Cancel
     DialogQueue<DestinationRequest, std::optional<Destination>> destinations_;  // answers: none for Cancel
     DialogQueue<TypePickerRequest, std::uint32_t> typePickers_;  // answers: the GUID, 0 for Cancel
     DialogQueue<SimPickerRequest, std::optional<std::vector<std::int16_t>>> simPickers_;  // answers: none for Cancel
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
     DialogQueue<PlanOutfitRequest, bool> planOutfits_;  // answers: true for OK
+    DialogQueue<SuggestOutfitRequest, std::optional<std::vector<scenegraph::Link>>> suggestOutfits_;  // answers: none for Cancel
+    DialogQueue<BusinessOutfitRequest, bool> businessOutfits_;  // answers: true for OK
     DialogQueue<MessageRequest, std::uint8_t> messages_;         // answers: the button, from 0
     std::optional<std::uint16_t> exitLot_;
     LotTrip lotTrip_;
@@ -2655,6 +2714,7 @@ private:
     std::optional<NeighborRemap> neighborRemap_;
     NeighborRemap lotRemap_;
     content::LotOutfits lotOutfits_;
+    std::set<std::uint32_t> removedLotOutfits_;
     std::optional<std::int64_t> lastGuidCount_;
     GuidClock guidClock_;
     AnimationTurns animationTurns_;

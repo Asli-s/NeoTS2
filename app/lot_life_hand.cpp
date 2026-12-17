@@ -1147,7 +1147,7 @@ std::int16_t LotLife::handFacing(std::uint32_t object) {
 bool LotLife::handAffords(std::uint32_t guid) {
     const auto* type = sim_->code().objectType(guid);
     const std::int32_t price = type != nullptr ? type->definition.field(ts2::objd::field::kPrice) : 0;
-    return canPay(price);
+    return canPay(catalogPrice(price));
 }
 
 std::optional<ts2::sim::World::PendingObject> LotLife::inventoryObject(std::uint32_t object) {

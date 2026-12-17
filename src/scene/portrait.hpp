@@ -43,7 +43,10 @@ PortraitCamera simViewCamera(const std::array<float, 3>& head, unsigned width, u
 // the Sim's size, from 0.9 of the distance that fits it, and looks level at the centre. The Sim starts
 // turned 45 degrees to the view's left, as the dialog's kZAxisRotation (225 degrees) sets it against
 // the appearance editor's 180.
-PortraitCamera outfitViewCamera(const std::array<float, 3>& centre, unsigned width, unsigned height, float turn = 0);
+// With `zoom`, as Plan Business Outfit's camera buttons set it, the eye stands at that part of the
+// distance and rises as it comes nearer, so it ends near the Sim's head.
+PortraitCamera outfitViewCamera(const std::array<float, 3>& centre, unsigned width, unsigned height, float turn = 0,
+                                std::optional<float> zoom = std::nullopt);
 
 // The pose the Sim view shows a Sim of this age (its look's age flag) in, without "_anim".
 std::string simViewPose(std::uint32_t age);
@@ -81,6 +84,6 @@ struct ViewHair {
 // The same for Plan Outfit's Sim view (see outfitViewCamera), aimed at the centre of the posed Sim's
 // box as the family picture's shadow bounds it. False when the actor has no rig or nothing skinned.
 [[nodiscard]] bool outfitViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height,
-                                  float turn, ViewHair& hair, PortraitShot& out);
+                                  float turn, ViewHair& hair, PortraitShot& out, std::optional<float> zoom = std::nullopt);
 
 } // namespace ts2::scene

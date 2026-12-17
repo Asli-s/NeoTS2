@@ -99,7 +99,7 @@ namespace {
 // view across, from straight in front of a Sim facing +y, the Sim turned `turn` radians. It stands back
 // far enough for the box's width (or its height, in a view wider than the box) to fill the view.
 PortraitCamera framingCamera(const std::array<float, 3>& centre, float boxWidth, float boxHeight, float boxDepth, unsigned width,
-                             unsigned height, float turn, float nearer = 1.0f) {
+                             unsigned height, float turn, float nearer = 1.0f, bool rises = false) {
     constexpr float kFovAcross = 0.34906585f;
     const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
     const float across = boxWidth / boxHeight < aspect ? aspect * boxHeight : boxWidth;
@@ -108,6 +108,10 @@ PortraitCamera framingCamera(const std::array<float, 3>& centre, float boxWidth,
     const float distance = boxDepth / 2 + fit;
     PortraitCamera c;
     c.target = centre;
+    if (rises && nearer < 1.0f) {
+        constexpr float kRise = 1.5f;
+        c.target[2] += (1.0f - nearer) * tanHalf * kRise * distance;
+    }
     c.eye = {c.target[0], c.target[1] + distance * nearer, c.target[2]};
     // Turning the Sim about its own up axis is the camera going round it the other way.
     const float cs = std::cos(-turn), sn = std::sin(-turn);
@@ -124,12 +128,13 @@ PortraitCamera framingCamera(const std::array<float, 3>& centre, float boxWidth,
 
 } // namespace
 
-PortraitCamera outfitViewCamera(const std::array<float, 3>& centre, unsigned width, unsigned height, float turn) {
+PortraitCamera outfitViewCamera(const std::array<float, 3>& centre, unsigned width, unsigned height, float turn, std::optional<float> zoom) {
     constexpr float kBoxWidth = 1.0f, kBoxHeight = 0.3f, kBoxDepth = 2.0f;
     constexpr float kStartTurn = -0.78539816f;
     // The dialog's kCameraTranslationFactor brings the eye nearer, its near and far planes kept.
     constexpr float kTranslationFactor = 0.9f;
-    return framingCamera(centre, kBoxWidth, kBoxHeight, kBoxDepth, width, height, kStartTurn + turn, kTranslationFactor);
+    return framingCamera(centre, kBoxWidth, kBoxHeight, kBoxDepth, width, height, kStartTurn + turn, zoom.value_or(kTranslationFactor),
+                         zoom.has_value());
 }
 
 // The box is centred 0.05 above the head joint.
@@ -220,7 +225,7 @@ bool simViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pos
 }
 
 bool outfitViewShot(const Scene& scene, const Actor& actor, const RigAnimation* pose, unsigned width, unsigned height, float turn,
-                    ViewHair& hair, PortraitShot& out) {
+                    ViewHair& hair, PortraitShot& out, std::optional<float> zoom) {
     out.joints.clear();
     out.morphs.clear();
     out.eyes.clear();
@@ -241,7 +246,7 @@ bool outfitViewShot(const Scene& scene, const Actor& actor, const RigAnimation* 
         return false;
     }
     out.camera = outfitViewCamera({(box.low[0] + box.high[0]) / 2, (box.low[1] + box.high[1]) / 2, (box.low[2] + box.high[2]) / 2}, width, height,
-                                  turn);
+                                  turn, zoom);
     out.lighting = portraitLighting(out.camera);
     // The camera is aimed with the hair at rest, so swinging hair never moves the view.
     if (!actor.rig->hair.empty()) {
