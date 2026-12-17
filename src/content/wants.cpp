@@ -88,6 +88,25 @@ std::optional<fs::path> newestWantsFile(const fs::path& installRoot, const std::
     return best;
 }
 
+// An attribute's number in an XML entry, written between the quotes after `name="`.
+std::optional<std::uint32_t> attribute(std::string_view entry, std::string_view name) {
+    const std::string key = std::string(name) + "=\"";
+    const auto at = entry.find(key);
+    if (at == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const auto start = at + key.size();
+    const auto end = entry.find('"', start);
+    if (end == std::string_view::npos || end - start > 16) {
+        return std::nullopt;
+    }
+    try {
+        return static_cast<std::uint32_t>(std::stoul(std::string(entry.substr(start, end - start)), nullptr, 0));
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 } // namespace
 
 std::optional<fs::path> wantsPackage(const fs::path& installRoot) { return newestWantsFile(installRoot, "wants.package"); }
@@ -95,24 +114,6 @@ std::optional<fs::path> wantsPackage(const fs::path& installRoot) { return newes
 std::optional<fs::path> wantTuningPackage(const fs::path& installRoot) { return newestWantsFile(installRoot, "wanttuning.package"); }
 
 std::map<std::uint32_t, WantCategory> parseWantCategories(std::string_view tuning) {
-    // An attribute's value: the text between the quotes after `name="`.
-    auto attribute = [](std::string_view entry, std::string_view name) -> std::optional<std::uint32_t> {
-        const std::string key = std::string(name) + "=\"";
-        const auto at = entry.find(key);
-        if (at == std::string_view::npos) {
-            return std::nullopt;
-        }
-        const auto start = at + key.size();
-        const auto end = entry.find('"', start);
-        if (end == std::string_view::npos || end - start > 16) {
-            return std::nullopt;
-        }
-        try {
-            return static_cast<std::uint32_t>(std::stoul(std::string(entry.substr(start, end - start)), nullptr, 0));
-        } catch (const std::exception&) {
-            return std::nullopt;
-        }
-    };
     std::map<std::uint32_t, WantCategory> out;
     for (auto at = tuning.find("<category "); at != std::string_view::npos; at = tuning.find("<category ", at + 1)) {
         const auto end = tuning.find('>', at);
@@ -137,6 +138,29 @@ std::string nameWithObject(std::string name, const std::string& type, const std:
         }
     }
     return name;
+}
+
+std::vector<LifetimeWant> parseLifetimeWants(std::string_view tuning) {
+    // A broken file can't make the list grow past this.
+    constexpr std::size_t kMaxWants = 1024;
+    std::vector<LifetimeWant> out;
+    const auto start = tuning.find("<lifetimeWants>"), stop = tuning.find("</lifetimeWants>");
+    if (start == std::string_view::npos || stop == std::string_view::npos || stop < start) {
+        return out;
+    }
+    const auto block = tuning.substr(start, stop - start);
+    for (auto at = block.find("<want "); at != std::string_view::npos && out.size() < kMaxWants; at = block.find("<want ", at + 1)) {
+        const auto end = block.find('>', at);
+        if (end == std::string_view::npos) {
+            break;
+        }
+        const auto entry = block.substr(at, end - at);
+        if (const std::uint32_t guid = attribute(entry, "guid").value_or(0); guid != 0) {
+            out.push_back({guid, static_cast<std::int32_t>(attribute(entry, "object").value_or(0)),
+                           static_cast<std::int16_t>(attribute(entry, "number").value_or(0))});
+        }
+    }
+    return out;
 }
 
 std::map<int, std::vector<std::uint32_t>> parseLifetimeGoals(std::string_view tuning) {
@@ -253,20 +277,43 @@ std::map<int, std::array<std::int32_t, 7>> parseAspirationLevels(std::string_vie
 
 std::optional<fs::path> wantTreesPackage(const fs::path& installRoot) { return newestWantsFile(installRoot, "wanttrees.package"); }
 
-std::vector<want_trees::Tree> loadWantTrees(const fs::path& treesPackage) {
+namespace {
+
+// Calls take(key, read) for each resource of `type` in the package, in its order, where read() gives
+// its bytes, or those of the mod resource with the same key. Then for each mod resource left.
+template <typename Take>
+void forEachWantResource(const fs::path& path, std::uint32_t type, std::span<const WantResource> mods, const Take& take) {
+    dbpf::Package package{path};
+    std::vector<char> used(mods.size());
+    for (const auto& e : package.entries()) {
+        if (e.key.type != type) {
+            continue;
+        }
+        const auto mod = std::ranges::find(mods, e.key, &WantResource::key);
+        if (mod != mods.end()) {
+            used[static_cast<std::size_t>(mod - mods.begin())] = 1;
+        }
+        take(e.key, [&] { return mod != mods.end() ? mod->data : package.read(e); });
+    }
+    for (std::size_t i = 0; i < mods.size(); ++i) {
+        if (used[i] == 0 && mods[i].key.type == type) {
+            take(mods[i].key, [&] { return mods[i].data; });
+        }
+    }
+}
+
+} // namespace
+
+std::vector<want_trees::Tree> loadWantTrees(const fs::path& treesPackage, std::span<const WantResource> mods) {
     std::vector<want_trees::Tree> trees;
     try {
-        dbpf::Package package{treesPackage};
-        for (const auto& e : package.entries()) {
-            if (e.key.type != types::kWantTree) {
-                continue;
-            }
-            const auto data = package.read(e);
+        forEachWantResource(treesPackage, types::kWantTree, mods, [&](const dbpf::ResourceKey&, const auto& read) {
+            const std::vector<std::uint8_t> data = read();
             auto tree = want_trees::parse(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
             if (!tree.nodes.empty()) {
                 trees.push_back(std::move(tree));
             }
-        }
+        });
     } catch (const std::exception& ex) {
         diag::warnOnce(std::string("wants: the want trees can't be read and are left out: ") + ex.what());
         trees.clear();
@@ -361,62 +408,69 @@ int influenceMeterValue(const TuningCurve* influenceLevels, std::int16_t points)
     return static_cast<int>(level * 100.0f);
 }
 
-WantDefinitions loadWantDefinitions(const fs::path& wantsPackage) {
-    dbpf::Package package{wantsPackage};
+WantDefinition readWantDefinition(std::span<const std::uint8_t> data, std::vector<std::string>& problems) {
+    const auto props = propset::parse(data);
+    auto text = [&props](const char* key) {
+        const auto it = props.find(key);
+        return it != props.end() ? it->second : std::string();
+    };
+    auto unsignedNumber = [&](const char* key, std::uint32_t missing) {
+        const std::string value = text(key);
+        return value.empty() ? missing : static_cast<std::uint32_t>(std::stoul(value, nullptr, 0));
+    };
+    auto signedNumber = [&](const char* key, std::int32_t missing) {
+        const std::string value = text(key);
+        return value.empty() ? missing : static_cast<std::int32_t>(std::stoi(value, nullptr, 0));
+    };
+    auto truth = [&](const char* key) { return lower(text(key)) == "true"; };
+    WantDefinition d;
+    d.guid = static_cast<std::uint32_t>(std::stoul(text("id"), nullptr, 0));
+    d.name = props.contains("nodeText") ? text("nodeText") : text("name");
+    const auto argument = lookup(kArguments, text("objectType"));
+    const auto op = lookup(kOperators, text("integerOperator"));
+    if ((!argument && props.contains("objectType")) || (!op && props.contains("integerOperator"))) {
+        problems.push_back(d.name + ": unknown object type or operator");
+    }
+    if (truth("eventRequiresSim")) {
+        d.argument = WantArgument::Sim;
+    }
+    if (truth("eventRequiresObject")) {
+        d.argument = WantArgument::Object;
+    }
+    if (argument && *argument != WantArgument::None) {
+        d.argument = *argument;
+    }
+    d.op = op.value_or(WantOperator::None);
+    d.score = signedNumber("score", d.score);
+    d.influence = signedNumber("influence", d.influence);
+    d.integerMultiplier = signedNumber("integerMultiplier", d.integerMultiplier);
+    d.level = lookup(kLevels, text("level")).value_or(WantLevel::Transitory);
+    d.primaryIcon = unsignedNumber("primaryIcon", 0);
+    d.secondaryIcon = unsignedNumber("secondaryIcon", 0);
+    // The text numbers of a set are the set's number and a row in 16 bits each.
+    constexpr std::uint32_t kLastStringSet = 0x7FFF;
+    d.stringSet = unsignedNumber("stringSet", 0);
+    d.stringSet = d.stringSet <= kLastStringSet ? d.stringSet : 0;
+    d.isFear = props.contains("isFear") ? truth("isFear") : d.score < 0;
+    d.simArrayTree = text("simArrayTree");
+    d.checkTree = text("checkTree");
+    if (props.contains("feedbackTree")) {
+        d.feedbackTree = text("feedbackTree");
+    }
+    d.gameVersionFlags = unsignedNumber("gameVersionFlags", d.gameVersionFlags);
+    return d;
+}
+
+WantDefinitions loadWantDefinitions(const fs::path& wantsPackage, std::span<const WantResource> mods) {
     WantDefinitions defs;
-    for (const auto& e : package.entries()) {
-        if (e.key.type != types::kWantDefinition) {
-            continue;
-        }
+    forEachWantResource(wantsPackage, types::kWantDefinition, mods, [&](const dbpf::ResourceKey& key, const auto& read) {
         try {
-            const auto props = propset::parse(package.read(e));
-            auto text = [&props](const char* key) {
-                const auto it = props.find(key);
-                return it != props.end() ? it->second : std::string();
-            };
-            WantDefinition d;
-            d.guid = static_cast<std::uint32_t>(std::stoul(text("id"), nullptr, 0));
-            d.name = text("nodeText");
-            const auto argument = lookup(kArguments, text("objectType"));
-            const auto op = lookup(kOperators, text("integerOperator"));
-            if (!argument || !op) {
-                defs.problems.push_back(d.name + ": unknown object type or operator");
-            }
-            d.argument = argument.value_or(WantArgument::None);
-            d.op = op.value_or(WantOperator::None);
-            if (const auto score = text("score"); !score.empty()) {
-                d.score = std::stoi(score, nullptr, 0);
-            }
-            d.simArrayTree = text("simArrayTree");
-            if (const auto influence = text("influence"); !influence.empty()) {
-                d.influence = std::stoi(influence, nullptr, 0);
-            }
-            if (const auto multiplier = text("integerMultiplier"); !multiplier.empty()) {
-                d.integerMultiplier = std::stoi(multiplier, nullptr, 0);
-            }
-            d.level = lookup(kLevels, text("level")).value_or(WantLevel::Transitory);
-            if (const auto icon = text("primaryIcon"); !icon.empty()) {
-                d.primaryIcon = static_cast<std::uint32_t>(std::stoul(icon, nullptr, 0));
-            }
-            if (const auto icon = text("secondaryIcon"); !icon.empty()) {
-                d.secondaryIcon = static_cast<std::uint32_t>(std::stoul(icon, nullptr, 0));
-            }
-            if (const auto set = text("stringSet"); !set.empty()) {
-                d.stringSet = static_cast<std::uint32_t>(std::stoul(set, nullptr, 0));
-            }
-            d.isFear = props.contains("isFear") ? text("isFear") == "True" : d.score < 0;
-            d.checkTree = text("checkTree");
-            d.feedbackTree = text("feedbackTree");
-            if (const auto flags = text("gameVersionFlags"); !flags.empty()) {
-                d.gameVersionFlags = static_cast<std::uint32_t>(std::stoul(flags, nullptr, 0));
-            }
-            d.eventRequiresSim = text("eventRequiresSim") == "True";
-            d.eventRequiresObject = text("eventRequiresObject") == "True";
+            WantDefinition d = readWantDefinition(read(), defs.problems);
             defs.byGuid[d.guid] = std::move(d);
         } catch (const std::exception& ex) {
-            defs.problems.push_back("want definition " + std::to_string(e.key.instance) + ": " + ex.what());
+            defs.problems.push_back("want definition " + std::to_string(key.instance) + ": " + ex.what());
         }
-    }
+    });
     return defs;
 }
 

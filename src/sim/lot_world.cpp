@@ -890,7 +890,10 @@ std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighb
     for (const auto& [id, w] : hood.wants) {
         const auto slots = swaf::slots(w);
         saved->wantSlots[id] = slots;
-        if (w.extra) {
+        // The game drops a lifetime want it doesn't know and those of records before version 6. The Sim
+        // gets another when it next comes to a lot.
+        constexpr std::uint32_t kFirstKeptLifetimeWant = 6;
+        if (w.extra && w.version >= kFirstKeptLifetimeWant && (wantDefs == nullptr || wantDefs->byGuid.contains(w.extra->guid))) {
             saved->lifetimeWants[id] = *w.extra;
             upgradeWant(saved->lifetimeWants[id], wantDefs);
         }

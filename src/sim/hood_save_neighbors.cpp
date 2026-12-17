@@ -329,7 +329,11 @@ int saveWants(dbpf::PackageImage& hood, const World& world, const std::set<std::
         swaf::Record record;
         const swaf::Slots slots = world.wantSlots(id);
         const swaf::Want* lifetime = world.lifetimeWant(id);
-        record.extra = loaded ? loaded->extra : older && lifetime != nullptr ? std::optional(*lifetime) : std::nullopt;
+        if (world.lifetimeWantChanged(id) || older) {
+            record.extra = lifetime != nullptr ? std::optional(*lifetime) : std::nullopt;
+        } else if (loaded) {
+            record.extra = loaded->extra;
+        }
         // Slots a script set this run are written as they are now. Others keep the record's own.
         const bool keep = loaded && !world.wantSlotsChanged(id);
         record.maxWants = keep ? loaded->maxWants : slots.wants;

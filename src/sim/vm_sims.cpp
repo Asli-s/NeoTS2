@@ -2,6 +2,7 @@
 #include "sim/character_file.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/selection.hpp"
+#include "sim/want_history.hpp"
 #include "sim/want_refill.hpp"
 
 #include "formats/propset.hpp"
@@ -125,33 +126,7 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         return setFaceOverride();
     }
     if (call == kRecalcWantsGenericCall) {
-        const std::int16_t mode = thread_.temps[0];
-        std::int16_t neighbor = 0, value = 0;
-        if (mode < 10) {
-            if (!me().isPerson()) {
-                throw Stop{Outcome::Error, "not a person", ""};
-            }
-            neighbor = world().neighborIdOf(me());
-            value = thread_.temps[1];
-        } else if (const auto* ids = world().neighbors(); ids == nullptr || !ids->contains(thread_.temps[1])) {
-            throw Stop{Outcome::Error, "neighbor not found", std::to_string(thread_.temps[1])};
-        } else {
-            neighbor = thread_.temps[1];
-            value = thread_.temps[2];
-        }
-        // Modes 0 and 10 queue the Sim for new wants, the value (0..3, else 0) saying how much goes.
-        // Modes 2, 3, 12 and 13 set its aspiration score (see setAspirationScore). The modes from 10
-        // leave a neighbor alone when none of its Sims is on the lot. The other modes are not done.
-        SimObject* sim = mode < 10 ? &me() : world().nextAfter(0, [&](const SimObject& o) { return o.isPerson() && world().neighborIdOf(o) == neighbor; });
-        if ((mode == 0 || mode == 10) && sim != nullptr) {
-            queueWantRefill(world(), neighbor, value >= 0 && value <= 3 ? value : 0);
-        }
-        if ((mode == 2 || mode == 12) && sim != nullptr) {
-            setAspirationScore(*sim, value, true);
-        }
-        if ((mode == 3 || mode == 13) && sim != nullptr) {
-            setAspirationScore(*sim, value * 10, false);
-        }
+        recalcWants();
         return true;
     }
     if (call == kAddChildGenericCall) {
@@ -1692,9 +1667,9 @@ bool Execution::setMotiveChange(const bhav::Instruction& in, Frame& f) {
 //   byte 10, 11-12 value (owner, data)
 //   byte 13      flags: bit 0 the Sim is a neighbor id, bit 1 a Sim argument is a neighbor id
 // Every satisfy goes into the want history the want trees read. True when a want (a fear, for a
-// fear) matched: each leaves an empty place, the Sim is queued for new ones and gets their
-// aspiration points, and the definition's feedbackTree shows the score. Not done: influence and the
-// extra want.
+// fear) or the Sim's lifetime want matched. A want leaves an empty place, and the lifetime want stays
+// with the time it was met. The Sim gets their aspiration points and influence and is queued for new
+// wants, and the definition's feedbackTree shows the score.
 bool Execution::wantSatisfy(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     if (!world().neighbors() || !world().hasWantDefinitions()) {
@@ -1750,6 +1725,20 @@ bool Execution::wantSatisfy(const bhav::Instruction& in, Frame& f) {
         auto& wants = world().neighborWants(neighbor);
         auto& fears = world().neighborFears(neighbor);
         bool satisfied = false;
+        std::int64_t points = 0, influence = 0;
+        // The record keeps the numbers of the last want it met, and the Sim gets them all.
+        const auto meet = [&](const swaf::Want& met) {
+            record.tail[1] = met.tail.size() > 1 ? met.tail[1] : 0;
+            record.tail[2] = met.tail.size() > 2 ? met.tail[2] : 0;
+            points += record.tail[1];
+            influence += record.tail[2];
+        };
+        const swaf::Want* lifetime = world().lifetimeWant(neighbor);
+        const bool lifetimeMet = lifetime != nullptr && recordTime(*lifetime) == 0 && wantMatches(*lifetime, request, def->op);
+        if (lifetimeMet) {
+            meet(*lifetime);
+            satisfied = true;
+        }
         auto& list = def->isFear ? fears : wants;
         for (std::size_t at = 0; at < list.size(); ++at) {
             swaf::Want& w = list[at];
@@ -1759,20 +1748,30 @@ bool Execution::wantSatisfy(const bhav::Instruction& in, Frame& f) {
             if (!satisfied && !queued) {
                 saveWantsForRefill(world(), neighbor);
             }
-            record.tail[1] += w.tail.size() > 1 ? w.tail[1] : 0;
-            record.tail[2] += w.tail.size() > 2 ? w.tail[2] : 0;
+            meet(w);
             w = {};
             forgetWantPlace(world(), neighbor, at, def->isFear);
             ++world().wantsState().satisfied[neighbor][at + (def->isFear ? 1000 : 0)];
             satisfied = true;
         }
-        const swaf::Want satisfiedRecord = record;
+        const swaf::Want recorded = record;
         addWantHistory(world(), neighbor, std::move(record));
-        if (satisfied) {
-            giveWantPoints(neighbor, satisfiedRecord.tail[1]);
-            queueWantRefill(world(), neighbor, 3);
+        if (lifetimeMet) {
+            swaf::Want met = *lifetime;
+            met.tail.resize(std::max<std::size_t>(met.tail.size(), 3));
+            met.tail[0] = wantHistory(world(), neighbor).time;
+            world().setLifetimeWant(neighbor, std::move(met));
         }
-        runWantFeedback(*def, neighbor, satisfiedRecord, satisfied, value);
+        // Far past any score, so that a broken save's numbers can't overflow the sums.
+        constexpr std::int64_t kMost = 1000000;
+        WantScore score{static_cast<std::int32_t>(std::clamp(points, -kMost, kMost)), static_cast<std::int32_t>(std::clamp(influence, -kMost, kMost))};
+        if (satisfied) {
+            giveWantPoints(neighbor, score);
+            queueWantRefill(world(), neighbor, 3);
+        } else {
+            score = {def->score, def->influence};
+        }
+        runWantFeedback(*def, neighbor, recorded, satisfied, score, value);
         return satisfied;
     };
     if (def->simArrayTree.empty()) {
@@ -1822,10 +1821,49 @@ std::vector<std::int16_t> Execution::wantSimList(const std::string& treeName, st
     return list->arrays[0];
 }
 
-// A satisfied want's aspiration points. The score (person data 0xA2, in tens) stays within the age's
+// Whether a Sim bought the business perk Boundless Influence, kept in its data table of business
+// rewards.
+bool Execution::hasBoundlessInfluence(std::int16_t neighbor) {
+    constexpr std::uint32_t kBusinessRewards = 1;
+    const DataTables& tables = world().neighborDataTables(neighbor);
+    const auto rewards = tables.find(kBusinessRewards);
+    if (rewards == tables.end()) {
+        return false;
+    }
+    const auto& values = rewards->second.values;
+    const auto perk = values.find(DataValue::ofString("Boundless Influence"));
+    return perk != values.end() && perk->second.kind == DataValue::Kind::Bool && perk->second.b;
+}
+
+// Adds a satisfied want's influence to a Sim's person data. The points (person data
+// 0xB2) stay between the points kept (0xB1) and the most its influence level (0xB0, 0 to 4) holds.
+// The Boundless Influence perk multiplies what is gained by the Business Rewards Tuning's number.
+template <typename Values>
+void Execution::giveInfluence(Values& values, std::int16_t neighbor, std::int32_t influence) {
+    constexpr std::size_t kLevel = 0xB0, kKept = 0xB1, kPoints = 0xB2;
+    constexpr std::uint16_t kBusinessRewardsTuning = 0x156;
+    constexpr std::size_t kBoundlessFactor = 15;
+    std::int64_t gained = influence;
+    if (influence > 0 && hasBoundlessInfluence(neighbor)) {
+        const auto* tuning = code_.constants(kGlobalGroup, kBusinessRewardsTuning);
+        gained *= tuning != nullptr && tuning->size() > kBoundlessFactor ? (*tuning)[kBoundlessFactor] : 1;
+    }
+    const int level = std::clamp<int>(values[kLevel], 0, 4);
+    const content::TuningCurve* levels = world().influenceLevels();
+    const float holds = levels != nullptr ? levels->inverse().at(static_cast<float>(level + 1)) : static_cast<float>((level + 1) * 15);
+    const auto most = static_cast<std::int64_t>(std::clamp(holds, 0.0f, 32767.0f));
+    // BUGFIX: the game keeps the sum in 16 bits before it limits it, so a lifetime want's 10,000 points
+    // times 5 turned negative and took the Sim's influence away.
+    const std::int64_t sum = std::max<std::int64_t>(values[kPoints] + gained, values[kKept]);
+    values[kPoints] = static_cast<std::int16_t>(std::max<std::int64_t>(std::min(sum, most), 0));
+    values[kLevel] = static_cast<std::int16_t>(level);
+}
+
+// A satisfied want's aspiration points and influence. The score (person data 0xA2, in tens) stays within the age's
 // levels, or -1000..16000 for an age without them, unless person data 0xC1 holds it. Person data 0xA0
 // follows as its level on -100..100. The lifetime total (person data 0xA1) stays within 0..32767.
-void Execution::giveWantPoints(std::int16_t neighbor, std::int32_t points) {
+void Execution::giveWantPoints(std::int16_t neighbor, WantScore given) {
+    const std::int32_t points = given.points;
     constexpr std::size_t kLifeStage = 0x3A, kLevel = 0xA0, kLifetime = 0xA1, kScore = 0xA2, kHeld = 0xC1;
     constexpr std::int32_t kDefaultLowest = -1000, kDefaultHighest = 16000, kMostLifetime = 32767;
     const auto give = [&](auto& values) {
@@ -1842,6 +1880,7 @@ void Execution::giveWantPoints(std::int16_t neighbor, std::int32_t points) {
             values[kLevel] = static_cast<std::int16_t>(age != ages.end() ? aspirationLevel(age->second, score * 10) : 0);
         }
         values[kLifetime] = static_cast<std::int16_t>(std::clamp(values[kLifetime] + points / 10, 0, kMostLifetime));
+        giveInfluence(values, neighbor, given.influence);
     };
     if (SimObject* sim = world().find(world().neighborData(neighbor, 0).value_or(0))) {
         give(sim->personData);
@@ -1850,41 +1889,113 @@ void Execution::giveWantPoints(std::int16_t neighbor, std::int32_t points) {
     }
 }
 
-// Sets a Sim's aspiration score, unless person data 0xC1 holds it. As a level (asLevel) the value
+// Generic call 0x27. A neighbor need not be on the lot.
+void Execution::recalcWants() {
+    // What temp 0 asks for my own wants. 10 more asks it for a neighbor's. The game does nothing for
+    // other modes, but for 8, its cheat that offers wants without their checks, which no script uses.
+    enum : std::int16_t { kRefill = 0, kClearHistory = 1, kSetLevel = 2, kSetScore = 3, kVerify = 4, kSetClock = 5, kMoveClock = 6, kLifetimeWant = 7 };
+    constexpr std::int32_t kHour = 3600;
+    const std::int16_t mode = thread_.temps[0];
+    const bool mine = mode < 10;
+    std::int16_t neighbor = 0;
+    if (mine) {
+        if (!me().isPerson()) {
+            throw Stop{Outcome::Error, "not a person", ""};
+        }
+        neighbor = world().neighborIdOf(me());
+    } else {
+        neighbor = thread_.temps[1];
+        if (const auto* ids = world().neighbors(); ids == nullptr || !ids->contains(neighbor)) {
+            throw Stop{Outcome::Error, "neighbor not found", std::to_string(neighbor)};
+        }
+    }
+    const std::int16_t value = thread_.temps[mine ? 1 : 2];
+    const int asked = mine ? mode : mode - 10;
+    if (asked == kSetLevel || asked == kSetScore) {
+        setAspirationScore(mine ? &me() : nullptr, neighbor, asked == kSetLevel ? value : value * 10, asked == kSetLevel);
+        return;
+    }
+    if (neighbor == 0) {
+        return;
+    }
+    const WantContext context{world(), code_, *vm, gameEdition(globals_)};
+    switch (asked) {
+    case kRefill:
+        // The value says how much goes (see WantsState::queue).
+        queueWantRefill(world(), neighbor, value >= 0 && value <= 3 ? value : 0);
+        break;
+    case kClearHistory:
+        clearWantHistory(context, neighbor);
+        break;
+    case kVerify:
+        verifyWants(context, neighbor);
+        break;
+    case kSetClock:
+        if (value > 0) {
+            setWantClock(world(), neighbor, value * kHour);
+        }
+        break;
+    case kMoveClock:
+        moveWantClock(world(), neighbor, value * kHour);
+        break;
+    case kLifetimeWant:
+        newLifetimeWant(context, neighbor,
+                        value == 1   ? LifetimeWantPick::Next
+                        : value == 2 ? LifetimeWantPick::NextUnchecked
+                                     : LifetimeWantPick::Random);
+        break;
+    default:
+        break;
+    }
+}
+
+// Sets a Sim's aspiration score, unless person data 0xC1 holds it. `sim` is the Sim when known, else
+// the neighbor's on the lot, and a neighbor elsewhere has its saved person data set. As a level (asLevel) the value
 // is kept within -100..100 and becomes person data 0xA0, and the score (person data 0xA2, in tens)
 // is the one that level stands for. Otherwise the value is the score in points, kept within
 // -327680..327670, and its level follows. An age without levels gets 0 for the other.
-void Execution::setAspirationScore(SimObject& sim, std::int32_t value, bool asLevel) {
+void Execution::setAspirationScore(SimObject* sim, std::int16_t neighbor, std::int32_t value, bool asLevel) {
     constexpr std::size_t kLifeStage = 0x3A, kLevel = 0xA0, kScore = 0xA2, kHeld = 0xC1;
-    auto& values = sim.personData;
-    if (values.size() <= kHeld || values[kHeld] != 0) {
-        return;
+    const auto set = [&](auto& values) {
+        if (values.size() <= kHeld || values[kHeld] != 0) {
+            return;
+        }
+        const content::WantDefinitions* defs = world().wantDefinitions();
+        const std::array<std::int32_t, 7>* levels = nullptr;
+        if (defs != nullptr) {
+            const auto age = defs->aspirationLevels.find(wantAgeCode(values[kLifeStage]));
+            levels = age != defs->aspirationLevels.end() ? &age->second : nullptr;
+        }
+        std::int32_t level = 0, score = 0;
+        if (asLevel) {
+            level = std::clamp(value, -100, 100);
+            score = levels != nullptr ? aspirationScore(*levels, level) : 0;
+        } else {
+            score = std::clamp(value, -327680, 327670);
+            level = levels != nullptr ? aspirationLevel(*levels, score) : 0;
+        }
+        values[kScore] = static_cast<std::int16_t>(score / 10);
+        values[kLevel] = static_cast<std::int16_t>(level);
+    };
+    if (sim == nullptr) {
+        sim = world().nextAfter(0, [&](const SimObject& o) { return o.isPerson() && world().neighborIdOf(o) == neighbor; });
     }
-    const content::WantDefinitions* defs = world().wantDefinitions();
-    const std::array<std::int32_t, 7>* levels = nullptr;
-    if (defs != nullptr) {
-        const auto age = defs->aspirationLevels.find(wantAgeCode(values[kLifeStage]));
-        levels = age != defs->aspirationLevels.end() ? &age->second : nullptr;
+    if (sim != nullptr) {
+        set(sim->personData);
+    } else if (auto* saved = world().neighborPersonData(neighbor)) {
+        set(*saved);
     }
-    std::int32_t level = 0, score = 0;
-    if (asLevel) {
-        level = std::clamp(value, -100, 100);
-        score = levels != nullptr ? aspirationScore(*levels, level) : 0;
-    } else {
-        score = std::clamp(value, -327680, 327670);
-        level = levels != nullptr ? aspirationLevel(*levels, score) : 0;
-    }
-    values[kScore] = static_cast<std::int16_t>(score / 10);
-    values[kLevel] = static_cast<std::int16_t>(level);
 }
 
 // Runs a want's feedbackTree (a "Wants - Check Trees" tree, by name) at once on the lot's "Wants -
 // Controller" for a Sim on the lot, on every satisfy. A failing tree only loses its feedback. Params:
 // 0 the Sim's neighbor id, 1-2 the want GUID (low, high), 3 the Sim it is about (neighbor id, else 0),
 // 4-5 the object, career or badge GUID it is about, 6-7 the record's argument and value, 8 1 when a
-// want matched, 9 its aspiration points, 10 not known yet, 11-12 the score before the points and its
-// level on -100..100, 13 the primitive's value, 14 its influence.
-void Execution::runWantFeedback(const content::WantDefinition& def, std::int16_t neighbor, const swaf::Want& record, bool satisfied, std::int16_t value) {
+// want matched, 9 the aspiration points, 10 the definition's level, 11-12 the score before the points and its
+// level on -100..100, 13 the primitive's value, 14 the influence. Without a match the points and the
+// influence are the definition's own.
+void Execution::runWantFeedback(const content::WantDefinition& def, std::int16_t neighbor, const swaf::Want& record, bool satisfied, WantScore score,
+                                std::int16_t value) {
     constexpr std::uint32_t kWantsControllerGuid = 0x6D9E58F0, kWantsCheckTreesGuid = 0x8D92DD2E;
     constexpr std::size_t kLifeStage = 0x3A, kScore = 0xA2;
     SimObject* sim = world().find(world().neighborData(neighbor, 0).value_or(0));
@@ -1902,9 +2013,7 @@ void Execution::runWantFeedback(const content::WantDefinition& def, std::int16_t
     if (!tree) {
         return;
     }
-    const std::int32_t points = satisfied ? record.tail[1] : 0;
-    const std::int32_t influence = satisfied ? record.tail[2] : 0;
-    const std::int32_t before = sim->personData[kScore] * 10 - points;
+    const std::int32_t before = sim->personData[kScore] * 10 - (satisfied ? score.points : 0);
     const auto& ages = world().wantDefinitions()->aspirationLevels;
     const auto age = ages.find(wantAgeCode(sim->personData[kLifeStage]));
     const auto kind = static_cast<content::WantArgument>(record.type);
@@ -1921,12 +2030,12 @@ void Execution::runWantFeedback(const content::WantDefinition& def, std::int16_t
         low(record.argument),
         record.value,
         static_cast<std::int16_t>(satisfied ? 1 : 0),
-        low(points),
-        std::int16_t{0},
+        low(score.points),
+        static_cast<std::int16_t>(def.level),
         low(before / 10),
         low(age != ages.end() ? aspirationLevel(age->second, before) : 0),
         value,
-        low(influence),
+        low(score.influence),
     };
     const RunResult r = runOnObject(*controller, checkTrees->group, *tree, controller->id, params);
     if (r.outcome != Outcome::True && r.outcome != Outcome::False) {

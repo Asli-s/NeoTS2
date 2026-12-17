@@ -388,8 +388,8 @@ constexpr std::uint8_t kFitsWithFootprintGenericCall = 0x31;
 // outfit in the outfit category in temp 0, else 0. Always true.
 constexpr std::uint8_t kOutfitsInformationGenericCall = 0x20;
 constexpr std::size_t kFootprintIndexField = 0x09;
-// Generic call 0x27 refreshes a Sim's wants and fears in the way temp 0 asks (0-9 mine, 10 and up those
-// of the neighbor in temp 1). Always true. The refresh itself isn't kept yet.
+// Generic call 0x27 does to a Sim's wants what temp 0 asks: mine for 0-9 with a value in temp 1, or
+// those of the neighbor in temp 1 for 10 and up with a value in temp 2 (see recalcWants). Always true.
 constexpr std::uint8_t kRecalcWantsGenericCall = 0x27;
 // Generic call 0x17 ends the family tie between the neighbors in temps 0 and 1 (a broken engagement
 // or a divorce). Each must be a neighbor. Always true.
@@ -643,6 +643,8 @@ public:
               ThreadState& thread, World* world, SimObject* me, SimRandom& rng)
         : code_(code), globals_(globals), thread_(thread), world_(world), me_(me), rng_(rng) {}
 
+    // The VM this run belongs to.
+    Vm* vm = nullptr;
     // Runs a tree to the end at once on a scratch thread, as `who` with the given stack object
     // (the game runs check trees this way). Set by the VM.
     std::function<RunResult(SimObject& who, std::uint32_t codeGroup, std::uint16_t tree, std::int16_t stackObject,
@@ -836,9 +838,18 @@ public:
     bool outfitsInformation();
     std::uint32_t madeCharacterType(const ObjectType& from, std::uint32_t top);
     std::vector<std::int16_t> wantSimList(const std::string& treeName, std::int16_t sim);
-    void giveWantPoints(std::int16_t neighbor, std::int32_t points);
-    void setAspirationScore(SimObject& sim, std::int32_t value, bool asLevel);
-    void runWantFeedback(const content::WantDefinition& def, std::int16_t neighbor, const swaf::Want& record, bool satisfied, std::int16_t value);
+    // What satisfied wants are worth together.
+    struct WantScore {
+        std::int32_t points = 0, influence = 0;
+    };
+    bool hasBoundlessInfluence(std::int16_t neighbor);
+    template <typename Values>
+    void giveInfluence(Values& values, std::int16_t neighbor, std::int32_t influence);
+    void giveWantPoints(std::int16_t neighbor, WantScore given);
+    void recalcWants();
+    void setAspirationScore(SimObject* sim, std::int16_t neighbor, std::int32_t value, bool asLevel);
+    void runWantFeedback(const content::WantDefinition& def, std::int16_t neighbor, const swaf::Want& record, bool satisfied, WantScore score,
+                         std::int16_t value);
     std::optional<bool> makeNewCharacter(const bhav::Instruction& in, Frame& f);
     // Species 0 is human, gender 1 female, 2 male. Without a template GUID the species' own is used.
     struct NewCharacterKind {

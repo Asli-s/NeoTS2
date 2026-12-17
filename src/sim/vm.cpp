@@ -3,6 +3,7 @@
 #include "sim/forget_object.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/simulator_ids.hpp"
+#include "sim/want_refill.hpp"
 
 namespace ts2::sim {
 
@@ -378,6 +379,7 @@ void Vm::startCreated(SimObject& created, const ObjectType& type) {
             if (!inLotHousehold(created)) {
                 created.personData[kSelectionFlagsPersonData] = 0;
             }
+            loadSimWants({*world_, code_, *this, gameEdition(globals)}, created);
         }
     }
     resetCreated(created, type);
@@ -1296,6 +1298,7 @@ RunResult Vm::execute(ThreadState& thread, std::uint32_t objectGroup, SimObject*
         }
     } endRun{activeRuns_, running_};
     Execution ex(code_, globals, thread, world_, me, rng);
+    ex.vm = this;
     ex.offered = offered_;
     ex.candidateIcon = candidateIcon_;
     if (!autonomyTunings_) {

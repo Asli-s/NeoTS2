@@ -25,6 +25,7 @@
 #include "content/graphics_options.hpp"
 #include "content/story_album.hpp"
 #include "content/user_props.hpp"
+#include "content/wants.hpp"
 #include "content/ui_queue.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/long_path.hpp"
@@ -1761,6 +1762,42 @@ void wantCategoriesAreRead() {
 }
 
 // A want about objects names them: each token is put in whole, though $Object starts all three.
+// The defaults of what a want definition leaves out, what its event makes it about, and the mods'
+// definitions: one with the package's key replaces it, another is added.
+void wantDefinitionsAreRead() {
+    const auto bytes = [](std::string_view text) { return std::vector<std::uint8_t>(text.begin(), text.end()); };
+    std::vector<std::string> problems;
+    const auto bare = ts2::content::readWantDefinition(bytes(R"(<AnyUint32 key="id">0x11</AnyUint32><AnySint32 key="score">-5</AnySint32>)"), problems);
+    CHECK(bare.guid == 0x11 && bare.isFear && bare.feedbackTree == "CT - Handle Feedback" && bare.gameVersionFlags == 1 && bare.integerMultiplier == 1);
+    CHECK(bare.argument == ts2::content::WantArgument::None && problems.empty());
+    const auto about = [&](std::string_view kind, std::string_view event) {
+        const std::string text = "<AnyUint32 key=\"id\">1</AnyUint32><AnyString key=\"objectType\">" + std::string(kind) + "</AnyString><AnyBoolean key=\"" +
+                                 std::string(event) + "\">True</AnyBoolean><AnyString key=\"feedbackTree\" />";
+        return ts2::content::readWantDefinition(bytes(text), problems);
+    };
+    CHECK(about("None", "eventRequiresSim").argument == ts2::content::WantArgument::Sim);
+    CHECK(about("None", "eventRequiresObject").argument == ts2::content::WantArgument::Object);
+    CHECK(about("Career", "eventRequiresSim").argument == ts2::content::WantArgument::Career);
+    CHECK(about("None", "eventRequiresSim").feedbackTree.empty());
+
+    const auto definition = [&](int id, int score) {
+        return bytes("<AnyUint32 key=\"id\">" + std::to_string(id) + "</AnyUint32><AnySint32 key=\"score\">" + std::to_string(score) + "</AnySint32>");
+    };
+    const auto key = [](std::uint32_t instance) { return ts2::dbpf::ResourceKey{ts2::types::kWantDefinition, 1, instance, 0}; };
+    ts2::dbpf::PackageImage image;
+    image.resources.push_back(ts2::dbpf::storeResource(key(1), definition(1, 100)));
+    image.resources.push_back(ts2::dbpf::storeResource(key(2), definition(2, 200)));
+    image.dataOrder = {0, 1};
+    const auto written = ts2::dbpf::writeImage(image);
+    const auto path = std::filesystem::temp_directory_path() / "neots2_want_definitions_test.package";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(written.data()), static_cast<std::streamsize>(written.size()));
+    const std::vector<ts2::content::WantResource> mods{{key(2), definition(2, 250)}, {key(3), definition(3, 300)}, {{ts2::types::kWantTree, 1, 4, 0}, bytes("x")}};
+    const auto defs = ts2::content::loadWantDefinitions(path, mods).byGuid;
+    CHECK(defs.size() == 3 && defs.at(1).score == 100 && defs.at(2).score == 250 && defs.at(3).score == 300);
+    std::error_code removed;
+    std::filesystem::remove(path, removed);
+}
+
 void wantNamesTakeTheirObject() {
     using ts2::content::nameWithObject;
     CHECK(nameWithObject("Buy $ObjectType", "a Painting", "Paintings", "") == "Buy a Painting");
@@ -3297,6 +3334,7 @@ std::vector<Test> contentTests() {
         {"live panel texts as the game", livePanelTextsAsTheGame},
         {"want categories are read", wantCategoriesAreRead},
         {"want names take their object", wantNamesTakeTheirObject},
+        {"want definitions are read", wantDefinitionsAreRead},
         {"influence curve is read and inverted", influenceCurveIsReadAndInverted},
         {"want icon is placed on its picture", wantIconIsPlacedOnItsPicture},
         {"thumbnail pictures are scaled and masked", thumbnailPicturesAreScaledAndMasked},

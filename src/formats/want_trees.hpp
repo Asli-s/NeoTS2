@@ -30,12 +30,12 @@ inline constexpr std::size_t kAdCount = 7;
 struct Node {
     std::uint32_t wantId = 0;  // the want definition's GUID
     std::uint32_t id = 0;      // the node's own number, unique across the trees
-    bool visible = false;      // only visible nodes are offered, the rest only lead to their children
+    bool visible = true;       // only visible nodes are offered, the rest only lead to their children
     bool regeneration = false; // offered again after its want was had
     std::int32_t lifetime = 0; // in hours. The file's "frequency" is never read by the game.
     std::uint32_t objectField = 0, integerField = 0;
-    bool inheritSubject = false;
-    std::int32_t minScore = 0, maxScore = 0;
+    bool inheritSubject = true;
+    std::int32_t minScore = 0, maxScore = 100;
     // Set on a few nodes. When set, it replaces the want definition's score for this node's want.
     std::optional<std::int32_t> scoreOverride;
     Ad ads[kAdCount];

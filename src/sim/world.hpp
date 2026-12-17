@@ -965,6 +965,7 @@ public:
         neighborPersonData_.clear();
         neighborWants_.clear();
         neighborFears_.clear();
+        newLifetimeWants_.clear();
         wants_ = {};
         neighborDataTables_.clear();
         neighborDataTablesChanged_.clear();
@@ -1677,8 +1678,11 @@ public:
         return it->second;
     }
 
-    // A neighbor's lifetime want as the neighborhood saved it, null for none.
+    // A neighbor's lifetime want: the saved one until a new one is set, null for none.
     const swaf::Want* lifetimeWant(std::int16_t id) const {
+        if (const auto it = newLifetimeWants_.find(id); it != newLifetimeWants_.end()) {
+            return it->second ? &*it->second : nullptr;
+        }
         if (hood_) {
             if (const auto s = hood_->lifetimeWants.find(id); s != hood_->lifetimeWants.end()) {
                 return &s->second;
@@ -1686,6 +1690,10 @@ public:
         }
         return nullptr;
     }
+
+    void setLifetimeWant(std::int16_t id, std::optional<swaf::Want> want) { newLifetimeWants_[id] = std::move(want); }
+    // Whether a neighbor's lifetime want was set this run, so the save writes it.
+    bool lifetimeWantChanged(std::int16_t id) const { return newLifetimeWants_.contains(id); }
 
     // The want history the neighborhood saved for a neighbor, null when none was.
     const WantHistory* savedWantHistory(std::int16_t id) const {
@@ -2567,6 +2575,7 @@ private:
     }
     std::map<std::int16_t, std::vector<std::int16_t>> neighborPersonData_;
     std::map<std::int16_t, std::vector<swaf::Want>> neighborWants_, neighborFears_;
+    std::map<std::int16_t, std::optional<swaf::Want>> newLifetimeWants_;
     std::set<std::int16_t> wantSlotsChanged_;
     std::map<std::int16_t, DataTables> neighborDataTables_;
     std::set<std::int16_t> neighborDataTablesChanged_;

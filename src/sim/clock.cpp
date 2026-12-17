@@ -146,6 +146,14 @@ std::int32_t funds(std::span<const std::int16_t> g) {
     return g.size() > global::kBudgetHigh ? static_cast<std::int32_t>(g[global::kBudgetHigh]) * 10000 + g[global::kBudgetLow] : 0;
 }
 
+std::uint32_t gameEdition(std::span<const std::int16_t> g) {
+    if (g.size() <= global::kGameEditionHigh) {
+        return 0;
+    }
+    return static_cast<std::uint32_t>(static_cast<std::uint16_t>(g[global::kGameEditionHigh])) << 16 |
+           static_cast<std::uint16_t>(g[global::kGameEdition]);
+}
+
 void setGameEdition(std::span<std::int16_t> g, std::uint32_t installedPacks) {
     if (g.size() > global::kGameEditionHigh) {
         g[global::kGameEdition] = static_cast<std::int16_t>(installedPacks & 0xFFFF);

@@ -1083,6 +1083,8 @@ void wantTreesAreRead() {
     const std::vector<std::string> current{"Fortune", "Popularity", "Family"};
     CHECK(older.nodes.size() == 1 && older.nodes[0].ads[static_cast<int>(ts2::want_trees::AdKind::Aspiration)].ticked == current);
     CHECK(tree.nodes[1].wantId == 0x8DA69C12 && tree.nodes[1].regeneration && tree.nodes[1].scoreOverride == -1000);
+    // What a file leaves out: offered, taking its subject from above, scored 0 to 100.
+    CHECK(tree.nodes[2].visible && tree.nodes[2].inheritSubject && tree.nodes[2].minScore == 0 && tree.nodes[2].maxScore == 100);
 
     std::string deep;
     for (std::size_t i = 0; i < ts2::want_trees::kMaxDepth + 5; ++i) {

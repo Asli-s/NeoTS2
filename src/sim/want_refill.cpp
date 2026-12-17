@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -30,8 +32,10 @@ constexpr std::size_t kCategoryField = 0x2F;
 // Past this many records in all, adding one drops the oldest record of the same want, so a Sim
 // satisfying wants without end can't use up memory.
 constexpr std::size_t kMaxHistoryRecords = 20000;
-// A history record flag: the trees don't follow records that have it.
-constexpr std::uint8_t kSkippedRecord = 0x10;
+// History record flags. A refill gives a record the trees have no more use for the first, and the
+// next refill the second if it is still of no use. The trees don't follow records with the second,
+// and the next save drops them.
+constexpr std::uint8_t kUnusedRecord = 0x08, kSkippedRecord = 0x10;
 constexpr std::uint8_t kHeld = 0x01;
 // Where the fear places start in WantsState::slotNodes.
 constexpr std::size_t kFearSlots = 1000;
@@ -54,20 +58,6 @@ std::int32_t categoryOf(CodeSource& code, std::uint32_t guid) {
     return type != nullptr ? type->definition.field(kCategoryField) : -1;
 }
 
-// The node's subject: its want's argument kind. A want without one whose event names a Sim or an
-// object has a Sim or an object as its subject.
-WantArgument subjectOf(const WantDefinition& def) {
-    if (def.argument == WantArgument::None) {
-        if (def.eventRequiresSim) {
-            return WantArgument::Sim;
-        }
-        if (def.eventRequiresObject) {
-            return WantArgument::Object;
-        }
-    }
-    return def.argument;
-}
-
 // The node's lifetime and frequency in sim seconds. The game never reads the file's frequency,
 // so a node that regenerates takes its lifetime as its frequency instead.
 std::pair<std::int32_t, std::int32_t> lifeAndFrequency(const Node& node) {
@@ -86,6 +76,7 @@ struct Item {
     const Tree* tree = nullptr;
     std::int32_t node = -1;
     std::int32_t parent = -1;
+    std::size_t record = 0;  // a history record's place in its want's group
 };
 
 // Whether a history record is an event of this node's want, by the node's subject.
@@ -95,7 +86,7 @@ bool nodeMatches(const Node& node, const WantDefinition& def, const swaf::Want& 
     }
     const auto objectField = static_cast<std::int32_t>(node.objectField);
     const auto integerField = static_cast<std::int32_t>(node.integerField);
-    switch (subjectOf(def)) {
+    switch (def.argument) {
     case WantArgument::None:
     case WantArgument::Sim:
         break;
@@ -140,7 +131,7 @@ void buildArgument(swaf::Want& out, const Node& node, WantArgument subject, std:
             if (subject == WantArgument::Category) {
                 const Node& n = above.tree->nodes[static_cast<std::size_t>(above.node)];
                 const WantDefinition* def = world.wantDefinition(n.wantId);
-                if (def != nullptr && subjectOf(*def) == WantArgument::Category) {
+                if (def != nullptr && def->argument == WantArgument::Category) {
                     out.argument = static_cast<std::int32_t>(n.objectField);
                     break;
                 }
@@ -221,6 +212,59 @@ public:
         sim_ = world_.nextAfter(0, [&](const SimObject& o) { return o.isPerson() && world_.neighborIdOf(o) == neighbor_; });
     }
 
+    // Takes away every want and fear that is not held and no longer valid. True when any went.
+    bool verify() {
+        const auto filled = [](const std::vector<swaf::Want>& list) {
+            return static_cast<std::size_t>(std::count_if(list.begin(), list.end(), [](const swaf::Want& w) { return w.guid != 0; }));
+        };
+        auto& wants = world_.neighborWants(neighbor_);
+        auto& fears = world_.neighborFears(neighbor_);
+        const std::size_t before = filled(wants) + filled(fears);
+        return keep(wants, false) + keep(fears, false) < before;
+    }
+
+    // See newLifetimeWant.
+    void pickLifetimeWant(LifetimeWantPick pick) {
+        const content::WantDefinitions* defs = world_.wantDefinitions();
+        std::vector<swaf::Want> choices;
+        if (defs != nullptr) {
+            for (const content::LifetimeWant& entry : defs->lifetimeWants) {
+                const WantDefinition* def = world_.wantDefinition(entry.guid);
+                if (def == nullptr) {
+                    continue;
+                }
+                swaf::Want want;
+                want.version = swaf::kWrittenWantVersion;
+                want.id = static_cast<std::uint16_t>(neighbor_);
+                want.guid = entry.guid;
+                want.type = static_cast<std::uint8_t>(def->argument);
+                want.argument = entry.argument;
+                want.value = entry.value;
+                want.tail = {0, def->score, def->influence};
+                if (pick == LifetimeWantPick::NextUnchecked ? offerable(want) : valid(want)) {
+                    choices.push_back(std::move(want));
+                }
+            }
+        }
+        if (choices.empty()) {
+            world_.setLifetimeWant(neighbor_, std::nullopt);
+            return;
+        }
+        std::size_t at = 0;
+        if (pick == LifetimeWantPick::Random) {
+            // The game draws this from a generator apart from the simulator's, which is only read here.
+            // The large factor spreads the Sims that ask at the same moment.
+            SimRandom random(c_->vm.rng.state() ^ static_cast<std::uint16_t>(neighbor_) * 0x9E3779B1u);
+            at = static_cast<std::size_t>((static_cast<std::uint64_t>(random()) * choices.size()) >> 32);
+        } else if (const swaf::Want* now = world_.lifetimeWant(neighbor_)) {
+            const auto same = std::find_if(choices.begin(), choices.end(), [&](const swaf::Want& w) { return sameWant(w, *now); });
+            if (same != choices.end() && same + 1 != choices.end()) {
+                at = static_cast<std::size_t>(same - choices.begin()) + 1;
+            }
+        }
+        world_.setLifetimeWant(neighbor_, std::move(choices[at]));
+    }
+
     bool hasTrees() const { return world_.wantTrees() != nullptr && world_.hasWantDefinitions(); }
 
     void build() { makeCandidates(); }
@@ -258,7 +302,57 @@ public:
         }
     }
 
+    // Marks the history's records the trees have no more use for (see kUnusedRecord). Of the records
+    // one tree node still uses, the newest about each Sim, object and so on counts, with the records
+    // it was reached from. The start want and Memorable and Power wants are never marked.
+    void markUnused() {
+        std::set<std::pair<std::uint32_t, std::size_t>> used;
+        for (const auto& [node, items] : usefulItems_) {
+            std::map<std::int32_t, std::int32_t> newest;
+            for (const std::int32_t at : items) {
+                const swaf::Want& want = items_[static_cast<std::size_t>(at)].want;
+                const auto [it, first] = newest.try_emplace(want.argument, at);
+                if (!first && recordTime(want) >= recordTime(items_[static_cast<std::size_t>(it->second)].want)) {
+                    it->second = at;
+                }
+            }
+            for (const auto& [argument, item] : newest) {
+                for (std::int32_t at = item; at >= 0; at = items_[static_cast<std::size_t>(at)].parent) {
+                    const Item& above = items_[static_cast<std::size_t>(at)];
+                    used.emplace(above.want.guid, above.record);
+                }
+            }
+        }
+        for (auto& [guid, records] : history_->records) {
+            const WantDefinition* def = world_.wantDefinition(guid);
+            const bool keep = guid == kHistoryStartWant || (def != nullptr && def->level != content::WantLevel::Transitory);
+            for (std::size_t i = 0; i < records.size(); ++i) {
+                std::uint8_t& flags = records[i].flags;
+                if (flags & kSkippedRecord) {
+                    continue;
+                }
+                if (keep || used.contains({guid, i})) {
+                    flags &= static_cast<std::uint8_t>(~kUnusedRecord);
+                } else {
+                    flags |= (flags & kUnusedRecord) ? kSkippedRecord : kUnusedRecord;
+                }
+            }
+        }
+    }
+
+    // Whether the lifetime want is one the installed packs and objects still offer.
+    bool lifetimeWantFits() {
+        const swaf::Want* want = world_.lifetimeWant(neighbor_);
+        return want != nullptr && offerable(*want);
+    }
+
 private:
+    // A history record and its place in its want's group.
+    struct Event {
+        const swaf::Want* want = nullptr;
+        std::size_t record = 0;
+    };
+
     struct Candidate {
         Item item;
         float score = 0;
@@ -282,7 +376,7 @@ private:
         item.want.id = static_cast<std::uint16_t>(neighbor_);
         item.want.guid = n.wantId;
         if (def != nullptr) {
-            buildArgument(item.want, n, subjectOf(*def), parent, items_, world_);
+            buildArgument(item.want, n, def->argument, parent, items_, world_);
             item.want.tail = {0, pointsOf(n, *def), def->influence};
         }
         return item;
@@ -291,15 +385,16 @@ private:
     // The records of the node's want in the history that the node matches. Looking a want up gives
     // the history an empty group for it when it has none, as the game's lookup does, and the
     // group is saved.
-    void events(const Node& node, std::vector<const swaf::Want*>& out) const {
+    void events(const Node& node, std::vector<Event>& out) const {
         out.clear();
         const WantDefinition* def = world_.wantDefinition(node.wantId);
         if (def == nullptr) {
             return;
         }
-        for (const auto& record : history_->records[node.wantId]) {
-            if (!(record.flags & kSkippedRecord) && nodeMatches(node, *def, record, c_->code)) {
-                out.push_back(&record);
+        const auto& records = history_->records[node.wantId];
+        for (std::size_t i = 0; i < records.size(); ++i) {
+            if (!(records[i].flags & kSkippedRecord) && nodeMatches(node, *def, records[i], c_->code)) {
+                out.push_back({&records[i], i});
             }
         }
     }
@@ -307,10 +402,10 @@ private:
     // Every tree's root becomes a candidate when it is visible and its want is not in the history
     // (or it regenerates). Each history record of a root's want leads to the root's children: a
     // child becomes a candidate while the record is younger than the child's lifetime, unless
-    // the child's own want is in the history and it doesn't regenerate. A child's own records lead
-    // on to its children the same way.
+    // the child's own want came true since and it doesn't regenerate. A child's own records lead
+    // on to its children the same way, those from after the record and within the child's lifetime.
     void makeCandidates() {
-        std::vector<const swaf::Want*> found;
+        std::vector<Event> found;
         for (const Tree& tree : *world_.wantTrees()) {
             const Node& root = tree.nodes.front();
             if (world_.wantDefinition(root.wantId) == nullptr) {
@@ -325,33 +420,40 @@ private:
                 candidates_.push_back({makeItem(tree, 0, -1)});
             }
             const std::size_t first = items_.size();
-            for (const swaf::Want* event : found) {
+            for (const Event& event : found) {
                 if (items_.size() >= kMaxItems) {
                     diag::warnOnce("wants: a refill made too many candidates and stops there");
                     return;
                 }
-                items_.push_back({*event, &tree, 0, -1});
+                items_.push_back({*event.want, &tree, 0, -1, event.record});
             }
             for (std::size_t at = first; at < items_.size(); ++at) {
                 const Item parent = items_[at];
                 const Node& from = tree.nodes[static_cast<std::size_t>(parent.node)];
+                const std::int64_t age = std::int64_t{now_} - recordTime(parent.want);
+                bool useful = from.children.empty() && !from.regeneration && withinLife(from, age);
                 for (const std::int32_t child : from.children) {
                     const Node& node = tree.nodes[static_cast<std::size_t>(child)];
                     events(node, found);
-                    std::erase_if(found, [&](const swaf::Want* e) { return !inheritsFrom(*e, parent.want); });
-                    for (const swaf::Want* event : found) {
+                    std::erase_if(found, [&](const Event& e) {
+                        const std::int64_t since = std::int64_t{recordTime(*e.want)} - recordTime(parent.want);
+                        return since <= 0 || !withinLife(node, since) || !inheritsFrom(*e.want, parent.want);
+                    });
+                    for (const Event& event : found) {
                         if (items_.size() >= kMaxItems) {
                             diag::warnOnce("wants: a refill made too many candidates and stops there");
                             return;
                         }
-                        items_.push_back({*event, &tree, child, static_cast<std::int32_t>(at)});
+                        items_.push_back({*event.want, &tree, child, static_cast<std::int32_t>(at), event.record});
                     }
                     if (!found.empty() && !node.regeneration) {
                         continue;
                     }
-                    const std::int64_t age = std::int64_t{now_} - recordTime(parent.want);
-                    const auto life = lifeAndFrequency(node).first;
-                    if (age < 0 || (life > 0 && age >= life) || !node.visible) {
+                    if (age < 0 || !withinLife(node, age)) {
+                        continue;
+                    }
+                    useful = true;
+                    if (!node.visible) {
                         continue;
                     }
                     if (candidates_.size() >= kMaxItems) {
@@ -360,8 +462,16 @@ private:
                     }
                     candidates_.push_back({makeItem(tree, child, static_cast<std::int32_t>(at))});
                 }
+                if (useful) {
+                    usefulItems_[{&tree, parent.node}].push_back(static_cast<std::int32_t>(at));
+                }
             }
         }
+    }
+
+    static bool withinLife(const Node& node, std::int64_t age) {
+        const auto life = lifeAndFrequency(node).first;
+        return life <= 0 || age < life;
     }
 
     // Whether a child's record goes with the parent's: when both have an argument of the same
@@ -525,12 +635,15 @@ private:
     std::size_t keep(std::vector<swaf::Want>& list, bool forced) {
         std::size_t kept = 0;
         for (std::size_t at = 0; at < list.size(); ++at) {
-            auto& want = list[at];
+            // A copy, as a mod's check tree could change the list.
+            const swaf::Want want = list[at];
             if (want.guid == 0) {
                 continue;
             }
             if (!(want.flags & kHeld) && (forced || !valid(want))) {
-                want = {};
+                if (at < list.size()) {
+                    list[at] = {};
+                }
                 slotNodes().erase(slotKey(list, at));
             } else {
                 ++kept;
@@ -539,9 +652,15 @@ private:
         return kept;
     }
 
-    // Whether a want may be offered: its packs are installed, a category want's category has an
-    // object worth its value, and its definition's checkTree (if any) is true for it.
+    // Whether a want may be offered: it is offerable and its definition's checkTree (if any) is true
+    // for it.
     bool valid(const swaf::Want& want) {
+        return offerable(want) && checkTree(*world_.wantDefinition(want.guid), want);
+    }
+
+    // Whether the want's packs are installed and a category want's category has an object worth its
+    // value.
+    bool offerable(const swaf::Want& want) {
         const WantDefinition* def = world_.wantDefinition(want.guid);
         if (def == nullptr || (def->gameVersionFlags & c_->installedPacks) == 0) {
             return false;
@@ -559,7 +678,7 @@ private:
                 return false;
             }
         }
-        return checkTree(*def, want);
+        return true;
     }
 
     const std::map<std::uint16_t, std::int16_t>& categoryValues() {
@@ -637,9 +756,10 @@ private:
             std::any_of(list.begin(), list.end(), [&](const swaf::Want& s) { return s.guid != 0 && lessSpecific(want, s); })) {
             return;
         }
+        // Asked before the list is searched, as a mod's check tree could change it.
+        const bool ok = valid(want);
         auto same = std::find_if(list.begin(), list.end(), [&](const swaf::Want& s) { return s.guid != 0 && sameWant(s, want); });
         const bool found = same != list.end();
-        const bool ok = valid(want);
         if (ok) {
             auto match = same;
             if (!found) {
@@ -741,6 +861,9 @@ private:
     std::int32_t scoreNow_ = 0;
     std::vector<Item> items_;
     std::vector<Candidate> candidates_;
+    // By tree node, the items that still lead to a want, offered or hidden. A record of a node
+    // without children is one while it is within the node's lifetime.
+    std::map<std::pair<const Tree*, std::int32_t>, std::vector<std::int32_t>> usefulItems_;
     std::vector<std::pair<swaf::Want, bool>> checked_;
 };
 
@@ -866,6 +989,35 @@ bool wantMatches(const swaf::Want& want, const swaf::Want& request, content::Wan
     return wantCompare(op, request.value, want.value);
 }
 
+namespace {
+
+// Earlier versions of this program recorded an event about a Sim without a kind when its definition
+// names none, with the Sim's neighbor id as the value. Such records get their Sim back.
+void nameLostSims(const World& world, std::vector<swaf::Want>& records) {
+    for (swaf::Want& record : records) {
+        if (record.type == static_cast<std::uint8_t>(WantArgument::None) && record.value > 0 && world.neighbor(record.value) != nullptr) {
+            record.type = static_cast<std::uint8_t>(WantArgument::Sim);
+            record.argument = std::exchange(record.value, std::int16_t{0});
+        }
+    }
+}
+
+// Every history starts with a record of the start want, which a history without one gets now.
+void recordStart(WantHistory& history, std::int16_t neighbor, std::int32_t clock) {
+    auto& start = history.records[kHistoryStartWant];
+    if (std::any_of(start.begin(), start.end(), [](const swaf::Want& r) { return (r.flags & kSkippedRecord) == 0; })) {
+        return;
+    }
+    swaf::Want record;
+    record.version = swaf::kWrittenWantVersion;
+    record.id = static_cast<std::uint16_t>(neighbor);
+    record.guid = kHistoryStartWant;
+    record.tail = {historyNow(history, clock, 1), 0, 0};
+    start.push_back(std::move(record));
+}
+
+} // namespace
+
 WantHistory& wantHistory(World& world, std::int16_t neighbor) {
     WantsState& state = world.wantsState();
     auto found = state.histories.find(neighbor);
@@ -875,23 +1027,17 @@ WantHistory& wantHistory(World& world, std::int16_t neighbor) {
             history = *saved;
             // A want the game doesn't know loses its records but keeps its group, which is saved.
             for (auto& [guid, records] : history.records) {
-                if (world.wantDefinition(guid) == nullptr) {
+                const WantDefinition* def = world.wantDefinition(guid);
+                if (def == nullptr) {
                     records.clear();
+                } else if (def->argument == WantArgument::Sim) {
+                    nameLostSims(world, records);
                 }
             }
         }
         history.lastClock = state.clock;
         found = state.histories.emplace(neighbor, std::move(history)).first;
-        // Every history starts with a record of the start want, which a new Sim's gets now.
-        auto& start = found->second.records[kHistoryStartWant];
-        if (std::none_of(start.begin(), start.end(), [](const swaf::Want& r) { return (r.flags & kSkippedRecord) == 0; })) {
-            swaf::Want record;
-            record.version = swaf::kWrittenWantVersion;
-            record.id = static_cast<std::uint16_t>(neighbor);
-            record.guid = kHistoryStartWant;
-            record.tail = {historyNow(found->second, state.clock, 1), 0, 0};
-            start.push_back(std::move(record));
-        }
+        recordStart(found->second, neighbor, state.clock);
     }
     return found->second;
 }
@@ -916,6 +1062,18 @@ void addWantHistory(World& world, std::int16_t neighbor, swaf::Want record) {
         records.erase(records.begin());
     }
     records.push_back(std::move(record));
+}
+
+void setWantClock(World& world, std::int16_t neighbor, std::int32_t time) {
+    WantHistory& history = wantHistory(world, neighbor);
+    history.time = time;
+    history.lastClock = world.wantsState().clock;
+}
+
+void moveWantClock(World& world, std::int16_t neighbor, std::int32_t seconds) {
+    WantHistory& history = wantHistory(world, neighbor);
+    // Wraps as the game's sum does.
+    history.time = static_cast<std::int32_t>(static_cast<std::uint32_t>(history.time) + static_cast<std::uint32_t>(seconds));
 }
 
 void forgetWantPlace(World& world, std::int16_t neighbor, std::size_t place, bool fear) {
@@ -970,7 +1128,15 @@ namespace {
 // Sim is queued, else the selected Sim, else the first queued.
 void processWants(const WantContext& context, std::int16_t pick) {
     WantsState& state = context.world.wantsState();
+    if (state.refilling) {
+        return;
+    }
     if (state.refill) {
+        struct Busy {
+            bool& flag;
+            explicit Busy(bool& f) : flag(f) { flag = true; }
+            ~Busy() { flag = false; }
+        } busy{state.refilling};
         RefillWork& work = *state.refill;
         work.refill.use(context);
         switch (work.stage) {
@@ -984,9 +1150,13 @@ void processWants(const WantContext& context, std::int16_t pick) {
             break;
         case RefillWork::Stage::Fill:
             work.refill.fill(work.level, work.oldWants, work.oldFears);
+            if (context.world.lifetimeWant(work.neighbor) == nullptr) {
+                work.refill.pickLifetimeWant(LifetimeWantPick::Random);
+            }
             work.stage = RefillWork::Stage::Done;
             break;
         case RefillWork::Stage::Done:
+            work.refill.markUnused();
             state.refill.reset();
             break;
         }
@@ -1023,6 +1193,64 @@ void stepWants(const WantContext& context) {
     processWants(context, 0);
 }
 
+void clearWantHistory(const WantContext& context, std::int16_t neighbor) {
+    finishWantRefill(context, neighbor);
+    WantHistory& history = wantHistory(context.world, neighbor);
+    const std::int32_t clock = context.world.wantsState().clock;
+    history = {};
+    history.lastClock = clock;
+    recordStart(history, neighbor, clock);
+}
+
+void loadSimWants(const WantContext& context, const SimObject& sim) {
+    constexpr std::size_t kSpeciesPersonData = 0xBA;
+    constexpr std::uint32_t kLeastWants = 4, kLeastFears = 3;
+    World& world = context.world;
+    const std::int16_t neighbor = world.neighborIdOf(sim);
+    if (neighbor == 0 || world.neighbor(neighbor) == nullptr || sim.personData[kSpeciesPersonData] != 0) {
+        return;
+    }
+    Refill refill(context, neighbor);
+    if (!refill.hasTrees()) {
+        return;
+    }
+    bool missing = false;
+    if (!refill.lifetimeWantFits()) {
+        if (world.lifetimeWant(neighbor) != nullptr) {
+            world.setLifetimeWant(neighbor, std::nullopt);
+        }
+        missing = true;
+    }
+    swaf::Slots slots = world.wantSlots(neighbor);
+    if (slots.wants < kLeastWants || slots.fears < kLeastFears) {
+        slots.wants = std::max(slots.wants, kLeastWants);
+        slots.fears = std::max(slots.fears, kLeastFears);
+        world.setWantSlots(neighbor, slots);
+        missing = true;
+    }
+    if (missing) {
+        queueWantRefill(world, neighbor, 3);
+    }
+}
+
+void verifyWants(const WantContext& context, std::int16_t neighbor) {
+    if (context.world.neighbor(neighbor) == nullptr) {
+        return;
+    }
+    if (!context.world.wantsState().queue.contains(neighbor)) {
+        saveWantsForRefill(context.world, neighbor);
+    }
+    if (Refill(context, neighbor).verify()) {
+        queueWantRefill(context.world, neighbor, 3);
+    }
+}
+
+void newLifetimeWant(const WantContext& context, std::int16_t neighbor, LifetimeWantPick pick) {
+    if (context.world.neighbor(neighbor) != nullptr) {
+        Refill(context, neighbor).pickLifetimeWant(pick);
+    }
+}
+
 void prepareWantsForSave(const WantContext& context) {
     std::set<std::int16_t> ids;
     for (const auto& [id, history] : context.world.wantsState().histories) {
@@ -1036,7 +1264,9 @@ void prepareWantsForSave(const WantContext& context) {
     });
     for (const std::int16_t id : ids) {
         finishWantRefill(context, id);
-        wantHistory(context.world, id);
+        for (auto& [guid, records] : wantHistory(context.world, id).records) {
+            std::erase_if(records, [](const swaf::Want& r) { return (r.flags & kSkippedRecord) != 0; });
+        }
     }
 }
 
@@ -1044,7 +1274,9 @@ void finishWantRefill(const WantContext& context, std::int16_t neighbor) {
     // A refill takes four stages, and the one in progress ends first. The bound only guards
     // against a refill that never ends.
     constexpr int kMostStages = 64;
-    for (int stage = 0; stage < kMostStages && wantRefillWaiting(context.world, neighbor); ++stage) {
+    const WantsState& state = context.world.wantsState();
+    const auto unfinished = [&] { return state.queue.contains(neighbor) || (state.refill && state.refill->neighbor == neighbor); };
+    for (int stage = 0; stage < kMostStages && unfinished(); ++stage) {
         processWants(context, neighbor);
     }
 }

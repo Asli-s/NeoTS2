@@ -41,6 +41,8 @@ struct WantsState {
     std::map<std::int16_t, std::pair<std::vector<swaf::Want>, std::vector<swaf::Want>>> savedLists;
     // The refill in progress. It moves on one stage a tick (see stepWants).
     std::shared_ptr<RefillWork> refill;
+    // Set while a stage of the refill runs. A check tree it runs can't start the stage over.
+    bool refilling = false;
     // Each Sim's history in use on this lot, by neighbor id.
     std::map<std::int16_t, WantHistory> histories;
     // The highest OBJD field 0x12 among the catalog objects of each want category (field 0x2F),

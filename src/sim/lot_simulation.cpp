@@ -88,6 +88,23 @@ content::ResourceIndex loadCode(const std::filesystem::path& install, const std:
     return index;
 }
 
+// The want definitions and want trees of the player's mods. The game reads both like any other
+// resource, so a mod can replace one or add its own.
+std::vector<content::WantResource> modWantResources(content::ResourceIndex& index) {
+    std::vector<content::WantResource> out;
+    for (const auto& r : index.resources()) {
+        if (r.entry.key.type != types::kWantDefinition && r.entry.key.type != types::kWantTree) {
+            continue;
+        }
+        try {
+            out.push_back({r.entry.key, index.read(r)});
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("wants: a mod's want that can't be read is left out: ") + ex.what());
+        }
+    }
+    return out;
+}
+
 std::shared_ptr<LuaRuntime> loadScripts(const std::filesystem::path& install, CodeSource& code) {
     const auto package = content::objectScriptsPackage(install);
     if (!package) {
@@ -283,19 +300,21 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     // The want definitions come first: wants saved by an older game take numbers from them as the
     // neighborhood loads.
     if (const auto wants = content::wantsPackage(install)) {
-        auto defs = std::make_shared<content::WantDefinitions>(content::loadWantDefinitions(*wants));
+        const auto mods = modWantResources(index_);
+        auto defs = std::make_shared<content::WantDefinitions>(content::loadWantDefinitions(*wants, mods));
         if (const auto tuning = content::wantTuningPackage(install)) {
             const std::string text = content::loadWantTuning(*tuning);
             defs->categories = content::parseWantCategories(text);
             defs->aspirationLevels = content::parseAspirationLevels(text);
             defs->lifetimeGoals = content::parseLifetimeGoals(text);
+            defs->lifetimeWants = content::parseLifetimeWants(text);
             if (const auto influence = content::parseInfluenceCurve(text)) {
                 defs->influenceLevels = influence->inverse();
             }
         }
         world_.setWantDefinitions(std::move(defs));
         if (const auto trees = content::wantTreesPackage(install)) {
-            world_.setWantTrees(std::make_shared<const std::vector<want_trees::Tree>>(content::loadWantTrees(*trees)));
+            world_.setWantTrees(std::make_shared<const std::vector<want_trees::Tree>>(content::loadWantTrees(*trees, mods)));
         }
     }
     const auto hoodFolder = neighborhoodPackage.empty() ? content::neighborhoodOfLot(lot) : neighborhoodPackage.parent_path();
@@ -314,6 +333,10 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         }
         addTypeNeighbors(world_, code_);
         linkSimsToNeighbors(world_);
+        world_.nextAfter(0, [&](const SimObject& object) {
+            loadSimWants({world_, code_, vm_, installedPacks_}, object);
+            return false;
+        });
         // Globals 0x28 and 0x36 are the id and type of the neighborhood that places the lot: a
         // sub-neighborhood's for one of its lots, so that "Lot - Is College Lot?" sees type 2 on a
         // college's lots. Scripts ask NeighborhoodManager about the id.

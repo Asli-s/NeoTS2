@@ -16,6 +16,7 @@ namespace ts2::sim {
 class World;
 class Vm;
 class CodeSource;
+struct SimObject;
 
 // How the game offers a Sim new wants and fears. A satisfied want goes into the Sim's history and
 // queues the Sim. Each tick the wants manager takes a queued Sim, makes candidates from the want
@@ -61,6 +62,12 @@ struct WantContext {
 // level asked for (see WantsState::queue). A Sim not queued yet has its lists saved for levels 0 and 1.
 void queueWantRefill(World& world, std::int16_t neighbor, int level);
 
+// Gets a Sim's wants ready as it is made or comes with the lot, as the game does when it links the Sim
+// to its neighbor. A lifetime want the installed packs don't offer is dropped, and the Sim gets at
+// least 4 places for wants and 3 for fears. A Sim that lacked any of these is queued for new wants.
+// Pets have none.
+void loadSimWants(const WantContext& context, const SimObject& sim);
+
 // Saves the Sim's wants and fears for its next refill and sets their times to 0. A satisfied want
 // does this for a Sim not queued yet, before the want leaves its place.
 void saveWantsForRefill(World& world, std::int16_t neighbor);
@@ -80,11 +87,35 @@ void finishWantRefill(const WantContext& context, std::int16_t neighbor);
 
 // Gets the wants of every Sim on the lot and every Sim whose history is in use ready to be saved:
 // each Sim's waiting refill is run (see finishWantRefill) and its history made (see wantHistory),
-// as the game's save does for each Sim it writes.
+// as the game's save does for each Sim it writes. History records two refills in a row had no use for
+// are dropped.
 void prepareWantsForSave(const WantContext& context);
 
 // Forgets which tree node filled a place of the Sim's wants (or fears) once the place empties.
 void forgetWantPlace(World& world, std::int16_t neighbor, std::size_t place, bool fear);
+
+// Forgets what the Sim's wants have done. Its history starts again at time 0 with the start want.
+// A refill the Sim waits for ends first.
+void clearWantHistory(const WantContext& context, std::int16_t neighbor);
+
+// Sets the clock of the Sim's history (sim seconds), or moves it on (back when negative). The want
+// trees then see the history's records as older or younger.
+void setWantClock(World& world, std::int16_t neighbor, std::int32_t time);
+void moveWantClock(World& world, std::int16_t neighbor, std::int32_t seconds);
+
+// Takes away the Sim's wants and fears that may no longer be offered, other than the held ones, and
+// queues the Sim for new ones when any went.
+void verifyWants(const WantContext& context, std::int16_t neighbor);
+
+// How newLifetimeWant chooses from the tuning's lifetime wants.
+enum class LifetimeWantPick {
+    Random,         // any the Sim may have
+    Next,           // the one after the Sim's own in the tuning's order, of those it may have
+    NextUnchecked,  // the same without asking the wants' check trees, so of every aspiration
+};
+
+// Gives the Sim a new lifetime want, or none when it may have none.
+void newLifetimeWant(const WantContext& context, std::int16_t neighbor, LifetimeWantPick pick);
 
 // Puts a satisfied want into the Sim's history at the history's current time.
 void addWantHistory(World& world, std::int16_t neighbor, swaf::Want record);

@@ -1046,6 +1046,31 @@ void wantsSavedByAnOlderGameAreSavedAnew() {
     const auto record = ts2::swaf::readRecord(ts2::sim::hoodsave::bodyOf(hood.resources[0]));
     CHECK(record && record->wants.size() == 3 && record->maxWants == 4 && record->maxFears == 3 && record->lastValue == 0);
     CHECK(record && record->wants[0].flags == 7 && record->wants[1].flags == 6 && record->historyValue == 900);
+
+    // A lifetime want given this run is saved over a record of the current version, and so is none.
+    ts2::swaf::Want lifetime = want(10, kKiss, {0, 25000, 10000});
+    const auto savedLifetime = [&] {
+        CHECK(ts2::sim::hoodsave::saveWants(hood, world, {}) == 1);
+        // A record that gets shorter keeps the old one's last bytes after it.
+        std::size_t leftOver = 0;
+        const auto again = ts2::swaf::readRecord(ts2::sim::hoodsave::bodyOf(hood.resources[0]), &leftOver);
+        CHECK(again.has_value());
+        return again ? again->extra : std::nullopt;
+    };
+    CHECK(!savedLifetime());
+    world.setLifetimeWant(1, lifetime);
+    const auto kept = savedLifetime();
+    CHECK(kept && kept->guid == kKiss && kept->tail == lifetime.tail);
+    world.setLifetimeWant(1, std::nullopt);
+    CHECK(!savedLifetime());
+
+    // On loading, one the definitions don't know is dropped, and so is one of an older record.
+    const auto loadedLifetime = [&](std::uint32_t version, std::uint32_t guid) {
+        loaded.wants[1].version = version;
+        loaded.wants[1].extra = want(10, guid, {0, 1, 1});
+        return ts2::sim::savedNeighborhood(loaded, code, {}, &defs)->lifetimeWants.contains(1);
+    };
+    CHECK(loadedLifetime(6, kKiss) && !loadedLifetime(6, kUnknown) && !loadedLifetime(5, kKiss));
 }
 
 // A neighbor's data tables are saved only when a script changed them, a neighbor left with none

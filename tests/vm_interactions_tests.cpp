@@ -3652,6 +3652,283 @@ void wantTreesOfferNewWants() {
     CHECK(world.neighborWants(27)[1].guid == 0);
 }
 
+// A refill marks the records its trees have no use for, the next one skips those still of no use, and
+// a save drops them. Of one node's records about the same Sim only the newest counts. The start want
+// and Memorable wants stay.
+void unusedWantRecordsAreDropped() {
+    constexpr std::uint32_t kTrigger = 0x0DDD0001, kChild = 0x0DDD0002, kMemorable = 0x0DDD0003, kSimGuid = 0x51515151;
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    Vm vm(code, {}, &world);
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {27, 31};
+    hood->neighbors[27].guid = kSimGuid;
+    hood->neighbors[31].guid = 0x52525252;
+    const auto record = [](std::uint32_t guid, std::int32_t time) {
+        ts2::swaf::Want want;
+        want.id = 27;
+        want.guid = guid;
+        want.type = 1;
+        want.argument = 31;
+        want.tail = {time, 0, 0};
+        return want;
+    };
+    auto& history = hood->wantHistories[27];
+    history.time = 2000;
+    history.records[kTrigger] = {record(kTrigger, 1000), record(kTrigger, 1500)};
+    history.records[kChild] = {record(kChild, 500)};
+    history.records[kMemorable] = {record(kMemorable, 600)};
+    world.setNeighborhood(hood);
+    auto defs = std::make_shared<ts2::content::WantDefinitions>();
+    using ts2::content::WantArgument;
+    using ts2::content::WantOperator;
+    for (const std::uint32_t guid : {kTrigger, kChild, kMemorable}) {
+        defs->byGuid[guid] = {guid, "want", WantArgument::Sim, WantOperator::None, 750, ""};
+    }
+    defs->byGuid[kMemorable].level = ts2::content::WantLevel::Memorable;
+    defs->byGuid[ts2::sim::kHistoryStartWant] = {ts2::sim::kHistoryStartWant, "start", WantArgument::None, WantOperator::None, 0, ""};
+    world.setWantDefinitions(defs);
+    auto trees = std::make_shared<std::vector<ts2::want_trees::Tree>>(1);
+    auto& tree = trees->front();
+    tree.nodes.resize(2);
+    tree.nodes[0].wantId = kTrigger;
+    tree.nodes[0].children = {1};
+    tree.nodes[1].wantId = kChild;
+    tree.nodes[1].parent = 0;
+    tree.nodes[1].visible = true;
+    tree.nodes[1].inheritSubject = true;
+    tree.nodes[1].lifetime = 2;  // hours
+    tree.nodes[1].minScore = 10;
+    tree.nodes[1].maxScore = 50;
+    world.setWantTrees(trees);
+    const auto refill = [&] {
+        ts2::sim::queueWantRefill(world, 27, 3);
+        ts2::sim::finishWantRefill({world, code, vm, 1}, 27);
+    };
+    auto& records = ts2::sim::wantHistory(world, 27).records;
+
+    // The child's own record is older than the triggers, so the child is offered all the same.
+    refill();
+    CHECK(world.neighborWants(27)[0].guid == kChild);
+    CHECK(records[kTrigger][0].flags == 8 && records[kTrigger][1].flags == 0 && records[kChild][0].flags == 8);
+    CHECK(records[kMemorable][0].flags == 0 && records[ts2::sim::kHistoryStartWant].front().flags == 0);
+    refill();
+    CHECK(records[kTrigger][0].flags == 0x18 && records[kTrigger][1].flags == 0 && records[kChild][0].flags == 0x18);
+    ts2::sim::prepareWantsForSave({world, code, vm, 1});
+    CHECK(records[kTrigger].size() == 1 && records[kTrigger][0].tail[0] == 1500);
+    CHECK(records.contains(kChild) && records[kChild].empty() && records[kMemorable].size() == 1);
+    // Past the child's lifetime the trigger leads nowhere.
+    ts2::sim::wantHistory(world, 27).time = 1500 + 2 * 3600;
+    refill();
+    CHECK(records[kTrigger][0].flags == 8);
+}
+
+// A Sim that comes with the lot is queued for new wants when it has no lifetime want or too few
+// places, and not when it has them all. Pets are left alone.
+void simsWithoutWantsAreQueued() {
+    constexpr std::uint32_t kLifetime = 0x0DDD0004, kSimGuid = 0x51515151;
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    Vm vm(code, {}, &world);
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {27};
+    hood->neighbors[27].guid = kSimGuid;
+    hood->wantSlots[27] = {0, 0, 1};
+    ts2::swaf::Want lifetime;
+    lifetime.id = 27;
+    lifetime.guid = kLifetime;
+    hood->lifetimeWants[27] = lifetime;
+    world.setNeighborhood(hood);
+    auto defs = std::make_shared<ts2::content::WantDefinitions>();
+    defs->byGuid[kLifetime] = {kLifetime, "lifetime", ts2::content::WantArgument::None, ts2::content::WantOperator::None, 0, ""};
+    world.setWantDefinitions(defs);
+    world.setWantTrees(std::make_shared<std::vector<ts2::want_trees::Tree>>());
+    auto& sim = world.create(kObjectGroup, typed(kSimGuid, ts2::sim::kPersonType));
+    const ts2::sim::WantContext context{world, code, vm, 1};
+    auto& queue = world.wantsState().queue;
+
+    sim.personData[0xBA] = 1;
+    ts2::sim::loadSimWants(context, sim);
+    CHECK(queue.empty());
+    sim.personData[0xBA] = 0;
+    ts2::sim::loadSimWants(context, sim);
+    CHECK(queue.size() == 1 && queue.at(27) == 3 && world.wantSlots(27).wants == 4 && world.wantSlots(27).fears == 3);
+    queue.clear();
+    ts2::sim::loadSimWants(context, sim);
+    CHECK(queue.empty() && world.lifetimeWant(27) != nullptr);
+    // A lifetime want of a pack that isn't installed goes.
+    ts2::sim::loadSimWants({world, code, vm, 2}, sim);
+    CHECK(queue.size() == 1 && world.lifetimeWant(27) == nullptr);
+}
+
+// A lifetime want met by an event gives its points and influence once and stays with its time. The
+// influence keeps to what the Sim's level holds, and the Boundless Influence perk multiplies it.
+void lifetimeWantsGivePointsOnce() {
+    constexpr std::uint32_t kLifetime = 0x8E9560EB, kSimGuid = 0x51515151;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({
+        expr(owner::kStackObjectId, 0, op::kAssign, owner::kLiteral, 1, 1, E),
+        wantSatisfy(kLifetime, owner::kLiteral, 120, 0, T, F),
+    }));
+    code.addConstants(ts2::sim::kGlobalGroup, 0x156, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5});
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(kSimGuid, ts2::sim::kPersonType));
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {27};
+    hood->neighbors[27].guid = kSimGuid;
+    ts2::swaf::Want want;
+    want.id = 27;
+    want.guid = kLifetime;
+    want.value = 100;
+    want.tail = {0, 25000, 10000};
+    hood->lifetimeWants[27] = want;
+    world.setNeighborhood(hood);
+    auto defs = std::make_shared<ts2::content::WantDefinitions>();
+    defs->byGuid[kLifetime] = {kLifetime, "cash", ts2::content::WantArgument::None, ts2::content::WantOperator::GreaterThanOrEquals, 25000, ""};
+    defs->influenceLevels = ts2::content::parseInfluenceCurve("<influenceTuning curve=\"(0;0) (1;2000) (2;4000) (3;6000) (4;8000) (5;10000)\"/>")->inverse();
+    world.setWantDefinitions(defs);
+    sim.personData[0xB0] = 3;
+    sim.personData[0xB2] = 100;
+    Vm vm(code, {}, &world);
+
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    CHECK(sim.personData[0xA1] == 2500 && sim.personData[0xB2] == 8000);
+    const auto* met = world.lifetimeWant(27);
+    CHECK(met != nullptr && met->tail[0] > 0 && met->tail[0] == ts2::sim::wantHistory(world, 27).time);
+    CHECK(ts2::sim::wantHistory(world, 27).records.at(kLifetime)[0].tail[1] == 25000);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False && sim.personData[0xA1] == 2500);
+
+    // With the perk 300 points count five times, and a lifetime want's fill the level.
+    world.neighborDataTables(27)[1].values[ts2::sim::DataValue::ofString("Boundless Influence")] = ts2::sim::DataValue::ofBool(true);
+    sim.personData[0xB2] = 100;
+    want.tail[2] = 300;
+    world.setLifetimeWant(27, want);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.personData[0xB2] == 1600);
+    want.tail[2] = 10000;
+    world.setLifetimeWant(27, want);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.personData[0xB2] == 8000);
+    // Influence lost stops at the points the Sim keeps.
+    sim.personData[0xB1] = 50;
+    want.tail[2] = -9000;
+    world.setLifetimeWant(27, want);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && sim.personData[0xB2] == 50);
+}
+
+// Generic Sims Call 0x27 on a neighbor who is not on the lot: its history's clock is set and moved in
+// hours, its history starts again, wants that may no longer be offered go and queue it, and it gets
+// the next lifetime want or any.
+void scriptsChangeWantHistories() {
+    constexpr std::uint32_t kMet = 0x0DDD0001, kKnown = 0x0DDD0002, kOtherPack = 0x0DDD0003, kFirst = 0x0DDD0011, kSecond = 0x0DDD0012;
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    auto& object = world.create(kObjectGroup, typed(0x0BADF00D));
+    Instruction recalc;
+    recalc.opcode = 0x0001;
+    recalc.trueTarget = T;
+    recalc.falseTarget = F;
+    recalc.operands[0] = 0x27;
+    code.add(kObjectGroup, 0x1000, bhav({recalc}));
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {27};
+    hood->neighbors[27].guid = 0x51515151;
+    hood->neighbors[27].personData.assign(0xE0, 0);
+    const auto want = [](std::uint32_t guid, std::uint8_t flags) {
+        ts2::swaf::Want w;
+        w.id = 27;
+        w.guid = guid;
+        w.flags = flags;
+        w.tail = {500, 0, 0};
+        return w;
+    };
+    hood->wants[27] = {want(kKnown, 0), want(kOtherPack, 0), want(kOtherPack, 1)};
+    hood->wantHistories[27].time = 1000;
+    hood->wantHistories[27].records[kMet] = {want(kMet, 0)};
+    world.setNeighborhood(hood);
+    using ts2::content::WantArgument;
+    using ts2::content::WantOperator;
+    auto defs = std::make_shared<ts2::content::WantDefinitions>();
+    defs->byGuid[kMet] = {kMet, "met", WantArgument::None, WantOperator::None, 0, ""};
+    defs->byGuid[kKnown] = {kKnown, "known", WantArgument::None, WantOperator::None, 0, ""};
+    defs->byGuid[kOtherPack] = {kOtherPack, "pack", WantArgument::None, WantOperator::None, 0, ""};
+    defs->byGuid[kOtherPack].gameVersionFlags = 2;
+    defs->byGuid[kFirst] = {kFirst, "cash", WantArgument::None, WantOperator::None, 25000, ""};
+    defs->byGuid[kSecond] = {kSecond, "chef", WantArgument::Career, WantOperator::None, 25000, ""};
+    defs->byGuid[kSecond].influence = 10000;
+    defs->lifetimeWants = ts2::content::parseLifetimeWants(
+        "<want guid=\"0x5\"/><lifetimeWants><want guid=\"0x0ddd0011\" number=\"100\"/> <!-- Cash -->"
+        "<want guid=\"0x0DDD0003\"/><want object=\"0xEC9EBD5F\" guid=\"0x0DDD0012\"\tnumber=\"10\"/><want number=\"4\"/></lifetimeWants>");
+    CHECK(defs->lifetimeWants.size() == 3);
+    world.setWantDefinitions(defs);
+    Vm vm(code, {}, &world);
+    vm.globals[ts2::sim::global::kGameEdition] = 1;
+    world.wantsState().clock = 40;
+    const auto call = [&](std::int16_t mode, std::int16_t value) {
+        object.thread.temps[0] = mode;
+        object.thread.temps[1] = 27;
+        object.thread.temps[2] = value;
+        return vm.run(object, 0x1000).outcome == Outcome::True;
+    };
+    const auto& history = ts2::sim::wantHistory(world, 27);
+    CHECK(call(15, 48) && history.time == 48 * 3600 && history.lastClock == 40);
+    CHECK(call(15, 0) && history.time == 48 * 3600);
+    CHECK(call(16, -24) && history.time == 24 * 3600 && history.records.contains(kMet));
+
+    // The want of a pack that isn't installed goes, but not the held one.
+    const auto& wants = world.neighborWants(27);
+    CHECK(call(14, 0) && wants[0].guid == kKnown && wants[0].tail[0] == 0 && wants[1].guid == 0 && wants[2].guid == kOtherPack);
+    CHECK(world.wantsState().queue.contains(27) && world.wantsState().queue.at(27) == 3);
+
+    CHECK(call(11, 0) && history.records.size() == 1 && history.records.contains(ts2::sim::kHistoryStartWant) && history.time == 1);
+
+    // The want after none is the first, after the last the first again. The other pack's is left out.
+    CHECK(call(17, 1) && world.lifetimeWant(27)->guid == kFirst && world.lifetimeWant(27)->value == 100);
+    CHECK(call(17, 1));
+    const auto* chef = world.lifetimeWant(27);
+    CHECK(chef->guid == kSecond && chef->type == 5 && chef->argument == static_cast<std::int32_t>(0xEC9EBD5F) && chef->value == 10);
+    CHECK((chef->tail == std::vector<std::int32_t>{0, 25000, 10000}));
+    CHECK(call(17, 2) && world.lifetimeWant(27)->guid == kFirst);
+    CHECK(call(17, 0) && world.lifetimeWant(27) != nullptr && world.lifetimeWantChanged(27));
+
+    // The score is written to the person data of a neighbor elsewhere.
+    CHECK(call(13, 120) && world.neighborPersonValue(27, 0xA2) == 120);
+    object.thread.temps[0] = 11;
+    object.thread.temps[1] = 99;
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::Error);
+}
+
+// An event about a Sim saved without its kind, with the Sim as its value, gets its Sim back. Records
+// of wants about nothing, or whose value is no Sim, stay as they are.
+void wantHistoryNamesLostSims() {
+    constexpr std::uint32_t kKnowSim = 0x0DDD0001, kPlain = 0x0DDD0002;
+    ts2::sim::World world;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {27, 31};
+    hood->neighbors[27].guid = 0x51515151;
+    hood->neighbors[31].guid = 0x52525252;
+    const auto record = [](std::uint32_t guid, std::int16_t value) {
+        ts2::swaf::Want w;
+        w.id = 27;
+        w.guid = guid;
+        w.value = value;
+        w.tail = {1000, 0, 0};
+        return w;
+    };
+    hood->wantHistories[27].records[kKnowSim] = {record(kKnowSim, 31), record(kKnowSim, 99)};
+    hood->wantHistories[27].records[kPlain] = {record(kPlain, 31)};
+    world.setNeighborhood(hood);
+    auto defs = std::make_shared<ts2::content::WantDefinitions>();
+    using ts2::content::WantArgument;
+    using ts2::content::WantOperator;
+    defs->byGuid[kKnowSim] = {kKnowSim, "know", WantArgument::Sim, WantOperator::None, 0, ""};
+    defs->byGuid[kPlain] = {kPlain, "plain", WantArgument::None, WantOperator::None, 0, ""};
+    world.setWantDefinitions(defs);
+    const auto& records = ts2::sim::wantHistory(world, 27).records;
+    const auto& known = records.at(kKnowSim);
+    CHECK(known[0].type == 1 && known[0].argument == 31 && known[0].value == 0);
+    CHECK(known[1].type == 0 && known[1].argument == 0 && known[1].value == 99);
+    CHECK(records.at(kPlain)[0].type == 0 && records.at(kPlain)[0].value == 31);
+}
+
 // A want offered again goes back to its place in the lists saved when the Sim was queued, even when
 // the lists changed since. Only a Sim not queued yet has them saved, and only for levels 0 and 1.
 void wantRefillUsesTheSavedLists() {
@@ -4026,9 +4303,9 @@ void wantSatisfyGivesPointsAndRunsItsFeedback() {
     CHECK(t[0] == 27 && t[1] == 1 && t[2] == 750 && t[3] == 100 && t[5] == 40);
     CHECK(t[4] == 50);  // the level of the 1000 it had before
 
-    // Nothing left to match: nothing is given, and the tree is told so.
+    // Nothing left to match: nothing is given, and the tree is told so with the points it would be worth.
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::False);
-    CHECK(sim.personData[kScore] == 175 && t[1] == 0 && t[2] == 0);
+    CHECK(sim.personData[kScore] == 175 && t[1] == 0 && t[2] == 750 && t[3] == 175);
 
     // The score is held but the lifetime total still grows.
     world.neighborWants(27)[0] = slot;
@@ -4277,7 +4554,12 @@ std::vector<Test> vmInteractionTests() {
         {"Find Best Interaction scores what check trees advertise", findBestInteractionScoresWhatCheckTreesAdvertise},
         {"Want Satisfy matches current wants", wantSatisfyMatchesCurrentWants},
         {"want refills use the saved lists", wantRefillUsesTheSavedLists},
+        {"unused want records are dropped", unusedWantRecordsAreDropped},
+        {"sims without wants are queued", simsWithoutWantsAreQueued},
+        {"lifetime wants give points once", lifetimeWantsGivePointsOnce},
+        {"scripts change want histories", scriptsChangeWantHistories},
         {"want trees offer new wants", wantTreesOfferNewWants},
+        {"a want history names lost Sims", wantHistoryNamesLostSims},
         {"Want Satisfy with a Sim list satisfies the listed Sims", wantSatisfyWithASimListSatisfiesTheListedSims},
         {"Push Interaction queues for the Sim", pushInteractionQueuesForTheSim},
         {"Push Interaction with no such partner has no icon", pushWithNoSuchPartnerHasNoIcon},

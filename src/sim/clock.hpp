@@ -81,6 +81,8 @@ std::string clockText(std::span<const std::int16_t> globals, std::span<const std
 // and global 0x3A to the high 16 bits, as the game does each time a lot opens, after the lot's saved
 // globals are read. So a value saved with other packs never stays.
 void setGameEdition(std::span<std::int16_t> globals, std::uint32_t installedPacks);
+// The installed packs those two globals hold.
+std::uint32_t gameEdition(std::span<const std::int16_t> globals);
 
 // The funds the Budget globals hold, and setting them (held to what the globals can hold, 0 and up).
 std::int32_t funds(std::span<const std::int16_t> globals);
