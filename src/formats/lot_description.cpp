@@ -321,38 +321,13 @@ std::optional<LotDescriptionRecord> readLotDescriptionRecord(std::span<const std
 }
 
 std::optional<LotDescriptionRecord> readOlderLotDescriptionRecord(std::span<const std::uint8_t> data) {
-    // Version 0x0E with a version 8 info block (Free Time's template), or version 0x0D with a version
-    // 6 one (the University templates').
-    constexpr std::uint16_t kFreeTimeVersion = 0x0E, kFreeTimeInfoVersion = 8, kUniversityVersion = 0x0D, kUniversityInfoVersion = 6;
-    // A version 8 info block ends with a float and a number, which version 6 lacks. The 14 bytes
-    // version 11 adds after them (an apartment count, two rents, a number and a byte) stay zero.
-    constexpr std::size_t kFreeTimeRestBytes = 8;
+    constexpr std::uint16_t kOldestVersion = 0x0D, kOwnerVersion = 0x0E;
     try {
         BinaryReader r(data);
         LotDescriptionRecord out;
         const std::uint16_t version = r.u16();
-        const std::uint16_t infoVersion = r.u16();
-        const bool university = version == kUniversityVersion && infoVersion == kUniversityInfoVersion;
-        if (!university && (version != kFreeTimeVersion || infoVersion != kFreeTimeInfoVersion)) {
+        if ((version != kOldestVersion && version != kOwnerVersion) || !readInfoBlock(r, out.own, Lengths::Full)) {
             return std::nullopt;
-        }
-        LotInfoRecord& own = out.own;
-        own.width = r.u32();
-        own.depth = r.u32();
-        own.type = r.u8();
-        own.roadSides = r.u8();
-        own.ownFacing = r.u8();
-        own.flags = r.u32();
-        if (!readText(r, own.name, Lengths::Full) || !readText(r, own.description, Lengths::Full)) {
-            return std::nullopt;
-        }
-        own.values.resize(r.u32Count(4));
-        for (std::uint32_t& v : own.values) {
-            v = r.u32();
-        }
-        if (!university) {
-            const auto rest = r.bytes(kFreeTimeRestBytes);
-            std::copy(rest.begin(), rest.end(), own.rest.begin());
         }
         out.x = r.u32();
         out.y = r.u32();
@@ -362,11 +337,8 @@ std::optional<LotDescriptionRecord> readOlderLotDescriptionRecord(std::span<cons
         if (!readText(r, out.texture, Lengths::Full)) {
             return std::nullopt;
         }
-        // The byte after the texture. The game reads and drops it in version 0x0D and writes it as 0.
-        if (const std::uint8_t dropped = r.u8(); !university && dropped != 0) {
-            return std::nullopt;
-        }
-        if (!university) {
+        r.u8();  // the game drops this byte and writes it as 0
+        if (version >= kOwnerVersion) {
             out.owner = r.i32();
         }
         if (r.remaining() != 0) {

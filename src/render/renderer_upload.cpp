@@ -514,6 +514,10 @@ SdlGpuRenderer::SceneGpu::UploadCount SdlGpuRenderer::SceneGpu::uploadParts(SDL_
         pass.setPart("terrain");
         uploadTerrainGrid(c, t);
         uploadTerrainTextures(c, t);
+        if (t.sky.size() == 6) {
+            pass.setPart("sky");
+            skyCube = uploadSkyCube(c, t.sky);
+        }
         pass.setPart("water");
         uploadWater(c, t);
         if (!t.roads.empty() && !t.roadTextures.empty()) {
@@ -647,7 +651,7 @@ void SdlGpuRenderer::SceneGpu::uploadTerrainTextures(Copy& c, const scene::Paint
 }
 
 // The water sheet: a quad per wet tile at the water level, texture coordinates in tiles, with its
-// ripples and the sky it reflects.
+// ripples.
 void SdlGpuRenderer::SceneGpu::uploadWater(Copy& c, const scene::PaintedTerrain& t) {
     const IndexedMesh water = waterSheet(t);
     const auto& wv = water.vertices;
@@ -660,7 +664,6 @@ void SdlGpuRenderer::SceneGpu::uploadWater(Copy& c, const scene::PaintedTerrain&
     waterIndexCount = static_cast<unsigned>(wi.size());
     waterLevel = t.waterLevel;
     ripples = c.plain(t.ripples, true);
-    skyCube = uploadSkyCube(c, t.sky);
     waterUniforms = {{t.reflectionTint[0], t.reflectionTint[1], t.reflectionTint[2], t.reflectionStrength}, {0, 0},
                      t.reflectionOffset, t.rippleScale, t.rippleSpeed, 0, {0, 0}};
 }
@@ -672,7 +675,7 @@ SDL_GPUTexture* SdlGpuRenderer::SceneGpu::uploadSkyCube(Copy& c, const std::vect
                            return complete(f) && f.width == given.front().width && f.height == given.front().height;
                        });
     if (!whole) {
-        diag::warnOnce("renderer: the neighborhood sky isn't six square faces of one size, so the water reflects white");
+        diag::warnOnce("renderer: the neighborhood sky isn't six square faces of one size, so it is white");
     }
     const std::vector<scene::Image> white(whole ? 0 : 6, c.whiteImage);
     const std::vector<scene::Image>& sky = whole ? given : white;

@@ -126,7 +126,10 @@ void GlRenderer::uploadTerrain(SceneGpu& gpu, const scene::PaintedTerrain& t) {
         gpu.imposterDraws = parts.draws;
     }
 
-    // The water: a sheet over the wet tiles, its ripples, and the sky it reflects.
+    if (t.sky.size() == 6) {
+        gpu.skyCube = uploadCube(t.sky, true);
+    }
+    // The water: a sheet over the wet tiles and its ripples. It reflects the sky.
     const IndexedMesh water = waterSheet(t);
     if (!water.indices.empty() && t.sky.size() == 6 && t.ripples.width) {
         gpu.waterVertices = uploadBuffer(GL_ARRAY_BUFFER, water.vertices.data(), water.vertices.size() * sizeof(float));
@@ -134,7 +137,6 @@ void GlRenderer::uploadTerrain(SceneGpu& gpu, const scene::PaintedTerrain& t) {
         gpu.waterIndexCount = static_cast<unsigned>(water.indices.size());
         gpu.waterLevel = t.waterLevel;
         gpu.ripples = uploadTexture(complete(t.ripples) ? t.ripples : white, true);
-        gpu.skyCube = uploadCube(t.sky, true);
         gpu.waterUniforms = {{t.reflectionTint[0], t.reflectionTint[1], t.reflectionTint[2], t.reflectionStrength}, {0, 0},
                              t.reflectionOffset, t.rippleScale, t.rippleSpeed, 0, {0, 0}};
     }

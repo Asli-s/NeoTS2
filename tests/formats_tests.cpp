@@ -2834,6 +2834,38 @@ void neighborhoodRecordsWriteBack() {
     const auto lotAgain = ts2::nhood::readLotDescriptionRecord(lotBytes);
     CHECK(lotAgain && ts2::nhood::writeLotDescriptionRecord(*lotAgain) == lotBytes);
 
+    // Older descriptions, of a version each for the neighborhood's part and the lot info block, are read in
+    // any pairing, and the fields they lack are 0. Version 0x0D has no owner. Block versions 7 and 8 add a
+    // float and a number.
+    const auto older = [](std::uint8_t version, std::uint8_t block) {
+        std::vector<std::uint8_t> bytes{version, 0, block, 0, 3, 0, 0, 0, 4, 0, 0, 0, 1, 2, 1, 9, 0, 0, 0, 2, 0, 0, 0, 'N', 'o', 0, 0, 0, 0, 0, 0, 0, 0};
+        for (std::uint8_t added = 7; added <= block; ++added) {
+            bytes.insert(bytes.end(), {added, 0, 0, 0});
+        }
+        bytes.insert(bytes.end(), {82, 0, 0, 0, 47, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 3, 1, 0, 0, 0, 't', 1});
+        if (version >= 0x0E) {
+            bytes.insert(bytes.end(), {5, 0, 0, 0});
+        }
+        return bytes;
+    };
+    for (const std::uint8_t version : {std::uint8_t{0x0D}, std::uint8_t{0x0E}}) {
+        for (const std::uint8_t block : {std::uint8_t{6}, std::uint8_t{7}, std::uint8_t{8}}) {
+            const auto bytes = older(version, block);
+            const auto record = ts2::nhood::readOlderLotDescriptionRecord(bytes);
+            CHECK(record.has_value());
+            if (!record) {
+                continue;
+            }
+            const auto upgraded = ts2::nhood::parseLotDescription(ts2::nhood::writeLotDescriptionRecord(*record));
+            CHECK(upgraded.version == 0x12 && upgraded.width == 3 && upgraded.depth == 4 && upgraded.flags == 9 && upgraded.name == "No");
+            CHECK(upgraded.x == 82 && upgraded.y == 47 && upgraded.id == 6 && upgraded.facing == 3 && upgraded.texture == "t");
+            CHECK(upgraded.owner == (version == 0x0E ? 5 : 0) && upgraded.hobbies == (block == 8 ? 8u : 0u) && upgraded.apartments == 0);
+            CHECK(record->own.rest[0] == (block >= 7 ? 7 : 0) && upgraded.tenants.empty());
+            CHECK(!ts2::nhood::readOlderLotDescriptionRecord(std::span(bytes).first(bytes.size() - 1)));
+        }
+    }
+    CHECK(!ts2::nhood::readOlderLotDescriptionRecord(older(0x0C, 6)) && !ts2::nhood::readOlderLotDescriptionRecord(older(0x0E, 5)));
+
     ts2::sdsc::Record sim;
     sim.personData[0] = 7;
     sim.personData[230] = -3;
@@ -3118,13 +3150,20 @@ void smallLotRecordsWriteBack() {
     const auto objectsAgain = ts2::nhood::readObjectsRecord(ts2::nhood::writeObjectsRecord(hoodObjects));
     CHECK(objectsAgain && objectsAgain->roads[0].parts.size() == 1 && objectsAgain->bridges[0].rotation[3] == 0.5f &&
           ts2::nhood::writeObjectsRecord(*objectsAgain) == ts2::nhood::writeObjectsRecord(hoodObjects));
-    // A shipped neighborhood's version 0x6F reads the same and is written back as 0xCB.
+    // A shipped neighborhood's older version reads the same and is written back as 0xCB.
     std::vector<std::uint8_t> shippedObjects = ts2::nhood::writeObjectsRecord(hoodObjects);
     shippedObjects[0] = 0x6F;
     const auto shippedAgain = ts2::nhood::readObjectsRecord(shippedObjects);
     CHECK(shippedAgain && ts2::nhood::writeObjectsRecord(*shippedAgain) == ts2::nhood::writeObjectsRecord(hoodObjects));
-    shippedObjects[0] = 0x6E;
-    CHECK(!ts2::nhood::readObjectsRecord(shippedObjects));
+    for (const std::uint8_t version : {std::uint8_t{0x6D}, std::uint8_t{0x70}, std::uint8_t{0xBE}, std::uint8_t{0xC2}}) {
+        shippedObjects[0] = version;
+        const auto read = ts2::nhood::readObjectsRecord(shippedObjects);
+        CHECK(read && ts2::nhood::writeObjectsRecord(*read) == ts2::nhood::writeObjectsRecord(hoodObjects));
+    }
+    for (const std::uint8_t version : {std::uint8_t{0x6C}, std::uint8_t{0xCC}}) {
+        shippedObjects[0] = version;
+        CHECK(!ts2::nhood::readObjectsRecord(shippedObjects));
+    }
 
     ts2::archive::Record archive;
     archive.keys = {{0x49596978, 2, 0}};

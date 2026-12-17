@@ -45,6 +45,19 @@ to whole blocks. Builds with this part are marked `NEOTS2_D3D12_BLOCK_COPY`, and
 
 Drop the patch once an SDL release includes these fixes.
 
+## Vulkan: the smallest mips of textures that aren't square
+
+[vulkan-mip-size.patch](vulkan-mip-size.patch) is a separate fix for systems that draw with Vulkan. The Linux release
+build applies it. Making a texture's mips on Vulkan, SDL 3.4.22 halves its width and height for every level and lets
+the shorter side reach 0, so a 128 x 64 texture's last level is drawn 1 x 0. Vulkan doesn't allow that. Some drivers
+ignore it, but the Galaxy Note 8's reports the graphics device lost. SDL's Direct3D 12 code keeps every side at
+least 1, and the patch does the same.
+
+Apply it with `git apply`, as below, before building SDL.
+
+SDL has fixed this itself since ([#16938](https://github.com/libsdl-org/SDL/pull/16938)), so drop this patch with the
+first SDL release after 3.4.22.
+
 ## Building
 
 1. Download and unpack the official source release

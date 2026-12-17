@@ -250,10 +250,10 @@ void writeRoad(BinaryWriter& w, const RoadRecord& road) {
 std::optional<ObjectsRecord> readObjectsRecord(std::span<const std::uint8_t> data) {
     try {
         BinaryReader r(data);
-        // The shipped neighborhoods hold version 0x6F, laid out as 0xCB, and the game writes them
-        // back as 0xCB with every other byte the same.
-        constexpr std::uint32_t kShippedVersion = 0x6F;
-        if (const std::uint32_t version = r.u32(); version != kObjectsWrittenVersion && version != kShippedVersion) {
+        // The shipped neighborhoods hold versions from 0x6F on, all laid out as 0xCB, and the game writes
+        // them back as 0xCB with every other byte the same. Versions up to 0x6C have no lists.
+        constexpr std::uint32_t kOldestVersion = 0x6D;
+        if (const std::uint32_t version = r.u32(); version < kOldestVersion || version > kObjectsWrittenVersion) {
             return std::nullopt;
         }
         ObjectsRecord out;
