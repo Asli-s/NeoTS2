@@ -205,7 +205,10 @@ public:
         return it != tables_.end() ? it->second : nullptr;
     }
     std::vector<ts2::scenegraph::Link> resources;
-    bool hasResource(const ts2::scenegraph::Link& key) override { return std::ranges::find(resources, key) != resources.end(); }
+    // Not std::ranges::find, which some versions of Microsoft's library refuse for 16-byte keys under Clang.
+    bool hasResource(const ts2::scenegraph::Link& key) override {
+        return std::ranges::any_of(resources, [&](const auto& resource) { return resource == key; });
+    }
     std::vector<ts2::slot::Entry> globals;
     const std::vector<ts2::slot::Entry>& globalSlots() override { return globals; }
     const ts2::sim::ObjectType* objectType(std::uint32_t guid) override {
