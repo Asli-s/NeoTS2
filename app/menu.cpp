@@ -251,6 +251,7 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
     hoodUi_.graphicsOptions().setMostSmoothEdges(mostSamples);
     renderer_.setSmoothEdges(lotUi_.graphicsOptions().display().smoothEdges);
     renderer_.setTerrainTiles(app::GraphicsOptionsPanel::terrainTiles(lotUi_.graphicsOptions().display().terrainDetail));
+    renderer_.setDetailedTrees(lotUi_.graphicsOptions().display().detailedTrees);
     renderer_.setAmbientOcclusion(ts2::content::kAmbientOcclusionStrengths[static_cast<std::size_t>(lotUi_.graphicsOptions().display().ambientOcclusion)]);
     renderer_.setAmbientOcclusionHalfSize(lotUi_.graphicsOptions().display().occlusionHalfSize);
     // Indexes the sounds now, so a lot opened later plays at once.

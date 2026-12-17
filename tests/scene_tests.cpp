@@ -5288,6 +5288,8 @@ void usedImagesAreFound() {
     broken.lightMap = 70;
     scene.instances = {instance, broken};
     CHECK((ts2::scene::imagesUsed(scene) == std::vector<bool>{true, true, false, true, true, false, false}));
+    scene.instances[0].detailMesh = 1;
+    CHECK((ts2::scene::imagesUsed(scene) == std::vector<bool>{true, true, true, true, true, false, false}));
 }
 
 void sceneRaysMeetWhatIsDrawn() {

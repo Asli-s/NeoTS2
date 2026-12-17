@@ -288,6 +288,13 @@ struct Primitive {
     // Light-map coordinates (two per vertex) of surfaces lit by their instance's light map. Empty for none.
     std::vector<float> lightUvs;
     std::vector<std::uint32_t> indices;
+    // Fewer triangles over the same vertices, for when the surface is small on screen (see makeLighter).
+    // A list never has more than the one before, and is empty once nothing of the surface is left.
+    struct Lighter {
+        float distance = 0;  // how far the surface may be from the full one, in the mesh's units
+        std::vector<std::uint32_t> indices;
+    };
+    std::vector<Lighter> lighter;
     std::vector<std::uint8_t> joints;
     std::vector<float> weights;
     // Its morphs, empty for none: per vertex kMorphStreams streams, each a position delta and a normal delta
@@ -466,6 +473,9 @@ struct Instance {
     // from, and their facing in eighths of a turn counterclockwise.
     int shadowMesh = -1;
     std::uint8_t shadowFacing = 0;
+    // Neighborhood plants and lots' trees seen from outside: the mesh drawn in place of `mesh` with
+    // Tree Detail at High (see detailedPlant, plantLooks, detailedLotTree and IRenderer::setDetailedTrees), or -1.
+    int detailMesh = -1;
 };
 
 // A wall as views need it: where it runs, whether it is indoors on each side by the game's room

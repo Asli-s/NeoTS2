@@ -10,6 +10,7 @@
 #include "scene/imposter_cache.hpp"
 #include "scene/imposters.hpp"
 #include "scene/neighborhood_paint.hpp"
+#include "scene/tree_detail.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -517,12 +518,18 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     builder.scene().terrain = std::move(out);
 
     // The objects the lots' imposters carry as models (trees, stairs, chimneys...), with their colours.
+    std::map<int, int> detailedTrees;  // each tree's mesh and its detailed one
     for (std::size_t k = 0; k < imposterObjects.size() && k < imposterObjectLots.size(); ++k) {
         const auto& object = imposterObjects[k];
         const int mesh = builder.model(object.model, object.overrides);
         if (Instance* placed = builder.place(mesh, object.model, object.place)) {
             placed->litOutdoors = true;
             placed->imposterLot = imposterObjectLots[k];
+            const auto [known, added] = detailedTrees.try_emplace(mesh, -1);
+            if (added) {
+                known->second = detailedLotTree(builder, object.model, mesh, object.overrides);
+            }
+            placed->detailMesh = known->second;
             ++stats.imposterObjectsShown;
         }
     }
@@ -532,6 +539,8 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     // their angle. Entries of the "effects" section (surf, birds, wild flowers...) are also kept for
     // their effects, which play at their model's slots.
     builder.setDrawShadows(true);
+    std::map<int, std::vector<int>> looks;  // each plant's mesh and the looks of its kind
+    std::map<int, int> softened;
     auto placeAll = [&](const std::vector<nhood::PlacedObject>& list, bool effects) {
         std::size_t shown = 0;
         for (const auto& item : list) {
@@ -558,6 +567,11 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                 // in the water as the game mirrors them.
                 placed->litOutdoors = true;
                 placed->seaReflected = true;
+                const auto [known, added] = looks.try_emplace(mesh);
+                if (added) {
+                    known->second = plantLooks(builder, type->second.model, mesh, detailedPlant(builder, type->second.model, mesh), softened);
+                }
+                placed->detailMesh = known->second[plantLookAt(item.position, known->second.size())];
                 ++shown;
             }
         }

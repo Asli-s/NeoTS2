@@ -216,6 +216,9 @@ inline void appendScene(ts2::scene::Scene& out, ts2::scene::Scene add, const ts2
         if (i.shadowMesh >= 0) {
             i.shadowMesh += meshes;
         }
+        if (i.detailMesh >= 0) {
+            i.detailMesh += meshes;
+        }
         i.lightMap = image(i.lightMap);
         i.incidenceMap = image(i.incidenceMap);
         i.transform = place * i.transform;

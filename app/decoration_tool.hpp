@@ -29,6 +29,8 @@ struct DecorationTool {
     // x and y extents (x0, y0, x1, y1), which give a placed one's bounds.
     struct Model {
         ts2::scene::Instance look;
+        // With Tree Detail at High, the looks a placed plant takes one of (see scene::plantLooks).
+        std::vector<int> looks;
         std::array<float, 4> extents{};
         // The box its shapes take, shadows included, which its catalog picture is fitted to.
         std::optional<std::pair<std::array<float, 3>, std::array<float, 3>>> box;

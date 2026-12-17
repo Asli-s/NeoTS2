@@ -344,10 +344,10 @@ void GlRenderer::drawList(const FrameView& f, std::span<const Draw> list, int bl
             depth.depthWrite = true;
             depth.colorWrite = false;
             setState(depth);
-            gl_.DrawElements(GL_TRIANGLES, static_cast<GLsizei>(p.count), GL_UNSIGNED_INT, offset(static_cast<std::size_t>(p.firstIndex) * 4));
+            gl_.DrawElements(GL_TRIANGLES, static_cast<GLsizei>(d.count()), GL_UNSIGNED_INT, offset(static_cast<std::size_t>(d.firstIndex()) * 4));
             setState(state);
         }
-        gl_.DrawElements(GL_TRIANGLES, static_cast<GLsizei>(p.count), GL_UNSIGNED_INT, offset(static_cast<std::size_t>(p.firstIndex) * 4));
+        gl_.DrawElements(GL_TRIANGLES, static_cast<GLsizei>(d.count()), GL_UNSIGNED_INT, offset(static_cast<std::size_t>(d.firstIndex()) * 4));
     }
 }
 

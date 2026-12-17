@@ -577,6 +577,102 @@ void terrainDetailChangesOnlyTheGround() {
     CHECK(finer(0) && finer(1) && finer(2) && !finer(3) && !finer(4));
 }
 
+// With Tree Detail at High, a plant that has a detailed mesh is drawn with it at any distance.
+void plantsAreDrawnInDetail() {
+    scene::Scene s;
+    s.materials = {scene::Material{}, scene::Material{}};
+    s.meshes = {quad(0), quad(1)};
+    s.instances = {at(0, 0, -5, 0), at(0, 1, 60, 0), at(0, -1, -5, 0)};
+    s.instances[0].detailMesh = s.instances[1].detailMesh = 1;
+    s.instances[2].detailMesh = 7;  // names no mesh
+    StateOnly r;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    CHECK(FramePlan::meshShown(r, r.meshes(), 0) == 0);
+    r.setDetailedTrees(true);
+    CHECK(FramePlan::meshShown(r, r.meshes(), 0) == 1 && FramePlan::meshShown(r, r.meshes(), 1) == 1 && FramePlan::meshShown(r, r.meshes(), 2) == 0);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 3 && std::ranges::count_if(draws, [](const Draw& d) { return d.primitive->material == 1; }) == 2);
+}
+
+// A mesh with lists of fewer triangles is drawn with them when it is small in the picture, and not at
+// all where the list is empty. The renderer keeps the lists behind the full one.
+void smallMeshesAreDrawnLighter() {
+    scene::Scene s;
+    s.materials = {scene::Material{}};
+    s.meshes = {quad(0)};
+    s.meshes[0].primitives[0].lighter = {{0.01f, {0, 1, 2}}, {0.05f, {}}};
+    s.instances = {at(0, 0, 0, 0)};
+    const Camera camera = front();
+    const auto drawn = [&](unsigned height, const StateOnly& r) {
+        const FrameView f = FrameView::make(camera, height * 8 / 5, height);
+        std::vector<Draw> draws, layers, blended;
+        FramePlan::collectDraws(r, r, f, draws, layers, blended);
+        return draws;
+    };
+    StateOnly r;
+    r.load(s);
+    const auto full = drawn(40000, r), light = drawn(400, r), none = drawn(20, r);
+    CHECK(full.size() == 1 && full[0].lighter == nullptr && full[0].count() == 6 && full[0].firstIndex() == full[0].primitive->firstIndex);
+    CHECK(light.size() == 1 && light[0].count() == 3 && light[0].firstIndex() == light[0].primitive->firstIndex + 6);
+    CHECK(none.empty());
+    // A list that names a missing vertex is left out, as are those after it.
+    s.meshes[0].primitives[0].lighter[0].indices[1] = 99;
+    StateOnly broken;
+    broken.load(s);
+    CHECK(drawn(20, broken).size() == 1);
+}
+
+// Draws that differ only in where they stand are drawn as one, with their places in the list's order. A
+// shape colour, another list of triangles or a surface drawn in its own way keeps a draw apart.
+void repeatedMeshesAreDrawnAsOne() {
+    scene::Scene s;
+    s.materials = {scene::Material{}, scene::Material{}};
+    s.materials[1].wireframe = true;
+    s.meshes = {quad(0), quad(1)};
+    for (int i = 0; i < 4; ++i) {
+        s.instances.push_back(at(0, static_cast<float>(i), 0, 0));
+    }
+    s.instances.push_back(at(1, 0, 0, 0));
+    s.instances.push_back(at(1, 1, 0, 0));
+    StateOnly r;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 6);
+    std::vector<DrawUniforms> uniforms;
+    for (const Draw& d : draws) {
+        uniforms.push_back(FramePlan::uniformsFor(r, r, f, d, 0));
+    }
+    std::vector<RepeatedDraw> repeated;
+    std::vector<Place> places;
+    FramePlan::repeatedDraws(draws, uniforms, repeated, places);
+    CHECK(repeated.size() == 1 && places.size() == 4);
+    if (repeated.size() != 1 || places.size() != 4) {
+        return;
+    }
+    CHECK(repeated[0].count == 4 && repeated[0].place == 0);
+    for (std::size_t i = 0; i < 4; ++i) {
+        CHECK(places[i][3] == draws[repeated[0].first + i].instance->transform.m[3]);
+    }
+    // The third differs in colour, then in its triangles.
+    const std::size_t third = repeated[0].first + 2;
+    uniforms[third].fragment.color[0] += 0.5f;
+    FramePlan::repeatedDraws(draws, uniforms, repeated, places);
+    CHECK(repeated.size() == 1 && repeated[0].count == 2 && places.size() == 2);
+    uniforms[third].fragment.color[0] -= 0.5f;
+    const GpuPrimitive::Lighter fewer{0.1f, 0, 3};
+    draws[third].lighter = &fewer;
+    FramePlan::repeatedDraws(draws, uniforms, repeated, places);
+    CHECK(repeated.size() == 1 && repeated[0].count == 2);
+    FramePlan::repeatedDraws({}, {}, repeated, places);
+    CHECK(repeated.empty() && places.empty());
+}
+
 // The game's hair state keeps only alpha above 60 out of 255, where other blended surfaces keep
 // nearly everything.
 void blendedHairDropsLowAlpha() {
@@ -835,6 +931,9 @@ std::vector<Test> renderPlanTests() {
         {"A fading object sorts and writes depth as the game's", aFadingObjectSortsAndWritesDepthAsTheGames},
         {"Tiled textures step through their frames", tiledTexturesStepThroughTheirFrames},
         {"Terrain Detail changes only the ground", terrainDetailChangesOnlyTheGround},
+        {"plants are drawn in detail", plantsAreDrawnInDetail},
+        {"small meshes are drawn lighter", smallMeshesAreDrawnLighter},
+        {"repeated meshes are drawn as one", repeatedMeshesAreDrawnAsOne},
         {"Blended hair drops low alpha", blendedHairDropsLowAlpha},
         {"Opaque draws group by material", opaqueDrawsGroupByMaterial},
         {"Blended groups draw by their sort numbers", blendedGroupsDrawByTheirSortNumbers},

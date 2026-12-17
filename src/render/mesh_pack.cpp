@@ -292,8 +292,12 @@ GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> mater
         const bool skinned = p.joints.size() == n * 4 && p.weights.size() == n * 4;
         // A GPU buffer's size is 32-bit: a scene too big for that leaves out the rest of its primitives.
         constexpr std::size_t kMaxBytes = 0x7FFFFFFF;
+        std::size_t indexCount = p.indices.size();
+        for (const auto& list : p.lighter) {
+            indexCount += list.indices.size();
+        }
         if ((data.vertices.size() + n * kVertexFloats) * sizeof(float) > kMaxBytes ||
-            (data.indices.size() + p.indices.size()) * sizeof(std::uint32_t) > kMaxBytes || (data.skin.size() + n * kSkinBytes) > kMaxBytes ||
+            (data.indices.size() + indexCount) * sizeof(std::uint32_t) > kMaxBytes || (data.skin.size() + n * kSkinBytes) > kMaxBytes ||
             (data.morphs.size() + n * kMorphVertexFloats) * sizeof(float) > kMaxBytes) {
             data.tooBig = true;
             continue;
@@ -317,6 +321,13 @@ GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> mater
         }
         data.indices.insert(data.indices.end(), p.indices.begin(), p.indices.end());
         g.count = static_cast<unsigned>(p.indices.size());
+        for (const auto& list : p.lighter) {
+            if (std::ranges::any_of(list.indices, [n](std::uint32_t k) { return k >= n; })) {
+                break;
+            }
+            g.lighter.push_back({list.distance, static_cast<unsigned>(data.indices.size()) - g.firstIndex, static_cast<unsigned>(list.indices.size())});
+            data.indices.insert(data.indices.end(), list.indices.begin(), list.indices.end());
+        }
         g.vertices = static_cast<unsigned>(n);
         g.material = p.material >= 0 && static_cast<std::size_t>(p.material) < materials.size() ? p.material : -1;
         g.lightMapped = p.lightUvs.size() == n * 2;

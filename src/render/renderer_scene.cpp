@@ -997,4 +997,37 @@ void SdlGpuRenderer::uploadParticleVertices(SDL_GPUCommandBuffer* cmd) {
     SDL_EndGPUCopyPass(copy);
 }
 
+bool SdlGpuRenderer::uploadPlaces(SDL_GPUCommandBuffer* cmd, const std::vector<Place>& places) {
+    if (places.empty()) {
+        return false;
+    }
+    const auto count = static_cast<std::uint32_t>(places.size());
+    if (count > placeCapacity_) {
+        if (placeBuffer_) {
+            SDL_ReleaseGPUBuffer(device_, placeBuffer_);
+        }
+        placeCapacity_ = std::max(count, placeCapacity_ * 2);
+        SDL_GPUBufferCreateInfo info{};
+        info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+        info.size = placeCapacity_ * static_cast<Uint32>(sizeof(Place));
+        placeBuffer_ = SDL_CreateGPUBuffer(device_, &info);
+        if (placeBuffer_ == nullptr) {
+            placeCapacity_ = 0;
+        }
+    }
+    const auto bytes = count * static_cast<Uint32>(sizeof(Place));
+    void* mapped = placeBuffer_ ? mapStream(device_, placeUpload_, bytes) : nullptr;
+    if (mapped == nullptr) {
+        return false;
+    }
+    std::memcpy(mapped, places.data(), bytes);
+    SDL_UnmapGPUTransferBuffer(device_, placeUpload_.buffer);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    const SDL_GPUTransferBufferLocation from{placeUpload_.buffer, 0};
+    const SDL_GPUBufferRegion to{placeBuffer_, 0, bytes};
+    SDL_UploadToGPUBuffer(copy, &from, &to, false);
+    SDL_EndGPUCopyPass(copy);
+    return true;
+}
+
 } // namespace ts2::render

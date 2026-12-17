@@ -70,6 +70,7 @@ void Game::applyDisplay(const app::GraphicsOptionsPanel::Display& display) {
     renderer_.setAmbientOcclusion(ts2::content::kAmbientOcclusionStrengths[static_cast<std::size_t>(display.ambientOcclusion)]);
     renderer_.setAmbientOcclusionHalfSize(display.occlusionHalfSize);
     renderer_.setTerrainTiles(app::GraphicsOptionsPanel::terrainTiles(display.terrainDetail));
+    renderer_.setDetailedTrees(display.detailedTrees);
 }
 
 // Picks how frames are paced under the Frame Rate chosen. Half, Third and a rate that divides the

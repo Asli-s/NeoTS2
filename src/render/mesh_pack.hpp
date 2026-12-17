@@ -50,6 +50,12 @@ struct GpuPrimitive {
     std::uint32_t firstSkin = 0;  // in the set's skin data, for skinned primitives
     bool skinned = false;         // has joints and weights per vertex
     unsigned count = 0;     // indices
+    // Its lists of fewer triangles (see scene::Primitive::lighter), which follow the full one.
+    struct Lighter {
+        float distance = 0;
+        unsigned skip = 0, count = 0;  // indices from `firstIndex` to the list, and in it
+    };
+    std::vector<Lighter> lighter;
     unsigned vertices = 0;  // vertices, which the indices count from 0
     int material = -1;
     // Its first extra part in the set's extra stream (see gpuStreams), and whether those are its own.

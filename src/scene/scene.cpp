@@ -223,13 +223,15 @@ std::vector<bool> imagesUsed(const Scene& scene) {
     for (const auto& instance : scene.instances) {
         use(instance.lightMap);
         use(instance.incidenceMap);
-        if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
-            continue;
-        }
-        for (const auto& p : scene.meshes[static_cast<std::size_t>(instance.mesh)].primitives) {
-            if (p.material >= 0 && static_cast<std::size_t>(p.material) < scene.materials.size()) {
-                const auto& m = scene.materials[static_cast<std::size_t>(p.material)];
-                m.eachImage(use);
+        for (const int mesh : {instance.mesh, instance.detailMesh}) {
+            if (mesh < 0 || static_cast<std::size_t>(mesh) >= scene.meshes.size()) {
+                continue;
+            }
+            for (const auto& p : scene.meshes[static_cast<std::size_t>(mesh)].primitives) {
+                if (p.material >= 0 && static_cast<std::size_t>(p.material) < scene.materials.size()) {
+                    const auto& m = scene.materials[static_cast<std::size_t>(p.material)];
+                    m.eachImage(use);
+                }
             }
         }
     }

@@ -56,8 +56,8 @@ static_assert(sizeof(OcclusionUniforms) % 16 == 0);
 
 void SdlGpuRenderer::releaseOcclusion() {
     for (auto* rows : {occlusion_.depthPipelines, occlusion_.solidPipelines}) {
-        for (int skinned = 0; skinned < 2; ++skinned) {
-            for (auto* p : rows[skinned]) {
+        for (int kind = 0; kind < 3; ++kind) {
+            for (auto* p : rows[kind]) {
                 if (p) {
                     SDL_ReleaseGPUGraphicsPipeline(device_, p);
                 }
@@ -162,7 +162,8 @@ bool SdlGpuRenderer::occlusionReady(unsigned width, unsigned height) {
 }
 
 // `uniforms` are the main pass's, one for each of `opaque`.
-void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque, std::span<const DrawUniforms> uniforms) {
+void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque, std::span<const DrawUniforms> uniforms,
+                                   std::span<const RepeatedDraw> repeated) {
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = occlusion_.depth;
     depth.clear_depth = 0;
@@ -178,7 +179,10 @@ void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque,
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(f.cmd, &normals, 1, &depth);
     SDL_GPUGraphicsPipeline* bound = nullptr;
     const MeshBuffers* boundBuffers = nullptr;
-    for (std::size_t i = 0; i < opaque.size(); ++i) {
+    auto next = repeated.begin();
+    for (std::size_t i = 0, step = 1; i < opaque.size(); i += step) {
+        const RepeatedDraw* const run = next != repeated.end() && next->first == i ? &*next++ : nullptr;
+        step = run ? run->count : 1;
         const Draw& d = opaque[i];
         const MeshBuffers& buffers = gpu_->meshBuffers[d.primitive->buffers];
         if (buffers.vertices == nullptr || buffers.indices == nullptr) {
@@ -194,7 +198,7 @@ void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque,
         // The same tests as ao_depth.frag's: a surface that can't leave a hole skips the texture reads.
         // Sims take it too, as it marks them for bounce light.
         const bool holes = u.fragment.wallMask[0] > 0.5f || u.fragment.alphaCutoff > 0 || u.fragment.simLighting > 0.5f;
-        SDL_GPUGraphicsPipeline* pipeline = (holes ? occlusion_.depthPipelines : occlusion_.solidPipelines)[skinned ? 1 : 0][d.material && d.material->doubleSided ? 1 : 0];
+        SDL_GPUGraphicsPipeline* pipeline = (holes ? occlusion_.depthPipelines : occlusion_.solidPipelines)[run ? 2 : skinned ? 1 : 0][d.material && d.material->doubleSided ? 1 : 0];
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
             bound = pipeline;
@@ -218,7 +222,10 @@ void SdlGpuRenderer::drawOcclusion(const Frame& f, std::span<const Draw> opaque,
         if (skinned) {
             bindSkinStorage(pass, buffers);
         }
-        SDL_DrawGPUIndexedPrimitives(pass, p.count, 1, p.firstIndex, 0, 0);
+        if (run) {
+            bindPlaces(pass, *run);
+        }
+        SDL_DrawGPUIndexedPrimitives(pass, d.count(), static_cast<Uint32>(step), d.firstIndex(), 0, 0);
     }
     SDL_EndGPURenderPass(pass);
 

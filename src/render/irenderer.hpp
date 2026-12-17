@@ -390,6 +390,9 @@ public:
     // fewer for sharper ground, or 0 for the ground's own (13). The ground on and around a lot gets
     // finer by as much, and all of it hides how its pictures repeat. The next frame draws with it.
     virtual void setTerrainTiles(float tiles) { (void)tiles; }
+    // Not in the original game: whether the neighborhood's trees are drawn with their detailed mesh
+    // (see scene::Instance::detailMesh). The next frame draws with it.
+    virtual void setDetailedTrees(bool on) { (void)on; }
     // Whether a lot's sea shows them too (enableOceanReflection in Graphics Rules).
     virtual void setSeaReflections(bool on) = 0;
     // Whether materials show specular highlights (the game's specHighlights, off at its Low

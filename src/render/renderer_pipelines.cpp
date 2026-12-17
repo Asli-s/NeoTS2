@@ -121,6 +121,17 @@ void sceneVertexLayout(SDL_GPUVertexBufferDescription (&buffers)[3], SDL_GPUVert
     attributes[10] = {10, 2, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, kSkinEyeOffset};
 }
 
+// The unskinned layout, with the rows of each instance's place in slot 2 (see Place).
+constexpr Uint32 kRepeatedAttributes = 10;
+void repeatedVertexLayout(SDL_GPUVertexBufferDescription (&buffers)[3], SDL_GPUVertexAttribute (&attributes)[11]) {
+    sceneVertexLayout(buffers, attributes);
+    buffers[2].pitch = sizeof(Place);
+    buffers[2].input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+    attributes[7] = {4, 2, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0};
+    attributes[8] = {5, 2, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 4 * sizeof(float)};
+    attributes[9] = {9, 2, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 8 * sizeof(float)};
+}
+
 SDL_GPUSampleCount sampleCount(int samples) {
     return samples >= 8 ? SDL_GPU_SAMPLECOUNT_8 : samples >= 4 ? SDL_GPU_SAMPLECOUNT_4 : samples >= 2 ? SDL_GPU_SAMPLECOUNT_2 : SDL_GPU_SAMPLECOUNT_1;
 }
@@ -184,6 +195,9 @@ void SdlGpuRenderer::releasePassPipelines(PassPipelines& pipelines) {
             std::for_each(std::begin(row), std::end(row), release);
         }
     }
+    for (auto& row : pipelines.repeatedScene) {
+        std::for_each(std::begin(row), std::end(row), release);
+    }
     std::for_each(pipelines.particles.begin(), pipelines.particles.end(), release);
     for (auto* p : {pipelines.sprite, pipelines.terrain, pipelines.road, pipelines.imposterLight, pipelines.imposterTerrain, pipelines.imposterWall, pipelines.imposterRoof,
                     pipelines.imposterFadedWall, pipelines.imposterFadedRoof, pipelines.sky, pipelines.water, pipelines.pond, pipelines.pool, pipelines.sea, pipelines.mirror}) {
@@ -235,6 +249,7 @@ void SdlGpuRenderer::setSmoothEdges(int samples) {
 void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, PassPipelines& out, int samples, bool gameAlpha) {
     const Shader vertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
     const Shader skinnedVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
+    const Shader repeatedVertex = loadShader(device_, shaders, "scene_repeated.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
     const Shader fragment = loadShader(device_, shaders, "scene.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 2, 2);
 
     // Only a mirror image clips depth, and those are always drawn with one sample.
@@ -297,6 +312,17 @@ void SdlGpuRenderer::makeScenePipelines(const std::filesystem::path& shaders, Pa
             pipeline = SDL_CreateGPUGraphicsPipeline(device_, &info);
             if (pipeline == nullptr) {
                 throw sdlError("pipeline");
+            }
+            if (!clip && !skinned && !gameAlpha && (blend == 0 || blend == kOpaqueOverDepth)) {
+                repeatedVertexLayout(buffers, attributes);
+                info.vertex_shader = repeatedVertex;
+                info.vertex_input_state.num_vertex_buffers = 3;
+                info.vertex_input_state.num_vertex_attributes = kRepeatedAttributes;
+                auto& repeated = out.repeatedScene[twoSided][blend == 0 ? 0 : 1];
+                repeated = SDL_CreateGPUGraphicsPipeline(device_, &info);
+                if (repeated == nullptr) {
+                    throw sdlError("pipeline");
+                }
             }
         }
     }
@@ -631,6 +657,7 @@ void SdlGpuRenderer::makeOcclusionPipelines() {
     const std::filesystem::path& shaders = shaderFolder_;
     const Shader vertex = loadShader(device_, shaders, "scene.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
     const Shader skinnedVertex = loadShader(device_, shaders, "skinned.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 2);
+    const Shader repeatedVertex = loadShader(device_, shaders, "scene_repeated.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
     const Shader depthFragment = loadShader(device_, shaders, "ao_depth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
     const Shader solidFragment = loadShader(device_, shaders, "ao_solid.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
     const Shader screenVertex = loadShader(device_, shaders, "sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
@@ -643,17 +670,19 @@ void SdlGpuRenderer::makeOcclusionPipelines() {
 
     SDL_GPUVertexBufferDescription buffers[3]{};
     SDL_GPUVertexAttribute attributes[11]{};
-    sceneVertexLayout(buffers, attributes);
     SDL_GPUColorTargetDescription normals{};
     normals.format = kOcclusionNormalFormat;
-    for (int skinned = 0; skinned < 2; ++skinned) {
+    for (int kind = 0; kind < 3; ++kind) {
+        const bool skinned = kind == 1, repeated = kind == 2;
+        repeated ? repeatedVertexLayout(buffers, attributes) : sceneVertexLayout(buffers, attributes);
         for (int twoSided = 0; twoSided < 2; ++twoSided) {
-            SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(skinned ? skinnedVertex : vertex, depthFragment, buffers, skinned ? 3 : 2, attributes, skinned ? 11 : 7, &normals, SDL_GPU_SAMPLECOUNT_1);
+            SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(repeated ? repeatedVertex : skinned ? skinnedVertex : vertex, depthFragment, buffers, kind > 0 ? 3 : 2,
+                                                                  attributes, repeated ? kRepeatedAttributes : skinned ? 11 : 7, &normals, SDL_GPU_SAMPLECOUNT_1);
             info.rasterizer_state.cull_mode = twoSided ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK;
             info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-            occlusion_.depthPipelines[skinned][twoSided] = SDL_CreateGPUGraphicsPipeline(device_, &info);
+            occlusion_.depthPipelines[kind][twoSided] = SDL_CreateGPUGraphicsPipeline(device_, &info);
             info.fragment_shader = solidFragment;
-            occlusion_.solidPipelines[skinned][twoSided] = SDL_CreateGPUGraphicsPipeline(device_, &info);
+            occlusion_.solidPipelines[kind][twoSided] = SDL_CreateGPUGraphicsPipeline(device_, &info);
         }
     }
     SDL_GPUColorTargetDescription color{};
@@ -680,8 +709,8 @@ void SdlGpuRenderer::makeOcclusionPipelines() {
     bool all = occlusion_.occlusionPipeline != nullptr && occlusion_.blurPipeline != nullptr && occlusion_.upsamplePipeline != nullptr &&
                occlusion_.halfDepthPipeline != nullptr && occlusion_.bouncePipeline != nullptr && occlusion_.bounceUpPipeline != nullptr;
     for (auto* rows : {occlusion_.depthPipelines, occlusion_.solidPipelines}) {
-        for (int skinned = 0; skinned < 2; ++skinned) {
-            all = all && rows[skinned][0] != nullptr && rows[skinned][1] != nullptr;
+        for (int kind = 0; kind < 3; ++kind) {
+            all = all && rows[kind][0] != nullptr && rows[kind][1] != nullptr;
         }
     }
     if (!all) {

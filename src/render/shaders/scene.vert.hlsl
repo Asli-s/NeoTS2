@@ -28,12 +28,22 @@ struct Input {
     LOCATION(6) float2 lightUv : TEXCOORD6;
     LOCATION(7) float3 color : TEXCOORD7;
     LOCATION(8) float3 tangent : TEXCOORD8;
+#ifdef REPEATED
+    LOCATION(4) float4 place0 : TEXCOORD4;  // the rows of this instance's placement, instead of `model`
+    LOCATION(5) float4 place1 : TEXCOORD5;
+    LOCATION(9) float4 place2 : TEXCOORD9;
+#endif
 };
 
 Output main(Input input) {
     Output output;
-    float4 world = mul(model, float4(input.position, 1));
-    output.normal = mul((float3x3)model, input.normal);
+#ifdef REPEATED
+    const float4x4 place = float4x4(input.place0, input.place1, input.place2, float4(0, 0, 0, 1));
+#else
+    const float4x4 place = model;
+#endif
+    float4 world = mul(place, float4(input.position, 1));
+    output.normal = mul((float3x3)place, input.normal);
     // A cel-shaded outline is pushed out along the normals and a little farther in depth, then drawn
     // from its back faces (see scene::CelShade).
     if (cel.x > 1.5) {
@@ -55,6 +65,6 @@ Output main(Input input) {
     output.reflection = reflectedView(output.normal, world.xyz);
     output.specular = cel.x > 0.5 ? celShadeLight(output.normal, world.xyz) : gameSpecular(output.normal, output.reflection, output.light.w);
     output.lightUv = input.lightUv;
-    pixelLightVectors(output.normal, mul((float3x3)model, input.tangent), world.xyz, output);
+    pixelLightVectors(output.normal, mul((float3x3)place, input.tangent), world.xyz, output);
     return output;
 }

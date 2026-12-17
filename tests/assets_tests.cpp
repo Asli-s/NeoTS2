@@ -26,6 +26,9 @@
 #include "scene/outfit_properties.hpp"
 #include "scene/sim_heads.hpp"
 #include "scene/sims.hpp"
+#include "scene/lighter_mesh.hpp"
+#include "scene/tree_detail.hpp"
+#include "scene/tree_shape.hpp"
 
 #include <bit>
 #include <cmath>
@@ -2121,6 +2124,370 @@ void lotSkirtMeetsTheLotsEdges() {
     std::filesystem::remove_all(root);
 }
 
+// A plant drawn with the far version of a lot object finds the object's own model, made as high as the
+// far version. A model of quite another height, a name without one and a missing model give none.
+void farPlantsFindTheirDetailedModel() {
+    using namespace ts2::scene;
+    std::vector<testres::Resource> resources;
+    const auto add = [&](const std::string& model, float height) {
+        auto made = testres::squareModel(model);
+        made[3] = {testres::keyOf(testres::kGmdc, model + "_tslocator_gmdc"),
+                   testres::mesh(model + "_tslocator_gmdc", "square", {0, 0, 0, 1, 0, 0, 1, 0, height, 0, 0, height}, {0, 1, 1, 1, 1, 0, 0, 0}, {0, 1, 2, 0, 2, 3})};
+        resources.insert(resources.end(), made.begin(), made.end());
+    };
+    add("birch", 4);
+    add("birchlod90", 6);
+    add("bush", 1);
+    add("bushlod90", 6);
+    add("lonelod90", 6);
+    add("treeelm", 4);
+    add("treeelmlod90", 6);
+    resources.push_back({testres::keyOf(testres::kTxmt, "elm_red_txmt"), testres::material("elm_red_txmt", "StandardMaterial", {})});
+    const auto root = testres::gameFolder("neots2-tree-detail-test", resources);
+    {
+        Assets assets(root);
+        SceneBuilder builder(assets);
+        const int simple = builder.model("birchLOD90", {});
+        const int detailed = detailedPlant(builder, "birchLOD90", simple);
+        CHECK(simple >= 0 && detailed >= 0 && detailed != simple);
+        if (detailed >= 0) {
+            const auto& made = builder.scene().meshes[static_cast<std::size_t>(detailed)].primitives;
+            CHECK(made.size() == 1 && *std::ranges::max_element(made[0].positions) == 6.0f);
+        }
+        CHECK(detailedPlant(builder, "bushLOD90", builder.model("bushLOD90", {})) == -1);
+        CHECK(detailedPlant(builder, "loneLOD90", builder.model("loneLOD90", {})) == -1);
+        CHECK(detailedPlant(builder, "birch", builder.model("birch", {})) == -1);
+        CHECK(detailedPlant(builder, "birchLOD90", -1) == -1);
+        // A lot's tree keeps its own size and its colour. A colour the full model lacks gives none, and
+        // neither do objects that aren't trees.
+        using Colours = std::vector<ts2::scenegraph::MaterialOverride>;
+        const int far = builder.model("treeElmLOD90", {});
+        const int tree = detailedLotTree(builder, "treeElmLOD90", far, Colours{{"elmLOD90_red", "squareLOD90"}});
+        CHECK(far >= 0 && tree >= 0);
+        if (tree >= 0) {
+            const auto& made = builder.scene().meshes[static_cast<std::size_t>(tree)].primitives;
+            CHECK(made.size() == 1 && *std::ranges::max_element(made[0].positions) == 4.0f && made[0].material == builder.material("elm_red"));
+        }
+        CHECK(detailedLotTree(builder, "treeElmLOD90", far, Colours{{"elmLOD90_blue", "squareLOD90"}}) == -1);
+        CHECK(detailedLotTree(builder, "birchLOD90", simple, {}) == -1);
+    }
+    std::filesystem::remove_all(root);
+}
+
+// The other birches' detailed tree: as high and as wide as the picture it stands for, with its leaves
+// tinted like the picture's. A picture without leaves makes none.
+void treesTakeTheShapeOfTheirPicture() {
+    using namespace ts2::scene;
+    Scene scene;
+    const auto picture = [&](std::array<std::uint8_t, 4> pixel) {
+        Image image;
+        image.width = image.height = 1;
+        image.rgba = {pixel.begin(), pixel.end()};
+        scene.images.push_back(image);
+        Material material;
+        material.image = static_cast<int>(scene.images.size()) - 1;
+        scene.materials.push_back(material);
+        return static_cast<int>(scene.materials.size()) - 1;
+    };
+    const int leaves = picture({40, 100, 40, 255}), dark = picture({20, 50, 20, 255}), bark = picture({200, 200, 200, 255});
+    const auto upright = [](int material, const char* group, float halfWidth, float bottom, float top) {
+        Primitive p;
+        p.material = material;
+        p.group = group;
+        p.positions = {-halfWidth, 0, bottom, halfWidth, 0, bottom, halfWidth, 0, top, -halfWidth, 0, top};
+        p.normals = {0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0};
+        p.uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+        p.indices = {0, 1, 2, 0, 2, 3};
+        return p;
+    };
+    Mesh full, simple, bare;
+    full.primitives = {upright(bark, "treebirchsingle_bark", 0.1f, 0, 6), upright(leaves, "foliage", 2, 2, 6)};
+    simple.primitives = {upright(dark, "treebirch01_diffuse", 3, 3, 9)};
+    bare.primitives = {upright(bark, "treebirch01_diffuse", 3, 3, 9)};
+    for (const int kind : {1, 2, 3}) {
+        const Mesh shaped = shapedTree(scene, full, simple, kind);
+        CHECK(shaped.primitives.size() == 2);
+        if (shaped.primitives.size() != 2) {
+            return;
+        }
+        const Primitive& crown = shaped.primitives[1];
+        float widest = 0, highest = 0;
+        for (std::size_t i = 0; i + 2 < crown.positions.size(); i += 3) {
+            widest = std::max(widest, std::hypot(crown.positions[i], crown.positions[i + 1]));
+            highest = std::max(highest, crown.positions[i + 2]);
+        }
+        CHECK(std::abs(highest - 9) < 0.5f && std::abs(widest - 3) < 0.5f);
+        CHECK(crown.material != leaves && scene.materials[static_cast<std::size_t>(crown.material)].color[1] < 1);
+    }
+    CHECK(scene.materials[static_cast<std::size_t>(leaves)].color[1] == 1);
+    CHECK(shapedTree(scene, full, bare, 1).primitives.empty());
+    CHECK(shapedTree(scene, bare, simple, 1).primitives.empty());
+    CHECK(shapedTree(scene, full, Mesh{}, 1).primitives.empty());
+}
+
+// Each bush of a hedge of pictures gets the tree's crown at its own place, size and colour, without the
+// tree's flowers and trunk. One bush alone, a hedge that is already detailed and broken indices make none.
+void hedgesGetTheLeavesOfATree() {
+    using namespace ts2::scene;
+    Scene scene;
+    const auto picture = [&](std::array<std::uint8_t, 4> pixel) {
+        Image image;
+        image.width = image.height = 1;
+        image.rgba = {pixel.begin(), pixel.end()};
+        scene.images.push_back(image);
+        Material material;
+        material.image = static_cast<int>(scene.images.size()) - 1;
+        scene.materials.push_back(material);
+        return static_cast<int>(scene.materials.size()) - 1;
+    };
+    const int leaves = picture({50, 100, 40, 255}), dark = picture({20, 50, 20, 255}), flower = picture({200, 20, 20, 255});
+    const auto upright = [](int material, float x, float halfWidth, float bottom, float top) {
+        Primitive p;
+        p.material = material;
+        p.positions = {x - halfWidth, 0, bottom, x + halfWidth, 0, bottom, x + halfWidth, 0, top, x - halfWidth, 0, top};
+        p.normals = {0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0};
+        p.uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+        p.indices = {0, 1, 2, 0, 2, 3};
+        return p;
+    };
+    // The same picture along the other axis, around the same middle.
+    const auto crossed = [](Primitive p, float x) {
+        for (std::size_t i = 0; i + 2 < p.positions.size(); i += 3) {
+            p.positions[i + 1] = p.positions[i] - x;
+            p.positions[i] = x;
+        }
+        return p;
+    };
+    Mesh full, hedge, one, detailed, broken;
+    full.primitives = {upright(flower, 0, 1, 3, 4), upright(leaves, 0, 0.1f, 0, 1), upright(leaves, 0, 2, 2, 6)};
+    one.primitives = {upright(dark, -5, 3, 0, 4), crossed(upright(dark, -5, 3, 0, 4), -5)};
+    hedge = one;
+    hedge.primitives.push_back(upright(leaves, 5, 1.5f, 1, 7));
+    hedge.primitives.push_back(crossed(upright(leaves, 5, 1.5f, 1, 7), 5));
+    const Mesh shaped = shapedHedge(scene, full, hedge);
+    CHECK(shaped.primitives.size() == 2);
+    if (shaped.primitives.size() != 2) {
+        return;
+    }
+    const float middle[] = {-5, 5}, half[] = {3, 1.5f}, low[] = {0, 1}, high[] = {4, 7};
+    for (std::size_t b = 0; b < 2; ++b) {
+        const Primitive& bush = shaped.primitives[b];
+        for (std::size_t i = 0; i + 2 < bush.positions.size(); i += 3) {
+            CHECK(std::abs(bush.positions[i] - middle[b]) <= half[b] + 0.01f);
+            CHECK(std::abs(bush.positions[i + 2] - low[b]) < 0.01f || std::abs(bush.positions[i + 2] - high[b]) < 0.01f);
+        }
+    }
+    const auto green = [&](std::size_t b) { return scene.materials[static_cast<std::size_t>(shaped.primitives[b].material)].color[1]; };
+    CHECK(green(0) < green(1) && scene.materials[static_cast<std::size_t>(leaves)].color[1] == 1);
+
+    CHECK(shapedHedge(scene, full, one).primitives.empty());
+    CHECK(shapedHedge(scene, full, Mesh{}).primitives.empty());
+    CHECK(shapedHedge(scene, Mesh{}, hedge).primitives.empty());
+    detailed = hedge;
+    for (int i = 0; i < 1001; ++i) {
+        detailed.primitives[0].indices.insert(detailed.primitives[0].indices.end(), {0, 1, 2});
+    }
+    CHECK(shapedHedge(scene, full, detailed).primitives.empty());
+    broken = hedge;
+    broken.primitives[0].indices[0] = 99;
+    CHECK(shapedHedge(scene, full, broken).primitives.empty());
+    CHECK(shapedHedge(scene, broken, hedge).primitives.empty());
+}
+
+// Every look of a tree but the first has another size and colour, and stands on the ground at its trunk. A
+// mirrored one still shows its outer sides. A place always picks the same look, and many places pick all.
+void treesOfOneKindLookDifferent() {
+    using namespace ts2::scene;
+    Scene scene;
+    scene.materials.resize(1);
+    Primitive p;
+    p.material = 0;
+    p.positions = {0, 0, 0, 1, 0, 4, 0, 1, 4};
+    p.indices = {0, 1, 2};
+    p.lighter.push_back({0.1f, {0, 1, 2}});
+    const auto normal = [](const Primitive& of, const std::vector<std::uint32_t>& indices) {
+        const float *a = &of.positions[indices[0] * 3], *b = &of.positions[indices[1] * 3], *c = &of.positions[indices[2] * 3];
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    };
+    Mesh tree;
+    tree.primitives = {p};
+    for (std::size_t look = 0; look < kTreeLooks; ++look) {
+        const Mesh varied = variedTree(scene, tree, look);
+        CHECK(varied.primitives.size() == 1);
+        const Primitive& own = varied.primitives.at(0);
+        CHECK((own.positions == p.positions) == (look == 0) && (own.material == 0) == (look == 0));
+        CHECK(own.positions[0] == 0 && own.positions[1] == 0 && own.positions[2] == 0);
+        CHECK(normal(own, own.indices) > 0 && own.lighter.at(0).indices == own.indices);
+    }
+    std::vector<int> picked(kTreeLooks);
+    for (int x = 0; x < 20; ++x) {
+        for (int y = 0; y < 10; ++y) {
+            const std::array<float, 3> at{static_cast<float>(x) * 10, static_cast<float>(y) * 10, 300};
+            const std::size_t look = plantLookAt(at, kTreeLooks);
+            CHECK(look < kTreeLooks && look == plantLookAt(at, kTreeLooks));
+            ++picked.at(look);
+        }
+    }
+    CHECK(std::ranges::all_of(picked, [](int n) { return n > 10 && n < 45; }));
+    CHECK(plantLookAt({1, 2, 3}, 0) == 0);
+}
+
+// A pine takes the lot fir's boughs twice, at its own height, width and colour, hanging down but never below
+// the ground, and the trunk once, a little lower. A brown pine counts too, though nothing in it is green, and gets olive.
+void pinesTakeTheFirsBoughs() {
+    using namespace ts2::scene;
+    Scene scene;
+    for (const std::array<std::uint8_t, 4>& color : {std::array<std::uint8_t, 4>{40, 60, 30, 255}, {80, 70, 60, 255}, {60, 50, 20, 255}}) {
+        Image image;
+        image.width = image.height = 1;
+        image.rgba.assign(color.begin(), color.end());
+        scene.images.push_back(image);
+        Material material;
+        material.image = static_cast<int>(scene.images.size()) - 1;
+        scene.materials.push_back(material);
+    }
+    // A triangle that reaches this far out to both sides, low down, and up to this height.
+    const auto plant = [](int material, float reach, float height) {
+        Primitive p;
+        p.material = material;
+        p.positions = {-reach, 0, 2, reach, 0, 2, 0, 0, height};
+        p.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+        p.uvs = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+        p.indices = {0, 1, 2};
+        return p;
+    };
+    Mesh fir, pine;
+    fir.primitives = {plant(0, 2, 10), plant(1, 0.5f, 8)};
+    pine.primitives = {plant(2, 4, 20)};
+    const Mesh one = shapedPine(scene, fir, pine);
+    CHECK(one.primitives.size() == 3);
+    for (const std::size_t set : {0, 1}) {
+        const Primitive& boughs = one.primitives.at(set);
+        CHECK(std::abs(boughs.positions.at(8) - 20) < 0.01f);
+        CHECK(boughs.positions.at(5) < 4 && boughs.positions.at(5) > 0);
+        // The hanging end faces outwards as well as up.
+        CHECK(boughs.normals.at(3) > 0.1f && boughs.normals.at(5) > 0.1f);
+    }
+    CHECK(std::abs(one.primitives.at(0).positions.at(3) - 4) < 0.01f);
+    CHECK(one.primitives.at(1).positions.at(5) < one.primitives.at(0).positions.at(5));
+    const Primitive& trunk = one.primitives.at(2);
+    CHECK(trunk.material == 1 && trunk.positions.at(8) < 20 && trunk.positions.at(8) > 19);
+    const auto& needles = scene.materials.at(static_cast<std::size_t>(one.primitives.at(0).material)).color;
+    // Its brown turns olive, with less red than green. The fir's own material stays.
+    CHECK(needles[0] * 40 < needles[1] * 60 * 0.75f && needles[0] * 40 > needles[2] * 30);
+    CHECK(scene.materials[0].color[0] == scene.materials[1].color[0]);
+    CHECK(shapedPine(scene, fir, Mesh{}).primitives.empty() && shapedPine(scene, Mesh{}, pine).primitives.empty());
+    fir.primitives[0].indices[0] = 99;
+    CHECK(shapedPine(scene, fir, pine).primitives.empty());
+}
+
+// A neon green gets some red and blue and stays a green. Natural greens, bark and alpha stay as they are,
+// and so do the plant's own pictures. Two plants with one picture share its softer copy.
+void neonGreensGetSofter() {
+    using namespace ts2::scene;
+    Scene scene;
+    Image image;
+    image.width = 4;
+    image.height = 1;
+    image.rgba = {30, 110, 0, 200, 54, 87, 36, 255, 90, 70, 50, 255, 0, 0, 0, 0};
+    scene.images.push_back(image);
+    scene.materials.resize(2);
+    scene.materials[0].image = 0;
+    scene.materials[1].image = 9;
+    Mesh plant;
+    plant.primitives.resize(3);
+    plant.primitives[0].material = 0;
+    plant.primitives[1].material = 1;
+    std::map<int, int> softened;
+    const Mesh soft = softerGreens(scene, plant, softened), again = softerGreens(scene, plant, softened);
+    CHECK(scene.images.size() == 2 && scene.images[0].rgba == image.rgba);
+    CHECK(soft.primitives.at(1).material == 1 && soft.primitives.at(2).material == -1);
+    for (const Mesh* mesh : {&soft, &again}) {
+        CHECK(scene.materials.at(static_cast<std::size_t>(mesh->primitives.at(0).material)).image == 1);
+    }
+    const auto& pixels = scene.images[1].rgba;
+    CHECK(pixels[0] > 30 && pixels[1] < 110 && pixels[1] > pixels[0] && pixels[2] > 0 && pixels[3] == 200);
+    CHECK(std::equal(pixels.begin() + 4, pixels.end(), image.rgba.begin() + 4));
+}
+
+// Lists of fewer triangles: a flat grid needs only its rim, a leaf drawn from both sides keeps its size
+// and its sides, and a crown of many leaves gets fewer, larger ones. The full list stays as it is.
+void smallMeshesTakeFewerTriangles() {
+    using namespace ts2::scene;
+    const auto extent = [](const Primitive& p, const std::vector<std::uint32_t>& indices, std::size_t axis) {
+        float low = 1e9f, high = -1e9f;
+        for (const std::uint32_t v : indices) {
+            low = std::min(low, p.positions[v * 3 + axis]);
+            high = std::max(high, p.positions[v * 3 + axis]);
+        }
+        return high - low;
+    };
+    Primitive grid;
+    for (std::uint32_t y = 0; y <= 8; ++y) {
+        for (std::uint32_t x = 0; x <= 8; ++x) {
+            grid.positions.insert(grid.positions.end(), {static_cast<float>(x), 0, static_cast<float>(y)});
+            grid.normals.insert(grid.normals.end(), {0, -1, 0});
+            grid.uvs.insert(grid.uvs.end(), {static_cast<float>(x) / 8, static_cast<float>(y) / 8});
+            if (x < 8 && y < 8) {
+                const std::uint32_t a = y * 9 + x;
+                grid.indices.insert(grid.indices.end(), {a, a + 1, a + 10, a, a + 10, a + 9});
+            }
+        }
+    }
+    const auto addLeaf = [](Primitive& p, float x, float z) {
+        for (const float side : {-1.0f, 1.0f}) {
+            const auto first = static_cast<std::uint32_t>(p.positions.size() / 3);
+            p.positions.insert(p.positions.end(), {x, 0, z, x + 0.2f, 0, z, x + 0.2f, 0, z + 0.2f, x, 0, z + 0.2f});
+            for (int k = 0; k < 4; ++k) {
+                p.normals.insert(p.normals.end(), {0, side, 0});
+            }
+            p.uvs.insert(p.uvs.end(), {0, 0, 1, 0, 1, 1, 0, 1});
+            if (side < 0) {
+                p.indices.insert(p.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+            } else {
+                p.indices.insert(p.indices.end(), {first, first + 2, first + 1, first, first + 3, first + 2});
+            }
+        }
+    };
+    Primitive crown;
+    for (int i = 0; i < 100; ++i) {
+        addLeaf(crown, static_cast<float>(i % 10) * 0.5f, 3 + static_cast<float>(i / 10) * 0.5f);
+    }
+    Mesh mesh;
+    mesh.primitives = {grid, crown};
+    makeLighter(mesh);
+    const Primitive& flat = mesh.primitives[0];
+    const Primitive& leaves = mesh.primitives[1];
+    CHECK(flat.indices == grid.indices && leaves.indices == crown.indices);
+    CHECK(flat.lighter.size() >= 2 && leaves.lighter.size() >= 2);
+    if (flat.lighter.size() < 2 || leaves.lighter.size() < 2) {
+        return;
+    }
+    CHECK(flat.lighter[0].indices.size() == 6 && flat.positions == grid.positions);
+    CHECK(extent(flat, flat.lighter[0].indices, 0) == 8 && extent(flat, flat.lighter[0].indices, 2) == 8);
+    const auto& fewest = leaves.lighter.back();
+    CHECK(!fewest.indices.empty() && fewest.indices.size() <= crown.indices.size() / 2);
+    CHECK(leaves.positions.size() == leaves.normals.size() && leaves.positions.size() / 3 == leaves.uvs.size() / 2);
+    for (std::size_t t = 0; t + 2 < fewest.indices.size(); t += 3) {
+        const std::vector<std::uint32_t> corner(fewest.indices.begin() + static_cast<std::ptrdiff_t>(t), fewest.indices.begin() + static_cast<std::ptrdiff_t>(t + 3));
+        CHECK(extent(leaves, corner, 0) > 0.2f && extent(leaves, corner, 0) < 0.4f);
+        // Its winding and its normals still agree.
+        const auto at = [&](std::size_t k, std::size_t axis) { return leaves.positions[corner[k] * 3 + axis]; };
+        const float facing = (at(1, 2) - at(0, 2)) * (at(2, 0) - at(0, 0)) - (at(1, 0) - at(0, 0)) * (at(2, 2) - at(0, 2));
+        CHECK(facing * leaves.normals[corner[0] * 3 + 1] > 0);
+    }
+    for (std::size_t k = 1; k < leaves.lighter.size(); ++k) {
+        CHECK(leaves.lighter[k].distance > leaves.lighter[k - 1].distance && leaves.lighter[k].indices.size() <= leaves.lighter[k - 1].indices.size());
+    }
+    // Broken meshes get none, and nothing is read outside them.
+    Mesh broken;
+    broken.primitives = {grid, grid, Primitive{}};
+    broken.primitives[0].indices[4] = 900;
+    broken.primitives[1].positions[5] = std::numeric_limits<float>::quiet_NaN();
+    makeLighter(broken);
+    CHECK(broken.primitives[0].lighter.empty() && broken.primitives[1].lighter.empty());
+}
+
 // On a lot with a level under the ground, as a pool brings, only the storey above the ground storey
 // has floor sides and ceilings.
 void theGroundStoreyHasNoFloorSides() {
@@ -2380,6 +2747,13 @@ std::vector<Test> assetTests() {
         {"only the sea bed is rounded", onlyTheSeaBedIsRounded},
         {"a beach lot's bed meets its edges", aBeachLotsBedMeetsItsEdges},
         {"every container slot is kept", everyContainerSlotIsKept},
+        {"far plants find their detailed model", farPlantsFindTheirDetailedModel},
+        {"trees take the shape of their picture", treesTakeTheShapeOfTheirPicture},
+        {"hedges get the leaves of a tree", hedgesGetTheLeavesOfATree},
+        {"trees of one kind look different", treesOfOneKindLookDifferent},
+        {"neon greens get softer", neonGreensGetSofter},
+        {"pines take the fir's boughs", pinesTakeTheFirsBoughs},
+        {"small meshes take fewer triangles", smallMeshesTakeFewerTriangles},
         {"the ground storey has no floor sides", theGroundStoreyHasNoFloorSides},
     };
 }

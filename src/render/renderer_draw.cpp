@@ -672,15 +672,15 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
         syncOcclusionPipelines();
     }
     const bool occluded = f.extras && occlusionReady(width, height);
-    // Made once for both passes when occlusion draws the opaque surfaces too.
     thread_local std::vector<DrawUniforms> opaqueUniforms;
-    opaqueUniforms.clear();
-    const bool overDepth = occluded && drawOcclusionPasses(f, opaque, opaqueUniforms, shadows, smooth);
+    thread_local std::vector<RepeatedDraw> repeated;
+    prepareOpaque(f, opaque, opaqueUniforms, repeated);
+    const bool overDepth = occluded && drawOcclusionPasses(f, opaque, opaqueUniforms, repeated, shadows, smooth);
 
     // The filming cheats need a depth texture for the UI's pass, which the smooth-edge one can't be.
     SDL_GPUTexture* const uiDepth = f.extras && !picturing_ && filmReady(width, height) ? depthFor(windowDepth_, width, height) : nullptr;
     const bool film = uiDepth != nullptr;
-    drawMainPass(f, film ? film_.scene : target, depthTexture, camera, {opaque, layers, blended, opaqueUniforms}, shadows,
+    drawMainPass(f, film ? film_.scene : target, depthTexture, camera, {opaque, layers, blended, opaqueUniforms, repeated}, shadows,
                  {smooth, occluded, overDepth, film});
     if (film) {
         drawFilm(cmd, target);
@@ -773,15 +773,35 @@ void SdlGpuRenderer::drawWaterMirrors(const Frame& f, const Draw* pool, const Dr
     }
 }
 
+void SdlGpuRenderer::prepareOpaque(const Frame& f, const std::vector<Draw>& opaque, std::vector<DrawUniforms>& uniforms,
+                                   std::vector<RepeatedDraw>& repeated) {
+    uniforms.clear();
+    uniforms.reserve(opaque.size());
+    for (const Draw& d : opaque) {
+        uniforms.push_back(FramePlan::uniformsFor(*this, *this, f, d, 0));
+    }
+    repeated.clear();
+    // Lot pictures blend with the game's alpha, whose pipelines draw one place at a time.
+    if (!f.extras || picturing_ || gameAlpha_) {
+        return;
+    }
+    thread_local std::vector<Place> places;
+    FramePlan::repeatedDraws(opaque, uniforms, repeated, places);
+    if (!uploadPlaces(f.cmd, places)) {
+        repeated.clear();
+    }
+}
+
+void SdlGpuRenderer::bindPlaces(SDL_GPURenderPass* pass, const RepeatedDraw& repeated) {
+    const SDL_GPUBufferBinding places{placeBuffer_, static_cast<Uint32>(repeated.place * sizeof(Place))};
+    SDL_BindGPUVertexBuffers(pass, 2, &places, 1);
+}
+
 // Occlusion's depth pass and its blur, and the objects' bounce light after it. True when the main
 // view can start from that pass's depth.
-bool SdlGpuRenderer::drawOcclusionPasses(const Frame& f, const std::vector<Draw>& opaque, std::vector<DrawUniforms>& opaqueUniforms,
-                                         ShadowUniforms& shadows, bool smooth) {
-    opaqueUniforms.reserve(opaque.size());
-    for (const Draw& d : opaque) {
-        opaqueUniforms.push_back(FramePlan::uniformsFor(*this, *this, f, d, 0));
-    }
-    drawOcclusion(f, opaque, opaqueUniforms);
+bool SdlGpuRenderer::drawOcclusionPasses(const Frame& f, const std::vector<Draw>& opaque, const std::vector<DrawUniforms>& opaqueUniforms,
+                                         const std::vector<RepeatedDraw>& repeated, ShadowUniforms& shadows, bool smooth) {
+    drawOcclusion(f, opaque, opaqueUniforms, repeated);
     occlusionBound_ = occlusion_.blurred;
     if (drawObjectBounce(f)) {
         occlusionBound_ = occlusion_.bounceView;
@@ -826,7 +846,7 @@ void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTextu
         drawSky(f, f.pass, sky, skyCamera(f, 1));
     }
 
-    drawList(f, lists.opaque, 0, lists.opaqueUniforms, how.overDepth);
+    drawList(f, lists.opaque, 0, lists.opaqueUniforms, how.overDepth, lists.repeated);
     if (f.extras && gpu_->terrainVertices) {
         if (gpu_->terrainIndexCount > 0) {
             drawTerrain(f, f.pass, f.viewProjection, false);
@@ -1245,7 +1265,8 @@ void SdlGpuRenderer::drawTerrain(const Frame& f, SDL_GPURenderPass* on, const Ma
 }
 
 // Draws primitives with the scene pipelines (`blend` 1 for the blending ones).
-void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int blend, std::span<const DrawUniforms> ready, bool overDepth) {
+void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int blend, std::span<const DrawUniforms> ready, bool overDepth,
+                              std::span<const RepeatedDraw> repeated) {
     // Each binding SDL is given takes new GPU descriptors, so textures and joints are bound only when
     // they change (and again after a pipeline switch).
     SDL_GPUGraphicsPipeline* bound = nullptr;
@@ -1253,7 +1274,10 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
     bool jointsBound = false;
     const MeshBuffers* boundBuffers = nullptr;
     DrawUniforms made;
-    for (std::size_t i = 0; i < list.size(); ++i) {
+    auto next = repeated.begin();
+    for (std::size_t i = 0, step = 1; i < list.size(); i += step) {
+        const RepeatedDraw* const run = next != repeated.end() && next->first == i ? &*next++ : nullptr;
+        step = run ? run->count : 1;
         const Draw& d = list[i];
         const MeshBuffers& buffers = gpu_->meshBuffers[d.primitive->buffers];
         if (buffers.vertices == nullptr || buffers.indices == nullptr) {
@@ -1316,7 +1340,7 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
                          : m->blendedHair || m->blendWritesDepth ? 4
                                                              : blend;
         const auto& set = f.depthClip ? (skinned ? clippedSkinnedPipelines_ : clippedPipelines_) : (skinned ? drawing_->skinnedScene : drawing_->scene);
-        SDL_GPUGraphicsPipeline* pipeline = set[m && m->doubleSided ? 1 : 0][kind];
+        SDL_GPUGraphicsPipeline* pipeline = run ? drawing_->repeatedScene[m && m->doubleSided ? 1 : 0][overDepth ? 1 : 0] : set[m && m->doubleSided ? 1 : 0][kind];
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(f.pass, pipeline);
             bound = pipeline;
@@ -1381,7 +1405,7 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
                 SDL_PushGPUVertexUniformData(f.cmd, 0, &outline.vertex.frame, sizeof(outline.vertex.frame));
             }
             SDL_PushGPUFragmentUniformData(f.cmd, 0, &outline.fragment, sizeof(outline.fragment));
-            SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
+            SDL_DrawGPUIndexedPrimitives(f.pass, d.count(), 1, d.firstIndex(), 0, 0);
             SDL_BindGPUGraphicsPipeline(f.pass, pipeline);
             if (skinned) {
                 SDL_PushGPUVertexUniformData(f.cmd, 0, &u.vertex, sizeof(u.vertex));
@@ -1393,10 +1417,13 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
         // Shape-coloured surfaces may first write their depth alone (see FramePlan::writesDepthFirst).
         if (blend == 1 && FramePlan::writesDepthFirst(d)) {
             SDL_BindGPUGraphicsPipeline(f.pass, set[m && m->doubleSided ? 1 : 0][kDepthOnly]);
-            SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
+            SDL_DrawGPUIndexedPrimitives(f.pass, d.count(), 1, d.firstIndex(), 0, 0);
             SDL_BindGPUGraphicsPipeline(f.pass, pipeline);
         }
-        SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
+        if (run) {
+            bindPlaces(f.pass, *run);
+        }
+        SDL_DrawGPUIndexedPrimitives(f.pass, d.count(), static_cast<Uint32>(step), d.firstIndex(), 0, 0);
     }
 }
 

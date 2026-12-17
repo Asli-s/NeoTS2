@@ -334,6 +334,7 @@ public:
 struct FrameView {
     const Camera* camera = nullptr;
     float aspect = 1, fovY = 0, nearZ = 0;
+    float height = 0;  // of the picture, in pixels
     Mat4 viewProjection;
     Vec3 sun{};
 
@@ -359,6 +360,10 @@ struct Draw {
     int layer;    // the material's draw layer
     float depth;  // blended: the game's sort depth (nearestDepth)
     float sun;    // how much of the sun reaches it
+    const GpuPrimitive::Lighter* lighter = nullptr;  // drawn in place of all its triangles, null for all
+
+    [[nodiscard]] unsigned firstIndex() const { return primitive->firstIndex + (lighter ? lighter->skip : 0); }
+    [[nodiscard]] unsigned count() const { return lighter ? lighter->count : primitive->count; }
 };
 
 // The part of a pool's mirror image (see poolMirror) that the pool surfaces among `blended` read, as
@@ -400,15 +405,28 @@ struct DrawUniforms {
     std::array<SamplerBinding, 8> samplers{};
 };
 
+// Draws next to each other in a list that differ only in where they stand, drawn as one.
+struct RepeatedDraw {
+    std::size_t first = 0, count = 0;  // which draws of the list
+    std::size_t place = 0;             // the first one's place among the frame's
+};
+using Place = std::array<float, 12>;  // an instance's transform, as the repeated scene shader reads it
+
 struct FramePlan {
     // Makes the instance boxes that are missing or out of date (see RendererState::instanceBlocks_).
     static void refreshInstanceBlocks(RendererState& state, const ResourceQuery& resources);
     // Makes this frame's boxes around posed Sims (see RendererState::skinBoxes_).
     static void refreshSkinBoxes(RendererState& state, const std::vector<GpuMesh>& meshes);
+    // The mesh instance `i` is drawn with: its own, or its detailed one (see IRenderer::setDetailedTrees).
+    static int meshShown(const RendererState& state, const std::vector<GpuMesh>& meshes, std::size_t i);
     // The shown instances' primitives in view, split by how they are drawn (opaque, layered, blended)
     // and in the game's order: by layer, and blended surfaces of a layer from the farthest to the nearest.
     static void collectDraws(const RendererState& state, const ResourceQuery& resources, const FrameView& f, std::vector<Draw>& opaque,
                              std::vector<Draw>& layers, std::vector<Draw>& blended);
+    // Finds the draws of `list` to draw as one, such as a neighborhood's trees of one kind, and the places
+    // of each.
+    static void repeatedDraws(std::span<const Draw> list, std::span<const DrawUniforms> uniforms, std::vector<RepeatedDraw>& repeated,
+                              std::vector<Place>& places);
     // Whether a shape-coloured surface (a fading object, or one Buy mode's hand refuses) first writes
     // its depth alone, so its colour lands only on the nearest of its surfaces. The game's standard
     // material adds that pass for a fading object unless the material is alpha-tested or adds its

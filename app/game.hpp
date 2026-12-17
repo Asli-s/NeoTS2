@@ -563,6 +563,7 @@ private:
     // Takes back the last placing or move (`back`), or does again the last one taken back.
     void stepDecorationHistory(bool back);
     // Shows the instance of a history step where `record` says, or hides it when `record` is null.
+    void showPlantLook(std::size_t instance, const ts2::nhood::PlacedRecord& record);
     void showDecorationStep(std::size_t instance, const ts2::nhood::PlacedRecord* record);
     // Lets go of the held decoration: a new copy leaves the neighborhood, a picked-up one goes back.
     void stopDecorating();

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -116,6 +118,7 @@ FrameView FrameView::make(const Camera& camera, unsigned width, unsigned height)
     FrameView f;
     f.camera = &camera;
     f.aspect = height ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+    f.height = static_cast<float>(height);
     f.fovY = camera.fovX > 0 ? 2 * std::atan(std::tan(camera.fovX / 2) / f.aspect) : camera.fovY;
     f.nearZ = camera.nearPlane > 0 ? camera.nearPlane : camera.farPlane / 10000;
     const auto& box = camera.orthographic;
@@ -385,6 +388,13 @@ std::array<float, 12> mirroredSkyCamera(const FrameView& f) {
     return sky;
 }
 
+int FramePlan::meshShown(const RendererState& s, const std::vector<GpuMesh>& meshes, std::size_t i) {
+    const auto& instance = s.instances_[i];
+    const int detail = instance.detailMesh;
+    const bool ownMaterials = i < s.instanceMaterials_.size() && !s.instanceMaterials_[i].empty();
+    return s.detailedTrees_ && detail >= 0 && static_cast<std::size_t>(detail) < meshes.size() && !ownMaterials ? detail : instance.mesh;
+}
+
 void FramePlan::refreshInstanceBlocks(RendererState& s, const ResourceQuery& q) {
     const auto& meshes = q.meshes();
     if (s.blockMeshes_ != meshes.data() || s.blockMeshCount_ != meshes.size()) {
@@ -412,15 +422,28 @@ void FramePlan::refreshInstanceBlocks(RendererState& s, const ResourceQuery& q) 
             if (mesh.primitives.empty()) {
                 continue;
             }
-            const bool allCullable = mesh.anyCullable && std::all_of(mesh.primitives.begin(), mesh.primitives.end(), [](const auto& p) { return p.cullable; });
-            if (!allCullable) {
+            const auto allCullable = [](const GpuMesh& m) {
+                return m.anyCullable && std::all_of(m.primitives.begin(), m.primitives.end(), [](const auto& p) { return p.cullable; });
+            };
+            auto low = mesh.low, high = mesh.high;
+            bool cullable = allCullable(mesh);
+            // Either of a plant's two meshes may be drawn.
+            if (instance.detailMesh >= 0 && static_cast<std::size_t>(instance.detailMesh) < meshes.size()) {
+                const GpuMesh& detail = meshes[static_cast<std::size_t>(instance.detailMesh)];
+                cullable = cullable && allCullable(detail);
+                for (std::size_t k = 0; k < 3; ++k) {
+                    low[k] = std::min(low[k], detail.low[k]);
+                    high[k] = std::max(high[k], detail.high[k]);
+                }
+            }
+            if (!cullable) {
                 block.cullable = false;
                 break;
             }
             // The world box around the mesh box's placed corners.
             const auto& t = instance.transform.m;
             for (int c = 0; c < 8; ++c) {
-                const float x = c & 1 ? mesh.high[0] : mesh.low[0], y = c & 2 ? mesh.high[1] : mesh.low[1], z = c & 4 ? mesh.high[2] : mesh.low[2];
+                const float x = c & 1 ? high[0] : low[0], y = c & 2 ? high[1] : low[1], z = c & 4 ? high[2] : low[2];
                 for (std::size_t k = 0; k < 3; ++k) {
                     const float v = t[k * 4] * x + t[k * 4 + 1] * y + t[k * 4 + 2] * z + t[k * 4 + 3];
                     block.low[k] = any ? std::min(block.low[k], v) : v;
@@ -523,6 +546,29 @@ void FramePlan::refreshSkinBoxes(RendererState& s, const std::vector<GpuMesh>& m
     }
 }
 
+namespace {
+
+// How many pixels one unit of a mesh covers where its instance stands. `clip` takes the mesh to the
+// view. 0 when that is behind the camera.
+float pixelsPerUnit(const Mat4& clip, float height) {
+    const float depth = clip.m[15];
+    return depth > 0 ? std::hypot(clip.m[4], clip.m[5], clip.m[6]) / depth * height / 2 : 0;
+}
+
+// The list with the fewest triangles whose surface is less than a pixel off, or null for the full one.
+const GpuPrimitive::Lighter* lighterList(const GpuPrimitive& p, float pixels) {
+    constexpr float kMostPixels = 0.7f;
+    const GpuPrimitive::Lighter* chosen = nullptr;
+    for (const auto& list : p.lighter) {
+        if (pixels > 0 && list.distance * pixels <= kMostPixels) {
+            chosen = &list;
+        }
+    }
+    return chosen;
+}
+
+} // namespace
+
 void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, const FrameView& f, std::vector<Draw>& opaque,
                              std::vector<Draw>& layers, std::vector<Draw>& blended) {
     thread_local std::vector<float> depths;
@@ -548,10 +594,11 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
         Mat4 model;
         std::copy_n(instance.transform.m.begin(), 12, model.m.begin());
         const Mat4 clip = f.viewProjection * model;
-        const GpuMesh& mesh = meshes[static_cast<std::size_t>(instance.mesh)];
+        const GpuMesh& mesh = meshes[static_cast<std::size_t>(meshShown(s, meshes, i))];
         const InView meshInView = mesh.anyCullable ? boxInView(clip, mesh.low, mesh.high) : InView::Inside;
         const bool skinOutside = i < s.skinBoxes_.size() && s.skinBoxes_[i].valid && boxOutside(f.viewProjection, s.skinBoxes_[i].low, s.skinBoxes_[i].high);
         const std::size_t firstBlended = blended.size();
+        const float pixels = pixelsPerUnit(clip, f.height);
         for (const auto& p : mesh.primitives) {
             if (p.skinned && (skinOutside || i >= s.jointBase_.size() || s.jointBase_[i] < 0 || !q.skinReady(p.buffers))) {
                 continue;
@@ -562,6 +609,10 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
             }
             if (p.shadowGroup && (objectShadows ? !scene::objectshadow::showsShadowGroups(scene::objectshadow::inForce(instance.shadow, instance.shadowFacts, s.shadowOptions_))
                                                 : !s.shadowOptions_.groups)) {
+                continue;
+            }
+            const GpuPrimitive::Lighter* lighter = lighterList(p, pixels);
+            if (lighter && lighter->count == 0) {
                 continue;
             }
             int material = p.material;
@@ -591,7 +642,7 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
             constexpr int kBlendedLayerStep = 17;
             const int layer = (m ? m->layer : 0) + (blends && !ownBlend ? kBlendedLayerStep : 0);
             (blends ? blended : alpha == scene::AlphaMode::Layer ? layers : opaque)
-                .push_back({&p, &instance, m, layer, sortDepth, p.source < instance.sun.size() ? instance.sun[p.source] : 1.0f});
+                .push_back({&p, &instance, m, layer, sortDepth, p.source < instance.sun.size() ? instance.sun[p.source] : 1.0f, lighter});
         }
         // The game draws an object's blended surfaces of one layer by their groups' sort numbers, the
         // lowest first, and those with the same number from the farthest, and those as far by their
@@ -636,10 +687,55 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
         if (a.material != b.material) {
             return std::less<>{}(a.material, b.material);
         }
-        return a.primitive->buffers != b.primitive->buffers ? a.primitive->buffers < b.primitive->buffers : a.primitive->firstIndex < b.primitive->firstIndex;
+        if (a.primitive->buffers != b.primitive->buffers) {
+            return a.primitive->buffers < b.primitive->buffers;
+        }
+        return a.firstIndex() < b.firstIndex();
     });
     std::stable_sort(blended.begin(), blended.end(),
                      [](const Draw& a, const Draw& b) { return a.layer != b.layer ? a.layer < b.layer : a.depth > b.depth; });
+}
+
+namespace {
+
+// Whether a draw can be one of several. Water, mirrors and outlined shapes are drawn in their own ways.
+bool repeats(const Draw& d) {
+    const scene::Material* m = d.material;
+    return !d.primitive->skinned && (!m || (!m->pondWater && !m->skirtSea && !m->poolSurface && !m->mirror && !m->cel && !m->wireframe));
+}
+
+// Whether two draws' uniforms and textures differ only in the model matrix.
+bool sameButPlace(const DrawUniforms& a, const DrawUniforms& b) {
+    constexpr std::size_t kAfter = offsetof(VertexUniforms, ambient);
+    const auto after = [](const DrawUniforms& u) { return std::as_bytes(std::span(&u.vertex.frame, 1)).subspan(kAfter); };
+    return std::memcmp(after(a).data(), after(b).data(), sizeof(VertexUniforms) - kAfter) == 0 &&
+           std::memcmp(&a.fragment, &b.fragment, sizeof(a.fragment)) == 0 && a.samplers == b.samplers;
+}
+
+} // namespace
+
+void FramePlan::repeatedDraws(std::span<const Draw> list, std::span<const DrawUniforms> uniforms, std::vector<RepeatedDraw>& repeated,
+                              std::vector<Place>& places) {
+    repeated.clear();
+    places.clear();
+    const std::size_t count = std::min(list.size(), uniforms.size());
+    for (std::size_t first = 0; first < count;) {
+        const Draw& d = list[first];
+        std::size_t end = first + 1;
+        if (repeats(d)) {
+            while (end < count && list[end].primitive == d.primitive && list[end].lighter == d.lighter && list[end].material == d.material &&
+                   sameButPlace(uniforms[first], uniforms[end])) {
+                ++end;
+            }
+        }
+        if (end - first > 1) {
+            repeated.push_back({first, end - first, places.size()});
+            for (std::size_t i = first; i < end; ++i) {
+                std::copy_n(list[i].instance->transform.m.begin(), 12, places.emplace_back().begin());
+            }
+        }
+        first = end;
+    }
 }
 
 DrawUniforms FramePlan::uniformsFor(const RendererState& s, const ResourceQuery& q, const FrameView& f, const Draw& d, int blend) {

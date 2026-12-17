@@ -8,6 +8,7 @@
 #include "content/object_thumbnails.hpp"
 #include "scene/builder.hpp"
 #include "scene/cas_picture.hpp"
+#include "scene/tree_detail.hpp"
 #include "sim/decoration_place.hpp"
 
 #include <algorithm>
@@ -90,6 +91,10 @@ const DecorationTool::Model* Game::decorationModel(std::uint32_t guid, const std
     // Lit and mirrored in the water as the neighborhood's other decorations.
     placed->litOutdoors = true;
     placed->seaReflected = true;
+    placed->detailMesh = ts2::scene::detailedPlant(builder, name, mesh);
+    std::map<int, int> softened;
+    std::vector<int> looks = ts2::scene::plantLooks(builder, name, mesh, placed->detailMesh, softened);
+    placed->detailMesh = looks.front();
     std::array<float, 4> e{FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
     for (const auto& p : builder.scene().meshes[static_cast<std::size_t>(mesh)].primitives) {
         for (std::size_t i = 0; i + 2 < p.positions.size(); i += 3) {
@@ -101,6 +106,9 @@ const DecorationTool::Model* Game::decorationModel(std::uint32_t guid, const std
     }
     builder.scene().instances.resize(1);
     const std::size_t first = scene.instances.size();
+    for (int& look : looks) {
+        look += look >= 0 ? static_cast<int>(scene.meshes.size()) : 0;
+    }
     app::appendScene(scene, std::move(builder.scene()), ts2::scene::Transform{});
     renderer_.addMaterials(scene);
     renderer_.addMeshes(scene);
@@ -108,6 +116,7 @@ const DecorationTool::Model* Game::decorationModel(std::uint32_t guid, const std
     model.extents = e[0] <= e[2] ? e : std::array<float, 4>{};
     model.box = builder.modelBox(name);
     model.look = scene.instances[first];
+    model.looks = std::move(looks);
     scene.instances.pop_back();
     return &tool.models.emplace(guid, std::move(model)).first->second;
 }
@@ -400,6 +409,7 @@ void Game::placeHeldDecoration() {
     ts2::diag::info(std::format("{} decoration {} at {:.1f} {:.1f} {:.1f}, turned {:.0f}", tool.picked ? "moved" : "placed", tool.held.type,
                                 tool.held.position[0], tool.held.position[1], tool.held.position[2], tool.held.angle));
     const auto index = static_cast<std::size_t>(tool.instance);
+    showPlantLook(index, tool.held);
     if (index < tool.pickerInstances) {
         tool.picker.update(hood_.scene, index);
     }
@@ -492,6 +502,17 @@ void Game::startEyedropper() {
     decorating_.cursor = app::Cursors::kEyedropper;
 }
 
+// A plant has the look of its place, as when the neighborhood loads.
+void Game::showPlantLook(std::size_t instance, const ts2::nhood::PlacedRecord& record) {
+    const auto model = decorating_.models.find(record.type);
+    if (model == decorating_.models.end() || model->second.looks.empty()) {
+        return;
+    }
+    const auto& looks = model->second.looks;
+    hood_.scene.instances[instance].detailMesh = looks[ts2::scene::plantLookAt(record.position, looks.size())];
+    renderer_.setInstance(hood_.scene, instance);
+}
+
 void Game::showDecorationStep(std::size_t instance, const ts2::nhood::PlacedRecord* record) {
     auto& tool = decorating_;
     if (instance >= hood_.scene.instances.size()) {
@@ -506,6 +527,7 @@ void Game::showDecorationStep(std::size_t instance, const ts2::nhood::PlacedReco
         drawn.shapeColor.reset();
         renderer_.setPlace(instance, drawn.transform);
         renderer_.setShapeColor(instance, std::nullopt);
+        showPlantLook(instance, *record);
     }
     if (instance < tool.pickerInstances) {
         tool.picker.update(hood_.scene, instance);

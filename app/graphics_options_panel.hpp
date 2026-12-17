@@ -70,6 +70,9 @@ public:
         // Not in the original game: the neighborhood ground's paints drawn finer (Terrain Detail), an
         // index into the panel's steps, 0 for the game's own.
         int terrainDetail = 0;
+        // Not in the original game: the neighborhood's trees, and those on lots seen from it, drawn
+        // with their full models where they have one (Tree Detail).
+        bool detailedTrees = false;
         // Not in the original game: the frames a second drawn while the window isn't the one in use
         // (In Background), one of kBackgroundRates, 0 for no limit.
         int backgroundRate = 30;

@@ -145,6 +145,9 @@ private:
         // and without the game's alpha blending.
         SDL_GPUGraphicsPipeline* scene[2][13] = {};
         SDL_GPUGraphicsPipeline* skinnedScene[2][13] = {};  // the same for skinned primitives
+        // Opaque surfaces drawn at several places at once (see RepeatedDraw), by two-sided, then over a
+        // depth drawn already. Not made with the game's alpha blending.
+        SDL_GPUGraphicsPipeline* repeatedScene[2][2] = {};
         std::array<SDL_GPUGraphicsPipeline*, 8> particles{};  // by effects::ParticleBlock::Draw
         SDL_GPUGraphicsPipeline* sprite = nullptr;
         SDL_GPUGraphicsPipeline* terrain = nullptr;
@@ -199,14 +202,21 @@ private:
     ShadowUniforms frameShadows(Frame& f);
     void drawPictureCaustics(const Frame& f, ShadowUniforms& shadows);
     void drawWaterMirrors(const Frame& f, const Draw* pool, const Draw* sea, const std::vector<Draw>& blended);
-    bool drawOcclusionPasses(const Frame& f, const std::vector<Draw>& opaque, std::vector<DrawUniforms>& opaqueUniforms, ShadowUniforms& shadows,
-                             bool smooth);
-    // A frame's draw lists, and the opaque list's uniforms when occlusion made them.
+    bool drawOcclusionPasses(const Frame& f, const std::vector<Draw>& opaque, const std::vector<DrawUniforms>& opaqueUniforms,
+                             const std::vector<RepeatedDraw>& repeated, ShadowUniforms& shadows, bool smooth);
+    // Makes the opaque draws' uniforms, and finds and uploads those drawn at several places at once.
+    void prepareOpaque(const Frame& f, const std::vector<Draw>& opaque, std::vector<DrawUniforms>& uniforms, std::vector<RepeatedDraw>& repeated);
+    // False when there are none, or they can't be uploaded.
+    [[nodiscard]] bool uploadPlaces(SDL_GPUCommandBuffer* cmd, const std::vector<Place>& places);
+    // Binds the places of a repeated draw, for the pipelines that read them.
+    void bindPlaces(SDL_GPURenderPass* pass, const RepeatedDraw& repeated);
+    // A frame's draw lists, and what prepareOpaque made of the opaque one.
     struct FrameLists {
         const std::vector<Draw>& opaque;
         const std::vector<Draw>& layers;
         const std::vector<Draw>& blended;
         const std::vector<DrawUniforms>& opaqueUniforms;
+        const std::vector<RepeatedDraw>& repeated;
     };
     // Whether the main view uses the smooth-edge targets, occlusion, and occlusion's depth to start from.
     struct MainPass {
@@ -221,7 +231,9 @@ private:
     void drawTerrain(const Frame& f, SDL_GPURenderPass* on, const Mat4& viewProjection, bool reflected);
     // `ready` is each draw's uniforms when they were made already, or empty.
     // `overDepth` draws opaque surfaces whose depth is in the target already, without writing it.
-    void drawList(const Frame& f, std::span<const Draw> list, int blend, std::span<const DrawUniforms> ready = {}, bool overDepth = false);
+    // `repeated` are the opaque draws to draw as one.
+    void drawList(const Frame& f, std::span<const Draw> list, int blend, std::span<const DrawUniforms> ready = {}, bool overDepth = false,
+                  std::span<const RepeatedDraw> repeated = {});
     // The blended surfaces and the particles together, by layer.
     void drawBlended(const Frame& f, const std::vector<Draw>& blended);
     void drawParticles(const Frame& f, const ParticleBatch& batch);
@@ -275,7 +287,7 @@ private:
     void releaseOcclusion();
     void syncOcclusionPipelines();
     [[nodiscard]] bool occlusionReady(unsigned width, unsigned height);
-    void drawOcclusion(const Frame& f, std::span<const Draw> opaque, std::span<const DrawUniforms> uniforms);
+    void drawOcclusion(const Frame& f, std::span<const Draw> opaque, std::span<const DrawUniforms> uniforms, std::span<const RepeatedDraw> repeated);
     // Traces the objects' bounce light for the view, after the occlusion. Whether it did.
     [[nodiscard]] bool drawObjectBounce(const Frame& f);
     // Draws one frame into a new texture and reads it back as RGBA.
@@ -351,6 +363,9 @@ private:
     SDL_GPUBuffer* particleBuffer_ = nullptr;
     std::uint32_t particleCapacity_ = 0;  // vertices the buffer holds
     StreamUpload particleUpload_;
+    SDL_GPUBuffer* placeBuffer_ = nullptr;  // the frame's repeated draws' places
+    std::uint32_t placeCapacity_ = 0;       // places the buffer holds
+    StreamUpload placeUpload_;
 
     // The neighborhood water's reflection, drawn each frame.
     SDL_GPUTexture* reflection_ = nullptr;
@@ -426,12 +441,12 @@ private:
     std::shared_ptr<const scene::LitGround::Grid> gridSent_;
     std::array<float, 28> litGroundArea_{};  // see ShadowUniforms::litGroundToLot and litGround
 
-    // Ambient occlusion: its pipelines while it is on (depth by skinned, then two-sided, for surfaces
-    // with holes and then without), and its
+    // Ambient occlusion: its pipelines while it is on (depth by unskinned, skinned or repeated, then
+    // two-sided, for surfaces with holes and then without), and its
     // targets at the size drawn at: the depth pass, how open each pixel is, and the same blurred.
     struct Occlusion {
-        SDL_GPUGraphicsPipeline* depthPipelines[2][2] = {};
-        SDL_GPUGraphicsPipeline* solidPipelines[2][2] = {};
+        SDL_GPUGraphicsPipeline* depthPipelines[3][2] = {};
+        SDL_GPUGraphicsPipeline* solidPipelines[3][2] = {};
         SDL_GPUGraphicsPipeline* occlusionPipeline = nullptr;
         SDL_GPUGraphicsPipeline* blurPipeline = nullptr;
         SDL_GPUGraphicsPipeline* upsamplePipeline = nullptr;
