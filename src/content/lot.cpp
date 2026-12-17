@@ -5,6 +5,8 @@
 #include "formats/dbpf.hpp"
 #include "formats/guid_table.hpp"
 #include "formats/lot_records.hpp"
+#include "formats/propset.hpp"
+#include "formats/reference_list.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/scenegraph.hpp"
 #include "formats/simi.hpp"
@@ -49,6 +51,16 @@ WorldBounds parseWorldBounds(std::span<const std::uint8_t> data) {
     b.maxX = r.i32();
     b.maxY = r.i32();
     b.maxLevel = r.i32();
+    // Far beyond any lot. A broken file's bounds could overflow the arithmetic done with them.
+    constexpr std::int32_t kFarthest = 1 << 16;
+    for (const std::int32_t v : {b.minX, b.minY, b.minLevel, b.maxX, b.maxY, b.maxLevel}) {
+        if (v < -kFarthest || v > kFarthest) {
+            throw std::runtime_error("cWorldDB: bounds out of range");
+        }
+    }
+    if (b.maxX < b.minX || b.maxY < b.minY || b.maxLevel < b.minLevel) {
+        throw std::runtime_error("cWorldDB: bounds the wrong way round");
+    }
     return b;
 }
 
@@ -181,6 +193,32 @@ std::vector<CurvedPoolCorner> curvedPoolCorners(std::span<const std::uint8_t> da
     return out;
 }
 
+void useFallbackTypes(Lot& lot, const std::function<bool(std::uint32_t)>& installed) {
+    // The game deletes objects of these types as the lot loads.
+    constexpr std::uint32_t kPlaceholder = 0x3C08965F, kTemplatePerson = 0x7FD96B54;
+    for (LotObject& object : lot.objects) {
+        if (!object.type || object.type->kind == objt::kPersonKind) {
+            continue;
+        }
+        if (object.type->guid == kDebugHugGuid) {
+            object.type->guid = 0;
+            continue;
+        }
+        const std::uint32_t other = object.type->secondGuid;
+        if (other == 0 || other == object.type->guid || other == kDebugHugGuid || other == kPlaceholder || other == kTemplatePerson ||
+            installed(object.type->guid) || !installed(other)) {
+            continue;
+        }
+        object.type->guid = other;
+        object.fallback = true;
+        // What the missing type's model was doing doesn't fit the model of this one.
+        lot.objectModels.erase(object.id);
+        lot.savedAnimations.erase(object.id);
+        lot.savedJoints.erase(object.id);
+        lot.savedBlends.erase(object.id);
+    }
+}
+
 Lot loadLotGround(const std::filesystem::path& path) {
     dbpf::Package package{path};
     Lot lot;
@@ -214,6 +252,7 @@ Lot loadLot(const std::filesystem::path& path) {
     std::map<std::uint32_t, bool> personSceneRecords;  // whether each read scene record is a Sim's
     guid_table::Pairs guids;
     bool exportedRemap = false;
+    std::map<std::uint32_t, std::vector<scenegraph::Link>> outfitReferences;  // the parts of the lot's outfits
     for (const auto& e : package.entries()) {
         if (e.key.type == types::kObjectTypeTable) {
             lot.types = objt::parse(package.read(e));
@@ -406,15 +445,36 @@ Lot loadLot(const std::filesystem::path& path) {
             } catch (const std::exception& ex) {
                 lot.problems.push_back({e.key.instance, std::string("neighbor remap: ") + ex.what()});
             }
-        } else if (e.key.type == types::kNeighborRemap && e.key.instance == 2 && !exportedRemap) {
+        } else if (e.key.type == types::kNeighborRemap && e.key.instance == 2) {
             try {
-                lot.neighborRemap = neighbor_remap::parse(package.read(e));
+                neighbor_remap::NeighborRemap tables = neighbor_remap::parse(package.read(e));
+                lot.lotRemap = std::move(tables.lots);
+                if (!exportedRemap) {
+                    lot.neighborRemap = std::move(tables);
+                }
             } catch (const std::exception& ex) {
                 lot.problems.push_back({e.key.instance, std::string("neighbor remap: ") + ex.what()});
+            }
+        } else if (e.key.type == types::kAgeData && e.key.instanceHigh == types::kLotOutfitInstanceHigh) {
+            try {
+                lot.outfits[e.key.instance].properties = propset::parse(package.read(e));
+            } catch (const std::exception& ex) {
+                lot.problems.push_back({e.key.instance, std::string("work outfit: ") + ex.what()});
+            }
+        } else if (e.key.type == reflist::kType && e.key.instanceHigh == types::kLotOutfitInstanceHigh) {
+            try {
+                outfitReferences[e.key.instance] = reflist::parse(package.read(e));
+            } catch (const std::exception& ex) {
+                lot.problems.push_back({e.key.instance, std::string("work outfit: ") + ex.what()});
             }
         } else if (e.key.type == types::kSavedObject || e.key.type == types::kSavedObjectWithMaterial ||
                    e.key.type == types::kSavedPerson) {
             records[e.key.instance].push_back(&e);
+        }
+    }
+    for (auto& [number, outfit] : lot.outfits) {
+        if (const auto parts = outfitReferences.find(number); parts != outfitReferences.end()) {
+            outfit.references = std::move(parts->second);
         }
     }
     lot.savedWallCoverings = lot.wallCoverings;

@@ -4,10 +4,12 @@
 #include "content/household_wardrobes.hpp"
 
 #include "formats/dbpf_writer.hpp"
+#include "sim/in_view.hpp"
 #include "sim/lot_place.hpp"
 #include "sim/animation.hpp"
 #include "sim/ground_click.hpp"
 #include "sim/idle_spot.hpp"
+#include "sim/lot_value.hpp"
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/decoration_place.hpp"
@@ -20,6 +22,7 @@
 #include "sim/hood_save.hpp"
 #include "sim/hood_save_detail.hpp"
 #include "sim/household_combine.hpp"
+#include "sim/lot_bulldoze.hpp"
 #include "sim/lot_world.hpp"
 #include "formats/swaf.hpp"
 #include "sim/family_picture.hpp"
@@ -187,6 +190,52 @@ void motiveChangesStopAtTheirLimits() {
     sim.motiveChanges = {{5, 1.0f, 80.0f}, {6, -2.0f, 0.0f}, {7, -1.0f, -50.0f}};
     ts2::sim::applyMotiveChanges(sim);
     CHECK(sim.motives[5] == 80.0f && sim.motives[6] == 8.0f && sim.motives[7] == -60.0f);
+}
+
+// A Sim notices others in front of it less than 2.5 tiles away on its storey, and loses them past 3
+// tiles, behind it, on another storey or off the lot.
+void simsNoticePeopleInFront() {
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& other = world.create(kObjectGroup, typed(0x51515152, ts2::sim::kPersonType));
+    auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+    const auto put = [](ts2::sim::SimObject& object, float x, float y, std::int32_t level) {
+        object.x = static_cast<std::int32_t>(x * 65536);
+        object.y = static_cast<std::int32_t>(y * 65536);
+        object.level = level;
+        object.tile = ts2::sim::Tile{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(level)};
+    };
+    put(sim, 10.5f, 10.5f, 1);
+    put(chair, 10.5f, 9.5f, 1);
+    sim.data[1] = 0;  // towards lower y
+    std::string seen;
+    const auto look = [&] {
+        seen.clear();
+        ts2::sim::watchPeople(world, sim, [&](const ts2::sim::SightChange& c) {
+            CHECK(c.person == other.id);
+            seen += c.left ? (c.far ? "far" : "left") : "came";
+        });
+        return seen;
+    };
+    CHECK(look().empty());  // the other one is off the lot
+    put(other, 10.5f, 7.75f, 1);
+    CHECK(look().empty());  // 2.75 tiles
+    put(other, 10.5f, 8.5f, 1);
+    CHECK(look() == "came" && look().empty());
+    put(other, 10.5f, 7.75f, 1);
+    CHECK(look().empty());  // still in sight up to 3 tiles
+    put(other, 10.5f, 7.25f, 1);
+    CHECK(look() == "left");
+    put(other, 12.5f, 10.5f, 1);
+    CHECK(look().empty());  // to its side
+    sim.data[1] = 2;        // now towards higher x
+    CHECK(look() == "came");
+    put(other, 12.5f, 10.5f, 2);
+    CHECK(look() == "far");
+    put(other, 11.5f, 11.5f, 1);
+    CHECK(look() == "came");  // 45 degrees to the side
+    other.tile.reset();
+    CHECK(look() == "far" && sim.peopleInSight.empty());
 }
 
 // Mood is the weighted average of the motives plus person data 0xA3, worked out every 60 ticks,
@@ -436,6 +485,56 @@ void setClockSetsValuesInRange() {
     ts2::sim::setClock(g, 24, 60, 7, 31, 13, 0);
     CHECK(g[gl::kHour] == 20 && g[gl::kMinute] == 15 && g[gl::kDayCount] == 15);
     CHECK(g[gl::kDayOfMonth] == 30 && g[gl::kMonth] == 6 && g[gl::kYear] == 1997);
+}
+
+// Midnight counts the day on, months have 30 days, and the new day is told before the month carries.
+void midnightCountsTheDay() {
+    std::array<std::int16_t, 60> g{};
+    namespace gl = ts2::sim::global;
+    g[gl::kHour] = 23;
+    g[gl::kMinute] = 59;
+    g[gl::kSecond] = 58;
+    g[gl::kDayOfMonth] = 30;
+    g[gl::kMonth] = 12;
+    g[gl::kYear] = 1997;
+    g[gl::kDayCount] = 12;
+    int told = 0;
+    ts2::sim::advanceClock(g, [&] { told = g[gl::kDayOfMonth]; });
+    CHECK(told == 31 && g[gl::kDayOfMonth] == 1 && g[gl::kMonth] == 1 && g[gl::kYear] == 1998);
+    CHECK(g[gl::kDayCount] == 13 && g[gl::kDayOfWeek] == 6 && g[gl::kDaysPerMonth] == 30);
+}
+
+// A day's passing: the age since the birth date, the first or the daily loss down to the lowest
+// value, and none where the object or the lot keeps its value.
+void objectsLoseValueOverTheDays() {
+    namespace gl = ts2::sim::global;
+    std::array<std::int16_t, 60> g{};
+    g[gl::kYear] = 1999;
+    g[gl::kMonth] = 2;
+    g[gl::kDayOfMonth] = 10;
+    MemoryCodeSource code;
+    ts2::sim::SimObject chair;
+    chair.definition.fields.resize(0x60);
+    chair.definition.fields[0x24] = 30;
+    chair.definition.fields[0x26] = 150;
+    chair.data[0x29] = 200;
+    chair.data[0x2D] = 1997;
+    chair.data[0x2E] = 5;
+    chair.data[0x2F] = 11;
+    chair.data[0x53] = 4;
+    ts2::sim::passDay(chair, code, g, false);
+    CHECK(chair.data[0x29] == 170 && chair.data[0x53] == 3 && chair.data[0x12] == 1 && chair.data[0x30] == 20);
+    ts2::sim::passDay(chair, code, g, true);
+    CHECK(chair.data[0x29] == 170 && chair.data[0x53] == 2);
+    ts2::sim::passDay(chair, code, g, false);
+    CHECK(chair.data[0x29] == 150);
+    chair.data[0x29] = 200;
+    chair.definition.fields[0x23] = 5;
+    ts2::sim::passDay(chair, code, g, false);
+    CHECK(chair.data[0x29] == 195);
+    chair.definition.fields[0x25] = 1;
+    ts2::sim::passDay(chair, code, g, false);
+    CHECK(chair.data[0x29] == 195);
 }
 
 void clockAdvancesAndReads() {
@@ -1809,6 +1908,106 @@ void savingALotWritesTheChangedInventories() {
     CHECK(written->neighbors[2].first == 300 && written->neighbors[2].second.singular.size() == 1);
 }
 
+// Bulldozing a lot gives its graves another: a living relative's house first, else a community lot
+// of the same neighborhood, else none. Graves of other lots and of another neighborhood's lot of the
+// same number stay.
+void bulldozingALotMovesItsGraves() {
+    constexpr std::uint32_t kGrave = 0xCF6FF511;
+    using ts2::famt::TieType;
+    ts2::content::Neighborhood hood;
+    hood.lotIds = {4, 5, 6, 7};
+    hood.lotTypes = {{4, std::uint8_t{0}}, {5, std::uint8_t{0}}, {6, std::uint8_t{1}}, {7, std::uint8_t{1}}};
+    hood.lotNeighborhoods = {{4, 2}, {5, 2}, {6, 9}, {7, 2}};
+    const auto person = [&](std::int16_t id, std::int16_t family, bool dead) {
+        auto& data = hood.neighbors[id].personData;
+        data.assign(ts2::sim::kNeighborPersonDataCount, 0);
+        data[0x3D] = family;
+        data[0x44] = dead ? 1 : 0;
+    };
+    person(20, 1, true);   // the spouse is dead too
+    person(21, 1, false);  // a child
+    hood.families[1].lot = 5;
+    hood.familyTies[10] = {{static_cast<std::uint32_t>(TieType::Child), 21}, {static_cast<std::uint32_t>(TieType::Spouse), 20}};
+    ts2::ngbh::Record saved;
+    saved.global.version = ts2::ngbh::kInventoryVersion;
+    const auto grave = [&](std::int16_t lot, std::int16_t sim, std::int16_t neighborhood) {
+        saved.global.singular.push_back({kGrave, 0, 0, 0, 0, {lot, sim, 3, 1, neighborhood, 12, 13, 0, 2}});
+    };
+    grave(4, 10, 2);
+    grave(4, 11, 2);
+    grave(5, 12, 2);
+    grave(4, 13, 9);
+    ts2::dbpf::PackageImage package;
+    package.resources = {ts2::dbpf::storeResource({ts2::ngbh::kType, 0xFFFFFFFF, 1, 0}, ts2::ngbh::writeRecord(saved))};
+    package.dataOrder = {0};
+    const ts2::dbpf::PackageImage before = package;
+    const auto graves = [](const ts2::dbpf::PackageImage& image) {
+        const auto& stored = image.resources[0];
+        return ts2::ngbh::readRecord(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes)->global.singular;
+    };
+    using Properties = std::vector<std::int16_t>;
+    CHECK(ts2::sim::moveGraves(package, hood, 4, nullptr) == std::size_t{2});
+    auto now = graves(package);
+    CHECK((now[0].properties == Properties{5, 10, 3, 1, 2, -1, 13, 0, 2}));
+    CHECK((now[1].properties == Properties{7, 11, 3, 1, 2, -1, 13, 0, 2}));
+    CHECK((now[2].properties == Properties{5, 12, 3, 1, 2, 12, 13, 0, 2}));
+    CHECK((now[3].properties == Properties{4, 13, 3, 1, 9, 12, 13, 0, 2}));
+    hood.lotTypes.erase(7);
+    package = before;
+    CHECK(ts2::sim::moveGraves(package, hood, 4, nullptr) == std::size_t{2});
+    now = graves(package);
+    CHECK((now[1].properties == Properties{-1, 11, 3, 1, -1, -1, 13, 0, 2}));
+    CHECK(!ts2::sim::moveGraves(package, hood, 8, nullptr));
+}
+
+// A lot never opened has its graves only in its own package. Bulldozing it lists them by their Sims'
+// ids, translated when the lot was brought in from elsewhere. A living Sim's grave, one listed
+// already and one the translation lacks are left out.
+void bulldozingAnUnopenedLotFindsItsGraves() {
+    ts2::content::Neighborhood hood;
+    hood.lotIds = {4, 7};
+    hood.lotTypes = {{4, std::uint8_t{0}}, {7, std::uint8_t{1}}};
+    hood.lotNeighborhoods = {{4, 2}, {7, 2}};
+    for (const std::int16_t id : std::array<std::int16_t, 4>{10, 11, 12, 13}) {
+        hood.neighbors[id].personData.assign(ts2::sim::kNeighborPersonDataCount, 0);
+        hood.neighbors[id].personData[0x44] = id == 11 ? 0 : 1;
+    }
+    ts2::content::Lot saved;
+    const auto object = [&](std::uint32_t guid, std::int16_t sim) {
+        ts2::content::LotObject added;
+        added.type.emplace().guid = guid;
+        added.state.attributes = {1, sim};
+        added.state.data[1] = 6;
+        saved.objects.push_back(std::move(added));
+    };
+    object(0x0DB66F06, 10);
+    object(0x0DB66F06, 11);
+    object(0xCDB66B3F, 12);
+    object(0x12345678, 13);
+    ts2::ngbh::Record record;
+    record.global.version = ts2::ngbh::kInventoryVersion;
+    record.global.singular.push_back({0xCF6FF511, 0, 0, 0, 0, {7, 12, 0, 1, 2, 5, 5, 0, 0}});
+    ts2::dbpf::PackageImage package;
+    package.resources = {ts2::dbpf::storeResource({ts2::ngbh::kType, 0xFFFFFFFF, 1, 0}, ts2::ngbh::writeRecord(record))};
+    package.dataOrder = {0};
+    const ts2::dbpf::PackageImage before = package;
+    const auto graves = [](const ts2::dbpf::PackageImage& image) {
+        const auto& stored = image.resources[0];
+        return ts2::ngbh::readRecord(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes)->global.singular;
+    };
+    using Properties = std::vector<std::int16_t>;
+    CHECK(ts2::sim::moveGraves(package, hood, 4, &saved) == std::size_t{1});
+    auto now = graves(package);
+    CHECK(now.size() == 2 && (now[1].properties == Properties{7, 10, 2, 1, 2, -1, 0, 0, 6}));
+    saved.importSignatures = {1};
+    package = before;
+    CHECK(ts2::sim::moveGraves(package, hood, 4, &saved) == std::size_t{0});
+    saved.neighborRemap.emplace().neighborIds = {{10, 13}};
+    CHECK(ts2::sim::moveGraves(package, hood, 4, &saved) == std::size_t{1});
+    now = graves(package);
+    CHECK(now.size() == 2 && now[1].properties[1] == 13);
+}
+
 // A college lot's save splits its records between two packages: the main neighborhood takes the
 // Sims and their inventories, and the college takes the lot's inventory and the weather.
 void savingACollegeLotSplitsItsRecords() {
@@ -2694,6 +2893,8 @@ void editedNamesAreCommittedInTheGamesLanguage() {
     // with the same texts.
     CHECK((values(namesAfter(ts2::sim::rewriteSurname(file, "Goth", 3))) ==
            std::vector<std::string>{"1:Don", "1:Vieille bio.", "1:Goth", "3:Don", "3:Vieille bio.", "3:Goth"}));
+    CHECK((values(namesAfter(ts2::sim::rewriteFirstName(file, "Dina", 1))) ==
+           std::vector<std::string>{"1:Dina", "1:Old bio.", "1:Lothario", "3:Don", "3:Vieille bio.", "3:Lothario"}));
     // A language without names starts as a copy of US English's, in the game's language order.
     CHECK((values(namesAfter(ts2::sim::rewriteSurname(file, "Goth", 5))) ==
            std::vector<std::string>{"1:Don", "1:Old bio.", "1:Goth", "3:Don", "3:Vieille bio.", "3:Lothario", "5:Don", "5:Old bio.", "5:Goth"}));
@@ -4743,12 +4944,17 @@ std::vector<Test> simulationTests() {
         {"saved room grid is read by quarter", savedRoomGridIsReadByQuarter},
         {"score curves interpolate and clamp", scoreCurvesInterpolateAndClamp},
         {"selection passes to the next selectable Sim", selectionPassesToTheNextSelectableSim},
+        {"bulldozing a lot moves its graves", bulldozingALotMovesItsGraves},
+        {"bulldozing an unopened lot finds its graves", bulldozingAnUnopenedLotFindsItsGraves},
         {"motives decay by their rates", motivesDecayByTheirRates},
         {"motive changes stop at their limits", motiveChangesStopAtTheirLimits},
         {"mood is the weighted average of the motives", moodIsTheWeightedAverageOfTheMotives},
         {"advertisements scale by personality", advertisementsScaleByPersonality},
         {"multiplied advertisements follow the game", multipliedAdvertisementsFollowTheGame},
         {"pets advertise by personality", petsAdvertiseByPersonality},
+        {"midnight counts the day", midnightCountsTheDay},
+        {"Sims notice people in front of them", simsNoticePeopleInFront},
+        {"objects lose value over the days", objectsLoseValueOverTheDays},
         {"the Sim clock advances and reads", clockAdvancesAndReads},
         {"Set Clock sets the values in range", setClockSetsValuesInRange},
         {"type signatures sum the call graph", typeSignaturesSumTheCallGraph},

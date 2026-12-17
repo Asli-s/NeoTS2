@@ -206,6 +206,11 @@ public:
     std::uint32_t namesVersion() const { return sim_->world().namesVersion(); }
     // An object's catalog name (its catalog strings' first line). Empty when unknown.
     std::string objectName(std::uint32_t guid);
+    // Line `line` of an object's catalog texts (0 its name, 1 its description) as shown for this very
+    // object. An urnstone's or an apartment door's "%s" takes the Sim it is for, the name their full
+    // name and the description their first name, and without that Sim both are line 2. `title` puts a
+    // title (person data 0xE6) around a full name.
+    std::string shownObjectText(std::uint32_t object, std::uint16_t line, const std::function<std::string(std::int16_t, const std::string&)>& title);
     bool knowsNeighbor(std::int16_t id) const { return sim_->world().neighbor(id) != nullptr; }
     const ts2::content::WantCategory* wantCategory(std::uint32_t id) const { return sim_->world().wantCategory(id); }
     // A Sim's person data (until the simulation next runs). Empty for a Sim that is gone.
@@ -296,7 +301,7 @@ public:
     // Whether an object is an aspiration reward (OBJD field 0x28 bit 0x400).
     bool isAspirationReward(std::uint32_t object);
     // The inventory panel tidies up as its list closes: tokens marked for deletion leave the
-    // inventories, and objects made from tokens that aren't in the world are deleted.
+    // inventories, and objects that aren't in the world, made from tokens or put away, are deleted.
     void inventoryCommit();
     // Whether a Sim's own inventory has a counted token of `guid` (a career reward it has earned).
     bool hasCountedToken(std::int16_t sim, std::uint32_t guid);
@@ -422,10 +427,13 @@ public:
     // runs in every piece of a multi-tile object. Connecting columns let their neighbours go there.
     void handUserPickup(std::uint32_t object);
     void handUserDelete(std::uint32_t object);
+    // Leaves a Come And See where `object` was just bought, or its Deleted kind where `object` is about
+    // to be sold from (see sim/come_and_see.hpp).
+    void handComeAndSee(std::uint32_t object, const HandSpot& spot, bool sold);
     // Runs the Placement function (OBJf entry 9), and Room Changed after it when its portals' rooms
     // changed (see LotSimulation::runPlacement), as `object` comes to a spot or is turned, and the
-    // Pickup function (OBJf entry 10) as it leaves one. Only a single-tile object runs them here.
-    // What a multi-tile object runs is not known yet.
+    // Pickup function (OBJf entry 10) as it leaves one. Only a single-tile object runs them here. A
+    // multi-tile object runs none as it leaves, and every part's Placement once it stands (see handPut).
     void handPlacement(std::uint32_t object);
     void handPickup(std::uint32_t object);
     // The game's way of taking `object` from its spot: Pickup, after Placement when it is `turned` to
@@ -459,6 +467,9 @@ public:
     };
     std::optional<HandSale> handSale(std::uint32_t object);
     std::optional<std::uint32_t> eyedropGuid(std::uint32_t object);
+    // The row of its model names an object shows now, when it isn't its type's own: an urnstone is a
+    // gravestone outside and an urn inside. 0 for any other.
+    std::uint32_t changedGraphic(std::uint32_t object);
     // A door, window or curtain's other version, diagonal or straight, when it has one.
     std::optional<std::uint32_t> otherVersion(std::uint32_t guid);
     // Whether catalog item `guid` is a door or a window (object type 8 or 9).
@@ -1184,6 +1195,9 @@ private:
         std::uint32_t object = 0;
     };
     std::vector<MadeFromToken> madeFromTokens_;
+    std::vector<MadeFromToken> putIntoInventory_;  // those inventoryPutIn() gave a new token since then
+    // Deletes an object whose token stays in the inventory, as inventoryCommit() does.
+    void deleteInventoried(const MadeFromToken& from);
     // The object the hand holds as an archive lists it: the GUID it is archived by and its parts. None
     // when its parts don't match its type's.
     std::optional<ts2::sim::World::PendingObject> inventoryObject(std::uint32_t object);

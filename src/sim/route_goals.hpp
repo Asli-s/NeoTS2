@@ -111,6 +111,7 @@ int eighthToward(float dx, float dy);
 struct SimSquare {
     std::array<float, 4> grow{};  // tiles added to the -y, -x, +y and +x sides before turning
     int direction = 0;            // object data 1, 0-7
+    float border = 0;             // tiles added on every side after turning
 };
 std::optional<std::uint32_t> objectInTheWayOfSim(const RouteGrid& grid, float x, float y, std::uint32_t owner,
                                                  const RouteIntersects& intersects, GoalFit fit, const SimSquare& square = {},

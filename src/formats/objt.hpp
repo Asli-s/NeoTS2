@@ -19,7 +19,8 @@ struct Entry {
     std::uint16_t kind = 0;
     std::string name;
     std::uint32_t flag = 0;
-    // Equal to guid for ordinary objects, different for some custom and downloaded content.
+    // The type its objects get when this one isn't installed, 0 for none. Custom content often names
+    // the game's object it was cloned from.
     std::uint32_t secondGuid = 0;
 };
 

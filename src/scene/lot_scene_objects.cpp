@@ -28,7 +28,8 @@ bool onLot(float x, float y) {
 }
 
 // The model an object shows when its scene record names none it can load: the row of its type's
-// model names (string table 0x85) that object data 0x00 gives, or OBJD field 0x48 when that is 0.
+// model names (string table 0x85) that object data 0x00 gives, or OBJD field 0x48 when that is 0 or the
+// object has its fallback type, which starts over.
 // Row 0 means no model. Empty for none.
 std::string defaultModel(Assets& assets, const content::LotObject& object) {
     constexpr std::uint32_t kModelNames = 0x85;
@@ -38,7 +39,7 @@ std::string defaultModel(Assets& assets, const content::LotObject& object) {
         return {};
     }
     const auto own = static_cast<std::uint16_t>(object.state.data[0]);
-    const std::uint16_t row = own != 0 ? own : definition->field(objd::field::kDefaultModel);
+    const std::uint16_t row = own != 0 && !object.fallback ? own : definition->field(objd::field::kDefaultModel);
     return row != 0 ? assets.objectString(*group, kModelNames, row).value_or(std::string{}) : std::string{};
 }
 
@@ -84,8 +85,12 @@ void LotSceneBuilder::placeObjects() {
         }
         // A record naming no model can't load one, so the object gets its own, as the game's load does.
         // A stale record of a removed object, left under an id a new object took, names none.
-        if (so.model.empty()) {
+        // So does one with its fallback type, whose record is of the missing type's model.
+        if (so.model.empty() || object.fallback) {
             so.model = defaultModel(assets_, object);
+        }
+        if (object.fallback) {
+            so.overrides.clear();
         }
         const std::string low = lower(so.model);
         if (so.model.empty() || low == "nullmodel" || low == "nomodel") {
@@ -96,10 +101,12 @@ void LotSceneBuilder::placeObjects() {
         // scene record's, as the game sets it again when the lot loads. A counter top's hole mask
         // from the scene record goes with it. A sink saved dirty in its scene record but cleaned
         // since shows clean.
+        constexpr std::uint32_t kMaterial = 0x49596978;
         std::vector<scenegraph::MaterialOverride> chosen;
         if (object.state.tail) {
             for (const auto& m : object.state.tail->materials) {
-                if (!m.subset.empty() && !m.material.empty()) {
+                const bool gone = object.fallback && !assets_.byName(kMaterial, m.material + "_txmt");
+                if (!m.subset.empty() && !m.material.empty() && !gone) {
                     chosen.push_back({withSavedCutout(m.material, lower(m.subset), so.overrides), m.subset});
                 }
             }

@@ -2,6 +2,11 @@
 #include "test_support.hpp"
 #include "content/resource_index.hpp"
 #include "formats/dbpf_writer.hpp"
+#include "formats/fami.hpp"
+#include "formats/lot_description.hpp"
+#include "formats/object_archive.hpp"
+#include "formats/qfs.hpp"
+#include "sim/hood_save.hpp"
 #include "sim/index_code_source.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/room_access.hpp"
@@ -639,6 +644,204 @@ void manageInventoryPutsTheStackObjectAway() {
     sim.thread.temps[0] = 0;
     CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True);
     CHECK(tokens.size() == 3 && tokens[2]->flags == 0 && sim.thread.temps[0] == 3);
+}
+
+// Manage Inventory 0x12 copies a token to this inventory from a second one, with a copy of the objects
+// put away under it. Each copy makes an object of its own that comes back as it was put away.
+void manageInventoryCopiesATokenWithItsObjects() {
+    using ts2::sim::InventoryKind;
+    MemoryCodeSource code;
+    Instruction copy = manageInventory(0x01, 0x12, 0x0C, owner::kTemp, 0, owner::kLiteral, 8);
+    copy.operands[2] = 10;  // the lot's inventory
+    copy.operands[6] = 0x03;
+    Instruction counted = copy;
+    counted.operands[6] = 0x0B;  // the wrong list for this operation
+    Instruction takeOut = manageInventory(0x11, 0x11, 0x0C, owner::kTemp, 0, 0, 0);
+    takeOut.operands[2] = 10;
+    code.add(kObjectGroup, 0x1000, bhav({manageInventory(0x13, 0x10, 0x0C, 0, 0, 0, 0)}));
+    code.add(kObjectGroup, 0x1001, bhav({copy}));
+    code.add(kObjectGroup, 0x1002, bhav({counted}));
+    code.add(kObjectGroup, 0x1003, bhav({takeOut}));
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    auto record = std::make_shared<ts2::ngbh::Neighborhood>();
+    record->neighbors[8];
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->record = record;
+    hood->lotNeighborhoods[10] = 1;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    auto& sim = world.create(kSimGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& fridge = world.create(kObjectGroup, typed(kFridgeGuid));
+    const std::int16_t fridgeId = fridge.id;
+    fridge.attributes[0] = 77;
+    Vm vm(code, {}, &world);
+    sim.thread.stackObjectId = fridgeId;
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+    world.find(fridgeId)->attributes[0] = 5;  // later changes aren't in the copy
+    sim.thread.temps[0] = 1;
+    CHECK(vm.run(sim, kObjectGroup, 0x1002).outcome == Outcome::False);
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::True);
+    const auto& from = world.inventory(InventoryKind::Neighbor, 8)->singular;
+    const auto& to = world.inventory(InventoryKind::Lot, 10)->singular;
+    CHECK(from.size() == 1 && to.size() == 1 && to[0]->guid == kFridgeGuid && to[0]->flags == from[0]->flags);
+    const auto* archive = world.findPendingArchive(to[0]->value2, 0);
+    CHECK(archive != nullptr && archive->copied && archive->state.size() == 1);
+
+    CHECK(vm.run(sim, kObjectGroup, 0x1003).outcome == Outcome::True);
+    const auto* made = world.find(sim.thread.stackObjectId);
+    CHECK(made != nullptr && made->id != fridgeId && made->definition.guid() == kFridgeGuid && made->attributes[0] == 77);
+
+    sim.thread.temps[0] = 2;  // past the tokens
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::False && to.size() == 1);
+    from[0]->value2 = 5000;  // an archive that is gone
+    sim.thread.temps[0] = 1;
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::False && to.size() == 1);
+}
+
+// The copy of an archive the files hold keeps its bytes, under an id of the new owner.
+void savedArchivesAreCopiedAsTheyAre() {
+    ts2::sim::World world;
+    const std::vector<std::uint8_t> bytes{1, 2, 3};
+    world.setArchiveReader([&](std::uint32_t id, std::int16_t owner) {
+        return id == 1000 && owner == 8 ? std::optional(bytes) : std::nullopt;
+    });
+    CHECK(!world.copyArchive(1000, 9, 0));
+    const auto id = world.copyArchive(1000, 8, 0);
+    CHECK(id && world.findPendingArchive(*id, 0) != nullptr && world.findPendingArchive(*id, 0)->record == bytes);
+}
+
+// Counted operation 0x0B adds a token's count to a second inventory, up to 32767, and an operation the
+// game doesn't have is false.
+void manageInventoryAddsCountsToAnotherInventory() {
+    using ts2::sim::InventoryKind;
+    MemoryCodeSource code;
+    Instruction add = manageInventory(0x0B, 0x0B, 0x0C, owner::kLiteral, 1, owner::kLiteral, 10);
+    add.operands[6] = 0x09;  // the lot's counted tokens
+    code.add(kObjectGroup, 0x1000, bhav({add}));
+    code.add(kObjectGroup, 0x1001, bhav({manageInventory(0x0B, 0x0D, 0x0C, 0, 0, 0, 0)}));
+    code.add(kObjectGroup, 0x1002, bhav({manageInventory(0x03, 0x14, 0x0C, 0, 0, 0, 0)}));
+    auto record = std::make_shared<ts2::ngbh::Neighborhood>();
+    record->neighbors[8];
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->record = record;
+    hood->lotNeighborhoods[10] = 1;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    auto& sim = world.create(kSimGroup, typed(0x51515151, ts2::sim::kPersonType));
+    world.inventory(InventoryKind::Neighbor, 8)->counted.push_back(
+        std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{4242, 2, 0, 0, 0, {20000, 3}}));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+    const auto& to = world.inventory(InventoryKind::Lot, 10)->counted;
+    CHECK(to.size() == 1 && to[0]->guid == 4242 && to[0]->properties[0] == 20000 && to[0]->properties[1] == 3);
+    CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True && to.size() == 1 && to[0]->properties[0] == 0x7FFF);
+    CHECK(vm.run(sim, kObjectGroup, 0x1001).outcome == Outcome::False);
+    CHECK(vm.run(sim, kObjectGroup, 0x1002).outcome == Outcome::False);
+}
+
+// Sims don't gossip with the death memories the game ships without an owner: copied into the Temporary
+// Token, one has no flags, so the scripts pass it by. One with an owner and one shown in the Memories
+// panel keep theirs, and the inventory's own token doesn't change.
+void ownerlessDeathMemoriesAreNoGossip() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav(chained({manageInventory(0x03, 0x06, 0x0C, owner::kTemp, 0, 0, 0),
+                                                 manageInventory(0x03, 0x09, 0x0C, 0, 0, 0, 0)})));
+    auto record = std::make_shared<ts2::ngbh::Neighborhood>();
+    record->neighbors[8];
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->record = record;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    auto& sim = world.create(kSimGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& tokens = world.inventory(ts2::sim::InventoryKind::Neighbor, 8)->singular;
+    const auto add = [&](std::uint32_t guid, std::uint16_t flags, std::int16_t owner) {
+        tokens.push_back(std::make_shared<ts2::sim::InventoryToken>(
+            ts2::sim::InventoryToken{guid, flags, 0, 0, 0, {4, 1997, 6, 16, owner, 1, 2, -100, -100, 0, -100, 6, 309}}));
+    };
+    add(0x0C8CB8A4, 2, 0);
+    add(0x4DBF998E, 2, 0);
+    add(0x0C8CB8A4, 2, 8);
+    add(0x0C8CB8A4, 3, 0);
+    add(0x12345678, 2, 0);
+    Vm vm(code, {}, &world);
+    const auto flagsSeen = [&](std::int16_t index) {
+        sim.thread.temps[0] = index;
+        CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+        return sim.tokenSource.flags;
+    };
+    CHECK(flagsSeen(1) == 0 && flagsSeen(2) == 0);
+    CHECK(flagsSeen(3) == 2 && flagsSeen(4) == 3 && flagsSeen(5) == 2);
+    CHECK(tokens[0]->flags == 2 && tokens[1]->flags == 2 && tokens[0]->properties.size() == 13);
+}
+
+// A grave sent to a lot is listed under the neighborhood that lot is in, whatever the script says. A lot
+// no neighborhood places, such as -1 for a grave in an inventory, keeps the script's value.
+void gravesAreListedUnderTheirLotsNeighborhood() {
+    constexpr std::uint32_t kGrave = 0xCF6FF511;
+    MemoryCodeSource code;
+    std::vector<Instruction> pushes;
+    for (std::uint16_t i = 0; i < 6; ++i) {
+        pushes.push_back(manageInventory(0x03, 0x04, 0x0C, owner::kLiteral, 1, owner::kTemp, i));
+    }
+    code.add(kObjectGroup, 0x1000, bhav(chained(pushes)));
+    auto record = std::make_shared<ts2::ngbh::Neighborhood>();
+    record->neighbors[8];
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->record = record;
+    hood->lotNeighborhoods = {{4, 1}, {31, 7}};
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    auto& sim = world.create(kSimGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& tokens = world.inventory(ts2::sim::InventoryKind::Neighbor, 8)->singular;
+    Vm vm(code, {}, &world);
+    const auto listed = [&](std::uint32_t guid, std::int16_t lot) {
+        tokens.assign(1, std::make_shared<ts2::sim::InventoryToken>(ts2::sim::InventoryToken{guid, 0, 0, 0, 0, {}}));
+        const std::array<std::int16_t, 6> values{lot, 309, 3, 1, 1, 12};
+        std::copy(values.begin(), values.end(), sim.thread.temps.begin());
+        CHECK(vm.run(sim, kObjectGroup, 0x1000).outcome == Outcome::True);
+        return tokens[0]->properties;
+    };
+    using Properties = std::vector<std::int16_t>;
+    CHECK((listed(kGrave, 31) == Properties{31, 309, 3, 1, 7, 12}));
+    CHECK((listed(kGrave, 4) == Properties{4, 309, 3, 1, 1, 12}));
+    CHECK((listed(kGrave, -1) == Properties{-1, 309, 3, 1, 1, 12}));
+    CHECK((listed(kFridgeGuid, 31) == Properties{31, 309, 3, 1, 1, 12}));
+}
+
+// Objects that come back from an archive get new ids, and one's new id may be another's old one. A
+// script that keeps ids hears of every change, so it ends with the new id, or 0 for an object that
+// wasn't in the archive.
+void restoredObjectsAreToldOfNewIds() {
+    MemoryCodeSource code;
+    auto change = bhav({expr(owner::kMyAttribute, 0, op::kEquals, owner::kParam, 0, 1, 2),
+                        expr(owner::kMyAttribute, 0, op::kAssign, owner::kParam, 1, 2, E),
+                        expr(owner::kMyAttribute, 1, op::kEquals, owner::kParam, 0, 3, T),
+                        expr(owner::kMyAttribute, 1, op::kAssign, owner::kParam, 1, T, E)});
+    change.name = "CT - Handle Object ID Change";
+    code.add(kObjectGroup, 0x1000, change);
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    ts2::archive::Record record;
+    const auto archived = [&](std::int16_t id, std::int16_t kept, std::int16_t container) {
+        ts2::archive::Part part;
+        part.state.version = ts2::xobj::kWrittenVersion;
+        part.state.tail.emplace();
+        part.state.tail->relationshipVersion = 3;
+        part.state.data[0x0B] = id;
+        part.state.data[0x5A] = container;
+        part.state.attributes = {kept, container, 0, 0, 0, 0, 0, 0};
+        ts2::archive::Object object;
+        object.guid = kFridgeGuid;
+        object.parts = {part};
+        record.objects.push_back(object);
+    };
+    archived(2, 1, 40);
+    archived(1, 2, 0);
+    ts2::sim::World world;
+    world.setArchiveReader([bytes = ts2::archive::writeRecord(record)](std::uint32_t, std::int16_t) { return std::optional(bytes); });
+    Vm vm(code, {}, &world);
+    CHECK(vm.objectFromToken(kFridgeGuid, 1000, {}) == 1);
+    CHECK(world.find(1)->attributes[0] == 2 && world.find(2)->attributes[0] == 1);
+    CHECK(world.find(1)->attributes[1] == 0 && world.find(1)->data[0x5A] == 0);
 }
 
 // Manage Inventory 0x11 takes the object of the token at the index out and makes it the stack
@@ -1285,6 +1488,138 @@ void lotSizeComesFromTheWorldBounds() {
     CHECK(object.thread.temps[4] == -1 && object.thread.temps[5] == 4 && object.thread.temps[6] == 6);
 }
 
+// nWorld's ground checks: water counts by a tile's corners, a pool by the platform region under the
+// ground, and a deck only when it covers the whole tile. The lot's far edge is still on the lot.
+void groundChecksReadWaterPoolsAndDecks() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Ground", R"(
+        local function bits(...)
+            local n = 0
+            for i = 1, arg.n do if arg[i] then n = n + 2 ^ (i - 1) end end
+            return n
+        end
+        SetTemp(0, bits(nWorld.IsWaterOnTile(2.9, 5), nWorld.IsWaterOnTile(3, 5), nWorld.IsWaterOnTile(4, 5),
+                        nWorld.IsWaterOnEntireTile(2, 5), nWorld.IsWaterOnEntireTile(3, 5), nWorld.IsWaterOnTile(-9, 5)))
+        SetTemp(1, bits(nWorld.IsDeckOnTile(4, 4), nWorld.IsDeckOnTile(5, 4), nWorld.IsDeckOnTile(6, 4), nWorld.IsDeckOnTile(40, 4)))
+        SetTemp(2, bits(nWorld.IsPoolOnTile(7.5, 7.5), nWorld.IsPoolOnTile(8.5, 7.5)))
+        SetTemp(3, bits(nWorld.IsOnLot(0, 0, 0), nWorld.IsOnLot(10, 10, 3), nWorld.IsOnLot(10.1, 5, 0), nWorld.IsOnLot(5, 5, 4)))
+        SetTemp(4, nWorld.GetWaterElevationForXY(3.5, 5) * 10 + nWorld.GetTerrainElevationForXY(3.5, 5))
+        SetTemp(5, nWorld.GetMinTileX() + nWorld.GetMaxTileX() * 10 + nWorld.GetMaxTileY() * 100)
+        SetScriptReturnValue(true)
+    )")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Ground"});
+    code.add(kObjectGroup, 0x1000, bhav({luaScriptCall(1)}));
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    world.setTileBounds(ts2::sim::World::TileBounds{0, 0, 9, 9, -1, 3});
+    world.setTerrainHeight([](int, int) { return std::optional(2.0f); });
+    // Water over the corners 0-3 along x, and just level with the ground past them.
+    world.setWaterHeight([](int x, int) { return std::optional(x <= 3 ? 3.0f : 2.0f); });
+    world.setPlatformRegion([](int level, int x, int y, int quarter) -> std::optional<std::int32_t> {
+        if (level == 1 && y == 4 && (x == 4 || (x == 5 && quarter == 0))) return 1;
+        if (level == 1 && y == 4 && x == 6) return 3;
+        if (level == -1 && x == 7 && y == 7) return 3;
+        return -1;
+    });
+    auto& object = world.create(kObjectGroup, typed(kFridgeGuid));
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::True);
+    const auto& t = object.thread.temps;
+    CHECK(t[0] == 0b001011 && t[1] == 0b0001 && t[2] == 0b01 && t[3] == 0b0011 && t[4] == 32 && t[5] == 990);
+}
+
+// nWorld.GetTileOnSideOfWall and GetOrientationAwayFromWallSide: the tile beside a room wall and the
+// direction facing away from that side.
+void wallSidesGiveTheirTileAndDirection() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Sides", R"(
+        local wall = GetTemp(5)
+        for side = 0, 1 do
+            local tile, away = nWorld.GetTileOnSideOfWall(wall, side), nWorld.GetOrientationAwayFromWallSide(wall, side)
+            SetTemp(side * 2, tile[1] * 100 + tile[2] * 10 + tile[3])
+            SetTemp(side * 2 + 1, away[1] * 10 + (away[2] and 1 or 0))
+        end
+        SetScriptReturnValue(true)
+    )")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Sides"});
+    code.add(kObjectGroup, 0x1000, bhav({luaScriptCall(1)}));
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    const auto graph = squareRoom(true);
+    std::vector<ts2::sim::World::WallSection> sections;
+    for (const auto& wall : graph.walls) {
+        sections.push_back({*graph.point(wall.from), *graph.point(wall.to), true});
+    }
+    world.setWallSections(std::move(sections));
+    auto& object = world.create(kObjectGroup, typed(kFridgeGuid));
+    Vm vm(code, {}, &world);
+    const auto& t = object.thread.temps;
+    object.thread.temps[5] = 0;  // along x from (1, 1) to (3, 1)
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::True);
+    CHECK(t[0] == 100 && t[1] == 60 && t[2] == 110 && t[3] == 20);
+    object.thread.temps[5] = 1;  // along y from (3, 1) to (3, 3)
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::True && t[1] == 40 && t[3] == 0);
+    object.thread.temps[5] = 4;  // the diagonal from (1, 1) to (3, 3)
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::True && t[1] == 11 && t[3] == 71);
+    object.thread.temps[5] = 5;
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::Unsupported);
+}
+
+// nWorld.GetObjectTiles lists every part's tile, the lead's first. Walls between objects and walls that
+// bear load are looked up apart, and HasDriveway finds a driveway piece on its own tile only.
+void objectTilesAndWallsBetween() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Tiles", R"(
+        local tiles = nWorld.GetObjectTiles(GetTemp(0))
+        SetTemp(2, table.getn(tiles))
+        SetTemp(3, tiles[1][1] * 100 + tiles[1][2] * 10 + tiles[1][3])
+        SetTemp(4, tiles[2][1] * 100 + tiles[2][2] * 10 + tiles[2][3])
+        local manager = ObjectManager.new()
+        SetTemp(5, (manager:isWallBetweenObjects(GetTemp(0), GetTemp(1)) and 1 or 0) +
+                   (nWorld.IsLoadWallBetweenPoints(4.5, 2.5, 0, 6.5, 2.5, 0) and 10 or 0) +
+                   (nWorld.IsLoadWallBetweenPoints(6.5, 2.5, 0, 8.5, 2.5, 0) and 100 or 0) +
+                   (nWorld.HasDriveway(5.5, 2.5, 0) and 1000 or 0) + (nWorld.HasDriveway(2.5, 5.5, 0) and 10000 or 0))
+        SetScriptReturnValue(true)
+    )")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Tiles"});
+    code.add(kObjectGroup, 0x1000, bhav({luaScriptCall(1)}));
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    const auto put = [](ts2::sim::SimObject& o, int x, int y) {
+        o.x = x * 65536 + 32768;
+        o.y = y * 65536 + 32768;
+        o.level = 1;
+        o.tile = ts2::sim::Tile{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y), 1};
+    };
+    auto partType = typed(kFridgeGuid);
+    partType.fields[0x0A] = 7;  // a part of a multi-tile object
+    auto& part = world.create(kObjectGroup, partType);
+    auto& lead = world.create(kObjectGroup, partType);
+    auto& other = world.create(kObjectGroup, typed(kFridgeGuid));
+    part.data[0x13] = lead.data[0x13] = lead.id;
+    part.data[0x3B] = 0x68;
+    put(part, 2, 5);
+    put(lead, 2, 4);
+    put(other, 2, 8);
+    ts2::sim::WallTiles placing, load;
+    placing.add(0, 1.0f, 7.0f, 5.0f, 7.0f);
+    load.add(0, 1.0f, 5.0f, 5.0f, 5.0f);
+    world.setSnapWalls(std::move(placing));
+    world.setLoadWalls(std::move(load));
+    other.thread.temps[0] = lead.id;
+    other.thread.temps[1] = other.id;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(other, 0x1000).outcome == Outcome::True);
+    const auto& t = other.thread.temps;
+    CHECK(t[2] == 2 && t[3] == 420 && t[4] == 520 && t[5] == 1011);
+}
+
 // nWorld.HasSolidFloor: whether the point's quarter of its tile (split along both diagonals) has a
 // floor pattern. Off the grid or without floors, no. HasSolidGround is the same above the ground
 // storey, which is always solid.
@@ -1393,6 +1728,49 @@ void queuedInteractionObjectIsRead() {
     CHECK(scriptRaisesError(world, [&] { return vm.run(sim, 0x1000); }) && sim.thread.temps[0] == 41 && sim.thread.temps[2] == 7);
 }
 
+// The main queue and the sub-interactions are counted and read apart: a nested entry is in neither the
+// main queue's count nor its numbering. Cancelling by number takes the main queue's entry.
+void mainAndSubQueuesAreReadApart() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Queues", R"(
+        local p = CachedPerson.new(GetStackObjectId())
+        SetTemp(0, p:getNumQueuedInteractions() * 10 + p:getNumSubQueuedInteractions())
+        SetTemp(1, p:getQueuedInteractionObjectId(1))
+        SetTemp(2, p:getQueuedSubInteractionObjectId(0) * 100 + p:getQueuedSubInteractionId(0))
+        SetTemp(3, p:cancelQueuedInteraction(1))
+        SetTemp(4, p:getNumQueuedInteractions())
+        p:setMotive(3, 12.5)
+        p:setMotive(4, 500)
+        SetTemp(5, p:getMotive(3) * 2 + p:getMotive(4))
+        SetScriptReturnValue(true)
+    )"), compileScript("PastSub", "CachedPerson.new(GetStackObjectId()):getQueuedSubInteractionId(1)"),
+                       compileScript("BadMotive", "CachedPerson.new(GetStackObjectId()):getMotive(16)")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Queues", "PastSub", "BadMotive"});
+    for (std::uint8_t i = 1; i <= 3; ++i) {
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x0FFF + i), bhav({luaScriptCall(i)}));
+    }
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    for (const std::int16_t object : {std::int16_t{40}, std::int16_t{41}, std::int16_t{42}}) {
+        ts2::sim::QueuedInteraction q;
+        q.id = static_cast<std::uint32_t>(object);
+        q.object = object;
+        q.index = static_cast<std::int16_t>(object - 33);
+        q.nested = object == 41;
+        sim.queue.push_back(q);
+    }
+    sim.thread.stackObjectId = sim.id;
+    Vm vm(code, {}, &world);
+    CHECK(scriptRaisesError(world, [&] { return vm.run(sim, 0x1001); }));
+    CHECK(scriptRaisesError(world, [&] { return vm.run(sim, 0x1002); }));
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    const auto& t = sim.thread.temps;
+    CHECK(t[0] == 21 && t[1] == 42 && t[2] == 4108 && t[3] == 1 && t[4] == 1 && t[5] == 125);
+}
+
 // CachedNeighbor reads and writes the neighbor's own person data (0 outside 0-230) and gives its
 // GUID as a signed number.
 void cachedNeighborScriptsReadTheNeighbor() {
@@ -1445,6 +1823,8 @@ void cachedNeighborFullNameJoinsTheNames() {
         ok = ok and CachedNeighbor.new(9):getFullName() == "Rex"
         ok = ok and CachedNeighbor.new(10):getFullName() == "Bella Goth"
         ok = ok and CachedNeighbor.new(11):getFullName() == ""
+        ok = ok and CachedNeighbor.new(8):getName() == "Mors" and CachedNeighbor.new(10):getSurname() == "Goth"
+        ok = ok and CachedNeighbor.new(11):getName() == nil
         SetScriptReturnValue(ok)
     )")});
     CHECK(runtime->problems.empty());
@@ -1779,6 +2159,225 @@ void neighborhoodListsLinkedApartments() {
     CHECK(world.lotApartments(149).empty());
 }
 
+// What scripts change of lots and of a family's vacation is read back at once and written by a save,
+// the lot's other fields kept: an apartment's changes of a tenant land in its building.
+void lotChangesOfScriptsAreSaved() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Change", R"(
+        local n = Neighborhood.new()
+        n:setLotOwner(5, 8)
+        n:setMaxApartments(76, 3)
+        n:setAptMaxRent(76, 2282)
+        n:setAptMinRent(76, 1972)
+        local known = n:setAptControlRoom(149, 9, 18) and n:setRoommateId(76, 9, 7)
+        local unknown = n:setAptControlRoom(149, 77, 18) or n:setRoommateId(5, 9, 7)
+        SetTemp(0, n:getLotOwner(5))
+        SetTemp(1, n:getApartmentLinkedControlRooms(76)[1])
+        SetTemp(2, n:getLotValue(5) / 1000)
+        local f = CachedFamily.new(9)
+        f:setVacationLotId(5)
+        SetTemp(3, f:getVacationLotId() * 10 + f:getCurrentLotId())
+        SetScriptReturnValue(known and not unknown)
+    )"), compileScript("Back", R"(
+        local f = CachedFamily.new(9)
+        f:setVacationLotId(0)
+        SetTemp(3, f:getVacationLotId() * 1000 + f:getCurrentLotId())
+    )"), compileScript("NoLot", "Neighborhood.new():setLotOwner(77, 8)"), compileScript("NoValue", "Neighborhood.new():getLotValue(76)")});
+    CHECK(runtime->problems.empty());
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->lotTypes = {{5, std::uint8_t{0}}, {12, std::uint8_t{0}}, {76, std::uint8_t{8}}, {149, std::uint8_t{9}}};
+    hood->lotBuildings = {{149, 76}};
+    hood->apartments[76] = {{150, 10, 2, 0}, {149, 9, 3, 0}};
+    hood->familyLots[9] = 149;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setLotNumber(12);
+    std::array<std::int16_t, 8> temps{};
+    ts2::sim::ScriptCall call;
+    call.world = &world;
+    call.temps = &temps;
+    call.lotWorth = [](std::int32_t lot) { return lot == 5 ? std::optional<std::int32_t>(24000) : std::nullopt; };
+    CHECK(runtime->run("Change", call) && call.returnValue);
+    CHECK(temps[0] == 8 && temps[1] == 18 && temps[2] == 24 && temps[3] == 55);
+    for (const char* name : {"NoLot", "NoValue"}) {
+        ts2::sim::ScriptCall bad;
+        bad.world = &world;
+        CHECK(!runtime->run(name, bad) && bad.errorCode == 0x9B);
+    }
+
+    ts2::nhood::LotDescriptionRecord shop, stay, building;
+    shop.own.name = "Shop";
+    shop.owner = 3;
+    stay.own.flags = 0x80;
+    building.own.rest.fill(1);
+    building.entries = {{150, 10, 2, 0}, {149, 9, 3, 0}};
+    ts2::fami::Family family;
+    family.version = ts2::fami::kWrittenVersion;
+    family.lot = 149;
+    family.currentLot = 149;
+    ts2::dbpf::PackageImage image;
+    const auto put = [&](std::uint32_t type, std::uint32_t instance, const std::vector<std::uint8_t>& bytes) {
+        image.dataOrder.push_back(image.resources.size());
+        image.resources.push_back(ts2::dbpf::storeResource({type, 0xFFFFFFFF, instance, 0}, bytes));
+    };
+    put(ts2::nhood::kLotDescriptionType, 5, ts2::nhood::writeLotDescriptionRecord(shop));
+    put(ts2::nhood::kLotDescriptionType, 12, ts2::nhood::writeLotDescriptionRecord(stay));
+    put(ts2::nhood::kLotDescriptionType, 76, ts2::nhood::writeLotDescriptionRecord(building));
+    put(ts2::fami::kType, 9, ts2::fami::write(family));
+    const auto body = [&](std::size_t i) {
+        const auto& r = image.resources[i];
+        return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes;
+    };
+    auto elsewhere = image;
+    CHECK(ts2::sim::fillNeighborhoodPackage(image, {}, 12, world, {}).changedLots == 3);
+    const auto shopAfter = ts2::nhood::readLotDescriptionRecord(body(0));
+    CHECK(shopAfter && shopAfter->owner == 8 && shopAfter->own.name == "Shop");
+    const auto stayAfter = ts2::nhood::readLotDescriptionRecord(body(1));
+    CHECK(stayAfter && stayAfter->own.flags == 0xC0);
+    const auto buildingAfter = ts2::nhood::parseLotDescription(body(2));
+    CHECK(buildingAfter.apartments == 3 && buildingAfter.highestRent == 2282 && buildingAfter.lowestRent == 1972);
+    CHECK(buildingAfter.tenants.size() == 2 && buildingAfter.tenants[0].controlRoom == 2 && buildingAfter.tenants[1].controlRoom == 18 &&
+          buildingAfter.tenants[1].roommate == 7 && buildingAfter.tenants[0].roommate == 0);
+    const auto familyAfter = ts2::fami::parse(body(3));
+    CHECK(familyAfter.vacationLot == 5 && familyAfter.currentLot == 5 && familyAfter.lot == 149);
+    // Another neighborhood's package takes only the lots.
+    CHECK(ts2::sim::saveLotChanges(elsewhere, world) == 3 && elsewhere.resources[3].bytes == ts2::dbpf::storeResource({}, ts2::fami::write(family)).bytes);
+
+    // Back home, the lot it stayed at loses its mark.
+    CHECK(runtime->run("Back", call) && temps[3] == 149);
+    CHECK(world.lotChanges().at(5).flagsCleared == 0x40);
+}
+
+// CachedNeighbor:setName, setSurname and setBio change a Sim with a character file, saved later, and
+// are error 0x9B for one without. addMemberClothing gives the family the Sim's outfits.
+void scriptsRenameSims() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Rename", R"(
+        local n = CachedNeighbor.new(8)
+        n:setName("Servo")
+        n:setSurname("Goth")
+        n:setBio("Beep.")
+        local f = CachedFamily.new(3)
+        SetScriptReturnValue(f:addMemberClothing(8) and not f:addMemberClothing(77))
+    )"), compileScript("NotOwn", "CachedNeighbor.new(9):setName('Servo')")});
+    CHECK(runtime->problems.empty());
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {8, 9};
+    hood->neighbors[8].guid = 0x0D000008;
+    hood->neighbors[9].guid = 0x0D000009;
+    hood->familyLots[3] = 1;
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.setHasCharacterFile([](std::int16_t neighbor) { return neighbor == 8; });
+    const ts2::scenegraph::Link top{0xEBCF3E27, 1, 2, 3};
+    world.setNeighborOutfits([&](std::int16_t) { return std::vector{top}; });
+    ts2::sim::ScriptCall call;
+    call.world = &world;
+    CHECK(runtime->run("Rename", call) && call.returnValue);
+    CHECK(world.neighborFirstName(8) == "Servo" && world.neighborSurname(8) == "Goth" && world.neighborBio(8) == "Beep.");
+    CHECK(world.renamedFirstNames().contains(8) && world.renamedSurnames().contains(8));
+    CHECK(world.familyWardrobe(3).size() == 1 && world.familyWardrobeHas(3, top));
+    ts2::sim::ScriptCall notOwn;
+    notOwn.world = &world;
+    CHECK(!runtime->run("NotOwn", notOwn) && notOwn.errorCode == 0x9B && !world.neighborFirstName(9));
+}
+
+// Inventory:copyToken copies a token from another inventory. createTokenFromObject archives an object
+// that stays on the lot, also once it is sold, and getTokenArchiveGUIDS names what the archive holds.
+void inventoryScriptsCopyTokensAndObjects() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Copy", R"(
+        local to = Inventory.new(Inventory.kTypeLot, 10)
+        local from = Inventory.new(Inventory.kTypeNeighbor, 8)
+        from:addTokenWithCategory(4242, 3, 5, 6)
+        local copied = to:copyToken(0, Inventory.kTypeNeighbor, 8) and from:copyToken(0)
+        local missing = to:copyToken(4, Inventory.kTypeNeighbor, 8)
+        local token = to:getSingularTokensByCategory(3)[1]
+        SetTemp(0, token:getProperty(2) * 10 + from:countTokens() + table.getn(from:getSingularTokensByCategory(3)))
+        SetTemp(1, to:createTokenFromObject(GetTemp(7)))
+        SetTemp(2, to:createTokenFromObject(999))
+        SetTemp(3, table.getn(to:getTokenArchiveGUIDS(1)) * 10 + table.getn(to:getTokenArchiveGUIDS(2)))
+        SetScriptReturnValue(copied and not missing and to:getTokenArchiveGUIDS(2)[1] == to:getTokenAtIndex(2):getGUID())
+    )")});
+    CHECK(runtime->problems.empty());
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Copy"});
+    Instruction in;
+    in.opcode = 0x007E;
+    in.operands[0] = 0x30;
+    in.operands[1] = 0x01;
+    in.operands[2] = 1;
+    in.operands[4] = 0x01;
+    in.trueTarget = T;
+    in.falseTarget = F;
+    code.add(kObjectGroup, 0x1000, bhav({in}));
+    auto record = std::make_shared<ts2::ngbh::Neighborhood>();
+    record->neighbors[8];
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->record = record;
+    hood->lotNeighborhoods[10] = 1;
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    world.setNeighborhood(hood);
+    auto& fridge = world.create(kObjectGroup, typed(kFridgeGuid));
+    auto& object = world.create(kObjectGroup, typed(kFridgeGuid));
+    object.thread.temps[7] = fridge.id;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(object, 0x1000).outcome == Outcome::True);
+    const auto& t = object.thread.temps;
+    CHECK(t[0] == 64 && t[1] == 1 && t[2] == -1 && t[3] == 1);
+    const auto& pending = world.pendingArchives();
+    CHECK(pending.size() == 1 && pending[0].copied && pending[0].state.size() == 1 && !fridge.removed);
+    CHECK(!world.inPendingArchive(fridge.id));
+}
+
+// nWorld.FindLocationForObject puts an object by another one, in its room and sight and clear of
+// other objects by a tile. A missing object is error 0x9B.
+void findLocationForObjectKeepsClear() {
+    auto runtime = std::make_shared<ts2::sim::LuaRuntime>();
+    runtime->load({}, {compileScript("Find", "SetScriptReturnValue(nWorld.FindLocationForObject(GetTemp(0), GetTemp(1)))")});
+    MemoryCodeSource code;
+    code.addStrings(ts2::sim::kGlobalGroup, 0x130, {"Find"});
+    Instruction in;
+    in.opcode = 0x007E;
+    in.operands[0] = 0x30;
+    in.operands[1] = 0x01;
+    in.operands[2] = 1;
+    in.operands[4] = 0x01;
+    in.trueTarget = T;
+    in.falseTarget = F;
+    code.add(kObjectGroup, 0x1000, bhav({in}));
+    ts2::sim::World world;
+    world.setScripts(runtime);
+    auto& near = world.create(kObjectGroup, typed(kFridgeGuid));
+    near.tile = ts2::sim::Tile{3, 4, 1};
+    near.x = 3 * 65536 + 32768;
+    near.y = 4 * 65536 + 32768;
+    near.level = 1;
+    auto& placed = world.create(kObjectGroup, typed(kFridgeGuid));
+    auto& runner = world.create(kObjectGroup, typed(kFridgeGuid));
+    runner.thread.temps[0] = placed.id;
+    runner.thread.temps[1] = near.id;
+    // A wall runs along x = 3, on the near side of the first tiles tried.
+    ts2::sim::WallTiles walls;
+    walls.add(0, 3, 0, 3, 8);
+    world.setSightWalls(walls);
+    std::vector<float> borders;
+    world.setObjectInTheWay([&](const ts2::sim::SimObject&, float x, float, std::int32_t, std::int16_t, float border) {
+        borders.push_back(border);
+        return x < 5.0f;
+    });
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(runner, 0x1000).outcome == Outcome::True);
+    CHECK(placed.tile && placed.tile->x == 5 && placed.tile->level == 1);
+    CHECK(!borders.empty() && std::ranges::all_of(borders, [](float b) { return b == 1.0f; }));
+    world.setObjectInTheWay([](const ts2::sim::SimObject&, float, float, std::int32_t, std::int16_t, float) { return true; });
+    const auto stays = placed.tile;
+    CHECK(vm.run(runner, 0x1000).outcome == Outcome::False && placed.tile == stays);
+    runner.thread.temps[1] = 999;
+    CHECK(scriptRaisesError(world, [&] { return vm.run(runner, 0x1000); }));
+}
+
 // Neighborhood:getNIDsApartment gives the first apartment door, by id, that belongs to the neighbor:
 // its attribute 13 is the neighbor's family below 32000, or attribute 15 is the neighbor's id. 0 for
 // none, off apartment lots and for a neighbor the neighborhood doesn't have. isNeighborsApartment
@@ -1866,6 +2465,10 @@ void cachedFamilyReadsTheSavedLots() {
         SetCacheable(true)
         SetCacheableTemps(4)
         SetTemp(4, family:getLastSavedFunds())
+        SetTemp(5, family:getFunds())
+        SetTemp(6, family:IsAFamilyInThisLot(12) * 10 + family:IsAFamilyInThisLot(10))
+        local ok = family:getName() == "Broke" and family:isNeighborInFamily(8) and not family:isNeighborInFamily(9)
+        SetTemp(7, ok and 1 or 0)
         SetScriptReturnValue(true)
     )"), compileScript("Missing", "CachedFamily.new(4)"), compileScript("BadTemp", "SetCacheableTemps(0, 8)")});
     CHECK(runtime->problems.empty());
@@ -1887,6 +2490,15 @@ void cachedFamilyReadsTheSavedLots() {
     hood->familyLots[3] = 10;
     hood->familyCurrentLots[3] = 12;
     hood->familyVacationLots[3] = 77;
+    hood->familyFunds[3] = 900;
+    hood->familyNames[3] = "Broke";
+    hood->familyMembers[3] = {0x0D000008};
+    hood->neighborIds = {8, 9};
+    hood->neighbors[8].guid = 0x0D000008;
+    hood->neighbors[9].guid = 0x0D000009;
+    // Also staying on lot 12, but listed after family 3.
+    hood->familyLots[2] = 10;
+    hood->familyCurrentLots[2] = 12;
     ts2::sim::World world;
     world.setScripts(runtime);
     world.setNeighborhood(hood);
@@ -1895,6 +2507,7 @@ void cachedFamilyReadsTheSavedLots() {
     CHECK(vm.run(object, 0x1000).outcome == Outcome::True);
     const auto& t = object.thread.temps;
     CHECK(t[0] == 3 && t[1] == 10 && t[2] == 12 && t[3] == 77 && t[4] == 1234);
+    CHECK(t[5] == 900 && t[6] == 29 && t[7] == 1);
     CHECK(scriptRaisesError(world, [&] { return vm.run(object, 0x1001); }));
     world.setFamilyLastSavedFunds(3, 500);
     CHECK(vm.run(object, 0x1000).outcome == Outcome::True && object.thread.temps[4] == 500);
@@ -2261,14 +2874,19 @@ void neighborhoodReadsLotOwners() {
         local n = Neighborhood.new()
         SetTemp(0, n:getLotOwner(29))
         SetTemp(1, n:getWitchLotType())
+        SetTemp(2, (n:isHobbyFlagSet(29, 6) and 1 or 0) + (n:isHobbyFlagSet(29, 5) and 10 or 0) + (n:isHobbyFlagSet(10, 6) and 100 or 0))
+        SetTemp(3, n:getLotName(29) == "Peerless Park" and 1 or 0)
         SetScriptReturnValue(true)
-    )"), compileScript("NoLot", "Neighborhood.new():getLotOwner(99)")});
+    )"), compileScript("NoLot", "Neighborhood.new():getLotOwner(99)"),
+                       compileScript("NoHobby", "Neighborhood.new():isHobbyFlagSet(29, 11)")});
     CHECK(runtime->problems.empty());
     auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
     hood->lotTypes[10] = 0;
     hood->lotTypes[29] = 1;
     hood->lotTypes[40] = 10;
     hood->lotOwners = {{10, 0}, {29, 160}};
+    hood->lotHobbies[29] = 0x20;
+    hood->lotNames[29] = "Peerless Park";
     ts2::sim::World world;
     world.setNeighborhood(hood);
     world.setLotNumber(10);
@@ -2277,6 +2895,10 @@ void neighborhoodReadsLotOwners() {
     call.world = &world;
     call.temps = &temps;
     CHECK(runtime->run("Owner", call) && temps[0] == 160 && temps[1] == 0);
+    CHECK(temps[2] == 1 && temps[3] == 1);
+    ts2::sim::ScriptCall noHobby;
+    noHobby.world = &world;
+    CHECK(!runtime->run("NoHobby", noHobby) && noHobby.errorCode == 0x9B);
     ts2::sim::ScriptCall noLot;
     noLot.world = &world;
     CHECK(!runtime->run("NoLot", noLot) && noLot.errorCode == 0x9B);
@@ -2579,7 +3201,13 @@ void objectManagerScriptsFindObjects() {
 std::vector<Test> vmScriptTests() {
     return {
         {"Manage Inventory puts the stack object away", manageInventoryPutsTheStackObjectAway},
+        {"graves are listed under their lot's neighborhood", gravesAreListedUnderTheirLotsNeighborhood},
+        {"death memories without an owner are no gossip", ownerlessDeathMemoriesAreNoGossip},
+        {"restored objects are told of new ids", restoredObjectsAreToldOfNewIds},
         {"Manage Inventory takes an object out", manageInventoryTakesAnObjectOut},
+        {"Manage Inventory copies a token with its objects", manageInventoryCopiesATokenWithItsObjects},
+        {"saved object archives are copied as they are", savedArchivesAreCopiedAsTheyAre},
+        {"Manage Inventory adds counts to another inventory", manageInventoryAddsCountsToAnotherInventory},
         {"CachedNeighbor scripts read the neighbor", cachedNeighborScriptsReadTheNeighbor},
         {"CachedNeighbor full name joins the names", cachedNeighborFullNameJoinsTheNames},
         {"catalog name scripts read the catalog strings", catalogNameScriptsReadTheCatalogStrings},
@@ -2591,6 +3219,10 @@ std::vector<Test> vmScriptTests() {
         {"definition packages take any file name", definitionPackagesTakeAnyFileName},
         {"CachedPerson sees queued interactions that advertise a motive", queuedInteractionAdvertisingIsSeen},
         {"CachedPerson reads a queued interaction's object", queuedInteractionObjectIsRead},
+        {"CachedPerson reads the main and the sub queue apart", mainAndSubQueuesAreReadApart},
+        {"nWorld's ground checks read water, pools and decks", groundChecksReadWaterPoolsAndDecks},
+        {"nWorld gives a wall side's tile and direction", wallSidesGiveTheirTileAndDirection},
+        {"nWorld lists an object's tiles and finds walls between points", objectTilesAndWallsBetween},
         {"nWorld.HasSolidFloor reads the floor quarter", hasSolidFloorReadsTheFloorQuarter},
         {"nWorld.HasStage reads the platform region", hasStageReadsThePlatformRegion},
         {"A Sim stands higher on a stage", aSimStandsHigherOnAStage},
@@ -2602,6 +3234,10 @@ std::vector<Test> vmScriptTests() {
         {"ObjectManager gives the distance between objects", objectManagerGivesTheDistanceBetweenObjects},
         {"Neighborhood:isApartmentDoor tests the category and OBJD field 0x4B", apartmentDoorIsFalseOffApartmentLots},
         {"Neighborhood lists an apartment lot's linked apartments", neighborhoodListsLinkedApartments},
+        {"lot changes of scripts are saved", lotChangesOfScriptsAreSaved},
+        {"scripts rename Sims", scriptsRenameSims},
+        {"inventory scripts copy tokens and objects", inventoryScriptsCopyTokensAndObjects},
+        {"nWorld.FindLocationForObject keeps clear", findLocationForObjectKeepsClear},
         {"Neighborhood:getNIDsApartment finds a neighbor's apartment door", neighborhoodFindsANeighborsApartmentDoor},
         {"LightingManager sets room light percents", lightingManagerSetsRoomLightPercents},
         {"Neighborhood:isApartmentResident needs an apartment lot", apartmentResidentsAreSimsOfType8OnApartmentLots},

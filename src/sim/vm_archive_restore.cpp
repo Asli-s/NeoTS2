@@ -5,6 +5,7 @@
 #include "sim/vm_execution.hpp"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <map>
 
@@ -13,6 +14,24 @@ namespace ts2::sim::vm_detail {
 namespace {
 
 constexpr std::size_t kObjectIdField = 0x0B, kContainerField = 0x02, kSlotField = 0x03;
+
+// Gives `made` what an archive keeps of `archived`, an object of the same type.
+void takeArchivedState(SimObject& made, const SimObject& archived) {
+    made.attributes = archived.attributes;
+    made.semiAttributes = archived.semiAttributes;
+    made.data = archived.data;
+    made.drawnHeight = archived.drawnHeight;
+    made.thread.temps = archived.thread.temps;
+    made.token = archived.token;
+    made.tokenSource = archived.tokenSource;
+    made.arrays = archived.arrays;
+    made.arrayIterators = archived.arrayIterators;
+    made.slots = archived.slots;
+    made.materialNames = archived.materialNames;
+    made.savedMaterialNames = archived.savedMaterialNames;
+    made.recolours = archived.recolours;
+    made.model = archived.model;
+}
 
 // The objects an archived object is made of: a multi-tile object's parts, lead first, or the object
 // alone. Each starts with its type's counts, out of the world. None for a multi-tile master without
@@ -43,6 +62,7 @@ std::vector<SimObject*> makeArchived(World& world, CodeSource& code, const Objec
 // (a multi-tile one with all its parts, its saved parts loaded into them in order) and given its
 // saved state. Ids it saved are then mapped to the new ones: its own id and lead, its container
 // (object data 0x02, 0x5A and 0x5F) and what its slots hold, an id not in the archive becoming 0.
+// Its scripts then change the ids they keep themselves (see tellIdChanges).
 // Every object is taken out of the world with its stack restarted at Main and runs its Load function
 // (OBJf entry 2) with `params`. The first object, outside any container, faces direction 2 last.
 // Returns its id, 0 when the archive is missing or its first object can't be made.
@@ -53,7 +73,11 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
     const std::int16_t owner = params.size() > 2 && params[1] == kNeighborInventory ? params[2] : 0;
     // It stays waiting until the inventory's commit, which hides its objects again when they weren't
     // put down.
-    if (const World::PendingArchive* pending = world().findPendingArchive(archiveId, owner)) {
+    const World::PendingArchive* pending = world().findPendingArchive(archiveId, owner);
+    if (pending != nullptr && pending->copied && pending->record.empty()) {
+        return restoreCopied(*pending, params);
+    }
+    if (pending != nullptr && !pending->copied) {
         std::vector<std::vector<SimObject*>> kept;
         std::map<std::int16_t, std::int16_t> sameIds;
         for (const World::PendingObject& object : pending->objects) {
@@ -61,6 +85,14 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
             for (const std::int16_t id : object.parts) {
                 if (SimObject* part = world().findIncludingRemoved(id)) {
                     world().restoreKept(*part);
+                    // Putting it away ran its "CT - Handle Delete For Personal Inventory", which marks
+                    // it as gone. It comes back as it was archived.
+                    for (const SimObject& archived : pending->state) {
+                        if (archived.id == id) {
+                            part->attributes = archived.attributes;
+                            part->semiAttributes = archived.semiAttributes;
+                        }
+                    }
                     parts.push_back(part);
                     sameIds[id] = id;
                 }
@@ -71,7 +103,9 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
         }
         return kept.empty() ? 0 : settleRestored(kept, sameIds, params);
     }
-    const auto bytes = archiveId >= 1 ? world().archive(archiveId, owner) : std::nullopt;
+    const auto bytes = pending != nullptr ? std::optional(pending->record)
+                       : archiveId >= 1   ? world().archive(archiveId, owner)
+                                          : std::nullopt;
     const auto record = bytes ? archive::readRecord(*bytes) : std::nullopt;
     if (!record || record->objects.empty()) {
         return 0;
@@ -101,19 +135,62 @@ std::int16_t Execution::restoreArchive(std::uint32_t archiveId, std::span<const 
     return settleRestored(objects, newIds, params);
 }
 
+// Makes the objects of a copied archive that isn't saved yet: new ones of the same types with what the
+// archive keeps of each. Returns the first one's id, 0 when one can't be made.
+std::int16_t Execution::restoreCopied(const World::PendingArchive& copy, std::span<const std::int16_t> params) {
+    std::vector<std::vector<SimObject*>> objects;
+    std::map<std::int16_t, std::int16_t> newIds;
+    for (const World::PendingObject& object : copy.objects) {
+        const ObjectType* type = code_.objectType(object.guid);
+        const std::vector<SimObject*> made = type != nullptr ? makeArchived(world(), code_, *type) : std::vector<SimObject*>{};
+        for (std::size_t i = 0; i < made.size() && i < object.parts.size(); ++i) {
+            const auto state = std::ranges::find(copy.state, object.parts[i], &SimObject::id);
+            if (state != copy.state.end()) {
+                takeArchivedState(*made[i], *state);
+            }
+            newIds[object.parts[i]] = made[i]->id;
+        }
+        if (!made.empty()) {
+            objects.push_back(made);
+        } else if (objects.empty()) {
+            return 0;
+        }
+    }
+    return objects.empty() ? std::int16_t{0} : settleRestored(objects, newIds, params);
+}
+
+// Runs the object's "CT - Handle Object ID Change" tree, if it has one, for each id that changed, with
+// the old id and the new one, so that it can change the ids its attributes keep. As one object's new id
+// can be another's old id, every id is first changed to a number past all ids, then to the new id.
+void Execution::tellIdChanges(SimObject& part, const std::map<std::int16_t, std::int16_t>& newIds) {
+    const auto tree = code_.treeNamed(part.group, "CT - Handle Object ID Change");
+    if (!tree || !runOnObject) {
+        return;
+    }
+    constexpr int kPastAllIds = 100;
+    const int offset = world().highestId() + kPastAllIds;
+    for (const bool toNewId : {false, true}) {
+        for (const auto& [saved, now] : newIds) {
+            if (saved != now) {
+                const auto between = static_cast<std::int16_t>(now + offset);
+                const std::array<std::int16_t, 2> change{toNewId ? between : saved, toNewId ? now : between};
+                runOnObject(part, part.group, *tree, part.id, change);
+            }
+        }
+    }
+}
+
 // Maps the restored objects' saved ids through `newIds` and settles them, as restoreArchive
 // describes. Returns the first object's id.
-std::int16_t Execution::settleRestored(const std::vector<std::vector<SimObject*>>& objects, const std::map<std::int16_t, std::int16_t>& newIds,
+std::int16_t Execution::settleRestored(const std::vector<std::vector<SimObject*>>& objects, std::map<std::int16_t, std::int16_t> newIds,
                                        std::span<const std::int16_t> params) {
-    const auto remapped = [&](std::int16_t saved) {
-        const auto it = newIds.find(saved);
-        return it != newIds.end() ? it->second : std::int16_t{0};
-    };
+    // An id that isn't in the archive is kept in the map as 0, so the scripts hear of it too.
+    const auto remapped = [&](std::int16_t saved) { return newIds[saved]; };
     constexpr std::size_t kSlotOwnerFields[] = {kContainerField, 0x5A, 0x5F}, kClearedFields[] = {0x19, 0x3E};
     for (const auto& parts : objects) {
         for (SimObject* part : parts) {
             part->data[kObjectIdField] = part->id;
-            part->data[kLeadTileField] = parts.size() > 1 ? parts.front()->id : part->id;
+            part->data[kLeadTileField] = part->id;
             for (const std::size_t field : kSlotOwnerFields) {
                 part->data[field] = remapped(part->data[field]);
             }
@@ -123,10 +200,8 @@ std::int16_t Execution::settleRestored(const std::vector<std::vector<SimObject*>
             for (const std::size_t field : kClearedFields) {
                 part->data[field] = 0;
             }
-            // Objects with this tree are told each id change, which isn't ported yet.
-            if (code_.behaviorByName(part->group, "CT - Handle Object ID Change")) {
-                diag::warnOnce("simulation: a restored object's \"CT - Handle Object ID Change\" isn't run yet");
-            }
+            tellIdChanges(*part, newIds);
+            part->data[kLeadTileField] = parts.front()->id;
         }
     }
     SimObject& first = *objects.front().front();

@@ -15,12 +15,23 @@ std::int32_t Execution::sleepTicks(const bhav::Instruction& in, Frame& f) {
     return slotAt(f.params, param, "param");
 }
 
+void Execution::noteAwake(Frame& f) {
+    if (!f.code || f.pc >= f.code->instructions.size() || f.code->instructions[f.pc].opcode != kSleepOpcode) {
+        return;
+    }
+    const auto& o = f.code->instructions[f.pc].operands;
+    const auto param = static_cast<std::size_t>(o[0] | o[1] << 8);
+    if (param < f.params.size()) {
+        f.params[param] = 0;
+    }
+}
+
 // Operands:
 //   bytes 0-1  who (0 = me, 1 = stack object, 2 = nobody)
-//   byte 2     bit 0 return immediately, bit 1 clear = clean up all (what it changes isn't known yet)
-// A few object types can't be removed. Others leave their container and the lot at once (see
-// takeOutOfWorld) and are deleted at the end of the tick, a multi-tile part taking its whole object.
-// Removing me without "return immediately" ends my run.
+//   byte 2     bit 0 return immediately, bit 1 clear = clean up all (see takeAway)
+// A few object types can't be removed. Others leave the lot at once (see takeAway) and are deleted at
+// the end of the tick, a multi-tile part taking its whole object. One already going, or held by
+// something that is, goes as it was going to. Removing me without "return immediately" ends my run.
 bool Execution::removeObject(const bhav::Instruction& in) {
     const auto& o = in.operands;
     const auto who = static_cast<std::int16_t>(o[0] | o[1] << 8);
@@ -38,20 +49,101 @@ bool Execution::removeObject(const bhav::Instruction& in) {
         return false;
     }
     const bool meWasRemoved = me_->removed;
-    // The object leaves its container's slot and the world at once, so a Sim can take the next thing
-    // into the hand it emptied, running Placement and Pickup as it goes (see leaveSpot). What the game
-    // does here for multi-tile objects is not known yet.
-    if (object->definition.field(objd::field::kMultiTileMasterId) == 0) {
-        leaveSpot(*object, true);
-        takeOutOfWorld(*object);
+    if (!object->removed && !object->removing && !leavesWithContainer(*object)) {
+        takeAway(*object, (o[2] & kRemoveSparesOthers) == 0);
     }
-    world().remove(*object);
     // Another part of my multi-tile object removes me with it.
     const bool removesMe = object == me_ || (!meWasRemoved && me_->removed);
     if (removesMe && (o[2] & kRemoveReturnImmediately) == 0) {
         throw Stop{Outcome::MeRemoved, "", ""};
     }
     return true;
+}
+
+// Whether something that is being deleted holds the object, however deep. It is then deleted with it
+// (see removeSlotContents). Never for a Sim.
+bool Execution::leavesWithContainer(const SimObject& object) const {
+    constexpr std::size_t kContainerField = 2;
+    constexpr int kChainLimit = 16;  // a broken save can make a loop
+    if (object.isPerson()) {
+        return false;
+    }
+    const SimObject* holder = &object;
+    for (int depth = 0; depth < kChainLimit && holder->data[kContainerField] > 0; ++depth) {
+        holder = world_->findIncludingRemoved(holder->data[kContainerField]);
+        if (holder == nullptr) {
+            return false;
+        }
+        if (holder->removed || holder->removing) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Before a Sim is deleted, what it holds runs its Cleanup (OBJf entry 3), then what it is in or on,
+// unless that is a vehicle.
+void Execution::cleanUpAroundSim(SimObject& sim) {
+    constexpr std::uint16_t kCleanup = 3, kVehicleType = 0x0D, kOtherVehicleType = 0x12;
+    constexpr std::size_t kContainerField = 2;
+    const std::vector<std::int16_t> held(sim.slots);
+    for (const std::int16_t id : held) {
+        if (SimObject* object = world().find(id)) {
+            runObjectFunction(*object, kCleanup);
+        }
+    }
+    SimObject* container = world().find(sim.data[kContainerField]);
+    if (container == nullptr || container->removing) {
+        return;
+    }
+    const std::uint16_t type = container->definition.field(objd::field::kType);
+    if (type != kVehicleType && type != kOtherVehicleType) {
+        runObjectFunction(*container, kCleanup);
+    }
+}
+
+// Takes an object out of its container's slot and off the lot at once, so a Sim can take the next
+// thing into the hand it emptied, and marks it for deletion. It runs Placement and Pickup as it goes
+// (see leaveSpot). A multi-tile object goes whole: every part runs Pickup, then all of them leave.
+// Sims in the middle of using it are reset, and with `cleanUpAll` so is all else they are using.
+void Execution::takeAway(SimObject& object, bool cleanUpAll) {
+    constexpr std::uint16_t kPickup = 10;  // OBJf entry
+    SimObject* whole = &object;
+    const bool isPart = object.definition.field(objd::field::kMultiTileMasterId) != 0;
+    if (isPart && object.data[kLeadTileField] > 0) {
+        if (SimObject* lead = world().find(object.data[kLeadTileField])) {
+            whole = lead;
+        }
+    }
+    if (whole->removing) {
+        return;
+    }
+    struct Removing {
+        SimObject& object;
+        explicit Removing(SimObject& o) : object(o) { object.removing = true; }
+        ~Removing() { object.removing = false; }
+    } removing(*whole);
+    if (whole->isPerson()) {
+        cleanUpAroundSim(*whole);
+    }
+    if (isPart) {
+        const std::vector<std::int16_t> parts = objectAndParts(world(), *whole);
+        for (const std::int16_t id : parts) {
+            if (SimObject* part = world().find(id)) {
+                runObjectFunction(*part, kPickup);
+            }
+        }
+        for (const std::int16_t id : parts) {
+            if (SimObject* part = world().find(id)) {
+                takeOutOfWorld(*part);
+            }
+        }
+    } else {
+        leaveSpot(*whole, true);
+        takeOutOfWorld(*whole);
+    }
+    whole->sparesOthersInUse = !cleanUpAll;
+    world().remove(*whole);
 }
 
 // Operands:
@@ -453,7 +545,7 @@ bool Execution::cinematic(const bhav::Instruction& in, Frame& f) {
 // and hints go on. "Set Baby Name", the phone book, the type and Sim pickers, Change Appearance and
 // the message box wait for the player when shown (see babyNameDialog and messageDialog). Others wait a
 // tick and answer their first button (true), except the Game Tips question when the world declines
-// them (false). Pickers need the stack object to have object arrays.
+// them (false). Pickers need the stack object, when there is one, to have object arrays.
 std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const std::uint8_t type = o[5];
@@ -477,7 +569,7 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kPhoneInvite && world().asksPhoneBook()) {
         return phoneBookDialog(in, f);
     }
-    if (type == kDestinationPicker && world().asksDestination()) {
+    if ((type == kDestinationPicker || type == kGraveDestinationPicker) && world().asksDestination()) {
         return destinationDialog(in, f);
     }
     if (type == kObjectTypePicker && world().asksTypePicker()) {
@@ -499,14 +591,16 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     }
     if (f.dialogOpen) {
         f.dialogOpen = false;
-        return !declined;
+        // A grave stays where it is when nobody can pick its lot. True would move it to whatever lot
+        // temps 0 and 1 happen to name.
+        return !declined && type != kGraveDestinationPicker;
     }
     if (type == kTutorialTasks) {
         return true;
     }
     if (std::find(std::begin(kPickerDialogs), std::end(kPickerDialogs), type) != std::end(kPickerDialogs)) {
         const SimObject* stack = world().find(stackObject());
-        if (stack == nullptr || stack->arrays.empty()) {
+        if (stack != nullptr && stack->arrays.empty()) {
             throw Stop{Outcome::Error, "bad object array", "Dialog picker"};
         }
     }
@@ -541,7 +635,8 @@ std::optional<bool> Execution::babyNameDialog(Frame& f) {
 // "Where would you like to go?" lists the community lots to visit (see World::DestinationRequest)
 // and waits for the pick. OK puts the neighborhood in temp 0 and the lot in temp 1 and is true.
 // Cancel is false. Bytes 13-14 number the line over the lists, in the string table the phone
-// book's texts come from.
+// book's texts come from. "Where would you like to move the grave?" (type 0x1D) is the same box with
+// another title.
 std::optional<bool> Execution::destinationDialog(const bhav::Instruction& in, Frame& f) {
     constexpr std::size_t kCurrentNeighborhoodGlobal = 0x28;
     if (f.dialogOpen) {
@@ -561,7 +656,7 @@ std::optional<bool> Execution::destinationDialog(const bhav::Instruction& in, Fr
     const std::uint32_t owner = f.codeOwner;
     const std::uint32_t textGroup = (o[8] & 0x01) ? code_.semiGlobalGroup(owner) : (o[8] & 0x40) ? kGlobalGroup : owner;
     world().askDestination({me().id, globals_[kCurrentNeighborhoodGlobal], world().communityLotsToVisit(), textGroup,
-                            static_cast<std::uint16_t>(o[13] | o[14] << 8)});
+                            static_cast<std::uint16_t>(o[13] | o[14] << 8), o[5] == kGraveDestinationPicker});
     f.dialogOpen = true;
     return std::nullopt;
 }
@@ -801,10 +896,9 @@ void Execution::setMaterial(SimObject& object, MaterialChange change) {
     putMaterial(world(), object, std::move(change), true);
 }
 
-// The centre of the tile next to `sim` the way (its direction + `turn`) points, facing back at it
-// (direction + 4 + `turn`), on its level, as Create Object placement 9 puts things: the game
-// turns a step of (0, -1) by even directions only, so an odd one is `sim`'s own tile. Nothing
-// off the lot.
+// The centre of the tile next to `sim` the way (its direction + `turn`) points, on its level, as
+// Create Object placement 9 puts things: the game turns a step of (0, -1) by even directions only, so
+// an odd one is `sim`'s own tile. Nothing off the lot or with a wall or fence between the two tiles.
 std::optional<Execution::CreateSpot> Execution::tileBeside(const SimObject& sim, std::int16_t turn) {
     if (sim.x == kOffLot || sim.y == kOffLot) {
         return std::nullopt;
@@ -816,10 +910,14 @@ std::optional<Execution::CreateSpot> Execution::tileBeside(const SimObject& sim,
     if (!onLotTile(sim.level, x, y)) {
         return std::nullopt;
     }
-    CreateSpot spot{x << 16 | 0x8000, y << 16 | 0x8000, sim.level,
-                    Tile{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(sim.level)}};
-    spot.facing = static_cast<std::int16_t>((sim.data[kDirectionField] + 4 + turn) & 7);
-    return spot;
+    // BUGFIX: the game never looks at the new tile's side towards lower x, so a Sim facing higher x puts
+    // things (and falls, when it passes out) on the far side of a wall. All four sides are looked at.
+    constexpr std::array<std::uint8_t, 4> kSideFacingSim{WallTiles::kHighY, WallTiles::kLowX, WallTiles::kLowY, WallTiles::kHighX};
+    if (way % 2 == 0 && (world().snapWalls().at(sim.level - 1, x, y) & kSideFacingSim[static_cast<std::size_t>(way / 2)]) != 0) {
+        return std::nullopt;
+    }
+    return CreateSpot{x << 16 | 0x8000, y << 16 | 0x8000, sim.level,
+                      Tile{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(sim.level)}};
 }
 
 bool Execution::onLotTile(std::int32_t level, int x, int y) {
@@ -943,18 +1041,18 @@ void Execution::checkNeighborOutfits(std::uint32_t guid) {
 // Create New Object Instance. Bytes 0-3 GUID, byte 4 where, byte 5 flags, byte 6 local, byte 9 slot,
 // byte 10 more flags. With flag 0x04 it is the Sim of the neighbor id in the stack object (GUID and
 // flags 0x40 and 0x80 unused). Flag 0x40 takes the type from my Temporary Token, and flag 0x80 from
-// temps 0 and 1. The new object becomes the stack object. Placements (byte 4):
+// temps 0 and 1. Flag 0x20 turns it to face as the stack object does, before it is put anywhere. The
+// new object becomes the stack object. Placements (byte 4):
 // - 1 "on top of me" and 2 "in my hand": both into my slot 0.
 // - 4 and 0xA: into slot byte 9 of the stack object or the object in temp 0 (false without one).
 // - 0: in front of me. 3: in front of the stack object, in its room (see tileInFront).
 // - 9: next to me (see tileBeside, turn in local byte 10).
-// - 5 "underneath me": my exact place and level, not supported off the lot.
+// - 5 "underneath me": my exact place and level, false while I am off the lot.
 // - "below object in local" or "in param 0": that object's exact place, false without one.
 // - "out of world".
-// The spot's tile, or the container's, must pass the tile tests (see tileRefuses). A missing or full
-// slot fails the fit test: the object is made, started, deleted, and the primitive is false.
-// Not done yet: the rest of the fit test (at the spot, and a slot's size, nesting, kinds and the
-// container's own test), and placement 9's wall test.
+// The spot's tile, or the container's, must pass the tile tests (see tileRefuses). An object that
+// doesn't fit the slot (see slotRefusal) or the spot is made, started and deleted, and the primitive
+// is false.
 bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const std::uint8_t flags = o[5];
@@ -1009,9 +1107,7 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
         }
         slot = o[9];
     }
-    bool fits = true;
     if (container != nullptr) {
-        fits = slot < container->slots.size() && container->slots[slot] == 0;
         if (container->x == kOffLot || container->y == kOffLot) {
             return false;
         }
@@ -1047,7 +1143,7 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
     } else if (o[4] == kPlaceUnderneathMe) {
         const SimObject& self = me();
         if (self.x == kOffLot || self.y == kOffLot) {
-            throw Stop{Outcome::Unsupported, "Create Object underneath an object off the lot", ""};
+            return false;
         }
         spot = CreateSpot{self.x, self.y, self.level,
                           Tile{static_cast<std::uint8_t>(self.x >> 16), static_cast<std::uint8_t>(self.y >> 16),
@@ -1063,8 +1159,9 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
                    std::to_string(thread_.temps[5])};
     }
     if (type->definition.isMultiTileMaster()) {
+        // No slot takes a multi-tile object.
         if (container != nullptr) {
-            throw Stop{Outcome::Unsupported, "Create Object of a multi-tile object in a slot", hex(o[4], 2)};
+            return false;
         }
         return createParts(*type, spot, flags);
     }
@@ -1078,19 +1175,17 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
     if (o[4] == kPlaceOutOfWorld) {
         created.data[kRoomDataField] = -1;
     }
-    if (!fits) {
-        if (startCreated) {
-            startCreated(created, *type);
-        }
-        world().remove(created);
-        return false;
-    }
     // The new object runs Init and the first run of its Main, and is then put where it goes, with the
     // Placement and Pickup that runs (see putIntoSlot and putAtSpot).
     if (startCreated) {
         startCreated(created, *type);
     }
+    faceLikeStackObject(created, flags);
     if (container != nullptr) {
+        if (slotRefusal(created, *container, static_cast<std::int16_t>(slot), true)) {
+            world().remove(created);
+            return false;
+        }
         putIntoSlot(created, *container, static_cast<std::int16_t>(slot));  // a byte, checked against the slots
     } else if (spot) {
         // The spot gets the object placement test first. An object that doesn't fit there is deleted
@@ -1099,11 +1194,11 @@ bool Execution::createObject(const bhav::Instruction& in, Frame& f) {
         constexpr float kFixed = 65536.0f;
         if (placementTest && !placementTest(created, static_cast<float>(spot->x) / kFixed,
                                             static_cast<float>(spot->y) / kFixed, spot->level,
-                                            spot->facing.value_or(created.data[kDirectionField]))) {
+                                            created.data[kDirectionField])) {
             world().remove(created);
             return false;
         }
-        putAtSpot(created, SnapTarget{spot->x, spot->y, spot->level, spot->facing});
+        putAtSpot(created, SnapTarget{spot->x, spot->y, spot->level, std::nullopt});
     }
     giveValue(created);
     passToMain(created, flags);
@@ -1125,19 +1220,28 @@ bool Execution::createParts(const ObjectType& master, const std::optional<Create
     if (startCreatedParts) {
         startCreatedParts(parts);
     }
+    faceLikeStackObject(lead, flags);
     if (spot) {
         const auto& placementTest = world().objectFits();
         constexpr float kFixed = 65536.0f;
         if (placementTest && !placementTest(lead, static_cast<float>(spot->x) / kFixed, static_cast<float>(spot->y) / kFixed, spot->level,
-                                            spot->facing.value_or(lead.data[kDirectionField]))) {
+                                            lead.data[kDirectionField])) {
             world().remove(lead);
             return false;
         }
-        putAtSpot(lead, SnapTarget{spot->x, spot->y, spot->level, spot->facing});
+        putAtSpot(lead, SnapTarget{spot->x, spot->y, spot->level, std::nullopt});
     }
     passToMain(lead, flags);
     stackObject() = lead.id;
     return true;
+}
+
+// Create Object's flag 0x20. Without a stack object the new object keeps its facing.
+void Execution::faceLikeStackObject(SimObject& created, std::uint8_t flags) {
+    const SimObject* like = (flags & kCreateFaceLikeStackObject) ? world().find(stackObject()) : nullptr;
+    if (like != nullptr && like->data[kDirectionField] != created.data[kDirectionField]) {
+        turnTo(created, like->data[kDirectionField]);
+    }
 }
 
 // Flag 0x10 gives the new object's Main my temp 0 as its first parameter. Flag 0x02 gives it my id
@@ -1295,6 +1399,24 @@ bool Execution::luaScript(const bhav::Instruction& in, Frame& f) {
             treeStop = stop;
         }
     };
+    call.placeNear = [this, &treeStop](std::int16_t id, std::int16_t nearId) {
+        SimObject* object = world().find(id);
+        const SimObject* near = world().find(nearId);
+        if (object == nullptr || near == nullptr) {
+            return false;
+        }
+        try {
+            return placeNear(*object, *near);
+        } catch (const Stop& stop) {
+            treeStop = stop;
+            return false;
+        }
+    };
+    call.lotWorth = [this](std::int32_t lot) { return lotWorth(lot, world().lotNumber() == lot); };
+    call.copyToArchive = [this](std::int16_t id, int kind, std::int16_t owner) -> std::optional<std::uint32_t> {
+        const SimObject* object = world().find(id);
+        return object != nullptr ? archiveObject(*object, kind, owner, false, true) : std::nullopt;
+    };
     call.treeTableChanged = [this](std::int16_t id) {
         if (SimObject* object = world().find(id)) {
             treeTableChanged(*object);
@@ -1381,8 +1503,8 @@ int Execution::scriptRunTree(const std::string& name, std::int16_t stackObject, 
 //                 filter takes (byte 5, 6-7) instead of my room
 //   byte 3        who receives otherwise: 0 Sims with person data 0x20 = 0, 2 and 4 with 0x20 = 2,
 //                 1, 3 and 5 every Sim, 6 every object that is not a Sim, 7 every object
-//   byte 0        of those, 0 the ones in my room, 1 on my level, 3 and 4 a tile test (not
-//                 known yet), anything else all of them
+//   byte 0        of those, 0 the ones in my room, 1 on my level, 3 the ones indoors (and off the
+//                 lot), 4 the ones outdoors, anything else all of them
 // A broadcast is true when anyone received it (a receiver without a handler counts).
 bool Execution::message(const bhav::Instruction& in, Frame& f) {
     constexpr std::size_t kMessageHandlerEntry = 0x24;
@@ -1424,9 +1546,11 @@ bool Execution::message(const bhav::Instruction& in, Frame& f) {
     }
     const std::uint8_t who = o[3];
     const std::uint8_t where = o[0];
-    if (where == 3 || where == 4) {
-        throw Stop{Outcome::Unsupported, "Message tile filter not implemented", hex(where, 2)};
-    }
+    constexpr std::uint8_t kInMyRoom = 0, kOnMyLevel = 1, kIndoors = 3, kOutdoors = 4;
+    const auto outdoors = [&](const SimObject& s) {
+        return s.tile && world().rooms().roomAtPosition(s.tile->level - 1, static_cast<float>(s.tile->x) + 0.5f,
+                                                        static_cast<float>(s.tile->y) + 0.5f) == 0;
+    };
     const std::int16_t room = flags & 0x01 ? read(o[5], data(6), f) : me().data[kRoomDataField];
     const std::int32_t level = me().level;
     // The receivers are chosen before any handler runs, which may add or remove objects.
@@ -1443,7 +1567,11 @@ bool Execution::message(const bhav::Instruction& in, Frame& f) {
                           : who == 0 ? kind == 0
                           : who == 2 || who == 4 ? kind == 2
                                                  : true;
-        const bool near = where == 0 ? s.data[kRoomDataField] == room : where == 1 ? s.level == level : true;
+        const bool near = where == kInMyRoom    ? s.data[kRoomDataField] == room
+                          : where == kOnMyLevel ? s.level == level
+                          : where == kIndoors   ? !outdoors(s)
+                          : where == kOutdoors  ? outdoors(s)
+                                                : true;
         if (chosen && near) {
             receivers.push_back(s.id);
         }
@@ -1520,7 +1648,7 @@ bool Execution::onTimer(const bhav::Instruction& in, Frame& f) {
 
 // Notify the Stack Object out of Idle: when the stack object's script waits at a Sleep or an Idle
 // for Input, its param 0 (the ticks left, as those trees use them) becomes 0, so a wait counted
-// there ends. Anything else is left alone. Always true.
+// there ends, and a Sleep is over whichever param it counts. Anything else is left alone. Always true.
 bool Execution::notifyOutOfIdle() {
     SimObject& target = stack();
     if (target.thread.frames.empty()) {
@@ -1531,11 +1659,13 @@ bool Execution::notifyOutOfIdle() {
         return true;
     }
     const auto& at = waiting.code->instructions[waiting.pc];
-    if ((at.opcode != kSleepOpcode && at.opcode != kIdleForInputOpcode) || waiting.params.empty()) {
+    if (at.opcode != kSleepOpcode && at.opcode != kIdleForInputOpcode) {
         return true;
     }
-    waiting.params[0] = 0;
-    if (at.opcode == kSleepOpcode && (at.operands[0] | at.operands[1] << 8) == 0) {
+    if (!waiting.params.empty()) {
+        waiting.params[0] = 0;
+    }
+    if (at.opcode == kSleepOpcode) {
         target.thread.sleepTicks = 0;
     }
     return true;
@@ -1547,7 +1677,7 @@ bool Execution::notifyOutOfIdle() {
 //   byte 7     flags: 0x04 "does this GUID exist", 0x02 neighbor id, 0x01 compare the GUID the
 //              object's type was cloned from (OBJD fields 0x46-0x47) instead of its own
 // A multi-tile part is also true when its master's GUID matches (any seat of the sunken hot tub).
-// A missing object is false, not an error.
+// A missing object or neighbor is false, not an error.
 bool Execution::testObjectType(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const std::uint32_t guid = readGuid(o);
@@ -1563,24 +1693,28 @@ bool Execution::testObjectType(const bhav::Instruction& in, Frame& f) {
         thread_.temps[1] = static_cast<std::int16_t>(guid >> 16);
         return true;
     }
+    const std::int16_t id = read(o[6], static_cast<std::uint16_t>(o[4] | o[5] << 8), f);
+    const SimObject* object = nullptr;
+    const ObjectType* type = nullptr;
     if (flags & kTestNeighborId) {
-        throw Stop{Outcome::Unsupported, "Test Object Type with a neighbor id needs the neighborhood", ""};
+        const SavedNeighbor* neighbor = world().neighbor(id);
+        type = neighbor != nullptr ? code_.objectType(neighbor->guid) : nullptr;
+    } else if (object = world().find(id); object != nullptr) {
+        type = code_.objectType(object->definition.guid());
     }
-    const auto data = static_cast<std::uint16_t>(o[4] | o[5] << 8);
-    const SimObject* object = world().find(read(o[6], data, f));
-    if (object == nullptr) {
+    if (object == nullptr && type == nullptr) {
         return false;
     }
+    const objd::ObjectDefinition& definition = object != nullptr ? object->definition : type->definition;
     if (flags & kTestOriginalGuid) {
-        const std::uint32_t original = object->definition.field(kOriginalGuidLow) |
-                                       static_cast<std::uint32_t>(object->definition.field(kOriginalGuidHigh)) << 16;
+        const std::uint32_t original = definition.field(kOriginalGuidLow) |
+                                       static_cast<std::uint32_t>(definition.field(kOriginalGuidHigh)) << 16;
         if (original == guid && code_.objectType(original) != nullptr) {
             return true;
         }
-    } else if (object->definition.guid() == guid) {
+    } else if (definition.guid() == guid) {
         return true;
     }
-    const ObjectType* type = code_.objectType(object->definition.guid());
     const ObjectType* master = type != nullptr ? code_.multiTileMaster(*type) : nullptr;
     return master != nullptr && master->definition.guid() == guid;
 }

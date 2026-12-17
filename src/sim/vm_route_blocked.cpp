@@ -263,7 +263,6 @@ Execution::BlockedStep Execution::askToMove(SimObject& sim, Walking& walk, int d
 // (1000 and up for a global slot), the goal's joint and 0. True plans again, false fails. Otherwise
 // the route fails, blocked by a person (14).
 Execution::BlockedStep Execution::lastResort(SimObject& sim, Walking& walk) {
-    constexpr std::int16_t kFirstGlobalSlot = 1000;
     RouteBlock& b = walk.block;
     if (!walk.nested && walk.aside == 0 && !b.routeBlockedRun) {
         for (const std::uint32_t group : {sim.group, code_.semiGlobalGroup(sim.group), kGlobalGroup}) {
@@ -318,6 +317,7 @@ void Execution::dropWalk(SimObject& sim) {
         if (sim.walking->outerBlock) {
             releaseWait(*sim.walking->outerBlock);
         }
+        dropEyeAttractor(world(), sim.walking->eyeAttractor);
     }
     sim.walking.reset();
 }

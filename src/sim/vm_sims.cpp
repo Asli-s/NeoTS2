@@ -198,7 +198,7 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         return goToLot(thread_.temps[1], thread_.temps[0]);
     }
     if (call == kGoHomeGenericCall) {
-        return goHome();
+        return goHome(thread_.temps[0]);
     }
     if (call == kEnableTransitionsGenericCall) {
         world().enableTransitions(thread_.temps[0] != 0);
@@ -251,6 +251,10 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
     if (call == kSetSkinGenericCall) {
         return setSkin();
     }
+    if (call == kWallAdjacencyGenericCall) {
+        updateWallAdjacency(world(), code_, thread_.temps[0], functionRunner(), true);
+        return true;
+    }
     if (call == kOverrideTreeTableGenericCall) {
         constexpr std::size_t kUseCountField = 0x3E;
         SimObject* object = world().find(thread_.temps[0]);
@@ -273,6 +277,9 @@ bool Execution::genericSimsCall(const bhav::Instruction& in) {
         diag::warnOnce("Generic Sims Call 0x51: the dug-up cosmetics aren't given to the family yet (PR-70)");
         return false;
     }
+    if (const auto result = familyAndClothesCall(call)) {
+        return *result;
+    }
     throw Stop{Outcome::Unsupported, "Generic Sims Call not implemented", hex(call, 2)};
 }
 
@@ -287,6 +294,12 @@ bool Execution::unlinkCharacter() {
     const SavedNeighbor* neighbor = id >= 1 ? world().neighbor(id) : nullptr;
     const auto& hasCharacterFile = world().hasCharacterFile();
     if (neighbor == nullptr || !hasCharacterFile || !hasCharacterFile(id) || world().neighborPersonValue(id, kUnlinkedPersonData) != 0) {
+        return true;
+    }
+    // BUGFIX: the game unlinks a dead Sim when its grave is deleted, so it loses its relationships and
+    // its character file while its family still remembers it. Here the grave goes and the Sim stays.
+    const SimObject& self = me();
+    if (self.deleting && self.definition.field(objd::field::kNamedAfterSim) == 1) {
         return true;
     }
     const std::uint32_t guid = neighbor->guid;
@@ -350,13 +363,28 @@ bool Execution::fitsWithFootprint() {
         throw Stop{Outcome::Error, "stack object does not exist", std::to_string(stackObject())};
     }
     const std::int16_t footprint = thread_.temps[0];
-    if (object->data[kFootprintIndexField] == footprint) {
+    const std::int16_t saved = object->data[kFootprintIndexField];
+    if (saved == footprint) {
         return true;
     }
+    object->data[kFootprintIndexField] = footprint;
+    bool result = false;
+    try {
+        result = fitsWhereItStands(*object);
+    } catch (...) {
+        object->data[kFootprintIndexField] = saved;
+        throw;
+    }
+    object->data[kFootprintIndexField] = saved;
+    return result;
+}
+
+// The placement test for an object where it stands, facing as it does.
+bool Execution::fitsWhereItStands(SimObject& object) {
     // The bounds are inclusive at both ends, up to the far edge of the last tile. Positions run along
     // the bounds' other axis.
     if (const auto& b = world().tileBounds()) {
-        const float x = static_cast<float>(object->y) / 65536.0f, y = static_cast<float>(object->x) / 65536.0f;
+        const float x = static_cast<float>(object.y) / 65536.0f, y = static_cast<float>(object.x) / 65536.0f;
         if (!(x >= static_cast<float>(b->minX) && x <= static_cast<float>(b->maxX) + 1 && y >= static_cast<float>(b->minY) &&
               y <= static_cast<float>(b->maxY) + 1)) {
             return false;
@@ -366,21 +394,11 @@ bool Execution::fitsWithFootprint() {
     if (!fits) {
         return true;
     }
-    if (object->x == kOffLot || object->y == kOffLot) {
-        throw Stop{Outcome::Unsupported, "footprint test for an object off the lot without the lot's bounds", std::to_string(object->id)};
+    if (object.x == kOffLot || object.y == kOffLot) {
+        throw Stop{Outcome::Unsupported, "placement test for an object off the lot without the lot's bounds", std::to_string(object.id)};
     }
-    const std::int16_t saved = object->data[kFootprintIndexField];
-    object->data[kFootprintIndexField] = footprint;
-    bool result = false;
-    try {
-        result = fits(*object, static_cast<float>(object->x) / 65536.0f, static_cast<float>(object->y) / 65536.0f, object->level,
-                      object->data[kDirectionField]);
-    } catch (...) {
-        object->data[kFootprintIndexField] = saved;
-        throw;
-    }
-    object->data[kFootprintIndexField] = saved;
-    return result;
+    return fits(object, static_cast<float>(object.x) / 65536.0f, static_cast<float>(object.y) / 65536.0f, object.level,
+                object.data[kDirectionField]);
 }
 
 // "Add to family": the neighbor whose id is my stack object joins family temp 0, or with 0 the
@@ -610,7 +628,6 @@ bool Execution::setHairOverride() {
 // object is false, and a stack object that isn't a Sim is error 0x1C. The scene does the rest, and
 // only for a human.
 bool Execution::setFaceOverride() {
-    constexpr std::size_t kMostPending = 16;  // a script toggling in a loop between two frames
     std::string family = tableText(world().find(thread_.temps[4]));
     SimObject* target = world().find(stackObject());
     if (family.empty() || target == nullptr) {
@@ -619,11 +636,16 @@ bool Execution::setFaceOverride() {
     if (!target->isPerson()) {
         throw Stop{Outcome::Error, "face override on an object that isn't a Sim", std::to_string(target->id)};
     }
-    if (target->faceOverrides.size() >= kMostPending) {
-        target->faceOverrides.erase(target->faceOverrides.begin());
-    }
-    target->faceOverrides.push_back({std::move(family), thread_.temps[2] == 1});
+    queueFaceOverride(*target, std::move(family), thread_.temps[2] == 1);
     return true;
+}
+
+void Execution::queueFaceOverride(SimObject& sim, std::string family, bool on) {
+    constexpr std::size_t kMostPending = 16;  // a script toggling in a loop between two frames
+    if (sim.faceOverrides.size() >= kMostPending) {
+        sim.faceOverrides.erase(sim.faceOverrides.begin());
+    }
+    sim.faceOverrides.push_back({std::move(family), on});
 }
 
 // Generic Sims Call 0x3C: the Sim's skin becomes the GUID the stack object's table text names, or
@@ -790,6 +812,49 @@ bool Execution::familyFunds() {
     return true;
 }
 
+std::int32_t Execution::fundsOf(std::uint32_t family) {
+    const bool household = world().lotHousehold() == family && globals_.size() > global::kBudgetHigh;
+    return household ? sim::funds(globals_) : world().familyFunds(family).value_or(0);
+}
+
+std::optional<std::int32_t> Execution::homeValue(std::uint32_t family) {
+    constexpr std::uint8_t kApartment = 9;
+    const std::int32_t lot = world().familyLotIds(family).value_or(World::FamilyLotIds{}).home;
+    const std::optional<std::uint8_t> type = world().placedLotType(lot);
+    const bool household = world().lotHousehold() == family;
+    if (lot == 0 || !type || (!household && type == kApartment)) {
+        return 0;
+    }
+    return lotWorth(lot, household);
+}
+
+std::optional<std::int32_t> Execution::lotWorth(std::int32_t lot, bool played) {
+    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
+    constexpr std::int16_t kCollege = 2;
+    const std::uint8_t type = world().placedLotType(lot).value_or(0);
+    const std::optional<World::SavedLotMoney> saved = world().savedLotMoney(lot);
+    std::optional<std::int32_t> home;
+    if (played) {
+        home = world().lotValueParts() ? std::optional(lotValue(*world().lotValueParts())) : std::nullopt;
+    } else {
+        home = saved ? saved->value : std::nullopt;
+    }
+    if (!home || !saved) {
+        return std::nullopt;
+    }
+    if (globals_.size() > kNeighborhoodTypeGlobal && globals_[kNeighborhoodTypeGlobal] == kCollege) {
+        home = simi::collegeLotValue(*home, type, code_.familyTunings());  // only its part
+    }
+    if (!saved->business) {
+        return home;
+    }
+    if (!*saved->business) {
+        return std::nullopt;
+    }
+    const std::int32_t business = business::value(**saved->business, code_.familyTunings());
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(*home) + static_cast<std::uint32_t>(business));
+}
+
 // The neighbor in temp 1's household is the first family listing its Sim (a missing neighbor is
 // error 0x37). Temp 5 = 0 takes the funds its lot's simulator state saved, else the family's worth:
 // its funds and its home's value. The share is temp 2 percent of that, rounded to the nearest whole
@@ -811,41 +876,16 @@ bool Execution::neighborFamilyShare() {
         return true;
     }
     const std::optional<World::SavedLotMoney> saved = world().savedLotMoney(lot);
-    if (!saved) {
+    if (!saved || !saved->funds) {
         return true;
     }
-    const bool household = world().lotHousehold() == family && globals_.size() > global::kBudgetHigh;
-    float base = static_cast<float>(saved->funds);
+    float base = static_cast<float>(*saved->funds);
     if (thread_.temps[5] != 0) {
-        // None for an apartment, else the lot's saved value, only its part in a college neighborhood.
-        // A business on the lot adds its own value.
-        constexpr std::uint8_t kApartment = 9;
-        constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
-        constexpr std::int16_t kCollege = 2;
-        std::int32_t home = 0;
-        const std::optional<std::uint8_t> type = world().placedLotType(lot);
-        // The household playing the lot has the value the lot had as it last entered Live mode, in an
-        // apartment too.
-        if (household || type != kApartment) {
-            const std::optional<std::int32_t> value =
-                !household ? saved->value : world().lotValueParts() ? std::optional(lotValue(*world().lotValueParts())) : std::nullopt;
-            if (!value) {
-                throw Stop{Outcome::Unsupported, "worth of a family whose lot description can't be read", std::to_string(lot)};
-            }
-            home = *value;
-            if (globals_.size() > kNeighborhoodTypeGlobal && globals_[kNeighborhoodTypeGlobal] == kCollege) {
-                home = simi::collegeLotValue(home, *type, code_.familyTunings());
-            }
-            if (saved->business) {
-                if (!*saved->business) {
-                    throw Stop{Outcome::Unsupported, "worth of a family whose lot's business can't be read", std::to_string(lot)};
-                }
-                const std::int32_t business = business::value(**saved->business, code_.familyTunings());
-                home = static_cast<std::int32_t>(static_cast<std::uint32_t>(home) + static_cast<std::uint32_t>(business));
-            }
+        const std::optional<std::int32_t> home = homeValue(*family);
+        if (!home) {
+            throw Stop{Outcome::Unsupported, "worth of a family whose lot can't be read", std::to_string(lot)};
         }
-        const std::int32_t funds = household ? sim::funds(globals_) : world().familyFunds(*family).value_or(0);
-        base = static_cast<float>(static_cast<std::int32_t>(static_cast<std::uint32_t>(funds) + static_cast<std::uint32_t>(home)));
+        base = static_cast<float>(static_cast<std::int32_t>(static_cast<std::uint32_t>(fundsOf(*family)) + static_cast<std::uint32_t>(*home)));
     }
     // Rounded through 1.5 x 2^23 in single precision, after the sum in double precision.
     const double scaled = static_cast<double>(percent) * (static_cast<double>(base) / 100.0);
@@ -1238,12 +1278,12 @@ bool Execution::goToLot(std::int32_t lot, std::int32_t neighborhood) {
     return true;
 }
 
-// Generic Sims Call 0x14 sends the family in temp 0 home. A family with a vacation lot that isn't the
+// Generic Sims Calls 0x14 (the family in temp 0) and 0x13 (the family of the neighbor in temp 0) send
+// a family home. A family with a vacation lot that isn't the
 // current lot goes there instead when its neighborhood allows. That neighborhood rule is not known
 // yet, so such a family stays.
-bool Execution::goHome() {
+bool Execution::goHome(std::int16_t family) {
     constexpr std::int16_t kLastFamily = 31999;
-    const std::int16_t family = thread_.temps[0];
     if (!world().transitionsEnabled()) {
         thread_.temps[2] = -1;
         return true;
@@ -1253,7 +1293,7 @@ bool Execution::goHome() {
         throw Stop{Outcome::Error, "family not found", std::to_string(family)};
     }
     if (lots->vacation != 0 && lots->vacation != world().lotNumber().value_or(0)) {
-        diag::warnOnce("Generic Sims Call 0x14 for a family with a vacation lot isn't done yet");
+        diag::warnOnce("sending a family with a vacation lot home isn't done yet");
         thread_.temps[2] = -1;
         return true;
     }

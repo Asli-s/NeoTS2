@@ -1,6 +1,7 @@
 #include "sim/object_reset.hpp"
 
 #include "sim/find_location.hpp"
+#include "sim/route_destinations.hpp"
 #include "sim/snap.hpp"
 #include "sim/vm_execution.hpp"
 
@@ -207,6 +208,9 @@ void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& 
     sim.ending.reset();
     sim.overlays.clear();
     sim.turning.reset();
+    if (sim.walking) {
+        dropEyeAttractor(world, sim.walking->eyeAttractor);
+    }
     sim.walking.reset();
     sim.walkTail.reset();
     sim.postRoute.reset();

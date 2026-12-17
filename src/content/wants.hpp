@@ -96,6 +96,10 @@ WantDefinitions loadWantDefinitions(const std::filesystem::path& wantsPackage);
 // secondaryIcon=.../>` entries). Entries it can't read are skipped.
 std::map<std::uint32_t, WantCategory> parseWantCategories(std::string_view tuning);
 
+// A want's name with what it is about put in: $ObjectTypePlural ("Paintings"), $ObjectType ("a Painting")
+// and $Object (the object's own name), each in place of every token of its kind.
+std::string nameWithObject(std::string name, const std::string& type, const std::string& typePlural, const std::string& object);
+
 // Reads the influence curve of a WantTuning text (`<influenceTuning curve = "(0;0) (1;2000) ..."/>`,
 // points by level). None when it is missing or has a point it can't read.
 std::optional<TuningCurve> parseInfluenceCurve(std::string_view tuning);

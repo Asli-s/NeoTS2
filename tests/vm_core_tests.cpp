@@ -960,6 +960,21 @@ void sleepOfNoTicksGoesOnAtOnce() {
     CHECK(vm.run(t, kObjectGroup, 0x1000, args).outcome == Outcome::True);
 }
 
+// A Sleep that is over leaves 0 in the param it counted, and one below 0 doesn't wait.
+void sleepLeavesZeroInItsParam() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({sleepFor(0, 1), expr(owner::kTemp, 0, op::kAssign, owner::kParam, 0, T, E)}, 1));
+    ThreadState t;
+    Vm vm(code);
+    t.temps[0] = 9;
+    const std::int16_t ticks[] = {3};
+    CHECK(vm.run(t, kObjectGroup, 0x1000, ticks).outcome == Outcome::Sleeping);
+    CHECK(vm.resume(t, kObjectGroup).outcome == Outcome::True && t.temps[0] == 0);
+    t.temps[0] = 9;
+    const std::int16_t below[] = {-4};
+    CHECK(vm.run(t, kObjectGroup, 0x1000, below).outcome == Outcome::True && t.temps[0] == 0);
+}
+
 void runOnABusyThreadIsAnError() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({sleepFor(0, T)}, 1));
@@ -1270,6 +1285,7 @@ std::vector<Test> vmCoreTests() {
         {"Sleep yields inside a call and resumes", sleepYieldsInsideACallAndResumes},
         {"Sleep as last instruction completes on resume", sleepAsLastInstructionCompletesOnResume},
         {"a Sleep of no ticks goes on at once", sleepOfNoTicksGoesOnAtOnce},
+        {"a Sleep leaves 0 in its param", sleepLeavesZeroInItsParam},
         {"run on a busy thread is an error", runOnABusyThreadIsAnError},
         {"resume with nothing to run is an error", resumeWithNothingToRunIsAnError},
         {"errors leave the thread idle", errorsLeaveTheThreadIdle},

@@ -1,0 +1,111 @@
+#include "sim/lot_changes.hpp"
+
+#include "sim/world.hpp"
+
+#include <algorithm>
+
+namespace ts2::sim {
+
+namespace {
+
+constexpr std::uint8_t kBuilding = 8, kApartment = 9;  // lot types
+// A tenant's values (see SavedNeighborhood::apartments).
+constexpr std::size_t kTenantFamily = 1, kTenantControlRoom = 2, kTenantRoommate = 3;
+// The lot's flag while a family is on vacation there.
+constexpr std::uint32_t kVacationStay = 0x40;
+
+void putNumber(std::array<std::uint8_t, 22>& bytes, std::size_t at, std::uint32_t value) {
+    for (std::size_t i = 0; i < 4; ++i) {
+        bytes[at + i] = static_cast<std::uint8_t>(value >> (8 * i));
+    }
+}
+
+} // namespace
+
+void applyLotChanges(nhood::LotInfoRecord& info, const LotChanges& changes) {
+    // Places in the record's last fields: how many apartments, then the highest and lowest rent.
+    constexpr std::size_t kApartments = 8, kHighestRent = 9, kLowestRent = 13;
+    info.flags = (info.flags & ~changes.flagsCleared) | changes.flagsSet;
+    if (changes.apartments) {
+        info.rest[kApartments] = *changes.apartments;
+    }
+    if (changes.highestRent) {
+        putNumber(info.rest, kHighestRent, *changes.highestRent);
+    }
+    if (changes.lowestRent) {
+        putNumber(info.rest, kLowestRent, *changes.lowestRent);
+    }
+}
+
+void applyLotChanges(nhood::LotDescriptionRecord& description, const LotChanges& changes) {
+    applyLotChanges(description.own, changes);
+    if (changes.owner) {
+        description.owner = *changes.owner;
+    }
+    // Only the first tenant of a family changes, as in the game.
+    const auto change = [&](const std::map<std::uint32_t, std::uint32_t>& values, std::size_t place) {
+        for (const auto& [family, value] : values) {
+            const auto tenant = std::ranges::find(description.entries, family, [](const auto& t) { return t[kTenantFamily]; });
+            if (tenant != description.entries.end()) {
+                (*tenant)[place] = value;
+            }
+        }
+    };
+    change(changes.controlRooms, kTenantControlRoom);
+    change(changes.roommates, kTenantRoommate);
+}
+
+void World::setLotOwner(std::int32_t lot, std::int32_t neighbor) {
+    if (placedLotOwner(lot) != neighbor) {
+        ownNeighborhood().lotOwners[lot] = neighbor;
+        lotChanges_[lot].owner = neighbor;
+    }
+}
+
+bool World::setTenantValue(std::int32_t lot, std::uint32_t family, std::uint32_t value, TenantValue which) {
+    constexpr int kMostSteps = 16;  // see lotApartments
+    for (int step = 0; step < kMostSteps && placedLotType(lot) == kApartment; ++step) {
+        lot = placedLotBuilding(lot);
+    }
+    if (placedLotType(lot) != kBuilding) {
+        return false;
+    }
+    auto& tenants = ownNeighborhood().apartments[lot];
+    const auto tenant = std::ranges::find(tenants, family, [](const auto& t) { return t[kTenantFamily]; });
+    if (tenant == tenants.end()) {
+        return false;
+    }
+    const bool room = which == TenantValue::ControlRoom;
+    (*tenant)[room ? kTenantControlRoom : kTenantRoommate] = value;
+    LotChanges& changes = lotChanges_[lot];
+    (room ? changes.controlRooms : changes.roommates)[family] = value;
+    return true;
+}
+
+void World::setLotFlags(std::int32_t lot, std::uint32_t flags, bool set) {
+    LotChanges& changes = lotChanges_[lot];
+    changes.flagsSet = set ? changes.flagsSet | flags : changes.flagsSet & ~flags;
+    changes.flagsCleared = set ? changes.flagsCleared & ~flags : changes.flagsCleared | flags;
+}
+
+// A lot that isn't 0 also becomes the family's current lot, and the lot being played is marked as a
+// vacation stay. With 0 the family is back at its home lot and the lot it stayed at loses the mark,
+// unless that is the lot being played.
+void World::setFamilyVacationLot(std::uint32_t family, std::int32_t lot) {
+    const auto lots = familyLotIds(family);
+    if (!lots) {
+        return;
+    }
+    if (lot != 0) {
+        if (lotNumber_) {
+            setLotFlags(*lotNumber_, kVacationStay, true);
+        }
+    } else if (lotNumber_ && *lotNumber_ != lots->vacation && placedLotType(lots->vacation)) {
+        setLotFlags(lots->vacation, kVacationStay, false);
+    }
+    SavedNeighborhood& hood = ownNeighborhood();
+    hood.familyVacationLots[family] = lot;
+    hood.familyCurrentLots[family] = lot != 0 ? lot : lots->home;
+}
+
+} // namespace ts2::sim

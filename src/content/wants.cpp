@@ -129,6 +129,16 @@ std::map<std::uint32_t, WantCategory> parseWantCategories(std::string_view tunin
     return out;
 }
 
+std::string nameWithObject(std::string name, const std::string& type, const std::string& typePlural, const std::string& object) {
+    // The longest token goes first, as the shorter ones are how it starts.
+    for (const auto& [token, value] : {std::pair<std::string_view, const std::string&>{"$ObjectTypePlural", typePlural}, {"$ObjectType", type}, {"$Object", object}}) {
+        for (auto at = name.find(token); at != std::string::npos; at = name.find(token, at + value.size())) {
+            name.replace(at, token.size(), value);
+        }
+    }
+    return name;
+}
+
 std::map<int, std::vector<std::uint32_t>> parseLifetimeGoals(std::string_view tuning) {
     static constexpr std::pair<std::string_view, int> kAspirations[] = {
         {"Romance", 1}, {"Family", 2}, {"Wealth", 4}, {"Reputation", 0x10}, {"Knowledge", 0x20}, {"GrowUp", 0x40}, {"PleasureSeeker", 0x80},

@@ -48,16 +48,16 @@ void skipList(LenientReader& r) {
     r.skip(r.u32(), 1);
 }
 
-// Table 6. Pairs past the end read as 0 and 0, which the game's map holds once.
-void readNeighborIds(LenientReader& r, NeighborRemap& remap) {
+// A table of id pairs. Pairs past the end read as 0 and 0, which the game's map holds once.
+void readIds(LenientReader& r, std::unordered_map<std::uint32_t, std::uint32_t>& ids) {
     const std::uint32_t count = r.u32();
     for (std::uint32_t i = 0; i < count; ++i) {
         if (r.atEnd()) {
-            remap.neighborIds[0] = 0;
+            ids[0] = 0;
             return;
         }
         const std::uint32_t from = r.u32();
-        remap.neighborIds[from] = r.u32();
+        ids[from] = r.u32();
     }
 }
 
@@ -174,7 +174,7 @@ NeighborRemap parseExport(std::span<const std::uint8_t> data) {
     if (remap.version < 2) {
         return remap;
     }
-    readNeighborIds(r, remap);
+    readIds(r, remap.neighborIds);
     return remap;
 }
 
@@ -185,7 +185,7 @@ NeighborRemap parse(std::span<const std::uint8_t> data) {
     if (remap.version < 1) {
         return remap;
     }
-    skipPairs(r);
+    readIds(r, remap.lots);
     if (remap.version < 2) {
         return remap;
     }
@@ -193,7 +193,7 @@ NeighborRemap parse(std::span<const std::uint8_t> data) {
     skipList(r);
     skipList(r);
     skipPairs(r);
-    readNeighborIds(r, remap);
+    readIds(r, remap.neighborIds);
     return remap;
 }
 

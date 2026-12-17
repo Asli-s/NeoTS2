@@ -33,6 +33,8 @@ public:
     // The segments with a covering, walls and fences: no lines that only divide rooms, such as a
     // stage's edges.
     static WallTiles coveredWalls(const content::Lot& lot);
+    // The same for the coverings `counts` is true for.
+    static WallTiles wallsCovered(const content::Lot& lot, const std::function<bool(std::uint32_t covering)>& counts);
     // The segments that stop Sims: those whose covering `stops` takes, and those with no covering
     // that a stage wall lies on (a stage's edges). Other segments with no covering don't count, as
     // the game leaves them out of the room graph when it loads a lot.

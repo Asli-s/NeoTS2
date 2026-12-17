@@ -14,6 +14,7 @@
 #include "sim/simulator_ids.hpp"
 #include "sim/motive_update.hpp"
 #include "sim/object_reset.hpp"
+#include "sim/object_surroundings.hpp"
 #include "sim/pie_menu.hpp"
 #include "sim/route_goals.hpp"
 #include "sim/find_location.hpp"
@@ -182,6 +183,7 @@ constexpr std::uint8_t kNewCharacterTemplateFromToken = 0x10;
 constexpr std::uint8_t kNewCharacterOutfit = 0x40;         // clothes from an outfit object
 constexpr std::uint8_t kNewCharacterOutfitInTemps = 0x80;  // its GUID in temps 2 and 3, else bytes 10 to 13
 constexpr std::uint8_t kRemoveReturnImmediately = 0x01;
+constexpr std::uint8_t kRemoveSparesOthers = 0x02;
 // Objects the game refuses to remove (a fixed list).
 constexpr std::uint32_t kProtectedGuids[] = {
     0xCC7B08F8, 0x6C7B0905, 0xCC203477, 0x865A6812, 0x81E6BEF9, 0xD20C0AEE, 0x39CCF441,
@@ -225,6 +227,7 @@ constexpr std::uint8_t kCreatePassObjectIds = 0x02;
 constexpr std::uint8_t kCreateFromNeighbor = 0x04;
 constexpr std::uint8_t kCreateFailIfTileOccupied = 0x08;
 constexpr std::uint8_t kCreatePassTemp0 = 0x10;
+constexpr std::uint8_t kCreateFaceLikeStackObject = 0x20;
 constexpr std::uint8_t kCreateFromInventoryToken = 0x40;
 constexpr std::uint8_t kCreateGuidFromTemps = 0x80;
 constexpr std::uint8_t kCreateCopyMaterials = 0x02;
@@ -247,7 +250,7 @@ constexpr std::uint16_t kUiEffectOpcode = 0x0022;
 // Dialog types (byte 5).
 constexpr std::uint8_t kTextNotification = 0x08, kStopNotification = 0x09, kModifyNotification = 0x0A,
                        kAppendNotification = 0x1C, kTutorialTasks = 0x12, kTutorialNext = 0x16, kTutorialNextModal = 0x19,
-                       kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
+                       kHint = 0x39, kSetBabyName = 0x17, kPhoneInvite = 0x06, kDestinationPicker = 0x1E, kGraveDestinationPicker = 0x1D, kObjectTypePicker = 0x34, kChangeAppearance = 0x15, kPlanOutfit = 0x11,
                        kSimPicker = 0x46,
                        kMessage = 0x00, kYesNo = 0x01, kYesNoCancel = 0x02, kMessageNoTimeout = 0x04;
 constexpr std::uint8_t kCloseBox = 0x80;  // byte 7: a close box in place of OK (not shown yet)
@@ -291,13 +294,14 @@ constexpr std::uint8_t kArraySwap = 11;
 constexpr std::uint8_t kArraySortDescending = 12;
 constexpr std::uint8_t kArraySortAscending = 13;
 
-// Generic Sims Calls with no effect on simulation state: camera, UI, preloading and 3D sync. 0x1C
+// Generic Sims Calls with no effect on simulation state: camera, UI, preloading and 3D sync. 0x2A
+// builds a Sim's body again after its fitness changed, which the scene doesn't do yet. 0x1C
 // floats the money a transaction moved (temp 0 x temp 2) over the object in temp 1 (UI message 0xD6).
 // 0x48 (budget transaction trees) floats temp 0 x 10000 + temp 1 over the object in temp 2 the same
 // way. 0x25 (the lot load curtain, ready to rise) only sends the interface a message, whose effect
 // is not known yet.
 constexpr std::uint8_t kNoOpGenericCalls[] = {
-    0x01, 0x03, 0x12, 0x18, 0x1C, 0x1E, 0x1F, 0x25, 0x29, 0x2A, 0x2C, 0x33, 0x48,
+    0x01, 0x03, 0x18, 0x1C, 0x1E, 0x1F, 0x25, 0x2A, 0x2C, 0x33, 0x48,
 };
 // Generic call 0x1D waits for the character of the neighbor in temp 0 to load (see loadCharacter).
 constexpr std::uint8_t kLoadCharacterGenericCall = 0x1D;
@@ -326,6 +330,9 @@ constexpr std::uint8_t kSetSkinGenericCall = 0x3C;
 // the group kind in temp 2 (see overrideTreeTable). False, changing nothing, while a Sim uses the
 // object (object data 0x3E above 0) or when the table in use stays the same.
 constexpr std::uint8_t kOverrideTreeTableGenericCall = 0x47;
+// Generic call 0x49: the object whose id is in temp 0 reads the walls around it again (see
+// updateWallAdjacency). Always true.
+constexpr std::uint8_t kWallAdjacencyGenericCall = 0x49;
 constexpr std::uint8_t kLookToggleGenericCall = 0x4E;
 // Generic calls 0x36-0x3A on the want slots of the neighbor in temp 0: 0x36 adds a want slot, 0x37
 // a fear slot, 0x38 a hold. 0x39 sets the game's 4 wants, 3 fears and 1 hold. 0x3A reads the three
@@ -524,7 +531,10 @@ constexpr std::size_t kCategoryField = 0x3B;
 // Search 0x19: objects in the room in temp 0 (object data 0x1D).
 constexpr std::uint8_t kSearchObjectInRoomInTemp0 = 0x19;
 // Search 0x21 "Hauntable Object": objects whose OBJD field 0x1C is nonzero.
+constexpr std::uint8_t kSearchUsesWaterOrPower = 0x1B;
 constexpr std::uint8_t kSearchHauntable = 0x21;
+// Search 0x25: objects of the want category in temp 0 (OBJD field 0x2F).
+constexpr std::uint8_t kSearchWantCategoryInTemp0 = 0x25;
 constexpr std::uint8_t kSearchSpecies1Or2 = 0x2A;
 constexpr std::uint8_t kSearchSpecies1 = 0x2B;
 constexpr std::uint8_t kSearchSpecies2 = 0x2C;
@@ -568,6 +578,7 @@ constexpr std::uint8_t kSearchVehicle = 0x10;
 // Search 0x20, "Owner of Object": ids toward whom the object in temp 0 holds relationship variable
 // 1 of at least temp 1.
 constexpr std::uint8_t kSearchObjectOwner = 0x20;
+constexpr std::uint8_t kSearchAllRound = 0x22;
 // Search 0x0E: the job object of the Sim in the target, whose GUID is person data 0x5A (high) and
 // 0x59 (low).
 constexpr std::uint8_t kSearchJobObject = 0x0E;
@@ -650,6 +661,8 @@ public:
     std::function<void(SimObject& created, const ObjectType& type)> startCreated;
     // Starts the parts of a newly created multi-tile object (see Vm::startCreatedParts). Set by the VM.
     std::function<void(std::span<SimObject* const> parts)> startCreatedParts;
+    // Starts an object over as if it was just made (see Vm::startOver). Set by the VM.
+    std::function<void(std::int16_t object)> startOver;
     // Tells every Sim an object goes away (see Vm::tellSimsObjectGoes). Set by the VM.
     std::function<void(std::int16_t object)> tellSimsObjectGoes;
     // Where Add/Change the Action String puts its lines and icon while a candidate's check tree runs.
@@ -697,17 +710,17 @@ public:
         std::int32_t x = 0, y = 0;
         std::int32_t level = 0;
         std::optional<Tile> tile;
-        std::optional<std::int16_t> facing;
     };
 
     using TokenList = std::vector<std::shared_ptr<InventoryToken>>;
 
     struct WalkStep {
-        enum class Kind { Done, Wait, PreRoute, PostRoute, Stair, Door, GoalCheck, RouteTree } kind = Kind::Done;
+        enum class Kind { Done, Wait, PreRoute, PostRoute, Stair, Door, GoalCheck, AlongRoute, RouteTree } kind = Kind::Done;
         bool result = false;
         // The tree run on my stack before the instruction runs again: my pre- or post-route tree, a
         // stair's or door's Portal tree (its entry part as stack object), the walking tree's object's goal check
-        // (that tree's stack object), or a blocked or failed route's tree (see RouteBlock).
+        // (that tree's stack object), my along-route tree (me as stack object), or a blocked or failed
+        // route's tree (see RouteBlock).
         std::uint32_t group = 0;
         std::uint16_t instance = 0;
         std::shared_ptr<const bhav::Behavior> code;
@@ -726,9 +739,12 @@ public:
         std::shared_ptr<const bhav::Behavior> code;
     };
 
-    // My pre- or post-route tree (OBJf entry 0x25 or 0x26), if I have one, and an object's goal
-    // check (entry 0x27).
-    static constexpr std::size_t kPreRouteEntry = 0x25, kPostRouteEntry = 0x26, kGoalCheckEntry = 0x27;
+    // My pre-route, post-route or along-route tree (OBJf entries 0x25, 0x26 and 0x29), if I have one,
+    // and an object's goal check (entry 0x27).
+    static constexpr std::size_t kPreRouteEntry = 0x25, kPostRouteEntry = 0x26, kGoalCheckEntry = 0x27, kAlongRouteEntry = 0x29;
+    // Person data 0x3E's reasons when a route's own tree returns false: the goal check (the goal isn't
+    // available), or a Portal or Along Route tree (interrupted by the tree).
+    static constexpr std::int16_t kGoalNotAvailable = 13, kInterruptedByTree = 0x10;
 
     struct IdleResult {
         enum class Kind { True, Wait, Start } kind = Kind::True;
@@ -785,11 +801,20 @@ public:
     bool lotDistance();
     bool familyFunds();
     bool neighborFamilyShare();
+    // The value of a family's home, 0 for a family without one or one in an apartment that isn't being
+    // played. Nothing when the lot's saved value or business can't be read.
+    std::optional<std::int32_t> homeValue(std::uint32_t family);
+    // What a lot and the business on it are worth: for the lot being played (`played`) the value it
+    // had as it last entered Live mode, else the one it was saved with. None when it can't be read.
+    std::optional<std::int32_t> lotWorth(std::int32_t lot, bool played);
+    // The family's funds, the Budget's for the household playing the lot.
+    std::int32_t fundsOf(std::uint32_t family);
     bool toggleSpecialOutfit();
     std::string stackObjectTableText();
     std::string tableText(const SimObject* source);
     bool setHairOverride();
     bool setFaceOverride();
+    void queueFaceOverride(SimObject& sim, std::string family, bool on);
     bool setSkin();
     bool pauseAlongRoute();
     bool clearHairOverride();
@@ -797,6 +822,17 @@ public:
     bool wantSlotsCall(std::uint8_t call);
     bool unlinkCharacter();
     bool fitsWithFootprint();
+    bool fitsWhereItStands(SimObject& object);
+    // The Generic Sims Calls of vm_generic_calls.cpp, none for a call it doesn't know.
+    std::optional<bool> familyAndClothesCall(std::uint8_t call);
+    std::uint32_t familyOfNeighbor(std::int16_t neighbor);
+    scenegraph::Link outfitInTemps() const;
+    bool addFamilyWorthToFunds();
+    bool setGameSpeed();
+    bool setScaledPersonData();
+    bool setZits();
+    bool addOutfitObjectToFamily();
+    bool workOutfitFits();
     bool outfitsInformation();
     std::uint32_t madeCharacterType(const ObjectType& from, std::uint32_t top);
     std::vector<std::int16_t> wantSimList(const std::string& treeName, std::int16_t sim);
@@ -820,7 +856,7 @@ public:
     std::string neighborSurname(std::int16_t neighbor);
     bool copyLastName();
     bool goToLot(std::int32_t lot, std::int32_t neighborhood);
-    bool goHome();
+    bool goHome(std::int16_t family);
     std::optional<Genome> parentGenes(std::int16_t neighbor);
     bool relationship(const bhav::Instruction& in, Frame& f);
     bool findWorstMotives(const bhav::Instruction& in);
@@ -835,6 +871,9 @@ public:
     bool wantMatches(const swaf::Want& want, const swaf::Want& request, content::WantOperator op) const;
 
     // Objects: create and remove, lights, materials, sound, dialogs, timers, messages, Lua (vm_objects.cpp).
+    // A Sleep that is over leaves 0 in the param it took its ticks from. "Sync - Lightweight" tells by it
+    // that a Sim waited long enough for another.
+    void noteAwake(Frame& f);
     std::int32_t sleepTicks(const bhav::Instruction& in, Frame& f);
     bool removeObject(const bhav::Instruction& in);
     bool changeLight(const bhav::Instruction& in, Frame& f);
@@ -859,7 +898,11 @@ public:
     TokenPicture pictureOf(const SimObject& object);
     std::string expandTokens(std::string text, Frame& f, TokenPicture& picture);
     std::optional<std::string> expandToken(std::string_view token, int a, int b, Frame& f, TokenPicture& picture);
+    // The text of a token that names a household, lot, neighborhood or outing group by the id in
+    // `value`. None when there is no such one.
+    std::optional<std::string> neighborhoodToken(std::string_view token, std::int16_t value);
     std::string catalogName(std::uint32_t guid);
+    std::string catalogDescription(std::uint32_t guid);
     std::string objectName(const SimObject& object);
     std::optional<std::array<std::string, 2>> neighborNames(std::int16_t id);
     std::optional<bool> cameraControl(const bhav::Instruction& in, Frame& f);
@@ -872,8 +915,10 @@ public:
     bool createObject(const bhav::Instruction& in, Frame& f);
     bool createParts(const ObjectType& master, const std::optional<CreateSpot>& spot, std::uint8_t flags);
     std::int16_t restoreArchive(std::uint32_t archiveId, std::span<const std::int16_t> params);
-    std::int16_t settleRestored(const std::vector<std::vector<SimObject*>>& objects, const std::map<std::int16_t, std::int16_t>& newIds,
+    std::int16_t restoreCopied(const World::PendingArchive& copy, std::span<const std::int16_t> params);
+    std::int16_t settleRestored(const std::vector<std::vector<SimObject*>>& objects, std::map<std::int16_t, std::int16_t> newIds,
                                 std::span<const std::int16_t> params);
+    void tellIdChanges(SimObject& part, const std::map<std::int16_t, std::int16_t>& newIds);
     // The rooms `sim` can reach from its own room (see reachableRooms), the portals' check trees run on it.
     std::set<std::int16_t> accessibleRooms(SimObject& sim);
     // What follows a change of the object's interaction table (see overrideTreeTable): a Sim's
@@ -883,6 +928,10 @@ public:
     std::int16_t createOutOfWorld(std::uint32_t guid);
     void stampBirth(SimObject& created) const;
     void passToMain(SimObject& created, std::uint8_t flags);
+    bool leavesWithContainer(const SimObject& object) const;
+    void cleanUpAroundSim(SimObject& sim);
+    void takeAway(SimObject& object, bool cleanUpAll);
+    void faceLikeStackObject(SimObject& created, std::uint8_t flags);
     bool breakPoint(const bhav::Instruction& in, Frame& f);
     bool randomNumber(const bhav::Instruction& in, Frame& f);
     bool refresh(const bhav::Instruction& in);
@@ -909,9 +958,20 @@ public:
     static std::optional<std::size_t> findToken(const TokenList& tokens, std::optional<std::uint32_t> guid,
                                                 std::int16_t start, std::uint16_t value, std::uint16_t mask,
                                                 bool backward);
+    struct InventoryName {
+        InventoryKind kind;
+        std::int16_t id;
+    };
+    template <typename Value>
+    std::optional<InventoryName> secondInventory(const std::array<std::uint8_t, 16>& o, bool counted, Value value);
+    static bool addCounted(TokenList& tokens, std::uint32_t guid, std::int16_t kind, std::uint16_t flags, std::int16_t count,
+                           std::uint16_t category);
     template <typename Index, typename Value, typename Result>
     bool singularTokens(Inventory& inventory, std::uint8_t op, std::uint32_t guid, const std::array<std::uint8_t, 16>& o,
                         Index index, Value value, Result result, Frame& f, int kind, std::int16_t id);
+    // Archives an object for an inventory and gives the archive's id, none for a Sim or an object with
+    // a part missing. `copied` when the object stays on the lot.
+    std::optional<std::uint32_t> archiveObject(const SimObject& object, int kind, std::int16_t id, bool noSlotContents, bool copied);
     template <typename Index, typename Value, typename Result>
     bool countedTokens(Inventory& inventory, std::uint8_t op, std::uint32_t guid, const std::array<std::uint8_t, 16>& o,
                        Index index, Value value, Result result, Frame& f, int kind, std::int16_t id);
@@ -938,6 +998,8 @@ public:
     bool nextFamilyTie(std::uint8_t targetOwner, std::uint16_t targetData, Frame& f);
     bool nextWithRelationshipFlags(std::uint8_t targetOwner, std::uint16_t targetData, Frame& f);
     bool nextWithRelationshipAbove(std::uint8_t targetOwner, std::uint16_t targetData, Frame& f);
+    const SimObject& referenceInLocal(const std::array<std::uint8_t, 16>& o, const Frame& f);
+    bool nextAllRound(const std::array<std::uint8_t, 16>& o, std::uint8_t targetOwner, std::uint16_t targetData, Frame& f);
     bool nextAdjacent(const std::array<std::uint8_t, 16>& o, std::uint8_t targetOwner, std::uint16_t targetData,
                       Frame& f);
     bool nextMultiTilePart(std::uint8_t targetOwner, std::uint16_t targetData, Frame& f);
@@ -948,6 +1010,11 @@ public:
 
     // Find Location For, slots, Snap and Snap Into (vm_placement.cpp).
     bool findLocationFor(const bhav::Instruction& in, Frame& f);
+    // Searches, then puts the object there and turns it. False when no place is found.
+    bool placeFound(SimObject& placed, const LocationSearch& search, bool levelGround, bool leaveRoom);
+    // Places an object by the Sim or object `near` as nWorld.FindLocationForObject does: an empty,
+    // level spot in its room and sight, with a tile free all round.
+    bool placeNear(SimObject& placed, const SimObject& near);
     std::vector<std::optional<ModelBone>> slotJoints(const SimObject& owner, const slot::Entry& entry, std::uint32_t group);
     static std::optional<int> jointFacing(const SimObject& owner, const slot::Entry& entry,
                                           const std::vector<std::optional<ModelBone>>& joints, float x, float y);
@@ -963,11 +1030,15 @@ public:
     // Out of its container's slot and off the lot.
     void takeOutOfWorld(SimObject& object);
     void putInSlot(SimObject& object, SimObject& container, std::int16_t slot);
+    // Why `object` can't go into the container's slot: a placement code, none when it can. The test is
+    // containerSlotRefusal, then the container's OBJf entry 0x34. The entry runs even after an earlier
+    // refusal, unless the slot is missing or `firstOnly` is set, and the first code counts.
+    std::optional<std::int16_t> slotRefusal(const SimObject& object, SimObject& container, std::int16_t slot, bool firstOnly);
     std::optional<std::int16_t> containerSlotTestRefusal(SimObject& container, const ObjectType* containerType, const SimObject& object,
                                                          std::int16_t slot);
     // The game's own ways of moving an object, with the object functions they run. A multi-tile
-    // object's parts run none of them here, as in the game. What runs as such an object moves is not
-    // known yet.
+    // object runs none as it leaves its spot, and every part runs Placement once all of them stand.
+    // Walls and seats around it are updated before Placement (see settleSurroundings).
     //   leaveSpot   Placement (OBJf 9) first when `turned`, then Pickup (OBJf 10). An object in a
     //               slot leaves it, and its container then runs Placement.
     //   putAtSpot   leaves its spot turned, moves to `target` and runs Placement.
@@ -981,6 +1052,7 @@ public:
     void putAtSpot(SimObject& object, const SnapTarget& target);
     void putIntoSlot(SimObject& object, SimObject& container, std::int16_t slot);
     void turnTo(SimObject& object, std::int16_t facing);
+    FunctionRunner functionRunner();
 
     // Animate Sim, Animate Overlay, Animate Stop and Reach/Put (vm_animation.cpp).
     std::optional<std::string> animationEntry(const Frame& f, std::uint16_t list, std::uint16_t entry, bool orMissing = false,
@@ -1092,6 +1164,11 @@ public:
     std::optional<float> slotTurnTarget(const bhav::Instruction& in, Frame& f, const SimObject& sim);
     std::optional<TurnStep> routeTree(const SimObject& sim, std::size_t entry);
     std::optional<WalkStep> goalCheck(SimObject& sim, const Frame& f, float remaining);
+    // The goal check and my Along Route tree as I walk, and the object my eyes follow
+    // (vm_along_route.cpp).
+    std::optional<WalkStep> routeChecks(SimObject& sim, Walking& walk, SlotRouteCall& call, double now);
+    std::optional<WalkStep> alongRoute(SimObject& sim, Walking& walk, float walked);
+    void placeEyeAttractor(SimObject& sim, Walking& walk, float walked);
     bool getDistanceTo(const bhav::Instruction& in, Frame& f);
     bool getDirectionTo(const bhav::Instruction& in, Frame& f);
 
@@ -1111,6 +1188,7 @@ public:
     void queueSkipped(const SimObject& sim, SimObject& object);
     // dropLinkedInteractions, with each dropped waiting interaction's Queue Skipped function run.
     void dropLinked(QueuedInteraction& ended, const SimObject* skip);
+    void noteOwnership(const SimObject& sim, const QueuedInteraction& started);
     void dropLessUrgent(SimObject& sim, bool nested, std::int16_t priority);
     bool alterBudget(const bhav::Instruction& in, Frame& f);
     bool pushInteraction(const bhav::Instruction& in, Frame& f);

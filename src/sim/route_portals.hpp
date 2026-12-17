@@ -14,8 +14,9 @@ namespace ts2::sim {
 // A way between levels over stairs or another portal object (a pool ladder, a diving board), as the
 // game's route planner links its level grids. Each end is a bone routing slot of a part, named in the
 // type's "Model - Bones" string table: "<name>[,<target>]". A slot without the target flag (bit 21)
-// pairs with the slot whose name has the opposite suffix (_top and _bottom, _n and _s...). Crossing
-// it runs the part's Portal function (OBJf entry 15) on the Sim, which climbs and changes its level.
+// pairs with the slot whose name has the opposite suffix (_top and _bottom, _n and _s...). An object
+// can also link a slot to one of another object (elevators, sectional sofas). Crossing it runs the
+// part's Portal function (OBJf entry 15) on the Sim, which climbs and changes its level.
 struct StairPortal {
     struct End {
         float x = 0, y = 0;  // tiles
@@ -35,6 +36,10 @@ struct StairPortal {
 // The name a stair slot pairs with: its last suffix turned around (_n and _s, _e and _w, _ne and _sw,
 // _nw and _se, _top and _bottom), empty when it has none of them.
 std::string partnerSlotName(std::string_view name);
+
+// Whether the object is a stair (OBJD types 10 to 12) or another object with a Portal function, doors
+// aside.
+bool isStairOrPortal(CodeSource& code, const SimObject& object);
 
 // Every portal of the lot's stairs (OBJD types 10 to 12) and of its other objects with a Portal
 // function, doors aside. Parts of one object (the same lead, object data 0x13) give their slots in

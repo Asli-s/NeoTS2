@@ -205,6 +205,8 @@ public:
     void setInventoryHistory(bool undo, bool redo) { panel_.setInventoryHistory(undo, redo); }
     // The inventory panel's offer to take `object`, the hand's: its catalog name and picture.
     void offerToInventory(LotLife& life, std::uint32_t guid);
+    // An object's name (line 0) or description (line 1) as shown for it (see LotLife::shownObjectText).
+    std::string objectText(LotLife& life, std::uint32_t object, std::uint16_t line) const;
     // Opens the item popup for `object`, made from the clicked thumbnail `slot` of the inventory or
     // rewards: its catalog name with its worth unless it is an aspiration reward, its catalog
     // description, the first name of the Sim who gave it (object data 0x63) and its picture.
@@ -222,7 +224,10 @@ public:
     void setFamily(bool family);
     // The object Buy or Build mode's hand holds (0 for none). While it holds one, the held object's
     // panel takes the mode panel's place.
-    void setHeld(std::uint32_t object) { heldObject_ = object; }
+    void setHeld(std::uint32_t object) {
+        offerStale_ = offerStale_ || object != heldObject_;  // the offer names the held object
+        heldObject_ = object;
+    }
     // Whether the hand holds a catalog item not bought yet. Its catalog cell stays chosen until it stops.
     void setBuying(bool buying) {
         if (buying_ && !buying) {
@@ -375,6 +380,8 @@ public:
     // the other is empty, and a witch's title round it (Live text 0x336). Only English order is
     // done. The game puts the last name first in some languages.
     std::string fullName(LotLife& life, std::int16_t sim) const;
+    // `name` with the witch's title `title` round it, or as it is for title 0.
+    std::string titledName(std::int16_t title, const std::string& name) const;
     AspirationPopup::Content aspirationPopupContent(LotLife& life, std::int16_t sim);
     LtaPopup::Content ltaPopupContent(LotLife& life, std::int16_t sim);
     MajorPopup::Content majorPopupContent(LotLife& life, std::int16_t sim);

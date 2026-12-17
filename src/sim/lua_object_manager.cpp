@@ -361,6 +361,32 @@ int objectManagerRemoveObjectInstance(lua_State* L) {
     return 1;
 }
 
+// ObjectManager:createNewObject(guid): makes an object of the type out of the world, as the Create
+// Object primitive does, and gives its id, 0 when it couldn't.
+int objectManagerCreateNewObject(lua_State* L) {
+    const ScriptCall& c = call(L);
+    lua_pushnumber(L, c.createObject ? c.createObject(static_cast<std::uint32_t>(argInteger(L, 2))) : 0);
+    return 1;
+}
+
+// ObjectManager:isWallBetweenObjects(a, b): whether a wall or fence crosses the line between the two
+// objects' positions, on the first one's level.
+int objectManagerIsWallBetweenObjects(lua_State* L) {
+    const SimObject& a = objectOrError(L, argShort(L, 2));
+    const SimObject& b = objectOrError(L, argShort(L, 3));
+    const auto tiles = [](std::int32_t v) { return static_cast<float>(v) / 65536.0f; };
+    lua_pushboolean(L, wallCrosses(call(L).world->snapWalls(), a.level - 1, tiles(a.x), tiles(a.y), tiles(b.x), tiles(b.y)));
+    return 1;
+}
+
+// ObjectManager:getLoadBearingRoom(id): the region of the lot's walls and roofs the object stands in
+// (see nWorld.GetLoadBearingRoomAtLocation). 0 is not enclosed, -1 off the grid.
+int objectManagerGetLoadBearingRoom(lua_State* L) {
+    const SimObject& o = objectOrError(L, argShort(L, 2));
+    lua_pushnumber(L, call(L).world->weatherRegions().roomAtPosition(o.level - 1, static_cast<float>(o.x) / 65536.0f, static_cast<float>(o.y) / 65536.0f));
+    return 1;
+}
+
 int newObjectManager(lua_State* L) { return pushInstance(L, "ObjectManager", 0); }
 
 // LightingManager.new(): the lot's lighting manager.

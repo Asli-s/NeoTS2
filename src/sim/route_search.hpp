@@ -112,13 +112,16 @@ struct RouteLevel {
 
 // A way between levels (a stair): its two ends, crossed from end 0 to end 1 (and back when two-way)
 // at a flat cost, whatever the distance. Each end links with the leaves under its point and 0.0625
-// tiles around it. A refused one can't be crossed.
+// tiles around it. A refused one can't be crossed. `ask` (if any) says whether the Sim is refused from
+// that end. It runs a script, so the search asks it only when it first comes to that end.
 struct RoutePortal {
     float x[2] = {0, 0}, y[2] = {0, 0};
     int level[2] = {0, 0};
     bool twoWay = false;
     float cost = 1;
     bool refused = false;
+    std::function<bool(int from)> ask;
+    std::optional<bool> answers[2];  // what `ask` said, by end
 };
 
 // More starts or goals than this are a sign of broken data. Such a request finds no path.

@@ -4,6 +4,7 @@
 
 #include "formats/objd.hpp"
 #include "scene/lot_parts.hpp"
+#include "sim/come_and_see.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
@@ -293,10 +294,14 @@ void LotLife::handMove(std::uint32_t object, const HandSpot& spot) {
         return;
     }
     auto& world = sim_->world();
+    // What its seats faced and the eating surface bit go as it moves off.
+    const auto left = sim_->leavingSpot(handGroup(object));
+    const auto settleLeft = [&] { sim_->cameToSpot({}, left); };
     if (spot.container > 0) {
         if (auto* container = world.find(spot.container)) {
             ts2::sim::putInSlot(world, sim_->code(), *o, *container, spot.slot);
         }
+        settleLeft();
         return;
     }
     ts2::sim::takeOutOfSlot(world, *o);
@@ -312,6 +317,7 @@ void LotLife::handMove(std::uint32_t object, const HandSpot& spot) {
             own->second.tail.reset();
         }
     }
+    settleLeft();
 }
 
 void LotLife::handUserPlacement(std::uint32_t object) {
@@ -352,7 +358,11 @@ void LotLife::handLeave(std::uint32_t object, bool turned) {
 void LotLife::handPut(std::uint32_t object, const HandSpot& spot) {
     handLeave(object, true);
     handMove(object, spot);
-    handPlacement(object);
+    const auto parts = handGroup(object);
+    sim_->cameToSpot(parts, {});
+    for (const std::int16_t part : parts) {
+        sim_->runPlacement(part);
+    }
     if (spot.container > 0) {
         sim_->runPlacement(spot.container);
     }
@@ -470,6 +480,17 @@ void LotLife::handUserDelete(std::uint32_t object) {
     constexpr std::uint16_t kUserDelete = 50;  // OBJf entry
     for (const std::int16_t piece : handGroup(handLead(object))) {
         sim_->runObjectFunction(piece, kUserDelete);
+    }
+}
+
+void LotLife::handComeAndSee(std::uint32_t object, const HandSpot& spot, bool sold) {
+    constexpr float kFixed = 65536.0f;
+    const ts2::sim::SnapTarget at{static_cast<std::int32_t>(std::lround(spot.x * kFixed)), static_cast<std::int32_t>(std::lround(spot.y * kFixed)),
+                                  spot.storey, std::nullopt};
+    const std::int16_t made = ts2::sim::placeComeAndSee(sim_->world(), sim_->vm(), sim_->code(), sold ? ts2::sim::kComeAndSeeDeletedGuid : ts2::sim::kComeAndSeeGuid,
+                                                        static_cast<std::int16_t>(handLead(object)), at);
+    if (made != 0) {
+        sim_->runPlacement(made);
     }
 }
 
@@ -1042,7 +1063,7 @@ bool LotLife::stairPieceBlocked(std::uint32_t guid, float x, float y, int storey
     }
     const auto& inTheWay = sim_->world().objectInTheWay();
     const auto* object = lotObject(kept);
-    return inTheWay && object != nullptr && inTheWay(*object, x, y, storey, direction);
+    return inTheWay && object != nullptr && inTheWay(*object, x, y, storey, direction, 0.0f);
 }
 
 void LotLife::dropStairTesters() {
@@ -1239,6 +1260,7 @@ bool LotLife::inventoryPutIn(std::int16_t sim, std::uint32_t object) {
     token->flags = kShown;
     token->value2 = archive.id;
     inventory->singular.push_back(token);
+    putIntoInventory_.push_back({token, neighbor, lead});
     for (const auto& kept : archive.objects) {
         for (const std::int16_t id : kept.parts) {
             if (auto* o = world.find(id)) {

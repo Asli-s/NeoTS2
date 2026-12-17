@@ -189,7 +189,8 @@ std::optional<std::uint32_t> objectInTheWayOfSim(const RouteGrid& grid, float x,
     if (square.empty()) {
         return std::nullopt;
     }
-    const RouteRect& sim = square.front();
+    RouteRect sim = square.front();
+    sim = {sim.x0 - simSquare.border, sim.y0 - simSquare.border, sim.x1 + simSquare.border, sim.y1 + simSquare.border};
     // Strict: footprints that only touch don't overlap.
     const auto overlaps = [&](const RouteRect& r) { return r.x0 < sim.x1 && r.x1 > sim.x0 && r.y0 < sim.y1 && r.y1 > sim.y0; };
     const auto near = [&](const RouteRect& r) {

@@ -687,7 +687,7 @@ private:
     // False when a character file can't be read, which stops the save.
     bool addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::string>& bios);
     void addBios(CharacterEdits& edits, const std::map<std::int16_t, std::string>& bios);
-    void addSurnames(CharacterEdits& edits, const ts2::sim::NewCharacterFiles& made);
+    void addNames(CharacterEdits& edits, const ts2::sim::NewCharacterFiles& made);
     void addInventories(CharacterEdits& edits, const ts2::sim::LotSaveCounts& counts, SavedArchives& archives);
     void dropSavedArchives(const SavedArchives& archives);
     void readCharactersAgain(const std::vector<std::filesystem::path>& files);

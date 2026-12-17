@@ -25,8 +25,10 @@ public:
     };
 
     // Shows the dialog over everything, in the middle of a `width` x `height` screen. Nothing in
-    // `hood` leaves the neighborhood list empty. False when the script is missing.
-    bool open(ts2::ui::Screen& screen, int width, int height, const std::string& message, std::optional<Place> hood, std::vector<Lot> lots);
+    // `hood` leaves the neighborhood list empty. With `grave` the title asks where to move the grave
+    // (Dialog type 0x1D). False when the script is missing.
+    bool open(ts2::ui::Screen& screen, int width, int height, const std::string& message, std::optional<Place> hood, std::vector<Lot> lots,
+              bool grave);
     void close(ts2::ui::Screen& screen);
     bool isOpen() const { return root_ >= 0; }
     // A released button or a click on a row. True when the dialog is answered: then `answer` is the

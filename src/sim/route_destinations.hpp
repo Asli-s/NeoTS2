@@ -5,10 +5,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 namespace ts2::sim {
 
 struct SimObject;
+struct Walking;
+class WallTiles;
 class World;
 
 // When a Sim has to make way for another (it is asked to move, or it steps aside itself), the router
@@ -29,5 +32,20 @@ inline constexpr std::size_t kMaxDestinations = 16;
 // interactions is on one and its route doesn't lead to one. With `force` (the Sim is reset or
 // removed), all of them. Destinations already gone are dropped from the list.
 void cleanUpDestinations(World& world, SimObject& owner, bool force);
+
+// As a Sim walks, its router keeps an unseen "Routing - Eye Attractor" object ahead on the path. The
+// Sim's Along Route tree gets its id, and the Sim looks at it when nothing more interesting is near.
+constexpr std::uint32_t kEyeAttractorGuid = 0xAC3FB057;
+
+// Where the eye attractor of a Sim `walked` tiles along its walk goes: the farthest point ahead it
+// sees in a straight line, trying every half tile from 2 tiles on and stopping at the first one behind
+// a wall or fence. The first point is taken even when it can't be seen.
+std::pair<float, float> eyeAttractorSpot(const WallTiles& walls, int level, const Walking& walk, float walked);
+
+// The eye attractor a saved route names, 0 when that object is gone or is something else.
+std::int16_t savedEyeAttractor(const World& world, std::int16_t id);
+
+// Removes the eye attractor `id` and sets it to 0.
+void dropEyeAttractor(World& world, std::int16_t& id);
 
 } // namespace ts2::sim

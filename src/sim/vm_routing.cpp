@@ -1,5 +1,6 @@
 #include "sim/vm_execution.hpp"
 #include "sim/room_access.hpp"
+#include "sim/route_destinations.hpp"
 #include "sim/turn.hpp"
 
 #include <limits>
@@ -11,14 +12,9 @@ namespace {
 
 float tiles(std::int32_t fixed) { return static_cast<float>(fixed) / 65536.0f; }
 
-// Person data 0x3E's reason when a goal check fails the route.
-constexpr std::int16_t kGoalNotAvailable = 13;
-// Slot numbers from 1000 up name global slots, slot n - 1000.
-constexpr std::int16_t kFirstGlobalSlot = 1000;
-// A stair's Portal tree sets my data 0x44 flag 0x40 to have the route planned again past it. A
-// stair that fails the route gives reason 0x10, interrupted by the tree.
+// A stair's Portal tree sets my data 0x44 flag 0x40 to have the route planned again past it.
 constexpr std::size_t kRouteFlagsField = 0x44;
-constexpr std::int16_t kPlanAgain = 0x40, kStairFailed = 0x10;
+constexpr std::int16_t kPlanAgain = 0x40;
 
 // When my walk begun at `now` starts, by my last walk's end (see walkStart).
 WalkStart startAfterLastWalk(const SimObject& sim, const Walking& walk, double now) {
@@ -286,14 +282,18 @@ Execution::WalkStep Execution::slotRouteMissing(SimObject& sim, Walking& walk, c
 std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, SlotRouteCall& call, bool nested) {
     const Frame& f = call.f;
     // A route saved part way through its walk picks up again without the pre-route tree.
-    const bool resumes = std::exchange(call.f.resumedRoute, std::nullopt).has_value();
+    const auto resumed = std::exchange(call.f.resumedRoute, std::nullopt);
+    const bool resumes = resumed.has_value();
     const auto resumedPause = std::exchange(call.f.resumedPause, std::nullopt);
+    std::int16_t attractor = resumed ? savedEyeAttractor(world(), resumed->helper) : std::int16_t{0};
     // While I should be interrupted (see interruptPending) no route is planned: it ends interrupted.
     if (interruptPending(sim)) {
+        dropEyeAttractor(world(), attractor);
         return routeInterrupted(sim);
     }
     auto planned = planSlotRoute(sim, call, nullptr);
     if (!planned) {
+        dropEyeAttractor(world(), attractor);
         Walking walk{call.frame, f.group, f.instance, f.pc, {}};
         walk.nested = nested;
         return slotRouteMissing(sim, walk, call);
@@ -321,6 +321,7 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
     // around that turn is not known yet. None are run.
     if (!(length > 0) && !walk.ahead) {
         const float facing = sim.heading ? *sim.heading : compassHeading(sim.data[kDirectionField]);
+        dropEyeAttractor(world(), attractor);
         if (!walk.route.facing || std::abs(wrapAngle(compassHeading(*walk.route.facing) - facing)) <= kSameHeading) {
             return WalkStep{WalkStep::Kind::Done, true};
         }
@@ -335,6 +336,10 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
         walk.pause = Walking::Pause{(*resumedPause)[0], {(*resumedPause)[1], (*resumedPause)[2], (*resumedPause)[3]}};
     }
     rememberSims(walk);
+    walk.eyeAttractor = attractor;
+    if (sim.walking) {
+        dropEyeAttractor(world(), sim.walking->eyeAttractor);
+    }
     sim.walking = std::move(walk);
     // My pre-route tree runs first (it stops my idles and decides whether I run), given the
     // object, the slot as named and its number (-1 for a global slot), and the route's length
@@ -418,7 +423,7 @@ Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call
 // Sets off again on a route planned anew, turning on the spot first when the route asks.
 Execution::WalkStep Execution::setOffAgain(SimObject& sim, Walking& walk, double now) {
     walk.startMs = now;
-    walk.checkAt = 1;
+    walk.checkedAt.reset();
     planWalkFor(sim, walk);
     if (walk.turn && turnOnTheSpot(sim, walk, now)) {
         walk.turn.reset();
@@ -476,7 +481,7 @@ std::optional<Execution::WalkStep> Execution::afterStair(SimObject& sim, Walking
     const bool climbed = walk.climbed.value_or(false);
     walk.climbed.reset();
     if (!climbed) {
-        return nextAfterBlock(sim, walk, call, routeFailed(sim, walk, kStairFailed, 0), now);
+        return nextAfterBlock(sim, walk, call, routeFailed(sim, walk, kInterruptedByTree, 0), now);
     }
     if (sim.data[kRouteFlagsField] & kPlanAgain) {
         sim.data[kRouteFlagsField] = static_cast<std::int16_t>(sim.data[kRouteFlagsField] & ~kPlanAgain);
@@ -503,7 +508,7 @@ std::optional<Execution::WalkStep> Execution::afterStair(SimObject& sim, Walking
     return std::nullopt;
 }
 
-// One step of the walk: interruptions, turns on the spot, goal checks each tile, the look-ahead for
+// One step of the walk: interruptions, turns on the spot, the checks on the way, the look-ahead for
 // other Sims and the step itself. None once the walk has got there and the post-route tree is next.
 std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walking& walk, SlotRouteCall& call, double now) {
     // Interrupted as I walk (see interruptPending), the walk stops soon (see interruptWalk) and the
@@ -529,24 +534,8 @@ std::optional<Execution::WalkStep> Execution::walkRouteStep(SimObject& sim, Walk
             return WalkStep{WalkStep::Kind::Wait};
         }
     }
-    // Each tile walked the goal check runs again, given what is left. False fails the route where I
-    // am, the goal not available.
-    if (walk.checking) {
-        walk.checking = false;
-        if (!walk.interrupted && !walk.goalCheck.value_or(true)) {
-            return nextAfterBlock(sim, walk, call, routeFailed(sim, walk, kGoalNotAvailable, 0), now);
-        }
-    }
-    if (!walk.arrived && !walk.interrupted) {
-        const float walked = walkedAt(walk.plan, static_cast<float>(std::max(0.0, now - walk.startMs)));
-        if (walked >= walk.checkAt && walked < walk.plan.length) {
-            while (walk.checkAt <= walked) {
-                walk.checkAt += 1;
-            }
-            if (auto check = goalCheck(sim, call.f, walk.plan.length - walked)) {
-                return *check;
-            }
-        }
+    if (auto step = routeChecks(sim, walk, call, now)) {
+        return step;
     }
     // A door's Portal tree runs as the walk nears the door (see doorsAlong), and the walk goes on.
     if (!walk.arrived && !walk.interrupted && walk.doorsRun < walk.doorsAt.size() && walk.doorsRun < walk.route.doors.size()) {
@@ -649,7 +638,7 @@ Execution::WalkStep Execution::climbStair(SimObject& sim, Walking& walk) {
     const SimObject* owner = portalTree(entry) != 0 ? entry : exit;
     const std::uint16_t tree = portalTree(owner);
     if (entry == nullptr || exit == nullptr || tree == 0 || !walk.ahead || walk.ahead->points.empty() || walk.route.points.empty()) {
-        sim.personData[kRouteResultPersonData] = kStairFailed;
+        sim.personData[kRouteResultPersonData] = kInterruptedByTree;
         dropWalk(sim);
         return WalkStep{WalkStep::Kind::Done, false};
     }

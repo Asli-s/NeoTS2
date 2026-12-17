@@ -144,9 +144,8 @@ bool Execution::primitive(const bhav::Instruction& in, Frame& f) {
     // This stops all of an object's sounds: its own, or with a nonzero u16 the stack object's, and
     // carries on at once.
     case kStopAllSoundsOpcode: {
-        const std::int16_t source =
-            (in.operands[0] != 0 || in.operands[1] != 0) && world().find(stackObject()) != nullptr ? stackObject() : me().id;
-        if (const auto& stop = world().soundStopAll()) {
+        const std::int16_t source = in.operands[0] != 0 || in.operands[1] != 0 ? stackObject() : me().id;
+        if (const auto& stop = world().soundStopAll(); stop && world().find(source) != nullptr) {
             stop(source);
         }
         return true;
@@ -341,24 +340,28 @@ RunResult Vm::resume(ThreadState& thread, std::uint32_t objectGroup) {
     return execute(thread, objectGroup, nullptr, nullptr, {});
 }
 
+namespace {
+
+// Keeps a run's failure as the object's own.
+void noteFailure(SimObject& object, const RunResult& r) {
+    if (r.outcome != Outcome::True && r.outcome != Outcome::False && r.outcome != Outcome::Sleeping && !object.failedRun) {
+        object.failedRun = r.detail.empty() ? r.reason : r.reason + " " + r.detail;
+        object.failedRunGap = r.outcome == Outcome::Unsupported;
+    }
+}
+
+} // namespace
+
 // The game gives a new object the reset an object gets when it loads with a changed type: data from
 // its OBJD, Main at the top of its stack, then (unless it is a multi-tile part) Init and the two
 // placement fields. Its Main then runs until it first waits. Failures are reported as the object's.
 // Init and Main each count their own steps, as the new object's own runs, so a new Sim's long Init
 // doesn't use up the step limit of the tree that made it.
 void Vm::startCreated(SimObject& created, const ObjectType& type) {
-    constexpr std::uint16_t kInit = 0;  // OBJf entry
     if (nestedRuns_ >= kMaxNestedRuns) {
         throw Stop{Outcome::DepthLimit, "too many nested runs", "creating an object"};
     }
     const NestedRun counted(nestedRuns_);
-    auto note = [&](const RunResult& r) {
-        if (r.outcome != Outcome::True && r.outcome != Outcome::False && r.outcome != Outcome::Sleeping &&
-            !created.failedRun) {
-            created.failedRun = r.detail.empty() ? r.reason : r.reason + " " + r.detail;
-            created.failedRunGap = r.outcome == Outcome::Unsupported;
-        }
-    };
 
     // A new Sim is the neighbor of its GUID: it gets that neighbor's person data and id (person data
     // 0x1F) before Init runs, which reads them. A neighbor saved as selectable (Selection Flags,
@@ -377,6 +380,16 @@ void Vm::startCreated(SimObject& created, const ObjectType& type) {
             }
         }
     }
+    resetCreated(created, type);
+    markVisitor(created);
+    if (created.thread.isRunning()) {
+        const OwnStepCount own(stepsUsed_);
+        noteFailure(created, resume(created));
+    }
+}
+
+void Vm::resetCreated(SimObject& created, const ObjectType& type) {
+    constexpr std::uint16_t kInit = 0;  // OBJf entry
     resetObject(created, type, code_);
     if (!isMultiTilePart(type)) {
         const auto* functions = code_.objectFunctions(type);
@@ -388,14 +401,9 @@ void Vm::startCreated(SimObject& created, const ObjectType& type) {
             if (init.outcome == Outcome::Sleeping && !created.failedRun) {
                 created.failedRun = kCheckTreeBlocked;
             }
-            note(init);
+            noteFailure(created, init);
         }
         finishSingleTileReset(created, type);
-    }
-    markVisitor(created);
-    if (created.thread.isRunning()) {
-        const OwnStepCount own(stepsUsed_);
-        note(resume(created));
     }
 }
 
@@ -431,7 +439,6 @@ bool Vm::inLotHousehold(const SimObject& sim) const {
 // placement fields. The lead's Main then runs until it first waits. Other parts with a Main run
 // theirs from their next turn.
 void Vm::startCreatedParts(std::span<SimObject* const> parts) {
-    constexpr std::uint16_t kInit = 0;  // OBJf entry
     if (parts.empty()) {
         return;
     }
@@ -439,13 +446,16 @@ void Vm::startCreatedParts(std::span<SimObject* const> parts) {
         throw Stop{Outcome::DepthLimit, "too many nested runs", "creating an object"};
     }
     const NestedRun counted(nestedRuns_);
-    auto note = [](SimObject& object, const RunResult& r) {
-        if (r.outcome != Outcome::True && r.outcome != Outcome::False && r.outcome != Outcome::Sleeping &&
-            !object.failedRun) {
-            object.failedRun = r.detail.empty() ? r.reason : r.reason + " " + r.detail;
-            object.failedRunGap = r.outcome == Outcome::Unsupported;
-        }
-    };
+    resetCreatedParts(parts);
+    SimObject& lead = *parts.front();
+    if (lead.thread.isRunning()) {
+        const OwnStepCount own(stepsUsed_);
+        noteFailure(lead, resume(lead));
+    }
+}
+
+void Vm::resetCreatedParts(std::span<SimObject* const> parts) {
+    constexpr std::uint16_t kInit = 0;  // OBJf entry
     for (SimObject* part : parts) {
         if (const ObjectType* type = code_.objectType(part->definition.guid())) {
             resetObject(*part, *type, code_);
@@ -460,14 +470,9 @@ void Vm::startCreatedParts(std::span<SimObject* const> parts) {
         if (functions != nullptr && kInit < functions->size() && (*functions)[kInit].action != 0 &&
             hasTree(type->group, (*functions)[kInit].action)) {
             const OwnStepCount own(stepsUsed_);
-            note(*part, runOnce(*part, type->group, (*functions)[kInit].action));
+            noteFailure(*part, runOnce(*part, type->group, (*functions)[kInit].action));
         }
         finishSingleTileReset(*part, *type);
-    }
-    SimObject& lead = *parts.front();
-    if (lead.thread.isRunning()) {
-        const OwnStepCount own(stepsUsed_);
-        note(lead, resume(lead));
     }
 }
 
@@ -490,6 +495,47 @@ void Vm::tellSimsObjectGoes(std::int16_t object) {
             throw Stop{Outcome::Unsupported, "a Sim reset needs the lot simulation", std::to_string(id)};
         }
         resetSim(*sim);
+    }
+}
+
+void Vm::startOver(std::int16_t id) {
+    SimObject* object = world_ != nullptr ? world_->find(id) : nullptr;
+    const ObjectType* type = object != nullptr ? code_.objectType(object->definition.guid()) : nullptr;
+    if (type == nullptr) {
+        return;
+    }
+    if (object->isPerson()) {
+        throw Stop{Outcome::Unsupported, "a Sim started over", std::to_string(id)};
+    }
+    std::vector<SimObject*> parts{object};
+    const bool part = isMultiTilePart(*type), lead = part && object->data[kLeadTileField] == id;
+    if (lead) {
+        world_->nextAfter(std::numeric_limits<std::int16_t>::min(), [&](SimObject& o) {
+            if (o.id != id && o.data[kLeadTileField] == id) {
+                parts.push_back(&o);
+            }
+            return false;
+        });
+    }
+    for (SimObject* each : parts) {
+        if (std::ranges::any_of(running_, [&](const auto& run) { return run.first == &each->thread || run.second == each; })) {
+            throw Stop{Outcome::Unsupported, "an object started over while its own code runs", std::to_string(each->id)};
+        }
+    }
+    if (nestedRuns_ >= kMaxNestedRuns) {
+        throw Stop{Outcome::DepthLimit, "too many nested runs", "starting an object over"};
+    }
+    const NestedRun counted(nestedRuns_);
+    for (SimObject* each : parts) {
+        world_->releaseUses(each->thread.frames);
+        std::ranges::fill(each->attributes, std::int16_t{0});
+        each->semiAttributes.fill(0);
+        each->failedRun.reset();
+    }
+    if (lead) {
+        resetCreatedParts(parts);
+    } else {
+        resetCreated(*object, *type);
     }
 }
 
@@ -852,6 +898,10 @@ bool Vm::RunState::followBranch(bool branch) {
             } else if (me_ != nullptr && me_->walking && !me_->walking->started && !me_->walking->preRoute) {
                 me_->walking->preRoute = returned;
             }
+            if (me_ != nullptr && me_->walking && me_->walking->alongRunning && !me_->walking->alongResult &&
+                me_->walking->frame == frames_.size() - 1) {
+                me_->walking->alongResult = returned;
+            }
             if (me_ != nullptr && me_->walking && me_->walking->climbing && !me_->walking->climbed) {
                 me_->walking->climbed = returned;
             }
@@ -952,6 +1002,7 @@ Vm::RunState::Next Vm::RunState::start(const std::uint16_t* entry, std::span<con
     } else if (thread_.pendingResult) {
         const bool pending = *thread_.pendingResult;
         thread_.pendingResult.reset();
+        ex_.noteAwake(frames_.back());
         thread_.sleepTicks = 0;
         return branch(pending);
     }
@@ -1081,6 +1132,7 @@ Vm::RunState::Next Vm::RunState::gosubFoundAction(const bhav::Instruction& in) {
     }
     startRunning(*me_, *call->interaction, vm_.globals);
     frames_.back().interactionId = me_->running->id;
+    ex_.noteOwnership(*me_, *me_->running);
     return Next::Continue;
 }
 
@@ -1122,6 +1174,7 @@ Vm::RunState::Next Vm::RunState::idleForInput(const bhav::Instruction& in, Frame
     frames_.back().runningOnId = started.object;
     if (me_ != nullptr) {
         me_->interactionPartner = started.partner != 0 ? started.partner : started.object;
+        ex_.noteOwnership(*me_, started);
         if (idle.sub) {
             // The current interaction stays named, the running pair names the sub-interaction.
             // One still running before it drops its links, on this Sim too.
@@ -1177,7 +1230,7 @@ Vm::RunState::Next Vm::RunState::walk(const bhav::Instruction& in, Frame& f) {
         return Next::Continue;
     }
     if (walk.kind == Execution::WalkStep::Kind::Stair || walk.kind == Execution::WalkStep::Kind::Door ||
-        walk.kind == Execution::WalkStep::Kind::GoalCheck ||
+        walk.kind == Execution::WalkStep::Kind::GoalCheck || walk.kind == Execution::WalkStep::Kind::AlongRoute ||
         walk.kind == Execution::WalkStep::Kind::RouteTree) {
         checkDepth();
         push(walk.group, std::move(walk.code), walk.instance, walk.args, walk.codeOwner);
@@ -1213,11 +1266,12 @@ Vm::RunState::Next Vm::RunState::turn(const bhav::Instruction& in, Frame& f) {
     return branch(step.result);
 }
 
-// A Sleep of 0 ticks is true at once, without yielding. Otherwise the thread waits and Sleep is true
-// when it resumes.
+// A Sleep of 0 ticks is true at once, without yielding, and one below 0 counts as 0. Otherwise the
+// thread waits and Sleep is true when it resumes (see noteAwake).
 Vm::RunState::Next Vm::RunState::sleep(const bhav::Instruction& in, Frame& f) {
     const std::int32_t ticks = ex_.sleepTicks(in, f);
-    if (ticks == 0) {
+    if (ticks <= 0) {
+        ex_.noteAwake(f);
         return branch(true);
     }
     thread_.sleepTicks = ticks;
@@ -1253,6 +1307,7 @@ RunResult Vm::execute(ThreadState& thread, std::uint32_t objectGroup, SimObject*
     ex.runCheck = std::bind_front(&Vm::checkFromTree, this);
     ex.startCreated = std::bind_front(&Vm::startCreated, this);
     ex.startCreatedParts = std::bind_front(&Vm::startCreatedParts, this);
+    ex.startOver = std::bind_front(&Vm::startOver, this);
     ex.tellSimsObjectGoes = std::bind_front(&Vm::tellSimsObjectGoes, this);
     ex.runOnMe = std::bind_front(&Vm::runOnTop, this, std::ref(thread), me);
     ex.runNow = std::bind_front(&Vm::runNow, this);

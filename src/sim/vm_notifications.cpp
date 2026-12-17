@@ -1,5 +1,6 @@
 #include "content/ui_text.hpp"
 #include "diag/log.hpp"
+#include "sim/lua_runtime.hpp"
 #include "sim/vm_execution.hpp"
 
 #include <algorithm>
@@ -21,15 +22,6 @@ constexpr std::uint8_t kSystemDialogStyle = 2, kExtraInTempStyle = 4, kNeighborI
 constexpr std::size_t kMostTextBytes = 4096;
 constexpr int kMostTokenHits = 256;
 
-// A whole number as the game's English texts write it, with commas between thousands.
-std::string grouped(std::int64_t v) {
-    std::string digits = std::to_string(v < 0 ? -v : v);
-    for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) {
-        digits.insert(static_cast<std::size_t>(at), ",");
-    }
-    return v < 0 ? "-" + digits : digits;
-}
-
 std::string lowered(std::string_view text) {
     std::string out(text);
     std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -48,9 +40,9 @@ constexpr TokenRule kTokens[] = {
     {"$TokenFamilyCountedLocalName", false},   {"$TokenFamilySingularLocalName", false},
     {"$TokenPersonalCountedLocalDesc", false}, {"$TokenPersonalSingularLocalDesc", false},
     {"$TokenFamilyCountedLocalDesc", false},   {"$TokenFamilySingularLocalDesc", false},
-    {"$FamilyAssets", false},                  {"$Family", false},
+    {"$FamilyAssets", true},                  {"$Family", true},
     {"$LastName", true},                       {"$NeighborLocal", true},
-    {"$NeighborhoodLocal", false},             {"$PrimaryNeighborhood", false},
+    {"$NeighborhoodLocal", true},             {"$PrimaryNeighborhood", true},
     {"$Neighbor", true},                       {"$Me", true},
     {"$Object", true},                         {"$Local", true},
     {"$Money", true},                          {"$Cash", true},
@@ -58,17 +50,17 @@ constexpr TokenRule kTokens[] = {
     {"$NameAttrib", true},                     {"$NameLocal", true},
     {"$NameParam", true},                      {"$FullNameLocal", true},
     {"$FullName", true},                       {"$TokenNameLocal", false},
-    {"$LotNameLocalByLotId", false},           {"$LotNameLocal", false},
-    {"$CatalogLocal", false},                  {"$DayLocal", true},
+    {"$LotNameLocalByLotId", true},           {"$LotNameLocal", true},
+    {"$CatalogLocal", true},                  {"$DayLocal", true},
     {"$DayFlags", true},                       {"$JobTitle", true},
     {"$PrivateString", true},                  {"$BehaviorString", true},
     {"$AspirationString", true},               {"$SemiGlobalString", true},
     {"$GlobalString", true},                   {"$SkillName", true},
     {"$WordPoints", true},                     {"$WantDescriptionLocal", false},
     {"$FearDescriptionLocal", false},          {"$WantHelpTextLocal", false},
-    {"$FearHelpTextLocal", false},             {"$GroupName", false},
+    {"$FearHelpTextLocal", false},             {"$GroupName", true},
     {"$PropertyPrivateString", false},         {"$PropertySemiGlobalString", false},
-    {"$PropertyGlobalString", false},          {"$GUIDCatalogNameLocal", true},
+    {"$PropertyGlobalString", true},          {"$GUIDCatalogNameLocal", true},
 };
 
 // Reads ":n" at `at`, moving past it. -1 when there is no number.
@@ -95,6 +87,82 @@ std::string Execution::catalogName(std::uint32_t guid) {
     }
     const auto set = static_cast<std::uint16_t>(type->definition.field(objd::field::kCatalogStringsId));
     return code_.catalogString(type->group, set, 0).value_or("");
+}
+
+// A type's catalog description (its catalog strings' second line), empty when unknown.
+std::string Execution::catalogDescription(std::uint32_t guid) {
+    const ObjectType* type = code_.objectType(guid);
+    if (type == nullptr) {
+        return {};
+    }
+    const auto set = static_cast<std::uint16_t>(type->definition.field(objd::field::kCatalogStringsId));
+    return code_.catalogString(type->group, set, 1).value_or("");
+}
+
+std::optional<std::string> Execution::neighborhoodToken(std::string_view token, std::int16_t value) {
+    const SavedNeighborhood* hood = world().savedNeighborhood();
+    if (hood == nullptr) {
+        return std::nullopt;
+    }
+    auto named = [](const auto& names, auto id) -> std::optional<std::string> {
+        const auto it = names.find(id);
+        return it != names.end() ? std::optional(it->second) : std::nullopt;
+    };
+    if (token == "$NeighborhoodLocal") {
+        return named(hood->neighborhoodNames, std::int32_t{value});
+    }
+    if (token == "$PrimaryNeighborhood") {
+        return hood->id ? named(hood->neighborhoodNames, *hood->id) : std::nullopt;
+    }
+    if (token == "$LotNameLocalByLotId") {
+        return named(hood->lotNames, std::int32_t{value});
+    }
+    if (token == "$GroupName") {
+        // The group's own token in the neighborhood's inventory has its id and the number of its
+        // name, counted from 1.
+        constexpr std::uint32_t kGroupToken = 0xAFE3C527;
+        constexpr std::size_t kId = 1, kName = 2;
+        const Inventory* inventory = world().inventory(InventoryKind::Global, 0);
+        if (inventory == nullptr) {
+            return std::nullopt;
+        }
+        for (const auto& t : inventory->singular) {
+            if (t->guid == kGroupToken && t->properties.size() > kName && t->properties[kId] == value) {
+                const std::int16_t line = t->properties[kName];
+                return line >= 1 && static_cast<std::size_t>(line) <= hood->groupNames.size()
+                           ? std::optional(hood->groupNames[static_cast<std::size_t>(line - 1)])
+                           : std::nullopt;
+            }
+        }
+        return std::nullopt;
+    }
+    const auto family = static_cast<std::uint32_t>(world().neighborPersonValue(value, kFamilyPersonData));
+    if (token == "$LotNameLocal") {
+        const auto lots = world().familyLotIds(family);
+        return lots ? named(hood->lotNames, lots->home) : std::nullopt;
+    }
+    return token == "$Family" ? named(hood->familyNames, family) : std::nullopt;
+}
+
+// A whole number or text the scripts keep under `name` (nGameState.SetProperty).
+static std::optional<std::string> scriptProperty(const LuaRuntime* scripts, const std::string& name) {
+    if (scripts == nullptr) {
+        return std::nullopt;
+    }
+    const auto it = scripts->properties.find(name);
+    if (it == scripts->properties.end()) {
+        return std::nullopt;
+    }
+    if (const auto* text = std::get_if<std::string>(&it->second)) {
+        return *text;
+    }
+    if (const auto* number = std::get_if<std::int32_t>(&it->second)) {
+        return content::groupedNumber(*number);
+    }
+    if (const auto* number = std::get_if<std::uint32_t>(&it->second)) {
+        return content::groupedNumber(*number);
+    }
+    return std::nullopt;
 }
 
 // An object's name: its type's catalog name, for a Sim the first name given while playing when it
@@ -156,6 +224,30 @@ std::optional<std::string> Execution::expandToken(std::string_view token, int a,
     };
     const SimObject* stackObj = world().find(stack);
 
+    if (token == "$Family" || token == "$PrimaryNeighborhood") {
+        return neighborhoodToken(token, stack);
+    }
+    if (token == "$NeighborhoodLocal" || token == "$LotNameLocalByLotId" || token == "$LotNameLocal" || token == "$GroupName") {
+        const auto v = local(a);
+        return v ? neighborhoodToken(token, *v) : std::nullopt;
+    }
+    if (token == "$FamilyAssets") {
+        const auto family = local(a);
+        if (!family || !world().familyFunds(static_cast<std::uint32_t>(*family))) {
+            return std::nullopt;
+        }
+        const auto home = homeValue(static_cast<std::uint32_t>(*family));
+        return home ? std::optional(content::groupedNumber(std::int64_t{fundsOf(static_cast<std::uint32_t>(*family))} + *home)) : std::nullopt;
+    }
+    if (token == "$CatalogLocal") {
+        const auto id = local(a);
+        const SimObject* o = id ? world().find(*id) : nullptr;
+        return o != nullptr ? std::optional(catalogDescription(o->definition.guid())) : std::nullopt;
+    }
+    if (token == "$PropertyGlobalString") {
+        const auto name = line(kGlobalGroup, local(a), local(b));
+        return name ? scriptProperty(world().scripts(), *name) : std::nullopt;
+    }
     if (token == "$LastName") {
         const auto n = neighborNames(stack);
         return n ? std::optional((*n)[1]) : std::nullopt;
@@ -191,7 +283,7 @@ std::optional<std::string> Execution::expandToken(std::string_view token, int a,
     }
     if (token == "$Local") {
         const auto v = local(a);
-        return v ? std::optional(grouped(*v)) : std::nullopt;
+        return v ? std::optional(content::groupedNumber(*v)) : std::nullopt;
     }
     if (token == "$Money" || token == "$Cash") {
         const auto v = local(a), w = local(a + 1);
@@ -200,14 +292,14 @@ std::optional<std::string> Execution::expandToken(std::string_view token, int a,
         }
         // Money multiplies by the next local when it isn't 0. Cash counts the next local in ten thousands.
         const std::int64_t value = token == "$Money" ? std::int64_t{*v} * (*w != 0 ? *w : 1) : std::int64_t{*v} + std::int64_t{*w} * 10000;
-        return grouped(value);
+        return content::groupedNumber(value);
     }
     if (token == "$Attrib" || token == "$NameAttrib") {
         if (stackObj == nullptr || a < 0 || static_cast<std::size_t>(a) >= stackObj->attributes.size()) {
             return std::nullopt;
         }
         const std::int16_t v = stackObj->attributes[static_cast<std::size_t>(a)];
-        return token == "$Attrib" ? std::optional(grouped(v)) : nameOf(v);
+        return token == "$Attrib" ? std::optional(content::groupedNumber(v)) : nameOf(v);
     }
     if (token == "$NameLocal") {
         return nameOf(local(a));
@@ -392,14 +484,16 @@ bool Execution::textNotification(const bhav::Instruction& in, Frame& f, std::int
 // UI Effect: makes a window of the game's UI stand out, for the tutorial and the first-time tips.
 // Byte 0 is the effect. Bytes 3-4 and 1-2 are entries of STR# 0x96 that give, as text, the id of the
 // window and of the top window it is in. Byte 5 picks each entry's table: bits 2 (window) and 0 (top
-// window) the global one, bits 3 and 1 the semi-global one, else the tree's own. It is always true.
+// window) the global one, bits 3 and 1 the semi-global one, else the tree's own. Effect 8 names no
+// window and does nothing yet. It is always true.
 bool Execution::uiEffect(const bhav::Instruction& in, Frame& f) {
     constexpr std::uint16_t kWindowIds = 0x96;
     constexpr std::uint8_t kHudEffect = 8;
     const auto& o = in.operands;
     const std::uint8_t effect = o[0];
     if (effect == kHudEffect) {
-        throw Stop{Outcome::Unsupported, "UI Effect 8 not implemented", ""};
+        ts2::diag::warnOnce("UI Effect: effect 8 isn't done yet");
+        return true;
     }
     const std::uint8_t flags = o[5];
     const auto id = [&](std::uint16_t entry, bool global, bool semiGlobal) {

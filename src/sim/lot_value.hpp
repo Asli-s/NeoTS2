@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace ts2::sim {
@@ -31,6 +32,13 @@ std::int32_t landValue(std::int32_t width, std::int32_t depth, std::uint8_t road
 // What an object is worth when sold: its current value (object data 0x29), or object data 0x69 when
 // object data 0x6A has bit 1, or nothing when it has bit 2. Halved when object data 0x0F isn't 0.
 std::int32_t saleValue(const SimObject& object);
+
+// What midnight does to an object. Its age since the birth date in object data 0x2D to 0x2F goes into
+// object data 0x12 (whole years) and 0x30 (months). Then its current value (object data 0x29) falls by
+// OBJD field 0x23, or 0x24 when that is 0, but not below field 0x26, unless field 0x25 is set or
+// `keepsValue` is. Last, object data 0x53 counts down by one. Of a multi-tile object only the lead
+// loses value and counts down, by its master's fields.
+void passDay(SimObject& object, CodeSource& code, std::span<const std::int16_t> globals, bool keepsValue);
 
 // The sale values of the lot's placed objects. Sims (type 2) and objects without a build type (OBJD
 // field 0x45) whose object data 0x2B lacks bit 0x10 are furnishings. Other objects with a build type and

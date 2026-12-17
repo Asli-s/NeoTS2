@@ -71,9 +71,10 @@ void repairFamilyNumbers(SavedNeighborhood& hood);
 // `all` are the Neighborhoods folder's identities in the order the game adds them
 // (content::neighborhoodRecords). The first of each prefix starts its list. A later main
 // neighborhood (type 1) takes the head and puts the one it replaces at the end, and any other is
-// added at the end.
+// added at the end. `names` are the neighborhoods' names by id.
 std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighborhood& hood, CodeSource& code,
                                                           std::vector<nhoodid::NeighborhoodId> all = {},
-                                                          const content::WantDefinitions* wantDefs = nullptr);
+                                                          const content::WantDefinitions* wantDefs = nullptr,
+                                                          std::map<std::int32_t, std::string> names = {});
 
 } // namespace ts2::sim

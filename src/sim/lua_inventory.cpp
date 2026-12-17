@@ -1,5 +1,7 @@
 #include "sim/lua_internals.hpp"
 
+#include "formats/object_archive.hpp"
+
 namespace ts2::sim::lua_detail {
 
 namespace {
@@ -270,6 +272,82 @@ int inventoryCreateObjectFromToken(lua_State* L) {
         }
     }
     lua_pushnumber(L, id);
+    return 1;
+}
+
+// createTokenFromObject(id): a new singular token of the object's type, with flags 1 and an archive of
+// the object, which stays where it is. Gives the token's place in the list (from 0), -1 when the object
+// can't be put away.
+int inventoryCreateTokenFromObject(lua_State* L) {
+    Inventory& inventory = selfInventory(L);
+    const auto* self = selfInstance(L);
+    ScriptCall& c = call(L);
+    const std::int16_t id = argShort(L, 2);
+    const SimObject* object = c.world->find(id);
+    std::optional<std::uint32_t> archive;
+    if (object != nullptr && inventory.singular.size() < kMaxScriptList && c.copyToArchive) {
+        archive = c.copyToArchive(id, self->kind, static_cast<std::int16_t>(self->id));
+    }
+    if (!archive) {
+        lua_pushnumber(L, -1);
+        return 1;
+    }
+    auto token = std::make_shared<InventoryToken>();
+    token->guid = object->definition.guid();
+    token->flags = 1;
+    token->value2 = *archive;
+    inventory.singular.push_back(std::move(token));
+    lua_pushnumber(L, static_cast<lua_Number>(inventory.singular.size() - 1));
+    return 1;
+}
+
+// getTokenArchiveGUIDS(index): the GUIDs of the objects put away under the singular token at `index`
+// (from 1), in a table from 1. Empty for a token without an archive.
+int inventoryTokenArchiveGuids(lua_State* L) {
+    const Inventory& inventory = selfInventory(L);
+    const auto* self = selfInstance(L);
+    const World& world = *call(L).world;
+    const int index = argInt(L, 2);
+    std::vector<std::uint32_t> guids;
+    if (index >= 1 && static_cast<std::size_t>(index) <= inventory.singular.size()) {
+        const TokenRef& token = inventory.singular[static_cast<std::size_t>(index) - 1];
+        const bool neighbor = self->kind == static_cast<int>(InventoryKind::Neighbor);
+        const auto owner = static_cast<std::int16_t>(neighbor ? self->id : 0);
+        const std::uint32_t id = token ? token->value2 : 0;
+        if (const World::PendingArchive* pending = id != 0 ? world.findPendingArchive(id, owner) : nullptr) {
+            std::ranges::transform(pending->objects, std::back_inserter(guids), &World::PendingObject::guid);
+        } else if (const auto bytes = id != 0 ? world.archive(id, owner) : std::nullopt) {
+            if (const auto record = archive::readRecord(*bytes)) {
+                std::ranges::transform(record->objects, std::back_inserter(guids), &archive::Object::guid);
+            }
+        }
+    }
+    lua_newtable(L);
+    for (std::size_t i = 0; i < guids.size(); ++i) {
+        lua_pushnumber(L, static_cast<lua_Number>(i + 1));
+        lua_pushnumber(L, static_cast<std::int32_t>(guids[i]));
+        lua_settable(L, -3);
+    }
+    return 1;
+}
+
+// copyToken(index, [kind, [id]]): adds a copy of the singular token at `index` (from 0) of the
+// inventory of that kind and id, this one without them (see World::copyToken).
+int inventoryCopyToken(lua_State* L) {
+    selfInventory(L);  // for its error when the inventory is gone
+    const auto* self = selfInstance(L);
+    ScriptCall& c = call(L);
+    const int index = argInt(L, 2), args = lua_gettop(L);
+    int kind = self->kind, id = self->id;
+    if (args >= 3) {
+        kind = argInt(L, 3);
+        id = args >= 4 ? argInt(L, 4) : 0;
+    }
+    const bool known = kind >= 0 && kind <= static_cast<int>(InventoryKind::GameWide);
+    if (!known || c.world->inventory(static_cast<InventoryKind>(kind), id) == nullptr) {
+        return gameError(L, kErrorInventoryMissing);
+    }
+    lua_pushboolean(L, c.world->copyToken(static_cast<InventoryKind>(kind), id, index, static_cast<InventoryKind>(self->kind), self->id));
     return 1;
 }
 

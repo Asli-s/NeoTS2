@@ -411,8 +411,8 @@ void printArchiveDetail(const ts2::archive::Record& record) {
         for (const auto& part : o.parts) {
             const auto& st = part.state;
             const auto& h = st.header;
-            std::printf(" header reserved%s location%s v1 %d v2 %d v3 %g v4 %d v5 %d v6 %g\n", words(h.reserved).c_str(),
-                        words(h.location).c_str(), h.value1, h.value2, h.value3, h.value4, h.value5, h.value6);
+            std::printf(" header reserved%s location%s v1 %d v2 %d v3 %g v4 %d stepOver %d v6 %g\n", words(h.reserved).c_str(),
+                        words(h.location).c_str(), h.value1, h.value2, h.value3, h.value4, h.stepOver, h.value6);
             std::printf(" attributes%s\n semi%s\n temps%s\n", words(st.attributes).c_str(), words(st.semiAttributes).c_str(),
                         words(st.temps).c_str());
             for (std::size_t i = 0; i < st.data.size(); ++i) {

@@ -4,6 +4,7 @@
 #include "sim/forget_object.hpp"
 #include "sim/global_objects.hpp"
 #include "sim/ground_click.hpp"
+#include "sim/in_view.hpp"
 #include "sim/linked_interactions.hpp"
 #include "sim/object_model.hpp"
 
@@ -37,6 +38,7 @@
 #include "sim/route_portals.hpp"
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
+#include "sim/step_over.hpp"
 #include "sim/want_refill.hpp"
 
 #include <algorithm>
@@ -109,6 +111,28 @@ std::array<std::int16_t, 9> doorWayParams(const World& world, const StairPortal:
     };
     return {room(from), room(to), static_cast<std::int16_t>(from.level), static_cast<std::int16_t>(to.level), from.part, to.part,
             static_cast<std::int16_t>(from.slot), static_cast<std::int16_t>(to.slot), kPlanning};
+}
+
+constexpr std::size_t kPortalFunction = 15;  // OBJf entry
+
+// The first of `parts` with a Portal function, which checks and runs the way through them.
+const SimObject* portalPart(const World& world, CodeSource& code, std::initializer_list<std::int16_t> parts) {
+    for (const std::int16_t id : parts) {
+        const SimObject* part = world.find(id);
+        const ObjectType* type = part != nullptr ? code.objectType(part->definition.guid()) : nullptr;
+        const auto* functions = type != nullptr ? code.objectFunctions(*type) : nullptr;
+        if (functions != nullptr && kPortalFunction < functions->size() && (*functions)[kPortalFunction].action != 0) {
+            return part;
+        }
+    }
+    return nullptr;
+}
+
+// What crossing between `parts` costs: 1 + the portal part's data 0x35 / 100.
+float portalCost(const World& world, CodeSource& code, std::initializer_list<std::int16_t> parts) {
+    constexpr std::size_t kCostField = 0x35;
+    const SimObject* part = portalPart(world, code, parts);
+    return part != nullptr ? 1.0f + 0.01f * static_cast<float>(part->data[kCostField]) : 1.0f;
 }
 
 } // namespace
@@ -205,13 +229,27 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             resetAfterFailure(sim, *type);
         }
     };
-    lot_ = std::make_shared<const content::Lot>(content::loadLot(lot));
+    content::Lot loaded = content::loadLot(lot);
+    content::useFallbackTypes(loaded, [this](std::uint32_t guid) {
+        const ObjectType* type = code_.objectType(guid);
+        return type != nullptr && type->definition.field(objd::field::kType) != kPersonType;
+    });
+    lot_ = std::make_shared<const content::Lot>(std::move(loaded));
     // Held here too, as the route world lets lot_ go when a load script first needs it.
     const std::shared_ptr<const content::Lot> held = lot_;
     const content::Lot& saved = *held;
     objectModels_ = saved.objectModels;
     savedJoints_ = saved.savedJoints;
     report_ = buildWorld(saved, code_, world_);
+    // An object with its fallback type has that type's model, not a saved one.
+    for (const content::LotObject& o : saved.objects) {
+        const SimObject* object = o.fallback ? world_.find(static_cast<std::int16_t>(o.id)) : nullptr;
+        const std::uint16_t row = object != nullptr ? object->definition.field(objd::field::kDefaultModel) : 0;
+        if (row != 0) {
+            constexpr std::uint16_t kModelNames = 0x85;
+            objectModels_[o.id] = drawnModelName(code_.string(object->group, kModelNames, row).value_or(""));
+        }
+    }
     recolours_ = recolours.get();
     applyChosenRecolours(saved, code_, world_, recolours_);
     world_.nextAfter(0, [&](const SimObject& o) {
@@ -230,8 +268,10 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                       }).share();
     takeLotShape(saved);
     world_.setNeighborRemap(saved.neighborRemap ? std::optional(saved.neighborRemap->neighborIds) : std::nullopt);
+    world_.setLotRemap(saved.lotRemap);
+    world_.setLotOutfits(saved.outfits);
     std::copy_n(saved.globals.begin(), std::min(saved.globals.size(), vm_.globals.size()), vm_.globals.begin());
-    setMode(Mode::Loading);
+    writeMode();
     // A lot saved without a random state starts from the clock, as the game seeds its generator.
     vm_.rng.seed(saved.randomState ? *saved.randomState : seed ? *seed : clockSeed());
     updateTimeOfDay(vm_.globals);
@@ -263,8 +303,9 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     if (std::filesystem::exists(hood)) {
         const content::Neighborhood loaded = content::loadNeighborhood(hood);
         findHousehold(loaded, lot);
-        const auto records = content::neighborhoodRecords(hoodFolder.parent_path());
-        world_.setNeighborhood(savedNeighborhood(loaded, code_, records, world_.wantDefinitions()));
+        std::map<std::int32_t, std::string> names;
+        const auto records = content::neighborhoodRecords(hoodFolder.parent_path(), &names);
+        world_.setNeighborhood(savedNeighborhood(loaded, code_, records, world_.wantDefinitions(), std::move(names)));
         try {
             dbpf::Package package{hood};
             world_.setFamilyWardrobes(content::readHouseholdWardrobes(package));
@@ -360,7 +401,10 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                 std::optional<World::SavedLotMoney> money;
                 std::optional<simi::LotValue> parts;
                 std::optional<std::uint32_t> flags;
+                std::optional<std::int32_t> land;
+                bool played = false;
                 for (const auto& e : package.entries()) {
+                    played = played || e.key.type == simi::kType;
                     if (e.key.type == simi::kType && !money) {
                         const auto bytes = package.read(e);
                         if (const auto funds = simi::readFunds(bytes)) {
@@ -370,10 +414,14 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                     } else if (e.key.type == nhood::kLotInfoType && !flags) {
                         if (const auto info = nhood::readLotInfo(package.read(e))) {
                             flags = info->flags;
+                            land = landValue(static_cast<std::int32_t>(info->width), static_cast<std::int32_t>(info->depth), info->roadSides);
                         }
                     }
                 }
                 constexpr std::uint32_t kLeaveOutSecond = 8;
+                if (!played && land) {
+                    money = World::SavedLotMoney{std::nullopt, land};
+                }
                 if (money && parts && flags) {
                     money->value = simi::lotValue(*parts, (*flags & kLeaveOutSecond) == kLeaveOutSecond);
                 }
@@ -524,6 +572,15 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
             return style == buildScripts_.wallStyles.end() || style->second.blocksLocomotion;
         }));
     }
+    const std::set<std::uint32_t> greenhouse = content::loadGreenhouseFences(products_);
+    world_.setLoadWalls(WallTiles::wallsCovered(lot, [this, &greenhouse](std::uint32_t covering) {
+        constexpr std::uint32_t kFirstFenceGuid = 0x10000;
+        if (covering >= kFirstFenceGuid) {
+            return greenhouse.contains(covering);
+        }
+        const auto style = buildScripts_.wallStyles.find(covering);
+        return style == buildScripts_.wallStyles.end() || style->second.bearsLoad;
+    }));
     std::vector<World::WallSection> sections;
     std::unordered_map<std::int32_t, const wallgraph::Wall*> walls;
     std::optional<wallgraph::PointIndex> points;
@@ -563,7 +620,7 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
                 pieces.push_back({*from, *to, e.type});
             }
         }
-        world_.setWallOutline(std::make_shared<const WallOutline>(pieces), content::loadGreenhouseFences(products_));
+        world_.setWallOutline(std::make_shared<const WallOutline>(pieces), greenhouse);
         const std::set<std::uint32_t> walkOver = content::loadWalkOverFences(products_);
         std::vector<WallPiece> joining;
         for (const WallPiece& piece : pieces) {
@@ -625,6 +682,13 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
         });
     } else {
         world_.setTerrainHeight({});
+    }
+    world_.setWaterHeight({});
+    if (const auto water = lot.flatGrids.find(content::kWaterHeightGridInstance); water != lot.flatGrids.end() && lot.worldBounds) {
+        const auto& b = *lot.worldBounds;
+        world_.setWaterHeight([grid = std::make_shared<const terrain::Array2D>(water->second), b](int x, int y) {
+            return grid->f32(std::clamp(x, b.minX, b.maxX + 1), std::clamp(y, b.minY, b.maxY + 1));
+        });
     }
     placementGround_.emplace(lot);
     placementWalls_.emplace(lot);
@@ -690,8 +754,20 @@ void LotSimulation::takeRooms(const content::Lot& lot) {
 }
 
 void LotSimulation::lotChanged(const content::Lot& lot) {
+    const WallTiles wallsBefore = world_.snapWalls();
     takeLotShape(lot);
     takeRooms(lot);
+    // What stands beside a wall that was built or removed reads its walls again.
+    std::vector<std::int16_t> besideWalls;
+    world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        if (o.tile && !o.isPerson() && wallsBefore.at(o.tile->level - 1, o.tile->x, o.tile->y) != world_.snapWalls().at(o.tile->level - 1, o.tile->x, o.tile->y)) {
+            besideWalls.push_back(o.id);
+        }
+        return false;
+    });
+    for (const std::int16_t id : besideWalls) {
+        updateWallAdjacency(world_, code_, id, functionRunner());
+    }
     if (!routeWorld_) {
         // Not built yet: it is built from this lot when first asked for.
         lot_ = std::make_shared<const content::Lot>(lot);
@@ -705,6 +781,7 @@ void LotSimulation::lotChanged(const content::Lot& lot) {
         world_.takeFootprintChanges();
         routeLinks_.clear();
         doorWays_.clear();
+        stairs_.reset();
     }
 }
 
@@ -731,12 +808,12 @@ void LotSimulation::setRouteSources(RouteSources sources) {
     world_.setObjectFits([this](const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
         return objectFits(placed, x, y, level, direction);
     });
-    world_.setObjectInTheWay([this](const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
+    world_.setObjectInTheWay([this](const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction, float border) {
         if (placed.isPerson()) {
-            return placeTest(placed, x, y, level, intersectionsFor(placed)).has_value();
+            return placeTest(placed, x, y, level, intersectionsFor(placed), border).has_value();
         }
         const ObjectType* type = code_.objectType(placed.definition.guid());
-        return type != nullptr && objectInTheWay(placed, *type, x, y, level, direction);
+        return type != nullptr && objectInTheWay(placed, *type, x, y, level, direction, border);
     });
     world_.setStepBlocker([this](const SimObject& sim, float x, float y, std::int32_t level) { return stepBlocker(sim, x, y, level); });
     world_.setSnapBlocker([this](const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction) {
@@ -759,6 +836,7 @@ const RouteWorld* LotSimulation::routeWorld() {
         lot_.reset();
         routeLinks_.clear();
         doorWays_.clear();
+        stairs_.reset();
     } else if (auto changed = world_.takeFootprintChanges(); !changed.empty()) {
         // An object made since the lot loaded routes by its own model too.
         for (const std::int16_t id : changed) {
@@ -772,9 +850,14 @@ const RouteWorld* LotSimulation::routeWorld() {
         for (const int level : routeWorld_->updateObjects(world_, code_, routeSources_->models, changed)) {
             markLinksStale(level);
         }
-        // A door's ways are found again once any of its parts changed.
+        // The ways through a door, a stair or a portal are found again once any of its parts changed.
         for (const std::int16_t id : changed) {
             const SimObject* object = world_.find(id);
+            if (stairs_ && ((object != nullptr && isStairOrPortal(code_, *object)) || std::ranges::any_of(*stairs_, [&](const StairPortal& p) {
+                                return p.from.part == id || p.to.part == id;
+                            }))) {
+                stairs_.reset();
+            }
             doorWays_.erase(object != nullptr && object->data[0x13] > 0 ? object->data[0x13] : id);
         }
     }
@@ -1092,7 +1175,7 @@ std::vector<RouteRect> LotSimulation::standingFootprint(const SimObject& o) {
 // Sims with data 8 bit 0x01 or data 0x28 bit 0x1000 are left out too (one more Sim flag is not known
 // yet), and every Sim when the placed object has data 0x28 bit 0x4000 (the game then tests footprints).
 std::optional<std::int16_t> LotSimulation::objectInTheWay(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
-                                                          std::int16_t direction) {
+                                                          std::int16_t direction, float border) {
     constexpr std::size_t kContainerField = 2, kFlagsField = 8, kFlags2Field = 0x28, kPlacementFlagsField = 0x2A, kLeadField = 0x13;
     constexpr std::int16_t kSimGroupFlag = 0x1000, kIgnoresSims = 0x14, kIgnoresObjects = 0x06, kSkippedSim = 0x01;
     constexpr std::uint16_t kSimsByFootprint = 0x4000;
@@ -1109,7 +1192,7 @@ std::optional<std::int16_t> LotSimulation::objectInTheWay(const SimObject& place
         return lead != nullptr ? lead : &o;
     };
     const SimObject& placedLead = *partLead(placed);
-    const std::vector<RouteRect> mine = objectPlacementFootprintAt(placed, placedLead, type, model(placedLead), x, y, direction);
+    std::vector<RouteRect> mine = objectPlacementFootprintAt(placed, placedLead, type, model(placedLead), x, y, direction);
     // The tiles round the spot's tile, or round every footprint rectangle for objects with OBJD 0x4E set.
     constexpr std::size_t kTestByBoxField = 0x4E;  // OBJD
     float x0 = std::floor(x), y0 = std::floor(y), x1 = x0, y1 = y0;
@@ -1120,6 +1203,9 @@ std::optional<std::int16_t> LotSimulation::objectInTheWay(const SimObject& place
             x1 = std::max(x1, std::floor(r.x1));
             y1 = std::max(y1, std::floor(r.y1));
         }
+    }
+    for (RouteRect& r : mine) {
+        r = {r.x0 - border, r.y0 - border, r.x1 + border, r.y1 + border};
     }
     const auto near = [&](const SimObject& o) {
         return o.tile && o.tile->level == level && o.tile->x >= x0 - 1 && o.tile->x <= x1 + 1 && o.tile->y >= y0 - 1 &&
@@ -1279,7 +1365,7 @@ std::int16_t LotSimulation::stepBlocker(const SimObject& sim, float x, float y, 
 // object whose footprint overlaps the Sim's square (see objectInTheWayOfSim). The floor and wall
 // parts of the game's test are left out: walks follow paths planned on these grids.
 std::optional<std::int16_t> LotSimulation::placeTest(const SimObject& sim, float x, float y, std::int32_t level,
-                                                     const RouteIntersects& intersects) {
+                                                     const RouteIntersects& intersects, float border) {
     constexpr float kSimRadius = 0.283f;
     constexpr std::size_t kContainerField = 2;
     constexpr std::int16_t kPassFlags = 0x14, kSimGroupFlag = 0x1000;
@@ -1303,7 +1389,7 @@ std::optional<std::int16_t> LotSimulation::placeTest(const SimObject& sim, float
     if (grid == nullptr) {
         return std::nullopt;
     }
-    const auto object = objectInTheWayOfSim(*grid, x, y, static_cast<std::uint32_t>(sim.id), intersects, GoalFit::Square);
+    const auto object = objectInTheWayOfSim(*grid, x, y, static_cast<std::uint32_t>(sim.id), intersects, GoalFit::Square, {{}, 0, border});
     if (!object || *object == 0 || *object > static_cast<std::uint32_t>(std::numeric_limits<std::int16_t>::max())) {
         return std::nullopt;
     }
@@ -1367,33 +1453,26 @@ std::int16_t LotSimulation::snapBlocker(const SimObject& sim, float x, float y, 
     return static_cast<std::int16_t>(*object);
 }
 
-// Whether `sim` may cross a stair or a door, as the route planner asks once per plan: the check tree
-// of the Portal function (OBJf entry 15) of the first of `parts` that has the function runs as the
-// Sim, with that part as stack object. False refuses the way. A door's lets residents and greeted
-// visitors through its outside doors. Crossing costs 1 + that part's data 0x35 / 100. The Sim's temps
-// are kept, as the router keeps them around a route. The tree gets `params` (see doorWayParams).
-std::pair<bool, float> LotSimulation::portalCheck(const SimObject& sim, std::initializer_list<std::int16_t> parts,
-                                                  std::span<const std::int16_t> params) {
-    constexpr std::size_t kPortalFunction = 15, kCostField = 0x35;
-    for (const std::int16_t id : parts) {
-        SimObject* part = world_.find(id);
-        const ObjectType* type = part != nullptr ? code_.objectType(part->definition.guid()) : nullptr;
-        const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
-        if (functions == nullptr || kPortalFunction >= functions->size() || (*functions)[kPortalFunction].action == 0) {
-            continue;
-        }
-        const float cost = 1.0f + 0.01f * static_cast<float>(part->data[kCostField]);
-        SimObject* me = world_.find(sim.id);
-        const std::uint16_t check = (*functions)[kPortalFunction].check;
-        if (me == nullptr || check == 0) {
-            return {false, cost};
-        }
-        const auto temps = me->thread.temps;
-        const RunResult r = vm_.runEvent(*me, type->group, check, part->id, params);
-        me->thread.temps = temps;
-        return {r.outcome != Outcome::True, cost};
+// Whether `sim` may not cross a stair, a door or another portal, as the route planner asks: the check
+// tree of the Portal function (OBJf entry 15) of the first of `parts` that has the function runs as
+// the Sim, with that part as stack object, and false refuses the way. A door's lets residents and
+// greeted visitors through its outside doors. The Sim's temps are kept, as the router keeps them
+// around a route. The tree gets `params` (see doorWayParams).
+bool LotSimulation::portalRefused(const SimObject& sim, std::initializer_list<std::int16_t> parts, std::span<const std::int16_t> params) {
+    const SimObject* part = portalPart(world_, code_, parts);
+    SimObject* me = world_.find(sim.id);
+    if (part == nullptr || me == nullptr) {
+        return false;
     }
-    return {false, 1.0f};
+    const ObjectType* type = code_.objectType(part->definition.guid());
+    const std::uint16_t check = (*code_.objectFunctions(*type))[kPortalFunction].check;
+    if (check == 0) {
+        return false;
+    }
+    const auto temps = me->thread.temps;
+    const RunResult r = vm_.runEvent(*me, type->group, check, part->id, params);
+    me->thread.temps = temps;
+    return r.outcome != Outcome::True;
 }
 
 // Which objects with changing footprints let `sim` walk through them, as the game's route planner
@@ -1579,7 +1658,10 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     std::set<std::uint32_t> doorOwners;
     // The lot's stairs are part of the route world the game searches, so a route uses them even when
     // it ends on the level it starts on (a stage's stairs). Without stairs one level is searched.
-    const std::vector<StairPortal> stairs = stairPortals(world_, code_);
+    if (!stairs_) {
+        stairs_ = stairPortals(world_, code_);
+    }
+    const std::vector<StairPortal> stairs = *stairs_;  // a check tree run below could change the lot's
     const bool allLevels = sim.level != owner.level || !stairs.empty();
     std::vector<const RouteItem*> doorItems;
     for (int l = routes->lowest(); l < routes->lowest() + routes->levels(); ++l) {
@@ -1613,7 +1695,7 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
                     way.ask = [this, &sim, p](int from) {
                         const StairPortal::End& a = from == 0 ? p.from : p.to;
                         const StairPortal::End& b = from == 0 ? p.to : p.from;
-                        return portalCheck(sim, {a.part, b.part}, doorWayParams(world_, a, b)).first;
+                        return portalRefused(sim, {a.part, b.part}, doorWayParams(world_, a, b));
                     };
                     d.ways.push_back(std::move(way));
                 }
@@ -1654,10 +1736,13 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
             r.y[1] = p.to.y;
             r.level[1] = p.to.level - 1 - lowest;
             r.twoWay = p.twoWay;
-            const auto [refused, cost] = portalCheck(sim, {p.from.part, p.to.part});
-            r.refused = refused;
-            r.cost = cost;
-            portals.push_back(r);
+            r.cost = portalCost(world_, code_, {p.from.part, p.to.part});
+            r.ask = [this, &sim, &p](int from) {
+                const StairPortal::End& a = from == 0 ? p.from : p.to;
+                const StairPortal::End& b = from == 0 ? p.to : p.from;
+                return portalRefused(sim, {a.part, b.part}, doorWayParams(world_, a, b));
+            };
+            portals.push_back(std::move(r));
         }
         plan = planRoute(levels, portals, start, onLevel, aimX, aimY, doors, routeJitter_, random, intersects);
     }
@@ -1857,6 +1942,7 @@ void LotSimulation::startObjects() {
             finishSingleTileReset(*me, *type);
         }
         runFunction(id, kReset);
+        updateWallAdjacency(world_, code_, id, functionRunner(), true);
     };
     std::vector<std::int16_t> resetParts;  // of multi-tile objects
     for (const std::int16_t id : ids) {
@@ -1882,6 +1968,7 @@ void LotSimulation::startObjects() {
     for (const std::int16_t id : resetParts) {
         finishReset(id);
     }
+    updateStepOvers();
     purgeRemoved();
 }
 
@@ -1973,6 +2060,16 @@ void LotSimulation::startMoveIn(std::uint32_t family) {
     vm_.globals[kDaysRunning] = 0;
     vm_.globals[global::kPaused] = 0;
     runTreeOnEveryObject("reset lot", {});
+}
+
+FunctionRunner LotSimulation::functionRunner() {
+    return {[this](std::int16_t id, std::uint16_t entry) { runObjectFunction(id, entry); }, [this](std::int16_t id) { runPlacement(id); }};
+}
+
+std::vector<TileSpot> LotSimulation::leavingSpot(const std::vector<std::int16_t>& ids) { return leaveSeatTiles(world_, code_, ids); }
+
+void LotSimulation::cameToSpot(const std::vector<std::int16_t>& ids, const std::vector<TileSpot>& left) {
+    settleSurroundings(world_, code_, ids, left, functionRunner());
 }
 
 void LotSimulation::runPlacement(std::int16_t id) {
@@ -2181,6 +2278,22 @@ void LotSimulation::countDownLockout(std::int16_t id) {
     }
 }
 
+// A Sim whose sight another Sim enters or leaves runs "CT - Visible People List Changed" with that
+// Sim's id, 1 when it left and 1 when it left the lot or the storey. The tree makes it glance over.
+void LotSimulation::noticePeople(SimObject& sim) {
+    if (!sim.isPerson()) {
+        return;
+    }
+    const std::int16_t id = sim.id;
+    watchPeople(world_, sim, [&](const SightChange& change) {
+        const auto tree = code_.treeNamed(sim.group, "CT - Visible People List Changed");
+        if (tree) {
+            const std::array<std::int16_t, 4> args{change.person, static_cast<std::int16_t>(change.left), static_cast<std::int16_t>(change.far), 0};
+            note(vm_.runOnObjectNow(sim, sim.group, *tree, id, args), id);
+        }
+    });
+}
+
 // One object's turn in a tick: its thread runs until it waits.
 void LotSimulation::stepObject(std::int16_t id) {
     if (settleFailedRun(id)) {
@@ -2194,6 +2307,7 @@ void LotSimulation::stepObject(std::int16_t id) {
     // A thread that waits n ticks runs again on the n-th tick after: a Sleep of 1 goes on next tick.
     if (object->thread.sleepTicks > 0 && --object->thread.sleepTicks > 0) {
         motiveUpdate_.tick(*object, static_cast<std::int64_t>(ticks_));
+        noticePeople(*object);
         return;
     }
     const RunResult r = vm_.resume(*object);
@@ -2204,6 +2318,9 @@ void LotSimulation::stepObject(std::int16_t id) {
         if (SimObject* ran = world_.find(id); ran != nullptr && !ran->removed) {
             motiveUpdate_.tick(*ran, static_cast<std::int64_t>(ticks_));
         }
+    }
+    if (SimObject* ran = world_.find(id); ran != nullptr) {
+        noticePeople(*ran);
     }
     // An object whose script fails (an error, a loop that never yields, or a primitive we don't run
     // yet) is reset and starts over. With testingCheatsEnabled on, the game's errors wait for the
@@ -2324,8 +2441,12 @@ void LotSimulation::forgetRemoved() {
 }
 
 void LotSimulation::forget(SimObject& sim, std::int16_t removed) {
-    if (forgetObject(sim, removed)) {
-        vm_.resetSim(sim);
+    if (!forgetObject(sim, removed)) {
+        return;
+    }
+    const SimObject* gone = world_.findIncludingRemoved(removed);
+    if (const ObjectType* type = code_.objectType(sim.definition.guid())) {
+        resetAfterFailure(sim, *type, {}, gone == nullptr || !gone->sparesOthersInUse);
     }
 }
 
@@ -2366,7 +2487,7 @@ void LotSimulation::answerObjectError(ErrorAnswer answer) {
     }
 }
 
-void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse) {
+void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse, bool resetUsed) {
     constexpr std::uint16_t kInit = 0, kCleanup = 3;  // OBJf entries
     if (object.isPerson()) {
         // A Sim already being reset is left alone, as the game guards its reset against itself.
@@ -2380,6 +2501,9 @@ void LotSimulation::resetAfterFailure(SimObject& object, const ObjectType& type,
             if (f->inUseList && f->runningOnId != object.id && std::ranges::find(used, f->runningOnId) == used.end()) {
                 used.push_back(f->runningOnId);
             }
+        }
+        if (!resetUsed) {
+            used.clear();
         }
         world_.releaseUses(object.thread.frames);
         object.thread.frames.clear();
@@ -2498,6 +2622,14 @@ void LotSimulation::runTimers(std::int16_t id) {
     }
 }
 
+void LotSimulation::updateStepOvers() {
+    for (const std::int16_t id : world_.takeStepOverChanges()) {
+        if (SimObject* o = world_.find(id)) {
+            updateStepOver(world_, code_, vm_, *o);
+        }
+    }
+}
+
 void LotSimulation::tick() {
     diag::Timer timer("simulation tick");
     world_.advanceClock(kNormalTickMs);
@@ -2511,6 +2643,9 @@ void LotSimulation::tick() {
     for (const std::int16_t id : ids) {
         tellOverlayEvents(world_, vm_, id, [&](const RunResult& r) { note(r, id); }, world_.clockMs());
         tellAnimateSimEvents(world_, vm_, id, [&](const RunResult& r) { note(r, id); }, world_.clockMs());
+        if (SimObject* o = world_.find(id)) {
+            hurryAnimations(*o, world_.clockMs());
+        }
     }
     // Ids run in order up to the highest one held as the pass starts. An object made during the pass
     // runs in it when it takes a free id after the one running.
@@ -2527,9 +2662,6 @@ void LotSimulation::tick() {
         }
         countDownLockout(id);
         stepObject(id);
-        if (SimObject* o = world_.find(id)) {
-            hurryAnimations(*o, world_.clockMs());
-        }
         runTimers(id);
         if (SimObject* o = world_.findIncludingRemoved(id); o != nullptr && o->removed && !o->destinations.empty()) {
             cleanUpDestinations(world_, *o, true);
@@ -2538,13 +2670,14 @@ void LotSimulation::tick() {
     // The wants manager steps once a tick. Where in the tick the game steps it is not known yet.
     stepWants({world_, code_, vm_, installedPacks_});
     const std::int16_t hour = vm_.globals[global::kHour], minute = vm_.globals[global::kMinute];
-    advanceClock(vm_.globals);
+    advanceClock(vm_.globals, [this] { dayPassed(); });
     if (vm_.globals[global::kMinute] != minute) {
         countOutingMinute();
     }
     if (vm_.globals[global::kHour] != hour) {
         countCollegeHour();
     }
+    updateStepOvers();
     removeSlotContents(world_, vm_.resetSim);
     forgetRemoved();
     purgeRemoved();
@@ -2554,17 +2687,55 @@ void LotSimulation::tick() {
     ++ticks_;
 }
 
+void LotSimulation::dayPassed() {
+    // A hotel's furniture keeps its value.
+    constexpr std::uint8_t kHotel = 5;
+    const bool keepsValue = world_.lotType() == kHotel;
+    world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](SimObject& o) {
+        passDay(o, code_, vm_.globals, keepsValue);
+        return false;
+    });
+}
+
+void LotSimulation::runOnEveryObject(std::uint16_t entry) {
+    std::vector<std::int16_t> ids;
+    world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        ids.push_back(o.id);
+        return false;
+    });
+    for (const std::int16_t id : ids) {
+        runObjectFunction(id, entry);
+    }
+}
+
 void LotSimulation::setMode(Mode mode) {
+    if (mode == mode_) {
+        return;
+    }
+    // Both run before the mode globals change, so scripts see the mode being left.
+    constexpr std::uint16_t kStartLiveMode = 0x21, kStopLiveMode = 0x22;  // OBJf entries
+    const auto live = [](Mode m) { return m == Mode::Live || m == Mode::CreateASim; };
+    if (live(mode_)) {
+        runOnEveryObject(kStopLiveMode);
+    }
+    if (live(mode)) {
+        runOnEveryObject(kStartLiveMode);
+    }
+    mode_ = mode;
+    writeMode();
+}
+
+void LotSimulation::writeMode() {
     struct Pair {
         std::int16_t scripts, screen;
     };
-    const Pair pair = mode == Mode::Live         ? Pair{0, 2}
-                      : mode == Mode::Buy        ? Pair{2, 3}
-                      : mode == Mode::Build      ? Pair{1, 4}
-                      : mode == Mode::Options    ? Pair{3, 6}
-                      : mode == Mode::Rewards    ? Pair{2, 11}
-                      : mode == Mode::CreateASim ? Pair{0, 1}
-                                                 : Pair{3, 0};
+    const Pair pair = mode_ == Mode::Live         ? Pair{0, 2}
+                      : mode_ == Mode::Buy        ? Pair{2, 3}
+                      : mode_ == Mode::Build      ? Pair{1, 4}
+                      : mode_ == Mode::Options    ? Pair{3, 6}
+                      : mode_ == Mode::Rewards    ? Pair{2, 11}
+                      : mode_ == Mode::CreateASim ? Pair{0, 1}
+                                                  : Pair{3, 0};
     vm_.globals.at(global::kMode) = pair.scripts;
     vm_.globals.at(global::kScreenMode) = pair.screen;
 }
@@ -2601,6 +2772,7 @@ void LotSimulation::pausedPass() {
             cleanUpDestinations(world_, *after, true);
         }
     }
+    updateStepOvers();
     removeSlotContents(world_, vm_.resetSim);
     forgetRemoved();
     purgeRemoved();

@@ -395,7 +395,7 @@ void Game::closeSimPicker() {
     simPicker_.close(screen_);
 }
 
-// "Where would you like to go?" (Dialog type 0x1E). Pauses the game.
+// "Where would you like to go?" (Dialog type 0x1E) and the grave's (0x1D). Pauses the game.
 void Game::updateDestination() {
     constexpr std::uint16_t kDialogTexts = 0x12D;
     auto& world = lotLife_->simulation().world();
@@ -470,7 +470,7 @@ void Game::updateDestination() {
     }
     auto& code = lotLife_->simulation().code();
     const std::string message = asked->message == 0 ? std::string{} : code.string(asked->textGroup, kDialogTexts, asked->message - 1u).value_or(std::string{});
-    if (destination_.open(screen_, uiWidth_, uiHeight_, message, std::move(hood), std::move(lots))) {
+    if (destination_.open(screen_, uiWidth_, uiHeight_, message, std::move(hood), std::move(lots), asked->grave)) {
         endCameraDrag();
         pausedBeforeDestination_ = lotLife_->paused();
         lotLife_->setPaused(true);

@@ -3,9 +3,11 @@
 #include "lot_life.hpp"
 
 #include "content/neighborhood.hpp"
+#include "content/ui_text.hpp"
 #include "diag/log.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/image.hpp"
+#include "formats/objd.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/chemistry.hpp"
 #include "sim/ground_click.hpp"
@@ -303,6 +305,29 @@ std::string LotLife::objectName(std::uint32_t guid) {
     return code.catalogString(type->group, set, 0).value_or("");
 }
 
+std::string LotLife::shownObjectText(std::uint32_t object, std::uint16_t line,
+                                     const std::function<std::string(std::int16_t, const std::string&)>& title) {
+    constexpr std::size_t kSimAttribute = 1;
+    constexpr std::uint16_t kTitle = 0xE6, kNoSimLine = 2;
+    auto& code = sim_->code();
+    const auto* o = lotObject(object);
+    const auto* type = o != nullptr ? code.objectType(o->definition.guid()) : nullptr;
+    if (type == nullptr) {
+        return {};
+    }
+    const auto set = static_cast<std::uint16_t>(type->definition.field(ts2::objd::field::kCatalogStringsId));
+    auto text = [&](std::uint16_t at) { return code.catalogString(type->group, set, at).value_or(""); };
+    if (type->definition.field(ts2::objd::field::kNamedAfterSim) != 1) {
+        return text(line);
+    }
+    const std::int16_t id = kSimAttribute < o->attributes.size() ? o->attributes[kSimAttribute] : std::int16_t{0};
+    const auto name = neighborName(id);
+    if (!name) {
+        return text(kNoSimLine);
+    }
+    return ts2::content::formatted(text(line), {line != 0 ? name->first : title(sim_->world().neighborPersonValue(id, kTitle), ts2::content::fullName(name->first, name->last))});
+}
+
 void LotLife::toggleHold(std::int16_t sim, std::size_t index, bool fear) {
     constexpr std::uint8_t kHeld = 0x01;
     const std::int16_t id = neighborId(sim);
@@ -538,6 +563,13 @@ std::optional<int> LotLife::saleValue(std::uint32_t object) {
     return worth;
 }
 
+std::uint32_t LotLife::changedGraphic(std::uint32_t object) {
+    constexpr std::size_t kGraphic = 0;  // object data
+    const auto* o = lotObject(object);
+    const std::int16_t row = o != nullptr ? o->data[kGraphic] : std::int16_t{0};
+    return row > 0 && row != o->definition.field(ts2::objd::field::kDefaultModel) ? static_cast<std::uint32_t>(row) : 0;
+}
+
 bool LotLife::isAspirationReward(std::uint32_t object) {
     constexpr std::size_t kRewardKind = 0x28;  // OBJD field
     constexpr std::uint16_t kAspirationReward = 0x400;
@@ -560,48 +592,90 @@ bool LotLife::spendRewardPoints(std::int16_t sim, std::uint32_t object, bool ref
 
 void LotLife::inventoryCommit() {
     constexpr std::uint16_t kDeleted = 0x4;
+    auto& world = sim_->world();
     std::set<std::int16_t> owners;
+    std::vector<MadeFromToken> away;
     // An object whose token was marked was put down in the world. The rest never were.
     for (const auto& made : madeFromTokens_) {
         owners.insert(made.neighbor);
         const auto* object = lotObject(made.object);
         const auto token = made.token.lock();
-        if (object == nullptr || object->removed || (token && (token->flags & kDeleted) != 0)) {
-            continue;
+        if (object != nullptr && (!token || (token->flags & kDeleted) == 0)) {
+            away.push_back(made);
         }
-        // An archive not saved yet keeps the objects themselves, so they are put away again.
-        const auto* pending = token ? sim_->world().findPendingArchive(token->value2, made.neighbor) : nullptr;
-        if (pending != nullptr) {
-            for (const auto& kept : pending->objects) {
-                for (const std::int16_t id : kept.parts) {
-                    if (auto* part = sim_->world().find(id)) {
-                        sim_->world().keepSold(*part);
-                    }
-                }
-            }
-            continue;
+    }
+    for (const auto& put : putIntoInventory_) {
+        const auto token = put.token.lock();
+        const bool counted = std::ranges::any_of(madeFromTokens_, [&](const MadeFromToken& made) { return made.token.lock() == token; });
+        if (token && !counted && world.findPendingArchive(token->value2, put.neighbor) != nullptr) {
+            away.push_back(put);
         }
-        // The game runs the object's "CT - Handle Delete For Personal Inventory" instead, when it has
-        // one, which isn't done yet.
-        handDrop(made.object);
     }
     // The marked tokens leave, and the next save deletes the archives they name from the Sim's
     // character file.
     for (const std::int16_t owner : owners) {
-        if (auto* inventory = sim_->world().inventory(ts2::sim::InventoryKind::Neighbor, owner)) {
+        if (auto* inventory = world.inventory(ts2::sim::InventoryKind::Neighbor, owner)) {
             std::erase_if(inventory->singular, [&](const auto& t) {
                 if (!t || (t->flags & kDeleted) == 0) {
                     return false;
                 }
                 if (t->value2 != 0) {
-                    sim_->world().deleteArchive(t->value2, owner);
-                    sim_->world().takePendingArchive(t->value2, owner);
+                    world.deleteArchive(t->value2, owner);
+                    world.takePendingArchive(t->value2, owner);
                 }
                 return true;
             });
         }
     }
     madeFromTokens_.clear();
+    putIntoInventory_.clear();
+    for (const auto& from : away) {
+        deleteInventoried(from);
+    }
+}
+
+// An object with a "CT - Handle Delete For Personal Inventory" runs that instead of being deleted. It
+// gets the neighbor and the token's place in the inventory, counted from 1. An urnstone's notes that
+// the grave is on no lot and deletes it in a way that keeps its Sim. A plain delete unlinks the Sim.
+void LotLife::deleteInventoried(const MadeFromToken& from) {
+    constexpr const char* kHandleDelete = "CT - Handle Delete For Personal Inventory";
+    auto& world = sim_->world();
+    auto& code = sim_->code();
+    const auto token = from.token.lock();
+    auto* object = world.findIncludingRemoved(static_cast<std::int16_t>(from.object));
+    const auto* inventory = world.inventory(ts2::sim::InventoryKind::Neighbor, from.neighbor);
+    if (object == nullptr) {
+        return;
+    }
+    std::optional<std::uint16_t> tree;
+    for (const std::uint32_t group : {object->group, code.semiGlobalGroup(object->group), ts2::sim::kGlobalGroup}) {
+        if (group != 0 && !tree) {
+            tree = code.behaviorByName(group, kHandleDelete);
+        }
+    }
+    if (tree && token && inventory != nullptr) {
+        const auto at = std::ranges::find(inventory->singular, token);
+        const std::array<std::int16_t, 4> args{from.neighbor, static_cast<std::int16_t>(at - inventory->singular.begin() + 1), 0, 0};
+        world.restoreKept(*object);
+        sim_->vm().runOnObjectNow(*object, object->group, *tree, object->id, args);
+        if (!object->removed) {
+            ts2::diag::warnOnce("inventory: an object's \"" + std::string(kHandleDelete) + "\" left it in the world, it is put aside");
+            world.keepSold(*object);
+        }
+    }
+    // An archive not saved yet keeps the objects themselves, so they are put away again. A copied one
+    // made new ones, which go.
+    if (const auto* pending = token ? world.findPendingArchive(token->value2, from.neighbor) : nullptr; pending && !pending->copied) {
+        for (const auto& kept : pending->objects) {
+            for (const std::int16_t id : kept.parts) {
+                if (auto* part = world.find(id)) {
+                    world.keepSold(*part);
+                }
+            }
+        }
+    } else if (!object->removed) {
+        handDrop(from.object);
+    }
 }
 
 std::optional<std::int16_t> LotLife::inventoryValue(std::int16_t sim, std::uint32_t guid) {

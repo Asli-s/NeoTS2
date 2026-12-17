@@ -120,6 +120,13 @@ private:
     std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t>, std::size_t> vertexAt_;
 };
 
+// The point a third of a tile inside the quarter tile beside the wall from `from` to `to`, on the left
+// walking that way, on the wall graph's axes. Nothing for a broken wall's points.
+struct WallSidePoint {
+    float x = 0, y = 0;
+};
+std::optional<WallSidePoint> pointOnSideOfWall(const wallgraph::Point& from, const wallgraph::Point& to);
+
 // The room on one side of the wall from `from` to `to` (wall graph points): the room of the quarter
 // tile beside the wall on the left, walking from `from` to `to` (the wall's left room when the room
 // map agrees with the wall graph). Swap the points for the other side. -1 off the room map.

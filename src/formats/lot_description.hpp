@@ -25,6 +25,9 @@ struct LotDescription {
     std::uint32_t flags = 0;
     std::string name;
     std::string description;  // the text its card shows (a community lot's)
+    // The hobbies the lot is for, bit 0 the first of the ten (from version 8). Lots without one may
+    // hold any value.
+    std::uint32_t hobbies = 0;
     // An apartment lot's (from version 9): how many apartments it has and the rent range.
     std::uint8_t apartments = 0;
     std::uint32_t lowestRent = 0, highestRent = 0;

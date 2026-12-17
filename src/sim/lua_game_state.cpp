@@ -181,6 +181,20 @@ int getInstalledEps(lua_State* L) {
     return 1;
 }
 
+// nUI.UpdateSimChooserUI, nUI.UpdateSkewerAndPortrait and nWorld.SetLotImposterDirty ask the game to
+// draw a screen or the lot's picture again. Our screens follow the Sims, so this only answers true.
+// The lot's picture isn't drawn again yet.
+int refreshScreens(lua_State* L) {
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// nUI.DebugTNS is always -1.
+int debugNotificationType(lua_State* L) {
+    lua_pushnumber(L, -1);
+    return 1;
+}
+
 // nBusiness.LotHasBusiness(lot id): whether the lot runs a business (only with Open for Business).
 // Owned businesses aren't read yet, and the neighborhoods as shipped have none, so no lot has one.
 int lotHasBusiness(lua_State* L) {

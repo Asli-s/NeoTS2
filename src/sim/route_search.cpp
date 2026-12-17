@@ -215,7 +215,7 @@ private:
     bool tryChain(std::vector<int>& path, int from, std::span<const int> chain, int c);
 
     std::vector<RouteLevel> levels_;
-    std::vector<RoutePortal> portals_;
+    mutable std::vector<RoutePortal> portals_;  // a portal's answers are filled in as it is reached
     std::vector<int> offsets_;    // each level's first cell
     // Per node and cell tables, kept between searches on a thread. A cell's entries count only once
     // its stamp is the search's generation.
@@ -365,9 +365,15 @@ void Search::forEachLink(int n, auto&& f) const {
                 f(c);
             }
         }
-        const RoutePortal& p = portals_[static_cast<std::size_t>(v.portal)];
+        RoutePortal& p = portals_[static_cast<std::size_t>(v.portal)];
         if ((v.side == 0 || p.twoWay) && !p.refused) {
-            f(v.partner);
+            std::optional<bool>& refused = p.answers[v.side];
+            if (!refused) {
+                refused = p.ask && p.ask(v.side);
+            }
+            if (!*refused) {
+                f(v.partner);
+            }
         }
     } else if (v.cell >= 0) {
         f(v.cell);

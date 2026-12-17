@@ -36,7 +36,7 @@ int addRow(ts2::ui::Screen& screen, int list, std::uint32_t id, int width, const
 } // namespace
 
 bool DestinationDialog::open(ts2::ui::Screen& screen, int width, int height, const std::string& message, std::optional<Place> hood,
-                             std::vector<Lot> lots) {
+                             std::vector<Lot> lots, bool grave) {
     close(screen);
     root_ = screen.load(kScripts, kScript, 0, 0);
     if (root_ < 0) {
@@ -46,8 +46,8 @@ bool DestinationDialog::open(ts2::ui::Screen& screen, int width, int height, con
     lots_ = std::move(lots);
     hood_ = std::move(hood);
     paintFills(screen, root_, kScripts, kScript);
-    screen.setVisible(screen.find(root_, kTitle), true);
-    screen.setVisible(screen.find(root_, kGraveTitle), false);
+    screen.setVisible(screen.find(root_, kTitle), !grave);
+    screen.setVisible(screen.find(root_, kGraveTitle), grave);
     screen.setText(screen.find(root_, kMessage), message);
     const int header = screen.find(root_, kLotHeader);
     screen.setText(header, ts2::content::formatted(screen.text(header), {hood_ ? hood_->name : std::string{}}));

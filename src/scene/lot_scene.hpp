@@ -36,8 +36,12 @@ struct LotSceneStats {
 // objects in place (including those held in other objects' slots), walls with their coverings and
 // door and window openings, floors and floor slabs, fences, roofs and the terrain.
 LotSceneStats addLot(SceneBuilder& builder, const std::filesystem::path& lot, bool logObjects = false);
-// The same with the lot already loaded from that package (content::loadLot).
+// The same with the lot already loaded from that package (content::loadLot), its missing types replaced
+// (useFallbackTypes below).
 LotSceneStats addLot(SceneBuilder& builder, const content::Lot& loaded, const std::filesystem::path& lot, bool logObjects = false);
+// Gives the lot's objects of types `assets` doesn't have their fallback types (see
+// content::useFallbackTypes).
+void useFallbackTypes(content::Lot& lot, Assets& assets);
 // The middle of a tile edge a door or window stands in, on the lot's axes, its grid level and the
 // object it belongs to (a multi-tile object's lead).
 struct Doorway {

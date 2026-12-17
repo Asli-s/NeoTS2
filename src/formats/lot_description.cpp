@@ -74,7 +74,7 @@ LotDescription parseLotDescription(std::span<const std::uint8_t> data) {
         r.f32();
     }
     if (own >= 8) {
-        r.u32();
+        out.hobbies = r.u32();
     }
     if (own >= 9) {
         out.apartments = r.u8();

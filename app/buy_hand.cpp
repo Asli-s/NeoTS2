@@ -299,6 +299,7 @@ BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
             }
             record(purchase);
             lot.handPay(cost);
+            lot.handComeAndSee(carried_, *to, false);
             // Build mode, Shift held in Buy mode, or the item itself (chairs, for one) gives the hand
             // another to place.
             if (lot.handRepeats(carried_, buying_, inBuild_ || ts2::platform::keyHeld(ts2::platform::Key::Shift))) {
@@ -455,6 +456,9 @@ std::optional<std::int32_t> BuyHand::sell(LotLife& lot) {
     }
     unswap(lot);
     const auto to = lot.handSpotOf(carried_);
+    if (from_) {
+        lot.handComeAndSee(carried_, *from_, true);
+    }
     lot.handUserDelete(carried_);
     const auto sold = lot.handSell(carried_);
     if (!sold) {
@@ -499,6 +503,7 @@ std::optional<std::int32_t> BuyHand::smash(LotLife& lot, std::uint32_t object) {
     // neighbours find it gone and let it go.
     if (at) {
         lot.handUserPickup(lead);
+        lot.handComeAndSee(lead, *at, true);
         deleteOffTiles(lot, lead);
     }
     const auto sold = at ? lot.handSell(lead) : std::nullopt;

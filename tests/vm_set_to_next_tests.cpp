@@ -2,12 +2,14 @@
 #include "test_support.hpp"
 
 #include "sim/animation.hpp"
+#include "sim/come_and_see.hpp"
 #include "sim/ground_click.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/route_portals.hpp"
 #include "sim/walking.hpp"
 #include "sim/path_passes.hpp"
 #include "sim/route_world.hpp"
+#include "sim/snap.hpp"
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/walk_plan.hpp"
@@ -95,6 +97,64 @@ void setToNextFindsHauntableObjects() {
     CHECK(countWithLoop(hauntable) == 0);
     CHECK(countWithLoop(hauntable, hauntFridges) == 2);
     CHECK(countWithLoop(withFlags(hauntable, 0x02, 0x0E, -3), hauntFridges) == 0);
+}
+
+// Search 0x25: the objects whose OBJD field 0x2F, their category in wants, is temp 0, past the usual
+// filters. With none left the target is 0 and it is false.
+void setToNextFindsObjectsByWantCategory() {
+    MemoryCodeSource code;
+    addSmallWorldTypes(code);
+    Instruction search = setToNext(0x25, owner::kStackObjectId, 0, 0, 0, 0);
+    search.trueTarget = T;
+    search.falseTarget = F;
+    code.add(kObjectGroup, 0x1000, bhav({search}));
+    SmallWorld w;
+    for (const std::int16_t id : {std::int16_t{2}, std::int16_t{4}, std::int16_t{6}}) {
+        auto& fields = w.world.find(id)->definition.fields;
+        fields.resize(std::max<std::size_t>(fields.size(), 0x30));
+        fields[0x2F] = id == 6 ? 8 : 7;
+    }
+    Vm vm(code, {}, &w.world);
+    auto& thread = w.controller->thread;
+    const auto found = [&](std::int16_t category) {
+        std::vector<std::int16_t> ids;
+        thread.stackObjectId = 0;
+        thread.temps[0] = category;
+        while (ids.size() < 10 && vm.run(*w.controller, 0x1000).outcome == Outcome::True) {
+            ids.push_back(thread.stackObjectId);
+        }
+        CHECK(thread.stackObjectId == 0);
+        std::ranges::sort(ids);
+        return ids;
+    };
+    CHECK(found(7) == (std::vector<std::int16_t>{2, 4}));
+    CHECK(found(8) == (std::vector<std::int16_t>{6}));
+    CHECK(found(9).empty());
+    w.world.find(4)->data[0x38] = 0x04;
+    CHECK(found(7) == (std::vector<std::int16_t>{2}));
+}
+
+// Something bought leaves a Come And See on its spot, whose tree "CT - Owner Object" is told which
+// object it is about. An object that is gone leaves none.
+void boughtObjectsLeaveAComeAndSee() {
+    constexpr std::uint32_t kGroup = 0x7FF297B6;
+    MemoryCodeSource code;
+    addSmallWorldTypes(code);
+    Behavior tell = bhav({expr(owner::kStackObjectData, 0x0E, op::kAssign, owner::kParam, 0, T, E)}, 1);
+    tell.name = "CT - Owner Object";
+    code.add(kGroup, 0x1002, std::move(tell));
+    code.addObjectType(kGroup, typed(ts2::sim::kComeAndSeeGuid));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    const ts2::sim::SnapTarget spot{(7 << 16) + 0x8000, (9 << 16) + 0x8000, 2, std::nullopt};
+    const std::int16_t id = ts2::sim::placeComeAndSee(w.world, vm, code, ts2::sim::kComeAndSeeGuid, 4, spot);
+    const auto* made = w.world.find(id);
+    CHECK(id > 0 && made != nullptr);
+    if (made != nullptr) {
+        CHECK(made->x == spot.x && made->y == spot.y && made->level == 2 && made->data[0x0E] == 4);
+    }
+    CHECK(ts2::sim::placeComeAndSee(w.world, vm, code, ts2::sim::kComeAndSeeGuid, 99, spot) == 0);
+    CHECK(ts2::sim::placeComeAndSee(w.world, vm, code, ts2::sim::kComeAndSeeDeletedGuid, 4, spot) == 0);
 }
 
 // Search 0x20: ids toward whom the object in temp 0 holds relationship variable 1 of at least temp 1,
@@ -564,6 +624,49 @@ void setToNextFindsAdjacentObjects() {
     CHECK(next(6) == -1 && w.controller->thread.temps[0] == 6);
 }
 
+// Search 0x22: the tiles all round the object in a local, then its own. Only the first object of a
+// tile is looked at for the room, but once on a tile its other objects follow.
+void setToNextGoesAllRoundAnObject() {
+    using ts2::sim::Tile;
+    MemoryCodeSource code;
+    Instruction search = setToNext(0x22, owner::kTemp, 0, 0, T, F);
+    search.operands[6] = 0;
+    code.add(kObjectGroup, 0x1000, bhav({expr(owner::kLocal, 0, op::kAssign, owner::kTemp, 1, 1, E), search}, 0, 1));
+    SmallWorld w;
+    w.world.find(2)->tile = Tile{10, 10, 1};
+    w.world.find(3)->tile = Tile{11, 11, 1};
+    w.world.find(4)->tile = Tile{9, 9, 1};
+    w.world.find(5)->tile = Tile{9, 9, 1};
+    w.world.find(6)->tile = Tile{10, 9, 1};  // in another room
+    w.world.find(7)->tile = Tile{10, 10, 1};
+    w.world.find(6)->data[0x1D] = 5;
+    w.controller->thread.temps[1] = 2;
+    Vm vm(code, {}, &w.world);
+    const auto next = [&](std::int16_t from) {
+        w.controller->thread.temps[0] = from;
+        return vm.run(*w.controller, 0x1000).outcome == Outcome::True ? w.controller->thread.temps[0] : std::int16_t{-1};
+    };
+    CHECK(next(0) == 3 && next(3) == 4 && next(4) == 5 && next(5) == 7);
+    CHECK(next(7) == -1 && w.controller->thread.temps[0] == 7);
+    w.controller->thread.temps[1] = 99;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Error);
+}
+
+// Search 0x1B: objects that use or make water or power.
+void setToNextFindsWaterAndPowerUsers() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({setToNext(0x1B, owner::kTemp, 0, 0, T, F)}));
+    SmallWorld w;
+    w.world.find(3)->data[0x4C] = 1;
+    w.world.find(6)->data[0x4D] = -5;
+    Vm vm(code, {}, &w.world);
+    const auto next = [&](std::int16_t from) {
+        w.controller->thread.temps[0] = from;
+        return vm.run(*w.controller, 0x1000).outcome == Outcome::True ? w.controller->thread.temps[0] : std::int16_t{-1};
+    };
+    CHECK(next(0) == 6 && next(6) == 3 && next(3) == -1);  // the newest object comes first
+}
+
 void setToNextFindsObjectsInView() {
     using ts2::sim::Tile;
     MemoryCodeSource code;
@@ -750,6 +853,8 @@ std::vector<Test> vmSetToNextTests() {
         {"Person searches walk the Sim list in its saved order", personSearchesWalkTheSimListInItsSavedOrder},
         {"Set to Next finds objects in a room", setToNextFindsObjectsInARoom},
         {"Set to Next finds hauntable objects", setToNextFindsHauntableObjects},
+        {"Set to Next finds objects by want category", setToNextFindsObjectsByWantCategory},
+        {"bought objects leave a Come And See", boughtObjectsLeaveAComeAndSee},
         {"Set to Next finds the owners of an object", setToNextFindsOwnersOfAnObject},
         {"Set to Next finds vehicles", setToNextFindsVehicles},
         {"Set to Next finds objects on the same tile", setToNextFindsObjectsOnTheSameTile},
@@ -762,6 +867,8 @@ std::vector<Test> vmSetToNextTests() {
         {"Set to Next walks relationships above a value", setToNextWalksRelationshipsAbove},
         {"Set to Next walks neighbors the panel wouldn't list", setToNextWalksUnlistedNeighbors},
         {"Set to Next finds adjacent objects", setToNextFindsAdjacentObjects},
+        {"Set to Next goes all round an object", setToNextGoesAllRoundAnObject},
+        {"Set to Next finds water and power users", setToNextFindsWaterAndPowerUsers},
         {"Set to Next finds objects in a Sim's view", setToNextFindsObjectsInView},
         {"Set to Next can target a local", setToNextCanTargetALocal},
         {"verify searches check the target without moving it", verifySearchesCheckTheTargetWithoutMovingIt},

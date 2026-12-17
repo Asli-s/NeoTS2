@@ -2,6 +2,7 @@
 
 #include "sim/object_reset.hpp"
 #include "sim/relationship_table.hpp"
+#include "sim/step_over.hpp"
 #include "sim/type_signature.hpp"
 #include "sim/vm_execution.hpp"
 
@@ -556,6 +557,7 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
             report.problems.push_back({saved.id, "position out of range"});
         }
         object.level = state.header.value1;
+        object.stepOver = state.header.stepOver;
         if (state.header.value4 >= 0) {
             object.staircase = state.header.value4;
             object.stairHeight = state.header.value3;
@@ -579,10 +581,11 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         restoreOverlays(lot, saved.id, object, code, world.clockMs());
         restoreSimClip(lot, saved.id, object);
         restoreObjectClip(lot, saved.id, object, world);
-        // An object or Sim whose type changed since the save (a patch, expansion or mod) will start over.
+        // An object or Sim whose type changed since the save (a patch, expansion or mod), or that has
+        // its fallback type, will start over.
         // Its attributes first take the type's count, keeping the values that still fit. The game leaves
         // added ones unset, and they start at 0 here.
-        if (saved.type && typeChangedSinceSave(code, *type, *saved.type)) {
+        if (saved.fallback || (saved.type && typeChangedSinceSave(code, *type, *saved.type))) {
             object.attributes.resize(attributeCount(object.definition), 0);
             report.changedType.push_back(object.id);
         }
@@ -590,6 +593,14 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         report.threads += object.thread.isRunning();
     }
     world.orderList(lot.objectMap.order);
+    // A step over portal whose id is now free or another type's is forgotten.
+    world.nextAfter(0, [&](SimObject& o) {
+        const SimObject* portal = o.stepOver != 0 ? world.find(o.stepOver) : nullptr;
+        if (portal == nullptr || portal->definition.guid() != kStepOverGuid) {
+            o.stepOver = 0;
+        }
+        return false;
+    });
     for (const auto& [number, ids] : lot.objectGroups.objectsByKey) {
         world.staircases[static_cast<std::int32_t>(number)] = {ids.begin(), ids.end()};
     }
@@ -802,8 +813,10 @@ void repairFamilyNumbers(SavedNeighborhood& hood) {
 
 std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighborhood& hood, CodeSource& code,
                                                           std::vector<nhoodid::NeighborhoodId> all,
-                                                          const content::WantDefinitions* wantDefs) {
+                                                          const content::WantDefinitions* wantDefs,
+                                                          std::map<std::int32_t, std::string> names) {
     auto saved = std::make_shared<SavedNeighborhood>();
+    saved->neighborhoodNames = std::move(names);
     std::map<std::int32_t, nhoodid::NeighborhoodId> byId;
     for (const auto& record : all) {
         byId.try_emplace(record.id, record);
@@ -836,7 +849,11 @@ std::shared_ptr<const SavedNeighborhood> savedNeighborhood(const content::Neighb
     saved->neighborIds = hood.neighborIds;
     saved->lotIds = hood.lotIds;
     saved->lotTypes = hood.lotTypes;
+    saved->lotNames = hood.lotNames;
+    saved->familyNames = hood.familyNames;
+    saved->groupNames = hood.groupNames;
     saved->lotOwners = hood.lotOwners;
+    saved->lotHobbies = hood.lotHobbies;
     saved->lotBuildings = hood.lotBuildings;
     saved->apartments = hood.apartments;
     saved->lotRoomLights = hood.lotRoomLights;

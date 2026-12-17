@@ -296,7 +296,7 @@ void objectFields(Line& line, const ts2::xobj::SavedObject& o) {
     line.number("header2", h.value2);
     line.number("header3", h.value3);
     line.number("header4", h.value4);
-    line.number("header5", h.value5);
+    line.number("stepOver", h.stepOver);
     line.number("header6", h.value6);
     line.number("attributeCount", static_cast<double>(o.attributes.size()));
     line.number("semiAttributeCount", static_cast<double>(o.semiAttributes.size()));

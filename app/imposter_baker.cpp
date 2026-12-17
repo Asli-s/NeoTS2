@@ -133,7 +133,8 @@ std::unique_ptr<ImposterBaker::Job> ImposterBaker::build(const Lot& lot) {
     // Lit as the game lights a lot it draws an imposter from, walls up and every storey shown.
     scene::SceneBuilder builder(*assets_);
     builder.setPoolStylePonds(poolStylePonds_);
-    const auto saved = content::loadLot(lot.file);
+    auto saved = content::loadLot(lot.file);
+    scene::useFallbackTypes(saved, *assets_);
     scene::addLot(builder, saved, lot.file);
     lightLot(*assets_, builder.scene(), saved, lot.file, kImposterLighting, false);
     scene::Scene& lotScene = builder.scene();

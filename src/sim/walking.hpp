@@ -58,6 +58,9 @@ inline float distanceLeft(const std::vector<std::pair<float, float>>& points, st
     return left;
 }
 
+// Slot numbers from 1000 up name global slots, slot n - 1000.
+inline constexpr std::int16_t kFirstGlobalSlot = 1000;
+
 // What a route keeps about the Sims and objects in its way. It lasts the whole route: a plan again
 // after a block keeps it.
 struct RouteBlock {
@@ -152,12 +155,22 @@ struct Walking {
     std::vector<float> doorsAt;
     std::size_t doorsRun = 0;
     // The goal check of the object the walking tree runs on: it runs before the Sim sets off and
-    // again each tile walked, and false ends the walk. `checkAt` is how far along this stretch the
-    // next one runs.
+    // again as it walks (see Execution::routeChecks), and false ends the walk.
     bool startChecked = false;
     bool checking = false;          // the goal check runs on the Sim
     std::optional<bool> goalCheck;  // what it returned
-    float checkAt = 1;
+    // The Sim's Along Route tree runs after each goal check on the way, and false ends the walk.
+    bool alongRunning = false;
+    std::optional<bool> alongResult;
+    // Where the last checks on the way ran: how far along this stretch, and the room and level the Sim
+    // was in. None before the first on a newly planned route.
+    struct CheckedAt {
+        float walked = 0;
+        std::int16_t room = 0;
+        std::int32_t level = 0;
+    };
+    std::optional<CheckedAt> checkedAt;
+    std::int16_t eyeAttractor = 0;  // the object kept ahead for the Sim to look at (see eyeAttractorSpot)
     RouteBlock block;
     std::optional<double> sweptTo;  // the clock time the look-ahead for other Sims last ran
     // A step-aside in progress: the destination it walks to, and the blocked-route state of the

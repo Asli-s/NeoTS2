@@ -631,6 +631,7 @@ int main(int argc, char** argv) {
                                         hoodStats.decorationsShown));
         } else {
             auto lot = ts2::content::loadLot(utf8Path(argv[2]));
+            ts2::scene::useFallbackTypes(lot, assets);
             if (options.hour >= 0 && lot.globals.size() > ts2::sim::global::kMinute) {
                 lot.globals[ts2::sim::global::kHour] = static_cast<std::int16_t>(options.hour);
                 lot.globals[ts2::sim::global::kMinute] = static_cast<std::int16_t>(options.minute);

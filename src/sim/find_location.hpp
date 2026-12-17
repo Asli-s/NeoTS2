@@ -17,6 +17,8 @@ struct LocationSearch {
     std::uint8_t allowedFacings = 0xFF;  // bit r: the reference's facing turned by r, 0 keeps the object's own
     bool preferEmpty = true;             // skip tiles holding another object or a Sim
     bool sameRoom = true;                // only the start tile's room
+    bool lineOfSight = false;            // only tiles whose centre no wall hides from the start
+    bool emptyBorder = false;            // objects must stay a tile clear of it
     int startDirection = -1;             // 0-7: start in front of the reference this way, -1 the default walk
     // 0-7: in place of the rings, walk the line through the start tile this way, both ways in turn
     // (1 tile this way, 1 back, 2 this way, 2 back, ...). -1 for the rings.

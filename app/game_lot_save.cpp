@@ -274,6 +274,48 @@ bool Game::addChangedLooks(CharacterEdits& edits, std::map<std::int16_t, std::st
     return true;
 }
 
+namespace {
+
+// The packages of the neighborhoods besides `open` that place a lot a script changed, such as a shop
+// in the shopping district bought from home.
+std::vector<std::filesystem::path> otherChangedNeighborhoods(const std::filesystem::path& folder, const std::set<std::filesystem::path>& open,
+                                                             const ts2::sim::World& world) {
+    std::set<std::int32_t> changed;
+    for (const auto& [lot, changes] : world.lotChanges()) {
+        if (const auto neighborhood = world.placedLotNeighborhood(lot)) {
+            changed.insert(*neighborhood);
+        }
+    }
+    const auto identityOf = [](const std::filesystem::path& package) -> std::optional<ts2::nhoodid::NeighborhoodId> {
+        try {
+            return ts2::content::neighborhoodIdentity(package);
+        } catch (const std::exception&) {  // a broken package can't stop the save
+            return std::nullopt;
+        }
+    };
+    for (const std::filesystem::path& package : open) {
+        if (const auto id = identityOf(package)) {
+            changed.erase(id->id);
+        }
+    }
+    std::vector<std::filesystem::path> found;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(folder, ec), end; !changed.empty() && !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() != ".package" || open.contains(it->path())) {
+            continue;
+        }
+        if (const auto id = identityOf(it->path()); id && changed.erase(id->id) > 0) {
+            found.push_back(it->path());
+        }
+    }
+    if (!changed.empty()) {
+        ts2::diag::warning("save: the package of a lot a script changed was not found, so the change is left out");
+    }
+    return found;
+}
+
+} // namespace
+
 void Game::addBios(CharacterEdits& edits, const std::map<std::int16_t, std::string>& bios) {
     for (const auto& [neighbor, text] : bios) {
         const auto path = lotLife_->simulation().characterFile(neighbor);
@@ -291,25 +333,31 @@ void Game::addBios(CharacterEdits& edits, const std::map<std::int16_t, std::stri
     }
 }
 
-void Game::addSurnames(CharacterEdits& edits, const ts2::sim::NewCharacterFiles& made) {
-    // A Sim made this run already has it in its new file.
-    for (const std::int16_t neighbor : lotLife_->simulation().world().renamedSurnames()) {
+// The first names and surnames scripts gave Sims. A Sim made this run already has them in its new file.
+void Game::addNames(CharacterEdits& edits, const ts2::sim::NewCharacterFiles& made) {
+    const auto& world = lotLife_->simulation().world();
+    const auto put = [&](std::int16_t neighbor, const std::optional<std::string>& name, auto rewrite) {
         const auto path = lotLife_->simulation().characterFile(neighbor);
-        const auto surname = lotLife_->simulation().world().neighborSurname(neighbor);
-        if (!path || !surname || std::ranges::any_of(made.files, [&](const auto& f) { return f.path == *path; })) {
-            continue;
+        if (!path || !name || std::ranges::any_of(made.files, [&](const auto& f) { return f.path == *path; })) {
+            return;
         }
         const auto kept = edits.files.find(*path);
         const std::vector<std::uint8_t> base = kept != edits.files.end() ? kept->second : readFile(*path);
         if (base.empty()) {
-            ts2::diag::warning("save: a Sim's surname is left out: its character file could not be read");
-            continue;
+            ts2::diag::warning("save: a Sim's new name is left out: its character file could not be read");
+            return;
         }
         try {
-            edits.files[*path] = ts2::sim::rewriteSurname(base, *surname, ts2::str::textLanguage());
+            edits.files[*path] = rewrite(base, *name, ts2::str::textLanguage());
         } catch (const std::exception& ex) {
-            ts2::diag::warning("save: a Sim's surname is left out: " + std::string(ex.what()));
+            ts2::diag::warning("save: a Sim's new name is left out: " + std::string(ex.what()));
         }
+    };
+    for (const std::int16_t neighbor : world.renamedFirstNames()) {
+        put(neighbor, world.neighborFirstName(neighbor), ts2::sim::rewriteFirstName);
+    }
+    for (const std::int16_t neighbor : world.renamedSurnames()) {
+        put(neighbor, world.neighborSurname(neighbor), ts2::sim::rewriteSurname);
     }
 }
 
@@ -359,7 +407,8 @@ void Game::dropSavedArchives(const SavedArchives& archives) {
         world.forgetDeletedArchives(owner);
     }
     for (const auto& [id, owner] : archives.saved) {
-        if (const auto pending = world.takePendingArchive(id, owner)) {
+        // A copied object stays on the lot.
+        if (const auto pending = world.takePendingArchive(id, owner); pending && !pending->copied) {
             for (const auto& object : pending->objects) {
                 for (const std::int16_t part : object.parts) {
                     if (auto* o = world.findIncludingRemoved(part)) {
@@ -455,6 +504,11 @@ std::string Game::saveLot(bool writeLot) {
             hoodCounts.inventories += place.inventories;
             writer.add(openPackage_, ts2::dbpf::writeImage(own), ts2::content::SaveTarget::Replace);
         }
+        for (const std::filesystem::path& other : otherChangedNeighborhoods(openFolder_, {hoodFile, openPackage_}, lotLife_->simulation().world())) {
+            ts2::dbpf::PackageImage image = ts2::dbpf::readImage(readFile(other));
+            hoodCounts.changedLots += ts2::sim::saveLotChanges(image, lotLife_->simulation().world());
+            writer.add(other, ts2::dbpf::writeImage(image), ts2::content::SaveTarget::Replace);
+        }
         for (ts2::sim::NewCharacterFile& newFile : made.files) {
             writer.add(newFile.path, std::move(newFile.bytes), ts2::content::SaveTarget::Create);
         }
@@ -467,7 +521,7 @@ std::string Game::saveLot(bool writeLot) {
             return "a character file could not be read";
         }
         addBios(edits, bios);
-        addSurnames(edits, made);
+        addNames(edits, made);
         addInventories(edits, counts, archives);
         std::vector<std::filesystem::path> rewritten;
         for (auto& [path, bytes] : edits.files) {

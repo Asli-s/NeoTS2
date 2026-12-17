@@ -110,11 +110,12 @@ void moveParts(World& world, const SimObject& moved);
 // the lot. 0x0C: another object or a Sim is in the way. A placed Sim is tested only with `testSim`,
 // as a walking Sim's place is (see LotSimulation::placeTest), the way Find Location For's search and
 // the Sim reset test it. Snap tests a Sim by its own rules (see World::snapBlocker).
+// Other objects must stay `border` tiles clear of it.
 [[nodiscard]] std::optional<std::int16_t> placementCode(const World& world, const SimObject& object, const SnapTarget& target,
-                                                        bool testSim = false);
+                                                        bool testSim = false, float border = 0);
 
 // The whole placement test: placementCode, then the ground, wall and room rules on every part
 // (World::objectFits). A Sim is tested by placementCode alone.
-[[nodiscard]] bool passesPlacementTest(const World& world, const SimObject& object, const SnapTarget& target);
+[[nodiscard]] bool passesPlacementTest(const World& world, const SimObject& object, const SnapTarget& target, float border = 0);
 
 } // namespace ts2::sim

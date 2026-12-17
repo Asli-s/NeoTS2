@@ -1,6 +1,7 @@
 #include "sim/lot_value.hpp"
 
 #include "formats/simi.hpp"
+#include "sim/clock.hpp"
 #include "sim/code_source.hpp"
 #include "sim/world.hpp"
 
@@ -36,6 +37,42 @@ std::int32_t saleValue(const SimObject& object) {
         value = object.data[kSalePrice];
     }
     return object.data[kHalved] != 0 ? value / 2 : value;
+}
+
+void passDay(SimObject& object, CodeSource& code, std::span<const std::int16_t> globals, bool keepsValue) {
+    constexpr std::size_t kYears = 0x12, kLead = 0x13, kCurrentValue = 0x29, kBirthYear = 0x2D, kBirthMonth = 0x2E, kBirthDay = 0x2F,
+                          kMonths = 0x30, kDaysLeft = 0x53;
+    constexpr std::size_t kFirstLoss = 0x23, kDailyLoss = 0x24, kNoLoss = 0x25, kLowestValue = 0x26;
+    const auto wrapped = [](std::int32_t v) { return static_cast<std::int16_t>(static_cast<std::uint16_t>(static_cast<std::uint32_t>(v))); };
+    if (globals.size() > global::kYear) {
+        std::int32_t years = globals[global::kYear] - object.data[kBirthYear];
+        std::int32_t months = globals[global::kMonth] - object.data[kBirthMonth];
+        if (globals[global::kDayOfMonth] < object.data[kBirthDay]) {
+            --months;
+        }
+        if (months < 0) {
+            months += 12;
+            --years;
+        }
+        object.data[kYears] = wrapped(years);
+        object.data[kMonths] = wrapped(years * 12 + months);
+    }
+    const objd::ObjectDefinition* priced = &object.definition;
+    if (object.definition.field(objd::field::kMultiTileMasterId) != 0) {
+        const ObjectType* own = code.objectType(object.definition.guid());
+        const ObjectType* master = own != nullptr && object.data[kLead] == object.id ? code.multiTileMaster(*own) : nullptr;
+        if (master == nullptr) {
+            return;
+        }
+        priced = &master->definition;
+    }
+    if (priced->field(kNoLoss) == 0 && !keepsValue) {
+        const std::uint16_t first = priced->field(kFirstLoss);
+        const std::int16_t value = wrapped(object.data[kCurrentValue] - (first != 0 ? first : priced->field(kDailyLoss)));
+        const std::uint16_t lowest = priced->field(kLowestValue);
+        object.data[kCurrentValue] = value < lowest ? wrapped(lowest) : value;
+    }
+    object.data[kDaysLeft] = wrapped(object.data[kDaysLeft] - 1);
 }
 
 std::int32_t lotValue(const LotValueParts& parts) {

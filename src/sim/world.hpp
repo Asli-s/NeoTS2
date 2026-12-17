@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content/lot_outfits.hpp"
 #include "content/wants.hpp"
 #include "formats/bhav.hpp"
 #include "formats/business.hpp"
@@ -14,6 +15,7 @@
 #include "sim/boxed.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/look_at.hpp"
+#include "sim/lot_changes.hpp"
 #include "sim/lot_value.hpp"
 #include "sim/data_tables.hpp"
 #include "sim/dialog_queue.hpp"
@@ -393,6 +395,9 @@ struct SimObject {
     // next search from the start then makes it again, and later searches walk the same list.
     std::vector<std::int16_t> inView;
     bool inViewStale = true;
+    // The other Sims this one has in sight, by id (see watchPeople). Never saved, so a loaded Sim
+    // notices everyone anew.
+    std::vector<std::int16_t> peopleInSight;
     // The tick a Sim last looked for something to do by itself (Find Best Interaction runs once a tick).
     std::optional<std::uint64_t> autonomyTick;
     // Autonomy's recent picks (see findBestInteraction). Not saved yet.
@@ -564,6 +569,10 @@ struct SimObject {
     // Sim). It is object data 0x3C as the object was last loaded or reset, so a script setting that
     // field later changes nothing until the next reset.
     bool runsWhilePaused = false;
+    // The "Route - Step Over" object by which Sims step over this one while it lies on the floor, 0 for
+    // none (see updateStepOver). Object data 0x50 holds it too, and the portal's data 0x51 this object.
+    std::int16_t stepOver = 0;
+    static constexpr std::size_t kStepOverField = 0x50, kStepOverOwnerField = 0x51;
     bool removed = false;
     // Removed for scripts but kept on the lot until it unloads (see World::keepUntilUnload).
     bool keptUntilUnload = false;
@@ -576,6 +585,11 @@ struct SimObject {
     // While its delete runs its functions. Set to Next passes over it then, so the new plumbob a
     // plumbob's Cleanup makes doesn't find the old one still in its holder and delete itself.
     bool deleting = false;
+    // While Remove Object takes it away, so a script that runs meanwhile doesn't start that over.
+    bool removing = false;
+    // Deleted without "clean up all": a Sim reset because it was using this keeps from resetting the
+    // other objects it was using (see LotSimulation::forget).
+    bool sparesOthersInUse = false;
     // The two rooms its portals joined when it last checked (see portalRoomsChanged), -1 before.
     // Not saved, as in the game.
     std::array<std::int16_t, 2> portalRooms{-1, -1};
@@ -674,7 +688,9 @@ struct SavedNeighborhood {
     std::map<std::int16_t, SavedNeighbor> neighbors;
     std::set<std::int32_t> lotIds;
     std::map<std::int32_t, std::uint8_t> lotTypes;    // each placed lot's type (its description)
+    std::map<std::int32_t, std::string> lotNames;     // and its name
     std::map<std::int32_t, std::int32_t> lotOwners;   // and its owner, a neighbor id
+    std::map<std::int32_t, std::uint32_t> lotHobbies;  // and its hobby flags, bit 0 the first hobby
     std::map<std::int32_t, std::int32_t> lotBuildings;  // each apartment's building
     // Each building's apartments lived in: lot, family, control room and roommate (see content::Neighborhood).
     std::map<std::int32_t, std::vector<std::array<std::uint32_t, 4>>> apartments;
@@ -684,6 +700,9 @@ struct SavedNeighborhood {
     // exclusive. The size is turned when it is placed a quarter turn from how it was built.
     std::map<std::int32_t, std::array<std::int32_t, 4>> lotRects;
     std::map<std::uint32_t, std::int32_t> familyLots;  // each family's home lot (FAMI instance -> lot, 0 for none)
+    std::map<std::uint32_t, std::string> familyNames;  // and its name
+    std::vector<std::string> groupNames;               // the outing groups' names (see content::Neighborhood)
+    std::map<std::int32_t, std::string> neighborhoodNames;  // each neighborhood's name by id
     std::map<std::uint32_t, std::int32_t> familyCurrentLots;   // and the two other lots its FAMI saves
     std::map<std::uint32_t, std::int32_t> familyVacationLots;
     std::map<std::uint32_t, std::int32_t> familyFunds;       // and its funds (FAMI)
@@ -793,6 +812,10 @@ public:
     // Marking any part of a multi-tile object marks every part, since all parts route by the lead.
     void markFootprintChanged(std::int16_t id);
     std::set<std::int16_t> takeFootprintChanges() { return std::exchange(footprintChanges_, {}); }
+    // The same objects for the portals Sims step over them by (see updateStepOver).
+    std::set<std::int16_t> takeStepOverChanges() { return std::exchange(stepOverChanges_, {}); }
+    // Deletes the object's step over portal, if it has one.
+    void removeStepOver(SimObject& object);
 
     // Objects keeping Build and Buy mode off (Generic Sims Calls 0x0A and 0x0B). An object is listed
     // once per call that blocks, and deleting it drops every entry it has.
@@ -867,6 +890,9 @@ public:
     // corner height grid. A corner past the lot's edge takes the nearest edge corner's height.
     using TerrainHeight = std::function<std::optional<float>(int x, int y)>;
     void setTerrainHeight(TerrainHeight f) { terrainHeight_ = std::move(f); }
+    // The lot's water height at tile corner (x, y), clamped as terrainHeight is.
+    const TerrainHeight& waterHeight() const { return waterHeight_; }
+    void setWaterHeight(TerrainHeight f) { waterHeight_ = std::move(f); }
     const TerrainHeight& terrainHeight() const { return terrainHeight_; }
     // Which of a tile's four triangles (split along both diagonals) holds the point (fx, fy) inside it,
     // each from 0 to 1, as the floor and platform grids number their quarters.
@@ -892,6 +918,12 @@ public:
     using NeighborRemap = std::unordered_map<std::uint32_t, std::uint32_t>;
     void setNeighborRemap(std::optional<NeighborRemap> remap) { neighborRemap_ = std::move(remap); }
     const std::optional<NeighborRemap>& neighborRemap() const { return neighborRemap_; }
+    // The lot id each lot id of the template the lot came from maps to (Generic Sims Call 0x4A).
+    void setLotRemap(NeighborRemap lots) { lotRemap_ = std::move(lots); }
+    const NeighborRemap& lotRemap() const { return lotRemap_; }
+    // The work outfits saved with the lot, by number.
+    void setLotOutfits(content::LotOutfits outfits) { lotOutfits_ = std::move(outfits); }
+    const content::LotOutfits& lotOutfits() const { return lotOutfits_; }
 
     // Where rain and snow reach (see OutsideGrid).
     const OutsideGrid& outside() const { return outside_; }
@@ -908,6 +940,9 @@ public:
     void setSnapWalls(WallTiles walls) { snapWalls_ = std::move(walls); }
     // The walls a Sim may not snap close to (see snapRefusal): the pieces that stop Sims.
     const WallTiles& nearWalls() const { return nearWalls_; }
+    // The walls that hold up the storey above: wall styles with bearsLoad, and greenhouse fences.
+    const WallTiles& loadWalls() const { return loadWalls_; }
+    void setLoadWalls(WallTiles walls) { loadWalls_ = std::move(walls); }
     void setNearWalls(WallTiles walls) { nearWalls_ = std::move(walls); }
 
     // The neighborhood's weather and season, as scripts read and change them.
@@ -1061,6 +1096,19 @@ public:
         const auto it = hood_->lotOwners.find(id);
         return it != hood_->lotOwners.end() ? it->second : 0;
     }
+    // What scripts change of a placed lot's description. A save writes it (see LotChanges). Only for
+    // lots the neighborhood places.
+    void setLotOwner(std::int32_t lot, std::int32_t neighbor);
+    void setLotApartmentCount(std::int32_t lot, std::uint8_t count) { lotChanges_[lot].apartments = count; }
+    void setLotLowestRent(std::int32_t lot, std::uint32_t rent) { lotChanges_[lot].lowestRent = rent; }
+    void setLotHighestRent(std::int32_t lot, std::uint32_t rent) { lotChanges_[lot].highestRent = rent; }
+    // A value of the first tenant of `family` in an apartment building, or in the building an
+    // apartment is in. False for any other lot and a family that doesn't live there.
+    enum class TenantValue { ControlRoom, Roommate };
+    bool setTenantValue(std::int32_t lot, std::uint32_t family, std::uint32_t value, TenantValue which);
+    // Sets or clears flags of a lot's own description.
+    void setLotFlags(std::int32_t lot, std::uint32_t flags, bool set);
+    const std::map<std::int32_t, LotChanges>& lotChanges() const { return lotChanges_; }
     // A neighborhood of the Neighborhoods folder by id, or null, and the id of the one the lot is in.
     const nhoodid::NeighborhoodId* neighborhoodById(std::int32_t id) const {
         if (!hood_ || !hood_->allNeighborhoods) {
@@ -1304,6 +1352,9 @@ public:
     // Takes a Sim's GUID out of a family's members. It lasts for this run only.
     void removeFamilyMember(std::uint32_t family, std::uint32_t guid);
     bool hasFamily(std::uint32_t family) const { return hood_ && hood_->familyLots.contains(family); }
+    bool hasNeighborhood() const { return hood_ != nullptr; }
+    // The neighborhood as it was saved, null without one.
+    const SavedNeighborhood* savedNeighborhood() const { return hood_.get(); }
     // Each household's wardrobe by family id, as content::readHouseholdWardrobes reads it.
     void setFamilyWardrobes(std::map<std::uint32_t, std::vector<scenegraph::Link>> wardrobes) { familyWardrobes_ = std::move(wardrobes); }
     // A family's wardrobe in key order, empty when it has none.
@@ -1315,22 +1366,17 @@ public:
     // as all of its outfits, isn't done yet.
     void addToFamilyWardrobe(std::uint32_t family, const scenegraph::Link& key);
     // The household of the lot being played: of the families whose home is this lot, the one the
-    // game lists first, with the highest rank (familyRanks) and then the highest id.
+    // game lists first.
     std::optional<std::uint32_t> lotHousehold() const {
-        if (!hood_ || !lotNumber_) {
-            return std::nullopt;
-        }
-        const auto rankOf = [&](std::uint32_t family) {
-            const auto it = hood_->familyRanks.find(family);
-            return std::pair{it != hood_->familyRanks.end() ? it->second : 0, static_cast<std::int32_t>(family)};
-        };
-        std::optional<std::uint32_t> first;
-        for (const auto& [family, lot] : hood_->familyLots) {
-            if (lot == *lotNumber_ && (!first || rankOf(family) > rankOf(*first))) {
-                first = family;
-            }
-        }
-        return first;
+        return hood_ && lotNumber_ ? firstFamilyAt(hood_->familyLots, *lotNumber_) : std::nullopt;
+    }
+    // Of the families staying on a lot now, by their current lot, the one the game lists first.
+    std::optional<std::uint32_t> familyStayingAt(std::int32_t lot) const {
+        return hood_ ? firstFamilyAt(hood_->familyCurrentLots, lot) : std::nullopt;
+    }
+    // The family whose home is lot `lot`, for Generic Sims Call 0x24.
+    std::optional<std::uint32_t> familyAtHomeOn(std::int32_t lot) const {
+        return hood_ ? firstFamilyAt(hood_->familyLots, lot) : std::nullopt;
     }
     // A family's lots as CachedFamily reads them, or nothing for a family the neighborhood doesn't have.
     // A family added during this run has 0 for all three.
@@ -1347,6 +1393,8 @@ public:
         };
         return FamilyLotIds{lotIn(hood_->familyLots), lotIn(hood_->familyCurrentLots), lotIn(hood_->familyVacationLots)};
     }
+    // CachedFamily:setVacationLotId: the lot a family is on vacation at, 0 when it is back.
+    void setFamilyVacationLot(std::uint32_t family, std::int32_t lot);
     // A family's funds when its lot was last saved, as CachedFamily:getLastSavedFunds reads them: what
     // a save this run gave it, else its FAMI's. Spending doesn't change them. A family added during this
     // run has 0. Nothing for a family the neighborhood doesn't have.
@@ -1411,7 +1459,7 @@ public:
     // and simi::lotValue), none when the package or that state can't be read. The value is none when
     // the lot's own description can't be read. Without a reader no lot has them.
     struct SavedLotMoney {
-        std::int32_t funds = 0;
+        std::optional<std::int32_t> funds = 0;  // none for a lot never played, worth its land
         std::optional<std::int32_t> value;
         // The inner one is empty when the record can't be read.
         std::optional<std::optional<business::Business>> business = {};
@@ -1514,6 +1562,11 @@ public:
         // Every part as it was when put away. The archive is written from these, as the game writes
         // it at that moment.
         std::vector<SimObject> state;
+        // The objects were only copied (Inventory:createTokenFromObject, or a token copied into another
+        // inventory), so the archive doesn't own them. Taking it out makes new ones from `state`.
+        bool copied = false;
+        // A copy of an archive the files hold: its bytes, in place of `objects` and `state`.
+        std::vector<std::uint8_t> record;
     };
     // The next archive id of a Sim's character file, or of the neighborhood's package for owner 0: one
     // past the last its counter (resource 0x0F9F0C21) gave, or 1000 for a file without one. Each id
@@ -1545,9 +1598,15 @@ public:
         }
         pendingArchives_.push_back(std::move(archive));
     }
+    // Adds a copy of the singular token at `index` (from 0) of one inventory to another, or to the same,
+    // with a copy of the objects put away under it. False without such a token or archive, or when the
+    // inventory is full.
+    bool copyToken(InventoryKind fromKind, std::int32_t fromId, std::int32_t index, InventoryKind toKind, std::int32_t toId);
+    // Copies the archive `id` of owner `from` for an inventory of owner `to`, and gives the copy's id.
+    std::optional<std::uint32_t> copyArchive(std::uint32_t id, std::int16_t from, std::int16_t to);
     bool inPendingArchive(std::int16_t id) const {
         return std::any_of(pendingArchives_.begin(), pendingArchives_.end(), [&](const PendingArchive& a) {
-            return std::any_of(a.objects.begin(), a.objects.end(),
+            return !a.copied && std::any_of(a.objects.begin(), a.objects.end(),
                                [&](const PendingObject& o) { return std::find(o.parts.begin(), o.parts.end(), id) != o.parts.end(); });
         });
     }
@@ -1833,6 +1892,7 @@ public:
         // The line over the lists: string table 0x12D of this group, numbered from 1, 0 for none.
         std::uint32_t textGroup = 0;
         std::uint16_t message = 0;
+        bool grave = false;  // asks where to move a grave (Dialog type 0x1D)
     };
     struct Destination {
         std::int32_t neighborhood = 0, lot = 0;
@@ -2046,6 +2106,13 @@ public:
         firstNames_[id] = std::move(name);
         ++namesVersion_;
     }
+    // A first name a script gave a Sim while playing. Saving the lot writes it into the Sim's
+    // character file when it has one.
+    void renameFirstName(std::int16_t id, std::string name) {
+        setNeighborFirstName(id, std::move(name));
+        renamedFirstNames_.insert(id);
+    }
+    const std::set<std::int16_t>& renamedFirstNames() const { return renamedFirstNames_; }
     // Counts the first names given while playing, so a name shown can tell it has changed.
     std::uint32_t namesVersion() const { return namesVersion_; }
     // A neighbor's first name when the game gave it one while playing, nothing when its character
@@ -2059,7 +2126,7 @@ public:
         surnames_[id] = std::move(name);
         ++namesVersion_;
     }
-    // A surname a script gave a Sim while playing (Copy Last Name). Saving the lot writes it into the
+    // A surname a script gave a Sim while playing (such as Copy Last Name). Saving the lot writes it into the
     // Sim's character file when it has one.
     void renameSurname(std::int16_t id, std::string name) {
         setNeighborSurname(id, std::move(name));
@@ -2070,7 +2137,7 @@ public:
         const auto it = surnames_.find(id);
         return it == surnames_.end() ? std::nullopt : std::optional<std::string>{it->second};
     }
-    // A neighbor's bio as the player edited it in Simology, nothing while its character file's stands.
+    // A neighbor's bio as the player or a script changed it, nothing while its character file's stands.
     // Saving the lot writes it into the character file.
     void setNeighborBio(std::int16_t id, std::string bio) { bios_[id] = std::move(bio); }
     const std::map<std::int16_t, std::string>& neighborBios() const { return bios_; }
@@ -2170,6 +2237,21 @@ public:
     using OutfitProperty = std::function<std::optional<std::int16_t>(std::int16_t neighbor, std::uint16_t category, std::uint16_t property)>;
     void setOutfitProperty(OutfitProperty f) { outfitProperty_ = std::move(f); }
     const OutfitProperty& outfitProperty() const { return outfitProperty_; }
+    // The tops, bottoms and whole outfits of a neighbor's age data, as a household's wardrobe would
+    // own them. Set by the app, which reads looks.
+    using NeighborOutfits = std::function<std::vector<scenegraph::Link>(std::int16_t neighbor)>;
+    void setNeighborOutfits(NeighborOutfits f) { neighborOutfits_ = std::move(f); }
+    const NeighborOutfits& neighborOutfits() const { return neighborOutfits_; }
+    // The clothes of an outfit object type that suit a neighbor's gender, as a household's wardrobe
+    // would own them. Set by the app, which reads looks.
+    struct OutfitObjectClothes {
+        bool simFound = false;  // the neighbor has age data of its own
+        bool anyFits = false;   // the object holds an outfit for its gender
+        std::vector<scenegraph::Link> outfits;
+    };
+    using OutfitObjectClothesOf = std::function<OutfitObjectClothes(std::uint32_t guid, std::int16_t neighbor)>;
+    void setOutfitObjectClothes(OutfitObjectClothesOf f) { outfitObjectClothes_ = std::move(f); }
+    const OutfitObjectClothesOf& outfitObjectClothes() const { return outfitObjectClothes_; }
     // Whether a neighbor's Sim is defined in a character file of its own (the neighborhood's
     // Characters folder), the only kind the game unlinks. Without it, none is.
     using HasCharacterFile = std::function<bool(std::int16_t neighbor)>;
@@ -2229,9 +2311,10 @@ public:
     void setObjectFits(ObjectFits f) { objectFits_ = std::move(f); }
     const ObjectFits& objectFits() const { return objectFits_; }
     // Whether another object or a Sim stands in the way of `placed` at (x, y) in tiles on `level` facing
-    // `direction`, by the part of the placement test that compares it with what is round it. Set by the
-    // simulation. Without it nothing is ever in the way.
-    using ObjectInTheWay = std::function<bool(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction)>;
+    // `direction`, by the part of the placement test that compares it with what is round it. Objects
+    // must stay `border` tiles clear of it. Set by the simulation. Without it nothing is ever in the way.
+    using ObjectInTheWay =
+        std::function<bool(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction, float border)>;
     void setObjectInTheWay(ObjectInTheWay f) { objectInTheWay_ = std::move(f); }
     const ObjectInTheWay& objectInTheWay() const { return objectInTheWay_; }
     // Whether the character of neighbor `neighbor` is loaded, for Generic Sims Call 0x1D. Asking
@@ -2373,6 +2456,8 @@ public:
         }
         return next;
     }
+    // The ids of the Sims in the order they were added. Some may be gone, so each needs looking up.
+    const std::vector<std::int16_t>& personList();
     // The lot's staircases (ObjM instance 2): each staircase number with its pieces' object ids, the
     // steps from the top down, then the top landing, the placeholders and the foot landing. A new
     // staircase takes the first number with no entry, and deleting one goes through its list. The
@@ -2419,6 +2504,21 @@ public:
     }
 
 private:
+    // Of the families `lots` puts on lot `lot`, the one the game lists first: the highest rank
+    // (familyRanks) and then the highest id. Called with a neighborhood only.
+    std::optional<std::uint32_t> firstFamilyAt(const std::map<std::uint32_t, std::int32_t>& lots, std::int32_t lot) const {
+        const auto rankOf = [&](std::uint32_t family) {
+            const auto it = hood_->familyRanks.find(family);
+            return std::pair{it != hood_->familyRanks.end() ? it->second : 0, static_cast<std::int32_t>(family)};
+        };
+        std::optional<std::uint32_t> first;
+        for (const auto& [family, at] : lots) {
+            if (at == lot && (!first || rankOf(family) > rankOf(*first))) {
+                first = family;
+            }
+        }
+        return first;
+    }
     std::optional<std::int32_t> standingRegion(int level, double x, double y) const;
 
     std::map<std::int16_t, std::unique_ptr<SimObject>> objects_;
@@ -2447,6 +2547,7 @@ private:
     WallTiles sightWalls_;
     WallTiles snapWalls_;
     WallTiles nearWalls_;
+    WallTiles loadWalls_;
     RoomMap weatherRegions_;
     OutsideGrid outside_;
     std::map<std::pair<std::int16_t, std::int16_t>, std::vector<std::int32_t>> neighborRelationships_;
@@ -2530,7 +2631,8 @@ private:
     void showNextNames();
     std::map<std::int16_t, std::string> firstNames_;
     std::map<std::int16_t, std::string> surnames_;
-    std::set<std::int16_t> renamedSurnames_;
+    std::set<std::int16_t> renamedFirstNames_, renamedSurnames_;
+    std::map<std::int32_t, LotChanges> lotChanges_;
     std::map<std::int16_t, std::string> bios_;
     std::array<std::string, 2> babyFirstNames_;
     RayQuery rayQuery_;
@@ -2540,13 +2642,18 @@ private:
     PlatformRegion platformRegion_;
     std::vector<RoundedPoolCorner> roundedPoolCorners_;
     TerrainHeight terrainHeight_;
+    TerrainHeight waterHeight_;
     std::optional<NeighborRemap> neighborRemap_;
+    NeighborRemap lotRemap_;
+    content::LotOutfits lotOutfits_;
     std::optional<std::int64_t> lastGuidCount_;
     GuidClock guidClock_;
     AnimationTurns animationTurns_;
     LinkedGroups linkedGroups_;
     ObjectMade objectMade_;
     OutfitProperty outfitProperty_;
+    NeighborOutfits neighborOutfits_;
+    OutfitObjectClothesOf outfitObjectClothes_;
     HasCharacterFile hasCharacterFile_;
     ArchiveReader archiveReader_;
     HasOutfit hasOutfit_;
@@ -2581,12 +2688,18 @@ private:
     std::size_t keptCount_ = 0;  // objects kept until the lot unloads
     std::vector<std::int16_t> newlyKept_;  // see takeNewlyKept
     bool relationshipAdded_ = false;  // since the last purge
-    std::set<std::int16_t> footprintChanges_;
+    std::set<std::int16_t> footprintChanges_, stepOverChanges_;
+    void footprintChanged(std::int16_t id) {
+        footprintChanges_.insert(id);
+        stepOverChanges_.insert(id);
+    }
     // Each object by its id (1..32767), beside objects_, so find() is one read: scripts look objects
     // up all the time. Null for ids with no object.
     std::vector<SimObject*> byId_ = std::vector<SimObject*>(0x8000, nullptr);
     std::int16_t highestId_ = 0;
     std::uint32_t addCount_ = 0;
+    std::vector<std::int16_t> personList_;
+    std::uint32_t personListCount_ = 0;  // addCount_ when personList_ was made
     // The game's object list, which Set to Next's general searches walk: each id's next and
     // previous id, with id 0 standing for the list's ends. A loaded object joins the back and a new
     // object the front, as in the game.

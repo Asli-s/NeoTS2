@@ -420,7 +420,8 @@ void moveParts(World& world, const SimObject& moved) {
     }
 }
 
-std::optional<std::int16_t> placementCode(const World& world, const SimObject& object, const SnapTarget& target, bool testSim) {
+std::optional<std::int16_t> placementCode(const World& world, const SimObject& object, const SnapTarget& target, bool testSim,
+                                          float border) {
     constexpr std::int16_t kOffLotCode = 2, kInTheWayCode = 0x0C;
     const auto& test = world.objectInTheWay();
     const auto codeAt = [&](const SimObject& placed, std::int32_t x, std::int32_t y, std::int32_t level,
@@ -428,7 +429,7 @@ std::optional<std::int16_t> placementCode(const World& world, const SimObject& o
         if (x == kOffLot || y == kOffLot || !inLot(world, tiles(x), tiles(y), true)) {
             return kOffLotCode;
         }
-        if (test && (testSim || !placed.isPerson()) && test(placed, tiles(x), tiles(y), level, facing)) {
+        if (test && (testSim || !placed.isPerson()) && test(placed, tiles(x), tiles(y), level, facing, border)) {
             return kInTheWayCode;
         }
         return std::nullopt;
@@ -449,9 +450,9 @@ std::optional<std::int16_t> placementCode(const World& world, const SimObject& o
     return std::nullopt;
 }
 
-bool passesPlacementTest(const World& world, const SimObject& object, const SnapTarget& target) {
+bool passesPlacementTest(const World& world, const SimObject& object, const SnapTarget& target, float border) {
     constexpr float kFixed = 65536.0f;
-    if (placementCode(world, object, target, true)) {
+    if (placementCode(world, object, target, true, border)) {
         return false;
     }
     const auto& fits = world.objectFits();

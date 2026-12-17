@@ -7,6 +7,9 @@ namespace ts2::sim::vm_detail {
 namespace {
 
 constexpr std::size_t kContainerField = 0x02;
+// The token that lists a grave for its lot, and its properties: the lot and the lot's neighborhood.
+constexpr std::uint32_t kGraveToken = 0xCF6FF511;
+constexpr std::size_t kGraveLot = 0, kGraveNeighborhood = 4;
 
 // Appends what an object archive of `object` holds: the object, a multi-tile one as its parts in the
 // order the game makes them, then unless `noSlotContents` what each part's slots hold, depth first and
@@ -66,6 +69,16 @@ bool addArchived(World& world, CodeSource& code, const SimObject& object, bool n
         }
     }
     return true;
+}
+
+// Whether a token is the hidden copy of a death memory, which Sims gossip with, and names no owner.
+// Pleasantview and Strangetown ship with a few.
+bool isOwnerlessDeathGossip(const InventoryToken& token) {
+    constexpr std::uint32_t kDeathMemory = 0x0C8CB8A4, kFamilyDeathMemory = 0x4DBF998E;
+    constexpr std::uint16_t kVisible = 0x01, kMemory = 0x02;
+    constexpr std::size_t kOwner = 4;  // a neighbor id
+    return (token.guid == kDeathMemory || token.guid == kFamilyDeathMemory) && (token.flags & (kVisible | kMemory)) == kMemory &&
+           token.properties.size() > kOwner && token.properties[kOwner] == 0;
 }
 
 } // namespace
@@ -225,6 +238,14 @@ bool Execution::singularTokens(Inventory& inventory, std::uint8_t op, std::uint3
             return false;
         }
         t->properties.push_back(value());
+        // BUGFIX: when everyone in an apartment has died, the Grim Reaper sends the graves to the first
+        // community lot of any neighborhood, but lists them under the one being played. No lot matches
+        // that, so the graves are gone. A grave is listed under the neighborhood its lot is in.
+        if (t->guid == kGraveToken && t->properties.size() == kGraveNeighborhood + 1) {
+            if (const auto placedIn = world().placedLotNeighborhood(t->properties[kGraveLot])) {
+                t->properties[kGraveNeighborhood] = checkedResult(*placedIn);
+            }
+        }
         return true;
     }
     case 5: {  // pop the token's last property
@@ -244,6 +265,12 @@ bool Execution::singularTokens(Inventory& inventory, std::uint8_t op, std::uint3
             return false;
         }
         copyToObject(self, *t, kind, id, false, static_cast<std::size_t>(i));
+        // BUGFIX: gossip leaves out only memories whose owner is the speaker, so the game always takes
+        // one with no owner, shows it broken and passes it on to the listener. The scripts look at this
+        // flag first and skip what is no memory. The token itself stays as it is, also when written back.
+        if (isOwnerlessDeathGossip(*t)) {
+            self.tokenSource.flags = 0;
+        }
         return true;
     }
     case 7: {  // read a property of the object's token
@@ -326,27 +353,15 @@ bool Execution::singularTokens(Inventory& inventory, std::uint8_t op, std::uint3
         if (object == nullptr || tokens.size() > 0x7FFE) {
             return false;
         }
+        // Operation 19 leaves out what the object's slots hold, and the tree removes the object itself.
+        const std::optional<std::uint32_t> archive = archiveObject(*object, kind, id, op == 19, false);
+        if (!archive) {
+            return false;
+        }
         InventoryToken t;
         t.guid = object->definition.guid();
         t.flags = flagsValue;
-        // A Sim's own inventory keeps its archives in the Sim's character file, and the global and lot
-        // inventories keep theirs in the neighborhood's package (owner 0). Operation 19 leaves out what
-        // the object's slots hold, and the tree removes the object itself. Where a family
-        // inventory's archives go is not known yet, so its tokens get an id with no archive.
-        const bool neighbor = kind == static_cast<int>(InventoryKind::Neighbor);
-        if (neighbor || kind == static_cast<int>(InventoryKind::Global) || kind == static_cast<int>(InventoryKind::Lot)) {
-            const std::int16_t owner = neighbor ? id : 0;
-            World::PendingArchive archive;
-            if (!addArchived(world(), code_, *object, op == 19, archive.objects)) {
-                return false;
-            }
-            archive.id = world().nextArchiveId(owner);
-            archive.owner = owner;
-            t.value2 = archive.id;
-            world().addPendingArchive(std::move(archive));
-        } else {
-            t.value2 = world().nextArchiveId();
-        }
+        t.value2 = *archive;
         tokens.push_back(std::make_shared<InventoryToken>(std::move(t)));
         return true;
     }
@@ -359,8 +374,7 @@ bool Execution::singularTokens(Inventory& inventory, std::uint8_t op, std::uint3
         const std::shared_ptr<InventoryToken> held = tokens[static_cast<std::size_t>(i)];
         // A token naming an object archive gets the archived objects back, their Load function given
         // 1, the inventory's kind and owner and the index, as Inventory:createObjectFromToken does.
-        // Which of the inventory's two values comes second is not known yet. Without an archive it
-        // is a new object of the token's type. The token stays.
+        // Without an archive it is a new object of the token's type. The token stays.
         const std::array<std::int16_t, 4> params{1, static_cast<std::int16_t>(kind), id, i};
         const std::int16_t made = held->value2 != 0 ? restoreArchive(held->value2, params) : createOutOfWorld(held->guid);
         if (made == 0 || world().find(made) == nullptr) {
@@ -369,9 +383,70 @@ bool Execution::singularTokens(Inventory& inventory, std::uint8_t op, std::uint3
         stackObject() = made;
         return true;
     }
-    default:
-        throw Stop{Outcome::Unsupported, "Manage Inventory operation not implemented", hex(op, 2)};
+    case 18: {  // add a copy of the token at the index of a second inventory (kind byte 6, id the value)
+        const auto second = secondInventory(o, false, value);
+        return second && world().copyToken(second->kind, second->id, index(), static_cast<InventoryKind>(kind), id);
     }
+    default:  // the game does nothing for an operation it doesn't know
+        return false;
+    }
+}
+
+// The second inventory of the operations that copy between two: byte 6 as byte 0 names the first (kind
+// and the counted bit), its id `value`. None when its counted bit isn't the one the operation needs.
+// A missing one is an error.
+template <typename Value>
+std::optional<Execution::InventoryName> Execution::secondInventory(const std::array<std::uint8_t, 16>& o, bool counted, Value value) {
+    if (((o[6] & 0x08) != 0) != counted) {
+        return std::nullopt;
+    }
+    const int kind = o[6] & 0x07;
+    const std::int16_t id = value();
+    if (kind > static_cast<int>(InventoryKind::GameWide) || world().inventory(static_cast<InventoryKind>(kind), id) == nullptr) {
+        throw Stop{Outcome::Error, "inventory not found", std::to_string(kind) + " " + std::to_string(id)};
+    }
+    return InventoryName{static_cast<InventoryKind>(kind), id};
+}
+
+// A Sim's own inventory keeps its archives in the Sim's character file, and the global and lot
+// inventories keep theirs in the neighborhood's package (owner 0). Where a family inventory's
+// archives go is not known yet, so its tokens get an id with no archive.
+std::optional<std::uint32_t> Execution::archiveObject(const SimObject& object, int kind, std::int16_t id, bool noSlotContents, bool copied) {
+    const bool neighbor = kind == static_cast<int>(InventoryKind::Neighbor);
+    if (!neighbor && kind != static_cast<int>(InventoryKind::Global) && kind != static_cast<int>(InventoryKind::Lot)) {
+        return world().nextArchiveId();
+    }
+    World::PendingArchive archive;
+    if (!addArchived(world(), code_, object, noSlotContents, archive.objects)) {
+        return std::nullopt;
+    }
+    archive.owner = neighbor ? id : std::int16_t{0};
+    archive.id = world().nextArchiveId(archive.owner);
+    archive.copied = copied;
+    const std::uint32_t made = archive.id;
+    world().addPendingArchive(std::move(archive));
+    return made;
+}
+
+// Adds `count` to the list's token of the GUID and kind, made with the flags and category when the list
+// has none. False for a count below 1.
+bool Execution::addCounted(TokenList& tokens, std::uint32_t guid, std::int16_t kind, std::uint16_t flags, std::int16_t count,
+                           std::uint16_t category) {
+    if (count < 1) {
+        return false;
+    }
+    const auto held = std::ranges::find_if(tokens, [&](const auto& t) { return t->guid == guid && property(*t, 1) == kind; });
+    if (held != tokens.end()) {
+        setProperty(**held, 0, static_cast<std::int16_t>(std::min<std::int32_t>(property(**held, 0) + count, 0x7FFF)));
+        return true;
+    }
+    auto made = std::make_shared<InventoryToken>();
+    made->guid = guid;
+    made->flags = flags;
+    made->category = category;
+    made->properties = {count, kind};
+    tokens.push_back(std::move(made));
+    return true;
 }
 
 // Counted tokens are kept per GUID and kind (property 1, from byte 9). Property 0 is the count.
@@ -390,18 +465,7 @@ bool Execution::countedTokens(Inventory& inventory, std::uint8_t op, std::uint32
         }
         return std::nullopt;
     };
-    auto add = [&](std::uint32_t g, std::int16_t k, std::uint16_t flags, std::int16_t n) {
-        if (n < 1) {
-            return false;
-        }
-        if (const auto i = find(g, k)) {
-            auto& t = *tokens[*i];
-            setProperty(t, 0, static_cast<std::int16_t>(std::min<std::int32_t>(property(t, 0) + n, 0x7FFF)));
-        } else {
-            tokens.push_back(std::make_shared<InventoryToken>(InventoryToken{g, flags, 0, 0, 0, {n, k}}));
-        }
-        return true;
-    };
+    auto add = [&](std::uint32_t g, std::int16_t k, std::uint16_t flags, std::int16_t n) { return addCounted(tokens, g, k, flags, n, 0); };
     auto remove = [&](std::uint32_t g, std::int16_t k, std::int16_t n) {
         if (n < 1) {
             return false;
@@ -506,8 +570,18 @@ bool Execution::countedTokens(Inventory& inventory, std::uint8_t op, std::uint32
     case 10:  // how many counted tokens there are
         result(static_cast<std::int32_t>(tokens.size()));
         return true;
+    case 11: {  // add as many as the token at the index counts to the second inventory (see secondInventory)
+        const auto second = secondInventory(o, true, value);
+        const InventoryToken* t = second ? at(index()) : nullptr;
+        if (t == nullptr) {
+            return false;
+        }
+        const InventoryToken copy = *t;
+        return addCounted(world().inventory(second->kind, second->id)->counted, copy.guid, property(copy, 1), copy.flags, property(copy, 0),
+                          copy.category);
+    }
     default:
-        throw Stop{Outcome::Unsupported, "Manage Inventory operation not implemented", "counted " + hex(op, 2)};
+        return false;
     }
 }
 

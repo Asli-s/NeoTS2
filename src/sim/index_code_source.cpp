@@ -360,6 +360,10 @@ const std::map<std::string, std::string>* IndexCodeSource::ageData(std::uint32_t
     return it->second ? &*it->second : nullptr;
 }
 
+bool IndexCodeSource::hasResource(const scenegraph::Link& key) {
+    return index_.find({key.type, key.group, key.instance, key.instanceHigh}) != nullptr;
+}
+
 std::optional<std::vector<std::uint8_t>> IndexCodeSource::characterResource(std::uint32_t type, std::uint32_t group) {
     const auto* r = index_.find({type, group, 1, 0});
     if (r == nullptr) {

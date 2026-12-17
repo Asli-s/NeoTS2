@@ -296,8 +296,8 @@ std::optional<xobj::SavedObject> recordToStartFrom(SaveState& save, const SimObj
 }
 
 // A Sim's route in progress for its routing aggregate, saved as the game saves a route that has
-// passed its pre-route tree and not taken a step yet: no helper object, the first flag set, and the
-// walk numbers and time zero. The walk restarts from where the Sim stands on load anyway. A slot Go To
+// passed its pre-route tree and not taken a step yet: the first flag set, and the walk numbers and
+// time zero. The walk restarts from where the Sim stands on load anyway. A slot Go To
 // Relative Position made is saved as slot -1 with its bytes. Empty when the Sim isn't walking.
 // The frame holding a route loaded with the lot that has not run again yet, or none.
 const Frame* routeToResume(const SimObject& sim) {
@@ -310,7 +310,6 @@ const Frame* routeToResume(const SimObject& sim) {
 }
 
 std::optional<lotrecords::RouteObject> routeInProgress(const SimObject& sim) {
-    constexpr std::int16_t kFirstGlobalSlot = 1000;
     if (const Frame* waiting = routeToResume(sim)) {
         return waiting->resumedRoute;
     }
@@ -332,6 +331,7 @@ std::optional<lotrecords::RouteObject> routeInProgress(const SimObject& sim) {
         route.slot = static_cast<std::int16_t>(walk.slotGlobal ? walk.slotNumber + kFirstGlobalSlot : walk.slotNumber);
     }
     route.flagA = 1;
+    route.helper = walk.eyeAttractor;
     route.tree = walk.tree;
     route.owner = frame.stackObjectId;
     route.owner2 = frame.runningOnId;
@@ -473,6 +473,7 @@ xobj::SavedObject objectRecord(const xobj::SavedObject& loaded, const SimObject&
     record.temps = object.thread.temps;
     record.header.location = {static_cast<float>(object.x) / 65536.0f, static_cast<float>(object.y) / 65536.0f};
     record.header.value1 = object.level;
+    record.header.stepOver = object.stepOver;
     if (object.staircase >= 0) {
         record.header.value3 = object.stairHeight;
         record.header.value4 = object.staircase;
@@ -764,6 +765,10 @@ void buildPendingArchives(SaveState& save) {
         return out;
     };
     for (const World::PendingArchive& pending : save.world.pendingArchives()) {
+        if (!pending.record.empty()) {
+            save.counts.archives.push_back({pending.id, pending.owner, pending.record});
+            continue;
+        }
         archive::Record record;
         bool whole = !pending.objects.empty();
         for (const World::PendingObject& object : pending.objects) {

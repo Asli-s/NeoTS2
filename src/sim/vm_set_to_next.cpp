@@ -136,6 +136,8 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
         return nextObjectOwner(targetOwner, targetData, f);
     case kSearchVehicle:
         return nextVehicle(targetOwner, targetData, f);
+    case kSearchAllRound:
+        return nextAllRound(o, targetOwner, targetData, f);
     case kSearchAdjacent:
         return nextAdjacent(o, targetOwner, targetData, f);
     case kSearchFamilyTie:
@@ -223,9 +225,20 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
         matches = [room](const SimObject& s) { return s.data[kRoomDataField] == room; };
         break;
     }
+    case kSearchUsesWaterOrPower: {
+        // Object data 0x4C and 0x4D: the water and the power it uses, below 0 for what makes it.
+        constexpr std::size_t kWaterField = 0x4C, kPowerField = 0x4D;
+        matches = [](const SimObject& s) { return s.data[kWaterField] != 0 || s.data[kPowerField] != 0; };
+        break;
+    }
     case kSearchHauntable:
         matches = [](const SimObject& s) { return s.definition.field(objd::field::kHauntable) != 0; };
         break;
+    case kSearchWantCategoryInTemp0: {
+        const std::int16_t category = thread_.temps[0];
+        matches = [category](const SimObject& s) { return static_cast<std::int16_t>(s.definition.field(objd::field::kWantCategory)) == category; };
+        break;
+    }
     case kSearchPerson:        matches = speciesIs([](std::int16_t v) { return v == 0; }); break;
     case kSearchAnySpecies:    matches = speciesIs([](std::int16_t) { return true; }); break;
     case kSearchNonHuman:      matches = speciesIs([](std::int16_t v) { return v != 0; }); break;
@@ -253,7 +266,9 @@ bool Execution::setToNext(const bhav::Instruction& in, Frame& f) {
     // keep their own lists, whose order is not known yet.
     const bool walksObjectList = searchType == kSearchObject || searchType == kSearchNonPerson ||
                                  searchType == kSearchCategoryInParam0 || searchType == kSearchCategoryInTemp0 ||
-                                 searchType == kSearchObjectInRoomInTemp0 || searchType == kSearchHauntable;
+                                 searchType == kSearchObjectInRoomInTemp0 || searchType == kSearchHauntable ||
+                                 searchType == kSearchUsesWaterOrPower ||
+                                 searchType == kSearchWantCategoryInTemp0;
     const bool walksPersonList = searchType == kSearchPerson || searchType == kSearchAnySpecies ||
                                  searchType == kSearchNonHuman || searchType == kSearchSpecies1Or2 ||
                                  searchType == kSearchSpecies1 || searchType == kSearchSpecies2 ||
@@ -569,11 +584,8 @@ bool Execution::nextUnlistedNeighbor(const Filters& passesFilters, std::uint8_t 
     return false;
 }
 
-// Next object beside the object in local [byte 6], in its room: the first object on the tile
-// at +x, then +y, -x and -y, continuing after the side the target is on. Running out is false
-// and leaves the target as it is.
-bool Execution::nextAdjacent(const std::array<std::uint8_t, 16>& o, std::uint8_t targetOwner, std::uint16_t targetData,
-                  Frame& f) {
+// The object in local [byte 6], which the searches round an object go by.
+const SimObject& Execution::referenceInLocal(const std::array<std::uint8_t, 16>& o, const Frame& f) {
     const std::uint8_t local = o[6];
     if (local >= f.locals.size()) {
         throw Stop{Outcome::Error, "stack number out of range", std::to_string(local)};
@@ -583,10 +595,54 @@ bool Execution::nextAdjacent(const std::array<std::uint8_t, 16>& o, std::uint8_t
         throw Stop{Outcome::Error, "reference to tree parameter when no parameter exists",
                    std::to_string(f.locals[local])};
     }
-    if (!reference->tile) {
+    return *reference;
+}
+
+// Next object on the eight tiles round the object in local [byte 6], then on its own tile. The rest of
+// the target's tile comes first, whatever its room. Of each later tile the first object counts, if it
+// is in the reference object's room. Running out is false and leaves the target as it is.
+bool Execution::nextAllRound(const std::array<std::uint8_t, 16>& o, std::uint8_t targetOwner, std::uint16_t targetData, Frame& f) {
+    const SimObject& reference = referenceInLocal(o, f);
+    if (!reference.tile) {
         return false;
     }
-    const Tile origin = *reference->tile;
+    const Tile origin = *reference.tile;
+    // The game keeps its own order per tile, which isn't saved. We use id order.
+    const auto onTile = [&](const Tile& tile, std::int16_t after) {
+        return world().nextAfter(after, [&](const SimObject& s) { return s.tile == tile && s.id != reference.id && !s.deleting; });
+    };
+    constexpr std::array<std::pair<int, int>, 9> kRound{{{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {0, 0}}};
+    std::size_t step = 0;
+    if (const SimObject* current = world().find(read(targetOwner, targetData, f)); current != nullptr && current->tile) {
+        if (const SimObject* next = onTile(*current->tile, current->id)) {
+            write(targetOwner, targetData, f, next->id);
+            return true;
+        }
+        const std::pair offset{current->tile->x - origin.x, current->tile->y - origin.y};
+        step = static_cast<std::size_t>(std::ranges::find(kRound, offset) - kRound.begin()) + 1;
+    }
+    for (; step < kRound.size(); ++step) {
+        const auto [dx, dy] = kRound[step];
+        const Tile tile{static_cast<std::uint8_t>(origin.x + dx), static_cast<std::uint8_t>(origin.y + dy), origin.level};
+        const SimObject* first = onTile(tile, std::numeric_limits<std::int16_t>::min());
+        if (first != nullptr && first->data[kRoomDataField] == reference.data[kRoomDataField]) {
+            write(targetOwner, targetData, f, first->id);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Next object beside the object in local [byte 6], in its room: the first object on the tile
+// at +x, then +y, -x and -y, continuing after the side the target is on. Running out is false
+// and leaves the target as it is.
+bool Execution::nextAdjacent(const std::array<std::uint8_t, 16>& o, std::uint8_t targetOwner, std::uint16_t targetData,
+                  Frame& f) {
+    const SimObject& reference = referenceInLocal(o, f);
+    if (!reference.tile) {
+        return false;
+    }
+    const Tile origin = *reference.tile;
     auto sign = [](int v) { return (v > 0) - (v < 0); };
     int dx = 1;
     int dy = 0;
@@ -617,7 +673,7 @@ bool Execution::nextAdjacent(const std::array<std::uint8_t, 16>& o, std::uint8_t
         // The game takes the first object of the tile's own list. We use the lowest id.
         const SimObject* candidate = world().nextAfter(std::numeric_limits<std::int16_t>::min(),
                                                        [&](const SimObject& s) { return s.tile == side; });
-        if (candidate != nullptr && candidate->data[kRoomDataField] == reference->data[kRoomDataField]) {
+        if (candidate != nullptr && candidate->data[kRoomDataField] == reference.data[kRoomDataField]) {
             write(targetOwner, targetData, f, candidate->id);
             return true;
         }

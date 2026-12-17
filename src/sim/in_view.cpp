@@ -4,6 +4,7 @@
 #include "sim/idle_spot.hpp"
 #include "sim/world.hpp"
 
+#include <numbers>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -96,6 +97,53 @@ std::vector<std::int16_t> objectsInView(const World& world, const SimObject& sim
     });
     std::sort(ids.begin(), ids.end());
     return ids;
+}
+
+void watchPeople(World& world, SimObject& sim, const std::function<void(const SightChange&)>& changed) {
+    constexpr float kNoticed = 2.5f, kLost = 3.0f;  // tiles
+    constexpr float kPi = std::numbers::pi_v<float>;
+    constexpr float kHalfAngle = kPi * 3 / 8;
+    constexpr std::size_t kDirection = 0x01;
+    if (!sim.tile) {
+        return;
+    }
+    auto& seen = sim.peopleInSight;
+    // Copied, as a change may run a script that adds Sims.
+    const std::vector<std::int16_t> persons = world.personList();
+    for (const std::int16_t id : persons) {
+        const SimObject* other = world.find(id);
+        if (other == nullptr || other == &sim) {
+            continue;
+        }
+        const auto at = std::ranges::find(seen, id);
+        const bool wasSeen = at != seen.end();
+        if (!other->tile) {
+            if (wasSeen) {
+                seen.erase(at);
+                changed({id, true, true});
+            }
+            continue;
+        }
+        const float dx = static_cast<float>(other->x) / 65536.0f - static_cast<float>(sim.x) / 65536.0f;
+        const float dy = static_cast<float>(other->y) / 65536.0f - static_cast<float>(sim.y) / 65536.0f;
+        const float distance = std::sqrt(dx * dx + dy * dy);
+        const bool sameStorey = other->level == sim.level;
+        if (!wasSeen && (distance >= kNoticed || !sameStorey)) {
+            continue;
+        }
+        const float facing = static_cast<float>(2 - sim.data[kDirection]) * (kPi / 4);
+        const float turn = std::remainder(std::atan2(-dy, dx) - facing, 2 * kPi);
+        const bool ahead = std::abs(turn) < kHalfAngle;
+        if (!wasSeen) {
+            if (ahead) {
+                seen.push_back(id);
+                changed({id, false, false});
+            }
+        } else if (distance > kLost || !sameStorey || !ahead) {
+            seen.erase(at);
+            changed({id, true, !sameStorey});
+        }
+    }
 }
 
 } // namespace ts2::sim

@@ -16,6 +16,7 @@ constexpr std::uint32_t kTargetNamed = 1u << 21;  // the slot's name entry names
 constexpr std::size_t kLeadField = 0x13;
 constexpr std::uint16_t kPortalFunction = 15;  // OBJf entry
 constexpr std::uint16_t kDoorType = 8, kFirstStairType = 10, kLastStairType = 12;
+constexpr std::size_t kFirstLinkField = 0x58, kSecondLinkField = 0x5D;  // see addObjectLink
 constexpr std::uint16_t kStairPortalType = 12;  // a modular stair's top part
 constexpr std::size_t kNextDownField = 0x50;    // the next part down a modular stair
 constexpr int kMostStairParts = 64;             // broken links could make a loop
@@ -24,6 +25,13 @@ struct Entry {
     std::string name;
     StairPortal::End end;
 };
+
+bool isStair(std::uint16_t objectType) { return objectType >= kFirstStairType && objectType <= kLastStairType; }
+
+std::uint16_t typeOf(CodeSource& code, const SimObject& object) {
+    const ObjectType* type = code.objectType(object.definition.guid());
+    return type != nullptr ? type->definition.field(objd::field::kType) : 0;
+}
 
 bool hasPortalFunction(CodeSource& code, const ObjectType& type) {
     const auto* functions = code.objectFunctions(type);
@@ -60,6 +68,44 @@ const SimObject* lastDown(const World& world, const SimObject& top) {
     return at;
 }
 
+// Where a Sim stands at routing slot `index` of `part`. None for a slot the part lacks and for one
+// whose bone the model lacks.
+std::optional<StairPortal::End> slotEnd(const World& world, CodeSource& code, const SimObject& part, std::int16_t index) {
+    const ObjectType* type = code.objectType(part.definition.guid());
+    if (type == nullptr || index < 0 || static_cast<std::size_t>(index) >= type->routingSlots.size()) {
+        return std::nullopt;
+    }
+    const slot::Entry& slot = type->routingSlots[static_cast<std::size_t>(index)];
+    std::optional<ModelBone> joint;
+    if (isBoneSlot(slot)) {
+        const auto text = slot.bone >= 0 ? code.string(type->group, kModelBones, static_cast<std::size_t>(slot.bone)) : std::nullopt;
+        joint = text ? modelJoint(world, part, slotJointNames(*text).front()) : std::nullopt;
+    }
+    const auto spot = routingSlotTarget(part, slot, joint);
+    if (!spot) {
+        return std::nullopt;
+    }
+    return StairPortal::End{static_cast<float>(spot->x) / 65536.0f, static_cast<float>(spot->y) / 65536.0f, part.level, part.id, index, spot->facing};
+}
+
+// A part can also lead to another object, as an elevator does to the next floor's and a sectional
+// sofa to its neighbour. Scripts keep two such links, each in five fields of object data: the part's
+// own slot, the other object's slot, its id and its GUID (low word first). A link to an object since
+// deleted, or whose id another type took, leads nowhere.
+void addObjectLink(const World& world, CodeSource& code, const SimObject& part, std::size_t field, std::vector<std::pair<StairPortal::End, StairPortal::End>>& out) {
+    const std::int16_t* link = part.data.data() + field;
+    const SimObject* other = link[2] > 0 ? world.find(link[2]) : nullptr;
+    const std::uint32_t guid = static_cast<std::uint16_t>(link[3]) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(link[4])) << 16;
+    if (other == nullptr || other->definition.guid() != guid || other->x == kOffLot || other->y == kOffLot) {
+        return;
+    }
+    const auto from = slotEnd(world, code, part, link[0]);
+    const auto to = slotEnd(world, code, *other, link[1]);
+    if (from && to) {
+        out.emplace_back(*from, *to);
+    }
+}
+
 // The ways through one stair or door: the slot pairs of its parts (`group`, the same lead).
 void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::vector<const SimObject*> group,
                 std::vector<StairPortal>& out) {
@@ -67,8 +113,7 @@ void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::ve
     std::vector<const SimObject*> parts;
     for (const SimObject* part : group) {
         parts.push_back(part);
-        const ObjectType* type = code.objectType(part->definition.guid());
-        if (type != nullptr && type->definition.field(objd::field::kType) == kStairPortalType) {
+        if (typeOf(code, *part) == kStairPortalType) {
             if (const SimObject* end = lastDown(world, *part); end != part) {
                 parts.push_back(end);
             }
@@ -76,6 +121,7 @@ void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::ve
     }
     std::vector<Entry> entries;
     std::vector<std::pair<std::string, std::string>> pairs;
+    std::vector<std::pair<StairPortal::End, StairPortal::End>> links;
     const auto known = [&](const std::string& name) {
         return std::any_of(entries.begin(), entries.end(), [&](const Entry& e) { return e.name == name; });
     };
@@ -117,6 +163,10 @@ void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::ve
             }
         }
     }
+    for (const SimObject* part : group) {
+        addObjectLink(world, code, *part, kFirstLinkField, links);
+        addObjectLink(world, code, *part, kSecondLinkField, links);
+    }
     const auto find = [&](const std::string& name) -> const Entry* {
         for (const Entry& e : entries) {
             if (e.name == name) {
@@ -128,23 +178,32 @@ void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::ve
     for (const auto& [a, b] : pairs) {
         const Entry* ea = find(a);
         const Entry* eb = find(b);
-        if (ea == nullptr || eb == nullptr || ea == eb) {
-            continue;
+        if (ea != nullptr && eb != nullptr && ea != eb) {
+            links.emplace_back(ea->end, eb->end);
         }
-        const SimObject* part = world.find(ea->end.part);
+    }
+    for (const auto& [a, b] : links) {
+        const SimObject* part = world.find(a.part);
         const ObjectType* type = part != nullptr ? code.objectType(part->definition.guid()) : nullptr;
         if (type == nullptr || !hasPortalFunction(code, *type)) {
             continue;
         }
-        // The end whose slot is the part's first is where the way starts. With neither, it goes both ways.
         StairPortal p;
         p.owner = lead;
-        p.from = eb->end.slot == 0 && ea->end.slot != 0 ? eb->end : ea->end;
-        p.to = eb->end.slot == 0 && ea->end.slot != 0 ? ea->end : eb->end;
-        p.twoWay = ea->end.slot != 0 && eb->end.slot != 0;
-        const bool named = p.from.part == ea->end.part && p.from.slot == ea->end.slot;
-        p.forward = named;
-        p.backward = !named;
+        p.from = a;
+        p.to = b;
+        p.forward = true;
+        // On stairs and doors the end whose slot is the part's first is where the way starts, and with
+        // neither it goes both ways. Any other object's pair leads only from the slot naming its
+        // partner, so the way back needs a pair of its own.
+        const std::uint16_t kind = type->definition.field(objd::field::kType);
+        if (isStair(kind) || kind == kDoorType) {
+            p.twoWay = a.slot != 0 && b.slot != 0;
+            if (b.slot == 0 && a.slot != 0) {
+                std::swap(p.from, p.to);
+                std::swap(p.forward, p.backward);
+            }
+        }
         const auto again = std::find_if(out.begin(), out.end(), [&](const StairPortal& q) {
             return q.owner == p.owner && q.from.part == p.from.part && q.from.slot == p.from.slot && q.to.part == p.to.part &&
                    q.to.slot == p.to.slot;
@@ -160,17 +219,20 @@ void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::ve
 
 } // namespace
 
+bool isStairOrPortal(CodeSource& code, const SimObject& object) {
+    const ObjectType* type = code.objectType(object.definition.guid());
+    if (type == nullptr || object.isPerson()) {
+        return false;
+    }
+    const std::uint16_t kind = type->definition.field(objd::field::kType);
+    return isStair(kind) || (kind != kDoorType && hasPortalFunction(code, *type));
+}
+
 std::vector<StairPortal> stairPortals(const World& world, CodeSource& code) {
     // The parts of stairs and other portal objects by their lead, in id order.
     std::map<std::int16_t, std::vector<const SimObject*>> stairs;
     world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
-        if (o.isPerson() || o.removed || o.x == kOffLot || o.y == kOffLot) {
-            return false;
-        }
-        const ObjectType* type = code.objectType(o.definition.guid());
-        const std::uint16_t kind = type != nullptr ? type->definition.field(objd::field::kType) : 0;
-        const bool stair = kind >= kFirstStairType && kind <= kLastStairType;
-        if (stair || (type != nullptr && kind != kDoorType && hasPortalFunction(code, *type))) {
+        if (!o.removed && o.x != kOffLot && o.y != kOffLot && isStairOrPortal(code, o)) {
             stairs[o.data[kLeadField] != 0 ? o.data[kLeadField] : o.id].push_back(&o);
         }
         return false;

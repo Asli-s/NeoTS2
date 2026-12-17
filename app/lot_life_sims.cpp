@@ -436,7 +436,21 @@ std::optional<ts2::sim::World::BuiltOutfit> LotLife::buildOutfit(const ts2::sim:
         ts2::scene::AgeData& data = working->second;
         ts2::sim::World::BuiltOutfit built;
         if (request.sourceGuid != 0 && (request.sourceGuid & 0x7FFF) == request.sourceGuid) {
-            ts2::diag::warnOnce("Change Outfit: an outfit numbered in the neighborhood's age data isn't worn yet (PR-63)");
+            // A small number is one of the lot's work outfits. It is worn when it suits the Sim.
+            const auto& outfits = sim_->world().lotOutfits();
+            if (const auto numbered = outfits.find(request.sourceGuid); numbered != outfits.end()) {
+                const ts2::scene::AgeData outfit = ts2::scene::readAgeData(numbered->second.properties, numbered->second.references);
+                const auto suits = [&](const char* property) {
+                    const std::uint32_t madeFor = ts2::propset::number(outfit.properties, property);
+                    return madeFor == 0 || (madeFor & ts2::propset::number(data.properties, property)) != 0;
+                };
+                if (suits("age") && suits("gender")) {
+                    for (const auto& problem : ts2::scene::putOn(data, outfit)) {
+                        ts2::diag::warnOnce(std::format("a work outfit: {}", problem));
+                    }
+                    built.sourceFound = true;
+                }
+            }
         } else if (request.sourceGuid != 0) {
             // The Sim's own type gives its age data as last saved, with the outfits planned or changed
             // since it loaded, as the game stores a Sim's changed age data back among its resources.
@@ -477,17 +491,17 @@ std::optional<ts2::sim::World::BuiltOutfit> LotLife::buildOutfit(const ts2::sim:
 }
 
 void LotLife::dressFromSource(std::int16_t id) {
-    constexpr std::size_t kCurrentOutfit = 0x08, kDefaultSource = 0x69, kSourceGuidLow = 0x77, kSourceGuidHigh = 0x78;
+    constexpr std::size_t kCurrentOutfit = 0x08, kWorkOutfit = 0x69, kSourceGuidLow = 0x77, kSourceGuidHigh = 0x78;
     auto* sim = sim_->world().find(id);
     if (sim == nullptr || !sim->isPerson() || sim->personData.size() <= kSourceGuidHigh) {
         return;
     }
-    const std::uint32_t guid = static_cast<std::uint16_t>(sim->personData[kSourceGuidLow]) |
-                               static_cast<std::uint32_t>(static_cast<std::uint16_t>(sim->personData[kSourceGuidHigh])) << 16;
+    std::uint32_t guid = static_cast<std::uint16_t>(sim->personData[kSourceGuidLow]) |
+                         static_cast<std::uint32_t>(static_cast<std::uint16_t>(sim->personData[kSourceGuidHigh])) << 16;
     if (guid == 0) {
-        if (sim->personData[kDefaultSource] != 0) {
-            ts2::diag::warnOnce("a Sim's default outfit source (person data 0x69) isn't worn yet (PR-63)");
-        }
+        guid = static_cast<std::uint32_t>(std::int32_t{sim->personData[kWorkOutfit]});
+    }
+    if (guid == 0) {
         // A Sim saved in another outfit of its own, as one in the bath or shower is, wears it again.
         const ts2::sim::SimObject::OutfitChange saved{sim->personData[kCurrentOutfit], std::nullopt};
         if (saved.categoryFlag() != kEverydayOutfit) {

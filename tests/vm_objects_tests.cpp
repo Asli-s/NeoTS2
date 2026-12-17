@@ -6,9 +6,11 @@
 #include "sim/global_objects.hpp"
 #include "sim/hood_save.hpp"
 #include "sim/lot_value.hpp"
+#include "sim/lua_runtime.hpp"
 #include "sim/made_person.hpp"
 #include "sim/object_model.hpp"
 #include "sim/object_reset.hpp"
+#include "sim/object_surroundings.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/selection.hpp"
 #include "sim/snap.hpp"
@@ -186,7 +188,7 @@ void aSimResetMovesASeatedSimOutOfItsSlot() {
     CHECK(chair.slots[0] == 0 && sim.data[2] == 0 && sim.data[3] == -1);
     CHECK(sim.x == 3 * 65536 + 32768 && sim.y == 4 * 65536 + 32768 && sim.tile && sim.data[1] == 3);
     // A standing Sim that no longer fits the slot leaves it too, and the tile in the way is passed by.
-    w.world.setObjectInTheWay([](const ts2::sim::SimObject&, float x, float y, std::int32_t, std::int16_t) {
+    w.world.setObjectInTheWay([](const ts2::sim::SimObject&, float x, float y, std::int32_t, std::int16_t, float) {
         return static_cast<int>(x) == 3 && static_cast<int>(y) == 4;
     });
     seat();
@@ -992,6 +994,170 @@ void familyFundsAreReadAndSet() {
     CHECK(written.funds == 30500 && written.funds2 == 777);
 }
 
+// A neighborhood of family 6 (home lot 10: neighbors 8, a man of 30, and 9) and family 7 (neighbor 5).
+std::shared_ptr<ts2::sim::SavedNeighborhood> twoFamilies() {
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighborIds = {5, 8, 9};
+    for (const std::int16_t id : std::initializer_list<std::int16_t>{5, 8, 9}) {
+        hood->neighbors[id].guid = 0x0D000000u + static_cast<std::uint32_t>(id);
+        hood->neighbors[id].personData.assign(0xE7, 0);
+        hood->neighbors[id].personData[0x3D] = id == 5 ? 7 : 6;
+    }
+    hood->familyLots = {{6, 10}, {7, 0}};
+    hood->familyFunds = {{6, 100}, {7, 12345}};
+    return hood;
+}
+
+// Generic Sims Calls 0x05 (a family moving in brings its money), 0x16 (two neighbors become
+// spouses), 0x24 (the family at home on a lot) and 0x4A (a template lot's id here).
+void familyCallsOfMovingInAndMarrying() {
+    ts2::sim::World world;
+    const auto hood = twoFamilies();
+    world.setNeighborhood(hood);
+    world.setLotNumber(10);
+    world.setLotRemap({{3, 12}});
+    MemoryCodeSource code;
+    addGenericCallTree(code, 0x1000, 0x05, {7, 0, 0, 0, 0});
+    addGenericCallTree(code, 0x1001, 0x05, {99, 0, 0, 0, 0});
+    addGenericCallTree(code, 0x1002, 0x16, {8, 5, 0, 0, 0});
+    addGenericCallTree(code, 0x1003, 0x16, {8, 77, 0, 0, 0});
+    addGenericCallTree(code, 0x1004, 0x24, {10, 0, 0, 0, 0});
+    addGenericCallTree(code, 0x1005, 0x24, {11, 0, 0, 0, 0});
+    addGenericCallTree(code, 0x1006, 0x4A, {3, 0, 0, 0, 0});
+    addGenericCallTree(code, 0x1007, 0x4A, {4, 0, 0, 0, 0});
+    ts2::sim::SimObject& runner = world.create(kObjectGroup, typed(0x0BADF00D));
+    Vm vm(code, {}, &world);
+    const auto& t = runner.thread.temps;
+    ts2::sim::setFunds(vm.globals, 500);
+    CHECK(vm.run(runner, 0x1000).outcome == Outcome::True && ts2::sim::funds(vm.globals) == 12845);
+    CHECK(vm.run(runner, 0x1001).outcome == Outcome::False && ts2::sim::funds(vm.globals) == 12845);
+    CHECK(vm.run(runner, 0x1002).outcome == Outcome::True);
+    CHECK(world.familyTies(8, ts2::famt::TieType::Spouse) == std::vector<std::int16_t>{5});
+    CHECK(world.familyTies(5, ts2::famt::TieType::Spouse) == std::vector<std::int16_t>{8});
+    CHECK(vm.run(runner, 0x1003).outcome == Outcome::Error);
+    CHECK(vm.run(runner, 0x1004).outcome == Outcome::True && t[1] == 6);
+    CHECK(vm.run(runner, 0x1005).outcome == Outcome::True && t[1] == -1);
+    CHECK(vm.run(runner, 0x1006).outcome == Outcome::True && t[1] == 12);
+    CHECK(vm.run(runner, 0x1007).outcome == Outcome::True && t[1] == -1);
+}
+
+// Generic Sims Calls 0x52 to 0x54 and 0x3D put clothes in the wardrobe of a neighbor's family, and
+// 0x4C tells whether one of the lot's work outfits suits a Sim.
+void wardrobeAndWorkOutfitCalls() {
+    ts2::sim::World world;
+    world.setNeighborhood(twoFamilies());
+    MemoryCodeSource code;
+    const ts2::scenegraph::Link coat{0xEBCF3E27, 0x1C050000, 0x00012345, 0};
+    const ts2::scenegraph::Link dress{0xEBCF3E27, 0x1C050000, 0x00000077, 0};
+    code.resources = {coat};
+    const auto clothesTree = [&](std::uint16_t instance, std::uint8_t call, std::int16_t neighbor) {
+        const std::array<std::uint16_t, 8> temps{0, static_cast<std::uint16_t>(neighbor), 0x0001, 0x2345, 0x1C05, 0x0000, 0xEBCF, 0x3E27};
+        std::vector<Instruction> tree;
+        for (std::uint16_t i = 0; i < temps.size(); ++i) {
+            tree.push_back(expr(owner::kTemp, i, op::kAssign, owner::kLiteral, temps[i], static_cast<std::uint16_t>(i + 1), E));
+        }
+        Instruction in = primitiveCall(0x0001, T, F);
+        in.operands[0] = call;
+        tree.push_back(in);
+        code.add(kObjectGroup, instance, bhav(tree));
+    };
+    clothesTree(0x1000, 0x53, 8);
+    clothesTree(0x1001, 0x52, 8);
+    clothesTree(0x1002, 0x54, 8);
+    clothesTree(0x1003, 0x52, 44);
+    addGenericCallTree(code, 0x1004, 0x3D, {0x0010, 0x0D01, 8, 0, 0});
+    addGenericCallTree(code, 0x1005, 0x4C, {2, 2, 0, 0, 0});
+    addGenericCallTree(code, 0x1006, 0x4C, {3, 2, 0, 0, 0});
+    addGenericCallTree(code, 0x1007, 0x4C, {4, 2, 0, 0, 0});
+    for (const std::uint32_t guid : {0x0D000008u, 0x0D010010u}) {
+        code.addObjectType(kObjectGroup, typed(guid));
+    }
+    ts2::sim::SimObject& runner = world.create(kObjectGroup, typed(0x0BADF00D));
+    ts2::sim::SimObject& man = world.create(kObjectGroup, typed(0x0D000008, ts2::sim::kPersonType));
+    CHECK(man.id == 2);
+    man.personData[0x3A] = 30;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(runner, 0x1000).outcome == Outcome::False);
+    CHECK(vm.run(runner, 0x1001).outcome == Outcome::True && world.familyWardrobeHas(6, coat));
+    CHECK(vm.run(runner, 0x1000).outcome == Outcome::True);
+    CHECK(vm.run(runner, 0x1002).outcome == Outcome::True);
+    code.resources.clear();
+    CHECK(vm.run(runner, 0x1002).outcome == Outcome::False);
+    CHECK(vm.run(runner, 0x1003).outcome == Outcome::Error);
+
+    CHECK(vm.run(runner, 0x1004).outcome == Outcome::Unsupported);  // nothing can read looks
+    ts2::sim::World::OutfitObjectClothes clothes{true, true, {dress}};
+    world.setOutfitObjectClothes([&](std::uint32_t guid, std::int16_t neighbor) {
+        CHECK(guid == 0x0D010010 && neighbor == 8);
+        return clothes;
+    });
+    CHECK(vm.run(runner, 0x1004).outcome == Outcome::True && world.familyWardrobeHas(6, dress));
+    clothes = {true, false, {}};
+    CHECK(vm.run(runner, 0x1004).outcome == Outcome::Error);
+    clothes = {};
+    CHECK(vm.run(runner, 0x1004).outcome == Outcome::False);
+
+    world.setLotOutfits({{2, {{{"age", "8"}, {"gender", "2"}}, {}}}, {3, {{{"age", "8"}, {"gender", "1"}}, {}}}});
+    CHECK(vm.run(runner, 0x1005).outcome == Outcome::True);
+    CHECK(vm.run(runner, 0x1006).outcome == Outcome::False);  // a woman's
+    CHECK(vm.run(runner, 0x1007).outcome == Outcome::False);  // the lot has none
+    man.personData[0xAF] = 1;                                 // a young adult
+    CHECK(vm.run(runner, 0x1005).outcome == Outcome::False);
+}
+
+// Generic Sims Call 0x12 pauses the game (0), lets it run (1) or sets its speed (2 and up), 0x29
+// gives a Sim zits and 0x42 puts person data at a share of a range.
+void speedZitsAndScaledPersonData() {
+    ts2::sim::World world;
+    MemoryCodeSource code;
+    addGenericCallTree(code, 0x1000, 0x12, {0, 0, 0, 0, 0});
+    addGenericCallTree(code, 0x1001, 0x12, {1, 0, 0, 0, 0});
+    addGenericCallTree(code, 0x1002, 0x12, {3, 0, 0, 0, 0});
+    Instruction zits = primitiveCall(0x0001, T, F);
+    zits.operands[0] = 0x29;
+    code.add(kObjectGroup, 0x1003, bhav({expr(owner::kStackObjectId, 0, op::kAssign, owner::kLiteral, 1, 1, E),
+                                         expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 1, 2, E), zits}));
+    Instruction scale = primitiveCall(0x0001, T, F);
+    scale.operands[0] = 0x42;
+    code.add(kObjectGroup, 0x1004, bhav({scale}, 4));
+    ts2::sim::SimObject& sim = world.create(kObjectGroup, typed(0x0D000008, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    const auto& g = vm.globals;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && g[ts2::sim::global::kPaused] == 1);
+    CHECK(vm.run(sim, 0x1002).outcome == Outcome::True && g[ts2::sim::global::kPaused] == 1 && g[ts2::sim::global::kSpeed] == 3);
+    CHECK(vm.run(sim, 0x1001).outcome == Outcome::True && g[ts2::sim::global::kPaused] == 0 && g[ts2::sim::global::kSpeed] == 3);
+    CHECK(vm.run(sim, 0x1003).outcome == Outcome::True && sim.faceOverrides.size() == 1 && sim.faceOverrides[0].on);
+    sim.personData[0x10] = 250;
+    const std::array<std::int16_t, 4> range{0x0B, -100, 100, 0x10};
+    CHECK(vm.run(sim, 0x1004, range).outcome == Outcome::True && sim.personData[0x0B] == -50);
+    const std::array<std::int16_t, 4> tooWide{0x0B, -1002, 100, 0x10};
+    CHECK(vm.run(sim, 0x1004, tooWide).outcome == Outcome::True && sim.personData[0x0B] == -50);
+}
+
+// Generic Sims Call 0x4F starts an object over: its data and attributes go back to a new object's,
+// Init runs at once and Main from its next turn. Where it stands stays.
+void anObjectStartsOver() {
+    MemoryCodeSource code;
+    addGenericCallTree(code, 0x1000, 0x4F, {2, 0, 0, 0, 0});
+    addGenericCallTree(code, 0x1001, 0x4F, {1, 0, 0, 0, 0});
+    addGenericCallTree(code, 0x1002, 0x4F, {99, 0, 0, 0, 0});
+    code.addObjectType(kObjectGroup, typed(0x51515152));
+    ts2::sim::World world;
+    ts2::sim::SimObject& runner = world.create(kObjectGroup, typed(0x51515152));
+    ts2::sim::SimObject& fridge = world.create(kObjectGroup, typed(0x51515152));
+    fridge.attributes.assign(8, 5);
+    fridge.semiAttributes[0] = 5;
+    fridge.data[0x08] = 4;
+    fridge.data[0x01] = 2;
+    fridge.x = 12 << 16;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(runner, 0x1000).outcome == Outcome::True);
+    CHECK(fridge.attributes == std::vector<std::int16_t>(8, 0) && fridge.semiAttributes[0] == 0);
+    CHECK(fridge.data[0x08] == 0 && fridge.data[0x01] == 2 && fridge.x == 12 << 16);
+    CHECK(vm.run(runner, 0x1001).outcome == Outcome::Unsupported);  // its own code runs
+    CHECK(vm.run(runner, 0x1002).outcome == Outcome::True);
+}
+
 // The land part of a lot's value counts the lot's tiles less a row along each road side, and halves
 // round as the game's sum rounds them (97.5 just under its float gives 97).
 void landValueLeavesOutTheRoadRows() {
@@ -1606,6 +1772,35 @@ void testObjectTypeCanAskWhetherAGuidExists() {
     CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::True);
 }
 
+// With a neighbor id (byte 7 bit 0x02) it tests the Sim's type, here the template it was made from.
+void testObjectTypeFindsANeighborsTemplate() {
+    constexpr std::uint32_t kTownie = 0x0D0000B0, kTemplate = 0x7FD96B54;
+    MemoryCodeSource code;
+    auto townie = typed(kTownie, ts2::sim::kPersonType);
+    townie.fields[0x46] = static_cast<std::uint16_t>(kTemplate & 0xFFFF);
+    townie.fields[0x47] = static_cast<std::uint16_t>(kTemplate >> 16);
+    code.addObjectType(kObjectGroup, townie);
+    code.addObjectType(kObjectGroup, typed(kTemplate, ts2::sim::kPersonType));
+    const auto test = [&](std::uint16_t tree, std::uint32_t guid, std::uint16_t id, std::uint8_t flags) {
+        Instruction in = testObjectType(guid, owner::kLiteral, id, T, F);
+        in.operands[7] = flags;
+        code.add(kObjectGroup, tree, bhav({in}));
+    };
+    test(0x1000, kTemplate, 20, 0x03);
+    test(0x1001, kTemplate, 20, 0x02);
+    test(0x1002, kTownie, 20, 0x02);
+    test(0x1003, kTemplate, 21, 0x03);  // no such neighbor
+    SmallWorld w;
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->neighbors[20].guid = kTownie;
+    w.world.setNeighborhood(hood);
+    Vm vm(code, {}, &w.world);
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::False);
+    CHECK(vm.run(*w.controller, 0x1002).outcome == Outcome::True);
+    CHECK(vm.run(*w.controller, 0x1003).outcome == Outcome::False);
+}
+
 void createObjectCanTakeItsGuidFromTemps() {
     MemoryCodeSource code;
     code.addObjectType(kLampGroup, typed(kLampGuid), {}, {}, {ts2::slot::Entry{}, ts2::slot::Entry{}});
@@ -1806,7 +2001,7 @@ void snapTestsEveryPartAtItsSpot() {
     ts2::sim::snapTo(world, lead, {at(10.5f), at(10.5f), 1, std::int16_t{0}});
     // Something stands at 20.5, 21.5. With facing 2 the side part lands there.
     std::vector<std::int16_t> tested;
-    world.setObjectInTheWay([&](const ts2::sim::SimObject& placed, float x, float y, std::int32_t, std::int16_t facing) {
+    world.setObjectInTheWay([&](const ts2::sim::SimObject& placed, float x, float y, std::int32_t, std::int16_t facing, float) {
         tested.push_back(placed.id);
         return placed.id == side.id && x == 20.5f && y == 21.5f && facing == 2;
     });
@@ -2139,6 +2334,22 @@ void reachPutMeasuresTheHeightThroughContainers() {
     CHECK(reach(0x1001) == "a2o-tray-pick-get");
 }
 
+// Container slots that take things of any height.
+std::vector<ts2::slot::Entry> anyHeightSlots(std::size_t count) {
+    ts2::slot::Entry slot;
+    slot.type = ts2::slot::kContainerSlot;
+    slot.containerKind = 13;
+    return std::vector<ts2::slot::Entry>(count, slot);
+}
+
+// Gives a type an Init tree that says which heights its objects may stand at (object data 4).
+void addHeightInit(MemoryCodeSource& code, std::uint32_t group) {
+    code.add(group, 0x1F00, bhav({expr(owner::kMyData, 4, op::kAssign, owner::kLiteral, 1, T, E)}));
+    std::vector<ts2::objf::Function> functions(1);
+    functions[0].action = 0x1F00;
+    code.addFunctions(group, functions);
+}
+
 void snapIntoPutsTheObjectInTheSlot() {
     using namespace ts2::sim;
     const auto snapInto = [](std::uint8_t slot, std::uint8_t flags) {
@@ -2163,6 +2374,8 @@ void snapIntoPutsTheObjectInTheSlot() {
     auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType), 20);
     auto& cup = world.create(kLampGroup, typed(kLampGuid));
     auto& other = world.create(kLampGroup, typed(kLampGuid));
+    code.addObjectType(kObjectGroup, typed(0x51515151, kPersonType), {}, anyHeightSlots(20));
+    cup.data[4] = other.data[4] = 1;
     sim.x = 4 << 16;
     sim.y = 6 << 16;
     sim.level = 2;
@@ -2188,6 +2401,7 @@ void snapIntoPutsTheObjectInTheSlot() {
     CHECK(other.animation && other.animation->name == "o-generic-resettozero-pose" && !other.animation->fades && !other.ending);
     // A clip played until stopped plays on through the reset pose, as the plumbob turns on in a head.
     auto& plumbob = world.create(kLampGroup, typed(kLampGuid));
+    plumbob.data[4] = 1;
     plumbob.animation = PlayingAnimation{};
     plumbob.animation->name = "o-plumbob-spin";
     plumbob.animation->loops = true;
@@ -2195,11 +2409,24 @@ void snapIntoPutsTheObjectInTheSlot() {
     sim.thread.stackObjectId = plumbob.id;
     CHECK(vm.run(sim, 0x1004).outcome == Outcome::True && sim.slots[17] == plumbob.id);
     CHECK(plumbob.animation && plumbob.animation->name == "o-plumbob-spin");
+
+    // A slot for other heights refuses the object, and so does the container's own test (OBJf entry
+    // 0x34), with the code it leaves in its temp 0.
+    takeOutOfSlot(world, cup);
+    sim.thread.stackObjectId = cup.id;
+    cup.data[4] = 0;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False && sim.data[0x34] == 0x25 + 2 && cup.data[2] == 0);
+    cup.data[4] = 1;
+    code.add(kObjectGroup, 0x1005, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0x30, T, F)}));
+    std::vector<ts2::objf::Function> functions(0x35);
+    functions[0x34].action = 0x1005;
+    code.addFunctions(kObjectGroup, functions);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False && sim.data[0x34] == 0x30 + 2 && sim.slots[18] == 0);
 }
 
 // Placements 1 "on top of me" and 2 "in my hand" both put the new object in my slot 0, at my place.
-// Off the lot it is false. A slot 0 that is missing or full fails the fit test: false, and the object
-// made for the test is gone again.
+// Off the lot it is false. A slot 0 that is missing, full or for other heights fails the slot test:
+// false, and the object made for the test is gone again.
 void createObjectGoesInMyHand() {
     MemoryCodeSource code;
     code.addObjectType(kLampGroup, typed(kLampGuid));
@@ -2211,7 +2438,10 @@ void createObjectGoesInMyHand() {
     sim.level = 1;
     code.add(kObjectGroup, 0x1000, bhav({createObject(kLampGuid, 0x02, 0, T, F)}));
     code.add(kObjectGroup, 0x1001, bhav({createObject(kLampGuid, 0x01, 0, T, F)}));
+    code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType), {}, anyHeightSlots(2));
     Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False && sim.slots[0] == 0);  // it stands at no height yet
+    addHeightInit(code, kLampGroup);
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
     const ts2::sim::SimObject* made = world.find(sim.thread.stackObjectId);
     CHECK(made != nullptr && sim.slots[0] == made->id && made->data[2] == sim.id && made->data[3] == 0 && made->x == sim.x &&
@@ -2245,6 +2475,11 @@ void createObjectGoesUnderneathMe() {
     const ts2::sim::SimObject* made = world.find(sim.thread.stackObjectId);
     CHECK(made != nullptr && made->x == sim.x && made->y == sim.y && made->level == 2 && made->data[2] == 0);
     CHECK(made->tile && made->tile->x == 4 && made->tile->y == 6 && made->tile->level == 2);
+
+    // Off the lot it is false and makes nothing, as a new urnstone's Pickup counts on.
+    sim.x = sim.y = ts2::sim::kOffLot;
+    const std::size_t before = world.size();
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::False && world.size() == before);
 }
 
 // Placement 0 "in front of me" puts the new object one whole tile from my exact place along my
@@ -2312,7 +2547,9 @@ void createObjectGoesInAnotherObjectsSlot() {
     intoTemp0Object.operands[9] = 1;
     code.add(kObjectGroup, 0x1000, bhav({intoStackObject}));
     code.add(kObjectGroup, 0x1001, bhav({intoTemp0Object}));
+    code.addObjectType(kObjectGroup, typed(0x52525252), {}, anyHeightSlots(3));
     Vm vm(code, {}, &world);
+    addHeightInit(code, kLampGroup);
     sim.thread.stackObjectId = meter.id;
     CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
     const ts2::sim::SimObject* made = world.find(sim.thread.stackObjectId);
@@ -2450,8 +2687,8 @@ void createObjectCanGoBelowTheObjectInALocal() {
     sim.thread.stackObjectId = 999;
     CHECK(vm.run(sim, 0x1004).outcome == Outcome::False);
 
-    // Placement 9: the tile next to me, my direction turned by local 0, facing back at me. Flag 0x08
-    // refuses a tile with something on it, 0x01 only one with the same type.
+    // Placement 9: the tile next to me, my direction turned by local 0. The lamp keeps its own facing.
+    // Flag 0x08 refuses a tile with something on it, 0x01 only one with the same type.
     sim.x = 2 << 16 | 0x8000;
     sim.y = 2 << 16 | 0x8000;
     sim.level = 2;
@@ -2467,7 +2704,7 @@ void createObjectCanGoBelowTheObjectInALocal() {
     sim.thread = {};
     CHECK(vm.run(sim, 0x1005).outcome == Outcome::True);
     made = world.find(sim.thread.stackObjectId);
-    CHECK(made != nullptr && made->x == (3 << 16 | 0x8000) && made->y == (2 << 16 | 0x8000) && made->data[1] == 6);
+    CHECK(made != nullptr && made->x == (3 << 16 | 0x8000) && made->y == (2 << 16 | 0x8000) && made->data[1] == 0);
     sim.thread = {};
     CHECK(vm.run(sim, 0x1006).outcome == Outcome::False);  // the lamp just made is there
     sim.thread = {};
@@ -2475,6 +2712,51 @@ void createObjectCanGoBelowTheObjectInALocal() {
     world.find(made->id)->definition = typed(kChairGuid);
     sim.thread = {};
     CHECK(vm.run(sim, 0x1007).outcome == Outcome::True && vm.run(sim, 0x1006).outcome == Outcome::False);
+}
+
+// Placement 9 puts nothing behind a wall, whichever way it is from me.
+void createObjectBesideMeStopsAtWalls() {
+    using ts2::sim::WallTiles;
+    MemoryCodeSource code;
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    code.add(kObjectGroup, 0x1000, bhav({createObject(kLampGuid, 0x09, 0, T, F)}, 0, 1));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    sim.x = sim.y = 4 << 16 | 0x8000;
+    sim.level = 1;
+    Vm vm(code, {}, &world);
+    // Wall lines on the four sides of my tile, by the direction (0 low y, 2 high x, 4 high y, 6 low x).
+    const std::array<std::array<float, 4>, 4> sides{{{4, 4, 5, 4}, {5, 4, 5, 5}, {4, 5, 5, 5}, {4, 4, 4, 5}}};
+    for (std::size_t walled = 0; walled < sides.size(); ++walled) {
+        WallTiles walls;
+        walls.add(0, sides[walled][0], sides[walled][1], sides[walled][2], sides[walled][3]);
+        world.setSnapWalls(walls);
+        for (std::size_t way = 0; way < sides.size(); ++way) {
+            sim.data[1] = static_cast<std::int16_t>(way * 2);
+            CHECK(vm.run(sim, 0x1000).outcome == (way == walled ? Outcome::False : Outcome::True));
+        }
+    }
+}
+
+// Flag 0x20 turns the new object to face as my stack object does. Without one it keeps its facing.
+void createObjectFacesLikeTheStackObject() {
+    MemoryCodeSource code;
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    code.add(kObjectGroup, 0x1000, bhav({createObject(kLampGuid, 0x05, 0x20, T, F)}));
+    code.add(kObjectGroup, 0x1001, bhav({createObject(kLampGuid, 0x05, 0, T, F)}));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& other = world.create(kObjectGroup, typed(kChairGuid));
+    sim.x = sim.y = 4 << 16 | 0x8000;
+    sim.level = 1;
+    other.data[1] = 6;
+    Vm vm(code, {}, &world);
+    const auto facing = [&](std::uint16_t tree, std::int16_t stackObject) {
+        sim.thread.stackObjectId = stackObject;
+        CHECK(vm.run(sim, tree).outcome == Outcome::True);
+        return world.find(sim.thread.stackObjectId)->data[1];
+    };
+    CHECK(facing(0x1000, other.id) == 6 && facing(0x1001, other.id) == 0 && facing(0x1000, 0) == 0);
 }
 
 // A lamp whose Init marks data 0x41 and whose Main (two params) waits first, then copies param 0 to
@@ -4003,6 +4285,27 @@ void destinationWaitsForThePick() {
     CHECK(w.controller->thread.temps[0] == 7 && w.controller->thread.temps[1] == 8);
 }
 
+// "Where would you like to move the grave?" (type 0x1D) is the same box. With nobody to show it the
+// grave stays: the dialog is false, as true would move it to the lot the temps happen to name.
+void graveDestinationWaitsForThePick() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x1D, 0x00)}));
+    SmallWorld w;
+    Vm vm(code, {}, &w.world);
+    auto start = [&] {
+        w.controller->thread = {};
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(vm.resume(*w.controller).outcome == Outcome::False);
+    w.world.setAsksDestination(true);
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(w.world.destinationAsked() != nullptr && w.world.destinationAsked()->grave);
+    w.world.answerDestination(ts2::sim::World::Destination{1, 31});
+    CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    CHECK(w.controller->thread.temps[0] == 1 && w.controller->thread.temps[1] == 31);
+}
+
 // The object type picker (type 0x34, "Call Sim Options") lists the GUIDs array 0 holds in halves,
 // title from byte 6 and caption from bytes 13-14. OK leaves only the picked GUID's halves in the
 // array, Cancel is false and leaves the array. Without anyone showing it the dialog is true.
@@ -4141,6 +4444,76 @@ void messageBoxWaitsForAButton() {
     CHECK(start() == Outcome::Sleeping);
     w.world.remove(*w.controller);
     CHECK(w.world.messageAsked() == nullptr);
+}
+
+// Texts that name households, lots, neighborhoods, outing groups and the scripts' values, such as the
+// deeds' "Buy Property" and the cemetery question. A name the neighborhood lacks leaves its token in place.
+void textsNameHouseholdsLotsAndGroups() {
+    struct DescribedSource : MemoryCodeSource {
+        std::optional<std::string> catalogString(std::uint32_t, std::uint16_t, std::size_t index) override {
+            return index == 0 ? "Lamp" : "It glows.";
+        }
+    } code;
+    const std::vector<std::pair<std::string, std::string>> cases{
+        {"$LotNameLocalByLotId:0", "Gothier Green"}, {"$LotNameLocalByLotId:3", "$LotNameLocalByLotId:3"},
+        {"$LotNameLocal:1", "165 Sim Lane"},         {"$NeighborhoodLocal:2", "Downtown"},
+        {"$PrimaryNeighborhood", "Pleasantview"},    {"The $Family home", "The Goth home"},
+        {"$FamilyAssets:4", "20,500"},               {"$GroupName:5", "Night City Teens"},
+        {"$CatalogLocal:6", "It glows."},            {"$$PropertyGlobalString:7:8", "$12,345"},
+    };
+    std::vector<std::string> texts;
+    for (const auto& c : cases) {
+        texts.push_back(c.first);
+    }
+    code.addStrings(kObjectGroup, 0x12D, texts);
+    code.addStrings(0x7FD46CD0, 0x133, {"luaLotValue"});
+    SmallWorld w;
+    code.addObjectType(kObjectGroup, w.controller->definition);
+    const std::int16_t values[]{31, 7, 3, 99, 5, 2, w.controller->id, 0x133, 1};
+    std::vector<Instruction> tree;
+    for (std::uint16_t i = 0; i < std::size(values); ++i) {
+        tree.push_back(expr(owner::kLocal, i, op::kAssign, owner::kLiteral, static_cast<std::uint16_t>(values[i]), static_cast<std::uint8_t>(i + 1), E));
+    }
+    Instruction in = dialog(0x00, 0x00);
+    in.operands[13] = 1;
+    in.operands[8] = 0x02;  // the text's line comes from temp 0
+    tree.push_back(in);
+    code.add(kObjectGroup, 0x1000, bhav(tree, 0, std::size(values)));
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->id = 1;
+    hood->neighborhoodNames = {{1, "Pleasantview"}, {3, "Downtown"}};
+    hood->lotNames = {{31, "Gothier Green"}, {12, "165 Sim Lane"}};
+    hood->lotTypes[12] = 0;
+    hood->familyLots[5] = 12;
+    hood->familyFunds[5] = 500;
+    hood->familyNames[5] = "Goth";
+    hood->neighbors[7].personData.assign(0x3E, 0);
+    hood->neighbors[7].personData[0x3D] = 5;
+    hood->groupNames = {"Outing", "Night City Teens"};
+    auto record = std::make_shared<ts2::ngbh::Neighborhood>();
+    record->global.singular.push_back({0xAFE3C527, 0, 0, 0, 0, {14, 2, 2}});
+    hood->record = record;
+    w.world.setNeighborhood(hood);
+    w.world.setSavedLotMoneyReader([](std::int32_t) { return ts2::sim::World::SavedLotMoney{0, 20000}; });
+    auto scripts = std::make_shared<ts2::sim::LuaRuntime>();
+    scripts->properties["luaLotValue"] = std::int32_t{12345};
+    w.world.setScripts(scripts);
+    w.world.setAsksMessages(true);
+    Vm vm(code, {}, &w.world);
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        w.controller->thread = {};
+        w.controller->thread.temps[0] = static_cast<std::int16_t>(i + 1);
+        w.controller->thread.stackObjectId = 7;
+        CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Sleeping);
+        const auto* asked = w.world.messageAsked();
+        CHECK(asked != nullptr);
+        if (asked != nullptr && asked->message != cases[i].second) {
+            std::printf("%s -> %s\n", cases[i].first.c_str(), asked->message.c_str());
+        }
+        CHECK(asked != nullptr && asked->message == cases[i].second);
+        w.world.answerMessage(0);
+        CHECK(vm.resume(*w.controller).outcome == Outcome::True);
+    }
 }
 
 // A semi-global tree's message box takes its texts from the code owner's own group, as the careers'
@@ -4296,6 +4669,160 @@ void removedObjectsLeaveTheirSlotAtOnce() {
     CHECK(food.x == ts2::sim::kOffLot && food.data[0x1D] == -1);
 }
 
+// What Remove Object leaves alone: an object already going doesn't run Pickup again, and one held by
+// something that is going goes with it.
+void removeObjectLeavesWhatIsAlreadyGoing() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({removeObject(1, 0x00, T, F)}));
+    code.add(kLampGroup, 0x1001, bhav({expr(owner::kMyData, 0x40, op::kAdd, owner::kLiteral, 1, T, E)}));
+    std::vector<ts2::objf::Function> functions(11);
+    functions[10].action = 0x1001;
+    code.addFunctions(kLampGroup, functions);
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& lamp = world.create(kLampGroup, typed(kLampGuid));
+    auto& table = world.create(kObjectGroup, typed(0x52525252), 1);
+    auto& held = world.create(kLampGroup, typed(kLampGuid));
+    ts2::sim::putInSlot(world, code, held, table, 0);
+    Vm vm(code, {}, &world);
+    sim.thread.stackObjectId = lamp.id;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && lamp.removed && lamp.data[0x40] == 1);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && lamp.data[0x40] == 1);
+
+    sim.thread.stackObjectId = table.id;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True && table.removed);
+    sim.thread.stackObjectId = held.id;
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    CHECK(held.data[0x40] == 0 && table.slots[0] == held.id);
+}
+
+// Removing one part of a multi-tile object takes all of them off the lot at once, after each ran
+// Pickup. Byte 2 bit 1 marks the whole object, through its lead.
+void removeObjectTakesEveryPartAway() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({removeObject(1, 0x02, T, F)}));
+    code.add(kLampGroup, 0x1001, bhav({expr(owner::kMyData, 0x40, op::kAdd, owner::kLiteral, 1, T, E)}));
+    std::vector<ts2::objf::Function> functions(11);
+    functions[10].action = 0x1001;
+    code.addFunctions(kLampGroup, functions);
+    auto partType = typed(kLampGuid);
+    partType.fields[ts2::objd::field::kMultiTileMasterId] = 7;
+    code.addObjectType(kLampGroup, partType);
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    auto& lead = world.create(kLampGroup, partType);
+    auto& part = world.create(kLampGroup, partType);
+    part.data[0x13] = lead.id;
+    lead.x = lead.y = part.y = 3 << 16;
+    part.x = 4 << 16;
+    sim.thread.stackObjectId = part.id;
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, 0x1000).outcome == Outcome::True);
+    CHECK(lead.data[0x40] == 1 && part.data[0x40] == 1);
+    CHECK(lead.x == ts2::sim::kOffLot && part.x == ts2::sim::kOffLot && lead.removed && part.removed);
+    CHECK(lead.sparesOthersInUse);
+}
+
+// Removing a Sim first runs the Cleanup (OBJf 3) of what it holds and of what it sits in, but never
+// of a vehicle.
+void removingASimCleansUpAroundIt() {
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({removeObject(1, 0x00, T, F)}));
+    code.add(kLampGroup, 0x1001, bhav({expr(owner::kMyData, 0x40, op::kAdd, owner::kLiteral, 1, T, E)}));
+    std::vector<ts2::objf::Function> functions(4);
+    functions[3].action = 0x1001;
+    code.addFunctions(kLampGroup, functions);
+    const auto carType = typed(kChairGuid, 0x0D);
+    code.addObjectType(kLampGroup, typed(kLampGuid));
+    code.addObjectType(kLampGroup, carType);
+    ts2::sim::World world;
+    auto& me = world.create(kObjectGroup, typed(0x52525252));
+    Vm vm(code, {}, &world);
+    const auto remove = [&](ts2::sim::SimObject& container) {
+        auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType), 1);
+        auto& cup = world.create(kLampGroup, typed(kLampGuid));
+        ts2::sim::putInSlot(world, code, cup, sim, 0);
+        ts2::sim::putInSlot(world, code, sim, container, 0);
+        me.thread.stackObjectId = sim.id;
+        CHECK(vm.run(me, 0x1000).outcome == Outcome::True && sim.removed && container.slots[0] == 0);
+        return cup.data[0x40];
+    };
+    auto& sofa = world.create(kLampGroup, typed(kLampGuid), 1);
+    auto& car = world.create(kLampGroup, carType, 1);
+    CHECK(remove(sofa) == 1 && sofa.data[0x40] == 1);
+    CHECK(remove(car) == 1 && car.data[0x40] == 0);
+}
+
+// A table top learns whether a seat faces its tile (object data 8 bit 0x100) as the chair is put
+// there, turned and moved off, and runs Placement again when that changed.
+void seatsFacingATableAreCounted() {
+    constexpr std::uint32_t kChairGroup = 0x7F000021, kTableGroup = 0x7F000022, kSeatGuid = 0x0C4A1201, kTableGuid = 0x7AB1E002;
+    MemoryCodeSource code;
+    code.add(kTableGroup, 0x1001, bhav({expr(owner::kMyData, 0x40, op::kAdd, owner::kLiteral, 1, T, E)}));
+    std::vector<ts2::objf::Function> chairFunctions(0x1B), tableFunctions(0x1A);
+    chairFunctions[0x1A].action = 0x1001;
+    tableFunctions[9].action = 0x1001;
+    tableFunctions[0x19].action = 0x1001;
+    code.addFunctions(kChairGroup, chairFunctions);
+    code.addFunctions(kTableGroup, tableFunctions);
+    code.addObjectType(kChairGroup, typed(kSeatGuid));
+    code.addObjectType(kTableGroup, typed(kTableGuid));
+    ts2::sim::World world;
+    auto& chair = world.create(kChairGroup, typed(kSeatGuid));
+    auto& table = world.create(kTableGroup, typed(kTableGuid));
+    const auto at = [](int x, int y, std::int16_t facing) { return ts2::sim::SnapTarget{(x << 16) + 0x8000, (y << 16) + 0x8000, 1, facing}; };
+    ts2::sim::snapTo(world, table, at(5, 5, 0));
+    int placements = 0;
+    const ts2::sim::FunctionRunner run{[](std::int16_t, std::uint16_t) {}, [&](std::int16_t id) { placements += id == table.id ? 1 : 0; }};
+    const auto move = [&](const ts2::sim::SnapTarget& target) {
+        const std::vector<std::int16_t> ids{chair.id};
+        const auto left = ts2::sim::leaveSeatTiles(world, code, ids);
+        ts2::sim::snapTo(world, chair, target);
+        ts2::sim::settleSurroundings(world, code, ids, left, run);
+    };
+    // North of the table, a chair faces it at facing 4.
+    move(at(5, 4, 4));
+    CHECK((table.data[8] & 0x100) != 0 && placements == 1);
+    move(at(5, 4, 0));
+    CHECK((table.data[8] & 0x100) == 0 && placements == 2);
+    move(at(6, 5, 6));
+    CHECK((table.data[8] & 0x100) != 0 && placements == 3);
+    move(at(9, 9, 6));
+    CHECK((table.data[8] & 0x100) == 0 && placements == 4);
+}
+
+// Object data 5 holds the walls around an object as it faces, its high byte kept, and Wall Adjacency
+// Changed (OBJf 6) runs only when they changed.
+void wallsAroundAnObjectAreRead() {
+    MemoryCodeSource code;
+    std::vector<ts2::objf::Function> functions(7);
+    functions[6].action = 0x1001;
+    code.addFunctions(kLampGroup, functions);
+    code.addObjectType(kLampGroup, typed(0x0C0C0C01));
+    ts2::sim::World world;
+    ts2::sim::WallTiles walls;
+    walls.add(0, 5, 5, 6, 5);  // the low y side of tile (5, 5)
+    walls.add(0, 5, 5, 6, 6);  // rising across it
+    world.setSnapWalls(std::move(walls));
+    auto& counter = world.create(kLampGroup, typed(0x0C0C0C01));
+    ts2::sim::snapTo(world, counter, ts2::sim::SnapTarget{(5 << 16) + 0x8000, (5 << 16) + 0x8000, 1, std::int16_t{0}});
+    counter.data[5] = 0x1200;
+    int runs = 0;
+    const ts2::sim::FunctionRunner run{[&](std::int16_t, std::uint16_t entry) { runs += entry == 6 ? 1 : 0; }, [](std::int16_t) {}};
+    ts2::sim::updateWallAdjacency(world, code, counter.id, run);
+    CHECK(counter.data[5] == 0x1284 && runs == 1);
+    ts2::sim::updateWallAdjacency(world, code, counter.id, run);
+    CHECK(runs == 1);
+    // A quarter turn moves the side and swaps the diagonals.
+    counter.data[1] = 2;
+    CHECK(ts2::sim::wallAdjacency(world, counter) == 0x1241);
+    counter.data[1] = 4;
+    CHECK(ts2::sim::wallAdjacency(world, counter) == 0x1288);
+    counter.data[1] = 6;
+    CHECK(ts2::sim::wallAdjacency(world, counter) == 0x1242);
+}
+
 // Remove Object takes the object from its spot as the game does: it runs Placement (OBJf 9) and then
 // Pickup (OBJf 10), and the container whose slot it leaves runs Placement after.
 void removeObjectRunsPlacementAndPickup() {
@@ -4440,6 +4967,42 @@ void loadedObjectsKeepTheirSavedAttributes() {
     ts2::sim::buildWorld(lot, code, world);
     CHECK(world.find(1)->attributes.size() == 9);
     CHECK(world.find(2)->attributes.size() == 12 && world.find(2)->attributes[8] == 5 && world.find(2)->attributes[11] == 0);
+}
+
+// An object whose mod is gone loads as its fallback type and starts over, as in the game. The debug
+// "Super Duper Hug" is never a fallback, and one saved on the lot doesn't load. A Sim keeps its type.
+void missingTypesLoadAsTheirFallback() {
+    constexpr std::uint32_t kGone = 0x0A000001, kChair = 0x0A000002, kHug = ts2::content::kDebugHugGuid;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kFridgeGuid));
+    code.addObjectType(kObjectGroup, typed(kChair));
+    code.addObjectType(kObjectGroup, typed(kHug));
+    ts2::content::Lot lot;
+    const auto add = [&](std::uint32_t id, std::uint32_t guid, std::uint32_t fallback, std::uint16_t kind = 4) {
+        ts2::content::LotObject saved;
+        saved.id = id;
+        saved.type = ts2::objt::Entry{};
+        saved.type->guid = guid;
+        saved.type->secondGuid = fallback;
+        saved.type->kind = kind;
+        lot.objects.push_back(saved);
+        lot.objectModels[id] = "saved";
+    };
+    add(1, kGone, kChair);
+    add(2, kGone, kHug);
+    add(3, kHug, kHug);
+    add(4, kFridgeGuid, kChair);
+    add(5, kGone, 0x0A000003);
+    add(6, kGone, kChair, ts2::objt::kPersonKind);
+    ts2::content::useFallbackTypes(lot, [&](std::uint32_t guid) { return code.objectType(guid) != nullptr; });
+    ts2::sim::World world;
+    const auto report = ts2::sim::buildWorld(lot, code, world);
+    CHECK(world.find(1) != nullptr && world.find(1)->definition.guid() == kChair);
+    CHECK(lot.objects[0].fallback && !lot.objectModels.contains(1));
+    CHECK(std::ranges::count(report.changedType, 1) == 1);
+    CHECK(world.find(2) == nullptr && world.find(3) == nullptr);
+    CHECK(world.find(4) != nullptr && world.find(4)->definition.guid() == kFridgeGuid && lot.objectModels.contains(4));
+    CHECK(world.find(5) == nullptr && world.find(6) == nullptr);
 }
 
 // A saved Placeholder or TemplatePerson among the ids the object map's wait table covers is marked
@@ -4826,6 +5389,10 @@ std::vector<Test> vmObjectTests() {
         {"set selected sim passes control", setSelectedSimPassesControl},
         {"Generic Sims Call 0x22 measures between lot centres", lotDistanceMeasuresBetweenLotCentres},
         {"Generic Sims Call 0x3E reads and sets family funds", familyFundsAreReadAndSet},
+        {"Generic Sims Calls for moving in and marrying", familyCallsOfMovingInAndMarrying},
+        {"Generic Sims Calls for wardrobes and work outfits", wardrobeAndWorkOutfitCalls},
+        {"Generic Sims Calls for speed, zits and scaled person data", speedZitsAndScaledPersonData},
+        {"Generic Sims Call 0x4F starts an object over", anObjectStartsOver},
         {"Building value sums walls, coverings and floors", buildingValueSumsWallsCoveringsAndFloors},
         {"Generic Sims Call 0x32 shares out a neighbor's family funds", neighborFamilyShareReadsTheSavedFunds},
         {"Lot value land leaves out the road rows", landValueLeavesOutTheRoadRows},
@@ -4857,12 +5424,17 @@ std::vector<Test> vmObjectTests() {
         {"Create Object goes in my hand", createObjectGoesInMyHand},
         {"Create Object goes in another object's slot", createObjectGoesInAnotherObjectsSlot},
         {"Create Object goes underneath me", createObjectGoesUnderneathMe},
+        {"Create Object beside me stops at walls", createObjectBesideMeStopsAtWalls},
+        {"Create Object can face like the stack object", createObjectFacesLikeTheStackObject},
         {"Create Object goes in front of me", createObjectGoesInFrontOfMe},
         {"Create Object at a spot that does not fit is deleted", createObjectAtASpotThatDoesNotFitIsDeleted},
         {"removed objects leave their slot", removedObjectsLeaveTheirSlot},
         {"use count follows interaction frames", useCountFollowsInteractionFrames},
         {"Sims forget a deleted object", simsForgetADeletedObject},
         {"Snap Into puts the object in the slot", snapIntoPutsTheObjectInTheSlot},
+        {"Remove Object leaves what is already going", removeObjectLeavesWhatIsAlreadyGoing},
+        {"Remove Object takes every part away", removeObjectTakesEveryPartAway},
+        {"removing a Sim cleans up around it", removingASimCleansUpAroundIt},
         {"Reach/Put moves the object at the clip's event", reachPutMovesTheObjectAtTheClipsEvent},
         {"Reach/Put measures the height through containers", reachPutMeasuresTheHeightThroughContainers},
         {"Reach/Put with the left hand plays mirrored", reachPutWithTheLeftHandPlaysMirrored},
@@ -4903,10 +5475,12 @@ std::vector<Test> vmObjectTests() {
         {"set baby name waits for the names", setBabyNameWaitsForTheNames},
         {"phone invite waits for the pick", phoneInviteWaitsForThePick},
         {"destination box waits for the pick", destinationWaitsForThePick},
+        {"destination box waits for the pick", graveDestinationWaitsForThePick},
         {"object type picker waits for the pick", typePickerWaitsForThePick},
         {"change appearance waits for the answer", changeAppearanceWaitsForTheAnswer},
         {"plan outfit waits for the answer", planOutfitWaitsForTheAnswer},
         {"message box waits for a button", messageBoxWaitsForAButton},
+        {"texts name households, lots and groups", textsNameHouseholdsLotsAndGroups},
         {"semi-global message box takes the owner's texts", semiGlobalMessageBoxTakesTheOwnersTexts},
         {"message box shows the stack neighbor's portrait", messageBoxShowsTheStackNeighborsPortrait},
         {"baby genes follow the game's rules", babyGenesFollowTheGameRules},
@@ -4918,12 +5492,15 @@ std::vector<Test> vmObjectTests() {
         {"new objects lead themselves", newObjectsLeadThemselves},
         {"Remove Object refuses protected objects", removeObjectRefusesProtectedObjects},
         {"removed objects leave their slot at once", removedObjectsLeaveTheirSlotAtOnce},
+        {"seats facing a table are counted", seatsFacingATableAreCounted},
+        {"the walls around an object are read", wallsAroundAnObjectAreRead},
         {"Remove Object runs Placement and Pickup", removeObjectRunsPlacementAndPickup},
         {"locked tiles refuse objects", lockedTilesRefuseObjects},
         {"Removed objects keep their data until purge", removedObjectsKeepTheirDataUntilPurge},
         {"Hidden Flags hide the model", hiddenFlagsHideTheModel},
         {"graphic writes change the model", graphicWritesChangeTheModel},
         {"an empty graphic row keeps the made model", emptyGraphicRowKeepsTheMadeModel},
+        {"missing types load as their fallback, never the debug hug", missingTypesLoadAsTheirFallback},
         {"loaded Placeholders and TemplatePersons are kept until unload", loadedPlaceholdersAreKeptUntilUnload},
         {"loaded objects keep their saved attributes", loadedObjectsKeepTheirSavedAttributes},
         {"a made person keeps its points and sign", madePersonKeepsItsPointsAndSign},
@@ -4936,5 +5513,6 @@ std::vector<Test> vmObjectTests() {
         {"GUID counts are shared by the run", testGuidCountsAreSharedByTheRun},
         {"Test Object Type on missing object is false", testObjectTypeOnMissingObjectIsFalse},
         {"Test Object Type can ask whether a GUID exists", testObjectTypeCanAskWhetherAGuidExists},
+        {"Test Object Type finds a neighbor's template", testObjectTypeFindsANeighborsTemplate},
     };
 }

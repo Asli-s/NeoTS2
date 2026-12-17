@@ -136,6 +136,7 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
             builder.setPoolStylePonds(poolStylePonds);
             builder.setSmoothLotSkirts(smoothLotSkirts);
             auto lot = ts2::content::loadLot(file);
+            ts2::scene::useFallbackTypes(lot, *assets.get());
             worldBounds = lot.worldBounds;
             if (footprint && hoodScene->terrain) {
                 builder.setLotSea(ts2::scene::lotSea(*hoodScene->terrain, *footprint, worldBounds ? &*worldBounds : nullptr));

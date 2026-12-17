@@ -1,4 +1,5 @@
 #include "sim/lot_save_detail.hpp"
+#include "content/lot.hpp"
 #include "formats/objd.hpp"
 #include "sim/lot_simulation.hpp"
 #include "sim/type_signature.hpp"
@@ -11,12 +12,25 @@ namespace ts2::sim {
 
 using namespace lot_save_detail;
 
+namespace {
+
+// BUGFIX: a type saved with the debug hug as its fallback turns into it in the original game once its
+// mod is removed (see content::useFallbackTypes). Saved without one, its objects just go.
+void dropDebugHugFallback(objt::Entry& entry) {
+    if (entry.secondGuid == content::kDebugHugGuid && entry.guid != content::kDebugHugGuid) {
+        entry.secondGuid = 0;
+    }
+}
+
+} // namespace
+
 namespace lot_save_detail {
 
 objt::ObjectTypeTable typeTableRecord(const objt::ObjectTypeTable& loaded, const TypeOwners& owners,
                                       const std::unordered_set<std::uint32_t>& stale) {
     objt::ObjectTypeTable table = loaded;
     for (objt::Entry& entry : table.entries) {
+        dropDebugHugFallback(entry);
         const auto now = owners.savedValues.find(entry.guid);
         if (now == owners.savedValues.end() || stale.contains(entry.guid)) {
             continue;
@@ -37,8 +51,8 @@ namespace {
 // load compares (see savedTypeValues), its semi-global attribute count (the semi-global's attribute
 // labels, string table 0x100, or 0 without a semi-global), its index, its kind (OBJD field 9), its
 // catalog name, its flag (1 for a multi-tile part, 3 for the master, else 0) and the GUID at OBJD
-// fields 0x1D and 0x1E. A part has no name, and a type whose catalog name is missing or empty is
-// named by a star and its OBJD name.
+// fields 0x1D and 0x1E, its fallback type. A part has no name, and a type whose catalog name is
+// missing or empty is named by a star and its OBJD name.
 objt::Entry typeEntry(CodeSource& code, const ObjectType& type, std::uint16_t index) {
     const objd::ObjectDefinition& d = type.definition;
     objt::Entry entry;
@@ -60,6 +74,7 @@ objt::Entry typeEntry(CodeSource& code, const ObjectType& type, std::uint16_t in
     }
     constexpr std::size_t kSecondGuid = 208;
     entry.secondGuid = static_cast<std::uint32_t>(d.scriptField(kSecondGuid).value_or(0));
+    dropDebugHugFallback(entry);
     return entry;
 }
 
@@ -107,13 +122,10 @@ void addNewTypes(const dbpf::PackageImage& package, LotSimulation& simulation, T
         return false;
     });
     for (const World::PendingArchive& archive : simulation.world().pendingArchives()) {
-        for (const World::PendingObject& object : archive.objects) {
-            for (const std::int16_t id : object.parts) {
-                const SimObject* part = simulation.world().findIncludingRemoved(id);
-                const ObjectType* type = part != nullptr ? simulation.code().objectType(part->definition.guid()) : nullptr;
-                if (type != nullptr && known.insert(type->definition.guid()).second) {
-                    owners.archivedTypes.push_back(typeEntry(simulation.code(), *type, kLastIndex + 1));
-                }
+        for (const SimObject& part : archive.state) {
+            const ObjectType* type = simulation.code().objectType(part.definition.guid());
+            if (type != nullptr && known.insert(type->definition.guid()).second) {
+                owners.archivedTypes.push_back(typeEntry(simulation.code(), *type, kLastIndex + 1));
             }
         }
     }

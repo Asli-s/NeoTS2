@@ -11,6 +11,7 @@
 #include "sim/path_passes.hpp"
 #include "sim/route_world.hpp"
 #include "sim/snap.hpp"
+#include "sim/step_over.hpp"
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/walk_plan.hpp"
@@ -687,6 +688,136 @@ void stairRoutesAreWalkedInStretches() {
     walk.route = std::move(*walk.ahead);
     cutAtStair(walk);
     CHECK(!walk.ahead && walk.route.facing == 4 && walk.route.points.size() == 2);
+}
+
+// A portal's check is asked from the end the search reaches, once, and only for portals it reaches.
+void portalsAreAskedWhenReached() {
+    using namespace ts2::sim;
+    RouteGrid ground(8, 8), upstairs(8, 8);
+    ground.add({{0, 0, 8, 8}, 1, 0, RouteItemKind::Floor, true, 0});
+    upstairs.add({{0, 0, 8, 8}, 1, 0, RouteItemKind::Floor, true, 0});
+    const RouteLinks groundLinks = RouteLinks::build(ground), upLinks = RouteLinks::build(upstairs);
+    const RouteLevel levels[] = {{&ground, &groundLinks}, {&upstairs, &upLinks}};
+    std::vector<int> asked;
+    bool refuse = false;
+    RoutePortal stair;
+    stair.x[0] = 2.5f;
+    stair.y[0] = 4.5f;
+    stair.x[1] = 5.5f;
+    stair.y[1] = 4.5f;
+    stair.level[1] = 1;
+    stair.twoWay = true;
+    stair.ask = [&](int from) {
+        asked.push_back(from);
+        return refuse;
+    };
+    const RoutePortal portals[] = {stair};
+    RouteRandom jitter(3), heuristic(4);
+    const RouteStart below[] = {{1.5f, 1.5f, 0}};
+    RouteGoal up{6.5f, 6.5f, 1};
+    up.level = 1;
+    const RouteGoal above[] = {up};
+    CHECK(planRoute(levels, portals, below, above, 6.5f, 6.5f, {}, jitter, heuristic).has_value());
+    CHECK(!asked.empty() && asked.front() == 0 && std::count(asked.begin(), asked.end(), 0) == 1);
+    asked.clear();
+    refuse = true;
+    CHECK(!planRoute(levels, portals, below, above, 6.5f, 6.5f, {}, jitter, heuristic));
+    CHECK((asked == std::vector<int>{0}));
+}
+
+// A portal that isn't a stair leads one way for each slot naming its partner, and to another object
+// through the link scripts keep in object data 0x58..0x5C or 0x5D..0x61.
+void portalsLinkToOtherObjects() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kSofaGuid = 0x50FA0001, kSofaGroup = 0x7F000011;
+    MemoryCodeSource code;
+    const auto slotAt = [](float x) {
+        ts2::slot::Entry s;
+        s.type = ts2::slot::kRoutingSlot;
+        s.x = x;
+        return s;
+    };
+    code.addObjectType(kSofaGroup, typed(kSofaGuid, 4), {slotAt(0), slotAt(1), slotAt(-1)});
+    std::vector<ts2::objf::Function> functions(16);
+    functions[15] = {0x1002, 0x1001};
+    code.addFunctions(kSofaGroup, functions);
+    World world;
+    const auto place = [&](int x) -> SimObject& {
+        SimObject& o = world.create(kSofaGroup, typed(kSofaGuid, 4));
+        snapTo(world, o, SnapTarget{x * 65536 + 32768, 5 * 65536 + 32768, 1, std::int16_t{2}});
+        return o;
+    };
+    SimObject& left = place(3);
+    SimObject& right = place(4);
+    CHECK(stairPortals(world, code).empty());
+    const auto link = [&](SimObject& from, std::size_t field, std::int16_t own, std::int16_t other, const SimObject& to) {
+        from.data[field] = own;
+        from.data[field + 1] = other;
+        from.data[field + 2] = to.id;
+        from.data[field + 3] = static_cast<std::int16_t>(kSofaGuid & 0xFFFF);
+        from.data[field + 4] = static_cast<std::int16_t>(kSofaGuid >> 16);
+    };
+    link(left, 0x58, 1, 2, right);
+    auto portals = stairPortals(world, code);
+    CHECK(portals.size() == 1);
+    if (portals.size() == 1) {
+        const StairPortal& p = portals[0];
+        CHECK(p.from.part == left.id && p.from.slot == 1 && p.to.part == right.id && p.to.slot == 2);
+        CHECK(p.forward && !p.backward && !p.twoWay);
+    }
+    link(right, 0x5D, 0, 0, left);  // the second link, from the first slot
+    portals = stairPortals(world, code);
+    CHECK(portals.size() == 2 && portals[1].from.part == right.id && portals[1].to.part == left.id && !portals[1].twoWay);
+    left.data[0x59] = 3;  // a slot the other object doesn't have
+    CHECK(stairPortals(world, code).size() == 1);
+    left.data[0x59] = 2;
+    left.data[0x5C] = 0;  // the id now belongs to another type
+    CHECK(stairPortals(world, code).size() == 1);
+    world.remove(left);  // gone, so the right one's link leads nowhere too
+    CHECK(stairPortals(world, code).empty());
+}
+
+// An object Sims step over gets a portal object where it stands, which follows it and goes with it.
+void thingsSteppedOverHaveAPortal() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kGnomeGuid = 0x1A3B0001;
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(kGnomeGuid, 4));
+    code.addObjectType(kObjectGroup, typed(kStepOverGuid, 4));
+    World world;
+    Vm vm(code, {}, &world);
+    SimObject& lamp = world.create(kObjectGroup, typed(kGnomeGuid, 4));
+    const auto spot = [](int x, std::int16_t facing) { return SnapTarget{x * 65536 + 32768, 3 * 65536 + 32768, 1, facing}; };
+    snapTo(world, lamp, spot(3, 2));
+    updateStepOver(world, code, vm, lamp);
+    CHECK(lamp.stepOver == 0);  // without the flag there is none
+    lamp.data[8] = 1;
+    updateStepOver(world, code, vm, lamp);
+    const std::int16_t id = lamp.stepOver;
+    SimObject* portal = world.find(id);
+    CHECK(id != 0 && portal != nullptr && lamp.data[0x50] == id);
+    if (portal == nullptr) {
+        return;
+    }
+    CHECK(portal->data[0x51] == lamp.id && portal->x == lamp.x && portal->y == lamp.y && portal->data[1] == 2);
+    snapTo(world, lamp, spot(6, 4));
+    updateStepOver(world, code, vm, lamp);
+    CHECK(lamp.stepOver == id && portal->x == lamp.x && portal->data[1] == 4);
+    snapTo(world, lamp, SnapTarget{kOffLot, kOffLot, 1});
+    updateStepOver(world, code, vm, lamp);
+    CHECK(lamp.stepOver == id && portal->x == kOffLot);  // off the lot with it
+    snapTo(world, lamp, spot(6, 4));
+    updateStepOver(world, code, vm, lamp);
+    CHECK(portal->x == lamp.x);
+    lamp.data[2] = portal->id;  // in a slot
+    updateStepOver(world, code, vm, lamp);
+    CHECK(lamp.stepOver == 0 && lamp.data[0x50] == 0 && world.find(id) == nullptr);
+    lamp.data[2] = 0;
+    updateStepOver(world, code, vm, lamp);
+    const std::int16_t again = lamp.stepOver;
+    CHECK(again != 0 && world.find(again) != nullptr);
+    world.remove(lamp);
+    CHECK(world.find(again) == nullptr);
 }
 
 // The path passes' line tests: a line within the tolerance of a blocked cell is blocked, a line's
@@ -2003,6 +2134,9 @@ std::vector<Test> routePlanningTests() {
         {"pool levels are routed", poolLevelsAreRouted},
         {"stair slots pair by name", stairSlotsPairByName},
         {"stair routes are walked in stretches", stairRoutesAreWalkedInStretches},
+        {"portals are asked when reached", portalsAreAskedWhenReached},
+        {"portals link to other objects", portalsLinkToOtherObjects},
+        {"things stepped over have a portal", thingsSteppedOverHaveAPortal},
         {"route search goes through doors", routeSearchGoesThroughDoors},
         {"bone slot goals follow the joints", boneSlotGoalsFollowTheJoints},
         {"ground clicks stay clear of walls", groundClicksStayClearOfWalls},

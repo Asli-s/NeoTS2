@@ -2,8 +2,10 @@
 #include "lot_life_clips.hpp"
 
 #include "diag/log.hpp"
+#include "formats/propset.hpp"
 #include "scene/look_at.hpp"
 #include "scene/pool_water.hpp"
+#include "sim/made_wardrobe.hpp"
 #include "sim/object_model.hpp"
 #include "sim/route_goals.hpp"
 #include "sim/selection.hpp"
@@ -371,6 +373,40 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
     }
     sim_->world().setOutfitProperty([this](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) {
         return outfitProperty(*sim_, outfits_, neighbor, category, property);
+    });
+    sim_->world().setNeighborOutfits([this](std::int16_t neighbor) -> std::vector<ts2::scenegraph::Link> {
+        const auto* saved = sim_->world().neighbor(neighbor);
+        if (saved == nullptr || !sim_->characterFile(neighbor)) {
+            return {};
+        }
+        const std::vector<ts2::scene::AgeData> looks = outfitAgeData(saved->guid);
+        std::vector<const ts2::scene::AgeData*> each;
+        for (const auto& look : looks) {
+            each.push_back(&look);
+        }
+        return ts2::sim::broughtOutfits(each);
+    });
+    sim_->world().setOutfitObjectClothes([this](std::uint32_t guid, std::int16_t neighbor) {
+        ts2::sim::World::OutfitObjectClothes clothes;
+        const auto* saved = sim_->world().neighbor(neighbor);
+        const auto* own = saved != nullptr ? sim_->code().objectType(saved->guid) : nullptr;
+        const auto* looks = own != nullptr ? sim_->code().ageData(own->group) : nullptr;
+        if (looks == nullptr) {
+            return clothes;
+        }
+        clothes.simFound = true;
+        const std::uint32_t gender = ts2::propset::number(*looks, "gender");
+        const std::vector<ts2::scene::AgeData> outfits = outfitAgeData(guid);
+        std::vector<const ts2::scene::AgeData*> fitting;
+        for (const auto& outfit : outfits) {
+            const std::uint32_t madeFor = ts2::propset::number(outfit.properties, "gender");
+            if (madeFor == 0 || (madeFor & gender) != 0) {
+                fitting.push_back(&outfit);
+            }
+        }
+        clothes.anyFits = !fitting.empty();
+        clothes.outfits = ts2::sim::broughtOutfits(fitting);
+        return clothes;
     });
     sim_->world().setOutfitBuild([this](const ts2::sim::SimObject& sim, const ts2::sim::World::OutfitBuildRequest& request) {
         return buildOutfit(sim, request);

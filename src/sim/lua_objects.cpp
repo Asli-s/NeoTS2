@@ -560,6 +560,31 @@ int cachedFamilyCurrentLotId(lua_State* L) {
     return 1;
 }
 
+// CachedFamily:setVacationLotId(lotId): see World::setFamilyVacationLot.
+int cachedFamilySetVacationLotId(lua_State* L) {
+    const auto* self = selfInstance(L);
+    if (World* world = call(L).world; world != nullptr && self != nullptr && self->id >= 0) {
+        world->setFamilyVacationLot(static_cast<std::uint32_t>(self->id), argInt(L, 2));
+    }
+    return 0;
+}
+
+// CachedFamily:addMemberClothing(neighbor): the outfits the Sim's character file holds become the
+// family's, to wear from a dresser. False only for a missing neighbor.
+int cachedFamilyAddMemberClothing(lua_State* L) {
+    const auto* self = selfInstance(L);
+    World* world = call(L).world;
+    const std::int16_t neighbor = argShort(L, 2);
+    const bool found = world != nullptr && world->neighbor(neighbor) != nullptr;
+    if (found && self != nullptr && self->id > 0 && world->neighborOutfits()) {
+        for (const scenegraph::Link& outfit : world->neighborOutfits()(neighbor)) {
+            world->addToFamilyWardrobe(static_cast<std::uint32_t>(self->id), outfit);
+        }
+    }
+    lua_pushboolean(L, found);
+    return 1;
+}
+
 int cachedFamilyVacationLotId(lua_State* L) {
     const auto lots = selfFamilyLots(L);
     lua_pushnumber(L, lots ? lots->vacation : 0);
@@ -611,6 +636,53 @@ int cachedFamilyLastSavedFunds(lua_State* L) {
     const ScriptCall& c = call(L);
     const auto funds = self != nullptr && c.world != nullptr ? c.world->familyLastSavedFunds(static_cast<std::uint32_t>(self->id)) : std::nullopt;
     lua_pushnumber(L, funds.value_or(0));
+    return 1;
+}
+
+// CachedFamily:getName(): the family's name.
+int cachedFamilyName(lua_State* L) {
+    const auto* self = selfInstance(L);
+    const World* world = call(L).world;
+    const std::string* name = nullptr;
+    if (self != nullptr && world != nullptr && world->savedNeighborhood()) {
+        const auto& names = world->savedNeighborhood()->familyNames;
+        const auto it = names.find(static_cast<std::uint32_t>(self->id));
+        name = it != names.end() ? &it->second : nullptr;
+    }
+    lua_pushstring(L, name != nullptr ? name->c_str() : "");
+    return 1;
+}
+
+// CachedFamily:getFunds(): the family's funds. The household playing the lot keeps its own in the
+// Budget globals.
+int cachedFamilyFunds(lua_State* L) {
+    const auto* self = selfInstance(L);
+    const ScriptCall& c = call(L);
+    std::int32_t funds = 0;
+    if (self != nullptr && c.world != nullptr) {
+        const auto family = static_cast<std::uint32_t>(self->id);
+        const bool household = c.globals != nullptr && c.globalCount > global::kBudgetHigh && c.world->lotHousehold() == family;
+        funds = household ? sim::funds({c.globals, c.globalCount}) : c.world->familyFunds(family).value_or(0);
+    }
+    lua_pushnumber(L, funds);
+    return 1;
+}
+
+// CachedFamily:isNeighborInFamily(neighborId): whether the neighbor is one of the family's members.
+int cachedFamilyHasNeighbor(lua_State* L) {
+    const ScriptCall& c = call(L);
+    const SavedNeighbor* neighbor = c.world != nullptr ? c.world->neighbor(argShort(L, 2)) : nullptr;
+    const auto members = selfFamilyMembers(L);
+    lua_pushboolean(L, neighbor != nullptr && std::ranges::find(members, neighbor->guid) != members.end());
+    return 1;
+}
+
+// CachedFamily:IsAFamilyInThisLot(lotId): the id of the family staying on the lot now, -1 for none,
+// whichever family it is asked of.
+int cachedFamilyInLot(lua_State* L) {
+    const World* world = call(L).world;
+    const auto family = world != nullptr ? world->familyStayingAt(argInt(L, 2)) : std::nullopt;
+    lua_pushnumber(L, family ? static_cast<lua_Number>(static_cast<std::int32_t>(*family)) : -1);
     return 1;
 }
 
@@ -715,6 +787,70 @@ int neighborhoodGetAptBaseLot(lua_State* L) {
     return 1;
 }
 
+namespace {
+
+// The lot a Neighborhood function's first argument names, which the neighborhood must place.
+std::int32_t lotArg(lua_State* L) {
+    const ScriptCall& c = call(L);
+    const std::int32_t id = argInt(L, 2);
+    if (c.world == nullptr || !c.world->placedLotType(id)) {
+        missingLot(L, id);
+    }
+    return id;
+}
+
+// setAptControlRoom and setRoommateId(lotId, family, value): whether the family lives in the
+// building (see World::setTenantValue).
+int setTenant(lua_State* L, World::TenantValue which) {
+    const std::int32_t lot = lotArg(L);
+    const auto number = [&](int i) { return static_cast<std::uint32_t>(static_cast<std::int32_t>(argShort(L, i))); };
+    lua_pushboolean(L, call(L).world->setTenantValue(lot, number(3), number(4), which));
+    return 1;
+}
+
+} // namespace
+
+int neighborhoodSetAptControlRoom(lua_State* L) { return setTenant(L, World::TenantValue::ControlRoom); }
+int neighborhoodSetRoommateId(lua_State* L) { return setTenant(L, World::TenantValue::Roommate); }
+
+// Neighborhood:setLotOwner(lotId, neighbor), setAptMaxRent(lotId, rent), setAptMinRent(lotId, rent)
+// and setMaxApartments(lotId, count).
+int neighborhoodSetLotOwner(lua_State* L) {
+    const std::int32_t lot = lotArg(L);
+    call(L).world->setLotOwner(lot, argInt(L, 3));
+    return 0;
+}
+
+int neighborhoodSetAptMaxRent(lua_State* L) {
+    const std::int32_t lot = lotArg(L);
+    call(L).world->setLotHighestRent(lot, argUnsigned(L, 3));
+    return 0;
+}
+
+int neighborhoodSetAptMinRent(lua_State* L) {
+    const std::int32_t lot = lotArg(L);
+    call(L).world->setLotLowestRent(lot, argUnsigned(L, 3));
+    return 0;
+}
+
+int neighborhoodSetMaxApartments(lua_State* L) {
+    const std::int32_t lot = lotArg(L);
+    call(L).world->setLotApartmentCount(lot, static_cast<std::uint8_t>(argInt(L, 3)));
+    return 0;
+}
+
+// Neighborhood:getLotValue(lotId): what the lot is worth, with the business on it.
+int neighborhoodGetLotValue(lua_State* L) {
+    const std::int32_t lot = lotArg(L);
+    const ScriptCall& c = call(L);
+    const auto value = c.lotWorth ? c.lotWorth(lot) : std::nullopt;
+    if (!value) {
+        return scriptCheckError(L, "Unable to get lot value for lot %d!", static_cast<int>(lot));
+    }
+    lua_pushnumber(L, *value);
+    return 1;
+}
+
 int neighborhoodGetApartmentLinkedLots(lua_State* L) { return apartmentValues(L, 0); }
 int neighborhoodGetApartmentLinkedFamilies(lua_State* L) { return apartmentValues(L, 1); }
 int neighborhoodGetApartmentLinkedControlRooms(lua_State* L) { return apartmentValues(L, 2); }
@@ -812,6 +948,22 @@ int missingLot(lua_State* L, std::int32_t id) {
     gameError(L, kErrorScriptCheck, message);
 }
 
+// Neighborhood:isHobbyFlagSet(lotId, hobby): whether the lot is one for the hobby, 1 to 10.
+int neighborhoodIsHobbyFlagSet(lua_State* L) {
+    const ScriptCall& c = call(L);
+    const std::int32_t id = argInt(L, 2), hobby = argInt(L, 3);
+    if (c.world == nullptr || !c.world->placedLotType(id)) {
+        return missingLot(L, id);
+    }
+    if (hobby < 1 || hobby > 10) {
+        scriptCheckError(L, "Invalid Hobby Id Passed");
+    }
+    const auto& hobbies = c.world->savedNeighborhood()->lotHobbies;
+    const auto flags = hobbies.find(id);
+    lua_pushboolean(L, flags != hobbies.end() && (flags->second >> (hobby - 1) & 1) != 0);
+    return 1;
+}
+
 // Neighborhood:getLotOwner(lotId): the neighbor id its description names as owner (0 for none).
 int neighborhoodGetLotOwner(lua_State* L) {
     const ScriptCall& c = call(L);
@@ -864,6 +1016,38 @@ int neighborhoodGetNeighborhoodIdFromLotId(lua_State* L) {
         gameError(L, kErrorScriptCheck, message);
     }
     lua_pushnumber(L, *hood);
+    return 1;
+}
+
+// NeighborhoodManager:getLotIdsByNeighborhood(id): a table of the ids of the lots that one
+// neighborhood places, keyed 1, 2, 3 and on, ascending as above.
+int neighborhoodManagerLotIds(lua_State* L) {
+    const ScriptCall& c = call(L);
+    const std::int32_t id = argInt(L, 2);
+    if (c.world == nullptr || c.world->neighborhoodById(id) == nullptr) {
+        scriptCheckError(L, "No neighborhood found for id: %d", static_cast<int>(id));
+    }
+    lua_newtable(L);
+    int key = 0;
+    for (const std::int32_t lot : c.world->placedLotIds()) {
+        if (c.world->placedLotNeighborhood(lot) == id) {
+            lua_pushnumber(L, lot);
+            lua_rawseti(L, -2, ++key);
+        }
+    }
+    return 1;
+}
+
+// Neighborhood:getLotName(lotId): the lot's name from its description.
+int neighborhoodGetLotName(lua_State* L) {
+    const ScriptCall& c = call(L);
+    const std::int32_t id = argInt(L, 2);
+    if (c.world == nullptr || !c.world->placedLotType(id)) {
+        return missingLot(L, id);
+    }
+    const auto& names = c.world->savedNeighborhood()->lotNames;
+    const auto name = names.find(id);
+    lua_pushstring(L, name != names.end() ? name->second.c_str() : "");
     return 1;
 }
 
@@ -1062,6 +1246,9 @@ int cachedPersonQueuedAdvertising(lua_State* L) {
     if (motive >= 0 && motive < kMotives && motive != 2 && (motive < 10 || motive > 12) && c.code != nullptr && c.world != nullptr) {
         const std::size_t group = advertisementGroup(sim);
         for (const QueuedInteraction& q : sim.queue) {
+            if (q.nested) {
+                continue;  // only the main queue counts
+            }
             const SimObject* object = c.world->find(q.object);
             const auto table = object != nullptr ? interactionsOf(*c.code, *object).table : nullptr;
             const ttab::Interaction* line = table ? ttab::find(*table, q.index) : nullptr;
@@ -1097,22 +1284,33 @@ int cachedPersonIsAccessibleRoom(lua_State* L) {
 int cachedPersonQueueCount(lua_State* L) {
     const auto* self = selfInstance(L);
     const SimObject& o = personOrError(L, self ? static_cast<std::int16_t>(self->id) : 0);
-    lua_pushnumber(L, static_cast<lua_Number>(static_cast<std::int16_t>(o.queue.size())));
+    lua_pushnumber(L, static_cast<lua_Number>(std::ranges::count(o.queue, false, &QueuedInteraction::nested)));
+    return 1;
+}
+
+// CachedPerson:getNumSubQueuedInteractions(): how many sub-interactions wait.
+int cachedPersonSubQueueCount(lua_State* L) {
+    const auto* self = selfInstance(L);
+    const SimObject& o = personOrError(L, self ? static_cast<std::int16_t>(self->id) : 0);
+    lua_pushnumber(L, static_cast<lua_Number>(std::ranges::count(o.queue, true, &QueuedInteraction::nested)));
     return 1;
 }
 
 namespace {
 
-// The interaction at the script's `index` argument in the Sim's queue (0 the first). A script check
-// error without one there.
-const QueuedInteraction& queuedAt(lua_State* L) {
+// The interaction at the script's `index` argument among the Sim's waiting interactions, or its
+// sub-interactions with `nested` (0 the first). A script check error without one there.
+const QueuedInteraction& queuedAt(lua_State* L, bool nested = false) {
     const auto* self = selfInstance(L);
     const SimObject& o = personOrError(L, self ? static_cast<std::int16_t>(self->id) : 0);
     const auto index = static_cast<std::int16_t>(argInt(L, 2));
-    if (index < 0 || static_cast<std::size_t>(index) >= o.queue.size()) {
-        scriptCheckError(L, "No interaction at index %d.", static_cast<int>(index));
+    int left = index;
+    for (const QueuedInteraction& q : o.queue) {
+        if (q.nested == nested && left-- == 0) {
+            return q;
+        }
     }
-    return o.queue[static_cast<std::size_t>(index)];
+    scriptCheckError(L, nested ? "No Sub interaction at index %d." : "No interaction at index %d.", static_cast<int>(index));
 }
 
 } // namespace
@@ -1129,6 +1327,49 @@ int cachedPersonQueuedId(lua_State* L) {
 int cachedPersonQueuedObjectId(lua_State* L) {
     lua_pushnumber(L, static_cast<lua_Number>(queuedAt(L).object));
     return 1;
+}
+
+// CachedPerson:getQueuedSubInteractionId(index) and getQueuedSubInteractionObjectId(index): the same
+// for the waiting sub-interactions.
+int cachedPersonSubQueuedId(lua_State* L) {
+    lua_pushnumber(L, static_cast<lua_Number>(queuedAt(L, true).index));
+    return 1;
+}
+
+int cachedPersonSubQueuedObjectId(lua_State* L) {
+    lua_pushnumber(L, static_cast<lua_Number>(queuedAt(L, true).object));
+    return 1;
+}
+
+// CachedPerson:cancelQueuedInteraction(index): cancels the waiting interaction at `index`, as a click
+// on its icon does, and gives 1 when it did, else 0.
+int cachedPersonCancelQueued(lua_State* L) {
+    const std::uint32_t id = queuedAt(L).id;
+    const auto* self = selfInstance(L);
+    World& world = *call(L).world;
+    SimObject* sim = world.find(static_cast<std::int16_t>(self->id));
+    lua_pushnumber(L, sim != nullptr && cancelInteraction(world, *sim, id) ? 1 : 0);
+    return 1;
+}
+
+// CachedPerson:getMotive(motive) and setMotive(motive, value): a motive 0-15 with its fraction. Others
+// are error 0x1A. A new value is kept between -100 and 100.
+int cachedPersonGetMotive(lua_State* L) {
+    const auto* self = selfInstance(L);
+    SimObject& o = personOrError(L, self ? static_cast<std::int16_t>(self->id) : 0);
+    lua_pushnumber(L, static_cast<lua_Number>(element(L, o.motives, argInt(L, 2), kErrorMotiveOutOfRange)));
+    return 1;
+}
+
+int cachedPersonSetMotive(lua_State* L) {
+    const auto* self = selfInstance(L);
+    SimObject& o = personOrError(L, self ? static_cast<std::int16_t>(self->id) : 0);
+    auto& motive = element(L, o.motives, argInt(L, 2), kErrorMotiveOutOfRange);
+    const float value = singleOf(lua_tonumber(L, 3));
+    if (!std::isnan(value)) {
+        motive = std::clamp(value, kMotiveMin, kMotiveMax);
+    }
+    return 0;
 }
 
 // CachedPerson:getGUID(): the Sim's object GUID as a signed 32-bit number.
@@ -1269,6 +1510,72 @@ int cachedNeighborFullName(lua_State* L) {
     }
     lua_pushstring(L, full.c_str());
     return 1;
+}
+
+namespace {
+
+// Pushes the self neighbor's first name (0) or surname (1). Nothing without its character.
+int neighborNamePart(lua_State* L, std::size_t part) {
+    const auto* self = selfInstance(L);
+    ScriptCall& c = call(L);
+    const auto id = static_cast<std::int16_t>(self != nullptr ? self->id : 0);
+    const SavedNeighbor* n = c.world != nullptr ? c.world->neighbor(id) : nullptr;
+    if (n == nullptr || c.code == nullptr || c.code->objectType(n->guid) == nullptr) {
+        return 0;
+    }
+    const auto names = vm_detail::neighborNames(*c.world, *c.code, id);
+    lua_pushstring(L, names ? (*names)[part].c_str() : "");
+    return 1;
+}
+
+} // namespace
+
+// CachedNeighbor:getName() and getSurname().
+int cachedNeighborName(lua_State* L) { return neighborNamePart(L, 0); }
+int cachedNeighborSurname(lua_State* L) { return neighborNamePart(L, 1); }
+
+namespace {
+
+// The self neighbor, for changing its `part` ("name", "surname" or "bio"). Error 0x9B unless it has a
+// character of its own, in a character file or made this run. The types the game ships, such as a
+// Servo not yet made into a Sim, have none.
+std::int16_t neighborToRename(lua_State* L, const char* part) {
+    const auto* self = selfInstance(L);
+    const World* world = call(L).world;
+    const auto id = static_cast<std::int16_t>(self != nullptr ? self->id : 0);
+    const SavedNeighbor* n = world != nullptr ? world->neighbor(id) : nullptr;
+    const bool own = n != nullptr && !n->forType && (world->addedNeighbors().contains(id) || (world->hasCharacterFile() && world->hasCharacterFile()(id)));
+    if (!own) {
+        scriptCheckError(L, "Cannot set %s on a non-user character!", part);
+    }
+    return id;
+}
+
+std::string textArg(lua_State* L, int index) {
+    const char* text = lua_tostring(L, index);
+    return text != nullptr ? text : "";
+}
+
+} // namespace
+
+// CachedNeighbor:setName(text), setSurname(text) and setBio(text). A save writes them into the
+// character file.
+int cachedNeighborSetName(lua_State* L) {
+    const std::int16_t id = neighborToRename(L, "name");
+    call(L).world->renameFirstName(id, textArg(L, 2));
+    return 0;
+}
+
+int cachedNeighborSetSurname(lua_State* L) {
+    const std::int16_t id = neighborToRename(L, "surname");
+    call(L).world->renameSurname(id, textArg(L, 2));
+    return 0;
+}
+
+int cachedNeighborSetBio(lua_State* L) {
+    const std::int16_t id = neighborToRename(L, "bio");
+    call(L).world->setNeighborBio(id, textArg(L, 2));
+    return 0;
 }
 
 // CachedNeighbor:getOutfitProperty(category, property): a small number the game works out from the

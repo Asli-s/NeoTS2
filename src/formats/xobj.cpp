@@ -76,7 +76,7 @@ void readHeader(BinaryReader& r, std::uint32_t version, Header& h) {
         h.value4 = r.i32();
     }
     if (version >= 0x86) {
-        h.value5 = r.i16();
+        h.stepOver = r.i16();
     }
     if (version > 0xD6) {
         h.value6 = r.f32();
@@ -785,7 +785,7 @@ void writeBody(Writer& w, const SavedObject& o, RecordKind kind) {
     w.i16(h.value2);
     w.f32(h.value3);
     w.i32(h.value4);
-    w.i16(h.value5);
+    w.i16(h.stepOver);
     w.f32(h.value6);
     w.countedShorts(o.attributes);
     w.countedShorts(o.semiAttributes);

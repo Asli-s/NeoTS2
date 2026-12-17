@@ -48,6 +48,7 @@ public:
     void setOverridePackages(std::function<bool(std::size_t package)> overrides) { overridePackages_ = std::move(overrides); }
     const std::map<std::string, std::string>* ageData(std::uint32_t group) override;
     std::optional<std::vector<std::uint8_t>> characterResource(std::uint32_t type, std::uint32_t group) override;
+    bool hasResource(const scenegraph::Link& key) override;
     std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> groupResources(std::uint32_t type, std::uint32_t group) override;
     std::vector<std::pair<dbpf::ResourceKey, std::vector<std::uint8_t>>> everyGroupResource(std::uint32_t group) override;
     [[nodiscard]] std::optional<std::string> string(std::uint32_t group, std::uint16_t instance,

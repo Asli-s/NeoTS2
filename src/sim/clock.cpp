@@ -8,6 +8,8 @@ namespace ts2::sim {
 
 namespace {
 
+constexpr std::int16_t kMonthDays = 30;
+
 bool leapYear(int year) { return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0; }
 
 int daysInMonth(int month, int year) {
@@ -52,7 +54,6 @@ void setClock(std::span<std::int16_t> g, int hour, int minute, int dayOfWeek, in
     if (year > 0) {
         g[global::kYear] = static_cast<std::int16_t>(year);
     }
-    constexpr std::int16_t kMonthDays = 30;
     g[global::kDaysPerMonth] = kMonthDays;
     if (dayOfMonth >= 1) {
         g[global::kDayOfMonth] = static_cast<std::int16_t>(std::min(dayOfMonth, int{kMonthDays}));
@@ -70,7 +71,7 @@ void updateTimeOfDay(std::span<std::int16_t> g) {
 
 namespace {
 
-void stepClock(std::span<std::int16_t> g) {
+void stepClock(std::span<std::int16_t> g, const std::function<void()>& midnight) {
     if (g.size() <= global::kYear) {
         return;
     }
@@ -88,12 +89,20 @@ void stepClock(std::span<std::int16_t> g) {
     }
     g[global::kHour] = 0;
     if (g.size() > global::kDayOfWeek) {
-        g[global::kDayOfWeek] = static_cast<std::int16_t>(((g[global::kDayOfWeek] + 1) % 7 + 7) % 7);
+        g[global::kDayCount] = static_cast<std::int16_t>(g[global::kDayCount] + 1);
+        g[global::kDayOfWeek] = static_cast<std::int16_t>(g[global::kDayCount] % 7);
     }
-    if (++g[global::kDayOfMonth] <= daysInMonth(g[global::kMonth], g[global::kYear])) {
+    ++g[global::kDayOfMonth];
+    if (midnight) {
+        midnight();
+    }
+    if (g[global::kDayOfMonth] <= kMonthDays) {
         return;
     }
     g[global::kDayOfMonth] = 1;
+    if (g.size() > global::kDaysPerMonth) {
+        g[global::kDaysPerMonth] = kMonthDays;
+    }
     if (++g[global::kMonth] <= 12) {
         return;
     }
@@ -103,8 +112,8 @@ void stepClock(std::span<std::int16_t> g) {
 
 } // namespace
 
-void advanceClock(std::span<std::int16_t> g) {
-    stepClock(g);
+void advanceClock(std::span<std::int16_t> g, const std::function<void()>& midnight) {
+    stepClock(g, midnight);
     updateTimeOfDay(g);
 }
 

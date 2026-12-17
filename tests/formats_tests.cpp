@@ -448,7 +448,7 @@ void guidTableMapsAsTheGameLooksUp() {
     CHECK(threw);
 }
 
-// A lot's neighbor remap tables: only table 6 is kept, its last value for a repeated key wins.
+// A lot's neighbor remap tables: only tables 1 and 6 are kept, the last value for a repeated key wins.
 void neighborRemapKeepsTableSix() {
     std::vector<std::uint8_t> d;
     auto u32 = [&d](std::uint32_t v) {
@@ -465,6 +465,7 @@ void neighborRemapKeepsTableSix() {
     const auto remap = ts2::neighbor_remap::parse(d);
     CHECK(remap.version == 2 && remap.neighborIds.size() == 2);
     CHECK(remap.neighborIds.at(1) == 9 && remap.neighborIds.at(0x38) == 0x151);
+    CHECK(remap.lots.size() == 1 && remap.lots.at(1) == 2);
 
     const std::vector<std::uint8_t> versionOne{1, 0, 0, 0, 0, 0, 0, 0};
     CHECK(ts2::neighbor_remap::parse(versionOne).neighborIds.empty());
@@ -1077,6 +1078,10 @@ void wantTreesAreRead() {
     const auto& mood = root.ads[static_cast<int>(ts2::want_trees::AdKind::Mood)];
     CHECK(mood.weight == 3 && mood.min == -1 && mood.max == -25 && mood.index == 4);
     CHECK(root.children == (std::vector<std::int32_t>{1, 2}) && tree.nodes[2].parent == 0 && tree.nodes[2].wantId == 0x2DA69C01);
+    const auto older = ts2::want_trees::parse(R"(<tree id="1"><wantNode key="node"><ads key="aspiration" weight="1">
+      <bool key="Wealth" value="True" /><bool key="Reputation" value="True" /><bool key="Family" value="True" /></ads></wantNode></tree>)");
+    const std::vector<std::string> current{"Fortune", "Popularity", "Family"};
+    CHECK(older.nodes.size() == 1 && older.nodes[0].ads[static_cast<int>(ts2::want_trees::AdKind::Aspiration)].ticked == current);
     CHECK(tree.nodes[1].wantId == 0x8DA69C12 && tree.nodes[1].regeneration && tree.nodes[1].scoreOverride == -1000);
 
     std::string deep;

@@ -86,6 +86,8 @@ struct Neighborhood {
     std::map<std::int32_t, std::optional<business::Business>> businesses;
     // Each placed lot's owner (a neighbor id, 0 for none).
     std::map<std::int32_t, std::int32_t> lotOwners;
+    // And its hobby flags (see nhood::LotDescription::hobbies).
+    std::map<std::int32_t, std::uint32_t> lotHobbies;
     // Each apartment's building (an apartment's own lot, type 9), and each building's apartments lived
     // in: each one's lot, family, control room and roommate, in the description's order.
     std::map<std::int32_t, std::int32_t> lotBuildings;
@@ -103,8 +105,14 @@ struct Neighborhood {
         std::uint8_t roadSides = 0;
     };
     std::map<std::int32_t, LotShape> lotShapes;
+    // Each placed lot's name, as its description keeps it.
+    std::map<std::int32_t, std::string> lotNames;
     // The households (FAMI), by instance.
     std::map<std::uint32_t, fami::Family> families;
+    // Their names in the game's language: line 0 of the string table with the household's instance.
+    std::map<std::uint32_t, std::string> familyNames;
+    // The names of the outing groups, in the order the groups' tokens count them (from 1).
+    std::vector<std::string> groupNames;
     // Relationship variables neighbor A holds towards neighbor B (SREL, instance (A << 16) | B).
     // Records naming Sims that are no longer neighbors are kept, as the game leaves them.
     std::map<std::pair<std::int16_t, std::int16_t>, std::vector<std::int32_t>> relationships;
@@ -140,7 +148,9 @@ std::optional<nhoodid::NeighborhoodId> neighborhoodIdentity(const std::filesyste
 // packages directly in each neighborhood's folder) in the order the game adds them as it starts.
 // It reads the folders in name order and takes each newly found package before the ones found
 // earlier, so the records come out in reverse name order.
-std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const std::filesystem::path& neighborhoods);
+// `names`, when given, gets each one's name in the game's language by its id, from its package's
+// catalog strings.
+std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const std::filesystem::path& neighborhoods, std::map<std::int32_t, std::string>* names = nullptr);
 // The same by id. The first of two with one id is kept.
 std::map<std::int32_t, nhoodid::NeighborhoodId> neighborhoodIds(const std::filesystem::path& neighborhoods);
 

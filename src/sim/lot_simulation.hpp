@@ -10,6 +10,7 @@
 #include "sim/index_code_source.hpp"
 #include "sim/lot_world.hpp"
 #include "sim/motive_update.hpp"
+#include "sim/object_surroundings.hpp"
 #include "sim/placement_ground.hpp"
 #include "sim/placement_roofs.hpp"
 #include "sim/placement_walls.hpp"
@@ -101,7 +102,9 @@ public:
     // holds it.
     void setLiveTool(bool on);
     // The screen the player is on. A lot loads in Mode::Loading, so scripts waiting for Live mode wait
-    // until the first other call.
+    // until the first other call. As Live mode (or Create a Sim) starts every object runs Start Live
+    // Mode (OBJf 0x21), and as it stops Stop Live Mode (OBJf 0x22): chairs are pushed in and counters
+    // count their row again. Nothing runs when the mode stays the same.
     enum class Mode { Loading, Live, Buy, Build, Options, Rewards, CreateASim };
     void setMode(Mode mode);
     // Runs one pass while the game is paused, as the game does on each frame then: only objects that
@@ -258,6 +261,10 @@ public:
     // Placement (OBJf 9), then Room Changed (OBJf 7) when the rooms the object's portals join changed,
     // with the object as its stack object and the two rooms as its params (see portalRoomsChanged).
     void runPlacement(std::int16_t id);
+    // Around a move of the objects `ids` by the hand: call leavingSpot before and cameToSpot after with
+    // what it returned, before Placement (see settleSurroundings).
+    std::vector<TileSpot> leavingSpot(const std::vector<std::int16_t>& ids);
+    void cameToSpot(const std::vector<std::int16_t>& ids, const std::vector<TileSpot>& left);
     // Whether the hand's slot test takes `object` in container slot `slot` of `container`: the game's
     // slot test (see containerSlotRefusal), then the container's OBJf entry 0x34, run with `object` as
     // its stack object and the slot as its first param, which refuses it by returning true. Slot
@@ -320,6 +327,7 @@ private:
     std::optional<PlacementRoofs> placementRoofs_;
     std::map<int, RouteLinks> routeLinks_;  // by level, rebuilt when the grids change
     std::map<std::int16_t, std::vector<StairPortal>> doorWays_;  // by door lead, found again when its parts or the grids change
+    std::optional<std::vector<StairPortal>> stairs_;             // the lot's stairs and portals, kept the same way
     void markLinksStale(int level) {
         if (const auto it = routeLinks_.find(level); it != routeLinks_.end()) {
             it->second.stale = true;
@@ -340,6 +348,12 @@ private:
     // As each game hour starts on a college's lot, every selectable Sim's college hours (person
     // data 0xAC) go down by 1, to no lower than -10.
     void countCollegeHour();
+    // At midnight every object ages and loses value (see passDay).
+    void dayPassed();
+    void runOnEveryObject(std::uint16_t entry);
+    void writeMode();
+    FunctionRunner functionRunner();
+    Mode mode_ = Mode::Loading;
     // As each game minute starts, every Sim's date or outing time left (person data 0xBD, in
     // minutes) goes down by 1 while above 0.
     void countOutingMinute();
@@ -352,7 +366,8 @@ private:
     void runTreeOnEveryObject(const std::string& name, std::array<std::int16_t, 4> args);
     void restartSim(SimObject& sim, const ObjectType& type);
     // `inUse`: what the stopped run's frames had in use (see RunResult::inUse), when they are gone.
-    void resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse = {});
+    // A Sim's reset also resets the objects it was using, unless `resetUsed` is false.
+    void resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse = {}, bool resetUsed = true);
     // Holds the error for the dialog when testingCheatsEnabled is on, and is false otherwise.
     bool holdForDialog(const SimObject& object, const RunResult& r);
     void forgetRemoved();
@@ -361,11 +376,12 @@ private:
     void countDownLockout(std::int16_t id);
     void takeRooms(const content::Lot& lot);
     void stepObject(std::int16_t id);
+    void updateStepOvers();
+    void noticePeople(SimObject& sim);
     void runTimers(std::int16_t id);
     void findHousehold(const content::Neighborhood& hood, const std::filesystem::path& lot);
     RouteIntersects intersectionsFor(const SimObject& sim);
-    std::pair<bool, float> portalCheck(const SimObject& sim, std::initializer_list<std::int16_t> parts,
-                                       std::span<const std::int16_t> params = {});
+    bool portalRefused(const SimObject& sim, std::initializer_list<std::int16_t> parts, std::span<const std::int16_t> params);
     void findCharacterFiles();
     void note(const RunResult& r, std::int16_t object);
     std::vector<std::pair<float, float>> placementSpots(const SimObject& placed, const SimObject& owner, const slot::Entry& slot,
@@ -374,10 +390,11 @@ private:
     std::optional<PlaceRefusal> oneTileRefusal(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
                                                std::int16_t direction, bool fencesAllowed = false);
     std::int16_t stepBlocker(const SimObject& sim, float x, float y, std::int32_t level);
-    std::optional<std::int16_t> placeTest(const SimObject& sim, float x, float y, std::int32_t level, const RouteIntersects& intersects);
+    std::optional<std::int16_t> placeTest(const SimObject& sim, float x, float y, std::int32_t level, const RouteIntersects& intersects,
+                                          float border = 0);
     std::int16_t snapBlocker(const SimObject& sim, float x, float y, std::int32_t level, std::int16_t direction);
     std::optional<std::int16_t> objectInTheWay(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
-                                               std::int16_t direction);
+                                               std::int16_t direction, float border = 0);
     std::optional<std::int16_t> sameTileRefusal(const SimObject& placed, const SimObject& other, float x, float y, std::int16_t direction);
     std::optional<std::array<float, 2>> wallInTheWay(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
                                                      std::int16_t direction, bool fencesAllowed = false);

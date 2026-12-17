@@ -4,6 +4,7 @@
 
 #include "sim/motives.hpp"
 #include "sim/relationship_table.hpp"
+#include "sim/route_destinations.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -84,7 +85,7 @@ SimObject& World::create(std::uint32_t group, objd::ObjectDefinition definition,
     highestId_ = std::max(highestId_, ref.id);
     linkBefore(ref.id, listNext_[0]);
     objectsChanged();
-    footprintChanges_.insert(ref.id);
+    footprintChanged(ref.id);
     if (objectMade_) {
         objectMade_(ref);
     }
@@ -110,7 +111,7 @@ SimObject& World::restore(std::int16_t id, std::uint32_t group, objd::ObjectDefi
     highestId_ = std::max(highestId_, id);
     linkBefore(id, 0);
     objectsChanged();
-    footprintChanges_.insert(id);
+    footprintChanged(id);
     return ref;
 }
 
@@ -188,6 +189,24 @@ SimObject* World::find(std::int16_t id) {
     return o != nullptr && !o->removed ? o : nullptr;
 }
 
+const std::vector<std::int16_t>& World::personList() {
+    if (personListCount_ != addCount_) {
+        personListCount_ = addCount_;
+        std::vector<const SimObject*> persons;
+        for (const auto& [id, object] : objects_) {
+            if (object->isPerson() && !object->removed) {
+                persons.push_back(object.get());
+            }
+        }
+        std::ranges::sort(persons, {}, &SimObject::addOrder);
+        personList_.clear();
+        for (const SimObject* person : persons) {
+            personList_.push_back(person->id);
+        }
+    }
+    return personList_;
+}
+
 const WalkSetLines* World::walkLinesOf(const SimObject& sim) const {
     constexpr std::size_t kSpecies = 0xBA;
     if (!sim.walkSets.empty()) {
@@ -220,13 +239,27 @@ void World::remove(SimObject& object) {
     }
 }
 
+void World::removeStepOver(SimObject& object) {
+    if (object.stepOver == 0) {
+        return;
+    }
+    SimObject* portal = find(object.stepOver);
+    object.stepOver = 0;
+    object.data[SimObject::kStepOverField] = 0;
+    object.data[SimObject::kStepOverOwnerField] = 0;
+    if (portal != nullptr) {
+        removeOne(*portal);
+    }
+}
+
 void World::removeOne(SimObject& object) {
+    removeStepOver(object);
     if (object.keptUntilUnload) {
         object.keptUntilUnload = false;
         object.keptForArchive = false;
         --keptCount_;
         ++removedCount_;
-        footprintChanges_.insert(object.id);
+        footprintChanged(object.id);
     } else if (!object.removed) {
         object.removed = true;
         // Its namings are cancelled and no names change.
@@ -241,8 +274,11 @@ void World::removeOne(SimObject& object) {
         planOutfits_.forget(object.id);
         messages_.forget(object.id);
         tvLinks_.forget(object.id);
+        if (object.walking) {
+            dropEyeAttractor(*this, object.walking->eyeAttractor);
+        }
         objectsChanged();
-        footprintChanges_.insert(object.id);
+        footprintChanged(object.id);
         // An object put away in a Sim's inventory since the last save is kept for its archive, which
         // the save writes from it.
         if (inPendingArchive(object.id)) {
@@ -254,6 +290,47 @@ void World::removeOne(SimObject& object) {
             ++removedCount_;
         }
     }
+}
+
+std::optional<std::uint32_t> World::copyArchive(std::uint32_t id, std::int16_t from, std::int16_t to) {
+    PendingArchive copy;
+    if (const PendingArchive* pending = findPendingArchive(id, from)) {
+        copy = *pending;
+    } else if (auto bytes = archive(id, from)) {
+        copy.record = std::move(*bytes);
+    } else {
+        return std::nullopt;
+    }
+    copy.copied = true;
+    copy.owner = to;
+    copy.id = nextArchiveId(to);
+    pendingArchives_.push_back(std::move(copy));
+    return pendingArchives_.back().id;
+}
+
+bool World::copyToken(InventoryKind fromKind, std::int32_t fromId, std::int32_t index, InventoryKind toKind, std::int32_t toId) {
+    constexpr std::size_t kMostTokens = 0x7FFF;  // past this a token has no 16-bit place
+    const Inventory* from = inventory(fromKind, fromId);
+    Inventory* to = inventory(toKind, toId);
+    if (from == nullptr || to == nullptr || index < 0 || static_cast<std::size_t>(index) >= from->singular.size() ||
+        to->singular.size() >= kMostTokens || !from->singular[static_cast<std::size_t>(index)]) {
+        return false;
+    }
+    auto token = std::make_shared<InventoryToken>(*from->singular[static_cast<std::size_t>(index)]);
+    if (token->value2 != 0) {
+        // Where the game keeps a family inventory's archives is not known yet. They are with the
+        // neighborhood's here (owner 0), where taking an object out looks for them.
+        const auto owner = [](InventoryKind kind, std::int32_t id) {
+            return static_cast<std::int16_t>(kind == InventoryKind::Neighbor ? id : 0);
+        };
+        const auto copied = copyArchive(token->value2, owner(fromKind, fromId), owner(toKind, toId));
+        if (!copied) {
+            return false;
+        }
+        token->value2 = *copied;
+    }
+    to->singular.push_back(std::move(token));
+    return true;
 }
 
 std::int16_t World::firstWithGuid(std::uint32_t guid, bool person) const {
@@ -274,7 +351,7 @@ std::int16_t World::firstWithGuid(std::uint32_t guid, bool person) const {
 void World::keepSold(SimObject& object) {
     if (!object.removed) {
         keepUntilUnload(object);
-        footprintChanges_.insert(object.id);
+        footprintChanged(object.id);
     }
 }
 
@@ -286,11 +363,12 @@ void World::restoreKept(SimObject& object) {
         object.onDeleteRan = false;
         --keptCount_;
         objectsChanged();
-        footprintChanges_.insert(object.id);
+        footprintChanged(object.id);
     }
 }
 
 void World::keepUntilUnload(SimObject& object) {
+    removeStepOver(object);
     if (!object.removed) {
         object.removed = true;
         object.keptUntilUnload = true;
@@ -328,7 +406,7 @@ void World::updateRoom(SimObject& object) {
 
 void World::markFootprintChanged(std::int16_t id) {
     constexpr std::size_t kLeadField = 0x13;
-    footprintChanges_.insert(id);
+    footprintChanged(id);
     const SimObject* object = find(id);
     if (object == nullptr || object->definition.field(objd::field::kMultiTileMasterId) == 0) {
         return;
@@ -338,12 +416,12 @@ void World::markFootprintChanged(std::int16_t id) {
         return;
     }
     if (find(lead) != nullptr) {
-        footprintChanges_.insert(lead);
+        footprintChanged(lead);
     }
     for (const auto& [otherId, other] : objects_) {
         if (!other->removed && other->definition.field(objd::field::kMultiTileMasterId) != 0 &&
             other->data[kLeadField] == lead) {
-            footprintChanges_.insert(otherId);
+            footprintChanged(otherId);
         }
     }
 }

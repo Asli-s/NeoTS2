@@ -473,6 +473,40 @@ void Execution::dropLinked(QueuedInteraction& ended, const SimObject* skip) {
     });
 }
 
+// Starting a line with flag 0x40000 on an object type that can be owned (object type field 0x19,
+// bit 0) makes the object a little more the Sim's own. The whole object's relationship variable 1
+// towards the Sim grows by 1, up to 100. Scripts take the Sim with the highest as the owner, who may
+// get jealous of others using it, leaves messes others mind and takes it along when moving out.
+void Execution::noteOwnership(const SimObject& sim, const QueuedInteraction& started) {
+    constexpr std::uint32_t kOwnershipLine = 0x40000;
+    constexpr std::size_t kLead = 0x13, kOwnershipFlags = 0x19, kOwnerVariable = 1, kNeighborId = 0x1F;
+    constexpr std::int16_t kMostOwned = 100;
+    const SimObject* object = (started.lineFlags & kOwnershipLine) != 0 ? world().find(started.object) : nullptr;
+    if (object == nullptr || object->isPerson()) {
+        return;
+    }
+    const objd::ObjectDefinition* whole = &object->definition;
+    if (whole->field(objd::field::kMultiTileMasterId) != 0) {
+        const ObjectType* type = code_.objectType(whole->guid());
+        if (const ObjectType* master = type != nullptr ? code_.multiTileMaster(*type) : nullptr) {
+            whole = &master->definition;
+        }
+        if (const SimObject* lead = world().find(object->data[kLead])) {
+            object = lead;
+        }
+    }
+    if ((whole->field(kOwnershipFlags) & 1) == 0) {
+        return;
+    }
+    auto& towards = world().relationship(object->id, sim.personData[kNeighborId]);
+    if (towards.size() <= kOwnerVariable) {
+        towards.resize(kOwnerVariable + 1);
+    }
+    if (towards[kOwnerVariable] >= 0 && towards[kOwnerVariable] < kMostOwned) {
+        ++towards[kOwnerVariable];
+    }
+}
+
 // Idle for Input (Sims only). Operands:
 //   bytes 0-1  the parameter that counts down the ticks left to wait
 //   bytes 2-3  non-zero: a waiting interaction may start

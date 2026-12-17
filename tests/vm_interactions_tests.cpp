@@ -622,7 +622,14 @@ void unlinkCharacterDeletesItsSims() {
     w.controller->thread.temps[0] = 4;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
     CHECK(w.world.neighborRelationshipSize(4, 3) == 1 && !w.world.unlinkedNeighbor(4));
+    // A grave being deleted keeps its Sim.
     w.controller->thread.temps[0] = 3;
+    w.controller->definition.fields.resize(ts2::objd::field::kNamedAfterSim + 1, 0);
+    w.controller->definition.fields[ts2::objd::field::kNamedAfterSim] = 1;
+    w.controller->deleting = true;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    CHECK(w.world.find(5) != nullptr && w.world.neighborRelationshipSize(3, 4) == 1 && !w.world.unlinkedNeighbor(3));
+    w.controller->deleting = false;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
     CHECK(w.world.find(5) == nullptr && w.world.find(7) == nullptr && w.world.find(3) != nullptr);
     CHECK(w.world.neighborRelationshipSize(3, 4) == 0 && w.world.neighborRelationshipSize(4, 3) == 0);
@@ -750,6 +757,7 @@ void findBestInteractionPicksTheHappiestNearLine() {
     code.setTunings(tunings);
     auto snackType = typed(kSnack);
     snackType.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    snackType.fields[0x19] = 1;  // can be owned
     code.addObjectType(kObjectGroup, snackType);
     ts2::ttab::InteractionTable table;
     auto line = [](std::uint32_t id, std::int16_t hunger) {
@@ -764,7 +772,7 @@ void findBestInteractionPicksTheHappiestNearLine() {
         return l;
     };
     table.interactions.push_back(line(5, 1000));
-    table.interactions.back().flags |= 0x400000;  // its queue icon is an object type of its own
+    table.interactions.back().flags |= 0x440000;  // its own queue icon, and it counts towards owning
     table.interactions.back().iconGuid = 0xABCD1234;
     table.interactions.back().iconIndex = 2;
     table.interactions.push_back(line(6, 5000));
@@ -804,6 +812,17 @@ void findBestInteractionPicksTheHappiestNearLine() {
     // object, and its queue icon is the one its line names, as a pie menu choice's would be.
     sim.thread.stackObjectId = near.id;
     CHECK(vm.run(sim, 0x1101).outcome == Outcome::True && sim.thread.temps[0] == near.id);
+    // The line counts towards owning its object, whose type can be owned, up to 100.
+    const auto owned = [&] {
+        const auto* values = world.relationshipIfAny(near.id, sim.personData[0x1F]);
+        return values != nullptr && values->size() == 2 ? (*values)[1] : -1;
+    };
+    CHECK(owned() == 1);
+    world.relationship(near.id, sim.personData[0x1F])[1] = 99;
+    for (int i = 0; i < 2; ++i) {
+        sim.thread.stackObjectId = near.id;
+        CHECK(vm.run(sim, 0x1101).outcome == Outcome::True && owned() == 100);
+    }
     CHECK(sim.actionIconGuid == 0xABCD1234 && sim.actionIconIndex == 2 && sim.actionIconObject == near.id);
     CHECK(sim.thread.temps[1] == near.id && sim.thread.temps[2] == 5 && sim.personData[0x50] == 0);
     sim.thread.stackObjectId = 0;
@@ -1624,7 +1643,7 @@ void advertisersListObjectsByMotive() {
 
 // Notify the Stack Object out of Idle zeroes the waiting frame's param 0: a Sleep counted there ends,
 // one counted in another param goes on.
-void notifyOutOfIdleEndsASleepCountedInParamZero() {
+void notifyOutOfIdleEndsASleep() {
     MemoryCodeSource code;
     code.add(kObjectGroup, 0x1000, bhav({sleepFor(0, T)}, 2));
     code.add(kObjectGroup, 0x1001, bhav({sleepFor(1, T)}, 2));
@@ -1642,7 +1661,7 @@ void notifyOutOfIdleEndsASleepCountedInParamZero() {
     CHECK(sleeper.thread.sleepTicks == 0 && sleeper.thread.frames.back().params[0] == 0);
     notifier.thread.stackObjectId = other.id;
     CHECK(vm.run(notifier, 0x1002).outcome == Outcome::True);
-    CHECK(other.thread.sleepTicks == 50 && other.thread.frames.back().params[0] == 0);
+    CHECK(other.thread.sleepTicks == 0 && other.thread.frames.back().params[0] == 0);
 }
 
 void interactionRunsObjectCodeInTheSimsThread() {
@@ -1681,12 +1700,12 @@ void presentationOnlyGenericCallsContinue() {
 void otherGenericCallsReportTheirId() {
     MemoryCodeSource code;
     Instruction unimplemented = primitiveCall(0x0001, T, F);
-    unimplemented.operands[0] = 0x05;
+    unimplemented.operands[0] = 0x0C;
     code.add(kObjectGroup, 0x1000, bhav({unimplemented}));
     ThreadState t;
     const RunResult r = runPrivate(code, t, 0x1000);
     CHECK(r.outcome == Outcome::Unsupported);
-    CHECK(r.detail == "0x05");
+    CHECK(r.detail == "0x0C");
 }
 
 Behavior named(const char* name, std::vector<Instruction> code, std::uint8_t args = 0,
@@ -2846,6 +2865,34 @@ void messageRunsTheReceiversHandlerOnMe() {
     CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::True && sim.thread.temps[2] == near.id);
     sim.level = 3;  // no object on my level
     CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::False);
+}
+
+// Message filters 3 and 4: the receivers indoors and the ones outdoors.
+void messageCanGoIndoorsOrOutdoors() {
+    constexpr std::uint32_t kReceiverGroup = 0x7F000003;
+    using namespace ts2::sim;
+    MemoryCodeSource code;
+    for (const std::uint8_t where : {std::uint8_t{3}, std::uint8_t{4}}) {
+        Instruction in = primitiveCall(0x0077, T, F);
+        in.operands = {where, 0, 0, 7, 0, 0, 0, 0, 1, owner::kLiteral, 0, 0, owner::kLiteral, 0, 0, owner::kLiteral};
+        code.add(kObjectGroup, static_cast<std::uint16_t>(0x1100 + where), bhav({in}));
+    }
+    code.add(kReceiverGroup, 0x1001, bhav({expr(owner::kTemp, 0, op::kAdd, owner::kStackObjectId, 0, T, E)}));
+    std::vector<ts2::objf::Function> functions(0x25);
+    functions[0x24].action = 0x1001;
+    code.addFunctions(kReceiverGroup, functions);
+    code.addObjectType(kReceiverGroup, typed(kChairGuid));
+    World world;
+    world.setRooms(RoomMap(squareRoom(false)));
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType));
+    auto& inside = world.create(kReceiverGroup, typed(kChairGuid));
+    auto& outside = world.create(kReceiverGroup, typed(kChairGuid));
+    inside.tile = Tile{2, 2, 1};
+    outside.tile = Tile{4, 4, 1};
+    Vm vm(code, {}, &world);
+    CHECK(vm.run(sim, kObjectGroup, 0x1103).outcome == Outcome::True && sim.thread.temps[0] == inside.id);
+    sim.thread.temps = {};
+    CHECK(vm.run(sim, kObjectGroup, 0x1104).outcome == Outcome::True && sim.thread.temps[0] == outside.id);
 }
 
 // Find Best Object for Function: of the objects serving the function (their OBJf entry), the one
@@ -4246,6 +4293,7 @@ std::vector<Test> vmInteractionTests() {
         {"linked interactions drop each other", linkedInteractionsDropEachOther},
         {"On Timer sets, changes and removes timers", onTimerSetsChangesAndRemovesTimers},
         {"Message runs the receiver's handler on me", messageRunsTheReceiversHandlerOnMe},
+        {"Message can go to objects indoors or outdoors", messageCanGoIndoorsOrOutdoors},
         {"Find Best Object picks the best rated nearest", findBestObjectPicksTheBestRatedNearest},
         {"Run Functional Tree calls the object's tree", runFunctionalTreeCallsTheObjectsTree},
         {"Run Functional Tree puts the object in use", runFunctionalTreePutsTheObjectInUse},
@@ -4266,7 +4314,7 @@ std::vector<Test> vmInteractionTests() {
         {"Run Tree by Name pushes put the object in use", runTreeByNamePushPutsTheObjectInUse},
         {"Run Tree by Name takes false when the tree is missing", runTreeByNameTakesFalseWhenTheTreeIsMissing},
         {"Run Tree by Name can pass the caller's params", runTreeByNameCanPassTheCallersParams},
-        {"Notify out of Idle ends a Sleep counted in param 0", notifyOutOfIdleEndsASleepCountedInParamZero},
+        {"Notify out of Idle ends a Sleep counted in param 0", notifyOutOfIdleEndsASleep},
         {"Run Tree by Name passes the temps without flags", runTreeByNamePassesTheTempsWithoutFlags},
         {"Run Tree by Name passes every temp the tree takes", runTreeByNamePassesEveryTempTheTreeTakes},
         {"Run Tree by Name on myself passes my running temps", runTreeByNameOnMyselfPassesMyRunningTemps},

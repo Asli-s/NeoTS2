@@ -64,6 +64,13 @@ struct ScriptCall {
     // Puts the object at `target` and turns it to `facing` as the game's own moves do, with the object
     // functions they run (see Execution::putAtSpot and turnTo).
     std::function<void(std::int16_t object, const SnapTarget& target, std::int16_t facing)> putAndTurn;
+    // Finds a free spot by another object and puts the object there (see Execution::placeNear).
+    std::function<bool(std::int16_t object, std::int16_t near)> placeNear;
+    // What a placed lot is worth (see Execution::lotWorth).
+    std::function<std::optional<std::int32_t>(std::int32_t lot)> lotWorth;
+    // Copies an object, which stays where it is, into an archive of an inventory and gives the
+    // archive's id (see Execution::archiveObject).
+    std::function<std::optional<std::uint32_t>(std::int16_t object, int kind, std::int16_t id)> copyToArchive;
 
     // Set by SetScriptReturnValue. A script that never calls it is true (PercentCalculate, which
     // every "Percentage" tree runs, is one).

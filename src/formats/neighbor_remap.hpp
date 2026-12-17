@@ -11,11 +11,12 @@ namespace ts2::neighbor_remap {
 
 // A lot's neighbor id remap tables (resource 0x6E9C59CF, instance 2): a version, then seven tables of
 // 32-bit numbers. Tables 1 and 2 are id pairs, 3 and 4 id lists, 5 to 7 id pairs. Version 1 has only
-// table 1, version 0 none. Only table 6 is kept: the neighbor id each id maps to, which Generic Sims
-// Call 0x30 looks up. A key saved twice keeps its last value. Bytes cut short read as 0, as in the
+// table 1, version 0 none. Only tables 1 and 6 are kept: the lot id each lot id maps to, which Generic
+// Sims Call 0x4A looks up, and the neighbor id each id maps to, for Generic Sims Call 0x30. A key saved twice keeps its last value. Bytes cut short read as 0, as in the
 // game, which keeps what it read and doesn't fall back to the other tables.
 struct NeighborRemap {
     std::uint32_t version = 0;
+    std::unordered_map<std::uint32_t, std::uint32_t> lots;
     std::unordered_map<std::uint32_t, std::uint32_t> neighborIds;
 };
 

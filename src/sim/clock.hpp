@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 
@@ -55,8 +56,9 @@ enum class TimeOfDay : std::int16_t { Day = 0, Evening = 1, Night = 2, Morning =
 TimeOfDay timeOfDay(int hour);
 
 // Moves the clock in `globals` on one tick: seconds, minutes, hours, then the date and the day of
-// the week. The Time Of Day global follows the hour, as the game sets it on every clock step.
-void advanceClock(std::span<std::int16_t> globals);
+// the week. The Time Of Day global follows the hour, as the game sets it on every clock step. Every
+// month has 30 days. `midnight` is called with the new day set but the month not yet carried over.
+void advanceClock(std::span<std::int16_t> globals, const std::function<void()>& midnight = {});
 
 // Sets the clock as Generic Sims Call 0x40 does, from temps 0-5: the hour (0-23), minute (0-59),
 // day of the week (0-6, the day count moving on to the next day that falls on it), day of the

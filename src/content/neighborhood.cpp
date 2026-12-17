@@ -29,12 +29,38 @@ namespace fs = std::filesystem;
 
 namespace {
 
+constexpr std::uint32_t kCatalogStrings = 0x43545353;
+
 void addBusiness(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& entry) {
     auto& business = hood.businesses[static_cast<std::int32_t>(entry.key.instance)];
     try {
         business = business::parse(package.read(entry));
     } catch (const std::exception& ex) {
         hood.problems.push_back("business of lot " + std::to_string(entry.key.instance) + ": " + ex.what());
+    }
+}
+
+// Reads the names of the households and of the outing groups from the main package's string tables.
+void addNames(Neighborhood& hood, dbpf::Package& package) {
+    constexpr std::uint32_t kGroupNames = 0x1F4;
+    for (const auto& e : package.entries()) {
+        if (e.key.type != types::kStringTable || (e.key.instance != kGroupNames && !hood.families.contains(e.key.instance))) {
+            continue;
+        }
+        try {
+            const auto table = str::parse(package.read(e));
+            const auto texts = table.inLanguage(str::textLanguage());
+            if (hood.families.contains(e.key.instance) && !texts.empty()) {
+                hood.familyNames[e.key.instance] = texts.front()->value;
+            }
+            if (e.key.instance == kGroupNames) {
+                for (const auto* text : texts) {
+                    hood.groupNames.push_back(text->value);
+                }
+            }
+        } catch (const std::exception& ex) {
+            hood.problems.push_back("names " + std::to_string(e.key.instance) + ": " + ex.what());
+        }
     }
 }
 
@@ -140,7 +166,9 @@ bool addLot(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& 
         const auto description = nhood::parseLotDescription(package.read(e));
         const auto id = static_cast<std::int32_t>(e.key.instance);
         hood.lotTypes[id] = description.type;
+        hood.lotNames[id] = description.name;
         hood.lotOwners[id] = description.owner;
+        hood.lotHobbies[id] = description.hobbies;
         if (description.building != 0) {
             hood.lotBuildings[id] = static_cast<std::int32_t>(description.building);
         }
@@ -336,6 +364,7 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
         }
     }
     addSubNeighborhoodLots(hood, neighborhoodPackage);
+    addNames(hood, package);
     return hood;
 }
 
@@ -346,7 +375,7 @@ NeighborhoodEntry neighborhoodEntry(const fs::path& folder) {
     try {
         dbpf::Package p{neighborhoodPackage(folder)};
         for (const auto& e : p.entries()) {
-            if (e.key.type == 0x43545353) {  // catalog string set: the name first
+            if (e.key.type == kCatalogStrings) {  // the name first
                 const auto table = str::parse(p.read(e));
                 const auto names = table.inLanguage(str::textLanguage());
                 if (!names.empty()) {
@@ -407,10 +436,7 @@ std::vector<fs::directory_entry> listedInNameOrder(const fs::path& folder) {
     return entries;
 }
 
-} // namespace
-
-std::optional<nhoodid::NeighborhoodId> neighborhoodIdentity(const fs::path& neighborhoodPackage) {
-    dbpf::Package package{neighborhoodPackage};
+std::optional<nhoodid::NeighborhoodId> identityIn(dbpf::Package& package) {
     for (const auto& e : package.entries()) {
         if (e.key.type == nhoodid::kType) {
             return nhoodid::parse(package.read(e));
@@ -419,7 +445,30 @@ std::optional<nhoodid::NeighborhoodId> neighborhoodIdentity(const fs::path& neig
     return std::nullopt;
 }
 
-std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const fs::path& neighborhoods) {
+// A neighborhood package's name in the game's language, empty when it can't be read.
+std::string nameIn(dbpf::Package& package) {
+    for (const auto& e : package.entries()) {
+        if (e.key.type == kCatalogStrings) {
+            try {
+                const auto table = str::parse(package.read(e));
+                const auto texts = table.inLanguage(str::textLanguage());
+                return texts.empty() ? std::string{} : texts.front()->value;
+            } catch (const std::exception&) {
+                return {};
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+std::optional<nhoodid::NeighborhoodId> neighborhoodIdentity(const fs::path& neighborhoodPackage) {
+    dbpf::Package package{neighborhoodPackage};
+    return identityIn(package);
+}
+
+std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const fs::path& neighborhoods, std::map<std::int32_t, std::string>* names) {
     // A limit on packages opened, so a cluttered folder can't stall a lot's loading.
     constexpr std::size_t kMaxPackages = 1024;
     std::vector<nhoodid::NeighborhoodId> found;
@@ -439,7 +488,11 @@ std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const fs::path& neighbo
                     return found;
                 }
                 try {
-                    if (auto identity = neighborhoodIdentity(item.path())) {
+                    dbpf::Package package{item.path()};
+                    if (auto identity = identityIn(package)) {
+                        if (names != nullptr) {
+                            names->insert_or_assign(identity->id, nameIn(package));
+                        }
                         found.push_back(std::move(*identity));
                     }
                 } catch (const std::exception& ex) {

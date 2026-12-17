@@ -5,6 +5,7 @@
 #include "formats/fcns.hpp"
 #include "formats/objd.hpp"
 #include "formats/objf.hpp"
+#include "formats/scenegraph.hpp"
 #include "formats/slot.hpp"
 #include "formats/tga.hpp"
 #include "formats/ttab.hpp"
@@ -68,6 +69,16 @@ public:
     // without trees is searched as behavior() reads it: in the template it was made from.
     [[nodiscard]] virtual std::optional<std::uint16_t> behaviorByName(std::uint32_t group,
                                                         const std::string& name) = 0;
+    // The tree named `name` that code of `group` finds: its own, else its semi-global group's, else
+    // the global one.
+    [[nodiscard]] std::optional<std::uint16_t> treeNamed(std::uint32_t group, const std::string& name) {
+        for (const std::uint32_t in : {group, semiGlobalGroup(group), kGlobalGroup}) {
+            if (const auto tree = behaviorByName(in, name)) {
+                return tree;
+            }
+        }
+        return std::nullopt;
+    }
     // Interaction table (TTAB) `instance` of `group`, if any.
     virtual std::shared_ptr<const ttab::InteractionTable> interactionTable(std::uint32_t group,
                                                                           std::uint16_t instance) = 0;
@@ -97,6 +108,8 @@ public:
     virtual const std::map<std::string, std::string>* ageData(std::uint32_t) { return nullptr; }
     // Another resource of that type (instance 1) in a Sim's character group (an NPC's face shape), if any.
     virtual std::optional<std::vector<std::uint8_t>> characterResource(std::uint32_t, std::uint32_t) { return std::nullopt; }
+    // Whether the game's files hold a resource.
+    virtual bool hasResource(const scenegraph::Link&) { return false; }
     // Every resource of a type in an object's group (an outfit object's age data), with its instance,
     // in instance order.
     virtual std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> groupResources(std::uint32_t, std::uint32_t) {

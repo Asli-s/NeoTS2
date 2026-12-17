@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <utility>
 
 namespace ts2::sim {
 
@@ -77,6 +78,10 @@ WallTiles WallTiles::builtWalls(const content::Lot& lot) {
 
 WallTiles WallTiles::coveredWalls(const content::Lot& lot) {
     return coveredBy(lot, [](std::uint32_t) { return true; });
+}
+
+WallTiles WallTiles::wallsCovered(const content::Lot& lot, const std::function<bool(std::uint32_t covering)>& counts) {
+    return coveredBy(lot, counts);
 }
 
 WallTiles WallTiles::stoppingWalls(const content::Lot& lot, const std::function<bool(std::uint32_t covering)>& stops) {
@@ -287,18 +292,39 @@ std::optional<std::int32_t> wallInFront(const World& world, const SimObject& sim
     return world.rooms().roomAtPosition(sim.level - 1, nearTile->x, nearTile->y);
 }
 
-bool wallTouches(const WallTiles& walls, int level, float x0, float y0, float x1, float y1) {
-    constexpr float kLotLimit = 256;
-    const Point from{x0, y0}, to{x1, y1};
-    const auto first = [&](float a, float b) { return static_cast<int>(std::floor(std::clamp(std::min(a, b), 0.0f, kLotLimit))); };
-    const auto last = [&](float a, float b) { return static_cast<int>(std::floor(std::clamp(std::max(a, b), 0.0f, kLotLimit))); };
-    bool blocked = false;
-    for (int x = first(x0, x1); x <= last(x0, x1) && !blocked; ++x) {
-        for (int y = first(y0, y1); y <= last(y0, y1) && !blocked; ++y) {
-            tileWalls(walls.at(level, x, y), x, y, [&](Point a, Point b) { blocked |= touches(from, to, a, b); });
+namespace {
+
+// Whether `hits` takes a wall on one of the tiles the line from `from` to `to` passes or touches.
+template <typename Hits>
+bool wallAlongLine(const WallTiles& walls, int level, Point from, Point to, Hits&& hits) {
+    // Only tiles on the lot can hold walls. This also keeps far-off points from making a long loop.
+    static constexpr float kLotLimit = 256;
+    // A little wider than the line, so rounding never misses a tile it touches.
+    constexpr float kMargin = 0.01f;
+    const auto tile = [](float v) { return static_cast<int>(std::floor(std::clamp(v, 0.0f, kLotLimit))); };
+    if (from.x > to.x) {
+        std::swap(from, to);
+    }
+    const float slope = to.x > from.x ? (to.y - from.y) / (to.x - from.x) : 0.0f;
+    bool hit = false;
+    for (int x = tile(from.x - kMargin); x <= tile(to.x + kMargin) && !hit; ++x) {
+        // The line's y where it enters and leaves this column of tiles.
+        float y0 = from.y, y1 = to.y;
+        if (to.x - from.x > 2 * kMargin) {
+            y0 = from.y + slope * (std::clamp(static_cast<float>(x) - kMargin, from.x, to.x) - from.x);
+            y1 = from.y + slope * (std::clamp(static_cast<float>(x + 1) + kMargin, from.x, to.x) - from.x);
+        }
+        for (int y = tile(std::min(y0, y1) - kMargin); y <= tile(std::max(y0, y1) + kMargin) && !hit; ++y) {
+            tileWalls(walls.at(level, x, y), x, y, [&](Point a, Point b) { hit |= hits(from, to, a, b); });
         }
     }
-    return blocked;
+    return hit;
+}
+
+} // namespace
+
+bool wallTouches(const WallTiles& walls, int level, float x0, float y0, float x1, float y1) {
+    return wallAlongLine(walls, level, Point{x0, y0}, Point{x1, y1}, touches);
 }
 
 bool wallBetween(const World& world, int level, float x0, float y0, float x1, float y1) {
@@ -306,18 +332,7 @@ bool wallBetween(const World& world, int level, float x0, float y0, float x1, fl
 }
 
 bool wallCrosses(const WallTiles& walls, int level, float x0, float y0, float x1, float y1) {
-    // Only tiles on the lot can hold walls. This also keeps far-off points from making a long loop.
-    constexpr float kLotLimit = 256;
-    const Point from{x0, y0}, to{x1, y1};
-    const auto first = [&](float a, float b) { return static_cast<int>(std::floor(std::clamp(std::min(a, b), 0.0f, kLotLimit))); };
-    const auto last = [&](float a, float b) { return static_cast<int>(std::floor(std::clamp(std::max(a, b), 0.0f, kLotLimit))); };
-    bool blocked = false;
-    for (int x = first(x0, x1); x <= last(x0, x1) && !blocked; ++x) {
-        for (int y = first(y0, y1); y <= last(y0, y1) && !blocked; ++y) {
-            tileWalls(walls.at(level, x, y), x, y, [&](Point a, Point b) { blocked |= crosses(from, to, a, b); });
-        }
-    }
-    return blocked;
+    return wallAlongLine(walls, level, Point{x0, y0}, Point{x1, y1}, crosses);
 }
 
 } // namespace ts2::sim

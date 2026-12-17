@@ -72,7 +72,8 @@ std::string templateFirstName(std::span<const TemplateResource> templ);
 // lack the line or the file can't be read.
 std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile, const std::string& bio, std::uint8_t language);
 
-// The same for the surname, as the game's save writes one a script changed.
+// The same for the first name and the surname, as the game's save writes ones a script changed.
+std::vector<std::uint8_t> rewriteFirstName(std::span<const std::uint8_t> characterFile, const std::string& name, std::uint8_t language);
 std::vector<std::uint8_t> rewriteSurname(std::span<const std::uint8_t> characterFile, const std::string& surname, std::uint8_t language);
 
 // A character file (or the neighborhood's package) with the object archives `deleted` taken out,

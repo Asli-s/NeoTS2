@@ -19,14 +19,15 @@ namespace ts2::sim::vm_detail {
 //   byte 1     local holding the reference object (flag 0x01)
 //   byte 2     flags: 0x01 reference from the local, 0x02 don't prefer empty tiles, 0x04 tiles the
 //              player can edit (not checked yet), 0x08 both objects from bytes 4-9 (else the stack
-//              object is placed by me), 0x10 "on level ground" (see below), 0x40 start in front of the
-//              reference object, and 0x20 and 0x80 not kept yet
+//              object is placed by me), 0x10 "on level ground" (see below), 0x20 with a tile clear of
+//              other objects all round, 0x40 start in front of the reference object, 0x80 only tiles
+//              no wall hides from it
 //   byte 3     facings not allowed, relative to the reference object's (bit 0 the same, ...)
 //   bytes 4-6  the object to place (owner, data)
 //   bytes 7-9  the reference object
 bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
-    constexpr std::uint8_t kReferenceInLocal = 0x01, kDontPreferEmpty = 0x02, kUserEditable = 0x04,
-                           kObjectsInOperands = 0x08, kLevelGround = 0x10, kInFrontOfReference = 0x40;
+    constexpr std::uint8_t kReferenceInLocal = 0x01, kDontPreferEmpty = 0x02, kObjectsInOperands = 0x08, kLevelGround = 0x10,
+                           kEmptyBorder = 0x20, kInFrontOfReference = 0x40, kLineOfSight = 0x80;
     const auto& o = in.operands;
     const bool inOperands = (o[2] & kObjectsInOperands) != 0;
     const std::int16_t placedId = inOperands ? read(o[4], static_cast<std::uint16_t>(o[5] | o[6] << 8), f) : stackObject();
@@ -41,9 +42,6 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
     }
     const bool bySlot = o[0] >= 5 && o[0] <= 8;
     const bool onLine = o[0] == 3 || o[0] == 4;
-    if (!bySlot && ((o[0] != 0 && o[0] != 2 && !onLine) || (o[2] & ~(kReferenceInLocal | kDontPreferEmpty | kUserEditable | kObjectsInOperands | kLevelGround | kInFrontOfReference)) != 0)) {
-        throw Stop{Outcome::Unsupported, "Find Location For form not implemented", hex(o[0], 2) + " " + hex(o[2], 2)};
-    }
     std::int16_t refId = me().id;
     if (inOperands) {
         refId = read(o[7], static_cast<std::uint16_t>(o[8] | o[9] << 8), f);
@@ -71,6 +69,8 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
     search.referenceFacing = ref->data[kDirectionField];
     search.allowedFacings = static_cast<std::uint8_t>(~o[3]);
     search.preferEmpty = (o[2] & kDontPreferEmpty) == 0;
+    search.emptyBorder = (o[2] & kEmptyBorder) != 0;
+    search.lineOfSight = (o[2] & kLineOfSight) != 0;
     if (onLine) {
         // Along the line the reference faces (mode 4: turned a quarter), in its room only. Flag 0x40
         // plays no part here.
@@ -78,26 +78,42 @@ bool Execution::findLocationFor(const bhav::Instruction& in, Frame& f) {
     } else if (o[2] & kInFrontOfReference) {
         search.startDirection = ref->data[kDirectionField] & 7;
     }
+    return placeFound(*placed, search, (o[2] & kLevelGround) != 0, o[0] != 2 && !onLine);
+}
+
+bool Execution::placeNear(SimObject& placed, const SimObject& near) {
+    LocationSearch search;
+    search.startX = near.x;
+    search.startY = near.y;
+    search.level = near.level;
+    search.referenceFacing = near.data[kDirectionField];
+    search.emptyBorder = true;
+    search.lineOfSight = true;
+    return placeFound(placed, search, true, false);
+}
+
+bool Execution::placeFound(SimObject& placed, const LocationSearch& wanted, bool levelGround, bool leaveRoom) {
+    LocationSearch search = wanted;
     // "On level ground" clears bit 0x100 of the placed object's placement flags (data 0x2A) for the
     // search. The game puts it back when no place is found and leaves it cleared when one is.
     constexpr std::size_t kPlacementFlagsField = 0x2A;
     constexpr std::int16_t kLevelGroundBit = 0x100;
-    const std::int16_t placementFlags = placed->data[kPlacementFlagsField];
-    if (o[2] & kLevelGround) {
-        placed->data[kPlacementFlagsField] = static_cast<std::int16_t>(placementFlags & ~kLevelGroundBit);
+    const std::int16_t placementFlags = placed.data[kPlacementFlagsField];
+    if (levelGround) {
+        placed.data[kPlacementFlagsField] = static_cast<std::int16_t>(placementFlags & ~kLevelGroundBit);
     }
-    std::optional<FoundLocation> found = findLocation(world(), *placed, search, rng_);
-    if (!found && o[0] == 0) {
+    std::optional<FoundLocation> found = findLocation(world(), placed, search, rng_);
+    if (!found && leaveRoom) {
         search.sameRoom = false;
-        found = findLocation(world(), *placed, search, rng_);
+        found = findLocation(world(), placed, search, rng_);
     }
     if (!found) {
-        placed->data[kPlacementFlagsField] = placementFlags;
+        placed.data[kPlacementFlagsField] = placementFlags;
         return false;
     }
     // The game puts the object at the spot, then turns it, each running its Placement.
-    putAtSpot(*placed, SnapTarget{found->x, found->y, ref->level, std::nullopt});
-    turnTo(*placed, found->facing.value_or(placed->data[kDirectionField]));
+    putAtSpot(placed, SnapTarget{found->x, found->y, search.level, std::nullopt});
+    turnTo(placed, found->facing.value_or(placed.data[kDirectionField]));
     return true;
 }
 
@@ -293,16 +309,8 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         return false;
     }
     if (container != nullptr) {
-        // The game makes every check and keeps the first refusal, so the container's OBJf entry 0x34
-        // runs even after an earlier one refused, unless the slot is missing. Its tree may have set my
-        // data 0x34 already, which is then kept.
-        const ObjectType* containerType = code_.objectType(container->definition.guid());
-        std::optional<std::int16_t> code = containerSlotRefusal(world(), containerType, self, *container, containerSlot);
-        if (containerSlot >= 0 && static_cast<std::size_t>(containerSlot) < container->slots.size()) {
-            const auto tested = containerSlotTestRefusal(*container, containerType, self, containerSlot);
-            code = code ? code : tested;
-        }
-        if (code) {
+        // The container's OBJf entry 0x34 may have set my data 0x34 already, which is then kept.
+        if (const auto code = slotRefusal(self, *container, containerSlot, false)) {
             if (self.data[kPrimitiveResultField] == 0) {
                 self.data[kPrimitiveResultField] = static_cast<std::int16_t>(*code + 2);
             }
@@ -346,6 +354,17 @@ bool Execution::snap(const bhav::Instruction& in, Frame& f) {
         turnTo(self, facing);
     }
     return true;
+}
+
+std::optional<std::int16_t> Execution::slotRefusal(const SimObject& object, SimObject& container, std::int16_t slot, bool firstOnly) {
+    const ObjectType* containerType = code_.objectType(container.definition.guid());
+    const std::optional<std::int16_t> code = containerSlotRefusal(world(), containerType, object, container, slot);
+    const bool missing = slot < 0 || static_cast<std::size_t>(slot) >= container.slots.size();
+    if (missing || (code && firstOnly)) {
+        return code;
+    }
+    const auto tested = containerSlotTestRefusal(container, containerType, object, slot);
+    return code ? code : tested;
 }
 
 // Runs the container's OBJf entry 0x34 as the container, on its own temps, with `object` as its
@@ -431,10 +450,10 @@ std::optional<ModelBone> Execution::modelJoint(const SimObject& object, const st
 // The object leaves its old slot and tiles and takes the container's place, level and facing, data
 // 2 and 3 naming container and slot. False when it can't, my data 0x34 saying why (code + 2): 0x11
 // multi-tile, 0x0E no such slot, 0x0C slot taken or the object holds the container, 0x0F container
-// data 0x1C below object data 0x1B. Not run yet: slot height mask (0x25) and OBJf entry 0x34.
+// data 0x1C below object data 0x1B, 0x25 not for things of the object's height, else what the
+// container's own test (OBJf entry 0x34) left in its temp 0.
 bool Execution::snapInto(const bhav::Instruction& in, Frame& f) {
     constexpr std::size_t kSnapResultField = 0x34, kSnapOtherField = 0x36;
-    constexpr std::size_t kContainerField = 2, kCapacityField = 0x1C, kSizeField = 0x1B;
     const auto& o = in.operands;
     const std::uint8_t flags = o[11];
     me().data[kSnapResultField] = 0;
@@ -447,30 +466,9 @@ bool Execution::snapInto(const bhav::Instruction& in, Frame& f) {
         throw Stop{Outcome::Error, "could not find object reference", std::to_string(object == nullptr ? objectId : containerId)};
     }
     const std::int16_t slot = (flags & 0x01) ? thread_.temps[0] : static_cast<std::int16_t>(o[6]);
-    const auto refuse = [&](std::int16_t code) {
-        me().data[kSnapResultField] = static_cast<std::int16_t>(code + 2);
+    if (const auto code = slotRefusal(*object, *container, slot, false)) {
+        me().data[kSnapResultField] = static_cast<std::int16_t>(*code + 2);
         return false;
-    };
-    if (object->definition.field(objd::field::kMultiTileMasterId) != 0) {
-        return refuse(0x11);
-    }
-    if (slot < 0 || static_cast<std::size_t>(slot) >= container->slots.size()) {
-        return refuse(0x0E);
-    }
-    const std::int16_t held = container->slots[static_cast<std::size_t>(slot)];
-    if (held != 0 && held != object->id) {
-        return refuse(0x0C);
-    }
-    // The object can't go into itself or into anything it holds.
-    int depth = 0;
-    for (const SimObject* c = container; c != nullptr && depth < 16; ++depth) {
-        if (c->id == object->id) {
-            return refuse(0x0C);
-        }
-        c = c->data[kContainerField] > 0 ? world().find(c->data[kContainerField]) : nullptr;
-    }
-    if (container->data[kCapacityField] < object->data[kSizeField]) {
-        return refuse(0x0F);
     }
     if (flags & 0x02) {
         return true;
@@ -483,10 +481,10 @@ bool Execution::snapInto(const bhav::Instruction& in, Frame& f) {
     return true;
 }
 
-// As the game takes an object out of the world, it also clears object data 0x08 bit 0x100 (what it
-// means is not known yet). Off the lot the object is in no room (object data 0x1D -1), as saved
-// out-of-world objects are. At Work waits for that room before it marks a Sim as at work. The use
-// count (object data 0x3E) stays: a book put away waits for it to fall to 0, when the Sim reading
+// As the game takes an object out of the world, it also clears object data 0x08 bit 0x100, a seat
+// facing its tile (see updateSeatFacing). Off the lot the object is in no room (object data 0x1D -1),
+// as saved out-of-world objects are. At Work waits for that room before it marks a Sim as at work. The
+// use count (object data 0x3E) stays: a book put away waits for it to fall to 0, when the Sim reading
 // it has finished, before it deletes itself.
 void Execution::takeOutOfWorld(SimObject& object) {
     takeOutOfSlot(object);
@@ -556,17 +554,37 @@ void Execution::leaveSpot(SimObject& object, bool turned) {
     }
 }
 
+FunctionRunner Execution::functionRunner() {
+    return {[this](std::int16_t id, std::uint16_t entry) {
+                if (SimObject* o = world().find(id)) {
+                    runObjectFunction(*o, entry);
+                }
+            },
+            [this](std::int16_t id) {
+                if (SimObject* o = world().find(id)) {
+                    runPlacement(*o);
+                }
+            }};
+}
+
 void Execution::putAtSpot(SimObject& object, const SnapTarget& target) {
     leaveSpot(object, true);
+    const std::vector<std::int16_t> ids = objectAndParts(world(), object);
+    const std::vector<TileSpot> left = leaveSeatTiles(world(), code_, ids);
     snapTo(world(), object, target);
-    if (!partOfMultiTile(object)) {
-        runPlacement(object);
+    const FunctionRunner run = functionRunner();
+    settleSurroundings(world(), code_, ids, left, run);
+    for (const std::int16_t id : ids) {
+        run.placement(id);
     }
 }
 
 void Execution::putIntoSlot(SimObject& object, SimObject& container, std::int16_t slot) {
     leaveSpot(object, true);
+    const std::vector<std::int16_t> ids = objectAndParts(world(), object);
+    const std::vector<TileSpot> left = leaveSeatTiles(world(), code_, ids);
     putInSlot(object, container, slot);
+    settleSurroundings(world(), code_, ids, left, functionRunner());
     if (!partOfMultiTile(object)) {
         runPlacement(object);
     }
@@ -574,9 +592,13 @@ void Execution::putIntoSlot(SimObject& object, SimObject& container, std::int16_
 }
 
 void Execution::turnTo(SimObject& object, std::int16_t facing) {
+    const std::vector<std::int16_t> ids = objectAndParts(world(), object);
+    const std::vector<TileSpot> left = leaveSeatTiles(world(), code_, ids);
     snapTo(world(), object, SnapTarget{object.x, object.y, object.level, facing});
-    if (!partOfMultiTile(object)) {
-        runPlacement(object);
+    const FunctionRunner run = functionRunner();
+    settleSurroundings(world(), code_, ids, left, run);
+    for (const std::int16_t id : ids) {
+        run.placement(id);
     }
 }
 

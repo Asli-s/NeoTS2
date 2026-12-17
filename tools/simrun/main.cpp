@@ -1217,7 +1217,7 @@ void compareSavedObjects(const std::filesystem::path& leftLot, const std::filesy
         }
         mark("header", !(a.header.location == b.header.location && a.header.value1 == b.header.value1 &&
                          a.header.value2 == b.header.value2 && a.header.value3 == b.header.value3 &&
-                         a.header.value4 == b.header.value4 && a.header.value5 == b.header.value5 &&
+                         a.header.value4 == b.header.value4 && a.header.stepOver == b.header.stepOver &&
                          a.header.value6 == b.header.value6 && a.header.reserved == b.header.reserved));
         mark("attributes", a.attributes != b.attributes);
         mark("semi attributes", a.semiAttributes != b.semiAttributes);
@@ -2435,7 +2435,7 @@ int surveyRecordFields(int count, char** lots) {
             const std::string k = kind == ts2::xobj::RecordKind::Person ? "PERS" : kind == ts2::xobj::RecordKind::ObjectWithMaterial ? "XMTO" : "XOBJ";
             const auto& h = o.header;
             char buf[160];
-            std::snprintf(buf, sizeof buf, "%d %g %d %d %g", h.value2, h.value3, h.value4, h.value5, h.value6);
+            std::snprintf(buf, sizeof buf, "%d %g %d %d %g", h.value2, h.value3, h.value4, h.stepOver, h.value6);
             ++seen[k + " header values 2-6"][buf];
             std::snprintf(buf, sizeof buf, "%g %g %g %g", h.reserved[0], h.reserved[1], h.reserved[2], h.reserved[3]);
             ++seen[k + " header reserved"][buf];
@@ -3403,7 +3403,7 @@ int printRecord(const char* lot, std::uint32_t id) {
         const auto& h = o.header;
         std::printf("object %u version 0x%X: header reserved %g %g %g %g location %g %g level %d, values %d %g %d %d %g\n", id,
                     o.version, h.reserved[0], h.reserved[1], h.reserved[2], h.reserved[3], h.location[0], h.location[1], h.value1,
-                    h.value2, h.value3, h.value4, h.value5, h.value6);
+                    h.value2, h.value3, h.value4, h.stepOver, h.value6);
         std::printf("  %zu attributes, %zu semi attributes, temps", o.attributes.size(), o.semiAttributes.size());
         for (const auto t : o.temps) {
             std::printf(" %d", t);

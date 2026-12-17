@@ -38,6 +38,13 @@ constexpr std::array<std::uint8_t, 48> kKeptByDescription{
 
 using hoodsave::bodyOf;
 
+// A shipped lot's older record is upgraded as the game saves it.
+std::optional<nhood::LotDescriptionRecord> readDescription(const dbpf::StoredResource& resource) {
+    const auto body = bodyOf(resource);
+    auto record = nhood::readLotDescriptionRecord(body);
+    return record ? record : nhood::readOlderLotDescriptionRecord(body);
+}
+
 } // namespace
 
 bool descriptionTakesPersonData(std::size_t index) {
@@ -233,11 +240,13 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 family.funds = *scriptFunds;
                 rewrite = true;
             }
-            // A family that moved in this run has this lot as its home and current lot.
+            // A family that moved in this run has this lot as its home and current lot, and scripts
+            // set the lot a family is on vacation at.
             if (const auto lots = world.familyLotIds(resource.key.instance);
-                lots && (lots->home != family.lot || lots->current != family.currentLot)) {
+                lots && (lots->home != family.lot || lots->current != family.currentLot || lots->vacation != family.vacationLot)) {
                 family.lot = lots->home;
                 family.currentLot = lots->current;
+                family.vacationLot = lots->vacation;
                 rewrite = true;
             }
             // A Sim born or made into the family joins its members, after those it had.
@@ -262,23 +271,30 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
                 hoodsave::saveInventories(resource, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{}, part, lotId);
         } else if (resource.key.type == lotrecords::kShortRecordType && !leaveOut) {
             counts.neighborCounter = hoodsave::saveNeighborCounter(resource, world);
-        } else if (resource.key.type == nhood::kLotDescriptionType && resource.key.instance == lotId && lotInfo && place) {
-            std::optional<nhood::LotDescriptionRecord> record = nhood::readLotDescriptionRecord(bodyOf(resource));
-            if (!record) {
-                // A shipped lot's older record is upgraded as the game saves it.
-                record = nhood::readOlderLotDescriptionRecord(bodyOf(resource));
+        } else if (resource.key.type == nhood::kLotDescriptionType) {
+            const bool played = resource.key.instance == lotId && lotInfo && place;
+            const auto changes = world.lotChanges().find(static_cast<std::int32_t>(resource.key.instance));
+            if (!played && changes == world.lotChanges().end()) {
+                continue;
             }
+            std::optional<nhood::LotDescriptionRecord> record = readDescription(resource);
             if (!record) {
                 continue;
             }
-            record->own = *lotInfo;
-            // The room light percents, by room as the game keeps them, with what scripts set.
-            record->roomLights.clear();
-            for (const auto& [room, percent] : world.roomLightPercents()) {
-                record->roomLights.emplace_back(static_cast<std::uint16_t>(room), static_cast<std::uint16_t>(percent));
+            if (played) {
+                record->own = *lotInfo;
+                // The room light percents, by room as the game keeps them, with what scripts set.
+                record->roomLights.clear();
+                for (const auto& [room, percent] : world.roomLightPercents()) {
+                    record->roomLights.emplace_back(static_cast<std::uint16_t>(room), static_cast<std::uint16_t>(percent));
+                }
+                counts.lotDescription = true;
+            }
+            if (changes != world.lotChanges().end()) {
+                applyLotChanges(*record, changes->second);
+                ++counts.changedLots;
             }
             resource = dbpf::storeResource(resource.key, nhood::writeLotDescriptionRecord(*record));
-            counts.lotDescription = true;
         }
     }
     if (!sims) {
@@ -293,6 +309,25 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
         ++counts.relationships;
     }
     return counts;
+}
+
+int saveLotChanges(dbpf::PackageImage& hood, const World& world) {
+    int changed = 0;
+    for (dbpf::StoredResource& resource : hood.resources) {
+        if (resource.key.type != nhood::kLotDescriptionType) {
+            continue;
+        }
+        const auto changes = world.lotChanges().find(static_cast<std::int32_t>(resource.key.instance));
+        if (changes == world.lotChanges().end()) {
+            continue;
+        }
+        if (auto record = readDescription(resource)) {
+            applyLotChanges(*record, changes->second);
+            resource = dbpf::storeResource(resource.key, nhood::writeLotDescriptionRecord(*record));
+            ++changed;
+        }
+    }
+    return changed;
 }
 
 } // namespace ts2::sim

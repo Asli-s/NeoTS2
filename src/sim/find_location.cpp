@@ -1,5 +1,6 @@
 #include "sim/find_location.hpp"
 
+#include "sim/idle_spot.hpp"
 #include "sim/snap.hpp"
 
 #include <algorithm>
@@ -182,9 +183,14 @@ std::optional<FoundLocation> findLocation(const World& world, const SimObject& p
         if (search.sameRoom && roomOf(x, y) != startRoom) {
             continue;
         }
+        if (search.lineOfSight && wallTouches(world.sightWalls(), search.level - 1, static_cast<float>(search.startX) / 65536.0f,
+                                              static_cast<float>(search.startY) / 65536.0f, static_cast<float>(x) + 0.5f,
+                                              static_cast<float>(y) + 0.5f)) {
+            continue;
+        }
         FoundLocation found{x * 65536 + 32768, y * 65536 + 32768, std::nullopt};
         const auto fits = [&](std::int16_t facing) {
-            return passesPlacementTest(world, placed, SnapTarget{found.x, found.y, search.level, facing});
+            return passesPlacementTest(world, placed, SnapTarget{found.x, found.y, search.level, facing}, search.emptyBorder ? 1.0f : 0.0f);
         };
         if (search.allowedFacings != 0) {
             const int firstTurn = static_cast<int>((static_cast<std::uint64_t>(rng()) * 8) >> 32);

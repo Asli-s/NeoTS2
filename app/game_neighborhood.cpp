@@ -10,6 +10,7 @@
 
 #include "content/cameras.hpp"
 #include "content/install.hpp"
+#include "content/lot.hpp"
 #include "content/neighborhood.hpp"
 #include "content/save_writer.hpp"
 #include "content/story_album.hpp"
@@ -831,14 +832,36 @@ void Game::runShownBulldoze() {
             throw std::runtime_error(why);
         }
         ts2::content::SaveWriter writer(*options_.lock);
-        writer.add(hoodFile, ts2::dbpf::writeImage(hood), ts2::content::SaveTarget::Replace);
+        // The main neighborhood's package lists the graves, which may not be the one that places the lot.
+        const auto mainFile = ts2::content::neighborhoodPackage(openFolder_);
+        const bool subHood = hoodFile != mainFile;
+        ts2::dbpf::PackageImage mainImage = subHood ? ts2::dbpf::readImage(readFile(mainFile)) : ts2::dbpf::PackageImage{};
         const auto lotFile = openFolder_ / "Lots" /
                              (openFolder_.filename().u8string() + u8"_Lot" + std::u8string(reinterpret_cast<const char8_t*>(std::to_string(lot).c_str())) + u8".package");
-        if (std::filesystem::exists(lotFile)) {
+        const bool hasFile = std::filesystem::exists(lotFile);
+        // A broken lot can still be bulldozed, with only its listed graves saved.
+        std::optional<ts2::content::Lot> saved;
+        try {
+            if (hasFile) {
+                saved = ts2::content::loadLot(lotFile);
+            }
+        } catch (const std::exception& ex) {
+            ts2::diag::warnOnce(std::format("lot {} could not be read for graves: {}", lot, ex.what()));
+        }
+        const auto graves = ts2::sim::moveGraves(subHood ? mainImage : hood, ts2::content::loadNeighborhood(mainFile), static_cast<std::int16_t>(lot),
+                                                 saved ? &*saved : nullptr);
+        if (!graves) {
+            throw std::runtime_error("the neighborhood's list of graves could not be read");
+        }
+        if (subHood && *graves > 0) {
+            writer.add(mainFile, ts2::dbpf::writeImage(mainImage), ts2::content::SaveTarget::Replace);
+        }
+        writer.add(hoodFile, ts2::dbpf::writeImage(hood), ts2::content::SaveTarget::Replace);
+        if (hasFile) {
             writer.remove(lotFile);
         }
         writer.commit();
-        ts2::diag::info(std::format("bulldozed lot {}", lot));
+        ts2::diag::info(std::format("bulldozed lot {}, {} graves moved", lot, *graves));
     } catch (const std::exception& ex) {
         problem = ex.what();
     }

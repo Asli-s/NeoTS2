@@ -258,7 +258,9 @@ ts2::scene::Scene neighborHouse(ts2::scene::Assets& assets, const std::filesyste
     builder.setPoolStylePonds(poolStylePonds);
     const auto lot = [&] {
         ts2::diag::Timer timer("house: read lot");
-        return ts2::content::loadLot(file);
+        auto loaded = ts2::content::loadLot(file);
+        useFallbackTypes(loaded, assets);
+        return loaded;
     }();
     {
         ts2::diag::Timer timer("house: build");

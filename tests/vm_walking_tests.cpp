@@ -306,6 +306,94 @@ void walksRunTheGoalCheckBeforeSettingOff() {
     }
 }
 
+// As a Sim sets off, past every tile it walks and in another room, its Along Route tree (OBJf 0x29) runs
+// with the Sim as stack object. It is given the route's object, its eye attractor and the path left. The
+// attractor goes with the route. A false return fails the route as interrupted by the tree (0x10).
+void walksRunTheAlongRouteTree() {
+    for (const bool agrees : {true, false}) {
+        Instruction go;
+        go.opcode = 0x002D;
+        go.trueTarget = T;
+        go.falseTarget = F;
+        go.operands[2] = 1;
+        MemoryCodeSource code;
+        code.add(kObjectGroup, 0x1100, bhav({go}));
+        const auto keep = [](std::uint16_t field, std::uint8_t from, std::uint16_t data, std::uint16_t next) {
+            return expr(owner::kMyPersonData, field, op::kAssign, from, data, next, E);
+        };
+        code.add(kObjectGroup, 0x1400, bhav({expr(owner::kMyPersonData, 0xF4, op::kAdd, owner::kLiteral, 1, 1, E), keep(0xF0, owner::kParam, 0, 2),
+                                             keep(0xF1, owner::kParam, 5, 3), keep(0xF2, owner::kParam, 6, 4),
+                                             keep(0xF3, owner::kStackObjectId, 0, agrees ? T : F)}, 7));
+        std::vector<ts2::objf::Function> functions(0x30);
+        functions[0x29].action = 0x1400;
+        code.addFunctions(kObjectGroup, functions);
+        ts2::slot::Entry slot;
+        slot.type = ts2::slot::kRoutingSlot;
+        constexpr std::uint32_t kAttractorGroup = 0x7F1C288F;
+        code.addObjectType(kObjectGroup, typed(kChairGuid), {slot});
+        code.addObjectType(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+        code.addObjectType(kAttractorGroup, typed(ts2::sim::kEyeAttractorGuid));
+        ts2::sim::World world;
+        auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+        auto& chair = world.create(kObjectGroup, typed(kChairGuid));
+        sim.x = sim.y = 5 << 16;
+        chair.x = 5 << 16;
+        chair.y = 16 << 16;
+        sim.thread.stackObjectId = chair.id;
+        ts2::sim::SlotRoute planned;
+        planned.points = {{5.0f, 5.0f}, {5.0f, 15.0f}};
+        world.setSlotRouter([&](const ts2::sim::SimObject&, const ts2::sim::SimObject&, const ts2::slot::Entry&,
+                                const std::vector<std::optional<ts2::sim::ModelBone>>&) { return planned; });
+        Vm vm(code, {}, &world);
+        auto outcome = vm.run(sim, kObjectGroup, 0x1100).outcome;
+        CHECK(outcome == Outcome::Sleeping && sim.walking && sim.walking->started);
+        while (outcome == Outcome::Sleeping && sim.walking && sim.personData[0xF4] == 0) {
+            world.advanceClock(10);
+            outcome = vm.resume(sim).outcome;
+        }
+        CHECK(sim.personData[0xF4] == 1 && sim.personData[0xF0] == chair.id && sim.personData[0xF3] == sim.id);
+        CHECK(sim.personData[0xF2] > 950 && sim.personData[0xF2] <= 1000);
+        const std::int16_t id = sim.personData[0xF1];
+        CHECK(id > 0);
+        if (!agrees) {
+            CHECK(outcome == Outcome::False && !sim.walking && sim.personData[0x3E] == 0x10 && world.find(id) == nullptr);
+            continue;
+        }
+        // With nothing in the way the attractor is at the path's end.
+        const auto* attractor = world.find(id);
+        CHECK(attractor != nullptr && attractor->definition.guid() == ts2::sim::kEyeAttractorGuid && attractor->y == 15 << 16);
+        for (int tick = 0; tick < 2000 && outcome == Outcome::Sleeping; ++tick) {
+            world.advanceClock(10);
+            outcome = vm.resume(sim).outcome;
+        }
+        CHECK(outcome == Outcome::True && !sim.walking && world.find(id) == nullptr);
+        CHECK(sim.personData[0xF4] >= 9 && sim.personData[0xF4] <= 10 && sim.personData[0xF1] == id && sim.personData[0xF2] < 150);
+    }
+}
+
+// The eye attractor goes to the farthest point ahead in plain sight, half a tile at a time from 2 tiles
+// on, and a first point behind a wall is taken anyway.
+void eyeAttractorsGoAsFarAsTheSimSees() {
+    ts2::sim::Walking walk;
+    walk.route.points = {{5.0f, 5.0f}, {5.0f, 12.0f}, {12.0f, 12.0f}};
+    walk.fromX = walk.fromY = 5.0f;
+    walk.path = ts2::sim::WalkPath({{5.0f, 5.0f}, {5.0f, 12.0f}, {12.0f, 12.0f}}, ts2::sim::compassHeading(4), ts2::sim::compassHeading(2));
+    walk.plan.length = walk.path.length();
+    const auto near = [](float a, float b) { return std::abs(a - b) < 0.05f; };
+    ts2::sim::WallTiles none, across, corner;
+    const auto end = ts2::sim::eyeAttractorSpot(none, 0, walk, 0);
+    CHECK(near(end.first, 12.0f) && near(end.second, 12.0f));
+    // A wall across the path right ahead.
+    across.add(0, 4, 6, 7, 6);
+    const auto hidden = ts2::sim::eyeAttractorSpot(across, 0, walk, 0);
+    CHECK(near(hidden.first, 5.0f) && near(hidden.second, 7.0f));
+    CHECK(ts2::sim::eyeAttractorSpot(across, 1, walk, 0) == end);
+    // A wall beside the path hides what comes after the turn.
+    corner.add(0, 6, 4, 6, 11);
+    const auto turn = ts2::sim::eyeAttractorSpot(corner, 0, walk, 0);
+    CHECK(turn.first > 4.9f && turn.first < 6.6f && turn.second > 11.0f);
+}
+
 // Over a stair the goal check is given the whole path still to walk, measured flat: this stretch,
 // the stair from its entry to its exit and the route on from there. Given only the stretch, a
 // social's "Update Dynamic Route?" refreshed the route without end near the stair.
@@ -1684,6 +1772,8 @@ std::vector<Test> vmWalkingTests() {
         {"Go To Relative Position makes a slot", goToRelativePositionMakesASlot},
         {"walks run the pre-route tree first", walksRunThePreRouteTreeFirst},
         {"walks run the goal check before setting off", walksRunTheGoalCheckBeforeSettingOff},
+        {"walks run the Along Route tree", walksRunTheAlongRouteTree},
+        {"eye attractors go as far as the Sim sees", eyeAttractorsGoAsFarAsTheSimSees},
         {"goal checks count the route past a stair", goalChecksCountTheRoutePastAStair},
         {"walks are planned again when the pre-route tree moves the Sim", walksAreReplannedWhenThePreRouteTreeMovesTheSim},
         {"walks planned again keep their slot", walksPlannedAgainKeepTheirSlot},

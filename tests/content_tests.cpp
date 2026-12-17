@@ -1760,6 +1760,15 @@ void wantCategoriesAreRead() {
     CHECK(c.at(12).primaryIcon == 0);
 }
 
+// A want about objects names them: each token is put in whole, though $Object starts all three.
+void wantNamesTakeTheirObject() {
+    using ts2::content::nameWithObject;
+    CHECK(nameWithObject("Buy $ObjectType", "a Painting", "Paintings", "") == "Buy a Painting");
+    CHECK(nameWithObject("Own 3 $ObjectTypePlural", "a Painting", "Paintings", "") == "Own 3 Paintings");
+    CHECK(nameWithObject("$Object, $ObjectType", "a Stereo", "Stereos", "Boom Box") == "Boom Box, a Stereo");
+    CHECK(nameWithObject("Buy This", "a", "b", "c") == "Buy This");
+}
+
 // WantTuning's influence curve, read and inverted as the game keeps it (levels by points),
 // and the influence bar's value from it: a level 0..5 times 0.2, as 0..100.
 void influenceCurveIsReadAndInverted() {
@@ -3287,6 +3296,7 @@ std::vector<Test> contentTests() {
         {"stepped bars fill as the game", steppedBarsFillAsTheGame},
         {"live panel texts as the game", livePanelTextsAsTheGame},
         {"want categories are read", wantCategoriesAreRead},
+        {"want names take their object", wantNamesTakeTheirObject},
         {"influence curve is read and inverted", influenceCurveIsReadAndInverted},
         {"want icon is placed on its picture", wantIconIsPlacedOnItsPicture},
         {"thumbnail pictures are scaled and masked", thumbnailPicturesAreScaledAndMasked},

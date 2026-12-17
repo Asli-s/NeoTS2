@@ -1,8 +1,10 @@
 #include "sim/lua_internals.hpp"
 
 #include "content/lot.hpp"
+#include "sim/idle_spot.hpp"
 #include "sim/snap.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace ts2::sim::lua_detail {
@@ -217,6 +219,292 @@ int getRoomOnSideOfWall(lua_State* L) {
     const std::int32_t room = side == 0 ? roomOnSideOfWall(c.world->rooms(), wall.from, wall.to)
                                         : roomOnSideOfWall(c.world->rooms(), wall.to, wall.from);
     lua_pushnumber(L, static_cast<std::int16_t>(room));
+    return 1;
+}
+
+namespace {
+
+// The full room wall at the script's `index` argument (from 0), its ends swapped when the `side`
+// argument isn't 0, so that the side asked for is on its left.
+std::pair<wallgraph::Point, wallgraph::Point> wallSideArg(lua_State* L, const char* function) {
+    const ScriptCall& c = call(L);
+    const std::int32_t index = argInt(L, 1);
+    const std::string name = std::string("nWorld.") + function;
+    if (c.world == nullptr || !c.world->wallSections()) {
+        stopUnsupported(L, (name + " without the lot's walls").c_str());
+    }
+    const auto& sections = *c.world->wallSections();
+    // The game gives meaningless numbers past the last wall.
+    if (index < 0 || static_cast<std::size_t>(index) >= sections.size() || !sections[static_cast<std::size_t>(index)].placed) {
+        stopUnsupported(L, (name + " on a wall the lot doesn't have").c_str());
+    }
+    const auto& wall = sections[static_cast<std::size_t>(index)];
+    return argInt(L, 2) == 0 ? std::pair{wall.from, wall.to} : std::pair{wall.to, wall.from};
+}
+
+// Sets entry `key` of the table on top of the stack to a number.
+void setEntry(lua_State* L, int key, double value) {
+    lua_pushnumber(L, value);
+    lua_rawseti(L, -2, key);
+}
+
+} // namespace
+
+// nWorld.GetTileOnSideOfWall(index, side): the tile beside a full room wall as {x, y, level}.
+int getTileOnSideOfWall(lua_State* L) {
+    const auto [from, to] = wallSideArg(L, "GetTileOnSideOfWall");
+    const auto at = pointOnSideOfWall(from, to);
+    if (!at) {
+        return stopUnsupported(L, "nWorld.GetTileOnSideOfWall on a broken wall");
+    }
+    lua_newtable(L);
+    setEntry(L, 1, static_cast<int>(at->x));
+    setEntry(L, 2, static_cast<int>(at->y));
+    setEntry(L, 3, from.level);
+    return 1;
+}
+
+// nWorld.GetOrientationAwayFromWallSide(index, side): the placement direction (0-7) that faces away
+// from that side of a full room wall, and whether the wall is diagonal, as {direction, diagonal}.
+int getOrientationAwayFromWallSide(lua_State* L) {
+    const auto [from, to] = wallSideArg(L, "GetOrientationAwayFromWallSide");
+    const float dx = to.x - from.x, dy = to.y - from.y;
+    // By the wall's run: the first index is dx below 0, 0 or above, the second the same for dy.
+    constexpr int kDirections[3][3] = {{7, 2, 3}, {0, 0, 4}, {5, 6, 1}};
+    const auto sign = [](float v) { return v < 0 ? 0 : v > 0 ? 2 : 1; };
+    lua_newtable(L);
+    setEntry(L, 1, kDirections[sign(dx)][sign(dy)]);
+    lua_pushboolean(L, dx != 0 && dy != 0);
+    lua_rawseti(L, -2, 2);
+    return 1;
+}
+
+// nWorld.FindLocationForObject(id, nearId): whether a free spot was found for the object by the other
+// one, where it now stands.
+int findLocationForObject(lua_State* L) {
+    const ScriptCall& c = call(L);
+    const std::int16_t id = argShort(L, 1), nearId = argShort(L, 2);
+    for (const std::int16_t wanted : {id, nearId}) {
+        if (c.world == nullptr || c.world->find(wanted) == nullptr) {
+            return scriptCheckError(L, "Could not find object: %d", static_cast<int>(wanted));
+        }
+    }
+    lua_pushboolean(L, c.placeNear && c.placeNear(id, nearId));
+    return 1;
+}
+
+// nWorld.IsLoadWallBetweenPoints(x1, y1, level1, x2, y2, level2): whether a wall that holds up the
+// storey above crosses the line between the points. Walls count on the first point's level only.
+int isLoadWallBetweenPoints(lua_State* L) {
+    const ScriptCall& c = call(L);
+    const auto x0 = singleOf(lua_tonumber(L, 1)), y0 = singleOf(lua_tonumber(L, 2));
+    const auto x1 = singleOf(lua_tonumber(L, 4)), y1 = singleOf(lua_tonumber(L, 5));
+    const bool onLot = std::ranges::all_of(std::array{x0, y0, x1, y1}, [](float v) { return std::fabs(v) < 1e6f; });
+    lua_pushboolean(L, onLot && c.world != nullptr && wallCrosses(c.world->loadWalls(), argInt(L, 3), y0, x0, y1, x1));
+    return 1;
+}
+
+namespace {
+
+// A tile number from a script argument, cut to a whole number. Nothing for one no lot can have.
+std::optional<int> tileArg(lua_State* L, int index) {
+    const double v = lua_tonumber(L, index);
+    constexpr double kLimit = 1 << 20;  // far beyond any lot, and safe to turn into an int
+    return std::fabs(v) < kLimit ? std::optional(static_cast<int>(v)) : std::nullopt;
+}
+
+// Whether the ground at a corner of the lot's tiles lies below the water's height.
+bool cornerUnderWater(const World& world, int x, int y) {
+    const auto& b = world.tileBounds();
+    if (!b || x < b->minX || x > b->maxX + 1 || y < b->minY || y > b->maxY + 1 || !world.terrainHeight() || !world.waterHeight()) {
+        return false;
+    }
+    const auto ground = world.terrainHeight()(x, y), water = world.waterHeight()(x, y);
+    return ground && water && *ground < *water;
+}
+
+// How many of the four corners of the tile the x and y arguments name are under water.
+int wetCorners(lua_State* L) {
+    const World* world = call(L).world;
+    const auto x = tileArg(L, 1), y = tileArg(L, 2);
+    int wet = 0;
+    if (world != nullptr && x && y) {
+        for (const auto [dx, dy] : {std::pair{0, 0}, {0, 1}, {1, 0}, {1, 1}}) {
+            wet += cornerUnderWater(*world, *x + dx, *y + dy) ? 1 : 0;
+        }
+    }
+    return wet;
+}
+
+int pushHeight(lua_State* L, const World::TerrainHeight* heights, std::optional<int> x, std::optional<int> y) {
+    const auto height = heights != nullptr && *heights && x && y ? (*heights)(*x, *y) : std::nullopt;
+    lua_pushnumber(L, height.value_or(0.0f));
+    return 1;
+}
+
+} // namespace
+
+// nWorld.GetTerrainElevationForXY(x, y) and GetWaterElevationForXY(x, y): the ground's and the
+// water's height at the corner (x, y) cut to whole tiles. GetWaterElevationForObject(id) is the
+// water's height at the corner of the tile the object stands on. 0 without the lot's heights.
+int getTerrainElevationForXy(lua_State* L) {
+    const World* world = call(L).world;
+    return pushHeight(L, world != nullptr ? &world->terrainHeight() : nullptr, tileArg(L, 1), tileArg(L, 2));
+}
+
+int getWaterElevationForXy(lua_State* L) {
+    const World* world = call(L).world;
+    return pushHeight(L, world != nullptr ? &world->waterHeight() : nullptr, tileArg(L, 1), tileArg(L, 2));
+}
+
+int getWaterElevationForObject(lua_State* L) {
+    const SimObject& o = objectOrError(L, argShort(L, 1));
+    constexpr int kTile = 65536;  // positions are in 1/65536 tiles
+    return pushHeight(L, &call(L).world->waterHeight(), o.y / kTile, o.x / kTile);
+}
+
+// nWorld.IsWaterOnTile(x, y) and IsWaterOnEntireTile(x, y): whether any, or every, corner of the
+// tile on the ground storey is under the lot's water. Pools don't count.
+int isWaterOnTile(lua_State* L) {
+    lua_pushboolean(L, wetCorners(L) > 0);
+    return 1;
+}
+
+int isWaterOnEntireTile(lua_State* L) {
+    lua_pushboolean(L, wetCorners(L) == 4);
+    return 1;
+}
+
+// nWorld.IsPoolOnTile(x, y): whether the point is pool water (see World::inPoolWater).
+int isPoolOnTile(lua_State* L) {
+    const World* world = call(L).world;
+    lua_pushboolean(L, world != nullptr && world->inPoolWater(-1, lua_tonumber(L, 1), lua_tonumber(L, 2)));
+    return 1;
+}
+
+// nWorld.IsDeckOnTile(x, y): whether a deck (platform regions 1 and 2) or a stage (4) covers the
+// whole tile on any storey from the ground up.
+int isDeckOnTile(lua_State* L) {
+    const World* world = call(L).world;
+    const auto x = tileArg(L, 1), y = tileArg(L, 2);
+    bool deck = false;
+    if (world != nullptr && world->platformRegion() && world->tileBounds() && x && y) {
+        const auto& b = *world->tileBounds();
+        constexpr int kHighestStorey = 127;  // a broken lot's bounds may name any level
+        const bool onLot = *x >= b.minX && *x <= b.maxX && *y >= b.minY && *y <= b.maxY && b.minLevel <= 0;
+        for (int level = 0; onLot && !deck && level <= std::min(b.maxLevel, kHighestStorey); ++level) {
+            const auto region = world->platformRegion()(level, *x, *y, 0);
+            deck = region && (*region == 1 || *region == 2 || *region == kStagePlatformRegion);
+            for (int quarter = 1; deck && quarter < 4; ++quarter) {
+                deck = world->platformRegion()(level, *x, *y, quarter) == region;
+            }
+        }
+    }
+    lua_pushboolean(L, deck);
+    return 1;
+}
+
+// nWorld.IsOnLot(x, y, level): whether the point lies on the lot, its edges included, and on one of
+// its levels.
+int isOnLot(lua_State* L) {
+    const World* world = call(L).world;
+    const auto x = singleOf(lua_tonumber(L, 1)), y = singleOf(lua_tonumber(L, 2));
+    const std::int32_t level = argInt(L, 3);
+    bool on = false;
+    if (world != nullptr && world->tileBounds()) {
+        const auto& b = *world->tileBounds();
+        on = x >= minX(b) && x <= maxX(b) && y >= minY(b) && y <= maxY(b) && level >= b.minLevel && level <= b.maxLevel;
+    }
+    lua_pushboolean(L, on);
+    return 1;
+}
+
+// nWorld.HasDriveway(x, y, level): whether an object of category 0x68 (object data 0x3B), a piece of
+// driveway, lies on the tile.
+int hasDriveway(lua_State* L) {
+    constexpr std::size_t kCategory = 0x3B;
+    constexpr std::int16_t kDriveway = 0x68;
+    World* world = call(L).world;
+    const auto x = tileArg(L, 1), y = tileArg(L, 2);
+    const int level = argInt(L, 3);
+    lua_pushboolean(L, world != nullptr && x && y && world->nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        return o.data[kCategory] == kDriveway && o.tile && o.tile->x == *y && o.tile->y == *x && o.tile->level == level + 1;
+    }) != nullptr);
+    return 1;
+}
+
+// nWorld.GetMinTileX() and the like: the lot's first and last tile on each axis, and how many there
+// are along it.
+int getMinTileX(lua_State* L) { return pushLotExtent(L, "nWorld.GetMinTileX without the lot's bounds", minX); }
+int getMinTileY(lua_State* L) { return pushLotExtent(L, "nWorld.GetMinTileY without the lot's bounds", minY); }
+int getMaxTileX(lua_State* L) {
+    return pushLotExtent(L, "nWorld.GetMaxTileX without the lot's bounds", [](const World::TileBounds& b) { return static_cast<double>(b.maxX); });
+}
+int getMaxTileY(lua_State* L) {
+    return pushLotExtent(L, "nWorld.GetMaxTileY without the lot's bounds", [](const World::TileBounds& b) { return static_cast<double>(b.maxY); });
+}
+
+// nWorld.GetObjectTiles(id): the tiles an object takes, one for each part of a multi-tile object,
+// lead first, as a table from 1 of {x, y, level}. Not done yet: a one-part object that spans tiles (a
+// two-way door, or a type with object type field 0x4E), where the game lists every tile it touches.
+int getObjectTiles(lua_State* L) {
+    const SimObject& o = objectOrError(L, argShort(L, 1));
+    constexpr std::size_t kSpansTiles = 0x4E, kDoorFlags = 0x0D;
+    constexpr int kDoorType = 8;
+    constexpr std::int16_t kTwoWay = 0x50;
+    if (o.definition.field(objd::field::kMultiTileMasterId) == 0 &&
+        (o.definition.field(kSpansTiles) != 0 ||
+         (o.definition.field(objd::field::kType) == kDoorType && (o.data[kDoorFlags] & kTwoWay) != 0))) {
+        return stopUnsupported(L, "nWorld.GetObjectTiles of an object that spans tiles");
+    }
+    World& world = *call(L).world;
+    constexpr std::size_t kLead = 0x13;
+    const std::int16_t lead = o.definition.field(objd::field::kMultiTileMasterId) != 0 ? o.data[kLead] : std::int16_t{0};
+    std::vector<const SimObject*> parts;
+    if (lead == 0) {
+        parts.push_back(&o);
+    } else {
+        const auto part = [lead](const SimObject& other) { return other.data[kLead] == lead; };
+        for (const SimObject* p = world.nextAfter(std::numeric_limits<std::int16_t>::min(), part); p != nullptr; p = world.nextAfter(p->id, part)) {
+            parts.insert(p->id == lead ? parts.begin() : parts.end(), p);
+        }
+    }
+    lua_newtable(L);
+    int n = 0;
+    for (const SimObject* p : parts) {
+        lua_newtable(L);
+        setEntry(L, 1, p->y >> 16);
+        setEntry(L, 2, p->x >> 16);
+        setEntry(L, 3, p->level - 1);
+        lua_rawseti(L, -2, ++n);
+    }
+    return 1;
+}
+
+// nWorld.GetSnowAccumulationLevelOnTile(x, y): the snow's depth on the ground at a point. 0 unless
+// snow lies and the sky is open there. The deepest, 2, is 1 on a tile the player can't edit, in a
+// region of walls and roofs, and under an object whose data 0x62 has bit 0x10 or 0x20.
+int getSnowAccumulationLevelOnTile(lua_State* L) {
+    constexpr std::size_t kFlags = 0x62;
+    constexpr std::int16_t kFlattensSnow = 0x30;
+    constexpr int kSnow = 1, kDeep = 2, kTrodden = 1;
+    World* world = call(L).world;
+    const double px = lua_tonumber(L, 1), py = lua_tonumber(L, 2);
+    const auto x = tileArg(L, 1), y = tileArg(L, 2);
+    int depth = 0;
+    if (world != nullptr && x && y && world->outside().open(0, singleOf(px), singleOf(py)).value_or(false) &&
+        world->weather().values[weather::Weather::kAccumulationType] == kSnow) {
+        depth = world->weather().values[weather::Weather::kAccumulationLevel];
+        const auto flattens = [&](const SimObject& o) {
+            return (o.data[kFlags] & kFlattensSnow) != 0 && o.tile && o.tile->x == *y && o.tile->y == *x && o.tile->level == 1;
+        };
+        if (depth == kDeep && ((world->lockedTile() && world->lockedTile()(0, *x, *y).value_or(false)) ||
+                               world->weatherRegions().roomAt(0, singleOf(px), singleOf(py)) != 0 ||
+                               world->nextAfter(std::numeric_limits<std::int16_t>::min(), flattens) != nullptr)) {
+            depth = kTrodden;
+        }
+    }
+    lua_pushnumber(L, depth);
     return 1;
 }
 

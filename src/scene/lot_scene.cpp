@@ -1096,7 +1096,16 @@ std::optional<ObjectLighting> objectDaylight(const content::Lighting& lighting) 
 }
 
 LotSceneStats addLot(SceneBuilder& builder, const std::filesystem::path& lot, bool logObjects) {
-    return addLot(builder, content::loadLot(lot), lot, logObjects);
+    content::Lot loaded = content::loadLot(lot);
+    useFallbackTypes(loaded, builder.assets());
+    return addLot(builder, loaded, lot, logObjects);
+}
+
+void useFallbackTypes(content::Lot& lot, Assets& assets) {
+    content::useFallbackTypes(lot, [&assets](std::uint32_t guid) {
+        const auto* definition = assets.objectDefinition(guid);
+        return definition != nullptr && definition->field(objd::field::kType) != objt::kPersonKind;
+    });
 }
 
 std::vector<Doorway> doorwaysOf(const content::Lot& lot, int type, std::int16_t wallPlacement, float x, float y, std::int32_t storey,

@@ -66,7 +66,7 @@ int showObject(const std::filesystem::path& path, std::uint32_t id) {
                     o.type ? o.type->name.c_str() : "-", o.type ? o.type->guid : 0);
         const auto& h = s.header;
         std::printf("  header     location %g %g, values %d %d %g %d %d %g\n", h.location[0], h.location[1], h.value1, h.value2,
-                    h.value3, h.value4, h.value5, h.value6);
+                    h.value3, h.value4, h.stepOver, h.value6);
         printShorts("attributes", s.attributes);
         printShorts("semi", s.semiAttributes);
         printShorts("temps", s.temps);

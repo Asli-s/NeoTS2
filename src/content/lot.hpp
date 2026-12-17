@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content/lot_outfits.hpp"
 #include "formats/array3d.hpp"
 #include "formats/cobject.hpp"
 #include "formats/datatables.hpp"
@@ -17,10 +18,12 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -31,6 +34,7 @@ struct LotObject {
     std::uint32_t resourceType = 0;
     std::optional<objt::Entry> type;
     xobj::SavedObject state;
+    bool fallback = false;  // its own type isn't installed, so it has another (see useFallbackTypes)
 };
 
 struct LotProblem {
@@ -128,6 +132,9 @@ struct Lot {
     // The lot's neighbor id remap tables at instance 2, when it has them: those of a lot placed with
     // its household (kNeighborRemapOther), which the game looks for first, else kNeighborRemap.
     std::optional<neighbor_remap::NeighborRemap> neighborRemap;
+    // The lot ids of kNeighborRemap's first table, which the other tables don't have.
+    std::unordered_map<std::uint32_t, std::uint32_t> lotRemap;
+    LotOutfits outfits;
     // Routes of Sims saved part way through a walk, by Sim id (the routing aggregate's instance).
     std::map<std::uint32_t, lotrecords::RouteObject> savedRoutes;
     // The pause along those routes asked for by Generic Sims Call 0x43: the caller's id, then the
@@ -185,6 +192,18 @@ std::vector<walllayer::Entry> coveringsOfRoomWalls(const wallgraph::WallGraph& r
 // Loads the objects saved in a lot package (Neighborhoods/<hood>/Lots/<hood>_Lot<n>.package).
 // Like the game, the objects are those the object map (ObjM) lists, read with the map's version.
 Lot loadLot(const std::filesystem::path& path);
+
+// The game's "Social Download Test", whose menu line is "DEBUG - Super Duper Hug". Mods cloned from it
+// often name it as their fallback by mistake.
+constexpr std::uint32_t kDebugHugGuid = 0x6DB7E00F;
+
+// Gives each object whose type isn't installed, such as one from a removed mod, the fallback type saved
+// with it, when that one is installed, as the game does. Sims keep their type. `installed` answers for
+// types other than Sims.
+// BUGFIX: the debug hug is never a fallback, and an object of that type gets no type, so the lot
+// loads without it. The original puts it on the lot, saves it there, and Sims hug without end.
+void useFallbackTypes(Lot& lot, const std::function<bool(std::uint32_t)>& installed);
+
 // Only a lot's ground: its room graph (for its lowest level), floor, floor height and surface grids
 // and its water height grid, for what is drawn of it without opening it, such as its ponds and pools
 // in the neighborhood view.

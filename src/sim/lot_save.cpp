@@ -570,6 +570,18 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, const World& world, st
         writeStaircaseList(save);
         writeTypeTable(save);
     }
+    if (const auto changes = world.lotNumber() ? world.lotChanges().find(*world.lotNumber()) : world.lotChanges().end();
+        changes != world.lotChanges().end()) {
+        for (dbpf::StoredResource& resource : package.resources) {
+            if (resource.key.type != nhood::kLotInfoType) {
+                continue;
+            }
+            if (auto info = nhood::readLotInfo(bodyOf(resource))) {
+                applyLotChanges(*info, changes->second);
+                resource = dbpf::storeResource(resource.key, nhood::writeLotInfo(*info));
+            }
+        }
+    }
     // The game's save drops a lot's import signatures, so its objects' "import lot" trees run only on
     // its first load. A lot copied from a neighborhood template also loses its neighbor remap tables.
     dbpf::removeResources(package, [](const dbpf::ResourceKey& key) {

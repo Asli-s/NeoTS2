@@ -204,6 +204,8 @@ public:
         const auto it = tables_.find({group, instance});
         return it != tables_.end() ? it->second : nullptr;
     }
+    std::vector<ts2::scenegraph::Link> resources;
+    bool hasResource(const ts2::scenegraph::Link& key) override { return std::ranges::find(resources, key) != resources.end(); }
     std::vector<ts2::slot::Entry> globals;
     const std::vector<ts2::slot::Entry>& globalSlots() override { return globals; }
     const ts2::sim::ObjectType* objectType(std::uint32_t guid) override {

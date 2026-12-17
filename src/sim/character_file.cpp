@@ -347,6 +347,10 @@ std::vector<std::uint8_t> rewriteBio(std::span<const std::uint8_t> characterFile
     return rewriteNameLine(characterFile, 1, bio, language);
 }
 
+std::vector<std::uint8_t> rewriteFirstName(std::span<const std::uint8_t> characterFile, const std::string& name, std::uint8_t language) {
+    return rewriteNameLine(characterFile, 0, name, language);
+}
+
 std::vector<std::uint8_t> rewriteSurname(std::span<const std::uint8_t> characterFile, const std::string& surname, std::uint8_t language) {
     return rewriteNameLine(characterFile, 2, surname, language);
 }

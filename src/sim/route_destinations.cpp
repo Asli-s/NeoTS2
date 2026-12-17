@@ -1,5 +1,6 @@
 #include "sim/route_destinations.hpp"
 
+#include "sim/idle_spot.hpp"
 #include "sim/route_goals.hpp"
 #include "sim/world.hpp"
 
@@ -86,6 +87,39 @@ void cleanUpDestinations(World& world, SimObject& owner, bool force) {
         world.remove(*made);
         return true;
     });
+}
+
+std::pair<float, float> eyeAttractorSpot(const WallTiles& walls, int level, const Walking& walk, float walked) {
+    constexpr float kNearest = 2.0f, kStep = 0.5f;
+    const float length = walk.plan.length;
+    const auto pathPoint = [&](float ahead) {
+        const WalkedTo at = walkPoint(walk, std::min(walked + ahead, length));
+        return std::pair{at.x, at.y};
+    };
+    const auto [fromX, fromY] = pathPoint(0);
+    const float first = std::min(kNearest, length);
+    std::pair<float, float> spot = pathPoint(first);
+    // Half a tile at a time up to the path's end.
+    for (float ahead = first; ahead - kStep < length - walked; ahead += kStep) {
+        const auto point = pathPoint(ahead);
+        if (wallTouches(walls, level, fromX, fromY, point.first, point.second)) {
+            break;
+        }
+        spot = point;
+    }
+    return spot;
+}
+
+std::int16_t savedEyeAttractor(const World& world, std::int16_t id) {
+    const SimObject* object = id != 0 ? world.find(id) : nullptr;
+    return object != nullptr && object->definition.guid() == kEyeAttractorGuid ? id : std::int16_t{0};
+}
+
+void dropEyeAttractor(World& world, std::int16_t& id) {
+    const std::int16_t had = std::exchange(id, std::int16_t{0});
+    if (SimObject* object = had != 0 ? world.find(had) : nullptr) {
+        world.remove(*object);
+    }
 }
 
 } // namespace ts2::sim

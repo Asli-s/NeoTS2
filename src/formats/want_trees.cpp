@@ -172,7 +172,9 @@ Tree parse(std::string_view text) {
             // Each factor names only its handful of choices.
             constexpr std::size_t kMaxTicked = 32;
             if (truth(attribute(tag, "value")) && ad->ticked.size() < kMaxTicked) {
-                ad->ticked.emplace_back(attribute(tag, "key"));
+                // Older trees and some mods call two aspirations by their earlier names.
+                const auto key = attribute(tag, "key");
+                ad->ticked.emplace_back(key == "Wealth" ? "Fortune" : key == "Reputation" ? "Popularity" : key);
             }
         } else if (name == "range" && ad != nullptr) {
             ad->min = signedNumber(attribute(tag, "min"));

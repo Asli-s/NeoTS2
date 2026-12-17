@@ -397,6 +397,7 @@ add_library(ts2sim
     src/sim/look_at.cpp
     src/sim/ground_click.cpp
     src/sim/route_portals.cpp
+    src/sim/step_over.cpp
     src/sim/pie_menu.cpp
     src/sim/cheats.cpp
     src/sim/lua_runtime.cpp
@@ -409,6 +410,7 @@ add_library(ts2sim
     src/sim/lua_inventory.cpp
     src/sim/rooms.cpp
     src/sim/room_access.cpp
+    src/sim/lot_changes.cpp
     src/sim/floor_support.cpp
     src/sim/placement_ground.cpp
     src/sim/placement_walls.cpp
@@ -416,6 +418,7 @@ add_library(ts2sim
     src/sim/vm.cpp
     src/sim/vm_values.cpp
     src/sim/vm_sims.cpp
+    src/sim/vm_generic_calls.cpp
     src/sim/create_sim.cpp
     src/sim/create_sim_save.cpp
     src/sim/create_sim_ties.cpp
@@ -435,6 +438,8 @@ add_library(ts2sim
     src/sim/clock.cpp
     src/sim/route_grid.cpp
     src/sim/route_destinations.cpp
+    src/sim/vm_along_route.cpp
+    src/sim/come_and_see.cpp
     src/sim/route_goals.cpp
     src/sim/route_search.cpp
     src/sim/path_passes.cpp
@@ -459,6 +464,7 @@ add_library(ts2sim
     src/sim/find_best_interaction.cpp
     src/sim/find_best_object.cpp
     src/sim/idle_spot.cpp
+    src/sim/object_surroundings.cpp
     src/sim/overlay_events.cpp
     src/sim/outside_grid.cpp
     src/sim/turn.cpp

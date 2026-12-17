@@ -32,7 +32,7 @@ struct Header {
     std::int16_t value2 = 0;
     float value3 = 0;
     std::int32_t value4 = -1;
-    std::int16_t value5 = 0;
+    std::int16_t stepOver = 0;  // the id of the portal object Sims step over this one by, 0 for none
     float value6 = 0;
 };
 
