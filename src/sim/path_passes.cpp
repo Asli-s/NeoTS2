@@ -61,7 +61,7 @@ bool clip(const RouteRect& r, float tolerance, float x0, float y0, float x1, flo
 // Visits, depth first and children in order, every leaf below the root that `touches` accepts,
 // descending only into cells it accepts. `visit` returns false to stop. False when stopped, or when
 // the grid is deeper than the walk goes.
-template <class Touches, class Visit> bool RouteLines::walk(Touches&& touches, Visit&& visit) const {
+template <class Touches, class Visit> bool RouteLines::walk(Touches&& touches, Visit&& visit, std::span<const std::uint8_t> whole) const {
     const auto& cells = grid_.cells();
     if (cells.empty()) {
         return true;
@@ -83,7 +83,7 @@ template <class Touches, class Visit> bool RouteLines::walk(Touches&& touches, V
         if (!touches(c)) {
             continue;
         }
-        if (c.isLeaf()) {
+        if (c.isLeaf() || (static_cast<std::size_t>(child) < whole.size() && whole[static_cast<std::size_t>(child)])) {
             if (!visit(child, c)) {
                 return false;
             }
@@ -137,7 +137,8 @@ double RouteLines::cost(float x0, float y0, float x1, float y1) const {
                                }
                                total += cost * length;
                                return true;
-                           });
+                           },
+                           whole_);
     return done ? total : kBlockedCost;
 }
 

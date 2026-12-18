@@ -41,7 +41,7 @@ void linkAlong(const RouteGrid& grid, RouteLinks& links, int leaf, int side, int
         return;
     }
     const Cell& s = grid.cells()[static_cast<std::size_t>(side)];
-    if (s.isLeaf()) {
+    if (links.whole[static_cast<std::size_t>(side)]) {
         link(links, leaf, side);
         return;
     }
@@ -51,19 +51,19 @@ void linkAlong(const RouteGrid& grid, RouteLinks& links, int leaf, int side, int
 }
 
 // The neighbour's child touching a cell from one side, or the neighbour itself when it is a leaf.
-int touching(const RouteGrid& grid, int neighbour, int child) {
+int touching(const RouteGrid& grid, const RouteLinks& links, int neighbour, int child) {
     if (neighbour < 0) {
         return -1;
     }
-    const Cell& n = grid.cells()[static_cast<std::size_t>(neighbour)];
-    return n.isLeaf() ? neighbour : n.children[static_cast<std::size_t>(child)];
+    const auto at = static_cast<std::size_t>(neighbour);
+    return links.whole[at] ? neighbour : grid.cells()[at].children[static_cast<std::size_t>(child)];
 }
 
 // Depth first, children in order. `sides` are the cells next to `cell` (+x, +y, -x, -y), each of its
-// size or a larger leaf.
+// size or a larger one walked as one.
 void linkCell(const RouteGrid& grid, RouteLinks& links, int cell, const std::array<int, 4>& sides) {
     const Cell& c = grid.cells()[static_cast<std::size_t>(cell)];
-    if (c.isLeaf()) {
+    if (links.whole[static_cast<std::size_t>(cell)]) {
         for (int which = 0; which < 4; ++which) {
             linkAlong(grid, links, cell, sides[static_cast<std::size_t>(which)], which);
         }
@@ -71,10 +71,42 @@ void linkCell(const RouteGrid& grid, RouteLinks& links, int cell, const std::arr
     }
     const auto& k = c.children;
     const auto [px, py, mx, my] = sides;
-    linkCell(grid, links, k[0], {k[1], k[2], touching(grid, mx, 1), touching(grid, my, 2)});
-    linkCell(grid, links, k[1], {touching(grid, px, 0), k[3], k[0], touching(grid, my, 3)});
-    linkCell(grid, links, k[2], {k[3], touching(grid, py, 0), touching(grid, mx, 3), k[0]});
-    linkCell(grid, links, k[3], {touching(grid, px, 2), touching(grid, py, 1), k[2], k[1]});
+    linkCell(grid, links, k[0], {k[1], k[2], touching(grid, links, mx, 1), touching(grid, links, my, 2)});
+    linkCell(grid, links, k[1], {touching(grid, links, px, 0), k[3], k[0], touching(grid, links, my, 3)});
+    linkCell(grid, links, k[2], {k[3], touching(grid, links, py, 0), touching(grid, links, mx, 3), k[0]});
+    linkCell(grid, links, k[3], {touching(grid, links, px, 2), touching(grid, links, py, 1), k[2], k[1]});
+}
+
+// Whether a leaf holds something that keeps it apart from the cells beside it: a doorway's square, a
+// door's area or an object with a changing footprint.
+bool staysApart(const RouteGrid& grid, const Cell& c) {
+    return std::ranges::any_of(c.items, [&](int i) {
+        const RouteItem& item = grid.items()[static_cast<std::size_t>(i)];
+        return item.dynamic || item.kind == RouteItemKind::Solid || item.kind == RouteItemKind::Area;
+    });
+}
+
+// Marks the cells under `cell` walked as one (see RouteLinks) and gives the passage of `cell`, the
+// passage of its first leaf. `apart` tells whether something keeps it from joining the cells beside it.
+RouteGrid::Passage markWhole(const RouteGrid& grid, RouteLinks& links, int cell, bool& apart) {
+    constexpr float kSameCost = 0.01f;
+    const Cell& c = grid.cells()[static_cast<std::size_t>(cell)];
+    if (c.isLeaf()) {
+        links.whole[static_cast<std::size_t>(cell)] = 1;
+        apart = staysApart(grid, c);
+        return grid.passage(c);
+    }
+    RouteGrid::Passage first;
+    bool one = true;
+    for (std::size_t i = 0; i < c.children.size(); ++i) {
+        bool childApart = false;
+        const RouteGrid::Passage p = markWhole(grid, links, c.children[i], childApart);
+        first = i == 0 ? p : first;
+        one &= !childApart && p.type == first.type && std::abs(p.cost - first.cost) <= kSameCost;
+    }
+    links.whole[static_cast<std::size_t>(cell)] = one ? 1 : 0;
+    apart = !one;
+    return first;
 }
 
 constexpr float kImpassable = 1.7014117e38f;  // a step at least this costly can't be taken
@@ -82,6 +114,9 @@ constexpr float kInset = 0.01f;               // crossing points lie this far in
 constexpr float kGoalBand = 0.02f;            // a goal this close to a blocked cell's edge moves across it
 constexpr float kGoalNudge = 0.001f;
 constexpr double kShorterBy = -9.9999997e-6;  // a shortcut must save more than this
+// What a search for the thing in the way pays per tile through an obstacle, and for a door that
+// refuses the Sim.
+constexpr double kBlockerCost = 1000.0, kRefusedDoorCost = 5000.0;
 constexpr int kShorteningPasses = 10;
 constexpr int kShorteningSteps = 4000;
 
@@ -92,10 +127,11 @@ float distance(float ax, float ay, float bx, float by) {
 class Search {
 public:
     Search(std::span<const RouteLevel> levels, std::span<const RoutePortal> portals, float aimX, float aimY,
-           std::span<const RouteDoorState> doors, RouteRandom& jitter, RouteRandom& heuristic, const RouteIntersects& intersects)
+           std::span<const RouteDoorState> doors, RouteRandom& jitter, RouteRandom& heuristic, const RouteIntersects& intersects,
+           const RoutePassing& passing)
         : levels_(levels.begin(), levels.end()), portals_(portals.begin(), portals.end()), aimX_(aimX), aimY_(aimY), jitter_(jitter),
           heuristic_(heuristic), buffers_(buffers()), nodes_(buffers_.nodes), extra_(buffers_.extra), intersects_(intersects),
-          base_(buffers_.base), cellLevel_(buffers_.cellLevel) {
+          passing_(passing), base_(buffers_.base), cellLevel_(buffers_.cellLevel) {
         // A search reaches only a few of a lot's tens of thousands of cells, so each cell's node is
         // set up when the search first comes to it (see node), in tables kept between searches.
         cellLevel_.clear();
@@ -136,7 +172,7 @@ private:
     struct Node {
         Kind kind = Kind::Cell;
         float x = 0, y = 0;  // entry point
-        double g = 0, f = 0;
+        float g = 0, f = 0;  // single precision like the game, whose ties between cells depend on it
         int parent = -1;
         int cell = -1;       // a start's or goal's cell
         int goal = -1;       // a goal's index
@@ -168,13 +204,23 @@ private:
         return static_cast<std::size_t>(cell - offsets_[static_cast<std::size_t>(cellLevel_[static_cast<std::size_t>(cell)])]);
     }
     const Cell& cellOf(int cell) const { return gridOf(cell).cells()[localOf(cell)]; }
-    // The leaf under a point of a level, -1 for none.
+    // The first leaf of a cell, which has the items the cell is judged by.
+    const Cell& leafOf(int cell) const {
+        const RouteGrid& grid = gridOf(cell);
+        const Cell* c = &grid.cells()[localOf(cell)];
+        while (!c->isLeaf()) {
+            c = &grid.cells()[static_cast<std::size_t>(c->children[0])];
+        }
+        return *c;
+    }
+    // The cell the search uses under a point of a level, -1 for none.
     int leafAt(int level, float x, float y) const {
         if (level < 0 || static_cast<std::size_t>(level) >= levels_.size() || levels_[static_cast<std::size_t>(level)].grid == nullptr ||
             !std::isfinite(x) || !std::isfinite(y)) {
             return -1;
         }
-        const int leaf = levels_[static_cast<std::size_t>(level)].grid->leafAt(x, y);
+        const RouteLevel& l = levels_[static_cast<std::size_t>(level)];
+        const int leaf = l.links->cellAt(*l.grid, x, y);
         return leaf < 0 ? -1 : leaf + offsets_[static_cast<std::size_t>(level)];
     }
     void addPortals();
@@ -202,6 +248,7 @@ private:
     void forEachLink(int n, auto&& f) const;
     bool linked(int a, int b) const;
     void attach(int n, int cell);
+    Passage judged(const RouteGrid::Passage& p);
     RouteGrid::Passage basePassage(int cell);
     const RouteItem* doorway(int cell, bool& any) const;
     bool crossing(int cell, float fx, float fy, float tx, float ty, double& extra, Step* out);
@@ -211,8 +258,14 @@ private:
     double heuristicFor(float x, float y, double g);
     void relax(int n, int parent);
     void enqueue(int n, bool improved);
-    void shorten(std::vector<int>& path);
-    bool tryChain(std::vector<int>& path, int from, std::span<const int> chain, int c);
+    void shorten(int goal);
+    double ontoSpot(int to, int from, float fromX, float fromY);
+    void carryGain(int last, int until, double gain);
+    void enterAt(int n, int parent, const Step& s);
+    bool tryBetween(int goal, int c, int n, int m, int before);
+    bool tryStraight(int goal, int c, int n, int from);
+    std::optional<RouteBlocker> firstBlocker(std::span<const int> path);
+    bool mayPass(int type) const;
 
     std::vector<RouteLevel> levels_;
     mutable std::vector<RoutePortal> portals_;  // a portal's answers are filled in as it is reached
@@ -246,6 +299,7 @@ private:
     double front_ = 0, back_ = 0;
     std::map<std::uint32_t, RouteDoorState> doors_;
     const RouteIntersects& intersects_;
+    const RoutePassing passing_;
     std::vector<std::optional<RouteGrid::Passage>>& base_;  // each cell's type and cost, taken once per search
     std::vector<int>& cellLevel_;
     int escape_ = 0;  // while 2 or more: the Sim stands in a blocked cell and may cross cells of up to this type
@@ -255,16 +309,37 @@ private:
 // The type and cost a cell has for this Sim. A Sim standing inside an obstacle may walk out of it
 // through cells of no higher type, at a fixed cost by type. Doing so lowers what it may cross next.
 Search::Passage Search::passage(int cell) {
-    const auto p = basePassage(cell);
+    return judged(basePassage(cell));
+}
+
+Search::Passage Search::judged(const RouteGrid::Passage& p) {
     Passage out{p.type, false, p.cost};
     if (escape_ >= 2 && escape_ >= p.type) {
         escape_ = p.type;
         out.special = p.type > 1;
+    } else {
+        out.special = mayPass(p.type);
     }
     if (out.special) {
-        out.cost = p.type <= 5 ? 1.0 : p.type <= 7 ? 2.0 : p.type <= 11 ? 3.0 : 4.0;
+        out.cost = passing_.findBlocker ? kBlockerCost : passing_.lowObjects || p.type <= 5 ? 1.0 : p.type <= 7 ? 2.0 : p.type <= 11 ? 3.0 : 4.0;
+    } else if (passing_.ignoreCosts && p.type == 0) {
+        out.cost = 1.0;
     }
     return out;
+}
+
+// Whether what makes a cell this type is something the Sim passes through. Holes in a floor never are.
+bool Search::mayPass(int type) const {
+    const bool objects = passing_.objects || passing_.findBlocker;
+    switch (type / 2) {
+    case 1: return objects || passing_.lowObjects;
+    case 2: return objects;
+    case 4: return objects || passing_.lowObjects;
+    case 5: return objects;
+    case 6: return passing_.walls || passing_.lowObjects;
+    case 7: return passing_.walls;
+    default: return false;
+    }
 }
 
 // A cell's type and cost from its items, with door swing areas on the sides counted active. The game
@@ -276,7 +351,7 @@ RouteGrid::Passage Search::basePassage(int cell) {
     if (known) {
         return *known;
     }
-    const Cell& c = cellOf(cell);
+    const Cell& c = leafOf(cell);
     RouteGrid::Passage p = gridOf(cell).passage(c, &intersects_);
     if (p.walkable()) {
         const RouteRect r = c.rect();
@@ -290,6 +365,13 @@ RouteGrid::Passage Search::basePassage(int cell) {
                 p.type = std::max(p.type, item.type);
                 p.cost = std::max(p.cost, item.cost);
             }
+        }
+    }
+    // A larger cell walked as one that the Sim passes through counts as plain floor at the cost of
+    // passing, which a Sim who ignores floor costs then ignores as well.
+    if (!cellOf(cell).isLeaf()) {
+        if (const Passage whole = judged(p); whole.special) {
+            p = {0, static_cast<float>(whole.cost)};
         }
     }
     known = p;
@@ -324,17 +406,24 @@ bool Search::crossing(int cell, float fx, float fy, float tx, float ty, double& 
     }
     RouteDoorState& state = doors_[d->owner];
     bool refused = state.refused[from];
+    float doorExtra = state.extra;
     for (RouteDoorState::Way& way : state.ways) {
         if (way.door == *d->door) {
             if (way.ask && !way.asked[from]) {
                 way.refused[from] = way.ask(from);
                 way.asked[from] = true;
+                if (way.costAfterAsk) {
+                    const float cost = way.costAfterAsk(from);
+                    way.refused[from] |= !(std::isfinite(cost) && cost >= 0);
+                    way.extra = cost;
+                }
             }
             refused = way.refused[from];
+            doorExtra = way.extra.value_or(state.extra);
             break;
         }
     }
-    extra = refused ? std::numeric_limits<double>::max() : state.extra;
+    extra = !refused ? doorExtra : passing_.findBlocker ? kRefusedDoorCost : std::numeric_limits<double>::max();
     if (out != nullptr) {
         out->door = d->owner;
         out->enters = 1 - from;
@@ -370,8 +459,11 @@ void Search::forEachLink(int n, auto&& f) const {
             std::optional<bool>& refused = p.answers[v.side];
             if (!refused) {
                 refused = p.ask && p.ask(v.side);
+                if (p.ask && p.costAfterAsk) {
+                    p.cost = p.costAfterAsk(v.side);
+                }
             }
-            if (!*refused) {
+            if (!*refused || passing_.findBlocker) {
                 f(v.partner);
             }
         }
@@ -455,7 +547,9 @@ double Search::legCost(int n, int parent, float px, float py, float ex, float ey
     return withDoor(distance(ex, ey, px, py) * ((1 - t) * parentCost + t * cost));
 }
 
-// Where cell `c` is entered from `parent`, whose entry point is (px, py), and at what cost.
+// Where cell `c` is entered from `parent` and at what cost. The cost counts from (px, py), but the
+// crossing lies on the line from the parent's own entry point, which differs while the path is
+// shortened (see tryBetween).
 Search::Step Search::cellStep(int c, int parent, float px, float py) {
     const Node& n = node(c);
     if (parent < 0) {
@@ -483,10 +577,10 @@ Search::Step Search::cellStep(int c, int parent, float px, float py) {
         };
         if (ySep < xSep) {
             x = r.x0 <= pcx ? r.x1 - kInset : r.x0 + kInset;
-            y = cross(x, pcx, aimX_, aimY_, px, py, std::max(p.y0, r.y0) + kInset, std::min(p.y1, r.y1) - kInset);
+            y = cross(x, pcx, aimX_, aimY_, node(parent).x, node(parent).y, std::max(p.y0, r.y0) + kInset, std::min(p.y1, r.y1) - kInset);
         } else {
             y = r.y0 <= pcy ? r.y1 - kInset : r.y0 + kInset;
-            x = cross(y, pcy, aimY_, aimX_, py, px, std::max(p.x0, r.x0) + kInset, std::min(p.x1, r.x1) - kInset);
+            x = cross(y, pcy, aimY_, aimX_, node(parent).y, node(parent).x, std::max(p.x0, r.x0) + kInset, std::min(p.x1, r.x1) - kInset);
         }
     }
     Step s{0, x, y};
@@ -554,19 +648,21 @@ void Search::relax(int n, int parent) {
             v.x = s.x;
             v.y = s.y;
         }
-        v.g = parentG + s.cost;
-        v.f = v.g + heuristicFor(v.x, v.y, v.g) * nodeCost(n);
+        v.g = static_cast<float>(parentG + s.cost);
+        v.f = static_cast<float>(v.g + heuristicFor(v.x, v.y, v.g) * nodeCost(n));
         enqueue(n, false);
         return;
     }
-    const double g = parentG + s.cost;
-    const float x = v.keep ? v.x : s.x, y = v.keep ? v.y : s.y;
-    const double f = g + heuristicFor(x, y, g) * nodeCost(n);
+    const float g = static_cast<float>(parentG + s.cost);
+    // The estimate counts from where the cell is entered now, not from where it would be.
+    const float f = static_cast<float>(g + heuristicFor(v.x, v.y, g) * nodeCost(n));
     if (f < v.f) {
         enterDoor();
         v.parent = parent;
-        v.x = x;
-        v.y = y;
+        if (!v.keep) {
+            v.x = s.x;
+            v.y = s.y;
+        }
         v.g = g;
         v.state = 0;
         v.f = f;
@@ -574,154 +670,198 @@ void Search::relax(int n, int parent) {
     }
 }
 
-// Tries replacing the nodes between path[from] and the node `c` (path[from + removed + 1], or none at
-// the goal end) by `chain`, and keeps it when the cost from path[from] to the end of that stretch drops.
-bool Search::tryChain(std::vector<int>& path, int from, std::span<const int> chain, int c) {
-    const int head = path[static_cast<std::size_t>(from)];
-    const auto cIt = c >= 0 ? std::find(path.begin(), path.end(), c) : path.end();
-    const int lastOld = static_cast<int>((cIt == path.end() ? path.end() : cIt) - path.begin()) - 1;
-    const int tail = cIt == path.end() ? path[static_cast<std::size_t>(lastOld)] : c;
-    std::vector<int> nodes(chain.begin(), chain.end());
-    if (cIt != path.end()) {
-        nodes.push_back(c);
+// What going from `from`'s entry point to `to`'s as it stands costs.
+double Search::ontoSpot(int to, int from, float fromX, float fromY) {
+    const Node& v = node(to);
+    return legCost(to, from, fromX, fromY, v.x, v.y);
+}
+
+// Adds `gain` to the cost of every node from `last` back to (not including) `until`.
+void Search::carryGain(int last, int until, double gain) {
+    std::size_t steps = 0;
+    for (int n = last; n >= 0 && n != until && ++steps <= nodes_.size(); n = node(n).parent) {
+        node(n).g += static_cast<float>(gain);
     }
-    // While shortening, crossings aim at the entry point of the node that ends the stretch.
+}
+
+void Search::enterAt(int n, int parent, const Step& s) {
+    Node& v = node(n);
+    v.parent = parent;
+    v.g = static_cast<float>(node(parent).g + s.cost);
+    if (!v.keep) {
+        v.x = s.x;
+        v.y = s.y;
+    }
+}
+
+// Tries `m` between `n` and `before`, the stretch ending at `c`, which is entered where it is now.
+bool Search::tryBetween(int goal, int c, int n, int m, int before) {
+    const Step toM = step(m, before, node(before).x, node(before).y);
+    if (toM.cost >= kImpassable) {
+        return false;
+    }
+    const Step toN = step(n, m, toM.x, toM.y);
+    if (toN.cost >= kImpassable) {
+        return false;
+    }
+    const double toC = ontoSpot(c, n, toN.x, toN.y);
+    const double gain = toM.cost + toN.cost + toC - (node(c).g - node(before).g);
+    if (!(gain < kShorterBy)) {
+        return false;
+    }
+    enterAt(m, before, toM);
+    enterAt(n, m, toN);
+    node(c).g = static_cast<float>(node(n).g + toC);
+    carryGain(goal, c, gain);
+    return true;
+}
+
+// Tries entering `n` straight from `from`, the stretch ending at `c`, which is entered where it is now.
+bool Search::tryStraight(int goal, int c, int n, int from) {
+    const Step toN = step(n, from, node(from).x, node(from).y);
+    if (toN.cost >= kImpassable) {
+        return false;
+    }
+    const double toC = ontoSpot(c, n, toN.x, toN.y);
+    const double gain = toN.cost + toC - (node(c).g - node(from).g);
+    if (!(gain < kShorterBy)) {
+        return false;
+    }
+    enterAt(n, from, toN);
+    node(c).g = static_cast<float>(node(n).g + toC);
+    carryGain(goal, c, gain);
+    return true;
+}
+
+// The game's shortening: from the goal back to the start, tries a neighbour in place of (or beside)
+// the node before, skipping one or two nodes, and a fresh crossing point. Crossings aim at the entry
+// point of the node that ends the stretch. A stretch's old cost is what the search gave it, its small
+// random costs included, so a path is often moved even where no neighbour is shorter.
+void Search::shorten(int goal) {
     struct Aim {
         Search& s;
         float x, y;
         ~Aim() { s.aimX_ = x; s.aimY_ = y; }
     } restore{*this, aimX_, aimY_};
-    aimX_ = node(tail).x;
-    aimY_ = node(tail).y;
-    std::vector<Step> steps;
-    float px = node(head).x, py = node(head).y;
-    int prev = head;
-    double total = 0;
-    for (const int n : nodes) {
-        Step s = step(n, prev, px, py);
-        if (s.cost >= kImpassable) {
-            return false;
-        }
-        if (node(n).keep) {
-            s.x = node(n).x;
-            s.y = node(n).y;
-        }
-        total += s.cost;
-        steps.push_back(s);
-        px = s.x;
-        py = s.y;
-        prev = n;
+    std::set<int> onPath;
+    for (int n = goal; n >= 0 && onPath.insert(n).second; n = node(n).parent) {
     }
-    // What the stretch costs as it is now, with its entry points as they are.
-    double old = 0;
-    prev = head;
-    px = node(head).x;
-    py = node(head).y;
-    for (auto it = path.begin() + from + 1; it != path.end(); ++it) {
-        Step s = step(*it, prev, px, py);
-        if (node(*it).keep) {
-            s.x = node(*it).x;
-            s.y = node(*it).y;
-        }
-        old += s.cost;
-        px = s.x;
-        py = s.y;
-        prev = *it;
-        if (*it == tail) {
-            break;
-        }
-    }
-    if (!(total - old < kShorterBy)) {
-        return false;
-    }
-    double g = node(head).g;
-    prev = head;
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
-        Node& v = node(nodes[i]);
-        g += steps[i].cost;
-        v.parent = prev;
-        v.x = steps[i].x;
-        v.y = steps[i].y;
-        v.g = g;
-        prev = nodes[i];
-    }
-    const double gain = total - old;
-    for (auto it = cIt == path.end() ? path.end() : cIt + 1; it != path.end(); ++it) {
-        node(*it).g += gain;
-    }
-    path.erase(path.begin() + from + 1, path.begin() + lastOld + 1 + (cIt != path.end() ? 1 : 0));
-    path.insert(path.begin() + from + 1, nodes.begin(), nodes.end());
-    return true;
-}
-
-// The game's shortening: from the goal back to the start, tries a neighbour in place of (or
-// beside) the node before, skipping one or two nodes, and a fresh crossing point.
-void Search::shorten(std::vector<int>& path) {
     for (int pass = 0; pass < kShorteningPasses; ++pass) {
         bool changed = false;
-        int steps = 0;
-        int c = -1;
-        int n = path.back();
-        while (!startLike(n) || node(n).kind == Kind::Goal) {
-            if (++steps > kShorteningSteps) {
-                break;
-            }
-            auto at = [&](int node) { return static_cast<int>(std::find(path.begin(), path.end(), node) - path.begin()); };
-            int i = at(n);
-            if (i == 0) {
-                break;
-            }
-            const int p = path[static_cast<std::size_t>(i - 1)];
-            const int g = i >= 2 ? path[static_cast<std::size_t>(i - 2)] : -1;
+        int c = goal, n = node(goal).parent;
+        for (int steps = 0; n >= 0 && node(n).parent >= 0 && steps < kShorteningSteps; ++steps) {
+            int p = node(n).parent;
+            int g = node(p).parent;
+            aimX_ = node(c).x;
+            aimY_ = node(c).y;
             std::vector<int> candidates;
             forEachLink(n, [&](int m) { candidates.push_back(m); });
             for (auto it = candidates.rbegin(); it != candidates.rend(); ++it) {
                 const int m = *it;
-                if (m == c || m == p || startLike(m) || std::find(path.begin(), path.end(), m) != path.end()) {
+                if (m == c || startLike(m) || onPath.contains(m)) {
                     continue;
                 }
-                const int chainA[] = {m, n};
-                if (g >= 0 && !startLike(p) && linked(m, g) && tryChain(path, i - 2, chainA, c)) {
-                    changed = true;
-                    break;
+                if (g >= 0 && !startLike(p) && linked(m, g) && tryBetween(goal, c, n, m, g)) {
+                    onPath.erase(p);
+                } else if (!linked(m, p) || !tryBetween(goal, c, n, m, p)) {
+                    continue;
                 }
-                if (linked(m, p) && tryChain(path, i - 1, chainA, c)) {
-                    changed = true;
-                    break;
-                }
+                onPath.insert(m);
+                p = m;
+                changed = true;
+                break;
             }
-            i = at(n);
-            if (i >= 2) {
-                const int p2 = path[static_cast<std::size_t>(i - 1)];
-                const int g2 = path[static_cast<std::size_t>(i - 2)];
-                const int direct[] = {n};
-                if (!startLike(p2) && linked(n, g2) && tryChain(path, i - 2, direct, c)) {
-                    changed = true;
-                }
-            }
-            i = at(n);
-            if (i >= 3) {
-                const int p3 = path[static_cast<std::size_t>(i - 1)];
-                const int g3 = path[static_cast<std::size_t>(i - 2)];
-                const int gg = path[static_cast<std::size_t>(i - 3)];
-                const int direct[] = {n};
-                if (!startLike(p3) && !startLike(g3) && linked(n, gg) && tryChain(path, i - 3, direct, c)) {
+            if (g >= 0 && !startLike(p) && linked(n, g)) {
+                // Judged by the cost of entering `n` alone: the step on to `c` isn't costed again.
+                const Step s = step(n, g, node(g).x, node(g).y);
+                const double gain = s.cost - (node(n).g - node(g).g);
+                if (s.cost < kImpassable && gain < kShorterBy) {
+                    enterAt(n, g, s);
+                    carryGain(goal, n, gain);
+                    onPath.erase(p);
+                    p = g;
+                    g = node(p).parent;
                     changed = true;
                 }
             }
-            i = at(n);
-            if (!startLike(n) && !node(n).keep && i >= 1) {
-                const int again[] = {n};
-                changed |= tryChain(path, i - 1, again, c);
+            if (g >= 0 && node(g).parent >= 0 && !startLike(g) && linked(n, node(g).parent)) {
+                const int from = node(g).parent;
+                if (tryStraight(goal, c, n, from)) {
+                    onPath.erase(p);
+                    onPath.erase(g);
+                    p = from;
+                    changed = true;
+                }
             }
-            i = at(n);
+            if (!startLike(n) && !node(n).keep) {
+                changed |= tryStraight(goal, c, n, p);
+            }
             c = n;
-            n = path[static_cast<std::size_t>(i - 1)];
+            n = p;
         }
         if (!changed) {
             break;
         }
     }
+}
+
+// What keeps a Sim from the path to `goal`, found by a search that went through it: the first
+// footprint on the way that blocks this Sim, or the first door or stair it may not go through.
+std::optional<RouteBlocker> Search::firstBlocker(std::span<const int> path) {
+    int lastCell = -1;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        const Node& v = node(path[i]);
+        const Node* before = i > 0 ? &node(path[i - 1]) : nullptr;
+        if (v.kind == Kind::Portal) {
+            if (before != nullptr && before->kind == Kind::Portal && before->portal == v.portal &&
+                portals_[static_cast<std::size_t>(v.portal)].answers[before->side].value_or(false)) {
+                RouteBlocker b;
+                b.portal = v.portal;
+                b.from = before->side;
+                return b;
+            }
+            continue;
+        }
+        const int cell = v.kind == Kind::Cell ? path[i] : v.cell;
+        if (cell < 0) {
+            continue;
+        }
+        const int cellBefore = before == nullptr ? -1 : before->kind == Kind::Cell ? path[i - 1] : before->cell;
+        bool solid = false;
+        const RouteItem* d = doorway(cell, solid);
+        bool fromBefore = false;
+        if (!solid && cellBefore >= 0) {
+            bool any = false;
+            d = doorway(cellBefore, any);
+            fromBefore = true;
+        }
+        if (d != nullptr && cellBefore >= 0 && before != nullptr) {
+            double extra = 0;
+            if (crossing(fromBefore ? cellBefore : cell, before->x, before->y, v.x, v.y, extra, nullptr) && extra >= kRefusedDoorCost) {
+                RouteBlocker b;
+                b.owner = d->owner;
+                b.door = d->door;
+                // The game names the part behind the door's line when the Sim comes out of the doorway
+                // into an open cell, and the part on the Sim's own side otherwise.
+                const int side = d->door->side(before->x, before->y);
+                b.from = fromBefore ? 1 - side : side;
+                return b;
+            }
+        }
+        if (!solid && cell != lastCell) {
+            lastCell = cell;
+            for (const int at : leafOf(cell).items) {
+                const RouteItem& item = gridOf(cell).items()[static_cast<std::size_t>(at)];
+                const bool through = item.dynamic && intersects_ && intersects_(item.owner).has_value();
+                if (item.kind == RouteItemKind::Object && item.type > 1 && !through) {
+                    RouteBlocker b;
+                    b.owner = item.owner;
+                    return b;
+                }
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::span<const RouteGoal> goals) {
@@ -800,6 +940,7 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
         escape_ = p.special ? 0 : p.type;
         plainHeuristic_ = true;
     }
+    plainHeuristic_ |= passing_.findBlocker;
 
     for (const int s : startNodes) {
         relax(s, -1);
@@ -835,6 +976,7 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
     if (best < 0) {
         return std::nullopt;
     }
+    shorten(best);
     std::vector<int> path;
     for (int n = best; n >= 0 && path.size() <= nodes_.size(); n = node(n).parent) {
         path.push_back(n);
@@ -846,10 +988,13 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
     if (node(path.front()).kind != Kind::Start) {
         return std::nullopt;
     }
-    shorten(path);
 
     RoutePlan plan;
     plan.goal = node(best).goal;
+    if (passing_.findBlocker) {
+        plan.blocker = firstBlocker(path);
+        return plan;
+    }
     // Where the path passes a door's line the game marks the first point past it (door entry) and the
     // point halfway to the next (door exit) in place of a plain point. It follows the doorway cells'
     // sides along the path. A cell whose first solid square isn't a door's forgets the door.
@@ -909,10 +1054,13 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
         const int level = stretch.front().level;
         const int first = stretch.front().portal, last = stretch.back().portal;
         const int offset = offsets_[static_cast<std::size_t>(level)];
-        const RouteLines lines(*levels_[static_cast<std::size_t>(level)].grid, [this, offset](int cell) {
-            const Passage p = passage(cell + offset);
-            return LeafPassage{p.passable(), p.cost};
-        });
+        const RouteLines lines(
+            *levels_[static_cast<std::size_t>(level)].grid,
+            [this, offset](int cell) {
+                const Passage p = passage(cell + offset);
+                return LeafPassage{p.passable(), p.cost};
+            },
+            levels_[static_cast<std::size_t>(level)].links->whole);
         smoothPath(stretch, lines);
         for (RouteWaypoint& w : stretch) {
             w.level = level;
@@ -972,15 +1120,33 @@ void RouteLinks::rebuild(const RouteGrid& grid) {
     for (auto& cell : of) {
         cell.clear();
     }
+    whole.assign(grid.cells().size(), 0);
     stale = false;
     if (!grid.cells().empty()) {
+        bool apart = false;
+        markWhole(grid, *this, 0, apart);
         linkCell(grid, *this, 0, {-1, -1, -1, -1});
     }
 }
 
+int RouteLinks::cellAt(const RouteGrid& grid, float x, float y) const {
+    const auto& cells = grid.cells();
+    if (cells.empty() || whole.size() != cells.size() || !(x >= 0 && y >= 0 && x < cells[0].size && y < cells[0].size)) {
+        return -1;
+    }
+    std::size_t cell = 0;
+    while (!whole[cell] && !cells[cell].isLeaf()) {
+        const RouteRect r = cells[cell].rect();
+        const std::size_t i = (x >= (r.x0 + r.x1) / 2 ? 1u : 0u) + (y >= (r.y0 + r.y1) / 2 ? 2u : 0u);
+        cell = static_cast<std::size_t>(cells[cell].children[i]);
+    }
+    return static_cast<int>(cell);
+}
+
 std::optional<RoutePlan> planRoute(const RouteGrid& grid, const RouteLinks& links, std::span<const RouteStart> starts,
                                    std::span<const RouteGoal> goals, float aimX, float aimY, std::span<const RouteDoorState> doors,
-                                   RouteRandom& jitter, RouteRandom& heuristic, const RouteIntersects& intersects) {
+                                   RouteRandom& jitter, RouteRandom& heuristic, const RouteIntersects& intersects,
+                                   const RoutePassing& passing) {
     const RouteLevel level[] = {{&grid, &links}};
     std::vector<RouteStart> onGrid(starts.begin(), starts.end());
     std::vector<RouteGoal> goalsOnGrid(goals.begin(), goals.end());
@@ -990,13 +1156,14 @@ std::optional<RoutePlan> planRoute(const RouteGrid& grid, const RouteLinks& link
     for (RouteGoal& g : goalsOnGrid) {
         g.level = 0;
     }
-    return planRoute(level, {}, onGrid, goalsOnGrid, aimX, aimY, doors, jitter, heuristic, intersects);
+    return planRoute(level, {}, onGrid, goalsOnGrid, aimX, aimY, doors, jitter, heuristic, intersects, passing);
 }
 
 std::optional<RoutePlan> planRoute(std::span<const RouteLevel> levels, std::span<const RoutePortal> portals,
                                    std::span<const RouteStart> starts, std::span<const RouteGoal> goals, float aimX, float aimY,
                                    std::span<const RouteDoorState> doors, RouteRandom& jitter, RouteRandom& heuristic,
-                                   const RouteIntersects& intersects) {
+                                   const RouteIntersects& intersects,
+                                   const RoutePassing& passing) {
     // More than this is a sign of broken data.
     constexpr std::size_t kMaxLevels = 64, kMaxPortals = 4096;
     if (starts.empty() || goals.empty() || starts.size() > kMaxRouteStarts || goals.size() > kMaxRouteGoals || levels.size() > kMaxLevels ||
@@ -1004,7 +1171,7 @@ std::optional<RoutePlan> planRoute(std::span<const RouteLevel> levels, std::span
         return std::nullopt;
     }
     for (const RouteLevel& l : levels) {
-        if (l.grid != nullptr && (l.links == nullptr || l.links->of.size() != l.grid->cells().size())) {
+        if (l.grid != nullptr && (l.links == nullptr || l.links->of.size() != l.grid->cells().size() || l.links->whole.size() != l.grid->cells().size())) {
             return std::nullopt;
         }
     }
@@ -1019,8 +1186,29 @@ std::optional<RoutePlan> planRoute(std::span<const RouteLevel> levels, std::span
             p.level[0] = p.level[1] = -1;
         }
     }
-    Search search(levels, usable, aimX, aimY, doors, jitter, heuristic, intersects);
+    Search search(levels, usable, aimX, aimY, doors, jitter, heuristic, intersects, passing);
     return search.run(starts, goals);
+}
+
+std::vector<int> nextGoalBand(std::span<const RouteGoal> goals, const std::vector<bool>& tried, int failures) {
+    constexpr float kBand = 1.0f;
+    constexpr int kBandsBeforeAll = 2;
+    std::vector<int> band;
+    if (goals.empty() || tried.size() != goals.size()) {
+        return band;
+    }
+    float best = goals[0].score;
+    for (std::size_t i = 0; i < goals.size(); ++i) {
+        if (!tried[i]) {
+            best = std::max(best, goals[i].score);
+        }
+    }
+    for (std::size_t i = 0; i < goals.size(); ++i) {
+        if (!tried[i] && (failures >= kBandsBeforeAll || goals[i].score >= best - kBand)) {
+            band.push_back(static_cast<int>(i));
+        }
+    }
+    return band;
 }
 
 } // namespace ts2::sim

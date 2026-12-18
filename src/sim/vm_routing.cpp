@@ -203,6 +203,7 @@ std::optional<Execution::SlotPlan> Execution::planSlotRoute(SimObject& sim, Slot
         sim.personData[kRouteResultPersonData] = planned.route.points.empty() ? planned.route.failure : 0;
         if (planned.route.points.empty()) {
             call.noRoute = planned.feedback;
+            call.blocker = planned.route.blocker;
             return std::nullopt;
         }
         planned.owner = owner->id;
@@ -251,6 +252,7 @@ std::optional<Execution::SlotPlan> Execution::planSlotRoute(SimObject& sim, Slot
     sim.personData[kRouteResultPersonData] = route.points.empty() ? route.failure : 0;
     if (route.points.empty()) {
         call.noRoute = planned.feedback;
+        call.blocker = route.blocker;
         return std::nullopt;
     }
     planned.named = static_cast<std::int16_t>(global ? value + kFirstGlobalSlot : value);
@@ -264,8 +266,8 @@ std::optional<Execution::SlotPlan> Execution::planSlotRoute(SimObject& sim, Slot
 }
 
 // A plan that found no route fails the route as a block does (see routeFailed), with the reason the
-// planner gave (1, unknown, when it gave none) and no blocker. A missing or off-lot slot owner just
-// makes the primitive false.
+// planner gave (1, unknown, when it gave none) and the object it found in the way, if any. A missing
+// or off-lot slot owner just makes the primitive false.
 Execution::WalkStep Execution::slotRouteMissing(SimObject& sim, Walking& walk, const SlotRouteCall& call) {
     constexpr std::int16_t kUnknownReason = 1;
     if (!call.noRoute) {
@@ -274,7 +276,7 @@ Execution::WalkStep Execution::slotRouteMissing(SimObject& sim, Walking& walk, c
     }
     walk.feedback = *call.noRoute;
     const std::int16_t reason = sim.personData[kRouteResultPersonData];
-    return routeFailed(sim, walk, reason != 0 ? reason : kUnknownReason, 0).step;
+    return routeFailed(sim, walk, reason != 0 ? reason : kUnknownReason, call.blocker).step;
 }
 
 // Plans the route and starts it: my pre-route tree to run, a turn on the spot when I am already

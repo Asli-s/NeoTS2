@@ -79,6 +79,9 @@ struct SlotGoalWorld {
     // Set when the goals are spots for placing an object (Find Location For): the game then skips the
     // wall, near-wall, door and height tests, leaving only canStand.
     bool placing = false;
+    // Set for a Sim that passes through walls (person data 0x44 bit 0x04): the wall, near-wall and door
+    // tests are skipped.
+    bool throughWalls = false;
 };
 
 // Why a slot's goals were left out, for the route's failure reason when none is left: something in

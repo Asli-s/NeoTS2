@@ -22,24 +22,27 @@ using RouteLeafPassage = std::function<LeafPassage(int cell)>;
 // (x0, y0) to (x1, y1) with a margin of `tolerance` tiles round it.
 class RouteLines {
 public:
-    RouteLines(const RouteGrid& grid, RouteLeafPassage passage) : grid_(grid), passage_(std::move(passage)) {}
+    // `whole` (by cell index, none when empty) marks the larger cells the search walks as one.
+    RouteLines(const RouteGrid& grid, RouteLeafPassage passage, std::span<const std::uint8_t> whole = {})
+        : grid_(grid), passage_(std::move(passage)), whole_(whole) {}
 
     // Whether the line touches a leaf the Sim may not walk on.
     bool blocked(float x0, float y0, float x1, float y1, float tolerance) const;
     // Whether every leaf the line touches is walkable at one cost (within 0.001).
     bool evenCost(float x0, float y0, float x1, float y1, float tolerance) const;
-    // The cost of walking the line: each leaf's cost times the length of the line inside it, or
-    // kBlockedCost when it crosses a blocked leaf.
+    // The cost of walking the line: each cell's cost times the length of the line inside it, or
+    // kBlockedCost when it crosses a blocked one. Only here larger cells walked as one count as one.
     double cost(float x0, float y0, float x1, float y1) const;
     // The point (x, y) pushed out of the blocked leaves within `tolerance` of it, each pushing it
     // along one axis to its nearest side.
     std::pair<float, float> pushClear(float x, float y, float tolerance) const;
 
 private:
-    template <class Touches, class Visit> bool walk(Touches&& touches, Visit&& visit) const;
+    template <class Touches, class Visit> bool walk(Touches&& touches, Visit&& visit, std::span<const std::uint8_t> whole = {}) const;
 
     const RouteGrid& grid_;
     RouteLeafPassage passage_;
+    std::span<const std::uint8_t> whole_;
 };
 
 // Which end of a path a heading is asked for.

@@ -1567,13 +1567,40 @@ void LotSimulation::ringSims(const SimObject& sim, std::int16_t target) {
     }
 }
 
+// The object a route names as in its way: a footprint's owner, or the part at the end of the door or
+// stair that refuses the Sim.
+std::int16_t LotSimulation::blockerObject(const RouteBlocker& blocker, std::span<const StairPortal> stairs) const {
+    if (blocker.portal >= 0 && static_cast<std::size_t>(blocker.portal) < stairs.size()) {
+        const StairPortal& p = stairs[static_cast<std::size_t>(blocker.portal)];
+        return blocker.from == 0 ? p.from.part : p.to.part;
+    }
+    const auto id = static_cast<std::int16_t>(blocker.owner);
+    const auto ways = doorWays_.find(id);
+    if (blocker.door && ways != doorWays_.end()) {
+        for (const StairPortal& p : ways->second) {
+            const RouteDoor there{p.from.x, p.from.y, p.to.x, p.to.y}, back{p.to.x, p.to.y, p.from.x, p.from.y};
+            if (*blocker.door == there || *blocker.door == back) {
+                return (*blocker.door == there) == (blocker.from == 0) ? p.from.part : p.to.part;
+            }
+        }
+    }
+    return id;
+}
+
 // Go To Routing Slot's route: the slot's goals (see route_goals.hpp) and the path search to the best
 // one it reaches, on the owner's level.
 SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owner, const slot::Entry& slot,
                                      const std::vector<std::optional<ModelBone>>& joints) {
-    constexpr std::int16_t kPathNotFound = 2, kNoValidGoals = 6, kDestinationOccupied = 7;
+    constexpr std::int16_t kPathNotFound = 2, kNoValidGoals = 6, kDestinationOccupied = 7, kBlockedByObject = 15;
     constexpr int kDoorType = 8;
+    constexpr std::size_t kSimFlagsPersonData = 0x44;
     SlotRoute route;
+    const std::int16_t simFlags = sim.isPerson() ? sim.personData[kSimFlagsPersonData] : std::int16_t{0};
+    RoutePassing passing;
+    passing.objects = (simFlags & 0x02) != 0;
+    passing.walls = (simFlags & 0x04) != 0;
+    passing.ignoreCosts = (simFlags & 0x10) != 0;
+    passing.lowObjects = (simFlags & 0x20) != 0;
     // A door's or stair's check tree can ask for a route of its own in the middle of a search.
     if (routing_) {
         route.failure = kPathNotFound;
@@ -1597,6 +1624,7 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     const RouteIntersects intersects = intersectionsFor(sim);
     SlotGoalWorld goalWorld;
     goalWorld.walls = &world_.walls();
+    goalWorld.throughWalls = passing.walls;
     goalWorld.floorCost = [grid](int, float x, float y) { return floorCostAt(*grid, x, y); };
     // The game keeps only the object itself from blocking its goals. A multi-tile object's footprint
     // is filed under its lead, so a part's goals are blocked by the whole object.
@@ -1674,12 +1702,6 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
         route.failure = swept ? (seatTaken ? kDestinationOccupied : kNoValidGoals) : noGoalReason(misses);
         return route;
     }
-    // The search aims at the goals' centre, as the game's mostly does.
-    float aimX = 0, aimY = 0;
-    for (const RouteGoal& g : goals) {
-        aimX += g.x / static_cast<float>(goals.size());
-        aimY += g.y / static_cast<float>(goals.size());
-    }
     auto links = routeLinks_.find(level);
     if (links == routeLinks_.end()) {
         links = routeLinks_.emplace(level, RouteLinks::build(*grid)).first;
@@ -1730,6 +1752,11 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
                         const StairPortal::End& b = from == 0 ? p.to : p.from;
                         return portalRefused(sim, {a.part, b.part}, doorWayParams(world_, a, b));
                     };
+                    if (portalPart(world_, code_, {p.from.part, p.to.part}) != nullptr) {
+                        way.costAfterAsk = [this, p](int from) {
+                            return from == 0 ? portalCost(world_, code_, {p.from.part, p.to.part}) : portalCost(world_, code_, {p.to.part, p.from.part});
+                        };
+                    }
                     d.ways.push_back(std::move(way));
                 }
                 doors.push_back(d);
@@ -1739,12 +1766,10 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     // The search counts levels from the lowest one with a grid.
     const int lowest = routes->lowest();
     const RouteStart start[] = {{static_cast<float>(sim.x) / 65536.0f, static_cast<float>(sim.y) / 65536.0f, sim.level - 1 - lowest}};
-    std::optional<RoutePlan> plan;
-    if (!allLevels) {
-        plan = planRoute(*grid, links->second, start, goals, aimX, aimY, doors, routeJitter_, random, intersects);
-    } else {
+    std::vector<RouteLevel> levels;
+    std::vector<RoutePortal> portals;
+    if (allLevels) {
         // Every level, joined by the lot's stairs, each as this Sim may cross it.
-        std::vector<RouteLevel> levels;
         for (int l = lowest; l < lowest + routes->levels(); ++l) {
             const RouteGrid* g = routes->level(l);
             auto found = routeLinks_.find(l);
@@ -1755,11 +1780,6 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
             }
             levels.push_back({g, g != nullptr ? &found->second : nullptr});
         }
-        std::vector<RouteGoal> onLevel(goals.begin(), goals.end());
-        for (RouteGoal& g : onLevel) {
-            g.level = level - lowest;
-        }
-        std::vector<RoutePortal> portals;
         for (const StairPortal& p : stairs) {
             RoutePortal r;
             r.x[0] = p.from.x;
@@ -1775,12 +1795,60 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
                 const StairPortal::End& b = from == 0 ? p.to : p.from;
                 return portalRefused(sim, {a.part, b.part}, doorWayParams(world_, a, b));
             };
+            r.costAfterAsk = [this, &p](int from) {
+                return from == 0 ? portalCost(world_, code_, {p.from.part, p.to.part}) : portalCost(world_, code_, {p.to.part, p.from.part});
+            };
             portals.push_back(std::move(r));
         }
-        plan = planRoute(levels, portals, start, onLevel, aimX, aimY, doors, routeJitter_, random, intersects);
     }
+    // The best goals are tried first and the rest only when none of those can be reached.
+    const auto search = [&](const RoutePassing& through) -> std::optional<RoutePlan> {
+        constexpr std::uint32_t kRandomScore = 0x2000;
+        std::vector<bool> tried(goals.size());
+        for (int failures = 0; std::ranges::find(tried, false) != tried.end(); ++failures) {
+            const std::vector<int> band = nextGoalBand(goals, tried, failures);
+            if (band.empty()) {
+                continue;
+            }
+            // The search aims at the goals' centre, or at one of them for a slot with random scores.
+            const std::size_t picked = (slot.routingFlags & kRandomScore) ? static_cast<std::size_t>(random.next() * static_cast<double>(band.size())) : 0;
+            float aimX = 0, aimY = 0;
+            std::vector<RouteGoal> some;
+            for (const int i : band) {
+                const RouteGoal& g = goals[static_cast<std::size_t>(i)];
+                tried[static_cast<std::size_t>(i)] = true;
+                aimX += g.x / static_cast<float>(band.size());
+                aimY += g.y / static_cast<float>(band.size());
+                some.push_back(g);
+                some.back().level = level - lowest;
+            }
+            if (slot.routingFlags & kRandomScore) {
+                aimX = some[std::min(picked, some.size() - 1)].x;
+                aimY = some[std::min(picked, some.size() - 1)].y;
+            }
+            auto found = allLevels ? planRoute(levels, portals, start, some, aimX, aimY, doors, routeJitter_, random, intersects, through)
+                                   : planRoute(*grid, links->second, start, some, aimX, aimY, doors, routeJitter_, random, intersects, through);
+            if (found) {
+                found->goal = band[static_cast<std::size_t>(found->goal)];
+                return found;
+            }
+        }
+        return std::nullopt;
+    };
+    const std::optional<RoutePlan> plan = search(passing);
     if (!plan) {
         route.failure = kPathNotFound;
+        // With failure feedback on, a second search looks for what is in the way, for the Sim to show.
+        constexpr std::uint32_t kFailureTrees = 0x4000;
+        if (slot.routingFlags & kFailureTrees) {
+            RoutePassing finding = passing;
+            finding.findBlocker = true;
+            const auto through = search(finding);
+            if (through && through->blocker) {
+                route.failure = kBlockedByObject;
+                route.blocker = blockerObject(*through->blocker, stairs);
+            }
+        }
         return route;
     }
     for (std::size_t i = 0; i < plan->walk.size(); ++i) {

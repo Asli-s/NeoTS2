@@ -416,6 +416,7 @@ private:
     // An object's model: the one the lot saved for it, or for an object made since, the one it was made
     // with (see createdModelName). Empty for none.
     std::string modelOf(const SimObject& object);
+    std::int16_t blockerObject(const RouteBlocker& blocker, std::span<const StairPortal> stairs) const;
     SlotRoute routeToSlot(const SimObject& sim, const SimObject& owner, const slot::Entry& slot,
                           const std::vector<std::optional<ModelBone>>& joints);
     void ringSims(const SimObject& sim, std::int16_t target);

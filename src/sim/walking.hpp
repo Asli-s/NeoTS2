@@ -37,6 +37,7 @@ struct SlotRoute {
     std::vector<StairCrossing> doors;
     std::optional<std::int16_t> facing;
     std::int16_t failure = 0;
+    std::int16_t blocker = 0;  // with failure 15: the object, door or stair in the way
     std::int16_t goalObject = 0;  // the seat of a seat goal reached, else 0
     std::int16_t goalToken = -1;  // the joint of the slot whose spot was reached, else -1
 };

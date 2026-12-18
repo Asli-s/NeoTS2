@@ -27,14 +27,19 @@ private:
     std::uint32_t state_;
 };
 
-// Which leaves of a route grid touch along an edge, in the order the game links them (its search
-// tries neighbours in that order). Built once per grid state. Rebuild it after the grid changes.
+// The cells the search walks between and which of them touch along an edge, in the order the game
+// links them (its search tries neighbours in that order). Four cells alike (one type, costs within
+// 0.01, no door and nothing with a changing footprint) are walked as one larger cell, and so on up.
+// Built once per grid state. Rebuild it after the grid changes.
 struct RouteLinks {
-    std::vector<std::vector<int>> of;  // by cell index, empty for cells that aren't leaves
+    std::vector<std::vector<int>> of;  // by cell index, empty for cells the search doesn't use
+    std::vector<std::uint8_t> whole;   // by cell index: 1 for a cell walked as one, leaves included
     bool stale = false;                // the grid changed since it was built
     static RouteLinks build(const RouteGrid& grid);
     // Builds the links again in place, keeping the lists' storage, as grids change often.
     void rebuild(const RouteGrid& grid);
+    // The cell the search uses for a point, -1 outside the grid.
+    int cellAt(const RouteGrid& grid, float x, float y) const;
 };
 
 // Levels count from 0 (the ground) here, as the route grids do.
@@ -66,6 +71,9 @@ struct RouteDoorState {
         // tries to cross it that way, as the game asks, and kept for the rest of the search.
         std::function<bool(int from)> ask;
         bool asked[2] = {false, false};
+        // The extra cost of this way once it was asked about, read again as the script may change it.
+        std::function<float(int from)> costAfterAsk;
+        std::optional<float> extra;
     };
     std::uint32_t owner = 0;
     float extra = 1;
@@ -97,8 +105,27 @@ struct RouteWaypoint {
     std::uint32_t door = 0;  // at a door's entry: the door's lead part
 };
 
+// What the Sim's own state lets it walk through (person data 0x44): objects (0x02), walls and fences
+// (0x04), low objects and fences at no extra cost (0x20), and whether it pays no more on costly
+// ground (0x10). Ghosts have these.
+struct RoutePassing {
+    bool objects = false, walls = false, lowObjects = false, ignoreCosts = false;
+    // Set to find what is in the way when no path was found: the search goes through objects and
+    // through doors and stairs that refuse the Sim, at a high cost, and gives `blocker` and no path.
+    bool findBlocker = false;
+};
+
+// What a search for the thing in the way met first.
+struct RouteBlocker {
+    std::uint32_t owner = 0;         // the object its route items are filed under
+    std::optional<RouteDoor> door;   // the way through a door that refuses the Sim
+    int portal = -1;                 // or the portal that does
+    int from = 0;                    // and the end of either that the game names
+};
+
 struct RoutePlan {
     int goal = -1;  // index into the goals
+    std::optional<RouteBlocker> blocker;
     std::vector<RouteWaypoint> waypoints;
     // The waypoints after the game's passes over the path (path_passes.hpp): the ones a Sim walks.
     std::vector<RouteWaypoint> walk;
@@ -122,6 +149,7 @@ struct RoutePortal {
     bool refused = false;
     std::function<bool(int from)> ask;
     std::optional<bool> answers[2];  // what `ask` said, by end
+    std::function<float(int from)> costAfterAsk;  // as a door's (see RouteDoorState)
 };
 
 // More starts or goals than this are a sign of broken data. Such a request finds no path.
@@ -135,13 +163,19 @@ constexpr std::size_t kMaxRouteGoals = 256;
 // goal can be reached.
 std::optional<RoutePlan> planRoute(const RouteGrid& grid, const RouteLinks& links, std::span<const RouteStart> starts,
                                    std::span<const RouteGoal> goals, float aimX, float aimY, std::span<const RouteDoorState> doors,
-                                   RouteRandom& jitter, RouteRandom& heuristic, const RouteIntersects& intersects = {});
+                                   RouteRandom& jitter, RouteRandom& heuristic, const RouteIntersects& intersects = {},
+                                   const RoutePassing& passing = {});
 
 // The same over several levels (`levels` by level, a missing grid for a level without one) joined by
 // `portals`. Starts and goals name their level.
 std::optional<RoutePlan> planRoute(std::span<const RouteLevel> levels, std::span<const RoutePortal> portals,
                                    std::span<const RouteStart> starts, std::span<const RouteGoal> goals, float aimX, float aimY,
                                    std::span<const RouteDoorState> doors, RouteRandom& jitter, RouteRandom& heuristic,
-                                   const RouteIntersects& intersects = {});
+                                   const RouteIntersects& intersects = {}, const RoutePassing& passing = {});
+
+// The goals a route tries next, as indexes: those not tried yet within 1 of the best score, and after
+// two failed searches all that are left. Empty when none is close enough to the best, which counts as
+// a failed search too. The first goal's score counts for the best even when it was tried already.
+std::vector<int> nextGoalBand(std::span<const RouteGoal> goals, const std::vector<bool>& tried, int failures);
 
 } // namespace ts2::sim

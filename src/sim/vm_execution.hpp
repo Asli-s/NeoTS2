@@ -1110,6 +1110,7 @@ public:
         const slot::Entry* relative;
         std::size_t frame;
         std::optional<bool> noRoute;  // set when the last plan found no route: the route's failure feedback flag
+        std::int16_t blocker = 0;  // and what was in its way, if the planner found something
     };
     std::optional<WalkStep> postRouteReturned(SimObject& sim, const Frame& f, std::size_t frame);
     std::optional<SlotPlan> planSlotRoute(SimObject& sim, SlotRouteCall& call, const Walking* again);

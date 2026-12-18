@@ -107,8 +107,8 @@ std::optional<float> straightTest(const SlotGoalWorld& world, int wallLevel, flo
     if (world.placing) {
         return standing() ? std::optional<float>{0.0f} : std::nullopt;
     }
-    const float nearest = wallDistanceOnTile(*world.walls, wallLevel, toX, toY);
-    if (wallCrosses(*world.walls, wallLevel, fromX, fromY, toX, toY) || nearest < kAgainstWall) {
+    const float nearest = world.throughWalls ? kNearWall : wallDistanceOnTile(*world.walls, wallLevel, toX, toY);
+    if (!world.throughWalls && (wallCrosses(*world.walls, wallLevel, fromX, fromY, toX, toY) || nearest < kAgainstWall)) {
         if (misses != nullptr) {
             misses->wall = true;
         }
@@ -118,7 +118,7 @@ std::optional<float> straightTest(const SlotGoalWorld& world, int wallLevel, flo
         return std::nullopt;
     }
     float cost = nearest < kNearWall ? kNearWallCost : 0;
-    if (world.doorOnTile && world.doorOnTile(wallLevel, static_cast<int>(std::floor(toX)), static_cast<int>(std::floor(toY)))) {
+    if (!world.throughWalls && world.doorOnTile && world.doorOnTile(wallLevel, static_cast<int>(std::floor(toX)), static_cast<int>(std::floor(toY)))) {
         cost += kDoorCost;
     }
     if (simTerm && world.simNear && world.simNear(wallLevel, toX, toY, ownerSim)) {

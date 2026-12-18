@@ -70,6 +70,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         }
     }
     RouteRandom jitter(byte()), heuristic(byte());
-    (void)planRoute(grid, links, starts, goals, number(), number(), doors, jitter, heuristic);
+    const float aimX = number(), aimY = number();
+    const std::uint8_t through = byte();
+    RoutePassing passing;
+    passing.objects = through & 1;
+    passing.walls = through & 2;
+    passing.lowObjects = through & 4;
+    passing.ignoreCosts = through & 8;
+    passing.findBlocker = through & 16;
+    (void)planRoute(grid, links, starts, goals, aimX, aimY, doors, jitter, heuristic, {}, passing);
     return 0;
 }
