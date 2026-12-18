@@ -2,6 +2,7 @@
 
 #include "scene/age_data.hpp"
 #include "scene/face_sliders.hpp"
+#include "scene/jewelry.hpp"
 #include "scene/outfit_catalog.hpp"
 #include "scene/outfit_hair.hpp"
 #include "scene/sim_heads.hpp"
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,6 +80,13 @@ public:
     // or bottom with nothing for the other half also gets the catalog's first piece for it.
     bool wearClothing(const scenegraph::Link& piece, std::uint32_t category, std::uint32_t part, const OutfitCatalog& catalog);
 
+    // The jewelry of each outfit category at its age and gender.
+    JewelryLists jewelry() const;
+    // Puts `piece` on in place of the one of catalog bin `bin` in each of `outfits` (category bits), or
+    // only takes that one off. A piece put on goes along to the other ages that have a version of it,
+    // but one taken off stays on at an age it was worn at before, as in the original game.
+    void wearJewelry(std::uint32_t outfits, std::uint32_t bin, const std::optional<scenegraph::Link>& piece, const OutfitCatalog& catalog);
+
     // The age data's fitness: 0 normal, 2 fat (1 fit is never made in Create a Sim).
     std::uint32_t fitness() const { return fitness_; }
     bool setFitness(std::uint32_t fitness);
@@ -91,6 +100,8 @@ private:
     void drawClothes(std::uint32_t parts, const OutfitCatalog& catalog, OutfitRandom& random);
     void fitHairs(const OutfitCatalog& catalog, const std::vector<std::size_t>& outfits);
     void fitHairs(const OutfitCatalog& catalog);
+    void putOnJewelry(std::uint32_t category, std::uint32_t bin, const std::optional<scenegraph::Link>& piece, const OutfitCatalog& catalog);
+    void fitJewelry(const OutfitCatalog& catalog);
 
     std::string firstName_, lastName_;
     std::uint32_t age_ = 8, gender_ = 2;
@@ -104,8 +115,10 @@ private:
     std::uint64_t editedFaceId_ = 0;  // so each edited face is drawn as its own
     std::vector<std::string> faceOverlays_;   // families of its eyes, eyebrows, facial hair and so on
     std::vector<std::uint32_t> ages_;
-    std::map<std::pair<std::uint32_t, std::uint32_t>, Lists> wardrobes_;  // hairs and clothes by age and gender
+    std::map<std::pair<std::uint32_t, std::uint32_t>, Lists> wardrobes_;  // hairs, clothes and jewelry by age and gender
     std::array<HairSlots, 2> hairs_;          // female, then male
+    // The pieces picked, by outfit category and bin. Female, then male.
+    std::array<std::map<std::pair<std::uint32_t, std::uint32_t>, scenegraph::Link>, 2> pickedJewelry_;
 };
 
 // The hair colour a Sim of one of the game's colours shows at an age: grey for an elder, its own

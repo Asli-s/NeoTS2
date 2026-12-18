@@ -1,6 +1,10 @@
 #include "sim/made_wardrobe.hpp"
 
+#include "content/household_wardrobes.hpp"
+#include "diag/log.hpp"
+#include "formats/fami.hpp"
 #include "formats/propset.hpp"
+#include "formats/qfs.hpp"
 #include "formats/reference_list.hpp"
 #include "sim/template_wardrobes.hpp"
 
@@ -57,10 +61,99 @@ void add(dbpf::PackageImage& hood, std::uint32_t type, std::uint32_t instance, s
     hood.dataOrder.push_back(hood.resources.size() - 1);
 }
 
+void addCollection(dbpf::PackageImage& hood, std::uint32_t household) {
+    add(hood, kWardrobeType, household, collection());
+    add(hood, reflist::kType, household, reflist::write(std::vector<scenegraph::Link>(1)));
+}
+
+struct Filed {
+    scenegraph::Link outfit, collection;
+    std::int32_t sort = 0;
+};
+
+// Numbers new binary indexes and gives them their place in the wardrobe's order.
+class Filing {
+public:
+    Filing(dbpf::PackageImage& hood, std::uint32_t firstEntry, const ProductOf& productOf) : hood_(hood), next_(firstEntry), productOf_(productOf) {
+        for (const dbpf::StoredResource& r : hood.resources) {
+            if (r.key.type == kWardrobeEntryType || r.key.type == reflist::kType) {
+                used_.insert(r.key.instance);
+            }
+        }
+    }
+    // `filed` are the collection's entries so far.
+    void open(const scenegraph::Link& wardrobe, std::span<const Filed> filed) {
+        wardrobe_ = wardrobe;
+        count_ = filed.size();
+        highest_.clear();
+        for (const Filed& f : filed) {
+            const auto [last, first] = highest_.try_emplace(productOf_(f.outfit), f.sort);
+            if (!first) {
+                last->second = std::max(last->second, f.sort);
+            }
+        }
+    }
+    void file(const scenegraph::Link& outfit) {
+        constexpr std::size_t kUnsorted = 16;
+        while (used_.contains(next_)) {
+            ++next_;
+        }
+        const auto [last, first] = highest_.try_emplace(productOf_(outfit), 0);
+        const bool sorted = !first && count_ >= kUnsorted;
+        if (sorted) {
+            ++last->second;
+        }
+        add(hood_, kWardrobeEntryType, next_, binaryIndex(sorted ? static_cast<std::uint32_t>(last->second) : 0));
+        add(hood_, reflist::kType, next_, reflist::write(std::vector<scenegraph::Link>{{}, wardrobe_, outfit}));
+        ++next_;
+        ++count_;
+    }
+
+private:
+    dbpf::PackageImage& hood_;
+    std::uint32_t next_;
+    const ProductOf& productOf_;
+    std::set<std::uint32_t> used_;
+    scenegraph::Link wardrobe_;
+    std::size_t count_ = 0;
+    std::map<std::uint32_t, std::int32_t> highest_;  // by product
+};
+
+std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource) {
+    return resource.compressed ? qfs::decompress(resource.bytes) : resource.bytes;
+}
+
+// Every wardrobe entry of the package that can be read, by household.
+std::map<std::uint32_t, std::vector<Filed>> filedOutfits(const dbpf::PackageImage& hood) {
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, const dbpf::StoredResource*> lists;
+    for (const dbpf::StoredResource& r : hood.resources) {
+        if (r.key.type == reflist::kType) {
+            lists[{r.key.group, r.key.instance, r.key.instanceHigh}] = &r;
+        }
+    }
+    std::map<std::uint32_t, std::vector<Filed>> filed;
+    for (const dbpf::StoredResource& r : hood.resources) {
+        const auto list = r.key.type == kWardrobeEntryType ? lists.find({r.key.group, r.key.instance, r.key.instanceHigh}) : lists.end();
+        if (list == lists.end()) {
+            continue;
+        }
+        try {
+            const auto properties = propset::parse(bodyOf(r));
+            const auto keys = content::binaryIndexKeys(properties, reflist::parse(bodyOf(*list->second)));
+            if (keys && keys->collection.type == kWardrobeType) {
+                filed[keys->collection.instance].push_back({keys->object, keys->collection, static_cast<std::int32_t>(propset::number(properties, "sortindex"))});
+            }
+        } catch (const std::exception& ex) {
+            diag::warnOnce(std::string("household wardrobes: an entry that can't be read is kept as it is: ") + ex.what());
+        }
+    }
+    return filed;
+}
+
 } // namespace
 
-std::vector<scenegraph::Link> broughtOutfits(std::span<const scene::AgeData* const> sims) {
-    constexpr std::uint32_t kTop = 0x04, kBody = 0x08, kBottom = 0x10;
+std::vector<scenegraph::Link> broughtOutfits(std::span<const scene::AgeData* const> sims, const scene::OutfitCatalog& catalog) {
+    constexpr std::uint32_t kTop = 0x04, kBody = 0x08, kBottom = 0x10, kAccessory = 0x20, kHuman = 1;
     constexpr std::uint32_t kCategories = 0x1FFF & ~0x0C86u;  // all but 0x2, 0x4, bare skin (0x80), 0x400 and 0x800
     const auto inKeyOrder = [](const scenegraph::Link& a, const scenegraph::Link& b) {
         return std::tie(a.type, a.group, a.instance, a.instanceHigh) < std::tie(b.type, b.group, b.instance, b.instanceHigh);
@@ -72,6 +165,17 @@ std::vector<scenegraph::Link> broughtOutfits(std::span<const scene::AgeData* con
             if ((category & kCategories) != 0 && (part == kTop || part == kBody || part == kBottom)) {
                 outfits.insert(parts.begin(), parts.end());
             }
+            if ((category & kCategories) == 0 || part != kAccessory) {
+                continue;
+            }
+            for (const scenegraph::Link& piece : parts) {
+                const scene::CatalogPart* own = scene::findPart(catalog, piece);
+                for (const scene::CatalogPart& version : catalog.faceOverlays) {
+                    if (own != nullptr && version.key.type == piece.type && version.family == own->family && (version.species & kHuman) != 0) {
+                        outfits.insert(version.key);
+                    }
+                }
+            }
         }
     }
     return {outfits.begin(), outfits.end()};
@@ -79,31 +183,42 @@ std::vector<scenegraph::Link> broughtOutfits(std::span<const scene::AgeData* con
 
 void addWardrobe(dbpf::PackageImage& hood, std::int16_t household, std::span<const scenegraph::Link> outfits, std::uint32_t firstEntry,
                  const ProductOf& productOf) {
-    constexpr std::size_t kUnsorted = 16;
     const auto id = static_cast<std::uint32_t>(static_cast<std::uint16_t>(household));
     dropWardrobe(hood, id);
-    add(hood, kWardrobeType, id, collection());
-    add(hood, reflist::kType, id, reflist::write(std::vector<scenegraph::Link>(1)));
-    std::set<std::uint32_t> used;
-    for (const dbpf::StoredResource& r : hood.resources) {
-        if (r.key.type == kWardrobeEntryType || r.key.type == reflist::kType) {
-            used.insert(r.key.instance);
+    addCollection(hood, id);
+    Filing filing(hood, firstEntry, productOf);
+    filing.open({kWardrobeType, kPackageGroup, id, 0}, {});
+    for (const scenegraph::Link& outfit : outfits) {
+        filing.file(outfit);
+    }
+}
+
+int addToWardrobes(dbpf::PackageImage& hood, const std::map<std::uint32_t, std::vector<scenegraph::Link>>& added, std::uint32_t firstEntry,
+                   const ProductOf& productOf) {
+    const auto has = [&](std::uint32_t type, std::uint32_t household) {
+        return std::ranges::any_of(hood.resources, [&](const dbpf::StoredResource& r) { return r.key.type == type && r.key.instance == household; });
+    };
+    const auto filed = filedOutfits(hood);
+    Filing filing(hood, firstEntry, productOf);
+    int count = 0;
+    for (const auto& [household, outfits] : added) {
+        if (!has(fami::kType, household)) {
+            continue;
+        }
+        const auto known = filed.find(household);
+        const std::span<const Filed> own = known != filed.end() ? std::span<const Filed>(known->second) : std::span<const Filed>();
+        if (!has(kWardrobeType, household)) {
+            addCollection(hood, household);
+        }
+        filing.open({kWardrobeType, kPackageGroup, household, 0}, own);
+        for (const scenegraph::Link& outfit : outfits) {
+            if (std::ranges::find(own, outfit, &Filed::outfit) == own.end()) {
+                filing.file(outfit);
+                ++count;
+            }
         }
     }
-    std::map<std::uint32_t, std::uint32_t> highest;  // by product
-    std::uint32_t instance = firstEntry;
-    for (std::size_t i = 0; i < outfits.size(); ++i) {
-        while (used.contains(instance)) {
-            ++instance;
-        }
-        const auto [last, first] = highest.try_emplace(productOf(outfits[i]), 0);
-        if (!first && i >= kUnsorted) {
-            ++last->second;
-        }
-        add(hood, kWardrobeEntryType, instance, binaryIndex(last->second));
-        add(hood, reflist::kType, instance, reflist::write(std::vector<scenegraph::Link>{{}, {kWardrobeType, kPackageGroup, id, 0}, outfits[i]}));
-        ++instance;
-    }
+    return count;
 }
 
 } // namespace ts2::sim

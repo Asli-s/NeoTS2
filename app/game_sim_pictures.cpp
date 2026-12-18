@@ -43,8 +43,8 @@ public:
             ts2::content::storeThumbnails(file_, drawn_);
         }
     }
-    // `high` is 0 for face overlays, else the clothing piece's instance.
-    std::optional<ts2::tga::Pixels> picture(std::uint32_t low, std::uint32_t high = 0) {
+    // `high` is a clothing piece's instance, or the crc24 of a face overlay's picture name.
+    std::optional<ts2::tga::Pixels> picture(std::uint32_t low, std::uint32_t high) {
         constexpr std::uint32_t kMaxSide = 256;
         for (const auto& [key, picture] : drawn_) {
             if (key.instance == low && key.instanceHigh == high) {
@@ -53,7 +53,7 @@ public:
         }
         return cache_.pictureAt(high, low, kMaxSide);
     }
-    void add(std::uint32_t low, const ts2::tga::Pixels& picture, std::uint32_t high = 0) {
+    void add(std::uint32_t low, const ts2::tga::Pixels& picture, std::uint32_t high) {
         constexpr std::uint32_t kOwnGroup = 0xFFFFFFFF;
         drawn_.push_back({{ts2::content::ObjectThumbnails::kCasType, kOwnGroup, low, high}, picture});
     }
@@ -91,14 +91,14 @@ void Game::updateChangeAppearance() {
         source.outfitHair = [this, shared](const auto& hair, std::uint32_t category, const std::string& tone, bool customTones) {
             return lotLife_->outfitHair(*shared, hair, category, tone, customTones);
         };
-        source.simView = [this, shared](const ts2::scene::HairSlots& slots, const std::vector<std::string>& faceFamilies,
-                                        const std::string& faceTone, const std::string& tone, unsigned width, unsigned height, float turn) {
-            return drawSimView(*shared, slots, faceFamilies, faceTone, tone, width, height, turn);
+        source.simView = [this, shared](const ts2::scene::AppearanceLook& look, unsigned width, unsigned height, float turn) {
+            return drawSimView(*shared, look, width, height, turn);
         };
         app::OverlayRows::Source overlays = overlaySource(shared);
         constexpr std::uint32_t kElder = 0x10;
         changeAppearance_.setOverlays(screen_, std::move(overlays), lotLife_->appearanceWornOverlays(offered),
                                       LotLife::facialHairTone(offered), (offered.age & kElder) != 0);
+        changeAppearance_.setJewelry(jewelrySource(shared), ts2::scene::jewelryLists(offered.data));
         changeAppearance_.setHairs(screen_, offered.tone, offered.slots, std::move(source));
         changeAppearance_.setTabs(screen_, lotLife_->appearanceTabs(offered));
         endCameraDrag();
@@ -112,6 +112,7 @@ void Game::updateChangeAppearance() {
 
 void Game::updatePlanOutfit() {
     updateBusinessOutfit();
+    updateBuyClothes();
     auto& world = lotLife_->simulation().world();
     const auto* asked = world.planOutfitAsked();
     const auto* suggested = asked == nullptr ? world.suggestOutfitAsked() : nullptr;
@@ -370,7 +371,7 @@ std::optional<ts2::tga::Pixels> Game::drawHeadPicture(std::uint32_t age, const t
     if (!lotLife_) {
         return std::nullopt;
     }
-    const auto view = lotLife_->overlayPictureView(age, false);
+    const auto view = lotLife_->overlayPictureView(age, "face_fullFace_cropH");
     const auto actor = view ? lotLife_->addHeadPictureSim(lot_, age, look) : std::nullopt;
     return actor ? drawCasPicture(age, *actor, *view) : std::nullopt;
 }
@@ -396,33 +397,56 @@ app::OverlayRows::Source Game::overlaySource(std::shared_ptr<const LotLife::Appe
         return choices;
     };
     overlays.binOf = [this, sim](const std::string& family) { return lotLife_->overlayBin(*sim, family); };
-    // Cached pictures are read. The rest are drawn and added to the cache.
-    auto casPictures = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
-    overlays.pictureOf = [this, casPictures, age = sim->age, gender = sim->gender](const app::OverlayRows::Choice& choice,
-                                                                                 const std::string& hairTone) {
-        const std::string name = lotLife_->overlayPictureName(age, gender, choice.family, hairTone);
-        if (!name.empty()) {
-            if (auto cached = casPictures->picture(ts2::hash::crc32(name))) {
-                return cached;
-            }
-        }
-        // Eyebrows show close up, other overlays on the whole face.
-        constexpr std::uint32_t kEyebrows = 1;
-        auto picture = drawOverlayPicture(age, gender, choice.family, choice.subtype == kEyebrows, hairTone);
-        if (picture && !name.empty()) {
-            casPictures->add(ts2::hash::crc32(name), *picture);
-        }
-        return picture;
-    };
+    overlays.pictureOf = overlayPictures(sim->age, sim->gender);
     return overlays;
 }
 
-std::optional<ts2::tga::Pixels> Game::drawOverlayPicture(std::uint32_t age, std::uint32_t gender, const std::string& family, bool brows,
+app::JewelryPage::Source Game::jewelrySource(std::shared_ptr<const LotLife::AppearanceHairs> sim) {
+    constexpr std::uint32_t kEveryday = 0x01, kTop = 0x04, kBody = 0x08, kBottom = 0x10;
+    app::JewelryPage::Source source;
+    source.piecesOf = [this, sim](const std::vector<std::uint32_t>& bins, std::uint32_t category) {
+        std::vector<app::JewelryPage::Piece> pieces;
+        for (const auto& [o, key] : lotLife_->appearanceJewelry(*sim, bins, category)) {
+            pieces.push_back({{o.family, o.product, o.icon, o.subtype, o.bin, o.mesh, o.downloaded}, key});
+        }
+        return pieces;
+    };
+    source.pictureOf = overlayPictures(sim->age, sim->gender);
+    source.familyOf = [this](const ts2::scenegraph::Link& piece) { return lotLife_->overlayFamily(piece); };
+    source.wear = [this](ts2::scene::JewelryLists& lists, std::uint32_t outfits, std::uint32_t bin,
+                         const std::optional<ts2::scenegraph::Link>& piece) { lotLife_->wearJewelry(lists, outfits, bin, piece); };
+    for (std::size_t i = 0; i < app::JewelryPage::kOutfitCount; ++i) {
+        const std::uint32_t category = app::JewelryPage::kOutfits[i];
+        source.hasOutfit[i] = !lotLife_->clothingPieces(*sim, category == kEveryday ? kTop | kBody | kBottom : kBody, category).empty();
+    }
+    return source;
+}
+
+// Cached pictures are read. The rest are drawn and added to the cache.
+std::function<std::optional<ts2::tga::Pixels>(const app::OverlayRows::Choice&, const std::string&)> Game::overlayPictures(std::uint32_t age,
+                                                                                                                  std::uint32_t gender) {
+    auto casPictures = std::make_shared<CasPictureCache>(openFolder_.parent_path().parent_path() / "Thumbnails" / "CASThumbnails.package");
+    return [this, casPictures, age, gender](const app::OverlayRows::Choice& choice, const std::string& hairTone) {
+        const std::string name = lotLife_->overlayPictureName(age, gender, choice.family, hairTone);
+        if (!name.empty()) {
+            if (auto cached = casPictures->picture(ts2::hash::crc32(name), ts2::hash::crc24(name))) {
+                return cached;
+            }
+        }
+        auto picture = drawOverlayPicture(age, gender, choice.family, ts2::scene::overlayPictureShot(choice.subtype, choice.bin), hairTone);
+        if (picture && !name.empty()) {
+            casPictures->add(ts2::hash::crc32(name), *picture, ts2::hash::crc24(name));
+        }
+        return picture;
+    };
+}
+
+std::optional<ts2::tga::Pixels> Game::drawOverlayPicture(std::uint32_t age, std::uint32_t gender, const std::string& family, const std::string& shot,
                                                          const std::string& hairTone) {
     if (!lotLife_) {
         return std::nullopt;
     }
-    const auto view = lotLife_->overlayPictureView(age, brows);
+    const auto view = lotLife_->overlayPictureView(age, shot);
     const auto actor = view ? lotLife_->addOverlayPictureSim(lot_, age, gender, family, hairTone) : std::nullopt;
     return actor ? drawCasPicture(age, *actor, *view) : std::nullopt;
 }
@@ -493,21 +517,19 @@ std::optional<ts2::tga::Pixels> Game::drawPicture(const std::optional<LotLife::O
     return ts2::tga::Pixels{image->width, image->height, std::move(image->rgba)};
 }
 
-std::optional<ts2::tga::Pixels> Game::drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
-                                                  const std::vector<std::string>& faceFamilies, const std::string& faceTone,
-                                                  const std::string& tone, unsigned width, unsigned height, float turn) {
+std::optional<ts2::tga::Pixels> Game::drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::AppearanceLook& look,
+                                                  unsigned width, unsigned height, float turn) {
     if (!lotLife_) {
         return std::nullopt;
     }
-    // Building the Sim is slow, so the same looks reuse it. A new Sim's hair starts at rest.
-    AppearanceLooks looks{slots, faceFamilies, faceTone, tone};
-    if (!appearanceShown_ || appearanceShown_->looks != looks) {
+    // Building the Sim is slow, so the same look reuses it. A new Sim's hair starts at rest.
+    if (!appearanceShown_ || appearanceShown_->look != look) {
         dropAppearanceSim();
-        auto built = lotLife_->addSimViewSim(lot_, sim, slots, faceFamilies, faceTone, tone);
+        auto built = lotLife_->addSimViewSim(lot_, sim, look);
         if (!built) {
             return std::nullopt;
         }
-        appearanceShown_ = AppearanceShown{std::move(looks), keepViewSim(std::move(*built))};
+        appearanceShown_ = AppearanceShown{look, keepViewSim(std::move(*built))};
     }
     auto& shown = appearanceShown_->sim;
     shown.hair.seconds += std::exchange(shown.frame, 0);
@@ -523,7 +545,10 @@ void Game::answerChangeAppearance(bool ok) {
         if (const auto* asked = world.changeAppearanceAsked();
             ok && asked != nullptr && changeAppearance_.isOpen() && changeAppearanceSim_ == asked->asker) {
             lotLife_->wearAppearanceHairs(asked->asker, changeAppearance_.hairSlots(), changeAppearance_.hairTone());
-            if (changeAppearance_.faceChanged()) {
+            if (changeAppearance_.jewelryChanged()) {
+                lotLife_->wearAppearanceJewelry(asked->asker, changeAppearance_.jewelry());
+            }
+            if (changeAppearance_.faceChanged() || changeAppearance_.jewelryChanged()) {
                 lotLife_->wearAppearanceFace(asked->asker, changeAppearance_.faceFamilies(), changeAppearance_.faceTone());
             }
             portraitRedraw_ = asked->asker;

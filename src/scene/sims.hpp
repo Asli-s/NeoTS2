@@ -5,6 +5,7 @@
 #include "scene/age_data.hpp"
 #include "scene/assets.hpp"
 #include "scene/builder.hpp"
+#include "scene/jewelry.hpp"
 #include "scene/outfit_catalog.hpp"
 #include "scene/overlay_fit.hpp"
 #include "scene/rig.hpp"
@@ -138,6 +139,9 @@ SimLook presetPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uin
 // skin outfit of its own skin tone) of the age and gender, wearing the piece `piece` in place of its
 // top, bottom and body as the piece covers them.
 SimLook clothingPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const scenegraph::Link& piece);
+// The Sim Buy Clothing tries clothes on: the same mannequin wearing all of `pieces`, and `hair` when given.
+SimLook shopViewLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
+                     const std::vector<scenegraph::Link>& pieces, const std::optional<scenegraph::Link>& hair);
 
 // Whether a Sim wears only the last entry of an outfit's list of this part (kHairPart...). A Sim
 // wears one hair, top, bottom and body each, so the game takes the last of those (a PlantSim's
@@ -224,9 +228,10 @@ std::optional<std::vector<FittedFaceOverlay>> fittedFaceOverlays(Assets& assets,
 
 // The look's mesh overlays replaced by those among `families`: the face parts after its first (the
 // overlays its character file holds fitted) go, and each its outfit keeps on is fitted to its face
-// and put on, as the save writes them. Uses the character file in use.
+// and put on, as the save writes them. `jewelry` goes on after them, each in its own outfits. Uses
+// the character file in use.
 void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& look, const std::vector<std::string>& families,
-                      const std::string& hairTone);
+                      const std::string& hairTone, const std::vector<WornJewelry>& jewelry = {});
 
 // The name the game files a face overlay's Create-A-Sim picture under, whose CRC (hash::crc32) is the
 // picture's instance: "<age><gender>_<family>_<hair tone>", such as "adultmale_<GUID>_<GUID>". The

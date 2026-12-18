@@ -5061,8 +5061,22 @@ void newHouseholdsBringTheirClothes() {
                  {key(0x80, 0x8), {outfit(4)}}, {key(0x1000, 0x8), {outfit(5)}}, {key(0x400, 0x8), {outfit(6)}}};
     other.lists = {{key(0x1, 0x8), {outfit(5)}}, {key(0x40, 0x8), {outfit(2)}}};
     const ts2::scene::AgeData* const sims[] = {&one, &other};
-    const auto brought = ts2::sim::broughtOutfits(sims);
+    ts2::scene::OutfitCatalog catalog;
+    const auto brought = ts2::sim::broughtOutfits(sims, catalog);
     CHECK(brought == std::vector<Link>({outfit(2), outfit(3), outfit(5), outfit(9)}));
+
+    // Jewelry comes in every version of its family, before the clothes.
+    const auto jewel = [](std::uint32_t instance) { return Link{0x0C1FE246, kGroup, instance, 0}; };
+    for (const std::uint32_t instance : {1u, 2u, 3u}) {
+        ts2::scene::CatalogPart part;
+        part.key = jewel(instance);
+        part.subtype = 8;
+        part.family = instance < 3 ? "aa" : "bb";
+        catalog.faceOverlays.push_back(part);
+    }
+    other.lists[key(0x1, 0x20)] = {jewel(2)};
+    other.lists[key(0x2, 0x20)] = {jewel(3)};
+    CHECK(ts2::sim::broughtOutfits(sims, catalog) == std::vector<Link>({jewel(1), jewel(2), outfit(2), outfit(3), outfit(5), outfit(9)}));
 
     // 18 outfits of one product: sort numbers count from the 17th on, and a number in use is skipped.
     std::vector<Link> many;
@@ -5084,10 +5098,56 @@ void newHouseholdsBringTheirClothes() {
     CHECK(hood.resources.size() == 6);
 }
 
+// Clothes households got on a lot join their wardrobes when it is saved.
+void boughtClothesJoinTheSavedWardrobe() {
+    using ts2::scenegraph::Link;
+    const auto outfit = [](std::uint32_t instance) { return Link{0xEBCF3E27, 0x2C17B74A, instance, 0}; };
+    const auto productOf = [](const Link& piece) { return piece.instance >= 100 ? 8u : 1u; };
+    const auto wardrobes = [](const ts2::dbpf::PackageImage& hood) {
+        const auto bytes = ts2::dbpf::writeImage(hood);
+        ts2::dbpf::Package package{std::span<const std::uint8_t>(bytes)};
+        return ts2::content::readHouseholdWardrobes(package);
+    };
+    std::vector<Link> first;
+    for (std::uint32_t i = 0; i < 18; ++i) {
+        first.push_back(outfit(i));
+    }
+    ts2::dbpf::PackageImage hood;
+    ts2::sim::addHousehold(hood, 7, {"Goth", {}, 20000, 0});
+    ts2::sim::addHousehold(hood, 8, {"Lee", {}, 20000, 0});
+    ts2::sim::addWardrobe(hood, 7, first, 100, productOf);
+
+    ts2::sim::World world;
+    world.setFamilyWardrobes(wardrobes(hood));
+    CHECK(world.addedToWardrobes().empty());
+    for (const std::uint32_t piece : {20u, 5u, 100u, 20u}) {
+        world.addToFamilyWardrobe(7, outfit(piece));
+    }
+    world.addToFamilyWardrobe(8, outfit(5));
+    world.addToFamilyWardrobe(9, outfit(5));  // no such household
+    CHECK(world.addedToWardrobes().at(7) == std::vector<Link>({outfit(20), outfit(100)}));
+    CHECK(ts2::sim::addToWardrobes(hood, world.addedToWardrobes(), 110, productOf) == 3);
+
+    const auto saved = wardrobes(hood);
+    CHECK(saved.size() == 2 && saved.at(7) == world.familyWardrobe(7) && saved.at(8) == std::vector<Link>({outfit(5)}));
+    std::map<std::uint32_t, std::uint32_t> sorts;
+    for (const auto& r : hood.resources) {
+        if (r.key.type == ts2::sim::kWardrobeEntryType) {
+            sorts[r.key.instance] = ts2::propset::number(ts2::propset::parse(r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes), "sortindex");
+        }
+    }
+    CHECK(sorts.size() == 21 && sorts[117] == 2 && sorts[118] == 3 && sorts[119] == 0 && sorts[120] == 0);
+
+    // Saving again adds nothing.
+    const std::size_t records = hood.resources.size();
+    CHECK(ts2::sim::addToWardrobes(hood, world.addedToWardrobes(), 200, productOf) == 0 && hood.resources.size() == records);
+}
+
 } // namespace
 
 std::vector<Test> simulationTests() {
     return {
+        {"bought clothes join the saved wardrobe", boughtClothesJoinTheSavedWardrobe},
         {"the simulator record takes the simulation's globals and tick state", simulatorRecordTakesTheSimulationsGlobalsAndTickState},
         {"the object map record follows the lot's objects", objectMapRecordFollowsTheLotsObjects},
         {"object map leaves out what left-out objects hold", objectMapRecordLeavesOutContentsOfLeftOutObjects},

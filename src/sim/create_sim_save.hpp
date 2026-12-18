@@ -29,6 +29,9 @@ struct MadeFamilySim {
 // An `inherited` Sim keeps each gene whose dominant colour it shows.
 Genome madeSimGenes(Genome genes, const std::string& skin, const std::string& hair, const std::string& eyes, bool inherited);
 
+// A number of the game's GUID counter, for a new record's instance.
+std::uint32_t newNumber(LotSimulation& simulation);
+
 // Drops every Sim made since the neighborhood loaded but the household's, as only those are saved.
 void dropOtherMadeSims(LotSimulation& simulation, std::span<const MadeFamilySim> sims);
 
@@ -38,6 +41,6 @@ void joinMadeFamily(LotSimulation& simulation, std::span<const MadeFamilySim> si
 
 // Call dropOtherMadeSims and joinMadeFamily first. After a throw `hood` is half written and must not be saved.
 void writeMadeFamily(dbpf::PackageImage& hood, LotSimulation& simulation, std::span<const MadeFamilySim> sims, std::int16_t family,
-                     const std::string& name, bool college, const ProductOf& productOf);
+                     const std::string& name, bool college, const ProductOf& productOf, const scene::OutfitCatalog& catalog);
 
 } // namespace ts2::sim

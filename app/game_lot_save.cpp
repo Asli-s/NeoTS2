@@ -10,6 +10,7 @@
 #include "formats/dbpf_writer.hpp"
 #include "formats/propset.hpp"
 #include "sim/character_file.hpp"
+#include "sim/create_sim_save.hpp"
 #include "sim/hood_save.hpp"
 #include "sim/lot_place.hpp"
 #include "sim/lot_save.hpp"
@@ -490,6 +491,11 @@ std::string Game::saveLot(bool writeLot) {
         ts2::sim::HoodSaveCounts hoodCounts = ts2::sim::fillNeighborhoodPackage(
             hood, package, enteredLot_, lotLife_->simulation().world(), lotLife_->simulation().globals(), newNeighbors,
             subHood ? ts2::sim::HoodPart::Sims : ts2::sim::HoodPart::All);
+        int newClothes = 0;
+        if (const auto& added = lotLife_->simulation().world().addedToWardrobes(); !added.empty()) {
+            newClothes = ts2::sim::addToWardrobes(hood, added, ts2::sim::newNumber(lotLife_->simulation()),
+                                                  [this](const ts2::scenegraph::Link& outfit) { return lotLife_->pieceProduct(outfit); });
+        }
         ts2::content::SaveWriter writer(*options_.lock);
         if (writeLot) {
             writer.add(lotFile_, ts2::dbpf::writeImage(package), ts2::content::SaveTarget::Replace);
@@ -554,10 +560,10 @@ std::string Game::saveLot(bool writeLot) {
             lotLife_->faceSaved(neighbor);
         }
         ts2::diag::info(std::format("saved the lot: {} objects, {} of them new, {} left out, {} build records, {} Sim descriptions, {} new character "
-                                    "files, {} rewritten character files, {} faces, {} bios, {} inventory archives ({} left out)",
+                                    "files, {} rewritten character files, {} faces, {} bios, {} inventory archives ({} left out), {} clothes",
                                     counts.objects, counts.objectsAdded, counts.objectsUnnamed, buildRecords, hoodCounts.descriptions,
                                     made.files.size(), rewritten.size(), edits.faces.size(), edits.bios, archives.saved.size(),
-                                    counts.archivesLeftOut));
+                                    counts.archivesLeftOut, newClothes));
         // Nothing left to ask about on leaving.
         lotRan_ = false;
         buyHand_.lotSaved();

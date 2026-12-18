@@ -4469,7 +4469,10 @@ void createSimEventsReplaceWaitingOnes() {
     events.raise(CreateSimEvent::Age, 5);
     events.raise(CreateSimEvent::EditSim, 6);
     const auto edit = events.next();
-    CHECK(edit && edit->event == CreateSimEvent::EditSim && edit->sim == 6 && events.empty());
+    CHECK(edit && edit->event == CreateSimEvent::EditSim && edit->sim == 6 && edit->place == 0 && events.empty());
+    events.raise(CreateSimEvent::ViewJewelry, 6, 4);
+    const auto rings = events.next();
+    CHECK(rings && rings->event == CreateSimEvent::ViewJewelry && rings->place == 4);
 }
 
 void motivesAreClampedAndNeedAPerson() {

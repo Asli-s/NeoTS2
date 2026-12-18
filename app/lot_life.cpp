@@ -384,7 +384,7 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
         for (const auto& look : looks) {
             each.push_back(&look);
         }
-        return ts2::sim::broughtOutfits(each);
+        return ts2::sim::broughtOutfits(each, outfitCatalog_.get());
     });
     sim_->world().setOutfitObjectClothes([this](std::uint32_t guid, std::int16_t neighbor) {
         ts2::sim::World::OutfitObjectClothes clothes;
@@ -405,7 +405,7 @@ LotLife::LotLife(LoadedSimulation loaded, ts2::scene::Assets& assets,
             }
         }
         clothes.anyFits = !fitting.empty();
-        clothes.outfits = ts2::sim::broughtOutfits(fitting);
+        clothes.outfits = ts2::sim::broughtOutfits(fitting, outfitCatalog_.get());
         return clothes;
     });
     sim_->world().setOutfitBuild([this](const ts2::sim::SimObject& sim, const ts2::sim::World::OutfitBuildRequest& request) {

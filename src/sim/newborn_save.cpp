@@ -203,8 +203,8 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
         });
         return it != outfits.faceOverlays.end() ? &*it : nullptr;
     };
-    const auto familyOf = [&](std::size_t i) {
-        const auto bytes = assets.skinResource(look.faceOverlays[i]);
+    const auto familyOfKey = [&](const scenegraph::Link& key) {
+        const auto bytes = assets.skinResource(key);
         const auto p = bytes ? propset::parse(*bytes) : std::map<std::string, std::string>{};
         const auto family = p.find("family");
         if (family == p.end()) {
@@ -212,6 +212,7 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
         }
         return family->second;
     };
+    const auto familyOf = [&](std::size_t i) { return familyOfKey(look.faceOverlays[i]); };
     const auto subtypeIs = [&](std::size_t i, std::uint32_t subtype) {
         const scene::CatalogPart* part = partOf(i);
         return part != nullptr && part->subtype == subtype && part->key.type == kTextureOverlayType;
@@ -232,6 +233,11 @@ NewCharacterFile madeFile(LotSimulation& simulation, scene::Assets& assets, cons
         } else {
             throw std::runtime_error("a made Sim's face overlay isn't facial hair, makeup or glasses");
         }
+        overlayOrder.push_back(family);
+    }
+    for (const auto& piece : scene::wornJewelry(outfits, scene::jewelryLists(look.data))) {
+        const std::string family = familyOfKey(piece.piece);
+        meshOverlays.push_back({piece.piece, family, piece.outfits});
         overlayOrder.push_back(family);
     }
     const std::string browFamily = look.outfitFaceGroup ? std::string() : familyOf(0);

@@ -182,10 +182,10 @@ std::string Game::saveCreateSimFamily() {
         ts2::sim::dropOtherMadeSims(simulation, sims);
         ts2::sim::joinMadeFamily(simulation, sims, family, language);
         const auto productOf = [&](const ts2::scenegraph::Link& outfit) {
-            const auto part = std::ranges::find_if(catalog.parts, [&](const auto& p) { return p.key == outfit; });
-            return part != catalog.parts.end() ? part->product : 1u;
+            const auto* part = ts2::scene::findPart(catalog, outfit);
+            return part != nullptr ? part->product : 1u;
         };
-        ts2::sim::writeMadeFamily(hood, simulation, sims, family, familyName, false, productOf);
+        ts2::sim::writeMadeFamily(hood, simulation, sims, family, familyName, false, productOf, catalog);
         ts2::sim::NewCharacterFiles made = lotLife_->newCharacterFiles(openFolder_, true);
         if (!made.problem.empty()) {
             return made.problem;

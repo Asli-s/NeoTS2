@@ -120,8 +120,8 @@ int checkMadeHouseholds(ts2::content::ResourceIndex& index, const char* install,
     ts2::scene::Assets assets{install};
     const auto catalog = ts2::scene::readOutfitCatalog(assets.skinCatalog(), assets.skinCatalogProducts());
     const auto productOf = [&](const ts2::scenegraph::Link& outfit) {
-        const auto part = std::ranges::find_if(catalog.parts, [&](const auto& p) { return p.key == outfit; });
-        return part != catalog.parts.end() ? part->product : 1u;
+        const auto* part = ts2::scene::findPart(catalog, outfit);
+        return part != nullptr ? part->product : 1u;
     };
     int wrong = 0;
     for (int i = 2; i < count; ++i) {
@@ -160,7 +160,7 @@ int checkMadeHouseholds(ts2::content::ResourceIndex& index, const char* install,
                 people.push_back(&look->second);
             }
         }
-        const auto outfits = ts2::sim::broughtOutfits(people);
+        const auto outfits = ts2::sim::broughtOutfits(people, catalog);
         ts2::sim::addWardrobe(hood, id, outfits, first != gameWardrobe.end() ? first->first.second : 1, productOf);
         const bool sameWardrobe = wardrobeOf(hood, static_cast<std::uint32_t>(id)) == gameWardrobe;
         std::printf("  wardrobe: %zu outfits of %zu Sims, %zu records in the game's, %s\n", outfits.size(), people.size(), gameWardrobe.size(),

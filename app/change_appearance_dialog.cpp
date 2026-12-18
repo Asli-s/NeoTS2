@@ -57,6 +57,7 @@ bool ChangeAppearanceDialog::open(ts2::ui::Screen& screen, int width, int height
     screen.setModal(root_);
     overlayRows_.attach(screen, root_, kOverlayRows);
     hair_.attach(screen, root_);
+    jewelry_.attach(screen, root_);
     showTab(screen, Tab::Hair);
     return true;
 }
@@ -76,6 +77,7 @@ void ChangeAppearanceDialog::close(ts2::ui::Screen& screen) {
     turned_ = false;
     tab_ = Tab::Hair;
     overlayRows_.clear();
+    jewelry_.clear();
     elder_ = false;
     faceChanged_ = false;
 }
@@ -143,6 +145,9 @@ void ChangeAppearanceDialog::showTab(ts2::ui::Screen& screen, Tab tab) {
     // Opening the makeup tab fills each row, its list made the first time. The other face tabs set
     // the kinds their page's row lists. The glasses and costume tabs keep the row's bins as they are.
     switch (tab) {
+    case Tab::Jewelry:
+        jewelry_.show(screen);
+        break;
     case Tab::Makeup:
         for (std::size_t i = 0; i < kMakeupRows; ++i) {
             overlayRows_.fill(screen, i);
@@ -178,15 +183,16 @@ void ChangeAppearanceDialog::setHairs(ts2::ui::Screen& screen, const std::string
     showSimView(screen);
 }
 
-// The game builds the Sim view's Sim anew after every change of hair or colour.
+// The game builds the Sim view's Sim anew after every change. It wears the outfit the jewelry page shows.
 void ChangeAppearanceDialog::showSimView(ts2::ui::Screen& screen) {
     const int view = root_ >= 0 ? screen.find(root_, kSimView) : -1;
     if (view < 0 || !simView_ || screen.width(view) <= 0 || screen.height(view) <= 0) {
         return;
     }
     turned_ = false;
-    if (auto picture = simView_(hair_.hairSlots(), overlayRows_.worn(), overlayRows_.faceTone(), hair_.hairTone(), static_cast<unsigned>(screen.width(view)),
-                                       static_cast<unsigned>(screen.height(view)), turn_)) {
+    const ts2::scene::AppearanceLook look{hair_.hairSlots(),       hair_.hairTone(),  overlayRows_.worn(),
+                                          overlayRows_.faceTone(), jewelry_.worn(), jewelry_.outfit()};
+    if (auto picture = simView_(look, static_cast<unsigned>(screen.width(view)), static_cast<unsigned>(screen.height(view)), turn_)) {
         screen.setImage(view, std::move(*picture));
     }
 }
@@ -292,6 +298,12 @@ std::optional<bool> ChangeAppearanceDialog::clicked(ts2::ui::Screen& screen, int
             showTab(screen, static_cast<Tab>(i));
             return std::nullopt;
         }
+    }
+    if (const auto redraw = jewelry_.clicked(screen, window)) {
+        if (*redraw) {
+            showSimView(screen);
+        }
+        return std::nullopt;
     }
     if (const auto changed = hair_.clicked(screen, window)) {
         if (*changed) {

@@ -12,6 +12,9 @@ namespace {
 
 constexpr std::uint32_t kTeen = 0x04, kAdult = 0x08, kElder = 0x10, kYoungAdult = 0x40;
 constexpr std::uint32_t kHuman = 1, kEveryday = 1, kFat = 2;
+constexpr std::uint32_t kAccessoryPart = 0x20;
+// Everyday, swimwear, pajamas, formal, undies, athletic and outerwear.
+constexpr std::uint32_t kShownOutfits = 0x1279;
 constexpr const char* kGreyHair = "00000005-0000-0000-0000-000000000000";
 
 std::uint32_t listKey(std::uint32_t category, std::uint32_t part) {
@@ -86,6 +89,7 @@ void EditedSim::randomize(std::uint32_t parts, const OutfitCatalog& catalog, Out
     if (parts & kSkin) {
         redrawLook(main, {.skin = true}, catalog, random);
         skin_ = property(main.data, "skincolor");
+        fitJewelry(catalog);
     }
     if (parts & kHairColour) {
         // Drawn as for an adult, so an elder has a colour to go back to.
@@ -137,7 +141,7 @@ void EditedSim::drawClothes(std::uint32_t parts, const OutfitCatalog& catalog, O
             redrawLook(look, draw, catalog, random);
             std::erase_if(look.data.lists, [](const auto& list) {
                 const std::uint32_t part = list.first & 0xFFFF;
-                return part != kHairPart && part != kTopPart && part != kBottomPart && part != kBodyPart;
+                return part != kHairPart && part != kTopPart && part != kBottomPart && part != kBodyPart && part != kAccessoryPart;
             });
             wardrobes_[{age, gender}] = std::move(look.data.lists);
         }
@@ -189,6 +193,7 @@ bool EditedSim::setAge(std::uint32_t age, const OutfitCatalog& catalog) {
     }
     age_ = age;
     fitHairs(catalog);
+    fitJewelry(catalog);
     return true;
 }
 
@@ -198,6 +203,7 @@ bool EditedSim::setGender(std::uint32_t gender, const OutfitCatalog& catalog) {
     }
     gender_ = gender;
     fitHairs(catalog);
+    fitJewelry(catalog);
     return true;
 }
 
@@ -211,6 +217,7 @@ bool EditedSim::setSkin(const std::string& tone, const OutfitCatalog& catalog) {
     }
     skin_ = tone;
     fitHairs(catalog);
+    fitJewelry(catalog);
     return true;
 }
 
@@ -249,6 +256,7 @@ bool EditedSim::useSim(const SimHead& head, const OutfitCatalog& catalog) {
     bool changed = useHead(head, catalog);
     if (!head.skinTone.empty() && catalogGuid(head.skinTone) != catalogGuid(skin_)) {
         skin_ = head.skinTone;
+        fitJewelry(catalog);
         changed = true;
     }
     auto& lists = wardrobes_[{age_, gender_}];
@@ -305,6 +313,61 @@ const std::vector<scenegraph::Link>& EditedSim::clothes(std::uint32_t category, 
 
 bool EditedSim::wearClothing(const scenegraph::Link& piece, std::uint32_t category, std::uint32_t part, const OutfitCatalog& catalog) {
     return wearPiece(wardrobes_[{age_, gender_}], piece, category, part, age_, gender_, catalog);
+}
+
+JewelryLists EditedSim::jewelry() const {
+    JewelryLists worn;
+    const auto wardrobe = wardrobes_.find({age_, gender_});
+    if (wardrobe != wardrobes_.end()) {
+        for (const auto& [key, pieces] : wardrobe->second) {
+            if ((key & 0xFFFF) == kAccessoryPart) {
+                worn.emplace(key >> 16, pieces);
+            }
+        }
+    }
+    return worn;
+}
+
+// With no version for the age and gender the outfit keeps what it has.
+void EditedSim::putOnJewelry(std::uint32_t category, std::uint32_t bin, const std::optional<scenegraph::Link>& piece,
+                             const OutfitCatalog& catalog) {
+    const auto fitted = piece ? jewelryFor(catalog, *piece, category, age_, gender_) : std::nullopt;
+    if (piece && !fitted) {
+        return;
+    }
+    Lists& lists = wardrobes_[{age_, gender_}];
+    JewelryLists worn;
+    if (const auto own = lists.find(listKey(category, kAccessoryPart)); own != lists.end()) {
+        worn.emplace(category, own->second);
+    }
+    ts2::scene::wearJewelry(worn, catalog, category, bin, fitted);
+    if (worn.empty()) {
+        lists.erase(listKey(category, kAccessoryPart));
+    } else {
+        lists[listKey(category, kAccessoryPart)] = std::move(worn.begin()->second);
+    }
+}
+
+void EditedSim::wearJewelry(std::uint32_t outfits, std::uint32_t bin, const std::optional<scenegraph::Link>& piece, const OutfitCatalog& catalog) {
+    auto& picked = pickedJewelry_[genderIndex(gender_)];
+    for (std::uint32_t rest = outfits; rest != 0; rest &= rest - 1) {
+        const std::uint32_t category = rest & (~rest + 1);
+        if (piece) {
+            picked.insert_or_assign({category, bin}, *piece);
+        } else {
+            picked.erase({category, bin});
+        }
+        putOnJewelry(category, bin, piece, catalog);
+    }
+}
+
+// What was picked for the gender goes on again after a new age, gender or skin.
+void EditedSim::fitJewelry(const OutfitCatalog& catalog) {
+    for (const auto& [at, piece] : pickedJewelry_[genderIndex(gender_)]) {
+        if ((at.first & kShownOutfits) != 0) {
+            putOnJewelry(at.first, at.second, piece, catalog);
+        }
+    }
 }
 
 void EditedSim::setEditedFace(std::vector<FaceStep> steps, std::shared_ptr<const faceshape::FaceShape> face) {

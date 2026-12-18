@@ -1,5 +1,7 @@
 #include "game.hpp"
 
+#include <algorithm>
+#include <functional>
 #include <memory>
 #include <tuple>
 #include <utility>
@@ -10,6 +12,31 @@ namespace {
 
 constexpr std::uint32_t kLookChanged = 1;
 constexpr std::uint32_t kHuman = 1;
+
+// Create a Sim offers the pieces of the game's own collection, whoever owns them, and puts them on the
+// Sim being made, which `edited` gives.
+JewelryPage::Source madeJewelrySource(JewelryPage::Source source, const LotLife::AppearanceHairs& sim, LotLife& lotLife,
+                                      std::function<ts2::scene::EditedSim*()> edited) {
+    source.piecesOf = [&lotLife, sim](const std::vector<std::uint32_t>& bins, std::uint32_t category) {
+        std::vector<JewelryPage::Piece> pieces;
+        for (const auto& [o, key] : lotLife.madeSimJewelry(sim, bins, category)) {
+            pieces.push_back({{o.family, o.product, o.icon, o.subtype, o.bin, o.mesh, o.downloaded}, key});
+        }
+        return pieces;
+    };
+    source.wear = [&lotLife, edited](ts2::scene::JewelryLists& lists, std::uint32_t outfits, std::uint32_t bin,
+                                     const std::optional<ts2::scenegraph::Link>& piece) {
+        if (auto* look = edited()) {
+            look->wearJewelry(outfits, bin, piece, lotLife.outfitCatalog().get());
+            lists = look->jewelry();
+        }
+    };
+    const auto offered = lotLife.jewelryBins(sim);
+    for (std::size_t i = 0; i < JewelryPage::kPlaceCount; ++i) {
+        source.hasPlace[i] = std::ranges::any_of(JewelryPage::binsOf(i), [&](std::uint32_t bin) { return offered.contains(bin); });
+    }
+    return source;
+}
 
 } // namespace
 
@@ -35,6 +62,7 @@ void Game::showCreateSimFace() {
     offered[static_cast<std::size_t>(Part::CostumeMakeup)] = tabs[4];
     offered[static_cast<std::size_t>(Part::Stubble)] = tabs[6];
     offered[static_cast<std::size_t>(Part::FacialHair)] = tabs[7];
+    offered[static_cast<std::size_t>(Part::Jewelry)] = !lotLife_->jewelryBins(sim).empty();
     auto key = std::make_tuple(sim.age, sim.gender, faceTone);
     const bool listsChanged = createSim_->faceListsFor != key;
     createSim_->faceListsFor = std::move(key);
@@ -42,6 +70,10 @@ void Game::showCreateSimFace() {
     const bool rebuilt = listsChanged || look.faceOverlays() != page.worn();
     page.setSim(screen_, rebuilt ? overlaySource(std::make_shared<const LotLife::AppearanceHairs>(sim)) : OverlayRows::Source{},
                 look.faceOverlays(), faceTone, offered, listsChanged);
+    page.setJewelry(screen_, listsChanged ? madeJewelrySource(jewelrySource(std::make_shared<const LotLife::AppearanceHairs>(sim)), sim, *lotLife_,
+                                                              [this] { return createSim_ && createSim_->editing ? &createSim_->editing->now.look : nullptr; })
+                                          : JewelryPage::Source{},
+                    look.jewelry(), listsChanged);
     // The face's overlays need not hold the eye colour.
     auto& eyes = createSim_->window.hair();
     std::vector<std::string> eyeWorn = look.faceOverlays();

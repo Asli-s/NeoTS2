@@ -147,7 +147,7 @@ constexpr std::uint32_t kErrorCancel = 1, kErrorReset = 2, kErrorDelete = 3;
 void Game::updateObjectErrors() {
     if (!lotLife_ || errorBox_.isOpen() || quitBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
         simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() ||
-        messageBox_.isOpen()) {
+        shopWindow().isOpen() || messageBox_.isOpen()) {
         return;
     }
     auto& sim = lotLife_->simulation();

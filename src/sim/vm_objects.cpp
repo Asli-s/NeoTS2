@@ -1,4 +1,5 @@
 #include "diag/log.hpp"
+#include "sim/lot_businesses.hpp"
 #include "sim/recolour_rows.hpp"
 #include "sim/simulator_ids.hpp"
 #include "sim/vm_execution.hpp"
@@ -545,7 +546,8 @@ bool Execution::cinematic(const bhav::Instruction& in, Frame& f) {
 // notification's id (or a yes-no-cancel answer). A text notification puts a new id there and goes on
 // (see textNotification). Stop is true when it was shown (and removes it). Tutorial popups
 // and hints go on. "Set Baby Name", the phone book, the type and Sim pickers, Change Appearance and
-// the message box wait for the player when shown (see babyNameDialog and messageDialog). Others wait a
+// the message box wait for the player when shown (see babyNameDialog and messageDialog), as do a
+// clothing rack's windows. Others wait a
 // tick and answer their first button (true), except the Game Tips question when the world declines
 // them (false). Pickers need the stack object, when there is one, to have object arrays.
 std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
@@ -589,6 +591,10 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (type == kSuggestOutfit && world().asksSuggestOutfit()) {
         return suggestOutfitDialog(in, f);
     }
+    const bool buysClothes = type == kBuyClothes || type == kShopForClothes || type == kBuyJewelry || type == kShopForJewelry;
+    if (buysClothes && world().asksBuyClothes()) {
+        return buyClothesDialog(in, f);
+    }
     if (type == kBusinessOutfit && world().asksBusinessOutfit()) {
         return businessOutfitDialog(f);
     }
@@ -600,8 +606,8 @@ std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     if (f.dialogOpen) {
         f.dialogOpen = false;
         // A grave stays where it is when nobody can pick its lot. True would move it to whatever lot
-        // temps 0 and 1 happen to name. Nobody picking clothes to suggest leaves the rack as it is.
-        return !declined && type != kGraveDestinationPicker && type != kSuggestOutfit;
+        // temps 0 and 1 happen to name. Nobody picking clothes leaves the rack as it is.
+        return !declined && type != kGraveDestinationPicker && type != kSuggestOutfit && !buysClothes;
     }
     if (type == kTutorialTasks) {
         return true;
@@ -799,6 +805,25 @@ std::optional<bool> Execution::planOutfitDialog(Frame& f) {
     return std::nullopt;
 }
 
+namespace {
+
+// Where the ten thousands of the price and value are in a rack's locals.
+constexpr std::size_t kSuggestTenThousands = 3, kShopTenThousands = 5;
+
+// Outfit number 6 is everyday, as 0 is.
+std::int16_t outfitNumber(std::int32_t number) {
+    constexpr std::int32_t kSameAsEveryday = 6;
+    return number == kSameAsEveryday ? std::int16_t{0} : static_cast<std::int16_t>(number);
+}
+
+// The local `i` places after the one a rack's Dialog names in byte 11, 0 when the tree has fewer.
+std::int32_t rackLocal(const bhav::Instruction& in, const Frame& f, std::size_t i) {
+    const std::size_t at = in.operands[11] + i;
+    return at < f.locals.size() ? f.locals[at] : 0;
+}
+
+} // namespace
+
 // Suggest an Outfit (type 0x31) opens on me, a shopper, and waits: true for OK, false for Cancel.
 // Five locals from the one byte 11 numbers give the outfit's number (6 counts as 0), then the last
 // four digits of a piece's price and of its value to the shop, then their ten thousands. OK keeps the
@@ -813,7 +838,7 @@ std::optional<bool> Execution::suggestOutfitDialog(const bhav::Instruction& in, 
         if (!*answer) {
             return false;
         }
-        const auto choice = suggestedChoice(in, f);
+        const auto choice = rackChoice(in, f, kSuggestTenThousands);
         const auto lot = world().lotNumber();
         Inventory* inventory = lot && choice.buyer != 0 ? world().inventory(InventoryKind::Lot, *lot) : nullptr;
         if (inventory != nullptr) {
@@ -822,25 +847,99 @@ std::optional<bool> Execution::suggestOutfitDialog(const bhav::Instruction& in, 
         return true;
     }
     thread_.temps[0] = 0;
-    world().askSuggestOutfit({me().id, suggestedChoice(in, f)});
+    world().askSuggestOutfit({me().id, rackChoice(in, f, kSuggestTenThousands)});
     f.dialogOpen = true;
     return std::nullopt;
 }
 
-ClothingChoice Execution::suggestedChoice(const bhav::Instruction& in, const Frame& f) {
-    constexpr std::int16_t kSameAsEveryday = 6;
+// What a rack's locals say, from the one byte 11 numbers: the outfit's number, then the last four
+// digits of a piece's price and of its value. `tenThousands` places further are the ten thousands of both.
+ClothingChoice Execution::rackChoice(const bhav::Instruction& in, const Frame& f, std::size_t tenThousands) {
     constexpr std::int32_t kTenThousand = 10000;
-    const auto local = [&](std::size_t i) {
-        const std::size_t at = in.operands[11] + i;
-        return at < f.locals.size() ? std::int32_t{f.locals[at]} : 0;
-    };
+    const auto local = [&](std::size_t i) { return rackLocal(in, f, i); };
     ClothingChoice choice;
     choice.buyer = world().neighborIdOf(me());
-    choice.outfit = local(0) == kSameAsEveryday ? std::int16_t{0} : static_cast<std::int16_t>(local(0));
+    choice.outfit = outfitNumber(local(0));
     choice.category = SimObject::OutfitChange{choice.outfit, std::nullopt}.categoryFlag();
-    choice.price = local(1) % kTenThousand + local(3) * kTenThousand;
-    choice.value = local(2) % kTenThousand + local(4) * kTenThousand;
+    choice.price = local(1) % kTenThousand + local(tenThousands) * kTenThousand;
+    choice.value = local(2) % kTenThousand + local(tenThousands + 1) * kTenThousand;
     return choice;
+}
+
+// Whether a Dialog type is for a rack in a player's shop, where pieces are paid for at the register.
+static bool inPlayersShop(const bhav::Instruction& in) {
+    return in.operands[5] == kShopForClothes || in.operands[5] == kShopForJewelry;
+}
+
+// Buy Clothing opens on me and waits: true for OK, false for Cancel. Type 0x10, on community lots no
+// player owns, takes the outfit's number and a piece's price from temps 0 and 1. OK pays for the cart,
+// which joins the household's wardrobe. Type 0x2E, in a player's shop, reads seven locals from the one
+// byte 11 numbers: as Suggest an Outfit's, with the rack's stock and its most before the ten thousands.
+// OK keeps the cart on a shopping token in the lot's inventory and puts how many pieces were added in
+// temp 0, below 0 when some were put back. Buy Jewelry's types 0x0C and 0x2C work the same, at a
+// jewelry counter, whose scripts leave the outfit's number 0.
+std::optional<bool> Execution::buyClothesDialog(const bhav::Instruction& in, Frame& f) {
+    const bool shop = inPlayersShop(in);
+    if (!f.dialogOpen) {
+        auto request = buyClothesRequest(in, f);
+        if (shop) {
+            thread_.temps[0] = 0;
+        }
+        world().askBuyClothes(std::move(request));
+        f.dialogOpen = true;
+        return std::nullopt;
+    }
+    const auto answer = world().takeBuyClothesAnswer(me().id);
+    if (!answer) {
+        return std::nullopt;
+    }
+    f.dialogOpen = false;
+    if (!*answer) {
+        return false;
+    }
+    const std::vector<scenegraph::Link>& cart = **answer;
+    const ClothingChoice choice = buyClothesRequest(in, f).choice;
+    if (shop) {
+        const auto lot = world().lotNumber();
+        if (Inventory* inventory = lot && choice.buyer != 0 ? world().inventory(InventoryKind::Lot, *lot) : nullptr) {
+            thread_.temps[0] = static_cast<std::int16_t>(storeClothesCart(*inventory, choice, cart));
+        }
+        return true;
+    }
+    if (cart.empty()) {
+        return true;
+    }
+    constexpr std::size_t kFamily = 0x3D;
+    constexpr std::int32_t kOtherExpenses = 6;
+    const auto family = static_cast<std::uint32_t>(static_cast<std::uint16_t>(me().personData[kFamily]));
+    for (const auto& piece : cart) {
+        world().addToFamilyWardrobe(family, piece);
+    }
+    spendFunds(world_, globals_, kOtherExpenses, std::int64_t{choice.price} * static_cast<std::int64_t>(cart.size()));
+    return true;
+}
+
+World::BuyClothesRequest Execution::buyClothesRequest(const bhav::Instruction& in, const Frame& f) {
+    World::BuyClothesRequest request;
+    request.asker = me().id;
+    request.shop = inPlayersShop(in);
+    request.jewelry = in.operands[5] == kBuyJewelry || in.operands[5] == kShopForJewelry;
+    if (!request.shop) {
+        request.choice.buyer = world().neighborIdOf(me());
+        request.choice.outfit = outfitNumber(thread_.temps[0]);
+        request.choice.category = SimObject::OutfitChange{request.choice.outfit, std::nullopt}.categoryFlag();
+        request.choice.price = thread_.temps[1];
+        return request;
+    }
+    constexpr std::size_t kStock = 3, kMostStock = 4;
+    request.choice = rackChoice(in, f, kShopTenThousands);
+    request.stock = rackLocal(in, f, kStock);
+    request.mostStock = rackLocal(in, f, kMostStock);
+    const auto lot = world().lotNumber();
+    if (const Inventory* inventory = lot ? world().inventory(InventoryKind::Lot, *lot) : nullptr) {
+        request.cart = clothesCart(*inventory, request.choice);
+    }
+    return request;
 }
 
 // Plan Business Outfit (type 0x29) opens on me and waits: true for OK, false for Cancel. OK puts the

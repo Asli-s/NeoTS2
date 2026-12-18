@@ -11,6 +11,7 @@
 #include "create_sim_widen.hpp"
 #include "name_box.hpp"
 #include "platform/platform.hpp"
+#include "sim/create_sim_events.hpp"
 #include "sim/made_person.hpp"
 #include "ui/screen.hpp"
 
@@ -27,11 +28,12 @@ namespace app {
 class CreateSimWindow {
 public:
     enum class Action {
-        None, CancelHousehold, AcceptHousehold, Relationships, NewSim, MakeChild, EditMember, DeleteMember, AcceptSim, CancelSim, Random, Age, Gender, Skin, Fitness, SimBin, SimBinPick, SimBinDone, SkinBin, SkinBinPick, SkinBinDone, Options, Undo, Redo, Aspiration, Zodiac, TurnOnSlot, Face, Clothes, Hair, Head
+        None, CancelHousehold, AcceptHousehold, Relationships, NewSim, MakeChild, EditMember, DeleteMember, AcceptSim, CancelSim, Random, Age, Gender, Skin, Fitness, SimBin, SimBinPick, SimBinDone, SkinBin, SkinBinPick, SkinBinDone, Options, Undo, Redo, Aspiration, Zodiac, TurnOnSlot, Face, Jewelry, Clothes, Hair, Head
     };
     struct Click {
         Action action = Action::None;
-        std::uint32_t flag = 0;  // an age, gender or aspiration flag, a sign from 1, or a turn-on slot, household Sim or head from 0
+        std::uint32_t flag = 0;  // an age, gender or aspiration flag, a sign from 1, or a turn-on slot, household Sim or head from 0,
+                                 // or for Jewelry 1 for a piece picked and 0 for another outfit shown
         std::string tone;        // a skin tone's GUID
         CreateSimClothes::Click clothes;
     };
@@ -92,10 +94,15 @@ public:
     // Which way its held buttons turn the Sim (1 clockwise, -1 the other way) and zoom (1 in, -1 out),
     // 0 when none is held.
     int turning(const ts2::ui::Screen& screen) const;
-    // In order: true for EditFace as a face page shows, false for DoneEditFace as one hides.
-    std::vector<bool> takeFaceEvents() { return std::exchange(faceEvents_, {}); }
-    // True once after the clothes page was left for another tab.
-    bool takeClothesLeft() { return std::exchange(clothesLeft_, false); }
+    // In order: EditFace as a face page or part shows, DoneEditFace as one hides, and ViewJewelry with
+    // its place as the jewelry of one opens.
+    struct FaceEvent {
+        ts2::sim::CreateSimEvent event;
+        std::int16_t place = 0;
+    };
+    std::vector<FaceEvent> takeFaceEvents() { return std::exchange(faceEvents_, {}); }
+    // True once after a page that shows the Sim's other outfits was left for another tab.
+    bool takeOutfitsLeft() { return std::exchange(outfitsLeft_, false); }
     int zooming(const ts2::ui::Screen& screen) const;
     // Whether a press at (x, y) of the UI starts turning the Sim with the mouse.
     bool turnsAt(const ts2::ui::Screen& screen, int x, int y) const;
@@ -123,8 +130,8 @@ private:
     int headBinPage_ = -1;
     int simBinPage_ = -1;
     int skinBinPage_ = -1;
-    std::vector<bool> faceEvents_;
-    bool clothesLeft_ = false;
+    std::vector<FaceEvent> faceEvents_;
+    bool outfitsLeft_ = false;
     int hairPage_ = -1;
     CreateSimPersonality personality_;
     CreateSimCosmetics cosmetics_;

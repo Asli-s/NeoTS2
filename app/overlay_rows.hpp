@@ -64,6 +64,8 @@ public:
     void clear();
     // `faceTone` colours eyebrows and facial hair. Every row lists anew.
     void setSource(Source source, std::vector<std::string> worn, std::string faceTone);
+    // For another Sim, whose pictures differ.
+    void forgetPictures() { pictures_.clear(); }
     void setFaceTone(std::string tone);
     void setKinds(std::size_t row, std::vector<std::uint32_t> subtypes, std::vector<std::uint32_t> bins);
     const std::vector<std::uint32_t>& bins(std::size_t row) const { return rows_[row].bins; }

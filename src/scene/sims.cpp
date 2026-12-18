@@ -827,22 +827,26 @@ std::optional<FittedFaceOverlay> fitToFace(Assets& assets, const sg::Link& key, 
 
 namespace {
 
-// Whether the outfit `category` keeps a mesh overlay on, as glasses are taken off in the shower. An
-// overlay with no categories fits all, and so does any outfit with 0x400.
-bool wornInOutfit(const CatalogPart& overlay, std::uint32_t category) {
+// Whether the outfit `category` keeps a mesh overlay of these categories on, as glasses are taken off
+// in the shower. An overlay with no categories fits all, and so does any outfit with 0x400.
+bool wornInOutfit(std::uint32_t overlayCategories, std::uint32_t category) {
     constexpr std::uint32_t kFitsAllCategory = 0x400;
-    return overlay.category == 0 || (category & kFitsAllCategory) || (overlay.category & category);
+    return overlayCategories == 0 || (category & kFitsAllCategory) || (overlayCategories & category);
 }
 
 // Whether a made Sim's mesh overlay is drawn: a beard, eyebrows or glasses (subtype 0, 1 or 5) the
-// outfit `category` keeps on. A problem is noted for other mesh overlays.
+// outfit `category` keeps on, and jewelry (8) always, as the outfits' own lists say where it is worn.
+// A problem is noted for other mesh overlays.
 bool drawnMeshOverlay(const CatalogPart& overlay, std::uint32_t category, std::vector<std::string>& problems) {
-    constexpr std::uint32_t kBeardSubtype = 0, kEyebrowSubtype = 1, kGlassesSubtype = 5;
+    constexpr std::uint32_t kBeardSubtype = 0, kEyebrowSubtype = 1, kGlassesSubtype = 5, kJewelrySubtype = 8;
+    if (overlay.subtype == kJewelrySubtype) {
+        return true;
+    }
     if (overlay.subtype != kBeardSubtype && overlay.subtype != kEyebrowSubtype && overlay.subtype != kGlassesSubtype) {
         problems.push_back("a mesh overlay that isn't a beard, eyebrows or glasses isn't drawn yet");
         return false;
     }
-    return wornInOutfit(overlay, category);
+    return wornInOutfit(overlay.category, category);
 }
 
 // The positions of mesh overlay `key` fitted to `face` (see fitToFace), kept in the Assets under
@@ -899,8 +903,8 @@ std::optional<SimPart> fittedOverlayPart(Assets& assets, const sg::Link& key, st
     return part;
 }
 
-// A made Sim's mesh beard or glasses as a part of its own, fitted to the Sim's face as its character
-// file has it. None, with a problem noted, for other mesh overlays and pieces the catalog lacks, and
+// A made Sim's mesh beard, glasses or piece of jewelry as a part of its own, fitted to the Sim's face
+// as its character file has it. None, with a problem noted, for other mesh overlays and pieces the catalog lacks, and
 // none when the outfit `category` takes it off.
 std::optional<SimPart> fittedMeshOverlay(Assets& assets, const OutfitCatalog& catalog, const MadeLook& made, SimLook& look, const sg::Link& key,
                                          std::uint32_t category) {
@@ -995,6 +999,14 @@ SimLook madeSimLook(Assets& assets, const OutfitCatalog& catalog, const MadeLook
             look.problems.push_back(std::string("a face overlay can't be read: ") + ex.what());
         }
     }
+    for (const auto& piece : wornJewelry(catalog, jewelryLists(made.data))) {
+        if (!wornInOutfit(piece.outfits, category)) {
+            continue;
+        }
+        if (auto overlay = fittedMeshOverlay(assets, catalog, made, look, piece.piece, category)) {
+            look.parts.push_back(std::move(*overlay));
+        }
+    }
     std::stable_sort(layers.begin(), layers.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
     for (auto& [layer, texture] : layers) {
         if (!texture.empty()) {
@@ -1052,13 +1064,15 @@ SimLook facePictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint3
     return pictureSim(assets, catalog, age, gender, "00000002-0000-0000-0000-000000000000");  // Medium
 }
 
-SimLook clothingPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const sg::Link& piece) {
-    constexpr const char* kMannequinTone = "6eea47c7-8a35-4be7-9242-dcd082f53b55";
-    SimLook look = pictureSim(assets, catalog, age, gender, kMannequinTone);
+namespace {
+
+constexpr const char* kMannequinTone = "6eea47c7-8a35-4be7-9242-dcd082f53b55";
+
+void dressIn(SimLook& look, Assets& assets, const OutfitCatalog& catalog, const sg::Link& piece) {
     const CatalogPart* part = findPart(catalog, piece);
     if (part == nullptr) {
         look.problems.push_back("the clothing piece isn't in the catalog");
-        return look;
+        return;
     }
     const std::uint32_t kind = (part->parts & kTopPart) ? kTopPart : (part->parts & kBottomPart) ? kBottomPart : kBodyPart;
     // A top or bottom replaces the mannequin's own and its body, a body all three.
@@ -1066,6 +1080,33 @@ SimLook clothingPictureLook(Assets& assets, const OutfitCatalog& catalog, std::u
     std::erase_if(look.parts, [&](const SimPart& p) { return (p.part & covers) != 0; });
     if (auto worn = readPart(assets, piece, kind, look.problems)) {
         look.parts.push_back(std::move(*worn));
+    }
+}
+
+// The bald head is only the scalp under the hair.
+void putHair(SimLook& look, Assets& assets, const sg::Link& hair) {
+    std::erase_if(look.parts, [](const SimPart& p) { return p.part == kHairPart; });
+    if (auto part = readPart(assets, hair, kHairPart, look.problems)) {
+        look.parts.push_back(std::move(*part));
+    }
+}
+
+} // namespace
+
+SimLook clothingPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const sg::Link& piece) {
+    SimLook look = pictureSim(assets, catalog, age, gender, kMannequinTone);
+    dressIn(look, assets, catalog, piece);
+    return look;
+}
+
+SimLook shopViewLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
+                     const std::vector<sg::Link>& pieces, const std::optional<sg::Link>& hair) {
+    SimLook look = pictureSim(assets, catalog, age, gender, kMannequinTone);
+    for (const auto& piece : pieces) {
+        dressIn(look, assets, catalog, piece);
+    }
+    if (hair) {
+        putHair(look, assets, *hair);
     }
     return look;
 }
@@ -1085,11 +1126,7 @@ SimLook presetPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uin
 
 SimLook hairPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const sg::Link& hair) {
     SimLook look = facePictureLook(assets, catalog, age, gender);
-    // The bald head is only the scalp under the hair.
-    std::erase_if(look.parts, [](const SimPart& p) { return p.part == kHairPart; });
-    if (auto part = readPart(assets, hair, kHairPart, look.problems)) {
-        look.parts.push_back(std::move(*part));
-    }
+    putHair(look, assets, hair);
     return look;
 }
 
@@ -1465,7 +1502,7 @@ std::optional<std::vector<FittedFaceOverlay>> fittedFaceOverlays(Assets& assets,
 }
 
 void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& look, const std::vector<std::string>& families,
-                      const std::string& hairTone) {
+                      const std::string& hairTone, const std::vector<WornJewelry>& jewelry) {
     const auto first = std::find_if(look.parts.begin(), look.parts.end(), [](const SimPart& p) { return p.part == kFacePart; });
     if (first == look.parts.end()) {
         return;
@@ -1481,11 +1518,20 @@ void wearMeshOverlays(Assets& assets, const OutfitCatalog& catalog, SimLook& loo
         }
         return p.part == kFacePart || (p.meshEdit && p.meshEdit->key.starts_with("fittedoverlay_"));
     });
+    std::vector<const CatalogPart*> worn;
     for (const auto& family : families) {
         const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, family, look.age, look.gender, look.species, hairTone);
-        if (overlay == nullptr || !wornInOutfit(*overlay, look.category)) {
-            continue;
+        if (overlay != nullptr && wornInOutfit(overlay->category, look.category)) {
+            worn.push_back(overlay);
         }
+    }
+    for (const auto& piece : jewelry) {
+        const CatalogPart* overlay = overlayOfTone(catalog, kMeshOverlayType, piece.family, look.age, look.gender, look.species, hairTone);
+        if (overlay != nullptr && wornInOutfit(piece.outfits, look.category)) {
+            worn.push_back(overlay);
+        }
+    }
+    for (const CatalogPart* overlay : worn) {
         std::string problem = "a mesh overlay can't be fitted to the face";
         const std::string editKey = faceFitKey(overlay->key, face);
         const std::string fitName = editKey + "_" + look.skinTone + "_" + std::to_string(look.age) + "_" + std::to_string(look.gender);

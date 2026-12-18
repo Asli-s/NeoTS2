@@ -89,7 +89,7 @@ bool CreateSimLot::tell(const CreateSimEvents::Raised& raised, std::string& prob
         problem = "the lot has no backdrop object";
         return false;
     }
-    const std::array<std::int16_t, 3> args{static_cast<std::int16_t>(raised.event), raised.sim, 0};
+    const std::array<std::int16_t, 3> args{static_cast<std::int16_t>(raised.event), raised.sim, raised.place};
     const RunResult run = simulation_.vm().runEvent(*backdrop, type->group, kEventTree, backdrop->id, args);
     if (run.outcome != Outcome::True && run.outcome != Outcome::False) {
         problem = run.reason + " " + run.detail;

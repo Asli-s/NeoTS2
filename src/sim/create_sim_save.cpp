@@ -24,13 +24,13 @@ constexpr std::size_t kAge = 0x3A, kSpecies = 0xBA, kFamily = 0x3D, kClearedOnJo
 constexpr std::int16_t kTeenAge = 0x10;
 constexpr std::int16_t kGrowUp = 0x40;
 
+} // namespace
+
 // Three random top bits over the next GUID count.
 std::uint32_t newNumber(LotSimulation& simulation) {
     const auto top = static_cast<std::uint32_t>((static_cast<std::uint64_t>(simulation.vm().rng()) * 8) >> 32);
     return (top & 7u) << 29 | simulation.world().nextGuidCount();
 }
-
-} // namespace
 
 Genome madeSimGenes(Genome genes, const std::string& skin, const std::string& hair, const std::string& eyes, bool inherited) {
     const auto show = [&](std::initializer_list<std::uint32_t> numbers, const std::string& shown) {
@@ -90,7 +90,7 @@ void joinMadeFamily(LotSimulation& simulation, std::span<const MadeFamilySim> si
 }
 
 void writeMadeFamily(dbpf::PackageImage& hood, LotSimulation& simulation, std::span<const MadeFamilySim> sims, std::int16_t family,
-                     const std::string& name, bool college, const ProductOf& productOf) {
+                     const std::string& name, bool college, const ProductOf& productOf, const scene::OutfitCatalog& catalog) {
     World& world = simulation.world();
     NewHousehold household;
     household.name = name;
@@ -112,7 +112,7 @@ void writeMadeFamily(dbpf::PackageImage& hood, LotSimulation& simulation, std::s
     household.funds = startingFunds(simulation.code(), members, college);
     household.album = newNumber(simulation);
     addHousehold(hood, family, household);
-    addWardrobe(hood, family, broughtOutfits(looks), newNumber(simulation), productOf);
+    addWardrobe(hood, family, broughtOutfits(looks, catalog), newNumber(simulation), productOf);
     fillMadeHouseholdPackage(hood, world);
 }
 

@@ -142,6 +142,24 @@ std::string clothingPictureShot(std::uint32_t parts) {
     return parts == kTopOnly ? "clothes_tops_square" : parts == kBottomOnly ? "clothes_bottoms_cropH" : "clothes_fullbody_cropH";
 }
 
+std::string overlayPictureShot(std::uint32_t subtype, std::uint32_t bin) {
+    constexpr std::uint32_t kEyebrows = 1, kJewelry = 8;
+    if (subtype == kEyebrows) {
+        return "face_brow_square";
+    }
+    if (subtype == kJewelry) {
+        switch (bin) {
+        case 0x32: return "face_earring_left_square";
+        case 0x33: return "face_earring_right_square";
+        case 0x34: return "necklace_square";
+        case 0x35: case 0x3A: case 0x3D: case 0x3F: return "hand_left_square";
+        case 0x36: case 0x3B: case 0x3C: case 0x3E: case 0x40: return "hand_right_square";
+        default: break;
+        }
+    }
+    return "face_fullFace_cropH";
+}
+
 std::string clothingPicturePose(PictureAge age, std::uint32_t parts) {
     if (age == PictureAge::Toddler || parts != kBottomOnly) {
         return picturePose(age);

@@ -3,7 +3,9 @@
 #include "formats/scenegraph.hpp"
 #include "game_scroll_bar.hpp"
 #include "hair_component.hpp"
+#include "jewelry_page.hpp"
 #include "overlay_rows.hpp"
+#include "scene/jewelry.hpp"
 #include "scene/outfit_hair.hpp"
 #include "ui/screen.hpp"
 
@@ -13,6 +15,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -27,8 +30,8 @@ namespace app {
 // lists each kind's choices with their swatches (4 a page in the game's script), the glasses and
 // costume makeup tabs share one page of pictured choices, and eyebrows, stubble and beards share
 // another with the facial hair colours. The ones the Sim wears show marked, and a click picks or
-// takes off a choice, which the Sim view shows and OK gives the Sim. The hair page's grey swatch and
-// the jewelry page are not done.
+// takes off a choice, which the Sim view shows and OK gives the Sim. The hair page's grey swatch is
+// not done.
 class ChangeAppearanceDialog {
 public:
     // The tabs, each with its page. Glasses and costume makeup share one page, and so do eyebrows,
@@ -56,11 +59,8 @@ public:
         std::function<std::optional<ts2::scenegraph::Link>(const ts2::scenegraph::Link& hair, std::uint32_t category,
                                                            const std::string& tone, bool customTones)>
             outfitHair;
-        // The Sim view's picture of the Sim with these hairs, face overlay families in face hair tone
-        // `faceTone` and hair colour `tone`, `width` x `height` pixels, the Sim turned `turn` radians.
-        std::function<std::optional<ts2::tga::Pixels>(const ts2::scene::HairSlots& slots, const std::vector<std::string>& faceFamilies,
-                                                      const std::string& faceTone, const std::string& tone, unsigned width,
-                                                      unsigned height, float turn)>
+        // The Sim view's picture, `width` x `height` pixels, the Sim turned `turn` radians.
+        std::function<std::optional<ts2::tga::Pixels>(const ts2::scene::AppearanceLook& look, unsigned width, unsigned height, float turn)>
             simView;
     };
     // Fills the hair page for a Sim of hair colour `tone` with hairs `slots` in its outfits: its
@@ -72,6 +72,7 @@ public:
     // What the overlay rows list, the overlay families the Sim wears (as the catalog keeps GUIDs) and
     // the face's hair tone the facial hair page opens on. An elder is offered only the grey colour.
     void setOverlays(ts2::ui::Screen& screen, OverlaySource source, std::vector<std::string> worn, const std::string& faceTone, bool elder);
+    void setJewelry(JewelryPage::Source source, ts2::scene::JewelryLists worn) { jewelry_.setSource(std::move(source), std::move(worn)); }
     // Greys the tabs the Sim isn't offered (by Tab order) and opens the hair page, as the dialog
     // does when it opens.
     void setTabs(ts2::ui::Screen& screen, const std::array<bool, kTabCount>& offered);
@@ -85,6 +86,8 @@ public:
     const std::vector<std::string>& faceFamilies() const { return overlayRows_.worn(); }
     const std::string& faceTone() const { return overlayRows_.faceTone(); }
     bool faceChanged() const { return faceChanged_; }
+    const ts2::scene::JewelryLists& jewelry() const { return jewelry_.worn(); }
+    bool jewelryChanged() const { return jewelry_.changed(); }
     // A released button. The answer once given: true for OK, false for Cancel. A tab opens its page,
     // the page arrows turn the hair page and a hair's item picks that hair.
     std::optional<bool> clicked(ts2::ui::Screen& screen, int window);
@@ -115,6 +118,7 @@ private:
     // The makeup rows, then the glasses and costume row and the facial hair row.
     OverlayRows overlayRows_;
     HairComponent hair_;
+    JewelryPage jewelry_;
     decltype(HairSource::simView) simView_;
     float turn_ = 0;           // the Sim view's turn, in radians, kept until the dialog closes
     std::optional<int> turnFrom_;  // the pointer's last x while dragging

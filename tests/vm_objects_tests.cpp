@@ -4424,6 +4424,144 @@ void businessOutfitWaitsForTheAnswer() {
     CHECK(w.world.businessOutfitAsked() == nullptr);
 }
 
+// Buy Clothing in a player's shop (type 0x2E): swimwear for 12345 each, worth 13005 to the shop, with 5 of
+// 8 pieces left on the rack.
+void shopClothesCartIsKept() {
+    const ts2::scenegraph::Link top{0xEBCF3E27, 0x1C050000, 0x8001FFFE, 0}, bottom{0xEBCF3E27, 0x1C050000, 0x77, 1};
+    MemoryCodeSource code;
+    std::vector<Instruction> tree;
+    const std::array<std::uint16_t, 8> locals{99, 2, 2345, 3005, 5, 8, 1, 1};
+    for (std::uint16_t i = 0; i < locals.size(); ++i) {
+        tree.push_back(expr(owner::kLocal, i, op::kAssign, owner::kLiteral, locals[i], static_cast<std::uint16_t>(i + 1), E));
+    }
+    Instruction buy = dialog(0x2E, 0x00);
+    buy.operands[11] = 1;
+    tree.push_back(buy);
+    code.add(kObjectGroup, 0x1000, bhav(tree, 0, 8));
+
+    ts2::sim::World world;
+    const auto hood = twoFamilies();
+    hood->lotNeighborhoods[10] = {};
+    world.setNeighborhood(hood);
+    world.setLotNumber(10);
+    ts2::sim::SimObject& shopper = world.create(kObjectGroup, typed(0x0D000008, ts2::sim::kPersonType));
+    Vm vm(code, {}, &world);
+    const auto& t = shopper.thread.temps;
+    const auto start = [&] {
+        shopper.thread = {};
+        shopper.thread.temps[0] = 77;
+        return vm.run(shopper, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(vm.resume(shopper).outcome == Outcome::False);  // nobody shows it
+    world.setAsksBuyClothes(true);
+    auto* lot = world.inventory(ts2::sim::InventoryKind::Lot, 10);
+
+    CHECK(start() == Outcome::Sleeping && t[0] == 0);
+    const auto* asked = world.buyClothesAsked();
+    CHECK(asked != nullptr && asked->asker == shopper.id && asked->shop && asked->stock == 5 && asked->mostStock == 8 && asked->cart.empty());
+    CHECK(asked->choice.buyer == 8 && asked->choice.category == 0x08 && asked->choice.price == 12345 && asked->choice.value == 13005);
+    const std::vector two{top, bottom}, one{bottom};
+    world.answerBuyClothes(two);
+    CHECK(vm.resume(shopper).outcome == Outcome::True && t[0] == 2 && lot->singular.size() == 1);
+    CHECK(lot->singular.front()->properties[5] == 1);  // in a cart, not suggested
+
+    // The rack opens on the same cart again, and Cancel leaves it.
+    CHECK(start() == Outcome::Sleeping);
+    CHECK(world.buyClothesAsked()->cart == two);
+    world.answerBuyClothes(std::nullopt);
+    CHECK(vm.resume(shopper).outcome == Outcome::False && t[0] == 0 && lot->singular.size() == 1);
+
+    CHECK(start() == Outcome::Sleeping);
+    world.answerBuyClothes(one);
+    CHECK(vm.resume(shopper).outcome == Outcome::True && t[0] == -1);
+    CHECK(ts2::sim::readClothingToken(*lot->singular.front())->pieces == one);
+
+    // An empty cart takes its token along.
+    CHECK(start() == Outcome::Sleeping);
+    world.answerBuyClothes(std::vector<ts2::scenegraph::Link>{});
+    CHECK(vm.resume(shopper).outcome == Outcome::True && t[0] == -1 && lot->singular.empty());
+}
+
+// Buy Clothing on a community lot (type 0x10), for the outfit and price in temps 0 and 1.
+void boughtClothesArePaidAtOnce() {
+    const ts2::scenegraph::Link top{0xEBCF3E27, 0x1C050000, 0x8001FFFE, 0}, bottom{0xEBCF3E27, 0x1C050000, 0x77, 1};
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x10, 0x00)}));
+    ts2::sim::World world;
+    world.setNeighborhood(twoFamilies());
+    ts2::sim::SimObject& shopper = world.create(kObjectGroup, typed(0x0D000008, ts2::sim::kPersonType));
+    constexpr std::size_t kFamily = 0x3D;
+    shopper.personData[kFamily] = 6;
+    Vm vm(code, {}, &world);
+    ts2::sim::setFunds(vm.globals, 1000);
+    world.setAsksBuyClothes(true);
+    const auto start = [&] {
+        shopper.thread = {};
+        shopper.thread.temps[0] = 6;  // everyday, as 0 is
+        shopper.thread.temps[1] = 120;
+        return vm.run(shopper, 0x1000).outcome;
+    };
+    CHECK(start() == Outcome::Sleeping);
+    const auto* asked = world.buyClothesAsked();
+    CHECK(asked != nullptr && !asked->shop && asked->choice.outfit == 0 && asked->choice.category == 0x01 && asked->choice.price == 120);
+    world.answerBuyClothes(std::nullopt);
+    CHECK(vm.resume(shopper).outcome == Outcome::False && ts2::sim::funds(vm.globals) == 1000);
+
+    CHECK(start() == Outcome::Sleeping);
+    world.answerBuyClothes(std::vector{top, bottom});
+    CHECK(vm.resume(shopper).outcome == Outcome::True && ts2::sim::funds(vm.globals) == 760);
+    CHECK(world.familyWardrobeHas(6, top) && world.familyWardrobeHas(6, bottom));
+
+    // Answering No to the warning closes the window with nothing bought.
+    CHECK(start() == Outcome::Sleeping);
+    world.answerBuyClothes(std::vector<ts2::scenegraph::Link>{});
+    CHECK(vm.resume(shopper).outcome == Outcome::True && ts2::sim::funds(vm.globals) == 760);
+}
+
+// Buy Jewelry (types 0x0C and 0x2C) asks as Buy Clothing does, for jewelry. In a player's shop the cart
+// goes on a shopping token, elsewhere the household pays at once.
+void jewelryIsBoughtLikeClothes() {
+    const ts2::scenegraph::Link ring{0x0C1FE246, 0x1C050000, 0x77, 0};
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({dialog(0x0C, 0x00)}));
+    Instruction counter = dialog(0x2C, 0x00);
+    counter.operands[11] = 1;
+    code.add(kObjectGroup, 0x1001, bhav({expr(owner::kLocal, 2, op::kAssign, owner::kLiteral, 49, 1, E), counter}, 0, 8));
+    ts2::sim::World world;
+    const auto hood = twoFamilies();
+    hood->lotNeighborhoods[10] = {};
+    world.setNeighborhood(hood);
+    world.setLotNumber(10);
+    ts2::sim::SimObject& shopper = world.create(kObjectGroup, typed(0x0D000008, ts2::sim::kPersonType));
+    constexpr std::size_t kFamily = 0x3D;
+    shopper.personData[kFamily] = 6;
+    Vm vm(code, {}, &world);
+    ts2::sim::setFunds(vm.globals, 1000);
+    const auto start = [&](std::uint16_t tree) {
+        shopper.thread = {};
+        shopper.thread.temps[1] = 49;
+        return vm.run(shopper, tree).outcome;
+    };
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    CHECK(vm.resume(shopper).outcome == Outcome::False);  // nobody shows it
+    world.setAsksBuyClothes(true);
+
+    CHECK(start(0x1000) == Outcome::Sleeping);
+    const auto* asked = world.buyClothesAsked();
+    CHECK(asked != nullptr && asked->jewelry && !asked->shop && asked->choice.outfit == 0 && asked->choice.price == 49);
+    world.answerBuyClothes(std::vector{ring});
+    CHECK(vm.resume(shopper).outcome == Outcome::True && ts2::sim::funds(vm.globals) == 951 && world.familyWardrobeHas(6, ring));
+
+    CHECK(start(0x1001) == Outcome::Sleeping);
+    asked = world.buyClothesAsked();
+    CHECK(asked != nullptr && asked->jewelry && asked->shop && asked->choice.price == 49);
+    world.answerBuyClothes(std::vector{ring});
+    const auto* lot = world.inventory(ts2::sim::InventoryKind::Lot, 10);
+    CHECK(vm.resume(shopper).outcome == Outcome::True && shopper.thread.temps[0] == 1 && lot->singular.size() == 1);
+    CHECK(ts2::sim::readClothingToken(*lot->singular.front())->pieces == std::vector{ring} && ts2::sim::funds(vm.globals) == 951);
+}
+
 // Suggest an Outfit (type 0x31) for a shopper, then Generic Sims Call 0x46 at the register. The locals
 // are swimwear (2) for 12 each, with the shop's value 13005 as 3005 and one ten thousand.
 void suggestedOutfitIsKeptUntilPaid() {
@@ -5581,6 +5719,9 @@ std::vector<Test> vmObjectTests() {
         {"change appearance waits for the answer", changeAppearanceWaitsForTheAnswer},
         {"plan outfit waits for the answer", planOutfitWaitsForTheAnswer},
         {"suggested outfit is kept until paid", suggestedOutfitIsKeptUntilPaid},
+        {"a shop's clothes cart is kept until paid", shopClothesCartIsKept},
+        {"clothes bought on a community lot are paid at once", boughtClothesArePaidAtOnce},
+        {"jewelry is bought as clothes are", jewelryIsBoughtLikeClothes},
         {"business outfit waits for the answer", businessOutfitWaitsForTheAnswer},
         {"message box waits for a button", messageBoxWaitsForAButton},
         {"texts name households, lots and groups", textsNameHouseholdsLotsAndGroups},

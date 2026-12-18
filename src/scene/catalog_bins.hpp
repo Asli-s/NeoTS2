@@ -28,6 +28,7 @@ struct CatalogCollection {
     std::uint32_t kind = 0;   // the bit for its "type" text, 0 for a type the game doesn't know
     std::uint32_t flags = 0;  // its "flags" field
     std::int32_t sortIndex = 0;
+    std::string name{};  // the first US English text of its name list, such as "EP6 - Tropical"
 };
 
 // A binary index: `object` filed under the collection `bin`, ordered in it by `sortIndex`.
@@ -96,6 +97,11 @@ struct BinnedPart {
     std::optional<scenegraph::Link> icon;
 };
 std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind);
+
+// The face overlays the collection named `name` files, in the same order. Letter case doesn't matter in
+// a name, and of two collections that share one only the first in the game's order is looked at, so the
+// "ep6 - non vacation" of Free Time and later never hides Bon Voyage's "EP6 - Non Vacation".
+std::vector<const CatalogPart*> namedCollectionOverlays(const CatalogBins& bins, const OutfitCatalog& catalog, std::string_view name);
 
 // What the Sim builder's part search asks of a binned part. Age, gender, species and parts are
 // flags and a part needs a bit in common with each (a part's species 0 is human). A part with no

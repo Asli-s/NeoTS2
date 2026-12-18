@@ -49,6 +49,9 @@ std::optional<PictureView> casPictureView(Assets& assets, PictureAge age, const 
 // a top alone "clothes_tops_square", a bottom alone "clothes_bottoms_cropH" in the lower body pose,
 // anything else "clothes_fullbody_cropH". Toddlers always stand in their clothing pose.
 std::string clothingPictureShot(std::uint32_t parts);
+// And of a human face overlay's picture by its kind and bin: eyebrows and jewelry close up, others on
+// the whole face.
+std::string overlayPictureShot(std::uint32_t subtype, std::uint32_t bin);
 std::string clothingPicturePose(PictureAge age, std::uint32_t parts);
 
 // The view for the catalog picture of an object with no picture of its own: lit by the "Thumbnails"

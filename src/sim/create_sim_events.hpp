@@ -8,6 +8,7 @@ namespace ts2::sim {
 
 // The numbers the backdrop's scripts get.
 enum class CreateSimEvent : std::int16_t {
+    ViewJewelry = 0,  // turns the camera to where the jewelry is worn (see Raised::place)
     EditSim = 1,
     DoneEditSim = 2,
     EditFace = 3,
@@ -36,9 +37,12 @@ public:
     struct Raised {
         CreateSimEvent event;
         std::int16_t sim = 0;  // object id, 0 for none
+        // For ViewJewelry: 1 earrings, 2 necklaces, 3 bracelets, 4 rings, 5 the rest. The scripts
+        // turn the camera to the hands for 3 and 4 and to the face for the others.
+        std::int16_t place = 0;
     };
 
-    void raise(CreateSimEvent event, std::int16_t sim) {
+    void raise(CreateSimEvent event, std::int16_t sim, std::int16_t place = 0) {
         switch (event) {
         case CreateSimEvent::EditSim: waiting_.clear(); break;
         case CreateSimEvent::Age:
@@ -47,7 +51,7 @@ public:
         case CreateSimEvent::SimDeleted: drop(CreateSimEvent::DoneEditSim); break;
         default: break;
         }
-        waiting_.push_back({event, sim});
+        waiting_.push_back({event, sim, place});
     }
 
     std::optional<Raised> next() {

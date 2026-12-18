@@ -1081,6 +1081,17 @@ void cosmeticsBinsListFaceOverlays() {
     q.hairTone.reset();
     const auto female = builderOverlays(binned, q);
     CHECK(female.size() == 1 && female[0]->key.instance == 4);
+
+    // Two collections whose names differ only in case: the one with the lower sort index is looked at,
+    // though its key comes after the other's. A jewelry counter finds its collection so.
+    bins.collections = {{{kColl, 7, 1, 0}, kCosmeticsKind, 0, 61, "ep6 - non vacation"}, {{kColl, 7, 2, 0}, kCosmeticsKind, 0, 55, "EP6 - Non Vacation"}};
+    const sg::Link second{kColl, 7, 2, 0};
+    bins.packages = {{{{kXmol, 1, 1, 0}, bin, 0}, {{kXtol, 1, 4, 0}, second, 8}, {{kXmol, 1, 2, 0}, second, 3}}};
+    const auto named = namedCollectionOverlays(bins, catalog, "ep6 - non vacation");
+    CHECK(named.size() == 2 && named[0]->key.instance == 2 && named[1]->key.instance == 4);
+    CHECK(namedCollectionOverlays(bins, catalog, "ep6").empty());
+    CHECK(overlayPictureShot(8, 0x33) == "face_earring_right_square" && overlayPictureShot(8, 0x3C) == "hand_right_square");
+    CHECK(overlayPictureShot(1, 3) == "face_brow_square" && overlayPictureShot(8, 0x37) == "face_fullFace_cropH");
 }
 
 // A teen ages as the game ages one: its hair becomes the adult hair of its family, its own adult
@@ -1160,6 +1171,43 @@ void editedSimsKeepClothesForEveryAge() {
     CHECK(sim.setAge(8, catalog) && worn(0x10001) == 1 && worn(0x10008) == body);
     CHECK(catalogGuid(sim.look(catalog).data.properties.at("haircolor")) == catalogGuid(black));
     CHECK(sim.setGender(1, catalog) && worn(0x10001) == 1 && sim.setSkin(light, catalog) && sim.skin() == light);
+}
+
+// Picked jewelry goes along to the ages that have a version of it. One taken off stays on at an age it
+// was worn at before.
+void editedSimsWearJewelry() {
+    using namespace ts2::scene;
+    constexpr std::uint32_t kEveryday = 0x01, kFormal = 0x20, kEarring = 0x32, kChild = 4, kAdult = 8, kElder = 0x10;
+    const auto key = [](std::uint32_t type, std::uint32_t instance) { return sg::Link{type, 0x2C17B74A, instance, 0}; };
+    const auto jewel = [&](std::uint32_t instance) { return key(0x0C1FE246, instance); };
+    const auto piece = [&](std::uint32_t instance, const char* age, const char* family, const char* flags = "8") {
+        return catalogPart(jewel(instance), {{"age", age}, {"gender", "3"}, {"subtype", "8"}, {"bin", "50"}, {"category", "4991"}, {"family", family}, {"flags", flags}});
+    };
+    OutfitCatalog catalog;
+    catalog.faceOverlays = {piece(1, "8", "aa"), piece(2, "16", "aa", "9"), piece(3, "16", "aa"), piece(4, "8", "bb")};
+    for (auto& part : catalog.faceOverlays) {
+        part.bin = kEarring;
+        part.subtype = 8;
+    }
+    CHECK(jewelryFor(catalog, jewel(1), kEveryday, kAdult, 1) == jewel(1));
+    CHECK(jewelryFor(catalog, jewel(1), kEveryday, kElder, 1) == jewel(3));
+    CHECK(!jewelryFor(catalog, jewel(1), kEveryday, kChild, 1) && !jewelryFor(catalog, jewel(9), kEveryday, kAdult, 1));
+
+    OutfitRandom random(1);
+    auto sim = EditedSim::made(kAdult, 2, {kChild, kAdult, kElder}, catalog, random);
+    sim.wearJewelry(kJewelryOutfits, kEarring, jewel(1), catalog);
+    sim.wearJewelry(kFormal, kEarring, jewel(4), catalog);
+    CHECK(sim.jewelry().at(kEveryday) == std::vector({jewel(1)}) && sim.jewelry().at(kFormal) == std::vector({jewel(4)}));
+    CHECK(sim.look(catalog).data.lists.at(kFormal << 16 | 0x20) == std::vector({jewel(4)}));
+    const auto before = sim;
+    CHECK(sim.setAge(kElder, catalog) && sim.jewelry().at(kEveryday) == std::vector({jewel(3)}) && !sim.jewelry().contains(kFormal));
+    CHECK(sim.setAge(kChild, catalog) && sim.jewelry().empty());
+    sim.wearJewelry(kJewelryOutfits, kEarring, std::nullopt, catalog);
+    CHECK(sim.setAge(kElder, catalog) && sim.jewelry().at(kEveryday) == std::vector({jewel(3)}));
+    // Drawing new clothes leaves it on, and the other gender has its own.
+    sim.randomize(EditedSim::kClothes | EditedSim::kHairs, catalog, random);
+    CHECK(sim.jewelry().contains(kEveryday) && sim.setGender(1, catalog) && sim.jewelry().empty());
+    CHECK(before.jewelry().size() == 10);
 }
 
 // A top takes the body's place, with the catalog's first bottom when none is worn, and a body both.
@@ -1482,6 +1530,51 @@ void outfitsArePlanned() {
     CHECK(wearBoughtClothes(sim.lists, 0x08, {key(2)}, catalog) && ids(sim.lists.at(0x80004)) == Ids({1}));
     CHECK(!wearBoughtClothes(sim.lists, 0x08, {key(6), key(9)}, catalog));  // two parts at once, not in the catalog
     CHECK(ids(sim.lists.at(0x10008)) == Ids({3}) && ids(sim.lists.at(0x80001)) == Ids({20}));
+}
+
+// Jewelry is kept outfit by outfit, one piece a bin, and a piece shows in the outfits that list it.
+void jewelryPerOutfit() {
+    using namespace ts2::scene;
+    constexpr std::uint32_t kEveryday = 0x01, kFormal = 0x20, kUniform = 0x400, kRing = 0x3A, kEarring = 0x32;
+    const auto key = [](std::uint32_t instance) { return ts2::scenegraph::Link{0x0C1FE246, 0x10, instance, 0}; };
+    OutfitCatalog catalog;
+    const auto piece = [&](std::uint32_t instance, std::uint32_t subtype, std::uint32_t bin, const char* family) {
+        CatalogPart p;
+        p.key = key(instance);
+        p.subtype = subtype;
+        p.bin = bin;
+        p.family = family;
+        p.category = 0x137F;
+        catalog.faceOverlays.push_back(p);
+    };
+    piece(1, 8, kEarring, "aa");
+    piece(2, 8, kEarring, "bb");
+    piece(3, 8, kRing, "cc");
+    piece(4, 5, 0xF, "dd");  // glasses
+
+    AgeData sim;
+    sim.lists[kUniform << 16 | 0x20] = {key(1)};
+    sim.lists[kEveryday << 16 | 0x08] = {key(9)};
+    auto lists = jewelryLists(sim);
+    CHECK(lists.size() == 1 && lists.contains(kUniform));
+    wearJewelry(lists, catalog, kJewelryOutfits, kEarring, key(1));
+    wearJewelry(lists, catalog, kFormal, kRing, key(3));
+    wearJewelry(lists, catalog, kFormal, kEarring, key(2));  // in place of the first earring
+    CHECK(lists.at(kFormal) == std::vector({key(3), key(2)}) && lists.at(kEveryday) == std::vector({key(1)}));
+    CHECK(!lists.contains(0x80) && !lists.contains(0x800));
+
+    const auto worn = wornJewelry(catalog, lists);
+    CHECK(worn.size() == 3 && worn[0].family == "aa" && worn[0].outfits == ((kJewelryOutfits & ~kFormal) | kUniform));
+    CHECK(worn[1].family == "cc" && worn[1].outfits == kFormal && worn[2].family == "bb" && worn[2].outfits == kFormal);
+    CHECK(withoutJewelry(catalog, {"dd", "aa", "ee"}) == std::vector<std::string>({"dd", "ee"}));
+
+    CHECK(setJewelryLists(sim, lists) && !setJewelryLists(sim, lists));
+    CHECK(sim.lists.at(kFormal << 16 | 0x20) == std::vector({key(3), key(2)}));
+    // Taking it all off leaves the uniform's list and the clothes alone.
+    wearJewelry(lists, catalog, kJewelryOutfits, kEarring, std::nullopt);
+    wearJewelry(lists, catalog, kJewelryOutfits, kRing, std::nullopt);
+    CHECK(lists.size() == 1 && setJewelryLists(sim, lists));
+    CHECK(sim.lists.size() == 2 && sim.lists.contains(kUniform << 16 | 0x20) && sim.lists.contains(kEveryday << 16 | 0x08));
 }
 
 // A face template's vertices take the place of the base face's at their texture coordinates, while
@@ -2836,6 +2929,8 @@ std::vector<Test> assetTests() {
         {"outfits are planned", outfitsArePlanned},
         {"neighbor outfits are checked", neighborOutfitsAreChecked},
         {"face templates move the face", faceTemplatesMoveTheFace},
+        {"jewelry is worn outfit by outfit", jewelryPerOutfit},
+        {"made Sims wear jewelry", editedSimsWearJewelry},
         {"models are built from their resources", modelsAreBuiltFromTheirResources},
         {"models keep their morphs", modelsKeepTheirMorphs},
         {"models with missing parts are handled", modelsWithMissingPartsAreHandled},

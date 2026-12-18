@@ -529,12 +529,16 @@ void Game::leaveLot() {
     planOutfitSim_.reset();
     planOutfitShown_.reset();
     businessOutfit_.shown.reset();
+    buyClothes_.shown.reset();
     appearanceShown_.reset();
     pieHead_.reset();
     planOutfit_.close(screen_);
     businessOutfit_.window.close(screen_);
     businessOutfit_.sim.reset();
     businessOutfit_.pausedBefore.reset();
+    shopWindow().close(screen_);
+    buyClothes_.sim.reset();
+    buyClothes_.pausedBefore.reset();
     pausedBeforeMessage_.reset();
     messageBox_.close(screen_);
     hovered_ = 0;
@@ -585,6 +589,7 @@ void Game::startLotLife() {
         lotLife_->simulation().world().setAsksPlanOutfit(true);
         lotLife_->simulation().world().setAsksSuggestOutfit(true);
         lotLife_->simulation().world().setAsksBusinessOutfit(true);
+        lotLife_->simulation().world().setAsksBuyClothes(true);
         lotLife_->simulation().world().setAsksMessages(true);
         lotLife_->simulation().setTextTables([this](std::uint32_t group, std::uint16_t instance) { return data_.texts(group, instance); });
         lotLife_->simulation().setPostTransTest([this](const std::string& model) { return modelHasPostTrans(model); });

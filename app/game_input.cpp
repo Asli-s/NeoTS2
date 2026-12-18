@@ -678,6 +678,12 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         }
         return true;
     }
+    if (shopWindow().isOpen()) {
+        if (const auto ok = simViewMouse(shopWindow(), e, ix, iy)) {
+            answerBuyClothes(*ok);
+        }
+        return true;
+    }
     // Last, as the lot goes on behind it and a script can open any of the others over it.
     if (lotUi_.businessPerks().isOpen()) {
         cursors_.show(app::Cursors::kArrow);
@@ -1835,6 +1841,12 @@ void Game::leftClickPanel(int cx, int cy) {
         if (businessOutfit_.window.isOpen()) {
             if (const auto ok = businessOutfit_.window.clicked(screen_, *clicked)) {
                 answerBusinessOutfit(*ok);
+            }
+            return;
+        }
+        if (shopWindow().isOpen()) {
+            if (const auto ok = shopWindow().clicked(screen_, *clicked)) {
+                answerBuyClothes(*ok);
             }
             return;
         }

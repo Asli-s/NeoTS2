@@ -15,7 +15,7 @@ namespace {
 using ts2::scene::EditedSim;
 using ts2::sim::CreateSimEvent;
 
-constexpr std::uint32_t kAgeChanged = 2, kGenderChanged = 4, kSkinChanged = 0x10, kFitnessChanged = 0x90, kNameChanged = 0x80, kPersonalityChanged = 0x400, kEverythingChanged = ~0u;
+constexpr std::uint32_t kLookChanged = 1, kAgeChanged = 2, kGenderChanged = 4, kSkinChanged = 0x10, kFitnessChanged = 0x90, kNameChanged = 0x80, kPersonalityChanged = 0x400, kEverythingChanged = ~0u;
 constexpr std::uint32_t kAdult = 8, kYoungAdult = 0x40, kFemale = 1, kMale = 2;
 
 } // namespace
@@ -94,16 +94,16 @@ void Game::updateCreateSimSim() {
                                           : CreateSimEvent::RotateStop,
                                 sim);
         }
-        // Leaving the clothes page puts the Sim back in everyday, with no undo step and no event.
-        constexpr std::uint32_t kEveryday = 1, kLookChanged = 1;
-        if (create.window.takeClothesLeft() && lotLife_) {
+        // Leaving the clothes or makeup page puts the Sim back in everyday, with no undo step and no event.
+        constexpr std::uint32_t kEveryday = 1;
+        if (create.window.takeOutfitsLeft() && lotLife_) {
             if (const auto shown = lotLife_->madeCategory(create.editing->sim.neighbor); shown && *shown != kEveryday) {
                 lotLife_->setMadeCategory(create.editing->sim.neighbor, kEveryday);
                 redrawCreateSimSim(kLookChanged);
             }
         }
-        for (const bool shown : create.window.takeFaceEvents()) {
-            create.events.raise(shown ? CreateSimEvent::EditFace : CreateSimEvent::DoneEditFace, sim);
+        for (const auto& [event, place] : create.window.takeFaceEvents()) {
+            create.events.raise(event, sim, place);
         }
         if (std::exchange(create.dragged, false)) {
             create.events.raise(CreateSimEvent::SimRotated, sim);
@@ -233,6 +233,14 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
         }
         return;
     case Action::Face: editCreateSimFace(); return;
+    case Action::Jewelry:
+        if (click.flag == 0) {
+            lotLife_->setMadeCategory(editing.sim.neighbor, createSim_->window.cosmetics().outfit());
+            redrawCreateSimSim(kLookChanged);
+            return;
+        }
+        changed = kLookChanged;  // the page's source put the piece on
+        break;
     case Action::Clothes: editCreateSimClothes(click.clothes); return;
     case Action::Hair: editCreateSimHair(); return;
     case Action::Head: editCreateSimHead(click.flag); return;

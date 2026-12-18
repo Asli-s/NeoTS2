@@ -65,8 +65,8 @@ struct MadeLookParts {
     std::shared_ptr<const faceshape::FaceShape> faceShape;
     // Its facial hair and makeup families' GUIDs.
     std::vector<std::string> facialHairFamilies;
-    // Its mesh overlays (a mesh beard, glasses), after the facial hair: each catalog part, its
-    // family's GUID and its outfit categories.
+    // Its mesh overlays (a mesh beard, glasses, jewelry), after the facial hair: each catalog part, its
+    // family's GUID and its outfit categories, which for jewelry are the outfits it is worn in.
     struct MeshOverlay {
         scenegraph::Link part;
         std::string family;

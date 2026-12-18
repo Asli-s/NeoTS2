@@ -1380,15 +1380,19 @@ public:
     // The neighborhood as it was saved, null without one.
     const SavedNeighborhood* savedNeighborhood() const { return hood_.get(); }
     // Each household's wardrobe by family id, as content::readHouseholdWardrobes reads it.
-    void setFamilyWardrobes(std::map<std::uint32_t, std::vector<scenegraph::Link>> wardrobes) { familyWardrobes_ = std::move(wardrobes); }
+    void setFamilyWardrobes(std::map<std::uint32_t, std::vector<scenegraph::Link>> wardrobes) {
+        familyWardrobes_ = std::move(wardrobes);
+        addedToWardrobes_.clear();
+    }
     // A family's wardrobe in key order, empty when it has none.
     const std::vector<scenegraph::Link>& familyWardrobe(std::uint32_t family) const;
     // Whether a family's wardrobe owns the outfit or mesh overlay `key`.
     bool familyWardrobeHas(std::uint32_t family, const scenegraph::Link& key) const;
     // Gives a family's wardrobe an outfit or mesh overlay, for family ids 1 to 31999 as in the game.
-    // It lasts for this run only, as wardrobes aren't saved yet. An age data key, which the game takes
-    // as all of its outfits, isn't done yet.
+    // An age data key, which the game takes as all of its outfits, isn't done yet.
     void addToFamilyWardrobe(std::uint32_t family, const scenegraph::Link& key);
+    // What was given so since the neighborhood loaded, by family id and in key order, for a save to file.
+    const std::map<std::uint32_t, std::vector<scenegraph::Link>>& addedToWardrobes() const { return addedToWardrobes_; }
     // The household of the lot being played: of the families whose home is this lot, the one the
     // game lists first.
     std::optional<std::uint32_t> lotHousehold() const {
@@ -2053,6 +2057,27 @@ public:
     std::optional<std::optional<std::vector<scenegraph::Link>>> takeSuggestOutfitAnswer(std::int16_t asker) {
         return suggestOutfits_.take(asker, std::nullopt);
     }
+    // Buy Clothing at a clothing rack (Dialog types 0x10 and 0x2E), or Buy Jewelry at a jewelry counter
+    // (0x0C and 0x2C), for the Sim that runs it. The answer is the pieces left in the cart, or none for
+    // Cancel. With asking off the dialog waits a tick and is false.
+    struct BuyClothesRequest {
+        std::int16_t asker = 0;
+        ClothingChoice choice;
+        // A player's shop: the pieces are paid for at the register, and the rack has a stock. False on
+        // other community lots, where OK pays for them.
+        bool shop = false;
+        bool jewelry = false;
+        std::int32_t stock = 0, mostStock = 0;  // pieces on the rack, and when full
+        std::vector<scenegraph::Link> cart;     // what the Sim already took from this rack and hasn't paid for
+    };
+    void setAsksBuyClothes(bool asks) { asksBuyClothes_ = asks; }
+    bool asksBuyClothes() const { return asksBuyClothes_; }
+    void askBuyClothes(BuyClothesRequest request) { buyClothes_.ask(std::move(request)); }
+    const BuyClothesRequest* buyClothesAsked() const { return buyClothes_.shown(); }
+    void answerBuyClothes(std::optional<std::vector<scenegraph::Link>> pieces) { buyClothes_.answer(std::move(pieces)); }
+    std::optional<std::optional<std::vector<scenegraph::Link>>> takeBuyClothesAnswer(std::int16_t asker) {
+        return buyClothes_.take(asker, std::nullopt);
+    }
     // Plan Business Outfit (Dialog type 0x29) for the Sim that runs it. Asking, the order of requests
     // and the answers work as for the appearance editor.
     struct BusinessOutfitRequest {
@@ -2608,6 +2633,7 @@ private:
     std::shared_ptr<const SavedNeighborhood> hood_;
     std::shared_ptr<SavedNeighborhood> ownHood_;  // hood_ once something was added to it
     std::map<std::uint32_t, std::vector<scenegraph::Link>> familyWardrobes_;  // each in key order
+    std::map<std::uint32_t, std::vector<scenegraph::Link>> addedToWardrobes_;
     SavedNeighborhood& ownNeighborhood();
     std::set<std::int16_t> unlinkedNeighbors_;
     std::uint8_t lotType_ = 0;
@@ -2696,6 +2722,7 @@ private:
     bool asksPhoneBook_ = false, asksTypePicker_ = false, asksMessages_ = false, declinesGameTips_ = false,
          asksChangeAppearance_ = false, asksDestination_ = false, asksPlanOutfit_ = false, asksSimPicker_ = false, asksBusinessOutfit_ = false,
          asksSuggestOutfit_ = false,
+         asksBuyClothes_ = false,
          createSimLot_ = false;
     DialogQueue<PhoneBookRequest, std::int16_t> phoneBooks_;     // answers: the neighbor, 0 for Cancel
     DialogQueue<DestinationRequest, std::optional<Destination>> destinations_;  // answers: none for Cancel
@@ -2704,6 +2731,7 @@ private:
     DialogQueue<ChangeAppearanceRequest, bool> changeAppearances_;  // answers: true for OK
     DialogQueue<PlanOutfitRequest, bool> planOutfits_;  // answers: true for OK
     DialogQueue<SuggestOutfitRequest, std::optional<std::vector<scenegraph::Link>>> suggestOutfits_;  // answers: none for Cancel
+    DialogQueue<BuyClothesRequest, std::optional<std::vector<scenegraph::Link>>> buyClothes_;
     DialogQueue<BusinessOutfitRequest, bool> businessOutfits_;  // answers: true for OK
     DialogQueue<MessageRequest, std::uint8_t> messages_;         // answers: the button, from 0
     std::optional<std::uint16_t> exitLot_;

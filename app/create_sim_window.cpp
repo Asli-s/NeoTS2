@@ -257,10 +257,10 @@ void CreateSimWindow::openTab(ts2::ui::Screen& screen, std::uint32_t tab) {
     const bool sameFacePage = (tab == kHeadBinTab && screen.visible(headBinPage_)) || (tab == kHairTab && screen.visible(hairPage_)) ||
                               (tab == kCosmeticsTab && screen.visible(cosmeticsPage_));
     if (faceShown && !sameFacePage) {
-        faceEvents_.push_back(false);
+        faceEvents_.push_back({ts2::sim::CreateSimEvent::DoneEditFace});
     }
     if (faceTab && !sameFacePage) {
-        faceEvents_.push_back(true);
+        faceEvents_.push_back({ts2::sim::CreateSimEvent::EditFace});
     }
     const int tabs = screen.find(controls_, kTabs);
     for (std::uint32_t i = 0; i < kTabCount; ++i) {
@@ -282,7 +282,11 @@ void CreateSimWindow::openTab(ts2::ui::Screen& screen, std::uint32_t tab) {
         headBin_.open(screen);
     }
     if (tab != kClothesTab && screen.visible(clothesPage_)) {
-        clothesLeft_ = true;
+        outfitsLeft_ = true;
+    }
+    if (tab != kCosmeticsTab && screen.visible(cosmeticsPage_)) {
+        cosmetics_.leave();
+        outfitsLeft_ = true;
     }
     if (tab == kClothesTab && !screen.visible(clothesPage_)) {
         screen.setVisible(clothesPage_, true);
@@ -632,8 +636,15 @@ CreateSimWindow::Click CreateSimWindow::clicked(ts2::ui::Screen& screen, int win
     if (hair_.clicked(screen, window)) {
         return {Action::Hair, 0, {}};
     }
-    if (cosmetics_.clicked(screen, window)) {
-        return {Action::Face, 0, {}};
+    const auto face = cosmetics_.clicked(screen, window);
+    if (const auto view = cosmetics_.takeView()) {
+        faceEvents_.push_back({*view == 0 ? ts2::sim::CreateSimEvent::EditFace : ts2::sim::CreateSimEvent::ViewJewelry, *view});
+    }
+    switch (face) {
+    case CreateSimCosmetics::Change::Face: return {Action::Face, 0, {}};
+    case CreateSimCosmetics::Change::Jewelry: return {Action::Jewelry, 1, {}};
+    case CreateSimCosmetics::Change::Outfit: return {Action::Jewelry, 0, {}};
+    case CreateSimCosmetics::Change::None: break;
     }
     if (const auto clothes = clothes_.clicked(screen, window); clothes.kind != CreateSimClothes::Click::Kind::None) {
         return {Action::Clothes, 0, {}, clothes};

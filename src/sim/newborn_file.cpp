@@ -205,7 +205,9 @@ std::vector<MadeLookParts::MeshOverlay> overlaysAt(const scene::OutfitCatalog& c
             return o.key.type == kMeshOverlayType && o.family == family && (o.age & ageFlag) != 0 && (o.gender & gender) != 0;
         });
         if (it != catalog.faceOverlays.end()) {
-            out.push_back({it->key, overlay.family, it->category});
+            // Jewelry keeps the outfits it is worn in.
+            constexpr std::uint32_t kJewelry = 8;
+            out.push_back({it->key, overlay.family, it->subtype == kJewelry ? overlay.category : it->category});
         }
     }
     return out;

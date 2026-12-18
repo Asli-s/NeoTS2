@@ -18,6 +18,8 @@
 #include "change_appearance_dialog.hpp"
 #include "plan_outfit_dialog.hpp"
 #include "business_outfit_dialog.hpp"
+#include "buy_clothes_dialog.hpp"
+#include "buy_jewelry_dialog.hpp"
 #include "description_box.hpp"
 #include "cheat_console.hpp"
 #include "dialog_box.hpp"
@@ -356,6 +358,14 @@ private:
     void updateBusinessOutfit();
     void answerBusinessOutfit(bool ok);
     void closeBusinessOutfit();
+    // The same for Buy Clothing at a clothing rack and Buy Jewelry at a jewelry counter.
+    void updateBuyClothes();
+    void answerBuyClothes(bool ok);
+    void closeBuyClothes();
+    app::ShopDialog& shopWindow();  // the open one of the two, closed when neither is open
+    app::ShopDialog::Goods shopGoods(const ts2::sim::World::BuyClothesRequest& asked, const LotLife::AppearanceHairs& buyer);
+    app::BuyClothesDialog::Source buyClothesSource(const ts2::sim::World::BuyClothesRequest& asked);
+    app::BuyJewelryDialog::Source buyJewelrySource(const ts2::sim::World::BuyClothesRequest& asked);
     // A clothing piece's picture for the outfit planner, drawn as the game draws it on its Create-A-Sim
     // mannequin of the age and gender, over a clear background. Nullopt when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawClothingPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& piece);
@@ -383,19 +393,32 @@ private:
     void dropAppearanceSim();
     void dropPlanOutfitSim();
     void dropBusinessOutfitSim();
+    void dropBuyClothesSim();
+    // The view's figure: a mannequin of the age and gender wearing `worn`, `hair` and the jewelry
+    // `families`.
+    struct ShopFigure {
+        std::uint32_t age = 0, gender = 0;
+        std::vector<ts2::scenegraph::Link> worn;
+        std::optional<ts2::scenegraph::Link> hair;
+        std::vector<std::string> families;
+        bool operator==(const ShopFigure&) const = default;
+    };
+    std::optional<ts2::tga::Pixels> drawShopView(ShopFigure figure, unsigned width, unsigned height, float turn);
     std::optional<ts2::tga::Pixels> drawBusinessOutfitView(const LotLife::AppearanceHairs& sim,
                                                            const std::map<std::uint32_t, std::vector<ts2::scenegraph::Link>>& outfit,
                                                            unsigned width, unsigned height, float turn, float zoom);
     // A hair's picture for the appearance editor, drawn as the game draws it on its stock Sim of the
     // age and gender, over a clear background. Nullopt when it can't be drawn.
     std::optional<ts2::tga::Pixels> drawHairPicture(std::uint32_t age, std::uint32_t gender, const ts2::scenegraph::Link& hair);
-    // The same for a face overlay family in a hair tone, on the stock Sim's bald head: the eyebrows'
-    // close-up for `brows`, else the whole face.
-    std::optional<ts2::tga::Pixels> drawOverlayPicture(std::uint32_t age, std::uint32_t gender, const std::string& family, bool brows,
+    // The same for a face overlay family in a hair tone, on the stock Sim's bald head, seen by the
+    // picture camera `shot` (see ts2::scene::overlayPictureShot).
+    std::optional<ts2::tga::Pixels> drawOverlayPicture(std::uint32_t age, std::uint32_t gender, const std::string& family, const std::string& shot,
                                                        const std::string& hairTone);
     std::optional<ts2::tga::Pixels> drawHeadPicture(std::uint32_t age, const ts2::scene::MadeLook& look);
     std::optional<ts2::tga::Pixels> drawWholeSimPicture(std::uint32_t age, const ts2::scene::MadeLook& look);
     // Overlay pictures are read from the game's picture cache, else drawn and added to it.
+    std::function<std::optional<ts2::tga::Pixels>(const app::OverlayRows::Choice&, const std::string& hairTone)> overlayPictures(std::uint32_t age,
+                                                                                                                              std::uint32_t gender);
     app::OverlayRows::Source overlaySource(std::shared_ptr<const LotLife::AppearanceHairs> sim);
     // Draws a picture Sim (put in the lot by LotLife) with `view` and takes it out of the lot again.
     // `pose` is the picture's pose, the age's usual one when empty.
@@ -420,7 +443,7 @@ private:
     // lot's naming or the move-in question. The camera stays put meanwhile.
     bool dialogOpen() const {
         return quitBox_.isOpen() || errorBox_.isOpen() || babyNames_.isOpen() || phoneBook_.isOpen() || typePicker_.isOpen() ||
-               simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
+               simPicker_.isOpen() || destination_.isOpen() || changeAppearance_.isOpen() || planOutfit_.isOpen() || businessOutfit_.window.isOpen() || buyClothes_.window.isOpen() || buyClothes_.jewelry.isOpen() || messageBox_.isOpen() || hoodMessage_.isOpen() || savingPopup_.isOpen() ||
                lotUi_.designDialog().isOpen() || lotUi_.businessPerks().isOpen() || welcome_.isOpen() || storyAlbum_.isOpen() || colleges_.isOpen() || seasonChooser_.isOpen() || lifetimeBenefits_.isOpen() ||
                secondaryAspiration_.isOpen() || familyTree_.isOpen() || placeLotDialog_.isOpen() || moveInAsk_.isOpen() || createSimAsk_.isOpen() ||
                createSimMessage_.isOpen() || (createSim_ && createSim_->turnOns.isOpen());
@@ -1047,9 +1070,9 @@ private:
     // The households of the neighborhood in `folder` with a picture drawn and not saved yet, kept or
     // held by the one open. A college shares its main neighborhood's folder.
     std::set<std::uint32_t> unsavedPictureFamilies(const std::filesystem::path& folder) const;
-    std::optional<ts2::tga::Pixels> drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::HairSlots& slots,
-                                                const std::vector<std::string>& faceFamilies, const std::string& faceTone,
-                                                const std::string& tone, unsigned width, unsigned height, float turn);
+    std::optional<ts2::tga::Pixels> drawSimView(const LotLife::AppearanceHairs& sim, const ts2::scene::AppearanceLook& look,
+                                                unsigned width, unsigned height, float turn);
+    app::JewelryPage::Source jewelrySource(std::shared_ptr<const LotLife::AppearanceHairs> sim);
     void sendLotChanges();
     // TV stations: the lot's are set up as it starts, and play each frame (game_tv.cpp).
     void startTvStations();
@@ -1350,14 +1373,20 @@ private:
         std::optional<PlanOutfitShown> shown;
     };
     BusinessOutfit businessOutfit_;
-    struct AppearanceLooks {
-        ts2::scene::HairSlots slots;
-        std::vector<std::string> faceFamilies;
-        std::string faceTone, tone;
-        bool operator==(const AppearanceLooks&) const = default;
+    struct BuyClothesShown {
+        ShopFigure figure;
+        ViewSim sim;
     };
+    struct BuyClothes {
+        app::BuyClothesDialog window;
+        app::BuyJewelryDialog jewelry;
+        std::optional<std::int16_t> sim;  // the Sim the open one is for
+        std::optional<bool> pausedBefore;
+        std::optional<BuyClothesShown> shown;
+    };
+    BuyClothes buyClothes_;
     struct AppearanceShown {
-        AppearanceLooks looks;
+        ts2::scene::AppearanceLook look;
         ViewSim sim;
     };
     std::optional<AppearanceShown> appearanceShown_;

@@ -11,7 +11,7 @@ namespace {
 
 constexpr std::uint32_t kClothingToken = 0x1085F757;
 constexpr std::uint16_t kShoppingFlags = 0x01 | 0x08;  // visible, shopping
-constexpr std::int16_t kSuggested = 2;
+constexpr std::int16_t kInCart = 1, kSuggested = 2;  // a token's state
 
 // The token's values. The totals are for all its pieces, in ten thousands and the rest. From kPieces
 // each piece has eight: its key's type, group and two instance halves, low 16 bits first.
@@ -26,18 +26,20 @@ bool holdsClothes(const InventoryToken& token) {
     return token.guid == kClothingToken && token.properties.size() >= kPieces && (token.properties.size() - kPieces) % kPieceSize == 0;
 }
 
-} // namespace
-
-int storeSuggestedClothes(Inventory& lot, const ClothingChoice& choice, std::span<const scenegraph::Link> pieces) {
-    const auto sameSuggestion = [&](const std::shared_ptr<InventoryToken>& t) {
+// A token keeps only the low 16 bits of one piece's price and value.
+std::vector<std::shared_ptr<InventoryToken>>::const_iterator findClothes(const Inventory& lot, const ClothingChoice& choice, std::int16_t state) {
+    return std::ranges::find_if(lot.singular, [&](const std::shared_ptr<InventoryToken>& t) {
         if (!t || !holdsClothes(*t)) {
             return false;
         }
         const auto& v = t->properties;
-        return v[kBuyer] == choice.buyer && v[kState] == kSuggested && v[kOutfit] == choice.outfit && v[kPiecePrice] == choice.price &&
-               v[kPieceValue] == choice.value;
-    };
-    const auto known = std::ranges::find_if(lot.singular, sameSuggestion);
+        return v[kBuyer] == choice.buyer && v[kState] == state && v[kOutfit] == choice.outfit &&
+               v[kPiecePrice] == static_cast<std::int16_t>(choice.price) && v[kPieceValue] == static_cast<std::int16_t>(choice.value);
+    });
+}
+
+int storeClothes(Inventory& lot, const ClothingChoice& choice, std::int16_t state, std::span<const scenegraph::Link> pieces) {
+    const auto known = findClothes(lot, choice, state);
     std::shared_ptr<InventoryToken> token;
     if (known != lot.singular.end()) {
         token = *known;
@@ -59,13 +61,14 @@ int storeSuggestedClothes(Inventory& lot, const ClothingChoice& choice, std::spa
     v[kBuyer] = choice.buyer;
     total(choice.price, kPriceHigh, kPriceLow);
     total(choice.value, kValueHigh, kValueLow);
-    v[kState] = kSuggested;
+    v[kState] = state;
     v[kCategory] = static_cast<std::int16_t>(choice.category);
     v[kOutfit] = choice.outfit;
     v[kPiecePrice] = static_cast<std::int16_t>(choice.price);
     v[kPieceValue] = static_cast<std::int16_t>(choice.value);
     // BUGFIX: the game writes fewer pieces over an earlier suggestion's without dropping the rest, so
-    // a dress suggested after a top and trousers leaves the trousers on the token too.
+    // a dress suggested after a top and trousers leaves the trousers on the token too. Its carts do
+    // drop the pieces put back.
     v.resize(kPieces);
     for (const auto& piece : pieces) {
         for (const std::uint32_t part : {piece.type, piece.group, piece.instance, piece.instanceHigh}) {
@@ -74,6 +77,31 @@ int storeSuggestedClothes(Inventory& lot, const ClothingChoice& choice, std::spa
         }
     }
     return static_cast<int>(count) - before;
+}
+
+} // namespace
+
+int storeSuggestedClothes(Inventory& lot, const ClothingChoice& choice, std::span<const scenegraph::Link> pieces) {
+    return storeClothes(lot, choice, kSuggested, pieces);
+}
+
+std::vector<scenegraph::Link> clothesCart(const Inventory& lot, const ClothingChoice& choice) {
+    const auto cart = findClothes(lot, choice, kInCart);
+    const auto purchase = cart != lot.singular.end() ? readClothingToken(**cart) : std::nullopt;
+    return purchase ? purchase->pieces : std::vector<scenegraph::Link>{};
+}
+
+int storeClothesCart(Inventory& lot, const ClothingChoice& choice, std::span<const scenegraph::Link> pieces) {
+    if (!pieces.empty()) {
+        return storeClothes(lot, choice, kInCart, pieces);
+    }
+    const auto cart = findClothes(lot, choice, kInCart);
+    if (cart == lot.singular.end()) {
+        return 0;
+    }
+    const auto before = static_cast<int>(((*cart)->properties.size() - kPieces) / kPieceSize);
+    lot.singular.erase(cart);
+    return -before;
 }
 
 std::optional<ClothingPurchase> readClothingToken(const InventoryToken& token) {

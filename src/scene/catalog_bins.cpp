@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <functional>
 #include <map>
 #include <set>
 #include <system_error>
@@ -123,6 +124,28 @@ std::optional<CatalogBinEntry> binaryIndexEntry(const std::map<std::string, std:
 
 namespace {
 
+// A collection names its name list by a place in its reference list. Empty when the list can't be read.
+std::string collectionName(content::ResourceIndex& index, const dbpf::ResourceKey& key, const std::map<std::string, std::string>& p) try {
+    const auto* refs = index.find({reflist::kType, key.group, key.instance, key.instanceHigh});
+    if (refs == nullptr || !p.contains("stringsetidx")) {
+        return {};
+    }
+    const auto links = reflist::parse(index.read(*refs));
+    const std::uint32_t at = propset::number(p, "stringsetidx");
+    const auto* list = at < links.size() && links[at].type == kNameList
+                           ? index.find({links[at].type, links[at].group, links[at].instance, links[at].instanceHigh})
+                           : nullptr;
+    if (list == nullptr) {
+        return {};
+    }
+    const auto table = str::parse(index.read(*list));
+    const auto texts = table.forLanguage(1);
+    return texts.empty() ? std::string() : texts[0]->value;
+} catch (const std::exception& ex) {
+    diag::warnOnce(std::string("catalog bins: a collection's name can't be read: ") + ex.what());
+    return {};
+}
+
 void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded) {
     auto& entries = bins.packages.emplace_back();
     for (const auto& r : index.resources()) {
@@ -160,7 +183,8 @@ void readBins(content::ResourceIndex& index, CatalogBins& bins, bool downloaded)
                 bins.collections.push_back({{key.type, key.group, key.instance, key.instanceHigh},
                                             collectionKind(type != p.end() ? type->second : std::string()),
                                             propset::number(p, "flags"),
-                                            signedNumber(p, "sortindex")});
+                                            signedNumber(p, "sortindex"),
+                                            collectionName(index, r.entry.key, p)});
                 continue;
             }
             const auto* refs = index.find({reflist::kType, key.group, key.instance, key.instanceHigh});
@@ -224,14 +248,11 @@ std::vector<const CatalogPart*> binnedParts(const CatalogBins& bins, const Outfi
     return parts;
 }
 
-std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind) {
-    const auto ranked = rankedCollections(bins);
-    std::map<scenegraph::Link, std::size_t, KeyLess> rank;
-    for (std::size_t i = 0; i < ranked.size(); ++i) {
-        rank.emplace(ranked[i].key, i);
-    }
-    // A collection with flag 0x1 or 0x2 is passed over, unless it is the first of exactly this kind.
-    const auto primary = std::find_if(ranked.begin(), ranked.end(), [&](const CatalogCollection& c) { return c.kind == kind; });
+namespace {
+
+// The parts those of the `ranked` collections list that `included` takes by their place.
+std::vector<BinnedPart> listedParts(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind,
+                                    const std::vector<CatalogCollection>& ranked, const std::function<bool(std::size_t)>& included) {
     struct Item {
         const CatalogPart* part;
         std::size_t rank;
@@ -245,7 +266,7 @@ std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatal
     };
     for (std::size_t i = 0; i < ranked.size(); ++i) {
         const auto& c = ranked[i];
-        if (!(c.kind & kind) || (ranked.begin() + static_cast<std::ptrdiff_t>(i) != primary && (c.flags & 3))) {
+        if (!included(i)) {
             continue;
         }
         for (const auto& entries : bins.packages) {
@@ -281,6 +302,28 @@ std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatal
         parts.push_back({item.part, item.icon});
     }
     return parts;
+}
+
+} // namespace
+
+std::vector<BinnedPart> binnedEntries(const CatalogBins& bins, const OutfitCatalog& catalog, std::uint32_t kind) {
+    const auto ranked = rankedCollections(bins);
+    // A collection with flag 0x1 or 0x2 is passed over, unless it is the first of exactly this kind.
+    const auto primary = static_cast<std::size_t>(std::ranges::find(ranked, kind, &CatalogCollection::kind) - ranked.begin());
+    return listedParts(bins, catalog, kind, ranked,
+                       [&](std::size_t i) { return (ranked[i].kind & kind) != 0 && (i == primary || (ranked[i].flags & 3) == 0); });
+}
+
+std::vector<const CatalogPart*> namedCollectionOverlays(const CatalogBins& bins, const OutfitCatalog& catalog, std::string_view name) {
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    const auto ranked = rankedCollections(bins);
+    const auto named = static_cast<std::size_t>(
+        std::ranges::find_if(ranked, [&](const CatalogCollection& c) { return std::ranges::equal(c.name, name, {}, lower, lower); }) - ranked.begin());
+    std::vector<const CatalogPart*> overlays;
+    for (const auto& entry : listedParts(bins, catalog, kCosmeticsKind, ranked, [&](std::size_t i) { return i == named; })) {
+        overlays.push_back(entry.part);
+    }
+    return overlays;
 }
 
 std::vector<const CatalogPart*> builderParts(const std::vector<const CatalogPart*>& binned, const BuilderQuery& query) {

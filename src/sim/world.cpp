@@ -294,6 +294,7 @@ void World::removeOne(SimObject& object) {
         changeAppearances_.forget(object.id);
         planOutfits_.forget(object.id);
         suggestOutfits_.forget(object.id);
+        buyClothes_.forget(object.id);
         businessOutfits_.forget(object.id);
         messages_.forget(object.id);
         tvLinks_.forget(object.id);
@@ -794,10 +795,16 @@ void World::addToFamilyWardrobe(std::uint32_t family, const scenegraph::Link& ke
     if (family < kFirstFamily || family > kLastFamily) {
         return;
     }
-    auto& owned = familyWardrobes_[family];
-    const auto at = std::ranges::lower_bound(owned, keyTie(key), {}, keyTie);
-    if (at == owned.end() || keyTie(*at) != keyTie(key)) {
-        owned.insert(at, key);
+    const auto addTo = [&key](std::vector<scenegraph::Link>& list) {
+        const auto at = std::ranges::lower_bound(list, keyTie(key), {}, keyTie);
+        if (at != list.end() && keyTie(*at) == keyTie(key)) {
+            return false;
+        }
+        list.insert(at, key);
+        return true;
+    };
+    if (addTo(familyWardrobes_[family])) {
+        addTo(addedToWardrobes_[family]);
     }
 }
 

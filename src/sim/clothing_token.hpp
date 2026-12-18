@@ -32,6 +32,12 @@ struct ClothingPurchase {
 // buyer, outfit and prices when there is one. Gives how many more pieces it holds than before.
 int storeSuggestedClothes(Inventory& lot, const ClothingChoice& choice, std::span<const scenegraph::Link> pieces);
 
+// What the buyer took from a rack and hasn't paid for yet, at this outfit and these prices.
+std::vector<scenegraph::Link> clothesCart(const Inventory& lot, const ClothingChoice& choice);
+// Keeps `pieces` as that cart. An empty cart takes its token out. Gives how many more pieces it holds
+// than before, below 0 when some were put back.
+int storeClothesCart(Inventory& lot, const ClothingChoice& choice, std::span<const scenegraph::Link> pieces);
+
 // Nothing for another kind of token, or one whose values don't make whole pieces.
 std::optional<ClothingPurchase> readClothingToken(const InventoryToken& token);
 
