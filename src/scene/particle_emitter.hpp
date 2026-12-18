@@ -19,6 +19,12 @@ struct EmitterPlace {
     std::array<float, 9> rotation{1, 0, 0, 0, 1, 0, 0, 0, 1};
     float scale = 1;
     std::array<float, 3> position{};
+
+    static EmitterPlace at(const std::array<float, 3>& point) {
+        EmitterPlace place;
+        place.position = point;
+        return place;
+    }
 };
 
 // The values an effect's messages and level of detail set on one emitter. All 1 means no change.

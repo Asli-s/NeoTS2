@@ -99,7 +99,7 @@ void LotSceneBuilder::drawPoolWater() {
 // ground's height, the grid texture once per tile, each quarter the triangle from its tile edge to the
 // tile's centre.
 void LotSceneBuilder::drawPoolGrid(const std::vector<poolwater::Quarter>& quarters) {
-    const int material = b_.poolGridMaterial();
+    const int material = b_.groundGridMaterial();
     if (material < 0) {
         return;
     }

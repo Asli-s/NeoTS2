@@ -55,6 +55,8 @@ public:
     bool turning() const { return turnFrom_.has_value(); }
     // Once a frame: draws the figure again when it has turned, or while its hair `swings`.
     void update(ts2::ui::Screen& screen, bool swings);
+    // Takes the mouse for the open list's page bar. True when the bar used it.
+    bool mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y);
 
 protected:
     ShopDialog() = default;
@@ -92,7 +94,7 @@ protected:
 
     bool openWindow(ts2::ui::Screen& screen, int width, int height, std::uint32_t script, Goods goods);
     void openList(ts2::ui::Screen& screen);
-    void startList();
+    void startList(ts2::ui::Screen& screen);
     void showAll(ts2::ui::Screen& screen);
     void showList(ts2::ui::Screen& screen);
     void showButtons(ts2::ui::Screen& screen);
@@ -117,6 +119,8 @@ private:
     bool canAdd() const;
     bool changed() const;
     std::int64_t total() const;
+    void setPageSize(const ts2::ui::Screen& screen);
+    void turnPage(ts2::ui::Screen& screen);
     void showItem(ts2::ui::Screen& screen, int item, const Piece& piece, std::uint32_t shape);
     void showStock(ts2::ui::Screen& screen);
     bool itemClicked(ts2::ui::Screen& screen, int window);

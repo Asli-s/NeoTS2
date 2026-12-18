@@ -1563,6 +1563,8 @@ private:
     };
     std::optional<PoolRipplesShown> poolRipples_;  // from a lot's first splash on
     void updatePoolRipples(float seconds);
+    void writePoolRipples();
+    void endPoolRipples();
     void startLotEffects();
     void startLotSky();
     void updateLotEffects(float realSeconds);
@@ -2009,6 +2011,7 @@ private:
     bool roofClearsObjects(const ts2::scene::LotRoof& roof, const ts2::scene::RoofHeights& roofs, const ts2::content::TerrainEdit& edit);
     void buildRoof(ts2::roofs::Roof roof, std::int32_t cost);
     // Lays the floor on top of a mansard roof.
+    std::string flatTopPattern() const;
     void layFlatTop(const ts2::scene::RoofGrid& roof, RoofChange& change);
     // Where the mouse meets a roof, in the wall graph's axes with the height, and that roof's storey.
     std::optional<std::array<float, 3>> roofPointAtMouse(int& level) const;
@@ -2031,7 +2034,7 @@ private:
     void buildAutoRoof(std::uint32_t kind, bool keep);
     void clearRoofs(RoofChange& change, std::int32_t& refund);
     void roofStorey(std::uint32_t kind, std::int32_t level, RoofChange& change);
-    // Returns the price.
+    // Lays floor over the open tiles of a storey and returns its price.
     float floorStorey(std::int32_t level, RoofChange& change);
     void putRoofChange(const RoofChange& change, bool in);
     void takeOutAtticWall(const ts2::content::WallSegment& edge, RoofChange& change);

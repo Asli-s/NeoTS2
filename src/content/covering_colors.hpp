@@ -52,7 +52,7 @@ public:
     [[nodiscard]] std::optional<tga::Pixels> fencePicture(std::uint32_t guid, std::uint32_t maxSide);
     // The same for a fence arch, filed under its id in fencearches.txt.
     [[nodiscard]] std::optional<tga::Pixels> fenceArchPicture(std::uint32_t id, std::uint32_t maxSide);
-    // The same for a roof pattern.
+    // The same for a roof pattern, filed under its GUID.
     [[nodiscard]] std::optional<tga::Pixels> roofPatternPicture(std::uint32_t guid, std::uint32_t maxSide);
     // A fireplace's cached catalog picture (filed under its id in fireplaces.txt), no larger than
     // `maxSide`. Nullopt when none is cached.

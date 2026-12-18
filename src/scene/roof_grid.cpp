@@ -340,13 +340,28 @@ int facingBits(const std::array<float, 2>& g) {
 }  // namespace
 
 bool sensibleRoof(const roofs::Roof& roof) {
-    constexpr float kMaxSpan = 256;  // tiles, lots are far smaller
+    constexpr float kMost = 256, kMostSpan = 128;  // tiles, lots are at most 64 across
     for (const float v : {roof.x0, roof.y0, roof.x1, roof.y1, roof.slope}) {
-        if (!std::isfinite(v) || std::abs(v) > kMaxSpan) {
+        if (!std::isfinite(v) || std::abs(v) > kMost) {
             return false;
         }
     }
-    return true;
+    return std::abs(roof.x1 - roof.x0) <= kMostSpan && std::abs(roof.y1 - roof.y0) <= kMostSpan;
+}
+
+std::uint32_t unusedRoofId(const std::vector<roofs::Roof>& roofs) {
+    std::uint32_t highest = 0;
+    for (const auto& r : roofs) {
+        highest = std::max(highest, r.id);
+    }
+    if (highest != std::numeric_limits<std::uint32_t>::max()) {
+        return highest + 1;
+    }
+    std::uint32_t id = 1;
+    while (std::ranges::find(roofs, id, &roofs::Roof::id) != roofs.end()) {
+        ++id;
+    }
+    return id;
 }
 
 std::optional<RoofGrid> RoofGrid::of(const roofs::Roof& roof, float eave, const content::PagodaTuning* pagodas) {

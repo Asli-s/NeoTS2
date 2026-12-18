@@ -196,6 +196,13 @@ public:
     std::uint32_t id(int window) const;
     bool isGrid(int window) const;
     int parent(int window) const;
+    // Whether a window is `ancestor` or somewhere inside it.
+    bool within(int window, int ancestor) const {
+        while (window >= 0 && window != ancestor) {
+            window = parent(window);
+        }
+        return window >= 0;
+    }
     // A window's top left on screen, in UI pixels.
     std::array<int, 2> position(int window) const { return origin(window); }
     const std::vector<int>& children(int window) const;

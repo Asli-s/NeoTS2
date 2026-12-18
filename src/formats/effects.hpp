@@ -283,9 +283,6 @@ struct ScreenBlock {
     std::string texture;
 };
 
-// Shows a model from its start until it is stopped, where its effect places it. Its colour and
-// alpha are times the effect's colour and alpha, and the model is drawn tinted and see-through by
-// them unless all four are 1. How `size` scales a model is not known yet.
 // A splash in the water at the effect's place: a hot tub's or a pool's surface ripples from it.
 struct WaterBlock {
     static constexpr std::uint32_t kOwnSurface = 0x1;  // makes a small water surface of its own instead, with no splash (not read further)
@@ -295,6 +292,9 @@ struct WaterBlock {
     float interval = 0;  // seconds between splashes, 0 for a single one
 };
 
+// Shows a model from its start until it is stopped, where its effect places it. Its colour and
+// alpha are times the effect's colour and alpha, and the model is drawn tinted and see-through by
+// them unless all four are 1. How `size` scales a model is not known yet.
 struct ModelBlock {
     std::string model;  // the model's resource name, "_cres" included
     float size = 1;

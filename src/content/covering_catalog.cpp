@@ -138,9 +138,9 @@ namespace {
 
 constexpr std::uint32_t kFenceProperties = 0x2CB230B8, kRoofProperties = 0xACA8EA06;
 
-// The property sets of type `kind` that `wanted` takes from the pattern packages of each folder in `folders`, and
-// within a package in the order their data lies in the file. With `unique`, a GUID listed already
-// is passed over. `listed` tells which of them the catalog shows.
+// The property sets of type `kind` that `wanted` takes from the pattern packages of each folder in
+// `folders`, within a package in the order their data lies in the file. With `unique`, a GUID listed
+// already is passed over. `listed` tells which of them the catalog shows.
 std::vector<CatalogFence> loadFenceSets(std::uint32_t kind, const std::vector<std::vector<std::filesystem::path>>& folders,
                                         bool (*wanted)(const std::map<std::string, std::string>&), bool unique,
                                         bool (*listed)(const std::map<std::string, std::string>&)) {

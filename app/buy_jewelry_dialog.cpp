@@ -94,7 +94,7 @@ void BuyJewelryDialog::shopFor(ts2::ui::Screen& screen, std::uint32_t age, std::
     gender_ = gender;
     outfit_ = kOutfits[0].button;
     fillRack();
-    startList();
+    startList(screen);
     showAll(screen);
 }
 

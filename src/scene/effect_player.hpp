@@ -207,7 +207,6 @@ public:
     using ModelVisitor = std::function<void(const effects::ModelBlock&, const EmitterPlace&, const std::array<float, 4>&)>;
     void forEachModel(const ModelVisitor& visit) const;
 
-    // The splashes of the last update.
     const std::vector<WaterSplash>& splashes() const { return splashes_; }
 
     std::size_t effectCount() const { return effects_.size(); }

@@ -201,7 +201,8 @@ void Game::sellHeld() {
 }
 
 void Game::undoHand(bool redo) {
-    if (!lotLife_) {
+    // A garden plot drag hides plots the last step may have bought.
+    if (!lotLife_ || plotStart_) {
         return;
     }
     if (redo ? buyHand_.redo(*lotLife_) : buyHand_.undo(*lotLife_)) {
@@ -267,6 +268,9 @@ void Game::refusedHand(const app::BuyHand::Paid& paid) {
 void Game::settleHand(bool keepHistory, bool asEscape) {
     if (!lotLife_) {
         return;
+    }
+    if (plotStart_) {
+        endPlotDrag();  // the plots it hides are not sold yet
     }
     if (buyHand_.carrying()) {
         // What the game does with an inventory item or a reward not put down yet as its panel

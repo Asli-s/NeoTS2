@@ -15,11 +15,8 @@ namespace app {
 // doors and windows, flooring and so on). A category opens its own buttons, with a back button to
 // the top level, and the catalog of the button chosen. Object catalogs list the items whose build
 // type (OBJD 0x45) and build subsort (OBJD 0x4A) have the button's bits. Wall and floor catalogs
-// list the coverings of the button's subsort. The wall tool lists its own entries, and 1/2 Walls the
-// half walls, Fences the fences, and Fireplaces the mantles of the catalog scripts' fireplaces.
-// Foundations & Decks lists the platform tool's kinds, and Roofs the Roof tool's and the roof patterns.
-// Its Auto Roof and roof angle buttons show a panel of their own instead of a catalog. Dormers and the
-// rest of terrain aren't listed yet.
+// list the coverings of the button's subsort. Auto Roof and the roof angle show a panel of their own
+// instead of a catalog. Dormers and the rest of terrain aren't listed yet.
 class BuildPanel {
 public:
     // The wall tool category's Walls & Rooms button, which picks the wall tool.
@@ -35,9 +32,8 @@ public:
         bool wall = false;
         std::string subsort;
     };
-    // What the catalog shown lists: objects, wall coverings, floor coverings, the wall tool's own
-    // entries, half walls, fences, greenhouse items (see setGreenhouse), the platform tool's kinds, the Roof tool's, the roof patterns, nothing
-    // but the Auto Roof buttons or the roof angle slider, or the terrain tools of Elevation.
+    // What the catalog shown lists. AutoRoof and RoofAngle show their panel and no catalog. For
+    // Greenhouse see setGreenhouse.
     enum class Listing { Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Platforms, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation };
 
     // `root` is the loaded panel script's root window.
@@ -86,7 +82,6 @@ public:
     // The mouse on the catalog and the slider, at screen (x, y).
     void mouseAt(int x, int y);
     void mouseButton(int x, int y, bool down);
-    // Called each frame.
     void tick();
     // The terrain tools Elevation lists, by the ids the grid shows them under (never 0), in order.
     void setElevation(std::vector<std::uint32_t> tools);

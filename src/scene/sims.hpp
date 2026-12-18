@@ -139,7 +139,7 @@ SimLook presetPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uin
 // skin outfit of its own skin tone) of the age and gender, wearing the piece `piece` in place of its
 // top, bottom and body as the piece covers them.
 SimLook clothingPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const scenegraph::Link& piece);
-// The Sim Buy Clothing tries clothes on: the same mannequin wearing all of `pieces`, and `hair` when given.
+// The Sim the shop windows try clothes and jewelry on: the same mannequin wearing all of `pieces`, and `hair` when given.
 SimLook shopViewLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender,
                      const std::vector<scenegraph::Link>& pieces, const std::optional<scenegraph::Link>& hair);
 

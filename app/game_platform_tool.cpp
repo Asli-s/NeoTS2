@@ -44,12 +44,6 @@ constexpr int kStageObject = 0x0C, kStageWall = 0x98, kStageOnPlatform = 0x99, k
 // A stage's top is drawn this far above the floor it stands on.
 constexpr float kStageRise = 0.75f;
 
-ts2::scene::EmitterPlace placeAt(const std::array<float, 3>& point) {
-    ts2::scene::EmitterPlace where;
-    where.position = point;
-    return where;
-}
-
 // The product on a quarter of a tile of the region grid (in its own axes), none (-1) off the grid.
 std::int32_t regionAt(const ts2::content::Lot& lot, std::int32_t level, std::int32_t x, std::int32_t y, int quarter) {
     const auto found = lot.grids.find(ts2::content::kPlatformRegionGridInstance);
@@ -177,7 +171,7 @@ void Game::updatePlatformTool(std::span<const std::uint8_t> shown, const std::op
     }
     const int storey = (platformStart_ ? platformStart_->level : platformCorner_->level) + 1;
     if (platformMarker_) {
-        platformMarker_->place(placeAt(lotLife_->scenePointAt(static_cast<float>(platformCorner_->x), static_cast<float>(platformCorner_->y), storey, lot_)));
+        platformMarker_->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(platformCorner_->x), static_cast<float>(platformCorner_->y), storey, lot_)));
     }
     if (!platformStart_) {
         platformLabels_.hide(screen_);
@@ -570,7 +564,7 @@ void Game::platformButton(bool down) {
         if (lotEffectPlayer_) {
             if (auto poof = lotEffectPlayer_->create("build_mode_tool_poof")) {
                 poof->start(false);
-                poof->place(placeAt(lotLife_->scenePointAt(static_cast<float>(start.x), static_cast<float>(start.y), start.level + 1, lot_)));
+                poof->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(start.x), static_cast<float>(start.y), start.level + 1, lot_)));
                 wallPoofs_.push_back(std::move(poof));
             }
         }
@@ -610,7 +604,7 @@ void Game::platformButton(bool down) {
     if (lotEffectPlayer_) {
         if (auto poof = lotEffectPlayer_->create("build_mode_tool_poof")) {
             poof->start(false);
-            poof->place(placeAt(at));
+            poof->place(ts2::scene::EmitterPlace::at(at));
             wallPoofs_.push_back(std::move(poof));
         }
     }

@@ -154,8 +154,8 @@ std::unique_ptr<ImposterBaker::Job> ImposterBaker::build(const Lot& lot) {
         auto& shown = job->layers[layer];
         shown.resize(lotScene.instances.size());
         for (std::size_t i = 0; i < shown.size(); ++i) {
-            shown[i] = i < visible.size() && visible[i] &&
-                       scene::inImposterLayer(lotScene.instances[i], static_cast<scene::ImposterShot::Layer>(layer), lotScene.groundLevel);
+            const bool inLayer = scene::inImposterLayer(lotScene.instances[i], static_cast<scene::ImposterShot::Layer>(layer), lotScene.groundLevel);
+            shown[i] = i < visible.size() && inLayer ? visible[i] : std::uint8_t{0};
         }
     }
     for (const auto& instance : lotScene.instances) {

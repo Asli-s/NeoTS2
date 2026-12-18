@@ -38,12 +38,6 @@ constexpr int kRoofWallMode = 3;  // walls up with the roofs
 constexpr int kTooHigh = 0x06, kOnGreenhouse = 0x0C, kCornersNotLevel = 0x0F, kTooLarge = 0x10, kCantAfford = 0x16, kNoSize = 0x7C, kOverPool = 0x1C,
               kOffLot = 0x7F, kObjectTooTall = 0x80;
 
-ts2::scene::EmitterPlace placeAt(const std::array<float, 3>& point) {
-    ts2::scene::EmitterPlace where;
-    where.position = point;
-    return where;
-}
-
 bool sameEdge(const WallSegment& a, const WallSegment& b) {
     const auto is = [&](const WallSegment& c) { return a.ax == c.ax && a.ay == c.ay && a.bx == c.bx && a.by == c.by; };
     return a.level == b.level && (is(b) || is(b.reversed()));
@@ -135,7 +129,7 @@ void Game::updateRoofTool(std::span<const std::uint8_t> shown, const std::option
     }
     showRoofMarker(std::string(roofDemolish_ ? "roofDrawDemolish" : "roofDrawCreate") + (roofStart_ ? "Active" : ""));
     if (roofMarker_) {
-        roofMarker_->place(placeAt(roofScenePoint(*roofCorner_)));
+        roofMarker_->place(ts2::scene::EmitterPlace::at(roofScenePoint(*roofCorner_)));
     }
     if (!roofStart_ || roofDemolish_) {
         roofLabels_.hide(screen_);
@@ -326,7 +320,7 @@ void Game::roofButton(bool down) {
         }
         if (auto dust = lotEffectPlayer_->create("build_mode_tool_poof")) {
             dust->start(false);
-            dust->place(placeAt(roofScenePoint(at)));
+            dust->place(ts2::scene::EmitterPlace::at(roofScenePoint(at)));
             wallPoofs_.push_back(std::move(dust));
         }
     };
@@ -436,10 +430,7 @@ void Game::buildRoof(ts2::roofs::Roof roof, std::int32_t cost) {
     stopFloorTool();
     RoofChange change;
     change.before = lot.roofs;
-    for (const auto& r : lot.roofs) {
-        roof.id = std::max(roof.id, r.id);
-    }
-    ++roof.id;
+    roof.id = ts2::scene::unusedRoofId(lot.roofs);
     lot.roofs.push_back(roof);
     const ts2::scene::RoofHeights roofs(lot, assets_.get()->pagodaTuning());
     const auto* shape = roofs.find(roof.id);
@@ -458,12 +449,18 @@ void Game::buildRoof(ts2::roofs::Roof roof, std::int32_t cost) {
     keepRoofChange(std::move(change), cost);
 }
 
-void Game::layFlatTop(const ts2::scene::RoofGrid& roof, RoofChange& change) {
-    auto& lot = *lotContent_;
+// The floor a mansard's flat top is laid with, empty when the scripts name none.
+std::string Game::flatTopPattern() const {
     const auto& kinds = assets_.get()->buildScripts().roofKinds;
     const auto style = ts2::scene::roofStyleOf(kMansard);
     const auto kind = style ? kinds.find(*style) : kinds.end();
-    if (kind == kinds.end() || kind->second.floorPattern.empty()) {
+    return kind != kinds.end() ? kind->second.floorPattern : std::string();
+}
+
+void Game::layFlatTop(const ts2::scene::RoofGrid& roof, RoofChange& change) {
+    auto& lot = *lotContent_;
+    const std::string pattern = flatTopPattern();
+    if (pattern.empty()) {
         return;
     }
     floorBlocked_.clear();
@@ -476,7 +473,7 @@ void Game::layFlatTop(const ts2::scene::RoofGrid& roof, RoofChange& change) {
                 continue;
             }
             for (int q = 0; q < kQuarters; ++q) {
-                change.floorsAfter.push_back({level, x, y, q, kind->second.floorPattern, 1});
+                change.floorsAfter.push_back({level, x, y, q, pattern, 1});
             }
         }
     }
@@ -524,7 +521,8 @@ const ts2::scene::LotRoof* Game::roofAtMouse(const ts2::scene::RoofHeights& roof
 }
 
 void Game::setRoofPattern(std::uint32_t pattern) {
-    if (!lotLife_ || !lotContent_ || pattern == roofPattern_) {
+    if (!lotLife_ || !lotContent_ ||
+        (pattern == roofPattern_ && std::ranges::all_of(lotContent_->roofs, [&](const auto& r) { return r.pattern == pattern; }))) {
         return;
     }
     startWallManager();
@@ -675,9 +673,12 @@ std::optional<int> Game::takeOutRoofs(const ts2::scene::RoofHeights& roofs, cons
         if (std::ranges::find(ids, r.id) == ids.end()) {
             return false;
         }
-        if (const auto style = ts2::scene::roofStyleOf(r.type)) {
-            const float price = static_cast<float>(lotUi_.roofPrice(*style));
-            refund += static_cast<std::int32_t>(price * kSellBack) * static_cast<std::int32_t>(std::abs(r.x1 - r.x0) * std::abs(r.y1 - r.y0));
+        // A broken lot's roof can be of any size, and gives nothing back.
+        if (const auto style = ts2::scene::roofStyleOf(r.type); style && ts2::scene::sensibleRoof(r)) {
+            const auto tile = static_cast<std::int32_t>(static_cast<float>(lotUi_.roofPrice(*style)) * kSellBack);
+            const auto tiles = static_cast<std::int32_t>(std::abs(r.x1 - r.x0) * std::abs(r.y1 - r.y0));
+            const std::int64_t sum = std::int64_t{refund} + std::int64_t{tile} * tiles;
+            refund = static_cast<std::int32_t>(std::min<std::int64_t>(sum, std::numeric_limits<std::int32_t>::max()));
         }
         return true;
     });
@@ -708,6 +709,11 @@ void Game::buildAutoRoof(std::uint32_t kind, bool keep) {
     }
     change.after = lot.roofs;
     if (change.after == change.before && change.floorsAfter.empty()) {
+        // The same roofs again: the attic walls taken out on the way go back with what hung on them.
+        if (!change.walls.empty() || !change.sold.empty()) {
+            putRoofChange(change, false);
+            roofsChanged();
+        }
         return;
     }
     const std::int32_t cost = buildFree() ? 0 : static_cast<std::int32_t>(price) - refund;
@@ -742,9 +748,6 @@ void Game::roofStorey(std::uint32_t kind, std::int32_t level, RoofChange& change
     auto& lot = *lotContent_;
     const auto& tuning = assets_.get()->pagodaTuning();
     ts2::roofs::Roof roof;
-    for (const auto& r : lot.roofs) {
-        roof.id = std::max(roof.id, r.id);
-    }
     roof.level0 = roof.level1 = level;
     roof.slope = kNewRoofSlope;
     roof.extra = kind;
@@ -752,7 +755,7 @@ void Game::roofStorey(std::uint32_t kind, std::int32_t level, RoofChange& change
     const auto rects = ts2::scene::autoRoofRects(ts2::scene::openTiles(lot, ts2::scene::RoofHeights(lot, tuning), level));
     const std::size_t first = lot.roofs.size();
     for (const auto& rect : rects) {
-        ++roof.id;
+        roof.id = ts2::scene::unusedRoofId(lot.roofs);
         roof.x0 = static_cast<float>(rect.x0);
         roof.y0 = static_cast<float>(rect.y0);
         roof.x1 = static_cast<float>(rect.x1);
@@ -776,10 +779,8 @@ void Game::roofStorey(std::uint32_t kind, std::int32_t level, RoofChange& change
 
 float Game::floorStorey(std::int32_t level, RoofChange& change) {
     auto& lot = *lotContent_;
-    const auto& kinds = assets_.get()->buildScripts().roofKinds;
-    const auto style = ts2::scene::roofStyleOf(kMansard);
-    const auto kind = style ? kinds.find(*style) : kinds.end();
-    if (kind == kinds.end() || kind->second.floorPattern.empty()) {
+    const std::string pattern = flatTopPattern();
+    if (pattern.empty()) {
         return 0;
     }
     floorBlocked_.clear();
@@ -793,7 +794,7 @@ float Game::floorStorey(std::int32_t level, RoofChange& change) {
         constexpr int kQuarters = 4;
         for (int q = 0; q < kQuarters; ++q) {
             if ((tile.quarters >> q & 1) != 0) {
-                laid.push_back({gridLevel, tile.x, tile.y, q, kind->second.floorPattern, 1});
+                laid.push_back({gridLevel, tile.x, tile.y, q, pattern, 1});
             }
         }
     }

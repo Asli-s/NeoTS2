@@ -14,16 +14,6 @@
 
 namespace app {
 
-namespace {
-
-ts2::scene::EmitterPlace placeAt(const std::array<float, 3>& point) {
-    ts2::scene::EmitterPlace where;
-    where.position = point;
-    return where;
-}
-
-} // namespace
-
 void Game::showPlotMarker(const std::string& name) {
     if (!lotEffectPlayer_ || name == plotMarkerName_) {
         return;
@@ -98,7 +88,7 @@ void Game::updatePlotTool(std::span<const std::uint8_t> shown, const std::option
     const std::string marker = plotRemove_ ? "deckDrawDemolish" : "gardenPlotDrawCreate";
     showPlotMarker(plotStart_ ? marker + "Active" : marker);
     if (plotMarker_) {
-        plotMarker_->place(placeAt(plotScenePoint(*plotCorner_)));
+        plotMarker_->place(ts2::scene::EmitterPlace::at(plotScenePoint(*plotCorner_)));
     }
     if (!plotStart_) {
         return;
@@ -197,7 +187,7 @@ void Game::plotButton(bool down) {
     const auto poof = [&] {
         if (auto dust = lotEffectPlayer_ ? lotEffectPlayer_->create("build_mode_tool_poof") : nullptr) {
             dust->start(false);
-            dust->place(placeAt(plotScenePoint(*plotCorner_)));
+            dust->place(ts2::scene::EmitterPlace::at(plotScenePoint(*plotCorner_)));
             wallPoofs_.push_back(std::move(dust));
         }
     };

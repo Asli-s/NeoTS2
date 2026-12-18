@@ -7,7 +7,7 @@
 namespace ts2::scene {
 
 // The rings a splash sends over the lot's pools: a grid of water heights, four points a tile, that
-// moves the pool surface's vertices. All pools of a lot share one grid, and their walls hold it still.
+// moves the pool surface's vertices. All pools of a lot share one grid, whose outermost points stay still.
 class PoolRipples {
 public:
     // `positions` is the resting surface, x, y and z per vertex, with every vertex on a quarter tile
@@ -18,8 +18,12 @@ public:
     // points around it move. The middle moves the most.
     void splash(float x, float y, float strength, float size);
 
-    // Moves the ripples on by real seconds. False when the water is still and there is nothing to show.
+    // Moves the ripples on by real seconds. Whether the surface changed and must be written again, as it
+    // also does when the water comes to rest.
     bool update(float seconds);
+
+    // Ends the ripples at once.
+    void settle();
 
     bool moving() const { return moving_; }
     float height(int column, int row) const;
@@ -39,6 +43,7 @@ private:
     std::vector<float> rest_;            // each vertex's resting height
     float clock_ = 0;
     bool moving_ = false;
+    bool changed_ = false;  // since the last update
 };
 
 } // namespace ts2::scene

@@ -80,12 +80,6 @@ bool sameSegments(const std::vector<ts2::content::WallSegment>& a, const std::ve
     });
 }
 
-ts2::scene::EmitterPlace placeAt(const std::array<float, 3>& point) {
-    ts2::scene::EmitterPlace where;
-    where.position = point;
-    return where;
-}
-
 } // namespace
 
 // A style's kind and rules for the wall checks. Fences and half walls never stand in pond water,
@@ -156,7 +150,7 @@ void Game::updateWallTool(std::span<const std::uint8_t> shown, const std::option
     const MarkerKind kind = choice ? markerKind(*assets_.get(), choice->style) : MarkerKind::Wall;
     showWallMarker(markerName(wallMode_, kind, wallStart_.has_value()));
     if (wallMarker_) {
-        wallMarker_->place(placeAt(lotLife_->scenePointAt(static_cast<float>(wallCorner_->x), static_cast<float>(wallCorner_->y), wallCorner_->storey, lot_)));
+        wallMarker_->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(wallCorner_->x), static_cast<float>(wallCorner_->y), wallCorner_->storey, lot_)));
     }
     // While dragging, the price and size of the walls planned.
     if (!wallStart_) {
@@ -168,7 +162,7 @@ void Game::updateWallTool(std::span<const std::uint8_t> shown, const std::option
     if (wallMode_ == app::WallTool::Mode::Demolish) {
         const auto line = app::WallTool::line(*wallStart_, wallPoint_[0], wallPoint_[1]);
         if (wallMarker_) {
-            wallMarker_->place(placeAt(lotLife_->scenePointAt(static_cast<float>(line.end.x), static_cast<float>(line.end.y), line.end.storey, lot_)));
+            wallMarker_->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(line.end.x), static_cast<float>(line.end.y), line.end.storey, lot_)));
         }
         wallPlanMode_ = wallMode_;
         showPlannedWalls({});
@@ -185,7 +179,7 @@ void Game::updateWallTool(std::span<const std::uint8_t> shown, const std::option
     }
     const auto plan = wallPlan(wallMode_);
     if (wallMarker_) {
-        wallMarker_->place(placeAt(lotLife_->scenePointAt(static_cast<float>(plan.end.x), static_cast<float>(plan.end.y), plan.end.storey, lot_)));
+        wallMarker_->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(plan.end.x), static_cast<float>(plan.end.y), plan.end.storey, lot_)));
     }
     // The walls planned stand on the lot while the drag lasts, as the game puts them in. The price is
     // for the walls it could put in.
@@ -217,7 +211,7 @@ void Game::wallButton(bool down) {
     if (lotEffectPlayer_) {
         if (auto poof = lotEffectPlayer_->create("build_mode_tool_poof")) {
             poof->start(false);
-            poof->place(placeAt(lotLife_->scenePointAt(static_cast<float>(wallStart_->x), static_cast<float>(wallStart_->y), wallStart_->storey, lot_)));
+            poof->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(wallStart_->x), static_cast<float>(wallStart_->y), wallStart_->storey, lot_)));
             wallPoofs_.push_back(std::move(poof));
         }
     }
@@ -508,7 +502,7 @@ std::optional<bool> Game::instanceStands(std::size_t instance) {
 
 void Game::lotShapeChanged() {
     ts2::diag::Timer timer("walls: simulation takes the lot again");
-    poolRipples_.reset();  // the pools may have been drawn anew
+    endPoolRipples();
     ts2::scene::setLotHeights(lot_, *lotContent_);
     for (auto& actor : lot_.actors) {
         actor.floorHeight = lot_.floorHeight;
@@ -1177,7 +1171,7 @@ void Game::finishRelease() {
     if (lotEffectPlayer_) {
         if (auto poof = lotEffectPlayer_->create("build_mode_tool_poof")) {
             poof->start(false);
-            poof->place(placeAt(lotLife_->scenePointAt(static_cast<float>(wallStart_->x), static_cast<float>(wallStart_->y), wallStart_->storey, lot_)));
+            poof->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(wallStart_->x), static_cast<float>(wallStart_->y), wallStart_->storey, lot_)));
             wallPoofs_.push_back(std::move(poof));
         }
     }

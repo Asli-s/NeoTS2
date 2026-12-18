@@ -35,15 +35,6 @@ bool sameHair(const ts2::scenegraph::Link& a, const ts2::scenegraph::Link& b) {
     return a.type == b.type && a.group == b.group && a.instance == b.instance && a.instanceHigh == b.instanceHigh;
 }
 
-bool inside(const ts2::ui::Screen& screen, int window, int ancestor) {
-    for (int w = window; w >= 0; w = screen.parent(w)) {
-        if (w == ancestor) {
-            return true;
-        }
-    }
-    return false;
-}
-
 } // namespace
 
 void HairComponent::attach(ts2::ui::Screen& screen, int root, std::optional<std::array<std::uint32_t, 2>> bar) {
@@ -265,7 +256,7 @@ void HairComponent::checkSwatch(ts2::ui::Screen& screen, std::uint32_t swatch) {
 }
 
 std::optional<bool> HairComponent::clicked(ts2::ui::Screen& screen, int window) {
-    if (component_ < 0 || window < 0 || !inside(screen, window, component_)) {
+    if (component_ < 0 || window < 0 || !screen.within(window, component_)) {
         return std::nullopt;
     }
     const std::uint32_t id = screen.id(window);

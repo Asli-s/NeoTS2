@@ -1045,26 +1045,6 @@ int SceneBuilder::groundGridMaterial() {
     return addMaterial(key, std::move(m));
 }
 
-int SceneBuilder::poolGridMaterial() {
-    const std::string key = "floor-grid pool grid";
-    if (const auto it = materials_.find(key); it != materials_.end()) {
-        return it->second;
-    }
-    const int base = image("floor-grid");
-    if (base < 0) {
-        return -1;
-    }
-    Material m;
-    m.name = "floorGridBlack";
-    m.color = {0, 0, 0, 0.775f};  // the script's floorGridAlpha
-    m.image = base;
-    m.unlit = true;
-    m.depthOffset = 2;
-    m.alpha = AlphaMode::Blend;
-    m.layer = kGridLayer;
-    return addMaterial(key, std::move(m));
-}
-
 int SceneBuilder::upperGridMaterial(bool active) {
     const std::string texture = active ? "floor-grid-active" : "floor-grid";
     const std::string key = texture + " upper grid";

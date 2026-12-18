@@ -16,12 +16,6 @@ namespace {
 // A terrain step, the grid corner heights snap to.
 constexpr float kTerrainStep = 0.1875f;
 
-ts2::scene::EmitterPlace placeAt(const std::array<float, 3>& point) {
-    ts2::scene::EmitterPlace where;
-    where.position = point;
-    return where;
-}
-
 } // namespace
 
 ts2::content::TerrainEdit Game::levelEdit(ts2::content::TerrainChanges& changes) {
@@ -91,12 +85,12 @@ void Game::placeLevelAnchor(const std::array<float, 2>& at) {
     ts2::content::TerrainChanges unused;
     levelTarget_ = levelEdit(unused).height(levelCorner(ax, ay, start.level));
     if (levelAnchor_) {
-        levelAnchor_->place(placeAt(lotLife_->scenePointAt(static_cast<float>(ax), static_cast<float>(ay), start.level + 1, lot_)));
+        levelAnchor_->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(ax), static_cast<float>(ay), start.level + 1, lot_)));
     }
     // The marker stands at the box's far corner: the mouse tile's corner on the side away from the anchor.
     const auto mx = static_cast<std::int32_t>(std::floor(at[0])), my = static_cast<std::int32_t>(std::floor(at[1]));
     if (levelMarker_) {
-        levelMarker_->place(placeAt(lotLife_->scenePointAt(static_cast<float>(at[0] <= cx ? mx : mx + 1),
+        levelMarker_->place(ts2::scene::EmitterPlace::at(lotLife_->scenePointAt(static_cast<float>(at[0] <= cx ? mx : mx + 1),
                                                            static_cast<float>(at[1] <= cy ? my : my + 1), start.level + 1, lot_)));
     }
 }

@@ -145,7 +145,7 @@ std::optional<LotRoof> LotRoof::of(const roofs::Roof& roof, const content::Lot& 
     const auto tiles = [&](int corners) { return floor != nullptr ? static_cast<float>(corners - 1) : std::numeric_limits<float>::max(); };
     out.round = RoundRoof::of(roof, tiles(floor != nullptr ? floor->width : 0), tiles(floor != nullptr ? floor->height : 0));
     if (out.round) {
-        // So do cones and domes. A spire stands on the floor at its middle.
+        // Cones and domes stand on the floor at their first corner's whole tile. A spire stands on the floor at its middle.
         out.round->base = roof.type == kSpire ? floorAt(std::nearbyint((roof.x0 + roof.x1) * 0.5f), std::nearbyint((roof.y0 + roof.y1) * 0.5f))
                                               : floorAt(std::trunc(roof.x0), std::trunc(roof.y0));
     }

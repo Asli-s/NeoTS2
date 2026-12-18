@@ -269,7 +269,8 @@ void poolRipplesSpreadAndSettle() {
     float farthest = 0;
     int steps = 0;
     bool edgeStill = true;
-    while (ripples.update(1.0f / 30) && steps < 3000) {
+    while (ripples.moving() && steps < 3000) {
+        CHECK(ripples.update(1.0f / 30 + 0.0001f));
         ++steps;
         farthest = std::max(farthest, std::abs(ripples.height(14, 4)));
         for (int x = 0; x <= 16; ++x) {
@@ -277,12 +278,24 @@ void poolRipplesSpreadAndSettle() {
         }
     }
     CHECK(farthest > 0.001f && edgeStill && steps > 5 && steps < 3000 && !ripples.moving());
+    // The step it stops on still has a surface to write, the resting one.
+    ripples.apply(positions, normals);
+    CHECK(positions == surface.positions && !ripples.update(1));
+
+    // While no time passes a splash shows once, and settling it gives the resting surface back.
+    ripples.splash(7, 8, -0.5f, 1.5f);
+    CHECK(ripples.update(0) && !ripples.update(0) && ripples.moving());
+    ripples.settle();
+    CHECK(ripples.update(0) && !ripples.moving());
+    ripples.apply(positions, normals);
+    CHECK(positions == surface.positions);
 
     // Splashes out of reach and broken numbers do nothing.
     const float nan = std::numeric_limits<float>::quiet_NaN();
     ripples.splash(nan, 8, -0.5f, 2);
     ripples.splash(1e30f, 8, -0.5f, 2);
     ripples.splash(7, 8, nan, 2);
+    ripples.splash(7, 8, 1e30f, 2);
     ripples.splash(7, 8, -0.5f, 1e9f);
     ripples.splash(7, 8, -0.5f, 0);
     CHECK(!ripples.moving());

@@ -187,14 +187,28 @@ bool JewelryPage::pick(ts2::ui::Screen& screen, int window, bool& took) {
             }
         }
     };
-    apply(before, after, false);
+    // A new piece takes the old one's place by itself, and only in the outfits it has a version for.
+    std::vector<std::string> keeps = after;
+    for (const auto& family : after) {
+        const auto piece = listed_.find(family);
+        if (piece == listed_.end() || std::ranges::find(before, family) != before.end()) {
+            continue;
+        }
+        for (const auto& old : before) {
+            const auto other = listed_.find(old);
+            if (other != listed_.end() && other->second.choice.bin == piece->second.choice.bin) {
+                keeps.push_back(old);
+            }
+        }
+    }
+    apply(before, keeps, false);
     apply(after, before, true);
     changed_ = true;
     return true;
 }
 
 std::optional<bool> JewelryPage::clicked(ts2::ui::Screen& screen, int window) {
-    if (page_ < 0 || window < 0) {
+    if (page_ < 0 || window < 0 || !screen.within(window, page_)) {
         return std::nullopt;
     }
     bool took = false;

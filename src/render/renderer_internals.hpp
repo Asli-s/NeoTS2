@@ -160,6 +160,37 @@ SDL_GPUTexture* uploadTexture(SDL_GPUDevice* device, UploadPass& pass, const sce
 // A cube map of six faces of one size (a lot's skybox). Null when the faces are not that.
 SDL_GPUTexture* uploadCube(SDL_GPUDevice* device, UploadPass& pass, const std::vector<scene::Image>& faces);
 
+// A one-level render target. Null when it can't be made (out of video memory).
+inline SDL_GPUTexture* makeTarget(SDL_GPUDevice* device, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, unsigned width, unsigned height,
+                           SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1) {
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = format;
+    info.usage = usage;
+    info.width = width;
+    info.height = height;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    info.sample_count = samples;
+    return SDL_CreateGPUTexture(device, &info);
+}
+
+// `buffer`'s texture, made again when the size changed. Null when it can't be made, to be tried again
+// next frame. `Buffer` holds a texture and the size it was made at.
+template <class Buffer>
+SDL_GPUTexture* sized(SDL_GPUDevice* device, Buffer& buffer, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, unsigned width,
+                      unsigned height, SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1) {
+    if (buffer.texture == nullptr || buffer.width != width || buffer.height != height) {
+        if (buffer.texture) {
+            SDL_ReleaseGPUTexture(device, buffer.texture);
+        }
+        buffer.texture = makeTarget(device, format, usage, width, height, samples);
+        buffer.width = buffer.texture ? width : 0;
+        buffer.height = buffer.texture ? height : 0;
+    }
+    return buffer.texture;
+}
+
 } // namespace ts2::render::render_detail
 
 namespace ts2::render {

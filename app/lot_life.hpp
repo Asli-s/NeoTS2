@@ -166,6 +166,8 @@ public:
     // Sim wears it (or keeps its old body after trouble, which is logged).
     void remakeSim(const ts2::scene::Scene& scene, std::int16_t sim);
     std::optional<std::int16_t> takeRemadeSim();
+    // Gives a drawn Sim the body shape of its age and fitness again, after its person data changed.
+    void shapeDrawnSim(std::int16_t sim, ts2::scene::Scene& scene) const;
     // The skin catalog looks are picked from, read in the background.
     std::shared_future<ts2::scene::OutfitCatalog> outfitCatalog() const { return outfitCatalog_; }
     // A Sim's life stage (person data 0x3A), its motives as the panels show them (whole numbers)

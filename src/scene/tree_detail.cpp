@@ -50,16 +50,17 @@ void takeShadow(Mesh& detailed, const Mesh& simple) {
     }
 }
 
-// The neighborhood has seven birches, drawn with pictures of them. Only the single one has a detailed
-// model. The other six ("treeBirch01" to "treeBirch06") get it too, shaped and tinted like each.
-int detailedBirch(SceneBuilder& builder, int kind, int mesh) {
-    const int own = builder.model("treeBirchSingle", {});
+// Adds the lot plant `own` as `shape(scene, plant, simple)` makes it look like the simple model `mesh`. -1
+// when that can't be done.
+template <class Shape>
+int shapedPlant(SceneBuilder& builder, const std::string& own, int mesh, Shape&& shape) {
+    const int plant = builder.model(own, {});
     auto& meshes = builder.scene().meshes;
-    if (own < 0 || static_cast<std::size_t>(std::max(own, mesh)) >= meshes.size() || !meshes[static_cast<std::size_t>(own)].skin.empty()) {
+    if (plant < 0 || static_cast<std::size_t>(std::max(plant, mesh)) >= meshes.size() || !meshes[static_cast<std::size_t>(plant)].skin.empty()) {
         return -1;
     }
     const Mesh& simple = meshes[static_cast<std::size_t>(mesh)];
-    Mesh shaped = shapedTree(builder.scene(), meshes[static_cast<std::size_t>(own)], simple, kind);
+    Mesh shaped = shape(builder.scene(), meshes[static_cast<std::size_t>(plant)], simple);
     if (shaped.primitives.empty()) {
         return -1;
     }
@@ -67,64 +68,26 @@ int detailedBirch(SceneBuilder& builder, int kind, int mesh) {
     takeShadow(shaped, simple);
     meshes.push_back(std::move(shaped));
     return static_cast<int>(meshes.size() - 1);
+}
+
+// The neighborhood has seven birches, drawn with pictures of them. Only the single one has a detailed
+// model. The other six ("treeBirch01" to "treeBirch06") get it too, shaped and tinted like each.
+int detailedBirch(SceneBuilder& builder, int kind, int mesh) {
+    return shapedPlant(builder, "treeBirchSingle", mesh,
+                       [kind](auto& scene, const Mesh& plant, const Mesh& simple) { return shapedTree(scene, plant, simple, kind); });
 }
 
 // The neighborhood's three pines ("treePine01" to "treePine03") are drawn with pictures of them. No lot
 // plant goes by their names, so they get the lots' small Douglas fir, shaped and tinted like each.
-int detailedPine(SceneBuilder& builder, int mesh) {
-    const int own = builder.model("treeDouglasFirSmall", {});
-    auto& meshes = builder.scene().meshes;
-    if (own < 0 || static_cast<std::size_t>(std::max(own, mesh)) >= meshes.size() || !meshes[static_cast<std::size_t>(own)].skin.empty()) {
-        return -1;
-    }
-    const Mesh& simple = meshes[static_cast<std::size_t>(mesh)];
-    Mesh shaped = shapedPine(builder.scene(), meshes[static_cast<std::size_t>(own)], simple);
-    if (shaped.primitives.empty()) {
-        return -1;
-    }
-    makeLighter(shaped);
-    takeShadow(shaped, simple);
-    meshes.push_back(std::move(shaped));
-    return static_cast<int>(meshes.size() - 1);
-}
+int detailedPine(SceneBuilder& builder, int mesh) { return shapedPlant(builder, "treeDouglasFirSmall", mesh, shapedPine); }
 
 // The hedgerow, nine bushes drawn with pictures, gets the hibiscus tree's leaves. No lot plant of the game
 // is a full hedgerow.
-int detailedHedge(SceneBuilder& builder, int mesh) {
-    const int own = builder.model("treeHibiscus", {});
-    auto& meshes = builder.scene().meshes;
-    if (own < 0 || static_cast<std::size_t>(std::max(own, mesh)) >= meshes.size() || !meshes[static_cast<std::size_t>(own)].skin.empty()) {
-        return -1;
-    }
-    const Mesh& simple = meshes[static_cast<std::size_t>(mesh)];
-    Mesh shaped = shapedHedge(builder.scene(), meshes[static_cast<std::size_t>(own)], simple);
-    if (shaped.primitives.empty()) {
-        return -1;
-    }
-    makeLighter(shaped);
-    takeShadow(shaped, simple);
-    meshes.push_back(std::move(shaped));
-    return static_cast<int>(meshes.size() - 1);
-}
+int detailedHedge(SceneBuilder& builder, int mesh) { return shapedPlant(builder, "treeHibiscus", mesh, shapedHedge); }
 
 // The two clumps of trees and the tree with a fence are drawn with the birches' pictures, so each of their
 // trees gets the single birch's model.
-int detailedClump(SceneBuilder& builder, int mesh) {
-    const int own = builder.model("treeBirchSingle", {});
-    auto& meshes = builder.scene().meshes;
-    if (own < 0 || static_cast<std::size_t>(std::max(own, mesh)) >= meshes.size() || !meshes[static_cast<std::size_t>(own)].skin.empty()) {
-        return -1;
-    }
-    const Mesh& simple = meshes[static_cast<std::size_t>(mesh)];
-    Mesh shaped = shapedClump(builder.scene(), meshes[static_cast<std::size_t>(own)], simple);
-    if (shaped.primitives.empty()) {
-        return -1;
-    }
-    makeLighter(shaped);
-    takeShadow(shaped, simple);
-    meshes.push_back(std::move(shaped));
-    return static_cast<int>(meshes.size() - 1);
-}
+int detailedClump(SceneBuilder& builder, int mesh) { return shapedPlant(builder, "treeBirchSingle", mesh, shapedClump); }
 
 int detailed(SceneBuilder& builder, const std::string& model, int mesh, const std::vector<scenegraph::MaterialOverride>& colours, bool fitHeight) {
     if (mesh < 0 || model.size() <= kFar.size() || !lower(model).ends_with(kFar)) {

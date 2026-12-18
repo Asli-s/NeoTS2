@@ -50,11 +50,11 @@ constexpr bool wallShadowShown(std::uint8_t group, std::uint8_t shown) {
 // lot's own frame on grid level `level`.
 std::uint8_t wallShadowsAt(const Mesh& mesh, const Transform& inLot, int level, const LotWalls& walls);
 
-// Which of the scene's instances a view shows, 0 for one not shown (see kShown). Roofs show only with the
-// walls up: those whose eaves rest on the storey looked at or below it. Attic walls go with their
-// storey, the one their roof's eaves rest on. Doors and windows go with the walls
-// they sit in. Floors' undersides show up to the storey looked at, and one storey above it while
-// the ceilings are turned on and the camera is below that storey's floor.
+// Which of the scene's instances a view shows, 0 for one not shown (see kShown). Roofs show only with
+// the walls up: those whose eaves rest on the storey looked at or below it. Attic walls go with the
+// storey their roof's eaves rest on, and doors and windows with the walls they sit in. Floors'
+// undersides show up to the storey looked at, and one storey above it while the ceilings are turned on
+// and the camera is below that storey's floor.
 std::vector<std::uint8_t> visibleInstances(const Scene& scene, const View& view);
 
 } // namespace ts2::scene

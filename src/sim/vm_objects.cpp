@@ -545,11 +545,9 @@ bool Execution::cinematic(const bhav::Instruction& in, Frame& f) {
 // Dialog. Byte 5 is the type, byte 7 bit 0 shows it and goes on, bits 4-6 name the temp holding a
 // notification's id (or a yes-no-cancel answer). A text notification puts a new id there and goes on
 // (see textNotification). Stop is true when it was shown (and removes it). Tutorial popups
-// and hints go on. "Set Baby Name", the phone book, the type and Sim pickers, Change Appearance and
-// the message box wait for the player when shown (see babyNameDialog and messageDialog), as do a
-// clothing rack's windows. Others wait a
-// tick and answer their first button (true), except the Game Tips question when the world declines
-// them (false). Pickers need the stack object, when there is one, to have object arrays.
+// and hints go on. Dialogs the world asks the player about wait for the answer. Others wait a tick and
+// answer their first button (true), except the Game Tips question when the world declines them
+// (false). Pickers need the stack object, when there is one, to have object arrays.
 std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
     const std::uint8_t type = o[5];
@@ -871,13 +869,11 @@ static bool inPlayersShop(const bhav::Instruction& in) {
     return in.operands[5] == kShopForClothes || in.operands[5] == kShopForJewelry;
 }
 
-// Buy Clothing opens on me and waits: true for OK, false for Cancel. Type 0x10, on community lots no
-// player owns, takes the outfit's number and a piece's price from temps 0 and 1. OK pays for the cart,
-// which joins the household's wardrobe. Type 0x2E, in a player's shop, reads seven locals from the one
-// byte 11 numbers: as Suggest an Outfit's, with the rack's stock and its most before the ten thousands.
-// OK keeps the cart on a shopping token in the lot's inventory and puts how many pieces were added in
-// temp 0, below 0 when some were put back. Buy Jewelry's types 0x0C and 0x2C work the same, at a
-// jewelry counter, whose scripts leave the outfit's number 0.
+// Buy Clothing (types 0x10 and 0x2E) or Buy Jewelry (0x0C and 0x2C) opens on me and waits: true for
+// OK, false for Cancel. On community lots no player owns, the outfit's number and a piece's price come
+// from temps 0 and 1, and OK pays for the cart, which joins the household's wardrobe. In a player's
+// shop the settings are seven locals from the one byte 11 numbers. OK keeps the cart on a shopping
+// token and puts how many pieces were added in temp 0, below 0 when some were put back.
 std::optional<bool> Execution::buyClothesDialog(const bhav::Instruction& in, Frame& f) {
     const bool shop = inPlayersShop(in);
     if (!f.dialogOpen) {

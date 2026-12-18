@@ -226,6 +226,8 @@ bool roofWithinReach(int level, int otherLevel, int lowestLevel);
 // Whether a saved roof's corners and slope are real numbers on a lot-sized area. A broken file's
 // roof is left out rather than built huge.
 bool sensibleRoof(const roofs::Roof& roof);
+// An id for a new roof: one past the highest, or the lowest free one when that is the last there is.
+std::uint32_t unusedRoofId(const std::vector<roofs::Roof>& roofs);
 
 // A roof's shape: its height anywhere is the lowest of the planes rising from its sloped edges. Its
 // gable ends are left open, to be closed by the walls under them.

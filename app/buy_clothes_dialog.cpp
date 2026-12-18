@@ -33,7 +33,7 @@ bool BuyClothesDialog::open(ts2::ui::Screen& screen, int width, int height, Sour
     fillRack();
     tryOn(part_);
     picked();
-    startList();
+    startList(screen);
     showAll(screen);
     return true;
 }
@@ -58,6 +58,9 @@ ShopDialog::Layout BuyClothesDialog::cartLayout() const {
 
 void BuyClothesDialog::fillRack() {
     rack_ = source_.rack ? source_.rack(age_, gender_) : Rack{};
+    if (part_ != Part::Body && offered(part_).empty()) {
+        part_ = Part::Body;
+    }
 }
 
 bool BuyClothesDialog::sells(std::uint32_t age) {
@@ -123,10 +126,7 @@ void BuyClothesDialog::shopFor(ts2::ui::Screen& screen, std::uint32_t age, std::
     age_ = age;
     gender_ = gender;
     fillRack();
-    if (part_ != Part::Body && offered(part_).empty()) {
-        part_ = Part::Body;
-    }
-    startList();
+    startList(screen);
     picks_.clear();
     picked();
     showAll(screen);

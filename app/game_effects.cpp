@@ -426,9 +426,25 @@ void Game::updatePoolRipples(float seconds) {
         poolRipples_->ripples.splash(m[0] * x + m[4] * y, m[1] * x + m[5] * y, s.strength, s.size);
     }
     if (poolRipples_->ripples.update(seconds)) {
-        poolRipples_->ripples.apply(surface.positions, surface.normals);
-        renderer_.updateMeshVertices(lot_, mesh, {{0, static_cast<std::uint32_t>(poolRipples_->ripples.vertexCount())}});
+        writePoolRipples();
     }
+}
+
+void Game::writePoolRipples() {
+    auto& surface = lot_.meshes[poolRipples_->mesh].primitives.front();
+    poolRipples_->ripples.apply(surface.positions, surface.normals);
+    renderer_.updateMeshVertices(lot_, poolRipples_->mesh, {{0, static_cast<std::uint32_t>(poolRipples_->ripples.vertexCount())}});
+}
+
+// Gives the pool its resting surface back before the ripples are let go.
+void Game::endPoolRipples() {
+    if (poolRipples_ && poolRipples_->mesh < lot_.meshes.size() && !lot_.meshes[poolRipples_->mesh].primitives.empty()) {
+        poolRipples_->ripples.settle();
+        if (poolRipples_->ripples.update(0)) {
+            writePoolRipples();
+        }
+    }
+    poolRipples_.reset();
 }
 
 // Effects follow their objects, play on and hand their sprites to the renderer.

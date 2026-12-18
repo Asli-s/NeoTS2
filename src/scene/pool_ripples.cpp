@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace ts2::scene {
 
@@ -18,6 +19,8 @@ constexpr float kStill = 0.01f;
 constexpr float kSplashScale = 0.25f;
 // The game's largest splash has 2 rings. The limit guards against broken effects files.
 constexpr float kMostRings = 64;
+// The same for how strong a splash is. The game's are below 1.
+constexpr float kMostStrength = 16;
 
 } // namespace
 
@@ -59,10 +62,13 @@ float PoolRipples::height(int column, int row) const {
 }
 
 void PoolRipples::splash(float x, float y, float strength, float size) {
+    if (points_.empty()) {
+        return;
+    }
     const float column = std::round((x - lowX_) * kPointsPerTile), row = std::round((y - lowY_) * kPointsPerTile);
     // A splash out of the pools' reach moves nothing. The comparisons also turn away broken numbers.
     if (!(std::abs(column) <= static_cast<float>(width_) + kMostRings) || !(std::abs(row) <= static_cast<float>(depth_) + kMostRings) ||
-        !std::isfinite(strength) || !(size > 0 && size <= kMostRings)) {
+        !(std::abs(strength) <= kMostStrength) || !(size > 0 && size <= kMostRings)) {
         return;
     }
     const int rings = static_cast<int>(std::ceil(size));
@@ -90,7 +96,7 @@ void PoolRipples::splash(float x, float y, float strength, float size) {
         ++x1;
         ++y1;
     }
-    moving_ = true;
+    moving_ = changed_ = true;
 }
 
 void PoolRipples::step() {
@@ -113,23 +119,29 @@ void PoolRipples::step() {
             movement += moved;
         }
     }
+    changed_ = true;
     if (!(movement >= kStill)) {
-        moving_ = false;
-        std::fill(now_.begin(), now_.end(), 0.0f);
-        std::fill(before_.begin(), before_.end(), 0.0f);
+        settle();
     }
 }
 
+void PoolRipples::settle() {
+    changed_ = changed_ || moving_;
+    moving_ = false;
+    clock_ = 0;
+    std::fill(now_.begin(), now_.end(), 0.0f);
+    std::fill(before_.begin(), before_.end(), 0.0f);
+}
+
 bool PoolRipples::update(float seconds) {
-    if (!moving_) {
-        return false;
+    if (moving_) {
+        clock_ += seconds;
     }
-    clock_ += seconds;
     while (moving_ && clock_ >= kStepSeconds) {
         clock_ -= kStepSeconds;
         step();
     }
-    return moving_;
+    return std::exchange(changed_, false);
 }
 
 void PoolRipples::apply(std::span<float> positions, std::span<float> normals) const {

@@ -66,7 +66,7 @@ struct GpuPrimitive {
     bool tangents = false;     // has tangents (and texture coordinates), for normal maps
     std::size_t source = 0;    // its index among the scene mesh's primitives
     bool shadowGroup = false;  // one of the model's ground or wall shadow groups (see scene::objectshadow)
-    std::uint8_t wallShadow = 0;  // which wall shadow group it is (scene::objectshadow::WallShadow), 0 for none
+    std::uint8_t wallShadow = 0;  // its scene::objectshadow::WallShadow bit, 0 for none
     int alphaSort = -1;  // see scene::Primitive::alphaSort
     int groupIndex = -1;  // see scene::Primitive::groupIndex
     // The box around its vertices in model space. Skinned primitives move out of it (see skinBounded).

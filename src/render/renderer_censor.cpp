@@ -37,20 +37,8 @@ bool SdlGpuRenderer::collectCensor(const Frame& f, const CensorArea& within) {
             censorCapacity_ = 0;
         }
     }
-    if (censorScene_.texture == nullptr || censorScene_.width != f.width || censorScene_.height != f.height) {
-        if (censorScene_.texture) {
-            SDL_ReleaseGPUTexture(device_, censorScene_.texture);
-        }
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_2D;
-        info.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
-        info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        info.width = f.width;
-        info.height = f.height;
-        info.layer_count_or_depth = 1;
-        info.num_levels = 1;
-        censorScene_ = {SDL_CreateGPUTexture(device_, &info), f.width, f.height};
-    }
+    sized(device_, censorScene_, SDL_GetGPUSwapchainTextureFormat(device_, window_), SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+          f.width, f.height);
     const auto bytes = count * static_cast<Uint32>(sizeof(scene::ParticleVertex));
     void* mapped = censorVertices_ && censorScene_.texture ? mapStream(device_, censorUpload_, bytes) : nullptr;
     if (mapped == nullptr) {

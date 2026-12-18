@@ -109,7 +109,8 @@ std::vector<ShopDialog::Piece> ShopDialog::sortedCart() const {
 }
 
 // A list opens on its first page.
-void ShopDialog::startList() {
+void ShopDialog::startList(ts2::ui::Screen& screen) {
+    setPageSize(screen);
     first() = 0;
     if (cartTab_) {
         cartPicks_.clear();
@@ -119,8 +120,16 @@ void ShopDialog::startList() {
     pickStart();
 }
 
+// How many pieces a page of the open list holds.
+void ShopDialog::setPageSize(const ts2::ui::Screen& screen) {
+    const auto constants = screen.childTexts(screen.find(root_, kConstantsTable));
+    const Layout layout = cartTab_ ? cartLayout() : rackLayout();
+    rows_ = static_cast<std::size_t>(std::clamp(ts2::ui::Screen::constantOf(constants, layout.rows, 2), 1, kMaxRows));
+    columns_ = static_cast<std::size_t>(std::clamp(ts2::ui::Screen::constantOf(constants, layout.columns, 3), 1, kMaxColumns));
+}
+
 void ShopDialog::openList(ts2::ui::Screen& screen) {
-    startList();
+    startList(screen);
     showList(screen);
     showButtons(screen);
 }
@@ -139,10 +148,8 @@ void ShopDialog::showList(ts2::ui::Screen& screen) {
         screen.remove(item);
     }
     items_.clear();
-    const auto constants = screen.childTexts(screen.find(root_, kConstantsTable));
+    setPageSize(screen);
     const Layout layout = cartTab_ ? cartLayout() : rackLayout();
-    rows_ = static_cast<std::size_t>(std::clamp(ts2::ui::Screen::constantOf(constants, layout.rows, 2), 1, kMaxRows));
-    columns_ = static_cast<std::size_t>(std::clamp(ts2::ui::Screen::constantOf(constants, layout.columns, 3), 1, kMaxColumns));
     const int pageWindow = screen.find(root_, cartTab_ ? kCartPage : rackList());
     const int window = screen.find(pageWindow, kList);
     const auto& list = shown();
@@ -289,6 +296,23 @@ void ShopDialog::addToCart(ts2::ui::Screen& screen) {
     }
 }
 
+bool ShopDialog::mouseEvent(ts2::ui::Screen& screen, const ts2::platform::Event& e, int x, int y) {
+    if (root_ < 0 || asking()) {
+        return false;
+    }
+    auto& bar = bars_[cartTab_ ? 1 : 0];
+    const bool hit = e.type == ts2::platform::Event::Type::MouseDown && bar.hit(screen, x, y) != GameScrollBar::Part::None;
+    if (bar.mouseEvent(screen, e, x, y, ts2::platform::ticksNs() / 1'000'000)) {
+        turnPage(screen);
+    }
+    return hit || bar.holdsMouse();
+}
+
+void ShopDialog::turnPage(ts2::ui::Screen& screen) {
+    first() = static_cast<std::size_t>(std::max(bars_[cartTab_ ? 1 : 0].value(), 0)) * rows_ * columns_;
+    showList(screen);
+}
+
 void ShopDialog::removeFromCart(ts2::ui::Screen& screen) {
     std::erase_if(cart_, [&](const Piece& piece) { return holds(cartPicks_, piece); });
     openList(screen);
@@ -376,6 +400,9 @@ std::array<int, 2> ShopDialog::endTurn(const ts2::ui::Screen& screen) {
 }
 
 void ShopDialog::update(ts2::ui::Screen& screen, bool swings) {
+    if (root_ >= 0 && bars_[cartTab_ ? 1 : 0].tick(screen, ts2::platform::ticksNs() / 1'000'000)) {
+        turnPage(screen);
+    }
     if (root_ >= 0 && (turned_ || swings)) {
         showSimView(screen);
     }

@@ -234,10 +234,8 @@ public:
     int terrainMaterial(const std::string& texture, int repeats, float shade, bool paint);
     // The ground storey's tile grid in Buy and Build modes, as the game's floorGridBlack material
     // draws it: the floor-grid texture in black at 0.775 of its alpha, laid over the ground as a
-    // layer. -1 when the texture is missing.
+    // layer, and over the water of pools. -1 when the texture is missing.
     int groundGridMaterial();
-    // The same grid over a pool, blended once the pool's water is drawn. -1 when the texture is missing.
-    int poolGridMaterial();
     // An upper storey's grid, as the game's floorGridWhite (floorGridWhiteActiveLevel on the storey
     // looked at): white times the texture's alpha added to what is there times that alpha, where the
     // alpha is above 50 of 255. -1 when the texture is missing.

@@ -26,9 +26,9 @@ constexpr int kCensorBlocks = 8;
 // The size of the game's copy of the view the blocks show, as a share of the view.
 constexpr float kCensorCopyScale = 0.1f;
 
-// Adds the triangles of an area's blocks, in clip space. Each block has one colour, that of the
-// picture a tenth of the size at its middle. `within` is the part of the picture there is something to read from. `rowsUp` is for a
-// picture whose first row is its lowest.
+// Adds the triangles of an area's blocks, in clip space. Each block takes its colour from one point of
+// the small copy, the one at the block's middle. `within` is the part of the view the copy holds.
+// `rowsUp` is for a picture whose first row is its lowest.
 void appendCensorCells(const CensorArea& area, const CensorArea& within, unsigned width, unsigned height, bool rowsUp, std::vector<scene::ParticleVertex>& out);
 
 // The blocks of every box whose instance is shown (`visible`, all when empty) in this view.

@@ -17,7 +17,7 @@ namespace ts2::sim {
 // storey, the one below and the two above must not lie more than 0.1 but less than a storey (3.0)
 // above the floor. A roof seen from a storey below its own counts only within its walls (not its
 // overhang). A roof of type 15 counts as 0.2 above the floor wherever it is. Pagodas
-// (types 16 to 22) are not known here yet.
+// (types 16 to 21) are not known here yet.
 class PlacementRoofs {
 public:
     explicit PlacementRoofs(const content::Lot& lot);

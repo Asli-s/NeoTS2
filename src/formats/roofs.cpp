@@ -20,7 +20,9 @@ std::vector<Roof> parse(std::span<const std::uint8_t> data) {
     // Version 2 adds the slope, version 3 the last field.
     const std::size_t entrySize = version == 3 ? 44 : version == 2 ? 40 : 36;
     const std::uint32_t count = r.u32();
-    if (count > r.remaining() / entrySize) {
+    // Each roof takes memory for its shape. No real lot comes near this many.
+    constexpr std::uint32_t kMostRoofs = 4096;
+    if (count > kMostRoofs || count > r.remaining() / entrySize) {
         throw std::runtime_error("roofs: too many entries");
     }
     std::vector<Roof> roofs(count);

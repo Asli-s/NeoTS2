@@ -679,6 +679,9 @@ bool Game::lotDialogMouse(const pf::Event& e, int ix, int iy) {
         return true;
     }
     if (shopWindow().isOpen()) {
+        if (shopWindow().mouseEvent(screen_, e, ix, iy)) {
+            return true;
+        }
         if (const auto ok = simViewMouse(shopWindow(), e, ix, iy)) {
             answerBuyClothes(*ok);
         }

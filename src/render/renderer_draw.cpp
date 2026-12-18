@@ -160,37 +160,6 @@ bool SdlGpuRenderer::showAgain() {
 // A target of the window's size and format that can be copied from. Null when it can't be made.
 namespace {
 
-// A one-level render target. Null when it can't be made (out of video memory).
-SDL_GPUTexture* makeTarget(SDL_GPUDevice* device, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, unsigned width, unsigned height,
-                           SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1) {
-    SDL_GPUTextureCreateInfo info{};
-    info.type = SDL_GPU_TEXTURETYPE_2D;
-    info.format = format;
-    info.usage = usage;
-    info.width = width;
-    info.height = height;
-    info.layer_count_or_depth = 1;
-    info.num_levels = 1;
-    info.sample_count = samples;
-    return SDL_CreateGPUTexture(device, &info);
-}
-
-// `buffer`'s texture, made again when the size changed. Null when it can't be made, to be tried again
-// next frame. `Buffer` holds a texture and the size it was made at.
-template <class Buffer>
-SDL_GPUTexture* sized(SDL_GPUDevice* device, Buffer& buffer, SDL_GPUTextureFormat format, SDL_GPUTextureUsageFlags usage, unsigned width,
-                      unsigned height, SDL_GPUSampleCount samples = SDL_GPU_SAMPLECOUNT_1) {
-    if (buffer.texture == nullptr || buffer.width != width || buffer.height != height) {
-        if (buffer.texture) {
-            SDL_ReleaseGPUTexture(device, buffer.texture);
-        }
-        buffer.texture = makeTarget(device, format, usage, width, height, samples);
-        buffer.width = buffer.texture ? width : 0;
-        buffer.height = buffer.texture ? height : 0;
-    }
-    return buffer.texture;
-}
-
 // A sampleable colour texture of the window's format and its depth texture, made again when the size
 // changed. False when either couldn't be made, to be tried again next frame.
 bool sizedPair(SDL_GPUDevice* device, SDL_GPUTextureFormat format, SDL_GPUTexture*& color, SDL_GPUTexture*& depth, unsigned& madeWidth,

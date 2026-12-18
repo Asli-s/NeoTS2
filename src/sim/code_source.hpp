@@ -163,11 +163,11 @@ inline std::optional<std::string> slotBoneNames(CodeSource& code, const ObjectTy
         return std::nullopt;
     }
     std::uint32_t group = type.group;
-    if (type.definition.field(objd::field::kType) == kPerson && !code.string(group, kBoneNames, 0)) {
+    if (type.definition.field(objd::field::kType) == kPerson && !code.dataName(group, kBoneNames, 0)) {
         const ObjectType* templatePerson = code.objectType(kTemplatePersonGuid);
         group = templatePerson != nullptr ? templatePerson->group : group;
     }
-    return code.string(group, kBoneNames, static_cast<std::size_t>(bone));
+    return code.dataName(group, kBoneNames, static_cast<std::size_t>(bone));
 }
 
 // Object data 0x37 of an object of `type` made during play, as every saved object has it: the

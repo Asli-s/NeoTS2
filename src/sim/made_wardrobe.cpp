@@ -9,6 +9,7 @@
 #include "sim/template_wardrobes.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -67,7 +68,7 @@ void addCollection(dbpf::PackageImage& hood, std::uint32_t household) {
 }
 
 struct Filed {
-    scenegraph::Link outfit, collection;
+    scenegraph::Link outfit;
     std::int32_t sort = 0;
 };
 
@@ -100,7 +101,7 @@ public:
         }
         const auto [last, first] = highest_.try_emplace(productOf_(outfit), 0);
         const bool sorted = !first && count_ >= kUnsorted;
-        if (sorted) {
+        if (sorted && last->second != std::numeric_limits<std::int32_t>::max()) {
             ++last->second;
         }
         add(hood_, kWardrobeEntryType, next_, binaryIndex(sorted ? static_cast<std::uint32_t>(last->second) : 0));
@@ -141,7 +142,7 @@ std::map<std::uint32_t, std::vector<Filed>> filedOutfits(const dbpf::PackageImag
             const auto properties = propset::parse(bodyOf(r));
             const auto keys = content::binaryIndexKeys(properties, reflist::parse(bodyOf(*list->second)));
             if (keys && keys->collection.type == kWardrobeType) {
-                filed[keys->collection.instance].push_back({keys->object, keys->collection, static_cast<std::int32_t>(propset::number(properties, "sortindex"))});
+                filed[keys->collection.instance].push_back({keys->object, static_cast<std::int32_t>(propset::number(properties, "sortindex"))});
             }
         } catch (const std::exception& ex) {
             diag::warnOnce(std::string("household wardrobes: an entry that can't be read is kept as it is: ") + ex.what());

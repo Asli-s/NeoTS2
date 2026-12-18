@@ -53,6 +53,14 @@ void LotLife::shapeBody(ts2::scene::Actor& actor, const ts2::sim::SimObject& sim
     }
 }
 
+void LotLife::shapeDrawnSim(std::int16_t id, ts2::scene::Scene& scene) const {
+    const auto* sim = sim_->world().find(id);
+    const auto actor = std::ranges::find(scene.actors, static_cast<std::uint32_t>(id), &ts2::scene::Actor::object);
+    if (sim != nullptr && sim->isPerson() && actor != scene.actors.end()) {
+        shapeBody(*actor, *sim);
+    }
+}
+
 void LotLife::shapeNeighbor(ts2::scene::Actor& actor, std::int16_t neighbor) const {
     const auto& world = sim_->world();
     // A Sim on the lot has its own person data, which the neighbor's copy takes at the save.

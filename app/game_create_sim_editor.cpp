@@ -75,6 +75,7 @@ void Game::updateCreateSimSim() {
         const CreateSim::Rebuilding rebuilt = *at;
         create.rebuilding.erase(at);
         ts2::sim::CreateSimLot(lotLife_->simulation(), create.college).changeSim(rebuilt.sim, rebuilt.age, rebuilt.gender);
+        lotLife_->shapeDrawnSim(*remade, lot_);
         if (!create.editing || create.editing->sim.object != *remade) {
             continue;
         }
@@ -215,6 +216,8 @@ void Game::editCreateSimSim(const app::CreateSimWindow::Click& click) {
         }
         editing.now.person.setFitness(fitness);
         editing.now.look.setFitness(click.flag != 0 ? 2 : 0);
+        // The body takes its shape from the person data.
+        ts2::sim::CreateSimLot(lotLife_->simulation(), createSim_->college).setPerson(editing.sim, editing.now.person);
         changed = kFitnessChanged;
         break;
     }
