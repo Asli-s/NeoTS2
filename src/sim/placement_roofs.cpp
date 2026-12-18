@@ -1,6 +1,6 @@
 #include "sim/placement_roofs.hpp"
 
-#include "scene/lot_parts.hpp"
+#include "scene/roof_plan.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,7 +11,7 @@ namespace ts2::sim {
 struct PlacementRoofs::Roof {
     std::int32_t level = 0;  // the level the roof is saved on
     std::uint32_t type = 0;
-    std::optional<scene::RoofGrid> grid;
+    std::optional<scene::LotRoof> shape;
 };
 
 PlacementRoofs::~PlacementRoofs() = default;
@@ -26,10 +26,7 @@ PlacementRoofs::PlacementRoofs(const content::Lot& lot) {
     // The eaves stand on the roof's storey, as the scene builds them.
     const scene::Heights heights(lot);
     for (const auto& r : lot.roofs) {
-        Roof roof{r.level0, r.type, std::nullopt};
-        const float eave = heights.corner(content::gridIndex(lot, r.level0), r.x0, r.y0);
-        roof.grid = scene::RoofGrid::of(r, eave);
-        roofs_.push_back(std::move(roof));
+        roofs_.push_back({r.level0, r.type, scene::LotRoof::of(r, lot, heights, nullptr)});
     }
 }
 
@@ -52,7 +49,7 @@ bool PlacementRoofs::tooLow(float x, float y, std::int32_t level) const {
     // Only roofs saved on the spot's storey or the one below can cover it, so a roof storeys higher
     // up doesn't make the rooms under it count as under a roof.
     const bool covered = std::ranges::any_of(roofs_, [&](const Roof& r) {
-        return (r.level == level || r.level == level - 1) && r.grid && r.grid->inGrid(x, y);
+        return (r.level == level || r.level == level - 1) && r.shape && r.shape->inGrid(x, y);
     });
     if (!covered) {
         return false;
@@ -66,8 +63,8 @@ bool PlacementRoofs::tooLow(float x, float y, std::int32_t level) const {
         float h = 0;
         if (r.type == kType15) {
             h = floor + kType15Height;
-        } else if (r.grid) {
-            h = r.grid->heightFrom(x, y, level);
+        } else if (r.shape) {
+            h = r.shape->heightFrom(x, y, level);
         } else {
             continue;
         }

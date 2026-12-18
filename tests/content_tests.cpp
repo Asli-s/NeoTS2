@@ -8,6 +8,7 @@
 #include "content/floor_edit.hpp"
 #include "content/stair_plan.hpp"
 #include "content/lot_build_save.hpp"
+#include "formats/roofs.hpp"
 #include "formats/lot_grid.hpp"
 #include "formats/qfs.hpp"
 #include "formats/stringmap.hpp"
@@ -73,8 +74,23 @@ void buildScriptsReadPatternsAndWallStyles() {
     b.addRoofPatterns("version 1\nroofPattern 0\nrooftop \"roof-manor\"\nrooftopbump \"roof-manor-bump\"\nmayUseBump true\n"
                       "roofunder \"roof-manor-under\"\nroofedges \"roof-manor-edges\"\nrooftrim \"roof-manor-trim\"\nnotInCatalog\ndefault");
     const auto& manor = b.roofPatterns.at(0);
+    CHECK(!manor.inCatalog && manor.textIndex == -1);
+    b.addRoofPatterns("catalogTextResource build 141\nroofPattern 9\ncatalogTextIndex 4\nnotInCatalog\n");
+    CHECK(b.roofPatternTextFile == "build" && b.roofPatternTextTable == 141);
+    CHECK(!b.roofPatterns.at(9).inCatalog && b.roofPatterns.at(9).textIndex == 4);
     CHECK(manor.top == "roof-manor" && manor.under == "roof-manor-under" && manor.edges == "roof-manor-edges" && manor.trim == "roof-manor-trim");
     CHECK(b.defaultRoofPattern == 0u);
+    // The Roof tool's kinds. A later product's kinds join the earlier ones, and a broken slope is left out.
+    b.addRoofKinds("version 1\ncatalogTextResource build 140\nbuildTipIndex 15\nroof 5\nroofFloorPattern \"CCC26098\"\n"
+                   "thumbnailResource 0x499db772 0xe9261500\ncatalogTextIndex 5\nroof 4\nroofSlope steep\n");
+    b.addRoofKinds("version 1\ncatalogTextResource build 140\nroof 26\nroofSlope .35\ncatalogTextIndex 29\nroof 5\nroofFloorPattern \"CCC26098\"\n"
+                   "thumbnailResource 0x499db772 0xe9261500\ncatalogTextIndex 5\n");
+    CHECK((b.roofKindOrder == std::vector<std::uint32_t>{5, 4, 26}));
+    const auto& mansard = b.roofKinds.at(5);
+    CHECK(b.roofTextFile == "build" && b.roofTextTable == 140 && b.roofKinds.size() == 3);
+    CHECK(mansard.floorPattern == "ccc26098" && mansard.textIndex == 5 && mansard.tip == 0 && !mansard.slope);
+    CHECK(mansard.thumbnailGroup == 0x499DB772 && mansard.thumbnailInstance == 0xE9261500);
+    CHECK(!b.roofKinds.at(4).slope && b.roofKinds.at(26).slope == 0.35f && b.roofKinds.at(26).tip == 0);
     // Each deck, foundation, pool and stage product's top floor, by its id.
     b.addPlatforms("version 2\nfoundation 0\nwallStyle 23\nfloorPattern \"floor_plywoodFoundation\"\ndeck 1\nwallStyle 16\n"
                    "floorPattern \"deckDarkRedwood\"\npool 3\nfloorPattern \"floor_poolRoundedLipBlue\"\nstage 4\nfloorPattern \"loftSmallBirchPlanks\"\n");
@@ -2554,6 +2570,25 @@ void buildDataIsPutBackIntoTheLotPackage() {
     CHECK(floorBack && floorBack->cells == floor.elements && floorBack->width == 2);
     CHECK(image.resources[4].bytes == keptGrid);
     CHECK(bodyOf(image.resources[5]) == wallgraph::write(emptyLayer));
+
+    // The first roof adds the roofs' record. Unchanged roofs keep the record the lot came with, and
+    // taking the last one down empties it.
+    roofs::Roof gable;
+    gable.id = 1;
+    gable.x1 = gable.y1 = 4;
+    gable.type = 4;
+    gable.slope = 0.5f;
+    lot.roofs = {gable};
+    CHECK(content::putBuildRecords(image, lot) > 0 && image.resources.size() == 10);
+    CHECK(image.resources[9].key.type == roofs::kType && roofs::parse(bodyOf(image.resources[9])) == lot.roofs);
+    auto older = roofs::write(lot.roofs);
+    older.push_back(0);
+    image.resources[9] = dbpf::storeResource(image.resources[9].key, older);
+    (void)content::putBuildRecords(image, lot);
+    CHECK(bodyOf(image.resources[9]) == older);
+    lot.roofs.clear();
+    (void)content::putBuildRecords(image, lot);
+    CHECK(roofs::parse(bodyOf(image.resources[9])).empty());
 }
 
 // A package being read can be moved aside, as a save moves a character file it replaces, and goes on

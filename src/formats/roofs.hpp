@@ -19,8 +19,10 @@ struct Roof {
     // From version 2: the roof's own slope, stored as half the tangent of its angle (0.5 at
     // 45 degrees), or 0 when the lot's global slope applies.
     float slope = 0;
-    // A greenhouse roof's colour from its roofs.txt id: 24 metal, 25 white, any other green.
+    // The roofs.txt id it was drawn with. A greenhouse roof's gives its colour: 24 metal, 25 white, any
+    // other green.
     std::uint32_t extra = 0;
+    bool operator==(const Roof&) const = default;
 };
 
 // The lot's roofs (resource type 0xAB9406AA, versions 1 to 3).

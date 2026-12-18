@@ -194,10 +194,22 @@ void BuildScripts::addRoofPatterns(std::string_view text) {
         if (key == "roofPattern") {
             id = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
             pattern = &(roofPatterns[id] = RoofPatternTextures{});
+        } else if (key == "catalogTextResource") {
+            std::istringstream words(value);
+            std::string file;
+            std::uint32_t table = 0;
+            if (words >> file >> table) {
+                roofPatternTextFile = file;
+                roofPatternTextTable = table;
+            }
         } else if (pattern == nullptr) {
             return;
         } else if (key == "default") {
             defaultRoofPattern = id;
+        } else if (key == "notInCatalog") {
+            pattern->inCatalog = false;
+        } else if (key == "catalogTextIndex") {
+            pattern->textIndex = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
         } else if (key == "rooftop") {
             pattern->top = value;
         } else if (key == "roofunder") {
@@ -206,6 +218,51 @@ void BuildScripts::addRoofPatterns(std::string_view text) {
             pattern->edges = value;
         } else if (key == "rooftrim") {
             pattern->trim = value;
+        }
+    });
+}
+
+void BuildScripts::addRoofKinds(std::string_view text) {
+    RoofKind* kind = nullptr;
+    int tip = 0;  // for the kinds that follow
+    forEachLine(text, [&](const std::string& key, const std::string& value) {
+        if (key == "catalogTextResource") {
+            std::istringstream words(value);
+            std::string file;
+            std::uint32_t table = 0;
+            if (words >> file >> table) {
+                roofTextFile = file;
+                roofTextTable = table;
+            }
+        } else if (key == "buildTipIndex") {
+            tip = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
+        } else if (key == "roof") {
+            const auto id = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
+            if (!roofKinds.contains(id)) {
+                roofKindOrder.push_back(id);
+            }
+            kind = &(roofKinds[id] = RoofKind{});
+            kind->tip = tip;
+        } else if (kind == nullptr) {
+            return;
+        } else if (key == "catalogTextIndex") {
+            kind->textIndex = static_cast<int>(std::strtol(value.c_str(), nullptr, 10));
+        } else if (key == "thumbnailResource") {
+            std::istringstream words(value);
+            std::string group, instance;
+            if (words >> group >> instance) {
+                kind->thumbnailGroup = static_cast<std::uint32_t>(std::strtoul(group.c_str(), nullptr, 0));
+                kind->thumbnailInstance = static_cast<std::uint32_t>(std::strtoul(instance.c_str(), nullptr, 0));
+            }
+        } else if (key == "roofSlope") {
+            const float slope = std::strtof(value.c_str(), nullptr);
+            // A slope that is no number, or steeper than any roof in the game, is a broken script.
+            constexpr float kSteepest = 10;
+            if (slope > 0 && slope <= kSteepest) {
+                kind->slope = slope;
+            }
+        } else if (key == "roofFloorPattern") {
+            kind->floorPattern = lower(value);
         }
     });
 }
@@ -565,6 +622,7 @@ BuildScripts loadBuildScripts(const std::vector<Product>& products) {
         scripts.addPatterns(read(folder / "wallPatterns.txt"), true);
         scripts.addWallStyles(read(folder / "walls.txt"));
         scripts.addRoofPatterns(read(folder / "roofPatterns.txt"));
+        scripts.addRoofKinds(read(folder / "roofs.txt"));
         scripts.addFenceArches(read(folder / "fencearches.txt"));
         scripts.addFences(read(folder / "fences.txt"));
         scripts.addPlatforms(read(folder / "deckfoundations.txt"));

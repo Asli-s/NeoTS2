@@ -756,6 +756,11 @@ DrawUniforms FramePlan::uniformsFor(const RendererState& s, const ResourceQuery&
         vu.frame.specular[3] = lit->specPower;
     }
     const scene::Material* m = d.material;
+    if (m && m->depthOffset != 0) {
+        // The camera's near plane is the game's, so the same step in depth moves it as far.
+        constexpr float kDepthStep = 1.0f / 32768;
+        vu.frame.celHalf[3] = static_cast<float>(m->depthOffset) * kDepthStep;
+    }
     const bool skirt = d.instance->part == scene::Part::Skirt;
     const scene::ObjectLighting* lighting = s.objectLighting_ ? &*s.objectLighting_ : nullptr;
     const auto& parts = d.instance->partLightSets;

@@ -30,11 +30,11 @@ std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool h
 // The name a covering's cached catalog picture is filed under: its GUID as 8 lower-case hex digits.
 std::string coveringPictureName(std::uint32_t guid);
 
-// A fence or half wall as the Fences and 1/2 Walls catalogs list it: a fence property set (XFNC
-// resource 0x2CB230B8 in each product's Catalog/Patterns packages). Its name, description and price
-// are strings 0, 1 and 2 of the string table the set names (stringsetgroupid, stringsetid).
+// A fence, half wall or roof pattern as its catalog lists it: a fence or roof property set (resource
+// 0x2CB230B8 or 0xACA8EA06 in each product's Catalog/Patterns packages). Its name, description and
+// price are strings 0, 1 and 2 of the string table the set names (stringsetgroupid, stringsetid).
 struct CatalogFence {
-    std::uint32_t guid = 0;  // a script fence's id
+    std::uint32_t guid = 0;  // the id of a script's fence or roof pattern
     std::string name, description;
     int price = 0;
     bool listed = true;  // whether the catalog shows it
@@ -51,5 +51,9 @@ std::vector<CatalogFence> loadHalfWalls(const std::vector<Product>& products);
 // is true: greenhouse fences (isgreenhouse) and script fences marked notInCatalog. A set whose GUID
 // came already is passed over. The fence arches the catalog lists after the fences aren't in this list.
 std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::vector<CatalogFence> scriptFences, bool hidden = false);
+
+// The roof patterns the Roof Patterns catalog shows, sorted as the fences are, but with the script's
+// (roofPatterns.txt) after the sets before the sort.
+std::vector<CatalogFence> loadRoofPatterns(const std::vector<Product>& products, std::vector<CatalogFence> scriptPatterns);
 
 } // namespace ts2::content

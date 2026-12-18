@@ -362,31 +362,49 @@ void LotSceneBuilder::drawTerrain() {
         instance->lightMapOnly = true;
         instance->lightMapMultiply = true;
     }
-    // The ground storey's grid for Buy and Build modes, the texture once per tile over the whole
-    // ground. The game draws it only where no floor is, which the floors standing just above the
-    // ground do here by hiding it.
+    // The ground storey's grid for Buy and Build modes, the texture once per tile. Each cell is split
+    // along the tile's diagonal it lies on, so that every triangle stays inside one quarter.
     if (const int material = b_.groundGridMaterial(); instance && material >= 0) {
         Primitive grid;
         grid.material = material;
         grid.positions = canvas.positions;
         grid.normals = canvas.normals;
-        grid.indices = canvas.indices;
         grid.uvs.reserve(canvas.positions.size() / 3 * 2);
         for (std::size_t p = 0; p + 2 < canvas.positions.size(); p += 3) {
             grid.uvs.insert(grid.uvs.end(), {canvas.positions[p], canvas.positions[p + 1]});
+        }
+        for (std::uint32_t i = 0; i + 1 < columns; ++i) {
+            for (std::uint32_t j = 0; j + 1 < rows; ++j) {
+                if (open(i, j)) {
+                    continue;
+                }
+                auto& quarters = drawnGround->gridQuarters;
+                if (const auto cut = cutCells.find({i, j}); cut != cutCells.end()) {
+                    quarters.insert(quarters.end(), cut->second.begin(), cut->second.end());
+                    continue;
+                }
+                const std::uint32_t a = i * rows + j, b = (i + 1) * rows + j;
+                if (i % kSteps + j % kSteps == kSteps - 1) {
+                    quarters.insert(quarters.end(), {a, b, a + 1, b, b + 1, a + 1});
+                } else {
+                    quarters.insert(quarters.end(), {a, b, b + 1, a, b + 1, a + 1});
+                }
+            }
         }
         Mesh gridMesh;
         gridMesh.name = "ground grid";
         gridMesh.primitives.push_back(std::move(grid));
         b_.scene().meshes.push_back(std::move(gridMesh));
         const int level = instance->level;
-        if (auto* placed = b_.place(static_cast<int>(b_.scene().meshes.size() - 1), "ground grid", Transform::at(0, 0, -kGroundDrop, 0))) {
+        if (auto* placed = b_.place(static_cast<int>(b_.scene().meshes.size() - 1), "ground grid", Transform{})) {
             placed->part = Part::Grid;
             placed->level = level;
             drawnGround->meshes.push_back(static_cast<int>(b_.scene().meshes.size() - 1));
+            drawnGround->grid = drawnGround->meshes.back();
         }
     }
     b_.scene().lotGround = std::move(drawnGround);
+    regridLotGround(b_.scene(), lot_);
 }
 
 // The Buy and Build grid of each storey above the ground: the game lays it on that storey's quarters
@@ -699,6 +717,35 @@ void LotSceneBuilder::drawFloors() {
 }
 
 } // namespace lotscene
+
+int regridLotGround(Scene& scene, const content::Lot& lot) {
+    const LotGround* g = scene.lotGround.get();
+    if (g == nullptr || g->grid < 0 || static_cast<std::size_t>(g->grid) >= scene.meshes.size() || scene.meshes[static_cast<std::size_t>(g->grid)].primitives.empty()) {
+        return -1;
+    }
+    Primitive& grid = scene.meshes[static_cast<std::size_t>(g->grid)].primitives.front();
+    const auto floors = lot.grids.find(content::kFloorGridInstance);
+    const bool floored = floors != lot.grids.end() && floors->second.elementSize == 8;
+    const std::size_t count = grid.positions.size() / 3;
+    grid.indices.clear();
+    for (std::size_t k = 0; k + 2 < g->gridQuarters.size(); k += 3) {
+        const std::uint32_t a = g->gridQuarters[k], b = g->gridQuarters[k + 1], c = g->gridQuarters[k + 2];
+        if (a >= count || b >= count || c >= count) {
+            continue;
+        }
+        const float x = (grid.positions[a * 3] + grid.positions[b * 3] + grid.positions[c * 3]) / 3;
+        const float y = (grid.positions[a * 3 + 1] + grid.positions[b * 3 + 1] + grid.positions[c * 3 + 1]) / 3;
+        const float tileX = std::floor(x), tileY = std::floor(y);
+        const float dx = x - tileX - 0.5f, dy = y - tileY - 0.5f;
+        // Quarters in the floor grid's order: low x, high y, high x, low y.
+        const std::size_t quarter = std::abs(dx) > std::abs(dy) ? (dx < 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+        if (floored && floors->second.i16(g->level, static_cast<std::int32_t>(tileX), static_cast<std::int32_t>(tileY), quarter) != 0) {
+            continue;
+        }
+        grid.indices.insert(grid.indices.end(), {a, b, c});
+    }
+    return g->grid;
+}
 
 std::vector<std::size_t> moveLotGround(Scene& scene, const content::Lot& lot, std::vector<std::pair<std::uint32_t, std::uint32_t>>* runs) {
     std::vector<std::size_t> changed;

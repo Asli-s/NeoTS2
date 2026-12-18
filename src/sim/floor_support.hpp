@@ -26,9 +26,9 @@ using ColumnLookup = std::function<std::optional<std::uint16_t>(std::uint32_t gu
 
 // Where Build mode lets a floor go on the storeys above the ground: a level tile inside the lot's
 // edge that is held up from below (a room of wall graph 6, a column, a load-bearing wall or fence
-// post), or one beside a tile held up by a room or column. Beside a floor, a tile two or three steps
-// from such support, or within one tile of a load-bearing wall, counts too. Platform pieces below
-// don't count yet.
+// post, or the flat top of a mansard roof), or one beside a tile held up by a room or column. Beside a
+// floor, a tile two or three steps from such support, or within one tile of a load-bearing wall, counts
+// too. Platform pieces below don't count yet.
 class FloorSupport {
 public:
     FloorSupport(const content::Lot& lot, const PartitionLookup& partitions, const ColumnLookup& columns);
@@ -64,6 +64,8 @@ private:
     // a column stands on that tile.
     bool regionBelow(std::int32_t gridLevel, std::int32_t x, std::int32_t y, int quarters) const;
     bool wallsBelow(std::int32_t gridLevel, std::int32_t x, std::int32_t y) const;
+    // Whether the tile lies on the flat top of a mansard roof one storey down.
+    bool flatRoofBelow(std::int32_t gridLevel, std::int32_t x, std::int32_t y) const;
     bool floored(std::int32_t gridLevel, std::int32_t x, std::int32_t y, int quarter) const;
 
     const content::Lot& lot_;

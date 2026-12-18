@@ -17,8 +17,9 @@ namespace app {
 // type (OBJD 0x45) and build subsort (OBJD 0x4A) have the button's bits. Wall and floor catalogs
 // list the coverings of the button's subsort. The wall tool lists its own entries, and 1/2 Walls the
 // half walls, Fences the fences, and Fireplaces the mantles of the catalog scripts' fireplaces.
-// Foundations & Decks lists the platform tool's kinds. Roofs, terrain and the other tools aren't
-// listed yet.
+// Foundations & Decks lists the platform tool's kinds, and Roofs the Roof tool's and the roof patterns.
+// Its Auto Roof and roof angle buttons show a panel of their own instead of a catalog. Dormers and the
+// rest of terrain aren't listed yet.
 class BuildPanel {
 public:
     // The wall tool category's Walls & Rooms button, which picks the wall tool.
@@ -35,8 +36,9 @@ public:
         std::string subsort;
     };
     // What the catalog shown lists: objects, wall coverings, floor coverings, the wall tool's own
-    // entries, half walls, fences, the platform tool's kinds or the terrain tools of Elevation.
-    enum class Listing { Objects, Walls, Floors, Tools, HalfWalls, Fences, Platforms, Elevation };
+    // entries, half walls, fences, greenhouse items (see setGreenhouse), the platform tool's kinds, the Roof tool's, the roof patterns, nothing
+    // but the Auto Roof buttons or the roof angle slider, or the terrain tools of Elevation.
+    enum class Listing { Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Platforms, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation };
 
     // `root` is the loaded panel script's root window.
     void attach(ts2::ui::Screen& screen, int root);
@@ -53,6 +55,9 @@ public:
     void setHalfWalls(std::vector<std::uint32_t> guids);
     // The fences' GUIDs, in the order Fences lists them.
     void setFences(std::vector<std::uint32_t> guids);
+    // What the garden center's greenhouse button lists after its objects: the GUIDs of the greenhouse
+    // walls, then the greenhouse roofs by their ids in setRoofs.
+    void setGreenhouse(std::vector<std::uint32_t> items);
     // Whether Miscellaneous shows Fences, which uses the wall tool.
     bool fencesOpen() const;
     // The fireplaces' mantle GUIDs, in the order Fireplaces lists them.
@@ -63,6 +68,26 @@ public:
     // The platform tool's kinds, by the ids the grid shows them under (never 0), in the order
     // Foundations & Decks lists them.
     void setPlatforms(std::vector<std::uint32_t> platforms);
+    // The Roof tool's kinds, in the same way.
+    void setRoofs(std::vector<std::uint32_t> roofs);
+    // The roof patterns' GUIDs, in the order Roof Patterns lists them.
+    void setRoofPatterns(std::vector<std::uint32_t> guids);
+    // Whether Roof Patterns, Auto Roof or the roof angle slider was opened since the last call.
+    bool takeRoofOptionOpened() { return std::exchange(roofOptionOpened_, false); }
+    // The Auto Roof button clicked, once: a scene::AutoRoof number, 0 for Remove Roofs, and whether the
+    // roofs there are to stay.
+    struct AutoRoofPick {
+        std::uint32_t kind = 0;
+        bool keep = false;
+    };
+    std::optional<AutoRoofPick> takeAutoRoof() { return std::exchange(autoRoofPicked_, std::nullopt); }
+    // The angle the slider shows, in degrees.
+    int roofAngle() const { return kLeastRoofAngle + angleBar_.value(); }
+    // The mouse on the catalog and the slider, at screen (x, y).
+    void mouseAt(int x, int y);
+    void mouseButton(int x, int y, bool down);
+    // Called each frame.
+    void tick();
     // The terrain tools Elevation lists, by the ids the grid shows them under (never 0), in order.
     void setElevation(std::vector<std::uint32_t> tools);
     Listing listing() const { return listing_; }
@@ -74,8 +99,8 @@ public:
     // Opens the category and sub-category listing object `guid` (the first button whose build type
     // and subsort bits it has), on its page with its cell pressed. False for an item not listed.
     bool showItem(std::uint32_t guid);
-    // Opens Miscellaneous on Fences with fence or arch `guid` pressed, and picks the wall tool, as the
-    // eyedropper's pick of a fence does.
+    // Opens Miscellaneous on Fences with fence or arch `guid` pressed, or the greenhouse list for a
+    // greenhouse wall, and picks the wall tool, as the eyedropper's pick of a fence does.
     void showFence(std::uint32_t guid);
     // Handles a click on one of the panel's own windows. Returns whether it was one.
     bool clicked(int window);
@@ -83,6 +108,7 @@ public:
     // Whether the strip has the look of buying at wholesale.
     void setWholesale(bool wholesale);
     bool wallCategoryOpen() const { return category_ == kWallCategory; }
+    bool gardenCategoryOpen() const { return category_ == kGardenCategory; }
     bool floorCategoryOpen() const { return category_ == kFloorCategory; }
     bool wallCoveringCategoryOpen() const { return category_ == kWallCoveringCategory; }
     bool staircaseListOpen() const;
@@ -101,12 +127,18 @@ private:
     static constexpr int kWallCategory = 0;
     static constexpr int kFloorCategory = 3;
     static constexpr int kWallCoveringCategory = 4;
+    static constexpr int kGardenCategory = 7;
     static constexpr int kMiscCategory = 9;
     static constexpr std::uint32_t kFireplacesButton = 0x0000BA30;
     static constexpr int kStairsCategory = 5;
     static constexpr std::uint32_t kStaircasesButton = 0x0000B640;
 
+    static constexpr int kLeastRoofAngle = 15, kMostRoofAngle = 75;
+
     void layout();
+    bool autoRoofClicked(int window);
+    void attachRoofAngle();
+    void showRoofAngle();
 
     ts2::ui::Screen* screen_ = nullptr;
     int root_ = -1;
@@ -121,10 +153,19 @@ private:
     std::vector<std::uint32_t> tools_;  // see setTools
     std::vector<std::uint32_t> halfWalls_;
     std::vector<std::uint32_t> fences_;
+    std::vector<std::uint32_t> greenhouse_;  // see setGreenhouse
     std::vector<std::uint32_t> fireplaces_;
     std::vector<std::uint32_t> staircases_;
     std::vector<std::uint32_t> platforms_;  // see setPlatforms
+    std::vector<std::uint32_t> roofs_;      // see setRoofs
+    std::vector<std::uint32_t> roofPatterns_;
     std::vector<std::uint32_t> elevation_;  // see setElevation
+    int autoRoofPanel_ = -1;                // the Auto Roof buttons' panel
+    std::optional<AutoRoofPick> autoRoofPicked_;
+    int anglePanel_ = -1;                   // the roof angle's slider panel
+    GameScrollBar angleBar_;                // its value counts up from the least angle
+    int angleShown_ = 0;
+    bool roofOptionOpened_ = false;  // see takeRoofOptionOpened
     Listing listing_ = Listing::Objects;
     bool wallPicked_ = false;  // see takeWallPicked
     std::optional<int> brushSizePicked_;  // see takeBrushSize

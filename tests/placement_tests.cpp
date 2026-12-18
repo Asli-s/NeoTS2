@@ -244,6 +244,24 @@ void floorsNeedSupport() {
     // Without the load-bearing style nothing holds the floor up.
     const ts2::sim::FloorSupport unknown(lot, {}, {});
     CHECK(!unknown.allowed(1, 2, 3));
+
+    // A mansard roof holds up a floor on its flat top, three tiles in from each side, and nowhere else.
+    ts2::content::Lot roofed;
+    roofed.worldBounds = ts2::content::WorldBounds{0, 0, 0, 13, 13, 1};
+    roofed.grids[ts2::content::kFloorGridInstance] = makeGrid(14, 14, 2, 8);
+    roofed.grids[ts2::content::kFloorHeightGridInstance] = makeGrid(15, 15, 2, 4);
+    ts2::roofs::Roof mansard;
+    mansard.type = 6;
+    mansard.x0 = 10;
+    mansard.y0 = 2;
+    mansard.x1 = 2;
+    mansard.y1 = 9;
+    roofed.roofs = {mansard};
+    const ts2::sim::FloorSupport onRoof(roofed, {}, {});
+    CHECK(onRoof.allowed(1, 5, 5) && onRoof.allowed(1, 6, 5));
+    CHECK(!onRoof.allowed(1, 4, 5) && !onRoof.allowed(1, 7, 5) && !onRoof.allowed(1, 5, 4) && !onRoof.allowed(1, 5, 6));
+    roofed.roofs[0].type = 5;
+    CHECK(!ts2::sim::FloorSupport(roofed, {}, {}).allowed(1, 5, 5));
 }
 
 } // namespace

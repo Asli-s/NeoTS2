@@ -31,6 +31,10 @@ std::vector<int> takeMaterials(ts2::scene::Scene& lot, const ts2::scene::Scene& 
 // with objects tied to it is remembered (LotWalls::gone) until one stands there again.
 WallUploads putRebuiltWalls(ts2::scene::Scene& lot, ts2::scene::Scene& rebuilt, const std::vector<std::string>& imageKeys,
                             std::map<std::string, int>& sharedImages, const InstanceStands& stands);
+// Puts roofs drawn again (see ts2::scene::rebuildLotRoofs) in place of the lot's old ones, or with
+// `preview` the roof the Roof tool is drawing in place of its last one.
+WallUploads putRebuiltRoofs(ts2::scene::Scene& lot, ts2::scene::Scene& rebuilt, const std::vector<std::string>& imageKeys,
+                            std::map<std::string, int>& sharedImages, bool preview);
 // The walls remembered as gone with a tied object standing, the only ones a redraw gives cuts back to.
 std::vector<ts2::scene::LotWalls::Gone> goneWithObjectsStanding(const ts2::scene::LotWalls& walls, const InstanceStands& stands);
 // A wall whose door or window no longer stands loses its cut. While the object is only put aside, the

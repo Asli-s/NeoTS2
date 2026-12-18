@@ -3,7 +3,9 @@
 #include "diag/log.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 
 // Round roofs as the game builds them: cones (type 7), domes (8) and octagonal spires (9) are rings of
 // points rising from the eaves, a ring per course of shingles. The first two hang under the eave line as
@@ -109,14 +111,35 @@ void addRingRoof(Surfaces& surfaces, const RoofLook& look, int rings, int seg, f
     }
 }
 
+using Octagon = std::array<std::array<float, 2>, 8>;
+
+// The corners round (0, 0) of a spire `width` tiles wide with its overhang, each moved out by `extra`.
+Octagon octagon(float width, float extra) {
+    const float p = width - 1;
+    const float a0 = (p - 2 * std::floor(p / 3)) * 0.5f, b0 = p * 0.5f, l = std::hypot(a0, b0);
+    const float s = (extra + l) / l, a = s * a0, b = s * b0;
+    return {{{a, -b}, {b, -a}, {b, a}, {a, b}, {-a, b}, {-b, a}, {-b, -a}, {-a, -b}}};
+}
+
+// How far up a spire a point is, from 0 at its sides and beyond them to 1 in the middle.
+float upSpire(const Octagon& corner, float x, float y) {
+    const auto cross = [](float ax, float ay, float bx, float by) { return ax * by - ay * bx; };
+    for (std::size_t i = 0; i < corner.size(); ++i) {
+        const auto &c = corner[i], &d = corner[(i + 1) % corner.size()];
+        const float whole = cross(c[0], c[1], d[0], d[1]);
+        const float toC = cross(x, y, d[0], d[1]) / whole, toD = cross(c[0], c[1], x, y) / whole;
+        if (toC >= 0 && toD >= 0 && toC + toD <= 1) {
+            return 1 - toC - toD;
+        }
+    }
+    return 0;
+}
+
 // An octagonal spire: an octagon three tiles across (for a one-tile roof) grown by half a tile,
 // shrinking ring by ring to a point, its sides cut at a tile from each corner. A narrow strip of the
 // cap texture runs up each side of every corner.
 void addSpire(Surfaces& surfaces, const RoofLook& look, float width, float height, float slope, float cx, float cy, float z0) {
-    const float p = width - 1;
-    const float a0 = (p - 2 * std::floor(p / 3)) * 0.5f, b0 = p * 0.5f, l = std::hypot(a0, b0);
-    const float s = (0.5f + l) / l, a = s * a0, b = s * b0;
-    const std::array<std::array<float, 2>, 8> corner{{{a, -b}, {b, -a}, {b, a}, {a, b}, {-a, b}, {-b, a}, {-b, -a}, {-a, -b}}};
+    const Octagon corner = octagon(width, 0.5f);
     auto side = [&](int i) { return corner[static_cast<std::size_t>((i + 1) & 7)]; };
     std::array<int, 8> points{};
     std::array<int, 8> first{};
@@ -160,7 +183,10 @@ void addSpire(Surfaces& surfaces, const RoofLook& look, float width, float heigh
     m.positions.push_back({cx, cy, z0 - 0.25f});  // the underside's center
     m.uvs.push_back({0, 0});
     // The corner strips: a tenth of a tile wide on each side of a corner, from the eave line up
-    // toward a point over the center at the shingles' last course, stopping a quarter short.
+    // toward a point over the center at the shingles' last course, stopping a quarter short. They lie
+    // in the shingles' plane, where the game draws them nearer with a depth offset. Here they stand
+    // out a little from the corner instead, both strips of a corner by the same step so they still meet.
+    constexpr float kStandOut = 0.01f;
     const std::array<float, 3> top{0, 0, rise.at};
     const int strip = static_cast<int>(m.uvs.size());
     m.uvs.insert(m.uvs.end(), {{0, kTile}, {51 / 511.f, kTile}, {153 / 511.f, 0}, {kTile, 0}});
@@ -176,7 +202,12 @@ void addSpire(Surfaces& surfaces, const RoofLook& look, float width, float heigh
         const std::array<float, 3> e{top[0] - 0.1f * w[0] / wl - c[0] - dir[0], top[1] - 0.1f * w[1] / wl - c[1] - dir[1],
                                      top[2] - 0.1f * w[2] / wl};
         const float stop = (std::sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]) - 0.25f) / wl;
-        auto run = [&](const std::array<float, 2>& p0, const std::array<float, 2>& p1, const std::array<float, 3>& up, int way) {
+        auto run = [&](const std::array<float, 2>& at, std::array<float, 2> p0, std::array<float, 2> p1, const std::array<float, 3>& up, int way) {
+            const float out = kStandOut / std::hypot(at[0], at[1]);
+            for (std::size_t axis = 0; axis < 2; ++axis) {
+                p0[axis] += at[axis] * out;
+                p1[axis] += at[axis] * out;
+            }
             strips.push_back({static_cast<int>(m.positions.size()), i, way});
             for (int j = 0; j <= pieces; ++j) {
                 const float t = std::min(static_cast<float>(j) / static_cast<float>(pieces), stop);
@@ -184,8 +215,8 @@ void addSpire(Surfaces& surfaces, const RoofLook& look, float width, float heigh
                 m.positions.push_back({cx + p1[0] + up[0] * t, cy + p1[1] + up[1] * t, z0 + up[2] * t});
             }
         };
-        run(c, {c[0] + dir[0], c[1] + dir[1]}, v, 0);
-        run({d[0] - dir[0], d[1] - dir[1]}, d, w, 1);
+        run(c, c, {c[0] + dir[0], c[1] + dir[1]}, v, 0);
+        run(d, {d[0] - dir[0], d[1] - dir[1]}, d, w, 1);
     }
 
     for (int band = 0; band < rings; ++band) {
@@ -223,26 +254,57 @@ void addSpire(Surfaces& surfaces, const RoofLook& look, float width, float heigh
 
 }  // namespace
 
-bool addRoundRoof(Surfaces& surfaces, const roofs::Roof& roof, float eave, const RoofLook& look, float lotWidth, float lotHeight) {
+std::optional<RoundRoof> RoundRoof::of(const roofs::Roof& roof, float lotWidth, float lotHeight) {
     if (roof.type < 7 || roof.type > 9) {
+        return std::nullopt;
+    }
+    constexpr float kOverhang = 0.5f;
+    RoundRoof r;
+    r.type = static_cast<int>(roof.type);
+    r.level = roof.level0;
+    r.slope = roof.slope > 0 ? roof.slope : 0.5f;
+    const float past = roof.type == 9 ? 1.0f : 0.0f;
+    r.minX = std::min(roof.x0, roof.x1) - past;
+    r.minY = std::min(roof.y0, roof.y1) - past;
+    r.maxX = std::max(roof.x0, roof.x1) + past;
+    r.maxY = std::max(roof.y0, roof.y1) + past;
+    if (roof.type == 9) {
+        r.minX = std::max(r.minX, 0.0f);
+        r.minY = std::max(r.minY, 0.0f);
+        r.maxX = std::min(r.maxX, lotWidth);
+        r.maxY = std::min(r.maxY, lotHeight);
+    }
+    r.minX -= kOverhang;
+    r.minY -= kOverhang;
+    r.maxX += kOverhang;
+    r.maxY += kOverhang;
+    return r;
+}
+
+float RoundRoof::radius() const { return std::hypot(maxX - minX, maxY - minY) * 0.5f; }
+
+bool RoundRoof::inGrid(float x, float y) const { return minX <= x && x <= maxX && minY <= y && y <= maxY; }
+
+float RoundRoof::heightFrom(float x, float y, int fromLevel) const {
+    const float in = fromLevel < level ? 0.5f : 0.0f;
+    if (!(minX + in <= x && x <= maxX - in && minY + in <= y && y <= maxY - in)) {
+        return std::numeric_limits<float>::lowest();
+    }
+    const float dx = x - (minX + maxX) * 0.5f, dy = y - (minY + maxY) * 0.5f, r = radius();
+    switch (type) {
+    case 7: return (r - std::hypot(dx, dy)) * slope + base;
+    case 8: return std::sqrt(std::max(r * r - (dx * dx + dy * dy), 0.0f)) + base;
+    default: return upSpire(octagon(maxX - minX, 0), dx, dy) * r * slope + base;
+    }
+}
+
+bool addRoundRoof(Surfaces& surfaces, const roofs::Roof& roof, float eave, const RoofLook& look, float lotWidth, float lotHeight) {
+    const auto shape = RoundRoof::of(roof, lotWidth, lotHeight);
+    if (!shape) {
         return false;
     }
-    float lx = std::min(roof.x0, roof.x1), hx = std::max(roof.x0, roof.x1);
-    float ly = std::min(roof.y0, roof.y1), hy = std::max(roof.y0, roof.y1);
-    if (roof.type == 9) {
-        // A spire stands over a tile more on each side, within the lot.
-        lx = std::max(0.0f, lx - 1);
-        ly = std::max(0.0f, ly - 1);
-        hx = std::min(lotWidth, hx + 1);
-        hy = std::min(lotHeight, hy + 1);
-    }
-    lx -= 0.5f;
-    ly -= 0.5f;
-    hx += 0.5f;
-    hy += 0.5f;
-    const float cx = (lx + hx) / 2, cy = (ly + hy) / 2, z0 = eave - 0.42f;
-    const float radius = std::hypot(hx - lx, hy - ly) * 0.5f;
-    const float slope = roof.slope > 0 ? roof.slope : 0.5f;
+    const float cx = (shape->minX + shape->maxX) / 2, cy = (shape->minY + shape->maxY) / 2, z0 = eave - 0.42f;
+    const float radius = shape->radius(), slope = shape->slope;
     const float around = std::ceil(2 * kPi * radius);
     // A broken file's roof could ask for millions of rings. Such a roof is left out.
     constexpr float kMaxVertices = 1 << 20;
@@ -253,7 +315,7 @@ bool addRoundRoof(Surfaces& surfaces, const roofs::Roof& roof, float eave, const
     }
     const int seg = around < 49 ? 48 : static_cast<int>(around);
     if (roof.type == 9) {
-        addSpire(surfaces, look, hx - lx, radius * slope, slope, cx, cy, z0);
+        addSpire(surfaces, look, shape->maxX - shape->minX, radius * slope, slope, cx, cy, z0);
     } else if (roof.type == 7) {
         const float height = radius * slope, len = std::hypot(height, radius);
         Rise rise{height};

@@ -787,7 +787,9 @@ void Game::hoverHand(const std::vector<std::uint8_t>& shown) {
             }
         }
     } else if (buyTool_ == app::LotUi::Tool::Wall || buyTool_ == app::LotUi::Tool::Floor || buyTool_ == app::LotUi::Tool::WallPaint ||
-               buyTool_ == app::LotUi::Tool::Stairs || buyTool_ == app::LotUi::Tool::Platform || buyTool_ == app::LotUi::Tool::Level ||
+               buyTool_ == app::LotUi::Tool::Stairs || buyTool_ == app::LotUi::Tool::Platform || buyTool_ == app::LotUi::Tool::Roof ||
+               buyTool_ == app::LotUi::Tool::GardenPlot ||
+               buyTool_ == app::LotUi::Tool::RoofPattern || buyTool_ == app::LotUi::Tool::AutoRoof || buyTool_ == app::LotUi::Tool::RoofAngle || buyTool_ == app::LotUi::Tool::Level ||
                buyTool_ == app::LotUi::Tool::Sculpt) {
         lotLife_->setDesignHovered(0);
     } else if (buyTool_ != app::LotUi::Tool::Hand) {
@@ -855,6 +857,9 @@ void Game::updateBuildTools(const std::vector<std::uint8_t>& shown) {
     updatePaintTool(ray(Tool::WallPaint, paintMouse_));
     updateStairsTool(ray(Tool::Stairs, stairsMouse_));
     updatePlatformTool(shown, ray(Tool::Platform, platformMouse_));
+    updatePlotTool(shown, ray(Tool::GardenPlot, plotMouse_));
+    updateRoofTool(shown, ray(Tool::Roof, roofMouse_));
+    updateRoofAngleTool(ray(Tool::RoofAngle, roofMouse_));
     updateLevelTool(shown, ray(Tool::Level, levelScreenMouse_));
     updateSculptTool(shown, ray(Tool::Sculpt, sculptScreenMouse_));
 }
@@ -1043,9 +1048,16 @@ void Game::updateInventoryHand() {
 void Game::updateCatalogPicks() {
     if (const auto bought = lotUi_.takeBought(); bought && (lotUi_.mode() == app::LotUi::Mode::Buy || lotUi_.mode() == app::LotUi::Mode::Build) &&
                                                    lotLife_->handAffords(*bought)) {
-        buyHand_.buy(*lotLife_, *bought, lotUi_.boughtColours());
+        // Garden plots are drawn, not put down one by one.
+        if (*bought == kGardenPlotGuid) {
+            pickBuyTool(app::LotUi::Tool::GardenPlot);
+        } else {
+            buyHand_.buy(*lotLife_, *bought, lotUi_.boughtColours());
+            buyTool_ = app::LotUi::Tool::Hand;
+            cursors_.show(buyHand_.carrying() ? app::Cursors::kHandHolding : app::Cursors::kArrow);
+        }
+    } else if (buyTool_ == app::LotUi::Tool::GardenPlot && !lotUi_.gardenOpen()) {
         buyTool_ = app::LotUi::Tool::Hand;
-        cursors_.show(buyHand_.carrying() ? app::Cursors::kHandHolding : app::Cursors::kArrow);
     }
     // The held object's panel is for lifted objects only.
     lotUi_.setHeld(buyHand_.buying() ? 0 : buyHand_.carried());
@@ -1078,6 +1090,26 @@ void Game::updateCatalogPicks() {
         pickBuyTool(app::LotUi::Tool::Platform);
     } else if (buyTool_ == app::LotUi::Tool::Platform && !lotUi_.platformCategoryOpen()) {
         buyTool_ = app::LotUi::Tool::Hand;
+    }
+    if (lotUi_.takeRoofPicked()) {
+        pickBuyTool(app::LotUi::Tool::Roof);
+    } else if (buyTool_ == app::LotUi::Tool::Roof && !lotUi_.roofTypesOpen()) {
+        buyTool_ = app::LotUi::Tool::Hand;
+    }
+    const auto roofOption = lotUi_.roofOptionOpen();
+    if (lotUi_.takeRoofOptionOpened() && roofOption) {
+        pickBuyTool(*roofOption);
+    } else if ((buyTool_ == app::LotUi::Tool::RoofPattern || buyTool_ == app::LotUi::Tool::AutoRoof || buyTool_ == app::LotUi::Tool::RoofAngle) &&
+               roofOption != buyTool_) {
+        buyTool_ = app::LotUi::Tool::Hand;
+    }
+    if (const auto pattern = lotUi_.takeRoofPattern()) {
+        pickBuyTool(app::LotUi::Tool::RoofPattern);
+        setRoofPattern(*pattern);
+    }
+    if (const auto roofs = lotUi_.takeAutoRoof()) {
+        pickBuyTool(app::LotUi::Tool::AutoRoof);
+        buildAutoRoof(roofs->kind, roofs->keep);
     }
     if (lotUi_.takeElevationPicked()) {
         const auto choice = lotUi_.elevationChoice();

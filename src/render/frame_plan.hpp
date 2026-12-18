@@ -35,7 +35,9 @@ struct VertexUniforms {
     // y: the rim's offset, or the outline's depth push, z: the rim's light damping, w: shininess.
     float cel[4];
     float celLight[4];  // xyz: toward the light in the world, w: the outline's width
-    float celHalf[4];   // xyz: the camera's right, forward and up added together (see celShadeLight in object_light.hlsli)
+    // xyz: the camera's right, forward and up added together (see celShadeLight in object_light.hlsli),
+    // w: the material's depth offset in clip space (see scene::Material::depthOffset).
+    float celHalf[4];
 };
 
 struct SkinnedUniforms {

@@ -247,12 +247,12 @@ public:
         }
         buying_ = buying;
     }
-    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Platform, Level, Sculpt, ForSale };
+    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Platform, GardenPlot, Roof, RoofPattern, AutoRoof, RoofAngle, Level, Sculpt, ForSale };
     // The tool in use, whose button shows pressed.
     void setTool(Tool tool) { tool_ = tool; }
     // Build mode's wall tool category, or Miscellaneous on Fences: whether it is open, and whether the
     // wall tool was just picked there (once a call).
-    bool wallCategoryOpen() const { return mode_ == Mode::Build && (buildPanel_.wallCategoryOpen() || buildPanel_.fencesOpen()); }
+    bool wallCategoryOpen() const { return mode_ == Mode::Build && (buildPanel_.wallCategoryOpen() || buildPanel_.fencesOpen() || greenhouseWall() != nullptr); }
     bool takeWallPicked() { return buildPanel_.takeWallPicked(); }
     // Build mode's Flooring category: whether it is open, the floor clicked in its catalog (once a
     // call), which picks the floor tool, and that floor's pattern name and catalog price.
@@ -286,6 +286,31 @@ public:
         std::int32_t price = 0;
     };
     std::optional<PlatformChoice> platformChoice() const;
+    // The same for Roof Types in the Roofs category and the Roof tool: the roofs.txt id of the kind
+    // chosen, its price per tile, its own slope, if any, and the floor of its flat top.
+    bool roofTypesOpen() const { return mode_ == Mode::Build && (buildPanel_.listing() == BuildPanel::Listing::Roofs || greenhouseRoof()); }
+    // Whether the garden center is open, or about to be for an eyedropped plot.
+    bool gardenOpen() const { return mode_ == Mode::Build && (buildPanel_.gardenCategoryOpen() || eyedropShown_ != 0); }
+    bool takeRoofPicked() { return std::exchange(roofPicked_, false); }
+    // The tool of the Roofs category's other buttons, while one of them is open, and whether one was
+    // opened since the last call.
+    std::optional<Tool> roofOptionOpen() const;
+    bool takeRoofOptionOpened() { return buildPanel_.takeRoofOptionOpened(); }
+    // The roof pattern clicked in its catalog, once.
+    std::optional<std::uint32_t> takeRoofPattern() { return std::exchange(roofPatternPicked_, std::nullopt); }
+    // The Auto Roof button clicked, once.
+    std::optional<BuildPanel::AutoRoofPick> takeAutoRoof() { return buildPanel_.takeAutoRoof(); }
+    // The angle the roof angle slider shows, in degrees.
+    int roofAngle() const { return buildPanel_.roofAngle(); }
+    struct RoofChoice {
+        std::uint32_t style = 0;
+        std::int32_t price = 0;
+        std::optional<float> slope;
+        std::string floorPattern;
+    };
+    std::optional<RoofChoice> roofChoice() const;
+    // The price per tile of a roofs.txt id, 0 for one not listed.
+    std::int32_t roofPrice(std::uint32_t style) const;
     // Build mode's Elevation catalog: whether it is open, and a tool picked in it (once a call), which
     // picks the level terrain tool or the sculpt brush tool.
     bool elevationOpen() const { return mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Elevation; }
@@ -499,6 +524,14 @@ private:
     void showFenceCatalog(CatalogGrid& grid, const std::vector<ts2::content::CatalogFence>& fences, std::uint32_t& chosen);
     // A fence or half wall's cached catalog picture at this size, null when none is cached.
     const ts2::tga::Pixels* fencePicture(std::uint32_t guid, std::uint32_t side);
+    // Shows their pictures in the grid, as many as a frame has time to read.
+    void showFencePictures(CatalogGrid& grid);
+    // The roof patterns, shown in the same way.
+    void loadRoofPatterns(const ts2::content::BuildScripts& scripts);
+    void showRoofPatternCatalog(CatalogGrid& grid);
+    // What reads the cached picture of a fence, fence arch or roof pattern.
+    using CachedPicture = std::optional<ts2::tga::Pixels> (ts2::content::CoveringColors::*)(std::uint32_t, std::uint32_t);
+    CachedPicture cachedPicture(std::uint32_t guid) const;
     // The wall tool's entries, read from the catalog scripts and the build texts the first time.
     void loadWallTools();
     // The fireplaces of the catalog scripts: each one's mantle by its object name, with the name
@@ -512,6 +545,9 @@ private:
     // pictures, read with the wall tool's entries.
     void loadPlatformKinds(const ts2::content::BuildScripts& scripts);
     void showPlatformCatalog(CatalogGrid& grid);
+    // The Roof tool's kinds, listed and shown in the same way.
+    void loadRoofKinds(const ts2::content::BuildScripts& scripts);
+    void showRoofCatalog(CatalogGrid& grid);
     // The terrain tools Elevation lists, the sculpt brushes and the level terrain tool in the order of
     // their catalog text, with their texts and pictures.
     void loadElevationTools(const ts2::content::BuildScripts& scripts);
@@ -683,6 +719,18 @@ private:
     std::uint32_t eyedropShown_ = 0;  // the item eyedropItem opens the panel on, 0 once shown
     bool eyedropStaircase_ = false;   // eyedropShown_ is a staircase, which the stairs tool takes once shown
     std::vector<ts2::content::CatalogFence> halfWalls_, fences_;
+    // The greenhouse walls, and the greenhouse wall's GUID or roof's id (see setRoofs) last chosen in the
+    // garden center's list, 0 after an object of it.
+    std::vector<ts2::content::CatalogFence> greenhouseWalls_;
+    std::uint32_t greenhouseChosen_ = 0;
+    void listGreenhouse();
+    void showGreenhouseCatalog(LotLife& life, CatalogGrid& grid);
+    // The greenhouse wall or roof kind chosen while that list shows, none for anything else.
+    const ts2::content::CatalogFence* greenhouseWall() const;
+    std::optional<std::size_t> greenhouseRoof() const;
+    // A listed greenhouse wall's or roof's catalog picture, null for anything else.
+    const ts2::tga::Pixels* greenhousePicture(std::uint32_t id);
+    bool isGreenhousePart(std::uint32_t id) const;
     bool halfWallsLoaded_ = false;  // with the fences
     bool wallToolsLoaded_ = false;
     bool coveringsLoaded_ = false;
@@ -714,6 +762,10 @@ private:
         std::optional<ts2::tga::Pixels> picture, bigPicture;  // cached pictures at button and description size
     };
     std::map<std::uint32_t, ScriptedItemText> scriptedItems_;
+    // A catalog entry's price, name and description from its text, with its building tip (counted from
+    // 1, 0 for none) and its picture. None without the text.
+    std::optional<ScriptedItemText> scriptedText(const std::string& file, std::uint32_t table, int index, int tip, std::uint32_t pictureGroup,
+                                                 std::uint32_t pictureInstance);
     bool fireplacesLoaded_ = false;
     std::map<std::uint32_t, std::int32_t> staircases_;  // staircase id by top step GUID
     bool staircasesLoaded_ = false;
@@ -724,6 +776,13 @@ private:
     std::vector<std::pair<ts2::content::BuildScripts::PlatformEntry, ScriptedItemText>> platformKinds_;
     std::size_t platformChosen_ = 0;
     bool platformPicked_ = false;  // see takePlatformPicked
+    // Roof Types' kinds, listed under their index + 1, and the one chosen.
+    std::vector<std::pair<RoofChoice, ScriptedItemText>> roofKinds_;
+    std::size_t roofChosen_ = 0;
+    bool roofPicked_ = false;  // see takeRoofPicked
+    std::vector<ts2::content::CatalogFence> roofPatterns_;
+    std::uint32_t roofPatternChosen_ = 0;             // the one last clicked, 0 for none yet
+    std::optional<std::uint32_t> roofPatternPicked_;  // see takeRoofPattern
     // Elevation's tools, listed under their index + 1: a sculpt brush (its index in sculptBrushes_) or the
     // level terrain tool.
     struct ElevationTool {

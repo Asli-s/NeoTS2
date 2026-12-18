@@ -59,16 +59,42 @@ RoofShape diagonalShape(float eave, DiagonalRoof roof) {
     return s;
 }
 
+// A greenhouse roof while it is dragged: a plain gable in its colour's preview glass, a tile of the
+// picture to each tile. The ridge runs as the built roof's does.
+void addGreenhousePreview(Primitive& glass, const roofs::Roof& roof, float floor) {
+    const float lx = std::min(roof.x0, roof.x1), hx = std::max(roof.x0, roof.x1), ly = std::min(roof.y0, roof.y1), hy = std::max(roof.y0, roof.y1);
+    const bool alongX = hx - lx > hy - ly;
+    const float half = (alongX ? hy - ly : hx - lx) / 2, from = alongX ? lx : ly, to = alongX ? hx : hy, low = alongX ? ly : lx;
+    const auto at = [&](float along, float across, float up) {
+        return alongX ? std::array<float, 3>{along, across, floor + up} : std::array<float, 3>{across, along, floor + up};
+    };
+    const auto facing = [&](float along, float across, float up) {
+        return alongX ? std::array<float, 3>{along, across, up} : std::array<float, 3>{across, along, up};
+    };
+    for (const float side : {0.0f, 2 * half}) {
+        addQuad(glass, {at(from, low + side, 0), at(to, low + side, 0), at(to, low + half, half), at(from, low + half, half)},
+                facing(0, side > 0 ? 1.0f : -1.0f, 1), {{{from, low + side}, {to, low + side}, {to, low + half}, {from, low + half}}});
+    }
+    for (const float end : {from, to}) {
+        const std::array<float, 3> out = facing(end == from ? -1.0f : 1.0f, 0, 0);
+        const bool turned = (end == from) == alongX;
+        const std::array<float, 3> a = at(end, low, 0), b = at(end, low + 2 * half, 0), top = at(end, low + half, half);
+        addVertex(glass, turned ? b : a, out, {turned ? low + 2 * half : low, 0});
+        addVertex(glass, turned ? a : b, out, {turned ? low : low + 2 * half, 0});
+        addVertex(glass, top, out, {low + half, half});
+    }
+}
+
 }  // namespace
 
 // Roofs are shaped before the walls, as attic walls follow the slopes of the gable ends they close.
-void LotSceneBuilder::shapeRoofs() {
+void LotSceneBuilder::shapeRoofs(const std::vector<roofs::Roof>& roofs) {
     // The most greenhouse pieces placed on one lot. A whole 64 x 64 lot under glass needs about
     // 8,300, and a broken file's many large roofs could otherwise ask for millions.
     constexpr std::size_t kMaxGreenhousePieces = 65536;
     std::size_t glassPieces = 0;
-    roofs_.reserve(lot_.roofs.size());
-    for (const auto& roof : lot_.roofs) {
+    roofs_.reserve(roofs.size());
+    for (const auto& roof : roofs) {
         if (!sensibleRoof(roof)) {
             diag::warnOnce("roofs: a roof reaching past 256 tiles or with broken numbers is left out");
             continue;
@@ -125,7 +151,12 @@ void LotSceneBuilder::shapeRoofs() {
             // Its glass pieces are the whole roof. The gable's shape still guides the walls.
             Surfaces none;
             r.shape = addRoof(none, roof, eave, slope, look);
-            r.greenhouse = greenhousePieces(roof, eave);
+            const int glass = previewing_ ? b_.material(greenhousePreviewGlass(roof)) : -1;
+            if (glass >= 0) {
+                addGreenhousePreview(r.surfaces[glass], roof, eave);
+            } else {
+                r.greenhouse = greenhousePieces(roof, eave);
+            }
             glassPieces += r.greenhouse.size();
             if (glassPieces > kMaxGreenhousePieces) {
                 diag::warnOnce("roofs: greenhouse roofs needing more than 65536 glass pieces are left out");
@@ -198,6 +229,12 @@ void LotSceneBuilder::shapeRoofs() {
             }
         }
     }
+}
+
+void LotSceneBuilder::rebuildRoofs(const std::vector<roofs::Roof>& roofs, bool preview) {
+    previewing_ = preview;
+    shapeRoofs(roofs);
+    placeRoofs();
 }
 
 void LotSceneBuilder::placeRoofs() {

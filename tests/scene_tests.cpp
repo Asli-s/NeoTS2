@@ -33,6 +33,8 @@
 #include "scene/terrain_water.hpp"
 #include "scene/curved_pool.hpp"
 #include "scene/lot_parts.hpp"
+#include "scene/auto_roof.hpp"
+#include "scene/roof_plan.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/instance_merge.hpp"
@@ -1926,6 +1928,166 @@ void sceneGreenhouseRoofPiecesMatchTheGame() {
     CHECK(body && body->model == "greenhouseRoofSpineOddWhite" && std::abs(body->angle + kHalfPi) < 1e-4f);
     CHECK(nearCap && nearCap->model == "greenhouseRoofOddCapWhite" && std::abs(nearCap->angle - kHalfPi) < 1e-4f);
     CHECK(farCap && farCap->model == "greenhouseRoofOddCapWhite" && std::abs(farCap->angle - 3 * kHalfPi) < 1e-4f);
+}
+
+// How Auto Roof cuts up the tiles it covers, and what it builds on each piece.
+void autoRoofsFollowTheGame() {
+    using namespace ts2::scene;
+    const auto tilesOf = [](const std::vector<std::string>& rows) {
+        std::vector<OpenTile> tiles;
+        for (std::size_t y = 0; y < rows.size(); ++y) {
+            for (std::size_t x = 0; x < rows[y].size(); ++x) {
+                if (rows[y][x] == '#') {
+                    tiles.push_back({static_cast<std::int32_t>(x), static_cast<std::int32_t>(y), 0xF});
+                }
+            }
+        }
+        return tiles;
+    };
+    using Rects = std::vector<TileRect>;
+    CHECK(autoRoofRects({}).empty());
+    CHECK((autoRoofRects(tilesOf({"###", "###"})) == Rects{{0, 0, 3, 2}}));
+    // An L keeps both its wings, which overlap at the corner.
+    CHECK((autoRoofRects(tilesOf({"##..", "##..", "####", "####"})) == Rects{{0, 0, 2, 4}, {0, 2, 4, 4}}));
+    // A cross of two long arms keeps both, as each covers tiles of its own.
+    CHECK((autoRoofRects(tilesOf({"..#..", "..#..", "#####", "..#..", "..#.."})) == Rects{{0, 2, 5, 3}, {2, 0, 3, 5}}));
+    // A long strip is left out when the shorter pieces cover it.
+    CHECK((autoRoofRects(tilesOf({"###...", "######", "...###"})) == Rects{{0, 0, 3, 2}, {3, 1, 6, 3}}));
+    // A row between two wings starts a piece that goes under both.
+    CHECK((autoRoofRects(tilesOf({"#.#", "###"})) == Rects{{0, 0, 1, 2}, {0, 1, 3, 2}, {2, 0, 3, 2}}));
+    const TileRect wide{0, 0, 5, 3}, deep{0, 0, 3, 5}, square{0, 0, 4, 4};
+    CHECK(autoRoofType(AutoRoof::Hipped, deep) == 5u && autoRoofType(AutoRoof::ShortGabled, wide) == 4u);
+    CHECK(autoRoofType(AutoRoof::ShortHippedMix, wide) == 5u && autoRoofType(AutoRoof::ShortHippedMix, square) == 5u);
+    CHECK(autoRoofType(AutoRoof::ShortHippedMix, deep) == 4u && autoRoofType(AutoRoof::TallShortMix, deep) == 4u);
+    CHECK(autoRoofType(AutoRoof::TallShortMix, wide) == 3u && autoRoofType(AutoRoof::Floor, wide) == 0u);
+}
+
+// What the Roof tool builds: the saved type, the edges that need attic walls and the roofs at a point.
+void roofPlansFollowTheGame() {
+    using namespace ts2::scene;
+    CHECK(roofTypeFor(3, 4, 4) == 4u && roofTypeFor(26, 4, 4) == 16u);
+    CHECK(roofTypeFor(5, 7, -7) == 6u && roofTypeFor(5, 7, 6) == 5u);  // too narrow for a flat top
+    CHECK(!roofTypeFor(6, 4, 4) && !roofTypeFor(32, 4, 4) && !roofTypeFor(99, 4, 4));
+    CHECK(roofStyleOf(6) == 5u && roofStyleOf(15) == 23u);
+    // The angle tool's limits: steep for a shed roof at 60 degrees and a gable at 53, and a mansard is fixed.
+    using ts2::scene::roofAngleRefusal;
+    CHECK(!roofAngleRefusal(1, 59) && roofAngleRefusal(1, 60)->limit == 59);
+    CHECK(!roofAngleRefusal(4, 52) && roofAngleRefusal(4, 53)->line == 5u);
+    CHECK(!roofAngleRefusal(20, 26) && roofAngleRefusal(20, 25)->line == 4u);
+    CHECK(roofAngleRefusal(6, 45)->line == 3u && !roofAngleRefusal(5, 75));
+    CHECK(std::abs(ts2::scene::slopeForAngle(5, 45) - 0.5f) < 1e-5f);
+    CHECK(std::abs(ts2::scene::slopeForAngle(9, 45) - 1.0f) < 1e-5f);
+
+    ts2::content::Lot lot;
+    const ts2::content::PagodaTuning pagodas;
+    const auto roof = [](std::uint32_t id, std::uint32_t type, float x0, float y0, float x1, float y1) {
+        ts2::roofs::Roof r;
+        r.id = id;
+        r.type = type;
+        r.x0 = x0;
+        r.y0 = y0;
+        r.x1 = x1;
+        r.y1 = y1;
+        r.level0 = r.level1 = 1;
+        r.slope = 0.5f;
+        return r;
+    };
+    // A hip, with a low gable running from outside it into its slope.
+    lot.roofs = {roof(1, 5, 0, 0, 10, 10), roof(2, 4, -4, 4, 3, 6)};
+    const RoofHeights roofs(lot, pagodas);
+    const auto* hip = roofs.find(1);
+    const auto* gable = roofs.find(2);
+    CHECK(hip != nullptr && gable != nullptr && roofs.find(3) == nullptr);
+    CHECK(roofEnds(*hip).empty() && gable->grid && gable->grid->ridgeAlongX);
+    CHECK(roofEnds(*gable).size() == 4);
+    // The end under the hip's slope needs no wall, the outer one does.
+    const auto open = openRoofEnds(*gable, roofs);
+    CHECK(open.size() == 2 && open[0].ax == -4 && open[0].bx == -4 && open[0].level == 1);
+    // A single slope is closed on its two sides and its high side.
+    const auto slope = roofs.shape(roof(4, 1, 20, 20, 23, 24));
+    CHECK(slope && slope->grid && roofEnds(*slope).size() == (slope->grid->high <= 1 ? 10u : 11u));
+
+    CHECK(roofs.covers(5, 5, 1) && !roofs.covers(5, 5, 0) && !roofs.covers(30, 30, 1));
+    const float top = roofs.highest(5, 5, 1);
+    CHECK(top > 4 && roofs.highest(30, 30, 1) == 0);
+    CHECK(roofs.at(5, 5, 1, top) == std::vector<std::uint32_t>{1} && roofs.at(5, 5, 1, top + 1).empty());
+    // Diagonal roofs stand on a diamond, here three tiles by one along the diagonals: a gable is closed
+    // at the ends of its ridge, a hip nowhere, a single slope on three sides and a hipped shed on its high one.
+    const auto ends = [&](std::uint32_t type) { return roofEnds(*roofs.shape(roof(9, type, 40, 40, 44, 42))); };
+    const auto has = [](const std::vector<ts2::content::WallSegment>& in, float ax, float ay, float bx, float by) {
+        return std::ranges::any_of(in, [&](const auto& s) { return s.ax == ax && s.ay == ay && s.bx == bx && s.by == by && s.level == 1; });
+    };
+    CHECK(ends(10).size() == 2 && has(ends(10), 40, 40, 41, 39) && has(ends(10), 43, 43, 44, 42));
+    CHECK(ends(11).size() == 6 && has(ends(11), 41, 39, 42, 40) && has(ends(11), 40, 40, 41, 41));
+    CHECK(ends(12).empty() && ends(13).size() == 5 && ends(14).size() == 3 && ends(20).size() == 2);
+    const auto diamond = *roofs.shape(roof(9, 12, 40, 40, 44, 42));
+    CHECK(diamond.inGrid(42, 41) && diamond.inGrid(39, 40) && !diamond.inGrid(40, 43));
+    CHECK(diamond.overTile(41, 40) && !diamond.overTile(39, 40));
+    CHECK(diamond.heightFrom(42, 41, 1) > diamond.heightFrom(40, 40, 1) && diamond.heightFrom(60, 60, 1) < 0);
+    CHECK(roofTypeFor(18, 4, 4) == 10u && roofTypeFor(31, 4, 4) == 21u && roofStyleOf(14) == 22u);
+    // Round roofs: a cone and a dome rise from half the diagonal round their middle, a spire from an
+    // octagon a tile wider each way. All three answer for the rectangle round them.
+    const auto round = [&](std::uint32_t type) { return *roofs.shape(roof(9, type, 30, 30, 33, 33)); };
+    const float far = 2 * std::sqrt(2.0f);
+    const auto rises = [&](std::uint32_t type, float x, float y, float by) {
+        return std::abs(round(type).heightFrom(x, y, 1) - round(type).round->base - by) < 1e-4f;
+    };
+    CHECK(rises(7, 31.5f, 31.5f, far * 0.5f) && rises(7, 32.5f, 31.5f, (far - 1) * 0.5f));
+    CHECK(rises(8, 31.5f, 31.5f, far) && rises(8, 33.5f, 31.5f, 2));
+    CHECK(rises(9, 31.5f, 31.5f, 3 * std::sqrt(2.0f) * 0.5f) && rises(9, 28.6f, 28.6f, 0));
+    CHECK(round(7).inGrid(33.5f, 29.5f) && !round(7).inGrid(33.6f, 30) && round(9).inGrid(34.4f, 31));
+    CHECK(round(7).heightFrom(33.4f, 31, 0) < -1 && roofEnds(round(8)).empty() && roofTypeFor(16, 3, 3) == 9u && roofStyleOf(7) == 12u);
+    // A greenhouse roof is a gable without eaves at 45 degrees, its ends glass. A square one's ridge
+    // runs along y.
+    const auto glass = [&](float x0, float y0, float x1, float y1, int level) {
+        auto r = roof(10, kGreenhouseRoof, x0, y0, x1, y1);
+        r.slope = 1;
+        r.level0 = r.level1 = level;
+        return r;
+    };
+    const auto above = [&](const ts2::roofs::Roof& r, float x, float y) {
+        const auto s = *roofs.shape(r);
+        return s.heightFrom(x, y, r.level0) - roofs.shape(roof(11, 8, 30, 30, 31, 31))->round->base;
+    };
+    CHECK(std::abs(above(glass(30, 30, 34, 34, 1), 32, 31) - 2.6f) < 1e-4f && std::abs(above(glass(30, 30, 34, 34, 1), 30, 32) - 0.6f) < 1e-4f);
+    CHECK(std::abs(above(glass(30, 30, 36, 34, 1), 31, 32) - 2.6f) < 1e-4f && roofEnds(*roofs.shape(glass(30, 30, 36, 34, 1))).empty());
+    // It may not overlap another roof, from the storey below to two above, nor another roof it. Edge to
+    // edge is fine, but not against a diagonal one's side.
+    const auto clash = [&](const ts2::roofs::Roof& made, const ts2::roofs::Roof& there) {
+        return overlapsGreenhouse(made, *roofs.shape(made), {*roofs.shape(there)});
+    };
+    CHECK(clash(glass(30, 30, 34, 34, 1), roof(12, 4, 33, 33, 36, 36)) && !clash(glass(30, 30, 34, 34, 1), roof(12, 4, 34, 30, 38, 34)));
+    CHECK(clash(glass(30, 30, 34, 34, 0), roof(12, 4, 33, 33, 36, 36)) && !clash(glass(30, 30, 34, 34, 3), roof(12, 4, 33, 33, 36, 36)));
+    CHECK(clash(roof(12, 5, 33, 33, 36, 36), glass(30, 30, 34, 34, 1)) && !clash(roof(12, 5, 33, 33, 36, 36), glass(30, 30, 34, 34, 2)));
+    CHECK(!clash(roof(12, 5, 33, 33, 36, 36), roof(13, 4, 30, 30, 34, 34)));
+    // A spire's corner strips stand clear of the shingles under them.
+    ts2::scene::RoofLook look;
+    look.top = 0;
+    look.atlas = 1;
+    ts2::scene::Surfaces spire;
+    CHECK(ts2::scene::addRoundRoof(spire, roof(9, 9, 30, 30, 33, 33), 0, look, 64, 64));
+    const auto corner = [](const ts2::scene::Primitive& p, std::size_t i) {
+        return std::array<float, 3>{p.positions[i * 3], p.positions[i * 3 + 1], p.positions[i * 3 + 2]};
+    };
+    const auto& shingles = spire.at(0);
+    const auto& strips = spire.at(1);
+    int clear = 0, hidden = 0;
+    for (std::size_t s = 0; s + 2 < strips.positions.size() / 3; s += 3) {
+        const auto a = corner(strips, s), b = corner(strips, s + 1), c = corner(strips, s + 2);
+        const float x = (a[0] + b[0] + c[0]) / 3, y = (a[1] + b[1] + c[1]) / 3, z = (a[2] + b[2] + c[2]) / 3;
+        for (std::size_t t = 0; t + 2 < shingles.positions.size() / 3; t += 3) {
+            const auto d = corner(shingles, t), e = corner(shingles, t + 1), f = corner(shingles, t + 2);
+            const float whole = (e[0] - d[0]) * (f[1] - d[1]) - (f[0] - d[0]) * (e[1] - d[1]);
+            const float u = ((x - d[0]) * (f[1] - d[1]) - (f[0] - d[0]) * (y - d[1])) / whole;
+            const float v = ((e[0] - d[0]) * (y - d[1]) - (x - d[0]) * (e[1] - d[1])) / whole;
+            if (u >= 0 && v >= 0 && u + v <= 1) {
+                (z > d[2] + u * (e[2] - d[2]) + v * (f[2] - d[2]) + 0.002f ? clear : hidden) += 1;
+            }
+        }
+    }
+    CHECK(clear > 0 && hidden == 0);
+    // A broken file's roof has no shape.
+    CHECK(!roofs.shape(roof(5, 4, 0, 0, 1e9f, 4)));
 }
 
 // Roofs on two lots: the pieces each roof's top shows, counted by texture cell, are those the game
@@ -5421,6 +5583,8 @@ std::vector<Test> sceneTests() {
         {"scene quads face their normal", sceneQuadsFaceTheirNormal},
         {"scene hip roof rises to its ridge", sceneHipRoofRisesToItsRidge},
         {"scene greenhouse roof pieces match the game", sceneGreenhouseRoofPiecesMatchTheGame},
+        {"roof plans follow the game", roofPlansFollowTheGame},
+        {"roof plans follow the game", autoRoofsFollowTheGame},
         {"scene grid roofs match the game", sceneGridRoofsMatchTheGame},
         {"scene cutaway cuts walls in front of rooms", sceneCutawayCutsWallsInFrontOfRooms},
         {"wall hubs close the ends of cut walls", wallHubsCloseTheEndsOfCutWalls},

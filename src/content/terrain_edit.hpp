@@ -94,6 +94,10 @@ public:
                 std::optional<std::uint8_t> beachSide);
 
     float height(const TerrainCorner& corner) const;
+    // Whether the four tiles round a corner are on the lot, and none is a road or sidewalk tile.
+    bool cornerClear(const TerrainCorner& corner) const;
+    // Whether a pool lies one storey under the whole tile.
+    bool poolBelow(const TerrainCorner& tile) const { return poolUnder({tile.x, tile.y, tile.level, 0xF}); }
     // Whether a tile quarter (one bit in the mask) is held up from right below, for the wall checks'
     // support test. Without it only the ground storey is.
     void setHeldUp(std::function<bool(const TileQuarter&)> heldUp) { heldUp_ = std::move(heldUp); }

@@ -306,6 +306,11 @@ std::uint32_t Game::buyToolCursor() const {
     case Tool::WallPaint: break;  // nor the wall paint tool's
     case Tool::Stairs: break;     // nor the stairs tool's
     case Tool::Platform: break;   // nor the platform tool's
+    case Tool::GardenPlot: break;  // nor the garden plot tool's
+    case Tool::Roof: break;       // nor the Roof tool's
+    case Tool::RoofPattern: break;  // nor the roof pattern tool's
+    case Tool::AutoRoof: break;     // nor Auto Roof's
+    case Tool::RoofAngle: return app::Cursors::kRoofAngle;
     case Tool::Level: break;      // nor the level terrain tool's
     case Tool::Sculpt: break;     // the brushes name terrain_dig_cursor, which is not drawn yet
     }
@@ -373,7 +378,9 @@ void Game::setLotCamera(LotCamera camera) {
     orbit_.distanceGoal = next.distanceGoal;
     orbit_.freeZoom = false;
     orbit_.useRigEasing();
-    orbit_.limitGoal = keepNearLot(orbit_.rig->param("constraintwidth", 0));
+    // The Build camera keeps its goal a tile inside the lot and ignores the camera file's
+    // constraintwidth, which the Live camera reads.
+    orbit_.limitGoal = keepNearLot(camera == LotCamera::TopDown ? 1.0f : orbit_.rig->param("constraintwidth", 0));
     lotCamera_ = camera;
 }
 
@@ -397,14 +404,17 @@ void Game::useBuyTool(std::uint32_t object) {
         // The hand takes a copy of the object's catalog item, with the object's colours, as if picked
         // from the catalog.
         if (const auto guid = lotLife_->eyedropGuid(object)) {
-            buyHand_.buy(*lotLife_, *guid, lotLife_->eyedropColours(object));
+            const bool plot = *guid == kGardenPlotGuid;
+            if (!plot) {
+                buyHand_.buy(*lotLife_, *guid, lotLife_->eyedropColours(object));
+            }
             // A Build catalog item (one with a build type, OBJD 0x45) opens Build mode on it, any
             // other Buy mode. Going between the two keeps the copy in the hand.
             constexpr std::size_t kBuildType = 0x45;
             const auto* type = lotLife_->simulation().code().objectType(*guid);
             lotUi_.eyedropItem(*guid, type != nullptr && type->definition.field(kBuildType) != 0);
             handMode_ = lotUi_.mode();
-            buyTool_ = Tool::Hand;
+            buyTool_ = plot ? Tool::GardenPlot : Tool::Hand;
             lotLife_->setDesignHovered(0);
             cursors_.show(buyHand_.carrying() ? app::Cursors::kHandHolding : app::Cursors::kArrow);
         }

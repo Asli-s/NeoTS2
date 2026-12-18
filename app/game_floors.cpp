@@ -105,19 +105,11 @@ void Game::redrawFloors(const std::set<std::int32_t>& levels) {
     floorBuilder_->setFloorAllowed([this](int level, int x, int y) { return gridSupport_->allowed(level, x, y); });
     ts2::scene::rebuildLotFloors(*floorBuilder_, *lotContent_, *lot_.lightMaps, levels);
     floorBuilder_->setFloorAllowed({});
-    auto up = app::putRebuiltFloors(lot_, built, floorBuilder_->imageKeys(), sharedImages_, levels);
-    renderer_.addMaterials(lot_);
-    renderer_.addMeshes(lot_);
-    renderer_.replaceMeshes(lot_, up.meshes);
-    std::sort(up.instances.begin(), up.instances.end());
-    up.instances.erase(std::unique(up.instances.begin(), up.instances.end()), up.instances.end());
-    // The mouse picks the parts where they are drawn now.
-    for (const std::size_t i : up.instances) {
-        renderer_.setInstance(lot_, i);
-        lotPicker_.update(lot_, i);
-    }
-    if (!up.images.empty()) {
-        renderer_.setImages(lot_, up.images);
+    uploadParts(app::putRebuiltFloors(lot_, built, floorBuilder_->imageKeys(), sharedImages_, levels));
+    if (levels.empty() || levels.contains(ts2::content::groundGridLevel(*lotContent_))) {
+        if (const int grid = ts2::scene::regridLotGround(lot_, *lotContent_); grid >= 0) {
+            renderer_.replaceMeshes(lot_, {static_cast<std::size_t>(grid)});
+        }
     }
     // The ground is kept under floored tiles whose corners aren't in one plane, so it moves when those change.
     if (auto twisted = twistedFloors(); twisted != twistedFloors_) {

@@ -163,7 +163,7 @@ std::optional<ts2::sim::LotCameraView> Game::cameraToSave() const {
 
 int Game::putBuildWork(ts2::dbpf::PackageImage& package) const {
     // A lot nothing was built on keeps its build data byte for byte.
-    const bool built = !wallsBuilt_.empty() || !floorsLaid_.empty() || !paintsDone_.empty() || !platformsSmashed_.empty() || !levelled_.empty() || stairsLevelled_;
+    const bool built = !wallsBuilt_.empty() || !floorsLaid_.empty() || !paintsDone_.empty() || !platformsSmashed_.empty() || !roofsBuilt_.empty() || !levelled_.empty() || stairsLevelled_;
     return built && lotContent_ ? ts2::content::putBuildRecords(package, *lotContent_) : 0;
 }
 

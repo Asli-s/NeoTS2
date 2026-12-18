@@ -17,6 +17,7 @@ namespace {
 constexpr std::uint32_t kFloorThumbnail = 0x8C311262;
 constexpr std::uint32_t kWallThumbnail = 0x8C31125E;
 constexpr std::uint32_t kFenceThumbnail = 0xCC30CDF8;
+constexpr std::uint32_t kRoofPatternThumbnail = 0xCC489E46;
 // A fireplace's picture, the whole fireplace from mantle to chimney top, filed under its id.
 constexpr std::uint32_t kFireplaceThumbnail = 0xCC48C51F;
 // A staircase's picture, filed under its id in modularstairs.txt.
@@ -133,7 +134,8 @@ CoveringColors::CoveringColors(const std::filesystem::path& thumbnails) : file_(
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& k = entries[i].key;
             if (k.type == kFloorThumbnail || k.type == kWallThumbnail || k.type == kFenceThumbnail || k.type == kFireplaceThumbnail ||
-                k.type == kStaircaseThumbnail || k.type == kPlatformThumbnail || k.type == kFenceArchThumbnail) {
+                k.type == kStaircaseThumbnail || k.type == kPlatformThumbnail || k.type == kFenceArchThumbnail ||
+                k.type == kRoofPatternThumbnail) {
                 index_.emplace(std::pair{k.type, (static_cast<std::uint64_t>(k.instanceHigh) << 32) | k.instance}, i);
             }
         }
@@ -182,6 +184,13 @@ std::optional<tga::Pixels> CoveringColors::fencePicture(std::uint32_t guid, std:
 
 std::optional<tga::Pixels> CoveringColors::fenceArchPicture(std::uint32_t id, std::uint32_t maxSide) {
     return cached(kFenceArchThumbnail, id, maxSide);
+}
+
+std::optional<tga::Pixels> CoveringColors::roofPatternPicture(std::uint32_t guid, std::uint32_t maxSide) {
+    // An id with its top bit set is filed either way, its high half 0 or all ones.
+    constexpr std::uint64_t kHighOnes = 0xFFFFFFFF00000000ull;
+    const bool ones = index_.contains({kRoofPatternThumbnail, kHighOnes | guid});
+    return cached(kRoofPatternThumbnail, ones ? kHighOnes | guid : guid, maxSide);
 }
 
 std::optional<tga::Pixels> CoveringColors::fireplacePicture(std::int32_t id, std::uint32_t maxSide) {

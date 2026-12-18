@@ -71,6 +71,7 @@
 #include "decoration_tool.hpp"
 #include "move_lot_tool.hpp"
 #include "package_lot_dialog.hpp"
+#include "lot_wall_rebuild.hpp"
 #include "place_lot_dialog.hpp"
 #include "render/frame_plan.hpp"
 #include "scene/imposters.hpp"
@@ -97,6 +98,7 @@
 #include "scene/pick.hpp"
 #include "scene/portrait.hpp"
 #include "scene/prop_fade.hpp"
+#include "scene/roof_plan.hpp"
 #include "ui/fonts.hpp"
 #include "ui/screen.hpp"
 
@@ -908,8 +910,8 @@ private:
     // Sells `object` with undo as the sledgehammer does, refused while a Sim is in its slots.
     void smashObject(std::uint32_t object);
     // The sledgehammer in Build mode on a wall or floor at `point`, as the wall and floor tools take
-    // them out, with their refund and undo: one tile's length of wall, or one tile's floor. Pools
-    // and stages are not done yet.
+    // them out, with their refund and undo: one tile's length of wall, or one tile's floor. A roof goes
+    // as the Roof tool's Ctrl click takes it.
     void smashBuilt(const ts2::scene::Picker::Hit& hit, const std::array<float, 3>& point);
     void smashWall(const ts2::scene::WallInfo& wall, const std::array<float, 2>& at);
     // The fence or fence arch section whose rail or arch piece the pick hit at `point`, and its style
@@ -1814,9 +1816,11 @@ private:
     // Undo takes out the walls built with `id` (`in` false) and redo puts them back.
     void toggleBuiltWalls(std::uint32_t id, bool in);
     // Writes the wall manager's changes to the lot and draws its walls again.
-    void wallsChanged();
+    void wallsChanged(bool roofsToo = false);
     // Draws the lot's walls again after the wall manager changed them.
-    void redrawLotWalls();
+    void redrawLotWalls(bool roofsToo = false);
+    // Sends parts of the lot drawn again to the renderer and the mouse picker.
+    void uploadParts(app::WallUploads up);
     // Draws the lot's floors again after its floor grid changed, and gives the simulation and the light
     // the lot again.
     void floorsChanged();
@@ -1936,6 +1940,112 @@ private:
     std::shared_ptr<ts2::scene::PlayingEffect> platformMarker_;
     std::string platformMarkerName_;
     app::CostLabels platformLabels_;
+    // Build mode's garden plot tool (game_garden_plots.cpp): the tile corner under the mouse, a press
+    // starting a rectangle there, and plots bought for its tiles, or taken away with Ctrl, on release.
+    static constexpr std::uint32_t kGardenPlotGuid = 0xD216BAAE;
+    void updatePlotTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
+    void plotButton(bool down);
+    void stopPlotTool();
+    void endPlotDrag();
+    void showPlotMarker(const std::string& name);
+    std::array<float, 3> plotScenePoint(const PlatformCorner& corner) const;
+    // Works out which plots the rectangle from the press to the corner under the mouse adds or takes
+    // away, and the price.
+    void planPlots();
+    void planNewPlots(const std::set<std::array<std::int32_t, 2>>& planted, const std::array<std::int32_t, 2>& low,
+                      const std::array<std::int32_t, 2>& high, int storey);
+    // Puts back the plots hidden while a Ctrl drag covers them.
+    void showHiddenPlots();
+    std::optional<std::array<float, 2>> plotMouse_;  // the mouse in the window, while it is over the lot
+    std::optional<PlatformCorner> plotCorner_, plotStart_;
+    std::optional<PlatformCorner> plotPlanned_;  // the corner the plan was made for
+    bool plotRemove_ = false;                    // the tool's mode, which a drag keeps
+    bool plotPlaceable_ = false;
+    std::int32_t plotCost_ = 0;
+    std::vector<LotLife::HandSpot> plotSpots_;  // where the plan puts new plots
+    std::vector<std::uint32_t> plotsHidden_;
+    bool plotTipShown_ = false;
+    std::shared_ptr<ts2::scene::PlayingEffect> plotMarker_;
+    std::string plotMarkerName_;
+    app::CostLabels plotLabels_;
+    // Build mode's Roof tool (game_roof_tool.cpp): a press starts a roof at the corner under the mouse,
+    // the drag shows it with its price, and the release builds it with the attic walls its open ends
+    // need. With Ctrl held at the press the release takes down the roof under the mouse.
+    struct RoofChange {
+        struct Wall {
+            PlacedWall wall;
+            bool added = false;
+        };
+        std::vector<ts2::roofs::Roof> before, after;  // all the lot's roofs
+        std::vector<Wall> walls;                      // attic walls put up and taken out, in order
+        std::vector<ts2::content::FloorQuarter> floorsBefore, floorsAfter;
+        // Objects hung on the walls taken out, with what each sold for.
+        std::vector<std::pair<std::uint32_t, std::int32_t>> sold;
+        // The lot's roof pattern before and after, when the change is one of pattern.
+        std::optional<std::pair<std::uint32_t, std::uint32_t>> pattern;
+    };
+    std::vector<RoofChange> roofsBuilt_;  // by the id the undo history keeps
+    void updateRoofTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
+    void roofButton(bool down);
+    void stopRoofTool();
+    // Walls up with the roofs while a tool that needs them is in use, then the player's own view again.
+    void updateRoofView();
+    void endRoofDrag();
+    void showRoofMarker(const std::string& name);
+    void showRoofError(int code, const std::array<float, 3>& at);
+    std::array<float, 3> roofScenePoint(const PlatformCorner& corner) const;
+    // The wall checks, with what holds up each tile. Nothing is levelled, so `unused` stays empty.
+    ts2::content::TerrainEdit roofTerrain(ts2::content::TerrainChanges& unused);
+    // Works out the roof from the press to the corner under the mouse and its price. False when it
+    // can't go, after saying why. On `release` it is also tested against the objects under it.
+    bool planRoof(bool release);
+    bool roofClearsObjects(const ts2::scene::LotRoof& roof, const ts2::scene::RoofHeights& roofs, const ts2::content::TerrainEdit& edit);
+    void buildRoof(ts2::roofs::Roof roof, std::int32_t cost);
+    // Lays the floor on top of a mansard roof.
+    void layFlatTop(const ts2::scene::RoofGrid& roof, RoofChange& change);
+    // Where the mouse meets a roof, in the wall graph's axes with the height, and that roof's storey.
+    std::optional<std::array<float, 3>> roofPointAtMouse(int& level) const;
+    // The roof of `roofs` under the mouse, with the point it is at there, or null.
+    const ts2::scene::LotRoof* roofAtMouse(const ts2::scene::RoofHeights& roofs, std::array<float, 3>& point) const;
+    void demolishRoofAtMouse();
+    // The roof pattern tool: puts a pattern on every roof of the lot, and on those still to come.
+    void setRoofPattern(std::uint32_t pattern);
+    std::uint32_t roofPattern_ = 0;
+    // The roof angle tool: a click gives the roof under the mouse the angle its slider shows.
+    void updateRoofAngleTool(const std::optional<std::array<float, 3>>& ray);
+    void roofAngleButton(bool down);
+    bool roofAnglePressed_ = false;
+    void closeRoofEnds(const std::vector<ts2::content::WallSegment>& ends, RoofChange& change);
+    // Takes roofs out of the lot with their attic walls, and adds what they give back to `refund`. When a
+    // wall can't go, all of them stay and the placement error is returned.
+    std::optional<int> takeOutRoofs(const ts2::scene::RoofHeights& roofs, const std::vector<std::uint32_t>& ids, RoofChange& change, std::int32_t& refund);
+    // Auto Roof: covers the lot's open storeys with roofs or floors (a scene::AutoRoof number), first
+    // taking out the roofs there unless `keep`. 0 only takes them out.
+    void buildAutoRoof(std::uint32_t kind, bool keep);
+    void clearRoofs(RoofChange& change, std::int32_t& refund);
+    void roofStorey(std::uint32_t kind, std::int32_t level, RoofChange& change);
+    // Returns the price.
+    float floorStorey(std::int32_t level, RoofChange& change);
+    void putRoofChange(const RoofChange& change, bool in);
+    void takeOutAtticWall(const ts2::content::WallSegment& edge, RoofChange& change);
+    void keepRoofChange(RoofChange change, std::int32_t cost);
+    // Undo puts the roofs back as they were (`in` false) and redo changes them again.
+    void toggleRoofs(std::uint32_t id, bool in);
+    void roofsChanged();
+    void startRoofBuilder();
+    void redrawLotRoofs();
+    void showRoofPreview(const std::optional<ts2::roofs::Roof>& roof);
+    std::unique_ptr<ts2::scene::SceneBuilder> roofBuilder_;
+    std::optional<std::array<float, 2>> roofMouse_;  // the mouse in the window, while it is over the lot
+    std::array<float, 3> roofRay_{};                 // the way it points
+    std::optional<PlatformCorner> roofCorner_, roofStart_, roofPlanned_;
+    bool roofDemolish_ = false, roofPlaceable_ = false, roofTipShown_ = false, roofPreviewShown_ = false;
+    std::optional<ts2::roofs::Roof> roofPlan_;
+    std::int32_t roofCost_ = 0;
+    std::optional<int> roofViewBefore_;  // the wall mode to go back to
+    std::shared_ptr<ts2::scene::PlayingEffect> roofMarker_;
+    std::string roofMarkerName_;
+    app::CostLabels roofLabels_;
     // Build mode's level terrain tool (game_level_tool.cpp): the tile under the mouse lit, a press
     // starting a box there with its anchor corner, the box the drag makes lit tile by tile with its
     // price, and the box levelled to the anchor's height on release.

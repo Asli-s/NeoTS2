@@ -354,6 +354,10 @@ RoofShape addRoof(Surfaces& surfaces, const roofs::Roof& roof, float eave, float
     return shape;
 }
 
+std::string greenhousePreviewGlass(const roofs::Roof& roof) {
+    return roof.extra == 24 ? "greenhouse_preview_metal" : roof.extra == 25 ? "greenhouse_preview_white" : "greenhouse_preview_green";
+}
+
 std::vector<GreenhousePiece> greenhousePieces(const roofs::Roof& roof, float eave) {
     const int lx = static_cast<int>(std::min(roof.x0, roof.x1)), hx = static_cast<int>(std::max(roof.x0, roof.x1));
     const int ly = static_cast<int>(std::min(roof.y0, roof.y1)), hy = static_cast<int>(std::max(roof.y0, roof.y1));

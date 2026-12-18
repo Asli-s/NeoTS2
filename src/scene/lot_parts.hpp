@@ -153,11 +153,12 @@ struct DiagonalRoof {
     float scale = 0.5f;          // rise per grid step across the slope
     float base = 0;              // the floor height under the first saved corner
     bool overhang = true;        // the eaves reach past the walls
-    // Whether the ridge runs along (-1, 1), and which way the saved corners run along each diagonal.
+    // Whether a gable's ridge runs along (1, 1), and which way the saved corners run along each diagonal.
     bool lengthwise = false, upRight = false, upLeft = false;
     // The tiles under the saved diamond, edges included.
     std::vector<std::array<int, 2>> tiles;
 
+    [[nodiscard]] static constexpr bool hasType(std::uint32_t type) { return (type >= 10 && type <= 14) || (type >= 19 && type <= 21); }
     // `tuning` shapes the pagodas (types 19 to 21).
     [[nodiscard]] static std::optional<DiagonalRoof> of(const roofs::Roof& roof, float base, const content::PagodaTuning& tuning = {});
     // A grid point's place on the lot.
@@ -167,7 +168,13 @@ struct DiagonalRoof {
     // A grid point's height in a layer (0 the top, 1 between the edge board's bands, 2 the underside).
     float z(int i, int j, int layer) const;
     // The top's height at a point as the sun's shadow reads it, the lowest float off the grid.
-    float height(float x, float y) const;
+    float height(float x, float y) const { return heightFrom(x, y, level); }
+    // The same as a roof on fromLevel sees it. A lower level sees the overhang too, unlike a straight
+    // roof's, but not its very edge.
+    float heightFrom(float x, float y, int fromLevel) const;
+    // Whether a point is on the grid, edges included, and whether it is inside the saved diamond.
+    bool inGrid(float x, float y) const;
+    bool inWalls(float x, float y) const;
     // The drawn top's height anywhere over the grid, on its triangles.
     float surface(float x, float y) const;
     // Where the drawn top bends on the way from p to q, as fractions of the way, with 0 and 1.
@@ -182,6 +189,24 @@ struct DiagonalRoof {
 
 private:
     float top() const;
+};
+
+// A cone, dome or octagonal spire (types 7 to 9). A spire reaches a tile past its rectangle, within the
+// lot (lotWidth x lotHeight tiles).
+struct RoundRoof {
+    int type = 0;
+    int level = 0;  // the saved level
+    float minX = 0, minY = 0, maxX = 0, maxY = 0;  // with the overhang
+    float slope = 0.5f;  // the saved slope
+    float base = 0;      // the floor height the roof stands on
+
+    [[nodiscard]] static std::optional<RoundRoof> of(const roofs::Roof& roof, float lotWidth, float lotHeight);
+    // Half the diagonal, which the game takes for the radius and the rise whatever the rectangle's shape.
+    float radius() const;
+    // The top's height as a roof on fromLevel sees it and whether a point is on the roof, as RoofGrid
+    // has them. They know the rectangle round the roof, not its outline.
+    float heightFrom(float x, float y, int fromLevel) const;
+    bool inGrid(float x, float y) const;
 };
 
 // A roof that casts the sun's shadow, of either kind.
@@ -386,6 +411,10 @@ struct LotGround {
     int level = 0;  // the grid level drawn
     std::optional<LotSea> sea;
     std::vector<Between> between;
+    int grid = -1;  // the ground grid mesh
+    // The ground grid's triangles on every quarter tile, each inside one quarter, before those with
+    // a floor are left out (see regridLotGround).
+    std::vector<std::uint32_t> gridQuarters;
 };
 
 // A lot's walls as drawn, kept to draw them again after they change (see rebuildLotWalls).
@@ -432,8 +461,7 @@ void addRoofGrid(Surfaces& surfaces, const RoofGrid& roof, const std::vector<con
 // it or change its pieces yet.
 void addDiagonalRoof(Surfaces& surfaces, const DiagonalRoof& roof, const RoofLook& look);
 
-// A cone, dome or octagonal spire (types 7 to 9) as the game builds it. False for other types. A
-// spire reaches a tile past its rectangle, within the lot (lotWidth x lotHeight tiles).
+// A round roof as the game builds it. False for other types.
 bool addRoundRoof(Surfaces& surfaces, const roofs::Roof& roof, float eave, const RoofLook& look, float lotWidth, float lotHeight);
 
 // The Seasons greenhouse roof: a glass gable built from model pieces, with no shingles.
@@ -448,6 +476,8 @@ struct GreenhousePiece {
 // A greenhouse roof's pieces, eaves at height `eave`: one per tile, rising one unit per tile
 // to the ridge, and a stack at each gable end one tile past the rectangle.
 std::vector<GreenhousePiece> greenhousePieces(const roofs::Roof& roof, float eave);
+// The material it shows in while it is dragged, by its colour.
+std::string greenhousePreviewGlass(const roofs::Roof& roof);
 
 // A roof over its rectangle, eaves at height `eave`. `slope` is rise over run.
 RoofShape addRoof(Surfaces& surfaces, const roofs::Roof& roof, float eave, float slope, const RoofLook& look);

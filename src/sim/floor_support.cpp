@@ -1,5 +1,7 @@
 #include "sim/floor_support.hpp"
 
+#include "scene/roof_plan.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -213,6 +215,17 @@ void FloorSupport::setColumns(const std::vector<ColumnTile>& columns) {
     }
 }
 
+bool FloorSupport::flatRoofBelow(std::int32_t gridLevel, std::int32_t x, std::int32_t y) const {
+    constexpr std::uint32_t kMansard = 6;
+    const auto inside = [](std::int32_t at, float a, float b) {
+        const auto tile = static_cast<float>(at);
+        return tile >= std::min(a, b) + scene::kMansardMargin && tile < std::max(a, b) - scene::kMansardMargin;
+    };
+    return std::ranges::any_of(lot_.roofs, [&](const roofs::Roof& r) {
+        return r.type == kMansard && r.level0 == gridLevel - ground_ - 1 && inside(x, r.x0, r.x1) && inside(y, r.y0, r.y1);
+    });
+}
+
 bool FloorSupport::allowed(std::int32_t gridLevel, std::int32_t x, std::int32_t y) const {
     if (gridLevel <= ground_) {
         return true;
@@ -220,7 +233,7 @@ bool FloorSupport::allowed(std::int32_t gridLevel, std::int32_t x, std::int32_t 
     if (!inBounds(gridLevel, x, y) || !insideEdge(x, y) || !level(gridLevel, x, y)) {
         return false;
     }
-    if (regionBelow(gridLevel, x, y, kAllQuarters) || wallsBelow(gridLevel, x, y)) {
+    if (regionBelow(gridLevel, x, y, kAllQuarters) || wallsBelow(gridLevel, x, y) || flatRoofBelow(gridLevel, x, y)) {
         return true;
     }
     bool flooredNeighbour = false;

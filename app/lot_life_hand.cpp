@@ -1120,6 +1120,15 @@ void LotLife::finishStaircase(std::span<const std::uint32_t> pieces, std::span<c
     }
 }
 
+bool LotLife::handEmptyAndFree(std::uint32_t object) {
+    const auto* o = lotObject(object);
+    std::vector<std::int16_t> inside;
+    if (o != nullptr) {
+        slotContents(sim_->world(), *o, inside);
+    }
+    return o != nullptr && inside.empty() && !inUse(*o);
+}
+
 void LotLife::handDrop(std::uint32_t object) {
     for (const std::int16_t id : handGroup(object)) {
         if (auto* o = sim_->world().find(id)) {

@@ -872,6 +872,11 @@ void Game::smashBuilt(const ts2::scene::Picker::Hit& hit, const std::array<float
         }
     } else if (instance.part == ts2::scene::Part::Floor) {
         smashFloor(instance.level, at);
+    } else if (instance.part == ts2::scene::Part::Roof) {
+        // As the Roof tool's Ctrl click takes it.
+        const auto& eye = orbit_.camera().eye;
+        roofRay_ = {point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]};
+        demolishRoofAtMouse();
     }
 }
 
@@ -1267,11 +1272,11 @@ void Game::takeOutPlannedWalls() {
     wallPlanned_.clear();
 }
 
-void Game::wallsChanged() {
+void Game::wallsChanged(bool roofsToo) {
     paintOutline_.reset();
     wallManager_->save();
     ts2::content::refreshRoomWalls(*lotContent_);
-    redrawLotWalls();
+    redrawLotWalls(roofsToo);
 }
 
 void Game::recutWalls() {
@@ -1402,7 +1407,23 @@ void Game::recutWalls() {
     }
 }
 
-void Game::redrawLotWalls() {
+void Game::uploadParts(app::WallUploads up) {
+    renderer_.addMaterials(lot_);
+    renderer_.addMeshes(lot_);
+    renderer_.replaceMeshes(lot_, up.meshes);
+    std::sort(up.instances.begin(), up.instances.end());
+    up.instances.erase(std::unique(up.instances.begin(), up.instances.end()), up.instances.end());
+    // The mouse picks the parts where they are drawn now.
+    for (const std::size_t i : up.instances) {
+        renderer_.setInstance(lot_, i);
+        lotPicker_.update(lot_, i);
+    }
+    if (!up.images.empty()) {
+        renderer_.setImages(lot_, up.images);
+    }
+}
+
+void Game::redrawLotWalls(bool roofsToo) {
     ts2::diag::Timer timer("walls: draw again");
     // The builder is kept for the lot, so the walls' materials and textures are read from the game's
     // files once. Each time it draws only the walls again.
@@ -1424,24 +1445,12 @@ void Game::redrawLotWalls() {
         app::forgetCutsOfObjectsAway(lot_, [this](std::size_t i) { return instanceStands(i); });
         auto before = *lot_.lotWalls;
         before.gone = app::goneWithObjectsStanding(before, [this](std::size_t i) { return instanceStands(i); });
-        ts2::scene::rebuildLotWalls(*wallBuilder_, *lotContent_, before, *lot_.lightMaps, liveDoorways_ ? &*liveDoorways_ : nullptr);
+        ts2::scene::rebuildLotWalls(*wallBuilder_, *lotContent_, before, *lot_.lightMaps, liveDoorways_ ? &*liveDoorways_ : nullptr, roofsToo);
     }
     std::optional<ts2::diag::Timer> put("walls: put in the scene");
     auto up = app::putRebuiltWalls(lot_, built, wallBuilder_->imageKeys(), sharedImages_, [this](std::size_t i) { return instanceStands(i); });
     put.emplace("walls: upload");
-    renderer_.addMaterials(lot_);
-    renderer_.addMeshes(lot_);
-    renderer_.replaceMeshes(lot_, up.meshes);
-    std::sort(up.instances.begin(), up.instances.end());
-    up.instances.erase(std::unique(up.instances.begin(), up.instances.end()), up.instances.end());
-    // The mouse picks the parts where they are drawn now.
-    for (const std::size_t i : up.instances) {
-        renderer_.setInstance(lot_, i);
-        lotPicker_.update(lot_, i);
-    }
-    if (!up.images.empty()) {
-        renderer_.setImages(lot_, up.images);
-    }
+    uploadParts(std::move(up));
     put.emplace("walls: show");
     renderer_.show(lotShown());
 }

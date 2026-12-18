@@ -26,12 +26,20 @@ constexpr std::uint32_t kBackButton = 0x10;
 constexpr std::uint32_t kBuildToolsButton = 0x000000A6;
 constexpr std::uint32_t kHalfWalls = 0x0000B130;
 constexpr std::uint32_t kFences = 0x0000BA50;
+constexpr std::uint32_t kGreenhouse = 0x0000B860;
 // Terrain's brush size buttons and the strip that holds them.
 constexpr std::uint32_t kBrushSizePanel = 0x0000B750;
 constexpr std::array<std::uint32_t, 3> kBrushSizes{0xB751, 0xB752, 0xB753};
 constexpr std::uint32_t kCatalog = 0xAD502BBF;
-// The auto roof and roof angle option panels, shown only with their tools.
-constexpr std::uint32_t kToolOptions[] = {0x000000AC, 0x000000AD};
+// The Auto Roof and roof angle panels, shown only with their tools.
+constexpr std::uint32_t kAutoRoofOptions = 0x000000AC, kRoofAngleOptions = 0x000000AD;
+// The Auto Roof panel's buttons and the scene::AutoRoof each builds, 0 for Remove Roofs, and its
+// Preserve Existing Roofs switch.
+constexpr std::pair<std::uint32_t, std::uint32_t> kAutoRoofButtons[] = {{0xC100, 1}, {0xC200, 2}, {0xC500, 3}, {0xC600, 4}, {0xC700, 5}, {0xC300, 0}};
+constexpr std::uint32_t kKeepRoofs = 0x0000C400;
+// The roof angle panel's slider and number, and the slider's pictures.
+constexpr std::uint32_t kAngleSlider = 0x00001008, kAngleNumber = 0x00002002;
+constexpr std::uint32_t kSliderImages = 0x499DB772, kSliderTrack = 0xE9261550, kSliderThumb = 0xE9261555;
 
 // A catalog button and the build type and subsort bits it lists (subsort 0: any). A button can list
 // several, one after another. Covering buttons list the walls or floors of a subsort by name
@@ -39,7 +47,9 @@ constexpr std::uint32_t kToolOptions[] = {0x000000AC, 0x000000AD};
 struct Filter {
     std::uint16_t type, subsort;
 };
-enum class Kind { Objects, Walls, Floors, Tools, HalfWalls, Fences, Fireplaces, Staircases, Platforms, Elevation };
+enum class Kind {
+    Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Fireplaces, Staircases, Platforms, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation
+};
 struct CatalogButton {
     std::uint32_t button;  // 0: the category itself, which has no buttons but lists on opening
     std::size_t category;
@@ -88,11 +98,19 @@ constexpr CatalogButton kCatalogButtons[] = {
     {0xB640, 5, {}, 0, Kind::Staircases},
     // Terrain: Elevation lists the terrain tools (see setElevation).
     {0xB720, 6, {}, 0, Kind::Elevation},
-    // Garden center: trees, shrubs, flowers and all.
+    // Garden center: trees, shrubs, flowers, greenhouse items (orchard trees, the sunlamp and such, then
+    // the walls and roofs of setGreenhouse) and all.
     {0xB820, 7, {{{4, 0x01}}}, 1},
     {0xB830, 7, {{{4, 0x02}}}, 1},
     {0xB840, 7, {{{4, 0x04}}}, 1},
+    {kGreenhouse, 7, {{{4, 0x10}}}, 1, Kind::Greenhouse},
     {0xB850, 7, {{{4, 0}}}, 1},
+    // Roofs: Roof Types lists the Roof tool's kinds (see setRoofs), then the roof patterns (see
+    // setRoofPatterns), then Auto Roof and the roof angle, which have a panel and no catalog.
+    {0xB920, 8, {}, 0, Kind::Roofs},
+    {0xB930, 8, {}, 0, Kind::RoofPatterns},
+    {0xB950, 8, {}, 0, Kind::AutoRoof},
+    {0xB960, 8, {}, 0, Kind::RoofAngle},
     // Miscellaneous: columns, fireplaces, pools, fences, gates, multi-story columns, connecting arches,
     // elevators. Fireplaces list the catalog scripts' fireplaces (see setFireplaces), and Fences the
     // fences (see setFences).
@@ -151,10 +169,81 @@ void BuildPanel::attach(ts2::ui::Screen& screen, int root) {
     for (const std::uint32_t id : kOtherArt) {
         s.setVisible(s.find(root, id), false);
     }
-    for (const std::uint32_t id : kToolOptions) {
-        s.setVisible(s.find(root, id), false);
-    }
+    autoRoofPanel_ = s.find(root, kAutoRoofOptions);
+    s.setVisible(autoRoofPanel_, false);
     grid_.attach(screen, s.find(root, kCatalog));
+    attachRoofAngle();
+}
+
+bool BuildPanel::autoRoofClicked(int window) {
+    auto& s = *screen_;
+    if (autoRoofPanel_ < 0 || s.parent(window) != autoRoofPanel_) {
+        return false;
+    }
+    const std::uint32_t id = s.id(window);
+    if (id == kKeepRoofs) {
+        s.setChecked(window, !s.checked(window));
+        return true;
+    }
+    for (const auto& [button, kind] : kAutoRoofButtons) {
+        if (id == button) {
+            autoRoofPicked_ = {kind, s.checked(s.find(autoRoofPanel_, kKeepRoofs))};
+        }
+    }
+    return true;
+}
+
+void BuildPanel::attachRoofAngle() {
+    auto& s = *screen_;
+    // Terrain's Flatten Lot button has the same id, so only the root's own windows count.
+    const auto& parts = s.children(root_);
+    const auto found = std::ranges::find(parts, kRoofAngleOptions, [&](int w) { return s.id(w); });
+    anglePanel_ = found != parts.end() ? *found : -1;
+    if (anglePanel_ < 0) {
+        return;
+    }
+    s.setVisible(anglePanel_, false);
+    if (angleBar_.attach(s, s.find(anglePanel_, kAngleSlider), kSliderImages, kSliderTrack, kSliderThumb, true)) {
+        constexpr int kFirstAngle = 45;
+        angleBar_.set(s, kMostRoofAngle - kLeastRoofAngle + 1, 1, kFirstAngle - kLeastRoofAngle);
+    }
+    angleShown_ = 0;
+    showRoofAngle();
+}
+
+void BuildPanel::showRoofAngle() {
+    if (angleShown_ != roofAngle()) {
+        angleShown_ = roofAngle();
+        screen_->setText(screen_->find(anglePanel_, kAngleNumber), std::to_string(angleShown_));
+    }
+}
+
+void BuildPanel::mouseAt(int x, int y) {
+    grid_.mouseAt(x, y);
+    if (screen_ != nullptr && anglePanel_ >= 0) {
+        angleBar_.mouseMove(*screen_, x, y);
+        showRoofAngle();
+    }
+}
+
+void BuildPanel::mouseButton(int x, int y, bool down) {
+    grid_.mouseButton(x, y, down);
+    if (screen_ == nullptr || anglePanel_ < 0) {
+        return;
+    }
+    if (down) {
+        angleBar_.mouseDown(*screen_, x, y, ts2::platform::ticksNs() / 1'000'000);
+    } else {
+        angleBar_.mouseUp(*screen_, x, y);
+    }
+    showRoofAngle();
+}
+
+void BuildPanel::tick() {
+    grid_.tick();
+    if (screen_ != nullptr && anglePanel_ >= 0 && angleBar_.tick(*screen_, ts2::platform::ticksNs() / 1'000'000)) {
+        showRoofAngle();
+    }
 }
 
 void BuildPanel::setWholesale(bool wholesale) {
@@ -214,8 +303,9 @@ void BuildPanel::showFence(std::uint32_t guid) {
     if (screen_ == nullptr || root_ < 0) {
         return;
     }
-    category_ = kMiscCategory;
-    chosen_[kMiscCategory] = kFences;
+    const bool glass = std::ranges::find(greenhouse_, guid) != greenhouse_.end();
+    category_ = glass ? kGardenCategory : kMiscCategory;
+    chosen_[static_cast<std::size_t>(category_)] = glass ? kGreenhouse : kFences;
     grid_.closeDescription();
     layout();
     grid_.showItem(guid);
@@ -281,6 +371,9 @@ bool BuildPanel::clicked(int window) {
     grid_.closeDescription();
     const std::uint32_t id = s.id(window);
     const int parent = s.parent(window);
+    if (autoRoofClicked(window)) {
+        return true;
+    }
     if (id == kBuildToolsButton && parent == root_) {
         category_ = -1;
         layout();
@@ -293,6 +386,7 @@ bool BuildPanel::clicked(int window) {
             wallPicked_ = category_ == kWallCategory || fencesOpen();
             layout();
             grid_.pickFirst();
+            roofOptionOpened_ = listing_ == Listing::RoofPatterns || listing_ == Listing::AutoRoof || listing_ == Listing::RoofAngle;
             return true;
         }
     }
@@ -316,6 +410,7 @@ bool BuildPanel::clicked(int window) {
         // Opening a category or sub-category puts its catalog's first item in the hand.
         if (picked) {
             grid_.pickFirst();
+            roofOptionOpened_ = listing_ == Listing::RoofPatterns || listing_ == Listing::AutoRoof || listing_ == Listing::RoofAngle;
         }
     }
     return true;
@@ -341,6 +436,13 @@ void BuildPanel::setHalfWalls(std::vector<std::uint32_t> guids) {
 
 void BuildPanel::setFences(std::vector<std::uint32_t> guids) {
     fences_ = std::move(guids);
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
+void BuildPanel::setGreenhouse(std::vector<std::uint32_t> items) {
+    greenhouse_ = std::move(items);
     if (screen_ != nullptr && root_ >= 0) {
         layout();
     }
@@ -378,6 +480,20 @@ void BuildPanel::setStaircases(std::vector<std::uint32_t> topSteps) {
 
 void BuildPanel::setPlatforms(std::vector<std::uint32_t> platforms) {
     platforms_ = std::move(platforms);
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
+void BuildPanel::setRoofs(std::vector<std::uint32_t> roofs) {
+    roofs_ = std::move(roofs);
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
+void BuildPanel::setRoofPatterns(std::vector<std::uint32_t> guids) {
+    roofPatterns_ = std::move(guids);
     if (screen_ != nullptr && root_ >= 0) {
         layout();
     }
@@ -446,7 +562,12 @@ void BuildPanel::layout() {
                : listing->kind == Kind::Tools                       ? Listing::Tools
                : listing->kind == Kind::HalfWalls                   ? Listing::HalfWalls
                : listing->kind == Kind::Fences                      ? Listing::Fences
+               : listing->kind == Kind::Greenhouse                  ? Listing::Greenhouse
                : listing->kind == Kind::Platforms                   ? Listing::Platforms
+               : listing->kind == Kind::Roofs                       ? Listing::Roofs
+               : listing->kind == Kind::RoofPatterns                ? Listing::RoofPatterns
+               : listing->kind == Kind::AutoRoof                    ? Listing::AutoRoof
+               : listing->kind == Kind::RoofAngle                   ? Listing::RoofAngle
                : listing->kind == Kind::Elevation                   ? Listing::Elevation
                                                                     : Listing::Floors;
     if (listing != nullptr && listing->kind == Kind::Tools) {
@@ -457,13 +578,17 @@ void BuildPanel::layout() {
         listed = fences_;
     } else if (listing != nullptr && listing->kind == Kind::Platforms) {
         listed = platforms_;
+    } else if (listing != nullptr && listing->kind == Kind::Roofs) {
+        listed = roofs_;
+    } else if (listing != nullptr && listing->kind == Kind::RoofPatterns) {
+        listed = roofPatterns_;
     } else if (listing != nullptr && listing->kind == Kind::Elevation) {
         listed = elevation_;
     } else if (listing != nullptr && listing->kind == Kind::Fireplaces) {
         listed = fireplaces_;
     } else if (listing != nullptr && listing->kind == Kind::Staircases) {
         listed = staircases_;
-    } else if (listing != nullptr && listing->kind != Kind::Objects) {
+    } else if (listing != nullptr && listing->kind != Kind::Objects && listing->kind != Kind::Greenhouse) {
         for (const auto& c : coverings_) {
             if (c.wall == (listing->kind == Kind::Walls) && (listing->subsort == nullptr || c.subsort == listing->subsort)) {
                 listed.push_back(c.guid);
@@ -479,6 +604,9 @@ void BuildPanel::layout() {
                 }
             }
         }
+    }
+    if (listing != nullptr && listing->kind == Kind::Greenhouse) {
+        listed.insert(listed.end(), greenhouse_.begin(), greenhouse_.end());
     }
     const bool noSubsort = listing != nullptr && listing->button == 0;
     const std::size_t look = wholesale_ ? 1 : 0;
@@ -497,7 +625,14 @@ void BuildPanel::layout() {
         s.resize(middle, right - s.x(middle), s.height(middle));
     }
     s.move(endCap, middleShown ? s.x(middle) + s.width(middle) : s.x(middle), s.y(endCap));
-    const bool catalogShown = listing != nullptr;
+    const int options = listing_ == Listing::AutoRoof ? autoRoofPanel_ : listing_ == Listing::RoofAngle ? anglePanel_ : -1;
+    const bool catalogShown = listing != nullptr && options < 0;
+    for (const int panel : {autoRoofPanel_, anglePanel_}) {
+        if (panel >= 0) {
+            s.setVisible(panel, panel == options);
+            s.move(panel, right, s.y(panel));
+        }
+    }
     const int catalog = grid_.window();
     s.move(catalog, right, s.y(catalog));
     s.setVisible(catalog, catalogShown);
@@ -505,8 +640,9 @@ void BuildPanel::layout() {
     if (catalogShown) {
         grid_.fit();
     }
-    s.setVisible(endCap, !catalogShown);
-    s.resize(root_, catalogShown ? s.x(catalog) + s.width(catalog) : s.x(endCap) + s.width(endCap), s.height(root_));
+    s.setVisible(endCap, !catalogShown && options < 0);
+    const int last = catalogShown ? catalog : options >= 0 ? options : endCap;
+    s.resize(root_, s.x(last) + s.width(last), s.height(root_));
 }
 
 } // namespace app

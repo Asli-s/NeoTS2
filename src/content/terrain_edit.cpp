@@ -172,6 +172,17 @@ bool TerrainEdit::tileLocked(const TerrainCorner& t) const {
     return grid->second.contains(l, x, y) && grid->second.at(l, x, y)[0] != 0;
 }
 
+bool TerrainEdit::cornerClear(const TerrainCorner& c) const {
+    for (const std::int32_t x : {c.x - 1, c.x}) {
+        for (const std::int32_t y : {c.y - 1, c.y}) {
+            if (!tileInLot({x, y, c.level}) || tileLocked({x, y, c.level})) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // The tiles round the corner must be on the lot and not locked (the road and sidewalk tiles).
 bool TerrainEdit::tilesBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const {
     bool bad = false;

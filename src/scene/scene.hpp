@@ -143,6 +143,9 @@ struct Material {
     // Blended, writing depth a little nearer than it lies, so it shows over the ground or floor it is
     // laid on (the game's depthOffset). Used with AlphaMode::Blend.
     bool overSurface = false;
+    // The game's depth offset: drawn as if nearer the camera by this many 1/32768 steps of its depth
+    // range, so it shows over what lies just above the surface it is laid on.
+    int depthOffset = 0;
     // Blended without testing or writing depth, so it shows over everything drawn before it, as the
     // lot placement arrow does. Used with AlphaMode::Blend.
     bool depthTestOff = false;

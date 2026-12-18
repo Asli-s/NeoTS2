@@ -862,6 +862,16 @@ bool inDiamond(const std::array<std::array<float, 2>, 4>& q, float x, float y) {
     return side(q[2], q[3], q[3]) <= 0 && side(q[3], q[0], q[3]) <= 0;
 }
 
+// The diamond a little larger, so that points on its edges count as inside.
+std::array<std::array<float, 2>, 4> withEdge(std::array<std::array<float, 2>, 4> q) {
+    constexpr float kEdge = 0.01f;
+    q[0][0] -= kEdge;
+    q[1][1] -= kEdge;
+    q[2][0] += kEdge;
+    q[3][1] += kEdge;
+    return q;
+}
+
 // The weights of a triangle's three corners at a point, none when the point is outside it.
 std::optional<std::array<float, 3>> weights(const std::array<std::array<float, 2>, 3>& p, float u, float v) {
     std::array<std::array<float, 2>, 3> e, n;
@@ -885,7 +895,7 @@ std::optional<std::array<float, 3>> weights(const std::array<std::array<float, 2
 }  // namespace
 
 std::optional<DiagonalRoof> DiagonalRoof::of(const roofs::Roof& roof, float base, const content::PagodaTuning& tuning) {
-    if ((roof.type < 10 || roof.type > 14) && (roof.type < 19 || roof.type > 21)) {
+    if (!hasType(roof.type)) {
         return std::nullopt;
     }
     DiagonalRoof d;
@@ -1165,14 +1175,12 @@ int DiagonalRoof::hipMask(int i, int j) const {
     }
 }
 
-float DiagonalRoof::height(float x, float y) const {
-    std::array<std::array<float, 2>, 4> grown = corners;
-    constexpr float kEdge = 0.01f;
-    grown[0][0] -= kEdge;
-    grown[1][1] -= kEdge;
-    grown[2][0] += kEdge;
-    grown[3][1] += kEdge;
-    if (!inDiamond(grown, x, y)) {
+bool DiagonalRoof::inGrid(float x, float y) const { return inDiamond(withEdge(corners), x, y); }
+
+bool DiagonalRoof::inWalls(float x, float y) const { return inDiamond(withEdge(walls), x, y); }
+
+float DiagonalRoof::heightFrom(float x, float y, int fromLevel) const {
+    if (!(fromLevel < level ? inDiamond(corners, x, y) : inGrid(x, y))) {
         return std::numeric_limits<float>::lowest();
     }
     const float dx = x - corners[1][0], dy = y - corners[1][1];

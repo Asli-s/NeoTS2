@@ -519,6 +519,37 @@ std::optional<std::int32_t> BuyHand::smash(LotLife& lot, std::uint32_t object) {
     return sold;
 }
 
+void BuyHand::smashAll(LotLife& lot, std::span<const std::uint32_t> objects) {
+    const std::size_t before = undo_.size();
+    for (const std::uint32_t object : objects) {
+        (void)smash(lot, object);
+    }
+    groupSince(before);
+}
+
+void BuyHand::plant(LotLife& lot, std::uint32_t guid, std::span<const LotLife::HandSpot> spots) {
+    const std::size_t before = undo_.size();
+    for (const auto& spot : spots) {
+        const auto made = lot.handCreate(guid);
+        if (!made) {
+            break;
+        }
+        lot.keepWholesaleCost(*made);
+        lot.handUserPickup(*made);
+        lot.handSettle(*made);
+        const std::int32_t cost = lot.handPurchasePrice(*made);
+        if (lot.handPlaceRefusal(*made, spot) || !lot.canPay(cost)) {
+            lot.handDrop(*made);
+            continue;
+        }
+        lot.handPut(*made, spot);
+        record({Change::Kind::Purchase, *made, spot, spot, cost});
+        lot.handPay(cost);
+        lot.handComeAndSee(*made, spot, false);
+    }
+    groupSince(before);
+}
+
 void BuyHand::recordRecolour(std::uint32_t object, std::vector<ts2::content::RecolourChoice> before,
                              std::vector<ts2::content::RecolourChoice> after, std::int32_t cost) {
     Change change;
@@ -533,6 +564,7 @@ void BuyHand::recordRecolour(std::uint32_t object, std::vector<ts2::content::Rec
 void BuyHand::recordWalls(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Walls, id, cost); }
 void BuyHand::recordFloors(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Floors, id, cost); }
 void BuyHand::recordPlatform(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Platform, id, cost); }
+void BuyHand::recordRoofs(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Roofs, id, cost); }
 void BuyHand::recordPaint(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Paint, id, cost); }
 void BuyHand::recordStairs(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Stairs, id, cost); }
 void BuyHand::recordTerrain(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Terrain, id, cost); }
@@ -551,6 +583,7 @@ const std::function<void(std::uint32_t, bool)>& BuyHand::toggleOf(Change::Kind k
     case Change::Kind::Walls: return walls_;
     case Change::Kind::Floors: return floors_;
     case Change::Kind::Platform: return platforms_;
+    case Change::Kind::Roofs: return roofs_;
     case Change::Kind::Paint: return paint_;
     case Change::Kind::Stairs: return stairs_;
     case Change::Kind::Terrain: return terrain_;
@@ -564,6 +597,18 @@ void BuyHand::record(const Change& change) {
     changedLot_ = true;
 }
 
+void BuyHand::groupSince(std::size_t count) {
+    if (undo_.size() < count + 2) {
+        return;
+    }
+    const auto from = undo_.begin() + static_cast<std::ptrdiff_t>(count);
+    Change group;
+    group.kind = Change::Kind::Group;
+    group.changes.assign(std::make_move_iterator(from), std::make_move_iterator(undo_.end()));
+    undo_.erase(from, undo_.end());
+    undo_.push_back(std::move(group));
+}
+
 bool BuyHand::undo(LotLife& lot) {
     if ((carried_ != 0 && buying_ == 0) || undo_.empty()) {
         return false;
@@ -571,8 +616,23 @@ bool BuyHand::undo(LotLife& lot) {
     const Change change = undo_.back();
     undo_.pop_back();
     // A change that can't be taken back ends the history, as in the game.
+    if (!undoChange(lot, change)) {
+        undo_.clear();
+        return false;
+    }
+    redo_.push_back(change);
+    // The change may have filled or freed the spot under a held catalog item.
+    if (carried_ != 0) {
+        retest(lot, lot.handFacing(carried_));
+    }
+    return true;
+}
+
+bool BuyHand::undoChange(LotLife& lot, const Change& change) {
     bool done = true;
     switch (change.kind) {
+    case Change::Kind::Group:
+        return std::all_of(change.changes.rbegin(), change.changes.rend(), [&](const Change& c) { return undoChange(lot, c); });
     case Change::Kind::Move:
         // An object no longer on the lot, as one put in a Sim's inventory since, can't be moved back.
         done = lot.handSpotOf(change.object).has_value();
@@ -640,6 +700,7 @@ bool BuyHand::undo(LotLife& lot) {
     case Change::Kind::Walls:
     case Change::Kind::Floors:
     case Change::Kind::Platform:
+    case Change::Kind::Roofs:
     case Change::Kind::Paint:
     case Change::Kind::Stairs:
     case Change::Kind::Terrain:
@@ -649,16 +710,7 @@ bool BuyHand::undo(LotLife& lot) {
         lot.handPay(-change.money);
         break;
     }
-    if (!done) {
-        undo_.clear();
-        return false;
-    }
-    redo_.push_back(change);
-    // The change may have filled or freed the spot under a held catalog item.
-    if (carried_ != 0) {
-        retest(lot, lot.handFacing(carried_));
-    }
-    return true;
+    return done;
 }
 
 bool BuyHand::redo(LotLife& lot) {
@@ -667,8 +719,21 @@ bool BuyHand::redo(LotLife& lot) {
     }
     const Change change = redo_.back();
     redo_.pop_back();
+    if (!redoChange(lot, change)) {
+        redo_.clear();
+        return false;
+    }
+    undo_.push_back(change);
+    if (carried_ != 0) {
+        retest(lot, lot.handFacing(carried_));
+    }
+    return true;
+}
+
+bool BuyHand::redoChange(LotLife& lot, const Change& change) {
     bool done = true;
     switch (change.kind) {
+    case Change::Kind::Group: return std::ranges::all_of(change.changes, [&](const Change& c) { return redoChange(lot, c); });
     case Change::Kind::Move:
         done = lot.handSpotOf(change.object).has_value();
         if (done) {
@@ -724,6 +789,7 @@ bool BuyHand::redo(LotLife& lot) {
     case Change::Kind::Walls:
     case Change::Kind::Floors:
     case Change::Kind::Platform:
+    case Change::Kind::Roofs:
     case Change::Kind::Paint:
     case Change::Kind::Stairs:
     case Change::Kind::Terrain:
@@ -733,15 +799,7 @@ bool BuyHand::redo(LotLife& lot) {
         lot.handPay(change.money);
         break;
     }
-    if (!done) {
-        redo_.clear();
-        return false;
-    }
-    undo_.push_back(change);
-    if (carried_ != 0) {
-        retest(lot, lot.handFacing(carried_));
-    }
-    return true;
+    return done;
 }
 
 void BuyHand::clearHistory(LotLife& lot) {

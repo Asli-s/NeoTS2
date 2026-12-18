@@ -599,6 +599,8 @@ public:
     // The colours `object` has that its catalog item doesn't start with, which a copy the eyedropper
     // takes gets.
     std::vector<ts2::content::RecolourChoice> eyedropColours(std::uint32_t object);
+    // Whether nothing is in `object`'s slots and it isn't in use.
+    bool handEmptyAndFree(std::uint32_t object);
     // Deletes a new object the hand held without buying it.
     void handDrop(std::uint32_t object);
     // What buying an object of `object`'s type costs: its OBJD price, or its master's for a part of a

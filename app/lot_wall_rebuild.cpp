@@ -13,6 +13,9 @@ namespace {
 
 using namespace ts2::scene;
 
+// The instances of a roof being drawn with the Roof tool, which is not on the lot yet.
+constexpr const char* kRoofPreview = "roof preview";
+
 // A wall's middle, doubled so it is whole, and its level.
 std::tuple<long, long, int> placeOf(const ThickWall& w) {
     return {std::lround(w.q.x0 + w.q.x1), std::lround(w.q.y0 + w.q.y1), w.level};
@@ -46,6 +49,100 @@ bool sameDrawing(const Mesh& had, const Mesh& made, const std::vector<int>& mate
         }
     }
     return true;
+}
+
+// Puts the rebuilt instances into the scene in place of the old parts at `slots`, and returns where they
+// are. Parts can share a mesh, which is never drawn over while another instance uses it.
+std::vector<std::size_t> putParts(Scene& lot, Scene& rebuilt, const Transform& place, const std::vector<int>& materialAt,
+                                  const std::vector<std::size_t>& slots, WallUploads& up) {
+    std::vector<std::size_t> kept;
+    std::vector<std::size_t> uses(lot.meshes.size(), 0);
+    for (const Instance& i : lot.instances) {
+        if (i.mesh >= 0 && static_cast<std::size_t>(i.mesh) < uses.size()) {
+            ++uses[static_cast<std::size_t>(i.mesh)];
+        }
+    }
+    std::vector<int> unused;  // meshes no instance uses any more, to draw new ones in
+    const auto release = [&](const Instance& i) {
+        if (i.mesh >= 0 && static_cast<std::size_t>(i.mesh) < uses.size() && --uses[static_cast<std::size_t>(i.mesh)] == 0) {
+            lot.meshes[static_cast<std::size_t>(i.mesh)].primitives.clear();
+            up.meshes.push_back(static_cast<std::size_t>(i.mesh));
+            unused.push_back(i.mesh);
+        }
+    };
+    std::map<int, int> meshOf;  // a rebuilt mesh's place in the scene, once put there
+    const auto put = [&](int made) {
+        if (const auto known = meshOf.find(made); known != meshOf.end()) {
+            return known->second;
+        }
+        Mesh mesh = std::move(rebuilt.meshes[static_cast<std::size_t>(made)]);
+        for (auto& p : mesh.primitives) {
+            p.material = p.material >= 0 && static_cast<std::size_t>(p.material) < materialAt.size() ? materialAt[static_cast<std::size_t>(p.material)] : -1;
+        }
+        int at = 0;
+        if (!unused.empty()) {
+            at = unused.back();
+            unused.pop_back();
+            lot.meshes[static_cast<std::size_t>(at)] = std::move(mesh);
+        } else {
+            at = static_cast<int>(lot.meshes.size());
+            lot.meshes.push_back(std::move(mesh));
+            uses.push_back(0);
+        }
+        up.meshes.push_back(static_cast<std::size_t>(at));
+        meshOf.emplace(made, at);
+        return at;
+    };
+    std::size_t slot = 0;
+    for (Instance& made : rebuilt.instances) {
+        made.transform = place * made.transform;
+        const int madeMesh = made.mesh;
+        if (madeMesh < 0 || static_cast<std::size_t>(madeMesh) >= rebuilt.meshes.size()) {
+            continue;
+        }
+        if (slot < slots.size() && slots[slot] < lot.instances.size()) {
+            const std::size_t at = slots[slot++];
+            // A part drawn just as before keeps its mesh, which isn't uploaded again.
+            const int had = lot.instances[at].mesh;
+            const auto known = meshOf.find(madeMesh);
+            if (had >= 0 && static_cast<std::size_t>(had) < lot.meshes.size() &&
+                (known != meshOf.end() ? known->second == had
+                                       : sameDrawing(lot.meshes[static_cast<std::size_t>(had)], rebuilt.meshes[static_cast<std::size_t>(madeMesh)], materialAt))) {
+                meshOf.emplace(madeMesh, had);
+                made.mesh = had;
+                lot.instances[at] = std::move(made);
+                up.instances.push_back(at);
+                kept.push_back(at);
+                continue;
+            }
+            release(lot.instances[at]);
+            made.mesh = put(madeMesh);
+            ++uses[static_cast<std::size_t>(made.mesh)];
+            lot.instances[at] = std::move(made);
+            up.instances.push_back(at);
+            kept.push_back(at);
+            continue;
+        }
+        made.mesh = put(madeMesh);
+        ++uses[static_cast<std::size_t>(made.mesh)];
+        up.instances.push_back(lot.instances.size());
+        kept.push_back(lot.instances.size());
+        lot.instances.push_back(std::move(made));
+    }
+    // A leftover old part draws nothing until a later change needs it again.
+    for (; slot < slots.size(); ++slot) {
+        const std::size_t at = slots[slot];
+        if (at >= lot.instances.size()) {
+            continue;
+        }
+        Instance& spare = lot.instances[at];
+        release(spare);
+        spare.mesh = -1;
+        spare.walls.clear();
+        up.instances.push_back(at);
+        kept.push_back(at);
+    }
+    return kept;
 }
 
 } // namespace
@@ -206,101 +303,15 @@ WallUploads putRebuiltWalls(Scene& lot, Scene& rebuilt, const std::vector<std::s
         }
     }
 
-    // The new parts take over the old parts' instances. Rails of one fence share a mesh, which is never
-    // drawn over while another instance uses it.
-    auto kept = std::make_shared<LotWalls>(*rebuilt.lotWalls);
-    kept->firstWall = first;
-    kept->place = place;
-    kept->instances.clear();
-    std::vector<std::size_t> uses(lot.meshes.size(), 0);
-    for (const Instance& i : lot.instances) {
-        if (i.mesh >= 0 && static_cast<std::size_t>(i.mesh) < uses.size()) {
-            ++uses[static_cast<std::size_t>(i.mesh)];
-        }
-    }
-    std::vector<int> unused;  // meshes no instance uses any more, to draw new ones in
-    const auto release = [&](const Instance& i) {
-        if (i.mesh >= 0 && static_cast<std::size_t>(i.mesh) < uses.size() && --uses[static_cast<std::size_t>(i.mesh)] == 0) {
-            lot.meshes[static_cast<std::size_t>(i.mesh)].primitives.clear();
-            up.meshes.push_back(static_cast<std::size_t>(i.mesh));
-            unused.push_back(i.mesh);
-        }
-    };
-    std::map<int, int> meshOf;  // a rebuilt mesh's place in the scene, once put there
-    const auto put = [&](int made) {
-        if (const auto known = meshOf.find(made); known != meshOf.end()) {
-            return known->second;
-        }
-        Mesh mesh = std::move(rebuilt.meshes[static_cast<std::size_t>(made)]);
-        for (auto& p : mesh.primitives) {
-            p.material = p.material >= 0 && static_cast<std::size_t>(p.material) < materialAt.size() ? materialAt[static_cast<std::size_t>(p.material)] : -1;
-        }
-        int at = 0;
-        if (!unused.empty()) {
-            at = unused.back();
-            unused.pop_back();
-            lot.meshes[static_cast<std::size_t>(at)] = std::move(mesh);
-        } else {
-            at = static_cast<int>(lot.meshes.size());
-            lot.meshes.push_back(std::move(mesh));
-            uses.push_back(0);
-        }
-        up.meshes.push_back(static_cast<std::size_t>(at));
-        meshOf.emplace(made, at);
-        return at;
-    };
-    std::size_t slot = 0;
     for (Instance& made : rebuilt.instances) {
-        made.transform = place * made.transform;
         for (int& w : made.walls) {
             w += first;
         }
-        const int madeMesh = made.mesh;
-        if (madeMesh < 0 || static_cast<std::size_t>(madeMesh) >= rebuilt.meshes.size()) {
-            continue;
-        }
-        if (slot < before.instances.size() && before.instances[slot] < lot.instances.size()) {
-            const std::size_t at = before.instances[slot++];
-            // A part drawn just as before keeps its mesh, which isn't uploaded again.
-            const int had = lot.instances[at].mesh;
-            const auto known = meshOf.find(madeMesh);
-            if (had >= 0 && static_cast<std::size_t>(had) < lot.meshes.size() &&
-                (known != meshOf.end() ? known->second == had
-                                       : sameDrawing(lot.meshes[static_cast<std::size_t>(had)], rebuilt.meshes[static_cast<std::size_t>(madeMesh)], materialAt))) {
-                meshOf.emplace(madeMesh, had);
-                made.mesh = had;
-                lot.instances[at] = std::move(made);
-                up.instances.push_back(at);
-                kept->instances.push_back(at);
-                continue;
-            }
-            release(lot.instances[at]);
-            made.mesh = put(madeMesh);
-            ++uses[static_cast<std::size_t>(made.mesh)];
-            lot.instances[at] = std::move(made);
-            up.instances.push_back(at);
-            kept->instances.push_back(at);
-            continue;
-        }
-        made.mesh = put(madeMesh);
-        ++uses[static_cast<std::size_t>(made.mesh)];
-        up.instances.push_back(lot.instances.size());
-        kept->instances.push_back(lot.instances.size());
-        lot.instances.push_back(std::move(made));
     }
-    // A leftover old part draws nothing until a later change needs it again.
-    for (; slot < before.instances.size(); ++slot) {
-        const std::size_t at = before.instances[slot];
-        if (at >= lot.instances.size()) {
-            continue;
-        }
-        Instance& spare = lot.instances[at];
-        release(spare);
-        spare.mesh = -1;
-        spare.walls.clear();
-        up.instances.push_back(at);
-        kept->instances.push_back(at);
-    }
+    auto kept = std::make_shared<LotWalls>(*rebuilt.lotWalls);
+    kept->firstWall = first;
+    kept->place = place;
+    kept->instances = putParts(lot, rebuilt, place, materialAt, before.instances, up);
     kept->gone = std::move(stillGone);
     lot.lotWalls = std::move(kept);
     return up;
@@ -358,6 +369,27 @@ std::vector<LotWalls::Gone> goneWithObjectsStanding(const LotWalls& walls, const
         }
     }
     return out;
+}
+
+WallUploads putRebuiltRoofs(Scene& lot, Scene& rebuilt, const std::vector<std::string>& imageKeys, std::map<std::string, int>& sharedImages,
+                            bool preview) {
+    WallUploads up;
+    const Transform place = lot.lotWalls ? lot.lotWalls->place : Transform{};
+    const auto materialAt = takeMaterials(lot, rebuilt, imageKeys, sharedImages);
+    std::vector<std::size_t> old;
+    for (std::size_t i = 0; i < lot.instances.size(); ++i) {
+        const Instance& part = lot.instances[i];
+        if (part.part == Part::Roof && !part.neighborHouse && !part.imposterLot && (part.name == kRoofPreview) == preview) {
+            old.push_back(i);
+        }
+    }
+    if (preview) {
+        for (Instance& made : rebuilt.instances) {
+            made.name = kRoofPreview;
+        }
+    }
+    putParts(lot, rebuilt, place, materialAt, old, up);
+    return up;
 }
 
 } // namespace app

@@ -136,13 +136,14 @@ std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool h
 
 namespace {
 
-// The fence property sets `wanted` takes from the pattern packages of each folder in `folders`, and
+constexpr std::uint32_t kFenceProperties = 0x2CB230B8, kRoofProperties = 0xACA8EA06;
+
+// The property sets of type `kind` that `wanted` takes from the pattern packages of each folder in `folders`, and
 // within a package in the order their data lies in the file. With `unique`, a GUID listed already
 // is passed over. `listed` tells which of them the catalog shows.
-std::vector<CatalogFence> loadFenceSets(const std::vector<std::vector<std::filesystem::path>>& folders,
+std::vector<CatalogFence> loadFenceSets(std::uint32_t kind, const std::vector<std::vector<std::filesystem::path>>& folders,
                                         bool (*wanted)(const std::map<std::string, std::string>&), bool unique,
                                         bool (*listed)(const std::map<std::string, std::string>&)) {
-    constexpr std::uint32_t kFenceProperties = 0x2CB230B8;
     // The game ships 191 fence sets. Far more is a broken install, and the rest are left out.
     constexpr std::size_t kMostFences = 10000;
     std::vector<CatalogFence> out;
@@ -154,7 +155,7 @@ std::vector<CatalogFence> loadFenceSets(const std::vector<std::vector<std::files
                 std::vector<const dbpf::IndexEntry*> sets;
                 std::map<std::pair<std::uint32_t, std::uint32_t>, const dbpf::IndexEntry*> tables;  // by group and instance
                 for (const auto& e : package.entries()) {
-                    if (e.key.type == kFenceProperties) {
+                    if (e.key.type == kind) {
                         sets.push_back(&e);
                     } else if (e.key.type == types::kStringTable) {
                         tables.try_emplace({e.key.group, e.key.instance}, &e);
@@ -208,17 +209,9 @@ bool always(const std::map<std::string, std::string>&) {
     return true;
 }
 
-} // namespace
-
-std::vector<CatalogFence> loadHalfWalls(const std::vector<Product>& products) {
-    auto folders = patternPackages(products);
-    std::reverse(folders.begin(), folders.end());
-    return loadFenceSets(folders, [](const std::map<std::string, std::string>& p) { return number(p, "ishalfwall", 0) != 0; }, false, always);
-}
-
-std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::vector<CatalogFence> scriptFences, bool hidden) {
-    // The products as the game numbers them, the newest first. Each product's patterns lie beside its
-    // objects.
+// Each product's Catalog/Patterns packages, the newest product's first as the game numbers them. Each
+// product's patterns lie beside its objects.
+std::vector<std::vector<std::filesystem::path>> newestPatternPackages(const std::vector<Product>& products) {
     std::vector<std::vector<std::filesystem::path>> folders;
     std::set<std::filesystem::path> seen;
     const auto ordered = inGameOrder(products);
@@ -231,13 +224,33 @@ std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::
             }
         }
     }
+    return folders;
+}
+
+} // namespace
+
+std::vector<CatalogFence> loadHalfWalls(const std::vector<Product>& products) {
+    auto folders = patternPackages(products);
+    std::reverse(folders.begin(), folders.end());
+    return loadFenceSets(kFenceProperties, folders, [](const std::map<std::string, std::string>& p) { return number(p, "ishalfwall", 0) != 0; }, false, always);
+}
+
+std::vector<CatalogFence> loadFences(const std::vector<Product>& products, std::vector<CatalogFence> scriptFences, bool hidden) {
     auto sets = loadFenceSets(
-        folders, [](const std::map<std::string, std::string>& p) { return number(p, "ishalfwall", 0) == 0; }, true,
+        kFenceProperties, newestPatternPackages(products), [](const std::map<std::string, std::string>& p) { return number(p, "ishalfwall", 0) == 0; }, true,
         [](const std::map<std::string, std::string>& p) { return number(p, "isgreenhouse", 0) == 0; });
     std::vector<CatalogFence> all = std::move(scriptFences);
     all.insert(all.end(), std::make_move_iterator(sets.begin()), std::make_move_iterator(sets.end()));
     catalogSort(all, [](const CatalogFence& f) { return f.price; });
     std::erase_if(all, [hidden](const CatalogFence& f) { return !hidden && !f.listed; });
+    return all;
+}
+
+std::vector<CatalogFence> loadRoofPatterns(const std::vector<Product>& products, std::vector<CatalogFence> scriptPatterns) {
+    auto all = loadFenceSets(kRoofProperties, newestPatternPackages(products), always, true, always);
+    all.insert(all.end(), std::make_move_iterator(scriptPatterns.begin()), std::make_move_iterator(scriptPatterns.end()));
+    catalogSort(all, [](const CatalogFence& f) { return f.price; });
+    std::erase_if(all, [](const CatalogFence& f) { return !f.listed; });
     return all;
 }
 

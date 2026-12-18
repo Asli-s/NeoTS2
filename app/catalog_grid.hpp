@@ -68,6 +68,8 @@ public:
     // mode category or sub-category does. The pick is taken once.
     void pickFirst();
     std::optional<std::uint32_t> takeFirstPicked() { return std::exchange(firstPicked_, std::nullopt); }
+    // The item takeChosen or takeFirstPicked would give, left there.
+    std::optional<std::uint32_t> picked() const { return chosenNow_ ? chosenNow_ : firstPicked_; }
     void showDescription(const Description& description);
     // The picture of item `guid` changed: its cell takes the new one from the next showPictures.
     void pictureChanged(std::uint32_t guid);

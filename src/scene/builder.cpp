@@ -1023,6 +1023,10 @@ int SceneBuilder::terrainMaterial(const std::string& texture, int repeats, float
     return addMaterial(key, std::move(m));
 }
 
+// The Buy and Build grids' layer, the script's gridLayer. It comes after rugs (layer -2) and pool
+// water (layer 5), so the grid's lines show over both.
+constexpr int kGridLayer = 13;
+
 int SceneBuilder::groundGridMaterial() {
     const std::string key = "floor-grid ground grid";
     if (const auto it = materials_.find(key); it != materials_.end()) {
@@ -1037,8 +1041,9 @@ int SceneBuilder::groundGridMaterial() {
     m.color = {0, 0, 0, 0.775f};  // the script's floorGridAlpha
     m.image = base;
     m.unlit = true;
-    m.alpha = AlphaMode::Layer;
-    m.alphaReference = 0.5f / 255;  // anything not fully clear, as the game's alpha test
+    m.depthOffset = 2;
+    m.alpha = AlphaMode::Blend;
+    m.layer = kGridLayer;
     return addMaterial(key, std::move(m));
 }
 
@@ -1051,15 +1056,14 @@ int SceneBuilder::poolGridMaterial() {
     if (base < 0) {
         return -1;
     }
-    // Drawn after the pool water, which is on layer 5 (poolWaterLayer).
-    constexpr int kAfterPoolWater = 7;
     Material m;
     m.name = "floorGridBlack";
     m.color = {0, 0, 0, 0.775f};  // the script's floorGridAlpha
     m.image = base;
     m.unlit = true;
+    m.depthOffset = 2;
     m.alpha = AlphaMode::Blend;
-    m.layer = kAfterPoolWater;
+    m.layer = kGridLayer;
     return addMaterial(key, std::move(m));
 }
 

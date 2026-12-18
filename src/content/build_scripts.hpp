@@ -58,6 +58,8 @@ struct WallStyle {
 // A roof pattern from roofPatterns.txt: the textures of its top, underside, edge strip and trim strip.
 struct RoofPatternTextures {
     std::string top, under, edges, trim;
+    int textIndex = -1;     // its catalog text in the script's table, -1 for none
+    bool inCatalog = true;  // false with notInCatalog
 };
 
 // The build catalog's text scripts (TSData/Res/Catalog/Scripts): which material each floor and
@@ -80,6 +82,24 @@ struct BuildScripts {
     // The roof pattern marked "default" (the manor roof). A roof whose pattern the game doesn't have,
     // such as removed custom content, shows it.
     std::optional<std::uint32_t> defaultRoofPattern;
+    // The string table of the roof patterns' catalog texts.
+    std::string roofPatternTextFile;
+    std::uint32_t roofPatternTextTable = 0;
+    // The Roof tool's kinds (roofs.txt), by id. Each has its catalog text index in roofTextFile's table
+    // roofTextTable, its building tip (counted from 1, 0 for none), its picture's UI image, the slope it
+    // is built with (none: the lot's, 0.5 at 45 degrees) and the floor of a mansard's flat top.
+    struct RoofKind {
+        int textIndex = -1;
+        int tip = 0;
+        std::uint32_t thumbnailGroup = 0, thumbnailInstance = 0;
+        std::optional<float> slope;
+        std::string floorPattern;
+    };
+    std::map<std::uint32_t, RoofKind> roofKinds;
+    // Their ids in catalog order: as the scripts first name them, older products first.
+    std::vector<std::uint32_t> roofKindOrder;
+    std::string roofTextFile;
+    std::uint32_t roofTextTable = 0;
     // The wall layer types of fence arches (fencearches.txt), which the game keeps out of its layer
     // of walls and fences.
     std::set<std::uint32_t> fenceArches;
@@ -208,6 +228,7 @@ struct BuildScripts {
     void addPatterns(std::string_view text, bool walls);
     void addWallStyles(std::string_view text);
     void addRoofPatterns(std::string_view text);
+    void addRoofKinds(std::string_view text);
     void addFenceArches(std::string_view text);
     void addFences(std::string_view text);
     void addPlatforms(std::string_view text);

@@ -349,7 +349,7 @@ LotSceneStats LotSceneBuilder::build() {
     placeObjects();
     placeSims();
     cutWalls();
-    shapeRoofs();
+    shapeRoofs(lot_.roofs);
     drawWalls();
     drawTerrain();
     drawFloors();
@@ -365,24 +365,28 @@ LotSceneStats LotSceneBuilder::build() {
     return stats_;
 }
 
+void LotSceneBuilder::keepGables(LotWalls& kept) {
+    std::map<const RoofShape*, const RoofShape*> copies;
+    for (auto& w : kept.walls) {
+        for (auto& g : w.ceiling.gables) {
+            auto copy = copies.find(g);
+            if (copy == copies.end()) {
+                auto shape = std::make_shared<const RoofShape>(*g);
+                copy = copies.emplace(g, shape.get()).first;
+                kept.gables.push_back(std::move(shape));
+            }
+            g = copy->second;
+        }
+    }
+}
+
 // Keeps the walls as drawn, with copies of the roof shapes their attic tops follow.
 void LotSceneBuilder::keepWalls() {
     auto kept = std::make_shared<LotWalls>();
     kept->walls = walls_;
     kept->instances = wallParts_;
     kept->firstWall = wallBase_;
-    std::map<const RoofShape*, const RoofShape*> copies;
-    for (auto& w : kept->walls) {
-        for (auto& g : w.ceiling.gables) {
-            auto copy = copies.find(g);
-            if (copy == copies.end()) {
-                auto shape = std::make_shared<const RoofShape>(*g);
-                copy = copies.emplace(g, shape.get()).first;
-                kept->gables.push_back(std::move(shape));
-            }
-            g = copy->second;
-        }
-    }
+    keepGables(*kept);
     kept->hiddenPosts = hiddenPosts_;
     b_.scene().lotWalls = std::move(kept);
 }
@@ -398,7 +402,7 @@ void LotSceneBuilder::rebuildFloors(const LightMaps& maps, const std::set<std::i
     drawUpperGrids();
 }
 
-void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps) {
+void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps, bool roofsChanged) {
     rebuilding_ = true;
     edge_ = b_.colorMaterial("wall edge", {0.36f, 0.25f, 0.18f});
     wallTop_ = b_.textureMaterial("wall-top");
@@ -430,7 +434,12 @@ void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps
         const bool sameWay = o.q.x0 == w.q.x0 && o.q.y0 == w.q.y0;
         w.leftMask = sameWay ? o.leftMask : o.rightMask;
         w.rightMask = sameWay ? o.rightMask : o.leftMask;
-        w.ceiling = o.ceiling;
+        if (!roofsChanged) {
+            w.ceiling = o.ceiling;
+        }
+    }
+    if (roofsChanged) {
+        shapeRoofs(lot_.roofs);
     }
     for (auto& w : walls_) {
         for (auto [side, mask] : {std::pair{&w.left, &w.leftMask}, std::pair{&w.right, &w.rightMask}}) {
@@ -449,7 +458,11 @@ void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps
     auto kept = std::make_shared<LotWalls>();
     kept->walls = walls_;
     kept->instances = wallParts_;
-    kept->gables = before.gables;
+    if (roofsChanged) {
+        keepGables(*kept);
+    } else {
+        kept->gables = before.gables;
+    }
     kept->gone = before.gone;
     kept->hiddenPosts = hiddenPosts_;
     b_.scene().lotWalls = std::move(kept);
@@ -1125,10 +1138,15 @@ std::vector<Doorway> doorwaysOf(const content::Lot& lot, int type, std::int16_t 
 }
 
 void rebuildLotWalls(SceneBuilder& builder, const content::Lot& lot, const LotWalls& before, const LightMaps& maps,
-                     const std::vector<Doorway>* doorways) {
+                     const std::vector<Doorway>* doorways, bool roofsChanged) {
     lotscene::LotSceneBuilder walls(builder, lot, {}, false);
     walls.setDoorways(doorways);
-    walls.rebuildWalls(before, maps);
+    walls.rebuildWalls(before, maps, roofsChanged);
+}
+
+void rebuildLotRoofs(SceneBuilder& builder, const content::Lot& lot, const roofs::Roof* preview) {
+    lotscene::LotSceneBuilder(builder, lot, {}, false)
+        .rebuildRoofs(preview != nullptr ? std::vector<roofs::Roof>{*preview} : lot.roofs, preview != nullptr);
 }
 
 void rebuildLotFloors(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, const std::set<std::int32_t>& levels) {

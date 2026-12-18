@@ -14,7 +14,7 @@ cbuffer Frame : register(b0, space1) {
     float4 specular;                    // rgb: the material's specular scale, w: its power (0: none)
     float4 cel;                         // a cel-shaded material, x: 1 for its colour, 2 for its outline, y: the rim's offset or the outline's depth push, z: the rim's light damping, w: shininess
     float4 celLight;                    // xyz: toward its light in the world, w: the outline's width
-    float4 celHalf;                     // xyz: the camera's right, forward and up added together
+    float4 celHalf;                     // xyz: the camera's right, forward and up added together, w: the material's depth offset
 };
 
 #include "object_light.hlsli"
@@ -53,6 +53,8 @@ Output main(Input input) {
     if (cel.x > 1.5) {
         output.position.z -= cel.y * output.position.w;
     }
+    // Depth runs from 1 at the near plane, so a larger depth is nearer.
+    output.position.z += celHalf.w * output.position.w;
     output.uv = input.uv;
     output.world = world.xyz;
     output.alpha = input.alpha;

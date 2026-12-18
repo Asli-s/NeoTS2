@@ -5,6 +5,7 @@
 #include "formats/lot_grid.hpp"
 #include "formats/qfs.hpp"
 #include "formats/resource_types.hpp"
+#include "formats/roofs.hpp"
 #include "formats/stringmap.hpp"
 #include "formats/walllayer.hpp"
 #include "formats/wallgraph.hpp"
@@ -74,6 +75,15 @@ std::optional<std::vector<std::uint8_t>> buildRecord(const dbpf::StoredResource&
     if (key.type == types::kFencePostLayer) {
         return fencepostlayer::write(lot.fencePosts);
     }
+    if (key.type == roofs::kType) {
+        // Roofs nobody changed keep the version they were saved in, and a list the lot couldn't read is
+        // left as it is.
+        try {
+            return roofs::parse(bodyOf(resource)) == lot.roofs ? std::nullopt : std::optional(roofs::write(lot.roofs));
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
     if (key.type == types::kArray3D) {
         const auto grid = lot.grids.find(key.instance);
         return grid != lot.grids.end() ? gridWith(resource, grid->second.elements) : std::nullopt;
@@ -112,6 +122,10 @@ int putBuildRecords(dbpf::PackageImage& package, const Lot& lot) {
             if (missing(key)) {
                 added.emplace_back(key, wallgraph::write(graph));
             }
+        }
+        const dbpf::ResourceKey roofList{roofs::kType, kLocalGroup, 0, 0};
+        if (!lot.roofs.empty() && missing(roofList)) {
+            added.emplace_back(roofList, roofs::write(lot.roofs));
         }
         if (lot.wallLayers.contains(kArchWallGraphInstance)) {
             const dbpf::ResourceKey arches{types::kWallLayer, kLocalGroup, kArchWallLayerInstance, 0};

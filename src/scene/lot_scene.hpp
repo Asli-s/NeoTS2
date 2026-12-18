@@ -1,6 +1,7 @@
 #pragma once
 
 #include "content/lighting.hpp"
+#include "formats/roofs.hpp"
 #include "scene/builder.hpp"
 
 #include <cstddef>
@@ -56,15 +57,21 @@ std::vector<Doorway> doorwaysOf(const content::Lot& lot, int type, std::int16_t 
 // Draws only a lot's walls, hubs and fence parts again, in the lot's own space. Walls standing where
 // `before` has them keep its door and window cuts and attic tops. With `doorways`, the fences leave
 // out their rails there instead of in the doorways of the lot's saved doors and windows. A fence post
-// where two rails one object leaves out meet (a double gate's middle) is left out too.
+// where two rails one object leaves out meet (a double gate's middle) is left out too. With
+// `roofsChanged`, attic tops follow the lot's roofs as they are now instead of those in `before`.
 void rebuildLotWalls(SceneBuilder& builder, const content::Lot& lot, const LotWalls& before, const LightMaps& maps,
-                     const std::vector<Doorway>* doorways = nullptr);
+                     const std::vector<Doorway>* doorways = nullptr, bool roofsChanged = false);
+// Draws only a lot's roofs again, or only `preview`, a roof not on the lot yet, standing by itself.
+void rebuildLotRoofs(SceneBuilder& builder, const content::Lot& lot, const roofs::Roof* preview = nullptr);
 // Draws only a lot's floors, ceilings, floor edges and upper storeys' grids again, the grids where the
 // builder's floorAllowed lets a floor go. With `levels`, only those grid levels.
 void rebuildLotFloors(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, const std::set<std::int32_t>& levels = {});
 // Moves the lot ground's points (see Scene::lotGround) to the lot's corner heights and returns the
 // meshes changed. With `runs`, also the moved vertices as (first, count) runs, the same in each mesh.
 std::vector<std::size_t> moveLotGround(Scene& scene, const content::Lot& lot, std::vector<std::pair<std::uint32_t, std::uint32_t>>* runs = nullptr);
+// Lays the Buy and Build grid of the lot's ground (see Scene::lotGround) on the quarter tiles that
+// have no floor now, as the game does. Returns the grid mesh, or -1 when the lot has none.
+int regridLotGround(Scene& scene, const content::Lot& lot);
 // Sets the scene's floorHeight, objectHeight, floorCorner and stageQuarter from the lot as it is now.
 void setLotHeights(Scene& scene, const content::Lot& lot);
 

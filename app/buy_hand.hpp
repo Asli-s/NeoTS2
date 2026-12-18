@@ -99,6 +99,10 @@ public:
     // The sledgehammer on `object`: sells all of it with undo, as the hand does. Returns what it sold
     // for, none when it wasn't sold. What else stops a smash in the game is not known yet.
     std::optional<std::int32_t> smash(LotLife& lot, std::uint32_t object);
+    // The sledgehammer on each of `objects`, undone together.
+    void smashAll(LotLife& lot, std::span<const std::uint32_t> objects);
+    // Buys a one-tile `guid` for each spot that still fits it, undone together.
+    void plant(LotLife& lot, std::uint32_t guid, std::span<const LotLife::HandSpot> spots);
     // The mouse moved over `at`: the held object goes to the spot it snaps to there, or to `at`
     // itself where it can't stand.
     void moved(LotLife& lot, const FloorPoint& at);
@@ -142,6 +146,9 @@ public:
     // Notes a foundation, deck or stage tile taken out, for `cost`, undone and redone as walls are.
     void recordPlatform(std::uint32_t id, std::int32_t cost);
     void setPlatforms(std::function<void(std::uint32_t id, bool in)> platforms) { platforms_ = std::move(platforms); }
+    // Notes roofs built or taken down for `cost`, undone and redone as walls are.
+    void recordRoofs(std::uint32_t id, std::int32_t cost);
+    void setRoofs(std::function<void(std::uint32_t id, bool in)> roofs) { roofs_ = std::move(roofs); }
     // Notes wall sides painted for `cost`, undone and redone as walls are.
     void recordPaint(std::uint32_t id, std::int32_t cost);
     void setPaint(std::function<void(std::uint32_t id, bool in)> paint) { paint_ = std::move(paint); }
@@ -170,15 +177,17 @@ public:
 private:
     struct Change {
         // TakeOut is an inventory item put down and Reward an aspiration reward put down, both given by
-        // the inventory panel. TakeOutSale is an inventory item sold before it was put down.
-        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Paint, Stairs, Terrain, Swap, TakeOut, Reward, TakeOutSale } kind = Kind::Move;
-        std::uint32_t object = 0;  // for walls, floors, platforms and paint, the id they were recorded with
+        // the inventory panel. TakeOutSale is an inventory item sold before it was put down. Group is
+        // several changes made, undone and redone as one.
+        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Roofs, Paint, Stairs, Terrain, Swap, TakeOut, Reward, TakeOutSale, Group } kind = Kind::Move;
+        std::uint32_t object = 0;  // for walls, floors, platforms, roofs and paint, the id they were recorded with
         LotLife::HandSpot from, to;
         std::int32_t money = 0;  // what a sale brought, or what the change cost
         std::vector<ts2::content::RecolourChoice> before, after;  // a recolour's colours
         std::uint32_t replaced = 0;  // a swap's lifted object, put aside for its other version
         std::int16_t owner = 0;      // the Sim whose panel gave a taken-out object or a career reward
         std::uint32_t career = 0;    // a career reward purchase's GUID
+        std::vector<Change> changes;  // a group's, in the order they were made
     };
     void setBad(LotLife& lot, std::optional<ts2::sim::LotSimulation::PlaceRefusal> refusal);
     // Takes `object` off its tiles and runs its User Delete, as the game does before deleting it.
@@ -192,7 +201,12 @@ private:
     // `spot` when that fits, or else stands out of the world, drawn at `shown`.
     void place(LotLife& lot, const LotLife::HandSpot& spot, const LotLife::HandSpot& shown);
     void record(const Change& change);
-    // Notes a change recorded by id (walls, floors, platforms, paint, stairs, terrain) for `cost`.
+    // Makes one group of the changes recorded since there were `count`.
+    void groupSince(std::size_t count);
+    // Takes one change back or makes it again. Returns false when it can't be.
+    bool undoChange(LotLife& lot, const Change& change);
+    bool redoChange(LotLife& lot, const Change& change);
+    // Notes a change recorded by id (walls, floors, platforms, roofs, paint, stairs, terrain) for `cost`.
     void recordById(Change::Kind kind, std::uint32_t id, std::int32_t cost);
     // The callback that takes such a change out (false) or puts it back (true). Empty for other kinds.
     const std::function<void(std::uint32_t, bool)>& toggleOf(Change::Kind kind) const;
@@ -225,6 +239,7 @@ private:
     std::function<void(std::uint32_t, bool)> walls_;
     std::function<void(std::uint32_t, bool)> floors_;
     std::function<void(std::uint32_t, bool)> platforms_;
+    std::function<void(std::uint32_t, bool)> roofs_;
     std::function<void(std::uint32_t, bool)> paint_;
     std::function<void(std::uint32_t, bool)> stairs_;
     std::function<void(std::uint32_t, bool)> terrain_;

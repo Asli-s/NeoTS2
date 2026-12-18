@@ -88,11 +88,13 @@ public:
 
     LotSceneStats build();
     // See rebuildLotWalls. New wall faces get grey light-map rows past the last of `maps`.
-    void rebuildWalls(const LotWalls& before, const LightMaps& maps);
+    void rebuildWalls(const LotWalls& before, const LightMaps& maps, bool roofsChanged);
     // The doorways the fences leave gaps in, instead of the saved doors' and windows' (see rebuildLotWalls).
     void setDoorways(const std::vector<Doorway>* doorways) { doorways_ = doorways; }
     // See rebuildLotFloors.
     void rebuildFloors(const LightMaps& maps, const std::set<std::int32_t>& levels);
+    // Draws only these roofs (see rebuildLotRoofs). With `preview`, as they show while dragged.
+    void rebuildRoofs(const std::vector<roofs::Roof>& roofs, bool preview = false);
 
 private:
     const std::vector<Doorway>* doorways_ = nullptr;
@@ -113,6 +115,8 @@ private:
     // Ties an object the game treats as a window to the walls it is placed against (see hidesWithWalls).
     void tieToWalls(const Shown& o);
     void drawWalls();
+    // Copies the roof shapes the kept walls' attic tops follow, which go with this builder.
+    static void keepGables(LotWalls& kept);
     void keepWalls();
 
     // Objects and Sims (lot_scene_objects.cpp).
@@ -140,7 +144,7 @@ private:
     void drawPondsAsPools(const terrain::Array2D& water, const std::function<float(int, int)>& terrain, int ground);
 
     // Roofs (lot_scene_roofs.cpp).
-    void shapeRoofs();
+    void shapeRoofs(const std::vector<roofs::Roof>& roofs);
     void placeRoofs();
     static RoofShape gridShape(const roofs::Roof& roof, float eave, RoofGrid grid);
 
@@ -169,6 +173,7 @@ private:
         int valley = -1;
     };
 
+    bool previewing_ = false;        // the roofs are a drag's preview
     std::vector<ShapedRoof> roofs_;  // reserved up front: walls point at their shapes
     std::vector<Shown> shown_;
     RigLibrary rigs_{assets_};
