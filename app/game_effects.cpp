@@ -334,6 +334,7 @@ void Game::stopLotEffects() {
     effectVertices_.clear();
     effectBatches_.clear();
     renderer_.showParticles(effectVertices_, effectBatches_);
+    poolRipples_.reset();
     lotEffects_.reset();
     lotSkyEffect_.reset();
     lotEffectPlayer_.reset();
@@ -399,6 +400,37 @@ void Game::placeModelParticles() {
     }
 }
 
+// Divers' splashes ripple the lot's pools. The ripples run on real seconds and wait while the lot is paused.
+void Game::updatePoolRipples(float seconds) {
+    const auto& splashes = lotEffectPlayer_->splashes();
+    if (splashes.empty() && !(poolRipples_ && poolRipples_->ripples.moving())) {
+        return;
+    }
+    const auto pool = std::find_if(lot_.instances.begin(), lot_.instances.end(), [](const auto& i) { return i.poolWater && !i.neighborHouse && i.name == "pool water"; });
+    if (pool == lot_.instances.end() || pool->mesh < 0 || static_cast<std::size_t>(pool->mesh) >= lot_.meshes.size()) {
+        return;
+    }
+    const auto mesh = static_cast<std::size_t>(pool->mesh);
+    // The surface comes before the sheets under it.
+    if (lot_.meshes[mesh].primitives.empty()) {
+        return;
+    }
+    auto& surface = lot_.meshes[mesh].primitives.front();
+    if (!poolRipples_ || poolRipples_->mesh != mesh) {
+        poolRipples_.emplace(PoolRipplesShown{ts2::scene::PoolRipples(surface.positions), mesh});
+    }
+    const auto& m = pool->transform.m;
+    for (const auto& s : splashes) {
+        // Back from the world to the lot's own coordinates. A lot is only turned and moved into place.
+        const float x = s.x - m[3], y = s.y - m[7];
+        poolRipples_->ripples.splash(m[0] * x + m[4] * y, m[1] * x + m[5] * y, s.strength, s.size);
+    }
+    if (poolRipples_->ripples.update(seconds)) {
+        poolRipples_->ripples.apply(surface.positions, surface.normals);
+        renderer_.updateMeshVertices(lot_, mesh, {{0, static_cast<std::uint32_t>(poolRipples_->ripples.vertexCount())}});
+    }
+}
+
 // Effects follow their objects, play on and hand their sprites to the renderer.
 void Game::updateLotEffects(float realSeconds) {
     if (!lotEffectPlayer_ || !lotLife_) {
@@ -421,6 +453,7 @@ void Game::updateLotEffects(float realSeconds) {
     lotEffectPlayer_->update(static_cast<float>(std::clamp(seconds - lotEffectsSeconds_, 0.0, 1.0)), realSeconds);
     lotEffectsSeconds_ = seconds;
     placeModelParticles();
+    updatePoolRipples(lotLife_->paused() ? 0 : realSeconds);
 
     const auto camera = viewCamera();
     const auto view = ts2::render::FrameView::make(camera, width_, height_);

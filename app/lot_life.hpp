@@ -969,6 +969,7 @@ private:
     void hangInAnimated(ts2::scene::Scene& scene);
     void shadeHeld(ts2::scene::Scene& scene);
     void shapeColors(ts2::scene::Scene& scene);
+    void layWallShadows(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot);
     void shadeCreated(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, std::int16_t direction);
     void relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object,
                   const ts2::scene::Transform& inLot);

@@ -9,6 +9,7 @@
 #include "formats/objd.hpp"
 #include "formats/resource_types.hpp"
 #include "scene/lot_parts.hpp"
+#include "scene/view.hpp"
 #include "scene/pool_water.hpp"
 #include "scene/terrain_water.hpp"
 #include "scene/rig.hpp"
@@ -334,6 +335,7 @@ void setLotHeights(Scene& scene, const content::Lot& lot) {
 namespace lotscene {
 
 LotSceneStats LotSceneBuilder::build() {
+    b_.setDrawShadows(true);
     edge_ = b_.colorMaterial("wall edge", {0.36f, 0.25f, 0.18f});
     // Wall tops: the game's wall_top material, its texture tiled and unlit (no light map or lights).
     wallTop_ = b_.textureMaterial("wall-top");
@@ -388,7 +390,31 @@ void LotSceneBuilder::keepWalls() {
     kept->firstWall = wallBase_;
     keepGables(*kept);
     kept->hiddenPosts = hiddenPosts_;
+    kept->edges = roomEdges();
+    for (auto& instance : b_.scene().instances) {
+        if (instance.object != 0 && instance.mesh >= 0) {
+            instance.wallShadows = wallShadowsAt(b_.scene().meshes[static_cast<std::size_t>(instance.mesh)], instance.transform, instance.level, *kept);
+        }
+    }
     b_.scene().lotWalls = std::move(kept);
+}
+
+std::set<EdgeKey> LotSceneBuilder::roomEdges() const {
+    std::set<EdgeKey> out;
+    if (!lot_.roomGraph) {
+        return out;
+    }
+    const wallgraph::PointIndex pointById(*lot_.roomGraph);
+    for (const auto& w : lot_.roomGraph->walls) {
+        const auto* a = pointById(w.from);
+        const auto* b = pointById(w.to);
+        // Points off the lot (or not numbers, in a broken file) make no edge.
+        const auto onLot = [](const wallgraph::Point* p) { return p != nullptr && p->x >= -1 && p->x <= 257 && p->y >= -1 && p->y <= 257; };
+        if (onLot(a) && onLot(b)) {
+            out.insert(edgeKey(a->x, a->y, b->x, b->y, content::gridIndex(lot_, a->level)));
+        }
+    }
+    return out;
 }
 
 void LotSceneBuilder::rebuildFloors(const LightMaps& maps, const std::set<std::int32_t>& levels) {
@@ -465,6 +491,7 @@ void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps
     }
     kept->gone = before.gone;
     kept->hiddenPosts = hiddenPosts_;
+    kept->edges = roomEdges();
     b_.scene().lotWalls = std::move(kept);
 }
 
@@ -553,6 +580,7 @@ void LotSceneBuilder::collectWalls() {
     // How many rails each object leaves out end at each corner.
     std::map<std::tuple<std::uint32_t, int, float, float>, int> railEnds;
     hiddenPosts_.clear();
+    stageHalfWalls_.clear();
     const wallgraph::PointIndex pointById(rooms);
     const auto regions = layerRegions(lot_);
     // A room the layer graph doesn't place counts as indoors unless it is room 0.
@@ -574,6 +602,12 @@ void LotSceneBuilder::collectWalls() {
         }
         // A fence rail is a wall segment whose type is the fence's GUID: one tile of rail from a to b.
         const auto* fence = assets_.fence(covering->second->type);
+        // A fence or half wall with both ends beside a stage stands on it.
+        const bool onStage = fence != nullptr && cornerOnStage(level, a->x, a->y) && cornerOnStage(level, b->x, b->y);
+        if (onStage && fence->halfWall) {
+            stageHalfWalls_.insert({level, a->x, a->y, covering->second->type});
+            stageHalfWalls_.insert({level, b->x, b->y, covering->second->type});
+        }
         if (fence != nullptr) {
             const float dx = b->x - a->x, dy = b->y - a->y;
             const std::string& model = dx != 0 && dy != 0 ? fence->diagonalRail : fence->rail;
@@ -593,7 +627,7 @@ void LotSceneBuilder::collectWalls() {
                 // On a slope the game shears the rail rather than tilting it, so the pickets stay upright.
                 // Each vertex rises by the slope times its distance along the rail.
                 const float za = heights_.corner(level, a->x, a->y);
-                Transform place = Transform::at(a->x, a->y, za, std::atan2(dy, dx));
+                Transform place = Transform::at(a->x, a->y, za + (onStage ? kStageHeight : 0), std::atan2(dy, dx));
                 // A broken file can give a segment no length, which gets no slope.
                 const float length = std::sqrt(dx * dx + dy * dy);
                 place.m[8] = length > 0 ? (heights_.corner(level, b->x, b->y) - za) / length : 0.0f;
@@ -645,18 +679,27 @@ void LotSceneBuilder::collectWalls() {
             t.thick = style->second.thick;
             t.cuttable = style->second.cutAway;
             t.clear = !style->second.blocksLight && style->first != kPoolEdgeStyle;
+            t.coveringFromBottom = !style->second.flatTop;
             if (style->second.belowFloor) {
                 t.q.top0 -= kFloorThickness;
                 t.q.top1 -= kFloorThickness;
+                t.coveringAbove = kFloorThickness;
             }
         }
-        // The game draws every wall a hundredth lower than its floors, so a wall top under an upper
+        // The game draws walls a hundredth lower than their floors, so a wall top under an upper
         // floor's edge stays just under whatever stands on that floor, a staircase's top step too.
-        constexpr float kWallDrop = 0.01f;
-        t.q.bottom0 -= kWallDrop;
-        t.q.bottom1 -= kWallDrop;
-        t.q.top0 -= kWallDrop;
-        t.q.top1 -= kWallDrop;
+        // The sides of foundations and decks are not lowered, and half walls on a stage stand on its
+        // floor and are thinner.
+        const bool onStageHalfWall = onStage && fence->halfWall;
+        const bool platformSide = style != styles.end() && style->second.belowFloor;
+        const float shift = onStageHalfWall ? kStageHeight : platformSide ? 0.0f : -0.01f;
+        for (float* z : {&t.q.bottom0, &t.q.bottom1, &t.q.top0, &t.q.top1}) {
+            *z += shift;
+        }
+        if (onStageHalfWall) {
+            t.halfThickness = kStageSideHalfThickness;
+            t.onStage = true;
+        }
         auto side = [&](std::uint16_t id) {
             const auto pattern = lot_.wallPatterns.find(id);
             if (pattern == lot_.wallPatterns.end()) {
@@ -701,7 +744,6 @@ std::string LotSceneBuilder::patternMaterial(const std::string& name, bool wall)
 // style's own pattern.
 void LotSceneBuilder::collectStageSides() {
     constexpr std::uint32_t kStageWallStyle = 301;
-    constexpr float kStageSideHalfThickness = 0.05f;
     constexpr float kStageSideDrop = 0.01f;  // how far under each floor the sides' bottom and top lie
     const auto& styles = assets_.buildScripts().wallStyles;
     const auto style = styles.find(kStageWallStyle);
@@ -782,8 +824,12 @@ void LotSceneBuilder::placeFencePosts() {
         }
         if (const int mesh = b_.model(model, {}); mesh >= 0) {
             const int level = content::gridIndex(lot_, post.level);
-            if (auto* placed = b_.place(mesh, "post " + model, Transform::at(post.x, post.y, heights_.corner(level, post.x, post.y), 0),
-                                        Part::Object, level)) {
+            // At a stage the post stands on it. One that holds up the storey above keeps to the
+            // storey's floor, and so does a half wall's unless such a half wall stands on the stage there.
+            const bool raised = fence != nullptr && !fence->bearsLoad && cornerOnStage(level, post.x, post.y) &&
+                                (!fence->halfWall || stageHalfWalls_.contains({level, post.x, post.y, post.fence}));
+            const float z = heights_.corner(level, post.x, post.y) + (raised ? kStageHeight : 0);
+            if (auto* placed = b_.place(mesh, "post " + model, Transform::at(post.x, post.y, z, 0), Part::Object, level)) {
                 placed->sunTest = SunTest::AboveBox;
                 wallParts_.push_back(b_.scene().instances.size() - 1);
             }

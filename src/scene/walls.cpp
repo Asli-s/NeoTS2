@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <regex>
 
@@ -249,16 +250,16 @@ std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls) {
         int end;
         float dx, dy, angle;
     };
-    // Full walls meet only each other, so a half wall at their corner doesn't open it. A half wall meets
-    // every wall there.
+    // Walls meet only others of their sort. Where two sorts share a corner, each keeps the end it would have
+    // alone, so a half wall runs square into the middle of a full wall.
+    enum class Sort { Full, ToRoof, Half, HalfOnStage, StageSide };
+    const auto sortOf = [](const ThickWall& w) {
+        return w.stageSide ? Sort::StageSide : w.halfWall ? (w.onStage ? Sort::HalfOnStage : Sort::Half) : w.toRoof ? Sort::ToRoof : Sort::Full;
+    };
     for (const auto& [point, all] : atPoint) {
-        for (const bool halfWalls : {false, true}) {
+        for (const Sort sort : {Sort::Full, Sort::ToRoof, Sort::Half, Sort::HalfOnStage, Sort::StageSide}) {
             std::vector<std::pair<std::size_t, int>> list;
-            for (const auto& arm : all) {
-                if (halfWalls || !walls[arm.first].halfWall) {
-                    list.push_back(arm);
-                }
-            }
+            std::copy_if(all.begin(), all.end(), std::back_inserter(list), [&](const auto& arm) { return sortOf(walls[arm.first]) == sort; });
             std::vector<Arm> arms;
             for (const auto& [i, end] : list) {
                 const auto& q = walls[i].q;
@@ -278,9 +279,6 @@ std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls) {
                 const Arm& next = arms[(k + 1) % arms.size()];
                 const Arm& prev = arms[(k + arms.size() - 1) % arms.size()];
                 ThickWall& w = walls[a.wall];
-                if (w.halfWall != halfWalls) {
-                    continue;
-                }
                 const float h = w.halfThickness;
                 w.joined[static_cast<std::size_t>(a.end)] = arms.size() > 1;
                 const float px = a.end == 0 ? w.q.x0 : w.q.x1, py = a.end == 0 ? w.q.y0 : w.q.y1;
@@ -303,8 +301,7 @@ std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls) {
                 hub.corners.push_back(cw);
                 hub.corners.push_back(ccw);
             }
-            // A hub of half walls is only for a corner of half walls alone.
-            if (hub.walls.size() >= 3 && hub.walls.size() == arms.size()) {
+            if (hub.walls.size() >= 3) {
                 hubs.push_back(std::move(hub));
             }
         }
@@ -350,7 +347,7 @@ std::vector<float> WallCeiling::bends(const std::array<float, 2>& p, const std::
 // Coverings run left to right as seen from their side, once along each segment (a tile, or a tile's
 // diagonal) and once over a full storey down from the wall's own top, so short walls such as a
 // deck's skirt show the top of it, and the covering carries on where the wall is cut down or raised.
-// Walls marked coveringFromBottom (a stage's sides) run it up from their bottom instead.
+// Walls marked coveringFromBottom (a stage's sides, attic walls) run it up from their bottom instead.
 void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w, int topMaterial, float cutHeight,
                   const std::array<std::optional<LightRect>, 2>* lightRects) {
     const WallQuad& q = w.q;
@@ -373,7 +370,7 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
         return cut ? std::min(own, bottomAt(c) + cutHeight) : std::max(bottomAt(c), w.ceiling.at(c[0], c[1], own));
     };
     auto v = [&](const std::array<float, 2>& c, float z) {
-        return w.coveringFromBottom ? 1 - (z - bottomAt(c)) / kLevelHeight : (ownTopAt(c) - z) / kLevelHeight;
+        return w.coveringFromBottom ? 1 - (z - bottomAt(c)) / kLevelHeight : (ownTopAt(c) + w.coveringAbove - z) / kLevelHeight;
     };
     // Positions along the wall where its top bends (as distances along it).
     std::vector<float> bends;

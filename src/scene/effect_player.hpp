@@ -16,7 +16,7 @@ namespace ts2::scene {
 
 // Plays visual effects by name: it picks the record for the Graphic Effects level, makes the parts the
 // level of detail and the game's state allow, places them and ends the effect when they finish.
-// Played parts: particle systems, metaparticles, sequences, models and other effects by name. Other block types play
+// Played parts: particle systems, metaparticles, sequences, models, splashes and other effects by name. Other block types play
 // without those parts and say so in the log, and so do effects attached to the camera or the cursor, or kept to a
 // size on the screen.
 
@@ -132,7 +132,10 @@ struct EffectPart {
     std::shared_ptr<PlayingEffect> child;
     const effects::ModelBlock* model = nullptr;
     bool modelShown = false;  // from its start until it is stopped
-    EmitterPlace parent;  // the emitter's parent place, which carries its particles, or a model's place in the world
+    const effects::WaterBlock* water = nullptr;
+    bool splashing = false;
+    float splashClock = 0;
+    EmitterPlace parent;  // the emitter's parent place, which carries its particles, or a model's or a splash's place in the world
     std::array<float, 4> modelColour{1, 1, 1, 1};  // red, green, blue and alpha
     std::array<float, 2> rate{1, 1}, size{1, 1}, alpha{1, 1};  // by level of detail: this level's and the next's
 
@@ -144,6 +147,12 @@ struct EffectPart {
     void setFirstFrame(int frame);
     // A model's colour and alpha: its block's times the effect's messages.
     void setModelMessages(float messageAlpha, const std::array<float, 3>& colour);
+};
+
+// A push a playing effect gave the water at a place in the world (see PoolRipples::splash).
+struct WaterSplash {
+    float x = 0, y = 0;
+    float strength = 0, size = 0;
 };
 
 class EffectPlayer {
@@ -198,6 +207,9 @@ public:
     using ModelVisitor = std::function<void(const effects::ModelBlock&, const EmitterPlace&, const std::array<float, 4>&)>;
     void forEachModel(const ModelVisitor& visit) const;
 
+    // The splashes of the last update.
+    const std::vector<WaterSplash>& splashes() const { return splashes_; }
+
     std::size_t effectCount() const { return effects_.size(); }
 
 private:
@@ -205,6 +217,7 @@ private:
 
     const effects::File& file_;
     std::vector<std::shared_ptr<PlayingEffect>> effects_;
+    std::vector<WaterSplash> splashes_;
     EffectConditions conditions_;
     std::uint32_t particleTarget_ = 10000;
     bool hasCamera_ = false;
@@ -223,6 +236,7 @@ private:
     void makePart(PlayingEffect& effect, const effects::Component& component, bool force, bool prewarm);
     void rebuildAll();
     void setPartDetail(EffectPart& part) const;
+    void updateSplash(EffectPart& part, float seconds);
     void updateParticles(EffectPart& part, float seconds, float alpha, const std::array<float, 3>& colour);
 };
 

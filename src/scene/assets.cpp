@@ -1245,10 +1245,12 @@ void Assets::readCatalog() {
                 const auto key = p.find("posttilespacing");
                 const auto spacing = key == p.end() ? std::optional<std::uint32_t>(1) : number(key->second, 10);
                 // Set as a number, decimal or 0x hex, or as "true", as the fence lists read it.
-                const std::string& g = p["isgreenhouse"];
-                const bool greenhouse = g == "true" || std::strtoull(g.c_str(), nullptr, g.starts_with("0x") ? 16 : 10) != 0;
+                const auto isSet = [&p](const char* key) {
+                    const std::string& v = p[key];
+                    return v == "true" || std::strtoull(v.c_str(), nullptr, v.starts_with("0x") ? 16 : 10) != 0;
+                };
                 fences_[id] = {p["rail"], p["diagrail"], p["post"], p["maywalkover"] == "1", p["ishalfwall"] == "1", p["bearsload"] == "1",
-                               greenhouse, p["post"].empty() || !spacing ? 0 : static_cast<int>(*spacing)};
+                               isSet("isgreenhouse"), p["post"].empty() || !spacing ? 0 : static_cast<int>(*spacing), isSet("noshadow")};
             } else if (type == kRoofProperties) {
                 roofPatterns_[id] = {p["texturetop"], p["textureunder"], p["textureedges"], p["texturetrim"]};
             } else if (const auto material = p.find("material"); material != p.end()) {

@@ -465,10 +465,12 @@ std::shared_ptr<LotLightBase> makeBase(ts2::scene::Assets& assets, const ts2::sc
     base->shadowIn = lotshadow::fromLot(lot, [&](std::uint32_t covering) {
         const auto [it, added] = fenceHeights.try_emplace(covering);
         if (added) {
-            if (const auto* fence = assets.fence(covering)) it->second = lotshadow::fenceTop(scene, fence->post, fence->rail);
+            if (const auto* fence = assets.fence(covering)) {
+                it->second = fence->noShadow && !fence->halfWall ? 0.0f : lotshadow::fenceTop(scene, fence->post, fence->rail);
+            }
         }
         return it->second;
-    }, assets.pagodaTuning());
+    }, assets.pagodaTuning(), [&base](std::uint32_t covering) { return base->halfWalls.contains(covering); });
     // A ground drawn other than saved (smooth lot skirts) casts and takes the sun's shadow where it
     // is drawn.
     if (!scene.drawnGround.heights.empty()) {

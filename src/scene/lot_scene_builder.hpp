@@ -30,6 +30,10 @@ namespace ts2::scene {
 // platform: region 4 of the platform region grid `regions`.
 bool onStage(const array3d::Array3D& regions, std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter);
 
+// Whether any of the eight tile quarters meeting at the lot corner nearest (x, y) is on a stage. The
+// game raises a fence post by a stage's height there, and a rail or half wall with both ends so.
+bool cornerOnStage(const array3d::Array3D& regions, std::int32_t level, float x, float y);
+
 } // namespace ts2::scene
 
 namespace ts2::scene::lotscene {
@@ -75,12 +79,6 @@ inline std::optional<float> floatingHeight(const terrain::Array2D* water, std::i
     return std::nullopt;
 }
 
-// Middles of wall segments (doubled, so they are whole numbers) by level.
-using EdgeKey = std::tuple<int, int, int>;
-inline EdgeKey edgeKey(float x0, float y0, float x1, float y1, int level) {
-    return {static_cast<int>(std::lround(x0 + x1)), static_cast<int>(std::lround(y0 + y1)), level};
-}
-
 class LotSceneBuilder {
 public:
     LotSceneBuilder(SceneBuilder& builder, const content::Lot& lot, const std::filesystem::path& path, bool log)
@@ -100,6 +98,8 @@ private:
     const std::vector<Doorway>* doorways_ = nullptr;
     // Fence posts left out between two rails one door or gate leaves out, by level and lot corner.
     std::set<std::tuple<int, float, float>> hiddenPosts_;
+    // The corners and styles of the half walls standing on a stage, by level and lot corner.
+    std::set<std::tuple<int, float, float, std::uint32_t>> stageHalfWalls_;
     // Walls, fences and light maps (lot_scene.cpp).
     void collectWalls();
     void collectStageSides();
@@ -118,6 +118,7 @@ private:
     // Copies the roof shapes the kept walls' attic tops follow, which go with this builder.
     static void keepGables(LotWalls& kept);
     void keepWalls();
+    std::set<EdgeKey> roomEdges() const;
 
     // Objects and Sims (lot_scene_objects.cpp).
     void placeObjects();
@@ -133,6 +134,7 @@ private:
     void drawTerrain();
     void drawFloors();
     bool onStage(std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) const;
+    bool cornerOnStage(std::int32_t level, float x, float y) const;
     void drawUpperGrids();
 
     // Pool and pond water (lot_scene_water.cpp).

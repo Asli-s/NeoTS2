@@ -335,6 +335,7 @@ GpuMesh packMesh(const scene::Mesh& mesh, std::span<const scene::Material> mater
         g.tangents = p.tangents.size() == n * 3 && p.uvs.size() == n * 2;
         g.source = static_cast<std::size_t>(&p - mesh.primitives.data());
         g.shadowGroup = scene::objectshadow::isShadowGroup(p.group);
+        g.wallShadow = scene::objectshadow::wallShadowOf(p.group);
         g.alphaSort = p.alphaSort;
         g.groupIndex = p.groupIndex;
         g.low = {p.positions[0], p.positions[1], p.positions[2]};

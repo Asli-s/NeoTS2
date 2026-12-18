@@ -5,6 +5,7 @@
 #include "diag/log.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene.hpp"
+#include "scene/view.hpp"
 #include "scene/object_lights.hpp"
 #include "sim/object_model.hpp"
 
@@ -230,7 +231,19 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         if (!now.gone && hasPlace && unshaded_.erase(placed.instance) > 0) {
             shadeCreated(scene, placed.instance, placed.lotFrame.rigidInverse() * place, now.direction);
         }
+        if (!now.gone && hasPlace) {
+            layWallShadows(scene, placed.instance, placed.lotFrame.rigidInverse() * place);
+        }
     }
+}
+
+// Finds which of an object's wall shadow groups have a wall behind them where it stands now.
+void LotLife::layWallShadows(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot) {
+    auto& instance = scene.instances[index];
+    if (!scene.lotWalls || instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= scene.meshes.size()) {
+        return;
+    }
+    instance.wallShadows = ts2::scene::wallShadowsAt(scene.meshes[static_cast<std::size_t>(instance.mesh)], inLot, instance.level, *scene.lotWalls);
 }
 
 // Models go as scripts hide them and come back as scripts show them (see modelHidden). Whether what
@@ -1094,6 +1107,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             const auto inLot = lotFrame_.rigidInverse() * now.transform;
             unshaded_.erase(index);
             shadeCreated(scene, index, inLot, keptPlace->known.place.direction);
+            layWallShadows(scene, index, inLot);
             relight(scene, index, inLot, now.level - scene.groundLevel);
         } else {
             // Never placed yet, so placeObjects places it.

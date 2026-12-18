@@ -512,6 +512,7 @@ add_library(ts2scene
     src/scene/sky_looks.cpp
     src/scene/curved_pool.cpp
     src/scene/pool_water.cpp
+    src/scene/pool_ripples.cpp
     src/scene/prop_fade.cpp
     src/scene/terrain_water.cpp
     src/scene/object_sun.cpp

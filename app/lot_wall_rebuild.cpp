@@ -1,6 +1,7 @@
 #include "lot_wall_rebuild.hpp"
 
 #include "scene/lot_parts.hpp"
+#include "scene/view.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -314,6 +315,14 @@ WallUploads putRebuiltWalls(Scene& lot, Scene& rebuilt, const std::vector<std::s
     kept->instances = putParts(lot, rebuilt, place, materialAt, before.instances, up);
     kept->gone = std::move(stillGone);
     lot.lotWalls = std::move(kept);
+    // Objects' wall shadows come and go with the walls behind them.
+    const Transform toLot = place.rigidInverse();
+    for (auto& instance : lot.instances) {
+        if (instance.object == 0 || instance.neighborHouse || instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= lot.meshes.size()) {
+            continue;
+        }
+        instance.wallShadows = wallShadowsAt(lot.meshes[static_cast<std::size_t>(instance.mesh)], toLot * instance.transform, instance.level, *lot.lotWalls);
+    }
     return up;
 }
 

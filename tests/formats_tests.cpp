@@ -1787,6 +1787,18 @@ void effectsFileReads() {
             u8(0);
             f32(0);
             text("");
+        } else if (type == 12) {
+            // A splash, and a water surface of the effect's own, which is laid out differently.
+            u32(2);
+            u16(1);
+            u32(0);
+            for (const float v : {1.5f, -0.4f, 3.0f}) f32(v);
+            u16(1);
+            u32(1);
+            u8(0);
+            u8(0);
+            u16(0);
+            for (int k = 0; k < 5; ++k) f32(1);
         } else {
             u32(0);
         }
@@ -1846,23 +1858,35 @@ void effectsFileReads() {
     later.particles.resize(1);
     later.effects.resize(2);
     later.effects[0].level = 3;
-    later.effects[0].components.resize(3);
+    later.effects[0].components.resize(5);
     later.effects[0].components[0].type = 1;
     later.effects[0].components[1].type = 1;
     later.effects[0].components[1].index = -1;
     later.effects[0].components[2].type = 0;
     later.effects[0].components[2].index = 5;
+    later.effects[0].components[3].type = 10;
+    later.effects[0].components[4].type = 12;
+    later.blockCounts[9] = later.blockCounts[11] = 1;
+    later.models.push_back({"later_cres"});
+    later.waters.push_back({0, 2, -0.5f, 0});
     later.effects[1].level = 1;
     later.names["fx"] = {0};
     later.names["new"] = {1, 77};
     levels.blockCounts[0] = 7;
     levels.particles.resize(7);
+    levels.blockCounts[9] = levels.blockCounts[11] = 2;
+    levels.models.resize(2);
+    levels.waters.resize(2);
     ts2::effects::merge(levels, std::move(later));
     CHECK(levels.effects.size() == 6 && levels.particles.size() == 8 && levels.blockCounts[0] == 8);
     CHECK(levels.find("fx") == &levels.effects[4] && levels.find("fx", 2) == &levels.effects[0] && levels.find("new", 1) == &levels.effects[5]);
     CHECK(levels.effects[4].components[0].index == 7 && levels.effects[4].components[1].index == -1 && levels.effects[4].components[2].index == 5);
+    CHECK(levels.effects[4].components[3].index == 2 && levels.models.at(2).model == "later_cres");
+    CHECK(levels.effects[4].components[4].index == 2 && levels.waters.at(2).size == 2 && levels.waters.at(2).strength == -0.5f);
     CHECK(levels.names["new"].size() == 1);
     CHECK(f.cameras[0].curves[5].values.size() == 2 && f.cameras[0].curves[5].values[1] == 10 && f.cameras[0].curves[8].values[0] == 2);
+    CHECK(f.waters.size() == 2 && f.waters[0].flags == 0 && f.waters[0].size == 1.5f && f.waters[0].strength == -0.4f && f.waters[0].interval == 3);
+    CHECK(f.waters.size() == 2 && f.waters[1].flags == ts2::effects::WaterBlock::kOwnSurface);
     CHECK(f.sequences.size() == 1 && f.sequences[0].items[0].effect == "other" && f.sequences[0].flags == 2);
     const auto* e = f.find("nhoodmotion");
     CHECK(e && e->flags == 0x10 && e->components.size() == 1);

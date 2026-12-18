@@ -280,6 +280,7 @@ public:
         // XFNC posttilespacing: a post at every so many corners along a run, 0 for none between its
         // ends or with no post model. 1 when the fence lacks the setting.
         int postSpacing = 0;
+        bool noShadow = false;  // XFNC noshadow: casts no sun shadow on the lot, unless it is a half wall
     };
     const Fence* fence(std::uint32_t guid) const;
 

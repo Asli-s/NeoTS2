@@ -59,6 +59,9 @@ bool turnedBox(const Mesh& mesh, int facing, Vec& low, Vec& high) {
     Vec hi{-lo[0], -lo[1], -lo[2]};
     bool any = false;
     for (const auto& p : mesh.primitives) {
+        if (wallShadowOf(p.group) != 0) {
+            continue;
+        }
         for (std::size_t i = 0; i + 2 < p.positions.size(); i += 3) {
             const Vec v{p.positions[i], p.positions[i + 1], p.positions[i + 2]};
             if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) {

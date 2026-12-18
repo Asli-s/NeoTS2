@@ -107,6 +107,25 @@ int detailedHedge(SceneBuilder& builder, int mesh) {
     return static_cast<int>(meshes.size() - 1);
 }
 
+// The two clumps of trees and the tree with a fence are drawn with the birches' pictures, so each of their
+// trees gets the single birch's model.
+int detailedClump(SceneBuilder& builder, int mesh) {
+    const int own = builder.model("treeBirchSingle", {});
+    auto& meshes = builder.scene().meshes;
+    if (own < 0 || static_cast<std::size_t>(std::max(own, mesh)) >= meshes.size() || !meshes[static_cast<std::size_t>(own)].skin.empty()) {
+        return -1;
+    }
+    const Mesh& simple = meshes[static_cast<std::size_t>(mesh)];
+    Mesh shaped = shapedClump(builder.scene(), meshes[static_cast<std::size_t>(own)], simple);
+    if (shaped.primitives.empty()) {
+        return -1;
+    }
+    makeLighter(shaped);
+    takeShadow(shaped, simple);
+    meshes.push_back(std::move(shaped));
+    return static_cast<int>(meshes.size() - 1);
+}
+
 int detailed(SceneBuilder& builder, const std::string& model, int mesh, const std::vector<scenegraph::MaterialOverride>& colours, bool fitHeight) {
     if (mesh < 0 || model.size() <= kFar.size() || !lower(model).ends_with(kFar)) {
         return -1;
@@ -148,6 +167,10 @@ int detailedPlant(SceneBuilder& builder, const std::string& model, int mesh) {
     }
     if (mesh >= 0 && lower(model) == "neighborhood_hedgerow") {
         return detailedHedge(builder, mesh);
+    }
+    if (const std::string name = lower(model);
+        mesh >= 0 && (name == "neighborhoodtreeclump1" || name == "neighborhoodtreeclump2" || name == "neighborhoodtreebirchfenced")) {
+        return detailedClump(builder, mesh);
     }
     return detailed(builder, model, mesh, {}, true);
 }

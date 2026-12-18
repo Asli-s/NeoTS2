@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,19 @@ struct Facts {
 
 // Whether a model's mesh group is one of the six shadow groups.
 bool isShadowGroup(const std::string& group);
+
+// The shadow groups laid on walls, a bit each. The plain one shows whenever the walls aren't all
+// down. The four named for a side show only with the walls up, where a wall stands behind them.
+enum WallShadow : std::uint8_t { kPlainWallShadow = 1, kNorthWallShadow = 2, kSouthWallShadow = 4, kEastWallShadow = 8, kWestWallShadow = 16 };
+constexpr std::uint8_t kSidedWallShadows = kNorthWallShadow | kSouthWallShadow | kEastWallShadow | kWestWallShadow;
+
+// The bit of a model's mesh group, 0 for a group that isn't a wall shadow.
+std::uint8_t wallShadowOf(const std::string& group);
+
+// Whether a wall stands along the whole of a wall shadow. `low` and `high` are the corners of the
+// box around it, in the lot's tiles, and `wallOn` tells whether a wall stands on the tile edge
+// between two points. Each side of the box goes to its nearest grid line.
+bool wallBehind(const std::array<float, 2>& low, const std::array<float, 2>& high, const std::function<bool(int x0, int y0, int x1, int y1)>& wallOn);
 
 // The kind the object asks for. Sun is only a request: resolved() turns it into what is drawn.
 Kind requested(const Facts& facts);

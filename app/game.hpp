@@ -76,6 +76,7 @@
 #include "render/frame_plan.hpp"
 #include "scene/imposters.hpp"
 #include "scene/model_particles.hpp"
+#include "scene/pool_ripples.hpp"
 #include "scene/object_effects.hpp"
 #include "content/lighting_state.hpp"
 #include "content/lot.hpp"
@@ -1556,6 +1557,12 @@ private:
     ts2::scene::ModelParticles modelParticles_;  // the instances the lot's model particles are drawn by
     std::vector<ts2::scene::ModelParticles::Placed> modelParticlePlaces_;
     void placeModelParticles();
+    struct PoolRipplesShown {
+        ts2::scene::PoolRipples ripples;
+        std::size_t mesh = 0;  // the pool water's
+    };
+    std::optional<PoolRipplesShown> poolRipples_;  // from a lot's first splash on
+    void updatePoolRipples(float seconds);
     void startLotEffects();
     void startLotSky();
     void updateLotEffects(float realSeconds);

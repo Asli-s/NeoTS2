@@ -508,6 +508,7 @@ std::optional<bool> Game::instanceStands(std::size_t instance) {
 
 void Game::lotShapeChanged() {
     ts2::diag::Timer timer("walls: simulation takes the lot again");
+    poolRipples_.reset();  // the pools may have been drawn anew
     ts2::scene::setLotHeights(lot_, *lotContent_);
     for (auto& actor : lot_.actors) {
         actor.floorHeight = lot_.floorHeight;

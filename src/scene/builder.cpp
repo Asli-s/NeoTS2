@@ -175,9 +175,7 @@ std::optional<SpecularSettings> specularSettings(const sg::Material& m) {
 }
 
 bool isWallShadowGroup(const std::string& group) {
-    const std::string low = lower(group);
-    return low == "wallshadow" || low == "northwallshadow" || low == "southwallshadow" || low == "eastwallshadow" ||
-           low == "westwallshadow";
+    return objectshadow::wallShadowOf(group) != 0;
 }
 
 void addVertex(Primitive& p, const std::array<float, 3>& position, const std::array<float, 3>& normal,

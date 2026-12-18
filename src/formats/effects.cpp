@@ -410,6 +410,23 @@ ModelBlock model(Reader& r) {
     return b;
 }
 
+WaterBlock water(Reader& r) {
+    version(r, 1, 1);
+    WaterBlock b;
+    b.flags = r.u32();
+    if (b.flags & WaterBlock::kOwnSurface) {
+        r.u8();
+        r.u8();
+        r.u16();
+        r.floats(5);
+    } else {
+        b.size = r.f32();
+        b.strength = r.f32();
+        b.interval = r.f32();
+    }
+    return b;
+}
+
 ScreenBlock screen(Reader& r) {
     version(r, 1, 1);
     ScreenBlock b;
@@ -443,16 +460,6 @@ void skipBlock(Reader& r, int type) {
         break;
     case 9:
         r.floats(4);
-        break;
-    case 12:
-        if (r.u32() & 1) {
-            r.u8();
-            r.u8();
-            r.u16();
-            r.floats(5);
-        } else {
-            r.floats(3);
-        }
         break;
     case 13:
         r.u32();
@@ -574,7 +581,9 @@ void merge(File& into, File&& later) {
     append(into.particles, later.particles);
     append(into.metaParticles, later.metaParticles);
     append(into.decals, later.decals);
+    append(into.models, later.models);
     append(into.screens, later.screens);
+    append(into.waters, later.waters);
     append(into.effects, later.effects);
     for (auto& [name, indices] : later.names) {
         auto& records = into.names[name];
@@ -627,6 +636,9 @@ File parse(std::span<const std::uint8_t> data) {
                 break;
             case 11:
                 f.screens.push_back(screen(r));
+                break;
+            case 12:
+                f.waters.push_back(water(r));
                 break;
             default:
                 skipBlock(r, type);

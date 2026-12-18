@@ -1,6 +1,7 @@
 #include "render/frame_plan.hpp"
 
 #include "scene/sim_shadows.hpp"
+#include "scene/view.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -614,6 +615,10 @@ void FramePlan::collectDraws(const RendererState& s, const ResourceQuery& q, con
             }
             if (p.shadowGroup && (objectShadows ? !scene::objectshadow::showsShadowGroups(scene::objectshadow::inForce(instance.shadow, instance.shadowFacts, s.shadowOptions_))
                                                 : !s.shadowOptions_.groups)) {
+                continue;
+            }
+            // Only lot objects' wall shadows wait for a wall. The neighborhood shows them all.
+            if (p.wallShadow != 0 && instance.object != 0 && !scene::wallShadowShown(p.wallShadow, i < s.visible_.size() ? s.visible_[i] : std::uint8_t{0})) {
                 continue;
             }
             const GpuPrimitive::Lighter* lighter = lighterList(p, pixels);

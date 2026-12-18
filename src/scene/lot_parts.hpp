@@ -8,6 +8,7 @@
 #include "scene/builder.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -25,6 +26,7 @@ constexpr float kLevelHeight = 3.0f;      // storey height, used where a lot has
 constexpr float kWallThickness = 0.15f;   // walls with thickness
 constexpr float kFloorThickness = 0.15f;  // the slab under floors above the ground
 constexpr float kHalfWallHeight = 1.025f;  // a half wall's painted part, from the floor at each end
+constexpr float kStageSideHalfThickness = 0.05f;  // half the thickness of a stage's sides and of half walls on one
 constexpr float kStageHeight = 0.75f;  // a stage (split-level platform, region 4) above its storey's floor
 // How high the walls-down view leaves cut walls (the game's, and cutaway is taken to cut them the same).
 constexpr float kCutWallHeight = 0.2f;
@@ -270,9 +272,11 @@ struct ThickWall {
     int level = 0;
     bool thick = true;  // wall styles without thickness (deck skirts) are a single plane
     float halfThickness = kWallThickness / 2;  // a stage's sides are thinner than other walls
-    // The covering runs a full storey up from the wall's bottom instead of down from its top. A
-    // stage's sides and half walls show the foot of their paint, with its baseboard.
+    // The covering runs a full storey up from the wall's bottom instead of down from its top, as on
+    // walls whose style doesn't need a flat top (attic walls). A stage's sides and half walls show the
+    // foot of their paint, with its baseboard.
     bool coveringFromBottom = false;
+    float coveringAbove = 0;  // how far over its top the covering starts: a deck's side hangs it from the floor above
     // A free end shows the paint of the side it is on the left of, as seen from that side, instead of
     // the top's material (walls and half walls, not stage sides).
     bool coveredEnds = false;
@@ -295,7 +299,8 @@ struct ThickWall {
     std::string leftMask, rightMask;  // wall masks of doors and windows in this wall
     std::array<float, 2> leftA{}, leftB{}, rightA{}, rightB{};
     bool halfWall = false;
-    // Another thick wall meets it at (x0, y0), at (x1, y1). Half walls don't count for a full wall.
+    bool onStage = false;  // a half wall standing on a stage
+    // Another wall of its sort meets it at (x0, y0), at (x1, y1) (see joinWalls).
     std::array<bool, 2> joined{};
 };
 
@@ -390,7 +395,8 @@ std::vector<std::array<float, 2>> hidesWithWalls(std::int16_t flags, std::int16_
 std::vector<std::array<float, 2>> doorwayEdges(int definitionType, std::int16_t wallPlacement);
 
 // Joins the walls meeting at each wall graph point: going around the point, each wall's side line
-// ends where it meets the facing side line of the next wall (mitred corners, T and cross joins).
+// ends where it meets the facing side line of the next wall (mitred corners, T and cross joins). Full
+// walls, attic walls, half walls, half walls on a stage and stage sides each join only their own sort.
 std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls);
 
 // The hub's upright face across each wall's end, facing along that wall, as four points: bottom
@@ -417,8 +423,16 @@ struct LotGround {
     std::vector<std::uint32_t> gridQuarters;
 };
 
+// Middles of wall segments (doubled, so they are whole numbers) by level.
+using EdgeKey = std::tuple<int, int, int>;
+inline EdgeKey edgeKey(float x0, float y0, float x1, float y1, int level) {
+    return {static_cast<int>(std::lround(x0 + x1)), static_cast<int>(std::lround(y0 + y1)), level};
+}
+
 // A lot's walls as drawn, kept to draw them again after they change (see rebuildLotWalls).
 struct LotWalls {
+    // Every edge of the lot's room graph, with a wall, a fence or nothing drawn on it.
+    std::set<EdgeKey> edges;
     std::vector<ThickWall> walls;        // in the lot's own space, with their door and window cuts
     std::vector<std::size_t> instances;  // the scene's instances drawing them, their hubs and the fences' rails and posts
     int firstWall = 0;                   // where walls[0] is in the scene's walls

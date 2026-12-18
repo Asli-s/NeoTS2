@@ -24,6 +24,8 @@
 #include "scene/hood_drift.hpp"
 #include "scene/effect_models.hpp"
 #include "scene/model_particles.hpp"
+#include "scene/pool_ripples.hpp"
+#include "scene/pool_water.hpp"
 #include "scene/effect_player.hpp"
 #include "scene/object_effects.hpp"
 #include "scene/particle_emitter.hpp"
@@ -37,6 +39,8 @@
 #include "scene/auto_roof.hpp"
 #include "scene/roof_plan.hpp"
 #include "scene/lot_scene.hpp"
+#include "scene/lot_scene_builder.hpp"
+#include "scene/lot_shadow.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/instance_merge.hpp"
 #include "scene/imposter_bake.hpp"
@@ -49,6 +53,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <random>
 
@@ -164,6 +169,126 @@ void effectModelsShowUntilStopped() {
     CHECK(near(q[2], std::sqrt(0.5f)) && near(q[3], std::sqrt(0.5f)) && near(q[0], 0) && near(q[1], 0));
     effect->stop(false);
     CHECK(shown().empty());
+}
+
+void effectSplashesPushTheWater() {
+    using namespace ts2;
+    effects::File file;
+    file.waters.push_back({0, 2, -0.5f, 0});
+    file.waters.push_back({0, 1.5f, -0.4f, 0.5f});
+    file.waters.push_back({effects::WaterBlock::kOwnSurface, 0, 0, 0});
+    const auto add = [&](const std::string& name, std::int32_t block) {
+        effects::Component part;
+        part.type = static_cast<std::uint8_t>(effects::BlockType::Water);
+        part.index = block;
+        part.orientation = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        part.offset = {0, 2, -0.5f};
+        effects::VisualEffect effect;
+        effect.components = {part};
+        addEffect(file, name, effect);
+    };
+    add("once", 0);
+    add("again", 1);
+    add("own", 2);
+    add("broken", 9);
+
+    scene::EffectPlayer player(file, 1);
+    player.setDetail(1);
+    scene::EmitterPlace where;
+    where.position = {10, 20, 1};
+    where.rotation = {0, -1, 0, 1, 0, 0, 0, 0, 1};  // a quarter turn about z
+    auto once = player.create("once");
+    once->place(where);
+    player.update(0.1f, 0.1f);
+    CHECK(player.splashes().empty());
+    // With no interval it splashes once, at its place turned with the effect, and the effect ends.
+    once->start(false);
+    player.update(0.1f, 0.1f);
+    CHECK(player.splashes().size() == 1);
+    const auto s = player.splashes().front();
+    CHECK(near(s.x, 8) && near(s.y, 20) && s.strength == -0.5f && s.size == 2);
+    player.update(0.1f, 0.1f);
+    CHECK(player.splashes().empty() && !once->running());
+
+    auto again = player.create("again");
+    again->start(false);
+    std::size_t count = 0;
+    for (int i = 0; i < 9; ++i) {
+        player.update(0.25f, 0.25f);
+        count += player.splashes().size();
+    }
+    CHECK(count == 4 && again->running());
+    again->stop(false);
+    player.update(1, 1);
+    CHECK(player.splashes().empty());
+
+    for (const char* name : {"own", "broken"}) {
+        auto none = player.create(name);
+        none->start(false);
+        player.update(0.1f, 0.1f);
+        CHECK(player.splashes().empty());
+    }
+}
+
+void poolRipplesSpreadAndSettle() {
+    using namespace ts2::scene;
+    // A pool of 4 by 3 tiles at (5, 7).
+    std::vector<poolwater::Quarter> quarters;
+    for (int x = 5; x < 9; ++x) {
+        for (int y = 7; y < 10; ++y) {
+            for (int q = 0; q < 4; ++q) {
+                quarters.push_back({x, y, q});
+            }
+        }
+    }
+    const auto surface = poolwater::surface(quarters, [](float, float) { return 0.125f; });
+    PoolRipples ripples(surface.positions);
+    CHECK(ripples.vertexCount() * 3 == surface.positions.size() && !ripples.moving() && !ripples.update(1));
+
+    // Two rings: half the push on the middle point and again on the nine around it, at a quarter of the strength.
+    ripples.splash(7, 8, -0.5f, 1.5f);
+    CHECK(ripples.moving() && near(ripples.height(8, 4), -0.125f) && near(ripples.height(9, 4), -0.0625f) && ripples.height(10, 4) == 0);
+    auto positions = surface.positions;
+    std::vector<float> normals(positions.size(), 0.0f);
+    ripples.apply(positions, normals);
+    for (std::size_t i = 0; i < positions.size(); i += 3) {
+        const bool middle = positions[i] == 7 && positions[i + 1] == 8, beside = positions[i] == 7.25f && positions[i + 1] == 8;
+        if (middle) {
+            CHECK(near(positions[i + 2], 0) && near(normals[i], 0) && near(normals[i + 1], 0) && normals[i + 2] == 1);
+        } else if (beside) {
+            CHECK(near(positions[i + 2], 0.0625f) && near(normals[i], -0.25f) && near(normals[i + 1], 0));
+        }
+    }
+
+    // One step: 1.75 of the height plus a sixteenth of its neighbors', less the height two steps ago, then damped.
+    CHECK(ripples.update(1.0f / 30 + 0.0001f));
+    const float next = 1.75f * -0.125f + 0.0625f * 4 * -0.0625f, moved = next * next;
+    CHECK(near(ripples.height(8, 4), next * (1 - 0.01f / (moved * 100 + 1))));
+
+    // The rings reach further, the pool's edge stays still, and the water comes to rest.
+    float farthest = 0;
+    int steps = 0;
+    bool edgeStill = true;
+    while (ripples.update(1.0f / 30) && steps < 3000) {
+        ++steps;
+        farthest = std::max(farthest, std::abs(ripples.height(14, 4)));
+        for (int x = 0; x <= 16; ++x) {
+            edgeStill = edgeStill && ripples.height(x, 0) == 0 && ripples.height(x, 12) == 0;
+        }
+    }
+    CHECK(farthest > 0.001f && edgeStill && steps > 5 && steps < 3000 && !ripples.moving());
+
+    // Splashes out of reach and broken numbers do nothing.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    ripples.splash(nan, 8, -0.5f, 2);
+    ripples.splash(1e30f, 8, -0.5f, 2);
+    ripples.splash(7, 8, nan, 2);
+    ripples.splash(7, 8, -0.5f, 1e9f);
+    ripples.splash(7, 8, -0.5f, 0);
+    CHECK(!ripples.moving());
+    PoolRipples none({});
+    none.splash(0, 0, 1, 2);
+    CHECK(!none.update(1));
 }
 
 // A file whose effect "fleet" holds `count` metaparticles in a 100 wide box, each showing the model of
@@ -2200,6 +2325,64 @@ void sceneGridRoofsMatchTheGame() {
     CHECK(addRoundRoof(none, steep, 0, RoofLook{}, 256, 256) && none.empty());
 }
 
+// A corner counts as on a stage when any tile quarter that reaches it is on one, and no other quarter does.
+void cornersOnAStageAreThoseItsQuartersReach() {
+    using namespace ts2;
+    array3d::Array3D regions;
+    regions.width = regions.height = 6;
+    regions.levels = 1;
+    regions.elementSize = 16;
+    regions.elements.resize(6 * 6 * 16);
+    const auto set = [&](std::size_t quarter, std::int32_t region) {
+        std::memcpy(regions.at(0, 2, 3).data() + quarter * sizeof region, &region, sizeof region);
+    };
+    // Each quarter of tile (2, 3) reaches the two corners at its outer edge: -x, +y, +x, then -y.
+    using Corners = std::set<std::pair<int, int>>;
+    const std::array<Corners, 4> reached{Corners{{2, 3}, {2, 4}}, Corners{{2, 4}, {3, 4}}, Corners{{3, 3}, {3, 4}}, Corners{{2, 3}, {3, 3}}};
+    for (std::size_t q = 0; q < 4; ++q) {
+        set(q, 4);
+        Corners found;
+        for (int x = -1; x <= 7; ++x) {
+            for (int y = -1; y <= 7; ++y) {
+                if (scene::cornerOnStage(regions, 0, static_cast<float>(x), static_cast<float>(y))) {
+                    found.insert({x, y});
+                }
+            }
+        }
+        CHECK(found == reached[q]);
+        set(q, 3);  // another kind of platform
+        CHECK(!scene::cornerOnStage(regions, 0, 2, 3) && !scene::cornerOnStage(regions, 0, 3, 4));
+    }
+    set(0, 4);
+    // A half wall with both ends at that quarter casts its shadow from the stage up. A fence doesn't,
+    // and neither does a half wall that leaves the stage.
+    constexpr std::uint32_t kFence = 7, kHalfWall = 8;
+    content::Lot lot;
+    auto& floors = lot.grids[content::kFloorGridInstance];
+    floors.width = floors.height = 6;
+    floors.levels = 1;
+    floors.elementSize = 8;
+    floors.elements.resize(6 * 6 * 8);
+    lot.grids[content::kPlatformRegionGridInstance] = regions;
+    lot.roomGraph.emplace();
+    lot.roomGraph->width = lot.roomGraph->height = 6;
+    lot.roomGraph->points = {{1, 2, 3, 0}, {2, 2, 4, 0}, {3, 2, 5, 0}};
+    lot.roomGraph->walls = {{1, 1, 0, 2, 0}, {2, 2, 0, 3, 0}};
+    const auto heightsOf = [&](std::uint32_t covering) {
+        lot.wallCoverings = {{1, covering}, {2, covering}};
+        std::vector<float> heights;
+        for (const auto& w : scene::lotshadow::fromLot(lot, [](std::uint32_t) { return std::optional(1.0f); }, {},
+                                                       [](std::uint32_t style) { return style == kHalfWall; }).walls) {
+            heights.push_back(w.fenceHeight);
+        }
+        return heights;
+    };
+    CHECK(heightsOf(kHalfWall) == std::vector<float>({1.75f, 1.0f}));
+    CHECK(heightsOf(kFence) == std::vector<float>({1.0f, 1.0f}));
+    CHECK(!scene::cornerOnStage(regions, 1, 2, 3) && !scene::cornerOnStage(regions, -1, 2, 3));
+    CHECK(!scene::cornerOnStage(regions, 0, std::nanf(""), 3) && !scene::cornerOnStage(regions, 0, 1e30f, 3));
+}
+
 // Where a wall meets a straight run (a T join), the hub has an upright face across each wall's end,
 // facing along that wall, its full height. It closes the gap a cut wall leaves in the run.
 void wallHubsCloseTheEndsOfCutWalls() {
@@ -2229,6 +2412,49 @@ void wallHubsCloseTheEndsOfCutWalls() {
         CHECK(std::fabs(ey * ax - ex * ay - 2 * h) < 1e-4f);  // facing along the wall, the wall's thickness wide
         CHECK(f[0][2] == 0 && f[1][2] == 0 && f[2][2] == 3 && f[3][2] == 3);
     }
+}
+
+// Walls of different sorts keep their own ends at a shared corner, and each sort has its own hubs.
+void wallsJoinOnlyTheirOwnSort() {
+    using namespace ts2::scene;
+    constexpr float h = kWallThickness / 2;
+    const auto wall = [](float x0, float y0, float x1, float y1, std::int32_t from, std::int32_t to) {
+        ThickWall w;
+        w.q = {x0, y0, x1, y1, 0, 3, 0, 3};
+        w.points = {from, to};
+        return w;
+    };
+    const auto at = [](const std::array<float, 2>& p, float x, float y) { return std::fabs(p[0] - x) < 1e-5f && std::fabs(p[1] - y) < 1e-5f; };
+    // Two walls at a right angle at (1, 0), the second of them of another sort.
+    const auto corner = [&](const std::function<void(ThickWall&)>& change) {
+        std::vector<ThickWall> walls{wall(0, 0, 1, 0, 1, 2), wall(1, 0, 1, 1, 2, 3)};
+        change(walls[1]);
+        CHECK(joinWalls(walls).empty());
+        return walls;
+    };
+    const auto mitred = corner([](ThickWall&) {});
+    CHECK(mitred[0].joined[1] && mitred[1].joined[0] && at(mitred[0].leftB, 1 + h, -h) && at(mitred[0].rightB, 1 - h, h));
+    for (const auto& change : std::vector<std::function<void(ThickWall&)>>{
+             [](ThickWall& w) { w.halfWall = true; }, [](ThickWall& w) { w.halfWall = w.onStage = true; },
+             [](ThickWall& w) { w.toRoof = true; }, [](ThickWall& w) { w.stageSide = true; }}) {
+        const auto square = corner(change);
+        CHECK(!square[0].joined[1] && !square[1].joined[0]);
+        CHECK(at(square[0].leftB, 1, -h) && at(square[0].rightB, 1, h));
+        CHECK(at(square[1].leftA, 1 + h, 0) && at(square[1].rightA, 1 - h, 0));
+    }
+    // Three half walls make a hub of their own beside a full wall at the same corner. With one of them on a
+    // stage, two are left to join.
+    std::vector<ThickWall> walls{wall(0, 0, 1, 0, 1, 2), wall(1, 0, 2, 0, 2, 3), wall(1, 0, 1, 1, 2, 4), wall(1, -1, 1, 0, 5, 2)};
+    for (std::size_t i = 0; i < 3; ++i) {
+        walls[i].halfWall = true;
+    }
+    const auto hubs = joinWalls(walls);
+    CHECK(hubs.size() == 1 && hubs.front().walls.size() == 3 && !walls[3].joined[1]);
+    walls[2].onStage = true;
+    for (auto& w : walls) {
+        w.joined = {};
+    }
+    CHECK(joinWalls(walls).empty() && walls[0].joined[1] && walls[1].joined[0] && !walls[2].joined[0]);
 }
 
 // Cutaway cuts a wall on the storey looked at between two rooms, and one with a room on one side when
@@ -5667,7 +5893,9 @@ std::vector<Test> sceneTests() {
         {"roof plans follow the game", autoRoofsFollowTheGame},
         {"scene grid roofs match the game", sceneGridRoofsMatchTheGame},
         {"scene cutaway cuts walls in front of rooms", sceneCutawayCutsWallsInFrontOfRooms},
+        {"corners on a stage are those its quarters reach", cornersOnAStageAreThoseItsQuartersReach},
         {"wall hubs close the ends of cut walls", wallHubsCloseTheEndsOfCutWalls},
+        {"walls join only their own sort", wallsJoinOnlyTheirOwnSort},
         {"objects treated as windows hide with their walls", objectsTreatedAsWindowsHideWithTheirWalls},
         {"doors and windows stand in their wall edges", doorsAndWindowsStandInTheirWallEdges},
         {"objects against a wall take its floor height", objectsAgainstAWallTakeItsFloorHeight},
@@ -5697,6 +5925,8 @@ std::vector<Test> sceneTests() {
         {"particle starts wait and prewarm", particleStartsWaitAndPrewarm},
         {"particle walk pushes them about", particleWalkPushesThemAbout},
         {"effect models show until stopped", effectModelsShowUntilStopped},
+        {"effect splashes push the water", effectSplashesPushTheWater},
+        {"pool ripples spread and settle", poolRipplesSpreadAndSettle},
         {"metaparticles start on the water", metaParticlesStartOnTheWater},
         {"metaparticles align along their flight", metaParticlesAlignAlongTheirFlight},
         {"metaparticles bob on their waves", metaParticlesBobOnTheirWaves},

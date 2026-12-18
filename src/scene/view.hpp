@@ -39,7 +39,18 @@ int groundLevel(const Scene& scene);
 // Whether a view cuts a wall down.
 bool cutDown(const WallInfo& wall, const View& view);
 
-// Which of the scene's instances a view shows, one flag per instance. Roofs show only with the
+// What visibleInstances says of an instance: kShown when it is shown, and with it, one place up, the
+// objectshadow::WallShadow bits of the wall shadow groups drawn with it.
+constexpr std::uint8_t kShown = 1;
+constexpr bool wallShadowShown(std::uint8_t group, std::uint8_t shown) {
+    return ((shown >> 1) & group) != 0;
+}
+
+// Which of a lot object's wall shadow groups have a wall behind them, placed as `inLot` is in the
+// lot's own frame on grid level `level`.
+std::uint8_t wallShadowsAt(const Mesh& mesh, const Transform& inLot, int level, const LotWalls& walls);
+
+// Which of the scene's instances a view shows, 0 for one not shown (see kShown). Roofs show only with the
 // walls up: those whose eaves rest on the storey looked at or below it. Attic walls go with their
 // storey, the one their roof's eaves rest on. Doors and windows go with the walls
 // they sit in. Floors' undersides show up to the storey looked at, and one storey above it while

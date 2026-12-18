@@ -2498,6 +2498,58 @@ void hedgesGetTheLeavesOfATree() {
     CHECK(shapedHedge(scene, broken, hedge).primitives.empty());
 }
 
+// Each tree of a clump of pictures becomes the full tree in its own place and height. Trees of one colour share
+// a primitive, and a fence stays as it is. A clump that is already detailed and broken indices make none.
+void clumpsGetFullTrees() {
+    using namespace ts2::scene;
+    Scene scene;
+    const auto picture = [&](std::array<std::uint8_t, 4> pixel) {
+        Image image;
+        image.width = image.height = 1;
+        image.rgba = {pixel.begin(), pixel.end()};
+        scene.images.push_back(image);
+        Material material;
+        material.image = static_cast<int>(scene.images.size()) - 1;
+        scene.materials.push_back(material);
+        return static_cast<int>(scene.materials.size()) - 1;
+    };
+    const int leaves = picture({50, 100, 40, 255}), dark = picture({20, 50, 20, 255}), iron = picture({40, 40, 40, 255});
+    const auto upright = [](int material, float x, float halfWidth, float bottom, float top) {
+        Primitive p;
+        p.group = "foliage";
+        p.material = material;
+        p.positions = {x - halfWidth, 0, bottom, x + halfWidth, 0, bottom, x + halfWidth, 0, top, x - halfWidth, 0, top};
+        p.uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+        p.indices = {0, 1, 2, 0, 2, 3};
+        return p;
+    };
+    Mesh full, clump;
+    full.primitives = {upright(leaves, 0, 2, 2, 6)};
+    clump.primitives = {upright(iron, 0, 1, 0, 1), upright(dark, -10, 3, 4, 12), upright(leaves, 0, 2, 2, 6), upright(dark, 10, 3, 4, 12)};
+    const Mesh shaped = shapedClump(scene, full, clump);
+    CHECK(shaped.primitives.size() == 3);
+    if (shaped.primitives.size() != 3) {
+        return;
+    }
+    CHECK(shaped.primitives[0].material == iron && shaped.primitives[0].positions == clump.primitives[0].positions);
+    const Primitive &pair = shaped.primitives[1], &middle = shaped.primitives[2];
+    CHECK(pair.positions.size() == 24 && pair.uvs.size() == 16 && pair.indices.size() == 12 && middle.positions.size() == 12);
+    for (std::size_t i = 0; i + 2 < pair.positions.size(); i += 3) {
+        CHECK(std::abs(pair.positions[i] - (i < 12 ? -10.0f : 10.0f)) < 4 && pair.positions[i + 2] < 12.1f);
+    }
+    CHECK(std::ranges::all_of(pair.indices.begin() + 6, pair.indices.end(), [](std::uint32_t i) { return i >= 4 && i < 8; }));
+    CHECK(std::abs(middle.positions[0]) < 3 && std::abs(*std::ranges::max_element(middle.positions) - 6) < 0.1f);
+
+    CHECK(shapedClump(scene, full, Mesh{}).primitives.empty() && shapedClump(scene, Mesh{}, clump).primitives.empty());
+    Mesh detailed = clump, broken = clump;
+    for (int i = 0; i < 1001; ++i) {
+        detailed.primitives[1].indices.insert(detailed.primitives[1].indices.end(), {0, 1, 2});
+    }
+    CHECK(shapedClump(scene, full, detailed).primitives.empty());
+    broken.primitives[1].indices[0] = 99;
+    CHECK(shapedClump(scene, full, broken).primitives.empty() && shapedClump(scene, broken, clump).primitives.empty());
+}
+
 // Every look of a tree but the first has another size and colour, and stands on the ground at its trunk. A
 // mirrored one still shows its outer sides. A place always picks the same look, and many places pick all.
 void treesOfOneKindLookDifferent() {
@@ -2967,6 +3019,7 @@ std::vector<Test> assetTests() {
         {"far plants find their detailed model", farPlantsFindTheirDetailedModel},
         {"trees take the shape of their picture", treesTakeTheShapeOfTheirPicture},
         {"hedges get the leaves of a tree", hedgesGetTheLeavesOfATree},
+        {"tree clumps get full trees", clumpsGetFullTrees},
         {"trees of one kind look different", treesOfOneKindLookDifferent},
         {"neon greens get softer", neonGreensGetSofter},
         {"pines take the fir's boughs", pinesTakeTheFirsBoughs},

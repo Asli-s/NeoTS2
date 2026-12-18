@@ -202,6 +202,8 @@ void SdlGpuRenderer::updateMeshVertices(const scene::Scene& scene, std::size_t m
             return;
         }
         const auto& buffers = gpu_->meshBuffers[g.buffers];
+        const bool poolSurface = p.material >= 0 && static_cast<std::size_t>(p.material) < scene.materials.size() &&
+                                 scene.materials[static_cast<std::size_t>(p.material)].poolSurface;
         for (const auto& [first, count] : runs) {
             if (count == 0 || first >= g.vertices || count > g.vertices - first) {
                 continue;
@@ -218,6 +220,10 @@ void SdlGpuRenderer::updateMeshVertices(const scene::Scene& scene, std::size_t m
                     // It shares the plain extra parts, so a vertex that needs its own takes the whole mesh again.
                     replaceMeshes(scene, {mesh});
                     return;
+                }
+                // A pool's surface keeps its resting box: its mirror image lies at the box's low side.
+                if (poolSurface) {
+                    continue;
                 }
                 // This part's and the whole mesh's culling boxes grow to the moved points.
                 for (std::size_t k = 0; k < 3; ++k) {

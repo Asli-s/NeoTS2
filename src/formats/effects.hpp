@@ -16,8 +16,8 @@ namespace ts2::effects {
 // game starts them by.
 constexpr std::uint32_t kEffectsType = 0xEA5118B0;
 
-// The block types, numbered as visual effect components name them. The others (4, 5, 7, 9, 12
-// and 13) are read but their meaning is not known yet.
+// The block types, numbered as visual effect components name them. The others (4, 5, 7, 9 and 13)
+// are read but their meaning is not known yet.
 enum class BlockType : std::uint8_t {
     Particles = 1,
     MetaParticles = 2,
@@ -26,6 +26,7 @@ enum class BlockType : std::uint8_t {
     Camera = 8,
     Model = 10,
     Screen = 11,
+    Water = 12,
 };
 constexpr int kBlockTypes = 13;
 
@@ -285,6 +286,15 @@ struct ScreenBlock {
 // Shows a model from its start until it is stopped, where its effect places it. Its colour and
 // alpha are times the effect's colour and alpha, and the model is drawn tinted and see-through by
 // them unless all four are 1. How `size` scales a model is not known yet.
+// A splash in the water at the effect's place: a hot tub's or a pool's surface ripples from it.
+struct WaterBlock {
+    static constexpr std::uint32_t kOwnSurface = 0x1;  // makes a small water surface of its own instead, with no splash (not read further)
+    std::uint32_t flags = 0;
+    float size = 0;      // how many rings of points it pushes, a quarter of a tile apart
+    float strength = 0;  // how high it lifts the water
+    float interval = 0;  // seconds between splashes, 0 for a single one
+};
+
 struct ModelBlock {
     std::string model;  // the model's resource name, "_cres" included
     float size = 1;
@@ -351,6 +361,7 @@ struct File {
     std::vector<DecalBlock> decals;
     std::vector<ModelBlock> models;
     std::vector<ScreenBlock> screens;
+    std::vector<WaterBlock> waters;
     std::vector<VisualEffect> effects;
     // Lower-case name -> effect indices. A name can have one record per level.
     std::unordered_map<std::string, std::vector<std::uint32_t>> names;

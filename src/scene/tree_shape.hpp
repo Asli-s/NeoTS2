@@ -27,6 +27,13 @@ Mesh shapedPine(Scene& scene, const Mesh& full, const Mesh& simple);
 // shows no leaves.
 Mesh shapedHedge(Scene& scene, const Mesh& full, const Mesh& simple);
 
+// Not in the original game: the trees of `simple`, a clump of them or one behind a fence, in full. Each,
+// a few crossed pictures around one trunk, becomes a shapedTree of `full` in its place. What shows no
+// leaves, such as the fence, stays as it is. Both meshes' materials and images are the scene's, which also
+// gets the tinted ones. Returns a mesh without primitives when `simple` is too detailed to be such a clump
+// or either mesh shows no leaves.
+Mesh shapedClump(Scene& scene, const Mesh& full, const Mesh& simple);
+
 // Not in the original game: `plant` with softer greens than its pictures have, which look neon beside the
 // trees of lots. The changed pictures are added to the scene, and `softened` remembers them by the image
 // each was made from.

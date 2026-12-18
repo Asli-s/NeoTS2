@@ -22,16 +22,67 @@ bool keepsShadowGroups(const Facts& f) {
     return (f.data13 & 0x3F) != 0 && (f.data8 & 0x06) != 0;
 }
 
+// Whether a group has a name, given in lower case.
+bool isNamed(const std::string& group, std::string_view name) {
+    return name.size() == group.size() && std::equal(name.begin(), name.end(), group.begin(), [](char a, char b) {
+               return a == std::tolower(static_cast<unsigned char>(b));
+           });
+}
+
 } // namespace
 
 bool isShadowGroup(const std::string& group) {
-    static constexpr std::array<std::string_view, 6> kNames{"groundshadow", "wallshadow", "northwallshadow",
-                                                          "southwallshadow", "eastwallshadow", "westwallshadow"};
-    return std::ranges::any_of(kNames, [&](std::string_view name) {
-        return name.size() == group.size() && std::equal(name.begin(), name.end(), group.begin(), [](char a, char b) {
-                   return a == std::tolower(static_cast<unsigned char>(b));
-               });
-    });
+    return isNamed(group, "groundshadow") || wallShadowOf(group) != 0;
+}
+
+std::uint8_t wallShadowOf(const std::string& group) {
+    static constexpr std::array<std::string_view, 5> kNames{"wallshadow", "northwallshadow", "southwallshadow", "eastwallshadow", "westwallshadow"};
+    for (std::size_t i = 0; i < kNames.size(); ++i) {
+        if (isNamed(group, kNames[i])) {
+            return static_cast<std::uint8_t>(1u << i);
+        }
+    }
+    return 0;
+}
+
+bool wallBehind(const std::array<float, 2>& low, const std::array<float, 2>& high, const std::function<bool(int x0, int y0, int x1, int y1)>& wallOn) {
+    // Lots are at most 64 tiles across. A box far off one comes from a broken file.
+    constexpr float kFar = 1024, kThin = 0.01f;
+    for (const float v : {low[0], low[1], high[0], high[1]}) {
+        if (!(std::abs(v) <= kFar)) {
+            return false;
+        }
+    }
+    const auto line = [](float v) { return static_cast<int>(std::nearbyint(v)); };
+    int x0 = line(low[0]), y0 = line(low[1]), x1 = line(high[0]), y1 = line(high[1]);
+    if (x0 == x1 && y0 == y1) {
+        // A shadow shorter than a tile, with both ends nearest to one corner, takes the edge it lies
+        // further along.
+        if (std::abs(low[0] - high[0]) < kThin) {
+            const bool up = std::abs(low[1] - static_cast<float>(y0)) < std::abs(high[1] - static_cast<float>(y1));
+            (up ? y1 : y0) += up ? 1 : -1;
+        } else if (std::abs(low[1] - high[1]) < kThin) {
+            const bool up = std::abs(low[0] - static_cast<float>(x0)) < std::abs(high[0] - static_cast<float>(x1));
+            (up ? x1 : x0) += up ? 1 : -1;
+        } else {
+            return false;
+        }
+    }
+    if (x0 == x1) {
+        for (int y = y0; y < y1; ++y) {
+            if (!wallOn(x0, y, x0, y + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // A box spanning both ways is tested along its low side.
+    for (int x = x0; x < x1; ++x) {
+        if (!wallOn(x, y0, x + 1, y0)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 Kind requested(const Facts& f) {

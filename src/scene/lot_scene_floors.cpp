@@ -129,11 +129,33 @@ bool onStage(const array3d::Array3D& regions, std::int32_t level, std::int32_t x
     return region == kStage;
 }
 
+bool cornerOnStage(const array3d::Array3D& regions, std::int32_t level, float x, float y) {
+    // The tiles around a corner, each with the two of its quarters that reach it.
+    struct Near {
+        std::int32_t dx, dy;
+        std::array<std::size_t, 2> quarters;
+    };
+    constexpr std::array<Near, 4> kNear{{{-1, -1, {1, 2}}, {0, -1, {0, 1}}, {0, 0, {0, 3}}, {-1, 0, {2, 3}}}};
+    // A broken file's point can be far off the lot or not a number.
+    if (!(std::abs(x) < 1.0e6f && std::abs(y) < 1.0e6f)) {
+        return false;
+    }
+    const auto cx = static_cast<std::int32_t>(std::nearbyint(x)), cy = static_cast<std::int32_t>(std::nearbyint(y));
+    return std::any_of(kNear.begin(), kNear.end(), [&](const Near& n) {
+        return onStage(regions, level, cx + n.dx, cy + n.dy, n.quarters[0]) || onStage(regions, level, cx + n.dx, cy + n.dy, n.quarters[1]);
+    });
+}
+
 namespace lotscene {
 
 bool LotSceneBuilder::onStage(std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) const {
     const auto regions = lot_.grids.find(content::kPlatformRegionGridInstance);
     return regions != lot_.grids.end() && scene::onStage(regions->second, level, x, y, quarter);
+}
+
+bool LotSceneBuilder::cornerOnStage(std::int32_t level, float x, float y) const {
+    const auto regions = lot_.grids.find(content::kPlatformRegionGridInstance);
+    return regions != lot_.grids.end() && scene::cornerOnStage(regions->second, level, x, y);
 }
 
 // The terrain: a grid of four points to a tile (as the paint strengths are kept), between the

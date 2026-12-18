@@ -472,6 +472,8 @@ struct Instance {
     // lot's lighting knows which room they stand in).
     objectshadow::Facts shadowFacts;
     objectshadow::Kind shadow = objectshadow::Kind::Model;
+    // Which of the model's wall shadow groups have a wall behind them (objectshadow::WallShadow bits).
+    std::uint8_t wallShadows = 0;
     // Lot objects: the scene mesh of their model at rest, which their picture from the sun is drawn
     // from, and their facing in eighths of a turn counterclockwise.
     int shadowMesh = -1;

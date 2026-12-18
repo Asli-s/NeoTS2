@@ -34,7 +34,7 @@ float clipMs(const ts2::sim::PlayingAnimation& playing, double length, double no
 // Also brings in the models of objects scripts create.
 class ObjectMaterials {
 public:
-    explicit ObjectMaterials(ts2::scene::Assets& assets) : assets_(assets), builder_(assets), simRigs_(assets) {}
+    explicit ObjectMaterials(ts2::scene::Assets& assets) : assets_(assets), builder_(assets), simRigs_(assets) { builder_.setDrawShadows(true); }
     ObjectMaterials(const ObjectMaterials&) = delete;
     ObjectMaterials& operator=(const ObjectMaterials&) = delete;
     ~ObjectMaterials();

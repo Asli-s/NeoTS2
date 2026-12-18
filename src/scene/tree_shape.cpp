@@ -235,6 +235,10 @@ struct Box {
     float half(std::size_t k) const { return (high[k] - low[k]) / 2; }
 };
 
+bool isShadow(const Primitive& p) {
+    return objectshadow::isShadowGroup(p.group) || p.group.ends_with("shadow") || p.group.ends_with("shadows");
+}
+
 struct Bush {
     Box box;
     Mesh pictures;
@@ -253,7 +257,7 @@ std::vector<Bush> bushesOf(const Mesh& simple) {
     constexpr float kSameMiddle = 0.6f;
     std::vector<Bush> bushes;
     for (const auto& p : simple.primitives) {
-        if (objectshadow::isShadowGroup(p.group) || p.group.ends_with("shadow") || p.group.ends_with("shadows")) {
+        if (isShadow(p)) {
             continue;
         }
         if (p.indices.size() / 3 > kMostTriangles || !sound(p)) {
@@ -621,6 +625,89 @@ Mesh shapedTree(Scene& scene, const Mesh& full, const Mesh& simple, int kind) {
     return out;
 }
 
+namespace {
+
+void move(Mesh& mesh, float x, float y) {
+    for (auto& p : mesh.primitives) {
+        for (std::size_t i = 0; i + 2 < p.positions.size(); i += 3) {
+            p.positions[i] += x;
+            p.positions[i + 1] += y;
+        }
+    }
+}
+
+// Adds a copy of the same primitive to `joined`, in another place, so that both are one draw.
+void join(Primitive& joined, const Primitive& p) {
+    const auto first = static_cast<std::uint32_t>(joined.positions.size() / 3);
+    for (const auto values : {&Primitive::positions, &Primitive::normals, &Primitive::uvs, &Primitive::alphas, &Primitive::tangents, &Primitive::colors, &Primitive::lightUvs}) {
+        (joined.*values).insert((joined.*values).end(), (p.*values).begin(), (p.*values).end());
+    }
+    for (const std::uint32_t i : p.indices) {
+        joined.indices.push_back(first + i);
+    }
+}
+
+// Whether two tints of one material can't be told apart.
+bool sameTint(const Scene& scene, int a, int b) {
+    if (a == b) {
+        return true;
+    }
+    const auto count = static_cast<int>(scene.materials.size());
+    if (a < 0 || b < 0 || a >= count || b >= count) {
+        return false;
+    }
+    const auto &one = scene.materials[static_cast<std::size_t>(a)].color, &other = scene.materials[static_cast<std::size_t>(b)].color;
+    return std::ranges::equal(one, other, [](float x, float y) { return std::abs(x - y) < 0.02f; });
+}
+
+} // namespace
+
+Mesh shapedClump(Scene& scene, const Mesh& full, const Mesh& simple) {
+    constexpr std::size_t kMostTrees = 32;
+    if (!std::ranges::all_of(full.primitives, sound)) {
+        return {};
+    }
+    Mesh pictures, out;
+    for (const auto& p : simple.primitives) {
+        if (isShadow(p)) {
+            continue;
+        }
+        Mesh alone;
+        alone.primitives.push_back(p);
+        const auto color = leafColor(scene, alone);
+        (color[1] > 0 ? pictures : out).primitives.push_back(p);
+    }
+    const std::vector<Bush> trees = bushesOf(pictures);
+    if (trees.empty() || trees.size() > kMostTrees) {
+        return {};
+    }
+    struct Joined {
+        std::size_t source, at;  // the primitive of `full` and where its copies are in `out`
+    };
+    std::vector<Joined> joined;
+    for (std::size_t t = 0; t < trees.size(); ++t) {
+        const float x = trees[t].box.middle(0), y = trees[t].box.middle(1);
+        Mesh own = trees[t].pictures;
+        move(own, -x, -y);
+        Mesh tree = shapedTree(scene, full, own, static_cast<int>(t) + 1);
+        if (tree.primitives.empty()) {
+            return {};
+        }
+        move(tree, x, y);
+        for (std::size_t k = 0; k < tree.primitives.size(); ++k) {
+            Primitive& p = tree.primitives[k];
+            const auto same = std::ranges::find_if(joined, [&](const Joined& j) { return j.source == k && sameTint(scene, out.primitives[j.at].material, p.material); });
+            if (same != joined.end()) {
+                join(out.primitives[same->at], p);
+            } else {
+                joined.push_back({k, out.primitives.size()});
+                out.primitives.push_back(std::move(p));
+            }
+        }
+    }
+    return out;
+}
+
 Mesh softerGreens(Scene& scene, const Mesh& plant, std::map<int, int>& softened) {
     Mesh out = plant;
     for (auto& p : out.primitives) {
@@ -722,8 +809,7 @@ Mesh variedTree(Scene& scene, const Mesh& tree, std::size_t look) {
                 flip(lighter.indices);
             }
         }
-        const bool shadow = objectshadow::isShadowGroup(p.group) || p.group.ends_with("shadow") || p.group.ends_with("shadows");
-        if (shadow || p.material < 0 || static_cast<std::size_t>(p.material) >= scene.materials.size()) {
+        if (isShadow(p) || p.material < 0 || static_cast<std::size_t>(p.material) >= scene.materials.size()) {
             continue;
         }
         const auto [known, added] = tinted.try_emplace(p.material, static_cast<int>(scene.materials.size()));

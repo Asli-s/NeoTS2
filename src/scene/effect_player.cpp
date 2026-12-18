@@ -290,6 +290,8 @@ void PlayingEffect::update(float seconds) {
             part.meta->update(scaled, player_->conditions_);
         } else if (part.sequence) {
             part.sequence->update(scaled);
+        } else if (part.water) {
+            player_->updateSplash(part, scaled);
         }
     }
 }
@@ -323,6 +325,9 @@ void EffectPart::start(bool prewarm) {
         child->start(prewarm);
     } else if (model) {
         modelShown = true;
+    } else if (water && !splashing) {
+        splashing = true;
+        splashClock = 0;
     }
 }
 
@@ -338,6 +343,8 @@ void EffectPart::stop(bool hard) {
     } else if (model) {
         // Soft or hard, a model goes at once.
         modelShown = false;
+    } else {
+        splashing = false;
     }
 }
 
@@ -354,6 +361,9 @@ bool EffectPart::running() const {
     if (model) {
         return modelShown;
     }
+    if (water) {
+        return splashing;
+    }
     return child && child->running();
 }
 
@@ -367,7 +377,7 @@ void EffectPart::setPlace(const EmitterPlace& own, const EmitterPlace& parentPla
         sequence->place(own, parentPlace);
     } else if (child) {
         child->placeIn(own, parentPlace);
-    } else if (model) {
+    } else if (model || water) {
         parent = inside(parentPlace, own);
     }
 }
@@ -646,6 +656,16 @@ void EffectPlayer::makePart(PlayingEffect& effect, const Component& c, bool forc
         } else {
             part.setModelMessages(effect.messageAlpha_, effect.messageColour_);
         }
+    } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Water)) {
+        if (static_cast<std::size_t>(c.index) >= file_.waters.size()) {
+            return;
+        }
+        const effects::WaterBlock& block = file_.waters[static_cast<std::size_t>(c.index)];
+        if (block.flags & effects::WaterBlock::kOwnSurface) {
+            diag::warnOnce("effects: a water surface of an effect's own isn't played yet (" + effect.name_ + ")");
+            return;
+        }
+        part.water = &block;
     } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Screen) && c.index >= 0 && static_cast<std::size_t>(c.index) < file_.screens.size() &&
                file_.screens[static_cast<std::size_t>(c.index)].mode == kSkyboxScreen) {
         // The renderer draws the sky box behind the lot and the neighborhood itself.
@@ -743,6 +763,24 @@ void EffectPlayer::rebuild(PlayingEffect& effect, bool force, std::uint32_t chan
     }
 }
 
+// A block with no interval splashes once and is done.
+void EffectPlayer::updateSplash(EffectPart& part, float seconds) {
+    const effects::WaterBlock& block = *part.water;
+    const auto splash = [&] { splashes_.push_back({part.parent.position[0], part.parent.position[1], block.strength, block.size}); };
+    if (!(block.interval > 0)) {
+        splash();
+        part.splashing = false;
+        return;
+    }
+    // No effect of the game splashes more than once an update. The limit guards against tiny intervals.
+    constexpr int kMostSplashes = 16;
+    part.splashClock += seconds;
+    for (int n = 0; n < kMostSplashes && part.splashClock >= block.interval; ++n) {
+        splash();
+        part.splashClock -= block.interval;
+    }
+}
+
 // Moves one part's particles on, and plays its death effect where any of them died.
 void EffectPlayer::updateParticles(EffectPart& part, float seconds, float alpha, const std::array<float, 3>& colour) {
     ParticleEmitter& emitter = *part.emitter;
@@ -765,6 +803,7 @@ void EffectPlayer::updateParticles(EffectPart& part, float seconds, float alpha,
 }
 
 void EffectPlayer::update(float gameSeconds, float realSeconds) {
+    splashes_.clear();
     if (const std::uint32_t changed = state_ ^ nextState_) {
         stateBefore_ = state_;
         state_ = nextState_;

@@ -16,7 +16,7 @@ class SceneBuilder;
 // the plant's model and `mesh` its mesh in the builder's scene. The detailed mesh is scaled to the
 // height of the simple one, as a few of the pairs differ in size. The birches that have no pair get the
 // single birch's model in shapes and colours of their own, and the hedgerow gets a
-// tree's leaves. Returns -1 without a detailed model.
+// tree's leaves. The two clumps and the tree with a fence get birches like those. Returns -1 without a detailed model.
 int detailedPlant(SceneBuilder& builder, const std::string& model, int mesh);
 
 // The looks the plant's trees share out among them, as meshes of the builder's scene (see variedTree). The

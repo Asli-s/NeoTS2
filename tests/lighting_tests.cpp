@@ -1,6 +1,7 @@
 // Lot lighting as the game lights it: light maps, walls, rooms, portals and shadows.
 #include "test_support.hpp"
 #include "content/lighting_state.hpp"
+#include "scene/lot_parts.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/incidence_map.hpp"
 #include "scene/object_shadow.hpp"
@@ -10,6 +11,7 @@
 #include "scene/parallel.hpp"
 #include "scene/position_box.hpp"
 #include "scene/texture_blend.hpp"
+#include "scene/view.hpp"
 
 #include <cmath>
 #include <limits>
@@ -389,12 +391,51 @@ void doorAndWindowPartsInRoomsGetTheFloorLightUnderThem() {
     CHECK(set.lights.size() == 1 && set.lights[0].color == portals.directionals[0].color);
 }
 
-void onlyWallShadowsAreHiddenOnLots() {
+void wallShadowGroupsGoByName() {
     using ts2::scene::isWallShadowGroup;
     CHECK(isWallShadowGroup("wallshadow") && isWallShadowGroup("NorthWallShadow") && isWallShadowGroup("southwallshadow") &&
           isWallShadowGroup("eastwallshadow") && isWallShadowGroup("westwallshadow"));
     CHECK(!isWallShadowGroup("groundshadow") && !isWallShadowGroup("curtainvalue_southwallshadow_alpha") &&
           !isWallShadowGroup("plantficus_leavesshadow_alpha") && !isWallShadowGroup("body"));
+}
+
+// A dresser's wall shadow shows with the walls up, when walls run all along it.
+void wallShadowsShowAgainstWalls() {
+    using namespace ts2::scene;
+    LotWalls walls;
+    walls.edges = {edgeKey(3, 5, 4, 5, 0), edgeKey(4, 5, 5, 5, 0), edgeKey(3, 5, 3, 6, 0)};
+    Mesh dresser;
+    auto& south = dresser.primitives.emplace_back();
+    // Both groups share one list of vertices, as in the game's furniture.
+    const std::vector<float> positions = {-0.9f, -0.4f, 0, 0.9f, -0.4f, 1, -0.95f, -0.35f, 0, -0.95f, 0.4f, 1};
+    south.group = "southwallshadow";
+    south.positions = positions;
+    south.indices = {0, 1, 0, 99, 1, 0};  // one past the end, from a broken file
+    auto& west = dresser.primitives.emplace_back();
+    west.group = "westwallshadow";
+    west.positions = positions;
+    west.indices = {2, 3, 2};
+    const auto at = [&](float x, float y, float turn, int level) { return wallShadowsAt(dresser, Transform::at(x, y, 0, turn), level, walls); };
+    CHECK(at(4, 5.45f, 0, 0) == (objectshadow::kSouthWallShadow | objectshadow::kWestWallShadow));
+    CHECK(at(4, 5.45f, 0, 1) == 0);      // another storey
+    CHECK(at(5, 5.45f, 0, 0) == 0);      // a wall along half of it
+    CHECK(at(4, 4.55f, 3.14159265f, 0) == objectshadow::kSouthWallShadow);  // turned round, on the wall's other side
+
+    Scene scene;
+    scene.instances.resize(1);
+    scene.instances[0].part = Part::Object;
+    scene.instances[0].object = 1;
+    scene.instances[0].wallShadows = objectshadow::kSouthWallShadow;
+    const auto shown = [&](WallView view, std::uint8_t group) {
+        View v;
+        v.walls = view;
+        const auto flags = visibleInstances(scene, v).front();
+        CHECK((flags & kShown) != 0);
+        return wallShadowShown(group, flags);
+    };
+    CHECK(shown(WallView::Up, objectshadow::kSouthWallShadow) && !shown(WallView::Up, objectshadow::kEastWallShadow));
+    CHECK(!shown(WallView::Cutaway, objectshadow::kSouthWallShadow) && shown(WallView::Cutaway, objectshadow::kPlainWallShadow));
+    CHECK(!shown(WallView::Down, objectshadow::kPlainWallShadow));
 }
 
 // A floor grid of one room, every cell linked to its neighbours, lit only by its ambient.
@@ -2057,7 +2098,8 @@ std::vector<Test> lightingTests() {
         {"Window light matches the game", windowLightMatchesTheGame},
         {"Indoor light stays safe on bad data", indoorLightStaysSafeOnBadData},
         {"neighborhood light map looks up normals", neighborhoodLightMapLooksUpNormals},
-        {"only wall shadows are hidden on lots", onlyWallShadowsAreHiddenOnLots},
+        {"wall shadow groups go by name", wallShadowGroupsGoByName},
+        {"wall shadows show against walls", wallShadowsShowAgainstWalls},
         {"position boxes match one vertex at a time", positionBoxesMatchOneVertexAtATime},
         {"unused light sets are dropped", unusedLightSetsAreDropped},
         {"blends in bands match whole blends", blendsInBandsMatchWholeBlends},

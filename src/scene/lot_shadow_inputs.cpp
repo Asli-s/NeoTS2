@@ -2,6 +2,7 @@
 
 #include "content/lot.hpp"
 #include "scene/lot_parts.hpp"
+#include "scene/lot_scene_builder.hpp"
 #include "scene/scene.hpp"
 #include "scene/wall_runs.hpp"
 
@@ -12,7 +13,7 @@
 namespace ts2::scene::lotshadow {
 
 Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>(std::uint32_t covering)>& fenceHeight,
-              const content::PagodaTuning& pagodas) {
+              const content::PagodaTuning& pagodas, const std::function<bool(std::uint32_t covering)>& halfWall) {
     Inputs in;
     const auto floors = lot.grids.find(content::kFloorGridInstance);
     if (floors == lot.grids.end() || floors->second.elementSize != 8) {
@@ -31,11 +32,18 @@ Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>
     in.floorAt = [g, ground](int x, int y, int level, int quarter) {
         return g.contains(level + ground, x, y) && g.i16(level + ground, x, y, static_cast<std::size_t>(quarter)) != 0;
     };
+    const auto regions = lot.grids.find(content::kPlatformRegionGridInstance);
+    const auto onStage = [&](int x, int y, int level) {
+        return regions != lot.grids.end() && cornerOnStage(regions->second, level + ground, static_cast<float>(x), static_cast<float>(y));
+    };
     for (const auto& w : wallruns::wallsOf(lot, nullptr)) {
         Wall sw{w.level, w.x0, w.y0, w.x1, w.y1};
         if (const auto height = fenceHeight ? fenceHeight(w.covering) : std::nullopt) {
             sw.fence = true;
             sw.fenceHeight = *height;
+            if (halfWall && halfWall(w.covering) && onStage(w.x0, w.y0, w.level) && onStage(w.x1, w.y1, w.level)) {
+                sw.fenceHeight += kStageHeight;
+            }
         }
         in.walls.push_back(sw);
     }

@@ -66,9 +66,11 @@ struct Grid {
 
 // A lot's floors, corner heights and walls. A covering for which `fenceHeight` gives a height is a
 // fence or railing standing that high above its floor. The inputs read from `lot`, which must
-// outlive them. pagodas: the install's pagoda roof settings.
+// outlive them. pagodas: the install's pagoda roof settings. A covering `halfWall` picks casts from
+// a stage's height up where both its ends touch the stage, as the game has it for half walls but
+// not for fences.
 Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>(std::uint32_t covering)>& fenceHeight,
-              const content::PagodaTuning& pagodas = {});
+              const content::PagodaTuning& pagodas = {}, const std::function<bool(std::uint32_t covering)>& halfWall = {});
 
 // The height of a level's floor at a point: between its four corners (levels outside the lot's are
 // a storey (3) below its lowest or above its highest).
