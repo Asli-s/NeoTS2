@@ -36,6 +36,12 @@ private:
 // targets win. Joints no part names keep their places. The hair's swinging joints are set too.
 void wearPartJoints(Rig& rig, const SimLook& look);
 
+// The shapes a Sim's clothes and body take from its person data 0x3A (the age) and 0x51 (the body
+// flags): heavy with flag 1, the belly of a pregnancy with flag 2 and half of it with flag 4. Babies
+// and toddlers keep their shape, and only adults look pregnant. Shapes not asked for are listed at 0,
+// so a Sim loses them again.
+std::vector<cobject::SavedBlend> bodyShapes(int age, int bodyFlags);
+
 // Puts a Sim into the scene in what it wears (`look`): each part skinned to the Sim's rig, a top and
 // a bottom sharing one texture over the skin as the game draws them, standing at `at` on `level`
 // and posed by `animation` at its start (at rest when it has none). Instances are named "<name>

@@ -680,8 +680,9 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
     // The filming cheats need a depth texture for the UI's pass, which the smooth-edge one can't be.
     SDL_GPUTexture* const uiDepth = f.extras && !picturing_ && filmReady(width, height) ? depthFor(windowDepth_, width, height) : nullptr;
     const bool film = uiDepth != nullptr;
+    const bool censored = f.extras && !picturing_ && collectCensor(f, {0, 0, static_cast<int>(width), static_cast<int>(height), 0});
     drawMainPass(f, film ? film_.scene : target, depthTexture, camera, {opaque, layers, blended, opaqueUniforms, repeated}, shadows,
-                 {smooth, occluded, overDepth, film});
+                 {smooth, occluded, overDepth, film, censored});
     if (film) {
         drawFilm(cmd, target);
         drawSpritesOver(f, target, uiDepth);
@@ -824,11 +825,12 @@ bool SdlGpuRenderer::drawOcclusionPasses(const Frame& f, const std::vector<Draw>
 void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTexture* depthTexture, const Camera& camera, const FrameLists& lists,
                                   ShadowUniforms& shadows, const MainPass& how) {
     SDL_GPUColorTargetInfo color{};
-    color.texture = how.smooth ? smoothColor_.texture : target;
-    color.resolve_texture = how.smooth ? target : nullptr;
+    SDL_GPUTexture* const drawn = how.censored ? censorScene_.texture : target;
+    color.texture = how.smooth ? smoothColor_.texture : drawn;
+    color.resolve_texture = how.smooth ? drawn : nullptr;
     color.clear_color = instancesOnly_ ? SDL_FColor{0, 0, 0, 0} : SDL_FColor{clear_[0], clear_[1], clear_[2], 1.0f};
     color.load_op = SDL_GPU_LOADOP_CLEAR;
-    color.store_op = how.smooth ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
+    color.store_op = !how.smooth ? SDL_GPU_STOREOP_STORE : how.censored ? SDL_GPU_STOREOP_RESOLVE_AND_STORE : SDL_GPU_STOREOP_RESOLVE;
     SDL_GPUDepthStencilTargetInfo depth{};
     depth.texture = how.overDepth ? occlusion_.depth : depthTexture;
     depth.clear_depth = 0;
@@ -869,6 +871,11 @@ void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTextu
         drawBlended(f, lists.blended);
     } else {
         drawList(f, lists.blended, 1);
+    }
+    if (how.censored) {
+        SDL_EndGPURenderPass(f.pass);
+        drawCensored(f, target, depth.texture, how);
+        return;
     }
     if (!how.film && !instancesOnly_ && !sprites_.empty() && spriteVertices_) {
         drawSprites(f);
@@ -973,7 +980,8 @@ void SdlGpuRenderer::drawMirror(const Frame& f, const std::array<float, 4>& plan
     depth.texture = target.depth;
     depth.clear_depth = 0;
     depth.load_op = SDL_GPU_LOADOP_CLEAR;
-    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    const bool censored = what == Mirrored::Glass && !censorBoxes_.empty();
+    depth.store_op = censored ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     r.pass = SDL_BeginGPURenderPass(f.cmd, &color, 1, &depth);
@@ -1003,6 +1011,9 @@ void SdlGpuRenderer::drawMirror(const Frame& f, const std::array<float, 4>& plan
         drawList(r, blended, 1);
     }
     SDL_EndGPURenderPass(r.pass);
+    if (censored) {
+        censorMirror(r, target, {scissor.x, scissor.y, scissor.x + scissor.w, scissor.y + scissor.h, 0});
+    }
 }
 
 void SdlGpuRenderer::drawMirrorImages(const Frame& f, std::initializer_list<std::span<const Draw>> lists) {

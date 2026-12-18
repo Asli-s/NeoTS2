@@ -41,6 +41,29 @@ void LotLife::freeSimInstance(ts2::scene::Scene& scene, std::size_t index) {
     freeSimInstances_.push_back(index);
 }
 
+namespace {
+
+constexpr std::size_t kAgePersonData = 0x3A, kBodyFlagsPersonData = 0x51;
+
+}
+
+void LotLife::shapeBody(ts2::scene::Actor& actor, const ts2::sim::SimObject& sim) {
+    if (sim.personData.size() > kBodyFlagsPersonData) {
+        actor.heldMorphs = ts2::scene::bodyShapes(sim.personData[kAgePersonData], sim.personData[kBodyFlagsPersonData]);
+    }
+}
+
+void LotLife::shapeNeighbor(ts2::scene::Actor& actor, std::int16_t neighbor) const {
+    const auto& world = sim_->world();
+    // A Sim on the lot has its own person data, which the neighbor's copy takes at the save.
+    if (const auto* sim = world.nextAfter(0, [&](const ts2::sim::SimObject& o) { return o.isPerson() && world.neighborIdOf(o) == neighbor; })) {
+        shapeBody(actor, *sim);
+        return;
+    }
+    actor.heldMorphs = ts2::scene::bodyShapes(world.neighborPersonValue(neighbor, kAgePersonData),
+                                              world.neighborPersonValue(neighbor, kBodyFlagsPersonData));
+}
+
 void LotLife::keepSimParts(std::int16_t id, const ts2::scene::Actor& actor, bool drawnNow) {
     const auto created = drawnNow ? createdSims_.try_emplace(id).first : createdSims_.find(id);
     if (!drawnNow && created != createdSims_.end()) {
@@ -140,6 +163,7 @@ bool LotLife::addLoadedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject& 
     actor.floorHeight = scene.floorHeight;
     actor.slotNodes = boneNodes(actor.rig.get(), built.slotBones);
     actor.targetNodes = boneNodes(actor.rig.get(), built.targetBones);
+    shapeBody(actor, sim);
     keepSimParts(sim.id, actor, true);
     scene.actors.push_back(std::move(actor));
     return true;
@@ -302,6 +326,7 @@ bool LotLife::addCreatedSim(ts2::scene::Scene& scene, const ts2::sim::SimObject&
         actor.slotNodes = boneNodes(actor.rig.get(), ts2::scene::npcSlotBones(assets_, guid));
         actor.targetNodes = boneNodes(actor.rig.get(), ts2::scene::npcSlotBones(assets_, guid, true));
     }
+    shapeBody(actor, sim);
     keepSimParts(sim.id, actor, true);
     scene.actors.push_back(std::move(actor));
     return true;
@@ -527,7 +552,9 @@ void LotLife::wearNewBody(ts2::scene::Scene& scene, ts2::scene::Actor& actor, ts
     }
     actor.age = built.age;
     actor.gender = built.gender;
-    actor.heldMorphs = std::move(built.heldMorphs);
+    if (const auto* sim = sim_->world().find(static_cast<std::int16_t>(actor.object)); sim != nullptr && sim->isPerson()) {
+        shapeBody(actor, *sim);
+    }
     actor.rig = built.rig;
     actor.animation = built.animation;
     actor.clips.clear();
@@ -817,7 +844,7 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
     if (fits) {
         actor->age = dressed.actor.age;
         actor->gender = dressed.actor.gender;
-        actor->heldMorphs = dressed.actor.heldMorphs;
+        shapeBody(*actor, *sim);
     }
     auto& gone = fits ? actor->skinned : dressed.actor.skinned;
     for (const auto& s : gone) {
@@ -2107,8 +2134,10 @@ std::optional<ts2::scene::Actor> LotLife::addSimViewSim(ts2::scene::Scene& scene
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        return objectMaterials_.sim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
-                                    freeSimInstances_);
+        auto actor = objectMaterials_.sim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
+                                          freeSimInstances_);
+        shapeNeighbor(actor, sim.neighbor);
+        return actor;
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Change Appearance: the Sim view's Sim can't be built: ") + ex.what());
         return std::nullopt;
@@ -2172,8 +2201,10 @@ std::optional<ts2::scene::Actor> LotLife::addPlanOutfitSim(ts2::scene::Scene& sc
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        return objectMaterials_.sim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
-                                    freeSimInstances_);
+        auto actor = objectMaterials_.sim(look, "view", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::simViewPose(look.age), scene,
+                                          freeSimInstances_);
+        shapeNeighbor(actor, sim.neighbor);
+        return actor;
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("Plan Outfit: the Sim view's Sim can't be built: ") + ex.what());
         return std::nullopt;
@@ -2273,8 +2304,10 @@ std::optional<ts2::scene::Actor> LotLife::addEverydaySim(ts2::scene::Scene& scen
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        return objectMaterials_.sim(look, "portrait", ts2::scene::Transform{}, scene.groundLevel, ts2::scene::standingIdle(assets_, look.age, look.species),
-                                    scene, freeSimInstances_);
+        auto actor = objectMaterials_.sim(look, "portrait", ts2::scene::Transform{}, scene.groundLevel,
+                                          ts2::scene::standingIdle(assets_, look.age, look.species), scene, freeSimInstances_);
+        shapeBody(actor, *sim);
+        return actor;
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("portraits: a Sim's everyday outfit can't be built: ") + ex.what());
         return std::nullopt;
@@ -2298,8 +2331,10 @@ std::optional<ts2::scene::Actor> LotLife::addFamilyPictureSim(ts2::scene::Scene&
         if (look.parts.empty()) {
             return std::nullopt;
         }
-        return objectMaterials_.sim(look, "familyPicture", place, scene.groundLevel, ts2::scene::standingIdle(assets_, look.age, look.species), scene,
-                                    freeSimInstances_);
+        auto actor = objectMaterials_.sim(look, "familyPicture", place, scene.groundLevel, ts2::scene::standingIdle(assets_, look.age, look.species),
+                                          scene, freeSimInstances_);
+        shapeNeighbor(actor, neighbor);
+        return actor;
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("family picture: a Sim can't be built: ") + ex.what());
         return std::nullopt;

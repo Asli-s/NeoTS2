@@ -70,6 +70,7 @@ GlRenderer::~GlRenderer() {
     releaseSprites();
     releaseTarget();
     releaseReflection();
+    release(censorScene_);
     collectGarbage();
     releaseBuffer(streamVertices_);
     releaseBuffer(spriteVertices_);

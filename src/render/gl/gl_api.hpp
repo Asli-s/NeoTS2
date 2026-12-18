@@ -10,7 +10,7 @@ namespace ts2::render::gl {
 #define TS2_GL_REQUIRED(X)                                                                                              \
     X(Clear) X(ClearColor) X(ClearDepth) X(Viewport) X(Enable) X(Disable) X(DepthFunc) X(DepthMask) X(DepthRange)       \
     X(ColorMask) X(PolygonMode) X(PolygonOffset) X(CullFace) X(FrontFace) X(BlendFunc) X(Flush) X(Finish) X(GetError) X(GetString) X(GetIntegerv) X(GetFloatv)       \
-    X(PixelStorei) X(ReadPixels) X(GenTextures) X(DeleteTextures) X(BindTexture) X(TexImage2D) X(TexSubImage2D)         \
+    X(PixelStorei) X(ReadPixels) X(GenTextures) X(DeleteTextures) X(BindTexture) X(TexImage2D) X(TexSubImage2D) X(CopyTexImage2D) \
     X(TexParameteri) X(TexParameterf) X(DrawElements) X(DrawArrays) X(ActiveTexture) X(BlendFuncSeparate)              \
     X(GenBuffers) X(DeleteBuffers) X(BindBuffer) X(BufferData) X(BufferSubData) X(CreateShader) X(DeleteShader)         \
     X(ShaderSource) X(CompileShader) X(GetShaderiv) X(GetShaderInfoLog) X(CreateProgram) X(DeleteProgram)              \

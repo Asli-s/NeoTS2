@@ -18,6 +18,7 @@
 #include "content/terrain_brush.hpp"
 #include "content/terrain_edit.hpp"
 #include "content/wall_manager.hpp"
+#include "content/material_scripts.hpp"
 #include "content/downloads.hpp"
 #include "content/nhood_catalog.hpp"
 #include "content/resource_index.hpp"
@@ -615,6 +616,17 @@ void sharedPackagesActLikeAddedOnes() {
     shared = ResourceIndex{};
     second = ResourceIndex{};
     fs::remove_all(root, ignored);
+}
+
+// A mod's material script takes the blocks over naked Sims away by leaving their texture out.
+void censorBlocksFollowTheirMaterial() {
+    using ts2::content::drawsCensorBlocks;
+    const std::string shipped = "# a \"CensorTexture\"\ndefine CensorCompositingMaterial()\r\n   stage\r\n      texture \"CensorTexture\"\r\n   end\r\nenddef\r\n";
+    CHECK(drawsCensorBlocks(shipped) == true);
+    CHECK(drawsCensorBlocks("define CensorCompositingMaterial()\n#   texture \"CensorTexture\"\nenddef\nother \"CensorTexture\"\n") == false);
+    CHECK(drawsCensorBlocks("#<\ndefine CensorCompositingMaterial()\n#>\ndefine Other()\nenddef") == std::nullopt);
+    CHECK(drawsCensorBlocks("define CensorCompositingMaterial()\n#<\n texture \"CensorTexture\"\n#>") == false);
+    CHECK(drawsCensorBlocks("") == std::nullopt);
 }
 
 // A save folder's Downloads load as the game loads them: by name, files and folders together, the
@@ -3337,6 +3349,7 @@ std::vector<Test> contentTests() {
         {"Installed packs are found", installedPacksAreFound},
         {"Catalog bundles win over object packages", catalogBundlesWinOverObjectPackages},
         {"Downloads load in the game's order", downloadsLoadInTheGamesOrder},
+        {"Censor blocks follow their material", censorBlocksFollowTheirMaterial},
         {"Downloads on long paths load", downloadsOnLongPathsLoad},
         {"Downloads add neighborhood decorations", downloadsAddNeighborhoodDecorations},
         {"Decorations bin catalog order", decorationCatalogOrder},

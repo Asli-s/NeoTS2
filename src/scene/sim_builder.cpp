@@ -56,6 +56,29 @@ void wearPartJoints(Rig& rig, const SimLook& look) {
     wearHair(rig, look.skeleton, hair);
 }
 
+namespace {
+
+constexpr int kAdultYears = 19, kHeavyBody = 1;
+
+}
+
+std::vector<cobject::SavedBlend> bodyShapes(int age, int bodyFlags) {
+    constexpr int kPregnant = 2, kHalfPregnant = 4;
+    constexpr int kToddler = 2, kOldestAdult = 50;
+    std::vector<cobject::SavedBlend> shapes;
+    if (age <= kToddler) {
+        return shapes;
+    }
+    const float heavy = bodyFlags & kHeavyBody ? 1.0f : 0.0f;
+    shapes = {{"topmorphs", "fattop", heavy}, {"botmorphs", "fatbot", heavy}};
+    if (age >= kAdultYears && age <= kOldestAdult) {
+        const float weight = bodyFlags & kPregnant ? 1.0f : bodyFlags & kHalfPregnant ? 0.5f : 0.0f;
+        shapes.push_back({"topmorphs", "pregtop", weight});
+        shapes.push_back({"botmorphs", "pregbot", weight});
+    }
+    return shapes;
+}
+
 Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, const Transform& at, int level,
                const std::string& name, const std::string& animation, std::vector<Transform>& world) {
     Actor actor;
@@ -63,7 +86,7 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
     actor.age = look.age;
     actor.gender = look.gender;
     if (look.fat) {
-        actor.heldMorphs = {{"topmorphs", "fattop", 1.0f}, {"botmorphs", "fatbot", 1.0f}};
+        actor.heldMorphs = bodyShapes(kAdultYears, kHeavyBody);
     }
     // The game gives teen humans' upper arms the body stretch (age 4, species 1).
     const bool teenArms = look.age == kTeenAge && look.species == 1;

@@ -199,7 +199,7 @@ void SdlGpuRenderer::releasePassPipelines(PassPipelines& pipelines) {
         std::for_each(std::begin(row), std::end(row), release);
     }
     std::for_each(pipelines.particles.begin(), pipelines.particles.end(), release);
-    for (auto* p : {pipelines.sprite, pipelines.terrain, pipelines.road, pipelines.imposterLight, pipelines.imposterTerrain, pipelines.imposterWall, pipelines.imposterRoof,
+    for (auto* p : {pipelines.sprite, pipelines.censor, pipelines.terrain, pipelines.road, pipelines.imposterLight, pipelines.imposterTerrain, pipelines.imposterWall, pipelines.imposterRoof,
                     pipelines.imposterFadedWall, pipelines.imposterFadedRoof, pipelines.sky, pipelines.water, pipelines.pond, pipelines.pool, pipelines.sea, pipelines.mirror}) {
         release(p);
     }
@@ -371,6 +371,16 @@ void SdlGpuRenderer::makeParticlePipelines(const std::filesystem::path& shaders,
         if (out.particles[static_cast<std::size_t>(draw)] == nullptr) {
             throw sdlError("particle pipeline");
         }
+    }
+    // The blocks over naked Sims are particle corners too. They replace what is behind them, so the
+    // scene's own alpha can't let the Sim show through.
+    SDL_GPUColorTargetDescription solid{};
+    solid.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
+    SDL_GPUGraphicsPipelineCreateInfo info = pipelineInfo(vertex, fragment, &buffer, 1, attributes, 3, &solid, sampleCount(samples));
+    info.depth_stencil_state.enable_depth_write = false;
+    out.censor = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    if (out.censor == nullptr) {
+        throw sdlError("censor pipeline");
     }
 }
 

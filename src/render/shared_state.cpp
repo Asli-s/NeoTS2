@@ -197,6 +197,7 @@ void RendererState::swapScene(PreparedBase& prepared) {
     jointData_.clear();
     eyes_.clear();
     shadows_ = {};
+    censorBoxes_.clear();
 }
 
 } // namespace ts2::render

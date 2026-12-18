@@ -1,6 +1,7 @@
 // What every renderer shares: which primitives are in view, in which order they are drawn, and the
 // textures and numbers each draw is given. None of it needs a GPU.
 #include "test_support.hpp"
+#include "render/censor_cells.hpp"
 #include "render/frame_plan.hpp"
 #include "render/mesh_pack.hpp"
 #include "render/system_cards.hpp"
@@ -906,11 +907,64 @@ void systemCardsAreReadFromTheirFolders() {
     fs::remove_all(root, ignored);
 }
 
+// What a box covers in the picture, also when it reaches behind the camera.
+void censoredBoxesCoverWholePixels() {
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1000, 500);
+    const auto area = censorArea(f.viewProjection, {-1, -1, -1}, {1, 1, 1}, 1000, 500);
+    CHECK(area.has_value());
+    // The near face, nine units away, decides for the size and the depth.
+    const float half = 250 / std::tan(0.4f) / 9;
+    CHECK(area && area->x0 == static_cast<int>(std::floor(500 - half)) && area->x1 == static_cast<int>(std::ceil(500 + half)));
+    CHECK(area && area->y0 == static_cast<int>(std::floor(250 - half)) && area->y1 == static_cast<int>(std::ceil(250 + half)));
+    const auto& m = f.viewProjection.m;
+    CHECK(area && std::abs(area->depth - (m[9] * -1 + m[11]) / 9) < 1e-5f);
+    // A box the camera stands in covers all of the picture, at the near plane.
+    const auto around = censorArea(f.viewProjection, {-1, -11, -1}, {1, -9, 1}, 1000, 500);
+    CHECK(around && around->x0 == 0 && around->x1 == 1000 && around->y0 == 0 && around->y1 == 500 && around->depth == 1);
+    CHECK(!censorArea(f.viewProjection, {-1, -30, -1}, {1, -20, 1}, 1000, 500));
+    CHECK(!censorArea(f.viewProjection, {500, -1, -1}, {502, 1, 1}, 1000, 500));
+}
+
+// Each block has one colour, that of the pixel at its middle in a copy a tenth of the size.
+void censorBlocksReadTheirMiddle() {
+    std::vector<ts2::scene::ParticleVertex> cells;
+    const CensorArea whole{0, 0, 100, 50, 0};
+    appendCensorCells({20, 10, 60, 26, 0.5f}, whole, 100, 50, false, cells);
+    CHECK(cells.size() == 8 * 8 * 6);
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1e-5f; };
+    // The first block: five pixels wide and two tall. Its middle (22.5, 11) is in the copy's pixel (2, 1),
+    // which stands for the view's pixel (25, 15).
+    CHECK(near(cells[0].position[0], -0.6f) && near(cells[0].position[1], 0.6f) && cells[0].position[2] == 0.5f);
+    CHECK(near(cells[2].position[0], -0.5f) && near(cells[2].position[1], 0.52f));
+    CHECK(std::all_of(cells.begin(), cells.begin() + 6, [&](const auto& v) { return near(v.uv[0], 25.5f / 100) && near(v.uv[1], 15.5f / 50); }));
+    CHECK(near(cells.back().position[1], 1 - 26.0f / 50 * 2) && near(cells[cells.size() - 2].position[0], 0.2f));
+    // With its first row lowest the picture is read the other way up.
+    cells.clear();
+    appendCensorCells({20, 10, 60, 26, 0.5f}, whole, 100, 50, true, cells);
+    CHECK(near(cells[0].uv[1], 1 - 15.5f / 50));
+    // Nothing is read from outside the part there is.
+    cells.clear();
+    appendCensorCells({20, 10, 60, 26, 0.5f}, {40, 0, 50, 50, 0}, 100, 50, false, cells);
+    CHECK(std::all_of(cells.begin(), cells.end(), [](const auto& v) { return v.uv[0] > 0.4f && v.uv[0] < 0.5f; }));
+    // A hidden Sim has no blocks.
+    cells.clear();
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 100, 50);
+    const std::vector<ts2::scene::CensorBox> boxes{{{-1, -1, -1}, {1, 1, 1}, 1}};
+    collectCensorCells(boxes, {1, 0}, f.viewProjection, 100, 50, whole, false, cells);
+    CHECK(cells.empty());
+    collectCensorCells(boxes, {0, 1}, f.viewProjection, 100, 50, whole, false, cells);
+    CHECK(cells.size() == 8 * 8 * 6);
+}
+
 } // namespace
 
 std::vector<Test> renderPlanTests() {
     return {
         {"Boxes are tested against the view", boxesAgainstTheView},
+        {"Censored boxes cover whole pixels", censoredBoxesCoverWholePixels},
+        {"Censor blocks read their middle", censorBlocksReadTheirMiddle},
         {"An imposter part's box holds its positions", imposterPartBoxes},
         {"A pool mirrors the view in its plane", aPoolMirrorsTheViewInItsPlane},
         {"GPU vertices pack as they read", gpuVerticesPackAsTheyRead},

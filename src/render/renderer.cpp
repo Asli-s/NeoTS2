@@ -112,7 +112,10 @@ void SdlGpuRenderer::destroy() {
     if (placeBuffer_) {
         SDL_ReleaseGPUBuffer(device_, placeBuffer_);
     }
-    for (const StreamUpload* stream : {&jointUpload_, &spriteUpload_, &particleUpload_, &placeUpload_, &simBallUpload_}) {
+    if (censorVertices_) {
+        SDL_ReleaseGPUBuffer(device_, censorVertices_);
+    }
+    for (const StreamUpload* stream : {&jointUpload_, &spriteUpload_, &particleUpload_, &censorUpload_, &placeUpload_, &simBallUpload_}) {
         if (stream->buffer) {
             SDL_ReleaseGPUTransferBuffer(device_, stream->buffer);
         }
@@ -171,7 +174,7 @@ void SdlGpuRenderer::destroy() {
     if (sampler_) {
         SDL_ReleaseGPUSampler(device_, sampler_);
     }
-    for (const DepthBuffer* d : {&windowDepth_, &portraitDepth_, &smoothColor_, &smoothDepth_, &kept_}) {
+    for (const DepthBuffer* d : {&windowDepth_, &portraitDepth_, &smoothColor_, &smoothDepth_, &kept_, &censorScene_}) {
         if (d->texture) {
             SDL_ReleaseGPUTexture(device_, d->texture);
         }

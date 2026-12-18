@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/censor_cells.hpp"
 #include "render/frame_plan.hpp"
 #include "render/irenderer.hpp"
 #include "render/math.hpp"
@@ -149,6 +150,7 @@ private:
         // depth drawn already. Not made with the game's alpha blending.
         SDL_GPUGraphicsPipeline* repeatedScene[2][2] = {};
         std::array<SDL_GPUGraphicsPipeline*, 8> particles{};  // by effects::ParticleBlock::Draw
+        SDL_GPUGraphicsPipeline* censor = nullptr;  // the blocks over a naked Sim
         SDL_GPUGraphicsPipeline* sprite = nullptr;
         SDL_GPUGraphicsPipeline* terrain = nullptr;
         SDL_GPUGraphicsPipeline* road = nullptr;
@@ -222,9 +224,19 @@ private:
     struct MainPass {
         bool smooth = false, occluded = false, overDepth = false;
         bool film = false;  // drawn into film_.scene for the filming cheats, the UI left for after them
+        bool censored = false;  // drawn into censorScene_, for drawCensored to finish
     };
     void drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTexture* depthTexture, const Camera& camera, const FrameLists& lists,
                       ShadowUniforms& shadows, const MainPass& how);
+    // The blocks over naked Sims (renderer_censor.cpp). collectCensor gets this view's ready outside a
+    // render pass, true when there are any, and drawCensorCells draws them in one, reading `seen`.
+    [[nodiscard]] bool collectCensor(const Frame& f, const CensorArea& within);
+    void drawCensorCells(const Frame& f, SDL_GPUGraphicsPipeline* pipeline, SDL_GPUTexture* seen);
+    // Finishes a main view drawn into censorScene_: the view in `target`, the blocks and the UI over it.
+    void drawCensored(Frame& f, SDL_GPUTexture* target, SDL_GPUTexture* depthTexture, const MainPass& how);
+    // The same for `area` of a mirror image just drawn.
+    struct MirrorTarget;
+    void censorMirror(Frame& mirror, const MirrorTarget& target, const CensorArea& area);
     [[nodiscard]] bool reflectionReady(unsigned width, unsigned height);
     void drawReflection(const Frame& f);
     void drawSky(const Frame& f, SDL_GPURenderPass* on, SDL_GPUTexture* cube, const std::array<float, 12>& camera);
@@ -326,6 +338,11 @@ private:
     // pass ends. Remade when the size drawn at changes.
     SDL_GPUTexture* smoothTarget(DepthBuffer& buffer, bool isDepth, unsigned width, unsigned height);
     DepthBuffer smoothColor_, smoothDepth_;
+    DepthBuffer censorScene_;  // the picture without its blocks, which they take their colours from
+    std::vector<scene::ParticleVertex> censorCells_;
+    SDL_GPUBuffer* censorVertices_ = nullptr;
+    std::uint32_t censorCapacity_ = 0;  // vertices the buffer holds
+    StreamUpload censorUpload_;
     // While frames are kept (see setKeepFrames), the window's frame is drawn here and copied to the
     // screen. `keptShown_` is whether it holds the last frame drawn.
     SDL_GPUTexture* keptTarget(unsigned width, unsigned height);

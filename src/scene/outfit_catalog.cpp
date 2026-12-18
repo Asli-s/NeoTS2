@@ -6,6 +6,7 @@
 #include "formats/propset.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -61,6 +62,34 @@ std::uint32_t partCategories(const std::map<std::string, std::string>& p) {
     return categories;
 }
 
+namespace {
+
+// The game's bare lower halves of adult men by skin tone (light to dark), each normal, fit and heavy.
+constexpr std::uint32_t kBarePartGroup = 0x2C17B74A;
+constexpr std::array<std::array<std::uint32_t, 3>, 4> kBareBottoms = {{{0x0C1EFA40, 0x2C1EFA38, 0xEC1EFA3C},
+                                                                       {0x6C1EFA41, 0xAC1EFA39, 0x6C1EFA3D},
+                                                                       {0xAC1EFA42, 0xCC1EFA3A, 0xCC1EFA3E},
+                                                                       {0x8C1EFA43, 0x4C1EFA3B, 0xEC1EFA3F}}};
+
+const std::array<std::uint32_t, 3>* bareBottoms(const scenegraph::Link& part) {
+    if (part.group != kBarePartGroup || part.instanceHigh != 0) {
+        return nullptr;
+    }
+    const auto tone = std::find_if(kBareBottoms.begin(), kBareBottoms.end(),
+                                   [&](const auto& t) { return std::find(t.begin(), t.end(), part.instance) != t.end(); });
+    return tone != kBareBottoms.end() ? &*tone : nullptr;
+}
+
+} // namespace
+
+scenegraph::Link matchingBareBottom(const scenegraph::Link& bottom, std::uint32_t fitness) {
+    scenegraph::Link out = bottom;
+    if (const auto* tone = bareBottoms(bottom); tone != nullptr && fitness < tone->size()) {
+        out.instance = (*tone)[fitness];
+    }
+    return out;
+}
+
 // The game keeps age in seven bits and gender and species in a byte each. A part of species 0 is human.
 CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string, std::string>& p) {
     CatalogPart part;
@@ -81,6 +110,9 @@ CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string,
         part.category |= kOuterwear;
     }
     part.fitness = propset::number(p, "fitness");
+    if (const auto* tone = bareBottoms(key); tone != nullptr && key.instance == tone->back()) {
+        part.fitness = 2;  // see matchingBareBottom
+    }
     part.subtype = propset::number(p, "subtype");
     part.layer = propset::number(p, "layer");
     part.bin = propset::number(p, "bin");

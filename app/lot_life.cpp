@@ -129,6 +129,8 @@ float drawnLift(const ts2::sim::SimObject& sim) {
     return sim.walking && sim.walking->started ? 0.0f : kHundredth * static_cast<float>(sim.drawnHeight);
 }
 
+constexpr std::size_t kCensorFlags = 0x1E;  // person data, see ts2::scene::CensorFlag
+
 // Draws a Sim in an object's slot (a seat, a stair step) at the slot's bone and turned as it is, as the
 // game does, so a stair's slots stand a step higher each. `slotAt` places an object's slot (see
 // LotLife::slotPlace) and `partSlot` one of a multi-tile part drawn by its lead (a double bed's far side).
@@ -458,6 +460,12 @@ void LotLife::traceIn(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pos
         }
         return answer;
     });
+    for (auto& actor : scene.actors) {
+        if (const auto* sim = actor.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(actor.object)) : nullptr;
+            sim != nullptr && sim->isPerson()) {
+            shapeBody(actor, *sim);
+        }
+    }
     if (!scene.actors.empty()) {
         lotFrame_ = scene.actors.front().lotFrame;
     } else if (!scene.placedObjects.empty()) {
@@ -1018,6 +1026,8 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
         [&](std::int16_t part, std::size_t slot) { return partSlot(part, slot, scene); }, pose_);
     own.noteStarts(object, actor.place, walking, hung, actor.carrier != 0, holderSlot);
     setSimStorey(scene, actor, object.level);
+    actor.censor = assets_.censorBlocks() ? static_cast<std::uint16_t>(object.personData[kCensorFlags]) : std::uint16_t{0};
+    actor.censorFemale = object.personData[ts2::sim::kGenderPersonData] != 0;
     // The game picks a Sim's lights afresh as it moves.
     if (actor.place.m != own.litPlace || object.level != own.litLevel) {
         own.litPlace = actor.place.m;

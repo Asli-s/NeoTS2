@@ -463,9 +463,14 @@ SimLook simLook(Assets& assets, const std::filesystem::path& characterFile, std:
 }
 
 SimLook simLook(Assets& assets, const AgeData& source, std::optional<std::uint32_t> category) {
-    const AgeData data = workingCopy(source);
+    AgeData data = workingCopy(source);
     SimLook look;
     const auto& age = data.properties;
+    if (const auto it = data.lists.find(kSkinCategory << 16 | kBottomPart); it != data.lists.end()) {
+        for (sg::Link& bottom : it->second) {
+            bottom = matchingBareBottom(bottom, number(age, "fitness"));
+        }
+    }
     look.category = category.value_or(number(age, "activecat"));
     look.age = number(age, "age");
     look.gender = number(age, "gender");
@@ -1096,6 +1101,10 @@ void putHair(SimLook& look, Assets& assets, const sg::Link& hair) {
 SimLook clothingPictureLook(Assets& assets, const OutfitCatalog& catalog, std::uint32_t age, std::uint32_t gender, const sg::Link& piece) {
     SimLook look = pictureSim(assets, catalog, age, gender, kMannequinTone);
     dressIn(look, assets, catalog, piece);
+    // Clothes made for heavy Sims are shown on a heavy figure.
+    constexpr std::uint32_t kHeavyFitness = 2;
+    const CatalogPart* part = findPart(catalog, piece);
+    look.fat = part != nullptr && part->fitness == kHeavyFitness && look.age != kToddlerAge && look.age != kBabyAge;
     return look;
 }
 

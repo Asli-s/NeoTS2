@@ -2,6 +2,7 @@
 
 #include "content/downloads.hpp"
 #include "content/install.hpp"
+#include "content/material_scripts.hpp"
 #include "content/neighborhood.hpp"
 #include "diag/log.hpp"
 #include "scene/sky_looks.hpp"
@@ -170,6 +171,14 @@ void Assets::addDownloads() {
     const std::size_t firstMod = models_.packageCount();
     content::addDownloads(models_);
     for (const auto& r : models_.resources()) {
+        if (r.package >= firstMod && r.entry.key.type == content::kMaterialScript) {
+            try {
+                const auto bytes = models_.read(r);
+                censorBlocks_ = content::drawsCensorBlocks({reinterpret_cast<const char*>(bytes.data()), bytes.size()}).value_or(censorBlocks_);
+            } catch (const std::exception& ex) {
+                diag::warnOnce(std::string("downloads: a material script that can't be read is left out: ") + ex.what());
+            }
+        }
         if (r.package >= firstMod && r.entry.key.type == types::kNameMap && r.entry.key.instance == kTxmt) {
             try {
                 for (auto& n : namemap::parse(models_.read(r))) {

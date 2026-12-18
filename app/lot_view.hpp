@@ -493,6 +493,7 @@ inline void animateActors(const ts2::scene::Scene& scene, double seconds, ts2::r
     for (const auto& [instance, place] : pose.places) {
         renderer.setPlace(instance, place);
     }
+    renderer.setCensorBoxes(ts2::scene::censorBoxes(scene, pose));
     if (renderer.capabilities().projectedShadows) {
         renderer.setShadows(simShadows(scene, pose));
     }

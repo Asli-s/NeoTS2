@@ -1151,12 +1151,12 @@ ts2::nhoodid::NeighborhoodId neighborhoodIdentity(const fs::path& hoodPackage) {
 
 } // namespace
 
-std::map<std::uint32_t, fs::path> NeighborhoodUi::simsWithoutPortraits() const {
-    std::map<std::uint32_t, fs::path> out;
+std::map<std::uint32_t, PortraitSim> NeighborhoodUi::simsWithoutPortraits() const {
+    std::map<std::uint32_t, PortraitSim> out;
     const auto add = [&](const std::vector<CardSim>& sims) {
         for (const CardSim& sim : sims) {
             if (sim.portrait.width == 0 && !sim.file.empty()) {
-                out.emplace(sim.guid, sim.file);
+                out.emplace(sim.guid, PortraitSim{sim.file, sim.lifeStage, sim.bodyFlags});
             }
         }
     };

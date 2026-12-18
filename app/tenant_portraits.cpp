@@ -1,5 +1,6 @@
 #include "game.hpp"
 
+#include "card_sims.hpp"
 #include "diag/log.hpp"
 #include "lot_view.hpp"
 #include "object_materials.hpp"
@@ -31,11 +32,11 @@ struct Game::TenantPortraits {
     };
 
     std::shared_ptr<ts2::scene::Assets> assets;
-    std::map<std::uint32_t, std::filesystem::path> sims;  // the character files by Sim GUID, all asked for
+    std::map<std::uint32_t, PortraitSim> sims;  // by Sim GUID, all asked for
     std::map<std::uint32_t, ts2::tga::Pixels> drawn;              // by Sim GUID, for cards read again
     std::mutex mutex;
     std::condition_variable asked;
-    std::vector<std::pair<std::uint32_t, std::filesystem::path>> waiting;  // under `mutex`, the next one last
+    std::vector<std::pair<std::uint32_t, PortraitSim>> waiting;  // under `mutex`, the next one last
     std::vector<Dressed> ready;  // under `mutex`
     std::atomic<bool> stop = false;
     std::thread thread;
@@ -56,7 +57,7 @@ struct Game::TenantPortraits {
     }
 
     // Sims not asked for before come first, as they are on a card just opened.
-    void ask(const std::map<std::uint32_t, std::filesystem::path>& wanted) {
+    void ask(const std::map<std::uint32_t, PortraitSim>& wanted) {
         {
             const std::lock_guard lock(mutex);
             for (const auto& sim : wanted) {
@@ -76,19 +77,19 @@ struct Game::TenantPortraits {
         std::mt19937 poseRandom(std::random_device{}());
         while (true) {
             std::uint32_t guid = 0;
-            std::filesystem::path file;
+            PortraitSim from;
             {
                 std::unique_lock lock(mutex);
                 asked.wait(lock, [this] { return stop || !waiting.empty(); });
                 if (stop) {
                     return;
                 }
-                std::tie(guid, file) = std::move(waiting.back());
+                std::tie(guid, from) = std::move(waiting.back());
                 waiting.pop_back();
             }
             try {
-                const ts2::scene::Assets::CharacterInUse inUse(*assets, file);
-                const ts2::scene::SimLook look = ts2::scene::simLook(*assets, file, kEveryday);
+                const ts2::scene::Assets::CharacterInUse inUse(*assets, from.file);
+                const ts2::scene::SimLook look = ts2::scene::simLook(*assets, from.file, kEveryday);
                 if (look.parts.empty()) {
                     continue;
                 }
@@ -99,6 +100,7 @@ struct Game::TenantPortraits {
                 ObjectMaterials materials(*assets);
                 sim.actor = materials.sim(look, "portrait", ts2::scene::Transform{}, kHoodGroundLevel,
                                           ts2::scene::standingIdle(*assets, look.age, look.species), sim.scene, reuse);
+                sim.actor.heldMorphs = ts2::scene::bodyShapes(from.age, from.bodyFlags);
                 std::uniform_int_distribution<int> pick(1, ts2::scene::portraitPoseCount(sim.actor.age));
                 sim.pose = animations.bound(sim.actor.rig, ts2::scene::portraitPose(sim.actor.age, sim.actor.gender, pick(poseRandom)));
                 const std::lock_guard lock(mutex);

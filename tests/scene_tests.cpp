@@ -8,6 +8,7 @@
 #include "test_support.hpp"
 
 #include "../app/object_materials.hpp"
+#include "scene/censor.hpp"
 #include "scene/composite_blocks.hpp"
 #include "scene/rig_layers.hpp"
 #include "scene/hair_swing.hpp"
@@ -3519,6 +3520,65 @@ void looksAreReplacedStoppedAndEndAtTheCone() {
     CHECK(changes.size() >= 3 && changes[1].state == ts2::sim::kLookEndedEarly);
 }
 
+// A Sim's censorship flags pick the boxes its blocks cover, taken from its joints' hulls where they are posed.
+void censorFlagsPickTheBoxes() {
+    using ts2::scene::Transform;
+    ts2::scene::Scene scene;
+    const auto wear = [&](std::uint32_t part, std::initializer_list<const char*> joints) {
+        auto& mesh = scene.meshes.emplace_back();
+        for (const char* joint : joints) {
+            auto& hull = mesh.pick.emplace_back();
+            // Two corners of a box one unit each way round the joint, which rests ten units up.
+            // The last point is in no triangle, as in some custom meshes, and doesn't count.
+            hull.positions = {-1, -1, 9, 1, 1, 11, 900, 0, 10};
+            hull.indices = {0, 1, 1};
+            hull.joints.assign(12, static_cast<std::uint8_t>(mesh.skin.size()));
+            mesh.skin.push_back({joint, Transform::at(0, 0, -10, 0), Transform{}, {}});
+        }
+        scene.instances.emplace_back().mesh = static_cast<int>(scene.meshes.size()) - 1;
+        scene.actors[0].skinned.push_back({scene.instances.size() - 1, {}, part});
+        return scene.instances.size() - 1;
+    };
+    scene.actors.emplace_back();
+    const auto body = wear(ts2::scene::kBodyPart, {"pelvis", "spine1", "head", "l_hand", "r_foot"});
+    ts2::scene::ScenePose pose;
+    // Posed, the joints stand at these places, and the Sim a hundred units along x.
+    const auto posed = [](float x, float z) { return Transform::at(x, 0, z, 0) * Transform::at(0, 0, -10, 0); };
+    pose.joints.push_back({body, {posed(0, 20), posed(0, 30), posed(0, 40), posed(5, 25), posed(0, 10)}});
+    pose.places.push_back({body, Transform::at(100, 0, 0, 0)});
+    auto& sim = scene.actors[0];
+    const auto is = [](const ts2::scene::CensorBox& b, std::array<float, 3> low, std::array<float, 3> high) {
+        bool same = true;
+        for (std::size_t k = 0; k < 3; ++k) {
+            same = same && std::abs(b.low[k] - low[k]) < 1e-3f && std::abs(b.high[k] - high[k]) < 1e-3f;
+        }
+        return same;
+    };
+    CHECK(ts2::scene::censorBoxes(scene, pose).empty());
+    // A male Sim's hips: wider than the hull and as tall. His chest is never covered.
+    sim.censor = ts2::scene::kCensorPelvis | ts2::scene::kCensorChest;
+    auto boxes = ts2::scene::censorBoxes(scene, pose);
+    CHECK(boxes.size() == 1 && boxes[0].instance == body && is(boxes[0], {98.4f, -1.6f, 19}, {101.6f, 1.6f, 21}));
+    // A female Sim's hips and chest share a box.
+    sim.censorFemale = true;
+    boxes = ts2::scene::censorBoxes(scene, pose);
+    CHECK(boxes.size() == 1 && is(boxes[0], {99, -1, 19}, {101, 1, 30.75f}));
+    sim.censor = ts2::scene::kCensorChest;
+    boxes = ts2::scene::censorBoxes(scene, pose);
+    CHECK(boxes.size() == 1 && is(boxes[0], {99, -1, 29.35f}, {101, 1, 30.75f}));
+    // The head, the hands and the feet have a box each. This Sim has no right hand to cover.
+    sim.censor = ts2::scene::kCensorHead | ts2::scene::kCensorLeftHand | ts2::scene::kCensorRightHand | ts2::scene::kCensorRightFoot;
+    boxes = ts2::scene::censorBoxes(scene, pose);
+    CHECK(boxes.size() == 3 && is(boxes[0], {99, -1, 39}, {101, 1, 41}) && is(boxes[1], {104, -1, 24}, {106, 1, 26}));
+    // The last flag covers all of it in one box.
+    sim.censor = ts2::scene::kCensorWhole;
+    boxes = ts2::scene::censorBoxes(scene, pose);
+    CHECK(boxes.size() == 1 && is(boxes[0], {99, -1, 9}, {106, 1, 41}));
+    // A part that isn't posed has no box.
+    pose.joints.clear();
+    CHECK(ts2::scene::censorBoxes(scene, pose).empty());
+}
+
 // A lot object's actor poses every joint from its own model's rig, which holds the joints as the
 // lot saved them: its instance gets those joints and the actor's place, and no rig nodes.
 void objectActorsPoseEveryJointFromTheirRig() {
@@ -5538,8 +5598,27 @@ void effectTilesLeaveOutTheRoadRow() {
     }
 }
 
+// The body flags (person data 0x51) shape a Sim past the toddler years, a pregnancy only an adult.
+static void bodyFlagsShapeSims() {
+    using ts2::scene::bodyShapes;
+    const auto weight = [](const std::vector<ts2::cobject::SavedBlend>& shapes, const char* name) {
+        const auto it = std::ranges::find(shapes, name, &ts2::cobject::SavedBlend::name);
+        return it != shapes.end() ? it->weight : -1.0f;  // -1 when not listed
+    };
+    for (const int flags : {0, 8 | 16}) {
+        for (const char* name : {"fattop", "fatbot", "pregtop", "pregbot"}) {
+            CHECK(weight(bodyShapes(19, flags), name) == 0);
+        }
+    }
+    CHECK(weight(bodyShapes(3, 1), "fattop") == 1 && weight(bodyShapes(3, 1), "fatbot") == 1 && bodyShapes(2, 1).empty());
+    CHECK(weight(bodyShapes(19, 2), "pregtop") == 1 && weight(bodyShapes(50, 4), "pregbot") == 0.5f);
+    CHECK(weight(bodyShapes(30, 2 | 4), "pregtop") == 1);
+    CHECK(weight(bodyShapes(18, 2), "pregtop") == -1 && weight(bodyShapes(51, 2), "pregtop") == -1);
+}
+
 std::vector<Test> sceneTests() {
     return {
+        {"body flags shape Sims", bodyFlagsShapeSims},
         {"composite layers use the mip level of their size", compositeLayersUseTheMipLevelOfTheirSize},
         {"composite masked layers blend as the game", compositeMaskedLayersBlendAsTheGame},
         {"composite alpha keeps how much skin shows", compositeAlphaKeepsHowMuchSkinShows},
@@ -5573,6 +5652,7 @@ std::vector<Test> sceneTests() {
         {"Hurried looks turn faster and hold longer", hurriedLooksTurnFasterAndHoldLonger},
         {"Looks are replaced, stopped and end at the cone", looksAreReplacedStoppedAndEndAtTheCone},
         {"A lot object's actor poses every joint from its own rig", objectActorsPoseEveryJointFromTheirRig},
+        {"Censorship flags pick the boxes to cover", censorFlagsPickTheBoxes},
         {"Backward clips play from their end", backwardClipsPlayFromTheirEnd},
         {"A clip just started poses its joints in full", aClipJustStartedPosesItsJointsInFull},
         {"A light clip shows in full only alone", aLightClipShowsInFullOnlyAlone},

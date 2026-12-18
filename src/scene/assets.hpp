@@ -221,6 +221,8 @@ public:
 
     // Names of every material in the Sims3D packages (for finding doors' and windows' wall masks).
     const std::vector<std::string>& materialNames() const { return materialNames_; }
+    // Whether naked Sims are covered with coarse blocks, which a mod's material script can take away.
+    bool censorBlocks() const { return censorBlocks_; }
 
     // The object definition (OBJD) of the object type `guid`. Null when no objects package has it.
     const objd::ObjectDefinition* objectDefinition(std::uint32_t guid);
@@ -332,6 +334,7 @@ private:
     std::map<std::string, std::shared_ptr<const void>> derived_;
     std::set<std::filesystem::path> added_;
     std::vector<std::string> materialNames_;
+    bool censorBlocks_ = true;
     // Adds the save folder's Downloads over the install's objects, models and catalog.
     void addDownloads();
     content::BuildScripts scripts_;

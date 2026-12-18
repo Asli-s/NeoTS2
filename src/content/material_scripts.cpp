@@ -14,8 +14,6 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::uint32_t kMaterialScript = 0xCD7FE87A;
-
 std::string lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
@@ -75,6 +73,32 @@ std::map<std::string, std::string> neighborhoodRoadTextures(const std::vector<Pr
 
 std::map<std::string, std::string> lotSkirtRoadTextures(const std::vector<Product>& products) {
     return scriptedTextures(products, "LotSkirtRoadMaterialInstance");
+}
+
+std::optional<bool> drawsCensorBlocks(std::string_view script) {
+    std::optional<bool> draws;
+    bool inBlock = false;  // a comment over several lines, from #< to #>
+    while (!script.empty()) {
+        const std::size_t end = std::min(script.find('\n'), script.size());
+        std::string_view line = script.substr(0, end);
+        script.remove_prefix(std::min(end + 1, script.size()));
+        if (line.starts_with("#<")) {
+            inBlock = true;
+        }
+        if (inBlock) {
+            inBlock = line.find("#>") == std::string_view::npos;
+            continue;
+        }
+        line = line.substr(0, line.find('#'));
+        if (line.find("define CensorCompositingMaterial") != std::string_view::npos) {
+            draws = false;
+        } else if (draws && line.find("enddef") != std::string_view::npos) {
+            break;
+        } else if (draws && line.find("\"CensorTexture\"") != std::string_view::npos) {
+            draws = true;
+        }
+    }
+    return draws;
 }
 
 } // namespace ts2::content

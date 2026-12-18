@@ -120,6 +120,7 @@ std::optional<HoodRecords> loadHoodRecords(const std::filesystem::path& folder) 
 struct ArrangedHousehold {
     ts2::sim::FamilyPicture arrangement;
     std::map<std::int16_t, std::uint32_t> guidOf;  // by neighbor id
+    std::map<std::int16_t, std::vector<ts2::cobject::SavedBlend>> shapes;  // of their bodies, by neighbor id
     ts2::scene::FamilyPictureStage stage;
 };
 
@@ -129,7 +130,7 @@ std::optional<ArrangedHousehold> arrangeHousehold(const HoodRecords& h, ts2::sce
     if (found == h.hood.families.end()) {
         return std::nullopt;
     }
-    constexpr std::size_t kSpecies = 0xBA, kLifeStage = 0x3A, kGender = 0x41;
+    constexpr std::size_t kSpecies = 0xBA, kLifeStage = 0x3A, kGender = 0x41, kBodyFlags = 0x51;
     ArrangedHousehold out;
     std::vector<ts2::sim::FamilyPictureSim> members;
     for (const std::uint32_t guid : found->second.members) {
@@ -141,6 +142,7 @@ std::optional<ArrangedHousehold> arrangeHousehold(const HoodRecords& h, ts2::sce
         const auto value = [&](std::size_t i) -> std::int16_t { return i < data.size() ? data[i] : 0; };
         members.push_back({n->first, guid, value(kSpecies), value(kLifeStage), value(kGender)});
         out.guidOf[n->first] = guid;
+        out.shapes[n->first] = ts2::scene::bodyShapes(value(kLifeStage), value(kBodyFlags));
     }
     if (members.empty()) {
         return std::nullopt;
@@ -201,6 +203,9 @@ std::vector<FamilyPictureActor> buildPictureSims(const HoodRecords& h, ts2::scen
             }
             auto actor = materials.sim(look, "familyPicture", slot->second, groundLevel, ts2::scene::standingIdle(assets, look.age, look.species),
                                        scene, reuse);
+            if (const auto shapes = arranged.shapes.find(place.id); shapes != arranged.shapes.end()) {
+                actor.heldMorphs = shapes->second;
+            }
             actors.push_back({std::move(actor), poseName(place.animation)});
         } catch (const std::exception& ex) {
             ts2::diag::warnOnce(std::string("family picture: a Sim can't be built: ") + ex.what());

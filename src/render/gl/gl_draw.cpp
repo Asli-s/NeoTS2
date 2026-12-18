@@ -1,4 +1,5 @@
 #include "diag/timing.hpp"
+#include "render/censor_cells.hpp"
 #include "render/gl/gl_renderer.hpp"
 
 #include <algorithm>
@@ -442,6 +443,42 @@ void GlRenderer::drawParticles(const FrameView& f, const ParticleBatch& batch) {
     gl_.DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(batch.vertices));
 }
 
+void GlRenderer::drawCensor(const FrameView& f, unsigned width, unsigned height) {
+    if (width > static_cast<unsigned>(gl_.maxTextureSize) || height > static_cast<unsigned>(gl_.maxTextureSize)) {
+        return;
+    }
+    censorCells_.clear();
+    const CensorArea whole{0, 0, static_cast<int>(width), static_cast<int>(height), 0};
+    // A framebuffer's first row is its lowest.
+    collectCensorCells(censorBoxes_, visible_, f.viewProjection, width, height, whole, true, censorCells_);
+    if (censorCells_.empty()) {
+        return;
+    }
+    if (censorScene_.id == 0) {
+        gl_.GenTextures(1, &censorScene_.id);
+    }
+    bindTexture(0, censorScene_, GL_CLAMP_TO_EDGE, Filter::Nearest);
+    gl_.ActiveTexture(GL_TEXTURE0);
+    gl_.CopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0);
+    useProgram(particle_);
+    const Mat4 asGiven;  // the corners are in clip space already
+    gl_.Uniform4fv(particle_.vertex, 4, asGiven.m.data());
+    const float reference[4] = {};
+    gl_.Uniform4fv(particle_.fragment, 1, reference);
+    gl_.BindBuffer(GL_ARRAY_BUFFER, spriteVertices_);
+    arrayBuffer_ = spriteVertices_;
+    gl_.BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(censorCells_.size() * sizeof(scene::ParticleVertex)), censorCells_.data(), GL_STREAM_DRAW);
+    setAttributes(kSpriteAttributes);
+    constexpr GLsizei stride = sizeof(scene::ParticleVertex);
+    gl_.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, offset(offsetof(scene::ParticleVertex, position)));
+    gl_.VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride, offset(offsetof(scene::ParticleVertex, uv)));
+    gl_.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, offset(offsetof(scene::ParticleVertex, colour)));
+    State state;
+    state.depthWrite = false;
+    setState(state);
+    gl_.DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(censorCells_.size()));
+}
+
 // Draws one frame into the framebuffer bound now.
 bool GlRenderer::render(unsigned width, unsigned height, const Camera& camera) {
     diag::Timer timer("record frame");
@@ -497,6 +534,9 @@ bool GlRenderer::render(unsigned width, unsigned height, const Camera& camera) {
         drawBlended(f, blended);
     } else {
         drawList(f, blended, 1);
+    }
+    if (extras && !censorBoxes_.empty()) {
+        drawCensor(f, width, height);
     }
     if (!instancesOnly_ && !sprites_.empty()) {
         drawSprites(width, height);

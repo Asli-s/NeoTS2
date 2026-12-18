@@ -18,11 +18,18 @@ namespace app {
 constexpr std::size_t kMostCardSims = 8;
 constexpr std::uint32_t kCardSimSide = 36;  // pixels
 
+// What a Sim's small portrait is drawn from: its character file and its shape (see bodyShapes).
+struct PortraitSim {
+    std::filesystem::path file;
+    int age = 0, bodyFlags = 0;  // person data 0x3A and 0x51
+};
+
 struct CardSim {
     std::uint32_t guid = 0;
     bool pet = false;
     bool woman = false;
     std::int16_t lifeStage = 0;
+    std::int16_t bodyFlags = 0;
     std::int16_t aspiration = 0;  // the first aspiration's flag
     std::int32_t points = 0;
     std::optional<std::uint32_t> portraitImage;

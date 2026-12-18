@@ -76,7 +76,7 @@ std::shared_future<CharacterFiles> charactersOnDemand(const fs::path& neighborho
 }
 
 CardSim cardSim(const ts2::sdsc::SimDescription& sim, const ts2::ngbh::Inventory* inventory) {
-    constexpr std::size_t kAspiration = 0x2E, kLifeStage = 0x3A, kGender = 0x41, kScore = 0xA2, kYoungAdult = 0xAF, kSpecies = 0xBA;
+    constexpr std::size_t kAspiration = 0x2E, kLifeStage = 0x3A, kGender = 0x41, kBodyFlags = 0x51, kScore = 0xA2, kYoungAdult = 0xAF, kSpecies = 0xBA;
     constexpr std::uint32_t kSecondaryAspiration = 0x53D08989;
     const auto value = [&](std::size_t n) -> std::int16_t { return n < sim.personData.size() ? sim.personData[n] : std::int16_t{0}; };
     CardSim out;
@@ -84,6 +84,7 @@ CardSim cardSim(const ts2::sdsc::SimDescription& sim, const ts2::ngbh::Inventory
     out.pet = value(kSpecies) != 0;
     out.woman = value(kGender) != 0;
     out.lifeStage = value(kLifeStage);
+    out.bodyFlags = value(kBodyFlags);
     out.points = value(kScore) * 10;
     if (sim.personData.size() > kLifeStage) {
         out.portraitImage = ts2::content::portraitImage(out.lifeStage, value(kYoungAdult) != 0);

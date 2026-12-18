@@ -70,6 +70,12 @@ struct OutfitCatalog {
 // are worn with outerwear too.
 std::uint32_t partCategories(const std::map<std::string, std::string>& properties);
 
+// An adult man's bare lower half that goes with a bare top of this fitness (0 normal, 1 fit, 2 heavy)
+// in place of `bottom`. Other parts come back as they are.
+// BUGFIX: the game's catalog lists the heavy ones as fit. A fit man of medium skin then gets a heavy
+// lower half and a heavy man a normal one, which shows as a seam at the waist.
+scenegraph::Link matchingBareBottom(const scenegraph::Link& bottom, std::uint32_t fitness);
+
 // Reads a part property set's fields as the catalog keeps them.
 CatalogPart catalogPart(const scenegraph::Link& key, const std::map<std::string, std::string>& properties);
 

@@ -84,6 +84,7 @@ public:
         highlightObject_ = object;
         highlightAmbient_ = ambient;
     }
+    void setCensorBoxes(std::vector<scene::CensorBox> boxes) override { censorBoxes_ = std::move(boxes); }
     void setTileHighlight(std::optional<TileHighlight> highlight) override { tileHighlight_ = highlight; }
     void setShapeColor(std::size_t instance, std::optional<std::array<float, 4>> color) override {
         if (instance < instances_.size()) {
@@ -142,6 +143,7 @@ protected:
     std::vector<scene::Material> materials_;
     std::vector<scene::Instance> instances_;
     static constexpr std::size_t kInstanceBlock = 64;
+    std::vector<scene::CensorBox> censorBoxes_;
     std::vector<InstanceBlock> instanceBlocks_;
     std::vector<SkinBox> skinBoxes_;  // by instance, made each frame
     const void* blockMeshes_ = nullptr;  // the mesh list the boxes were made from

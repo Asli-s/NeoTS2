@@ -208,6 +208,8 @@ private:
     void drawBlended(const FrameView& f, const std::vector<Draw>& blended);
     void drawParticles(const FrameView& f, const ParticleBatch& batch);
     void drawSprites(unsigned width, unsigned height);
+    // The coarse blocks over naked Sims, from a copy of the picture drawn so far.
+    void drawCensor(const FrameView& f, unsigned width, unsigned height);
     void bindTexture(unsigned unit, Texture& texture, GLint wrap, Filter filter = Filter::Mips);
     void drawSky(const FrameView& f, const Texture& cube, float up);
     void drawTerrain(const FrameView& f, const Mat4& viewProjection, bool reflected);
@@ -289,6 +291,8 @@ private:
     // The water's reflection, the size of the target drawn to.
     GLuint reflectionFramebuffer_ = 0, reflectionDepth_ = 0;
     Texture reflection_;
+    Texture censorScene_;  // the picture without its censor blocks
+    std::vector<scene::ParticleVertex> censorCells_;
     unsigned reflectionWidth_ = 0, reflectionHeight_ = 0;
     GLuint framebuffer_ = 0;  // what is drawn to: 0 for the window
     static constexpr unsigned kMaxOffscreen = 8192;

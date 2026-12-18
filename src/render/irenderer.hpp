@@ -3,6 +3,7 @@
 #pragma once
 
 #include "render/types.hpp"
+#include "scene/censor.hpp"
 #include "scene/scene.hpp"
 
 #include <array>
@@ -432,6 +433,9 @@ public:
     virtual void setShadows(Shadows shadows) = 0;
     // Brightens a lot object (by its game object id, 0 for none) by adding `ambient` to its ambient light.
     virtual void setHighlight(std::uint32_t object, float ambient) = 0;
+    // Covers these boxes of the scene with coarse blocks of its own colours from the next frame on, as
+    // naked Sims are. Things in front of a box stay clear.
+    virtual void setCensorBoxes(std::vector<scene::CensorBox> boxes) = 0;
     // Draws a floor tile or a wall tile highlighted from the next frame on, none to stop.
     virtual void setTileHighlight(std::optional<TileHighlight> highlight) = 0;
     // Draws an uploaded instance with this shape colour from the next frame on, none to stop (see

@@ -269,7 +269,7 @@ public:
     // True once after the cards learn of new Sims, some of whom may have no portrait.
     bool takeNewCardSims() { return std::exchange(newCardSims_, false); }
     // The Sims the cards have no portrait of, by GUID, with their character files.
-    std::map<std::uint32_t, std::filesystem::path> simsWithoutPortraits() const;
+    std::map<std::uint32_t, PortraitSim> simsWithoutPortraits() const;
     // Gives a Sim on the cards the portrait drawn for it (256 pixels square, straight
     // alpha), as its thumbnail. An open card shows it at once.
     void setSimPortrait(std::uint32_t guid, const ts2::tga::Pixels& portrait);

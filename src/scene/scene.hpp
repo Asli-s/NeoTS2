@@ -724,6 +724,9 @@ struct Actor {
     std::function<float()> lookBodyTurn;
 
     std::uint32_t hairStart = 0;
+    // A Sim's censorship flags, 0 for none, and whether it is female for them (see CensorFlag).
+    std::uint16_t censor = 0;
+    bool censorFemale = false;
 };
 
 // A lot object as the lot scene drew it, so that it can follow the simulation when a script moves

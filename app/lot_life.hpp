@@ -1047,6 +1047,11 @@ private:
     void relight(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey);
     // A Sim's scene instance draws nothing from now on and goes to the next Sim drawn.
     void freeSimInstance(ts2::scene::Scene& scene, std::size_t index);
+    // Gives a Sim's figure the shape its body flags ask for. The game does so each time it dresses a
+    // Sim, so flags a script sets show from its next outfit on.
+    static void shapeBody(ts2::scene::Actor& actor, const ts2::sim::SimObject& sim);
+    // The same for a figure of a neighbor, who may not be on the lot.
+    void shapeNeighbor(ts2::scene::Actor& actor, std::int16_t neighbor) const;
     // Marks a Sim's parts for the renderer. A Sim drawn during play keeps them to free when it goes:
     // `drawnNow` for one drawn this frame, else they replace those it had.
     void keepSimParts(std::int16_t id, const ts2::scene::Actor& actor, bool drawnNow);

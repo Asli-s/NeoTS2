@@ -1040,6 +1040,18 @@ void specialOutfitCollectionsFitTheSim() {
     CHECK(specialOutfitParts(bins, catalog, clothing, sim).empty());
 }
 
+// An adult man's bare lower half goes with his top's fitness, which the game's own catalog gets wrong
+// for the heavy ones.
+void bareBottomsFollowTheFitness() {
+    using namespace ts2::scene;
+    const sg::Link normal{0xEBCF3E27, 0x2C17B74A, 0x6C1EFA41, 0}, fit{0xEBCF3E27, 0x2C17B74A, 0xAC1EFA39, 0}, heavy{0xEBCF3E27, 0x2C17B74A, 0x6C1EFA3D, 0};
+    CHECK(matchingBareBottom(heavy, 1).instance == fit.instance && matchingBareBottom(normal, 2).instance == heavy.instance);
+    CHECK(matchingBareBottom(fit, 1).instance == fit.instance && matchingBareBottom(fit, 7).instance == fit.instance);
+    const sg::Link other{0xEBCF3E27, 0x2C17B74A, 0x2C1EF8AA, 0}, custom{0xEBCF3E27, 1, 0x6C1EFA3D, 0};
+    CHECK(matchingBareBottom(other, 2).instance == other.instance && matchingBareBottom(custom, 1).instance == custom.instance);
+    CHECK(catalogPart(heavy, {{"fitness", "1"}}).fitness == 2 && catalogPart(fit, {{"fitness", "1"}}).fitness == 1);
+}
+
 // The cosmetics bins list face overlays, and the overlay search keeps those of the Sim's age and
 // gender, not hidden, of its hair colour or of none.
 void cosmeticsBinsListFaceOverlays() {
@@ -2916,6 +2928,7 @@ std::vector<Test> assetTests() {
         {"game sort leaves ties as the game", gameSortLeavesTiesAsTheGame},
         {"binned parts follow the game's order", binnedPartsFollowTheGamesOrder},
         {"cosmetics bins list face overlays", cosmeticsBinsListFaceOverlays},
+        {"Bare bottoms follow the fitness", bareBottomsFollowTheFitness},
         {"special outfit collections fit the Sim", specialOutfitCollectionsFitTheSim},
         {"teens age into adults", teensAgeIntoAdults},
         {"edited Sims keep clothes for every age", editedSimsKeepClothesForEveryAge},
