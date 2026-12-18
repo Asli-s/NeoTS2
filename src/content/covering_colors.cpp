@@ -239,7 +239,9 @@ bool CoveringColors::store(CoveringKind kind, const std::string& name, const tga
         package_->close();
     }
     try {
-        dbpf::appendToPackage(file_, std::span(&stored, 1));
+        if (const std::string trouble = dbpf::appendToPackage(file_, std::span(&stored, 1)); !trouble.empty()) {
+            diag::warnOnce("thumbnails: " + trouble);
+        }
     } catch (const std::exception& e) {
         diag::warnOnce(std::string("thumbnails: a drawn covering picture can't be kept: ") + e.what());
         *this = CoveringColors(file_);

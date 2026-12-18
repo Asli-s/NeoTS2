@@ -335,6 +335,9 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     stats.width = t.width;
     stats.height = t.height;
     stats.seaLevel = t.seaLevel;
+    if (t.columns == t.width + 1 && t.rows == t.height + 1 && t.heights.size() == std::size_t{t.columns} * t.rows) {
+        stats.cornerHeights = t.heights;
+    }
     stats.terrainType = t.type;
     stats.camera = camera;
 
@@ -748,6 +751,27 @@ std::optional<Primitive> friendLotHighlight(const PaintedTerrain& ground, const 
     const auto tile = [](float at) { return static_cast<std::int64_t>(std::lround(at / kTile)); };
     whole.highlightTiles = {tile(lot.x0), tile(lot.y0), tile(lot.x1), tile(lot.y1)};
     return lotHighlight(ground, whole, material, 0);
+}
+
+bool tooNearHoodGround(std::span<const float> corners, std::uint32_t width, std::uint32_t height, const std::array<float, 3>& point) {
+    const std::size_t columns = std::size_t{width} + 1;
+    if (corners.size() != columns * (std::size_t{height} + 1) || !std::isfinite(point[0]) || !std::isfinite(point[1])) {
+        return false;
+    }
+    // The corner at the point's tile and the next one, each way, kept on the map.
+    const auto around = [](float at, std::uint32_t tiles) {
+        const float first = std::floor(at / kTile);
+        const auto onMap = [tiles](float corner) { return static_cast<std::size_t>(std::clamp(corner, 0.0f, static_cast<float>(tiles))); };
+        return std::array<std::size_t, 2>{onMap(first), onMap(first + 1)};
+    };
+    const auto xs = around(point[0], width), ys = around(point[1], height);
+    float highest = -std::numeric_limits<float>::max();
+    for (std::size_t y = ys[0]; y <= ys[1]; ++y) {
+        for (std::size_t x = xs[0]; x <= xs[1]; ++x) {
+            highest = std::max(highest, std::clamp(corners[y * columns + x], -200.0f, 10000.0f));
+        }
+    }
+    return highest + 50 > point[2];
 }
 
 } // namespace ts2::scene

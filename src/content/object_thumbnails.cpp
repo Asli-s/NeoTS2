@@ -115,7 +115,9 @@ bool storeThumbnails(const std::filesystem::path& file, std::span<const std::pai
         return false;
     }
     try {
-        dbpf::appendToPackage(file, stored);
+        if (const std::string trouble = dbpf::appendToPackage(file, stored); !trouble.empty()) {
+            diag::warnOnce("thumbnails: " + trouble);
+        }
     } catch (const std::exception& e) {
         diag::warnOnce(std::string("thumbnails: a drawn picture can't be kept: ") + e.what());
         return false;

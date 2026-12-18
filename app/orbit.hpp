@@ -202,6 +202,9 @@ struct Orbit {
     float keyPeriod = 1, keyMinChange = 0.001f, keySpeed = 50;
     // Keeps a scrolled goal where the camera may go (the lot camera: near the lot).
     std::function<void(Vec3&)> limitGoal;
+    // The neighborhood camera's hill rule: true when the camera, looking at a goal from its farthest
+    // zoom level, would come too near the ground. Other cameras have none.
+    std::function<bool(const Orbit&, const Vec3&)> tooNearGround;
     // A camera with a goal moves in steps 120 times a second, as the game's camera steps, so it
     // moves at the same speed at any frame rate. It is drawn between the step before (`previous`)
     // and the last one, `between` (0 to 1) of the way. `stepTime` is the time not yet stepped.
@@ -499,8 +502,17 @@ inline void orbitGameStep(Orbit& orbit, float ms, int width, int height) {
     easeToward(distance, orbit.distanceGoal, ms, 5, orbit.minChange);
     orbit.zoomTo(distance);
     if (std::hypot(orbit.dragSpeed[0], orbit.dragSpeed[1]) > 0.001f) {
-        (*orbit.goal)[0] = orbit.target[0] + orbit.dragSpeed[0] * 5;
-        (*orbit.goal)[1] = orbit.target[1] + orbit.dragSpeed[1] * 5;
+        Vec3 goal{orbit.target[0] + orbit.dragSpeed[0] * 5, orbit.target[1] + orbit.dragSpeed[1] * 5, (*orbit.goal)[2]};
+        if (orbit.tooNearGround) {
+            // A scroll that would bring the camera too near a hill is cut back a fifth at a time.
+            // After five tries the camera stays where it is.
+            for (int tries = 0; tries < 5 && orbit.tooNearGround(orbit, goal); ++tries) {
+                goal[0] -= orbit.dragSpeed[0];
+                goal[1] -= orbit.dragSpeed[1];
+            }
+        }
+        (*orbit.goal)[0] = goal[0];
+        (*orbit.goal)[1] = goal[1];
         if (orbit.limitGoal) {
             orbit.limitGoal(*orbit.goal);
         }

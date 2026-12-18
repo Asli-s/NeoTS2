@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -471,6 +472,19 @@ void neighborhoodCamera(Orbit& orbit, const std::filesystem::path& install, cons
         orbit.limitGoal(*orbit.goal);
         orbit.target = *orbit.goal;
     }
+    // Scrolling tests the point the near clip reaches from the farthest zoom level, looking at the
+    // goal with the turn and tilt the camera is heading to.
+    auto corners = std::make_shared<const std::vector<float>>(stats.cornerHeights);
+    orbit.tooNearGround = [corners, width = stats.width, height = stats.height](const Orbit& o, const Vec3& goal) {
+        if (!o.rig || o.rig->levels.empty()) {
+            return false;
+        }
+        const auto& level = o.rig->levels.front();
+        const float pitch = ts2::camera::pitchAt(*o.rig, level.distance, o.pitchBlendGoal) * kPi / 180, turn = o.yawGoal + o.yawOffset;
+        const float reach = level.distance - level.nearClip;
+        return ts2::scene::tooNearHoodGround(*corners, width, height, {goal[0] + reach * std::cos(pitch) * std::cos(turn), goal[1] + reach * std::cos(pitch) * std::sin(turn),
+                                                     goal[2] + o.pivotHeight + reach * std::sin(pitch)});
+    };
 }
 
 } // namespace app

@@ -1534,7 +1534,7 @@ void packagesTakeResourcesInPlace() {
     }
     const std::vector<ts2::dbpf::StoredResource> added{{{0x10, 0xFFFFFFFF, 2, 7}, {9, 9, 9, 9}, false, 0},
                                                        {{0x10, 0xFFFFFFFF, 3, 8}, {6}, false, 0}};
-    ts2::dbpf::appendToPackage(file, added);
+    CHECK(ts2::dbpf::appendToPackage(file, added).empty());
     {
         ts2::dbpf::Package package{file};
         const auto& entries = package.entries();
@@ -1545,8 +1545,80 @@ void packagesTakeResourcesInPlace() {
         CHECK(find(1) != entries.end() && package.read(*find(1)) == std::vector<std::uint8_t>({1, 2, 3}));
         CHECK(find(2) != entries.end() && !find(2)->compressed && package.read(*find(2)) == std::vector<std::uint8_t>({9, 9, 9, 9}));
         CHECK(find(3) != entries.end() && find(3)->key.instanceHigh == 8 && package.read(*find(3)) == std::vector<std::uint8_t>({6}));
-        CHECK(package.header().holeCount >= 3);  // the old resource, directory and index
+        CHECK(package.header().holeCount == 1);  // the old resource, directory and index, side by side
     }
+    fs::remove(file);
+}
+
+// A package that resources are added to many times stays small: it fills its holes, and is packed
+// once they take too much. Holes a broken list puts over resources are never written into.
+void packagesReuseTheirHoles() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "neots2-holes-test.package";
+    const auto bytesOf = [](std::uint32_t i) { return std::vector<std::uint8_t>(500 + i % 7, static_cast<std::uint8_t>(i)); };
+    const auto make = [&](std::uint32_t count) {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        ts2::dbpf::PackageWriter writer(out);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            writer.add({0x10, 0xFFFFFFFF, i, 7}, bytesOf(i), false, 0);
+        }
+        writer.finish(0x00010000);
+    };
+    const auto whole = [&](std::uint32_t count) {
+        ts2::dbpf::Package package{file};
+        std::size_t right = 0;
+        for (const auto& e : package.entries()) {
+            right += package.read(e) == bytesOf(e.key.instance) ? 1u : 0u;
+        }
+        return package.entries().size() == count && right == count;
+    };
+    make(100);
+    std::uint64_t data = 0;
+    for (std::uint32_t i = 100; i < 300; ++i) {
+        const ts2::dbpf::StoredResource one{{0x10, 0xFFFFFFFF, i, 7}, bytesOf(i), false, 0};
+        CHECK(ts2::dbpf::appendToPackage(file, std::span(&one, 1)).empty());
+    }
+    for (std::uint32_t i = 0; i < 300; ++i) {
+        data += bytesOf(i).size() + 24;
+    }
+    CHECK(whole(300));
+    CHECK(fs::file_size(file) < data * 13 / 10);
+
+    // Replacing half of them leaves more holes than a package keeps.
+    make(100);
+    std::vector<ts2::dbpf::StoredResource> again;
+    for (std::uint32_t i = 0; i < 50; ++i) {
+        again.push_back({{0x10, 0xFFFFFFFF, i, 7}, bytesOf(i), false, 0});
+    }
+    const auto before = fs::file_size(file);
+    CHECK(ts2::dbpf::appendToPackage(file, again).empty());
+    CHECK(whole(100) && fs::file_size(file) == before);
+    CHECK(!fs::exists(fs::path(file) += ".neots2-packing"));
+    {
+        ts2::dbpf::Package package{file};
+        CHECK(package.header().holeCount == 0);
+    }
+
+    // A hole list over the first resources and past the end.
+    {
+        std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
+        const auto put = [&](std::uint32_t v) {
+            for (int k = 0; k < 4; ++k) {
+                f.put(static_cast<char>(v >> (8 * k)));
+            }
+        };
+        f.seekp(0, std::ios::end);
+        for (const std::uint32_t v : {100u, 900u, 0u, 4000u, 0xFFFFFF00u, 0xFFFFu}) {
+            put(v);
+        }
+        f.seekp(0x30);
+        put(3);
+        put(static_cast<std::uint32_t>(before));
+        put(24);
+    }
+    const ts2::dbpf::StoredResource one{{0x10, 0xFFFFFFFF, 100, 7}, bytesOf(100), false, 0};
+    CHECK(ts2::dbpf::appendToPackage(file, std::span(&one, 1)).empty());
+    CHECK(whole(101));
     fs::remove(file);
 }
 
@@ -4058,6 +4130,7 @@ std::vector<Test> formatTests() {
         {"a package recognises AppleDouble metadata", packageRecognisesAppleDoubleMetadata},
         {"written packages read back", writtenPackagesReadBack},
         {"packages take resources in place", packagesTakeResourcesInPlace},
+        {"packages reuse their holes", packagesReuseTheirHoles},
         {"interactions are found by string index", interactionsAreFoundByStringIndex},
         {"Weather record reads its values", weatherRecordReadsItsValues},
         {"business is worth its rank and wages", businessIsWorthItsRankAndWages},

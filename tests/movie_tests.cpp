@@ -2,11 +2,14 @@
 
 #include "audio/movie_sound.hpp"
 #include "content/broadcasts.hpp"
+#include "content/video_capture.hpp"
 #include "formats/movie.hpp"
 #include "sim/tv_links.hpp"
 #include "sim/world.hpp"
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -288,6 +291,23 @@ void tvLinksTellScriptsHowTheMovieGoes() {
     CHECK(tv.attributes[11] == -1 && links.links().empty());
 }
 
+
+// Recordings are numbered as the original numbers its movies: the first free number, three digits
+// at least.
+void videoRecordingsTakeTheFirstFreeNumber() {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / "neots2_video_numbers";
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    CHECK(ts2::content::nextVideoFile(folder) == folder / "movie001.webm");
+    std::ofstream(folder / "movie001.webm") << 'x';
+    std::ofstream(folder / "movie003.webm") << 'x';
+    CHECK(ts2::content::nextVideoFile(folder) == folder / "movie002.webm");
+    CHECK(ts2::content::nextVideoFile(folder, "clip", ".avi") == folder / "clip001.avi");
+    CHECK(ts2::content::openVideoEncoder(folder / "movie002.webm", {}) == nullptr);
+    fs::remove_all(folder);
+}
+
 } // namespace
 
 std::vector<Test> movieTests() {
@@ -302,5 +322,6 @@ std::vector<Test> movieTests() {
         {"movie sound stops at a broken frame", movieSoundStopsAtABrokenFrame},
         {"broadcast INI lists its stations", broadcastIniListsItsStations},
         {"TV links tell scripts how the movie goes", tvLinksTellScriptsHowTheMovieGoes},
+        {"video recordings take the first free number", videoRecordingsTakeTheFirstFreeNumber},
     };
 }

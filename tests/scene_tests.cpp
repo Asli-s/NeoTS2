@@ -5842,9 +5842,26 @@ static void bodyFlagsShapeSims() {
     CHECK(weight(bodyShapes(18, 2), "pregtop") == -1 && weight(bodyShapes(51, 2), "pregtop") == -1);
 }
 
+static void hoodCameraKeepsAboveHills() {
+    using ts2::scene::tooNearHoodGround;
+    // A 2 by 2 tile neighborhood, flat at 0 but for a hill of 300 at the far corner.
+    std::vector<float> corners(9, 0.0f);
+    corners[8] = 300;
+    CHECK(!tooNearHoodGround(corners, 2, 2, {5, 5, 50}));
+    CHECK(tooNearHoodGround(corners, 2, 2, {5, 5, 49}));
+    // Over the second tile the hill's corner counts, and off the map the edge corners do.
+    CHECK(tooNearHoodGround(corners, 2, 2, {15, 15, 349}) && !tooNearHoodGround(corners, 2, 2, {15, 15, 351}));
+    CHECK(tooNearHoodGround(corners, 2, 2, {900, 900, 349}) && !tooNearHoodGround(corners, 2, 2, {-900, -900, 51}));
+    // Heights are held between -200 and 10000.
+    corners[8] = 1e6f;
+    CHECK(tooNearHoodGround(corners, 2, 2, {15, 15, 10049}) && !tooNearHoodGround(corners, 2, 2, {15, 15, 10051}));
+    CHECK(!tooNearHoodGround(std::vector<float>(4, 0.0f), 2, 2, {5, 5, 0}));
+}
+
 std::vector<Test> sceneTests() {
     return {
         {"body flags shape Sims", bodyFlagsShapeSims},
+        {"the neighborhood camera keeps above hills", hoodCameraKeepsAboveHills},
         {"composite layers use the mip level of their size", compositeLayersUseTheMipLevelOfTheirSize},
         {"composite masked layers blend as the game", compositeMaskedLayersBlendAsTheGame},
         {"composite alpha keeps how much skin shows", compositeAlphaKeepsHowMuchSkinShows},

@@ -295,6 +295,7 @@ add_library(ts2content
     src/content/lot_import.cpp
     src/content/cameras.cpp
     src/content/story_album.cpp
+    src/content/video_capture.cpp
     src/content/user_props.cpp
     src/content/lighting.cpp
     src/content/lighting_state.cpp

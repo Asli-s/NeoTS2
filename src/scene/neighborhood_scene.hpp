@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,8 @@ struct SlotEffect {
 struct NeighborhoodSceneStats {
     std::uint32_t width = 0, height = 0;  // tiles
     float seaLevel = 0;
+    // The saved terrain's corner heights, row by row, (width + 1) by (height + 1).
+    std::vector<float> cornerHeights;
     std::string terrainType;
     std::optional<nhood::SavedCamera> camera;  // where the view was when last saved
     std::size_t lots = 0, imposters = 0;      // lots, and those shown as their imposters
@@ -142,5 +145,11 @@ TerrainPaints neighborhoodPaints(const nhood::Terrain& terrain, const std::vecto
 Mesh lotHighlightMesh(const PaintedTerrain& ground, const LotFootprint& lot, int material, bool placeholder = false);
 // None off the map.
 std::optional<Primitive> friendLotHighlight(const PaintedTerrain& ground, const LotFootprint& lot, int material);
+
+// The neighborhood camera's hill test: true when `point` is less than 50 above the highest corner
+// of the tile under it and its corners one tile on, with heights held between -200 and 10000.
+// `corners` are a `width` by `height` tile neighborhood's corner heights, row by row. False when
+// they don't fit that size.
+bool tooNearHoodGround(std::span<const float> corners, std::uint32_t width, std::uint32_t height, const std::array<float, 3>& point);
 
 } // namespace ts2::scene
