@@ -489,30 +489,26 @@ std::vector<const ObjectType*> IndexCodeSource::multiTileParts(const ObjectType&
     return parts;
 }
 
-const std::vector<std::string>& IndexCodeSource::strings(std::uint32_t type, std::uint32_t group, std::uint16_t instance,
-                                                         bool descriptions) {
-    const auto key = std::tuple{type, group, instance};
-    auto& cache = descriptions ? descriptions_ : strings_;
-    auto it = cache.find(key);
-    if (it == cache.end()) {
+const std::vector<std::string>& IndexCodeSource::strings(std::uint32_t type, std::uint32_t group, std::uint16_t instance, Texts texts) {
+    const auto key = std::tuple{type, group, instance, texts};
+    auto it = strings_.find(key);
+    if (it == strings_.end()) {
         std::vector<std::string> values;
         if (const auto* r = index_.find({type, group, instance, 0})) {
             try {
                 const str::StringTable table = str::parse(index_.read(*r));
-                // Texts in the game's language. Which language the game reads descriptions in is
-                // not known yet, so they stay US English.
-                const auto entries = descriptions ? table.forLanguage(kUsEnglish) : table.inLanguage(str::textLanguage());
+                const auto entries = texts == Texts::Shown ? table.inLanguage(str::textLanguage()) : table.forLanguage(kUsEnglish);
                 for (const str::Entry* entry : entries) {
-                    values.push_back(descriptions ? entry->description : entry->value);
+                    values.push_back(texts == Texts::Descriptions ? entry->description : entry->value);
                 }
             } catch (const std::exception& ex) {
                 diag::warning(std::format("strings 0x{:08X} 0x{:08X} 0x{:04X} can't be read: {}",
                                           type, group, instance, ex.what()));
             }
-        } else if (type == types::kStringTable && !descriptions && textTables_) {
+        } else if (type == types::kStringTable && texts != Texts::Descriptions && textTables_) {
             values = textTables_(group, instance);
         }
-        it = cache.emplace(key, std::move(values)).first;
+        it = strings_.emplace(key, std::move(values)).first;
     }
     return it->second;
 }
@@ -522,8 +518,13 @@ std::optional<std::string> IndexCodeSource::string(std::uint32_t group, std::uin
     return index < values.size() ? std::optional<std::string>(values[index]) : std::nullopt;
 }
 
+std::optional<std::string> IndexCodeSource::dataName(std::uint32_t group, std::uint16_t instance, std::size_t index) {
+    const auto& values = strings(types::kStringTable, group, instance, Texts::English);
+    return index < values.size() ? std::optional<std::string>(values[index]) : std::nullopt;
+}
+
 std::optional<std::string> IndexCodeSource::stringDescription(std::uint32_t group, std::uint16_t instance, std::size_t index) {
-    const auto& values = strings(types::kStringTable, group, instance, true);
+    const auto& values = strings(types::kStringTable, group, instance, Texts::Descriptions);
     return index < values.size() ? std::optional<std::string>(values[index]) : std::nullopt;
 }
 

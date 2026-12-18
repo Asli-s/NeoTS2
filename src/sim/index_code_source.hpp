@@ -53,6 +53,7 @@ public:
     std::vector<std::pair<dbpf::ResourceKey, std::vector<std::uint8_t>>> everyGroupResource(std::uint32_t group) override;
     [[nodiscard]] std::optional<std::string> string(std::uint32_t group, std::uint16_t instance,
                                       std::size_t index) override;
+    [[nodiscard]] std::optional<std::string> dataName(std::uint32_t group, std::uint16_t instance, std::size_t index) override;
     [[nodiscard]] std::optional<std::string> stringDescription(std::uint32_t group, std::uint16_t instance, std::size_t index) override;
     [[nodiscard]] std::optional<std::string> catalogString(std::uint32_t group, std::uint16_t instance, std::size_t index) override;
     [[nodiscard]] std::optional<tga::Pixels> image(std::uint32_t group, std::uint32_t instance, std::uint32_t maxSide) override;
@@ -119,11 +120,12 @@ private:
     // and the Sim types the game's own packages define (Santa, the Genie), keep their own group. So
     // does a Sim whose template is missing, if it has trees.
     std::uint32_t privateCodeGroup(std::uint32_t group);
-    const std::vector<std::string>& strings(std::uint32_t type, std::uint32_t group, std::uint16_t instance,
-                                           bool descriptions = false);
-    // Each table's US English texts, by (type, group, instance).
-    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint16_t>, std::vector<std::string>> strings_;
-    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint16_t>, std::vector<std::string>> descriptions_;
+    // What is read of a string table's entries: the texts in the game's language, the same texts in US
+    // English, or their US English descriptions.
+    enum class Texts : std::uint8_t { Shown, English, Descriptions };
+    const std::vector<std::string>& strings(std::uint32_t type, std::uint32_t group, std::uint16_t instance, Texts texts = Texts::Shown);
+    // Each table's texts, by (type, group, instance, which texts).
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint16_t, Texts>, std::vector<std::string>> strings_;
     std::map<std::uint32_t, std::optional<std::map<std::string, std::string>>> ageData_;
     std::unordered_map<std::uint32_t, std::unordered_map<std::string, std::uint16_t>> behaviorNames_;
     bool behaviorNamesLoaded_ = false;

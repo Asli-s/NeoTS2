@@ -629,7 +629,7 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
         if (model.empty()) {
             const auto own = static_cast<std::uint16_t>(object.data[0]);
             const std::uint16_t row = own != 0 ? own : object.definition.field(objd::field::kDefaultModel);
-            model = row != 0 ? simulation.code().string(object.group, kModelNames, row).value_or(std::string{}) : std::string{};
+            model = row != 0 ? simulation.code().dataName(object.group, kModelNames, row).value_or(std::string{}) : std::string{};
         }
         constexpr std::string_view kSuffix = "_cres";
         if (model.size() >= kSuffix.size()) {

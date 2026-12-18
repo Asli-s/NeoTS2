@@ -498,7 +498,7 @@ bool Execution::uiEffect(const bhav::Instruction& in, Frame& f) {
     const std::uint8_t flags = o[5];
     const auto id = [&](std::uint16_t entry, bool global, bool semiGlobal) {
         const std::uint32_t group = global ? kGlobalGroup : semiGlobal ? code_.semiGlobalGroup(f.codeOwner) : f.codeOwner;
-        const auto text = code_.string(group, kWindowIds, entry);
+        const auto text = code_.dataName(group, kWindowIds, entry);
         if (!text) {
             throw Stop{Outcome::Error, "Bad or empty button or window GUID", hex(entry, 4)};
         }

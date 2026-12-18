@@ -497,7 +497,7 @@ bool Execution::expression(const bhav::Instruction& in, Frame& f) {
 void Execution::showGraphic(SimObject& object) {
     constexpr std::uint16_t kModelNames = 0x85;
     const std::int16_t graphic = object.data[0];
-    const auto name = graphic >= 0 ? code_.string(object.group, kModelNames, static_cast<std::size_t>(graphic)) : std::nullopt;
+    const auto name = graphic >= 0 ? code_.dataName(object.group, kModelNames, static_cast<std::size_t>(graphic)) : std::nullopt;
     if (!name || name->empty() || *name == object.model) {
         return;
     }

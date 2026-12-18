@@ -1209,9 +1209,9 @@ std::optional<ts2::tga::Pixels> LotUi::objectImage(LotLife& life, std::uint32_t 
     if (!objectThumbnails_) {
         objectThumbnails_.emplace(objectThumbnailsFile_);
     }
-    const auto name = code.string(type->group, kModelNames, model);
+    const auto name = code.dataName(type->group, kModelNames, model);
     if (named != 0) {
-        const auto namedModel = code.string(type->group, kModelNames, named);
+        const auto namedModel = code.dataName(type->group, kModelNames, named);
         if (!namedModel) {
             return std::nullopt;
         }
@@ -2728,7 +2728,7 @@ std::vector<CatalogGrid::Strip> LotUi::colourStrips(LotLife& life, std::uint32_t
     for (const auto* t : types) {
         const auto& d = t->definition;
         const std::uint32_t index = d.field(kModelIndexLow) | static_cast<std::uint32_t>(d.field(kModelIndexHigh)) << 16;
-        if (auto name = code.string(t->group, kModelNames, index); name && !name->empty()) {
+        if (auto name = code.dataName(t->group, kModelNames, index); name && !name->empty()) {
             groups.emplace(bare(*name), t->group);
             models.push_back(std::move(*name));
         }

@@ -429,7 +429,7 @@ void Execution::leaveContainer(SimObject& object) {
 std::optional<ModelBone> Execution::slotBone(const SimObject& object, const ObjectType* type, const slot::Entry& entry) {
     constexpr std::uint16_t kBoneNamesTable = 0x90;
     const auto names = type != nullptr ? slotBoneNames(code_, *type, entry.bone)
-                       : entry.bone >= 0 ? code_.string(kGlobalGroup, kBoneNamesTable, static_cast<std::size_t>(entry.bone))
+                       : entry.bone >= 0 ? code_.dataName(kGlobalGroup, kBoneNamesTable, static_cast<std::size_t>(entry.bone))
                                          : std::nullopt;
     if (!names || !world().modelBones()) {
         return std::nullopt;

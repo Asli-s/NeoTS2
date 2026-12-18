@@ -48,7 +48,7 @@ std::string definitionModel(ts2::sim::CodeSource& code, const ts2::sim::SimObjec
     constexpr std::size_t kModelIndexLow = 0x48, kModelIndexHigh = 0x49;
     const auto& d = o.definition;
     const std::uint32_t index = d.field(kModelIndexLow) | static_cast<std::uint32_t>(d.field(kModelIndexHigh)) << 16;
-    return code.string(o.group, kModelNames, index).value_or(std::string());
+    return code.dataName(o.group, kModelNames, index).value_or(std::string());
 }
 
 std::string modelKey(const std::string& model) {
@@ -662,7 +662,7 @@ void LotLife::giveModelColours(ts2::sim::SimObject& part) {
         if (row + 1 < part.materialNames.size() && !part.materialNames[row + 1].empty()) {
             return part.materialNames[row + 1];
         }
-        return code.string(part.group, kMaterialNames, row).value_or(std::string());
+        return code.dataName(part.group, kMaterialNames, row).value_or(std::string());
     };
     for (const auto& s : it->second) {
         const bool chosen = std::any_of(part.recolours.begin(), part.recolours.end(),
@@ -673,7 +673,7 @@ void LotLife::giveModelColours(ts2::sim::SimObject& part) {
         // As many rows as the recolour code reads, against a broken table.
         constexpr std::size_t kMostRows = 1024;
         std::vector<std::string> before;
-        for (std::size_t row = 0; row < kMostRows && (row + 1 < part.materialNames.size() || code.string(part.group, kMaterialNames, row)); ++row) {
+        for (std::size_t row = 0; row < kMostRows && (row + 1 < part.materialNames.size() || code.dataName(part.group, kMaterialNames, row)); ++row) {
             before.push_back(shown(row));
         }
         if (!ts2::sim::applyRecolour(code, part, sim_->recolours(), s.mesh.empty() ? model : s.mesh, s.subset, s.material)) {
@@ -740,7 +740,7 @@ void LotLife::handRecolour(std::uint32_t object, std::span<const ts2::content::R
         }
         const auto& d = part->definition;
         const std::uint32_t index = d.field(kModelIndexLow) | static_cast<std::uint32_t>(d.field(kModelIndexHigh)) << 16;
-        const auto model = code.string(part->group, kModelNames, index);
+        const auto model = code.dataName(part->group, kModelNames, index);
         // A subset's recolours may be filed under another model (its tsMaterialsMeshName), or, when
         // its node names none, be the materials made for the catalog item.
         const auto takes = [&](const ts2::content::RecolourChoice& choice) {
@@ -772,14 +772,14 @@ void LotLife::handRecolour(std::uint32_t object, std::span<const ts2::content::R
             if (row + 1 < part->materialNames.size() && !part->materialNames[row + 1].empty()) {
                 return part->materialNames[row + 1];
             }
-            return code.string(part->group, kMaterialNames, row).value_or(std::string());
+            return code.dataName(part->group, kMaterialNames, row).value_or(std::string());
         };
         for (const auto& choice : choices) {
             if (!takes(choice)) {
                 continue;
             }
             std::vector<std::string> before;
-            for (std::size_t row = 0; row < kMostRows && (row + 1 < part->materialNames.size() || code.string(part->group, kMaterialNames, row)); ++row) {
+            for (std::size_t row = 0; row < kMostRows && (row + 1 < part->materialNames.size() || code.dataName(part->group, kMaterialNames, row)); ++row) {
                 before.push_back(shown(row));
             }
             if (!ts2::sim::applyRecolour(code, *part, sim_->recolours(), choice.model, choice.subset, choice.material)) {
@@ -818,7 +818,7 @@ std::vector<std::pair<std::string, std::uint32_t>> LotLife::designModels(std::ui
         }
         const auto& d = part->definition;
         const std::uint32_t index = d.field(kModelIndexLow) | static_cast<std::uint32_t>(d.field(kModelIndexHigh)) << 16;
-        if (auto model = code.string(part->group, kModelNames, index); model && !model->empty()) {
+        if (auto model = code.dataName(part->group, kModelNames, index); model && !model->empty()) {
             out.emplace_back(std::move(*model), part->group);
         }
     }

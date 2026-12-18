@@ -54,7 +54,7 @@ double keptStart(const SimObject& runner, bool atEnd, bool atHandOver, double no
 std::optional<std::string> Execution::animationEntry(const Frame& f, std::uint16_t list, std::uint16_t entry, bool orMissing,
                                           std::uint8_t* category) {
     for (const auto group : {f.codeOwner, code_.ownCodeGroup(f.codeOwner), code_.semiGlobalGroup(f.codeOwner), kGlobalGroup}) {
-        const auto text = code_.string(group, list, entry);
+        const auto text = code_.dataName(group, list, entry);
         if (!text || text->empty()) {
             continue;
         }
@@ -78,7 +78,7 @@ std::optional<std::string> Execution::animationEntry(const Frame& f, std::uint16
 std::optional<std::string> Execution::socialAnimation(const Frame& f, const SimObject& sim, std::uint16_t entry) {
     std::optional<std::string> text;
     for (const auto group : {f.codeOwner, code_.ownCodeGroup(f.codeOwner), code_.semiGlobalGroup(f.codeOwner)}) {
-        text = code_.string(group, content::animation_list::kSocial, entry);
+        text = code_.dataName(group, content::animation_list::kSocial, entry);
         if (text && !text->empty()) {
             break;
         }
@@ -252,7 +252,7 @@ std::optional<std::string> Execution::specialAnimationName(const SimObject& sim,
     }
     const std::uint8_t ageList = content::ageAnimationList(content::animation_list::kAdult, sim.personData[kLifeStagePersonData]);
     auto named = [&](std::uint8_t list) -> std::optional<std::string> {
-        const auto text = code_.string(kGlobalGroup, list, entry);
+        const auto text = code_.dataName(kGlobalGroup, list, entry);
         if (!text || text->empty()) {
             return std::nullopt;
         }
@@ -394,7 +394,7 @@ std::string Execution::objectAnimationText(std::uint32_t owner, const SimObject*
         if (group == 0) {
             continue;
         }
-        if (auto text = code_.string(group, list, entry); text && !text->empty()) {
+        if (auto text = code_.dataName(group, list, entry); text && !text->empty()) {
             return *text;
         }
     }
@@ -736,7 +736,7 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
         if (group == 0) {
             continue;
         }
-        if (const auto text = code_.string(group, kReachList, entry); text && !text->empty()) {
+        if (const auto text = code_.dataName(group, kReachList, entry); text && !text->empty()) {
             clip = content::animationName(*text);
             break;
         }
@@ -926,7 +926,7 @@ void Execution::playReachStages(SimObject& sim, const SimObject& object, bool gr
     for (const auto group : {object.group, code_.semiGlobalGroup(object.group)}) {
         for (const auto list : {ageList, kStageList}) {
             if (!text || text->empty()) {
-                text = code_.string(group, list, entry);
+                text = code_.dataName(group, list, entry);
             }
         }
     }

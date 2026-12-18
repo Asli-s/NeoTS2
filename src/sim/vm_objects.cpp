@@ -174,7 +174,7 @@ bool Execution::changeLight(const bhav::Instruction& in, Frame& f) {
         if (named == nullptr) {
             throw Stop{Outcome::Error, "Change Light needs a stack object to name its light", std::to_string(stackObject())};
         }
-        const auto name = code_.string(named->group, kLightNameTable, o[8]);
+        const auto name = code_.dataName(named->group, kLightNameTable, o[8]);
         if (!name || name->empty()) {
             throw Stop{Outcome::Error, "Missing Light Name", std::to_string(o[8])};
         }
@@ -225,7 +225,7 @@ bool Execution::changeMaterial(const bhav::Instruction& in, Frame& f) {
             }
             group = semi;
         }
-        return code_.string(group, table, index).value_or(std::string());
+        return code_.dataName(group, table, index).value_or(std::string());
     };
 
     const std::size_t materialIndex = (flags & kMaterialIndexInTemp0) ? static_cast<std::uint16_t>(thread_.temps[0])
@@ -277,7 +277,7 @@ bool Execution::soundEvent(const bhav::Instruction& in, Frame& f) {
     if (!events || index < 0) {
         return true;
     }
-    const auto name = code_.string(group, kSoundNameTable, static_cast<std::size_t>(index));
+    const auto name = code_.dataName(group, kSoundNameTable, static_cast<std::size_t>(index));
     if (!name || name->empty()) {
         return true;
     }
@@ -340,7 +340,7 @@ bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
     std::string name;
     if (index != -1 && !setsState) {
         const std::uint32_t group = (flags & kFlagGlobal) ? kGlobalGroup : (flags & kFlagSemiGlobal) ? code_.semiGlobalGroup(f.codeOwner) : f.codeOwner;
-        name = group != 0 && index >= 0 ? code_.string(group, kEffectNames, static_cast<std::size_t>(index)).value_or(std::string()) : std::string();
+        name = group != 0 && index >= 0 ? code_.dataName(group, kEffectNames, static_cast<std::size_t>(index)).value_or(std::string()) : std::string();
         if (name.empty()) {
             throw Stop{Outcome::Error, "effect name is missing", std::to_string(index)};
         }
@@ -429,7 +429,7 @@ bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
             c.firstFrame = value();
             for (const std::uint32_t group : {f.codeOwner, code_.semiGlobalGroup(f.codeOwner), kGlobalGroup}) {
                 if (group != 0) {
-                    c.picture = code_.string(group, kEffectTextures, o[15]).value_or(std::string());
+                    c.picture = code_.dataName(group, kEffectTextures, o[15]).value_or(std::string());
                 }
                 if (!c.picture.empty()) {
                     break;
@@ -1501,7 +1501,7 @@ bool Execution::luaScript(const bhav::Instruction& in, Frame& f) {
     const std::uint8_t flags = o[4];
     const auto index = static_cast<std::uint16_t>(o[2] | o[3] << 8);
     const std::uint32_t group = (flags & 0x02) ? f.codeOwner : (flags & 0x04) ? code_.semiGlobalGroup(f.codeOwner) : kGlobalGroup;
-    const auto name = index == 0 ? std::nullopt : code_.string(group, static_cast<std::uint16_t>(o[0] | o[1] << 8), index - 1u);
+    const auto name = index == 0 ? std::nullopt : code_.dataName(group, static_cast<std::uint16_t>(o[0] | o[1] << 8), index - 1u);
     if (!name || name->empty()) {
         throw Stop{Outcome::Error, "Lua script name not found", std::to_string(index)};
     }

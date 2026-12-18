@@ -158,7 +158,7 @@ bool applyRecolour(CodeSource& code, SimObject& object, const content::RecolourC
     }
     std::vector<std::string> rows;
     for (std::size_t i = 0; i < kMaxRows; ++i) {
-        auto row = code.string(object.group, kMaterialNames, i);
+        auto row = code.dataName(object.group, kMaterialNames, i);
         if (!row) {
             break;
         }

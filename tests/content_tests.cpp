@@ -1500,6 +1500,39 @@ void overridesReplaceDefinitionsOfTheirGuid() {
     std::filesystem::remove_all(root, error);
 }
 
+// The names of things in the game's data are read in US English whatever language the game is in. Only
+// the texts the player sees are in its language.
+void dataNamesStayEnglish() {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / ("neots2-data-names-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(root);
+    constexpr std::uint32_t kBoard = 0x7F5BA5F7;
+    constexpr std::uint16_t kObjectAnimations = 0x86;
+    constexpr std::uint8_t kEnglish = 1, kPortuguese = 35;
+    {
+        ts2::str::Record names;
+        names.entries = {{kEnglish, "o2a-divingBoard-dive", "in English"}, {kEnglish, "o2a-divingBoard-loop", ""},
+                         {kPortuguese, "a2o-divingBoard-dive", "in Portuguese"}};
+        std::ofstream out(root / "board.package", std::ios::binary);
+        ts2::dbpf::PackageWriter writer(out);
+        writer.add({ts2::types::kStringTable, kBoard, kObjectAnimations, 0}, ts2::str::writeRecord(names), false, 0);
+        writer.finish(0);
+    }
+    const std::uint8_t before = ts2::str::textLanguage();
+    ts2::str::setTextLanguage(kPortuguese);
+    {
+        ts2::content::ResourceIndex index;
+        CHECK(index.addPackage(root / "board.package"));
+        ts2::sim::IndexCodeSource code(index);
+        CHECK(code.string(kBoard, kObjectAnimations, 0) == "a2o-divingBoard-dive");
+        CHECK(code.dataName(kBoard, kObjectAnimations, 0) == "o2a-divingBoard-dive");
+        CHECK(code.dataName(kBoard, kObjectAnimations, 1) == "o2a-divingBoard-loop" && !code.dataName(kBoard, kObjectAnimations, 2));
+        CHECK(code.stringDescription(kBoard, kObjectAnimations, 0) == "in English");
+    }
+    ts2::str::setTextLanguage(before);
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+}
+
 // A Sim of a character file runs the trees of the NPC template (OBJD type 0x10) it was made from
 // (OBJD 0x46-0x47), for people, pets and NPCs, even when its character file carries trees of its
 // own. One made from an ordinary Sim type keeps its own. TemplatePerson stands in when that template
@@ -3365,6 +3398,7 @@ std::vector<Test> contentTests() {
         {"lot number comes from the package name", lotNumberComesFromThePackageName},
         {"character files leave out AppleDouble sidecars", characterFilesIgnoreAppleDoubleSidecars},
         {"a resource index leaves out AppleDouble sidecars", resourceIndexLeavesOutAppleDoubleSidecars},
+        {"names in the data stay US English", dataNamesStayEnglish},
         {"Sims run their template's trees", simsRunTheirTemplatesTrees},
         {"overrides replace definitions of their GUID", overridesReplaceDefinitionsOfTheirGuid},
         {"portrait image is the life stage flag", portraitImageIsTheLifeStageFlag},

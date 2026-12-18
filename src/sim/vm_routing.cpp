@@ -892,7 +892,7 @@ bool Execution::assignLocomotion(const bhav::Instruction& in, const Frame& f) {
     const std::size_t first = (mode - 2) * 2 * kLinesPerSet;
     std::array<WalkSetLines, 2> set;
     for (std::size_t i = 0; i < 2 * kLinesPerSet; ++i) {
-        set[i / kLinesPerSet][i % kLinesPerSet] = code_.string(group, kWalkSetStrings, first + i).value_or("");
+        set[i / kLinesPerSet][i % kLinesPerSet] = code_.dataName(group, kWalkSetStrings, first + i).value_or("");
     }
     sim.walkSets.push_back(std::move(set));
     return true;
@@ -906,7 +906,7 @@ const WalkSetLines* Execution::walkLines(const SimObject& sim) {
     if (sim.walkSets.empty() && !world().petWalkLines()) {
         WalkSetLines lines;
         for (std::size_t i = 0; i < lines.size(); ++i) {
-            lines[i] = code_.string(kGlobalGroup, kWalkSetStrings, kFirstPetLine + i).value_or("");
+            lines[i] = code_.dataName(kGlobalGroup, kWalkSetStrings, kFirstPetLine + i).value_or("");
         }
         world().setPetWalkLines(std::move(lines));
     }

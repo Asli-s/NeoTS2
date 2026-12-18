@@ -265,7 +265,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         const std::uint16_t row = object != nullptr ? object->definition.field(objd::field::kDefaultModel) : 0;
         if (row != 0) {
             constexpr std::uint16_t kModelNames = 0x85;
-            objectModels_[o.id] = drawnModelName(code_.string(object->group, kModelNames, row).value_or(""));
+            objectModels_[o.id] = drawnModelName(code_.dataName(object->group, kModelNames, row).value_or(""));
         }
     }
     recolours_ = recolours.get();
@@ -1131,7 +1131,7 @@ std::string LotSimulation::modelOf(const SimObject& object) {
         const auto name = objectModels_.find(static_cast<std::uint32_t>(object.id));
         return name != objectModels_.end() ? name->second : std::string();
     }
-    return createdModelName(object, [&](std::size_t row) { return code_.string(object.group, kModelNames, row); });
+    return createdModelName(object, [&](std::size_t row) { return code_.dataName(object.group, kModelNames, row); });
 }
 
 // The middle of a wall running through `placed`'s footprint at (x, y) facing `direction`, on the

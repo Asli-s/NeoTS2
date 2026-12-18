@@ -52,18 +52,24 @@ public:
     virtual std::uint32_t ownCodeGroup(std::uint32_t objectGroup) { return objectGroup; }
     virtual const ObjectType* objectType(std::uint32_t guid) = 0;
 
-    // US English entry `index` of string table (STR#) `instance` in `group`, if any.
+    // Entry `index` of string table (STR#) `instance` in `group`, if any, in the game's language: a text
+    // the player sees.
     [[nodiscard]] virtual std::optional<std::string> string(std::uint32_t group, std::uint16_t instance,
                                               std::size_t index) = 0;
-    // The description of that entry, if any.
+    // The same entry in US English: the name of something in the game's data, such as an animation, a
+    // model, a bone or a script. Other languages' lists hold old or wrong names, which the game never reads.
+    [[nodiscard]] virtual std::optional<std::string> dataName(std::uint32_t group, std::uint16_t instance, std::size_t index) {
+        return string(group, instance, index);
+    }
+    // The US English description of that entry, if any.
     [[nodiscard]] virtual std::optional<std::string> stringDescription(std::uint32_t, std::uint16_t, std::size_t) { return std::nullopt; }
     // Picture `instance` (an image resource) in `group`, as the game's thumbnail service shows an
     // object (a career's icon is instance 1), nullopt when there is none or it can't be read. At most
     // `maxSide` pixels a side.
     [[nodiscard]] virtual std::optional<tga::Pixels> image(std::uint32_t, std::uint32_t, std::uint32_t) { return std::nullopt; }
-    // US English entry `index` of catalog string table (CTSS) `instance` in `group`, if any.
+    // Entry `index` in the game's language of catalog string table (CTSS) `instance` in `group`, if any.
     [[nodiscard]] virtual std::optional<std::string> catalogString(std::uint32_t, std::uint16_t, std::size_t) { return std::nullopt; }
-    // US English entry `index` of pie-menu string table (TTAs) `instance` in `group`, if any.
+    // Entry `index` in the game's language of pie-menu string table (TTAs) `instance` in `group`, if any.
     [[nodiscard]] virtual std::optional<std::string> interactionString(std::uint32_t, std::uint16_t, std::size_t) { return std::nullopt; }
     // Instance of the BHAV named `name` in `group` (lowest instance if several), if any. A Sim's group
     // without trees is searched as behavior() reads it: in the template it was made from.

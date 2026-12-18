@@ -22,7 +22,7 @@ constexpr std::size_t kHiddenFlags = 0x22;  // object data 0x22, bit 0x02 silenc
 constexpr std::size_t kRoom = 0x1D;         // object data 0x1D, the room the object is in
 
 std::optional<std::string> soundInfo(ts2::sim::CodeSource& code, std::uint32_t group, std::size_t index) {
-    auto value = code.string(group, kSoundInfo, index);
+    auto value = code.dataName(group, kSoundInfo, index);
     return value && !value->empty() ? value : std::nullopt;
 }
 

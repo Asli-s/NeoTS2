@@ -78,7 +78,7 @@ std::optional<StairPortal::End> slotEnd(const World& world, CodeSource& code, co
     const slot::Entry& slot = type->routingSlots[static_cast<std::size_t>(index)];
     std::optional<ModelBone> joint;
     if (isBoneSlot(slot)) {
-        const auto text = slot.bone >= 0 ? code.string(type->group, kModelBones, static_cast<std::size_t>(slot.bone)) : std::nullopt;
+        const auto text = slot.bone >= 0 ? code.dataName(type->group, kModelBones, static_cast<std::size_t>(slot.bone)) : std::nullopt;
         joint = text ? modelJoint(world, part, slotJointNames(*text).front()) : std::nullopt;
     }
     const auto spot = routingSlotTarget(part, slot, joint);
@@ -135,7 +135,7 @@ void addPortals(const World& world, CodeSource& code, std::int16_t lead, std::ve
             if (!isBoneSlot(slot) || slot.bone < 0) {
                 continue;
             }
-            const auto text = code.string(type->group, kModelBones, static_cast<std::size_t>(slot.bone));
+            const auto text = code.dataName(type->group, kModelBones, static_cast<std::size_t>(slot.bone));
             if (!text) {
                 continue;
             }

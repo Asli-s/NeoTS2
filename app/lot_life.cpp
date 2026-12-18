@@ -573,7 +573,7 @@ LotLife::LookAim LotLife::lookAim(const ts2::sim::SimObject& sim, const ts2::sce
         return aim;
     }
     // The bone is the first joint its "Model - Bones" entry names, aimed at as drawn (see drawnJoint).
-    const auto names = entry.bone >= 0 ? code.string(type->group, kModelBones, static_cast<std::size_t>(entry.bone)) : std::nullopt;
+    const auto names = entry.bone >= 0 ? code.dataName(type->group, kModelBones, static_cast<std::size_t>(entry.bone)) : std::nullopt;
     const auto joints = names ? ts2::sim::slotJointNames(*names) : std::vector<std::string>{};
     const auto placed = std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(),
                                      [&](const ts2::scene::PlacedObject& p) { return p.object == static_cast<std::uint32_t>(aim.object); });

@@ -123,7 +123,7 @@ std::optional<ScoreCurves> scoreCurves(CodeSource& code, const SimObject& sim, s
     }
     ScoreCurves curves;
     for (std::size_t m = 0; m < curves.size(); ++m) {
-        const auto text = code.string(group, instance, m);
+        const auto text = code.dataName(group, instance, m);
         if (!text) {
             return std::nullopt;
         }

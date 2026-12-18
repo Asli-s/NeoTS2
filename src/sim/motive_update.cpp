@@ -189,7 +189,7 @@ const ScoreCurves* MotiveUpdate::moodWeights(const SimObject& sim) {
         ScoreCurves curves;
         bool complete = true;
         for (std::size_t m = 0; m < curves.size() && complete; ++m) {
-            const auto text = code_.string(kGlobalGroup, instance, m);
+            const auto text = code_.dataName(kGlobalGroup, instance, m);
             complete = text.has_value();
             if (complete) {
                 curves[m] = ScoreCurve::parse(*text);
