@@ -34,6 +34,25 @@ void growImage(Image& image, std::uint32_t height, const std::array<std::uint8_t
     image.height = height;
 }
 
+// Curved pool walls aren't drawn again with the others, so their places in the wall light map follow
+// the map as it grows taller.
+void keepCurvedPoolLight(Scene& lot, float shrink, WallUploads& up) {
+    for (const Instance& wall : lot.instances) {
+        // A neighbor's pool has a map of its own.
+        if (wall.name != kCurvedPoolWallName || wall.lightMap != lot.lightMaps->walls || wall.mesh < 0 ||
+            static_cast<std::size_t>(wall.mesh) >= lot.meshes.size()) {
+            continue;
+        }
+        const auto m = static_cast<std::size_t>(wall.mesh);
+        for (auto& p : lot.meshes[m].primitives) {
+            for (std::size_t i = 1; i < p.lightUvs.size(); i += 2) {
+                p.lightUvs[i] *= shrink;
+            }
+        }
+        up.meshes.push_back(m);
+    }
+}
+
 // Whether `made`, its materials mapped through `materialAt`, draws just what `had` draws.
 bool sameDrawing(const Mesh& had, const Mesh& made, const std::vector<int>& materialAt) {
     if (had.primitives.size() != made.primitives.size()) {
@@ -198,6 +217,7 @@ WallUploads putRebuiltWalls(Scene& lot, Scene& rebuilt, const std::vector<std::s
     if (lot.lightMaps && rebuilt.lightMaps) {
         auto& maps = *lot.lightMaps;
         maps.wallRects = rebuilt.lightMaps->wallRects;
+        maps.wallSlots = rebuilt.lightMaps->wallSlots;
         maps.outdoorFaces = rebuilt.lightMaps->outdoorFaces;
         int bottom = 0;
         for (const auto& [key, r] : maps.wallRects) {
@@ -205,7 +225,9 @@ WallUploads putRebuiltWalls(Scene& lot, Scene& rebuilt, const std::vector<std::s
         }
         if (maps.walls >= 0 && static_cast<std::size_t>(maps.walls) < lot.images.size() &&
             static_cast<std::uint32_t>(bottom) > lot.images[static_cast<std::size_t>(maps.walls)].height) {
+            const float shrink = static_cast<float>(lot.images[static_cast<std::size_t>(maps.walls)].height) / static_cast<float>(bottom);
             growImage(lot.images[static_cast<std::size_t>(maps.walls)], static_cast<std::uint32_t>(bottom), {128, 128, 128, 128});
+            keepCurvedPoolLight(lot, shrink, up);
             up.images.push_back(maps.walls);
             if (maps.wallIncidence >= 0 && static_cast<std::size_t>(maps.wallIncidence) < lot.images.size()) {
                 growImage(lot.images[static_cast<std::size_t>(maps.wallIncidence)], std::max(1u, static_cast<std::uint32_t>(bottom) / 2), {128, 128, 255, 255});

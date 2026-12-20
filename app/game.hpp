@@ -40,6 +40,7 @@
 #include "money_text.hpp"
 #include "cost_labels.hpp"
 #include "platform_area.hpp"
+#include "content/awning_edit.hpp"
 #include "wall_tool.hpp"
 #include "floor_tool.hpp"
 #include "loading_screen.hpp"
@@ -434,6 +435,7 @@ private:
     // The picture the game draws of a colour choice it hasn't cached: `model` drawn in the colours
     // given as (material, subset).
     std::optional<ts2::tga::Pixels> drawColourPicture(const std::string& model, const std::vector<std::pair<std::string, std::string>>& colours);
+    std::optional<ts2::tga::Pixels> drawAwningPicture(const std::string& cap);
     // Draws a model LotLife put in the lot for a picture, then takes it out again.
     std::optional<ts2::tga::Pixels> drawPicture(const std::optional<LotLife::ObjectPicture>& picture);
     // Shows the game's message box (the newspaper's job offer among them) when a script asks, and
@@ -1664,7 +1666,7 @@ private:
         app::LotShadowBand band;  // its sun shadow around its lot, in that state
         // Its light maps and incidence maps: their indexes in the house as built and in the lot's scene.
         std::vector<std::pair<std::size_t, std::size_t>> lightMaps;
-        std::array<float, 4> ground{};  // its lot in the neighborhood: x0, x1, y0, y1
+        std::array<float, 4> ground{};  // its lot less its road rows, in the neighborhood: x0, x1, y0, y1
         ts2::scene::propfade::Box box;  // in the lot's coordinates, for the Fade Distance
         float alpha = 1;
         // Its interior is built when the camera comes near, freed when it goes far, and built again
@@ -1684,7 +1686,7 @@ private:
     static constexpr float kInteriorReach = 40, kInteriorLeave = 70;
     NeighborHouse* interiorToBuild(const std::function<bool(std::uint32_t)>& building);
     void refillHouseInterior(NeighborHouse& house, NeighborBuilt built);
-    std::vector<std::array<float, 4>> neighborGrounds_;  // their lots in the neighborhood
+    std::vector<std::array<float, 4>> neighborGrounds_;  // the `ground` of each shown
     std::vector<ts2::scene::LotFootprint> neighborsToBuild_;  // the farthest first
     // With the neighborhood's sun and Real Houses: the building heights of the shown lot and its
     // neighbors (see LotCasters). Null otherwise.
@@ -1843,6 +1845,11 @@ private:
     std::map<std::string, bool> postTransModels_;
     // Moves the lot's ground drawing to its heights again.
     void groundChanged();
+    // Cuts the ground open over the lot's dirt piles again when one came, went or changed its size.
+    void updateGroundHoles();
+    std::vector<app::LotLife::DirtPile> dirtPiles_;     // as last cut
+    const ts2::scene::LotGround* groundCut_ = nullptr;  // the ground they were cut in
+    std::map<int, ts2::scene::Image> dirtPileMasks_;    // by the pile's graphic
     // Built walls or levelled ground stay or go (a release, undo or redo): Sims and objects stand on
     // the heights as they are now, and the simulation takes the lot's walls and ground again.
     void lotShapeChanged();
@@ -2013,6 +2020,56 @@ private:
     std::shared_ptr<ts2::scene::PlayingEffect> plotMarker_;
     std::string plotMarkerName_;
     app::CostLabels plotLabels_;
+    // Build mode's awning tool (game_awning_tool.cpp): the tile corner under the mouse, a press starting a
+    // rectangle there whose awnings are shown as the drag goes, and the release that keeps them. With Ctrl
+    // held at the press it takes awnings away.
+    struct AwningsBuilt {
+        std::vector<ts2::content::AwningChange> tiles;
+        ts2::content::TerrainChanges ground;
+    };
+    void updateAwningTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
+    void awningButton(bool down);
+    void stopAwningTool();
+    void showAwningMarker(const std::string& name);
+    void hideAwningTip();
+    // Shows the plan from the press to the corner under the mouse in place of the last one.
+    void planAwnings();
+    // Puts the plan for the tiles from `low` up to `high` (in the floor grid's axes) on the lot, with its
+    // price. False when it may not go there. The ground levelled so far is then left to be taken back.
+    bool layAwningPlan(const std::array<std::int32_t, 2>& low, std::array<std::int32_t, 2> high, int storey);
+    bool levelForAwnings(ts2::content::TerrainEdit& terrain, const std::array<std::int32_t, 2>& low, const std::array<std::int32_t, 2>& high, int storey);
+    bool awningPostsFree(const std::vector<ts2::content::AwningChange>& changes, const ts2::content::TerrainEdit& terrain);
+    std::int32_t awningsCost(const std::vector<ts2::content::AwningChange>& changes);
+    void takeBackAwningPlan();
+    // Ends the drag, with its plan built and paid for or taken back.
+    void endAwningDrag(bool keep);
+    void keepAwnings(AwningsBuilt built, std::int32_t cost);
+    void showAwningRefusal(int code, const PlatformCorner& at);
+    // Undo takes back the awnings built or taken away with `id` (`in` false) and redo does it again.
+    void toggleAwnings(std::uint32_t id, bool in);
+    // The sledgehammer on the awning over a point of grid level `level`.
+    void smashAwning(std::int32_t level, const std::array<float, 2>& at);
+    // The lot's awning grid, made when it has none. Null when the lot has no floors either.
+    ts2::array3d::Array3D* awningGrid();
+    ts2::content::AwningEdit awningEdit(ts2::array3d::Array3D& grid);
+    // Gives the lot's awnings the shapes its walls ask for now. With `planning`, for walls being planned,
+    // false when they leave one without a shape that had one before.
+    bool awningsStillFit(bool planning);
+    // Notes the awnings without a shape before the first plan of walls.
+    void noteAwnings();
+    std::optional<std::set<ts2::content::AwningTileKey>> awningMisfits_;
+    std::vector<AwningsBuilt> awningsBuilt_;  // by the id the undo history keeps
+    AwningsBuilt awningPlan_;
+    std::optional<std::array<float, 2>> awningMouse_;  // the mouse in the window, while it is over the lot
+    std::optional<PlatformCorner> awningCorner_, awningStart_;
+    std::optional<PlatformCorner> awningPlanned_;  // the corner the plan was made for
+    bool awningRemove_ = false;                    // the tool's mode, which a drag keeps
+    bool awningPlaceable_ = false, awningTipShown_ = false;
+    std::int32_t awningCost_ = 0;
+    std::string awningSize_;
+    std::shared_ptr<ts2::scene::PlayingEffect> awningMarker_;
+    std::string awningMarkerName_;
+    app::CostLabels awningLabels_;
     // Build mode's Roof tool (game_roof_tool.cpp): a press starts a roof at the corner under the mouse,
     // the drag shows it with its price, and the release builds it with the attic walls its open ends
     // need. With Ctrl held at the press the release takes down the roof under the mouse.
@@ -2034,7 +2091,7 @@ private:
     void roofButton(bool down);
     void stopRoofTool();
     // Walls up with the roofs while a tool that needs them is in use, then the player's own view again.
-    void updateRoofView();
+    void updateToolView();
     void endRoofDrag();
     void showRoofMarker(const std::string& name);
     void showRoofError(int code, const std::array<float, 3>& at);
@@ -2088,7 +2145,11 @@ private:
     bool roofDemolish_ = false, roofPlaceable_ = false, roofTipShown_ = false, roofPreviewShown_ = false;
     std::optional<ts2::roofs::Roof> roofPlan_;
     std::int32_t roofCost_ = 0;
-    std::optional<int> roofViewBefore_;  // the wall mode to go back to
+    // The wall mode the tool in use asked for, and the one to go back to.
+    struct ToolView {
+        int mode = 0, before = 0;
+    };
+    std::optional<ToolView> toolView_;
     std::shared_ptr<ts2::scene::PlayingEffect> roofMarker_;
     std::string roofMarkerName_;
     app::CostLabels roofLabels_;

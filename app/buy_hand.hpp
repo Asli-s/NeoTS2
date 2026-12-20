@@ -149,6 +149,9 @@ public:
     // Notes roofs built or taken down for `cost`, undone and redone as walls are.
     void recordRoofs(std::uint32_t id, std::int32_t cost);
     void setRoofs(std::function<void(std::uint32_t id, bool in)> roofs) { roofs_ = std::move(roofs); }
+    // Notes awnings built or taken away for `cost`, undone and redone as walls are.
+    void recordAwnings(std::uint32_t id, std::int32_t cost);
+    void setAwnings(std::function<void(std::uint32_t id, bool in)> awnings) { awnings_ = std::move(awnings); }
     // Notes wall sides painted for `cost`, undone and redone as walls are.
     void recordPaint(std::uint32_t id, std::int32_t cost);
     void setPaint(std::function<void(std::uint32_t id, bool in)> paint) { paint_ = std::move(paint); }
@@ -179,8 +182,8 @@ private:
         // TakeOut is an inventory item put down and Reward an aspiration reward put down, both given by
         // the inventory panel. TakeOutSale is an inventory item sold before it was put down. Group is
         // several changes made, undone and redone as one.
-        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Roofs, Paint, Stairs, Terrain, Swap, TakeOut, Reward, TakeOutSale, Group } kind = Kind::Move;
-        std::uint32_t object = 0;  // for walls, floors, platforms, roofs and paint, the id they were recorded with
+        enum class Kind { Move, Sale, Purchase, Recolour, Walls, Floors, Platform, Roofs, Awnings, Paint, Stairs, Terrain, Swap, TakeOut, Reward, TakeOutSale, Group } kind = Kind::Move;
+        std::uint32_t object = 0;  // for walls, floors, platforms, roofs, awnings and paint, the id they were recorded with
         LotLife::HandSpot from, to;
         std::int32_t money = 0;  // what a sale brought, or what the change cost
         std::vector<ts2::content::RecolourChoice> before, after;  // a recolour's colours
@@ -206,7 +209,7 @@ private:
     // Takes one change back or makes it again. Returns false when it can't be.
     bool undoChange(LotLife& lot, const Change& change);
     bool redoChange(LotLife& lot, const Change& change);
-    // Notes a change recorded by id (walls, floors, platforms, roofs, paint, stairs, terrain) for `cost`.
+    // Notes a change recorded by id (walls, floors, platforms, roofs, awnings, paint, stairs, terrain) for `cost`.
     void recordById(Change::Kind kind, std::uint32_t id, std::int32_t cost);
     // The callback that takes such a change out (false) or puts it back (true). Empty for other kinds.
     const std::function<void(std::uint32_t, bool)>& toggleOf(Change::Kind kind) const;
@@ -240,6 +243,7 @@ private:
     std::function<void(std::uint32_t, bool)> floors_;
     std::function<void(std::uint32_t, bool)> platforms_;
     std::function<void(std::uint32_t, bool)> roofs_;
+    std::function<void(std::uint32_t, bool)> awnings_;
     std::function<void(std::uint32_t, bool)> paint_;
     std::function<void(std::uint32_t, bool)> stairs_;
     std::function<void(std::uint32_t, bool)> terrain_;

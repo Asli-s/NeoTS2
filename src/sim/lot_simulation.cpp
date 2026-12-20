@@ -670,19 +670,8 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
             return static_cast<std::uint16_t>(grid->i16(static_cast<std::int32_t>(index), x, y, static_cast<std::size_t>(quarter)));
         });
     }
-    if (const auto locked = lot.grids.find(content::kLockedTileGridInstance); locked != lot.grids.end() && lot.worldBounds) {
-        // The game indexes the grid from the lot's first tile and lowest level.
-        const auto& b = *lot.worldBounds;
-        world_.setLockedTile([grid = std::make_shared<const array3d::Array3D>(locked->second), b](int level, int x, int y) -> std::optional<bool> {
-            const std::int64_t l = static_cast<std::int64_t>(level) - b.minLevel, gx = static_cast<std::int64_t>(x) - b.minX,
-                               gy = static_cast<std::int64_t>(y) - b.minY;
-            constexpr std::int64_t kMax = std::numeric_limits<std::int32_t>::max(), kMin = std::numeric_limits<std::int32_t>::min();
-            if (l < kMin || l > kMax || gx < kMin || gx > kMax || gy < kMin || gy > kMax || grid->elementSize == 0 ||
-                !grid->contains(static_cast<std::int32_t>(l), static_cast<std::int32_t>(gx), static_cast<std::int32_t>(gy))) {
-                return std::nullopt;
-            }
-            return grid->at(static_cast<std::int32_t>(l), static_cast<std::int32_t>(gx), static_cast<std::int32_t>(gy))[0] != 0;
-        });
+    if (auto locked = lockedTiles(lot)) {
+        world_.setLockedTile(std::move(locked));
     }
     world_.setPlatformRegion(platformRegions(lot));
     std::vector<RoundedPoolCorner> corners;

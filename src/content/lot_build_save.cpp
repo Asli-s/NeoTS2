@@ -1,3 +1,4 @@
+#include "content/awnings.hpp"
 #include "content/lot_build_save.hpp"
 
 #include "diag/log.hpp"
@@ -122,6 +123,12 @@ int putBuildRecords(dbpf::PackageImage& package, const Lot& lot) {
             if (missing(key)) {
                 added.emplace_back(key, wallgraph::write(graph));
             }
+        }
+        // A lot last saved before there were awnings has no grid for them.
+        const dbpf::ResourceKey awnings{types::kArray3D, kLocalGroup, kAwningGridInstance, 0};
+        if (const auto grid = lot.grids.find(kAwningGridInstance); grid != lot.grids.end() && missing(awnings)) {
+            const auto& g = grid->second;
+            added.emplace_back(awnings, lotgrid::writeGrid({true, g.width, g.height, g.levels, g.elements}));
         }
         const dbpf::ResourceKey roofList{roofs::kType, kLocalGroup, 0, 0};
         if (!lot.roofs.empty() && missing(roofList)) {

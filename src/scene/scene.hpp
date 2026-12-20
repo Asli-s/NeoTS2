@@ -178,6 +178,8 @@ struct Material {
     // colour. The game's TextureAlpha material has no shape colour, so a fading prop's ground
     // shadow stays as it is.
     bool takesShapeColor = true;
+    // Under a shape colour it still never writes its depth, as a rug.
+    bool neverWritesDepth = false;
     bool clamp = false;  // its texture is clamped at the edges instead of repeating
     // The game's draw layer (its shader's -layer): lower layers are drawn first. Opaque materials
     // use even layers (0 by default), blended ones odd (17 by default).
@@ -380,6 +382,11 @@ enum class LightGroup : std::uint8_t { Props, Sims, Portals };
 enum class Underside { None, Floor, OverWalls };
 
 // Snow or hail drawn over a surface, or as the surface itself.
+// The snow a neighbor's house can wear, worked out as it is built (see snowOnNeighbors). An object, a roof
+// or the side of its ground is covered itself. The others are pieces of their own, hidden until that much
+// snow lies.
+enum class NeighborSnow : std::uint8_t { None, Object, Roof, Ground, Thin, Deep, DeepRoof };
+
 struct SnowCover {
     enum class Kind : std::uint8_t {
         None,
@@ -425,6 +432,8 @@ struct Instance {
     // Scene::walls) are a wall's own, the walls meeting at a hub, or those a door or window sits in.
     bool cut = false;
     std::vector<int> walls;
+    // An awning: on the storey looked at it shows only with the walls up.
+    bool needsWallsUp = false;
     // Lot floors and walls: the light map (index into Scene::images) their primitives' lightUvs read.
     // Drawn as the game draws them: the texture (times the material's colour unless `lightMapOnly`)
     // times the light map times `lightMapGain`, and nothing else lighting them.
@@ -443,6 +452,7 @@ struct Instance {
     // shown for, -1 for one always shown.
     int roadSnow = -1;
     SnowCover snow;
+    NeighborSnow neighborSnow = NeighborSnow::None;
     std::array<float, 3> skirtScale{1, 1, 1};
     // A lot skirt's lamp light, its `lightMap` the lot's skirt lamp image: the image's coordinates
     // at a point, each a row times (x, y, z, 1), and the gain on it (0 for none).
@@ -498,6 +508,8 @@ struct Instance {
     // A neighbor's house drawn for real around the lot, lit as the played lot is (its light maps lit
     // again when the lot's lighting state changes).
     bool neighborHouse = false;
+    // An object beside such a house's pool, which shades the pool's caustics.
+    bool shadesPool = false;
     // An object a lot's imposter carries as a model (see ImposterObject): its lot, which it shows and
     // hides with.
     std::optional<std::uint32_t> imposterLot;
@@ -871,6 +883,14 @@ struct LightMaps {
         int x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // texels, rows from the top
     };
     std::map<std::array<int, 5>, Rect> wallRects;  // by level, x0, y0, x1, y1
+    // The curved wall of each rounded pool corner: its own rect, running along the curve, and the four
+    // straight faces behind it in that order (keys as wallRects).
+    struct CurvedWall {
+        std::array<std::array<int, 5>, 4> faces{};
+        Rect rect;
+    };
+    std::vector<CurvedWall> curvedWalls;
+    int wallSlots = 0;  // places of one face's size taken in the wall map
     // Faces the lot's light leaves out (half walls). Where one looks outdoors, the outdoor light for
     // its facing alone lights it, the same over the whole face. Keys as wallRects.
     std::vector<std::array<int, 5>> outdoorFaces;

@@ -327,7 +327,8 @@ void LotSceneBuilder::drawRug(Instance& instance, const Shown& shown) {
     makeFloorLightMaps();
     const auto& ownParts = b_.scene().meshes[static_cast<std::size_t>(instance.mesh)].primitives;
     const int texture = ownParts.empty() ? -1 : ownParts.front().material;
-    layRug(b_.scene(), instance, texinfo, texture, instance.mesh, instance.transform, false);
+    const auto* definition = shown.object->type ? assets_.objectDefinition(shown.object->type->guid) : nullptr;
+    layRug(b_.scene(), instance, texinfo, texture, instance.mesh, instance.transform, false, definition != nullptr && showsOwnColor(*definition));
 }
 
 // Doors and windows are tested where their parts stand in their wall. The game never tests stairs,
@@ -485,7 +486,13 @@ std::array<float, 3> LotSceneBuilder::heightRange(int mesh) const {
 
 namespace ts2::scene {
 
-bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own, const Transform& inLot, bool replace) {
+bool showsOwnColor(const objd::ObjectDefinition& definition) {
+    constexpr std::uint16_t kOwnColor = 3;
+    return definition.field(objd::field::kType) == kRugType && definition.field(objd::field::kRugColor) == kOwnColor;
+}
+
+bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own, const Transform& inLot, bool replace,
+            bool ownColor) {
     const auto meshCount = static_cast<int>(scene.meshes.size());
     if (!scene.lightMaps || !scene.floorHeight || texinfo < 0 || texinfo >= meshCount || own >= meshCount || instance.level < 0 ||
         static_cast<std::size_t>(instance.level) >= scene.lightMaps->floors.size() || (replace && (instance.mesh < 0 || instance.mesh >= meshCount))) {
@@ -566,7 +573,7 @@ bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own,
         if (source < 0 || static_cast<std::size_t>(source) >= scene.materials.size()) {
             continue;
         }
-        const std::string name = scene.materials[static_cast<std::size_t>(source)].name + " rug";
+        const std::string name = scene.materials[static_cast<std::size_t>(source)].name + (ownColor ? " coloured rug" : " rug");
         const auto made = std::find_if(scene.materials.begin(), scene.materials.end(), [&](const Material& m) { return m.name == name; });
         if (made != scene.materials.end()) {
             p.material = static_cast<int>(made - scene.materials.begin());
@@ -575,8 +582,9 @@ bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own,
         Material m = scene.materials[static_cast<std::size_t>(source)];
         m.name = name;
         m.alpha = AlphaMode::Blend;
-        m.clamp = true;
-        m.unlit = false;
+        m.clamp = !ownColor;
+        m.unlit = ownColor;
+        m.neverWritesDepth = true;
         m.takesTextureLight = false;
         m.layer = -2;
         scene.materials.push_back(std::move(m));
@@ -596,6 +604,9 @@ bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own,
     } else {
         scene.meshes.push_back(std::move(rug));
         instance.mesh = static_cast<int>(scene.meshes.size()) - 1;
+    }
+    if (ownColor) {
+        return true;
     }
     instance.lightMap = lightMap;
     instance.lightMapGain = 1.6f;

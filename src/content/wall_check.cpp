@@ -391,7 +391,7 @@ bool TerrainEdit::checkWall(const WallSegment& s, const WallRules& rules, std::v
         return false;
     }
     // A one tile diagonal over a deck or foundation piece is left out without a reason.
-    if (rules.kind != Kind::Wall300 && rules.kind != Kind::FenceArch && unitDiagonal && pieceOn(tileOf(a))) {
+    if (rules.kind != Kind::Wall300 && rules.kind != Kind::FenceArch && unitDiagonal && awningOn(tileOf(a))) {
         return false;
     }
 

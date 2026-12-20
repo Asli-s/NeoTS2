@@ -48,7 +48,7 @@ struct Filter {
     std::uint16_t type, subsort;
 };
 enum class Kind {
-    Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Fireplaces, Staircases, Platforms, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation
+    Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Fireplaces, Staircases, Platforms, Awnings, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation
 };
 struct CatalogButton {
     std::uint32_t button;  // 0: the category itself, which has no buttons but lists on opening
@@ -112,8 +112,8 @@ constexpr CatalogButton kCatalogButtons[] = {
     {0xB950, 8, {}, 0, Kind::AutoRoof},
     {0xB960, 8, {}, 0, Kind::RoofAngle},
     // Miscellaneous: columns, fireplaces, pools, fences, gates, multi-story columns, connecting arches,
-    // elevators. Fireplaces list the catalog scripts' fireplaces (see setFireplaces), and Fences the
-    // fences (see setFences).
+    // elevators, awnings. Fireplaces list the catalog scripts' fireplaces (see setFireplaces), Fences the
+    // fences (see setFences) and Awnings the awning tool's kinds (see setAwnings).
     {0xBA20, 9, {{{1, 0x08}}}, 1},
     {0xBA30, 9, {}, 0, Kind::Fireplaces},
     {0xBA40, 9, {{{1, 0x40}}}, 1},
@@ -122,6 +122,7 @@ constexpr CatalogButton kCatalogButtons[] = {
     {0xBA70, 9, {{{1, 0x100}}}, 1},
     {0xBA80, 9, {{{1, 0x200}}}, 1},
     {0xBA90, 9, {{{1, 0x800}}}, 1},
+    {0xBAA0, 9, {}, 0, Kind::Awnings},
     // Garage and architecture list as they open.
     {0, 10, {{{1, 0x400}}}, 1},
     {0, 11, {{{1, 0x1000}}}, 1},
@@ -485,6 +486,13 @@ void BuildPanel::setPlatforms(std::vector<std::uint32_t> platforms) {
     }
 }
 
+void BuildPanel::setAwnings(std::vector<std::uint32_t> awnings) {
+    awnings_ = std::move(awnings);
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
 void BuildPanel::setRoofs(std::vector<std::uint32_t> roofs) {
     roofs_ = std::move(roofs);
     if (screen_ != nullptr && root_ >= 0) {
@@ -564,6 +572,7 @@ void BuildPanel::layout() {
                : listing->kind == Kind::Fences                      ? Listing::Fences
                : listing->kind == Kind::Greenhouse                  ? Listing::Greenhouse
                : listing->kind == Kind::Platforms                   ? Listing::Platforms
+               : listing->kind == Kind::Awnings                     ? Listing::Awnings
                : listing->kind == Kind::Roofs                       ? Listing::Roofs
                : listing->kind == Kind::RoofPatterns                ? Listing::RoofPatterns
                : listing->kind == Kind::AutoRoof                    ? Listing::AutoRoof
@@ -578,6 +587,8 @@ void BuildPanel::layout() {
         listed = fences_;
     } else if (listing != nullptr && listing->kind == Kind::Platforms) {
         listed = platforms_;
+    } else if (listing != nullptr && listing->kind == Kind::Awnings) {
+        listed = awnings_;
     } else if (listing != nullptr && listing->kind == Kind::Roofs) {
         listed = roofs_;
     } else if (listing != nullptr && listing->kind == Kind::RoofPatterns) {

@@ -21,13 +21,23 @@ constexpr float kRadius = 2.0f;
 // The centre of the corner's quarter circle: the inner corner of its 2 by 2 tiles.
 Point centre(const content::CurvedPoolCorner& corner);
 
+// The outer corner of its 2 by 2 tiles, the one farthest from the centre.
+Point outerCorner(const content::CurvedPoolCorner& corner);
+
 // The turn of the poolShapeWall and poolShapeMask models, in radians about the vertical axis, as the
 // game turns them: an eighth turn for each step of direction + 6. They are placed at (x, y).
 float turn(const content::CurvedPoolCorner& corner);
 
-// The pool wall whose pattern the curved wall takes: the half of the outer wall beside the corner
-// point on the side the game picks for each direction, from (x0, y0) to (x1, y1) on the pool's storey.
+// The four straight pool walls a corner stands in front of, in order along its curve. Each from
+// (x0, y0) to (x1, y1) on the pool's storey, with the pool on its right.
+std::array<std::array<float, 4>, 4> wallsBehind(const content::CurvedPoolCorner& corner);
+
+// The wall whose pattern the curved wall takes, the first of those behind it.
 std::array<float, 4> patternWall(const content::CurvedPoolCorner& corner);
+
+// How far along the curved wall a point of the poolShapeWall model is, from 0 where the curve begins,
+// beside patternWall, to 1 at its end.
+float alongWall(float x, float y);
 
 // Whether the corner's quarter circle reaches into the box from (x0, y0) to (x1, y1).
 bool touches(const content::CurvedPoolCorner& corner, float x0, float y0, float x1, float y1);

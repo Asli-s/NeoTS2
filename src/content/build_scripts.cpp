@@ -5,6 +5,7 @@
 #include "formats/propset.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
@@ -13,6 +14,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <string_view>
 
 namespace ts2::content {
 
@@ -310,6 +312,42 @@ void BuildScripts::addFenceArches(std::string_view text) {
 const BuildScripts::FenceArch* BuildScripts::arch(std::uint32_t id) const {
     const auto found = std::find_if(arches.begin(), arches.end(), [&](const FenceArch& a) { return a.id == id; });
     return found != arches.end() ? &*found : nullptr;
+}
+
+void BuildScripts::addAwnings(std::string_view text) {
+    static constexpr std::array<std::string_view, kAwningModels> kKeys{"TileModel", "HCrossModel", "QCrossModel", "QExtModel",
+                                                                       "QTModel", "QCapModel", "HExtModel", "HTModel",
+                                                                       "HCornerModel", "HCapModel", "HCapPoleModel", "PoleModel"};
+    std::array<std::string, kAwningModels>* models = nullptr;
+    AwningKind* kind = nullptr;
+    int tip = 0;
+    const auto number = [](const std::string& value) { return static_cast<int>(std::strtol(value.c_str(), nullptr, 10)); };
+    forEachLine(text, [&](const std::string& key, const std::string& value) {
+        if (key == "catalogTextResource") {
+            std::istringstream words(value);
+            std::string file;
+            std::uint32_t table = 0;
+            if (words >> file >> table) {
+                awningTextFile = file;
+                awningTextTable = table;
+            }
+        } else if (key == "buildTipIndex") {
+            (kind != nullptr ? kind->tip : tip) = number(value);
+        } else if (key == "awning") {
+            const std::int32_t id = number(value);
+            models = &awnings[id];
+            *models = {};
+            std::erase_if(awningKinds, [&](const AwningKind& k) { return k.id == id; });
+            awningKinds.push_back({id, -1, tip, true});
+            kind = &awningKinds.back();
+        } else if (kind != nullptr && key == "catalogTextIndex") {
+            kind->textIndex = number(value);
+        } else if (kind != nullptr && key == "notInCatalog") {
+            kind->inCatalog = false;
+        } else if (const auto known = std::find(kKeys.begin(), kKeys.end(), key); models != nullptr && known != kKeys.end()) {
+            (*models)[static_cast<std::size_t>(known - kKeys.begin())] = value;
+        }
+    });
 }
 
 void BuildScripts::addFences(std::string_view text) {
@@ -624,6 +662,7 @@ BuildScripts loadBuildScripts(const std::vector<Product>& products) {
         scripts.addRoofPatterns(read(folder / "roofPatterns.txt"));
         scripts.addRoofKinds(read(folder / "roofs.txt"));
         scripts.addFenceArches(read(folder / "fencearches.txt"));
+        scripts.addAwnings(read(folder / "awnings.txt"));
         scripts.addFences(read(folder / "fences.txt"));
         scripts.addPlatforms(read(folder / "deckfoundations.txt"));
         scripts.addFireplaces(read(folder / "fireplaces.txt"));

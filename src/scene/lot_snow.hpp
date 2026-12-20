@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content/lot.hpp"
 #include "scene/scene.hpp"
 
 #include <array>
@@ -44,6 +45,8 @@ struct SnowPlaces {
     std::function<std::optional<float>(float x, float y)> waterHeight;     // a pond's surface as drawn
     std::function<bool(std::int32_t x, std::int32_t y)> cleared;           // an object on the tile keeps deep snow off it
     std::function<float(float x, float y)> floorHeight;                    // the ground storey's
+    std::function<std::array<float, 3>(float x, float y)> landNormal;      // which way the land past the lot's edge faces, empty for the floor's own
+    std::vector<content::CurvedPoolCorner> curvedPools;
     std::vector<std::array<float, 4>> walls;                               // the ground storey's walls and fences, x0, y0, x1, y1
 };
 
@@ -81,8 +84,12 @@ std::vector<std::size_t> snowOnRoofs(Scene& scene, const SnowState& state, const
 // model has none, since a snowy model has its snow already. The instances changed are returned.
 std::vector<std::size_t> snowOnProps(Scene& scene, std::size_t first, std::size_t count, const SnowState& state, const SnowImages& images);
 
-// Covers the ground around the lot, its roads and the neighbors' grounds with what lies there now.
-// The instances changed are returned.
+// Covers the ground around the lot and its roads with what lies there now. The instances changed are
+// returned.
 std::vector<std::size_t> snowAroundLot(Scene& scene, const SnowState& state, const SnowImages& images);
+
+// Not in the original game, which shows no neighbor's house in lot view: shows on those houses what lies
+// on the land now (see Instance::neighborSnow). The instances changed are returned.
+std::vector<std::size_t> snowOnNeighbors(Scene& scene, const SnowState& state, const SnowImages& images);
 
 } // namespace ts2::scene

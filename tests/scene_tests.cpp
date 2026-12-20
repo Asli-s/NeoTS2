@@ -35,6 +35,7 @@
 #include "scene/scene_ray.hpp"
 #include "scene/terrain_water.hpp"
 #include "scene/curved_pool.hpp"
+#include "scene/ground_holes.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/auto_roof.hpp"
 #include "scene/roof_plan.hpp"
@@ -2630,6 +2631,15 @@ void sceneViewsShowStoreysWallsAndRoofs() {
     CHECK((visibleInstances(scene, view) == std::vector<std::uint8_t>{1, 1, 0, 0, 0, 1, 0}));
     view.level = 2;
     CHECK((visibleInstances(scene, view) == std::vector<std::uint8_t>{1, 1, 1, 0, 1, 0, 1}));
+    // An awning on the storey looked at goes with the walls down or cut away.
+    scene.instances[6].walls.clear();
+    scene.instances[6].needsWallsUp = true;
+    CHECK(visibleInstances(scene, view)[6] == 1);
+    view.level = 1;
+    CHECK(visibleInstances(scene, view)[6] == 0);
+    view.walls = WallView::Up;
+    CHECK(visibleInstances(scene, view)[6] == 1);
+    view.level = 2;
 
     // An attic wall a storey above the top one (the Smiths' dormer gables) shows with its storey,
     // the one the roof's eaves rest on, as the roof does.
@@ -3172,6 +3182,16 @@ void groundIsOpenWhereItHasNoSurface() {
     CHECK(ts2::scene::surfaceQuarterOpen(surface, 0, 0, 0, 0) && !ts2::scene::surfaceQuarterOpen(surface, 0, 0, 0, 1));
     CHECK(!ts2::scene::surfaceQuarterOpen(surface, 1, 0, 0, 0) && !ts2::scene::surfaceQuarterOpen(surface, 0, 1, 0, 0));
     CHECK(!ts2::scene::surfaceQuarterOpen(surface, 0, 0, 0, 4) && !ts2::scene::surfaceQuarterOpen(surface, 5, 0, 0, 0));
+    // A quarter shows no floor without a pattern, and where its surface is open.
+    ts2::content::Lot lot;
+    CHECK(ts2::scene::floorQuarterEmpty(lot, 0, 0, 0, 0));
+    auto& floor = lot.grids[ts2::content::kFloorGridInstance];
+    floor.width = floor.height = floor.levels = 1;
+    floor.elementSize = 8;
+    floor.elements = {7, 0, 7, 0, 0, 0, 7, 0};
+    CHECK(!ts2::scene::floorQuarterEmpty(lot, 0, 0, 0, 0) && ts2::scene::floorQuarterEmpty(lot, 0, 0, 0, 2));
+    lot.grids[ts2::content::kSurfaceGridInstance] = surface;
+    CHECK(ts2::scene::floorQuarterEmpty(lot, 0, 0, 0, 0) && !ts2::scene::floorQuarterEmpty(lot, 0, 0, 0, 1));
 }
 
 // A counter top saved with a sink's hole keeps it whatever material a script gives that group.
@@ -3263,9 +3283,72 @@ void floatingObjectsReadTheWaterByHalfTiles() {
     CHECK(!heightAt(water, 1.5f, 0) && !heightAt(water, -0.1f, 0));
 }
 
+// A pile's hole takes the ground where its mask is solid, turned with the pile, and filling it puts the
+// ground back as it was.
+void dirtPilesOpenTheGroundOverThem() {
+    using namespace ts2::scene;
+    CHECK(dirtPileMask(1) == nullptr && dirtPileMask(5) == nullptr && dirtPileMask(3) != nullptr);
+    constexpr std::uint32_t kSteps = 4, kSide = 3 * kSteps + 1;
+    Scene scene;
+    Primitive ground;
+    for (std::uint32_t i = 0; i < kSide; ++i) {
+        for (std::uint32_t j = 0; j < kSide; ++j) {
+            const float x = static_cast<float>(i) / kSteps, y = static_cast<float>(j) / kSteps;
+            ground.positions.insert(ground.positions.end(), {x, y, x});
+            ground.normals.insert(ground.normals.end(), {0, 0, 1});
+            ground.uvs.insert(ground.uvs.end(), {x, y});
+            if (i + 1 < kSide && j + 1 < kSide) {
+                const std::uint32_t a = i * kSide + j, b = a + kSide;
+                ground.indices.insert(ground.indices.end(), {a, b, b + 1, a, b + 1, a + 1});
+            }
+        }
+    }
+    Mesh mesh;
+    mesh.primitives.push_back(ground);
+    scene.meshes.push_back(mesh);
+    auto kept = std::make_shared<LotGround>();
+    kept->meshes = {0};
+    kept->steps = kSteps;
+    kept->columns = kept->rows = kSide;
+    scene.lotGround = kept;
+    CHECK(cutGroundHoles(scene, {}).empty());
+
+    // Solid in the half of its tile at the pile's high x.
+    Image mask;
+    mask.width = mask.height = 64;
+    for (std::uint32_t n = 0; n < 64 * 64; ++n) {
+        mask.rgba.insert(mask.rgba.end(), {0, 0, 0, static_cast<std::uint8_t>(n % 64 >= 32 ? 255 : 0)});
+    }
+    const auto drawn = [&] {  // the area drawn, and the part of it in the tile's half at high y
+        const auto& p = scene.meshes[0].primitives[0];
+        std::array<float, 2> area{};
+        for (std::size_t t = 0; t + 2 < p.indices.size(); t += 3) {
+            const float *a = &p.positions[p.indices[t] * 3], *b = &p.positions[p.indices[t + 1] * 3], *c = &p.positions[p.indices[t + 2] * 3];
+            const float size = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+            const float x = (a[0] + b[0] + c[0]) / 3, y = (a[1] + b[1] + c[1]) / 3;
+            area[0] += size;
+            area[1] += x > 1 && x < 2 && y > 1.5f && y < 2 ? size : 0;
+        }
+        return area;
+    };
+    const auto quarterTurn = Transform::at(1.5f, 1.5f, 0, 1.5707964f);
+    CHECK(cutGroundHoles(scene, {{&mask, quarterTurn.rigidInverse()}}) == std::vector<std::size_t>{0});
+    // The outline runs up to half a step outside a mask that is solid to its tile's edge.
+    CHECK(std::abs(drawn()[0] - 8.5f) < 0.05f && drawn()[1] < 0.03f);
+    const auto& cut = scene.meshes[0].primitives[0];
+    CHECK(cut.positions.size() == (std::size_t{kSide} * kSide + scene.lotGround->between.size()) * 3 && cut.uvs.size() * 3 == cut.positions.size() * 2);
+    for (std::size_t n = 0; n + 2 < cut.positions.size(); n += 3) {
+        CHECK(std::abs(cut.positions[n + 2] - cut.positions[n]) < 1e-4f);
+    }
+    const Image broken;
+    CHECK(!cutGroundHoles(scene, {{&broken, {}}, {nullptr, {}}}).empty());
+    CHECK(scene.meshes[0].primitives[0].indices == ground.indices && scene.meshes[0].primitives[0].positions == ground.positions);
+    CHECK(!scene.lotGround->uncut && cutGroundHoles(scene, {}).empty());
+}
+
 // A curved pool corner as G001 Lot 19 saves it (id 11, x 26, y 9, direction 0): its quarter circle
 // is about (25, 8), the models turn three eighth-turns past half, and the curved wall takes the
-// pattern of the pool wall from (26, 10) to (27, 10). The other directions follow the game's table.
+// pattern of the pool wall from (25, 10) to (26, 10). The other directions follow the game's table.
 void curvedPoolCornersFollowTheGame() {
     using namespace ts2::scene;
     std::vector<std::uint8_t> bytes(64, 0);
@@ -3279,14 +3362,27 @@ void curvedPoolCornersFollowTheGame() {
     CHECK(ts2::content::curvedPoolCorners(std::vector<std::uint8_t>(10, 0)).empty());
     const auto& c = corners[0];
     CHECK((curvedpool::centre(c) == curvedpool::Point{25, 8}));
-    CHECK(curvedpool::patternWall(c) == (std::array<float, 4>{26, 10, 27, 10}));
+    CHECK(curvedpool::patternWall(c) == (std::array<float, 4>{25, 10, 26, 10}));
     CHECK(std::fabs(curvedpool::turn(c) - 3 * kPi / 2) < 1e-6f);
     CHECK((curvedpool::centre({26, 9, 2}) == curvedpool::Point{27, 8} && curvedpool::centre({26, 9, 4}) == curvedpool::Point{27, 10} &&
            curvedpool::centre({26, 9, 6}) == curvedpool::Point{25, 10}));
-    CHECK((curvedpool::patternWall({26, 9, 2}) == std::array<float, 4>{25, 9, 25, 10} &&
-           curvedpool::patternWall({26, 9, 4}) == std::array<float, 4>{26, 8, 25, 8} &&
-           curvedpool::patternWall({26, 9, 6}) == std::array<float, 4>{27, 9, 27, 8}));
+    CHECK((curvedpool::patternWall({26, 9, 2}) == std::array<float, 4>{25, 8, 25, 9} &&
+           curvedpool::patternWall({26, 9, 4}) == std::array<float, 4>{27, 8, 26, 8} &&
+           curvedpool::patternWall({26, 9, 6}) == std::array<float, 4>{27, 10, 27, 9}));
     CHECK((curvedpool::turn({26, 9, 2}) == 0.0f));
+    for (const int direction : {0, 2, 4, 6}) {
+        // The walls behind a curve follow on from one another, each with the pool on its right.
+        const auto walls = curvedpool::wallsBehind({26, 9, direction});
+        const auto middle = curvedpool::centre({26, 9, direction});
+        for (std::size_t k = 0; k < 4; ++k) {
+            const auto& w = walls[k];
+            CHECK((w[2] - w[0]) * (middle[1] - w[1]) - (w[3] - w[1]) * (middle[0] - w[0]) < 0);
+            CHECK(k == 0 || (walls[k - 1][2] == w[0] && walls[k - 1][3] == w[1]));
+        }
+    }
+    // Points of the curved wall's model: its two ends and its middle.
+    CHECK(std::fabs(curvedpool::alongWall(-0.925f, -1)) < 0.01f && std::fabs(curvedpool::alongWall(1, 0.925f) - 1) < 0.01f);
+    CHECK(std::fabs(curvedpool::alongWall(-0.353f, 0.364f) - 0.5f) < 0.01f);
     // Of the 2 by 2 block, only the corner outside the circle is left: 4 - pi square tiles.
     float left = 0;
     const curvedpool::Polygon block{{25, 8}, {27, 8}, {27, 10}, {25, 10}};
@@ -4143,6 +4239,7 @@ void roomSamplesAreGatheredAsTheGame() {
         ts2::content::CoveringColors before{file}, cache{file};
         CHECK(!cache.picture(ts2::content::CoveringKind::Floor, "0cc13dca", 512) && !before.changedOnDisk());
         CHECK(cache.store(ts2::content::CoveringKind::Floor, "0cc13dca", floor));
+        CHECK(!cache.awningPicture(16, 512) && cache.storeAwning(16, floor) && cache.awningPicture(16, 512));
         const auto kept = cache.picture(ts2::content::CoveringKind::Floor, "0cc13dca", 512);
         CHECK(kept && kept->width == 128 && kept->height == 128 && px(*kept, 5, 5)[3] == 0 && px(*kept, 60, 60)[3] == 255);
         CHECK(!cache.picture(ts2::content::CoveringKind::Wall, "0cc13dca", 512) && before.changedOnDisk() && !cache.changedOnDisk());
@@ -5512,6 +5609,19 @@ void rugsLieOnTheFloorLight() {
     CHECK(rug.mesh == 2 && scene.meshes.size() == 3 && scene.materials.size() == materials);
     CHECK(std::abs(moved.positions[2] - (1.5f + 2 * kFloorLift + kStageHeight)) < 1e-5f);
     CHECK(std::abs(moved.lightUvs[0] - 0.3f) < 1e-6f);
+    // A rug in its own colour takes no light from the room.
+    Instance dance;
+    dance.mesh = 1;
+    CHECK(layRug(scene, dance, 0, 0, 1, Transform::at(2.5f, 2.5f, 0, 0), false, true));
+    const Material& shown = scene.materials[static_cast<std::size_t>(scene.meshes[static_cast<std::size_t>(dance.mesh)].primitives[0].material)];
+    CHECK(dance.lightMap == -1 && shown.unlit && shown.alpha == AlphaMode::Blend && shown.layer == -2 && shown.neverWritesDepth);
+    ts2::objd::ObjectDefinition definition;
+    definition.fields.resize(ts2::objd::kMaxFields, 0);
+    definition.fields[ts2::objd::field::kType] = kRugType;
+    definition.fields[ts2::objd::field::kRugColor] = 1;
+    CHECK(!showsOwnColor(definition));
+    definition.fields[ts2::objd::field::kRugColor] = 3;
+    CHECK(showsOwnColor(definition));
     // A level with no floor light map leaves the rug as it is.
     rug.level = 1;
     CHECK(!layRug(scene, rug, 0, 0, 1, Transform::at(2.5f, 2.5f, 0, 0), true) && rug.mesh == 2);
@@ -5861,6 +5971,19 @@ void effectTilesLeaveOutTheRoadRow() {
     }
 }
 
+// A neighbor's own ground stops where the neighborhood draws the road.
+void neighborGroundStopsAtItsRoads() {
+    ts2::scene::LotFootprint lot;
+    lot.x0 = 670;
+    lot.y0 = 560;
+    lot.x1 = 700;
+    lot.y1 = 600;
+    lot.highlightTiles = {67, 57, 69, 60};
+    CHECK((ts2::scene::groundBesideRoads(lot) == std::array<float, 4>{670, 570, 690, 600}));
+    lot.highlightTiles = {67, 60, 70, 60};
+    CHECK((ts2::scene::groundBesideRoads(lot) == std::array<float, 4>{670, 560, 700, 600}));
+}
+
 // The body flags (person data 0x51) shape a Sim past the toddler years, a pregnancy only an adult.
 static void bodyFlagsShapeSims() {
     using ts2::scene::bodyShapes;
@@ -5961,12 +6084,14 @@ std::vector<Test> sceneTests() {
         {"a saved cutout stays on its mesh group", savedCutoutStaysOnItsGroup},
         {"ground is open where it has no surface", groundIsOpenWhereItHasNoSurface},
         {"effect tiles leave out the road row", effectTilesLeaveOutTheRoadRow},
+        {"a neighbor's ground stops at its roads", neighborGroundStopsAtItsRoads},
         {"pool water has the game's depth layers", poolWaterHasTheGamesDepthLayers},
         {"pond water follows the game's curve", pondWaterFollowsTheGamesCurve},
         {"frozen ponds show their ice", frozenPondsShowTheirIce},
         {"floating objects read the water by half tiles", floatingObjectsReadTheWaterByHalfTiles},
         {"pool water has the game's surface", poolWaterHasTheGamesSurface},
         {"curved pool corners follow the game", curvedPoolCornersFollowTheGame},
+        {"dirt piles open the ground over them", dirtPilesOpenTheGroundOverThem},
         {"floor turns lay the sun whole", floorTurnsLayTheSunWhole},
         {"attic walls reach the roof's underside", atticWallsReachTheRoofsUnderside},
         {"heights past the saved storeys", heightsPastTheSavedStoreys},

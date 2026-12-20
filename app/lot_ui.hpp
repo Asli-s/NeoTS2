@@ -118,6 +118,8 @@ public:
         // isn't cached.
         std::vector<std::pair<std::string, std::string>> also;
         bool preview = false;
+        // An awning's id in awnings.txt, with its end piece as `model`.
+        std::optional<std::int32_t> awning;
     };
     // The next such picture asked for, objects first.
     std::optional<PictureToDraw> pictureToDraw();
@@ -247,7 +249,7 @@ public:
         }
         buying_ = buying;
     }
-    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Platform, GardenPlot, Roof, RoofPattern, AutoRoof, RoofAngle, Level, Sculpt, ForSale };
+    enum class Tool { Hand, Design, Eyedropper, Sledgehammer, Wall, Floor, WallPaint, Stairs, Platform, GardenPlot, Awning, Roof, RoofPattern, AutoRoof, RoofAngle, Level, Sculpt, ForSale };
     // The tool in use, whose button shows pressed.
     void setTool(Tool tool) { tool_ = tool; }
     // Build mode's wall tool category, or Miscellaneous on Fences: whether it is open, and whether the
@@ -286,6 +288,16 @@ public:
         std::int32_t price = 0;
     };
     std::optional<PlatformChoice> platformChoice() const;
+    // The same for Awnings in Miscellaneous and the awning tool: the awnings.txt id of the kind chosen and
+    // its price per tile.
+    bool awningsOpen() const { return mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Awnings; }
+    bool takeAwningPicked() { return std::exchange(awningPicked_, false); }
+    struct AwningChoice {
+        std::int32_t id = 0, price = 0;
+    };
+    std::optional<AwningChoice> awningChoice() const;
+    // The price per tile of an awnings.txt id, 0 for -1 or one without a price.
+    std::int32_t awningPrice(std::int32_t id) const;
     // The same for Roof Types in the Roofs category and the Roof tool: the roofs.txt id of the kind
     // chosen, its price per tile, its own slope, if any, and the floor of its flat top.
     bool roofTypesOpen() const { return mode_ == Mode::Build && (buildPanel_.listing() == BuildPanel::Listing::Roofs || greenhouseRoof()); }
@@ -545,6 +557,9 @@ private:
     // pictures, read with the wall tool's entries.
     void loadPlatformKinds(const ts2::content::BuildScripts& scripts);
     void showPlatformCatalog(CatalogGrid& grid);
+    // The awning tool's kinds, in the same way, the cheapest first.
+    void loadAwningKinds(const ts2::content::BuildScripts& scripts);
+    void showAwningCatalog(CatalogGrid& grid);
     // The Roof tool's kinds, listed and shown in the same way.
     void loadRoofKinds(const ts2::content::BuildScripts& scripts);
     void showRoofCatalog(CatalogGrid& grid);
@@ -761,6 +776,7 @@ private:
         std::int32_t price = 0;
         std::optional<ts2::tga::Pixels> picture, bigPicture;  // cached pictures at button and description size
     };
+    static void setAwningPicture(ScriptedItemText& text, const ts2::tga::Pixels& image);
     std::map<std::uint32_t, ScriptedItemText> scriptedItems_;
     // A catalog entry's price, name and description from its text, with its building tip (counted from
     // 1, 0 for none) and its picture. None without the text.
@@ -776,6 +792,12 @@ private:
     std::vector<std::pair<ts2::content::BuildScripts::PlatformEntry, ScriptedItemText>> platformKinds_;
     std::size_t platformChosen_ = 0;
     bool platformPicked_ = false;  // see takePlatformPicked
+    // Awnings' kinds, listed under their index + 1, and the one chosen.
+    std::vector<std::pair<AwningChoice, ScriptedItemText>> awningKinds_;
+    std::map<std::int32_t, std::int32_t> awningPrices_;  // by id, also of those not listed
+    std::map<std::int32_t, std::string> awningsToDraw_;  // the end pieces of those without a picture, drawn once listed
+    std::size_t awningChosen_ = 0;
+    bool awningPicked_ = false;  // see takeAwningPicked
     // Roof Types' kinds, listed under their index + 1, and the one chosen.
     std::vector<std::pair<RoofChoice, ScriptedItemText>> roofKinds_;
     std::size_t roofChosen_ = 0;

@@ -59,6 +59,8 @@ public:
     [[nodiscard]] std::optional<tga::Pixels> fireplacePicture(std::int32_t id, std::uint32_t maxSide);
     // The same for a staircase, filed under its id in modularstairs.txt.
     [[nodiscard]] std::optional<tga::Pixels> staircasePicture(std::int32_t id, std::uint32_t maxSide);
+    // The same for an awning, filed under its id in awnings.txt.
+    [[nodiscard]] std::optional<tga::Pixels> awningPicture(std::int32_t id, std::uint32_t maxSide);
     // The same for a kind of deck, foundation, pool or stage, filed under its platform catalog key
     // (see BuildScripts::PlatformEntry).
     [[nodiscard]] std::optional<tga::Pixels> platformPicture(std::int32_t key, std::uint32_t maxSide);
@@ -66,11 +68,14 @@ public:
     // Adds a covering picture the game would draw (see coveringThumbnail) to the cache file, as the
     // game files the ones it draws. False when the file is missing or can't be written.
     bool store(CoveringKind kind, const std::string& name, const tga::Pixels& picture);
+    // The same for a picture drawn of an awning.
+    bool storeAwning(std::int32_t id, const tga::Pixels& picture);
     // True when the cache file was written since this read it, so a fresh read sees pictures added
     // since. The game never remembers a missing picture and finds a new one at its next look.
     [[nodiscard]] bool changedOnDisk() const;
 
 private:
+    bool append(const dbpf::ResourceKey& key, const tga::Pixels& picture);
     // The colour from the thumbnail of this type, name and name hash.
     [[nodiscard]] std::optional<std::array<float, 3>> read(std::uint32_t type, const std::string& name, std::uint32_t low);
     // The thumbnail of this type and instance pair (high half first), decoded.

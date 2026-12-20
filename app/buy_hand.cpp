@@ -565,6 +565,7 @@ void BuyHand::recordWalls(std::uint32_t id, std::int32_t cost) { recordById(Chan
 void BuyHand::recordFloors(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Floors, id, cost); }
 void BuyHand::recordPlatform(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Platform, id, cost); }
 void BuyHand::recordRoofs(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Roofs, id, cost); }
+void BuyHand::recordAwnings(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Awnings, id, cost); }
 void BuyHand::recordPaint(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Paint, id, cost); }
 void BuyHand::recordStairs(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Stairs, id, cost); }
 void BuyHand::recordTerrain(std::uint32_t id, std::int32_t cost) { recordById(Change::Kind::Terrain, id, cost); }
@@ -584,6 +585,7 @@ const std::function<void(std::uint32_t, bool)>& BuyHand::toggleOf(Change::Kind k
     case Change::Kind::Floors: return floors_;
     case Change::Kind::Platform: return platforms_;
     case Change::Kind::Roofs: return roofs_;
+    case Change::Kind::Awnings: return awnings_;
     case Change::Kind::Paint: return paint_;
     case Change::Kind::Stairs: return stairs_;
     case Change::Kind::Terrain: return terrain_;
@@ -701,6 +703,7 @@ bool BuyHand::undoChange(LotLife& lot, const Change& change) {
     case Change::Kind::Floors:
     case Change::Kind::Platform:
     case Change::Kind::Roofs:
+    case Change::Kind::Awnings:
     case Change::Kind::Paint:
     case Change::Kind::Stairs:
     case Change::Kind::Terrain:
@@ -790,6 +793,7 @@ bool BuyHand::redoChange(LotLife& lot, const Change& change) {
     case Change::Kind::Floors:
     case Change::Kind::Platform:
     case Change::Kind::Roofs:
+    case Change::Kind::Awnings:
     case Change::Kind::Paint:
     case Change::Kind::Stairs:
     case Change::Kind::Terrain:

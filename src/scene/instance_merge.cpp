@@ -56,7 +56,8 @@ auto drawnAlike(const Instance& i, int lightSet, float cell) {
     const auto cx = static_cast<long>(std::floor(i.transform.m[3] / cell)), cy = static_cast<long>(std::floor(i.transform.m[7] / cell));
     return std::make_tuple(i.part, i.level, i.ground, i.lightMap, i.incidenceMap, i.lightMapGain, i.lightMapOnly, i.lightMapMultiply,
                            i.skirtAmbient, i.skirtRoad, i.skirtScale, i.skirtSand, i.seaReflected, i.seaNight, i.poolNight, i.poolMirrorKeep,
-                           i.sunTest, i.litOutdoors, i.underside, i.floorHeight, i.lightGroup, lightSet, i.shapeColor, i.neighborHouse, cx, cy);
+                           i.sunTest, i.litOutdoors, i.underside, i.floorHeight, i.lightGroup, lightSet, i.shapeColor, i.neighborHouse, i.shadesPool,
+                           i.neighborSnow, cx, cy);
 }
 using DrawnAlike = decltype(drawnAlike(Instance{}, 0, 1.0f));
 

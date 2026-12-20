@@ -12,7 +12,7 @@ cbuffer Frame : register(b0, space1) {
     float4 pixelLights;                 // whole numbers, x: how many lights are lit per pixel through the normal map, y, z, w: which
     float4 eye;                         // xyz: the camera's position
     float4 specular;                    // rgb: the material's specular scale, w: its power (0: none)
-    float4 cel;                         // a cel-shaded material, x: 1 for its colour, 2 for its outline, y: the rim's offset or the outline's depth push, z: the rim's light damping, w: shininess
+    float4 cel;                         // a cel-shaded material, x: 1 for its colour, 2 for its outline, y: the rim's offset or the outline's depth push, z: the rim's light damping, w: shininess. x is -1 for a pool's wall, with the sun's direction in celLight
     float4 celLight;                    // xyz: toward its light in the world, w: the outline's width
     float4 celHalf;                     // xyz: the camera's right, forward and up added together, w: the material's depth offset
 };
@@ -66,6 +66,10 @@ Output main(Input input) {
 #endif
     output.reflection = reflectedView(output.normal, world.xyz);
     output.specular = cel.x > 0.5 ? celShadeLight(output.normal, world.xyz) : gameSpecular(output.normal, output.reflection, output.light.w);
+    // Whether a pool wall faces the sun is decided at its points, so on a curved one the caustics fade out.
+    if (cel.x < -0.5) {
+        output.skirtSun = dot(output.normal, celLight.xyz) > 0.11 ? 1 : 0;
+    }
     output.lightUv = input.lightUv;
     pixelLightVectors(output.normal, mul((float3x3)place, input.tangent), world.xyz, output);
     return output;

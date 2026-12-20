@@ -22,6 +22,9 @@ constexpr std::uint32_t kRoofPatternThumbnail = 0xCC489E46;
 constexpr std::uint32_t kFireplaceThumbnail = 0xCC48C51F;
 // A staircase's picture, filed under its id in modularstairs.txt.
 constexpr std::uint32_t kStaircaseThumbnail = 0xCC44B5EC;
+// An awning's picture, filed under its id in awnings.txt.
+constexpr std::uint32_t kAwningThumbnail = 0xF03D464C;
+constexpr std::uint32_t kAnyGroup = 0xFFFFFFFF;  // the group every cached picture has
 // A deck, foundation, pool or stage kind's picture, filed under its platform catalog key.
 constexpr std::uint32_t kPlatformThumbnail = 0x2C43CBD4;
 // A fence arch's picture, filed under its id in fencearches.txt.
@@ -135,7 +138,7 @@ CoveringColors::CoveringColors(const std::filesystem::path& thumbnails) : file_(
             const auto& k = entries[i].key;
             if (k.type == kFloorThumbnail || k.type == kWallThumbnail || k.type == kFenceThumbnail || k.type == kFireplaceThumbnail ||
                 k.type == kStaircaseThumbnail || k.type == kPlatformThumbnail || k.type == kFenceArchThumbnail ||
-                k.type == kRoofPatternThumbnail) {
+                k.type == kRoofPatternThumbnail || k.type == kAwningThumbnail) {
                 index_.emplace(std::pair{k.type, (static_cast<std::uint64_t>(k.instanceHigh) << 32) | k.instance}, i);
             }
         }
@@ -197,6 +200,10 @@ std::optional<tga::Pixels> CoveringColors::fireplacePicture(std::int32_t id, std
     return cached(kFireplaceThumbnail, static_cast<std::uint32_t>(id), maxSide);
 }
 
+std::optional<tga::Pixels> CoveringColors::awningPicture(std::int32_t id, std::uint32_t maxSide) {
+    return cached(kAwningThumbnail, static_cast<std::uint32_t>(id), maxSide);
+}
+
 std::optional<tga::Pixels> CoveringColors::staircasePicture(std::int32_t id, std::uint32_t maxSide) {
     return cached(kStaircaseThumbnail, static_cast<std::uint32_t>(id), maxSide);
 }
@@ -224,17 +231,24 @@ std::optional<tga::Pixels> CoveringColors::image(std::uint32_t type, const std::
 }
 
 bool CoveringColors::store(CoveringKind kind, const std::string& name, const tga::Pixels& picture) {
-    constexpr std::uint32_t kAnyGroup = 0xFFFFFFFF;
+    const std::uint32_t type = kind == CoveringKind::Floor ? kFloorThumbnail : kWallThumbnail;
+    return !name.empty() && append({type, kAnyGroup, nameHash32(name), nameHash24(name)}, picture);
+}
+
+bool CoveringColors::storeAwning(std::int32_t id, const tga::Pixels& picture) {
+    return append({kAwningThumbnail, kAnyGroup, static_cast<std::uint32_t>(id), 0}, picture);
+}
+
+bool CoveringColors::append(const dbpf::ResourceKey& key, const tga::Pixels& picture) {
     std::error_code ec;
-    if (file_.empty() || name.empty() || !std::filesystem::is_regular_file(file_, ec)) {
+    if (file_.empty() || !std::filesystem::is_regular_file(file_, ec)) {
         return false;
     }
     const auto jpeg = image::encodeJpegWithAlpha(picture);
     if (jpeg.empty()) {
         return false;
     }
-    const std::uint32_t type = kind == CoveringKind::Floor ? kFloorThumbnail : kWallThumbnail;
-    const dbpf::StoredResource stored{{type, kAnyGroup, nameHash32(name), nameHash24(name)}, jpeg, false, static_cast<std::uint32_t>(jpeg.size())};
+    const dbpf::StoredResource stored{key, jpeg, false, static_cast<std::uint32_t>(jpeg.size())};
     if (package_) {
         package_->close();
     }
@@ -243,7 +257,7 @@ bool CoveringColors::store(CoveringKind kind, const std::string& name, const tga
             diag::warnOnce("thumbnails: " + trouble);
         }
     } catch (const std::exception& e) {
-        diag::warnOnce(std::string("thumbnails: a drawn covering picture can't be kept: ") + e.what());
+        diag::warnOnce(std::string("thumbnails: a drawn picture can't be kept: ") + e.what());
         *this = CoveringColors(file_);
         return false;
     }

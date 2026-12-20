@@ -430,8 +430,9 @@ void LotSceneBuilder::drawTerrain() {
 }
 
 // The Buy and Build grid of each storey above the ground: the game lays it on that storey's quarters
-// without a floor where a floor may go (see SceneBuilder::floorAllowed). Each storey gets it twice, in
-// white for when a higher storey is looked at and in the brighter active look for its own.
+// without a floor where a floor may go (see SceneBuilder::floorAllowed). An opening cut into a floor
+// counts as one. Each storey gets it twice, in white for when a higher storey is looked at and in the
+// brighter active look for its own.
 void LotSceneBuilder::drawUpperGrids() {
     const auto floors = lot_.grids.find(content::kFloorGridInstance);
     const auto& allowed = b_.floorAllowed();
@@ -463,7 +464,7 @@ void LotSceneBuilder::drawUpperGrids() {
                     center += h[c] / 4;
                 }
                 for (std::size_t q = 0; q < 4; ++q) {
-                    if (g.i16(level, x, y, 3 - q) != 0) {
+                    if (!floorQuarterEmpty(lot_, level, x, y, 3 - q)) {
                         continue;
                     }
                     const std::size_t n = (q + 1) % 4;

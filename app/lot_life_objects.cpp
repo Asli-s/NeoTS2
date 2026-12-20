@@ -3,6 +3,7 @@
 #include "lot_life_clips.hpp"
 
 #include "diag/log.hpp"
+#include "scene/ground_holes.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/view.hpp"
@@ -320,7 +321,7 @@ void LotLife::relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject&
     // A laid rug's own mesh is its texinfo model's name plus " rug". The own model's mesh is shared.
     const bool laid = instance.mesh >= 0 && static_cast<std::size_t>(instance.mesh) < scene.meshes.size() &&
                       instance.mesh != parts.own && scene.meshes[static_cast<std::size_t>(instance.mesh)].name.ends_with(" rug");
-    if (!ts2::scene::layRug(scene, instance, parts.texinfo, parts.texture, parts.own, inLot, laid)) {
+    if (!ts2::scene::layRug(scene, instance, parts.texinfo, parts.texture, parts.own, inLot, laid, ts2::scene::showsOwnColor(object.definition))) {
         return;
     }
     if (laid) {
@@ -713,11 +714,12 @@ void LotLife::shadeHeld(ts2::scene::Scene& scene) {
 // the lower of data 0x39 and 0x48, each the low byte in 255ths. The object Buy mode's hand holds over
 // a spot where it can't stand takes the hand's draw style instead: the shape colour (1, 0.1, 0.1) at
 // 0.9 with white ambient. The object a Buy tool would take is drawn the same way in grey (0.5, 0.5,
-// 0.5) at 0.9.
+// 0.5) at 0.9. A rug in its own colour (the dance floor) always takes it, solid.
 void LotLife::shapeColors(ts2::scene::Scene& scene) {
     constexpr std::size_t kDrawStyleField = 0x47, kAlphaField = 0x48, kRedField = 0x49, kGreenField = 0x4A, kBlueField = 0x4B,
                           kOtherAlphaField = 0x39;
     constexpr std::int16_t kFadingStyle = 4;
+    const auto byte = [](std::int16_t value) { return static_cast<float>(static_cast<std::uint8_t>(value)) / 255.0f; };
     for (const auto& placed : scene.placedObjects) {
         if (placed.object > static_cast<std::uint32_t>(INT16_MAX) || placed.instance >= scene.instances.size()) {
             continue;
@@ -725,9 +727,10 @@ void LotLife::shapeColors(ts2::scene::Scene& scene) {
         const auto* object = sim_->world().find(static_cast<std::int16_t>(placed.object));
         std::optional<std::array<float, 4>> color;
         if (object != nullptr && !object->removed && object->data[kDrawStyleField] == kFadingStyle) {
-            const auto byte = [](std::int16_t value) { return static_cast<float>(static_cast<std::uint8_t>(value)) / 255.0f; };
             const std::int16_t alpha = std::min(object->data[kOtherAlphaField], object->data[kAlphaField]);
             color = std::array<float, 4>{byte(object->data[kRedField]), byte(object->data[kGreenField]), byte(object->data[kBlueField]), byte(alpha)};
+        } else if (object != nullptr && !object->removed && ts2::scene::showsOwnColor(object->definition)) {
+            color = std::array<float, 4>{byte(object->data[kRedField]), byte(object->data[kGreenField]), byte(object->data[kBlueField]), 1.0f};
         }
         const bool designHover = designHovered_ != 0 && placed.object == designHovered_;
         const bool refused = handRefusedParts_.contains(placed.object) || designHover;
@@ -1196,9 +1199,65 @@ std::optional<LotLife::ObjectPicture> LotLife::addModelPicture(ts2::scene::Scene
     if (!view) {
         return std::nullopt;
     }
+    return ObjectPicture{{addPictureInstance(scene, mesh, model, {})}, std::move(*view)};
+}
+
+std::vector<LotLife::DirtPile> LotLife::dirtPiles(const ts2::scene::Scene& scene) const {
+    constexpr std::size_t kGraphic = 0, kCategory = 0x3B;
+    constexpr std::int16_t kDirtPile = 0x9C;
+    std::vector<DirtPile> piles;
+    sim_->world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
+        if (o.data[kCategory] != kDirtPile || o.removed || !o.tile || o.isPerson() || ts2::scene::dirtPileMask(o.data[kGraphic]) == nullptr) {
+            return false;
+        }
+        const auto placed = std::ranges::find_if(scene.placedObjects, [&](const auto& p) { return p.object == static_cast<std::uint32_t>(o.id); });
+        if (placed != scene.placedObjects.end() && placed->instance < scene.instances.size() && scene.instances[placed->instance].mesh >= 0) {
+            piles.push_back({o.id, o.data[kGraphic], scene.instances[placed->instance].transform});
+        }
+        return false;
+    });
+    return piles;
+}
+
+std::optional<LotLife::ObjectPicture> LotLife::addAwningPicture(ts2::scene::Scene& scene, const std::string& cap) {
+    const std::string model = ts2::sim::drawnModelName(cap);
+    const int mesh = model.empty() ? -1 : objectMaterials_.model(model, {}, scene);
+    const auto box = model.empty() ? std::nullopt : objectMaterials_.modelBox(model);
+    if (mesh < 0 || static_cast<std::size_t>(mesh) >= scene.meshes.size() || !box) {
+        return std::nullopt;
+    }
+    constexpr float kQuarter = 1.5707964f;
+    const std::array places{ts2::scene::Transform::at(0.5f, 0, 0, -kQuarter), ts2::scene::Transform::at(-0.5f, 0, 0, kQuarter)};
+    std::array<float, 3> low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
+    for (const auto& place : places) {
+        for (int corner = 0; corner < 8; ++corner) {
+            std::array<float, 3> at{};
+            for (std::size_t i = 0; i < 3; ++i) {
+                at[i] = (corner & (1 << i)) != 0 ? box->second[i] : box->first[i];
+            }
+            place.apply(at.data(), true);
+            for (std::size_t i = 0; i < 3; ++i) {
+                low[i] = std::min(low[i], at[i]);
+                high[i] = std::max(high[i], at[i]);
+            }
+        }
+    }
+    auto view = ts2::scene::awningPictureView(assets_, low, high);
+    if (!view) {
+        return std::nullopt;
+    }
+    ObjectPicture picture{{}, std::move(*view)};
+    for (const auto& place : places) {
+        picture.instances.push_back(addPictureInstance(scene, mesh, model, place));
+    }
+    return picture;
+}
+
+std::size_t LotLife::addPictureInstance(ts2::scene::Scene& scene, int mesh, const std::string& model, const ts2::scene::Transform& place) {
     ts2::scene::Instance instance;
     instance.mesh = mesh;
     instance.name = model;
+    instance.transform = place;
     instance.part = ts2::scene::Part::Object;
     instance.shadow = ts2::scene::objectshadow::Kind::None;
     std::size_t index = scene.instances.size();
@@ -1210,7 +1269,7 @@ std::optional<LotLife::ObjectPicture> LotLife::addModelPicture(ts2::scene::Scene
         scene.instances.push_back(std::move(instance));
     }
     changedInstances_.push_back(index);
-    return ObjectPicture{index, std::move(*view)};
+    return index;
 }
 
 } // namespace app

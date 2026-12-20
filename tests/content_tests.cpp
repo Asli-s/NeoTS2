@@ -2,6 +2,8 @@
 #include "test_support.hpp"
 #include "test_resources.hpp"
 
+#include "content/awning_edit.hpp"
+#include "content/awnings.hpp"
 #include "content/catalog_sort.hpp"
 #include "content/download_index.hpp"
 #include "content/family_friends.hpp"
@@ -2652,6 +2654,12 @@ void buildDataIsPutBackIntoTheLotPackage() {
     lot.roofs.clear();
     (void)content::putBuildRecords(image, lot);
     CHECK(roofs::parse(bodyOf(image.resources[9])).empty());
+
+    // A lot from before there were awnings gets their grid with its first one.
+    lot.grids.emplace(content::kAwningGridInstance, content::emptyAwningGrid(2, 2, 1));
+    (void)content::putBuildRecords(image, lot);
+    const auto awnings = image.resources.size() == 11 ? lotgrid::readGrid(bodyOf(image.resources[10])) : std::nullopt;
+    CHECK(awnings && image.resources[10].key.instance == content::kAwningGridInstance && awnings->width == 2 && awnings->cells == std::vector<std::uint8_t>(32, 0xFF));
 }
 
 // A package being read can be moved aside, as a save moves a character file it replaces, and goes on
@@ -3369,6 +3377,119 @@ void wallsClosingALoopMakeARoom() {
     CHECK(graphs.at(5).rooms == (std::vector<std::int32_t>{0}) && graphs.at(5).walls.size() == 7 && coverings.size() == 7);
 }
 
+// A 4 by 4 awning has sloped corners, straight edges and flat middle tiles, as the game saves them, and
+// posts at both ends of each corner's slope.
+void awningsTakeTheirShapesFromTheTilesAround() {
+    using namespace ts2::content;
+    using Point = std::array<std::int32_t, 2>;
+    using Posts = std::vector<std::array<float, 2>>;
+    BuildScripts scripts;
+    scripts.addAwnings("version 1\nawning 2\nQCrossModel \"cross\"\nTileModel \"tile\"\nPoleModel \"pole\"\n");
+    CHECK(scripts.awnings.at(2)[static_cast<std::size_t>(AwningModel::Pole)] == "pole");
+    CHECK(scripts.awnings.at(2)[static_cast<std::size_t>(AwningModel::Tile)] == "tile");
+
+    constexpr std::uint32_t kSide = 8;
+    ts2::array3d::Array3D grid;
+    grid.width = grid.height = kSide;
+    grid.levels = 1;
+    grid.elementSize = 8;
+    grid.elements.assign(kSide * kSide * 8, 0xFF);
+    for (std::int32_t x = 1; x <= 4; ++x) {
+        for (std::int32_t y = 1; y <= 4; ++y) {
+            const auto cell = grid.at(0, x, y);
+            std::fill(cell.begin(), cell.begin() + 4, std::uint8_t{0});
+            cell[0] = 2;
+        }
+    }
+    std::set<std::pair<Point, Point>> walls;
+    const Awnings awnings(grid, [&](const Point& a, const Point& b, std::int32_t) { return walls.contains({a, b}) || walls.contains({b, a}); });
+    CHECK(awnings.awningAt({1, 1, 0}) == 2 && awnings.awningAt({0, 1, 0}) == -1 && awnings.awningAt({-1, 99, 0}) == -1);
+    CHECK(awnings.shapeAt({0, 1, 0}) == -1 && awnings.shapeAt({2, 2, 0}) == 0);
+    CHECK(awnings.shapeAt({1, 4, 0}) == 14 && awnings.shapeAt({1, 1, 0}) == 15 && awnings.shapeAt({4, 1, 0}) == 16 && awnings.shapeAt({4, 4, 0}) == 17);
+    CHECK(awnings.shapeAt({2, 4, 0}) == 6 && awnings.shapeAt({1, 2, 0}) == 7 && awnings.shapeAt({2, 1, 0}) == 8 && awnings.shapeAt({4, 2, 0}) == 9);
+    CHECK(awningPiece(14).model == AwningModel::QCap && awningPiece(17).direction == 6);
+    CHECK(awningPiece(19).model == AwningModel::HExt && awningPiece(19).direction == 6);
+
+    constexpr float kIn = 1.0f / 16;
+    CHECK(awnings.posts({2, 2, 0}).empty() && awnings.posts({2, 4, 0}).empty() && awnings.posts({0, 0, 0}).empty());
+    CHECK((awnings.posts({1, 4, 0}) == Posts{{1 + kIn, 4 - kIn}, {2 + kIn, 5 - kIn}}));
+    // A wall on the far side of the corner tile holds the awning up instead.
+    walls.insert({{1, 4}, {2, 4}});
+    CHECK(awnings.posts({1, 4, 0}).empty());
+    walls.clear();
+    // With another awning's corner next but one, the two share the post between them.
+    grid.at(0, 1, 2)[4] = 15;
+    grid.at(0, 1, 2)[5] = grid.at(0, 1, 2)[6] = grid.at(0, 1, 2)[7] = 0;
+    CHECK((awnings.posts({1, 4, 0}) == Posts{{2 + kIn, 5 - kIn}}));
+    // A shape number past the last one is worked out again.
+    grid.at(0, 1, 2)[4] = 200;
+    CHECK(awnings.shapeAt({1, 2, 0}) == 7);
+}
+
+// The awning tool's changes: the awnings beside a change take new shapes, another kind may not touch, and
+// each change can be taken back and done again.
+void awningsArePutAndTaken() {
+    using namespace ts2::content;
+    using Point = std::array<std::int32_t, 2>;
+    BuildScripts scripts;
+    scripts.addAwnings("catalogTextResource build 300\nbuildTipIndex 28\nawning 1\nnotInCatalog\nawning 2\ncatalogTextIndex 6\n");
+    CHECK(scripts.awningKinds.size() == 2 && !scripts.awningKinds[0].inCatalog && scripts.awningKinds[1].id == 2);
+    CHECK(scripts.awningKinds[1].textIndex == 6 && scripts.awningKinds[1].tip == 28);
+    CHECK(scripts.awningTextFile == "build" && scripts.awningTextTable == 300);
+
+    constexpr std::uint32_t kSide = 10;
+    auto grid = emptyAwningGrid(kSide, kSide, 1);
+    std::set<std::pair<Point, Point>> fences;
+    const auto noWall = [](const Point&, const Point&, std::int32_t) { return false; };
+    const auto anyWall = [&](const Point& a, const Point& b, std::int32_t) { return fences.contains({a, b}) || fences.contains({b, a}); };
+    const auto shape = [&](std::int32_t x, std::int32_t y) { return static_cast<std::int32_t>(grid.u32(0, x, y, 1)); };
+    const auto empty = grid.elements;
+
+    AwningEdit first(grid, noWall, anyWall);
+    CHECK(first.put({2, 2}, {4, 4}, 0, 2) && first.fit() && first.changes().size() == 4);
+    CHECK(shape(2, 3) == 14 && shape(2, 2) == 15 && shape(3, 2) == 16 && shape(3, 3) == 17);
+    const auto small = grid.elements;
+
+    // Another kind beside it is refused, even with a fence between, and so is one on top of it.
+    fences = {{{4, 2}, {4, 3}}, {{4, 3}, {4, 4}}};
+    AwningEdit other(grid, noWall, anyWall);
+    CHECK(!other.put({4, 2}, {6, 4}, 0, 3));
+    other.revert();
+    CHECK(grid.elements == small);
+    CHECK(!other.put({3, 3}, {5, 5}, 0, 3));
+    other.revert();
+    CHECK(!other.put({8, 8}, {11, 9}, 0, 3));
+    other.revert();
+    CHECK(grid.elements == small);
+
+    // The same kind joins it, and the tiles that were its corners become sides. A fence stops the new
+    // shapes past the tiles right beside the change.
+    fences.clear();
+    AwningEdit wider(grid, noWall, anyWall);
+    CHECK(wider.put({4, 2}, {6, 4}, 0, 2) && wider.fit() && wider.changes().size() == 8);
+    CHECK(shape(3, 3) == 6 && shape(3, 2) == 8 && shape(5, 3) == 17);
+    const auto joined = grid.elements;
+    applyAwnings(grid, wider.changes(), true);
+    CHECK(grid.elements == small);
+    fences = {{{3, 2}, {3, 3}}, {{3, 3}, {3, 4}}};
+    AwningEdit fenced(grid, noWall, anyWall);
+    CHECK(fenced.put({4, 2}, {6, 4}, 0, 2) && fenced.changes().size() == 6);
+    fenced.revert();
+    applyAwnings(grid, wider.changes(), false);
+    CHECK(grid.elements == joined);
+
+    // Shapes are worked out again for the whole lot when its walls change.
+    for (std::size_t b = 4; b < 8; ++b) {
+        grid.at(0, 2, 2)[b] = 0;
+    }
+    CHECK(reshapeAwnings(grid, noWall).empty() && grid.elements == joined);
+
+    fences.clear();
+    AwningEdit gone(grid, noWall, anyWall);
+    gone.take({1, 1}, {7, 7}, 0);
+    CHECK(gone.fit() && gone.changes().size() == 8 && grid.elements == empty);
+}
+
 } // namespace
 
 std::vector<Test> contentTests() {
@@ -3457,5 +3578,7 @@ std::vector<Test> contentTests() {
         {"a replaced package is read again", aReplacedPackageIsReadAgain},
         {"a household's friends and relatives are found", friendsAndRelativesAreFound},
         {"neighborhoods are listed in the game's order", neighborhoodsAreListedInTheGamesOrder},
+        {"awnings take their shapes from the tiles around", awningsTakeTheirShapesFromTheTilesAround},
+        {"awnings are put and taken", awningsArePutAndTaken},
     };
 }

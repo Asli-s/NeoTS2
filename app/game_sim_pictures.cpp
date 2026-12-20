@@ -488,15 +488,21 @@ std::optional<ts2::tga::Pixels> Game::drawColourPicture(const std::string& model
     return drawPicture(lotLife_->addModelPicture(lot_, model, overrides));
 }
 
+std::optional<ts2::tga::Pixels> Game::drawAwningPicture(const std::string& cap) {
+    return lotLife_ ? drawPicture(lotLife_->addAwningPicture(lot_, cap)) : std::nullopt;
+}
+
 std::optional<ts2::tga::Pixels> Game::drawPicture(const std::optional<LotLife::ObjectPicture>& picture) {
     if (!picture) {
         return std::nullopt;
     }
     renderer_.addMaterials(lot_);
     renderer_.addMeshes(lot_);
-    renderer_.setInstance(lot_, picture->instance);
     std::vector<std::uint8_t> visible(lot_.instances.size(), 0);
-    visible[picture->instance] = 1;
+    for (const std::size_t instance : picture->instances) {
+        renderer_.setInstance(lot_, instance);
+        visible[instance] = 1;
+    }
     renderer_.show(std::move(visible));
     const auto& view = picture->view;
     ts2::render::Camera camera;
@@ -508,8 +514,10 @@ std::optional<ts2::tga::Pixels> Game::drawPicture(const std::optional<LotLife::O
     camera.farPlane = view.farPlane;
     auto image = renderer_.drawInstancesToImage(camera, ts2::scene::kObjectPictureSize, ts2::scene::kObjectPictureSize, view.lighting, true);
     // Taken out at once, so it never shows on the lot.
-    lotLife_->removeObjectPicture(lot_, picture->instance);
-    renderer_.setInstance(lot_, picture->instance);
+    lotLife_->removeObjectPicture(lot_, *picture);
+    for (const std::size_t instance : picture->instances) {
+        renderer_.setInstance(lot_, instance);
+    }
     renderer_.show(lotShown());
     if (!image) {
         return std::nullopt;

@@ -7,6 +7,7 @@
 
 #include "diag/timing.hpp"
 #include "scene/builder.hpp"
+#include "scene/ground_holes.hpp"
 #include "scene/lot_parts.hpp"
 #include "formats/scenegraph.hpp"
 #include "scene/lot_scene.hpp"
@@ -296,6 +297,7 @@ void Game::showPlannedWalls(const WallTool::Plan& plan) {
     const bool groundBefore = !wallPlanGround_.empty();
     wallPlanGround_.toggle(lot);
     wallPlanGround_ = {};
+    noteAwnings();
     wallPlanOk_ = true;
     const auto choice = lotUi_.wallToolChoice();
     const std::uint32_t style = choice ? choice->style : 1;
@@ -385,6 +387,14 @@ void Game::showPlannedWalls(const WallTool::Plan& plan) {
         }
         if (audio_) {
             (void)audio_->playUi("ui_error");
+        }
+    }
+    // Walls that leave an awning beside them without a shape may not go there.
+    if (wallPlanOk_ && !wallPlanned_.empty()) {
+        wallManager_->save();
+        if (!awningsStillFit(true)) {
+            takeOutPlannedWalls();
+            wallPlanOk_ = false;
         }
     }
     wallsChanged();
@@ -525,6 +535,33 @@ void Game::groundChanged() {
     }
 }
 
+void Game::updateGroundHoles() {
+    auto piles = lotLife_->dirtPiles(lot_);
+    if (groundCut_ == lot_.lotGround.get() && piles == dirtPiles_) {
+        return;
+    }
+    std::vector<ts2::scene::GroundHole> holes;
+    const auto toLot = lotPlace_.rigidInverse();
+    for (const auto& pile : piles) {
+        auto mask = dirtPileMasks_.find(pile.graphic);
+        if (mask == dirtPileMasks_.end()) {
+            auto image = assets_.get()->texture(ts2::scene::dirtPileMask(pile.graphic));
+            mask = dirtPileMasks_.emplace(pile.graphic, image ? std::move(*image) : ts2::scene::Image{}).first;
+        }
+        holes.push_back({&mask->second, (toLot * pile.place).rigidInverse()});
+    }
+    const auto meshes = ts2::scene::cutGroundHoles(lot_, holes);
+    dirtPiles_ = std::move(piles);
+    groundCut_ = lot_.lotGround.get();
+    if (meshes.empty()) {
+        return;
+    }
+    renderer_.replaceMeshes(lot_, meshes);
+    if (snow_.onLot.level > 0) {
+        layLotSnow(snow_.onLot);
+    }
+}
+
 void Game::showDemolishPlan(const std::vector<WallTool::Section>& sections) {
     std::vector<ts2::content::WallSegment> wanted;
     for (const auto& s : sections) {
@@ -561,6 +598,7 @@ void Game::showDemolishPlan(const std::vector<WallTool::Section>& sections) {
     wallDemolished_.clear();
     wallDemolishSold_.clear();
     wallRefund_ = 0;
+    noteAwnings();
     wallDemolishOk_ = true;
     // Then each wall standing on a section comes out in turn. Each gives back four fifths of its catalog
     // price, rounded down, and the objects hung on it are sold with it. A section without a wall adds a
@@ -655,6 +693,9 @@ void Game::showDemolishPlan(const std::vector<WallTool::Section>& sections) {
         }
         break;
     }
+    // Nor may walls come out that an awning needs.
+    wallManager_->save();
+    wallDemolishOk_ = (wallDemolished_.empty() || awningsStillFit(true)) && wallDemolishOk_;
     wallsChanged();
 }
 
@@ -858,6 +899,10 @@ void Game::smashBuilt(const ts2::scene::Picker::Hit& hit, const std::array<float
     // A fence or arch is taken out a section at a time, as walls are.
     if (const auto fence = fenceAt(hit, point)) {
         smashSection(fence->section, at);
+        return;
+    }
+    if (hit.object == 0 && instance.name.starts_with("awning ")) {
+        smashAwning(instance.level, {at[0], at[1]});
         return;
     }
     if (instance.part == ts2::scene::Part::Wall && !instance.walls.empty()) {
@@ -1271,6 +1316,7 @@ void Game::wallsChanged(bool roofsToo) {
     paintOutline_.reset();
     wallManager_->save();
     ts2::content::refreshRoomWalls(*lotContent_);
+    (void)awningsStillFit(!wallPlanned_.empty() || !wallDemolished_.empty());
     redrawLotWalls(roofsToo);
 }
 

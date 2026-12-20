@@ -272,6 +272,9 @@ void Game::settleHand(bool keepHistory, bool asEscape) {
     if (plotStart_) {
         endPlotDrag();  // the plots it hides are not sold yet
     }
+    if (awningStart_) {
+        endAwningDrag(false);
+    }
     if (buyHand_.carrying()) {
         // What the game does with an inventory item or a reward not put down yet as its panel
         // closes is not known yet. It is let go of as Esc does.
@@ -311,6 +314,7 @@ std::uint32_t Game::buyToolCursor() const {
     case Tool::Stairs: break;     // nor the stairs tool's
     case Tool::Platform: break;   // nor the platform tool's
     case Tool::GardenPlot: break;  // nor the garden plot tool's
+    case Tool::Awning: break;     // nor the awning tool's
     case Tool::Roof: break;       // nor the Roof tool's
     case Tool::RoofPattern: break;  // nor the roof pattern tool's
     case Tool::AutoRoof: break;     // nor Auto Roof's

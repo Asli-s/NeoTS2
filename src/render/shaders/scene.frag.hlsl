@@ -612,8 +612,7 @@ float4 poolCaustics(Input input, float4 texel, float3 map) {
         return float4(result * 0.9 + caustic * sun * textureLight + 0.1 * result * sun, texel.a);
     }
     const float2 uv = 0.3 * float2(lot.x - 2.5 * lot.y, lot.x + lot.y + lot.z);
-    const float facing = dot(input.normal, poolSun.xyz) > 0.11 ? 1 : 0;
-    const float sun = poolSunAt(input.world, 0.011) * facing;
+    const float sun = poolSunAt(input.world, 0.011) * input.skirtSun.x;
     const float3 caustic = causticsTexture.Sample(causticsSampler, uv).rgb;
     return float4(result * 0.8 + caustic * textureLight * sun * input.uv.y + 0.2 * result * sun, texel.a);
 }
@@ -1015,12 +1014,14 @@ float4 main(Input input) : SV_Target {
         }
     }
 #ifndef GL2
-    // A neighbor drawn as a real house brings its own ground.
+    // A neighbor drawn as a real house brings its own ground. The ground around it reaches a pixel under
+    // that, or with smooth edges the background would show where each covers part of a pixel.
     if (neighborLight.w > 1.5 && neighborLight.w < 2.5) {
+        const float2 reach = min(fwidth(input.world.xy), 0.25);
         const int count = (int)neighborGrounds.x;
         for (int i = 0; i < count; ++i) {
             const float4 lot = neighborGround[i];
-            if (input.world.x > lot.x && input.world.x < lot.y && input.world.y > lot.z && input.world.y < lot.w) {
+            if (input.world.x > lot.x + reach.x && input.world.x < lot.y - reach.x && input.world.y > lot.z + reach.y && input.world.y < lot.w - reach.y) {
                 discard;
             }
         }

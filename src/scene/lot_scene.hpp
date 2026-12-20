@@ -26,7 +26,7 @@ struct LotSceneStats {
     std::size_t withoutModel = 0;      // objects whose model wasn't found
     std::size_t walls = 0, coveredWalls = 0, wallCuts = 0;
     std::size_t onWalls = 0;  // walls objects other than doors and windows hide with (see hidesWithWalls)
-    std::size_t fenceRails = 0, fencePosts = 0, archPieces = 0;
+    std::size_t fenceRails = 0, fencePosts = 0, archPieces = 0, awningPieces = 0;
     std::size_t floorPatterns = 0, roofs = 0;
     std::size_t terrainPaints = 0;  // paints drawn over the terrain's canvas
     // One line per object (where it is, what it shows), when asked for.
@@ -77,13 +77,18 @@ void setLotHeights(Scene& scene, const content::Lot& lot);
 
 // The object definition type (field 0x09) of rugs.
 constexpr std::uint16_t kRugType = 0x13;
+// Whether the object is a rug drawn in its own colour, which its scripts set in object data 0x49 to
+// 0x4B, and not in the room's light. Of the game's rugs only the dance floor is.
+bool showsOwnColor(const objd::ObjectDefinition& definition);
 // Lays a rug as the game draws rugs: its texinfo model (mesh `texinfo`) on the floor, its texture
 // (material `texture`, the own model's first part's) times the floor light map times 1.6 (the rug
 // material's doubled 0.8 diffuse), at most 1. It blends over the floor before other blended surfaces
 // without writing depth. `inLot` is the rug's place in the lot, and `own` the own model's mesh, which
 // it is clicked as but isn't drawn. With `replace` the rug overwrites the instance's mesh, else it is
-// added. Sets the instance's mesh and light map. False, changing nothing, when there is no floor light map for the instance's level.
-bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own, const Transform& inLot, bool replace);
+// added. Sets the instance's mesh and light map. With `ownColor` (see showsOwnColor) it is its texture
+// times the instance's shape colour, with no light on it. False, changing nothing, when there is no floor light map for the instance's level.
+bool layRug(Scene& scene, Instance& instance, int texinfo, int texture, int own, const Transform& inLot, bool replace,
+            bool ownColor = false);
 
 // How the game lights objects outdoors in a lighting state: the skylight as the ambient, then the
 // sun, fill and sky lights, each as strength * (colour - skylight) per channel. Sims also get the

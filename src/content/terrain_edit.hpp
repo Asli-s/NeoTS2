@@ -96,6 +96,8 @@ public:
     float height(const TerrainCorner& corner) const;
     // Whether the four tiles round a corner are on the lot, and none is a road or sidewalk tile.
     bool cornerClear(const TerrainCorner& corner) const;
+    // Whether a tile is a road or sidewalk tile, which the game keeps from being built on or levelled.
+    bool tileLocked(const TerrainCorner& tile) const;
     // Whether a pool lies one storey under the whole tile.
     bool poolBelow(const TerrainCorner& tile) const { return poolUnder({tile.x, tile.y, tile.level, 0xF}); }
     // Whether a tile quarter (one bit in the mask) is held up from right below, for the wall checks'
@@ -156,9 +158,7 @@ private:
     bool crossesDiagonal(const TileQuarter& tile, bool stageSide) const;
     bool supported(const WallSegment& section) const;
     bool boxCutByWall(const TerrainObject& o, std::int32_t level) const;
-    bool pieceOn(const TerrainCorner& tile) const;
-    // The road and sidewalk tiles, which the game keeps from being built on or levelled.
-    bool tileLocked(const TerrainCorner& t) const;
+    bool awningOn(const TerrainCorner& tile) const;
     // On the lot but not in its outer ring of tiles.
     bool tileInside(const TerrainCorner& t) const;
     // Whether a corner of the tile is ground storey ground under pond water.
@@ -174,7 +174,7 @@ private:
     bool platformNear(const TerrainCorner& c) const;
     bool poolUnder(const TileQuarter& q) const;
     bool fenceBad(const TerrainCorner& c, float h, std::vector<TerrainRefusal>* refusals) const;
-    bool pieceBad(const TerrainCorner& c) const;
+    bool underAwning(const TerrainCorner& c) const;
     bool beachBad(const TerrainCorner& c) const;
     float groundAt(const TerrainCorner& changed, float h, float x, float y, std::int32_t level) const;
     bool needsFlat(std::uint32_t style, bool top) const;

@@ -1,5 +1,7 @@
 #include "terrain_edit.hpp"
 
+#include "content/awnings.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -21,9 +23,7 @@ constexpr int kFlattenErrorBelowWater = 0x47;
 constexpr float kWaterUnderDryGround = 0.5f;
 constexpr float kWetReach = 0.3f;
 constexpr float kShoreDrop = 0.1f;   // a dry corner's water under its wet neighbour's
-constexpr std::int32_t kNoPiece = -1;
-// Per tile, a foundation or deck piece's id and shape (two 32-bit numbers), id -1 for none.
-constexpr std::uint32_t kPieceGridInstance = 0x1B;
+constexpr std::int32_t kNone = -1;
 constexpr std::int32_t kPoolRegionKinds[] = {3, 5};
 
 // The tiles round a corner in the game's order, with the quarters that touch it (bits 1 -x, 2 +y,
@@ -46,7 +46,7 @@ void writeFloat(std::vector<std::uint8_t>& elements, std::size_t at, float v) {
 }
 
 std::int32_t readInt(std::span<const std::uint8_t> e, std::size_t index) {
-    std::int32_t v = kNoPiece;
+    std::int32_t v = kNone;
     if ((index + 1) * 4 <= e.size()) {
         std::memcpy(&v, e.data() + index * 4, 4);
     }
@@ -408,7 +408,7 @@ bool TerrainEdit::platformNear(const TerrainCorner& c) const {
                 id = v;
             }
         }
-        return id && *id != kNoPiece;
+        return id && *id != kNone;
     };
     constexpr std::array<std::array<std::int32_t, 2>, 4> kTileCorners{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
     for (const auto& round : kRound) {
@@ -549,27 +549,27 @@ bool TerrainEdit::fenceBad(const TerrainCorner& c, float h, std::vector<TerrainR
     return false;
 }
 
-bool TerrainEdit::pieceBad(const TerrainCorner& c) const {
-    const auto pieces = lot_.grids.find(kPieceGridInstance);
-    if (pieces == lot_.grids.end() || pieces->second.elementSize != 8 || c.level > bounds_.maxLevel) {
+bool TerrainEdit::underAwning(const TerrainCorner& c) const {
+    const auto awnings = lot_.grids.find(kAwningGridInstance);
+    if (awnings == lot_.grids.end() || awnings->second.elementSize != 8 || c.level > bounds_.maxLevel) {
         return false;
     }
     for (const auto& r : kRound) {
         const TerrainCorner t{c.x + r.dx, c.y + r.dy, c.level};
-        if (tileInLot(t) && readInt(pieces->second.at(gridIndex(lot_, t.level), t.x - bounds_.minX, t.y - bounds_.minY), 0) != kNoPiece) {
+        if (tileInLot(t) && readInt(awnings->second.at(gridIndex(lot_, t.level), t.x - bounds_.minX, t.y - bounds_.minY), 0) != kNone) {
             return true;
         }
     }
     return false;
 }
 
-bool TerrainEdit::pieceOn(const TerrainCorner& t) const {
-    const auto pieces = lot_.grids.find(kPieceGridInstance);
-    if (pieces == lot_.grids.end() || pieces->second.elementSize != 8 || !tileInLot(t)) {
+bool TerrainEdit::awningOn(const TerrainCorner& t) const {
+    const auto awnings = lot_.grids.find(kAwningGridInstance);
+    if (awnings == lot_.grids.end() || awnings->second.elementSize != 8 || !tileInLot(t)) {
         return false;
     }
     const std::int32_t l = gridIndex(lot_, t.level), x = t.x - bounds_.minX, y = t.y - bounds_.minY;
-    return pieces->second.contains(l, x, y) && readInt(pieces->second.at(l, x, y), 0) != kNoPiece;
+    return awnings->second.contains(l, x, y) && readInt(awnings->second.at(l, x, y), 0) != kNone;
 }
 
 bool TerrainEdit::beachBad(const TerrainCorner& c) const {
@@ -632,7 +632,7 @@ bool TerrainEdit::check(const TerrainCorner& c, float h, std::uint32_t flags, st
     if ((flags & 0x800) && failed(fenceBad(c, h, refusals))) {
         return false;
     }
-    if ((flags & 0x2000) && failed(pieceBad(c))) {
+    if ((flags & 0x2000) && failed(underAwning(c))) {
         return false;
     }
     if (failed(beachBad(c))) {

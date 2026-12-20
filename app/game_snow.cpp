@@ -4,127 +4,24 @@
 #include "content/lot.hpp"
 #include "diag/timing.hpp"
 #include "formats/weather.hpp"
+#include "lot_snow_places.hpp"
 #include "lot_wall_rebuild.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/lot_snow.hpp"
-#include "scene/pool_water.hpp"
 #include "scene/roof_snow.hpp"
-#include "scene/terrain_water.hpp"
-#include "sim/outside_grid.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
 #include <memory>
-#include <set>
 #include <utility>
 
 namespace app {
 
 namespace {
 
-using ts2::content::Lot;
-
 // What the weather says lies on the ground.
 constexpr std::int32_t kSnowLies = 1, kHailLies = 3;
-
-// The tiles with an object deep snow keeps off: one whose data 0x62 has bit 0x10 or 0x20, and those of
-// categories 0x76 and 0x3D (object data 0x3B), but for two kinds of the latter.
-std::set<std::pair<std::int32_t, std::int32_t>> clearedTiles(const ts2::sim::World& world) {
-    constexpr std::size_t kCategory = 0x3B, kSnowFlags = 0x62;
-    constexpr std::int16_t kFlattensSnow = 0x30, kClears = 0x76, kMostlyClears = 0x3D;
-    constexpr std::uint32_t kKept[2] = {0x4C8DA668, 0x2DBA063D};
-    std::set<std::pair<std::int32_t, std::int32_t>> tiles;
-    world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
-        const std::int16_t category = o.data[kCategory];
-        const bool clears = (o.data[kSnowFlags] & kFlattensSnow) != 0 || category == kClears ||
-                            (category == kMostlyClears && std::ranges::find(kKept, o.definition.guid()) == std::end(kKept));
-        if (clears && !o.removed && o.tile && o.tile->level == 1) {
-            tiles.emplace(o.tile->y, o.tile->x);  // a Sim position's x runs along the lot's y
-        }
-        return false;
-    });
-    return tiles;
-}
-
-// Everything that decides where snow lies on the lot, as it is built now.
-struct LotSnowGround {
-    explicit LotSnowGround(std::shared_ptr<const Lot> given) : lot(std::move(given)), heights(*lot) {
-        for (std::size_t layer = 0; layer < 2; ++layer) {
-            if (const auto graph = lot->layerGraphs.find(ts2::content::kLayerGraphInstances[layer]); graph != lot->layerGraphs.end()) {
-                regions[layer] = ts2::sim::RoomMap(graph->second);
-            }
-        }
-        outside = ts2::sim::OutsideGrid(*lot, regions[1]);
-        for (const auto& q : ts2::scene::poolwater::waterQuarters(*lot)) {
-            pools.insert(std::array{q.x, q.y, q.quarter});
-        }
-        if (const auto grid = lot->flatGrids.find(ts2::content::kWaterHeightGridInstance); grid != lot->flatGrids.end()) {
-            water = &grid->second;
-        }
-    }
-
-    std::shared_ptr<const Lot> lot;
-    ts2::scene::Heights heights;
-    std::array<ts2::sim::RoomMap, 2> regions;
-    ts2::sim::OutsideGrid outside;
-    std::set<std::array<int, 3>> pools;  // tile and quarter
-    const ts2::terrain::Array2D* water = nullptr;
-    std::set<std::pair<std::int32_t, std::int32_t>> cleared;
-};
-
-ts2::scene::SnowPlaces snowPlaces(const std::shared_ptr<LotSnowGround>& on, const ts2::sim::World& world, bool poolStylePonds) {
-    ts2::scene::SnowPlaces p;
-    const auto* grid = on->heights.grid();
-    if (grid == nullptr || grid->width < 2 || grid->height < 2) {
-        return p;
-    }
-    p.width = static_cast<std::int32_t>(grid->width) - 1;
-    p.height = static_cast<std::int32_t>(grid->height) - 1;
-    p.groundLevel = ts2::content::groundGridLevel(*on->lot);
-    p.open = [on](std::int32_t storey, float x, float y) { return on->outside.open(storey, x, y).value_or(false); };
-    p.noRoom = [on](float x, float y) { return on->regions[0].roomAt(0, x, y) <= 0 && on->regions[1].roomAt(0, x, y) <= 0; };
-    p.locked = [locked = world.lockedTile()](std::int32_t storey, std::int32_t x, std::int32_t y) { return locked && locked(storey, x, y).value_or(false); };
-    p.beach = [on, side = world.lotShape().beachSide](float x, float y) {
-        constexpr int kSandBands = 3;
-        return on->lot->worldBounds && ts2::content::isBeachLocation(*on->lot->worldBounds, side, y, x, kSandBands);
-    };
-    p.pool = [on](float x, float y) {
-        const float dx = x - std::floor(x) - 0.5f, dy = y - std::floor(y) - 0.5f;
-        const int quarter = std::abs(dx) >= std::abs(dy) ? (dx < 0 ? 0 : 2) : (dy < 0 ? 3 : 1);
-        return on->pools.contains(std::array{static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), quarter});
-    };
-    p.wet = [on, ground = p.groundLevel](std::int32_t x, std::int32_t y) {
-        for (const auto& [dx, dy] : {std::pair{0, 0}, std::pair{1, 0}, std::pair{1, 1}, std::pair{0, 1}}) {
-            const auto top = on->water != nullptr ? ts2::scene::terrainwater::cornerHeight(*on->water, x + dx, y + dy) : std::nullopt;
-            if (top && on->heights.corner(ground, static_cast<float>(x + dx), static_cast<float>(y + dy)) < *top) {
-                return true;
-            }
-        }
-        return false;
-    };
-    p.waterHeight = [on, ground = p.groundLevel, poolStylePonds](float x, float y) -> std::optional<float> {
-        if (on->water == nullptr) {
-            return std::nullopt;
-        }
-        const auto bed = [&](int cx, int cy) { return on->heights.corner(ground, static_cast<float>(cx), static_cast<float>(cy)); };
-        return poolStylePonds ? ts2::scene::terrainwater::levelAround(*on->water, bed, x, y) : ts2::scene::terrainwater::drawnHeightAt(*on->water, x, y);
-    };
-    p.cleared = [on](std::int32_t x, std::int32_t y) { return on->cleared.contains({x, y}); };
-    p.floorHeight = [on, ground = p.groundLevel](float x, float y) { return on->heights.blended(ground, x, y); };
-    constexpr std::uint32_t kWalls = 24;  // the walls and fences as built
-    if (const auto walls = on->lot->wallLayers.find(kWalls); walls != on->lot->wallLayers.end()) {
-        const ts2::wallgraph::PointIndex points(walls->second);
-        for (const auto& w : walls->second.walls) {
-            const auto *from = points(w.from), *to = points(w.to);
-            if (from != nullptr && to != nullptr && from->level == 0 && to->level == 0) {
-                p.walls.push_back({from->x, from->y, to->x, to->y});
-            }
-        }
-    }
-    return p;
-}
 
 } // namespace
 
@@ -176,6 +73,13 @@ void Game::updateLotSnow() {
         snow_.skirtParts = surroundings_.size() + neighborHouses_.size();
         for (const std::size_t i : ts2::scene::snowAroundLot(lot_, around, around.level > 0 ? snowImages() : ts2::scene::SnowImages{})) {
             renderer_.setInstance(lot_, i);
+        }
+        const auto onNeighbors = ts2::scene::snowOnNeighbors(lot_, around, around.level > 0 ? snowImages() : ts2::scene::SnowImages{});
+        for (const std::size_t i : onNeighbors) {
+            renderer_.setInstance(lot_, i);
+        }
+        if (!onNeighbors.empty()) {
+            renderer_.show(lotShown());
         }
         for (const auto& [margin, part] : surroundings_) {
             for (const std::size_t i :
@@ -255,7 +159,6 @@ void Game::updateObjectSnow(bool lies) {
     }
 }
 
-// A rail goes by its middle, a post by where it stands.
 void Game::layFenceSnow() {
     if (!lot_.lotWalls) {
         return;
@@ -266,12 +169,11 @@ void Game::layFenceSnow() {
             continue;
         }
         auto& instance = lot_.instances[i];
-        const bool rail = instance.name.starts_with("rail ");
-        if (!rail && !instance.name.starts_with("post ") && !instance.name.starts_with("arch ")) {
+        const auto place = fencePlace(instance);
+        if (!place) {
             continue;
         }
-        float at[3] = {rail ? 0.5f : 0.0f, 0, 0};
-        instance.transform.apply(at, true);
+        float at[3] = {(*place)[0], (*place)[1], 0};
         toLot.apply(at, true);
         const auto cover = ts2::scene::objectSnow(snowImages(), snow_.reach && snow_.reach->open(instance.level - lot_.groundLevel, at[0], at[1]));
         if (instance.snow != cover) {
@@ -318,9 +220,7 @@ void Game::layLotSnow(const ts2::scene::SnowState& state) {
         ts2::diag::Timer timer("snow: lay on the lot");
         const auto& images = snowImages();
         const auto& world = lotLife_->simulation().world();
-        const auto ground = std::make_shared<LotSnowGround>(lotContent_);
-        ground->cleared = clearedTiles(world);
-        const auto places = snowPlaces(ground, world, realisticPonds_);
+        const auto places = lotSnowPlaces(lotContent_, world, realisticPonds_);
         if (snow_.thinMaterial < 0) {
             // Over the ground and its paints, under rugs and everything else laid on it.
             ts2::scene::Material thin;

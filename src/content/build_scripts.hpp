@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -9,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "content/awnings.hpp"
 #include "content/install.hpp"
 
 namespace ts2::content {
@@ -116,6 +118,19 @@ struct BuildScripts {
     std::string archTextFile;
     std::uint32_t archTextTable = 0;
     const FenceArch* arch(std::uint32_t id) const;
+    // Each awning of awnings.txt by its id: its models, in the order of AwningModel.
+    std::map<std::int32_t, std::array<std::string, kAwningModels>> awnings;
+    // How the Awnings catalog lists each, in the file's order. Their texts are in awningTextFile's table
+    // awningTextTable, a price at string 3N as for walls, and the building tip counts from 1 (0 for none).
+    struct AwningKind {
+        std::int32_t id = 0;
+        int textIndex = -1;
+        int tip = 0;
+        bool inCatalog = true;
+    };
+    std::vector<AwningKind> awningKinds;
+    std::string awningTextFile;
+    std::uint32_t awningTextTable = 0;
     // The fences of fences.txt, in the order they first appear: each one's id, its catalog text index
     // (-1 for none) and whether the Fences catalog may list it (no notInCatalog). Their texts are in
     // fenceTextFile's table fenceTextTable, a price at string 3N as for walls.
@@ -230,6 +245,7 @@ struct BuildScripts {
     void addRoofPatterns(std::string_view text);
     void addRoofKinds(std::string_view text);
     void addFenceArches(std::string_view text);
+    void addAwnings(std::string_view text);
     void addFences(std::string_view text);
     void addPlatforms(std::string_view text);
     void addFireplaces(std::string_view text);

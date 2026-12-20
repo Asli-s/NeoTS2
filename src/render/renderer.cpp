@@ -135,6 +135,9 @@ void SdlGpuRenderer::destroy() {
             SDL_ReleaseGPUGraphicsPipeline(device_, p);
         }
     }
+    for (const NeighborPool& pool : neighborPools_) {
+        SDL_ReleaseGPUTexture(device_, pool.map);
+    }
     for (auto* t : {noOcclusion_, reflection_, reflectionDepth_, poolReflection_.color, poolReflection_.depth, seaReflection_.color, seaReflection_.depth, causticsTile_, poolShadow_, poolShadowDepth_, shadowPictures_, shadowBlurred_, objectScratch_, objectPictures_, objectPlaces_, objectGrid_, objectFloors_}) {
         if (t) {
             SDL_ReleaseGPUTexture(device_, t);

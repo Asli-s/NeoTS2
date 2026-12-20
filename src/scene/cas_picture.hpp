@@ -61,6 +61,9 @@ std::optional<PictureView> objectPictureView(Assets& assets, std::array<float, 3
 // The same for a model that names its own picture camera (its "thumbnailExtension" data list): the
 // camera model `camera` (a name ending "_cres"), which looks at the model as it stands at the origin.
 std::optional<PictureView> objectPictureView(Assets& assets, const std::string& camera);
+// The view for an awning's catalog picture, whose box is `low` to `high`: like an object's, turned 150
+// degrees and tilted 25, and a tenth further away.
+std::optional<PictureView> awningPictureView(Assets& assets, std::array<float, 3> low, std::array<float, 3> high);
 // The view for model `model` (a name ending "_cres") with box `low` to `high`: its own picture
 // camera when it names one, else the camera that fits the box.
 std::optional<PictureView> modelPictureView(Assets& assets, const std::string& model, std::array<float, 3> low, std::array<float, 3> high);

@@ -708,6 +708,14 @@ public:
     // The lot instances the last update added or replaced for objects scripts created or removed, in
     // order, for the renderer (see Renderer::setInstance). Their meshes and materials are in the scene.
     const std::vector<std::size_t>& changedInstances() const { return changedInstances_; }
+    // The dirt piles on the lot that go down into the ground (see ts2::scene::GroundHole), by object id.
+    struct DirtPile {
+        std::int16_t object = 0;
+        int graphic = 0;  // object data 0, its size
+        ts2::scene::Transform place;  // in the scene
+        bool operator==(const DirtPile& o) const { return object == o.object && graphic == o.graphic && place.m == o.place.m; }
+    };
+    std::vector<DirtPile> dirtPiles(const ts2::scene::Scene& scene) const;
     // The scene's meshes whose shapes changed this frame, to be uploaded again (their instances are
     // among changedInstances).
     const std::vector<std::size_t>& changedMeshes() const { return changedMeshes_; }
@@ -880,14 +888,20 @@ public:
     // at the origin without shadows, for its catalog picture. Nullopt when it has no model or the
     // light rig can't be read. Take it out with removeObjectPicture.
     struct ObjectPicture {
-        std::size_t instance = 0;
+        std::vector<std::size_t> instances;
         ts2::scene::PictureView view;
     };
     std::optional<ObjectPicture> addObjectPicture(ts2::scene::Scene& scene, std::uint32_t guid, std::uint32_t named = 0);
     // The same for model `model` with material overrides `overrides`, as a colour choice's picture is drawn.
     std::optional<ObjectPicture> addModelPicture(ts2::scene::Scene& scene, const std::string& model,
                                                  const std::vector<ts2::scenegraph::MaterialOverride>& overrides);
-    void removeObjectPicture(ts2::scene::Scene& scene, std::size_t instance) { freeSimInstance(scene, instance); }
+    // The same for an awning, shown as two tiles of its end piece `cap` back to back.
+    std::optional<ObjectPicture> addAwningPicture(ts2::scene::Scene& scene, const std::string& cap);
+    void removeObjectPicture(ts2::scene::Scene& scene, const ObjectPicture& picture) {
+        for (const std::size_t instance : picture.instances) {
+            freeSimInstance(scene, instance);
+        }
+    }
     // Puts the Sim the appearance editor's Sim view shows into `scene`: a copy of the Sim `sim` with
     // the look picked, standing at the origin in its Sim view pose, out of the lot's actors. Nullopt
     // when it can't be built. Take it out again with removePictureSim.
@@ -1054,6 +1068,7 @@ private:
     // whenever those change.
     void dressForSeason(ts2::scene::Scene& scene);
     // A Sim's scene instance draws nothing from now on and goes to the next Sim drawn.
+    std::size_t addPictureInstance(ts2::scene::Scene& scene, int mesh, const std::string& model, const ts2::scene::Transform& place);
     void freeSimInstance(ts2::scene::Scene& scene, std::size_t index);
     // Gives a Sim's figure the shape its body flags ask for. The game does so each time it dresses a
     // Sim, so flags a script sets show from its next outfit on.

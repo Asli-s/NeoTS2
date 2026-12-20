@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <optional>
 
@@ -132,6 +133,23 @@ void LotSceneBuilder::drawPoolGrid(const std::vector<poolwater::Quarter>& quarte
     b_.place(static_cast<int>(b_.scene().meshes.size() - 1), "pool grid", Transform{}, Part::Grid, content::groundGridLevel(lot_));
 }
 
+// Lays the curved wall's light (see LightMaps::curvedWalls) over it, from the start of the curve to its
+// end. `corner` is its index in the lot.
+void LotSceneBuilder::lightCurvedPoolWall(Primitive& wall, std::size_t corner) {
+    const auto& maps = lightMaps();
+    if (corner >= maps.curvedWalls.size() || maps.walls < 0) {
+        return;
+    }
+    const Image& map = b_.scene().images[static_cast<std::size_t>(maps.walls)];
+    const LightRect light = insetLight(maps.curvedWalls[corner].rect, static_cast<float>(map.width), static_cast<float>(map.height));
+    wall.lightUvs.clear();
+    for (std::size_t i = 0; i + 2 < wall.positions.size(); i += 3) {
+        const float along = curvedpool::alongWall(wall.positions[i], wall.positions[i + 1]);
+        const float down = std::clamp(1 - wall.positions[i + 2] / kLevelHeight, 0.0f, 1.0f);
+        wall.lightUvs.insert(wall.lightUvs.end(), {std::lerp(light[0], light[2], along), std::lerp(light[1], light[3], down)});
+    }
+}
+
 // The curved wall of each rounded pool corner: the game's poolShapeWall model, from the pool's floor
 // up to the ground, turned to the corner. Its wall takes the pool-side pattern of one of the corner's
 // straight pool walls (curvedpool::patternWall) and its top the walls' top material.
@@ -144,7 +162,8 @@ void LotSceneBuilder::drawCurvedPoolCorners() {
     if (model < 0) {
         return;
     }
-    for (const auto& corner : lot_.curvedPools) {
+    for (std::size_t n = 0; n < lot_.curvedPools.size(); ++n) {
+        const auto& corner = lot_.curvedPools[n];
         const auto w = curvedpool::patternWall(corner);
         const auto found = wallAt_.find(edgeKey(w[0], w[1], w[2], w[3], ground - 1));
         if (found == wallAt_.end()) {
@@ -155,10 +174,13 @@ void LotSceneBuilder::drawCurvedPoolCorners() {
         const std::string& pattern = wall.roomLeft || wall.right.empty() ? wall.left : wall.right;
         const int wallMaterial = pattern.empty() ? -1 : b_.material(pattern);
         Mesh mesh = b_.scene().meshes[static_cast<std::size_t>(model)];
-        mesh.name = "curved pool wall";
+        mesh.name = kCurvedPoolWallName;
         for (auto& p : mesh.primitives) {
             const bool top = p.material >= 0 && lower(b_.scene().materials[static_cast<std::size_t>(p.material)].name).ends_with("_top");
             p.material = top ? wallTop_ : wallMaterial;
+            if (!top) {
+                lightCurvedPoolWall(p, n);
+            }
         }
         std::erase_if(mesh.primitives, [](const Primitive& p) { return p.material < 0; });
         if (mesh.primitives.empty()) {
@@ -166,8 +188,12 @@ void LotSceneBuilder::drawCurvedPoolCorners() {
         }
         b_.scene().meshes.push_back(std::move(mesh));
         const float x = static_cast<float>(corner.x), y = static_cast<float>(corner.y);
-        b_.place(static_cast<int>(b_.scene().meshes.size() - 1), "curved pool wall",
-                 Transform::at(x, y, heights_.corner(ground - 1, x, y), curvedpool::turn(corner)), Part::Other, ground - 1);
+        if (auto* instance = b_.place(static_cast<int>(b_.scene().meshes.size() - 1), kCurvedPoolWallName,
+                                      Transform::at(x, y, heights_.corner(ground - 1, x, y), curvedpool::turn(corner)), Part::Other, ground - 1)) {
+            instance->lightMap = lightMaps().walls;
+            instance->incidenceMap = lightMaps().wallIncidence;
+            instance->lightMapOnly = true;
+        }
     }
 }
 

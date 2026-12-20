@@ -60,6 +60,10 @@ std::vector<std::string> applySavedState(SimObject& object, const xobj::SavedObj
 // region grid. The lookup keeps its own copy of the grid.
 World::PlatformRegion platformRegions(const content::Lot& lot);
 
+// The lot's road and sidewalk tiles, by storey (0 the ground's) and tile. Keeps a copy of their grid.
+// Empty for a lot without one.
+World::LockedTile lockedTiles(const content::Lot& lot);
+
 // Sets every neighbor's family number (person data 0x3D) from the family member lists, 0 for a
 // neighbor in no family. A Sim two families list takes the higher id. The game's order is not known yet.
 void repairFamilyNumbers(SavedNeighborhood& hood);

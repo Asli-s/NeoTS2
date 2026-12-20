@@ -1272,6 +1272,13 @@ std::optional<LotUi::PictureToDraw> LotUi::pictureToDraw() {
         coloursToDraw_.erase(coloursToDraw_.begin());
         return asked;
     }
+    if (awningsOpen() && !awningsToDraw_.empty()) {
+        PictureToDraw asked;
+        asked.awning = awningsToDraw_.begin()->first;
+        asked.model = std::move(awningsToDraw_.begin()->second);
+        awningsToDraw_.erase(awningsToDraw_.begin());
+        return asked;
+    }
     return std::nullopt;
 }
 
@@ -1280,6 +1287,17 @@ void LotUi::setDrawnPicture(const PictureToDraw& asked, std::optional<ts2::tga::
         if (picture && previewGrid_ != nullptr) {
             previewPicture_ = fitted(*picture, kDescriptionPictureSide, kDescriptionPictureSide);
             previewGrid_->showDescriptionPicture(&*previewPicture_);
+        }
+        return;
+    }
+    if (asked.awning) {
+        const auto kind = std::ranges::find_if(awningKinds_, [&](const auto& k) { return k.first.id == *asked.awning; });
+        if (picture && kind != awningKinds_.end()) {
+            setAwningPicture(kind->second, *picture);
+            if (!coveringPictures_) {
+                coveringPictures_.emplace(coveringThumbnailsFile_);
+            }
+            coveringPictures_->storeAwning(*asked.awning, *picture);
         }
         return;
     }
@@ -1701,6 +1719,8 @@ void LotUi::showCatalogs(LotLife& life) {
         showFenceCatalog(buildPanel_.grid(), fences_, fenceChosen_);
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Greenhouse) {
         showGreenhouseCatalog(life, buildPanel_.grid());
+    } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Awnings) {
+        showAwningCatalog(buildPanel_.grid());
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Platforms) {
         showPlatformCatalog(buildPanel_.grid());
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Roofs) {
@@ -1739,6 +1759,7 @@ void LotUi::loadWallTools() {
         }
         loadPlatformKinds(scripts);
     }
+    loadAwningKinds(scripts);
     loadRoofKinds(scripts);
     loadElevationTools(scripts);
     if (scripts.wallTextFile.empty()) {
@@ -1830,6 +1851,72 @@ std::optional<LotUi::ScriptedItemText> LotUi::scriptedText(const std::string& fi
         text.bigPicture = fitted(*image, kDescriptionPictureSide, kDescriptionPictureSide);
     }
     return text;
+}
+
+void LotUi::loadAwningKinds(const ts2::content::BuildScripts& scripts) {
+    constexpr std::uint32_t kMaxPictureSide = 512;
+    awningKinds_.clear();
+    awningsToDraw_.clear();
+    awningPrices_.clear();
+    awningChosen_ = 0;
+    ts2::content::CoveringColors pictures{coveringThumbnailsFile_};
+    for (const auto& kind : scripts.awningKinds) {
+        auto text = scriptedText(scripts.awningTextFile, scripts.awningTextTable, kind.textIndex, kind.tip, 0, 0);
+        if (!text) {
+            continue;
+        }
+        awningPrices_[kind.id] = text->price;
+        if (!kind.inCatalog) {
+            continue;
+        }
+        if (const auto image = pictures.awningPicture(kind.id, kMaxPictureSide)) {
+            setAwningPicture(*text, *image);
+        } else {
+            awningsToDraw_[kind.id] = scripts.awnings.at(kind.id)[static_cast<std::size_t>(ts2::content::AwningModel::HCapPole)];
+        }
+        const AwningChoice choice{kind.id, text->price};
+        awningKinds_.emplace_back(choice, std::move(*text));
+    }
+    ts2::content::catalogSort(awningKinds_, [](const auto& k) { return k.first.price; });
+    std::vector<std::uint32_t> ids;
+    for (std::size_t i = 0; i < awningKinds_.size(); ++i) {
+        ids.push_back(static_cast<std::uint32_t>(i + 1));
+    }
+    buildPanel_.setAwnings(std::move(ids));
+}
+
+void LotUi::setAwningPicture(ScriptedItemText& text, const ts2::tga::Pixels& image) {
+    constexpr std::uint32_t kPictureSide = 40;
+    text.picture = fitted(image, kPictureSide, kPictureSide);
+    text.bigPicture = fitted(image, kDescriptionPictureSide, kDescriptionPictureSide);
+}
+
+void LotUi::showAwningCatalog(CatalogGrid& grid) {
+    const auto valid = [&](std::uint32_t id) { return id >= 1 && id <= awningKinds_.size(); };
+    // A kind picked on opening the catalog, or clicked, starts the awning tool with it.
+    if (const auto first = grid.takeFirstPicked(); first && valid(*first)) {
+        awningChosen_ = *first - 1;
+        awningPicked_ = true;
+    }
+    if (const auto chosen = grid.takeChosen(); chosen && valid(*chosen)) {
+        awningChosen_ = *chosen - 1;
+        awningPicked_ = true;
+        const auto& e = awningKinds_[awningChosen_].second;
+        grid.showDescription({e.name, fundsText(e.price), e.description, "", e.bigPicture ? &*e.bigPicture : nullptr});
+    }
+    grid.choose(static_cast<std::uint32_t>(awningChosen_ + 1));
+    grid.showPictures([&](std::uint32_t id) -> const ts2::tga::Pixels* {
+        return valid(id) && awningKinds_[id - 1].second.picture ? &*awningKinds_[id - 1].second.picture : nullptr;
+    });
+}
+
+std::optional<LotUi::AwningChoice> LotUi::awningChoice() const {
+    return awningChosen_ < awningKinds_.size() ? std::optional(awningKinds_[awningChosen_].first) : std::nullopt;
+}
+
+std::int32_t LotUi::awningPrice(std::int32_t id) const {
+    const auto found = awningPrices_.find(id);
+    return found != awningPrices_.end() ? found->second : 0;
 }
 
 void LotUi::loadRoofKinds(const ts2::content::BuildScripts& scripts) {

@@ -2,6 +2,7 @@
 
 #include "content/lighting_state.hpp"
 #include "diag/log.hpp"
+#include "scene/curved_pool.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/season_look.hpp"
 
@@ -87,6 +88,7 @@ public:
             p.lightUvs.insert(p.lightUvs.end(), {at[0] / static_cast<float>(places_.width), at[1] / static_cast<float>(places_.height)});
         }
         p.indices = std::move(cells);
+        coverPoolCorners(p);
         cutAtWater(p);
         return p;
     }
@@ -196,6 +198,41 @@ private:
         return shown;
     }
 
+    // The ground outside a curved pool corner's quarter circle, which no half tile fits, is covered by
+    // a fan from the block's outer corner, just over the ground.
+    void coverPoolCorners(Primitive& p) const {
+        constexpr int kSteps = 24;
+        constexpr float kOver = 0.01f;
+        for (const auto& corner : places_.curvedPools) {
+            const auto c = curvedpool::centre(corner), outer = curvedpool::outerCorner(corner);
+            const float left = std::min(c[0], outer[0]), low = std::min(c[1], outer[1]);
+            if (left < 0 || low < 0 || std::max(c[0], outer[0]) > static_cast<float>(places_.width) ||
+                std::max(c[1], outer[1]) > static_cast<float>(places_.height) || !open(c[0], c[1])) {
+                continue;
+            }
+            const auto at = [&](float x, float y) { return static_cast<std::uint32_t>(index(static_cast<int>(std::lround(x * 2)), static_cast<int>(std::lround(y * 2)))); };
+            const float start = std::numbers::pi_v<float> / 4 * static_cast<float>(corner.direction + 2);
+            const auto onCircle = [&](int step) {
+                const float angle = start - std::numbers::pi_v<float> / 2 * static_cast<float>(step) / kSteps;
+                return std::array{c[0] + curvedpool::kRadius * std::cos(angle), c[1] + curvedpool::kRadius * std::sin(angle)};
+            };
+            const auto first = onCircle(0), end = onCircle(kSteps);
+            const std::uint32_t tip = at(outer[0], outer[1]);
+            std::uint32_t before = at(first[0], first[1]);
+            for (int step = 1; step < kSteps; ++step) {
+                const auto [x, y] = onCircle(step);
+                const auto next = static_cast<std::uint32_t>(p.positions.size() / 3);
+                p.positions.insert(p.positions.end(), {x, y, places_.floorHeight(x, y) + kOver});
+                p.normals.insert(p.normals.end(), {0, 0, 1});
+                p.uvs.insert(p.uvs.end(), {x, y});
+                p.lightUvs.insert(p.lightUvs.end(), {x / static_cast<float>(places_.width), y / static_cast<float>(places_.height)});
+                p.indices.insert(p.indices.end(), {tip, before, next});
+                before = next;
+            }
+            p.indices.insert(p.indices.end(), {tip, before, at(end[0], end[1])});
+        }
+    }
+
     // Takes away what lies below a pond's surface, along the waterline.
     void cutAtWater(Primitive& p) const {
         if (!places_.wet || !places_.waterHeight) {
@@ -289,7 +326,7 @@ private:
         }
     }
 
-    // Over the last tiles the normals turn into the floor's own, which the land around goes on with.
+    // Over the last tiles the normals turn into those the land around goes on with.
     void joinNormals() {
         constexpr float kTiles = 3;
         for (int y = 0; y < rows_; ++y) {
@@ -301,10 +338,10 @@ private:
                 const float px = static_cast<float>(x) / 2, py = static_cast<float>(y) / 2;
                 const float left = std::max(px - 0.5f, 0.0f), right = std::min(px + 0.5f, static_cast<float>(places_.width));
                 const float below = std::max(py - 0.5f, 0.0f), above = std::min(py + 0.5f, static_cast<float>(places_.height));
-                const Point3 floor = normalized({(places_.floorHeight(left, py) - places_.floorHeight(right, py)) / (right - left),
+                const Point3 land = places_.landNormal ? normalized(places_.landNormal(px, py)) : normalized({(places_.floorHeight(left, py) - places_.floorHeight(right, py)) / (right - left),
                                                  (places_.floorHeight(px, below) - places_.floorHeight(px, above)) / (above - below), 1});
                 Point3& n = normals_[index(x, y)];
-                n = normalized({std::lerp(floor[0], n[0], in), std::lerp(floor[1], n[1], in), std::lerp(floor[2], n[2], in)});
+                n = normalized({std::lerp(land[0], n[0], in), std::lerp(land[1], n[1], in), std::lerp(land[2], n[2], in)});
             }
         }
     }
@@ -314,7 +351,19 @@ private:
         for (int y = 0; y < rows_; ++y) {
             for (int x = 0; x < columns_; ++x) {
                 if (x == 0 || y == 0 || x == columns_ - 1 || y == rows_ - 1) {
-                    points_[index(x, y)][2] -= kGroundDrop;
+                    auto& at = points_[index(x, y)];
+                    if (!places_.landNormal) {
+                        at[2] -= kGroundDrop;
+                        continue;
+                    }
+                    // A neighbor's snow lies a little over the land past its lot, following its slope, or
+                    // the neighbor's bare ground would show along the edge.
+                    constexpr float kPast = 0.1f;
+                    const float dx = x == 0 ? -kPast : x == columns_ - 1 ? kPast : 0.0f, dy = y == 0 ? -kPast : y == rows_ - 1 ? kPast : 0.0f;
+                    const auto land = places_.landNormal(at[0], at[1]);
+                    at[0] += dx;
+                    at[1] += dy;
+                    at[2] -= (land[0] * dx + land[1] * dy) / std::max(land[2], 0.1f);
                 }
             }
         }
@@ -325,6 +374,18 @@ private:
     std::vector<Point3> points_, normals_;
     std::vector<bool> low_;
 };
+
+} // namespace
+
+namespace {
+
+// Whether a point lies in the tiles of a curved pool corner under the open sky.
+bool besideCurvedPool(const SnowPlaces& places, float x, float y) {
+    return std::ranges::any_of(places.curvedPools, [&](const auto& corner) {
+        const auto c = curvedpool::centre(corner);
+        return std::abs(x - static_cast<float>(corner.x)) < 1 && std::abs(y - static_cast<float>(corner.y)) < 1 && places.open(0, c[0], c[1]);
+    });
+}
 
 } // namespace
 
@@ -370,8 +431,10 @@ std::vector<ThinSnow> thinSnow(const Scene& scene, const SnowPlaces& places) {
                     // On the ground storey snow also lies under a roof that closes off no region, such as a
                     // porch's, and under a pond's water.
                     const bool quarterOnly = storey > 0 || stage;
+                    // BUGFIX: the original leaves the ground outside a curved pool corner bare under the thin
+                    // layer, though its deep snow covers it.
                     const bool beach = !quarterOnly && places.beach(x, y), noRoom = !quarterOnly && places.noRoom(x, y);
-                    const bool ground = beach ? noRoom && places.wet(tx, ty) : noRoom || places.open(0, x, y);
+                    const bool ground = beach ? noRoom && places.wet(tx, ty) : noRoom || places.open(0, x, y) || (!quarterOnly && besideCurvedPool(places, x, y));
                     if (quarterOnly ? !places.open(storey, x, y) : !ground) {
                         continue;
                     }
@@ -429,12 +492,37 @@ float snowLeastSun(SnowCover::Kind kind, bool night) {
     return kind == SnowCover::Kind::DeepRoof && night && content::realisticNights() ? kRealisticNight : 0.0f;
 }
 
-std::vector<std::size_t> snowOnRoofs(Scene& scene, const SnowState& state, const SnowImages& images) {
+namespace {
+
+// A roof's thin layer, for some snow only.
+SnowCover roofCover(const SnowState& state, const SnowImages& images) {
     constexpr float kTiles = 6;
     SnowCover cover;
     if (state.level == 1 && !state.hail && images.roof >= 0) {
         cover = {SnowCover::Kind::Roof, state.night, {images.roof, images.roof}, {kTiles, kTiles}};
     }
+    return cover;
+}
+
+// The thin layer over the ground, none when nothing lies or its pictures are missing.
+SnowCover thinCover(const SnowState& state, const SnowImages& images) {
+    SnowCover thin;
+    if (state.level > 0 && (state.hail ? images.hail >= 0 : images.first >= 0 && images.second >= 0)) {
+        thin.kind = SnowCover::Kind::Over;
+        thin.night = state.night;
+        thin.images = state.hail ? std::array{images.hail, images.hail} : std::array{images.second, images.first};
+        thin.tiles = state.hail ? std::array{4.0f, 3.0f} : std::array{23.0f, 17.0f};
+    }
+    return thin;
+}
+
+// Hail is never deep.
+bool liesDeep(const SnowState& state, const SnowImages& images) { return state.level > 1 && !state.hail && images.bump >= 0; }
+
+} // namespace
+
+std::vector<std::size_t> snowOnRoofs(Scene& scene, const SnowState& state, const SnowImages& images) {
+    const SnowCover cover = roofCover(state, images);
     std::vector<std::size_t> changed;
     for (std::size_t i = 0; i < scene.instances.size(); ++i) {
         Instance& instance = scene.instances[i];
@@ -473,16 +561,8 @@ std::vector<std::size_t> snowOnProps(Scene& scene, std::size_t first, std::size_
 }
 
 std::vector<std::size_t> snowAroundLot(Scene& scene, const SnowState& state, const SnowImages& images) {
-    const bool lies = state.level > 0 && (state.hail ? images.hail >= 0 : images.first >= 0 && images.second >= 0);
-    // Hail is never deep.
-    const bool deep = lies && state.level > 1 && !state.hail && images.bump >= 0;
-    SnowCover thin;
-    if (lies) {
-        thin.kind = SnowCover::Kind::Over;
-        thin.night = state.night;
-        thin.images = state.hail ? std::array{images.hail, images.hail} : std::array{images.second, images.first};
-        thin.tiles = state.hail ? std::array{4.0f, 3.0f} : std::array{23.0f, 17.0f};
-    }
+    const SnowCover thin = thinCover(state, images);
+    const bool lies = thin.kind != SnowCover::Kind::None, deep = lies && liesDeep(state, images);
     SnowCover ground = thin, road = thin;
     if (deep) {
         ground = {SnowCover::Kind::Deep, state.night, {images.bump, images.bump}};
@@ -497,8 +577,7 @@ std::vector<std::size_t> snowAroundLot(Scene& scene, const SnowState& state, con
     std::vector<std::size_t> changed;
     for (std::size_t i = 0; i < scene.instances.size(); ++i) {
         Instance& instance = scene.instances[i];
-        const bool besideGround = instance.neighborHouse && instance.lightMapMultiply;
-        if ((instance.part != Part::Skirt && !besideGround && instance.skirtSand == 0) || instance.name == kLotSeaName || instance.name == kLotSeaDepthName) {
+        if ((instance.part != Part::Skirt && instance.skirtSand == 0) || instance.name == kLotSeaName || instance.name == kLotSeaDepthName) {
             continue;
         }
         bool hidden = instance.hidden;
@@ -511,6 +590,43 @@ std::vector<std::size_t> snowAroundLot(Scene& scene, const SnowState& state, con
                 hidden = instance.roadSnow != (snowyRoads ? roads : 0);
             }
         }
+        if (instance.snow != cover || instance.hidden != hidden) {
+            instance.snow = cover;
+            instance.hidden = hidden;
+            changed.push_back(i);
+        }
+    }
+    return changed;
+}
+
+std::vector<std::size_t> snowOnNeighbors(Scene& scene, const SnowState& state, const SnowImages& images) {
+    SnowCover thin = thinCover(state, images), ground = thin;
+    if (thin.kind != SnowCover::Kind::None) {
+        thin.kind = SnowCover::Kind::Alone;
+        thin.landLight = ground.landLight = true;
+    }
+    SnowCover deep, deepRoof;
+    if (liesDeep(state, images)) {
+        deep = {SnowCover::Kind::Deep, state.night, {images.bump, images.bump}};
+        deep.landLight = true;
+        ground = deep;
+        deepRoof = {SnowCover::Kind::DeepRoof, state.night, {images.bump, images.bump}};
+    }
+    const SnowCover object = objectSnow(images, state.level > 0 && !state.hail), roof = roofCover(state, images);
+    std::vector<std::size_t> changed;
+    for (std::size_t i = 0; i < scene.instances.size(); ++i) {
+        Instance& instance = scene.instances[i];
+        const NeighborSnow kind = instance.neighborSnow;
+        if (kind == NeighborSnow::None) {
+            continue;
+        }
+        const SnowCover& cover = kind == NeighborSnow::Object ? object
+                                 : kind == NeighborSnow::Roof ? roof
+                                 : kind == NeighborSnow::Ground ? ground
+                                 : kind == NeighborSnow::Thin ? thin
+                                 : kind == NeighborSnow::Deep ? deep
+                                                              : deepRoof;
+        const bool hidden = kind >= NeighborSnow::Thin && cover.kind == SnowCover::Kind::None;
         if (instance.snow != cover || instance.hidden != hidden) {
             instance.snow = cover;
             instance.hidden = hidden;

@@ -30,6 +30,7 @@ constexpr std::size_t kWantCategory = 0x2F;  // the category of objects it count
 constexpr std::size_t kNumAttributes = 0x3A;
 constexpr std::size_t kObjectArrayCount = 0x3B;
 constexpr std::size_t kDefaultModel = 0x48;  // the row of its model names (string table 0x85) a new object shows
+constexpr std::size_t kRugColor = 0x4C;       // on a rug, 3: drawn in the object's own colour (see scene::showsOwnColor)
 constexpr std::size_t kSceneClass = 0x63;    // a plain object's scene record class: 0 cObject, 1 cAnimatable, 2 cLocomotable
 } // namespace field
 

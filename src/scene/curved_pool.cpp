@@ -1,5 +1,6 @@
 #include "scene/curved_pool.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -72,18 +73,36 @@ Point centre(const content::CurvedPoolCorner& corner) {
     }
 }
 
+Point outerCorner(const content::CurvedPoolCorner& corner) {
+    const Point c = centre(corner);
+    return {2 * static_cast<float>(corner.x) - c[0], 2 * static_cast<float>(corner.y) - c[1]};
+}
+
 float turn(const content::CurvedPoolCorner& corner) {
     return static_cast<float>((corner.direction + 6) % 8) * std::numbers::pi_v<float> / 4;
 }
 
-std::array<float, 4> patternWall(const content::CurvedPoolCorner& corner) {
-    const auto x = static_cast<float>(corner.x), y = static_cast<float>(corner.y);
-    switch (corner.direction) {
-    case 0: return {x, y + 1, x + 1, y + 1};
-    case 2: return {x - 1, y, x - 1, y + 1};
-    case 4: return {x, y - 1, x - 1, y - 1};
-    default: return {x + 1, y, x + 1, y - 1};
+std::array<std::array<float, 4>, 4> wallsBehind(const content::CurvedPoolCorner& corner) {
+    // The two sides meet at the outer corner, and the curve runs the same way round for every direction.
+    const Point c = centre(corner), outer = outerCorner(corner);
+    const bool across = corner.direction % 4 == 0;
+    const Point begin = across ? Point{c[0], outer[1]} : Point{outer[0], c[1]}, end = across ? Point{outer[0], c[1]} : Point{c[0], outer[1]};
+    const auto half = [](const Point& a, const Point& b) { return Point{(a[0] + b[0]) / 2, (a[1] + b[1]) / 2}; };
+    const std::array<Point, 5> points{begin, half(begin, outer), outer, half(outer, end), end};
+    std::array<std::array<float, 4>, 4> walls{};
+    for (std::size_t i = 0; i < walls.size(); ++i) {
+        walls[i] = {points[i][0], points[i][1], points[i + 1][0], points[i + 1][1]};
     }
+    return walls;
+}
+
+std::array<float, 4> patternWall(const content::CurvedPoolCorner& corner) {
+    return wallsBehind(corner)[0];
+}
+
+float alongWall(float x, float y) {
+    // The model's circle is about (1, -1).
+    return std::clamp(std::atan2(y + 1, 1 - x) / (std::numbers::pi_v<float> / 2), 0.0f, 1.0f);
 }
 
 bool touches(const content::CurvedPoolCorner& corner, float x0, float y0, float x1, float y1) {

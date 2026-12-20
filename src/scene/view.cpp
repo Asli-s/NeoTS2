@@ -154,7 +154,8 @@ std::vector<std::uint8_t> visibleInstances(const Scene& scene, const View& view)
             show = view.buildGrid && instance.level == view.level;
             break;
         case Part::Object:
-            show = show && std::none_of(instance.walls.begin(), instance.walls.end(), isCut);
+            show = show && std::none_of(instance.walls.begin(), instance.walls.end(), isCut) &&
+                   (!instance.needsWallsUp || instance.level < view.level || view.walls == WallView::Up || instance.neighborHouse);
             break;
         default:
             break;

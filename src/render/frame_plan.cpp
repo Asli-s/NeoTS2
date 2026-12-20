@@ -891,6 +891,9 @@ bool FramePlan::writesDepthFirst(const Draw& d) {
     if (d.instance->refusedLook || m == nullptr) {
         return true;
     }
+    if (m->neverWritesDepth) {
+        return false;
+    }
     const bool blendMode = m->alpha == scene::AlphaMode::Opaque || m->alpha == scene::AlphaMode::Blend;
     const auto named = [&](const char* word) { return m->name.find(word) != std::string::npos; };
     return blendMode && !named("book") && !named("teddybear") && !named("bed");
@@ -943,6 +946,11 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
         fu.caustics[0] = static_cast<float>(m->caustics);
         const auto light = s.objectLighting_ ? s.objectLighting_->textureLight : std::array<float, 3>{1, 1, 1};
         std::copy(light.begin(), light.end(), fu.caustics + 1);
+        if (m->caustics == 2 && s.objectLighting_ && !s.objectLighting_->lights.empty()) {
+            const auto toSun = normalize(s.objectLighting_->lights.front().direction);
+            u.vertex.frame.cel[0] = -1;
+            std::copy(toSun.begin(), toSun.end(), u.vertex.frame.celLight);
+        }
     }
     TextureRef texture{TextureRef::Kind::White, 0};
     if (m && m->image >= 0 && q.hasImage(m->image)) {
@@ -1436,9 +1444,9 @@ void FramePlan::poolCasters(const RendererState& s, const ResourceQuery& q, cons
     const auto& meshes = q.meshes();
     for (std::size_t i = 0; i < s.instances_.size(); ++i) {
         const auto& instance = s.instances_[i];
-        const bool object = instance.part == scene::Part::Object;
+        const bool object = instance.part == scene::Part::Object || instance.shadesPool;
         if (instance.mesh < 0 || static_cast<std::size_t>(instance.mesh) >= meshes.size() ||
-            (!object && instance.part != scene::Part::Floor && instance.part != scene::Part::Wall)) {
+            (!object && !instance.neighborHouse && instance.part != scene::Part::Floor && instance.part != scene::Part::Wall)) {
             continue;
         }
         Mat4 model;

@@ -70,6 +70,8 @@ bool surfaceOpen(const array3d::Array3D& surface, int level, float x, float y);
 // Whether one quarter of a tile has no surface. Quarters are in the grid's order: left, bottom,
 // right, top, as the floor grid stores its patterns.
 bool surfaceQuarterOpen(const array3d::Array3D& surface, int level, int x, int y, std::size_t quarter);
+// Whether one quarter of a tile, in the same order, shows no floor: it has no pattern, or no surface.
+bool floorQuarterEmpty(const content::Lot& lot, int level, int x, int y, std::size_t quarter);
 
 // The name a script's material takes on a mesh group the lot's save cut a hole in. A counter top is
 // saved as "<top>-cutout-<mask>", and the mask stays with the group, so that a top turning from clean
@@ -429,6 +431,13 @@ struct LotGround {
     // The ground grid's triangles on every quarter tile, each inside one quarter, before those with
     // a floor are left out (see regridLotGround).
     std::vector<std::uint32_t> gridQuarters;
+    // While holes are cut in it (see cutGroundHoles): how many points of `between` are its own, and the
+    // triangles of each primitive without them.
+    struct Uncut {
+        std::size_t between = 0;
+        std::vector<std::vector<std::uint32_t>> indices;
+    };
+    std::optional<Uncut> uncut;
 };
 
 // Middles of wall segments (doubled, so they are whole numbers) by level.
@@ -510,6 +519,8 @@ void addValleys(Surfaces& surfaces, const RoofShape& a, const RoofShape& b, int 
 
 // A lot's ponds have both surfaces, and the weather decides which one shows.
 inline constexpr const char* kPondWaterName = "pond water";
+// Each has a mesh of its own.
+inline constexpr const char* kCurvedPoolWallName = "curved pool wall";
 inline constexpr const char* kPondIceName = "pond ice";
 // Shows the ponds' ice in place of their water, or the water again. Ponds keep their water where the
 // game has no ice. The instances changed are returned.

@@ -1,6 +1,7 @@
 #include "scene/lot_scene.hpp"
 #include "scene/lot_scene_builder.hpp"
 
+#include "content/awnings.hpp"
 #include "content/lot.hpp"
 #include "content/neighborhood.hpp"
 #include "diag/log.hpp"
@@ -8,6 +9,7 @@
 #include "formats/dbpf.hpp"
 #include "formats/objd.hpp"
 #include "formats/resource_types.hpp"
+#include "scene/curved_pool.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/view.hpp"
 #include "scene/pool_water.hpp"
@@ -275,6 +277,15 @@ bool surfaceQuarterOpen(const array3d::Array3D& surface, int level, int x, int y
     return surface.elementSize == 4 && quarters.size() == 4 && quarter < 4 && quarters[quarter] == 0;
 }
 
+bool floorQuarterEmpty(const content::Lot& lot, int level, int x, int y, std::size_t quarter) {
+    const auto floors = lot.grids.find(content::kFloorGridInstance);
+    if (floors == lot.grids.end() || floors->second.i16(level, x, y, quarter) == 0) {
+        return true;
+    }
+    const auto surface = lot.grids.find(content::kSurfaceGridInstance);
+    return surface != lot.grids.end() && surfaceQuarterOpen(surface->second, level, x, y, quarter);
+}
+
 std::string withSavedCutout(const std::string& material, const std::string& group,
                             const std::vector<scenegraph::MaterialOverride>& saved) {
     static constexpr std::string_view kCutout = "-cutout-";
@@ -347,6 +358,7 @@ LotSceneStats LotSceneBuilder::build() {
     collectWalls();
     placeFencePosts();
     placeArches();
+    placeAwnings();
     setLotHeights(b_.scene(), lot_);
     placeObjects();
     placeSims();
@@ -480,6 +492,7 @@ void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps
     drawWalls();
     placeFencePosts();
     placeArches();
+    placeAwnings();
     part.reset();
     auto kept = std::make_shared<LotWalls>();
     kept->walls = walls_;
@@ -906,6 +919,56 @@ void LotSceneBuilder::placeArches() {
     }
 }
 
+// An awning has a model for each tile, in the middle of the tile on the floor of its storey. Posts that
+// aren't part of that model stand beside it, turned the same way.
+void LotSceneBuilder::placeAwnings() {
+    const auto grid = lot_.grids.find(content::kAwningGridInstance);
+    if (grid == lot_.grids.end() || grid->second.elementSize != 8) {
+        return;
+    }
+    using content::AwningModel;
+    const auto& scripts = assets_.buildScripts();
+    const content::Awnings awnings(grid->second, content::awningWalls(lot_));
+    const auto& g = grid->second;
+    const auto place = [&](const std::string& model, float x, float y, float angle, int level) {
+        const int mesh = model.empty() ? -1 : b_.model(model, {});
+        if (mesh < 0) {
+            return;
+        }
+        if (auto* placed = b_.place(mesh, "awning " + model, Transform::at(x, y, heights_.blended(level, x, y), angle), Part::Object, level)) {
+            placed->sunTest = SunTest::AboveBox;
+            placed->needsWallsUp = true;
+            wallParts_.push_back(b_.scene().instances.size() - 1);
+        }
+        ++stats_.awningPieces;
+    };
+    for (std::int32_t level = 0; level < static_cast<std::int32_t>(g.levels); ++level) {
+        for (std::int32_t x = 0; x < static_cast<std::int32_t>(g.width); ++x) {
+            for (std::int32_t y = 0; y < static_cast<std::int32_t>(g.height); ++y) {
+                const content::AwningTile tile{x, y, level};
+                const auto look = scripts.awnings.find(awnings.awningAt(tile));
+                const std::int32_t shape = look != scripts.awnings.end() ? awnings.shapeAt(tile) : -1;
+                if (shape < 0) {
+                    continue;
+                }
+                const auto modelOf = [&](AwningModel m) -> const std::string& { return look->second[static_cast<std::size_t>(m)]; };
+                auto [part, direction] = content::awningPiece(shape);
+                const float angle = static_cast<float>(direction) * kPi / 4;
+                const bool ownPosts = part == AwningModel::QCap || part == AwningModel::HCorner || part == AwningModel::HCap;
+                const auto posts = ownPosts ? awnings.posts(tile) : std::vector<std::array<float, 2>>{};
+                // A half cap has a second model with its posts on it.
+                const bool withPosts = part == AwningModel::HCap && !posts.empty() && b_.model(modelOf(AwningModel::HCapPole), {}) >= 0;
+                place(modelOf(withPosts ? AwningModel::HCapPole : part), static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f, angle, level);
+                if (!withPosts) {
+                    for (const auto& post : posts) {
+                        place(modelOf(AwningModel::Pole), post[0], post[1], angle, level);
+                    }
+                }
+            }
+        }
+    }
+}
+
 LightMaps& LotSceneBuilder::lightMaps() {
     if (!b_.scene().lightMaps) {
         b_.scene().lightMaps.emplace();
@@ -1021,6 +1084,11 @@ void LotSceneBuilder::cutWalls() {
     }
 }
 
+// One texel in from each side, the game's inset for these rects.
+LightRect LotSceneBuilder::insetLight(const LightMaps::Rect& rect, float mapWidth, float mapHeight) {
+    return {(rect.x0 + 1) / mapWidth, (rect.y0 + 1) / mapHeight, (rect.x1 - 1) / mapWidth, (rect.y1 - 1) / mapHeight};
+}
+
 // Each wall and each hub on its own, in full and cut down, so that views can choose.
 void LotSceneBuilder::drawWalls() {
     if (walls_.empty()) {
@@ -1038,11 +1106,27 @@ void LotSceneBuilder::drawWalls() {
         const int level = w.level - ground;
         return left ? std::array<int, 5>{level, x0, y0, x1, y1} : std::array<int, 5>{level, x1, y1, x0, y0};
     };
+    // The curved pool walls come first, each four faces wide.
+    constexpr std::size_t kMostCurvedWalls = 1024;  // far more than fit on a lot, for broken files
+    for (std::size_t n = 0; !rebuilding_ && n < std::min(lot_.curvedPools.size(), kMostCurvedWalls); ++n) {
+        LightMaps::CurvedWall curved;
+        const auto behind = curvedpool::wallsBehind(lot_.curvedPools[n]);
+        for (std::size_t k = 0; k < behind.size(); ++k) {
+            curved.faces[k][0] = -1;
+            for (std::size_t c = 0; c < 4; ++c) {
+                curved.faces[k][c + 1] = static_cast<int>(std::lround(behind[k][c]));
+            }
+        }
+        const int x0 = (maps.wallSlots % kPerRow) * kRectWidth, y0 = (maps.wallSlots / kPerRow) * kRectHeight;
+        curved.rect = {x0, y0, x0 + 4 * kRectWidth, y0 + kRectHeight};
+        maps.wallSlots += 4;
+        maps.curvedWalls.push_back(curved);
+    }
     for (const auto& w : walls_) {
         for (const bool left : {true, false}) {
             const auto key = faceKey(w, left);
             if (!maps.wallRects.contains(key)) {
-                const int i = static_cast<int>(maps.wallRects.size());
+                const int i = maps.wallSlots++;
                 const int x0 = (i % kPerRow) * kRectWidth, y0 = (i / kPerRow) * kRectHeight;
                 maps.wallRects[key] = {x0, y0, x0 + kRectWidth, y0 + kRectHeight};
             }
@@ -1051,7 +1135,7 @@ void LotSceneBuilder::drawWalls() {
             }
         }
     }
-    const auto atlasHeight = static_cast<std::uint32_t>(std::max<std::size_t>(1, (maps.wallRects.size() + kPerRow - 1) / kPerRow) * kRectHeight);
+    const auto atlasHeight = static_cast<std::uint32_t>(std::max(1, (maps.wallSlots + kPerRow - 1) / kPerRow) * kRectHeight);
     const float atlasW = static_cast<float>(kAtlasWidth), atlasH = static_cast<float>(atlasHeight);
     // A rebuild keeps the scene's wall light map, which the caller grows by the new rows.
     if (!rebuilding_) {
@@ -1063,15 +1147,23 @@ void LotSceneBuilder::drawWalls() {
         b_.scene().images.push_back(std::move(atlas));
         maps.wallIncidence = addIncidence(b_.scene().images.back());
     }
-    // As texture coordinates, one texel in from each side (the game's inset for these rects).
     auto lightRect = [&](const ThickWall& w, bool left) -> std::optional<LightRect> {
         const auto it = maps.wallRects.find(faceKey(w, left));
         if (it == maps.wallRects.end()) return std::nullopt;
-        const auto& r = it->second;
-        return LightRect{(r.x0 + 1) / atlasW, (r.y0 + 1) / atlasH, (r.x1 - 1) / atlasW, (r.y1 - 1) / atlasH};
+        return insetLight(it->second, atlasW, atlasH);
     };
+    // The straight walls behind a curved pool wall stay in the ground, and their tops would show through it.
+    std::set<EdgeKey> behindCurves;
+    for (const auto& corner : lot_.curvedPools) {
+        for (const auto& b : curvedpool::wallsBehind(corner)) {
+            behindCurves.insert(edgeKey(b[0], b[1], b[2], b[3], ground - 1));
+        }
+    }
     for (std::size_t i = 0; i < walls_.size(); ++i) {
         const auto& w = walls_[i];
+        if (behindCurves.contains(edgeKey(w.q.x0, w.q.y0, w.q.x1, w.q.y1, w.level))) {
+            continue;
+        }
         const std::array<std::optional<LightRect>, 2> rects{lightRect(w, true), lightRect(w, false)};
         for (const bool cut : {false, true}) {
             if (cut && !w.cuttable) {

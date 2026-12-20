@@ -108,6 +108,7 @@ private:
     std::string patternMaterial(const std::string& name, bool wall);
     void placeFencePosts();
     void placeArches();
+    void placeAwnings();
     LightMaps& lightMaps();
     int addIncidence(const Image& lightMap);
     void makeFloorLightMaps();
@@ -116,6 +117,8 @@ private:
     // Ties an object the game treats as a window to the walls it is placed against (see hidesWithWalls).
     void tieToWalls(const Shown& o);
     void drawWalls();
+    // A wall face's light in the wall light map, as texture coordinates.
+    static LightRect insetLight(const LightMaps::Rect& rect, float mapWidth, float mapHeight);
     // Copies the roof shapes the kept walls' attic tops follow, which go with this builder.
     static void keepGables(LotWalls& kept);
     void keepWalls();
@@ -143,6 +146,7 @@ private:
     void drawPoolWater();
     void drawPoolGrid(const std::vector<poolwater::Quarter>& quarters);
     void drawCurvedPoolCorners();
+    void lightCurvedPoolWall(Primitive& wall, std::size_t corner);
     void drawPondWater();
     void drawPondsAsPools(const terrain::Array2D& water, const std::function<float(int, int)>& terrain, int ground);
 

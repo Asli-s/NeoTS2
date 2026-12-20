@@ -93,6 +93,10 @@ struct NeighborhoodSceneStats {
 // built, turned with it).
 std::array<std::int64_t, 4> effectTiles(const nhood::LotDescription& lot);
 
+// The same tiles in the neighborhood's units (x0, y0, x1, y1), or the whole lot when nothing is left
+// beside its roads.
+std::array<float, 4> groundBesideRoads(const LotFootprint& lot);
+
 // A lot's footprint as addNeighborhood places it, before its imposter and highlights are added.
 LotFootprint lotFootprint(const nhood::LotDescription& lot);
 

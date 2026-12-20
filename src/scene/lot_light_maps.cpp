@@ -4,8 +4,10 @@
 #include "scene/light_map_texels.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 
 namespace ts2::scene::lotlightmaps {
 
@@ -86,6 +88,53 @@ void putIncidence(Image* target, const Image& lightMap, const lotlighting::Setti
     Image incidence = incidenceMap(lightMap, settings.incidenceScale, heightClamp);
     if (incidence.width == target->width && incidence.height == target->height) {
         *target = std::move(incidence);
+    }
+}
+
+// Lights the curved pool walls from the straight ones behind them. A point of the curve takes the light
+// of the two sides it bulges into, straight behind it on each, by how far it faces them.
+// BUGFIX: the original means each quarter of the curve to show the wall behind it, but its model asks for
+// the first wall all along, so the light breaks off where the curve ends.
+void lightCurvedWalls(const LightMaps& maps, Image& image) {
+    for (const auto& curved : maps.curvedWalls) {
+        std::array<const LightMaps::Rect*, 4> faces{};
+        for (std::size_t k = 0; k < faces.size(); ++k) {
+            const auto at = maps.wallRects.find(curved.faces[k]);
+            faces[k] = at != maps.wallRects.end() ? &at->second : nullptr;
+        }
+        if (std::ranges::find(faces, nullptr) != faces.end()) {
+            continue;
+        }
+        const auto& r = curved.rect;
+        const auto inside = [&](const LightMaps::Rect& b) {
+            return b.x0 >= 0 && b.y0 >= 0 && b.x1 - b.x0 > 2 && b.x1 <= static_cast<int>(image.width) && b.y1 <= static_cast<int>(image.height) &&
+                   b.y1 - b.y0 == r.y1 - r.y0;
+        };
+        if (!inside(r) || !std::ranges::all_of(faces, [&](const auto* f) { return inside(*f); })) {
+            continue;
+        }
+        // The light `tiles` along the two faces from `first` on.
+        const auto along = [&](std::size_t first, float tiles, int row, std::size_t channel) {
+            const std::size_t face = tiles < 1 ? first : first + 1;
+            const auto& f = *faces[face];
+            const float x = 0.5f + std::clamp(tiles - static_cast<float>(face - first), 0.0f, 1.0f) * static_cast<float>(f.x1 - f.x0 - 2);
+            const int left = std::min(static_cast<int>(x), f.x1 - f.x0 - 2);
+            const auto texel = [&](int dx) {
+                return static_cast<float>(image.rgba[(static_cast<std::size_t>(f.y0 + row) * image.width + static_cast<std::size_t>(f.x0 + left + dx)) * 4 + channel]);
+            };
+            return std::lerp(texel(0), texel(1), x - static_cast<float>(left));
+        };
+        const float length = static_cast<float>(r.x1 - r.x0 - 2);
+        for (int x = r.x0; x < r.x1; ++x) {
+            const float part = std::clamp((static_cast<float>(x - r.x0) - 0.5f) / length, 0.0f, 1.0f);
+            const float angle = part * std::numbers::pi_v<float> / 2, s = std::sin(angle), c = std::cos(angle);
+            for (int y = r.y0; y < r.y1; ++y) {
+                for (std::size_t k = 0; k < 4; ++k) {
+                    const float light = along(0, 2 * s, y - r.y0, k) * c * c + along(2, 2 * (1 - c), y - r.y0, k) * s * s;
+                    image.rgba[(static_cast<std::size_t>(y) * image.width + static_cast<std::size_t>(x)) * 4 + k] = static_cast<std::uint8_t>(std::lround(light));
+                }
+            }
+        }
     }
 }
 
@@ -410,6 +459,8 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
             }
         }
     }
+    lightCurvedWalls(maps, *walls);
+    lightCurvedWalls(maps, before);
     // Walls take 0.8 for the height clamp.
     putIncidence(image(maps.wallIncidence), before, settings, 0.8f);
 }

@@ -788,7 +788,7 @@ void Game::hoverHand(const std::vector<std::uint8_t>& shown) {
         }
     } else if (buyTool_ == app::LotUi::Tool::Wall || buyTool_ == app::LotUi::Tool::Floor || buyTool_ == app::LotUi::Tool::WallPaint ||
                buyTool_ == app::LotUi::Tool::Stairs || buyTool_ == app::LotUi::Tool::Platform || buyTool_ == app::LotUi::Tool::Roof ||
-               buyTool_ == app::LotUi::Tool::GardenPlot ||
+               buyTool_ == app::LotUi::Tool::GardenPlot || buyTool_ == app::LotUi::Tool::Awning ||
                buyTool_ == app::LotUi::Tool::RoofPattern || buyTool_ == app::LotUi::Tool::AutoRoof || buyTool_ == app::LotUi::Tool::RoofAngle || buyTool_ == app::LotUi::Tool::Level ||
                buyTool_ == app::LotUi::Tool::Sculpt) {
         lotLife_->setDesignHovered(0);
@@ -858,6 +858,7 @@ void Game::updateBuildTools(const std::vector<std::uint8_t>& shown) {
     updateStairsTool(ray(Tool::Stairs, stairsMouse_));
     updatePlatformTool(shown, ray(Tool::Platform, platformMouse_));
     updatePlotTool(shown, ray(Tool::GardenPlot, plotMouse_));
+    updateAwningTool(shown, ray(Tool::Awning, awningMouse_));
     updateRoofTool(shown, ray(Tool::Roof, roofMouse_));
     updateRoofAngleTool(ray(Tool::RoofAngle, roofMouse_));
     updateLevelTool(shown, ray(Tool::Level, levelScreenMouse_));
@@ -1092,6 +1093,11 @@ void Game::updateCatalogPicks() {
     } else if (buyTool_ == app::LotUi::Tool::Platform && !lotUi_.platformCategoryOpen()) {
         buyTool_ = app::LotUi::Tool::Hand;
     }
+    if (lotUi_.takeAwningPicked()) {
+        pickBuyTool(app::LotUi::Tool::Awning);
+    } else if (buyTool_ == app::LotUi::Tool::Awning && !lotUi_.awningsOpen()) {
+        buyTool_ = app::LotUi::Tool::Hand;
+    }
     if (lotUi_.takeRoofPicked()) {
         pickBuyTool(app::LotUi::Tool::Roof);
     } else if (buyTool_ == app::LotUi::Tool::Roof && !lotUi_.roofTypesOpen()) {
@@ -1150,7 +1156,9 @@ void Game::showLotPanels(std::uint64_t now) {
     if (const auto asked = lotUi_.pictureToDraw()) {
         auto colours = asked->also;
         colours.insert(colours.begin(), {asked->material, asked->subset});
-        lotUi_.setDrawnPicture(*asked, asked->guid != 0 ? drawObjectPicture(asked->guid, asked->named) : drawColourPicture(asked->model, colours));
+        lotUi_.setDrawnPicture(*asked, asked->awning    ? drawAwningPicture(asked->model)
+                                       : asked->guid != 0 ? drawObjectPicture(asked->guid, asked->named)
+                                                          : drawColourPicture(asked->model, colours));
     }
     lotUi_.showNotifications(*lotLife_, static_cast<double>(now - lastFrame_) / 1e9);
 }
@@ -1242,6 +1250,9 @@ void Game::sendLotChanges() {
             }
             lotPicker_.update(lot_, instance);
         }
+    }
+    if (!lotLife_->changedInstances().empty() || groundCut_ != lot_.lotGround.get()) {
+        updateGroundHoles();
     }
     for (const auto& [instance, place] : lotLife_->movedObjects()) {
         renderer_.setPlace(instance, place);

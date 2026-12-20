@@ -40,6 +40,17 @@ struct StreamUpload {
     std::uint32_t capacity = 0;  // bytes
 };
 
+// A neighbor's pool (a real house's) and its shadow map.
+struct NeighborPool {
+    SDL_GPUTexture* map = nullptr;
+    std::array<float, 4> area{};  // x0, y0, x1, y1 in the world
+    PoolLight light{};
+    // What the map was drawn for.
+    Vec3 toSun{};
+    const void* scene = nullptr;
+    std::size_t instances = 0;
+};
+
 // Draws a Scene with the GPU through SDL (Direct3D 12 or Vulkan): opaque surfaces first, then
 // alpha-tested ones, then blended ones. Shaders are loaded from files in `shaderFolder`.
 class SdlGpuRenderer final : public RendererState, private ResourceQuery {
@@ -275,6 +286,10 @@ private:
     // uniforms they are read with. False when they couldn't be drawn (no sun or no flipbook).
     // Without `passes` the caustics tile and the pool's shadow map are taken as they were drawn last.
     [[nodiscard]] bool drawPoolCaustics(const Frame& f, const Draw& pool, ShadowUniforms& shadows, bool passes = true);
+    void drawPoolShadow(const Frame& f, const PoolLight& light, SDL_GPUTexture* map);
+    void drawNeighborPoolShadows(const Frame& f, const std::vector<Draw>& blended);
+    [[nodiscard]] const NeighborPool* neighborPoolOf(const Draw& d) const;
+    void pushShadows(const Frame& f, const ShadowUniforms& shadows);
     [[nodiscard]] std::size_t drawShadows(const Frame& f);
     void makeObjectShadowPipelines(const std::filesystem::path& shaders);
     // Makes the objects' pictures, list and grid again when the shadows' layout changed.
@@ -425,6 +440,10 @@ private:
     SDL_GPUSampler* causticsSampler_ = nullptr;  // repeats the tile at its full size
     SDL_GPUTexture* poolShadow_ = nullptr;
     SDL_GPUTexture* poolShadowDepth_ = nullptr;
+    // The shadow maps of the neighbors' pools (real houses), the nearest to the camera this frame first.
+    std::vector<NeighborPool> neighborPools_;
+    std::size_t neighborPoolsShown_ = 0;
+    ShadowUniforms shadowsPushed_{};
 
     // The Sims' projected shadows: their pictures and the same blurred, an atlas each (see
     // kShadowTilesAcross), and how they are drawn and read.

@@ -42,6 +42,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <numbers>
 
 namespace {
 
@@ -2424,6 +2425,30 @@ void snowLiesOnLots() {
     }
     // 36 tiles less 12 under the house, the road and the pool, 8 triangles each.
     CHECK(!covered && deep.indices.size() == (36 - 12 - 2) * 8 * 3);
+    // A curved pool corner over tiles (2, 2) to (3, 3): a fan covers the ground outside its quarter circle.
+    places.pool = [](float x, float y) { return x >= 2 && x < 4 && y >= 2 && y < 4; };
+    const auto square = deepSnow(places);
+    places.curvedPools = {{3, 3, 0}};
+    const auto curved = deepSnow(places);
+    CHECK(curved.indices.size() == square.indices.size() + 24 * 3 && curved.positions.size() == square.positions.size() + 23 * 3);
+    float fan = 0;
+    bool faceUp = true;
+    for (std::size_t i = square.indices.size(); i + 2 < curved.indices.size(); i += 3) {
+        const float *a = &curved.positions[curved.indices[i] * 3], *b = &curved.positions[curved.indices[i + 1] * 3],
+                    *c = &curved.positions[curved.indices[i + 2] * 3];
+        const float twice = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        faceUp = faceUp && twice > -1e-5f;
+        fan += twice / 2;
+    }
+    CHECK(faceUp && std::abs(fan - (4 - std::numbers::pi_v<float>)) < 0.01f);
+    places.curvedPools = {{300, 3, 0}, {-5, 3, 4}};  // off the lot
+    CHECK(deepSnow(places).indices.size() == square.indices.size());
+    // The normals at the lot's edge can be given.
+    places.landNormal = [](float, float) { return std::array<float, 3>{0.6f, 0, 0.8f}; };
+    CHECK(std::abs(deepSnow(places).normals[0] - 0.6f) < 1e-5f);
+    places.landNormal = nullptr;
+    places.curvedPools.clear();
+    places.pool = [](float x, float y) { return std::floor(x) == 4 && std::floor(y) == 4; };
     // It is heaped along a wall in the open.
     places.walls = {{3, 2, 3, 3}};
     const auto heaped = deepSnow(places);
@@ -2524,6 +2549,36 @@ void snowLiesOnLots() {
     CHECK(around.instances[0].snow.images[0] == 2 && !around.instances[2].hidden && around.instances[4].hidden);
     snowAroundLot(around, {}, images);
     CHECK(around.instances[0].snow == SnowCover{} && !around.instances[1].hidden);
+
+    // A neighbor's house wears snow of its own: its objects and roofs a cover, the rest pieces shown with
+    // that much snow. The land's snow leaves it alone.
+    Scene houses;
+    for (const auto kind : {NeighborSnow::None, NeighborSnow::Object, NeighborSnow::Roof, NeighborSnow::Ground, NeighborSnow::Thin, NeighborSnow::Deep, NeighborSnow::DeepRoof}) {
+        Instance i;
+        i.neighborHouse = i.lightMapMultiply = true;
+        i.neighborSnow = kind;
+        i.hidden = kind >= NeighborSnow::Thin;
+        houses.instances.push_back(i);
+    }
+    const SnowImages all{0, 1, 2, 3, 4, 5};
+    const auto kinds = [&] {
+        std::vector<SnowCover::Kind> out;
+        for (const auto& i : houses.instances) {
+            CHECK(!i.hidden || i.snow == SnowCover{});
+            out.push_back(i.snow.kind);
+        }
+        return out;
+    };
+    using Kind = SnowCover::Kind;
+    CHECK(snowAroundLot(houses, {1, false, false}, all).empty() && snowOnNeighbors(houses, {}, all).empty());
+    CHECK(snowOnNeighbors(houses, {1, false, true}, all).size() == 4);
+    CHECK((kinds() == std::vector{Kind::None, Kind::Object, Kind::Roof, Kind::Over, Kind::Alone, Kind::None, Kind::None}));
+    CHECK(houses.instances[4].snow.landLight && !houses.instances[4].hidden && houses.instances[5].hidden);
+    snowOnNeighbors(houses, {2, false, false}, all);
+    CHECK((kinds() == std::vector{Kind::None, Kind::Object, Kind::None, Kind::Deep, Kind::Alone, Kind::Deep, Kind::DeepRoof}));
+    snowOnNeighbors(houses, {2, true, false}, all);
+    CHECK((kinds() == std::vector{Kind::None, Kind::None, Kind::None, Kind::Over, Kind::Alone, Kind::None, Kind::None}));
+    CHECK(snowOnNeighbors(houses, {}, all).size() == 2 && houses.instances[4].hidden);
 
     // Snow lies on the plants and decorations around the lot, but not on a model made for snow or in hail.
     Scene props;

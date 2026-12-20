@@ -779,6 +779,7 @@ bool Game::buildToolMouse(const pf::Event& e, float x, float y) {
         return toolMouse(e, x, y, stairsMouse_, stairsHeld_, &Game::stairsButton);
     case Tool::Platform: return toolMouse(e, x, y, platformMouse_, platformStart_.has_value(), &Game::platformButton);
     case Tool::GardenPlot: return toolMouse(e, x, y, plotMouse_, plotStart_.has_value(), &Game::plotButton);
+    case Tool::Awning: return toolMouse(e, x, y, awningMouse_, awningStart_.has_value(), &Game::awningButton);
     case Tool::Roof: return toolMouse(e, x, y, roofMouse_, roofStart_.has_value(), &Game::roofButton);
     case Tool::RoofAngle: return toolMouse(e, x, y, roofMouse_, roofAnglePressed_, &Game::roofAngleButton);
     case Tool::Sculpt: return toolMouse(e, x, y, sculptScreenMouse_, sculptHeld_, &Game::sculptButton);

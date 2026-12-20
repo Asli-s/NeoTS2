@@ -632,7 +632,8 @@ bool SdlGpuRenderer::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, u
         // A picture drawn next draws its own again.
         pictureCausticsScene_ = poolCaustics_ ? 0 : pictureCausticsScene_;
     }
-    SDL_PushGPUFragmentUniformData(cmd, 1, &shadows, sizeof(shadows));
+    drawNeighborPoolShadows(f, blended);
+    pushShadows(f, shadows);
     if (f.water) {
         drawReflection(f);
     }
@@ -794,7 +795,7 @@ bool SdlGpuRenderer::drawOcclusionPasses(const Frame& f, const std::vector<Draw>
                     return d.material && (d.material->pondWater || d.material->poolSurface || d.material->skirtSea);
                 });
     shadows.ambientOcclusion[occlusionStrength_ > 0 ? 0 : 1] = 1;
-    SDL_PushGPUFragmentUniformData(f.cmd, 1, &shadows, sizeof(shadows));
+    pushShadows(f, shadows);
     return overDepth;
 }
 
@@ -840,7 +841,7 @@ void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTextu
     // What is blended over the surfaces wasn't in the occlusion's depth pass.
     if (how.occluded) {
         shadows.ambientOcclusion[0] = shadows.ambientOcclusion[1] = shadows.ambientOcclusion[2] = 0;
-        SDL_PushGPUFragmentUniformData(f.cmd, 1, &shadows, sizeof(shadows));
+        pushShadows(f, shadows);
     }
     if (f.water && !(gpu_ && gpu_->poolStyleSea)) {
         drawWater(f);
@@ -1086,12 +1087,22 @@ bool SdlGpuRenderer::drawPoolCaustics(const Frame& f, const Draw& pool, ShadowUn
     SDL_EndGPURenderPass(pass);
     SDL_GenerateMipmapsForGPUTexture(f.cmd, causticsTile_);
 
-    // The shadow map: what the game draws into its pool render target, seen from the sun.
+    drawPoolShadow(f, light, poolShadow_);
+
+    std::copy(light.texture.m.begin(), light.texture.m.end(), shadows.poolShadow);
+    std::copy(light.toLot.m.begin(), light.toLot.m.end(), shadows.toLot);
+    std::copy(toSun.begin(), toSun.end(), shadows.poolSun);
+    shadows.poolSun[3] = time_;
+    return true;
+}
+
+// A pool's shadow map: what the game draws into its pool render target, seen from the sun.
+void SdlGpuRenderer::drawPoolShadow(const Frame& f, const PoolLight& light, SDL_GPUTexture* map) {
     thread_local std::vector<Draw> casters;
     casters.clear();
     FramePlan::poolCasters(*this, *this, light.clip, casters);
     SDL_GPUColorTargetInfo color{};
-    color.texture = poolShadow_;
+    color.texture = map;
     color.clear_color = SDL_FColor{1, 1, 1, 1};
     color.load_op = SDL_GPU_LOADOP_CLEAR;
     color.store_op = SDL_GPU_STOREOP_STORE;
@@ -1102,7 +1113,7 @@ bool SdlGpuRenderer::drawPoolCaustics(const Frame& f, const Draw& pool, ShadowUn
     depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    pass = SDL_BeginGPURenderPass(f.cmd, &color, 1, &depth);
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(f.cmd, &color, 1, &depth);
     SDL_GPUGraphicsPipeline* bound = nullptr;
     for (const auto& d : casters) {
         const MeshBuffers& buffers = gpu_->meshBuffers[d.primitive->buffers];
@@ -1138,12 +1149,95 @@ bool SdlGpuRenderer::drawPoolCaustics(const Frame& f, const Draw& pool, ShadowUn
         SDL_DrawGPUIndexedPrimitives(pass, p.count, 1, p.firstIndex, 0, 0);
     }
     SDL_EndGPURenderPass(pass);
+}
 
-    std::copy(light.texture.m.begin(), light.texture.m.end(), shadows.poolShadow);
-    std::copy(light.toLot.m.begin(), light.toLot.m.end(), shadows.toLot);
-    std::copy(toSun.begin(), toSun.end(), shadows.poolSun);
-    shadows.poolSun[3] = time_;
-    return true;
+// Not in the original game, which shows no neighbor's pool in lot view: the nearest of them get shadow
+// maps of their own. Each is kept until the sun has moved a little or the scene has changed.
+void SdlGpuRenderer::drawNeighborPoolShadows(const Frame& f, const std::vector<Draw>& blended) {
+    constexpr std::size_t kMost = 6;
+    constexpr float kSameSun = 0.999994f;  // the cosine of a fifth of a degree
+    neighborPoolsShown_ = 0;
+    if (!poolCaustics_ || !objectLighting_ || objectLighting_->lights.empty()) {
+        return;
+    }
+    const Vec3 toSun = normalize(objectLighting_->lights.front().direction);
+    // `blended` runs from the farthest to the nearest.
+    for (auto d = blended.rbegin(); d != blended.rend() && neighborPoolsShown_ < kMost; ++d) {
+        if (!d->instance->neighborHouse || !d->instance->poolWater || !d->material || !d->material->poolSurface) {
+            continue;
+        }
+        const auto& t = d->instance->transform.m;
+        const auto& box = d->instance->poolBox;
+        constexpr float kAround = 1;  // the pool's own floor and walls lie within this of its box
+        std::array<float, 4> area{};
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            const float* row = &t[axis * 4];
+            const float a = row[0] * box[0] + row[1] * box[1], b = row[0] * box[3] + row[1] * box[4];
+            area[axis] = std::min(a, b) + row[3] - kAround;
+            area[axis + 2] = std::max(a, b) + row[3] + kAround;
+        }
+        const auto shown = neighborPools_.begin() + static_cast<std::ptrdiff_t>(neighborPoolsShown_);
+        if (std::any_of(neighborPools_.begin(), shown, [&](const NeighborPool& p) { return p.area == area; })) {
+            continue;
+        }
+        auto pool = std::find_if(shown, neighborPools_.end(), [&](const NeighborPool& p) { return p.area == area; });
+        if (pool == neighborPools_.end()) {
+            if (neighborPools_.size() < kMost) {
+                SDL_GPUTextureCreateInfo info{};
+                info.type = SDL_GPU_TEXTURETYPE_2D;
+                info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+                info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+                info.width = info.height = kPoolShadowMap;
+                info.layer_count_or_depth = info.num_levels = 1;
+                SDL_GPUTexture* map = SDL_CreateGPUTexture(device_, &info);
+                if (map == nullptr) {
+                    return;
+                }
+                neighborPools_.push_back({.map = map});
+            }
+            pool = neighborPools_.end() - 1;
+            pool->area = area;
+            pool->scene = nullptr;
+        }
+        if (pool->scene != gpu_.get() || pool->instances != instances_.size() || dot(pool->toSun, toSun) < kSameSun) {
+            const std::array<float, 12> place{t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11]};
+            pool->light = poolLight(place, box, toSun);
+            pool->scene = gpu_.get();
+            pool->instances = instances_.size();
+            pool->toSun = toSun;
+            drawPoolShadow(f, pool->light, pool->map);
+        }
+        std::iter_swap(neighborPools_.begin() + static_cast<std::ptrdiff_t>(neighborPoolsShown_++), pool);
+    }
+}
+
+// The neighbor's pool a floor or wall belongs to, null for the played lot's.
+const NeighborPool* SdlGpuRenderer::neighborPoolOf(const Draw& d) const {
+    if (!d.instance->neighborHouse || !d.material || d.material->caustics == 0 || !d.primitive->hasBox) {
+        return nullptr;
+    }
+    const auto& t = d.instance->transform.m;
+    const auto& low = d.primitive->low;
+    const auto& high = d.primitive->high;
+    std::array<float, 2> mid{};
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        mid[axis] = t[axis * 4 + 3];
+        for (std::size_t k = 0; k < 3; ++k) {
+            mid[axis] += t[axis * 4 + k] * (low[k] + high[k]) / 2;
+        }
+    }
+    for (std::size_t i = 0; i < neighborPoolsShown_; ++i) {
+        const auto& area = neighborPools_[i].area;
+        if (mid[0] > area[0] && mid[1] > area[1] && mid[0] < area[2] && mid[1] < area[3]) {
+            return &neighborPools_[i];
+        }
+    }
+    return nullptr;
+}
+
+void SdlGpuRenderer::pushShadows(const Frame& f, const ShadowUniforms& shadows) {
+    shadowsPushed_ = shadows;
+    SDL_PushGPUFragmentUniformData(f.cmd, 1, &shadows, sizeof(shadows));
 }
 
 // A pool's water surface over the pool's reflection (see pool.vert.hlsl).
@@ -1363,7 +1457,14 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
         samplers[u.samplers.size() + 3] = {objectGrid_, shadowPoint_};
         // Only a pool-style sea, not in the original game, reads the tile's smaller levels.
         samplers[u.samplers.size() + 4] = {causticsTile_, m && m->caustics == 4 ? sampler_ : causticsSampler_};
-        samplers[u.samplers.size() + 5] = {poolShadow_, shadowPoint_};
+        const NeighborPool* const pool = neighborPoolOf(d);
+        samplers[u.samplers.size() + 5] = {pool ? pool->map : poolShadow_, shadowPoint_};
+        if (pool) {
+            ShadowUniforms own = shadowsPushed_;
+            std::copy(pool->light.texture.m.begin(), pool->light.texture.m.end(), own.poolShadow);
+            std::copy(pool->light.toLot.m.begin(), pool->light.toLot.m.end(), own.toLot);
+            SDL_PushGPUFragmentUniformData(f.cmd, 1, &own, sizeof(own));
+        }
         samplers[u.samplers.size() + 6] = {occlusionBound_, shadowPoint_};
         samplers[u.samplers.size() + 7] = {objectFloors_, shadowPoint_};
         if (skinned) {
@@ -1417,6 +1518,9 @@ void SdlGpuRenderer::drawList(const Frame& f, std::span<const Draw> list, int bl
             bindPlaces(f.pass, *run);
         }
         SDL_DrawGPUIndexedPrimitives(f.pass, d.count(), static_cast<Uint32>(step), d.firstIndex(), 0, 0);
+        if (pool) {
+            SDL_PushGPUFragmentUniformData(f.cmd, 1, &shadowsPushed_, sizeof(shadowsPushed_));
+        }
     }
 }
 

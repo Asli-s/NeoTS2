@@ -69,19 +69,27 @@ void Game::stopRoofTool() {
     endRoofDrag();
 }
 
-void Game::updateRoofView() {
+void Game::updateToolView() {
     using Tool = app::LotUi::Tool;
-    const bool needed = lotLife_ && lotContent_ && lotUi_.mode() == app::LotUi::Mode::Build &&
-                        (buyTool_ == Tool::Roof || buyTool_ == Tool::RoofPattern || buyTool_ == Tool::AutoRoof);
-    if (needed && !roofViewBefore_) {
-        roofViewBefore_ = lotView_.wallMode();
-        lotView_.setWallMode(kRoofWallMode);
-    } else if (!needed && roofViewBefore_) {
-        // Unless the player changed the view meanwhile.
-        if (lotView_.wallMode() == kRoofWallMode) {
-            lotView_.setWallMode(*roofViewBefore_);
+    constexpr int kWallsUp = 2;
+    std::optional<int> wanted;
+    if (lotLife_ && lotContent_ && lotUi_.mode() == app::LotUi::Mode::Build) {
+        if (buyTool_ == Tool::Roof || buyTool_ == Tool::RoofPattern || buyTool_ == Tool::AutoRoof) {
+            wanted = kRoofWallMode;
+        } else if (buyTool_ == Tool::Awning) {
+            wanted = kWallsUp;
         }
-        roofViewBefore_.reset();
+    }
+    if (toolView_ && toolView_->mode != wanted) {
+        // Unless the player changed the view meanwhile.
+        if (lotView_.wallMode() == toolView_->mode) {
+            lotView_.setWallMode(toolView_->before);
+        }
+        toolView_.reset();
+    }
+    if (wanted && !toolView_) {
+        toolView_ = ToolView{*wanted, lotView_.wallMode()};
+        lotView_.setWallMode(*wanted);
     }
 }
 
@@ -97,7 +105,7 @@ void Game::endRoofDrag() {
 }
 
 void Game::updateRoofTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray) {
-    updateRoofView();
+    updateToolView();
     if (!lotLife_ || !lotContent_ || buyTool_ != app::LotUi::Tool::Roof || lotUi_.mode() != app::LotUi::Mode::Build || !lotUi_.roofChoice()) {
         if (roofCorner_ || roofMarker_) {
             stopRoofTool();

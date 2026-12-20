@@ -315,6 +315,12 @@ std::array<std::int64_t, 4> effectTiles(const nhood::LotDescription& lot) {
     return rect;
 }
 
+std::array<float, 4> groundBesideRoads(const LotFootprint& lot) {
+    const auto at = [&](std::size_t i) { return static_cast<float>(lot.highlightTiles[i]) * kTile; };
+    const std::array<float, 4> box{std::max(at(0), lot.x0), std::max(at(1), lot.y0), std::min(at(2), lot.x1), std::min(at(3), lot.y1)};
+    return box[0] < box[2] && box[1] < box[3] ? box : std::array<float, 4>{lot.x0, lot.y0, lot.x1, lot.y1};
+}
+
 NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesystem::path& hoodPackage,
                                        const nhood::PaintRules& rules, const NeighborhoodLight& light,
                                        const std::map<std::string, std::string>& roadTextures, float imposterZOffset,

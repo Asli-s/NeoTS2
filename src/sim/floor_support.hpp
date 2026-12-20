@@ -41,6 +41,11 @@ public:
     bool heldUp(std::int32_t level, std::int32_t x, std::int32_t y, int quarter) const {
         return level <= ground_ || regionBelow(level, x, y, 1 << quarter);
     }
+    // The same, also counting a load-bearing wall or fence post under the tile and the flat top of a
+    // mansard roof, as the posts of awnings do.
+    bool heldFromBelow(std::int32_t level, std::int32_t x, std::int32_t y, int quarter) const {
+        return heldUp(level, x, y, quarter) || wallsBelow(level, x, y) || flatRoofBelow(level, x, y);
+    }
     // Whether a type 5 object holds up the floor above its tile. One standing exactly on its tile's
     // corner does only when it is a plain column (Build subsort 8).
     static bool holdsUp(std::uint16_t subsort, bool onCorner) {

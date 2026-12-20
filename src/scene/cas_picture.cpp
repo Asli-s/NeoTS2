@@ -245,6 +245,13 @@ Transform placeInModel(const sg::ResourceNode& tree, std::size_t node) {
 // Adds the lights an object picture gets to `into`: the "Thumbnails" light rig's four brightest, by the
 // length of their colour, brightest first. Its mirror glass shows the blue the game's mirror material
 // gives pictures. False when the rig can't be read.
+// How the camera of a catalog picture stands to the box it fits.
+struct PictureStand {
+    float turn = 0, tilt = 0;            // degrees
+    float away = 1;                      // times the distance that fits the box
+    float nearShare = 0, farShare = 0;   // the near and far planes' shares of that distance
+};
+
 bool addObjectPictureLights(Assets& assets, ObjectLighting& into) {
     constexpr std::size_t kPictureLights = 4;
     constexpr std::array<float, 3> kPictureGlass{0.5f, 0.6f, 0.75f};
@@ -265,6 +272,43 @@ bool addObjectPictureLights(Assets& assets, ObjectLighting& into) {
         into.lights.resize(kPictureLights);
     }
     return true;
+}
+
+std::optional<PictureView> fittedView(Assets& assets, std::array<float, 3> low, std::array<float, 3> high, const PictureStand& stand) {
+    // The game's thumbnail camera: 20 degrees from top to bottom.
+    constexpr float kFovY = 0.34906585f;
+    constexpr float kDegrees = 3.14159265f / 180;
+    constexpr float kNearest = 0.01f;  // the camera never comes nearer than this
+    if (!(low[0] <= high[0] && low[1] <= high[1] && low[2] <= high[2])) {
+        return std::nullopt;
+    }
+    PictureView v;
+    if (!addObjectPictureLights(assets, v.lighting)) {
+        return std::nullopt;
+    }
+    low[2] = std::max(low[2], 0.0f);
+    high[2] = std::max(high[2], low[2]);
+    const Vec size{high[0] - low[0], high[1] - low[1], high[2] - low[2]};
+    const Vec centre{low[0] + size[0] / 2, low[1] + size[1] / 2, low[2] + size[2] / 2};
+    // The width fits the picture, or the height when the object is taller than wide. The camera
+    // stands back that far plus half the box's depth.
+    const float fitted = size[0] / size[2] < 1 ? size[2] : size[0];
+    const float distance = std::max(fitted / (2 * std::tan(kFovY / 2)), kNearest);
+    const float back = size[1] / 2 + distance;
+    const float yawed = -stand.turn * kDegrees, tilted = -stand.tilt * kDegrees;
+    const Quat yaw{0, 0, std::sin(yawed / 2), std::cos(yawed / 2)};
+    const Quat tilt{std::sin(tilted / 2), 0, 0, std::cos(tilted / 2)};
+    // The camera looks along its own y, its z up.
+    const Quat turn = times(yaw, tilt);
+    const Vec ahead = turned(turn, {0, 1, 0});
+    const float off = back * stand.away;
+    v.target = centre;
+    v.eye = {centre[0] - ahead[0] * off, centre[1] - ahead[1] * off, centre[2] - ahead[2] * off};
+    v.up = turned(turn, {0, 0, 1});
+    v.fovY = kFovY;
+    v.nearPlane = distance * stand.nearShare;
+    v.farPlane = back * stand.farShare;
+    return v;
 }
 
 } // namespace
@@ -302,40 +346,11 @@ std::optional<FamilyPictureStage> familyPictureStage(Assets& assets, const std::
 }
 
 std::optional<PictureView> objectPictureView(Assets& assets, std::array<float, 3> low, std::array<float, 3> high) {
-    // The game's thumbnail camera: 20 degrees from top to bottom.
-    constexpr float kFovY = 0.34906585f;
-    constexpr float kDegrees = 3.14159265f / 180;
-    constexpr float kYaw = -160 * kDegrees, kTilt = -30 * kDegrees;
-    // The camera never comes nearer than this, and its planes are this much in front of and beyond the box.
-    constexpr float kNearest = 0.01f, kNearShare = 0.8f, kFarShare = 1.2f;
-    if (!(low[0] <= high[0] && low[1] <= high[1] && low[2] <= high[2])) {
-        return std::nullopt;
-    }
-    PictureView v;
-    if (!addObjectPictureLights(assets, v.lighting)) {
-        return std::nullopt;
-    }
-    low[2] = std::max(low[2], 0.0f);
-    high[2] = std::max(high[2], low[2]);
-    const Vec size{high[0] - low[0], high[1] - low[1], high[2] - low[2]};
-    const Vec centre{low[0] + size[0] / 2, low[1] + size[1] / 2, low[2] + size[2] / 2};
-    // The width fits the picture, or the height when the object is taller than wide. The camera
-    // stands back that far plus half the box's depth.
-    const float fitted = size[0] / size[2] < 1 ? size[2] : size[0];
-    const float distance = std::max(fitted / (2 * std::tan(kFovY / 2)), kNearest);
-    const float back = size[1] / 2 + distance;
-    const Quat yaw{0, 0, std::sin(kYaw / 2), std::cos(kYaw / 2)};
-    const Quat tilt{std::sin(kTilt / 2), 0, 0, std::cos(kTilt / 2)};
-    // The camera looks along its own y, its z up.
-    const Quat turn = times(yaw, tilt);
-    const Vec ahead = turned(turn, {0, 1, 0});
-    v.target = centre;
-    v.eye = {centre[0] - ahead[0] * back, centre[1] - ahead[1] * back, centre[2] - ahead[2] * back};
-    v.up = turned(turn, {0, 0, 1});
-    v.fovY = kFovY;
-    v.nearPlane = distance * kNearShare;
-    v.farPlane = back * kFarShare;
-    return v;
+    return fittedView(assets, low, high, {.turn = 160, .tilt = 30, .nearShare = 0.8f, .farShare = 1.2f});
+}
+
+std::optional<PictureView> awningPictureView(Assets& assets, std::array<float, 3> low, std::array<float, 3> high) {
+    return fittedView(assets, low, high, {.turn = 150, .tilt = 25, .away = 1.1f, .nearShare = 0.2f, .farShare = 2.4f});
 }
 
 std::optional<PictureView> objectPictureView(Assets& assets, const std::string& camera) {

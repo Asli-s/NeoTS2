@@ -257,7 +257,12 @@ void Game::forgetBuildWork() {
     roofBuilder_.reset();
     roofPreviewShown_ = false;
     roofStart_.reset();
-    roofViewBefore_.reset();
+    toolView_.reset();
+    awningsBuilt_.clear();
+    awningPlan_ = {};
+    awningStart_.reset();
+    awningPlanned_.reset();
+    awningMisfits_.reset();
     roofAnglePressed_ = false;
     selectionImages_.clear();
     smashLit_.reset();
@@ -304,6 +309,7 @@ void Game::connectBuyHand() {
     buyHand_.setFloors([this](std::uint32_t id, bool in) { toggleFloors(id, in); });
     buyHand_.setPlatforms([this](std::uint32_t id, bool in) { togglePlatform(id, in); });
     buyHand_.setRoofs([this](std::uint32_t id, bool in) { toggleRoofs(id, in); });
+    buyHand_.setAwnings([this](std::uint32_t id, bool in) { toggleAwnings(id, in); });
     buyHand_.setTerrain([this](std::uint32_t id, bool in) { toggleLevelled(id, in); });
     buyHand_.setPaint([this](std::uint32_t id, bool in) { togglePaint(id, in); });
     buyHand_.setStairs([this](std::uint32_t id, bool in) { toggleStairs(id, in); });
