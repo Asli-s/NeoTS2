@@ -423,6 +423,11 @@ std::vector<WallHub> joinWalls(std::vector<ThickWall>& walls);
 // game's join shows the wall top's colour there.
 std::vector<std::array<std::array<float, 3>, 4>> hubEndFaces(const WallHub& hub);
 
+struct UncutGround {
+    std::size_t between = 0;
+    std::vector<std::vector<std::uint32_t>> indices;
+};
+
 // A lot's ground as drawn, kept to move its points (see moveLotGround). The terrain and ground grid
 // meshes share `columns` by `rows` points, `steps` to a tile, then the points cut cells add.
 struct LotGround {
@@ -439,13 +444,7 @@ struct LotGround {
     // The ground grid's triangles on every quarter tile, each inside one quarter, before those with
     // a floor are left out (see regridLotGround).
     std::vector<std::uint32_t> gridQuarters;
-    // While holes are cut in it (see cutGroundHoles): how many points of `between` are its own, and the
-    // triangles of each primitive without them.
-    struct Uncut {
-        std::size_t between = 0;
-        std::vector<std::vector<std::uint32_t>> indices;
-    };
-    std::optional<Uncut> uncut;
+    std::optional<UncutGround> uncut;  // while holes are cut in it (see cutGroundHoles)
 };
 
 // Middles of wall segments (doubled, so they are whole numbers) by level.
