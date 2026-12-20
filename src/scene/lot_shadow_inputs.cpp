@@ -3,6 +3,7 @@
 #include "content/lot.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene_builder.hpp"
+#include "scene/roof_plan.hpp"
 #include "scene/scene.hpp"
 #include "scene/wall_runs.hpp"
 
@@ -63,9 +64,11 @@ Inputs fromLot(const content::Lot& lot, const std::function<std::optional<float>
     for (const roofs::Roof* roof : byId) {
         const int level = content::gridIndex(lot, roof->level0);
         if (auto grid = RoofGrid::of(*roof, heights.corner(level, roof->x0, roof->y0), &pagodas)) {
-            shadowRoofs->push_back({std::move(grid), std::nullopt});
+            shadowRoofs->push_back({std::move(grid), std::nullopt, std::nullopt});
         } else if (auto diagonal = DiagonalRoof::of(*roof, heights.corner(level, std::trunc(roof->x0), std::trunc(roof->y0)), pagodas)) {
-            shadowRoofs->push_back({std::nullopt, std::move(diagonal)});
+            shadowRoofs->push_back({std::nullopt, std::move(diagonal), std::nullopt});
+        } else if (auto shaped = LotRoof::of(*roof, lot, heights, &pagodas); shaped && shaped->round) {
+            shadowRoofs->push_back({std::nullopt, std::nullopt, std::move(shaped->round)});
         }
     }
     in.roofs = std::move(shadowRoofs);

@@ -46,8 +46,7 @@ struct Inputs {
     // level always counts.
     std::function<bool(int x, int y, int level, int quarter)> floorAt;
     std::vector<Wall> walls;
-    // The lot's roofs level by level, by id within a level: grid, diagonal and pagoda roofs, as the
-    // other kinds cast no shadow yet. roofShift is how far `around` moved the lot's tiles.
+    // The lot's roofs level by level, by id within a level. Greenhouse roofs cast no shadow. roofShift is how far `around` moved the lot's tiles.
     std::shared_ptr<const std::vector<ShadowRoof>> roofs;
     float roofShift = 0;
     // The ground's height at a point when it is drawn other than between its saved corners (smooth

@@ -284,7 +284,8 @@ Grid heights(const Inputs& in, const std::array<float, 3>& sun) {
     }
 
     // Each roof in turn writes its top over the samples of the tiles it stands on, whatever was there,
-    // read at the cells' corners. A grid roof covers its saved rectangle, a diagonal one its tiles.
+    // read at the cells' corners. A grid roof covers its saved rectangle, a diagonal one its tiles. A round
+    // one covers the rectangle round it (a spire's reaches a tile past the saved one).
     if (in.roofs) {
         const int shift = static_cast<int>(in.roofShift);
         for (const auto& shadowRoof : *in.roofs) {
@@ -301,12 +302,16 @@ Grid heights(const Inputs& in, const std::array<float, 3>& sun) {
                 }
                 continue;
             }
-            if (!shadowRoof.grid) {
+            if (!shadowRoof.grid && !shadowRoof.round) {
                 continue;
             }
-            const auto& roof = *shadowRoof.grid;
-            const float x0 = roof.rectMinX + in.roofShift, x1 = roof.rectMaxX + in.roofShift;
-            const float y0 = roof.rectMinY + in.roofShift, y1 = roof.rectMaxY + in.roofShift;
+            const auto rect = shadowRoof.grid ? std::array{shadowRoof.grid->rectMinX, shadowRoof.grid->rectMinY, shadowRoof.grid->rectMaxX, shadowRoof.grid->rectMaxY}
+                                              : shadowRoof.round->withoutOverhang();
+            const auto heightAt = [&shadowRoof](float x, float y) {
+                return shadowRoof.grid ? shadowRoof.grid->heightFrom(x, y, shadowRoof.grid->level) : shadowRoof.round->heightFrom(x, y, shadowRoof.round->level);
+            };
+            const float x0 = rect[0] + in.roofShift, x1 = rect[2] + in.roofShift;
+            const float y0 = rect[1] + in.roofShift, y1 = rect[3] + in.roofShift;
             const float k = static_cast<float>(kSamplesPerTile);
             if (!(std::abs(x0) <= kMaxTiles && std::abs(x1) <= kMaxTiles && std::abs(y0) <= kMaxTiles && std::abs(y1) <= kMaxTiles)) {
                 continue;
@@ -315,7 +320,7 @@ Grid heights(const Inputs& in, const std::array<float, 3>& sun) {
             const int r0 = std::max(0, static_cast<int>(std::floor(k * y0))), r1 = std::min(H, static_cast<int>(std::ceil(k * y1)));
             for (int r = r0; r < r1; ++r) {
                 for (int c = c0; c < c1; ++c) {
-                    g.heights[at(c, r)] = roof.heightFrom(static_cast<float>(c) * kCell - in.roofShift, static_cast<float>(r) * kCell - in.roofShift, roof.level);
+                    g.heights[at(c, r)] = heightAt(static_cast<float>(c) * kCell - in.roofShift, static_cast<float>(r) * kCell - in.roofShift);
                 }
             }
         }

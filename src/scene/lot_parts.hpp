@@ -213,15 +213,18 @@ struct RoundRoof {
     // has them. They know the rectangle round the roof, not its outline.
     float heightFrom(float x, float y, int fromLevel) const;
     bool inGrid(float x, float y) const;
+    // The rectangle's low and high corners (x, y, x, y).
+    std::array<float, 4> withoutOverhang() const;
 };
 
 // The corners round (0, 0) of a spire `width` tiles wide with its overhang, each moved out by `extra`.
 std::array<std::array<float, 2>, 8> spireCorners(float width, float extra);
 
-// A roof that casts the sun's shadow, of either kind.
+// A roof that casts the sun's shadow, of one of the kinds.
 struct ShadowRoof {
     std::optional<RoofGrid> grid;
     std::optional<DiagonalRoof> diagonal;
+    std::optional<RoundRoof> round;
 };
 
 // Whether a roof on otherLevel can cover or meet one on `level`. The game looks among the roofs

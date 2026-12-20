@@ -17,6 +17,7 @@ namespace ts2::scene {
 
 namespace {
 
+constexpr float kOverhang = 0.5f;      // tiles
 constexpr float kCourse = 34 / 511.f;  // a course's height in the texture
 constexpr float kTile = 102 / 511.f;   // a tile's width in the texture
 
@@ -257,7 +258,6 @@ std::optional<RoundRoof> RoundRoof::of(const roofs::Roof& roof, float lotWidth, 
     if (roof.type < 7 || roof.type > 9) {
         return std::nullopt;
     }
-    constexpr float kOverhang = 0.5f;
     RoundRoof r;
     r.type = static_cast<int>(roof.type);
     r.level = roof.level0;
@@ -281,6 +281,10 @@ std::optional<RoundRoof> RoundRoof::of(const roofs::Roof& roof, float lotWidth, 
 }
 
 float RoundRoof::radius() const { return std::hypot(maxX - minX, maxY - minY) * 0.5f; }
+
+std::array<float, 4> RoundRoof::withoutOverhang() const {
+    return {minX + kOverhang, minY + kOverhang, maxX - kOverhang, maxY - kOverhang};
+}
 
 bool RoundRoof::inGrid(float x, float y) const { return minX <= x && x <= maxX && minY <= y && y <= maxY; }
 

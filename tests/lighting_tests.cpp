@@ -1499,6 +1499,29 @@ void lotSunShadowIsCastAsTheGame() {
     // ... and its shadow falls that way, sinking a sixth of a unit a sample (0.125 x 2 / 1.5).
     CHECK(std::abs(g.shadowAt(1.5f, 1.6f) - (3.0f - 0.16667f * 3)) < 0.01f);
     CHECK(g.shadowAt(2.6f, 1.6f) <= 0.0f && g.shadowAt(-1, 0) == -1000.0f);  // the sunny side: no higher than the ground
+    // A cone casts its height over the rectangle round it, and nothing over its overhang.
+    {
+        ts2::roofs::Roof saved;
+        saved.type = 7;
+        saved.x0 = saved.y0 = 1;
+        saved.x1 = saved.y1 = 3;
+        saved.slope = 1;
+        auto cone = RoundRoof::of(saved, 4, 4);
+        cone->base = 3;
+        lotshadow::Inputs roofed = in;
+        roofed.walls.clear();
+        roofed.roofs = std::make_shared<const std::vector<ShadowRoof>>(std::vector<ShadowRoof>{{std::nullopt, std::nullopt, cone}});
+        const auto top = lotshadow::heights(roofed, sun);
+        const float radius = std::hypot(3.0f, 3.0f) / 2;
+        CHECK(std::abs(top.heights[static_cast<std::size_t>(16 * 32 + 16)] - (3 + radius)) < 1e-4f);
+        CHECK(std::abs(top.heights[static_cast<std::size_t>(16 * 32 + 8)] - (3 + radius - 1)) < 1e-4f);
+        CHECK(top.heights[static_cast<std::size_t>(16 * 32 + 7)] == 0.0f && top.heights[static_cast<std::size_t>(16 * 32 + 24)] == 0.0f);
+        const auto moved = lotshadow::heights(lotshadow::around(roofed, 4), sun);
+        CHECK(std::abs(moved.heights[static_cast<std::size_t>((32 + 16) * 96 + 32 + 16)] - (3 + radius)) < 1e-4f);
+        // A spire's rectangle reaches a tile past the saved one, within the lot.
+        saved.type = 9;
+        CHECK((RoundRoof::of(saved, 4, 3.5f)->withoutOverhang() == std::array<float, 4>{0, 0, 4, 3.5f}));
+    }
     // With ground around the lot the same shadow goes on past the lot's edge, and stays the same on the lot.
     const auto wide = lotshadow::build(lotshadow::around(in, 4), sun);
     CHECK(wide.width == 96 && wide.height == 96);
