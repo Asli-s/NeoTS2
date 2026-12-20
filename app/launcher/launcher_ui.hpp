@@ -41,6 +41,7 @@ struct LauncherState {
     bool smoothFollow = false;        // see LauncherSettings::smoothFollow
     bool smoothLotSkirts = false;     // see LauncherSettings::smoothLotSkirts
     bool softSkinLight = false;       // see LauncherSettings::softSkinLight
+    bool snowShimmer = false;         // see LauncherSettings::snowShimmer
     bool smoothSims = false;          // see LauncherSettings::smoothSims
     bool neighborhoodSun = false;     // see LauncherSettings::neighborhoodSun
     bool lightingImprovements = false; // see LauncherSettings::lightingImprovements

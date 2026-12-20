@@ -82,8 +82,10 @@ const DecorationTool::Model* Game::decorationModel(std::uint32_t guid, const std
     auto& scene = hood_.scene;
     ts2::scene::SceneBuilder builder(*assets_.get());
     builder.setDrawShadows(true);
-    const int mesh = builder.model(name, {});
-    ts2::scene::Instance* placed = builder.place(mesh, name, ts2::scene::Transform{});
+    builder.setSeason(hood_.stats.season);
+    const std::string dressed = builder.seasonModel(name);
+    const int mesh = builder.model(dressed, {});
+    ts2::scene::Instance* placed = builder.place(mesh, dressed, ts2::scene::Transform{});
     if (placed == nullptr) {
         ts2::diag::warning("decoration model missing: " + name);
         return nullptr;
@@ -91,9 +93,9 @@ const DecorationTool::Model* Game::decorationModel(std::uint32_t guid, const std
     // Lit and mirrored in the water as the neighborhood's other decorations.
     placed->litOutdoors = true;
     placed->seaReflected = true;
-    placed->detailMesh = ts2::scene::detailedPlant(builder, name, mesh);
+    placed->detailMesh = ts2::scene::detailedPlant(builder, dressed, mesh);
     std::map<int, int> softened;
-    std::vector<int> looks = ts2::scene::plantLooks(builder, name, mesh, placed->detailMesh, softened);
+    std::vector<int> looks = ts2::scene::plantLooks(builder, dressed, mesh, placed->detailMesh, softened);
     placed->detailMesh = looks.front();
     std::array<float, 4> e{FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
     for (const auto& p : builder.scene().meshes[static_cast<std::size_t>(mesh)].primitives) {
@@ -114,7 +116,7 @@ const DecorationTool::Model* Game::decorationModel(std::uint32_t guid, const std
     renderer_.addMeshes(scene);
     DecorationTool::Model model;
     model.extents = e[0] <= e[2] ? e : std::array<float, 4>{};
-    model.box = builder.modelBox(name);
+    model.box = builder.modelBox(dressed);
     model.look = scene.instances[first];
     model.looks = std::move(looks);
     scene.instances.pop_back();

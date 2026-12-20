@@ -9,6 +9,7 @@
 #include "scene/beach_sea_bed.hpp"
 #include "scene/imposter_cache.hpp"
 #include "scene/imposters.hpp"
+#include "scene/lot_snow.hpp"
 #include "scene/neighborhood_paint.hpp"
 #include "scene/tree_detail.hpp"
 
@@ -99,6 +100,24 @@ int highlightMaterial(SceneBuilder& builder, std::map<std::uint8_t, int>& made, 
     }
     made[kind] = index;
     return index;
+}
+
+// What snow changes of the neighborhood: the light over its ground and the thin layer on its lots.
+void layOutSnow(SceneBuilder& builder, PaintedTerrain& out, const SeasonLook& look) {
+    if (!look.snow || look.accumulation < 1) {
+        return;
+    }
+    out.snow = look.accumulation;
+    out.snowLight = {0.3f, 0.3f, 0.35f};
+    for (const char* name : {"snow-light-pass1", "snow-light-pass2", "snow-light-roof-pass1"}) {
+        auto image = builder.assets().texture(name);
+        if (!image) {
+            builder.assets().warnings.push_back(std::string("snow texture missing: ") + name);
+            out.snowLayers = {};
+            return;
+        }
+        out.snowLayers.push_back(std::move(*image));
+    }
 }
 
 // The material of the highlight a lot without an imposter shows: community for lot info type 1,
@@ -307,6 +326,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     std::optional<nhood::SavedCamera> camera;
     nhood::Objects objects;
     std::vector<nhood::LotDescription> lots;
+    NeighborhoodSceneStats stats;
     for (const auto& e : package.entries()) {
         if (e.key.type == nhood::kTerrainType && !terrain) {
             terrain = nhood::parseTerrain(package.read(e));
@@ -314,6 +334,12 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
             camera = nhood::parseSavedCamera(package.read(e));
         } else if (e.key.type == nhood::kObjectsType) {
             objects = nhood::parseObjects(package.read(e));
+        } else if (e.key.type == weather::kType) {
+            try {
+                stats.season = seasonLook(weather::parse(package.read(e)));
+            } catch (const std::exception& ex) {
+                builder.assets().warnings.push_back("weather: " + std::string(ex.what()));
+            }
         } else if (e.key.type == nhood::kLotDescriptionType) {
             try {
                 lots.push_back(nhood::parseLotDescription(package.read(e)));
@@ -331,7 +357,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
         throw std::runtime_error("the neighborhood's terrain is too large");
     }
     const auto& t = *terrain;
-    NeighborhoodSceneStats stats;
+    builder.setSeason(stats.season);
     stats.width = t.width;
     stats.height = t.height;
     stats.seaLevel = t.seaLevel;
@@ -372,6 +398,8 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     }
     out.alphas = alphaMaps(t, painted, layerOf, out.alphaSize);
 
+    layOutSnow(builder, out, stats.season);
+
     // The paint textures: a paint with two or more variants names them "<texture>-NN".
     std::vector<std::vector<std::uint8_t>> variantTextures(layerOf.size());
     for (const auto& [id, index] : layerOf) {
@@ -387,12 +415,14 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                 std::snprintf(suffix, sizeof suffix, "-%02d", v);
                 name += suffix;
             }
+            std::optional<Image> snowy;
+            name = seasonPaintName(name, stats.season, [&](const std::string& n) { return (snowy = builder.assets().texture(n)).has_value(); });
             // Layers are picked by a byte, so there are at most 256.
             if (out.textures.size() > UINT8_MAX) {
                 builder.assets().warnings.push_back("too many neighborhood paint textures, skipped: " + name);
                 break;
             }
-            auto image = builder.assets().texture(name);
+            auto image = snowy ? std::move(snowy) : builder.assets().texture(name);
             if (!image) {
                 builder.assets().warnings.push_back("neighborhood paint texture missing: " + name);
                 continue;
@@ -484,7 +514,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
             float top = -std::numeric_limits<float>::infinity();
             std::optional<std::map<std::string, Image>> pictures;
             if (!highImposters.empty()) {
-                if (const auto key = imposterCacheKey(file)) {
+                if (const auto key = imposterCacheKey(file, stats.season)) {
                     pictures = readImposterCache(imposterCacheFile(highImposters, file), *key);
                 }
             }
@@ -523,7 +553,9 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     // The objects the lots' imposters carry as models (trees, stairs, chimneys...), with their colours.
     std::map<int, int> detailedTrees;  // each tree's mesh and its detailed one
     for (std::size_t k = 0; k < imposterObjects.size() && k < imposterObjectLots.size(); ++k) {
-        const auto& object = imposterObjects[k];
+        ImposterObject object = imposterObjects[k];
+        object.model = builder.seasonModel(object.model);
+        object.overrides = builder.seasonMaterials(std::move(object.overrides));
         const int mesh = builder.model(object.model, object.overrides);
         if (Instance* placed = builder.place(mesh, object.model, object.place)) {
             placed->litOutdoors = true;
@@ -562,9 +594,10 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                     stats.effectDecorations.push_back({type->second.model, item.position, item.angle});
                 }
             }
-            const int mesh = builder.model(type->second.model, {});
+            const std::string model = builder.seasonModel(type->second.model);
+            const int mesh = builder.model(model, {});
             const float angle = item.angle * 3.14159265358979f / 180.0f;
-            if (Instance* placed = builder.place(mesh, type->second.model, Transform::at(item.position[0], item.position[1], item.position[2], angle))) {
+            if (Instance* placed = builder.place(mesh, model, Transform::at(item.position[0], item.position[1], item.position[2], angle))) {
                 placed->ground = item.bounds;
                 // Lit by the lighting state's lights as outdoor objects on a lot are, and mirrored
                 // in the water as the game mirrors them.
@@ -572,7 +605,7 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
                 placed->seaReflected = true;
                 const auto [known, added] = looks.try_emplace(mesh);
                 if (added) {
-                    known->second = plantLooks(builder, type->second.model, mesh, detailedPlant(builder, type->second.model, mesh), softened);
+                    known->second = plantLooks(builder, model, mesh, detailedPlant(builder, model, mesh), softened);
                 }
                 placed->detailMesh = known->second[plantLookAt(item.position, known->second.size())];
                 ++shown;
@@ -584,6 +617,14 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     stats.plantsShown = placeAll(objects.flora, false);
     stats.decorations = objects.decorations.size();
     stats.decorationsShown = placeAll(objects.decorations, true);
+    if (stats.season.snow && stats.season.accumulation > 0) {
+        SnowImages images;
+        images.noise = builder.image("snow-object-noise");
+        Scene& scene = builder.scene();
+        for (const std::size_t i : snowOnProps(scene, 0, scene.instances.size(), {stats.season.accumulation, false, false}, images)) {
+            scene.instances[i].snow.neighborhood = true;
+        }
+    }
 
     // The bridges: each piece's model at its tile's centre, turned by its rotation.
     for (const auto& bridge : objects.bridges) {
@@ -727,8 +768,9 @@ AddedLot addPlacedLot(SceneBuilder& builder, PaintedTerrain& parts, const Painte
     with.imposters = parts.imposters;
     f.highlight = addLotHighlight(builder, with, f, highlightMaterial(builder, highlightMaterials, lot.type), kGroundHighlightLift);
     for (const auto& object : objects) {
-        const int mesh = builder.model(object.model, object.overrides);
-        if (Instance* placed = builder.place(mesh, object.model, object.place)) {
+        const std::string model = builder.seasonModel(object.model);
+        const int mesh = builder.model(model, builder.seasonMaterials(object.overrides));
+        if (Instance* placed = builder.place(mesh, model, object.place)) {
             placed->litOutdoors = true;
             placed->imposterLot = lot.id;
         }

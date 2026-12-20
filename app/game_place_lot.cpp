@@ -451,7 +451,7 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
         built.beachLots = ground->beachLots;
     }
     tool.saved = std::async(std::launch::async, [built = std::move(built), light = hood_.times.now().terrain, night = hood_.times.atNight,
-                                                 assets = assets_, imposterZOffset = hood_.stats.imposterZOffset,
+                                                 assets = assets_, imposterZOffset = hood_.stats.imposterZOffset, season = hood_.stats.season,
                                                  lock = options_.lock, hoodFolder = openFolder_, hoodFile = openPackage_,
                                                  lotFile = lotFileOf(openFolder_, tool.id), data = moveLot_.data.get(), id = tool.id, spot = tool.spot,
                                                  size = tool.size, catalogLot = tool.catalogLot, household = tool.household,
@@ -548,6 +548,7 @@ void Game::savePlacedLot(const std::string& name, std::uint8_t type) {
                 ground.normals = out.ground->normals;
                 const auto description = ts2::nhood::parseLotDescription(ts2::nhood::writeLotDescriptionRecord(hood.lots.at(id)));
                 ts2::scene::SceneBuilder builder(*assets.get());
+                builder.setSeason(season);
                 std::vector<std::string> warnings;
                 auto& added = out.added.emplace();
                 added.lot = ts2::scene::addPlacedLot(builder, added.parts, ground, lotFile, description, imposterZOffset, warnings);

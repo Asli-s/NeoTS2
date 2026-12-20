@@ -578,6 +578,98 @@ void terrainDetailChangesOnlyTheGround() {
     CHECK(finer(0) && finer(1) && finer(2) && !finer(3) && !finer(4));
 }
 
+// Ponds' water takes as much of the moonlight's colour as the outdoor light says, and none without one.
+void pondWaterTakesTheMoonlight() {
+    scene::Scene s;
+    s.meshes = {quad(0)};
+    s.materials = {scene::Material{}};
+    s.instances = {at(0, 0, 0, 0)};
+    StateOnly r;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 1 && FramePlan::pondUniformsFor(r, f, draws[0]).moonlight[3] == 0);
+    scene::ObjectLighting light;
+    light.moonlitWater = 0.5f;
+    r.setObjectLighting(light);
+    const PondUniforms u = FramePlan::pondUniformsFor(r, f, draws[0]);
+    CHECK(u.moonlight[3] == 0.5f && u.moonlight[2] < 1 && u.moonlight[2] < 1.6f * u.moonlight[0]);
+}
+
+// Thin snow on the ground gets finer with the ground under it. Deep snow, hail and the snow on roofs stay
+// as they are.
+void terrainDetailMakesThinSnowFiner() {
+    using Kind = scene::SnowCover::Kind;
+    scene::Scene s;
+    scene::Material m;
+    m.roofLight = true;
+    s.materials = {m};
+    s.meshes = {quad(0)};
+    const std::pair<Kind, float> snows[] = {{Kind::Over, 23.0f}, {Kind::Alone, 23.0f}, {Kind::Deep, 1.0f}, {Kind::Over, 4.0f}, {Kind::Roof, 8.0f}};
+    for (const auto& [kind, tiles] : snows) {
+        s.instances.push_back(at(0, static_cast<float>(s.instances.size()), 0, 0));
+        s.instances.back().snow = {kind, false, {0, 0}, {tiles, tiles}};
+    }
+    StateOnly r;
+    r.images = 1;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 5);
+    for (const float detail : {0.0f, 6.5f}) {
+        r.setTerrainTiles(detail);
+        for (const Draw& d : draws) {
+            const auto i = static_cast<std::size_t>(d.instance->transform.m[3]);
+            const bool finer = detail > 0 && i < 2;
+            const FragmentUniforms u = FramePlan::uniformsFor(r, r, f, d, 0).fragment;
+            CHECK(u.snow[0] == static_cast<float>(snows[i].first));
+            CHECK(std::fabs(u.snowRepeat[0] * snows[i].second - (finer ? 4.0f : 1.0f)) < 1e-5f && u.snowRepeat[2] == (finer ? 1.0f : 0.0f));
+        }
+    }
+}
+
+// Snow glints only with the option on and a light to catch, and hail never does.
+void snowShimmers() {
+    using Kind = scene::SnowCover::Kind;
+    scene::Scene s;
+    s.materials = {scene::Material{}};
+    s.meshes = {quad(0)};
+    const std::pair<Kind, float> snows[] = {{Kind::Deep, 1.0f}, {Kind::Over, 23.0f}, {Kind::Over, 4.0f}};
+    for (const auto& [kind, tiles] : snows) {
+        s.instances.push_back(at(0, static_cast<float>(s.instances.size()), 0, 0));
+        s.instances.back().snow = {kind, false, {0, 0}, {tiles, tiles}};
+    }
+    StateOnly r;
+    r.images = 1;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 3);
+    const auto strongest = [&] {
+        std::array<float, 3> out{};
+        for (const Draw& d : draws) {
+            out[static_cast<std::size_t>(d.instance->transform.m[3])] = FramePlan::uniformsFor(r, r, f, d, 0).fragment.shimmer[3];
+        }
+        return out;
+    };
+    const std::array<float, 3> none{};
+    scene::ObjectLighting light;
+    light.lights.emplace_back();
+    r.setObjectLighting(light);
+    CHECK(strongest() == none);
+    r.setSnowShimmer(true);
+    const auto on = strongest();
+    CHECK(on[0] > on[1] && on[1] > 0 && on[2] == 0);
+    r.setObjectLighting(scene::ObjectLighting{});
+    CHECK(strongest() == none);
+}
+
 // With Tree Detail at High, a plant that has a detailed mesh is drawn with it at any distance.
 void plantsAreDrawnInDetail() {
     scene::Scene s;
@@ -985,6 +1077,9 @@ std::vector<Test> renderPlanTests() {
         {"A fading object sorts and writes depth as the game's", aFadingObjectSortsAndWritesDepthAsTheGames},
         {"Tiled textures step through their frames", tiledTexturesStepThroughTheirFrames},
         {"Terrain Detail changes only the ground", terrainDetailChangesOnlyTheGround},
+        {"pond water takes the moonlight", pondWaterTakesTheMoonlight},
+        {"snow shimmers", snowShimmers},
+        {"Terrain Detail makes thin snow finer", terrainDetailMakesThinSnowFiner},
         {"plants are drawn in detail", plantsAreDrawnInDetail},
         {"small meshes are drawn lighter", smallMeshesAreDrawnLighter},
         {"repeated meshes are drawn as one", repeatedMeshesAreDrawnAsOne},

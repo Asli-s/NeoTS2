@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <format>
 #include <map>
@@ -31,6 +32,7 @@ double lampFadeSeconds(const ts2::content::Lighting& lighting) {
 // light's colour when they point the same way.
 ts2::scene::ObjectLighting between(const ts2::scene::ObjectLighting& from, const ts2::scene::ObjectLighting& to, float t) {
     ts2::scene::ObjectLighting out;
+    out.moonlitWater = std::lerp(from.moonlitWater, to.moonlitWater, t);
     for (std::size_t i = 0; i < 3; ++i) {
         out.ambient[i] = from.ambient[i] + (to.ambient[i] - from.ambient[i]) * t;
         out.textureLight[i] = from.textureLight[i] + (to.textureLight[i] - from.textureLight[i]) * t;

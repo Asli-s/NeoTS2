@@ -169,6 +169,7 @@ private:
         SDL_GPUGraphicsPipeline* imposterRoof = nullptr;
         SDL_GPUGraphicsPipeline* imposterFadedWall = nullptr;
         SDL_GPUGraphicsPipeline* imposterFadedRoof = nullptr;
+        SDL_GPUGraphicsPipeline* imposterSnow = nullptr;  // snow on slices, only where they were drawn
     };
     // Fills `out` for targets of `samples` samples. Throws when one can't be made.
     void makePassPipelines(PassPipelines& out, int samples);
@@ -611,6 +612,8 @@ private:
         SDL_GPUBuffer* imposterIndices = nullptr;
         std::vector<SDL_GPUTexture*> imposterTextures;
         std::vector<ImposterDraw> imposterDraws;
+        int snow = 0;  // see PaintedTerrain::snow
+        std::vector<SDL_GPUTexture*> snowLayers;
     };
     std::unique_ptr<SceneGpu> gpu_ = std::make_unique<SceneGpu>();
     SDL_GPUFence* uploadFence_ = nullptr;  // until the last upload is done

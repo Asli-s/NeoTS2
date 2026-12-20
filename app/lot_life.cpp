@@ -765,6 +765,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     wearChangedOutfits(scene);
     // Objects the simulation moved go to their new places first: a Sim riding in one (a carpool
     // passenger) is placed by its slot, as the car stands now.
+    dressForSeason(scene);
     placeObjects(scene);
     for (auto& actor : scene.actors) {
         if (const auto* object = actor.object ? sim_->world().find(static_cast<std::int16_t>(actor.object)) : nullptr) {

@@ -61,6 +61,7 @@ float3x4 jointMatrix(uint j) {
 }
 
 Output main(Input input) {
+    const float3 ownPlace = float3(input.position.xy, input.normal.z);
     if (input.morphVertex != 0xFFFFFFFF && morphBase != 0xFFFFFFFF) {
         // Eight streams (scene::Primitive::kMorphStreams), their position deltas, then their normal deltas.
         const uint row = input.morphVertex * 16;
@@ -100,7 +101,7 @@ Output main(Input input) {
     output.alpha = input.alpha;
     output.color = input.color;
     output.light = gameLight(output.normal, world.xyz);
-    output.skirtSun = float3(0, 0, 0);
+    output.skirtSun = ownPlace;
 #ifndef GL2
     output.skinWrap = float4(skinWrapLight(output.normal, world.xyz), skinShare(input.lightUv.x));
 #endif

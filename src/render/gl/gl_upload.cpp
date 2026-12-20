@@ -38,7 +38,7 @@ void GlRenderer::SceneGpu::release(Graveyard& graveyard) {
     }
     meshBuffers.clear();
     meshes.clear();
-    for (auto* list : {&terrainPaints, &roadTextures, &imposterTextures}) {
+    for (auto* list : {&terrainPaints, &roadTextures, &imposterTextures, &snowLayers}) {
         for (auto& t : *list) give(t);
         list->clear();
     }

@@ -862,7 +862,10 @@ void addSkirtRoads(SceneBuilder& builder, const SkirtGround& g, const std::strin
     const LotFootprint& lot = g.lot;
     const SkirtArea& area = g.area;
     const float tile = g.tile;
-    Surfaces roads;
+    // The straight pieces also in some and in much snow, when the game has those textures. The others
+    // look the same in snow.
+    std::array<Surfaces, 3> straight;
+    Surfaces always;
     for (const auto& road : terrain.roads) {
         const float cx = (road.corners[0][0] + road.corners[2][0]) / 2, cy = (road.corners[0][1] + road.corners[2][1]) / 2;
         if (cx < static_cast<float>(area.x0) * tile || cx > static_cast<float>(area.x1) * tile || cy < static_cast<float>(area.y0) * tile ||
@@ -875,29 +878,44 @@ void addSkirtRoads(SceneBuilder& builder, const SkirtGround& g, const std::strin
         if (texture == roadTextures.end()) {
             continue;
         }
-        // Lit, blended over the ground, the texture clamped (the game's LotSkirtRoadMaterialDefinition).
-        const int m = builder.textureMaterial(texture->second, 1.0f, true);
-        builder.scene().materials[static_cast<std::size_t>(m)].alpha = AlphaMode::Blend;
-        builder.scene().materials[static_cast<std::size_t>(m)].layer = overBlend ? kSkirtLayer + 40 : kSkirtLayer;
-        builder.scene().materials[static_cast<std::size_t>(m)].clamp = true;
-        Primitive& r = roads[m];
-        const auto base = static_cast<std::uint32_t>(r.positions.size() / 3);
-        // Corners lie on the ground (the neighborhood keeps its roads raised for its own view).
-        for (const auto& c : road.corners) {
-            const int gx = std::clamp(static_cast<int>(std::lround(c[0] / tile)), 0, static_cast<int>(terrain.columns) - 1);
-            const int gy = std::clamp(static_cast<int>(std::lround(c[1] / tile)), 0, static_cast<int>(terrain.rows) - 1);
-            r.positions.insert(r.positions.end(), {c[0], c[1], g.corner(gx, gy)[2]});
-            r.alphas.push_back(g.fade(gx, gy));
-            r.normals.insert(r.normals.end(), {0, 0, 1});
-            r.uvs.insert(r.uvs.end(), {c[3], c[4]});
+        const bool snowy = (texture->second.find("f04") != std::string::npos || texture->second.find("304") != std::string::npos) &&
+                           builder.assets().texture(texture->second + "_lsnow") && builder.assets().texture(texture->second + "_hsnow");
+        for (const int depth : snowy ? std::vector<int>{0, 1, 2} : std::vector<int>{-1}) {
+            Surfaces& roads = depth < 0 ? always : straight[static_cast<std::size_t>(depth)];
+            const std::string shown = texture->second + (depth == 1 ? "_lsnow" : depth == 2 ? "_hsnow" : "");
+            // Lit, blended over the ground, the texture clamped (the game's LotSkirtRoadMaterialDefinition).
+            const int m = builder.textureMaterial(shown, 1.0f, true);
+            builder.scene().materials[static_cast<std::size_t>(m)].alpha = AlphaMode::Blend;
+            builder.scene().materials[static_cast<std::size_t>(m)].layer = overBlend ? kSkirtLayer + 40 : kSkirtLayer;
+            builder.scene().materials[static_cast<std::size_t>(m)].clamp = true;
+            Primitive& r = roads[m];
+            const auto base = static_cast<std::uint32_t>(r.positions.size() / 3);
+            // Corners lie on the ground (the neighborhood keeps its roads raised for its own view).
+            for (const auto& c : road.corners) {
+                const int gx = std::clamp(static_cast<int>(std::lround(c[0] / tile)), 0, static_cast<int>(terrain.columns) - 1);
+                const int gy = std::clamp(static_cast<int>(std::lround(c[1] / tile)), 0, static_cast<int>(terrain.rows) - 1);
+                r.positions.insert(r.positions.end(), {c[0], c[1], g.corner(gx, gy)[2]});
+                r.alphas.push_back(g.fade(gx, gy));
+                r.normals.insert(r.normals.end(), {0, 0, 1});
+                r.uvs.insert(r.uvs.end(), {c[3], c[4]});
+            }
+            r.indices.insert(r.indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
         }
-        r.indices.insert(r.indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
     }
-    if (!roads.empty()) {
+    const auto place = [&](Surfaces& roads, int depth) {
+        if (roads.empty()) {
+            return;
+        }
         if (auto* i = builder.place(builder.addMesh("lot skirt roads", std::move(roads)), "lot skirt roads", Transform{}, Part::Skirt)) {
             i->skirtAmbient = 4;
             i->skirtRoad = true;
+            i->roadSnow = depth;
+            i->hidden = depth > 0;
         }
+    };
+    place(always, -1);
+    for (int depth = 0; depth < 3; ++depth) {
+        place(straight[static_cast<std::size_t>(depth)], depth);
     }
 }
 

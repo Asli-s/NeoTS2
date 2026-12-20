@@ -123,7 +123,8 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
     lotBuilding_ = std::async(std::launch::async, [assets = assets_, file, install = install_, footprint, hoodScene, terrainType, &renderer = renderer_,
                                                  lotViewOptions, casters = lotCasters_, createSim = createSim_.has_value(),
                                                  poolStylePonds = realisticPonds_, poolStyleSea = realisticSea_,
-                                                 smoothLotSkirts = options_.smoothLotSkirts, realisticSky = realisticSky_] {
+                                                 smoothLotSkirts = options_.smoothLotSkirts, realisticSky = realisticSky_,
+                                                 season = hood_.stats.season] {
         assets.get()->setRealisticSky(realisticSky);
         LotBuilt built;
         // The skirt meets these at the lot's edges.
@@ -134,6 +135,7 @@ void Game::buildLot(std::uint32_t id, const std::filesystem::path& file, std::op
         {
             ts2::scene::SceneBuilder builder(*assets.get());
             builder.setPoolStylePonds(poolStylePonds);
+            builder.setSeason(season);
             builder.setSmoothLotSkirts(smoothLotSkirts);
             auto lot = ts2::content::loadLot(file);
             ts2::scene::useFallbackTypes(lot, *assets.get());
@@ -361,6 +363,7 @@ void Game::takeLotView(LotBuilt& built) {
     orbit_.useRigEasing();
     cameraHeight_ = {};
     lotPlace_ = built.place;
+    snow_ = {};
     lotAngles_ = {};
     lotFreeAngles_ = {};
     liveAnglesNew_ = {};

@@ -297,6 +297,12 @@ void launcherSettingsRoundTrip() {
     softSkin.softSkinLight = true;
     const auto keptSkin = parseLauncherSettings(formatLauncherSettings(softSkin));
     CHECK(keptSkin && keptSkin->softSkinLight && !keptSkin->smoothLotSkirts);
+    // So is the snow's shimmer.
+    CHECK(drawn && !drawn->snowShimmer);
+    LauncherSettings shimmer;
+    shimmer.snowShimmer = true;
+    const auto keptShimmer = parseLauncherSettings(formatLauncherSettings(shimmer));
+    CHECK(keptShimmer && keptShimmer->snowShimmer && !keptShimmer->softSkinLight);
     // So are Smoother Sims.
     CHECK(drawn && !drawn->smoothSims);
     LauncherSettings smoother;

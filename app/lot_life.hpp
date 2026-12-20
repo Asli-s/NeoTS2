@@ -328,6 +328,8 @@ public:
     // The selected Sim's pie menu on an object, clicked with `shift` held or not. With testingCheatsEnabled
     // on a Shift-click gives the debug lines alone. Empty when it offers nothing.
     std::vector<ts2::sim::PieChoice> pieMenu(std::uint32_t object, bool shift = false);
+    // Build and Buy modes show the lot's plants in their summer look, whatever the season.
+    void setSummerLooks(bool on) { summerLooks_ = on; }
     void setTestingCheats(bool on) { sim_->world().testingCheats = on; }
     void setMoveObjects(bool on) { moveObjects_ = on; }
     void setSlowMotion(std::int64_t stepMs) { pacer_.setMaxStep(stepMs); }
@@ -1048,6 +1050,9 @@ private:
     // wears that one.
     void dressFromSource(std::int16_t id);
     void relight(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, int storey);
+    // Gives the lot's plants and outdoor objects the look of the season and the snow on the ground,
+    // whenever those change.
+    void dressForSeason(ts2::scene::Scene& scene);
     // A Sim's scene instance draws nothing from now on and goes to the next Sim drawn.
     void freeSimInstance(ts2::scene::Scene& scene, std::size_t index);
     // Gives a Sim's figure the shape its body flags ask for. The game does so each time it dresses a
@@ -1201,6 +1206,8 @@ private:
     // scripts show, and the objects to draw again for a group their model left out (see addCreatedObjects).
     std::map<std::int16_t, std::uint32_t> groupsCheckedAt_;
     std::set<std::int16_t> regroup_;
+    bool summerLooks_ = false;
+    std::optional<ts2::scene::SeasonLook> dressedFor_;  // the season the lot's objects wear
     std::map<std::int16_t, std::size_t> created_;  // created objects in the scene: id -> instance
     std::vector<std::size_t> freeInstances_;       // instances of removed created objects, for reuse
     std::vector<std::size_t> freeSimInstances_;    // instances of removed Sims, for the next Sim drawn

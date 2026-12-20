@@ -960,6 +960,7 @@ void Game::runLotLife(std::uint64_t now) {
                                    : mode == app::LotUi::Mode::Options ? SimMode::Options
                                    : lotUi_.inventoryHand()            ? SimMode::Rewards
                                                                        : SimMode::Live);
+    lotLife_->setSummerLooks(lotUi_.buyOrBuild());
     lotLife_->update(std::min(100.0, static_cast<double>(now - lastFrame_) / 1e6), lot_);
     // A carried door or window already cuts the wall.
     const bool carrying = buyHand_.carrying();
@@ -1207,6 +1208,9 @@ void Game::updateLot(std::uint64_t now) {
     }
     app::animateActors(lot_, lotLife_ ? lotLife_->seconds() : static_cast<double>(now - lotShown_) / 1e9, renderer_, lotPose_);
     updateLotEffects(dt);
+    if (lotLife_) {
+        updateLotSnow();
+    }
     if (!lotLife_ || !lotLife_->paused()) {
         lotRealSeconds_ += std::min(0.1, static_cast<double>(now - lastFrame_) / 1e9);
     }
@@ -1343,6 +1347,10 @@ void Game::showLoadedNeighborhood() {
             hoodUi_.takeHouseholds(std::move(*households));
             app::showPlumbobs(openFolder_, hood_.stats, hood_.plumbobs);
             ts2::diag::info("neighborhood: households read again after the lot's save");
+            // The season may have passed while the lot was played.
+            if (const auto weather = ts2::content::neighborhoodWeather(openPackage_); weather && ts2::scene::seasonLook(*weather) != hood_.stats.season) {
+                refreshNeighborhood();
+            }
         }
     }
 }

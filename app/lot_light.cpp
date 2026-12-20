@@ -597,6 +597,7 @@ std::shared_ptr<LotLight> gatherLotLight(ts2::scene::Assets& assets, std::shared
     out->found = lotlightobjects::gather(assets, base->fromGround, *base->lightObjects, *state, queries);
     out->outdoor = outdoorLighting(*state);
     out->outdoor.textureLight = state->environment;
+    out->outdoor.moonlitWater = ts2::content::realisticNights() && ts2::content::stateTime(out->state) == ts2::content::StateTime::Night ? 1.0f : 0.0f;
     out->environment = state->environment;
     const auto sky = ts2::content::lotSkybox(ts2::content::stateTime(out->state));
     out->skyName = sky + (assets.realisticSky() ? " (realistic)" : "");

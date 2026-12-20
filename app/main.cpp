@@ -11,6 +11,7 @@
 //          [--pool-style-sea (the sea with a depth colour and caustics, not in the original game)]
 //          [--smooth-lot-skirts (lots joined to the ground around them without seams, not in the original game)]
 //          [--soft-skin-light (Sims' skin lit softly and warmly where light falls off, not in the original game)]
+//          [--snow-shimmer (tiny glints in the snow, not in the original game)]
 //          [--smooth-sims (Sims' bodies and faces built smoother, not in the original game)]
 //          [--neighborhood-sun (every lot's shadows fall the same way in a neighborhood, not in the original game)]
 //          [--lights-by-type (a spot lamp lights the floor only inside its beam, not in the original game)]
@@ -483,6 +484,8 @@ int main(int argc, char** argv) {
             } else if (arg == "--soft-skin-light") {
                 menu.softSkinLight = true;
                 ts2::scene::setSkinInComposites(true);
+            } else if (arg == "--snow-shimmer") {
+                menu.snowShimmer = true;
             } else if (arg == "--smooth-sims") {
                 ts2::scene::setSmoothSims(true);
             } else if (arg == "--neighborhood-sun") {

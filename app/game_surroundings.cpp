@@ -252,10 +252,11 @@ ts2::scene::Scene neighborHouse(ts2::scene::Assets& assets, const std::filesyste
                                 std::vector<std::string>& imageKeys, bool poolStylePonds, const ts2::scene::PaintedTerrain* hood,
                                 const std::function<float(int, int)>& skirtCorner, const std::function<float(float, float)>& beside,
                                 const ts2::scene::Transform& place, const std::vector<std::array<float, 4>>& taken, HousePart part,
-                                const app::LotStanding& standing, app::LotShadowBand* band) {
+                                const app::LotStanding& standing, app::LotShadowBand* band, const ts2::scene::SeasonLook& season) {
     using namespace ts2::scene;
     SceneBuilder builder(assets);
     builder.setPoolStylePonds(poolStylePonds);
+    builder.setSeason(season);
     const auto lot = [&] {
         ts2::diag::Timer timer("house: read lot");
         auto loaded = ts2::content::loadLot(file);
@@ -485,7 +486,7 @@ void Game::startImposterBaker(bool high) {
         // As the neighborhood shown was built, which a change of Water builds again.
         const bool ponds = liveHoodPonds(hoodSea_, hoodPonds_);
         imposterBaker_ = std::make_unique<app::ImposterBaker>(install_, renderer_, imposterCache(openFolder_, ponds), std::move(lots), hood_.stats.imposterZOffset,
-                                                              high, ponds);
+                                                              high, ponds, hood_.stats.season);
     }
 }
 
@@ -689,7 +690,7 @@ void Game::buildNextNeighborHouse(std::size_t w) {
     const ts2::render::IRenderer* uploader = renderer_.capabilities().threadedPrepare && !relight ? &renderer_ : nullptr;
     worker.building = std::async(std::launch::async, [install = install_, assets = worker.assets, file, id, w, shared = sharedImages_, uploader,
                                                    poolStylePonds = realisticPonds_, hood = skirtSource_ && skirtSource_->hood && skirtSource_->hood->terrain ? &*skirtSource_->hood->terrain : nullptr, place = next->place,
-                                                   taken = tilesTakenFrom(*next), state, relight, interior, imageAtBefore, casters = lotCasters_,
+                                                   taken = tilesTakenFrom(*next), state, relight, interior, season = hood_.stats.season, imageAtBefore, casters = lotCasters_,
                                                    levelsLeftOut = skirtSource_ ? houseLevelsLeftOut(skirtSource_->footprint, *next) : 0,
                                                    // Keeps the terrain `hood` points into while a lot left meanwhile frees its own.
                                                    keepHood = skirtSource_]() mutable {
@@ -732,7 +733,7 @@ void Game::buildNextNeighborHouse(std::size_t w) {
                 beside = [hood, playedGround](float wx, float wy) { return playedGround(wx, wy, false).value_or(skirtHeight(*hood, wx, wy)); };
             }
             built.scene = neighborHouse(*built.assets, file, state, built.imageKeys, poolStylePonds, hood, skirtCorner, beside, place, taken,
-                                        interior ? HousePart::Interior : HousePart::Shell, {id, place, casters}, interior ? nullptr : &built.band);
+                                        interior ? HousePart::Interior : HousePart::Shell, {id, place, casters}, interior ? nullptr : &built.band, season);
             compressLightMaps(built.scene);
             if (uploader != nullptr) {
                 ts2::diag::Timer timer("house: make texture levels");

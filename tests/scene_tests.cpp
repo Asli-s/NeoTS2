@@ -3217,10 +3217,33 @@ void pondWaterFollowsTheGamesCurve() {
     };
     CHECK(alphaAt(1, 1) == 74 && alphaAt(0, 0) == 62 && alphaAt(0.5f, 0.5f) == 62);  // 0.45 deep at the centre
     CHECK(mesh.positions[2] == level && mesh.uvs[0] == mesh.positions[0]);
+    // With a dry corner's lower height the drawn surface bends down to it, the level around doesn't.
+    auto bent = water;
+    const float low = 0.2f;
+    std::memcpy(&bent.elements[0], &low, 4);
+    const auto bed = [](int x, int y) { return x == 1 && y == 1 ? -1.5f : 1.5f; };
+    CHECK(std::fabs(*drawnHeightAt(bent, 0.5f, 0.5f) - 0.95f) < 1e-5f && *drawnHeightAt(bent, 2, 2) == level && !drawnHeightAt(bent, 3, 0));
+    CHECK(*levelAround(bent, bed, 0.5f, 0.5f) == level && !levelAround(bent, [](int, int) { return 2.0f; }, 0.5f, 0.5f));
     // A dry lot has none, and nor does a broken grid.
     CHECK(build(water, [](int, int) { return 2.0f; }, curve).indices.empty());
     water.elementSize = 1;
     CHECK(build(water, [](int, int) { return -2.0f; }, curve).indices.empty());
+}
+
+void frozenPondsShowTheirIce() {
+    using namespace ts2::scene;
+    Scene scene;
+    for (const char* name : {kPondWaterName, "pool water", kPondIceName}) {
+        scene.instances.emplace_back().name = name;
+    }
+    scene.instances[2].hidden = true;
+    CHECK(freezePonds(scene, false).empty());
+    CHECK((freezePonds(scene, true) == std::vector<std::size_t>{0, 2}));
+    CHECK(scene.instances[0].hidden && !scene.instances[1].hidden && !scene.instances[2].hidden);
+    CHECK((freezePonds(scene, false) == std::vector<std::size_t>{0, 2}) && !scene.instances[0].hidden && scene.instances[2].hidden);
+    // Without Seasons there is no ice to show.
+    scene.instances.pop_back();
+    CHECK(freezePonds(scene, true).empty() && !scene.instances[0].hidden);
 }
 
 void floatingObjectsReadTheWaterByHalfTiles() {
@@ -5335,7 +5358,7 @@ void imposterCacheKeepsPicturesForTheirPackage() {
     }
     auto pictures = compressedImposterPictures({{"walls_0", page}});
     CHECK(pictures.at("walls_0").blockFormat == 8 && pictures.at("walls_0").blockLevels.at(0).size() == 2 * 16 && pictures.at("walls_0").rgba.empty());
-    const ImposterCacheKey key{1234, 5678};
+    const ImposterCacheKey key{1234, 5678, 35};
     CHECK(writeImposterCache(file, key, pictures));
     const auto read = readImposterCache(file, key);
     CHECK(read && read->size() == 1 && read->at("walls_0").width == 8 && read->at("walls_0").blockLevels == pictures.at("walls_0").blockLevels);
@@ -5352,6 +5375,7 @@ void imposterCacheKeepsPicturesForTheirPackage() {
         out.write(reinterpret_cast<const char*>(&version), 4);
         out.write(reinterpret_cast<const char*>(&key.packageSize), 8);
         out.write(reinterpret_cast<const char*>(&key.packageTime), 8);
+        out.write(reinterpret_cast<const char*>(&key.season), 4);
         out.write(reinterpret_cast<const char*>(&count), 4);
         const std::uint8_t length = 1;
         const std::uint32_t side = 0x10000, format = 8, size = 0xFFFFFFFF;
@@ -5939,6 +5963,7 @@ std::vector<Test> sceneTests() {
         {"effect tiles leave out the road row", effectTilesLeaveOutTheRoadRow},
         {"pool water has the game's depth layers", poolWaterHasTheGamesDepthLayers},
         {"pond water follows the game's curve", pondWaterFollowsTheGamesCurve},
+        {"frozen ponds show their ice", frozenPondsShowTheirIce},
         {"floating objects read the water by half tiles", floatingObjectsReadTheWaterByHalfTiles},
         {"pool water has the game's surface", poolWaterHasTheGamesSurface},
         {"curved pool corners follow the game", curvedPoolCornersFollowTheGame},

@@ -112,13 +112,17 @@ void LotSceneBuilder::placeObjects() {
             }
         }
         so.overrides.insert(so.overrides.end(), chosen.begin(), chosen.end());
+        // The lot may have been saved in another season.
+        so.model = b_.seasonModel(so.model);
+        so.overrides = b_.seasonMaterials(std::move(so.overrides));
         // Its joints as the lot saved them: a dining chair pushed under a table is drawn that way.
         const auto saved = lot_.savedJoints.find(object.id);
         std::string boneModel;
-        const int mesh = b_.savedPoseModel(so.model, so.overrides,
-                                           saved != lot_.savedJoints.end() ? std::span<const cobject::SavedJoint>(saved->second)
-                                                                           : std::span<const cobject::SavedJoint>{},
-                                           boneModel);
+        const int mesh = b_.withSnowModel(so.model, b_.savedPoseModel(so.model, so.overrides,
+                                                                      saved != lot_.savedJoints.end()
+                                                                          ? std::span<const cobject::SavedJoint>(saved->second)
+                                                                          : std::span<const cobject::SavedJoint>{},
+                                                                      boneModel));
         // A model with joints and nothing to draw still places the object, as one made during play
         // is placed. The fight's cloud plays at the joints of such a model.
         constexpr std::uint32_t kCres = 0xE519C933;

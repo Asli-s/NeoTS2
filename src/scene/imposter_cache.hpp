@@ -12,16 +12,19 @@
 
 namespace ts2::scene {
 
-// What a lot's pictures were made from: its lot package as it was. Pictures made from another state
+struct SeasonLook;
+
+// What a lot's pictures were made from: its lot package as it was, in the season it was. Pictures made from another state
 // of the package, or by another version of the bake, are made again.
 struct ImposterCacheKey {
     std::uint64_t packageSize = 0;
     std::int64_t packageTime = 0;  // the package's last write, in the file clock's ticks
+    std::int32_t season = 0;       // the season its plants wear (see seasonNumber)
     bool operator==(const ImposterCacheKey&) const = default;
 };
 
 // The key of a lot package as it is now. Nullopt when it can't be read.
-std::optional<ImposterCacheKey> imposterCacheKey(const std::filesystem::path& lotPackage);
+std::optional<ImposterCacheKey> imposterCacheKey(const std::filesystem::path& lotPackage, const SeasonLook& season);
 
 // The file a lot's pictures are kept in: <cache>/<lot package's name>.neoimposter.
 std::filesystem::path imposterCacheFile(const std::filesystem::path& cacheFolder, const std::filesystem::path& lotPackage);

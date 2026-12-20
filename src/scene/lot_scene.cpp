@@ -655,6 +655,8 @@ void LotSceneBuilder::collectWalls() {
         ThickWall t;
         t.q = {a->x, a->y, b->x, b->y, heights_.corner(level, a->x, a->y), heights_.corner(level + 1, a->x, a->y),
                heights_.corner(level, b->x, b->y), heights_.corner(level + 1, b->x, b->y)};
+        t.bottomRise = middleRise(level, *a, *b);
+        t.topRise = fence != nullptr ? t.bottomRise : middleRise(level + 1, *a, *b);
         if (fence != nullptr) {
             t.q.top0 = t.q.bottom0 + kHalfWallHeight;
             t.q.top1 = t.q.bottom1 + kHalfWallHeight;
@@ -739,6 +741,15 @@ std::string LotSceneBuilder::patternMaterial(const std::string& name, bool wall)
     return b_.material(material) >= 0 ? material : std::string();
 }
 
+// How far a storey's floor at the middle of the diagonal from a to b lies above a straight line between
+// them. Along a tile's edge the floor is straight.
+float LotSceneBuilder::middleRise(int level, const wallgraph::Point& a, const wallgraph::Point& b) const {
+    if (a.x == b.x || a.y == b.y) {
+        return 0;
+    }
+    return (heights_.corner(level, a.x, b.y) + heights_.corner(level, b.x, a.y) - heights_.corner(level, a.x, a.y) - heights_.corner(level, b.x, b.y)) / 4;
+}
+
 // A stage's (split-level platform's) sides are walls of their own graph, 0.1 thick, from just under
 // the storey's floor to just under the stage's. A side with no covering shows the stage wall
 // style's own pattern.
@@ -778,6 +789,7 @@ void LotSceneBuilder::collectStageSides() {
         const float za = heights_.corner(level, a->x, a->y), zb = heights_.corner(level, b->x, b->y);
         ThickWall t;
         t.q = {a->x, a->y, b->x, b->y, za - kStageSideDrop, za + kStageHeight - kStageSideDrop, zb - kStageSideDrop, zb + kStageHeight - kStageSideDrop};
+        t.bottomRise = t.topRise = middleRise(level, *a, *b);
         t.points = {pointId(w.from), pointId(w.to)};
         t.level = level;
         t.thick = style->second.thick;

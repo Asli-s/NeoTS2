@@ -132,6 +132,8 @@ private:
         GLuint imposterVertices = 0, imposterIndices = 0;
         std::vector<Texture> imposterTextures;
         std::vector<ImposterMesh::Part> imposterDraws;
+        int snow = 0;  // see PaintedTerrain::snow
+        std::vector<Texture> snowLayers;
         // The neighborhood water's sheet, its ripples and the sky it reflects.
         GLuint waterVertices = 0, waterIndices = 0;
         unsigned waterIndexCount = 0;

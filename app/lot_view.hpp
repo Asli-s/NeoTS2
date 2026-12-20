@@ -221,6 +221,9 @@ inline void appendScene(ts2::scene::Scene& out, ts2::scene::Scene add, const ts2
         }
         i.lightMap = image(i.lightMap);
         i.incidenceMap = image(i.incidenceMap);
+        for (int& picture : i.snow.images) {
+            picture = image(picture);
+        }
         i.transform = place * i.transform;
         for (auto& w : i.walls) {
             w += walls;

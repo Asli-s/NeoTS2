@@ -31,6 +31,8 @@ std::vector<int> takeMaterials(ts2::scene::Scene& lot, const ts2::scene::Scene& 
 // with objects tied to it is remembered (LotWalls::gone) until one stands there again.
 WallUploads putRebuiltWalls(ts2::scene::Scene& lot, ts2::scene::Scene& rebuilt, const std::vector<std::string>& imageKeys,
                             std::map<std::string, int>& sharedImages, const InstanceStands& stands);
+// The name of deep snow on the roofs, which is laid anew rather than drawn again with them.
+constexpr const char* kRoofSnow = "roof snow";
 // Puts roofs drawn again (see ts2::scene::rebuildLotRoofs) in place of the lot's old ones, or with
 // `preview` the roof the Roof tool is drawing in place of its last one.
 WallUploads putRebuiltRoofs(ts2::scene::Scene& lot, ts2::scene::Scene& rebuilt, const std::vector<std::string>& imageKeys,

@@ -102,6 +102,7 @@ private:
     std::set<std::tuple<int, float, float, std::uint32_t>> stageHalfWalls_;
     // Walls, fences and light maps (lot_scene.cpp).
     void collectWalls();
+    float middleRise(int level, const wallgraph::Point& a, const wallgraph::Point& b) const;
     void collectStageSides();
     // The material of floor or wall pattern `name`, or "" when it has none to draw.
     std::string patternMaterial(const std::string& name, bool wall);

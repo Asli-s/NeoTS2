@@ -114,6 +114,8 @@ struct Material {
     // no part, and its detail texture (index into Scene::images, -1 for none), repeating
     // `detailRepeats` times over it, is laid over it by the detail's alpha.
     bool terrain = false;
+    // Snow may lie on it (see SnowCover::Kind::Object): a standard material that isn't see-through.
+    bool takesSnow = false;
     // Darkened below the neighborhood's water by its underwater gradient, as the ground under the
     // water is. The game's material script does this for the rocks, bridge sides, buoys and the
     // plesiosaur, and only in the neighborhood view.
@@ -227,6 +229,9 @@ struct Material {
     // game turns into normal maps as it loads them, which tint the water blue.
     bool pondWater = false;
     std::array<int, 2> ripples{-1, -1};
+    // With pondWater: the pond is frozen. `ripples` are then the ice's one picture twice, laid over the
+    // world at 5 and 17 tiles a repeat, added, and drawn nearly opaque.
+    bool pondIce = false;
     // The sea around a beach lot, drawn by the game's lotSkirtSea material: the lot's sky, the skirt's
     // ground and sand, the lot's terrain and the neighborhood's plants mirrored in it (see
     // Instance::seaReflected), rippled by `normalMap`, a tint added, see-through by the view's angle
@@ -374,6 +379,30 @@ enum class LightGroup : std::uint8_t { Props, Sims, Portals };
 // above the walls below it, where the slab ends inside the walls.
 enum class Underside { None, Floor, OverWalls };
 
+// Snow or hail drawn over a surface, or as the surface itself.
+struct SnowCover {
+    enum class Kind : std::uint8_t {
+        None,
+        Over,  // a thin layer over the surface
+        Deep,  // deep snow in place of the surface's colour
+        Road,  // a thin layer also over the ground beside a road's edge
+        Alone,  // the thin layer alone
+        Roof,     // a thin layer over a roof's top, not its underside or edges
+        DeepRoof,  // deep snow on a roof
+        Object    // on an object's upward sides, whatever the depth
+    };
+    Kind kind = Kind::None;
+    bool night = false;
+    // The thin layer's two pictures, or deep snow's normal map (index into Scene::images), and how many
+    // tiles each spans.
+    std::array<int, 2> images{-1, -1};
+    std::array<float, 2> tiles{1, 1};
+    bool firstOnly = false;  // only the first picture shows
+    bool landLight = false;  // on a lot, lit as on the land around it
+    bool neighborhood = false;  // on an object in the neighborhood view, which is lighter at night
+    bool operator==(const SnowCover&) const = default;
+};
+
 struct Instance {
     int mesh = -1;
     std::string name;
@@ -410,6 +439,10 @@ struct Instance {
     // A lot skirt's: whether it is the roads, and its material's colour scale for the time of day
     // (see lightLotSkirt).
     bool skirtRoad = false;
+    // The straight roads are there once plain and once for each depth of snow. The depth this one is
+    // shown for, -1 for one always shown.
+    int roadSnow = -1;
+    SnowCover snow;
     std::array<float, 3> skirtScale{1, 1, 1};
     // A lot skirt's lamp light, its `lightMap` the lot's skirt lamp image: the image's coordinates
     // at a point, each a row times (x, y, z, 1), and the gain on it (0 for none).
@@ -548,6 +581,12 @@ struct PaintedTerrain {
     Image lightMap;
     float lightMapScale = 128;
     float litFrom = 312.45f;
+    // In snow (0 none, 1 some, 2 much) the ground above the water is lit brighter by this, and the lots
+    // show it too: their own ground is left out, as their light map over the snow is enough, and a thin
+    // layer of snow lies on their roofs and object slices.
+    int snow = 0;
+    std::array<float, 3> snowLight{};
+    SharedImages snowLayers;  // the thin layer's two pictures, then the one for roofs
 
     // The water (values from the game's "Shaders for neighborhood" script): a sheet at waterLevel
     // over the tiles with a corner under water, showing the reflection (sky and terrain mirrored in
@@ -789,6 +828,8 @@ struct ObjectLighting {
     // "environmentCube" light): in a room its average light, outdoors the lighting state's
     // environment colour.
     std::array<float, 3> textureLight{1, 1, 1};
+    // How far ponds' water takes the moonlight's colour, 0 to 1 (realistic nights, not in the original game).
+    float moonlitWater = 0;
     // When set, the flat colour mirror glass shows in place of its own (object catalog pictures).
     std::optional<std::array<float, 3>> glassColor;
     // Lit by the neighborhood's night lighting state, which picks the materials shown at night.

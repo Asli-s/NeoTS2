@@ -6,8 +6,8 @@ cbuffer Pond : register(b0, space1) {
     row_major float4x4 model;
     float4 eye;     // xyz: the camera's position
     float4 light;   // rgb: the outdoors' texture light
-    float4 ripple;  // x: seconds, y: the slide's turn rate (radians a second), z: repeats per tile
-    float4 padding;
+    float4 ripple;  // x: seconds, y: the slide's turn rate (radians a second), z: repeats per tile, w: 1 for ice
+    float4 moonlight;  // the fragment shader's alone
 };
 
 #include "sdl_gpu.hlsli"
@@ -38,6 +38,10 @@ Output main(Input input) {
     // The first image slides along u from 0 to 1 and back in a sine, the second the other way.
     const float slide = 0.5 + 0.5 * sin(ripple.x * ripple.y);
     output.ripples = float4((input.uv + float2(slide, 0)) * ripple.z, (input.uv + float2(1 - slide, 0)) * ripple.z);
+    // Ice lies still on the world, a repeat every 5 tiles and one every 17.
+    if (ripple.w > 0.5) {
+        output.ripples = float4(world.xy / 5, world.xy / 17);
+    }
     output.alpha = input.alpha;
     return output;
 }

@@ -166,4 +166,37 @@ std::optional<float> heightAt(const terrain::Array2D& water, float x, float y) {
     return fx <= fy ? *h00 + fx * (*h11 - *h01) + fy * (*h01 - *h00) : *h00 + fx * (*h10 - *h00) + fy * (*h11 - *h10);
 }
 
+std::optional<float> drawnHeightAt(const terrain::Array2D& water, float x, float y) {
+    const float fx = std::floor(x), fy = std::floor(y);
+    if (!(fx >= 0 && fy >= 0 && fx < static_cast<float>(water.width) && fy < static_cast<float>(water.height))) {
+        return std::nullopt;
+    }
+    const int ix = static_cast<int>(fx), iy = static_cast<int>(fy);
+    float height = 0;
+    for (const auto& [dx, dy] : {std::pair{0, 0}, std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}}) {
+        const float share = (dx != 0 ? x - fx : 1 - (x - fx)) * (dy != 0 ? y - fy : 1 - (y - fy));
+        if (share <= 0) {
+            continue;  // the last row and column have no corner past them
+        }
+        const auto corner = cornerHeight(water, ix + dx, iy + dy);
+        if (!corner) {
+            return std::nullopt;
+        }
+        height += share * *corner;
+    }
+    return height;
+}
+
+std::optional<float> levelAround(const terrain::Array2D& water, const std::function<float(int x, int y)>& terrain, float x, float y) {
+    std::optional<float> level;
+    for (int cx = static_cast<int>(std::ceil(x)) - 1; cx <= static_cast<int>(std::floor(x)) + 1; ++cx) {
+        for (int cy = static_cast<int>(std::ceil(y)) - 1; cy <= static_cast<int>(std::floor(y)) + 1; ++cy) {
+            if (const auto w = cornerHeight(water, cx, cy); w && terrain(cx, cy) < *w && (!level || *w > *level)) {
+                level = *w;
+            }
+        }
+    }
+    return level;
+}
+
 } // namespace ts2::scene::terrainwater

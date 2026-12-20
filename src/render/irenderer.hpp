@@ -389,7 +389,8 @@ public:
     virtual void setFilmEffects(const std::optional<FilmEffects>& effects) { (void)effects; }
     // Not in the original game: how many tiles one picture of the neighborhood ground's paints covers,
     // fewer for sharper ground, or 0 for the ground's own (13). The ground on and around a lot gets
-    // finer by as much, and all of it hides how its pictures repeat. The next frame draws with it.
+    // finer by as much and the thin snow on it by that twice over, and all of it hides how its pictures
+    // repeat. The next frame draws with it.
     virtual void setTerrainTiles(float tiles) { (void)tiles; }
     // Not in the original game: whether the neighborhood's trees are drawn with their detailed mesh
     // (see scene::Instance::detailMesh). The next frame draws with it.
@@ -424,6 +425,9 @@ public:
     // Not in the original game: Sims' skin lit softly, its light reaching a little past where the
     // surface turns from the light, warmed as light through skin is. Off by default.
     virtual void setSoftSkinLight(bool on) = 0;
+    // Not in the original game: tiny glints in the snow that catch the sun or the moon from some
+    // directions only, so they twinkle as the camera moves, and an icy sheen on deep snow. Off by default, and not under OpenGL 2.
+    virtual void setSnowShimmer(bool on) = 0;
     // Not in the original game: the picture the lot skirt takes the neighbors' houses' shadow from.
     // `image`'s alpha is how much sun gets through, and `rows` map a scene point to its coordinates.
     // -1 for none, the default.

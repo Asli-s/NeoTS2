@@ -48,4 +48,12 @@ struct Mesh {
 // grid.
 [[nodiscard]] std::optional<float> heightAt(const terrain::Array2D& water, float x, float y);
 
+// The height `build` draws the water at over a tile's point, whether or not the tile has any water.
+[[nodiscard]] std::optional<float> drawnHeightAt(const terrain::Array2D& water, float x, float y);
+
+// The water's level at a point where ponds are drawn like pools (not in the original game): the highest
+// of the corners under water around it. Dry corners hold a lower height of their own, which would bend
+// the surface down at the shore. Empty with no such corner.
+[[nodiscard]] std::optional<float> levelAround(const terrain::Array2D& water, const std::function<float(int x, int y)>& terrain, float x, float y);
+
 } // namespace ts2::scene::terrainwater

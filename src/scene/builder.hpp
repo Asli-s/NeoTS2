@@ -4,6 +4,7 @@
 #include "formats/scenegraph.hpp"
 #include "scene/assets.hpp"
 #include "scene/scene.hpp"
+#include "scene/season_look.hpp"
 
 #include <array>
 #include <cstddef>
@@ -196,6 +197,9 @@ public:
     // The water in a lot's ponds (see Material::pondWater), on draw layer `layer`, its ripples the
     // normal maps of the bump maps `ripples`. -1 when its textures are missing.
     int pondWaterMaterial(const std::string& name, const std::string& cube, const std::array<std::string, 2>& ripples, int layer);
+    // The ice on a frozen pond (see Material::pondIce), showing the texture `ice`. `cube` is only there for
+    // the water's shader. -1 when a texture is missing, as without Seasons.
+    int pondIceMaterial(const std::string& name, const std::string& cube, const std::string& ice, int layer);
     // A pool wall's covering: the material `name`, lit by the pools' caustics. Returns the name to
     // find it by, or `name` when that material is missing.
     std::string poolWallMaterial(const std::string& name);
@@ -274,6 +278,17 @@ public:
     // Not in the original game.
     void setSmoothLotSkirts(bool on) { smoothLotSkirts_ = on; }
     bool smoothLotSkirts() const { return smoothLotSkirts_; }
+    // The season the plants and outdoor objects added from now on wear.
+    void setSeason(const SeasonLook& season);
+    const SeasonLook& season() const { return season_; }
+    // A model's and a material's name as that season shows it (see seasonModelName).
+    std::string seasonModel(const std::string& name);
+    std::string seasonMaterial(const std::string& name);
+    std::vector<scenegraph::MaterialOverride> seasonMaterials(std::vector<scenegraph::MaterialOverride> overrides);
+    // The model much snow draws over this one (see seasonExtraName), empty for none, and the model's
+    // `mesh` with it.
+    std::string snowModel(const std::string& name);
+    int withSnowModel(const std::string& name, int mesh);
     // Where Build mode lets a floor go on the storeys above the ground (grid level, tile x, y), for
     // their grid. Unset, those storeys get no grid.
     using FloorAllowed = std::function<bool(int level, int x, int y)>;
@@ -290,6 +305,8 @@ public:
     // The scene built so far.
     Scene& scene() { return scene_; }
     Assets& assets() { return assets_; }
+    // The scene's image of a texture, added on first use. -1 when it is missing.
+    int image(const std::string& texture);
 
 private:
     // `places`: joints' places relative to their parents that replace the model's own (see
@@ -297,7 +314,6 @@ private:
     int buildModel(const std::string& name, const std::vector<scenegraph::MaterialOverride>& overrides, const Pose* pose,
                    bool skinned = false, const Pose* places = nullptr, const std::string& boneKey = {},
                    const MeshEdit* edit = nullptr, const scenegraph::Link* at = nullptr, bool hair = false);
-    int image(const std::string& texture);
     // A bump map's normal map (see Assets::normalMap), -1 when it is missing.
     int normalMap(const std::string& texture);
     // A wall covering's normal map, as the game gives walls one, -1 for none.
@@ -333,6 +349,9 @@ private:
     bool poolStylePonds_ = false;
     bool poolStyleSea_ = false;
     bool smoothLotSkirts_ = false;
+    SeasonLook season_;
+    std::map<std::string, std::string> seasonModels_, seasonMaterials_, snowModels_;  // by lower-case plain name
+    std::map<int, int> snowed_;                                                         // a mesh and the same under snow
     FloorAllowed floorAllowed_;
     std::optional<LotSea> lotSea_;
     std::map<std::string, int> models_, materials_, images_, envCubes_;

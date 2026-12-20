@@ -75,8 +75,8 @@ std::vector<std::uint8_t> wetTiles(const content::Lot& lot, int& side) {
 } // namespace
 
 ImposterBaker::ImposterBaker(std::filesystem::path install, render::IRenderer& renderer, std::filesystem::path cacheFolder, std::vector<Lot> lots,
-                             float zOffset, bool high, bool poolStylePonds)
-    : install_(std::move(install)), renderer_(renderer), cacheFolder_(std::move(cacheFolder)), zOffset_(zOffset), high_(high), poolStylePonds_(poolStylePonds) {
+                             float zOffset, bool high, bool poolStylePonds, const scene::SeasonLook& season)
+    : install_(std::move(install)), renderer_(renderer), cacheFolder_(std::move(cacheFolder)), zOffset_(zOffset), high_(high), poolStylePonds_(poolStylePonds), season_(season) {
     if (renderer_.capabilities().threadedPrepare || !high_) {
         waiting_.assign(std::make_move_iterator(lots.begin()), std::make_move_iterator(lots.end()));
     }
@@ -99,7 +99,7 @@ bool ImposterBaker::done() const {
 std::unique_ptr<ImposterBaker::Job> ImposterBaker::build(const Lot& lot) {
     auto job = std::make_unique<Job>();
     job->lot = lot;
-    const auto key = scene::imposterCacheKey(lot.file);
+    const auto key = scene::imposterCacheKey(lot.file, season_);
     if (!key) {
         return nullptr;
     }
@@ -133,6 +133,7 @@ std::unique_ptr<ImposterBaker::Job> ImposterBaker::build(const Lot& lot) {
     // Lit as the game lights a lot it draws an imposter from, walls up and every storey shown.
     scene::SceneBuilder builder(*assets_);
     builder.setPoolStylePonds(poolStylePonds_);
+    builder.setSeason(season_);
     auto saved = content::loadLot(lot.file);
     scene::useFallbackTypes(saved, *assets_);
     scene::addLot(builder, saved, lot.file);

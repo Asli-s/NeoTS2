@@ -82,6 +82,12 @@ struct FragmentUniforms {
     // A cel-shaded material: x 1 for its colour, 2 for its outline (0: neither), y 1 with a rim, 2 with
     // an inverted rim, z 1 with a highlight, w 1 when the ramp's row is the vertices' alpha.
     float cel[4];
+    float snow[4];         // x: the kind of snow (see scene::SnowCover::Kind), y: 1 at night, z: how much of the second picture shows, w: 1 for a lot's lit as on the land around it
+    float snowRepeat[4];   // xy: how often each of its pictures repeats in a tile, z: 1 to hide how they repeat
+    float snowAmbient[4];  // rgb: the ambient light on deep snow, roofs and objects, w: the red of an object's first light
+    float snowTint[4];     // rgb: see scene::snowTint, w: see scene::snowLeastSun
+    float shimmer[4];      // xyz: the direction to the light the snow's glints catch, w: how strong they are (see IRenderer::setSnowShimmer)
+    float shimmerEye[4];   // xyz: the camera's position
 };
 
 // The shaders' constant buffers pack in 16-byte rows, so these must match them field for field.
@@ -186,6 +192,7 @@ struct TerrainUniforms {
     float seaLevel;          // its surface, which its haze is deepened from
     float seaLight;          // how bright its haze is now (see scene::PaintedTerrain::seaLight)
     float breakTiling;       // 1 to hide how the paints repeat (OpenGL 2 leaves them repeating)
+    float snowLight[4];      // added to the light map in snow (see scene::PaintedTerrain::snowLight)
 };
 
 struct WaterUniforms {
@@ -227,10 +234,16 @@ struct PondUniforms {
     float model[16];
     float eye[4];
     float light[4];   // rgb: the outdoors' texture light, which tints the sky's reflection
-    float ripple[4];  // x: seconds the lot has run unpaused, y: the slide's turn rate (radians a second), z: repeats per tile
-    float padding[4];
+    float ripple[4];  // x: seconds the lot has run unpaused, y: the slide's turn rate (radians a second), z: repeats per tile, w: 1 for ice
+    float moonlight[4];  // rgb: the colour the ripples take in realistic nights, w: how far the water takes the moonlight's colour
 };
 static_assert(sizeof(PondUniforms) == 192);
+
+// What the pond's fragment shader takes of them.
+struct PondFragmentUniforms {
+    float light[4];
+    float moonlight[4];
+};
 
 // How far under a pool's water the lot is mirrored for its reflection.
 constexpr float kPoolMirrorDrop = 0.01f;
@@ -483,6 +496,7 @@ private:
                             int blend, int normalMap, const scene::ObjectLighting* lighting);
     // A cel-shaded material's ramps and light (see scene::CelShade).
     static void setCelShade(const ResourceQuery& resources, DrawUniforms& u, const FrameView& f, const Draw& d, const scene::CelShade& cel);
+    static void setSnow(const RendererState& s, const ResourceQuery& resources, DrawUniforms& u, const Draw& d);
 };
 
 } // namespace ts2::render

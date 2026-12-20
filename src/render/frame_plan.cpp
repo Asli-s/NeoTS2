@@ -1,5 +1,7 @@
 #include "render/frame_plan.hpp"
 
+#include "content/lighting_state.hpp"
+#include "scene/lot_snow.hpp"
 #include "scene/sim_shadows.hpp"
 #include "scene/view.hpp"
 
@@ -1113,6 +1115,77 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
     if (m && m->cel && f.camera) {
         setCelShade(q, u, f, d, *m->cel);
     }
+    setSnow(s, q, u, d);
+}
+
+// Snow's pictures go where the normal map and the wall mask go, which the surfaces it lies on have none
+// of. Deep snow is lit by the outdoors' first light and its ambient light, on a lot by that light's red alone.
+void FramePlan::setSnow(const RendererState& s, const ResourceQuery& q, DrawUniforms& u, const Draw& d) {
+    using Kind = scene::SnowCover::Kind;
+    const scene::SnowCover& snow = d.instance->snow;
+    if (snow.kind == Kind::None || !q.hasImage(snow.images[0]) || !q.hasImage(snow.images[1])) {
+        return;
+    }
+    if (snow.kind == Kind::Roof && (d.material == nullptr || !d.material->roofLight)) {
+        return;
+    }
+    if (snow.kind == Kind::Object && (d.material == nullptr || !d.material->takesSnow)) {
+        return;
+    }
+    const bool aroundLot = d.instance->part == scene::Part::Skirt || snow.landLight, deep = snow.kind == Kind::Deep || snow.kind == Kind::DeepRoof;
+    FragmentUniforms& fu = u.fragment;
+    if (snow.kind == Kind::Object) {
+        u.samplers[7] = {{TextureRef::Kind::Image, snow.images[0]}, SamplerKind::Repeat};  // an object may have a normal map
+    } else {
+        u.samplers[2] = {{TextureRef::Kind::Image, snow.images[0]}, SamplerKind::Repeat};
+        u.samplers[6] = {{TextureRef::Kind::Image, snow.images[1]}, SamplerKind::Repeat};
+    }
+    fu.snow[0] = static_cast<float>(snow.kind);
+    fu.snow[1] = snow.night ? 1.0f : 0.0f;
+    fu.snow[2] = snow.firstOnly ? 0.0f : 1.0f;
+    fu.snow[3] = snow.landLight ? 1.0f : 0.0f;
+    // The thin layer gets finer with the ground under it (see setTerrainTiles), and as its pictures span
+    // about twice as many tiles as the ground's, by the same step twice. Hail keeps the size of
+    // its stones, and deep snow its bumps, which blur away from afar when they are any smaller.
+    constexpr float kHailTiles = 4;
+    const bool thin = snow.kind == Kind::Over || snow.kind == Kind::Road || snow.kind == Kind::Alone;
+    const bool finer = s.terrainTiles_ > 0 && thin && snow.tiles[0] > kHailTiles;
+    const float step = finer ? scene::PaintedTerrain::kTextureRepeat / s.terrainTiles_ : 1.0f;
+    for (std::size_t i = 0; i < 2; ++i) {
+        fu.snowRepeat[i] = step * step / std::max(snow.tiles[i], 0.01f);
+    }
+    fu.snowRepeat[2] = finer ? 1.0f : 0.0f;
+    // An object's snow counts it as night when its own ambient light is low.
+    constexpr float kNightAmbient = 0.3f;
+    const bool night = snow.kind == Kind::Object ? u.vertex.frame.ambient[0] < kNightAmbient : snow.night;
+    std::ranges::copy(scene::snowTint(snow.kind, night, snow.neighborhood), fu.snowTint);
+    fu.snowTint[3] = scene::snowLeastSun(snow.kind, night);
+    if (snow.kind == Kind::Object) {
+        // Lit by the object's own ambient light and the red of its first light.
+        const VertexUniforms& vu = u.vertex.frame;
+        std::copy_n(vu.ambient, 3, fu.snowAmbient);
+        fu.snowAmbient[3] = vu.lightColors[0][0];
+        std::copy_n(vu.lightDirections[0], 3, fu.sunDirection);
+        return;
+    }
+    if (!s.objectLighting_) {
+        return;
+    }
+    const auto& light = *s.objectLighting_;
+    for (std::size_t i = 0; i < 3; ++i) {
+        fu.snowAmbient[i] = snow.kind == Kind::Roof ? light.ambient[i] / 4 : light.ambient[aroundLot ? i : 0];
+        if (deep && !light.lights.empty()) {
+            fu.sunDirection[i] = light.lights[0].direction[i];
+        }
+    }
+    // Ice crystals glint, most of all in deep snow. Hail doesn't.
+    const bool hail = thin && snow.tiles[0] <= kHailTiles;
+    if (s.snowShimmer_ && !hail && !light.lights.empty()) {
+        constexpr float kDeepShimmer = 0.7f, kThinShimmer = 0.4f;
+        std::copy_n(light.lights[0].direction.begin(), 3, fu.shimmer);
+        fu.shimmer[3] = deep ? kDeepShimmer : kThinShimmer;
+        std::copy_n(u.vertex.frame.eye, 3, fu.shimmerEye);
+    }
 }
 
 // The ramps go where the normal map, the incidence map and the wall mask go (see celShaded in
@@ -1308,6 +1381,9 @@ PondUniforms FramePlan::pondUniformsFor(const RendererState& s, const FrameView&
     u.ripple[0] = static_cast<float>(s.time_);
     u.ripple[1] = 2 * 3.14159265f * kCyclesPerSecond;
     u.ripple[2] = 1 / kTilesPerRepeat;
+    u.ripple[3] = d.material && d.material->pondIce ? 1.0f : 0.0f;
+    std::ranges::copy(content::realisticNightColor({1, 1, 1}), u.moonlight);
+    u.moonlight[3] = s.objectLighting_ ? s.objectLighting_->moonlitWater : 0.0f;
     return u;
 }
 

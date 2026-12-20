@@ -388,7 +388,7 @@ WallUploads putRebuiltRoofs(Scene& lot, Scene& rebuilt, const std::vector<std::s
     std::vector<std::size_t> old;
     for (std::size_t i = 0; i < lot.instances.size(); ++i) {
         const Instance& part = lot.instances[i];
-        if (part.part == Part::Roof && !part.neighborHouse && !part.imposterLot && (part.name == kRoofPreview) == preview) {
+        if (part.part == Part::Roof && !part.neighborHouse && !part.imposterLot && part.name != kRoofSnow && (part.name == kRoofPreview) == preview) {
             old.push_back(i);
         }
     }

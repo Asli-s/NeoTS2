@@ -385,8 +385,8 @@ int GraphicsOptionsPanel::addOwnGroups() {
     const int terrain = under(water, kTerrainGroup, "Terrain Detail", steps);
     for (std::size_t i = 1; i < std::size(kTerrainTiles); ++i) {
         screen_.setTip(screen_.find(terrain, kFirstTerrainRow + static_cast<std::uint32_t>(i)),
-                       "Not in the original game: the ground pictures of neighborhoods and lots are drawn smaller, so more of their "
-                       "detail shows, and they no longer show a repeating pattern.");
+                       "Not in the original game: the ground pictures of neighborhoods and lots, and thin snow on them, are drawn "
+                       "smaller, so more of their detail shows, and they no longer show a repeating pattern.");
     }
     Rows rates;
     for (std::size_t i = 0; i < std::size(kBackgroundRates); ++i) {

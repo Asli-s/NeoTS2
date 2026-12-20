@@ -34,6 +34,7 @@
 #include "formats/propset.hpp"
 #include "formats/resource_types.hpp"
 #include "sim/index_code_source.hpp"
+#include "sim/object_snow.hpp"
 #include "parse_float.hpp"
 #include "paths/save_folders.hpp"
 
@@ -403,6 +404,23 @@ void outsideGridCoversUnderFloorsAndRoofs() {
     CHECK(open.tile(1, 0, 0) == 0xF && open.tile(0, 0, 0) == 0x10 && open.tile(0, 1, 0) == 0xF && open.tile(1, 1, 0) == 0xF);
     CHECK(open.open(1, 0.5f, 0.5f) == true && open.open(0, 0.5f, 0.5f) == false && !open.open(0, 2.5f, 0.5f) &&
           !open.open(0, std::nanf(""), 0.5f) && !open.open(7, 0.5f, 0.5f));
+    // Snow lies on what stands in the open, and under the deck too, as no walls close it off.
+    ts2::sim::World world;
+    ts2::sim::SimObject thing;
+    thing.data.fill(0);
+    const ts2::sim::SnowReach snow(lot, world);
+    CHECK(snow.open(0, 1.5f, 0.5f) && !snow.open(0, 0.5f, 0.5f) && !snow.open(-1, 0.5f, 0.5f));
+    CHECK(!snow.liesOn(world, thing));  // off the lot
+    thing.x = 32768;  // along the lot's y
+    thing.y = 3 * 32768;
+    CHECK(snow.liesOn(world, thing));
+    thing.y = 32768;
+    CHECK(snow.liesOn(world, thing));
+    thing.data[0x3B] = 0x67;
+    CHECK(!snow.liesOn(world, thing));
+    thing.data[0x3B] = 0;
+    thing.data[0x62] = 0x08;
+    CHECK(!snow.liesOn(world, thing));
     // A gable over the first tile, its eaves on storey 2, covers the deck. Its overhang doesn't reach the second tile.
     lot.roofs.push_back({1, 0, 0, 2, 1, 1, 2, 3, 0});
     const ts2::sim::OutsideGrid roofed(lot, {});

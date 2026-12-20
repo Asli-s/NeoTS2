@@ -229,6 +229,65 @@ int SceneBuilder::model(const std::string& name, const std::vector<sg::MaterialO
     return models_[key] = buildModel(name, overrides, nullptr, false, nullptr, {}, edit, at, hair);
 }
 
+void SceneBuilder::setSeason(const SeasonLook& season) {
+    if (season != season_) {
+        season_ = season;
+        seasonModels_.clear();
+        seasonMaterials_.clear();
+        snowModels_.clear();
+    }
+}
+
+std::string SceneBuilder::seasonModel(const std::string& name) {
+    auto [known, added] = seasonModels_.try_emplace(lower(name));
+    if (added) {
+        known->second = seasonModelName(name, season_, [&](const std::string& n) { return assets_.byName(kCres, n + "_cres").has_value(); });
+    }
+    return known->second;
+}
+
+std::string SceneBuilder::seasonMaterial(const std::string& name) {
+    auto [known, added] = seasonMaterials_.try_emplace(lower(name));
+    if (added) {
+        known->second = seasonMaterialName(name, season_, [&](const std::string& n) { return assets_.byName(kTxmt, n + "_txmt").has_value(); });
+    }
+    return known->second;
+}
+
+std::vector<sg::MaterialOverride> SceneBuilder::seasonMaterials(std::vector<sg::MaterialOverride> overrides) {
+    for (auto& o : overrides) {
+        o.material = seasonMaterial(o.material);
+    }
+    return overrides;
+}
+
+std::string SceneBuilder::snowModel(const std::string& name) {
+    auto [known, added] = snowModels_.try_emplace(lower(name));
+    if (added) {
+        known->second = seasonExtraName(name, season_, [&](const std::string& n) { return assets_.byName(kCres, n + "_cres").has_value(); });
+    }
+    return known->second;
+}
+
+int SceneBuilder::withSnowModel(const std::string& name, int mesh) {
+    const std::string over = snowModel(name);
+    if (mesh < 0 || over.empty()) {
+        return mesh;
+    }
+    if (const auto it = snowed_.find(mesh); it != snowed_.end()) {
+        return it->second;
+    }
+    const int snow = model(over, {});
+    if (snow < 0) {
+        return mesh;
+    }
+    Mesh both = scene_.meshes[static_cast<std::size_t>(mesh)];
+    const auto& layer = scene_.meshes[static_cast<std::size_t>(snow)].primitives;
+    both.primitives.insert(both.primitives.end(), layer.begin(), layer.end());
+    scene_.meshes.push_back(std::move(both));
+    return snowed_[mesh] = static_cast<int>(scene_.meshes.size() - 1);
+}
+
 int SceneBuilder::posedModel(const std::string& name, const std::vector<sg::MaterialOverride>& overrides, const Pose& pose,
                              const std::string& poseName) {
     std::string key = lower(name) + "|pose=" + poseName;
@@ -609,6 +668,12 @@ int SceneBuilder::material(const std::string& name, bool hair, std::string_view 
         readCelShade(m, out);
     }
     readLayer(m, out);
+    // The game tells the other materials snow stays off by their names. The partly underwater ones have
+    // a definition of their own that draws no snow, on lots too.
+    const auto named = [&](const char* part) { return name.find(part) != std::string::npos; };
+    const std::string blend = property(m, "stdMatAlphaBlendMode");
+    out.takesSnow = m.type == "StandardMaterial" && !out.partlyUnderwater && (blend.empty() || blend == "none") && !named("shadow") && !named("_lit") && !named("_unlit") &&
+                    !named("zengarden_surfacequadrant01");
     return addMaterial(key, std::move(out));
 }
 
@@ -815,6 +880,27 @@ int SceneBuilder::pondWaterMaterial(const std::string& name, const std::string& 
         return -1;
     }
     m.pondWater = true;
+    return addMaterial(key, std::move(m));
+}
+
+int SceneBuilder::pondIceMaterial(const std::string& name, const std::string& cube, const std::string& ice, int layer) {
+    const std::string key = lower(name);
+    if (const auto it = materials_.find(key); it != materials_.end()) {
+        return it->second;
+    }
+    Material m;
+    m.name = name;
+    m.alpha = AlphaMode::Blend;
+    m.layer = layer;
+    m.unlit = true;
+    m.doubleSided = true;
+    m.envCube = envCube(cube);
+    m.ripples = {image(ice), image(ice)};
+    if (m.envCube < 0 || m.ripples[0] < 0) {
+        return -1;
+    }
+    m.pondWater = true;
+    m.pondIce = true;
     return addMaterial(key, std::move(m));
 }
 

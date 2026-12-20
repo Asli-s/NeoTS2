@@ -68,7 +68,13 @@ cbuffer Terrain : register(b0, space3) {
     float seaLevel;      // its surface, which its haze is deepened from
     float seaLight;      // how bright its haze is now: 1 by day, less at night
     float breakTiling;   // 1 to hide how the paints repeat (OpenGL 2 leaves them repeating)
+    float4 snowLight;    // rgb: added to the light map in snow
 };
+
+// The light map at a place on the ground, brighter in snow, full light at most.
+float3 groundLight(float2 grid) {
+    return min(lightMap.Sample(lightSampler, grid / lightMapScale).rgb + snowLight.rgb, 1);
+}
 
 // The pool-style sea's haze at `depth` under it (see pool_sea.hlsli): coming in over its first unit
 // in the neighborhood view, as lot view's skirt hazes it in lot view (see scene.frag's poolSeaCover).
@@ -104,13 +110,13 @@ float4 main(Input input) : SV_Target {
         if (seaHaze > 0.5) {
             const PoolSeaHaze haze = seaHazeAt(seaLevel - input.height);
             if (input.height < litFrom && seaHaze < 1.5) {
-                color *= lightMap.Sample(lightSampler, input.grid / lightMapScale).rgb;
+                color *= groundLight(input.grid);
             }
             color = color * haze.scale + haze.added * passAlpha;
         }
     }
     if (input.height >= litFrom) {
-        color *= lightMap.Sample(lightSampler, input.grid / lightMapScale).rgb;
+        color *= groundLight(input.grid);
     }
     return float4(color, passAlpha);
 }
@@ -139,13 +145,13 @@ float4 main(Input input) : SV_Target {
         if (seaHaze > 0.5) {
             const PoolSeaHaze haze = seaHazeAt(seaLevel - input.height);
             if (input.height < litFrom && seaHaze < 1.5) {
-                color *= lightMap.Sample(lightSampler, input.grid / lightMapScale).rgb;
+                color *= groundLight(input.grid);
             }
             color = color * haze.scale + haze.added;
         }
     }
     if (input.height >= litFrom) {
-        color *= lightMap.Sample(lightSampler, input.grid / lightMapScale).rgb;
+        color *= groundLight(input.grid);
     }
     return float4(color, 1);
 }

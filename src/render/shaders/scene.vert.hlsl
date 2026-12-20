@@ -60,7 +60,7 @@ Output main(Input input) {
     output.alpha = input.alpha;
     output.color = input.color;
     output.light = gameLight(output.normal, world.xyz);
-    output.skirtSun = skirtSunLight(output.normal, world.xyz);
+    output.skirtSun = ambient.w > 2.5 ? skirtSunLight(output.normal, world.xyz) : float3(input.position.xy, input.normal.z);
 #ifndef GL2
     output.skinWrap = float4(0, 0, 0, 0);
 #endif

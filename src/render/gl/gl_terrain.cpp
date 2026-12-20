@@ -102,7 +102,11 @@ void GlRenderer::uploadTerrain(SceneGpu& gpu, const scene::PaintedTerrain& t) {
     gpu.terrainGradient = uploadRaw(gradient.width, gradient.height, gradient.rgba.data(), false);
     gpu.terrainUniforms = {static_cast<float>(t.alphaSize), t.textureRepeat, static_cast<float>(t.cellTiles), static_cast<float>(paints),
                            static_cast<float>(t.cellsX), static_cast<float>(t.cellsY), t.lightMap.width ? t.lightMapScale : 1.0f, t.litFrom,
-                           t.gradientDepth, 0, 0, 0};
+                           t.gradientDepth, 0, 0, 0, 0, 0, 0, 0, {t.snowLight[0], t.snowLight[1], t.snowLight[2], 0}};
+    gpu.snow = t.snow;
+    for (const auto& layer : t.snowLayers) {
+        gpu.snowLayers.push_back(uploadTexture(complete(layer) ? layer : white, true));
+    }
 
     if (!t.roads.empty() && !t.roadTextures.empty()) {
         const RoadMesh roads = roadQuads(t);
@@ -315,12 +319,12 @@ void GlRenderer::drawImposters(const FrameView& f) {
         float cutoff, mode, light[3];
         float alpha, unused[3];
     };
-    auto draw = [&](const State& state, const ImposterMesh::Part& d, int texture, GLint wrap, bool nearest, float cutoff, float mode,
+    auto draw = [&](const State& state, const ImposterMesh::Part& d, Texture& texture, GLint wrap, bool nearest, float cutoff, float mode,
                     float alpha = 1) {
         setState(state);
         const PartUniforms u{{d.tint[0], d.tint[1], d.tint[2]}, cutoff, mode, {imposterLight_[0], imposterLight_[1], imposterLight_[2]}, alpha, {}};
         gl_.Uniform4fv(imposter_.fragment, 3, reinterpret_cast<const GLfloat*>(&u));
-        bindTexture(0, g.imposterTextures[static_cast<std::size_t>(texture)], wrap, nearest ? Filter::Nearest : Filter::Mips);
+        bindTexture(0, texture, wrap, nearest ? Filter::Nearest : Filter::Mips);
         // OpenGL 2 has no base vertex to draw with, so the attributes start at the part's.
         const std::size_t start = static_cast<std::size_t>(d.vertexOffset) * stride;
         attributes(0, 3, stride, start);
@@ -332,7 +336,7 @@ void GlRenderer::drawImposters(const FrameView& f) {
     // goes over. Neither writes depth. Walls and slices: premultiplied, writing depth. Roofs:
     // opaque and two-sided. A fading imposter's walls and roofs blend by their alpha without writing
     // depth, as the game's imposter scripts draw them with a shape colour.
-    State light, terrain, wall, roof, fadedWall, fadedRoof;
+    State light, terrain, wall, roof, fadedWall, fadedRoof, snowOnSlices;
     light.blend = 3;
     light.cull = true;
     light.depthWrite = false;
@@ -346,18 +350,25 @@ void GlRenderer::drawImposters(const FrameView& f) {
     fadedWall.depthWrite = false;
     fadedRoof.blend = 1;
     fadedRoof.depthWrite = false;
+    snowOnSlices.blend = 1;
+    snowOnSlices.cull = true;
+    snowOnSlices.depthWrite = false;
+    snowOnSlices.depthFunc = GL_EQUAL;  // only where they were drawn
     // The terrain first (its shader layer comes before the others'): light map, then texture.
     for (const auto& d : g.imposterDraws) {
         if (d.kind != Kind::Terrain || imposterLeftOut(d.lot) || boxOutside(f.viewProjection, d.low, d.high)) {
             continue;
         }
         if (d.lightMap >= 0) {
-            draw(light, d, d.lightMap, GL_REPEAT, false, 0, 0);
+            draw(light, d, g.imposterTextures[static_cast<std::size_t>(d.lightMap)], GL_REPEAT, false, 0, 0);
         }
-        draw(terrain, d, static_cast<int>(d.texture), GL_CLAMP_TO_EDGE, false, 0, 1);
+        if (g.snow < 1) {  // in snow the neighborhood's shows instead (see PaintedTerrain::snow)
+            draw(terrain, d, g.imposterTextures[d.texture], GL_CLAMP_TO_EDGE, false, 0, 1);
+        }
     }
     // A fading imposter's walls, roofs and slices take its alpha, its terrain doesn't. Slices keep their
     // blend and depth writes, so their alpha test drops more of them as they fade.
+    const bool snowy = g.snow > 0 && g.snowLayers.size() == 3;
     for (const auto& d : g.imposterDraws) {
         if (d.kind == Kind::Terrain || imposterLeftOut(d.lot) || boxOutside(f.viewProjection, d.low, d.high)) {
             continue;
@@ -365,13 +376,20 @@ void GlRenderer::drawImposters(const FrameView& f) {
         const float alpha = imposterAlpha(d.lot);
         switch (d.kind) {
         case Kind::Wall:
-            draw(alpha < 1 ? fadedWall : wall, d, static_cast<int>(d.texture), GL_REPEAT, true, 64.0f / 255, 1, alpha);
+            draw(alpha < 1 ? fadedWall : wall, d, g.imposterTextures[d.texture], GL_REPEAT, true, 64.0f / 255, 1, alpha);
             break;
         case Kind::Slice:
-            draw(wall, d, static_cast<int>(d.texture), GL_REPEAT, true, 127.0f / 255, 1, alpha);
+            draw(wall, d, g.imposterTextures[d.texture], GL_REPEAT, true, 127.0f / 255, 1, alpha);
+            if (snowy) {
+                bindTexture(1, g.snowLayers[1], GL_REPEAT);
+                draw(snowOnSlices, d, g.snowLayers[0], GL_REPEAT, false, -1, 4, alpha);
+            }
             break;
         case Kind::Roof:
-            draw(alpha < 1 ? fadedRoof : roof, d, static_cast<int>(d.texture), GL_CLAMP_TO_EDGE, false, -1, 2, alpha);
+            draw(alpha < 1 ? fadedRoof : roof, d, g.imposterTextures[d.texture], GL_CLAMP_TO_EDGE, false, -1, 2, alpha);
+            if (snowy) {
+                draw(fadedRoof, d, g.snowLayers[2], GL_REPEAT, false, -1, 3, alpha);
+            }
             break;
         case Kind::Terrain:
             break;

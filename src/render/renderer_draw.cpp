@@ -34,7 +34,7 @@ void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
     SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
     SDL_GPUGraphicsPipeline* bound = nullptr;
     auto draw = [&](SDL_GPUGraphicsPipeline* pipeline, const ImposterDraw& d, SDL_GPUTexture* texture, SDL_GPUSampler* sampler,
-                    float cutoff, float mode, float alpha = 1) {
+                    float cutoff, float mode, float alpha = 1, SDL_GPUTexture* second = nullptr) {
         if (pipeline != bound) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
             SDL_PushGPUVertexUniformData(cmd, 0, viewProjection.m.data(), 16 * sizeof(float));
@@ -43,8 +43,8 @@ void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
         }
         const PartUniforms u{{d.tint[0], d.tint[1], d.tint[2]}, cutoff, mode, {imposterLight_[0], imposterLight_[1], imposterLight_[2]}, alpha, {}};
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
-        SDL_GPUTextureSamplerBinding binding{texture, sampler};
-        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+        const SDL_GPUTextureSamplerBinding bindings[2] = {{texture, sampler}, {second ? second : texture, sampler}};
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
         SDL_DrawGPUIndexedPrimitives(pass, d.indexCount, 1, d.firstIndex, d.vertexOffset, 0);
     };
     // The terrain first (its shader layer comes before the others'): light map, then texture.
@@ -55,10 +55,13 @@ void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
         if (d.lightMap) {
             draw(drawing_->imposterLight, d, d.lightMap, sampler_, 0, 0);
         }
-        draw(drawing_->imposterTerrain, d, d.texture, clampedMips_, 0, 1);
+        if (gpu_->snow < 1) {  // in snow the neighborhood's shows instead (see PaintedTerrain::snow)
+            draw(drawing_->imposterTerrain, d, d.texture, clampedMips_, 0, 1);
+        }
     }
     // A fading imposter's walls, roofs and slices take its alpha, its terrain doesn't. Slices keep their
     // blend and depth writes, so their alpha test drops more of them as they fade.
+    const bool snowy = gpu_->snow > 0 && gpu_->snowLayers.size() == 3;
     for (const auto& d : gpu_->imposterDraws) {
         if (d.kind == Kind::Terrain || imposterLeftOut(d.lot) || boxOutside(viewProjection, d.low, d.high)) {
             continue;
@@ -70,9 +73,15 @@ void SdlGpuRenderer::drawImposters(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass*
             break;
         case Kind::Slice:
             draw(drawing_->imposterWall, d, d.texture, pointSampler_, 127.0f / 255, 1, alpha);
+            if (snowy) {
+                draw(drawing_->imposterSnow, d, gpu_->snowLayers[0], sampler_, -1, 4, alpha, gpu_->snowLayers[1]);
+            }
             break;
         case Kind::Roof:
             draw(alpha < 1 ? drawing_->imposterFadedRoof : drawing_->imposterRoof, d, d.texture, clampedMips_, -1, 2, alpha);
+            if (snowy) {
+                draw(drawing_->imposterFadedRoof, d, gpu_->snowLayers[2], sampler_, -1, 3, alpha);
+            }
             break;
         case Kind::Terrain:
             break;
@@ -1191,13 +1200,17 @@ void SdlGpuRenderer::drawSkirtSea(const Frame& f, const Draw& d) {
 // The water in a lot's ponds (see pond.vert.hlsl).
 void SdlGpuRenderer::drawPondWater(const Frame& f, const Draw& d) {
     const MeshBuffers& buffers = gpu_->meshBuffers[d.primitive->buffers];
-    PondUniforms u = FramePlan::pondUniformsFor(*this, f, d);
+    const PondUniforms u = FramePlan::pondUniformsFor(*this, f, d);
     // A picture keeps its alpha, so it takes the game's two passes one after the other (see pond.frag.hlsl).
     const bool passes = drawing_ == &picture_;
-    u.light[3] = passes ? 2.f : 1.f;
+    const bool ice = d.material->pondIce;
+    PondFragmentUniforms forFragment{};
+    std::ranges::copy(u.light, forFragment.light);
+    std::ranges::copy(u.moonlight, forFragment.moonlight);
+    forFragment.light[3] = ice ? (passes ? 5.f : 4.f) : passes ? 2.f : 1.f;
     SDL_BindGPUGraphicsPipeline(f.pass, drawing_->pond);
     SDL_PushGPUVertexUniformData(f.cmd, 0, &u, sizeof(u));
-    SDL_PushGPUFragmentUniformData(f.cmd, 0, u.light, sizeof(u.light));
+    SDL_PushGPUFragmentUniformData(f.cmd, 0, &forFragment, sizeof(forFragment));
     const scene::Material& m = *d.material;
     const SDL_GPUTextureSamplerBinding samplers[3] = {{textureFor({TextureRef::Kind::EnvCube, m.envCube}), clampedSampler_},
                                                       {textureFor({TextureRef::Kind::Image, m.ripples[0]}), sampler_},
@@ -1206,9 +1219,9 @@ void SdlGpuRenderer::drawPondWater(const Frame& f, const Draw& d) {
     const auto& p = *d.primitive;
     bindVertices(f.pass, buffers, p, false);
     SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
-    if (passes) {
-        u.light[3] = 3;
-        SDL_PushGPUFragmentUniformData(f.cmd, 0, u.light, sizeof(u.light));
+    if (passes && !ice) {
+        forFragment.light[3] = 3;
+        SDL_PushGPUFragmentUniformData(f.cmd, 0, &forFragment, sizeof(forFragment));
         SDL_DrawGPUIndexedPrimitives(f.pass, p.count, 1, p.firstIndex, 0, 0);
     }
 }

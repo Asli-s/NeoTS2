@@ -113,14 +113,6 @@ void addRingRoof(Surfaces& surfaces, const RoofLook& look, int rings, int seg, f
 
 using Octagon = std::array<std::array<float, 2>, 8>;
 
-// The corners round (0, 0) of a spire `width` tiles wide with its overhang, each moved out by `extra`.
-Octagon octagon(float width, float extra) {
-    const float p = width - 1;
-    const float a0 = (p - 2 * std::floor(p / 3)) * 0.5f, b0 = p * 0.5f, l = std::hypot(a0, b0);
-    const float s = (extra + l) / l, a = s * a0, b = s * b0;
-    return {{{a, -b}, {b, -a}, {b, a}, {a, b}, {-a, b}, {-b, a}, {-b, -a}, {-a, -b}}};
-}
-
 // How far up a spire a point is, from 0 at its sides and beyond them to 1 in the middle.
 float upSpire(const Octagon& corner, float x, float y) {
     const auto cross = [](float ax, float ay, float bx, float by) { return ax * by - ay * bx; };
@@ -139,7 +131,7 @@ float upSpire(const Octagon& corner, float x, float y) {
 // shrinking ring by ring to a point, its sides cut at a tile from each corner. A narrow strip of the
 // cap texture runs up each side of every corner.
 void addSpire(Surfaces& surfaces, const RoofLook& look, float width, float height, float slope, float cx, float cy, float z0) {
-    const Octagon corner = octagon(width, 0.5f);
+    const Octagon corner = spireCorners(width, 0.5f);
     auto side = [&](int i) { return corner[static_cast<std::size_t>((i + 1) & 7)]; };
     std::array<int, 8> points{};
     std::array<int, 8> first{};
@@ -254,6 +246,13 @@ void addSpire(Surfaces& surfaces, const RoofLook& look, float width, float heigh
 
 }  // namespace
 
+std::array<std::array<float, 2>, 8> spireCorners(float width, float extra) {
+    const float p = width - 1;
+    const float a0 = (p - 2 * std::floor(p / 3)) * 0.5f, b0 = p * 0.5f, l = std::hypot(a0, b0);
+    const float s = (extra + l) / l, a = s * a0, b = s * b0;
+    return {{{a, -b}, {b, -a}, {b, a}, {a, b}, {-a, b}, {-b, a}, {-b, -a}, {-a, -b}}};
+}
+
 std::optional<RoundRoof> RoundRoof::of(const roofs::Roof& roof, float lotWidth, float lotHeight) {
     if (roof.type < 7 || roof.type > 9) {
         return std::nullopt;
@@ -294,7 +293,7 @@ float RoundRoof::heightFrom(float x, float y, int fromLevel) const {
     switch (type) {
     case 7: return (r - std::hypot(dx, dy)) * slope + base;
     case 8: return std::sqrt(std::max(r * r - (dx * dx + dy * dy), 0.0f)) + base;
-    default: return upSpire(octagon(maxX - minX, 0), dx, dy) * r * slope + base;
+    default: return upSpire(spireCorners(maxX - minX, 0), dx, dy) * r * slope + base;
     }
 }
 

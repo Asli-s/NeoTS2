@@ -200,7 +200,7 @@ void SdlGpuRenderer::releasePassPipelines(PassPipelines& pipelines) {
     }
     std::for_each(pipelines.particles.begin(), pipelines.particles.end(), release);
     for (auto* p : {pipelines.sprite, pipelines.censor, pipelines.terrain, pipelines.road, pipelines.imposterLight, pipelines.imposterTerrain, pipelines.imposterWall, pipelines.imposterRoof,
-                    pipelines.imposterFadedWall, pipelines.imposterFadedRoof, pipelines.sky, pipelines.water, pipelines.pond, pipelines.pool, pipelines.sea, pipelines.mirror}) {
+                    pipelines.imposterFadedWall, pipelines.imposterFadedRoof, pipelines.imposterSnow, pipelines.sky, pipelines.water, pipelines.pond, pipelines.pool, pipelines.sea, pipelines.mirror}) {
         release(p);
     }
     pipelines = {};
@@ -498,10 +498,10 @@ void SdlGpuRenderer::makeRoadPipeline(const std::filesystem::path& shaders, Pass
     }
 }
 
-// Neighborhood lot imposters: one vertex layout, four ways of blending.
+// Neighborhood lot imposters: one vertex layout, five ways of blending.
 void SdlGpuRenderer::makeImposterPipelines(const std::filesystem::path& shaders, PassPipelines& out, int samples) {
     const Shader imposterVertex = loadShader(device_, shaders, "imposter.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    const Shader imposterFragment = loadShader(device_, shaders, "imposter.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1);
+    const Shader imposterFragment = loadShader(device_, shaders, "imposter.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2);
     SDL_GPUVertexBufferDescription buffer{};
     buffer.slot = 0;
     buffer.pitch = 7 * sizeof(float);
@@ -510,7 +510,7 @@ void SdlGpuRenderer::makeImposterPipelines(const std::filesystem::path& shaders,
     attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
     attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 3 * sizeof(float)};
     attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 5 * sizeof(float)};
-    auto make = [&](bool blend, SDL_GPUBlendFactor source, bool depthWrite, bool cull) {
+    auto make = [&](bool blend, SDL_GPUBlendFactor source, bool depthWrite, bool cull, bool sameDepth = false) {
         SDL_GPUColorTargetDescription color{};
         color.format = SDL_GetGPUSwapchainTextureFormat(device_, window_);
         color.blend_state = blendBy(source, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, source, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
@@ -519,6 +519,9 @@ void SdlGpuRenderer::makeImposterPipelines(const std::filesystem::path& shaders,
         info.rasterizer_state.cull_mode = cull ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
         info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         info.depth_stencil_state.enable_depth_write = depthWrite;
+        if (sameDepth) {
+            info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_EQUAL;
+        }
         SDL_GPUGraphicsPipeline* p = SDL_CreateGPUGraphicsPipeline(device_, &info);
         if (p == nullptr) {
             throw sdlError("imposter pipeline");
@@ -535,6 +538,7 @@ void SdlGpuRenderer::makeImposterPipelines(const std::filesystem::path& shaders,
     out.imposterRoof = make(false, SDL_GPU_BLENDFACTOR_ONE, true, false);
     out.imposterFadedWall = make(true, SDL_GPU_BLENDFACTOR_SRC_ALPHA, false, true);
     out.imposterFadedRoof = make(true, SDL_GPU_BLENDFACTOR_SRC_ALPHA, false, false);
+    out.imposterSnow = make(true, SDL_GPU_BLENDFACTOR_SRC_ALPHA, false, true, true);
 }
 
 // The sky seen in the neighborhood water: behind everything, no depth.

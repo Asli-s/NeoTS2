@@ -211,6 +211,9 @@ struct RoundRoof {
     bool inGrid(float x, float y) const;
 };
 
+// The corners round (0, 0) of a spire `width` tiles wide with its overhang, each moved out by `extra`.
+std::array<std::array<float, 2>, 8> spireCorners(float width, float extra);
+
 // A roof that casts the sun's shadow, of either kind.
 struct ShadowRoof {
     std::optional<RoofGrid> grid;
@@ -270,6 +273,9 @@ struct WallCeiling {
 // where each side's edge ends at both ends of the segment.
 struct ThickWall {
     WallQuad q;
+    // How far its bottom and its top are at its middle above a straight line between its ends. A diagonal
+    // wall crosses its tile's middle, whose height is the average of all four corners.
+    float bottomRise = 0, topRise = 0;
     std::array<std::int32_t, 2> points{};  // wall graph point ids at (x0, y0) and (x1, y1)
     int level = 0;
     bool thick = true;  // wall styles without thickness (deck skirts) are a single plane
@@ -502,5 +508,11 @@ RoofShape addRoof(Surfaces& surfaces, const roofs::Roof& roof, float eave, float
 // line where their surfaces meet.
 void addValleys(Surfaces& surfaces, const RoofShape& a, const RoofShape& b, int material);
 
+// A lot's ponds have both surfaces, and the weather decides which one shows.
+inline constexpr const char* kPondWaterName = "pond water";
+inline constexpr const char* kPondIceName = "pond ice";
+// Shows the ponds' ice in place of their water, or the water again. Ponds keep their water where the
+// game has no ice. The instances changed are returned.
+std::vector<std::size_t> freezePonds(Scene& scene, bool frozen);
 
 } // namespace ts2::scene

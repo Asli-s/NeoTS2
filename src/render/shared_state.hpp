@@ -63,6 +63,7 @@ public:
     void setBumpMapping(bool on) override { bumpMapping_ = on; }
     void setFloorAndWallNormalMapping(bool on) override { floorAndWallNormalMapping_ = on; }
     void setSoftSkinLight(bool on) override { softSkinLight_ = on; }
+    void setSnowShimmer(bool on) override { snowShimmer_ = on; }
     void setStreetShadow(int image, const std::array<std::array<float, 4>, 2>& rows) override {
         streetShadow_ = image;
         streetShadowRows_ = rows;
@@ -191,6 +192,7 @@ protected:
     bool bumpMapping_ = true;
     bool floorAndWallNormalMapping_ = true;
     bool softSkinLight_ = false;
+    bool snowShimmer_ = false;
     int streetShadow_ = -1;
     std::array<std::array<float, 4>, 2> streetShadowRows_{};
     std::uint32_t highlightObject_ = 0;

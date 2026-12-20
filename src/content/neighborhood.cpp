@@ -83,6 +83,20 @@ void addNames(Neighborhood& hood, dbpf::Package& package) {
 
 } // namespace
 
+std::optional<weather::Weather> neighborhoodWeather(const fs::path& path) {
+    try {
+        dbpf::Package package{path};
+        for (const auto& e : package.entries()) {
+            if (e.key.type == weather::kType) {
+                return weather::parse(package.read(e));
+            }
+        }
+    } catch (const std::exception&) {
+        // A package that can't be read has no season.
+    }
+    return std::nullopt;
+}
+
 fs::path neighborhoodOfLot(const fs::path& lotPackage) {
     return lotPackage.parent_path().parent_path();
 }

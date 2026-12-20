@@ -50,11 +50,26 @@ void takeShadow(Mesh& detailed, const Mesh& simple) {
     }
 }
 
+bool winter(const SceneBuilder& builder) {
+    constexpr int kWinter = 3;
+    return builder.season().season == kWinter;
+}
+
+// Tints are made for leaves. A bare or snowy tree keeps the colours of `plant`, which `made` was made from.
+void keepColours(Scene& scene, const Mesh& made, const Mesh& plant) {
+    for (const auto& p : made.primitives) {
+        const auto own = std::ranges::find_if(plant.primitives, [&](const Primitive& o) { return o.group == p.group; });
+        if (own != plant.primitives.end() && own->material >= 0 && p.material >= 0) {
+            scene.materials[static_cast<std::size_t>(p.material)].color = scene.materials[static_cast<std::size_t>(own->material)].color;
+        }
+    }
+}
+
 // Adds the lot plant `own` as `shape(scene, plant, simple)` makes it look like the simple model `mesh`. -1
 // when that can't be done.
 template <class Shape>
 int shapedPlant(SceneBuilder& builder, const std::string& own, int mesh, Shape&& shape) {
-    const int plant = builder.model(own, {});
+    const int plant = builder.model(builder.seasonModel(own), {});
     auto& meshes = builder.scene().meshes;
     if (plant < 0 || static_cast<std::size_t>(std::max(plant, mesh)) >= meshes.size() || !meshes[static_cast<std::size_t>(plant)].skin.empty()) {
         return -1;
@@ -63,6 +78,9 @@ int shapedPlant(SceneBuilder& builder, const std::string& own, int mesh, Shape&&
     Mesh shaped = shape(builder.scene(), meshes[static_cast<std::size_t>(plant)], simple);
     if (shaped.primitives.empty()) {
         return -1;
+    }
+    if (winter(builder)) {
+        keepColours(builder.scene(), shaped, meshes[static_cast<std::size_t>(plant)]);
     }
     makeLighter(shaped);
     takeShadow(shaped, simple);
@@ -120,19 +138,23 @@ int detailed(SceneBuilder& builder, const std::string& model, int mesh, const st
 } // namespace
 
 int detailedPlant(SceneBuilder& builder, const std::string& model, int mesh) {
-    constexpr std::string_view kBirch = "treebirch0";
-    if (const std::string name = lower(model); mesh >= 0 && name.size() == kBirch.size() + 1 && name.starts_with(kBirch)) {
-        return detailedBirch(builder, name.back() - '0', mesh);
-    }
+    const std::string name = lower(withoutSeason(model));
     constexpr std::string_view kPine = "treepine0";
-    if (const std::string name = lower(model); mesh >= 0 && name.size() == kPine.size() + 1 && name.starts_with(kPine)) {
+    if (mesh >= 0 && name.size() == kPine.size() + 1 && name.starts_with(kPine)) {
         return detailedPine(builder, mesh);
     }
-    if (mesh >= 0 && lower(model) == "neighborhood_hedgerow") {
+    constexpr std::string_view kBirch = "treebirch0";
+    if (mesh >= 0 && name.size() == kBirch.size() + 1 && name.starts_with(kBirch)) {
+        return detailedBirch(builder, name.back() - '0', mesh);
+    }
+    if (mesh >= 0 && name == "neighborhood_hedgerow") {
+        // Its winter pictures show bare twigs, which the tree's crown has none of.
+        if (winter(builder)) {
+            return -1;
+        }
         return detailedHedge(builder, mesh);
     }
-    if (const std::string name = lower(model);
-        mesh >= 0 && (name == "neighborhoodtreeclump1" || name == "neighborhoodtreeclump2" || name == "neighborhoodtreebirchfenced")) {
+    if (mesh >= 0 && (name == "neighborhoodtreeclump1" || name == "neighborhoodtreeclump2" || name == "neighborhoodtreebirchfenced")) {
         return detailedClump(builder, mesh);
     }
     return detailed(builder, model, mesh, {}, true);
@@ -155,6 +177,9 @@ std::vector<int> plantLooks(SceneBuilder& builder, const std::string& model, int
     }
     for (std::size_t look = 1; look < kTreeLooks; ++look) {
         Mesh varied = variedTree(builder.scene(), meshes[static_cast<std::size_t>(shown)], look);
+        if (winter(builder)) {
+            keepColours(builder.scene(), varied, meshes[static_cast<std::size_t>(shown)]);
+        }
         meshes.push_back(std::move(varied));
         looks.push_back(static_cast<int>(meshes.size() - 1));
     }

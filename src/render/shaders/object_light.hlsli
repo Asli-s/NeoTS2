@@ -18,7 +18,9 @@ struct Output {
     float3 lightVector2 : TEXCOORD9;
     float3 reflection : TEXCOORD10;  // the view reflected about the normal, in the world
     float3 specular : TEXCOORD11;
-    float3 skirtSun : TEXCOORD12;  // a lot skirt's light from the sun (see skirtSunLight)
+    // A lot skirt's light from the sun (see skirtSunLight). On anything else the x and y in its own
+    // model and how far it faces up there, for the snow on it.
+    float3 skirtSun : TEXCOORD12;
 #ifndef GL2
     float4 skinWrap : TEXCOORD13;  // the vertex lights' extra light on skin (see skinWrapLight), w: how much (see skinShare)
 #endif

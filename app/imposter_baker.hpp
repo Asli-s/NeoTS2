@@ -8,6 +8,7 @@
 #include "scene/assets.hpp"
 #include "scene/imposter_bake.hpp"
 #include "scene/imposter_cache.hpp"
+#include "scene/season_look.hpp"
 #include "scene/scene.hpp"
 
 #include <chrono>
@@ -42,7 +43,7 @@ public:
 
     // Nothing is baked by a renderer that can't upload on another thread.
     ImposterBaker(std::filesystem::path install, ts2::render::IRenderer& renderer, std::filesystem::path cacheFolder, std::vector<Lot> lots,
-                  float zOffset, bool high = true, bool poolStylePonds = false);
+                  float zOffset, bool high = true, bool poolStylePonds = false, const ts2::scene::SeasonLook& season = {});
     ~ImposterBaker();
     ImposterBaker(const ImposterBaker&) = delete;
     ImposterBaker& operator=(const ImposterBaker&) = delete;
@@ -105,6 +106,7 @@ private:
     float zOffset_ = 0;
     bool high_ = true;
     bool poolStylePonds_ = false;
+    ts2::scene::SeasonLook season_;  // what the lots' plants wear
     std::deque<Lot> waiting_;
     std::unique_ptr<ts2::scene::Assets> assets_;  // used on the worker thread only
     std::future<std::unique_ptr<Job>> building_;

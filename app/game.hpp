@@ -64,6 +64,7 @@
 #include "content/terrain_edit.hpp"
 #include "content/wall_manager.hpp"
 #include "sim/game_wide_save.hpp"
+#include "sim/object_snow.hpp"
 #include "sim/rooms.hpp"
 #include "formats/cobject_record.hpp"
 #include "ui/animated_bitmap.hpp"
@@ -96,6 +97,7 @@
 #include "sim/create_sim.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/lot_skirt.hpp"
+#include "scene/lot_snow.hpp"
 #include "scene/pick.hpp"
 #include "scene/portrait.hpp"
 #include "scene/prop_fade.hpp"
@@ -1568,6 +1570,40 @@ private:
     void startLotEffects();
     void startLotSky();
     void updateLotEffects(float realSeconds);
+    // Snow and hail on the lot and the land around it (game_snow.cpp): what was last drawn, the lot's
+    // own instances and what they are drawn with.
+    struct LotSnowShown {
+        ts2::scene::SnowState around, onLot;
+        std::optional<ts2::scene::SnowState> onRoofs;  // none after they were drawn again
+        std::size_t skirtParts = 0;  // the parts of the land around it, which come in one at a time
+        std::vector<std::size_t> instances, roofInstances;
+        // Where snow reaches while it lies on the objects, and where each placed object was when last looked at.
+        std::optional<ts2::sim::SnowReach> reach;
+        struct ObjectPlace {
+            std::int32_t x = 0, y = 0, level = 0;
+            std::int16_t id = 0, container = 0;
+            bool lies = false;
+            bool operator==(const ObjectPlace&) const = default;
+        };
+        std::vector<ObjectPlace> objects;
+        bool objectsSnowy = false;  // some may show snow
+        bool pondsFrozen = false;   // as shown, with this many parts around the lot
+        std::size_t pondParts = 0;
+        std::optional<ts2::scene::SnowImages> images;
+        int thinMaterial = -1, deepMaterial = -1, roofMaterial = -1;
+    } snow_;
+    void updateLotSnow();
+    void layLotSnow(const ts2::scene::SnowState& state);
+    void layRoofSnow(const ts2::scene::SnowState& state);
+    void updateObjectSnow(bool lies);
+    void updatePondIce(bool frozen);
+    void layFenceSnow();
+    struct SnowPiece {
+        ts2::scene::Primitive surface;
+        ts2::scene::Instance instance;
+    };
+    void showSnow(std::vector<SnowPiece> pieces, std::vector<std::size_t>& instances, const char* name, ts2::scene::Part part);
+    const ts2::scene::SnowImages& snowImages();
     void startHoodEffects();
     void updateHoodEffectState();
     void updateHoodEffects(float realSeconds);

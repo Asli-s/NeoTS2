@@ -263,12 +263,14 @@ void SdlGpuRenderer::SceneGpu::release(SDL_GPUDevice* device) {
             *t = nullptr;
         }
     }
-    for (auto* t : imposterTextures) {
-        if (t) {
-            SDL_ReleaseGPUTexture(device, t);
+    for (auto* list : {&imposterTextures, &snowLayers}) {
+        for (auto* t : *list) {
+            if (t) {
+                SDL_ReleaseGPUTexture(device, t);
+            }
         }
+        list->clear();
     }
-    imposterTextures.clear();
     for (auto* t : envCubes) {
         if (t) {
             SDL_ReleaseGPUTexture(device, t);
@@ -628,7 +630,8 @@ void SdlGpuRenderer::SceneGpu::uploadTerrainTextures(Copy& c, const scene::Paint
                            [&](Uint32) { return light.rgba.data(); });
     terrainUniforms = {static_cast<float>(t.alphaSize), t.textureRepeat, static_cast<float>(t.cellTiles), static_cast<float>(paints),
                        static_cast<float>(t.cellsX), static_cast<float>(t.cellsY), t.lightMap.width ? t.lightMapScale : 1.0f, t.litFrom,
-                       t.gradientDepth, 0, 0, 0, seaHazeMode(t), t.waterLevel, std::isfinite(t.seaLight) ? t.seaLight : 1.0f, 0};
+                       t.gradientDepth, 0, 0, 0, seaHazeMode(t), t.waterLevel, std::isfinite(t.seaLight) ? t.seaLight : 1.0f, 0,
+                       {t.snowLight[0], t.snowLight[1], t.snowLight[2], 0}};
     terrainGradient = c.plain(t.underwaterGradient.width ? t.underwaterGradient : c.whiteImage, false);
     // Its first column, row by row, for the objects darkened below the water.
     const scene::Image& g = t.underwaterGradient;
@@ -637,6 +640,10 @@ void SdlGpuRenderer::SceneGpu::uploadTerrainTextures(Copy& c, const scene::Paint
         for (std::size_t k = 0; k < 4; ++k) {
             underwaterRows[r][k] = g.rgba[r * g.width * 4 + k] / 255.0f;
         }
+    }
+    snow = t.snow;
+    for (const auto& layer : t.snowLayers) {
+        snowLayers.push_back(c.plain(layer, true));
     }
     const bool usable = rows > 0 && std::isfinite(t.litFrom) && std::isfinite(t.gradientDepth) && t.gradientDepth > 0;
     poolStyleSea = t.poolStyleSea;

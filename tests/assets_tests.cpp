@@ -13,6 +13,7 @@
 #include "scene/assets.hpp"
 #include "scene/business_outfit.hpp"
 #include "scene/builder.hpp"
+#include "content/lighting_state.hpp"
 #include "content/lighting.hpp"
 #include "scene/cas_picture.hpp"
 #include "scene/catalog_bins.hpp"
@@ -20,12 +21,16 @@
 #include "scene/game_sort.hpp"
 #include "scene/imposters.hpp"
 #include "scene/beach_sea_bed.hpp"
+#include "scene/lot_parts.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/edited_sim.hpp"
 #include "scene/outfit_catalog.hpp"
 #include "scene/outfit_hair.hpp"
 #include "scene/outfit_properties.hpp"
+#include "scene/lot_snow.hpp"
+#include "scene/roof_snow.hpp"
+#include "scene/season_look.hpp"
 #include "scene/sim_heads.hpp"
 #include "scene/sims.hpp"
 #include "scene/lighter_mesh.hpp"
@@ -213,6 +218,55 @@ void neighborhoodBuildingMaterialsShowByDayOrNight() {
         CHECK(assets.textureByName("##0x1C050000!road").has_value());
         CHECK(!assets.textureByName("##0x1C050000!nothing").has_value());
         CHECK(!assets.textureByName("bridge-night").has_value());
+    }
+    std::filesystem::remove_all(root);
+}
+
+// A wall whose floor is higher at its middle bends there: its sides, their paint and its top.
+void diagonalWallsFollowTheGroundAtTheirMiddle() {
+    auto resources = testres::squareModel("mod");
+    resources.push_back({testres::keyOf(testres::kTxmt, "brick_txmt"), testres::material("brick_txmt", "StandardMaterial", {})});
+    const auto root = testres::gameFolder("neots2-wall-middle-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        const int brick = builder.material("brick");
+        CHECK(brick >= 0);
+        constexpr int kTop = 1000;
+        std::vector<ts2::scene::ThickWall> walls(1);
+        auto& w = walls.front();
+        w.q = {0, 0, 1, 1, 0, 3, 0, 3};
+        w.points = {1, 2};
+        w.left = w.right = "brick";
+        w.bottomRise = 0.25f;
+        ts2::scene::joinWalls(walls);
+        // The lowest and highest points over the wall's middle, and how many vertices lie there.
+        const auto middle = [&](int material, float cut) {
+            ts2::scene::Surfaces surfaces;
+            ts2::scene::addThickWall(builder, surfaces, w, kTop, cut);
+            std::array<float, 3> found{100, -100, 0};
+            const auto& p = surfaces[material];
+            for (std::size_t i = 0; i + 2 < p.positions.size(); i += 3) {
+                if (std::fabs(p.positions[i] + p.positions[i + 1] - 1) < 1e-4f) {
+                    const float z = p.positions[i + 2];
+                    found = {std::min(found[0], z), std::max(found[1], z), found[2] + 1};
+                    if (material == brick && cut == 0) {
+                        CHECK(std::fabs(p.uvs[i / 3 * 2 + 1] - (3 - z) / 3) < 1e-4f);
+                    }
+                }
+            }
+            return found;
+        };
+        const auto near = [](const std::array<float, 3>& found, float low, float high) {
+            return found[2] > 0 && std::fabs(found[0] - low) < 1e-4f && std::fabs(found[1] - high) < 1e-4f;
+        };
+        CHECK(near(middle(brick, 0), 0.25f, 3));
+        CHECK(near(middle(kTop, 0), 3, 3));
+        // Cut down, its top follows the floor.
+        CHECK(near(middle(brick, 0.2f), 0.25f, 0.45f));
+        CHECK(near(middle(kTop, 0.2f), 0.45f, 0.45f));
+        w.bottomRise = 0;
+        CHECK(middle(brick, 0)[2] == 0);
     }
     std::filesystem::remove_all(root);
 }
@@ -2330,6 +2384,332 @@ void lotSkirtMeetsTheLotsEdges() {
 
 // A plant drawn with the far version of a lot object finds the object's own model, made as high as the
 // far version. A model of quite another height, a name without one and a missing model give none.
+// Snow on a lot lies where the sky is open, and deep snow slopes down to the floor where it ends.
+void snowLiesOnLots() {
+    using namespace ts2::scene;
+    SnowPlaces places;
+    places.width = places.height = 6;
+    places.groundLevel = 1;
+    // A house over tiles 0 to 1 along x, a road tile at (5, 0) and a pool at (4, 4).
+    places.open = [](std::int32_t storey, float x, float) { return storey == 0 && x >= 2; };
+    places.noRoom = [](float x, float) { return x >= 2; };
+    places.locked = [](std::int32_t, std::int32_t x, std::int32_t y) { return x == 5 && y == 0; };
+    places.beach = [](float, float) { return false; };
+    places.pool = [](float x, float y) { return std::floor(x) == 4 && std::floor(y) == 4; };
+    places.wet = [](std::int32_t, std::int32_t) { return false; };
+    places.cleared = [](std::int32_t, std::int32_t) { return false; };
+    places.floorHeight = [](float, float) { return 10.0f; };
+
+    const auto deep = deepSnow(places);
+    CHECK(deep.positions.size() == 13 * 13 * 3 && deep.normals.size() == deep.positions.size());
+    const auto height = [&](std::size_t x, std::size_t y) { return deep.positions[(y * 13 + x) * 3 + 2]; };
+    // The snow faces as the floor does at the lot's edge, as the land around it does.
+    float facing = 1;
+    for (std::size_t x = 0; x < 13; ++x) {
+        facing = std::min(facing, deep.normals[x * 3 + 2]);
+    }
+    CHECK(facing > 0.999f);
+    // The lot's edge lies on the land around, as low as the ground is drawn. The house's side, the road's and
+    // the pool's lie on the floor.
+    CHECK(std::abs(height(8, 0) - (10 - kGroundDrop)) < 1e-5f && height(4, 5) == 10 && height(10, 1) == 10 && height(9, 9) == 10);
+    CHECK(height(7, 5) > 10 && height(7, 5) < 10.5f);
+    bool covered = false;
+    for (std::size_t i = 0; i + 2 < deep.indices.size(); i += 3) {
+        float x = 0, y = 0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            x += deep.positions[deep.indices[i + k] * 3] / 3;
+            y += deep.positions[deep.indices[i + k] * 3 + 1] / 3;
+        }
+        covered = covered || x < 2 || (x > 5 && y < 1) || (x > 4 && x < 5 && y > 4 && y < 5);
+    }
+    // 36 tiles less 12 under the house, the road and the pool, 8 triangles each.
+    CHECK(!covered && deep.indices.size() == (36 - 12 - 2) * 8 * 3);
+    // It is heaped along a wall in the open.
+    places.walls = {{3, 2, 3, 3}};
+    const auto heaped = deepSnow(places);
+    CHECK(std::abs(heaped.positions[(5 * 13 + 6) * 3 + 2] - height(6, 5) - 0.2f) < 1e-5f);
+    // A pond over tile (3, 4) hides what lies below its surface, cut along the waterline.
+    places.walls.clear();
+    places.wet = [](std::int32_t x, std::int32_t y) { return x == 3 && y == 4; };
+    places.waterHeight = [](float, float) { return std::optional(11.0f); };
+    CHECK(deepSnow(places).indices.size() == deep.indices.size() - 8 * 3);
+    places.waterHeight = [](float x, float) { return std::optional(10.0f + (x - 3)); };
+    const auto shore = deepSnow(places);
+    bool below = false, onLine = false;
+    for (std::size_t i = 0; i + 2 < shore.indices.size(); i += 3) {
+        float x = 0, y = 0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            x += shore.positions[shore.indices[i + k] * 3] / 3;
+            y += shore.positions[shore.indices[i + k] * 3 + 1] / 3;
+        }
+        for (std::size_t k = 0; x > 3 && x < 4 && y > 4 && y < 5 && k < 3; ++k) {
+            const float* at = &shore.positions[shore.indices[i + k] * 3];
+            const float over = at[2] - (7 + at[0]);
+            below = below || over < -1e-4f;
+            onLine = onLine || std::abs(over) < 1e-4f;
+        }
+    }
+    CHECK(!below && onLine && shore.normals.size() == shore.positions.size() && shore.uvs.size() * 3 == shore.positions.size() * 2 &&
+          shore.lightUvs.size() == shore.uvs.size());
+    places.width = 1000;
+    CHECK(deepSnow(places).indices.empty());
+    // Realistic nights make snow dimmer and less blue at night, and leave the day's alone.
+    for (const auto kind : {SnowCover::Kind::Deep, SnowCover::Kind::DeepRoof, SnowCover::Kind::Roof, SnowCover::Kind::Object}) {
+        const auto day = snowTint(kind, false, false), night = snowTint(kind, true, false);
+        ts2::content::setRealisticNights(true);
+        const auto sameDay = snowTint(kind, false, false), dim = snowTint(kind, true, false);
+        ts2::content::setRealisticNights(false);
+        CHECK(sameDay == day && dim[2] < night[2] / 2 + 0.05f && dim[2] < 1.6f * dim[0]);
+    }
+    // The dark side of a snowy roof is lighter then, and only then.
+    CHECK(snowLeastSun(SnowCover::Kind::DeepRoof, true) == 0);
+    ts2::content::setRealisticNights(true);
+    CHECK(snowLeastSun(SnowCover::Kind::DeepRoof, true) > 0 && snowLeastSun(SnowCover::Kind::DeepRoof, false) == 0 &&
+          snowLeastSun(SnowCover::Kind::Deep, true) == 0);
+    ts2::content::setRealisticNights(false);
+    places.width = 6;
+
+    Scene scene;
+    Mesh ground, floor;
+    const auto quad = [](Mesh& mesh, float x, float y, float z) {
+        auto& p = mesh.primitives.empty() ? mesh.primitives.emplace_back() : mesh.primitives.front();
+        p.positions.insert(p.positions.end(), {x, y, z, x + 1, y, z, x + 1, y + 1, z});
+    };
+    quad(ground, 0, 3, 10);
+    quad(ground, 3, 3, 10);
+    quad(ground, 5, 0, 10);
+    quad(floor, 3, 3, 13);
+    scene.meshes = {ground, floor};
+    Instance on;
+    on.mesh = 0;
+    on.name = "terrain";
+    scene.instances.push_back(on);
+    on.mesh = 1;
+    on.name = "floors";
+    on.level = 2;
+    scene.instances.push_back(on);
+    const auto thin = thinSnow(scene, places);
+    CHECK(thin.size() == 2 && !thin[0].road && thin[1].road);
+    if (thin.size() == 2) {
+        CHECK(thin[0].surface.indices.size() == 3 && thin[0].surface.positions[0] == 3 && thin[0].surface.positions[2] == 10);
+        CHECK(thin[1].surface.positions[0] == 5);
+    }
+
+    // The land around: its ground is covered, its sand goes under deep snow, and the snowy road shows.
+    Scene around;
+    const auto part = [&](int sand, bool road, int depth) {
+        Instance i;
+        i.part = sand != 0 ? Part::Other : Part::Skirt;
+        i.skirtSand = sand;
+        i.skirtRoad = road;
+        i.roadSnow = depth;
+        i.hidden = depth > 0;
+        around.instances.push_back(i);
+    };
+    part(0, false, -1);
+    part(1, false, -1);
+    part(0, true, 0);
+    part(0, true, 1);
+    part(0, true, 2);
+    const SnowImages images{0, 1, 2, 3};
+    CHECK(snowAroundLot(around, {}, images).empty());
+    CHECK(snowAroundLot(around, {1, false, false}, images).size() == 4);
+    CHECK(around.instances[0].snow.kind == SnowCover::Kind::Over && !around.instances[1].hidden);
+    CHECK(around.instances[2].hidden && !around.instances[3].hidden && around.instances[4].hidden);
+    snowAroundLot(around, {2, false, true}, images);
+    CHECK(around.instances[0].snow.kind == SnowCover::Kind::Deep && around.instances[0].snow.night && around.instances[1].hidden);
+    CHECK(around.instances[3].hidden && !around.instances[4].hidden && around.instances[4].snow.kind == SnowCover::Kind::Road &&
+          around.instances[4].snow.firstOnly);
+    snowAroundLot(around, {1, true, false}, images);
+    CHECK(around.instances[0].snow.images[0] == 2 && !around.instances[2].hidden && around.instances[4].hidden);
+    snowAroundLot(around, {}, images);
+    CHECK(around.instances[0].snow == SnowCover{} && !around.instances[1].hidden);
+
+    // Snow lies on the plants and decorations around the lot, but not on a model made for snow or in hail.
+    Scene props;
+    for (const char* name : {"treeFir_cres", "treeOakSWX06_cres", "bridge_cres"}) {
+        Instance prop;
+        prop.name = name;
+        prop.litOutdoors = true;
+        if (props.instances.size() < 2) {
+            prop.ground.emplace();
+        }
+        props.instances.push_back(prop);
+    }
+    SnowImages withNoise = images;
+    CHECK(snowOnProps(props, 0, 3, {1, false, false}, withNoise).empty());
+    withNoise.noise = 5;
+    CHECK(snowOnProps(props, 0, 3, {1, false, false}, withNoise) == std::vector<std::size_t>{0});
+    CHECK(props.instances[0].snow.kind == SnowCover::Kind::Object && props.instances[0].snow.images[0] == 5);
+    CHECK(snowOnProps(props, 0, 3, {1, true, false}, withNoise).size() == 1 && props.instances[0].snow == SnowCover{});
+
+    // A thin layer lies on the lot's own roofs in some snow only, not in much snow or hail.
+    Scene roofs;
+    Instance roof;
+    roof.part = Part::Roof;
+    roof.name = "roof";
+    roofs.instances.push_back(roof);
+    roof.neighborHouse = true;
+    roofs.instances.push_back(roof);
+    const SnowImages withRoof{0, 1, 2, 3, 4};
+    CHECK(snowOnRoofs(roofs, {1, false, false}, withRoof) == std::vector<std::size_t>{0});
+    CHECK(roofs.instances[0].snow.kind == SnowCover::Kind::Roof && roofs.instances[0].snow.images[0] == 4);
+    CHECK(snowOnRoofs(roofs, {2, false, false}, withRoof).size() == 1 && roofs.instances[0].snow == SnowCover{});
+    CHECK(snowOnRoofs(roofs, {1, true, false}, withRoof).empty());
+}
+
+// Deep snow follows a roof, hangs over its edges and comes back down to them. Of roofs lying at the same
+// height only the first keeps its snow.
+void deepSnowLiesOnRoofs() {
+    using namespace ts2::scene;
+    ts2::content::Lot lot;
+    const auto add = [&](std::uint32_t id, std::uint32_t type, float x, float y, float size) {
+        ts2::roofs::Roof r;
+        r.id = id;
+        r.type = type;
+        r.x0 = x;
+        r.y0 = y;
+        r.x1 = x + size;
+        r.y1 = y + size;
+        lot.roofs.push_back(r);
+    };
+    const auto lay = [&] {
+        const RoofHeights roofs(lot, {});
+        return std::pair{deepRoofSnow(roofs, 0), roofs.all()};
+    };
+    add(1, 4, 10, 10, 6);
+    const auto [snow, shapes] = lay();
+    CHECK(snow.size() == 1 && shapes.size() == 1 && shapes[0].grid);
+    if (snow.size() != 1 || shapes.size() != 1 || !shapes[0].grid) {
+        return;
+    }
+    const RoofGrid& g = *shapes[0].grid;
+    const auto& s = snow[0].surface;
+    const auto columns = static_cast<std::size_t>(g.nx + 4), rows = static_cast<std::size_t>(g.ny + 4);
+    CHECK(s.positions.size() == columns * rows * 3 && s.normals.size() == s.positions.size() && s.uvs.size() == columns * rows * 2);
+    const auto at = [&](std::size_t c, std::size_t r) { return &s.positions[(r * columns + c) * 3]; };
+    bool over = true;
+    for (int r = 1; r + 1 < g.ny; ++r) {
+        for (int c = 1; c + 1 < g.nx; ++c) {
+            const float* p = at(static_cast<std::size_t>(c) + 2, static_cast<std::size_t>(r) + 2);
+            const float deep = p[2] - g.z(r, c, 0);
+            over = over && deep > 0 && deep < 1.3f;
+        }
+    }
+    CHECK(over);
+    // Along the low x side: the outer row lies on the roof's edge and the next hangs out over it.
+    const auto middle = static_cast<std::size_t>(g.ny / 2) + 2;
+    CHECK(at(0, middle)[0] == g.minX && std::abs(at(0, middle)[2] - g.z(g.ny / 2, 0, 0)) < 1e-4f);
+    CHECK(at(1, middle)[0] < g.minX && at(1, middle)[0] > g.minX - 0.6f);
+    // The corner between two sides is closed.
+    CHECK(std::equal(at(1, 2), at(1, 2) + 3, at(2, 1)));
+    // Every cell of the roof and two along each step of its edge.
+    const auto cells = static_cast<std::size_t>((g.nx - 1) * (g.ny - 1) + 4 * (g.nx - 1) + 4 * (g.ny - 1));
+    CHECK(s.indices.size() == cells * 6);
+    // Its triangles all face the way their corners do.
+    bool outward = true;
+    for (std::size_t i = 0; i + 2 < s.indices.size(); i += 3) {
+        const float *a = &s.positions[s.indices[i] * 3], *b = &s.positions[s.indices[i + 1] * 3], *c = &s.positions[s.indices[i + 2] * 3];
+        const std::array<float, 3> u{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const float up = u[0] * v[1] - u[1] * v[0];
+        outward = outward && up > -0.3f;
+    }
+    CHECK(outward);
+
+    add(2, 4, 10, 10, 6);
+    CHECK(lay().first.size() == 1);
+    // A greenhouse has none, while round and diagonal roofs and a mansard do. A mansard's ends flat.
+    lot.roofs.clear();
+    add(3, 15, 10, 10, 6);
+    CHECK(lay().first.empty());
+    lot.roofs.clear();
+    for (const std::uint32_t type : {7u, 8u, 9u, 6u}) {
+        add(type, type, 10 + 20 * static_cast<float>(type % 3), type == 6 ? 40.0f : 10.0f, type == 6 ? 20.0f : 5.0f);
+    }
+    const auto [others, all] = lay();
+    CHECK(others.size() == 4 && all.size() == 4);
+    for (const auto& r : others) {
+        const auto& p = r.surface;
+        CHECK(std::ranges::all_of(p.positions, [](float x) { return std::isfinite(x); }) && std::ranges::all_of(p.normals, [](float x) { return std::isfinite(x); }));
+        CHECK(std::ranges::all_of(p.indices, [&](std::uint32_t i) { return i < p.positions.size() / 3; }));
+    }
+    if (others.size() == 4 && all[3].grid) {
+        float top = 0;
+        for (std::size_t i = 2; i < others[3].surface.positions.size(); i += 3) {
+            top = std::max(top, others[3].surface.positions[i]);
+        }
+        CHECK(std::abs(top - (3.4f - 0.42f)) < 0.01f);
+    }
+}
+
+// Plants change with the neighborhood's season, as far as the game has models and materials for it.
+void plantsWearTheSeason() {
+    using namespace ts2::scene;
+    const std::set<std::string> models{"oakSWX01", "oakSWX03", "oakSWX04", "oakSWX05", "oakSWX06", "oakSWX03LOD90", "firSWX05", "cactusSWX00"};
+    const auto has = [&](const std::string& name) { return models.contains(name); };
+    const SeasonLook spring{0}, summer{}, autumn{2}, winter{3}, someSnow{3, true, 1}, muchSnow{3, true, 2};
+    CHECK(seasonModelName("oak", spring, has) == "oakSWX01");
+    CHECK(seasonModelName("oak", summer, has) == "oak");
+    CHECK(seasonModelName("oak", autumn, has) == "oakSWX03");
+    CHECK(seasonModelName("oakLOD90", autumn, has) == "oakSWX03LOD90");
+    CHECK(seasonModelName("oak", winter, has) == "oakSWX04");
+    CHECK(seasonModelName("oak", someSnow, has) == "oakSWX05");
+    CHECK(seasonModelName("oak", muchSnow, has) == "oakSWX06");
+    // Hail isn't snow, and snow left over in another season doesn't show.
+    CHECK(seasonModelName("oak", {3, false, 2}, has) == "oakSWX04");
+    CHECK(seasonModelName("oak", {2, true, 2}, has) == "oakSWX03");
+    // What is missing falls back: much snow to some, snow to winter, winter to the plain model.
+    CHECK(seasonModelName("fir", muchSnow, has) == "firSWX05");
+    CHECK(seasonModelName("fir", winter, has) == "fir");
+    // A lot saved in another season.
+    CHECK(seasonModelName("oakSWX06", autumn, has) == "oakSWX03");
+    CHECK(seasonModelName("oakSWX06", summer, has) == "oak");
+    CHECK(seasonExtraName("cactus", muchSnow, has) == "cactusSWX00");
+    CHECK(seasonExtraName("cactus", someSnow, has).empty() && seasonExtraName("oak", muchSnow, has).empty());
+    CHECK(seasonExtraName("cactusSWX00", muchSnow, has).empty());
+
+    const std::set<std::string> paints{"grass-01-hsnow", "grass-01-lsnow"};
+    const auto painted = [&](const std::string& name) { return paints.contains(name); };
+    CHECK(seasonPaintName("grass-01", muchSnow, painted) == "grass-01-hsnow" && seasonPaintName("grass-01", someSnow, painted) == "grass-01-lsnow");
+    CHECK(seasonPaintName("grass-01", winter, painted) == "grass-01" && seasonPaintName("rock", muchSnow, painted) == "rock");
+    CHECK(seasonPaintName("grass-01", {3, false, 2}, painted) == "grass-01");
+
+    const std::set<std::string> materials{"oakSWX03_leafSWX03_red", "oakSWX04_bark"};
+    const auto made = [&](const std::string& name) { return materials.contains(name); };
+    CHECK(seasonMaterialName("oak_leaf_red", autumn, made) == "oakSWX03_leafSWX03_red");
+    CHECK(seasonMaterialName("oak_leaf_red", winter, made) == "oak_leaf_red");
+    CHECK(seasonMaterialName("oakSWX03_leafSWX03_red", summer, made) == "oak_leaf_red");
+    CHECK(seasonMaterialName("oak_bark", winter, made) == "oakSWX04_bark");
+    CHECK(seasonMaterialName("a__b", winter, made) == "a__b" && seasonMaterialName("_null", winter, made) == "_null");
+
+    ts2::weather::Weather weather;
+    CHECK(seasonLook(weather) == summer);
+    weather.values[ts2::weather::Weather::kSeason] = 3;
+    weather.values[ts2::weather::Weather::kAccumulationType] = 1;
+    weather.values[ts2::weather::Weather::kAccumulationLevel] = 2;
+    CHECK(seasonLook(weather) == muchSnow);
+
+    auto resources = testres::squareModel("cactus");
+    const auto snow = testres::squareModel("cactusSWX00");
+    resources.insert(resources.end(), snow.begin(), snow.end());
+    const auto root = testres::gameFolder("neots2-season-look-test", resources);
+    {
+        Assets assets(root);
+        SceneBuilder builder(assets);
+        const int bare = builder.model("cactus", {});
+        CHECK(bare >= 0 && builder.withSnowModel("cactus", bare) == bare);
+        builder.setSeason(muchSnow);
+        const int snowed = builder.withSnowModel("cactus", bare);
+        CHECK(snowed != bare && snowed >= 0);
+        if (bare >= 0 && snowed >= 0) {
+            const auto& meshes = builder.scene().meshes;
+            CHECK(meshes[static_cast<std::size_t>(snowed)].primitives.size() == 2 * meshes[static_cast<std::size_t>(bare)].primitives.size());
+        }
+        CHECK(builder.withSnowModel("cactus", bare) == snowed);
+    }
+    std::filesystem::remove_all(root);
+}
+
 void farPlantsFindTheirDetailedModel() {
     using namespace ts2::scene;
     std::vector<testres::Resource> resources;
@@ -2346,6 +2726,8 @@ void farPlantsFindTheirDetailedModel() {
     add("lonelod90", 6);
     add("treeelm", 4);
     add("treeelmlod90", 6);
+    add("treeelmswx04", 4);
+    add("treeelmswx04lod90", 6);
     resources.push_back({testres::keyOf(testres::kTxmt, "elm_red_txmt"), testres::material("elm_red_txmt", "StandardMaterial", {})});
     const auto root = testres::gameFolder("neots2-tree-detail-test", resources);
     {
@@ -2362,6 +2744,20 @@ void farPlantsFindTheirDetailedModel() {
         CHECK(detailedPlant(builder, "loneLOD90", builder.model("loneLOD90", {})) == -1);
         CHECK(detailedPlant(builder, "birch", builder.model("birch", {})) == -1);
         CHECK(detailedPlant(builder, "birchLOD90", -1) == -1);
+        // In winter its looks keep the colours of the tree.
+        SceneBuilder winter(assets);
+        winter.setSeason({3});
+        CHECK(winter.seasonModel("treeElmLOD90") == "treeElmSWX04LOD90");
+        const int bare = winter.model("treeElmSWX04LOD90", {});
+        std::map<int, int> softened;
+        const auto looks = plantLooks(winter, "treeElmSWX04LOD90", bare, detailedPlant(winter, "treeElmSWX04LOD90", bare), softened);
+        CHECK(looks.size() == kTreeLooks && looks[0] >= 0);
+        for (const int look : looks) {
+            const auto& meshes = winter.scene().meshes;
+            const auto& materials = winter.scene().materials;
+            const auto colour = [&](int mesh) { return materials[static_cast<std::size_t>(meshes[static_cast<std::size_t>(mesh)].primitives[0].material)].color; };
+            CHECK(look >= 0 && colour(look) == colour(looks[0]));
+        }
         // A lot's tree keeps its own size and its colour. A colour the full model lacks gives none, and
         // neither do objects that aren't trees.
         using Colours = std::vector<ts2::scenegraph::MaterialOverride>;
@@ -2998,6 +3394,7 @@ std::vector<Test> assetTests() {
         {"made Sims wear jewelry", editedSimsWearJewelry},
         {"models are built from their resources", modelsAreBuiltFromTheirResources},
         {"models keep their morphs", modelsKeepTheirMorphs},
+        {"diagonal walls follow the ground at their middle", diagonalWallsFollowTheGroundAtTheirMiddle},
         {"models with missing parts are handled", modelsWithMissingPartsAreHandled},
         {"saved joints move the model", savedJointsMoveTheModel},
         {"saved joints move skinned groups", savedJointsMoveSkinnedGroups},
@@ -3016,6 +3413,9 @@ std::vector<Test> assetTests() {
         {"only the sea bed is rounded", onlyTheSeaBedIsRounded},
         {"a beach lot's bed meets its edges", aBeachLotsBedMeetsItsEdges},
         {"every container slot is kept", everyContainerSlotIsKept},
+        {"plants wear the season", plantsWearTheSeason},
+        {"snow lies on lots", snowLiesOnLots},
+        {"deep snow lies on roofs", deepSnowLiesOnRoofs},
         {"far plants find their detailed model", farPlantsFindTheirDetailedModel},
         {"trees take the shape of their picture", treesTakeTheShapeOfTheirPicture},
         {"hedges get the leaves of a tree", hedgesGetTheLeavesOfATree},

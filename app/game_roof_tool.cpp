@@ -396,6 +396,7 @@ void Game::redrawLotRoofs() {
     startRoofBuilder();
     ts2::scene::rebuildLotRoofs(*roofBuilder_, *lotContent_);
     uploadParts(app::putRebuiltRoofs(lot_, roofBuilder_->scene(), roofBuilder_->imageKeys(), sharedImages_, false));
+    snow_.onRoofs.reset();
 }
 
 void Game::closeRoofEnds(const std::vector<WallSegment>& ends, RoofChange& change) {

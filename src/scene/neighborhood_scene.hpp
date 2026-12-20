@@ -85,6 +85,7 @@ struct NeighborhoodSceneStats {
     };
     std::vector<ImposterLot> imposterLots;
     float imposterZOffset = 0;
+    SeasonLook season;  // the season its plants wear, from its saved weather
 };
 
 // The tiles (x0, y0, x1, y1, the ends exclusive) the effect over a lot is centred on and its

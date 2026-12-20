@@ -27,6 +27,9 @@ struct LauncherSettings {
     // Sims' skin lit softly: light reaches a little past where the skin turns from it, warmed as
     // light through skin is. Not in the original game, so off unless the player turns it on.
     bool softSkinLight = false;
+    // Tiny glints in the snow that twinkle as the camera moves. Not in the original game, so off unless
+    // the player turns it on.
+    bool snowShimmer = false;
     // Sims' bodies and faces built smoother, each triangle split in four. Not in the original game,
     // so off unless the player turns it on.
     bool smoothSims = false;

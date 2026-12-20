@@ -99,6 +99,10 @@ std::optional<LauncherSettings> parseLauncherSettings(std::string_view text) {
             settings.softSkinLight = line.substr(equals + 1) == "on";
             continue;
         }
+        if (key == "snow-shimmer") {
+            settings.snowShimmer = line.substr(equals + 1) == "on";
+            continue;
+        }
         if (key == "smooth-sims") {
             settings.smoothSims = line.substr(equals + 1) == "on";
             continue;
@@ -180,6 +184,9 @@ std::string formatLauncherSettings(const LauncherSettings& settings) {
     }
     if (settings.softSkinLight) {
         out += "soft-skin-light=on\n";
+    }
+    if (settings.snowShimmer) {
+        out += "snow-shimmer=on\n";
     }
     if (settings.smoothSims) {
         out += "smooth-sims=on\n";

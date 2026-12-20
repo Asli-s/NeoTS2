@@ -92,7 +92,7 @@ void GlRenderer::makePrograms(const std::filesystem::path& folder) {
     terrain_ = loadProgram(folder, "terrain.vert", "terrain.frag", "type_Frame", "type_Terrain",
                            {"paint", "alphas0", "alphas1", "cells0", "cells1", "lightMap", "gradient"});
     road_ = loadProgram(folder, "road.vert", "road.frag", "type_Frame", "type_Road", {"roads", "lightMap"});
-    imposter_ = loadProgram(folder, "imposter.vert", "imposter.frag", "type_Frame", "type_Part", {"image"});
+    imposter_ = loadProgram(folder, "imposter.vert", "imposter.frag", "type_Frame", "type_Part", {"image", "second"});
     sky_ = loadProgram(folder, "sky.vert", "sky.frag", nullptr, "type_Camera", {"sky"});
     water_ = loadProgram(folder, "water.vert", "water.frag", "type_Frame", "type_Water", {"reflection", "ripples"});
 }

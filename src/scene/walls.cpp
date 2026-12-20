@@ -361,9 +361,12 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
     auto across = [&](float a, float side) {
         return std::array<float, 2>{q.x0 + ux * a + side * uy * h, q.y0 + uy * a - side * ux * h};
     };
-    auto lerp = [&](const std::array<float, 2>& c, float z0, float z1) { return z0 + (z1 - z0) * std::clamp(along(c) / len, 0.0f, 1.0f); };
-    auto bottomAt = [&](const std::array<float, 2>& c) { return lerp(c, q.bottom0, q.bottom1); };
-    auto ownTopAt = [&](const std::array<float, 2>& c) { return lerp(c, q.top0, q.top1); };
+    auto lerp = [&](const std::array<float, 2>& c, float z0, float z1, float rise) {
+        const float t = std::clamp(along(c) / len, 0.0f, 1.0f);
+        return z0 + (z1 - z0) * t + rise * (1 - std::fabs(2 * t - 1));
+    };
+    auto bottomAt = [&](const std::array<float, 2>& c) { return lerp(c, q.bottom0, q.bottom1, w.bottomRise); };
+    auto ownTopAt = [&](const std::array<float, 2>& c) { return lerp(c, q.top0, q.top1, w.topRise); };
     const bool cut = cutHeight > 0;
     auto topAt = [&](const std::array<float, 2>& c) {
         const float own = ownTopAt(c);
@@ -372,12 +375,15 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
     auto v = [&](const std::array<float, 2>& c, float z) {
         return w.coveringFromBottom ? 1 - (z - bottomAt(c)) / kLevelHeight : (ownTopAt(c) + w.coveringAbove - z) / kLevelHeight;
     };
-    // Positions along the wall where its top bends (as distances along it).
+    // Positions along the wall where its top or bottom bends (as distances along it), in order.
     std::vector<float> bends;
     if (!cut) {
         for (const float f : w.ceiling.bends({q.x0, q.y0}, {q.x1, q.y1})) {
             bends.push_back(f * len);
         }
+    }
+    if (w.bottomRise != 0 || w.topRise != 0) {
+        bends.insert(std::lower_bound(bends.begin(), bends.end(), len / 2), len / 2);
     }
     // A line along the wall from a to b: there, and wherever the top bends in between.
     auto points = [&](const std::array<float, 2>& a, const std::array<float, 2>& b) {

@@ -43,6 +43,9 @@ std::uint32_t localGroupFor(const std::filesystem::path& package);
 // Adds every character file of the neighborhood to the index, each under its own local group.
 std::size_t addCharacters(ResourceIndex& index, const std::filesystem::path& neighborhood);
 
+// The weather and season a neighborhood's or sub-neighborhood's package holds. Nullopt without one.
+std::optional<weather::Weather> neighborhoodWeather(const std::filesystem::path& package);
+
 // The neighborhood's own package: Neighborhoods/<hood>/<hood>_Neighborhood.package.
 std::filesystem::path neighborhoodPackage(const std::filesystem::path& neighborhood);
 

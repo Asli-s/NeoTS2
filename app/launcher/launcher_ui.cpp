@@ -144,6 +144,7 @@ settings::LauncherSettings chosenSettings(const LauncherState& state) {
     out.smoothFollow = state.smoothFollow;
     out.smoothLotSkirts = state.smoothLotSkirts;
     out.softSkinLight = state.softSkinLight;
+    out.snowShimmer = state.snowShimmer;
     out.smoothSims = state.smoothSims;
     out.neighborhoodSun = state.neighborhoodSun;
     out.lightingImprovements = state.lightingImprovements;
@@ -726,6 +727,7 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     state.smoothFollow = remembered.smoothFollow;
     state.smoothLotSkirts = remembered.smoothLotSkirts;
     state.softSkinLight = remembered.softSkinLight;
+    state.snowShimmer = remembered.snowShimmer;
     state.smoothSims = remembered.smoothSims;
     state.neighborhoodSun = remembered.neighborhoodSun;
     state.lightingImprovements = remembered.lightingImprovements;
@@ -854,6 +856,10 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
     ImGui::Checkbox("Lighting improvements (experimental)", &state.lightingImprovements);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Lights only light where their beam falls. Nights and unlit rooms are darker. Moonlight is less blue.");
+    }
+    ImGui::Checkbox("Snow shimmer", &state.snowShimmer);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Tiny glints in the snow that twinkle in the sun and the moonlight as the camera moves, and an icy sheen on deep snow.");
     }
     ImGui::Checkbox("Controller support", &state.gamepad);
     if (ImGui::IsItemHovered()) {

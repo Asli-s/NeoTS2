@@ -67,6 +67,7 @@ SDL_Process* startGame(const settings::LauncherSettings& settings, bool addNeigh
         {settings.smoothFollow, "--smooth-follow"},
         {settings.smoothLotSkirts, "--smooth-lot-skirts"},
         {settings.softSkinLight, "--soft-skin-light"},
+        {settings.snowShimmer, "--snow-shimmer"},
         {settings.smoothSims, "--smooth-sims"},
         {settings.neighborhoodSun, "--neighborhood-sun"},
         {settings.lightingImprovements, "--lights-by-type"},

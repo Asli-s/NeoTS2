@@ -76,6 +76,12 @@ cbuffer Material : register(b0, space3) {
     float4 highlightToTile[2];  // the scene to the tile's u and v, 0 to 1 across it
     float4 streetShadow[2];     // rows giving a lot skirt's coordinates in the neighbors' house shadow (skirtLamps[2].y 1 when there is one)
     float4 cel;                 // a cel-shaded material, x: 1 for its colour, 2 for its outline, y: 1 with a rim, 2 inverted, z: 1 with a highlight, w: 1 for the ramp's row from the vertices' alpha
+    float4 snow;                // x: the kind of snow, 1 over the surface, 2 deep, 3 over a road, 4 alone, 5 over a roof, 6 deep on a roof, 7 on an object (0: none), y: 1 at night, z: how much of the second picture shows, w: 1 for a lot's lit as on the land around it
+    float4 snowRepeat;          // xy: how often each of its pictures repeats in a tile, z: 1 to hide how they repeat (not under OpenGL 2)
+    float4 snowAmbient;         // rgb: the ambient light on deep snow, roofs and objects, w: the red of an object's first light
+    float4 snowTint;            // rgb: the colour of the sun on deep snow and objects, or the light added to a roof's thin snow, w: the least sun a roof's deep snow shows on its dark side
+    float4 shimmer;             // xyz: the direction to the light the snow's glints catch, w: how strong they are (0: none, and none under OpenGL 2)
+    float4 shimmerEye;          // xyz: the camera's position
 };
 
 #ifndef GL2
@@ -630,6 +636,156 @@ float3 groundWithoutRepeats(float2 uv) {
 }
 #endif
 
+// The light on the surface `shade` drew, for the snow over it: the light itself, and the part of it that
+// the projected shadows leave.
+static float3 surfaceLight = float3(1, 1, 1);
+static float3 surfaceShadow = float3(1, 1, 1);
+// How much of the sun the buildings let through to it.
+static float surfaceSun = 1;
+// Where deep snow faces, its bumps included. Zero for other snow.
+static float3 snowFacing = float3(0, 0, 0);
+
+#ifndef GL2
+uint mixed(uint n) {
+    n = (n ^ 61) ^ (n >> 16);
+    n *= 9;
+    n ^= n >> 4;
+    n *= 0x27d4eb2d;
+    return n ^ (n >> 15);
+}
+
+// The glint in one of the squares of `size` tiles the snow is split in, each with one ice crystal that
+// faces its own way: its colour, and how much of it shows. `toPixels` turns a distance on the ground into pixels, so a glint stays a small dot.
+float4 glintIn(float2 at, float size, float2x2 toPixels, float3 halfway) {
+    const int2 square = int2(floor(at / size));
+    uint n = mixed(uint(square.x) ^ mixed(uint(square.y)));
+    float4 random;
+    for (int i = 0; i < 4; ++i) {
+        random[i] = (n & 0xffff) / 65535.0;
+        n = mixed(n + 0x9e3779b9);
+    }
+    const float2 crystal = (square + 0.25 + 0.5 * random.xy) * size;
+    const float big = frac(random.x * 61);
+    // White on white is hard to see, so by day the glints are bigger, more and hardly coloured.
+    const bool day = snow.y < 0.5;
+    const float dotSize = (day ? 1.4 : 0.9) + 1.2 * big * big * big;
+    const float shown = saturate(dotSize + 0.5 - length(mul(toPixels, at - crystal)));
+    const float up = lerp(0.5, 1, random.z), turn = random.w * 6.2831853, side = sqrt(1 - up * up);
+    const float facing = dot(float3(side * cos(turn), side * sin(turn), up), halfway);
+    // Ice splits the light a little, so some glints are faintly coloured.
+    const float3 hue = 0.5 + 0.5 * cos(6.2831853 * (frac(random.y * 37) + float3(0, 0.33, 0.67)));
+    return float4(lerp(float3(1, 1, 1), hue, day ? 0.12 : 0.35), shown * (day ? smoothstep(0.988, 0.994, facing) : smoothstep(0.995, 0.999, facing)));
+}
+
+// The shine of icy snow: broad towards the light's reflection, and faint all over where it is seen from low.
+float3 icySheen(float3 toEye, float sunThrough) {
+    // Weaker by day on the ground, which is so bright that its bumps would be lost in white.
+    const bool day = snow.y < 0.5, roof = snow.x > 5.5;
+    const float kSharpness = 24, sunShine = !day ? (roof ? 0.07 : 0.15) : roof ? 0.04 : 0.03, skyShine = !day ? (roof ? 0.03 : 0.06) : roof ? 0.025 : 0.02;
+    const float facing = saturate(dot(snowFacing, normalize(shimmer.xyz + toEye)));
+    const float low = 1 - saturate(dot(snowFacing, toEye));
+    const float shine = pow(facing, kSharpness) * sunShine * saturate(dot(snowFacing, shimmer.xyz) * 4) * sunThrough + low * low * low * skyShine;
+    return shine * saturate(snowTint.rgb);
+}
+
+// Snow with its sheen and glints, as strong as `amount`. Squares grow with the distance, so far glints don't flicker,
+// and beyond that the glints fade.
+float3 withGlints(Input input, float3 under, float amount) {
+    // Deep snow by day is nearly white, so all of it is taken down a little for its glints to stand out.
+    const bool deep = (snow.x > 1.5 && snow.x < 2.5) || (snow.x > 5.5 && snow.x < 6.5);
+    if (deep && snow.y < 0.5) {
+        under *= 0.93;
+    }
+    const float2 at = input.world.xy;
+    const float2 across = ddx(at), down = ddy(at);
+    const float area = across.x * down.y - across.y * down.x;
+    const float3 toEye = shimmerEye.xyz - input.world;
+    const float away = length(toEye);
+    if (deep) {
+        under = saturate(under + icySheen(toEye / away, surfaceSun * surfaceShadow.g));
+    }
+    const float kNear = 45, kFar = 130;
+    const float sun = smoothstep(0.1, 0.65, dot(normalize(input.normal), shimmer.xyz)) * surfaceSun * surfaceShadow.g;
+    const float strength = amount * sun * (1 - smoothstep(kNear, kFar, away));
+    if (strength <= 0 || abs(area) < 1e-12) {
+        return under;
+    }
+    const float2x2 toPixels = float2x2(down.y, -down.x, -across.y, across.x) / area;
+    const float3 halfway = normalize(shimmer.xyz + toEye / away);
+    const float kPixels = 7, kSmallest = 1.0 / 32;
+    const float step = log2(max(max(length(across), length(down)) * kPixels, kSmallest));
+    const float size = exp2(floor(step));
+    const float4 glint = lerp(glintIn(at, size, toPixels, halfway), glintIn(at, size * 2, toPixels, halfway), frac(step));
+    if (snow.y > 0.5) {
+        const float3 moon = snowAmbient.rgb / max(max(snowAmbient.r, snowAmbient.g), max(snowAmbient.b, 0.01)) * 0.35 + 0.35;
+        return lerp(under, max(under, moon * glint.rgb), saturate(glint.a * strength));
+    }
+    return lerp(under, glint.rgb, saturate(glint.a * strength));
+}
+#endif
+
+// One of the thin layer's pictures on the ground.
+float4 snowPicture(Texture2D<float4> picture, SamplerState pictureSampler, float2 uv) {
+#ifndef GL2
+    if (snowRepeat.z > 0.5) {
+        const GroundTiling at = groundTilingAt(uv);
+        return mixGroundTiling(picture.SampleGrad(pictureSampler, at.first, at.dx, at.dy), picture.SampleGrad(pictureSampler, at.second, at.dx, at.dy),
+                               at.blend);
+    }
+#endif
+    return picture.Sample(pictureSampler, uv);
+}
+
+// Snow as the original's snow shaders draw it, over the surface's own colour `under`. The thin layer is
+// two pictures added, by day as bright as they are and at night under the surface's light. Deep snow is
+// its normal map at two sizes under the sun, bluish at night.
+float4 withSnow(Input input, float4 under) {
+    if (snow.x > 6.5) {
+        // By how far the object's own side faces up, with uneven edges.
+        const float2 at = input.skirtSun.xy;
+        const float noise = (detailTexture.Sample(detailSampler, at * 7).r + detailTexture.Sample(detailSampler, at * 5).r) * 0.5;
+        const float sun = dot(normalize(input.normal), sunDirection.xyz) * snowAmbient.w;
+        return float4(lerp(under.rgb, saturate(sun * snowTint.rgb + snowAmbient.rgb), saturate(input.skirtSun.z * 2 - noise)), under.a);
+    }
+    if (snow.x > 5.5) {
+        const float3 bump = normalTexture.Sample(normalSampler, input.uv).xyz + normalTexture.Sample(normalSampler, input.uv * 0.4).xyz - 1;
+        const float3 n = normalize(input.normal);
+        // The bumps run along the slope and down it.
+        const float3 along = dot(n.xy, n.xy) > 1e-6 ? normalize(float3(-n.y, n.x, 0)) : float3(-1, 0, 0);
+        const float3 down = normalize(cross(n, along));
+        const float3 toSun = normalize(float3(dot(sunDirection.xyz, along), dot(sunDirection.xyz, down), dot(sunDirection.xyz, n)));
+        snowFacing = normalize(bump.x * along + bump.y * down + bump.z * n);
+        return float4(saturate((lerp(snowTint.w, 1, saturate(dot(toSun, bump))) * 0.6 * float3(0.9, 0.9, 1) + snowAmbient.rgb * 0.8) * snowTint.rgb), under.a);
+    }
+    if (snow.x > 4.5) {
+        // The roof's light holds the roof's colour and four times the ambient light. Snow is white under each once.
+        const float4 thin = normalTexture.Sample(normalSampler, input.world.xy * snowRepeat.x);
+        const float3 light = saturate(input.light.rgb / max(color.rgb, 0.01) - 3 * snowAmbient.rgb);
+        return float4(lerp(under.rgb, saturate(thin.rgb * light + snowTint.rgb), thin.a), under.a);
+    }
+    if (snow.x > 1.5 && snow.x < 2.5) {
+        const float3 bump = normalTexture.Sample(normalSampler, input.world.xy).xyz + normalTexture.Sample(normalSampler, input.world.xy * 0.4).xyz - 1;
+        const float3 n = normalize(input.normal);
+        const float3 across = normalize(cross(n, float3(1, 0, 0)));
+        const float3 toSun = normalize(float3(sunDirection.x, dot(sunDirection.xyz, across), dot(sunDirection.xyz, n)));
+        snowFacing = normalize(float3(bump.x, 0, 0) + bump.y * across + bump.z * n);
+        return float4(saturate(saturate(dot(toSun, bump)) * snowTint.rgb + snowAmbient.rgb * 0.3) * surfaceShadow, under.a);
+    }
+    float4 thin = saturate(snowPicture(normalTexture, normalSampler, input.world.xy * snowRepeat.x) +
+                           snowPicture(maskTexture, maskSampler, input.world.xy * snowRepeat.y) * snow.z);
+    // The original gives a lot's snow the light map alone, about half the light of the snow around it.
+    const float3 nightLight = snow.w > 0.5 ? saturate(surfaceLight * lightMap.x) : surfaceLight;
+    thin.rgb *= snow.y > 0.5 ? nightLight : surfaceShadow;
+    if (snow.x > 3.5) {
+        return thin;
+    }
+    if (snow.x < 1.5) {
+        return float4(lerp(under.rgb, thin.rgb, thin.a), under.a);
+    }
+    const float alpha = 1 - (1 - thin.a * input.alpha) * (1 - under.a);
+    return float4(lerp(under.rgb * under.a, thin.rgb, thin.a * input.alpha) / max(alpha, 0.001), alpha);
+}
+
 float4 shade(Input input) {
     // As the game's walls: a hole where the mask's alpha is below half.
     if (wallMask.x > 0.5) {
@@ -702,6 +858,9 @@ float4 shade(Input input) {
         }
 #endif
         const float3 shadow = simShadow(input.world, map.a);
+        surfaceSun = map.a;
+        surfaceLight = lit * shadow;
+        surfaceShadow = shadow;
         // A bump-mapped floor or wall: times how much the normal map faces the incidence map's
         // direction (where the light map grows brighter, straight out where it is even).
         float bump = 1;
@@ -774,10 +933,13 @@ float4 shade(Input input) {
             light = saturate(light - (1 - sunThrough) * input.skirtSun + map.rgb * skirtLamps[2].x);
             // The Sims' and lot objects' shadows from the sun go on past the lot's edge too, fading
             // where the buildings already shade the sun (the game's stop at the edge).
-            light *= simShadow(input.world, sunThrough);
+            surfaceShadow = simShadow(input.world, sunThrough);
+            light *= surfaceShadow;
+            surfaceSun = sunThrough;
         }
         light = max(light + groundBounce(input.world, input.front ? input.normal : -input.normal, input.position.xy), 0);
 #endif
+        surfaceLight = light;
         return float4(albedo.rgb * light, albedo.a);
     }
     float3 n = normalize(input.normal);
@@ -866,6 +1028,14 @@ float4 main(Input input) : SV_Target {
 #endif
     input.uv = input.uv * uvTile.xy + uvTile.zw;
     float4 lit = shade(input);
+    if (snow.x > 0.5) {
+        lit = withSnow(input, lit);
+#ifndef GL2
+        if (shimmer.w > 0) {
+            lit.rgb = withGlints(input, lit.rgb, shimmer.w * (lit.a < 1 ? lit.a : 1));
+        }
+#endif
+    }
 #ifndef GL2
     // Not on Sims, who still darken what is around them. Their low-poly arms sit so close to their bodies
     // that those sides would read as fully enclosed, and turn black and speckled.

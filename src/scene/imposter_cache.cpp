@@ -1,5 +1,7 @@
 #include "scene/imposter_cache.hpp"
 
+#include "scene/season_look.hpp"
+
 #include <array>
 #include <atomic>
 #include <cstring>
@@ -13,7 +15,7 @@ namespace {
 
 constexpr std::array<char, 8> kMagic{'N', 'E', 'O', 'I', 'M', 'P', 'S', 'T'};
 // Raised whenever the bake draws differently, so that older pictures are made again.
-constexpr std::uint32_t kVersion = 7;
+constexpr std::uint32_t kVersion = 8;
 // Limits that keep a broken file from asking for much: more textures than a lot's imposter has,
 // longer names, or sides past what High draws.
 constexpr std::uint32_t kMostTextures = 512;
@@ -36,7 +38,7 @@ void writeValue(std::ostream& out, const T& value) {
 
 } // namespace
 
-std::optional<ImposterCacheKey> imposterCacheKey(const std::filesystem::path& lotPackage) {
+std::optional<ImposterCacheKey> imposterCacheKey(const std::filesystem::path& lotPackage, const SeasonLook& season) {
     std::error_code error;
     const auto size = std::filesystem::file_size(lotPackage, error);
     if (error) {
@@ -46,7 +48,7 @@ std::optional<ImposterCacheKey> imposterCacheKey(const std::filesystem::path& lo
     if (error) {
         return std::nullopt;
     }
-    return ImposterCacheKey{size, static_cast<std::int64_t>(time.time_since_epoch().count())};
+    return ImposterCacheKey{size, static_cast<std::int64_t>(time.time_since_epoch().count()), seasonNumber(season)};
 }
 
 std::filesystem::path imposterCacheFile(const std::filesystem::path& cacheFolder, const std::filesystem::path& lotPackage) {
@@ -62,7 +64,7 @@ std::optional<std::map<std::string, Image>> readImposterCache(const std::filesys
     std::uint32_t version = 0, count = 0;
     ImposterCacheKey saved;
     if (!in.read(magic.data(), magic.size()) || magic != kMagic || !readValue(in, version) || version != kVersion ||
-        !readValue(in, saved.packageSize) || !readValue(in, saved.packageTime) || !(saved == key) || !readValue(in, count) || count > kMostTextures) {
+        !readValue(in, saved.packageSize) || !readValue(in, saved.packageTime) || !readValue(in, saved.season) || !(saved == key) || !readValue(in, count) || count > kMostTextures) {
         return std::nullopt;
     }
     std::map<std::string, Image> out;
@@ -115,6 +117,7 @@ bool writeImposterCache(const std::filesystem::path& file, const ImposterCacheKe
         writeValue(out, kVersion);
         writeValue(out, key.packageSize);
         writeValue(out, key.packageTime);
+        writeValue(out, key.season);
         writeValue(out, static_cast<std::uint32_t>(pictures.size()));
         for (const auto& [name, image] : pictures) {
             writeValue(out, static_cast<std::uint8_t>(name.size()));

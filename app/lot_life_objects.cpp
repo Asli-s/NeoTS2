@@ -819,6 +819,48 @@ void LotLife::relight(ts2::scene::Scene& scene, std::size_t index, const ts2::sc
     }
 }
 
+void LotLife::dressForSeason(ts2::scene::Scene& scene) {
+    const auto season = summerLooks_ ? ts2::scene::SeasonLook{} : ts2::scene::seasonLook(sim_->world().weather());
+    if (dressedFor_ == season) {
+        return;
+    }
+    std::vector<bool> snowed;
+    for (const auto& placed : scene.placedObjects) {
+        snowed.push_back(!placed.model.empty() && !objectMaterials_.snowModel(placed.model).empty());
+    }
+    objectMaterials_.setSeason(season);
+    dressedFor_ = season;
+    for (std::size_t i = 0; i < scene.placedObjects.size(); ++i) {
+        auto& placed = scene.placedObjects[i];
+        if (placed.model.empty() || placed.object > static_cast<std::uint32_t>(INT16_MAX) || placed.instance >= scene.instances.size()) {
+            continue;
+        }
+        std::string model = objectMaterials_.seasonModel(placed.model);
+        if (ts2::scene::lower(model) == ts2::scene::lower(placed.model) && snowed[i] == !objectMaterials_.snowModel(model).empty()) {
+            continue;
+        }
+        const auto id = static_cast<std::int16_t>(placed.object);
+        auto& instance = scene.instances[placed.instance];
+        placed.model = std::move(model);
+        placed.overrides = objectMaterials_.seasonMaterials(std::move(placed.overrides));
+        const int mesh = placed.savedJoints.empty() ? objectMaterials_.model(placed.model, placed.overrides, scene)
+                                                    : objectMaterials_.posedModel(placed.model, placed.overrides, placed.savedJoints, scene);
+        instance.mesh = objectMaterials_.withSnow(placed.model, mesh, scene);
+        if (instance.shadowMesh >= 0) {
+            instance.shadowMesh = objectMaterials_.model(placed.model, scene);
+        }
+        // One that follows a clip is skinned to its new model when next drawn.
+        std::erase_if(scene.objectActors, [&](const ts2::scene::Actor& a) { return a.object == placed.object; });
+        unskinned_.erase(placed.object);
+        groupsCheckedAt_.erase(id);
+        objectMaterials_.showAgain(id);
+        changedInstances_.push_back(placed.instance);
+        if (std::ranges::any_of(instance.transform.m, [](float v) { return v != 0; })) {
+            relight(scene, placed.instance, placed.lotFrame.rigidInverse() * instance.transform, instance.level - scene.groundLevel);
+        }
+    }
+}
+
 // Draws objects scripts create after load as the lot draws its objects (placeObjects finds them moved
 // from nowhere). One without a model gets an empty instance so RayTrace can start or end on it, at
 // the object's origin, as the game aims at its model bounds' middle. A removed one's instance goes to
@@ -1015,7 +1057,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             const auto shown = std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(),
                                             [&](const ts2::scene::PlacedObject& p) { return p.object == static_cast<std::uint32_t>(o.id); });
             if (drawn->second == o.definition.guid() && !created_.contains(o.id) && shown != scene.placedObjects.end() && !regroup &&
-                !o.model.empty() && ts2::scene::lower(shown->model) == ts2::scene::lower(o.model)) {
+                !o.model.empty() && ts2::scene::lower(ts2::scene::withoutSeason(shown->model)) == ts2::scene::lower(ts2::scene::withoutSeason(o.model))) {
                 drawnModels_[o.id] = o.model;
                 return false;
             }
@@ -1048,7 +1090,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             return false;
         }
         regroup_.erase(o.id);
-        const std::string model = modelName(assets_, o);
+        const std::string model = objectMaterials_.seasonModel(modelName(assets_, o));
         // A group a script set before the new model takes the object's hole mask with it, as Change
         // Material does, so a counter top under a sink keeps its hole when the counter changes model.
         for (auto& m : scriptShown) {
@@ -1056,8 +1098,9 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         }
         auto built = kept;
         built.insert(built.end(), scriptShown.begin(), scriptShown.end());
+        built = objectMaterials_.seasonMaterials(std::move(built));
         ts2::scene::Instance instance;
-        instance.mesh = model.empty() ? -1 : objectMaterials_.model(model, built, scene);
+        instance.mesh = model.empty() ? -1 : objectMaterials_.withSnow(model, objectMaterials_.model(model, built, scene), scene);
         instance.name = std::format("{} {}", o.id, model);
         instance.part = ts2::scene::Part::Object;
         instance.object = static_cast<std::uint32_t>(o.id);

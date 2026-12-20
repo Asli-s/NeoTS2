@@ -184,25 +184,32 @@ void LotSceneBuilder::drawPondWater() {
     if (built.indices.empty()) {
         return;
     }
-    if (b_.poolStylePonds()) {
-        drawPondsAsPools(water->second, terrain, ground);
-        return;
-    }
     Primitive p;
-    p.material = b_.pondWaterMaterial("waterOnTerrain", "reflectionoutdoorwater-envcube", {"water-1-bump", "water-2-bump"}, 1);
-    if (p.material < 0) {
-        return;
-    }
     p.positions = std::move(built.positions);
     faceUp(p);
     p.uvs = std::move(built.uvs);
     p.alphas = std::move(built.alphas);
     p.indices = std::move(built.indices);
-    Mesh mesh;
-    mesh.name = "pond water";
-    mesh.primitives.push_back(std::move(p));
-    b_.scene().meshes.push_back(std::move(mesh));
-    b_.place(static_cast<int>(b_.scene().meshes.size() - 1), "pond water", Transform{}, Part::Floor, ground);
+    const std::string cube = "reflectionoutdoorwater-envcube";
+    const auto placeSurface = [&](const char* name, int material) -> Instance* {
+        if (material < 0) {
+            return nullptr;
+        }
+        Mesh mesh;
+        mesh.name = name;
+        mesh.primitives.push_back(p);
+        mesh.primitives.back().material = material;
+        b_.scene().meshes.push_back(std::move(mesh));
+        return b_.place(static_cast<int>(b_.scene().meshes.size() - 1), name, Transform{}, Part::Floor, ground);
+    };
+    if (auto* ice = placeSurface(kPondIceName, b_.pondIceMaterial("pond ice", cube, "ice-pond-surface", 1)); ice != nullptr) {
+        ice->hidden = true;
+    }
+    if (b_.poolStylePonds()) {
+        drawPondsAsPools(water->second, terrain, ground);
+        return;
+    }
+    placeSurface(kPondWaterName, b_.pondWaterMaterial("waterOnTerrain", cube, {"water-1-bump", "water-2-bump"}, 1));
 }
 
 // Not in the original game: the ponds' water drawn as the pools' is, the pools' surface and depth
@@ -239,19 +246,10 @@ void LotSceneBuilder::drawPondsAsPools(const terrain::Array2D& water, const std:
         return;
     }
     Mesh mesh;
-    mesh.name = "pond water";
-    // The water's level at a point: the highest of the corners under water around it. Dry corners
-    // hold a lower height of their own, which would bend the surface down at the shore and drop the
-    // mirror the pools' reflection is drawn about below the water.
+    mesh.name = kPondWaterName;
+    // Level up to the shore, so the mirror the pools' reflection is drawn about isn't below the water.
     auto height = [&](float x, float y) {
-        std::optional<float> level;
-        for (int cx = static_cast<int>(std::ceil(x)) - 1; cx <= static_cast<int>(std::floor(x)) + 1; ++cx) {
-            for (int cy = static_cast<int>(std::ceil(y)) - 1; cy <= static_cast<int>(std::floor(y)) + 1; ++cy) {
-                if (const auto w = terrainwater::cornerHeight(water, cx, cy); w && terrain(cx, cy) < *w && (!level || *w > *level)) {
-                    level = *w;
-                }
-            }
-        }
+        const auto level = terrainwater::levelAround(water, terrain, x, y);
         return level ? *level : terrainwater::heightAt(water, x, y).value_or(0.0f);
     };
     // The pools' finer surface mesh: the shader waves and lights it per vertex. Ponds take a darker,
@@ -304,7 +302,7 @@ void LotSceneBuilder::drawPondsAsPools(const terrain::Array2D& water, const std:
         mesh.primitives.push_back(std::move(sheet));
     }
     b_.scene().meshes.push_back(std::move(mesh));
-    auto* pond = b_.place(static_cast<int>(b_.scene().meshes.size() - 1), "pond water", Transform{}, Part::Floor, ground);
+    auto* pond = b_.place(static_cast<int>(b_.scene().meshes.size() - 1), kPondWaterName, Transform{}, Part::Floor, ground);
     if (pond == nullptr) {
         return;
     }
@@ -322,3 +320,21 @@ void LotSceneBuilder::drawPondsAsPools(const terrain::Array2D& water, const std:
 }
 
 } // namespace ts2::scene::lotscene
+
+namespace ts2::scene {
+
+std::vector<std::size_t> freezePonds(Scene& scene, bool frozen) {
+    std::vector<std::size_t> changed;
+    const bool ice = std::ranges::any_of(scene.instances, [](const Instance& i) { return i.name == kPondIceName; });
+    for (std::size_t n = 0; ice && n < scene.instances.size(); ++n) {
+        Instance& i = scene.instances[n];
+        const bool hidden = i.name == kPondIceName ? !frozen : frozen;
+        if ((i.name == kPondIceName || i.name == kPondWaterName) && i.hidden != hidden) {
+            i.hidden = hidden;
+            changed.push_back(n);
+        }
+    }
+    return changed;
+}
+
+} // namespace ts2::scene
