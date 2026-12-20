@@ -1,0 +1,48 @@
+name: Report a problem
+description: Something crashed, looks wrong or doesn't work
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What went wrong, and what were you doing? Screenshots help a lot, just drag them in.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NeoTS2 version
+      description: The top of the log names it. "Latest" is fine too.
+      placeholder: 0.4.2
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: graphics
+    attributes:
+      label: Graphics card
+      placeholder: GeForce RTX 3060
+  - type: dropdown
+    id: mods
+    attributes:
+      label: Do you use mods or custom content?
+      options:
+        - "No"
+        - "Yes"
+        - "Yes, and it also happens without them"
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Drag in the newest neots2 log from the `logs` folder next to NeoTS2, or from `%LOCALAPPDATA%\NeoTS2\logs` on Windows.
+        After a crash, add `crash.txt` and `neots2.dmp` from the newest crash folder there. Files can name folders on your computer, so have a look before you post them.
