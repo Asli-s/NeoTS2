@@ -936,7 +936,7 @@ void SdlGpuRenderer::drawMirror(const Frame& f, const std::array<float, 4>& plan
         if (what == Mirrored::Glass) {
             // The water surfaces are drawn their own ways, which don't clip at the glass.
             std::erase_if(*list, [](const Draw& d) {
-                return d.instance->poolWater || (d.material && (d.material->mirror || d.material->pondWater || d.material->poolSurface || d.material->skirtSea));
+                return d.instance->noReflection || d.instance->poolWater || (d.material && (d.material->mirror || d.material->pondWater || d.material->poolSurface || d.material->skirtSea));
             });
         } else if (what != Mirrored::Pool) {
             std::erase_if(*list, [](const Draw& d) { return !d.instance->seaReflected; });
@@ -944,8 +944,8 @@ void SdlGpuRenderer::drawMirror(const Frame& f, const std::array<float, 4>& plan
             // The Buy and Build grids show on the water, not in it.
             std::erase_if(*list, [](const Draw& d) {
                 const auto part = d.instance->part;
-                return d.instance->poolWater || (d.material && d.material->pondWater) || part == scene::Part::Grid || part == scene::Part::UpperGrid ||
-                       part == scene::Part::ActiveGrid;
+                return d.instance->noReflection || d.instance->poolWater || (d.material && d.material->pondWater) || part == scene::Part::Grid ||
+                       part == scene::Part::UpperGrid || part == scene::Part::ActiveGrid;
             });
         }
     }

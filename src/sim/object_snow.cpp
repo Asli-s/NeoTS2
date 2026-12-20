@@ -2,6 +2,7 @@
 
 #include "scene/lot_parts.hpp"
 #include "scene/lot_scene_builder.hpp"
+#include "sim/lot_world.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -39,21 +40,48 @@ bool staysBare(const World& world, const SimObject& o) {
     return holder != nullptr && holder->definition.field(kBuildTypeField) == kBayWindow;
 }
 
+// Whether an object with this data keeps the weather off its tile.
+bool keepsWeatherOff(std::int16_t category, std::int16_t snowFlags) {
+    constexpr std::int16_t kShelteringCategories[] = {0x68, 0xA0, 0xAE};
+    constexpr std::int16_t kKeepsSnowOff = 0x20, kOnlyFlattens = 0x10;
+    return std::ranges::find(kShelteringCategories, category) != std::end(kShelteringCategories) ||
+           (snowFlags & (kKeepsSnowOff | kOnlyFlattens)) == kKeepsSnowOff;
+}
+
 } // namespace
 
-SnowReach::SnowReach(const content::Lot& lot, const World& world) {
+void SnowReach::readGrids(const content::Lot& lot) {
     for (std::size_t layer = 0; layer < regions_.size(); ++layer) {
         if (const auto graph = lot.layerGraphs.find(content::kLayerGraphInstances[layer]); graph != lot.layerGraphs.end()) {
             regions_[layer] = RoomMap(graph->second);
         }
     }
     outside_ = OutsideGrid(lot, regions_[1]);
+}
+
+SnowReach::SnowReach(const content::Lot& lot) {
+    readGrids(lot);
+    const World::LockedTile locked = lockedTiles(lot);
+    for (const auto& saved : lot.objects) {
+        const auto& data = saved.state.data;
+        const auto& at = saved.state.header.location;
+        // A tile's number is a byte, which also keeps broken places out.
+        constexpr float kMostTiles = 256;
+        const bool onLot = at[0] >= 0 && at[0] < kMostTiles && at[1] >= 0 && at[1] < kMostTiles;
+        if (saved.state.person || data.size() <= kSnowFlagsField || !onLot || !keepsWeatherOff(data[kCategoryField], data[kSnowFlagsField])) {
+            continue;
+        }
+        const std::int32_t storey = saved.state.header.value1 - 1, x = static_cast<std::int32_t>(at[1]), y = static_cast<std::int32_t>(at[0]);
+        if (!locked || !locked(storey, x, y).value_or(false)) {
+            sheltered_.insert({storey, x, y});
+        }
+    }
+}
+
+SnowReach::SnowReach(const content::Lot& lot, const World& world) {
+    readGrids(lot);
     world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
-        constexpr std::int16_t kShelteringCategories[] = {0x68, 0xA0, 0xAE};
-        constexpr std::int16_t kKeepsSnowOff = 0x20, kOnlyFlattens = 0x10;
-        const bool shelters = std::ranges::find(kShelteringCategories, o.data[kCategoryField]) != std::end(kShelteringCategories) ||
-                              (o.data[kSnowFlagsField] & (kKeepsSnowOff | kOnlyFlattens)) == kKeepsSnowOff;
-        if (shelters && o.tile) {
+        if (keepsWeatherOff(o.data[kCategoryField], o.data[kSnowFlagsField]) && o.tile) {
             const std::int32_t storey = o.level - 1, x = o.tile->y, y = o.tile->x;
             if (!world.lockedTile() || !world.lockedTile()(storey, x, y).value_or(false)) {
                 sheltered_.insert({storey, x, y});
@@ -64,6 +92,18 @@ SnowReach::SnowReach(const content::Lot& lot, const World& world) {
 }
 
 bool SnowReach::open(std::int32_t storey, float x, float y) const { return outside_.open(storey, x, y).value_or(false); }
+
+bool SnowReach::unsheltered(std::int32_t storey, float x, float y) const {
+    return open(storey, x, y) && !sheltered_.contains({storey, static_cast<std::int32_t>(std::floor(x)), static_cast<std::int32_t>(std::floor(y))});
+}
+
+bool SnowReach::shelters(const SimObject& object) const {
+    if (object.x == kOffLot || object.y == kOffLot) {
+        return false;
+    }
+    const auto [storey, x, y] = placeOf(object);
+    return !unsheltered(storey, x, y);
+}
 
 bool SnowReach::liesOn(const World& world, const SimObject& object) const {
     constexpr std::uint16_t kDoor = 8, kWindow = 9, kStairsPortal = 12;

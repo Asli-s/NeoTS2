@@ -266,6 +266,21 @@ void diagonalWallsFollowTheGroundAtTheirMiddle() {
         // Cut down, its top follows the floor.
         CHECK(near(middle(brick, 0.2f), 0.25f, 0.45f));
         CHECK(near(middle(kTop, 0.2f), 0.45f, 0.45f));
+        // With one end lowered it stands at full height at the other, and is cut down from its middle on.
+        const auto topAtX = [&](int loweredEnds, float from, float to) {
+            ts2::scene::Surfaces surfaces;
+            ts2::scene::addThickWall(builder, surfaces, w, kTop, 0.2f, nullptr, loweredEnds);
+            const auto& at = surfaces[brick].positions;
+            float top = -100;
+            for (std::size_t i = 0; i + 2 < at.size(); i += 3) {
+                if (at[i] >= from && at[i] <= to) {
+                    top = std::max(top, at[i + 2]);
+                }
+            }
+            return top;
+        };
+        CHECK(std::fabs(topAtX(1, 0.9f, 2) - 3) < 1e-4f && topAtX(1, -1, 0.4f) < 0.5f);
+        CHECK(std::fabs(topAtX(2, -1, 0.1f) - 3) < 1e-4f && topAtX(2, 0.6f, 2) < 0.5f);
         w.bottomRise = 0;
         CHECK(middle(brick, 0)[2] == 0);
     }
@@ -423,6 +438,91 @@ void aWallMaskStaysItsOwnTexture() {
                 CHECK(mask.width == 2 && mask.rgba.size() == 8 && mask.rgba[3] == 0 && mask.rgba[7] == 255);
             }
         }
+    }
+    std::filesystem::remove_all(root);
+}
+
+// A wall cut down higher than usual, for deep snow, fills the foot of a hidden window's hole. A doorway
+// stays open, and so does what shows at the usual height. A sloping top is cut by the opening it crosses.
+void wallsCutDownInSnowFillWindowHoles() {
+    constexpr std::uint32_t kColumns = 16, kRows = 30;  // rows of a tenth of a tile
+    const auto mask = [](std::uint32_t holeEnd) {
+        std::vector<std::uint8_t> rgba;
+        for (std::uint32_t row = 0; row < kRows; ++row) {
+            for (std::uint32_t column = 0; column < kColumns; ++column) {
+                rgba.insert(rgba.end(), {255, 255, 255, static_cast<std::uint8_t>(row >= 5 && row < holeEnd ? 0 : 255)});
+            }
+        }
+        return rgba;
+    };
+    std::vector<testres::Resource> resources;
+    for (const std::string name : {"plain", "window_mask", "door_mask"}) {
+        resources.push_back({testres::keyOf(testres::kTxmt, name + "_txmt"),
+                             testres::material(name + "_txmt", "StandardMaterial",
+                                               {{"stdMatBaseTextureName", name + "_tex"}, {"stdMatBaseTextureEnabled", "true"}})});
+    }
+    resources.push_back({testres::keyOf(testres::kTxtr, "plain_tex_txtr"), testres::texture("plain_tex_txtr", 1, 1, {200, 100, 50, 255})});
+    resources.push_back({testres::keyOf(testres::kTxtr, "window_mask_tex_txtr"), testres::texture("window_mask_tex_txtr", kColumns, kRows, mask(27))});
+    resources.push_back({testres::keyOf(testres::kTxtr, "door_mask_tex_txtr"), testres::texture("door_mask_tex_txtr", kColumns, kRows, mask(kRows))});
+    const auto root = testres::gameFolder("neots2-snow-window-test", resources);
+    {
+        ts2::scene::Assets assets(root);
+        ts2::scene::SceneBuilder builder(assets);
+        // How much of a sloping wall's top shows between two heights, along the wall.
+        const auto topBetween = [&](const std::string& name, int loweredEnds, float low, float high) {
+            std::vector<ts2::scene::ThickWall> walls(1);
+            auto& w = walls.front();
+            w.q = {0, 0, 1, 0, 0, 3, 0, 3};
+            w.left = w.right = w.leftCovering = w.rightCovering = "plain";
+            if (!name.empty()) {
+                w.leftMask = w.rightMask = name;
+                w.left = w.right = builder.scene().materials[static_cast<std::size_t>(builder.maskedMaterial("plain", name))].name;
+            }
+            ts2::scene::joinWalls(walls);
+            ts2::scene::Surfaces surfaces;
+            ts2::scene::addThickWall(builder, surfaces, w, 1000, ts2::scene::kCutWallHeight, nullptr, loweredEnds);
+            const auto& top = surfaces[1000];
+            float shown = 0;
+            for (std::size_t i = 0; i + 8 < top.positions.size(); i += 9) {
+                const float* p = &top.positions[i];
+                const float middle = (p[2] + p[5] + p[8]) / 3;
+                if (top.normals[i + 2] > 0.5f && middle > low && middle < high) {
+                    shown += std::max({p[0], p[3], p[6]}) - std::min({p[0], p[3], p[6]});
+                }
+            }
+            return shown;
+        };
+        // The window's opening goes from 0.3 to 2.5 up, and a slope's top shows only above and below it.
+        for (const int end : {1, 2}) {
+            CHECK(topBetween("", end, 0.5f, 2.3f) > 0);
+            CHECK(topBetween("window_mask", end, 0.5f, 2.3f) == 0);
+            CHECK(topBetween("window_mask", end, 2.5f, 3) > 0);
+            CHECK(topBetween("window_mask", end, 0.1f, 0.3f) > 0);
+            CHECK(topBetween("door_mask", end, 0.1f, 2.3f) == 0);
+        }
+        // Whether the wall's sides show the mask's holes.
+        const auto showsHoles = [&](const std::string& name, float cutHeight, int loweredEnds) {
+            const int masked = builder.maskedMaterial("plain", name);
+            CHECK(masked >= 0);
+            std::vector<ts2::scene::ThickWall> walls(1);
+            auto& w = walls.front();
+            w.q = {0, 0, 1, 0, 0, 3, 0, 3};
+            w.leftCovering = w.rightCovering = "plain";
+            w.leftMask = w.rightMask = name;
+            w.left = w.right = builder.scene().materials[static_cast<std::size_t>(masked)].name;
+            ts2::scene::joinWalls(walls);
+            ts2::scene::Surfaces surfaces;
+            ts2::scene::addThickWall(builder, surfaces, w, 1000, cutHeight, nullptr, loweredEnds);
+            const bool whole = !surfaces[builder.material("plain")].positions.empty();
+            const bool holed = !surfaces[masked].positions.empty();
+            CHECK(whole != holed);
+            return holed;
+        };
+        using ts2::scene::kCutWallHeight, ts2::scene::kCutWallHeightInSnow;
+        CHECK(!showsHoles("window_mask", kCutWallHeightInSnow, 3));
+        CHECK(showsHoles("window_mask", kCutWallHeightInSnow, 1));  // its window still stands
+        CHECK(showsHoles("window_mask", kCutWallHeight, 3));
+        CHECK(showsHoles("door_mask", kCutWallHeightInSnow, 3));
     }
     std::filesystem::remove_all(root);
 }
@@ -2720,6 +2820,8 @@ void plantsWearTheSeason() {
     CHECK(seasonModelName("oakSWX06", autumn, has) == "oakSWX03");
     CHECK(seasonModelName("oakSWX06", summer, has) == "oak");
     CHECK(seasonExtraName("cactus", muchSnow, has) == "cactusSWX00");
+    // Under a roof it is winter without snow.
+    CHECK(seasonModelName("oak", underRoof(muchSnow), has) == "oakSWX04");
     CHECK(seasonExtraName("cactus", someSnow, has).empty() && seasonExtraName("oak", muchSnow, has).empty());
     CHECK(seasonExtraName("cactusSWX00", muchSnow, has).empty());
 
@@ -2878,6 +2980,13 @@ void treesTakeTheShapeOfTheirPicture() {
     CHECK(shapedTree(scene, full, bare, 1).primitives.empty());
     CHECK(shapedTree(scene, bare, simple, 1).primitives.empty());
     CHECK(shapedTree(scene, full, Mesh{}, 1).primitives.empty());
+    // A bare winter tree takes the summer trees' shape and keeps its own colours.
+    Mesh winter = full;
+    winter.primitives[1].group = "foliageswx04";
+    winter.primitives[1].material = bark;
+    const SeasonTrees season{winter, bare};
+    const Mesh summer = shapedTree(scene, full, simple, 1), cold = shapedTree(scene, full, simple, 1, &season);
+    CHECK(cold.primitives.size() == 2 && cold.primitives[1].material == bark && cold.primitives[1].positions == summer.primitives[1].positions);
 }
 
 // Each bush of a hedge of pictures gets the tree's crown at its own place, size and colour, without the
@@ -3408,6 +3517,7 @@ std::vector<Test> assetTests() {
         {"the default skin is the first medium skin part", theDefaultSkinIsTheFirstMediumSkinPart},
         {"a shrunk DXT layer is compressed again", aShrunkDxtLayerIsCompressedAgain},
         {"a wall mask stays its own texture", aWallMaskStaysItsOwnTexture},
+        {"walls cut down in snow fill window holes", wallsCutDownInSnowFillWindowHoles},
         {"terrain keeps its detail texture", terrainKeepsItsDetailTexture},
         {"a model is found at its key", aModelIsFoundAtItsKey},
         {"a name finds an object group resource without high instance", aNameFindsAnObjectGroupResourceWithoutHighInstance},

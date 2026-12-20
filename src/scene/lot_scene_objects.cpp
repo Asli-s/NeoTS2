@@ -11,6 +11,7 @@
 #include "scene/sim_builder.hpp"
 #include "scene/sims.hpp"
 #include "scene/terrain_water.hpp"
+#include "sim/object_snow.hpp"
 
 #include <algorithm>
 #include <array>
@@ -56,6 +57,10 @@ void LotSceneBuilder::placeObjects() {
     std::map<std::uint32_t, std::size_t> byId;
     // A multi-tile object's other parts, which draw nothing, by id.
     std::map<std::uint32_t, const content::LotObject*> parts;
+    std::optional<sim::SnowReach> reach;
+    if (b_.season().snow && b_.season().accumulation > 0) {
+        reach.emplace(lot_);
+    }
     for (const auto& object : lot_.objects) {
         // The lot's grids and wall graphs run along (location[1], location[0]), which is the world here.
         const auto& h = object.state.header;
@@ -113,8 +118,9 @@ void LotSceneBuilder::placeObjects() {
         }
         so.overrides.insert(so.overrides.end(), chosen.begin(), chosen.end());
         // The lot may have been saved in another season.
-        so.model = b_.seasonModel(so.model);
-        so.overrides = b_.seasonMaterials(std::move(so.overrides));
+        const bool sheltered = reach && !reach->unsheltered(h.value1 - 1, x, y);
+        so.model = b_.seasonModel(so.model, sheltered);
+        so.overrides = b_.seasonMaterials(std::move(so.overrides), sheltered);
         // Its joints as the lot saved them: a dining chair pushed under a table is drawn that way.
         const auto saved = lot_.savedJoints.find(object.id);
         std::string boneModel;
@@ -122,7 +128,7 @@ void LotSceneBuilder::placeObjects() {
                                                                       saved != lot_.savedJoints.end()
                                                                           ? std::span<const cobject::SavedJoint>(saved->second)
                                                                           : std::span<const cobject::SavedJoint>{},
-                                                                      boneModel));
+                                                                      boneModel), sheltered);
         // A model with joints and nothing to draw still places the object, as one made during play
         // is placed. The fight's cloud plays at the joints of such a model.
         constexpr std::uint32_t kCres = 0xE519C933;

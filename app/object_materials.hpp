@@ -5,6 +5,7 @@
 #include "scene/builder.hpp"
 #include "scene/scene.hpp"
 #include "scene/sim_builder.hpp"
+#include "sim/object_snow.hpp"
 #include "sim/world.hpp"
 
 #include <condition_variable>
@@ -49,13 +50,16 @@ public:
                    const std::vector<ts2::cobject::SavedJoint>& joints, ts2::scene::Scene& scene);
     // The season the objects wear (see SceneBuilder::setSeason), and names as it shows them.
     void setSeason(const ts2::scene::SeasonLook& season) { builder_.setSeason(season); }
-    std::string seasonModel(const std::string& name) { return builder_.seasonModel(name); }
-    std::string snowModel(const std::string& name) { return builder_.snowModel(name); }
-    std::vector<ts2::scenegraph::MaterialOverride> seasonMaterials(std::vector<ts2::scenegraph::MaterialOverride> overrides) {
-        return builder_.seasonMaterials(std::move(overrides));
+    std::string seasonModel(const std::string& name, bool sheltered) { return builder_.seasonModel(name, sheltered); }
+    std::string snowModel(const std::string& name, bool sheltered) { return builder_.snowModel(name, sheltered); }
+    std::vector<ts2::scenegraph::MaterialOverride> seasonMaterials(std::vector<ts2::scenegraph::MaterialOverride> overrides, bool sheltered) {
+        return builder_.seasonMaterials(std::move(overrides), sheltered);
     }
+    // Where snow reaches while it lies, so that objects under a roof wear the season without it.
+    void setSnowReach(std::optional<ts2::sim::SnowReach> reach) { snowReach_ = std::move(reach); }
+    bool sheltered(const ts2::sim::SimObject& object) const { return snowReach_ && snowReach_->shelters(object); }
     // An object's mesh with the snow that lies on it, `mesh` itself when none does.
-    int withSnow(const std::string& name, int mesh, ts2::scene::Scene& scene);
+    int withSnow(const std::string& name, int mesh, bool sheltered, ts2::scene::Scene& scene);
     // The scene mesh of a lot object's model with the materials the lot put on it, skinned to the
     // model's joints. -1 when it has nothing to draw or follows no joint.
     int skinnedModel(const std::string& name, const std::vector<ts2::scenegraph::MaterialOverride>& overrides, ts2::scene::Scene& scene);
@@ -142,6 +146,7 @@ public:
     int material(const std::string& name, ts2::scene::Scene& scene);
 
 private:
+    std::optional<ts2::sim::SnowReach> snowReach_;
     std::map<int, int> snowed_;  // a scene mesh and the same under snow
     std::map<std::string, std::shared_ptr<const ts2::scene::Rig>> rigs_;  // by lower-case model name
     std::vector<ts2::scene::Transform> poseScratch_;

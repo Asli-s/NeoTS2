@@ -431,9 +431,15 @@ struct Instance {
     // Walls and hubs come in a full and a cut-down version (`cut`). `walls` (indexes into
     // Scene::walls) are a wall's own, the walls meeting at a hub, or those a door or window sits in.
     bool cut = false;
+    // A cut wall's lowered ends: 1 its start, 2 its end. With one of them it slopes down from the other
+    // end to its middle.
+    std::uint8_t loweredEnds = 0;
     std::vector<int> walls;
     // An awning: on the storey looked at it shows only with the walls up.
     bool needsWallsUp = false;
+    // A half wall's rails and posts, and a greenhouse wall above its foot: gone on the storey looked at
+    // with the walls down. Cutaway keeps them.
+    bool goneWithWallsDown = false;
     // Lot floors and walls: the light map (index into Scene::images) their primitives' lightUvs read.
     // Drawn as the game draws them: the texture (times the material's colour unless `lightMapOnly`)
     // times the light map times `lightMapGain`, and nothing else lighting them.
@@ -505,6 +511,8 @@ struct Instance {
     // first, then are added to what is behind them, so only the nearest of them show. The Design
     // tool's hovered object is drawn the same way in grey.
     bool refusedLook = false;
+    // Left out of mirrors and the pools' reflections: vampires and the plumbobs (see LotLife::leaveOutOfReflections).
+    bool noReflection = false;
     // A neighbor's house drawn for real around the lot, lit as the played lot is (its light maps lit
     // again when the lot's lighting state changes).
     bool neighborHouse = false;
@@ -537,7 +545,14 @@ struct WallInfo {
     bool roomLeft = false, roomRight = false;
     bool cuttable = true;
     bool attic = false;
+    // The corners it runs between, numbered over the lot (see numberWallCorners). -1 for none.
+    std::array<int, 2> corners{-1, -1};
+    std::array<std::int16_t, 4> tiles{};  // x0, y0, x1 and y1 in the lot's own frame
+    bool blocksLight = true;              // by its wall style
 };
+
+// Numbers the corners walls share: those at one point of one storey.
+void numberWallCorners(std::vector<WallInfo>& walls);
 
 // Images a neighborhood and the lots shown in it use alike, kept once. They rarely change after
 // being made, and a change to images another scene also holds copies them first.

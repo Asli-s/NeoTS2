@@ -412,12 +412,14 @@ void outsideGridCoversUnderFloorsAndRoofs() {
     thing.data.fill(0);
     const ts2::sim::SnowReach snow(lot, world);
     CHECK(snow.open(0, 1.5f, 0.5f) && !snow.open(0, 0.5f, 0.5f) && !snow.open(-1, 0.5f, 0.5f));
-    CHECK(!snow.liesOn(world, thing));  // off the lot
+    CHECK(!snow.liesOn(world, thing) && !snow.shelters(thing));  // off the lot
+    CHECK(snow.unsheltered(0, 1.5f, 0.5f) && !snow.unsheltered(0, 0.5f, 0.5f));
     thing.x = 32768;  // along the lot's y
     thing.y = 3 * 32768;
     CHECK(snow.liesOn(world, thing));
     thing.y = 32768;
     CHECK(snow.liesOn(world, thing));
+    CHECK(snow.shelters(thing));
     thing.data[0x3B] = 0x67;
     CHECK(!snow.liesOn(world, thing));
     thing.data[0x3B] = 0;

@@ -97,6 +97,11 @@ public:
             instances_[instance].refusedLook = on;
         }
     }
+    void setNoReflection(std::size_t instance, bool on) override {
+        if (instance < instances_.size()) {
+            instances_[instance].noReflection = on;
+        }
+    }
     void setObjectShadow(std::size_t instance, scene::objectshadow::Kind shadow) override {
         if (instance < instances_.size()) {
             instances_[instance].shadow = shadow;

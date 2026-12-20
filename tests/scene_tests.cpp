@@ -2516,6 +2516,95 @@ void sceneCutawayCutsWallsInFrontOfRooms() {
     CHECK(!cutDown(inner, view));
 }
 
+// Cutaway lowers the corners of the walls it cuts down, but not one a standing wall reaches: the front
+// wall of a room slopes up to its side walls. It also lowers the walls between the camera and the
+// selected Sim.
+void sceneCutawaySlopesUpToStandingWalls() {
+    using namespace ts2::scene;
+    Scene scene;
+    auto add = [&](std::int16_t x0, std::int16_t y0, std::int16_t x1, std::int16_t y1) {
+        WallInfo w;
+        w.x0 = x0;
+        w.y0 = y0;
+        w.x1 = x1;
+        w.y1 = y1;
+        w.tiles = {x0, y0, x1, y1};
+        w.level = 1;
+        w.roomLeft = true;  // the left side faces (dy, -dx)
+        scene.walls.push_back(w);
+    };
+    // A room of 3 by 3 tiles from (10, 10), each wall with the room on its left.
+    for (std::int16_t i = 0; i < 3; ++i) {
+        add(10 + i, 13, 11 + i, 13);      // 0 to 2, the front
+    }
+    for (std::int16_t i = 0; i < 3; ++i) {
+        add(13, 13 - i, 13, 12 - i);      // 3 to 5, the right side
+        add(10, 10 + i, 10, 11 + i);      // 6 to 8 between them, the left side
+    }
+    for (std::int16_t i = 0; i < 3; ++i) {
+        add(13 - i, 10, 12 - i, 10);      // 9 to 11, the back
+    }
+    numberWallCorners(scene.walls);
+    CHECK(scene.walls[0].corners[1] == scene.walls[1].corners[0] && scene.walls[2].corners[1] == scene.walls[3].corners[0]);
+    View view;
+    view.walls = WallView::Cutaway;
+    view.level = 1;
+    view.eye = std::array<float, 2>{11.5f, 30};  // in front
+    auto ends = loweredWallEnds(scene, view);
+    CHECK(ends[0] == 2 && ends[1] == 3 && ends[2] == 1);
+    CHECK(std::all_of(ends.begin() + 3, ends.end(), [](std::uint8_t e) { return e == 0; }));
+    // A window hides with its wall, but a wide one stays while a wall under any part of it stands at an
+    // end. The wall a storey up doesn't hold a tall one.
+    auto upstairs = scene.walls[1];
+    upstairs.level = 2;
+    scene.walls.push_back(upstairs);
+    for (const auto& walls : {std::vector<int>{1}, std::vector<int>{1, 2}, std::vector<int>{0, 1}, std::vector<int>{1, 12}}) {
+        Instance window;
+        window.part = Part::Object;
+        window.level = 1;
+        window.walls = walls;
+        scene.instances.push_back(window);
+    }
+    const auto windows = [&] {
+        std::vector<int> up;
+        for (const auto shown : visibleInstances(scene, view)) {
+            up.push_back(shown != 0);
+        }
+        return up;
+    };
+    CHECK((windows() == std::vector<int>{0, 1, 1, 0}));
+    view.walls = WallView::Down;
+    CHECK((windows() == std::vector<int>{0, 0, 0, 0}));
+    view.walls = WallView::Cutaway;
+    scene.walls.pop_back();
+    scene.instances.clear();
+    // The Sim stands behind the room, so the back wall's middle goes too.
+    view.sim = SimInView{1, {11.5f, 9.5f, 0}, {11.5f, 30, 3}};
+    ends = loweredWallEnds(scene, view);
+    CHECK(ends[9] == 2 && ends[10] == 3 && ends[11] == 1);
+    // A camera high above is over the walls before the line gets there.
+    view.sim->eye = {11.5f, 30, 300};
+    CHECK(loweredWallEnds(scene, view)[10] == 0);
+    view.sim->eye = {11.5f, 30, 3};
+    view.sim->level = 2;
+    CHECK(loweredWallEnds(scene, view)[10] == 0);
+    view.sim.reset();
+    // Two walls meeting at a corner both seen from outside: the corner goes with them.
+    view.eye = std::array<float, 2>{30, 30};
+    ends = loweredWallEnds(scene, view);
+    CHECK(ends[0] == 2 && ends[2] == 3 && ends[3] == 3 && ends[7] == 1);
+    // A fence-like wall that lets light through doesn't hold a corner up.
+    view.eye = std::array<float, 2>{11.5f, 30};
+    for (const std::size_t side : {3u, 8u}) {
+        scene.walls[side].blocksLight = false;
+    }
+    ends = loweredWallEnds(scene, view);
+    CHECK(ends[0] == 3 && ends[2] == 3);
+    view.walls = WallView::Down;
+    ends = loweredWallEnds(scene, view);
+    CHECK(std::all_of(ends.begin(), ends.end(), [](std::uint8_t e) { return e == 3; }));
+}
+
 // The walls an object hides with, as the game picks them: a wall lamp (flags 0x404, wall placement 0x4)
 // with the wall behind it, a wall phone (not treated as a window) and a ceiling lamp (no wall
 // placement) with none.
@@ -2607,6 +2696,7 @@ void sceneViewsShowStoreysWallsAndRoofs() {
         i.part = part;
         i.level = level;
         i.cut = cut;
+        i.loweredEnds = cut ? 3 : 0;
         i.walls = std::move(walls);
         scene.instances.push_back(i);
     };
@@ -2639,7 +2729,18 @@ void sceneViewsShowStoreysWallsAndRoofs() {
     CHECK(visibleInstances(scene, view)[6] == 0);
     view.walls = WallView::Up;
     CHECK(visibleInstances(scene, view)[6] == 1);
+    // A half wall's rail there goes only with the walls down.
+    scene.instances[6].needsWallsUp = false;
+    scene.instances[6].goneWithWallsDown = true;
+    CHECK(visibleInstances(scene, view)[6] == 1);
+    view.walls = WallView::Cutaway;
+    CHECK(visibleInstances(scene, view)[6] == 1);
+    view.walls = WallView::Down;
+    CHECK(visibleInstances(scene, view)[6] == 0);
     view.level = 2;
+    CHECK(visibleInstances(scene, view)[6] == 1);
+    scene.instances[6].goneWithWallsDown = false;
+    view.walls = WallView::Up;
 
     // An attic wall a storey above the top one (the Smiths' dormer gables) shows with its storey,
     // the one the roof's eaves rest on, as the roof does.
@@ -6070,6 +6171,7 @@ std::vector<Test> sceneTests() {
         {"roof plans follow the game", autoRoofsFollowTheGame},
         {"scene grid roofs match the game", sceneGridRoofsMatchTheGame},
         {"scene cutaway cuts walls in front of rooms", sceneCutawayCutsWallsInFrontOfRooms},
+        {"scene cutaway slopes up to standing walls", sceneCutawaySlopesUpToStandingWalls},
         {"corners on a stage are those its quarters reach", cornersOnAStageAreThoseItsQuartersReach},
         {"wall hubs close the ends of cut walls", wallHubsCloseTheEndsOfCutWalls},
         {"walls join only their own sort", wallsJoinOnlyTheirOwnSort},

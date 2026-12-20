@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 
 namespace ts2::scene {
 
@@ -20,7 +21,63 @@ bool attic(const Scene& scene, const Instance& instance) {
     });
 }
 
+// The tiles a line from the Sim toward the camera passes, until it is a wall's height above the Sim.
+// Heading down an axis it starts a tile over, as in the original game.
+std::vector<std::array<int, 2>> tilesTowardEye(const SimInView& sim) {
+    constexpr float kWallHeight = 3;
+    constexpr int kMostTiles = 512;  // far past any lot, for a camera at a broken place
+    std::array<float, 3> d{sim.eye[0] - sim.at[0], sim.eye[1] - sim.at[1], sim.eye[2] - sim.at[2]};
+    const float shorter = d[2] > kWallHeight ? kWallHeight / d[2] : 1;
+    std::array<int, 2> tile{}, end{}, step{};
+    std::array<float, 2> length{};
+    for (std::size_t c = 0; c < 2; ++c) {
+        const float move = d[c] * shorter;
+        if (!(std::fabs(sim.at[c]) < 1e5f) || !(std::fabs(move) < 1e5f)) {
+            return {};
+        }
+        step[c] = (move > 0) - (move < 0);
+        tile[c] = static_cast<int>(std::floor(sim.at[c])) - (step[c] < 0 ? 1 : 0);
+        end[c] = static_cast<int>(std::floor(sim.at[c] + move));
+        length[c] = std::fabs(move);
+    }
+    const std::size_t far = length[0] > length[1] ? 0 : 1, near = 1 - far;
+    std::vector<std::array<int, 2>> tiles;
+    float off = length[near];
+    while (static_cast<int>(tiles.size()) < kMostTiles && (step[far] > 0 ? tile[far] < end[far] : tile[far] > end[far])) {
+        tiles.push_back(tile);
+        if (length[far] <= off) {
+            off -= length[far];
+            tile[near] += step[near];
+        } else {
+            off += length[near];
+            tile[far] += step[far];
+        }
+    }
+    return tiles;
+}
+
+// Whether a wall stands between two of the tiles, or crosses one of them.
+bool crosses(const WallInfo& wall, const std::vector<std::array<int, 2>>& tiles) {
+    const auto [x0, y0, x1, y1] = wall.tiles;
+    const int x = std::min(x0, x1), y = std::min(y0, y1);
+    const auto has = [&](int tx, int ty) { return std::find(tiles.begin(), tiles.end(), std::array{tx, ty}) != tiles.end(); };
+    if (x0 != x1 && y0 != y1) {
+        return has(x, y);
+    }
+    return has(x, y) && (x0 == x1 ? has(x - 1, y) : has(x, y - 1));
+}
+
 } // namespace
+
+void numberWallCorners(std::vector<WallInfo>& walls) {
+    std::map<std::array<int, 3>, int> numbers;
+    for (auto& wall : walls) {
+        for (std::size_t end = 0; end < 2; ++end) {
+            const std::array<int, 3> at{wall.level, wall.tiles[2 * end], wall.tiles[2 * end + 1]};
+            wall.corners[end] = numbers.try_emplace(at, static_cast<int>(numbers.size())).first->second;
+        }
+    }
+}
 
 int topLevel(const Scene& scene) {
     int top = 0;
@@ -63,6 +120,54 @@ bool cutDown(const WallInfo& wall, const View& view) {
     // when the camera is on the other side, not on its line.
     const float left = (eye[0] - wall.x0) * dy - (eye[1] - wall.y0) * dx;
     return wall.roomLeft ? left < 0 : left > 0;
+}
+
+std::vector<std::uint8_t> loweredWallEnds(const Scene& scene, const View& view) {
+    std::vector<std::uint8_t> ends(scene.walls.size());
+    if (view.walls != WallView::Cutaway) {
+        for (std::size_t i = 0; i < scene.walls.size(); ++i) {
+            ends[i] = cutDown(scene.walls[i], view) ? 3 : 0;
+        }
+        return ends;
+    }
+    int corners = 0;
+    for (const auto& wall : scene.walls) {
+        corners = std::max({corners, wall.corners[0] + 1, wall.corners[1] + 1});
+    }
+    const auto numbered = [](const WallInfo& wall) { return wall.corners[0] >= 0 && wall.corners[1] >= 0; };
+    const auto at = [](const WallInfo& wall, std::size_t end) { return static_cast<std::size_t>(wall.corners[end]); };
+    std::vector<std::uint8_t> between(static_cast<std::size_t>(corners));
+    for (const auto& wall : scene.walls) {
+        if (numbered(wall) && cutDown(wall, view)) {
+            between[at(wall, 0)] = between[at(wall, 1)] = 1;
+        }
+    }
+    auto lowered = between;
+    for (const auto& wall : scene.walls) {
+        if (wall.level != view.level || !wall.blocksLight || !numbered(wall)) {
+            continue;
+        }
+        for (const std::size_t end : {std::size_t{0}, std::size_t{1}}) {
+            if (!between[at(wall, 1 - end)]) {
+                lowered[at(wall, end)] = 0;
+            }
+        }
+    }
+    if (view.sim && view.sim->level == view.level) {
+        const auto tiles = tilesTowardEye(*view.sim);
+        for (const auto& wall : scene.walls) {
+            if (wall.level == view.level && wall.cuttable && wall.blocksLight && numbered(wall) && crosses(wall, tiles)) {
+                lowered[at(wall, 0)] = lowered[at(wall, 1)] = 1;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < scene.walls.size(); ++i) {
+        const auto& wall = scene.walls[i];
+        if (wall.level == view.level && wall.cuttable && numbered(wall)) {
+            ends[i] = static_cast<std::uint8_t>(lowered[at(wall, 0)] | lowered[at(wall, 1)] << 1);
+        }
+    }
+    return ends;
 }
 
 std::uint8_t wallShadowsAt(const Mesh& mesh, const Transform& inLot, int level, const LotWalls& walls) {
@@ -109,11 +214,28 @@ std::uint8_t wallShadowsAt(const Mesh& mesh, const Transform& inLot, int level, 
 }
 
 std::vector<std::uint8_t> visibleInstances(const Scene& scene, const View& view) {
-    std::vector<std::uint8_t> cut(scene.walls.size());
-    for (std::size_t i = 0; i < scene.walls.size(); ++i) {
-        cut[i] = cutDown(scene.walls[i], view);
-    }
-    auto isCut = [&](int wall) { return wall >= 0 && static_cast<std::size_t>(wall) < cut.size() && cut[static_cast<std::size_t>(wall)]; };
+    const auto ends = loweredWallEnds(scene, view);
+    auto endsOf = [&](int wall) { return wall >= 0 && static_cast<std::size_t>(wall) < ends.size() ? ends[static_cast<std::size_t>(wall)] : 0; };
+    auto isCut = [&](int wall) { return endsOf(wall) == 3; };
+    // A window, door or wall lamp hides with its walls. In cutaway one standing end under any part of a
+    // wide window keeps it all up, as in the original. Walls on other storeys don't count.
+    auto goneWithWalls = [&](const std::vector<int>& walls) {
+        return std::any_of(walls.begin(), walls.end(), isCut) &&
+               (view.walls != WallView::Cutaway || std::none_of(walls.begin(), walls.end(), [&](int wall) {
+                   return wall >= 0 && static_cast<std::size_t>(wall) < scene.walls.size() &&
+                          scene.walls[static_cast<std::size_t>(wall)].level == view.level && !isCut(wall);
+               }));
+    };
+    // Whether the corner a hub's walls meet at is lowered.
+    auto hubLowered = [&](const std::vector<int>& walls) {
+        const auto known = [&](int wall) { return wall >= 0 && static_cast<std::size_t>(wall) < scene.walls.size(); };
+        if (view.walls != WallView::Cutaway || walls.size() < 2 || !known(walls[0]) || !known(walls[1])) {
+            return !walls.empty() && std::all_of(walls.begin(), walls.end(), isCut);
+        }
+        const auto& a = scene.walls[static_cast<std::size_t>(walls[0])].corners;
+        const auto& b = scene.walls[static_cast<std::size_t>(walls[1])].corners;
+        return (endsOf(walls[0]) & (a[0] == b[0] || a[0] == b[1] ? 1 : 2)) != 0;
+    };
     std::vector<std::uint8_t> visible(scene.instances.size());
     for (std::size_t i = 0; i < scene.instances.size(); ++i) {
         const Instance& instance = scene.instances[i];
@@ -138,12 +260,11 @@ std::vector<std::uint8_t> visibleInstances(const Scene& scene, const View& view)
             show = show && view.roofs && view.walls == WallView::Up && instance.level < view.level;
             break;
         case Part::Wall:
-        case Part::WallHub: {
-            // The cut version shows when all its walls are cut, the full one otherwise.
-            const bool allCut = !instance.walls.empty() && std::all_of(instance.walls.begin(), instance.walls.end(), isCut);
-            show = show && instance.cut == allCut;
+            show = show && instance.loweredEnds == (instance.walls.empty() ? 0 : endsOf(instance.walls.front()));
             break;
-        }
+        case Part::WallHub:
+            show = show && instance.cut == hubLowered(instance.walls);
+            break;
         case Part::Grid:
             show = show && view.buildGrid;
             break;
@@ -154,8 +275,9 @@ std::vector<std::uint8_t> visibleInstances(const Scene& scene, const View& view)
             show = view.buildGrid && instance.level == view.level;
             break;
         case Part::Object:
-            show = show && std::none_of(instance.walls.begin(), instance.walls.end(), isCut) &&
-                   (!instance.needsWallsUp || instance.level < view.level || view.walls == WallView::Up || instance.neighborHouse);
+            show = show && !goneWithWalls(instance.walls) &&
+                   (!instance.needsWallsUp || instance.level < view.level || view.walls == WallView::Up || instance.neighborHouse) &&
+                   (!instance.goneWithWallsDown || instance.level < view.level || view.walls != WallView::Down || instance.neighborHouse);
             break;
         default:
             break;

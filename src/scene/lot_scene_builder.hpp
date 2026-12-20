@@ -107,6 +107,7 @@ private:
     // The material of floor or wall pattern `name`, or "" when it has none to draw.
     std::string patternMaterial(const std::string& name, bool wall);
     void placeFencePosts();
+    void placeFencePiece(int mesh, const std::string& name, const Transform& at, int level, bool halfWall);
     void placeArches();
     void placeAwnings();
     LightMaps& lightMaps();
@@ -165,6 +166,7 @@ private:
     int edge_ = -1;
     int wallTop_ = -1;
     std::vector<ThickWall> walls_;
+    float groundCutHeight_ = kCutWallHeight;  // see LotWalls::groundCutHeight
     int wallBase_ = 0;  // index of walls_[0] in the scene's walls
     std::map<EdgeKey, std::size_t> wallAt_;  // walls_ by their middle
     std::vector<std::size_t> wallParts_;     // the instances of the walls, their hubs and the fences' rails and posts

@@ -719,6 +719,11 @@ void Game::moveLotCamera(float dt) {
     lotPlace_.rigidInverse().apply(at, true);
     lotView_.view.eyeHeight = at[2];
     lotView_.view.eye = std::array<float, 2>{eye[0], eye[1]};  // the placed lot's walls are in the neighborhood's frame
+    if (lotLife_) {
+        if (const auto* sim = lotLife_->simulation().world().find(lotLife_->selected())) {
+            lotView_.seeSim(*sim, lot_, {at[0], at[1], at[2]});
+        }
+    }
     fadeProps({at[0], at[1], at[2]});
 }
 
@@ -962,6 +967,7 @@ void Game::runLotLife(std::uint64_t now) {
                                    : lotUi_.inventoryHand()            ? SimMode::Rewards
                                                                        : SimMode::Live);
     lotLife_->setSummerLooks(lotUi_.buyOrBuild());
+    lotLife_->setLot(lotContent_);
     lotLife_->update(std::min(100.0, static_cast<double>(now - lastFrame_) / 1e6), lot_);
     // A carried door or window already cuts the wall.
     const bool carrying = buyHand_.carrying();
@@ -1267,6 +1273,9 @@ void Game::sendLotChanges() {
     }
     for (const std::size_t instance : lotLife_->shaded()) {
         renderer_.setObjectShadow(instance, lot_.instances[instance].shadow);
+    }
+    for (const std::size_t instance : lotLife_->reflectionChanged()) {
+        renderer_.setNoReflection(instance, lot_.instances[instance].noReflection);
     }
     if (!lotLife_->changedMaterials().empty()) {
         renderer_.addMaterials(lot_);

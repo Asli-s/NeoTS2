@@ -14,6 +14,13 @@ namespace ts2::scene {
 // when the camera is on the outdoor side.
 enum class WallView { Up, Cutaway, Down };
 
+// The selected Sim as cutaway sees it, in the lot's own frame (in tiles, up the scene's way).
+struct SimInView {
+    int level = 0;  // its storey
+    std::array<float, 3> at{};
+    std::array<float, 3> eye{};  // the camera
+};
+
 struct View {
     WallView walls = WallView::Up;
     int level = 0;                      // the storey looked at, everything above it is hidden
@@ -24,6 +31,8 @@ struct View {
     float eyeHeight = 1e9f;             // the camera's height in the lot
     // Where the camera is, in the walls' frame. Without it, cutaway takes the camera as far back along `facing`.
     std::optional<std::array<float, 2>> eye;
+    // Cutaway also cuts the walls between the camera and this Sim while its storey is looked at.
+    std::optional<SimInView> sim;
 };
 
 // The highest storey anything but a roof or an attic wall is on.
@@ -36,8 +45,13 @@ int everyLevel(const Scene& scene);
 // The storey below the ground (pools) is never looked at on its own.
 int groundLevel(const Scene& scene);
 
-// Whether a view cuts a wall down.
+// Whether a view cuts a wall down. Cutaway lowers wall corners by it (see loweredWallEnds).
 bool cutDown(const WallInfo& wall, const View& view);
+
+// The lowered ends of each of the scene's walls in a view, 1 the start and 2 the end. Walls down lowers
+// both ends of every wall cut down. Cutaway lowers the corners between walls it cuts down, but only
+// those whose neighbors along the walls are lowered too, so a wall slopes up to a corner left standing.
+std::vector<std::uint8_t> loweredWallEnds(const Scene& scene, const View& view);
 
 // What visibleInstances says of an instance: kShown when it is shown, and with it, one place up, the
 // objectshadow::WallShadow bits of the wall shadow groups drawn with it.

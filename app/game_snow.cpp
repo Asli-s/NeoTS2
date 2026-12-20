@@ -65,7 +65,8 @@ void Game::updateLotSnow() {
         around = {};
     }
     auto onLot = around;
-    if (lotUi_.buyOrBuild() || !lotUi_.graphicsOptions().propOn("SnowOnGround", "showSnowOnGround")) {
+    const bool snowOnGround = lotUi_.graphicsOptions().propOn("SnowOnGround", "showSnowOnGround");
+    if (lotUi_.buyOrBuild() || !snowOnGround) {
         onLot = {};
     }
     if (snow_.around != around || snow_.skirtParts != surroundings_.size() + neighborHouses_.size()) {
@@ -100,7 +101,20 @@ void Game::updateLotSnow() {
         layRoofSnow(onRoofs);
         snow_.onRoofs = onRoofs;
     }
-    updateObjectSnow(around.level > 0 && !around.hail && !lotUi_.buyOrBuild());
+    const bool onObjects = around.level > 0 && !around.hail && !lotUi_.buyOrBuild();
+    // Walls keep the height they are cut down to in deep snow while Buy or Build mode hides it, as in the original.
+    const float cutHeight = around.level > 1 && snowOnGround ? ts2::scene::kCutWallHeightInSnow : ts2::scene::kCutWallHeight;
+    if (lot_.lotWalls && lot_.lightMaps && lotContent_ && lot_.lotWalls->groundCutHeight != cutHeight) {
+        auto walls = std::make_shared<ts2::scene::LotWalls>(*lot_.lotWalls);
+        walls->groundCutHeight = cutHeight;
+        lot_.lotWalls = std::move(walls);
+        redrawLotWalls();
+        // The fences drawn again have lost their snow.
+        if (onObjects) {
+            snow_.objectsSnowy = false;
+        }
+    }
+    updateObjectSnow(onObjects);
 }
 
 // The climate controller's scripts freeze and thaw ponds by the temperature. Their ice shows in every

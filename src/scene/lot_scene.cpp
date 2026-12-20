@@ -442,6 +442,7 @@ void LotSceneBuilder::rebuildFloors(const LightMaps& maps, const std::set<std::i
 
 void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps, bool roofsChanged) {
     rebuilding_ = true;
+    groundCutHeight_ = before.groundCutHeight;
     edge_ = b_.colorMaterial("wall edge", {0.36f, 0.25f, 0.18f});
     wallTop_ = b_.textureMaterial("wall-top");
     if (wallTop_ >= 0) {
@@ -503,6 +504,7 @@ void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps
         kept->gables = before.gables;
     }
     kept->gone = before.gone;
+    kept->groundCutHeight = groundCutHeight_;
     kept->hiddenPosts = hiddenPosts_;
     kept->edges = roomEdges();
     b_.scene().lotWalls = std::move(kept);
@@ -644,10 +646,7 @@ void LotSceneBuilder::collectWalls() {
                 // A broken file can give a segment no length, which gets no slope.
                 const float length = std::sqrt(dx * dx + dy * dy);
                 place.m[8] = length > 0 ? (heights_.corner(level, b->x, b->y) - za) / length : 0.0f;
-                if (auto* rail = b_.place(mesh, "rail " + model, place, Part::Object, level)) {
-                    rail->sunTest = SunTest::AboveBox;
-                    wallParts_.push_back(b_.scene().instances.size() - 1);
-                }
+                placeFencePiece(mesh, "rail " + model, place, level, fence->halfWall);
                 ++stats_.fenceRails;
             }
             if (!fence->halfWall) {
@@ -694,6 +693,7 @@ void LotSceneBuilder::collectWalls() {
             t.thick = style->second.thick;
             t.cuttable = style->second.cutAway;
             t.clear = !style->second.blocksLight && style->first != kPoolEdgeStyle;
+            t.blocksLight = style->second.blocksLight;
             t.coveringFromBottom = !style->second.flatTop;
             if (style->second.belowFloor) {
                 t.q.top0 -= kFloorThickness;
@@ -738,8 +738,13 @@ void LotSceneBuilder::collectWalls() {
     for (std::size_t i = 0; i < walls_.size(); ++i) {
         const auto& t = walls_[i];
         b_.scene().walls.push_back({t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level, t.indoorLeft, t.indoorRight, t.cuttable, t.toRoof});
+        auto& info = b_.scene().walls.back();
+        info.blocksLight = t.blocksLight;
+        info.tiles = {static_cast<std::int16_t>(std::lround(t.q.x0)), static_cast<std::int16_t>(std::lround(t.q.y0)),
+                      static_cast<std::int16_t>(std::lround(t.q.x1)), static_cast<std::int16_t>(std::lround(t.q.y1))};
         wallAt_[edgeKey(t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level)] = i;
     }
+    numberWallCorners(b_.scene().walls);
 }
 
 // A pattern the game doesn't have, such as removed custom content, shows the scripts' default
@@ -809,6 +814,7 @@ void LotSceneBuilder::collectStageSides() {
         t.halfThickness = kStageSideHalfThickness;
         t.coveringFromBottom = true;
         t.cuttable = style->second.cutAway;
+        t.blocksLight = style->second.blocksLight;
         // Its style lets light through, but the game still draws it with the wall light map, its faces
         // lit as the room walls' are (see wallruns::wallsOf).
         t.stageSide = true;
@@ -817,6 +823,18 @@ void LotSceneBuilder::collectStageSides() {
         t.left = t.leftCovering = side(covering != coverings.end() ? covering->second->left : 0);
         t.right = t.rightCovering = side(covering != coverings.end() ? covering->second->right : 0);
         walls_.push_back(std::move(t));
+    }
+}
+
+// A fence's rail or post.
+void LotSceneBuilder::placeFencePiece(int mesh, const std::string& name, const Transform& at, int level, bool halfWall) {
+    const auto parts = b_.fenceParts(mesh);
+    for (const int part : {parts.always, parts.wallsShown}) {
+        if (auto* placed = b_.place(part, name, at, Part::Object, level)) {
+            placed->sunTest = SunTest::AboveBox;
+            placed->goneWithWallsDown = halfWall || part == parts.wallsShown;
+            wallParts_.push_back(b_.scene().instances.size() - 1);
+        }
     }
 }
 
@@ -854,10 +872,7 @@ void LotSceneBuilder::placeFencePosts() {
             const bool raised = fence != nullptr && !fence->bearsLoad && cornerOnStage(level, post.x, post.y) &&
                                 (!fence->halfWall || stageHalfWalls_.contains({level, post.x, post.y, post.fence}));
             const float z = heights_.corner(level, post.x, post.y) + (raised ? kStageHeight : 0);
-            if (auto* placed = b_.place(mesh, "post " + model, Transform::at(post.x, post.y, z, 0), Part::Object, level)) {
-                placed->sunTest = SunTest::AboveBox;
-                wallParts_.push_back(b_.scene().instances.size() - 1);
-            }
+            placeFencePiece(mesh, "post " + model, Transform::at(post.x, post.y, z, 0), level, fence != nullptr && fence->halfWall);
             ++stats_.fencePosts;
         }
     }
@@ -1159,21 +1174,27 @@ void LotSceneBuilder::drawWalls() {
             behindCurves.insert(edgeKey(b[0], b[1], b[2], b[3], ground - 1));
         }
     }
+    for (auto& w : walls_) {
+        w.cutHeight = w.level == ground ? groundCutHeight_ : kCutWallHeight;
+    }
     for (std::size_t i = 0; i < walls_.size(); ++i) {
         const auto& w = walls_[i];
         if (behindCurves.contains(edgeKey(w.q.x0, w.q.y0, w.q.x1, w.q.y1, w.level))) {
             continue;
         }
         const std::array<std::optional<LightRect>, 2> rects{lightRect(w, true), lightRect(w, false)};
-        for (const bool cut : {false, true}) {
+        // Full, sloped down from either end, and cut down whole.
+        for (const std::uint8_t lowered : {0, 1, 2, 3}) {
+            const bool cut = lowered != 0;
             if (cut && !w.cuttable) {
                 continue;
             }
             Surfaces surfaces;
-            addThickWall(b_, surfaces, w, wallTop_, cut ? kCutWallHeight : 0, &rects);
+            addThickWall(b_, surfaces, w, wallTop_, cut ? w.cutHeight : 0, &rects, lowered);
             if (auto* instance = b_.place(b_.addMesh("wall", std::move(surfaces)), "wall", Transform{}, Part::Wall, w.level)) {
                 wallParts_.push_back(b_.scene().instances.size() - 1);
                 instance->cut = cut;
+                instance->loweredEnds = lowered;
                 instance->walls = {wallBase_ + static_cast<int>(i)};
                 if (w.clear) {
                     instance->litOutdoors = true;
@@ -1188,7 +1209,7 @@ void LotSceneBuilder::drawWalls() {
     // Fan from each hub's point to each pair of neighboring corners (counterclockwise, so facing up).
     for (const auto& hub : hubs) {
         for (const bool cut : {false, true}) {
-            const float top = cut ? std::min(hub.top, hub.bottom + kCutWallHeight) : hub.top;
+            const float top = cut ? std::min(hub.top, hub.bottom + walls_[hub.walls.front()].cutHeight) : hub.top;
             Surfaces surfaces;
             for (std::size_t i = 0; i < hub.corners.size(); ++i) {
                 const auto& c0 = hub.corners[i];

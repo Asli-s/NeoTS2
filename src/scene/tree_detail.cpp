@@ -65,22 +65,26 @@ void keepColours(Scene& scene, const Mesh& made, const Mesh& plant) {
     }
 }
 
-// Adds the lot plant `own` as `shape(scene, plant, simple)` makes it look like the simple model `mesh`. -1
-// when that can't be done.
+// Adds the lot plant `own` as `shape(scene, plant, simple, season)` makes it look like the simple model
+// `model`, whose mesh is `mesh`. -1 when that can't be done. Where the lot plant has a version for the
+// season, that one is shown, in the shape the summer ones give.
 template <class Shape>
-int shapedPlant(SceneBuilder& builder, const std::string& own, int mesh, Shape&& shape) {
-    const int plant = builder.model(builder.seasonModel(own), {});
+int shapedPlant(SceneBuilder& builder, const std::string& own, const std::string& model, int mesh, Shape&& shape) {
+    const std::string dressed = builder.seasonModel(own);
+    const int worn = builder.model(dressed, {});
+    const bool seasonal = lower(dressed) != lower(own);
+    const int plant = seasonal ? builder.model(own, {}) : worn;
+    const int plain = seasonal ? builder.model(withoutSeason(model), {}) : mesh;
     auto& meshes = builder.scene().meshes;
-    if (plant < 0 || static_cast<std::size_t>(std::max(plant, mesh)) >= meshes.size() || !meshes[static_cast<std::size_t>(plant)].skin.empty()) {
+    if (std::min({worn, plant, plain, mesh}) < 0 || static_cast<std::size_t>(std::max({worn, plant, plain, mesh})) >= meshes.size() ||
+        !meshes[static_cast<std::size_t>(plant)].skin.empty() || !meshes[static_cast<std::size_t>(worn)].skin.empty()) {
         return -1;
     }
     const Mesh& simple = meshes[static_cast<std::size_t>(mesh)];
-    Mesh shaped = shape(builder.scene(), meshes[static_cast<std::size_t>(plant)], simple);
+    const SeasonTrees season{meshes[static_cast<std::size_t>(worn)], simple};
+    Mesh shaped = shape(builder.scene(), meshes[static_cast<std::size_t>(plant)], meshes[static_cast<std::size_t>(plain)], seasonal ? &season : nullptr);
     if (shaped.primitives.empty()) {
         return -1;
-    }
-    if (winter(builder)) {
-        keepColours(builder.scene(), shaped, meshes[static_cast<std::size_t>(plant)]);
     }
     makeLighter(shaped);
     takeShadow(shaped, simple);
@@ -90,22 +94,31 @@ int shapedPlant(SceneBuilder& builder, const std::string& own, int mesh, Shape&&
 
 // The neighborhood has seven birches, drawn with pictures of them. Only the single one has a detailed
 // model. The other six ("treeBirch01" to "treeBirch06") get it too, shaped and tinted like each.
-int detailedBirch(SceneBuilder& builder, int kind, int mesh) {
-    return shapedPlant(builder, "treeBirchSingle", mesh,
-                       [kind](auto& scene, const Mesh& plant, const Mesh& simple) { return shapedTree(scene, plant, simple, kind); });
+int detailedBirch(SceneBuilder& builder, int kind, const std::string& model, int mesh) {
+    return shapedPlant(builder, "treeBirchSingle", model, mesh, [kind](auto& scene, const Mesh& plant, const Mesh& simple, const SeasonTrees* season) {
+        return shapedTree(scene, plant, simple, kind, season);
+    });
 }
 
 // The neighborhood's three pines ("treePine01" to "treePine03") are drawn with pictures of them. No lot
 // plant goes by their names, so they get the lots' small Douglas fir, shaped and tinted like each.
-int detailedPine(SceneBuilder& builder, int mesh) { return shapedPlant(builder, "treeDouglasFirSmall", mesh, shapedPine); }
+int detailedPine(SceneBuilder& builder, const std::string& model, int mesh) { return shapedPlant(builder, "treeDouglasFirSmall", model, mesh, shapedPine); }
 
 // The hedgerow, nine bushes drawn with pictures, gets the hibiscus tree's leaves. No lot plant of the game
-// is a full hedgerow.
-int detailedHedge(SceneBuilder& builder, int mesh) { return shapedPlant(builder, "treeHibiscus", mesh, shapedHedge); }
+// is a full hedgerow. In winter, when the hibiscus keeps its leaves and the hedgerow doesn't, it is made of
+// bare Japanese maples.
+int detailedHedge(SceneBuilder& builder, const std::string& model, int mesh) {
+    constexpr int kAutumn = 2;
+    const auto look = winter(builder) ? HedgeLook::Bare : builder.season().season == kAutumn ? HedgeLook::Autumn : HedgeLook::Green;
+    return shapedPlant(builder, look == HedgeLook::Bare ? "treeJapaneseMaple" : "treeHibiscus", model, mesh,
+                       [look](auto& scene, const Mesh& plant, const Mesh& simple, const SeasonTrees* season) {
+                           return season != nullptr ? shapedHedge(scene, season->full, season->simple, look) : shapedHedge(scene, plant, simple, look);
+                       });
+}
 
 // The two clumps of trees and the tree with a fence are drawn with the birches' pictures, so each of their
 // trees gets the single birch's model.
-int detailedClump(SceneBuilder& builder, int mesh) { return shapedPlant(builder, "treeBirchSingle", mesh, shapedClump); }
+int detailedClump(SceneBuilder& builder, const std::string& model, int mesh) { return shapedPlant(builder, "treeBirchSingle", model, mesh, shapedClump); }
 
 int detailed(SceneBuilder& builder, const std::string& model, int mesh, const std::vector<scenegraph::MaterialOverride>& colours, bool fitHeight) {
     if (mesh < 0 || model.size() <= kFar.size() || !lower(model).ends_with(kFar)) {
@@ -141,21 +154,17 @@ int detailedPlant(SceneBuilder& builder, const std::string& model, int mesh) {
     const std::string name = lower(withoutSeason(model));
     constexpr std::string_view kPine = "treepine0";
     if (mesh >= 0 && name.size() == kPine.size() + 1 && name.starts_with(kPine)) {
-        return detailedPine(builder, mesh);
+        return detailedPine(builder, model, mesh);
     }
     constexpr std::string_view kBirch = "treebirch0";
     if (mesh >= 0 && name.size() == kBirch.size() + 1 && name.starts_with(kBirch)) {
-        return detailedBirch(builder, name.back() - '0', mesh);
+        return detailedBirch(builder, name.back() - '0', model, mesh);
     }
     if (mesh >= 0 && name == "neighborhood_hedgerow") {
-        // Its winter pictures show bare twigs, which the tree's crown has none of.
-        if (winter(builder)) {
-            return -1;
-        }
-        return detailedHedge(builder, mesh);
+        return detailedHedge(builder, model, mesh);
     }
     if (mesh >= 0 && (name == "neighborhoodtreeclump1" || name == "neighborhoodtreeclump2" || name == "neighborhoodtreebirchfenced")) {
-        return detailedClump(builder, mesh);
+        return detailedClump(builder, model, mesh);
     }
     return detailed(builder, model, mesh, {}, true);
 }

@@ -15,6 +15,7 @@
 #include "scene/rig.hpp"
 #include "scene/scene.hpp"
 #include "scene/view.hpp"
+#include "sim/world.hpp"
 #include "ui/accelerators.hpp"
 
 #include "platform/platform.hpp"
@@ -68,6 +69,18 @@ struct LotView {
         // As in the game, the view can go up to where the lot's saved bounds end, even past what is built.
         top = std::max({built, ground, scene.boundsTopLevel});
         view.level = built;
+    }
+
+    // Keeps the selected Sim's place for cutaway. While it is on another storey than the one looked
+    // at, the place it was last seen at stays, as in the original game.
+    void seeSim(const ts2::sim::SimObject& sim, const ts2::scene::Scene& scene, const std::array<float, 3>& eye) {
+        if (sim.level > 0 && sim.x != ts2::sim::kOffLot && sim.y != ts2::sim::kOffLot && ground + sim.level - 1 == view.level) {
+            // Positions are in 1/65536 tiles, and the lot's x and y are the position's y and x.
+            const float x = static_cast<float>(sim.y) / 65536, y = static_cast<float>(sim.x) / 65536;
+            view.sim = {view.level, {x, y, scene.floorHeight ? scene.floorHeight(sim.level, x, y) : 0.0f}, eye};
+        } else if (view.sim) {
+            view.sim->eye = eye;
+        }
     }
 
     bool canGoUp() const { return view.level < top; }

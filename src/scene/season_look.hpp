@@ -22,6 +22,11 @@ struct SeasonLook {
     return look.season * 10 + (look.snow ? look.accumulation : 0);
 }
 [[nodiscard]] SeasonLook seasonLook(const weather::Weather& weather);
+// The season as an object under a roof or a floor wears it, without snow.
+[[nodiscard]] inline SeasonLook underRoof(SeasonLook look) {
+    look.snow = false;
+    return look;
+}
 
 // The season's version of a model or material is another one of nearly the same name, with "SWX0" and a
 // digit in it: 1 to 4 for spring to winter, 5 and 6 for winter with some and much snow. Deep snow falls

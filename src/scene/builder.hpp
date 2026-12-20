@@ -281,14 +281,21 @@ public:
     // The season the plants and outdoor objects added from now on wear.
     void setSeason(const SeasonLook& season);
     const SeasonLook& season() const { return season_; }
-    // A model's and a material's name as that season shows it (see seasonModelName).
-    std::string seasonModel(const std::string& name);
-    std::string seasonMaterial(const std::string& name);
-    std::vector<scenegraph::MaterialOverride> seasonMaterials(std::vector<scenegraph::MaterialOverride> overrides);
+    // A model's and a material's name as that season shows it (see seasonModelName). With `sheltered` as an
+    // object under a roof wears it, here and below.
+    std::string seasonModel(const std::string& name, bool sheltered = false);
+    std::string seasonMaterial(const std::string& name, bool sheltered = false);
+    std::vector<scenegraph::MaterialOverride> seasonMaterials(std::vector<scenegraph::MaterialOverride> overrides, bool sheltered = false);
     // The model much snow draws over this one (see seasonExtraName), empty for none, and the model's
     // `mesh` with it.
-    std::string snowModel(const std::string& name);
-    int withSnowModel(const std::string& name, int mesh);
+    std::string snowModel(const std::string& name, bool sheltered = false);
+    int withSnowModel(const std::string& name, int mesh, bool sheltered = false);
+    // A fence's mesh in two: what always shows, and the part that goes with the walls down (a greenhouse
+    // wall above its foot), each -1 when there is none.
+    struct FenceParts {
+        int always = -1, wallsShown = -1;
+    };
+    FenceParts fenceParts(int mesh);
     // Where Build mode lets a floor go on the storeys above the ground (grid level, tile x, y), for
     // their grid. Unset, those storeys get no grid.
     using FloorAllowed = std::function<bool(int level, int x, int y)>;
@@ -350,8 +357,9 @@ private:
     bool poolStyleSea_ = false;
     bool smoothLotSkirts_ = false;
     SeasonLook season_;
-    std::map<std::string, std::string> seasonModels_, seasonMaterials_, snowModels_;  // by lower-case plain name
+    std::map<std::string, std::string> seasonModels_, seasonMaterials_, snowModels_;  // by seasonKey
     std::map<int, int> snowed_;                                                         // a mesh and the same under snow
+    std::map<int, FenceParts> fenceParts_;  // by the whole fence's mesh
     FloorAllowed floorAllowed_;
     std::optional<LotSea> lotSea_;
     std::map<std::string, int> models_, materials_, images_, envCubes_;

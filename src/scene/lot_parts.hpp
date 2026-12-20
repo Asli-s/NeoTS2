@@ -30,6 +30,8 @@ constexpr float kStageSideHalfThickness = 0.05f;  // half the thickness of a sta
 constexpr float kStageHeight = 0.75f;  // a stage (split-level platform, region 4) above its storey's floor
 // How high the walls-down view leaves cut walls (the game's, and cutaway is taken to cut them the same).
 constexpr float kCutWallHeight = 0.2f;
+// The same on the ground storey while deep snow lies, which would bury them otherwise.
+constexpr float kCutWallHeightInSnow = 0.45f;
 
 // The lot's corner heights per grid level (grid 1), from the lot's lowest level up.
 class Heights {
@@ -297,6 +299,8 @@ struct ThickWall {
     // The style lets light through (walls.txt blocksLight false, but not the pool's edge or a
     // stage's side): the game draws it with its pattern's own material, lit as things outdoors, without a light map.
     bool clear = false;
+    bool blocksLight = true;  // the style's own blocksLight
+    float cutHeight = kCutWallHeight;  // how high it and the walls it meets stand when cut down
     bool stageSide = false;  // a stage's side, which takes the foot of a wall face's light
     bool toRoof = false;   // an attic wall: up to the roof over it (see WallCeiling)
     bool roomLeft = false, roomRight = false;  // a room, not outdoors, on that side
@@ -453,6 +457,7 @@ struct LotWalls {
     std::vector<ThickWall> walls;        // in the lot's own space, with their door and window cuts
     std::vector<std::size_t> instances;  // the scene's instances drawing them, their hubs and the fences' rails and posts
     int firstWall = 0;                   // where walls[0] is in the scene's walls
+    float groundCutHeight = kCutWallHeight;  // how high cut walls stand on the ground storey
     Transform place;                     // from the lot's space to the scene's
     // The roof shapes attic walls reach up to (WallCeiling::gables points into them).
     std::vector<std::shared_ptr<const RoofShape>> gables;
@@ -474,9 +479,11 @@ using LightRect = std::array<float, 4>;
 // ground plan, its ends too). With `cutHeight` they are cut down to that
 // height above its bottom, otherwise up to its ceiling. With `lightRects` (left, right side), the
 // sides also get light-map coordinates as the game lays them: along the face from its start to
-// its end (cut short at inside corners), from the bottom of the rect up a storey.
+// its end (cut short at inside corners), from the bottom of the rect up a storey. `loweredEnds` says
+// which ends are cut down (1 the start, 2 the end). With one of them, the top slopes from the other
+// end down to the middle.
 void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w, int topMaterial, float cutHeight = 0,
-                  const std::array<std::optional<LightRect>, 2>* lightRects = nullptr);
+                  const std::array<std::optional<LightRect>, 2>* lightRects = nullptr, int loweredEnds = 3);
 
 // The materials a roof is drawn with.
 struct RoofLook {

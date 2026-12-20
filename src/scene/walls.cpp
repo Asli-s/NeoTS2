@@ -81,6 +81,24 @@ std::vector<std::array<float, 2>> holes(SceneBuilder& builder, const std::string
     return spans;
 }
 
+// Whether a face's mask has a hole below a height over the foot of a storey-high wall: a door or an arch,
+// or a window going down that far.
+bool holeBelow(SceneBuilder& builder, const std::string& material, float height) {
+    const auto mask = faceMask(builder, material);
+    if (!mask) {
+        return false;
+    }
+    const int h = mask->height();
+    for (int r = std::clamp(static_cast<int>((1 - height / kLevelHeight) * static_cast<float>(h)), 0, h - 1); r < h; ++r) {
+        for (int c = 0; c < mask->width(); ++c) {
+            if (mask->hole(c, r)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // The rows (as fractions down the texture) where a face's mask is a hole in its first or last
 // column: a window or door running on past that end of the segment into the next.
 std::vector<std::array<float, 2>> endHoles(SceneBuilder& builder, const std::string& material, bool last) {
@@ -349,7 +367,19 @@ std::vector<float> WallCeiling::bends(const std::array<float, 2>& p, const std::
 // deck's skirt show the top of it, and the covering carries on where the wall is cut down or raised.
 // Walls marked coveringFromBottom (a stage's sides, attic walls) run it up from their bottom instead.
 void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w, int topMaterial, float cutHeight,
-                  const std::array<std::optional<LightRect>, 2>* lightRects) {
+                  const std::array<std::optional<LightRect>, 2>* lightRects, int loweredEnds) {
+    // BUGFIX: in deep snow walls are cut down above some window sills, and the original leaves the foot of
+    // the hidden window's hole in them. Only holes the usual cut height shows, such as doorways, stay here.
+    if (loweredEnds == 3 && cutHeight > kCutWallHeight && !(w.leftMask.empty() && w.rightMask.empty()) &&
+        !holeBelow(builder, w.left, kCutWallHeight) && !holeBelow(builder, w.right, kCutWallHeight)) {
+        ThickWall whole = w;
+        whole.left = w.leftCovering;
+        whole.right = w.rightCovering;
+        whole.leftMask.clear();
+        whole.rightMask.clear();
+        addThickWall(builder, surfaces, whole, topMaterial, cutHeight, lightRects, loweredEnds);
+        return;
+    }
     const WallQuad& q = w.q;
     const float dx = q.x1 - q.x0, dy = q.y1 - q.y0, len = std::sqrt(dx * dx + dy * dy);
     if (len <= 0) {
@@ -367,22 +397,38 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
     };
     auto bottomAt = [&](const std::array<float, 2>& c) { return lerp(c, q.bottom0, q.bottom1, w.bottomRise); };
     auto ownTopAt = [&](const std::array<float, 2>& c) { return lerp(c, q.top0, q.top1, w.topRise); };
-    const bool cut = cutHeight > 0;
+    const bool sloped = cutHeight > 0 && (loweredEnds == 1 || loweredEnds == 2);
+    const bool cut = cutHeight > 0 && !sloped;
     auto topAt = [&](const std::array<float, 2>& c) {
         const float own = ownTopAt(c);
-        return cut ? std::min(own, bottomAt(c) + cutHeight) : std::max(bottomAt(c), w.ceiling.at(c[0], c[1], own));
+        auto full = [&](const std::array<float, 2>& p) { return std::max(bottomAt(p), w.ceiling.at(p[0], p[1], ownTopAt(p))); };
+        const float low = std::min(own, bottomAt(c) + cutHeight);
+        if (!sloped) {
+            return cut ? low : full(c);
+        }
+        // Each side slopes from its own corner, which a joint can place before or past the wall's end.
+        const bool left = (c[0] - q.x0) * uy - (c[1] - q.y0) * ux >= 0, fromStart = loweredEnds == 2;
+        const auto& corner = fromStart ? (left ? w.leftA : w.rightA) : (left ? w.leftB : w.rightB);
+        const float at = along(corner), middle = len / 2;
+        const float down = std::fabs(middle - at) > 1e-4f ? std::clamp((along(c) - at) / (middle - at), 0.0f, 1.0f) : 1.0f;
+        if (down >= 1) {
+            return low;
+        }
+        const std::array<float, 2> mid{q.x0 + dx / 2, q.y0 + dy / 2};
+        const float top = full(corner);
+        return top + (std::min(ownTopAt(mid), bottomAt(mid) + cutHeight) - top) * down;
     };
     auto v = [&](const std::array<float, 2>& c, float z) {
         return w.coveringFromBottom ? 1 - (z - bottomAt(c)) / kLevelHeight : (ownTopAt(c) + w.coveringAbove - z) / kLevelHeight;
     };
     // Positions along the wall where its top or bottom bends (as distances along it), in order.
     std::vector<float> bends;
-    if (!cut) {
+    if (!cut && !sloped) {
         for (const float f : w.ceiling.bends({q.x0, q.y0}, {q.x1, q.y1})) {
             bends.push_back(f * len);
         }
     }
-    if (w.bottomRise != 0 || w.topRise != 0) {
+    if (sloped || w.bottomRise != 0 || w.topRise != 0) {
         bends.insert(std::lower_bound(bends.begin(), bends.end(), len / 2), len / 2);
     }
     // A line along the wall from a to b: there, and wherever the top bends in between.
@@ -528,6 +574,27 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
         }
         std::sort(gaps.begin(), gaps.end());
     }
+    // A wall's mask cuts its top too, so a slope doesn't run across a door or window's opening.
+    if (sloped) {
+        const bool left = !w.leftMask.empty();
+        if (const auto mask = faceMask(builder, left ? w.left : w.right)) {
+            const int columns = mask->width(), rows = mask->height();
+            const float step = len / static_cast<float>(columns);
+            for (int i = 0; i < columns; ++i) {
+                const float d = (static_cast<float>(i) + 0.5f) * step;
+                const std::array<float, 2> c{q.x0 + ux * d, q.y0 + uy * d};
+                const float down = v(c, topAt(c));
+                if (down < 0 || down >= 1 || !mask->hole(left ? i : columns - 1 - i, static_cast<int>(down * static_cast<float>(rows)))) {
+                    continue;
+                }
+                const float start = static_cast<float>(i) * step;
+                if (gaps.empty() || gaps.back()[1] < start - step / 2) {
+                    gaps.push_back({start, start});
+                }
+                gaps.back()[1] = start + step;
+            }
+        }
+    }
     // The pieces of wall left between the doorways (the whole wall when there are none).
     std::vector<std::array<float, 2>> pieces;
     float from = 0;
@@ -579,13 +646,13 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
         }
         for (const auto& [lp, rp, out] : {std::tuple{l.front(), r.front(), -1.0f}, std::tuple{l.back(), r.back(), 1.0f}}) {
             const bool atEnd = out < 0 ? atA : atB;
-            if (out < 0 ? atA && openA : atB && openB) {
+            if ((out < 0 ? atA && openA : atB && openB) || (sloped && !atEnd)) {
                 continue;
             }
             // Where another wall joins, it covers the end up to the height walls are cut down to. Only
             // above it can the end show (when the other wall is cut down and this one isn't).
             const bool joined = atEnd && w.joined[out < 0 ? 0 : 1];
-            if ((joined && cut) || (atEnd && !joined && w.coveredEnds)) {
+            if ((joined && (cut || sloped)) || (atEnd && !joined && w.coveredEnds)) {
                 continue;
             }
             // Where a window or door runs on past the segment's end, the end stays open over its rows
@@ -602,7 +669,7 @@ void addThickWall(SceneBuilder& builder, Surfaces& surfaces, const ThickWall& w,
             }
             auto cap = [&](float v0, float v1) {
                 const float lt = std::min(topAt(lp), ownTopAt(lp) - v0 * kLevelHeight), rt = std::min(topAt(rp), ownTopAt(rp) - v0 * kLevelHeight);
-                const float above = joined ? kCutWallHeight : 0;
+                const float above = joined ? w.cutHeight : 0;
                 const float lb = std::max(bottomAt(lp) + above, ownTopAt(lp) - v1 * kLevelHeight);
                 const float rb = std::max(bottomAt(rp) + above, ownTopAt(rp) - v1 * kLevelHeight);
                 if (lt <= lb + 1e-4f && rt <= rb + 1e-4f) {

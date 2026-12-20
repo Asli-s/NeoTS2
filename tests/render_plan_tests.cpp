@@ -484,6 +484,27 @@ void shapeColourOnlyChangesTheMaterialsThatTakeIt() {
     }
 }
 
+// A Sim that turns into a vampire is marked to be left out of reflections, and still drawn itself.
+void aVampireIsMarkedForReflectionsOnly() {
+    scene::Scene s;
+    s.materials = {scene::Material{}};
+    s.meshes = {quad(0)};
+    s.instances = {at(0, 0, 0, 0)};
+    StateOnly r;
+    r.load(s);
+    r.setNoReflection(0, true);
+    r.setNoReflection(7, true);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    std::vector<Draw> draws, layers, blended;
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 1 && draws[0].instance->noReflection);
+    r.setNoReflection(0, false);
+    draws.clear();
+    FramePlan::collectDraws(r, r, f, draws, layers, blended);
+    CHECK(draws.size() == 1 && !draws[0].instance->noReflection);
+}
+
 // A fading object's opaque material draws on its blended layer, 17 above its opaque one, and first
 // writes its depth alone. An alpha-tested material, an adding one or one named for a bed doesn't.
 void aFadingObjectSortsAndWritesDepthAsTheGames() {
@@ -1075,6 +1096,7 @@ std::vector<Test> renderPlanTests() {
         {"The texture light scales only the materials that take it", textureLightScalesOnlyTheMaterialsThatTakeIt},
         {"A shape colour only changes the materials that take it", shapeColourOnlyChangesTheMaterialsThatTakeIt},
         {"A fading object sorts and writes depth as the game's", aFadingObjectSortsAndWritesDepthAsTheGames},
+        {"A fading object sorts and writes depth as the game's", aVampireIsMarkedForReflectionsOnly},
         {"Tiled textures step through their frames", tiledTexturesStepThroughTheirFrames},
         {"Terrain Detail changes only the ground", terrainDetailChangesOnlyTheGround},
         {"pond water takes the moonlight", pondWaterTakesTheMoonlight},

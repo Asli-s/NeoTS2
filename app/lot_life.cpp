@@ -714,6 +714,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     relit_.clear();
     shapeColored_.clear();
     shaded_.clear();
+    reflectionChanged_.clear();
     if (paused()) {
         // The time already run towards the next tick is kept, so the Sims hold the moment they were
         // drawn at instead of stepping back to the last tick.
@@ -795,6 +796,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     hangInAnimated(scene);
     shadeHeld(scene);
     shapeColors(scene);
+    leaveOutOfReflections(scene);
     placeHandMarker(scene);
     placeToolMarkers(scene);
     placeToolBox(scene);

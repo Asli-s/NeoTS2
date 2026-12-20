@@ -748,6 +748,30 @@ void LotLife::shapeColors(ts2::scene::Scene& scene) {
     }
 }
 
+// Mirrors and pools don't show vampires (person data 0x54, the state flags, bit 2), the plumbobs or the
+// Overhead Meter. What a vampire carries still shows, as it is an object of its own.
+void LotLife::leaveOutOfReflections(ts2::scene::Scene& scene) {
+    constexpr std::size_t kStateFlags = 0x54;
+    constexpr int kVampireFlag = 4;
+    constexpr std::array<std::uint32_t, 3> kUnreflected{0xF37E5AE0, 0x109D91A1, 0x0CBBE10E};  // PlumbBob, PlumbBob - Employee, Overhead Meter
+    const auto leaveOut = [&](std::size_t index, bool out) {
+        if (index < scene.instances.size() && scene.instances[index].noReflection != out) {
+            scene.instances[index].noReflection = out;
+            reflectionChanged_.push_back(index);
+        }
+    };
+    for (const auto& placed : scene.placedObjects) {
+        const auto type = placed.object <= static_cast<std::uint32_t>(INT16_MAX) ? drawnTypes_.find(static_cast<std::int16_t>(placed.object)) : drawnTypes_.end();
+        leaveOut(placed.instance, type != drawnTypes_.end() && std::ranges::find(kUnreflected, type->second) != kUnreflected.end());
+    }
+    for (const auto& actor : scene.actors) {
+        const auto* sim = actor.object != 0 && actor.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(actor.object)) : nullptr;
+        for (const auto& skinned : actor.skinned) {
+            leaveOut(skinned.instance, sim != nullptr && (sim->personData[kStateFlags] & kVampireFlag) != 0);
+        }
+    }
+}
+
 void LotLife::relightAll(ts2::scene::Scene& scene) {
     for (const auto& placed : scene.placedObjects) {
         if (placed.instance >= scene.instances.size()) {
@@ -827,28 +851,39 @@ void LotLife::dressForSeason(ts2::scene::Scene& scene) {
     if (dressedFor_ == season) {
         return;
     }
+    const auto sheltered = [&](const ts2::scene::PlacedObject& placed) {
+        const auto* object = placed.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(placed.object)) : nullptr;
+        return object != nullptr && objectMaterials_.sheltered(*object);
+    };
     std::vector<bool> snowed;
     for (const auto& placed : scene.placedObjects) {
-        snowed.push_back(!placed.model.empty() && !objectMaterials_.snowModel(placed.model).empty());
+        snowed.push_back(!placed.model.empty() && !objectMaterials_.snowModel(placed.model, sheltered(placed)).empty());
     }
     objectMaterials_.setSeason(season);
+    // Looked at again each time snow starts to show, as what is built only changes in Buy and Build mode.
+    std::optional<ts2::sim::SnowReach> reach;
+    if (season.snow && season.accumulation > 0 && lot_) {
+        reach.emplace(*lot_, sim_->world());
+    }
+    objectMaterials_.setSnowReach(std::move(reach));
     dressedFor_ = season;
     for (std::size_t i = 0; i < scene.placedObjects.size(); ++i) {
         auto& placed = scene.placedObjects[i];
         if (placed.model.empty() || placed.object > static_cast<std::uint32_t>(INT16_MAX) || placed.instance >= scene.instances.size()) {
             continue;
         }
-        std::string model = objectMaterials_.seasonModel(placed.model);
-        if (ts2::scene::lower(model) == ts2::scene::lower(placed.model) && snowed[i] == !objectMaterials_.snowModel(model).empty()) {
+        const bool covered = sheltered(placed);
+        std::string model = objectMaterials_.seasonModel(placed.model, covered);
+        if (ts2::scene::lower(model) == ts2::scene::lower(placed.model) && snowed[i] == !objectMaterials_.snowModel(model, covered).empty()) {
             continue;
         }
         const auto id = static_cast<std::int16_t>(placed.object);
         auto& instance = scene.instances[placed.instance];
         placed.model = std::move(model);
-        placed.overrides = objectMaterials_.seasonMaterials(std::move(placed.overrides));
+        placed.overrides = objectMaterials_.seasonMaterials(std::move(placed.overrides), covered);
         const int mesh = placed.savedJoints.empty() ? objectMaterials_.model(placed.model, placed.overrides, scene)
                                                     : objectMaterials_.posedModel(placed.model, placed.overrides, placed.savedJoints, scene);
-        instance.mesh = objectMaterials_.withSnow(placed.model, mesh, scene);
+        instance.mesh = objectMaterials_.withSnow(placed.model, mesh, covered, scene);
         if (instance.shadowMesh >= 0) {
             instance.shadowMesh = objectMaterials_.model(placed.model, scene);
         }
@@ -1093,7 +1128,8 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             return false;
         }
         regroup_.erase(o.id);
-        const std::string model = objectMaterials_.seasonModel(modelName(assets_, o));
+        const bool covered = objectMaterials_.sheltered(o);
+        const std::string model = objectMaterials_.seasonModel(modelName(assets_, o), covered);
         // A group a script set before the new model takes the object's hole mask with it, as Change
         // Material does, so a counter top under a sink keeps its hole when the counter changes model.
         for (auto& m : scriptShown) {
@@ -1101,9 +1137,9 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         }
         auto built = kept;
         built.insert(built.end(), scriptShown.begin(), scriptShown.end());
-        built = objectMaterials_.seasonMaterials(std::move(built));
+        built = objectMaterials_.seasonMaterials(std::move(built), covered);
         ts2::scene::Instance instance;
-        instance.mesh = model.empty() ? -1 : objectMaterials_.withSnow(model, objectMaterials_.model(model, built, scene), scene);
+        instance.mesh = model.empty() ? -1 : objectMaterials_.withSnow(model, objectMaterials_.model(model, built, scene), covered, scene);
         instance.name = std::format("{} {}", o.id, model);
         instance.part = ts2::scene::Part::Object;
         instance.object = static_cast<std::uint32_t>(o.id);

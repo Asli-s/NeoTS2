@@ -238,30 +238,37 @@ void SceneBuilder::setSeason(const SeasonLook& season) {
     }
 }
 
-std::string SceneBuilder::seasonModel(const std::string& name) {
-    auto [known, added] = seasonModels_.try_emplace(lower(name));
+// The caches' key of a name, which sheltered objects have their own of.
+static std::string seasonKey(const std::string& name, bool sheltered) { return (sheltered ? "|" : "") + lower(name); }
+
+std::string SceneBuilder::seasonModel(const std::string& name, bool sheltered) {
+    auto [known, added] = seasonModels_.try_emplace(seasonKey(name, sheltered));
     if (added) {
-        known->second = seasonModelName(name, season_, [&](const std::string& n) { return assets_.byName(kCres, n + "_cres").has_value(); });
+        known->second = seasonModelName(name, sheltered ? underRoof(season_) : season_, [&](const std::string& n) { return assets_.byName(kCres, n + "_cres").has_value(); });
     }
     return known->second;
 }
 
-std::string SceneBuilder::seasonMaterial(const std::string& name) {
-    auto [known, added] = seasonMaterials_.try_emplace(lower(name));
+std::string SceneBuilder::seasonMaterial(const std::string& name, bool sheltered) {
+    auto [known, added] = seasonMaterials_.try_emplace(seasonKey(name, sheltered));
     if (added) {
-        known->second = seasonMaterialName(name, season_, [&](const std::string& n) { return assets_.byName(kTxmt, n + "_txmt").has_value(); });
+        known->second = seasonMaterialName(name, sheltered ? underRoof(season_) : season_, [&](const std::string& n) { return assets_.byName(kTxmt, n + "_txmt").has_value(); });
     }
     return known->second;
 }
 
-std::vector<sg::MaterialOverride> SceneBuilder::seasonMaterials(std::vector<sg::MaterialOverride> overrides) {
+std::vector<sg::MaterialOverride> SceneBuilder::seasonMaterials(std::vector<sg::MaterialOverride> overrides, bool sheltered) {
     for (auto& o : overrides) {
-        o.material = seasonMaterial(o.material);
+        o.material = seasonMaterial(o.material, sheltered);
     }
     return overrides;
 }
 
-std::string SceneBuilder::snowModel(const std::string& name) {
+// BUGFIX: the game piles this snow on a cactus under a roof too, whose other snowy looks it leaves out there.
+std::string SceneBuilder::snowModel(const std::string& name, bool sheltered) {
+    if (sheltered) {
+        return {};
+    }
     auto [known, added] = snowModels_.try_emplace(lower(name));
     if (added) {
         known->second = seasonExtraName(name, season_, [&](const std::string& n) { return assets_.byName(kCres, n + "_cres").has_value(); });
@@ -269,8 +276,8 @@ std::string SceneBuilder::snowModel(const std::string& name) {
     return known->second;
 }
 
-int SceneBuilder::withSnowModel(const std::string& name, int mesh) {
-    const std::string over = snowModel(name);
+int SceneBuilder::withSnowModel(const std::string& name, int mesh, bool sheltered) {
+    const std::string over = snowModel(name, sheltered);
     if (mesh < 0 || over.empty()) {
         return mesh;
     }
@@ -286,6 +293,34 @@ int SceneBuilder::withSnowModel(const std::string& name, int mesh) {
     both.primitives.insert(both.primitives.end(), layer.begin(), layer.end());
     scene_.meshes.push_back(std::move(both));
     return snowed_[mesh] = static_cast<int>(scene_.meshes.size() - 1);
+}
+
+// The game draws a fence's groups named "togglewalls" with their "wallsdown" material, which is Null,
+// in place of "wallsup" when the walls are down.
+SceneBuilder::FenceParts SceneBuilder::fenceParts(int mesh) {
+    if (mesh < 0) {
+        return {};
+    }
+    const auto [known, added] = fenceParts_.try_emplace(mesh);
+    if (!added) {
+        return known->second;
+    }
+    const Mesh& whole = scene_.meshes[static_cast<std::size_t>(mesh)];
+    const auto toggled = [](const Primitive& p) { return p.group.find("togglewalls") != std::string::npos; };
+    const auto count = static_cast<std::size_t>(std::ranges::count_if(whole.primitives, toggled));
+    if (count == 0) {
+        known->second.always = mesh;
+    } else if (count == whole.primitives.size()) {
+        known->second.wallsShown = mesh;
+    } else {
+        Mesh always = whole, wallsShown = whole;
+        std::erase_if(always.primitives, toggled);
+        std::erase_if(wallsShown.primitives, [&](const Primitive& p) { return !toggled(p); });
+        known->second = {static_cast<int>(scene_.meshes.size()), static_cast<int>(scene_.meshes.size() + 1)};
+        scene_.meshes.push_back(std::move(always));
+        scene_.meshes.push_back(std::move(wallsShown));
+    }
+    return known->second;
 }
 
 int SceneBuilder::posedModel(const std::string& name, const std::vector<sg::MaterialOverride>& overrides, const Pose& pose,

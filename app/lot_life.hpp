@@ -330,6 +330,8 @@ public:
     std::vector<ts2::sim::PieChoice> pieMenu(std::uint32_t object, bool shift = false);
     // Build and Buy modes show the lot's plants in their summer look, whatever the season.
     void setSummerLooks(bool on) { summerLooks_ = on; }
+    // The lot as it is built now.
+    void setLot(std::shared_ptr<const ts2::content::Lot> lot) { lot_ = std::move(lot); }
     void setTestingCheats(bool on) { sim_->world().testingCheats = on; }
     void setMoveObjects(bool on) { moveObjects_ = on; }
     void setSlowMotion(std::int64_t stepMs) { pacer_.setMaxStep(stepMs); }
@@ -727,6 +729,8 @@ public:
     // The lot instances whose shape colour the last update changed (see Renderer::setShapeColor).
     const std::vector<std::size_t>& shapeColored() const { return shapeColored_; }
     const std::vector<std::size_t>& shaded() const { return shaded_; }
+    // The lot instances the last update took out of reflections or gave back (see Renderer::setNoReflection).
+    const std::vector<std::size_t>& reflectionChanged() const { return reflectionChanged_; }
     // Lights every lot object again where it stands, after the scene's light changed (doors and
     // windows keep theirs). They join relitInstances.
     void relightAll(ts2::scene::Scene& scene);
@@ -987,6 +991,7 @@ private:
     void hangInAnimated(ts2::scene::Scene& scene);
     void shadeHeld(ts2::scene::Scene& scene);
     void shapeColors(ts2::scene::Scene& scene);
+    void leaveOutOfReflections(ts2::scene::Scene& scene);
     void layWallShadows(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot);
     void shadeCreated(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, std::int16_t direction);
     void relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object,
@@ -1222,6 +1227,7 @@ private:
     std::map<std::int16_t, std::uint32_t> groupsCheckedAt_;
     std::set<std::int16_t> regroup_;
     bool summerLooks_ = false;
+    std::shared_ptr<const ts2::content::Lot> lot_;
     std::optional<ts2::scene::SeasonLook> dressedFor_;  // the season the lot's objects wear
     std::map<std::int16_t, std::size_t> created_;  // created objects in the scene: id -> instance
     std::vector<std::size_t> freeInstances_;       // instances of removed created objects, for reuse
@@ -1298,6 +1304,7 @@ private:
     std::vector<std::size_t> relit_;
     std::vector<std::size_t> shapeColored_;
     std::vector<std::size_t> shaded_;
+    std::vector<std::size_t> reflectionChanged_;
     std::set<std::uint32_t> handRefusedParts_;  // the refused object and its other parts
     std::uint32_t designHovered_ = 0;           // see setDesignHovered
     struct KeptColours {

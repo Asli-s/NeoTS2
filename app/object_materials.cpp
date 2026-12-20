@@ -47,7 +47,7 @@ std::vector<int> ObjectMaterials::materialsOf(const ts2::sim::SimObject& object,
     for (const auto& change : object.materialChanges) {
         const std::string group = ts2::scene::lower(change.group);
         const int m = ts2::scene::lower(change.material).find("_null") != std::string::npos ? ts2::scene::kHiddenMaterial
-                                                                                           : material(builder_.seasonMaterial(ts2::scene::withSavedCutout(change.material, group, saved)), scene);
+                                                                                           : material(builder_.seasonMaterial(ts2::scene::withSavedCutout(change.material, group, saved), sheltered(object)), scene);
         if (m == -1) {
             continue;
         }
@@ -165,8 +165,8 @@ int ObjectMaterials::model(const std::string& name, const std::vector<ts2::scene
     return models_[key] = static_cast<int>(scene.meshes.size() - 1);
 }
 
-int ObjectMaterials::withSnow(const std::string& name, int mesh, ts2::scene::Scene& scene) {
-    const std::string over = builder_.snowModel(name);
+int ObjectMaterials::withSnow(const std::string& name, int mesh, bool sheltered, ts2::scene::Scene& scene) {
+    const std::string over = builder_.snowModel(name, sheltered);
     const int snow = mesh < 0 || over.empty() ? -1 : model(over, scene);
     if (snow < 0) {
         return mesh;

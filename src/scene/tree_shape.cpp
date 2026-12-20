@@ -2,6 +2,7 @@
 
 #include "formats/scenegraph.hpp"
 #include "scene/object_shadow.hpp"
+#include "scene/season_look.hpp"
 
 #include <algorithm>
 #include <array>
@@ -312,8 +313,9 @@ std::vector<Bush> bushesOf(const Mesh& simple) {
     return bushes;
 }
 
-// A tree's crown alone: its triangles whose pictures show more green than red, above the trunk.
-Mesh crownLeaves(const Scene& scene, const Mesh& full) {
+// A tree's crown alone: its triangles whose pictures show more green than red, above the trunk. A `bare`
+// tree is kept whole.
+Mesh crownLeaves(const Scene& scene, const Mesh& full, bool bare = false) {
     constexpr float kTrunk = 0.32f;  // of the tree's height
     float top = 0;
     for (const auto& p : full.primitives) {
@@ -328,7 +330,7 @@ Mesh crownLeaves(const Scene& scene, const Mesh& full) {
     eachPixel(scene, full, [&](const Primitive& p, std::size_t t, const std::array<float, 3>& at, const std::uint8_t* pixel) {
         auto& own = green[&p];
         own.resize(p.indices.size() / 3);
-        own[t / 3] += at[2] > kTrunk * top && pixel[1] > pixel[0] ? 1 : -1;
+        own[t / 3] += bare || (at[2] > kTrunk * top && pixel[1] > pixel[0]) ? 1 : -1;
     });
     Mesh crown;
     for (const auto& p : full.primitives) {
@@ -352,7 +354,8 @@ Mesh crownLeaves(const Scene& scene, const Mesh& full) {
     return crown;
 }
 
-// A pine's needles: how high and how far from the trunk they reach, and their average colour.
+// A pine's needles or an autumn bush's leaves: how high and how far from the trunk they reach, and their
+// average colour.
 struct Needles {
     float top = 0, reach = 0;
     std::array<double, 3> color{};
@@ -383,6 +386,16 @@ Needles needlesOf(const Scene& scene, const Mesh& mesh) {
 struct FirParts {
     Mesh boughs, rest;
 };
+
+// The fir in another season, taken apart like `parts`, which are its summer ones.
+FirParts partsLike(const FirParts& parts, const Mesh& fir) {
+    FirParts out;
+    for (const auto& p : fir.primitives) {
+        const bool rest = std::ranges::any_of(parts.rest.primitives, [&](const Primitive& r) { return withoutSeason(r.group) == withoutSeason(p.group); });
+        (rest ? out.rest : out.boughs).primitives.push_back(p);
+    }
+    return out;
+}
 
 FirParts partsOf(const Scene& scene, const Mesh& fir) {
     std::map<const Primitive*, int> green;  // the green points less the others
@@ -447,10 +460,10 @@ void hangBoughs(Primitive& p, const Hang& hang) {
 
 } // namespace
 
-Mesh shapedHedge(Scene& scene, const Mesh& full, const Mesh& simple) {
+Mesh shapedHedge(Scene& scene, const Mesh& full, const Mesh& simple, HedgeLook look) {
     constexpr std::size_t kMostBushes = 32;
     const std::vector<Bush> bushes = bushesOf(simple);
-    const Mesh crown = crownLeaves(scene, full);
+    const Mesh crown = crownLeaves(scene, full, look == HedgeLook::Bare);
     if (bushes.size() < 2 || bushes.size() > kMostBushes || crown.primitives.empty()) {
         return {};
     }
@@ -464,12 +477,13 @@ Mesh shapedHedge(Scene& scene, const Mesh& full, const Mesh& simple) {
     if (!(reach > 0) || !(height > 0)) {
         return {};
     }
-    const auto own = leafColor(scene, crown);
+    const auto colorOf = [&](const Mesh& leaves) { return look == HedgeLook::Autumn ? needlesOf(scene, leaves).color : leafColor(scene, leaves); };
+    const auto own = colorOf(crown);
     Mesh out;
     for (std::size_t b = 0; b < bushes.size(); ++b) {
         const Bush& bush = bushes[b];
-        const auto color = leafColor(scene, bush.pictures);
-        const auto tint = color[1] > 0 ? leafTint(own, color, 1.08) : std::array<float, 3>{1, 1, 1};
+        const auto color = colorOf(bush.pictures);
+        const auto tint = color[1] > 0 && look != HedgeLook::Bare ? leafTint(own, color, 1.08) : std::array<float, 3>{1, 1, 1};
         // Each bush turned its own way, so that they don't look alike.
         const float angle = static_cast<float>(b) * 2.4f, c = std::cos(angle), s = std::sin(angle);
         const auto turn = [&](float* v) {
@@ -505,8 +519,8 @@ Mesh shapedHedge(Scene& scene, const Mesh& full, const Mesh& simple) {
     return out;
 }
 
-Mesh shapedPine(Scene& scene, const Mesh& full, const Mesh& simple) {
-    if (!std::ranges::all_of(full.primitives, sound)) {
+Mesh shapedPine(Scene& scene, const Mesh& full, const Mesh& simple, const SeasonTrees* season) {
+    if (!std::ranges::all_of(full.primitives, sound) || (season != nullptr && !std::ranges::all_of(season->full.primitives, sound))) {
         return {};
     }
     const FirParts parts = partsOf(scene, full);
@@ -527,11 +541,12 @@ Mesh shapedPine(Scene& scene, const Mesh& full, const Mesh& simple) {
         constexpr double kOliveRed = 0.7;  // of its green
         muted[0] = muted[1] * kOliveRed;
     }
-    const std::array<float, 3> needles = leafTint(from.color, muted, kBrightness);
+    const std::array<float, 3> needles = season == nullptr ? leafTint(from.color, muted, kBrightness) : std::array<float, 3>{1, 1, 1};
 
+    const FirParts drawn = season != nullptr ? partsLike(parts, season->full) : parts;
     Mesh out;
     const float high = to.top / from.top, wide = to.reach / from.reach;
-    for (const auto& p : parts.boughs.primitives) {
+    for (const auto& p : drawn.boughs.primitives) {
         Material own = scene.materials[static_cast<std::size_t>(p.material)];
         for (std::size_t k = 0; k < 3; ++k) {
             own.color[k] *= needles[k];
@@ -548,13 +563,13 @@ Mesh shapedPine(Scene& scene, const Mesh& full, const Mesh& simple) {
     }
     // The trunk ends just below the highest needles.
     float trunkTop = 0;
-    for (const auto& p : parts.rest.primitives) {
+    for (const auto& p : drawn.rest.primitives) {
         for (std::size_t i = 2; i < p.positions.size(); i += 3) {
             trunkTop = std::max(trunkTop, p.positions[i]);
         }
     }
     const float trunkHigh = trunkTop > 0 ? to.top * 0.97f / trunkTop : 1.0f;
-    for (Primitive p : parts.rest.primitives) {
+    for (Primitive p : drawn.rest.primitives) {
         for (float& v : p.positions) {
             v *= trunkHigh;
         }
@@ -563,7 +578,7 @@ Mesh shapedPine(Scene& scene, const Mesh& full, const Mesh& simple) {
     return out;
 }
 
-Mesh shapedTree(Scene& scene, const Mesh& full, const Mesh& simple, int kind) {
+Mesh shapedTree(Scene& scene, const Mesh& full, const Mesh& simple, int kind, const SeasonTrees* season) {
     const Crown from = crownOf(scene, full), to = crownOf(scene, simple);
     if (!(from.bottom > 0) || !(to.bottom > 0) || from.bottom >= from.top || to.bottom >= to.top) {
         return {};
@@ -592,7 +607,7 @@ Mesh shapedTree(Scene& scene, const Mesh& full, const Mesh& simple, int kind) {
         return known->second;
     };
 
-    Mesh out = full;
+    Mesh out = season != nullptr ? season->full : full;
     for (auto& p : out.primitives) {
         const std::size_t points = p.positions.size() / 3;
         for (std::size_t i = 0; i < points; ++i) {
@@ -620,7 +635,9 @@ Mesh shapedTree(Scene& scene, const Mesh& full, const Mesh& simple, int kind) {
                 std::swap(p.indices[t + 1], p.indices[t + 2]);
             }
         }
-        p.material = tint(p.material, p.group == "foliage" ? leaves : bark);
+        if (season == nullptr) {
+            p.material = tint(p.material, p.group == "foliage" ? leaves : bark);
+        }
     }
     return out;
 }
@@ -662,7 +679,7 @@ bool sameTint(const Scene& scene, int a, int b) {
 
 } // namespace
 
-Mesh shapedClump(Scene& scene, const Mesh& full, const Mesh& simple) {
+Mesh shapedClump(Scene& scene, const Mesh& full, const Mesh& simple, const SeasonTrees* season) {
     constexpr std::size_t kMostTrees = 32;
     if (!std::ranges::all_of(full.primitives, sound)) {
         return {};
@@ -677,6 +694,15 @@ Mesh shapedClump(Scene& scene, const Mesh& full, const Mesh& simple) {
         const auto color = leafColor(scene, alone);
         (color[1] > 0 ? pictures : out).primitives.push_back(p);
     }
+    if (season != nullptr && !out.primitives.empty()) {
+        // The fence as the season shows it.
+        out.primitives.clear();
+        for (const auto& p : season->simple.primitives) {
+            if (!isShadow(p) && p.group.find("fence_") != std::string::npos) {
+                out.primitives.push_back(p);
+            }
+        }
+    }
     const std::vector<Bush> trees = bushesOf(pictures);
     if (trees.empty() || trees.size() > kMostTrees) {
         return {};
@@ -689,7 +715,7 @@ Mesh shapedClump(Scene& scene, const Mesh& full, const Mesh& simple) {
         const float x = trees[t].box.middle(0), y = trees[t].box.middle(1);
         Mesh own = trees[t].pictures;
         move(own, -x, -y);
-        Mesh tree = shapedTree(scene, full, own, static_cast<int>(t) + 1);
+        Mesh tree = shapedTree(scene, full, own, static_cast<int>(t) + 1, season);
         if (tree.primitives.empty()) {
             return {};
         }

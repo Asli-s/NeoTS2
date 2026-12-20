@@ -19,12 +19,19 @@ public:
     SnowReach() = default;
     // For the lot as it is built, with the objects now on it.
     SnowReach(const content::Lot& lot, const World& world);
+    // For the lot as it was saved.
+    explicit SnowReach(const content::Lot& lot);
 
     // Whether the point is open to the sky.
     bool open(std::int32_t storey, float x, float y) const;
+    // The same without an object there that keeps the weather off.
+    bool unsheltered(std::int32_t storey, float x, float y) const;
+    // Whether an object stands under a roof, a floor or another object. One off the lot doesn't.
+    bool shelters(const SimObject& object) const;
     bool liesOn(const World& world, const SimObject& object) const;
 
 private:
+    void readGrids(const content::Lot& lot);
     bool liesOnPortal(const SimObject& object, std::int32_t storey, float x, float y) const;
 
     OutsideGrid outside_;
