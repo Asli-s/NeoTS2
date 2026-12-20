@@ -1,6 +1,7 @@
 #pragma once
 
 #include "launcher/launcher_style.hpp"
+#include "launcher/release_check.hpp"
 #include "paths/game_folders.hpp"
 #include "settings/launcher_settings.hpp"
 
@@ -47,6 +48,7 @@ struct LauncherState {
     bool lightingImprovements = false; // see LauncherSettings::lightingImprovements
     bool noGameTips = false;          // see LauncherSettings::noGameTips
     bool gamepad = false;             // see LauncherSettings::gamepad
+    ReleaseCheck releaseCheck;
     std::string language;             // see LauncherSettings::language
     std::uint8_t gameLanguage = 1;    // the language the game itself would use, found once at start
     // The languages the chosen install is translated into and those the chosen save folder has fan

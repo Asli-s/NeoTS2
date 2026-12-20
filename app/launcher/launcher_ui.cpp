@@ -642,6 +642,25 @@ void drawProblem(LauncherState& state) {
     ImGui::EndPopup();
 }
 
+// News of a newer NeoTS2 on the Play row, when there is one.
+void drawReleaseNews(LauncherState& state, float top) {
+    state.releaseCheck.start();
+    if (const std::string newer = state.releaseCheck.newer(); !newer.empty()) {
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        ImGui::SetCursorPosY(top);
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("NeoTS2 %s is available.", newer.c_str());
+        state.playRowWidth += ImGui::GetItemRectSize().x + gap;
+        ImGui::SameLine();
+        ImGui::SetCursorPosY(top + ImGui::GetStyle().FramePadding.y);  // a link doesn't line up by itself
+        if (ImGui::TextLink("See what's new") && !SDL_OpenURL(kNewestRelease)) {
+            state.message = "Your browser couldn't be opened. The new version is at " + std::string(kNewestRelease);
+        }
+        state.playRowWidth += ImGui::GetItemRectSize().x + gap;
+        ImGui::SameLine();
+    }
+}
+
 void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
     ImGui::Separator();
     const bool hasInstall = state.install >= 0 && state.installs[static_cast<std::size_t>(state.install)].check.ready();
@@ -650,17 +669,18 @@ void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
     const float size = ImGui::GetFontSize();
     const ImVec2 button(size * 6, size * 2);
     ImGui::PopFont();
-    // Report a problem and "NeoTS2 is running." on the left, centred on the button's height, and Play in
+    // Report a problem, "NeoTS2 is running." and any news on the left, centred on the button's height, and Play in
     // the right corner.
     // The row needs its own width, as Play always reaches the window's edge.
     const float rowTop = ImGui::GetCursorPosY();
     const float rowLeft = ImGui::GetCursorPosX();
     // Measured before the text, which would leave less room after it and push Play to the left.
     const float rowRight = rowLeft + ImGui::GetContentRegionAvail().x;
+    const float smallTop = rowTop + (button.y - ImGui::GetFrameHeight()) / 2;
     state.playRowWidth = button.x;
 #if defined(_WIN32) || defined(NEOTS2_CRASHPAD)
     // On Linux and macOS, the game can only send reports in builds with the crash catcher.
-    ImGui::SetCursorPosY(rowTop + (button.y - ImGui::GetFrameHeight()) / 2);
+    ImGui::SetCursorPosY(smallTop);
     if (ImGui::Button("Report a problem...")) {
         ImGui::OpenPopup("Report a problem");
     }
@@ -668,11 +688,13 @@ void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
     ImGui::SameLine();
 #endif
     if (state.game) {
-        ImGui::SetCursorPosY(rowTop + (button.y - ImGui::GetTextLineHeight()) / 2);
+        ImGui::SetCursorPosY(smallTop);
+        ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("NeoTS2 is running.");
         state.playRowWidth += ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x;
         ImGui::SameLine();
     }
+    drawReleaseNews(state, smallTop);
     ImGui::SetCursorPos(ImVec2(std::max(rowRight - button.x, rowLeft), rowTop));
     ImGui::BeginDisabled(!hasSaves || state.game != nullptr);
     ImGui::PushFont(fonts.heading);

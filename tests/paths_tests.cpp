@@ -9,6 +9,7 @@
 #include "paths/save_folders.hpp"
 #include "paths/steam_files.hpp"
 #include "settings/launcher_settings.hpp"
+#include "settings/newer_release.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -223,6 +224,24 @@ void newSaveFoldersAreNamed() {
     CHECK(makeNewSaveFolder({}, "x").folder.empty());
     std::error_code error;
     fs::remove_all(root, error);
+}
+
+// Only a link to a release of NeoTS2 newer than the build counts as news.
+void newerReleaseIsFound() {
+    using ts2::settings::newerRelease;
+    const std::string page = "https://github.com/Asli-s/NeoTS2/releases/tag/v";
+    CHECK(newerRelease(page + "0.4.4", "0.4.3+abc") == "0.4.4");
+    CHECK(newerRelease(page + "0.10.0", "0.9.9+abc") == "0.10.0");
+    CHECK(!newerRelease(page + "0.4.3", "0.4.3+abc"));
+    CHECK(newerRelease(page + "0.4.3", "0.4.3-dev.12+abc") == "0.4.3");
+    CHECK(!newerRelease(page + "0.4.2", "0.4.3-dev.12+abc"));
+    for (const char* broken : {"", "1", "1.2", "1.2.", "1.2.x", "1.2.3.4", "1.2.3-beta", "-1.2.3", "99999.0.0", "99999999999999999999.0.0"}) {
+        CHECK(!newerRelease(page + broken, "0.4.3+abc"));
+    }
+    CHECK(!newerRelease("", "0.4.3+abc"));
+    CHECK(!newerRelease("https://example.com/releases/tag/v9.9.9", "0.4.3+abc"));
+    CHECK(!newerRelease("https://github.com/login", "0.4.3+abc"));
+    CHECK(!newerRelease(page + "0.4.4", "unknown"));
 }
 
 // The launcher's settings come back as saved. A file of another version, or a broken one, gives
@@ -567,6 +586,7 @@ std::vector<Test> pathsTests() {
         {"install root holds every pack", installRootHoldsEveryPack},
         {"save folders are judged one way", saveFoldersAreJudgedOneWay},
         {"new save folders are named", newSaveFoldersAreNamed},
+        {"newer release is found", newerReleaseIsFound},
         {"launcher settings round trip", launcherSettingsRoundTrip},
         {"work names stay NeoTS2's", workNamesStayNeoTS2s},
         {"long settings lists still load", longSettingsListsStillLoad},

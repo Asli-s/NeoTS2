@@ -192,8 +192,8 @@ if(WIN32)
     target_link_libraries(ts2paths PRIVATE shell32 ole32)
 endif()
 
-# The launcher's settings file. Like ts2paths, it must never link the engine's other libraries.
-add_library(ts2settings src/settings/launcher_settings.cpp)
+# The launcher's settings file and its look at release numbers. Like ts2paths, it must never link the engine's other libraries.
+add_library(ts2settings src/settings/launcher_settings.cpp src/settings/newer_release.cpp)
 target_include_directories(ts2settings PUBLIC src)
 target_link_libraries(ts2settings PRIVATE project_warnings)
 
@@ -1043,14 +1043,6 @@ else()
         if(gl2_enabled)
             add_dependencies(neots2 neots2_gl_shaders)
         endif()
-        # The build's version (release number and commit), for logs, crash reports, the exe's details and
-        # the screen (remade on every build).
-        set(version_header ${CMAKE_BINARY_DIR}/generated/neots2_version.hpp)
-        add_custom_target(neots2_version
-            COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_SOURCE_DIR} -DOUTPUT=${version_header} -DRELEASE=${PROJECT_VERSION}
-                    -DIS_RELEASE=${NEOTS2_RELEASE} -P ${CMAKE_SOURCE_DIR}/cmake/version.cmake
-            BYPRODUCTS ${version_header}
-            COMMENT "Stamping the build's version")
         target_include_directories(neots2 PRIVATE ${CMAKE_BINARY_DIR}/generated)
         if(WIN32)
             # Minidumps and stacks (dbghelp), opening the report's folder and link (shell32), the message
@@ -1119,6 +1111,15 @@ else()
         message(WARNING "SDL3, a shader compiler (dxc, or glslc off Windows), or spirv-cross on macOS not found: the renderer and the neots2 app are not built")
     endif()
 
+    # The build's version (release number and commit), for logs, crash reports, the exe's details, the
+    # screen and the launcher (remade on every build).
+    set(version_header ${CMAKE_BINARY_DIR}/generated/neots2_version.hpp)
+    add_custom_target(neots2_version
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_SOURCE_DIR} -DOUTPUT=${version_header} -DRELEASE=${PROJECT_VERSION}
+                -DIS_RELEASE=${NEOTS2_RELEASE} -P ${CMAKE_SOURCE_DIR}/cmake/version.cmake
+        BYPRODUCTS ${version_header}
+        COMMENT "Stamping the build's version")
+
     if(SDL3_FOUND)
         add_library(imgui STATIC third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp
                     third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
@@ -1141,8 +1142,9 @@ else()
         endforeach()
 
         add_executable(neots2-launcher WIN32 app/launcher/main.cpp app/launcher/launcher_ui.cpp app/launcher/game_start.cpp
-                       app/launcher/launcher_style.cpp app/launcher/running_games.cpp ${launcher_font_sources})
-        target_include_directories(neots2-launcher PRIVATE app)
+                       app/launcher/launcher_style.cpp app/launcher/running_games.cpp app/launcher/release_check.cpp ${launcher_font_sources})
+        target_include_directories(neots2-launcher PRIVATE app ${CMAKE_BINARY_DIR}/generated)
+        add_dependencies(neots2-launcher neots2_version)
         target_link_libraries(neots2-launcher PRIVATE ts2paths ts2settings imgui SDL3::SDL3 project_warnings)
         if(gl2_enabled)
             # So that it offers the OpenGL 2 choice only when the game has that renderer.
@@ -1154,6 +1156,7 @@ else()
         endif()
         if(WIN32)
             target_sources(neots2-launcher PRIVATE app/launcher/launcher.rc app/launcher/launcher.manifest)
+            target_link_libraries(neots2-launcher PRIVATE winhttp)  # asking for the newest release
         endif()
         if(MSVC)
             # SDL3.dll is loaded on first use, so the launcher can say what to do when it's missing.
