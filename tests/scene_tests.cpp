@@ -2002,6 +2002,37 @@ void objectsFadeNearTheCamera() {
     CHECK(objectfade::fadedByte(255, 0.0625f) == 16.0f / 255.0f);
 }
 
+// A cutscene's camera looks past what stands between it and the scene's actors: that fades away,
+// and what is beside them or behind them stays.
+void cutscenesSeePastWhatIsInTheWay() {
+    namespace objectfade = ts2::scene::objectfade;
+    using ts2::scene::propfade::Box;
+    objectfade::View view{{0, 0, 1}, {0, 1, 0}, 1, 2, false, {}};
+    objectfade::SubjectBox actors;
+    actors.add({{-0.5f, 3.5f, 0}, {0.5f, 4.5f, 2}}, true);
+    actors.add({{5, 3.9f, 0}, {5.2f, 4.1f, 0.2f}}, false);  // a small prop doesn't count
+    const objectfade::Subject subject = actors.seenFrom(view, 1.0f);
+    CHECK(std::fabs(subject.depth - 4) < 1e-5f && std::fabs(subject.box.low[2] - 0.6f) < 1e-5f && std::fabs(subject.box.high[2] - 1.9f) < 1e-5f);
+    CHECK(subject.box.high[0] == 0.5f);
+    const float half = std::sqrt(0.25f + 0.25f + 0.65f * 0.65f);
+    CHECK(std::fabs(subject.size - 0.6f * half / (std::tan(0.5f) * 4)) < 1e-5f);
+    const auto alpha = [&](const Box& box) {
+        return objectfade::alphaBefore(view, subject, {(box.low[0] + box.high[0]) / 2, (box.low[1] + box.high[1]) / 2, box.low[2]}, box);
+    };
+    CHECK(alpha({{-0.2f, 1.8f, 0}, {0.2f, 2.2f, 2}}) == 0.0f);          // across the line
+    const float radius = 2 * subject.size;  // how wide the view of the actors is halfway to them
+    const float beside = (0.3f - radius / 4) / (radius * 3 / 4);
+    CHECK(std::fabs(alpha({{-0.7f, 1.8f, 0}, {-0.3f, 2.2f, 2}}) - beside) < 1e-4f);  // just beside it
+    // The same with only 0.2 of it before the actors' side, so it stays more solid.
+    CHECK(std::fabs(alpha({{0.3f, 1.8f, 0}, {0.7f, 2.2f, 2}}) - (1 - (1 - beside) / 4)) < 1e-4f);
+    CHECK(alpha({{-1.0f, 1.8f, 0}, {-0.6f, 2.2f, 2}}) == 1.0f);         // well beside it
+    CHECK(alpha({{-0.2f, 4.5f, 0}, {0.2f, 4.9f, 2}}) == 1.0f);          // behind the actors
+    CHECK(alpha({{-0.2f, 20, 0}, {0.2f, 21, 2}}) == 1.0f);
+    CHECK(alpha({{0, 0, 0}, {-1, -1, -1}}) == 1.0f);                    // no box
+    const objectfade::Subject none = objectfade::SubjectBox{}.seenFrom(view, 1.0f);
+    CHECK(none.depth == 0 && none.size == 1);
+}
+
 // A placed prop's box is its model's box turned and moved, and the box around that.
 void placedPropBoxesTurnWithTheProp() {
     ts2::scene::Mesh mesh;
@@ -2627,6 +2658,23 @@ void sceneCutawayCutsWallsInFrontOfRooms() {
     CHECK(cutDown(inner, view));
     view.facing = {0, 1};  // between two rooms, whichever way the camera looks
     CHECK(cutDown(inner, view));
+    // A cutscene's cutaway cuts only the walls of its actors' rooms: the one between them always, and
+    // one to another room only from that room's side.
+    WallInfo chosen = inner;
+    chosen.rooms = {7, 8};
+    chosen.regions = {2, 3};
+    Scene house;
+    house.walls = {chosen};
+    View cutscene = view;
+    cutscene.rooms = cutawayRooms(house, {7, 0});
+    CHECK(cutscene.rooms == std::vector<std::int32_t>{2} && !cutDown(chosen, cutscene));
+    cutscene.facing = {0, -1};
+    CHECK(cutDown(chosen, cutscene));
+    cutscene.rooms = {2, 3};
+    cutscene.facing = {0, 1};
+    CHECK(cutDown(chosen, cutscene));
+    cutscene.rooms = std::vector<std::int32_t>{};
+    CHECK(!cutDown(chosen, cutscene));
     WallInfo outside = outer;
     outside.roomLeft = false;
     CHECK(!cutDown(outside, view));
@@ -3065,6 +3113,10 @@ void clipsWeighMorphs() {
         target.channels.push_back(c);
     }
     eyes->morphTargets.push_back(target);
+    // A clip's other targets are found by name, the second of one name too.
+    eyes->otherTargets = {{10, "viewersGroup", {}}, target};
+    CHECK(eyes->otherChannel("*", "L_EyeStretch") == &eyes->otherTargets[1].channels[1]);
+    CHECK(eyes->otherChannel("viewersGroup", "fov") == nullptr && eyes->otherChannel("camera", "eyedirection") == nullptr);
     ts2::scene::RigAnimation looking;
     looking.animation = eyes;
     std::vector<LayeredClip> eyeClips(1);
@@ -6406,6 +6458,7 @@ std::vector<Test> sceneTests() {
         {"broken particle blocks stay within limits", brokenParticleBlocksStayWithinLimits},
         {"props fade as the game fades them", propsFadeAsTheGameFadesThem},
         {"objects fade near the camera", objectsFadeNearTheCamera},
+        {"cutscenes see past what is in the way", cutscenesSeePastWhatIsInTheWay},
         {"placed prop boxes turn with the prop", placedPropBoxesTurnWithTheProp},
         {"imposter fade is squared", imposterFadeIsSquared},
         {"only props near the lot fade", onlyPropsNearTheLotFade},

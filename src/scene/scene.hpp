@@ -549,6 +549,8 @@ struct WallInfo {
     std::array<int, 2> corners{-1, -1};
     std::array<std::int16_t, 4> tiles{};  // x0, y0, x1 and y1 in the lot's own frame
     bool blocksLight = true;              // by its wall style
+    // The room on its left and right side, and the region of the game's room layer 0 each lies in.
+    std::array<std::int32_t, 2> rooms{}, regions{};
 };
 
 // Numbers the corners walls share: those at one point of one storey.

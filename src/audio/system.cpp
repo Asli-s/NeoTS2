@@ -912,6 +912,10 @@ void System::setPaused(bool paused) {
     impl_->manager.setGamePaused(paused);
 }
 
+void System::setDipping(bool on) {
+    impl_->manager.setDipping(on);
+}
+
 void System::setSpeed(int index) {
     impl_->manager.setSpeedIndex(index);
 }

@@ -4019,6 +4019,123 @@ void cinematicChecksItsActorsAndStartsNone() {
     CHECK(run(owner::kTemp, 0).reason == "could not find object reference");
 }
 
+// A cutscene loads with its actors, waits for the first of them to animate, makes and animates its
+// props, and takes them away when the camera's animation is over. Dialogs wait meanwhile.
+void cutscenePlaysFromItsFirstAnimationToItsCamerasEnd() {
+    using namespace ts2::sim;
+    auto scene = std::make_shared<ts2::cinematic::Scene>();
+    scene->name = "firstKiss_cine";
+    scene->camera = "o-cinecam-firstKiss";
+    scene->cameraClips = 1;
+    ts2::cinematic::Actor kisser, kissee, extra, lights;
+    kisser.name = "kisser";
+    kissee.name = "kissee";
+    kisser.required = kissee.required = true;
+    extra.name = "extra";
+    extra.required = false;
+    lights.name = "lights";
+    lights.created = lights.atOrigin = true;
+    lights.model = "cineLightRig";
+    lights.animations = {"o-lights-1_anim", "o-lights-2_anim"};
+    extra.atOrigin = true;
+    extra.animations = {"b-baby_anim"};
+    scene->actors = {kisser, kissee, extra, lights};
+
+    MemoryCodeSource code;
+    code.addStrings(kObjectGroup, 0x97, {"firstKiss"});
+    code.addObjectType(kLampGroup, typed(kCutsceneProp));
+    SmallWorld w;
+    World& world = w.world;
+    world.setCutsceneScenes([&](const std::string& name) { return name == "firstKiss_cine" ? scene : nullptr; });
+    world.setAnimationLengths([](const std::string& name) -> std::optional<float> {
+        return name == "o-cinecam-firstKiss" ? std::optional<float>(5000.0f) : name.starts_with("o-lights") || name == "b-baby" || name.ends_with("soc-admire") ? std::optional<float>(1000.0f) : std::nullopt;
+    });
+    Instruction in = primitiveCall(0x007B, T, F);
+    in.operands[5] = 0x02;  // flipped by temp 0
+    in.operands[9] = owner::kTemp;
+    in.operands[10] = 1;
+    code.add(kObjectGroup, 0x1000, bhav({in}));
+    in.operands[5] = 0x04;  // at once
+    code.add(kObjectGroup, 0x1001, bhav({in}));
+    Instruction ask = primitiveCall(0x0024, T, F);
+    code.add(kObjectGroup, 0x1002, bhav({ask}));
+    Vm vm(code, {}, &world);
+    vm.globals[global::kEventCameras] = 1;
+    SimObject& sim = *world.find(5);
+    SimObject& other = *world.find(7);
+    sim.x = 3 << 16;
+    sim.y = 4 << 16;
+    sim.level = 1;
+    sim.data[1] = 2;
+    w.controller->thread.temps[0] = 1;
+    w.controller->thread.temps[1] = 3;
+    auto& actors = world.find(3)->arrays;
+    actors.assign(1, {sim.id});
+    // A required actor is missing, then there is one where the scene makes its own.
+    CHECK(vm.run(*w.controller, 0x1000).reason == "cinematic is missing a required actor");
+    actors[0] = {sim.id, other.id, 0, 2};
+    CHECK(vm.run(*w.controller, 0x1000).reason == "cinematic makes this actor itself");
+    actors[0] = {sim.id, 99};
+    CHECK(vm.run(*w.controller, 0x1000).reason == "cinematic actor is not valid");
+    CHECK(!world.cutscene());
+    // Special Event Cameras off.
+    actors[0] = {sim.id, other.id};
+    vm.globals[global::kEventCameras] = 0;
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::False && !world.cutscene());
+    vm.globals[global::kEventCameras] = 1;
+
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::True);
+    CHECK(world.cutscene() && !world.cutscene()->playing && world.cutscene()->flipped && !world.cutscene()->wholeHouse && !world.cutscene()->solidObjects);
+    CHECK(world.cutscene()->has(sim.id) && world.cutscene()->has(other.id) && !world.cutscene()->has(0));
+    CHECK(world.cutscene()->actors[2].object == 0 && world.cutscene()->originObject() == sim.id);
+    CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::False);  // one is loaded
+    CHECK(vm.run(*world.find(2), 0x1002).outcome == Outcome::Sleeping);
+    stepCutscene(world, world.clockMs());
+    CHECK(world.cutscene() && !world.cutscene()->playing);
+    // The first actor to animate starts it.
+    Instruction animate = primitiveCall(0x006A, T, E);
+    animate.operands[3] = 32;
+    animate.operands[6] = 0x83;
+    code.addStrings(kObjectGroup, 0x83, {"soc-admire"});
+    code.add(kObjectGroup, 0x1003, bhav({animate}));
+    sim.interactionPartner = other.id;
+    sim.personData[0x3A] = other.personData[0x3A] = 30;
+    CHECK(vm.run(sim, kObjectGroup, 0x1003).outcome == Outcome::Sleeping && world.cutscene()->playing);
+    CHECK(world.cutscene()->camera[0].startMs == sim.animation->startMs);
+    endCutscene(world);
+    CHECK(!world.cutscene());
+
+    // A newborn still off the lot, a ring on the first Sim's hand and the plumbob over its head, in
+    // the object that holds it there.
+    constexpr std::uint32_t kPlumbBob = 0xF37E5AE0;
+    SimObject& baby = world.create(kObjectGroup, typed(0x51515152));
+    SimObject& ring = world.create(kObjectGroup, typed(0x51515153));
+    SimObject& holder = world.create(kObjectGroup, typed(0x51515154));
+    SimObject& plumbBob = world.create(kObjectGroup, typed(kPlumbBob));
+    ring.data[2] = holder.data[2] = sim.id;
+    plumbBob.data[2] = holder.id;
+    actors[0] = {sim.id, other.id, baby.id};
+    CHECK(vm.run(*w.controller, 0x1001).outcome == Outcome::True);
+    CHECK(world.cutscene() && world.cutscene()->playing && !world.cutscene()->flipped);
+    if (!world.cutscene()) {
+        return;
+    }
+    CHECK(baby.x == sim.x && baby.y == sim.y && baby.level == 1 && baby.data[1] == 2);
+    CHECK(world.cutscene()->shows(sim.id) && world.cutscene()->shows(ring.id) && !world.cutscene()->shows(plumbBob.id));
+    CHECK(world.cutscene()->hides(plumbBob) && !world.cutscene()->hides(ring) && !world.cutscene()->hides(sim));
+    const std::int16_t prop = world.cutscene()->actors[3].object;
+    const SimObject* made = world.find(prop);
+    CHECK(made != nullptr && made->model == "cineLightRig" && made->x == sim.x && made->y == sim.y && made->data[1] == 2);
+    CHECK(made->animation && made->animation->name == "o-lights-1" && made->animation->startMs == world.clockMs());
+    const double start = world.clockMs();
+    stepCutscene(world, start + 1500);
+    CHECK(made->animation->name == "o-lights-2" && made->animation->startMs == start + 1000);
+    stepCutscene(world, start + 4999);
+    CHECK(world.cutscene() && world.find(prop) != nullptr);
+    stepCutscene(world, start + 5000);
+    CHECK(!world.cutscene() && world.find(prop) == nullptr && world.find(sim.id) != nullptr);
+}
+
 // RayTrace's rules over the hits nearest first, as the game decides them: the watching Sim's own body
 // (from its slot) is passed, the TV ends it clear with its id, another Sim in the way blocks with its id.
 // One wall face may be passed but leaves the ray blocked, and two block at once. Floors block.
@@ -5833,6 +5950,7 @@ std::vector<Test> vmObjectTests() {
         {"Effect Stop/Start asks for effects", effectStopStartAsksForEffects},
         {"Effect Stop/Start names a Sim's bone from the template person", effectStopStartNamesASimsBoneFromTheTemplatePerson},
         {"Cinematic checks its actors and starts none", cinematicChecksItsActorsAndStartsNone},
+        {"a cutscene plays from its first animation to its camera's end", cutscenePlaysFromItsFirstAnimationToItsCamerasEnd},
         {"RayTrace rules judge the hits", rayTraceRulesJudgeTheHits},
         {"RayTrace asks the scene and writes temp 0", rayTraceAsksTheSceneAndWritesTemp0},
         {"dialogs answer as the game does headless", dialogsAnswerAsTheGameDoesHeadless},

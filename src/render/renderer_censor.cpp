@@ -92,7 +92,7 @@ void SdlGpuRenderer::drawCensored(Frame& f, SDL_GPUTexture* target, SDL_GPUTextu
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     f.pass = SDL_BeginGPURenderPass(f.cmd, &color, 1, &depth);
     drawCensorCells(f, (how.smooth ? smooth_ : single_).censor, censorScene_.texture);
-    if (!how.film && !sprites_.empty() && spriteVertices_) {
+    if (!how.film && spritesReady()) {
         drawSprites(f);
     }
     SDL_EndGPURenderPass(f.pass);

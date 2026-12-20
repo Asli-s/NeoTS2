@@ -524,6 +524,8 @@ void Game::leaveLot() {
     // The next lot reuses object ids.
     lotPose_ = {};
     lotRouteModels_.reset();
+    endCutsceneView();
+    dropCrossFade();
     if (freeCam_) {
         freeCam_.reset();
         freeMouse_.reset();
@@ -627,6 +629,7 @@ void Game::startLotLife() {
             return lot_.lotWalls && lotContent_ &&
                    lot_.lotWalls->hiddenPosts.contains({ts2::content::gridIndex(*lotContent_, level), static_cast<float>(x), static_cast<float>(y)});
         });
+        giveCutscenes();
         lotLife_->simulation().world().setDeclinesGameTips(options_.noGameTips);
         lotLife_->simulation().world().setCreateSimLot(createSim_.has_value());
         lotLife_->simulation().world().setGameWideInventory(gameWide_->inventory());

@@ -154,6 +154,18 @@ std::uint16_t loadedCategory(std::uint32_t stored, std::uint32_t version) {
 
 } // namespace
 
+const Channel* Animation::otherChannel(std::string_view target, std::string_view channel) const {
+    for (const MorphTarget& t : otherTargets) {
+        if (t.group == target) {
+            const auto at = std::find_if(t.channels.begin(), t.channels.end(), [&](const Channel& c) { return c.name == channel; });
+            if (at != t.channels.end()) {
+                return &*at;
+            }
+        }
+    }
+    return nullptr;
+}
+
 Animation parse(std::span<const std::uint8_t> data) {
     // The resource block names it (cSGResource: id, version, then the name with a one-byte
     // length). The memory image follows, after its size.
@@ -326,6 +338,8 @@ Animation parse(std::span<const std::uint8_t> data) {
     for (std::size_t t = 0; t < channels.size(); ++t) {
         if (drivesShape(t)) {
             a.morphTargets.push_back({a.targetTypes[t], targetNames[t], std::move(channels[t])});
+        } else if (t > 0) {
+            a.otherTargets.push_back({a.targetTypes[t], targetNames[t], std::move(channels[t])});
         }
     }
     if (!channels.empty() && !drivesShape(0)) {

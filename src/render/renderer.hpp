@@ -69,6 +69,9 @@ public:
     void setAmbientOcclusion(float strength) override;
     void setAmbientOcclusionHalfSize(bool half) override;
     void setFilmEffects(const std::optional<FilmEffects>& effects) override;
+    [[nodiscard]] bool holdView(const Camera& camera) override;
+    void setHeldView(float strength) override { heldStrength_ = strength; }
+    void dropHeldView() override;
     [[nodiscard]] Prepared prepare(const scene::Scene& scene) const override;
     void upload(Prepared prepared) override;
     [[nodiscard]] Prepared swap(Prepared prepared) override;
@@ -206,7 +209,9 @@ private:
     void makeShadowPipelines(const std::filesystem::path& shaders);
     void destroy();
     void releaseSprites();
+    // The sprites' corners, then the held view's.
     void uploadSpriteVertices(SDL_GPUCommandBuffer* cmd, unsigned width, unsigned height);
+    [[nodiscard]] bool spritesReady() const { return (!sprites_.empty() || holdsView()) && spriteVertices_ != nullptr; }
     void uploadJoints(SDL_GPUCommandBuffer* cmd);
     // Records one frame. False when it couldn't (no depth buffer), with nothing recorded.
     [[nodiscard]] bool render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, unsigned width, unsigned height, const Camera& camera);
@@ -365,6 +370,10 @@ private:
     SDL_GPUTexture* keptTarget(unsigned width, unsigned height);
     void showKept(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* screen);
     DepthBuffer kept_;
+    // The view held to fade from and how strongly it shows, with the texture the next one is drawn into.
+    DepthBuffer held_, nextHeld_;
+    float heldStrength_ = 0;
+    [[nodiscard]] bool holdsView() const { return heldStrength_ > 0 && held_.texture != nullptr; }
     bool keepFrames_ = false, keptShown_ = false;
     int smoothSamples_ = 1;  // of the main view: 1, or 2, 4 or 8 when smoothing edges
     int mostSmoothSamples_ = 1;  // asked once when the renderer is made

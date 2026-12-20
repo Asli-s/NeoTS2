@@ -704,6 +704,9 @@ public:
     void setCamera(const std::array<float, 3>& eye) { cameraEye_ = eye; }
     // How objects fade near the camera, none for a camera whose file doesn't ask for it.
     void setObjectFade(const std::optional<ts2::scene::objectfade::View>& view) { objectFade_ = view; }
+    // The same for a view that changed after the scene was brought up to date, as a cutscene's camera
+    // does. `pose` is the scene's as last posed.
+    void fadeObjects(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, const std::optional<ts2::scene::objectfade::View>& view);
 
     // The lot objects whose materials the last update changed (scene instance, its materials), for
     // the renderer. Materials new to the lot were added to its scene.
@@ -995,6 +998,8 @@ private:
     void hangInAnimated(ts2::scene::Scene& scene);
     void shadeHeld(ts2::scene::Scene& scene);
     void shapeColors(ts2::scene::Scene& scene);
+    float simNearFade(const ts2::scene::Scene& scene, std::int16_t sim) const;
+    void fadeSims(ts2::scene::Scene& scene);
     // The alpha the camera's nearness gives an object, 1 when it doesn't fade.
     float nearFade(const ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object) const;
     void leaveOutOfReflections(ts2::scene::Scene& scene);
@@ -1135,6 +1140,9 @@ private:
     std::map<std::uint32_t, ts2::scene::PlatformTurn> platformTurns_;  // by object
     std::optional<std::array<float, 3>> cameraEye_;
     std::optional<ts2::scene::objectfade::View> objectFade_;
+    const ts2::scene::ScenePose* fadePose_ = nullptr;  // only during fadeObjects
+    std::set<std::size_t> fadedSims_;  // instances of Sims a cutscene hides
+    std::set<std::int16_t> goneSims_;  // and the Sims, whose carried things go with them
     ts2::scene::Transform lotFrame_;  // the lot's place in the scene
     ts2::sim::TickPacer pacer_;
     double watchMs_ = 0;      // real ms the speed clock has run, which stops while paused

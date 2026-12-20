@@ -1,5 +1,8 @@
 #pragma once
 
+#include "scene/prop_fade.hpp"
+#include "scene/scene.hpp"
+
 #include <array>
 #include <cmath>
 #include <optional>
@@ -7,7 +10,21 @@
 // The lot's objects that turn see-through as the camera comes near, so they don't stand in the view:
 // trees, ceiling lamps, chimneys, roof trim (those with object data 0x28, flag field 2, flag 4).
 // The camera files' objectFadeDistance and objectFadeFalloff say from where and how fast.
+// A cutscene's camera has a rule of its own: everything between it and the scene's actors fades.
+namespace ts2::scene {
+
+struct ScenePose;
+
+} // namespace ts2::scene
+
 namespace ts2::scene::objectfade {
+
+// What a cutscene's camera looks at.
+struct Subject {
+    propfade::Box box;
+    float depth = 0;  // how far in front of the camera its middle is
+    float size = 0;   // how much of the view it fills, up to 1
+};
 
 // The camera and its settings. All places are in the scene's coordinates.
 struct View {
@@ -16,7 +33,32 @@ struct View {
     float distance = 0;            // objectFadeDistance, in tiles
     float falloff = 1;             // objectFadeFalloff
     bool everyObject = false;      // objectFadeAllObjects: objects without the flag fade too
+    std::optional<Subject> subject;  // objectFadeCineCam: the cutscene's rule (alphaBefore) in place of the distance
 };
+
+// The box around a cutscene's actors, without their feet and the tops of their heads.
+class SubjectBox {
+public:
+    // Adds an actor as drawn. A small one that isn't a Sim doesn't count.
+    void add(const propfade::Box& drawn, bool isSim);
+    // `fov` is the camera's across the view, in radians.
+    Subject seenFrom(const View& view, float fov) const;
+
+private:
+    std::optional<propfade::Box> box_;
+};
+
+// Whether an object standing at `origin` is near enough to the camera for a cutscene to fade it.
+bool mayFade(const View& view, const Subject& subject, const std::array<float, 3>& origin);
+
+// The alpha a cutscene gives an object standing at `origin` and filling `box`: lower the nearer its
+// box comes to the line from the camera to the subject. 1 for one far from that line, level with the
+// subject or behind it.
+float alphaBefore(const View& view, const Subject& subject, const std::array<float, 3>& origin, const propfade::Box& box);
+
+// The box around an instance, or around all of a Sim, as last posed. None while hidden.
+std::optional<propfade::Box> drawnBox(const Scene& scene, const ScenePose& pose, std::size_t instance);
+std::optional<propfade::Box> drawnBox(const Scene& scene, const ScenePose& pose, const Actor& sim);
 
 // The alpha of an object standing at `origin`: the share of the fade distance it is in front of the
 // camera, measured along the camera's view, to the power of the falloff. 1 from the fade distance on

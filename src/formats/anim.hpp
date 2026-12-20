@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ts2::anim {
@@ -147,6 +148,12 @@ struct Animation {
         std::vector<Channel> channels;
     };
     std::vector<MorphTarget> morphTargets;
+    // What else it drives beside its skeleton, by type: a cutscene camera's clip sets the view's
+    // "fov" and the "cameraletterbox" of the post-processing material, one value each.
+    std::vector<MorphTarget> otherTargets;
+
+    // The channel `name` of the other target `target`, null when the clip has none.
+    const Channel* otherChannel(std::string_view target, std::string_view name) const;
 };
 constexpr std::uint16_t kMorphTargetType = 7, kEyeTargetType = 9;
 

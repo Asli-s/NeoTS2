@@ -35,6 +35,7 @@ constexpr std::size_t kDayCount = 0x1C;  // days played, its remainder by 7 the 
 constexpr std::size_t kDaysPerMonth = 0x1D;
 constexpr std::size_t kFreeWill = 0x1E;  // 0 when the player turned Free Will off for the lot
 constexpr std::size_t kDayOfWeek = 0x22;  // 0 Monday
+constexpr std::size_t kEventCameras = 0x2D;  // the Special Event Cameras option. At 0 no cutscene plays
 constexpr std::size_t kLotValueHigh = 0x2E;  // the land's value / 1000, the rest in the next global
 constexpr std::size_t kLotValueLow = 0x2F;
 constexpr std::size_t kObjectsValueHigh = 0x30;  // the objects' value the same way

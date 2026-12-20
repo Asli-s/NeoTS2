@@ -930,11 +930,11 @@ void SdlGpuRenderer::uploadJoints(SDL_GPUCommandBuffer* cmd) {
     SDL_EndGPUCopyPass(copy);
 }
 
-void SdlGpuRenderer::uploadSpriteVertices(SDL_GPUCommandBuffer* cmd, unsigned, unsigned) {
-    if (sprites_.empty()) {
+void SdlGpuRenderer::uploadSpriteVertices(SDL_GPUCommandBuffer* cmd, unsigned width, unsigned height) {
+    if (sprites_.empty() && !holdsView()) {
         return;
     }
-    const auto count = static_cast<unsigned>(sprites_.size() * 6);
+    const auto count = static_cast<unsigned>((sprites_.size() + (holdsView() ? 1 : 0)) * 6);
     if (count > spriteCapacity_) {
         if (spriteVertices_) {
             SDL_ReleaseGPUBuffer(device_, spriteVertices_);
@@ -954,7 +954,7 @@ void SdlGpuRenderer::uploadSpriteVertices(SDL_GPUCommandBuffer* cmd, unsigned, u
         return;
     }
     auto* out = static_cast<float*>(mapped);
-    for (const auto& s : sprites_) {
+    const auto put = [&out](const Sprite& s) {
         const float corners[6][4] = {{s.x0, s.y0, s.u0, s.v0}, {s.x1, s.y0, s.u1, s.v0}, {s.x1, s.y1, s.u1, s.v1},
                                      {s.x0, s.y0, s.u0, s.v0}, {s.x1, s.y1, s.u1, s.v1}, {s.x0, s.y1, s.u0, s.v1}};
         for (const auto& c : corners) {
@@ -962,6 +962,16 @@ void SdlGpuRenderer::uploadSpriteVertices(SDL_GPUCommandBuffer* cmd, unsigned, u
             std::memcpy(out, vertex, sizeof(vertex));
             out += kSpriteFloats;
         }
+    };
+    for (const auto& s : sprites_) {
+        put(s);
+    }
+    if (holdsView()) {
+        Sprite view;
+        view.x1 = static_cast<float>(width);
+        view.y1 = static_cast<float>(height);
+        view.color[3] = heldStrength_;
+        put(view);
     }
     SDL_UnmapGPUTransferBuffer(device_, spriteUpload_.buffer);
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);

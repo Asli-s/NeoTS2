@@ -255,7 +255,7 @@ void LotLife::hideModels(ts2::scene::Scene& scene) {
     const auto& world = sim_->world();
     const auto hiddenId = [&](std::uint32_t id) {
         const auto* object = id <= static_cast<std::uint32_t>(INT16_MAX) ? world.find(static_cast<std::int16_t>(id)) : nullptr;
-        return object != nullptr && ts2::sim::modelHidden(*object);
+        return object != nullptr && (ts2::sim::modelHidden(*object) || (world.cutscene() && world.cutscene()->hides(*object)));
     };
     const auto hide = [&](std::size_t index, bool hidden) {
         if (index < scene.instances.size() && scene.instances[index].hidden != hidden) {
@@ -731,11 +731,13 @@ void LotLife::shadeHeld(ts2::scene::Scene& scene) {
 }
 
 // Objects with flag field 2 (object data 0x28) flag 4 fade, by where they stand. One in a slot is never
-// more solid than the object holding it.
+// more solid than the object holding it. In a cutscene everything but its actors, what they carry,
+// doors and windows fades, by its box.
 float LotLife::nearFade(const ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object) const {
     constexpr std::size_t kFlagField2 = 0x28;
     constexpr int kFadesNearCamera = 1 << 3;
     constexpr int kMostHolders = 16;  // guards against objects that hold each other
+    constexpr int kDoorType = 8, kWindowType = 9;
     if (!objectFade_) {
         return 1;
     }
@@ -743,23 +745,112 @@ float LotLife::nearFade(const ts2::scene::Scene& scene, const ts2::scene::Placed
     const auto* at = &placed;
     const auto* held = &object;
     for (int holders = 0; holders < kMostHolders; ++holders) {
-        if (!objectFade_->everyObject && (held->data[kFlagField2] & kFadesNearCamera) == 0) {
-            break;
-        }
         std::array<float, 3> origin{};
         scene.instances[at->instance].transform.apply(origin.data(), true);
-        alpha = std::min(alpha, ts2::scene::objectfade::alphaAt(*objectFade_, origin));
+        if (objectFade_->subject) {
+            const auto& cutscene = sim_->world().cutscene();
+            const int type = held->definition.field(ts2::objd::field::kType);
+            if (fadePose_ == nullptr || type == kDoorType || type == kWindowType || (cutscene && cutscene->shows(held->id))) {
+                break;
+            }
+            const bool inReach = ts2::scene::objectfade::mayFade(*objectFade_, *objectFade_->subject, origin);
+            if (const auto box = inReach ? ts2::scene::objectfade::drawnBox(scene, *fadePose_, at->instance) : std::nullopt) {
+                alpha = std::min(alpha, ts2::scene::objectfade::alphaBefore(*objectFade_, *objectFade_->subject, origin, *box));
+            }
+        } else if (!objectFade_->everyObject && (held->data[kFlagField2] & kFadesNearCamera) == 0) {
+            break;
+        } else {
+            alpha = std::min(alpha, ts2::scene::objectfade::alphaAt(*objectFade_, origin));
+        }
         const std::int16_t holder = held->data[kContainerField];
         held = holder > 0 ? sim_->world().find(holder) : nullptr;
         const auto next = held == nullptr ? scene.placedObjects.end()
                                           : std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(),
                                                          [&](const auto& p) { return p.object == static_cast<std::uint32_t>(holder); });
         if (next == scene.placedObjects.end() || next->instance >= scene.instances.size()) {
+            alpha = std::min(alpha, objectFade_->subject && goneSims_.contains(holder) ? 0.0f : 1.0f);
             break;
         }
         at = &*next;
     }
     return alpha;
+}
+
+// The same for a Sim, who fades only in a cutscene, when not one of its actors. 1 for any other object.
+float LotLife::simNearFade(const ts2::scene::Scene& scene, std::int16_t sim) const {
+    const auto& cutscene = sim_->world().cutscene();
+    if (!objectFade_ || !objectFade_->subject || fadePose_ == nullptr || sim <= 0 || (cutscene && cutscene->has(sim))) {
+        return 1;
+    }
+    const auto actor = std::find_if(scene.actors.begin(), scene.actors.end(), [&](const auto& a) { return a.object == static_cast<std::uint32_t>(sim); });
+    if (actor == scene.actors.end()) {
+        return 1;
+    }
+    std::array<float, 3> origin{};
+    actor->place.apply(origin.data(), true);
+    if (!ts2::scene::objectfade::mayFade(*objectFade_, *objectFade_->subject, origin)) {
+        return 1;
+    }
+    const auto box = ts2::scene::objectfade::drawnBox(scene, *fadePose_, *actor);
+    return box ? ts2::scene::objectfade::alphaBefore(*objectFade_, *objectFade_->subject, origin, *box) : 1;
+}
+
+// Sims the cutscene's camera looks past go whole, in the shape colour fading objects have. One goes
+// when an object there would be down to three quarters, and is back once nothing fades it at all.
+void LotLife::fadeSims(ts2::scene::Scene& scene) {
+    constexpr std::size_t kRedField = 0x49, kGreenField = 0x4A, kBlueField = 0x4B;
+    const auto byte = [](std::int16_t value) { return static_cast<float>(static_cast<std::uint8_t>(value)) / 255.0f; };
+    const auto& cutscene = sim_->world().cutscene();
+    const bool fading = cutscene && objectFade_ && objectFade_->subject;
+    if (!fading && fadedSims_.empty()) {
+        goneSims_.clear();
+        return;
+    }
+    std::set<std::size_t> faded;
+    std::set<std::int16_t> goneNow;
+    for (const auto& actor : scene.actors) {
+        const auto* sim = fading && actor.object != 0 && actor.object <= static_cast<std::uint32_t>(INT16_MAX) ? sim_->world().find(static_cast<std::int16_t>(actor.object)) : nullptr;
+        if (sim == nullptr || cutscene->has(sim->id)) {
+            continue;
+        }
+        float alpha = simNearFade(scene, sim->id);
+        const auto seat = std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(), [&](const auto& p) {
+            return sim->data[kContainerField] > 0 && p.object == static_cast<std::uint32_t>(sim->data[kContainerField]);
+        });
+        const auto* seatObject = seat != scene.placedObjects.end() && seat->instance < scene.instances.size() ? sim_->world().find(sim->data[kContainerField]) : nullptr;
+        if (seatObject != nullptr) {
+            alpha = std::min(alpha, nearFade(scene, *seat, *seatObject));
+        }
+        constexpr float kGoes = 0.75f;
+        const bool gone = alpha <= kGoes || (alpha < 1 && goneSims_.contains(sim->id));
+        if (gone) {
+            goneNow.insert(sim->id);
+        }
+        for (const auto& part : actor.skinned) {
+            if (gone && part.instance < scene.instances.size()) {
+                scene.instances[part.instance].shapeColor = std::array<float, 4>{byte(sim->data[kRedField]), byte(sim->data[kGreenField]), byte(sim->data[kBlueField]),
+                                                                                  0.0f};
+                faded.insert(part.instance);
+                shapeColored_.push_back(part.instance);
+            }
+        }
+    }
+    for (const std::size_t instance : fadedSims_) {
+        if (!faded.contains(instance) && instance < scene.instances.size()) {
+            scene.instances[instance].shapeColor.reset();
+            shapeColored_.push_back(instance);
+        }
+    }
+    fadedSims_ = std::move(faded);
+    goneSims_ = std::move(goneNow);
+}
+
+void LotLife::fadeObjects(ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, const std::optional<ts2::scene::objectfade::View>& view) {
+    objectFade_ = view;
+    fadePose_ = &pose;
+    fadeSims(scene);
+    shapeColors(scene);
+    fadePose_ = nullptr;
 }
 
 // The game's shape colour on an object in its fading draw style (object data 0x47, the draw style, at

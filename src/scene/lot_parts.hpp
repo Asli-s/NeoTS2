@@ -307,6 +307,7 @@ struct ThickWall {
     // Indoors on that side by the game's room layer 0, which counts balconies and decks as outdoors.
     // Cutaway decides by it.
     bool indoorLeft = false, indoorRight = false;
+    std::array<std::int32_t, 2> rooms{}, regions{};  // see WallInfo
     std::string left, right;
     std::string leftCovering, rightCovering;  // each side's covering, without door and window holes
     WallCeiling ceiling;

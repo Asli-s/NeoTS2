@@ -63,7 +63,6 @@ public:
     void setGroupMuted(Group group, bool muted);
     void setMuted(bool muted);
     // Cinematic dip: effects, voices, music and the stereo fall to the tuning's levels and come back.
-    // Nothing calls it yet, as the game starts it from the cinematic camera.
     void setDipping(bool on);
     // The sound quality option's AudioPerformance, 0 to 2.
     void setPerformanceLevel(int level);

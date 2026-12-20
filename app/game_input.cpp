@@ -259,6 +259,9 @@ void Game::lotAction(app::LotUi::Action action) {
         applyLotViewOptions();
         applyNeighborHouses();
         renderer_.show(lotShown());
+        if (lotLife_) {
+            lotLife_->simulation().globals()[ts2::sim::global::kEventCameras] = lotUi_.gameOptions().flag(app::GameOptionsPanel::kEventCameras, true) ? 1 : 0;
+        }
         if (const auto freeWill = lotUi_.takeFreeWill(); freeWill && lotLife_) {
             lotLife_->simulation().globals()[ts2::sim::global::kFreeWill] = *freeWill ? 1 : 0;
         }
@@ -1533,6 +1536,9 @@ void Game::handleEvent(const pf::Event& e) {
     }
     if (createSim_) {
         createSimEvent(e);
+        return;
+    }
+    if (watchingCutscene() && e.type != pf::Event::Type::Quit) {
         return;
     }
     // Any input ends the neighborhood camera's drift.

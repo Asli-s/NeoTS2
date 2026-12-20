@@ -708,13 +708,18 @@ void Game::moveLotCamera(float dt) {
     } else {
         puckCamera();
         orbit_.keysTaken = cheatConsole_.takesKeys();
-        orbit_.cameraHeld = dialogOpen();
+        orbit_.cameraHeld = dialogOpen() || cutsceneView_;
         orbit_.gamePixel = pf::firstWindowDisplayScale();
         app::orbitStep(orbit_, dt, width_, height_, [&] { cameraHeight_.apply(orbit_, lot_, lotVisible_, lotPlace_, lotView_.view.level); });
         lotView_.view.facing = orbit_.facing();
     }
     lotUi_.showTracked(orbit_.subject ? trackedSim_ : 0);
-    const auto eye = viewCamera().eye;
+    const auto camera = viewCamera();
+    const auto eye = camera.eye;
+    if (cutsceneCamera_) {
+        const float x = camera.target[0] - eye[0], y = camera.target[1] - eye[1], length = std::hypot(x, y);
+        lotView_.view.facing = length > 0 ? std::array<float, 2>{x / length, y / length} : lotView_.view.facing;
+    }
     float at[3] = {eye[0], eye[1], eye[2]};
     lotPlace_.rigidInverse().apply(at, true);
     lotView_.view.eyeHeight = at[2];
@@ -957,7 +962,7 @@ void Game::updatePortraits(std::uint64_t now) {
 
 std::optional<ts2::scene::objectfade::View> Game::objectFade() const {
     const auto& rig = freeCam_ ? freeRig_ : orbit_.rig;
-    if (createSimView() || !rig) {
+    if (createSimView() || cutsceneCamera_ || !rig) {  // a cutscene's camera has its own (cutsceneFade)
         return std::nullopt;
     }
     ts2::scene::objectfade::View view;
@@ -1243,6 +1248,7 @@ void Game::updateLot(std::uint64_t now) {
     if (lotLife_) {
         updatePortraits(now);
         runLotLife(now);
+        followCutscene(dt);
         updateInventoryHand();
         updateCatalogPicks();
         followLotMode();
@@ -1536,7 +1542,7 @@ void Game::updateNeighborhood(std::uint64_t now) {
 }
 
 void Game::drawFrame() {
-    renderer_.setFilmEffects(filmEffects(cheats_));
+    renderer_.setFilmEffects(cutsceneFilm_ ? cutsceneFilm_ : filmEffects(cheats_));
     showSprites(static_cast<double>(ts2::platform::ticksNs()) / 1e9, inNeighborhood_ || inLot_);
     const bool panelsReady = options_.uiClicks.empty() || householdShown_;
     const bool runOver = runStarted_ && secondsSince(*runStarted_) >= options_.runSeconds;
@@ -1681,6 +1687,9 @@ void Game::showSprites(double seconds, bool scene) {
     }
     thread_local std::vector<ts2::render::Sprite> shown;
     sprites(screen_, seconds, uiScale_, shown);
+    if (watchingCutscene()) {
+        shown.clear();
+    }
     std::vector<int> send;
     for (const auto& sprite : shown) {
         if (unsent_.erase(sprite.texture)) {

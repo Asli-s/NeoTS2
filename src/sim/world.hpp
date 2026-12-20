@@ -13,6 +13,7 @@
 #include "formats/weather.hpp"
 #include "sim/animation.hpp"
 #include "sim/boxed.hpp"
+#include "sim/cutscene.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/look_at.hpp"
 #include "sim/lot_changes.hpp"
@@ -2288,6 +2289,14 @@ public:
     void setCameraPoint(CameraPoint point) { cameraPoint_ = std::move(point); }
     const CameraPoint& cameraPoint() const { return cameraPoint_; }
 
+    // Where the game's cutscenes are read from. Without it the Cinematic primitive plays none.
+    void setCutsceneScenes(CutsceneScenes scenes) { cutsceneScenes_ = std::move(scenes); }
+    const CutsceneScenes& cutsceneScenes() const { return cutsceneScenes_; }
+    // The cutscene loaded or playing now.
+    std::optional<Cutscene>& cutscene() { return cutscene_; }
+    const std::optional<Cutscene>& cutscene() const { return cutscene_; }
+    std::uint32_t nextCutsceneNumber() { return ++cutscenes_; }
+
     // How long animations last. Without it, animations end as soon as they start.
     void setAnimationLengths(AnimationLengths lengths) { animationLengths_ = std::move(lengths); }
     const AnimationLengths& animationLengths() const { return animationLengths_; }
@@ -2705,6 +2714,9 @@ private:
     double clockMs_ = 0;
     std::uint64_t ticks_ = 0;
     std::optional<double> eventMs_;
+    CutsceneScenes cutsceneScenes_;
+    std::optional<Cutscene> cutscene_;
+    std::uint32_t cutscenes_ = 0;
     AnimationLengths animationLengths_;
     AnimationCarries animationCarries_;
     AnimationMovesSkeleton animationMovesSkeleton_;

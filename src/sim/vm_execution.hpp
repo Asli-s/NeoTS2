@@ -961,6 +961,13 @@ public:
     bool message(const bhav::Instruction& in, Frame& f);
     bool onTimer(const bhav::Instruction& in, Frame& f);
     bool cinematic(const bhav::Instruction& in, Frame& f);
+    // Loads the cutscene `name` with the objects `ids` as its actors, in the scene's order. False when
+    // cutscenes are off or one is loaded already.
+    bool loadCutscene(const std::string& name, std::span<const std::int16_t> ids, std::uint8_t flags);
+    // The actor for entry `id`: that object, its lead part for a multi-tile one, or a new prop.
+    Cutscene::Actor cutsceneActor(const cinematic::Actor& wanted, std::int16_t id);
+    // Starts the loaded cutscene: props get their models and stand at the origin actor.
+    void startCutscene(double nowMs);
     bool notifyOutOfIdle();
     bool testObjectType(const bhav::Instruction& in, Frame& f);
 

@@ -599,6 +599,10 @@ void LotSceneBuilder::collectWalls() {
     const wallgraph::PointIndex pointById(rooms);
     const auto regions = layerRegions(lot_);
     // A room the layer graph doesn't place counts as indoors unless it is room 0.
+    auto region = [&](std::int32_t room) {
+        const auto it = regions.find(room);
+        return it != regions.end() ? it->second : room;
+    };
     auto indoor = [&](std::int32_t room) {
         const auto it = regions.find(room);
         return it != regions.end() ? it->second > 0 : room != 0;
@@ -686,6 +690,8 @@ void LotSceneBuilder::collectWalls() {
         t.roomRight = w.rightRoom != 0;
         t.indoorLeft = indoor(w.leftRoom);
         t.indoorRight = indoor(w.rightRoom);
+        t.rooms = {w.leftRoom, w.rightRoom};
+        t.regions = {region(w.leftRoom), region(w.rightRoom)};
         if (style != styles.end()) {
             if (!style->second.rendered) {
                 continue;
@@ -740,6 +746,8 @@ void LotSceneBuilder::collectWalls() {
         b_.scene().walls.push_back({t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level, t.indoorLeft, t.indoorRight, t.cuttable, t.toRoof});
         auto& info = b_.scene().walls.back();
         info.blocksLight = t.blocksLight;
+        info.rooms = t.rooms;
+        info.regions = t.regions;
         info.tiles = {static_cast<std::int16_t>(std::lround(t.q.x0)), static_cast<std::int16_t>(std::lround(t.q.y0)),
                       static_cast<std::int16_t>(std::lround(t.q.x1)), static_cast<std::int16_t>(std::lround(t.q.y1))};
         wallAt_[edgeKey(t.q.x0, t.q.y0, t.q.x1, t.q.y1, t.level)] = i;

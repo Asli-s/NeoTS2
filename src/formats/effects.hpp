@@ -47,6 +47,7 @@ struct Curve {
 // Moves the camera while it plays. `curves` are the block's nine curves in file order. Curve 5
 // is the yaw offset in degrees, curves 7 and 8 the near and far clip. The rest are not known yet.
 struct CameraBlock {
+    static constexpr std::uint32_t kHoldsView = 0x10000;  // keeps a picture of the view as it starts, for a screen block to show
     std::uint32_t flags = 0;
     float length = 0;  // seconds
     std::array<Curve, 9> curves;
@@ -275,6 +276,7 @@ struct DecalBlock {
 
 // A full-screen layer (mode 0 additive, 1 blend, 2 tint, 3 brighten, 4 camera view, 5 skybox).
 struct ScreenBlock {
+    static constexpr std::uint8_t kHeldView = 4;  // shows the picture a camera block held
     std::uint8_t mode = 0;
     std::uint32_t flags = 0;
     std::vector<std::array<float, 3>> colours;
@@ -352,6 +354,17 @@ struct VisualEffect {
     std::vector<Component> components;
 };
 
+// A cutscene's fade from one view to the next: the view as it starts is held, and shows over the new
+// one by the strength's curve over its length.
+struct CrossFade {
+    Curve strength;
+    float length = 0, delay = 0;  // seconds
+    bool realTime = false;        // goes on while the game is paused
+
+    float at(double seconds) const;
+    bool over(double seconds) const { return seconds > static_cast<double>(delay) + static_cast<double>(length); }
+};
+
 struct File {
     std::array<std::uint32_t, kBlockTypes> blockCounts{};  // every type's count, by type - 1
     std::vector<CameraBlock> cameras;
@@ -369,6 +382,9 @@ struct File {
     // The visual effect with this name (the game ignores case) to play at `level`: the record with the
     // highest level not above it, and never one of level 0. Null when there is none.
     const VisualEffect* find(std::string_view name, std::uint16_t level = kHighestLevel) const;
+
+    // The cross fade the effect of this name makes. Nullopt for other effects.
+    std::optional<CrossFade> crossFade(std::string_view name) const;
 
     // True when the file has this name at any level.
     bool knows(std::string_view name) const;

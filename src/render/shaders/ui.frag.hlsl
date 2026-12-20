@@ -8,7 +8,7 @@ COMBINED SamplerState imageSampler : register(s0, space2);
 cbuffer Picture : register(b0, space3) {
     float2 texels;  // the texture's width and height
     float scale;    // the UI's size, 1 as the game draws it
-    float moving;   // 1 for a video's frames, enlarged by following their edges
+    float moving;   // 1 for a video's frames, enlarged by following their edges, -1 to leave out the picture's alpha
 };
 
 struct Input {
@@ -86,6 +86,9 @@ float4 edgeSample(float2 uv) {
 float4 main(Input input) : SV_Target {
     if (moving > 0 && scale > 1) {
         return edgeSample(input.uv) * input.color;
+    }
+    if (moving < 0) {
+        return float4(image.Sample(imageSampler, input.uv).rgb, 1) * input.color;
     }
     float2 uv = scale > 1 ? sharpUv(input.uv) : input.uv;
     return image.Sample(imageSampler, uv) * input.color;

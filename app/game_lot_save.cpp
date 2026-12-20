@@ -447,6 +447,9 @@ std::string Game::saveLot(bool writeLot) {
     }
     // What the hand holds must not be saved.
     settleHand();
+    if (writeLot) {
+        ts2::sim::endCutscene(lotLife_->simulation().world());  // its props must not be saved
+    }
     // The game saves from Options, where Live mode's tool is off.
     lotLife_->simulation().setLiveTool(false);
     try {

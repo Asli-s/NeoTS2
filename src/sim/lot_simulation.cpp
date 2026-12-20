@@ -2769,10 +2769,12 @@ void LotSimulation::tick() {
     for (const std::int16_t id : ids) {
         tellOverlayEvents(world_, vm_, id, [&](const RunResult& r) { note(r, id); }, world_.clockMs());
         tellAnimateSimEvents(world_, vm_, id, [&](const RunResult& r) { note(r, id); }, world_.clockMs());
-        if (SimObject* o = world_.find(id)) {
+        // Nothing hurries a cutscene's actors, so they keep up with its camera.
+        if (SimObject* o = world_.find(id); o != nullptr && !(world_.cutscene() && world_.cutscene()->has(id))) {
             hurryAnimations(*o, world_.clockMs());
         }
     }
+    stepCutscene(world_, world_.clockMs());
     // Ids run in order up to the highest one held as the pass starts. An object made during the pass
     // runs in it when it takes a free id after the one running.
     const std::int16_t last = world_.highestId();

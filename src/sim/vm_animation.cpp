@@ -230,6 +230,10 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
     if (sim.ending && sim.ending->tellsEnd && sim.ending->endEventsTold < 2 && !sim.ending->finished(now) && !sim.ending->replacedAtMs) {
         sim.ending->replacedAtMs = now;
     }
+    // A loaded cutscene starts with the first of its actors to animate.
+    if (const auto& cutscene = world().cutscene(); cutscene && !cutscene->playing && cutscene->has(sim.id)) {
+        startCutscene(now);
+    }
     sim.animation = std::move(play);
     return std::nullopt;
 }

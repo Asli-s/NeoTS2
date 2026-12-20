@@ -63,6 +63,8 @@ public:
     void stopAll();
     // The game's pause and the simulator's speed index (2 normal, 3 fast, 4 fastest).
     void setPaused(bool paused);
+    // Lowers the music, voices and effects while a cutscene plays (see Manager::setDipping).
+    void setDipping(bool on);
     void setSpeed(int index);
     // The camera the listener follows, in the same frame as the sounds' positions.
     void setListener(const Vec3& eye, const Vec3& target, const Vec3& up);

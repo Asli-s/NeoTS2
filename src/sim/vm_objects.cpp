@@ -518,15 +518,21 @@ bool Execution::effectStopStart(const bhav::Instruction& in, Frame& f) {
     return true;
 }
 
-// Cinematic: plays a camera cinematic with the actors in object array 0 of an object (usually a
-// "Temp Array"). True when it starts, and it never waits. Operands:
-//   bytes 0-1   cinematic: entry (counted from 1) of string table 0x97, or with byte 5 bit 0x10
-//               the variable in bytes 6, 7-8
-//   byte 5      flags: 0x20 the global names, 0x40 the semi-global ones, else the tree's own
+// Cinematic: loads a cutscene with the actors in object array 0 of an object (usually a "Temp Array").
+// True once it is loaded. It starts with the first Animate Sim of one of its actors, and never waits.
+// Operands:
+//   bytes 0-1   the scene: entry of string table 0x97, or with byte 5 bit 0x10 the variable in
+//               bytes 6, 7-8
+//   byte 5      flags: 0x01 every animation flipped sideways, 0x02 flipped when temp 0 isn't 0 instead,
+//               0x04 start at once, 0x08 show the house whole, 0x20 the global names, 0x40 the
+//               semi-global ones (else the tree's own), 0x80 leave what is in front of the camera solid
 //   byte 9      the variable holding the actors' object, data in bytes 10-11
-// A missing object or one without object arrays is an error. No cinematics play yet, so it is false
-// and scripts go on without one (a wedding shows a picture-in-picture instead).
+// A missing object or one without object arrays is an error, and so is a missing scene, camera
+// animation or required actor. It is false with the Special Event Cameras option off and while another
+// cutscene is loaded.
 bool Execution::cinematic(const bhav::Instruction& in, Frame& f) {
+    constexpr std::uint16_t kSceneNames = 0x97;
+    constexpr std::uint8_t kStartNow = 0x04, kGlobalNames = 0x20, kSemiGlobalNames = 0x40;
     const auto& o = in.operands;
     const std::int16_t actorsId = read(o[9], static_cast<std::uint16_t>(o[10] | o[11] << 8), f);
     const SimObject* actors = world().find(actorsId);
@@ -536,20 +542,157 @@ bool Execution::cinematic(const bhav::Instruction& in, Frame& f) {
     if (actors->arrays.empty()) {
         throw Stop{Outcome::Error, "bad object array", "0"};
     }
-    if (o[5] & kCinematicIndexInVariable) {
-        read(o[6], static_cast<std::uint16_t>(o[7] | o[8] << 8), f);  // read as the game does, for its errors
+    const std::int16_t entry = (o[5] & kCinematicIndexInVariable) ? read(o[6], static_cast<std::uint16_t>(o[7] | o[8] << 8), f)
+                                                                  : static_cast<std::int16_t>(o[0] | o[1] << 8);
+    const std::uint32_t group = (o[5] & kGlobalNames)       ? kGlobalGroup
+                                : (o[5] & kSemiGlobalNames) ? code_.semiGlobalGroup(f.codeOwner)
+                                                            : f.codeOwner;
+    const auto name = entry >= 0 ? code_.dataName(group, kSceneNames, static_cast<std::size_t>(entry)) : std::nullopt;
+    const std::vector<std::int16_t> ids = actors->arrays[0];
+    if (!loadCutscene(name.value_or(""), ids, o[5])) {
+        return false;
     }
-    return false;
+    if (o[5] & kStartNow) {
+        startCutscene(world().clockMs());
+    }
+    return true;
+}
+
+bool Execution::loadCutscene(const std::string& name, std::span<const std::int16_t> ids, std::uint8_t flags) {
+    constexpr std::uint8_t kFlipped = 0x01, kFlippedByTemp0 = 0x02, kWholeHouse = 0x08, kSolidObjects = 0x80;
+    const auto& scenes = world().cutsceneScenes();
+    if (!scenes || globals_[global::kEventCameras] == 0 || world().cutscene()) {
+        return false;
+    }
+    constexpr std::string_view kSuffix = "_cine";
+    Cutscene cutscene;
+    cutscene.scene = name.empty() ? nullptr : scenes(name.ends_with(kSuffix) ? name : name + std::string(kSuffix));
+    if (!cutscene.scene) {
+        throw Stop{Outcome::Error, "cinematic scene not found", name};
+    }
+    const cinematic::Scene& scene = *cutscene.scene;
+    if (scene.cameraClips == 0) {
+        throw Stop{Outcome::Error, "cinematic has no camera animation", scene.name};
+    }
+    for (std::uint32_t i = 0; i < scene.cameraClips; ++i) {
+        const std::string clip = scene.cameraClip(i);
+        if (!world().animationLengths() || !world().animationLengths()(clip)) {
+            throw Stop{Outcome::Error, "cinematic camera animation not found", clip};
+        }
+        cutscene.camera.push_back({clip});
+    }
+    try {
+        for (std::size_t i = 0; i < scene.actors.size(); ++i) {
+            cutscene.actors.push_back(cutsceneActor(scene.actors[i], i < ids.size() ? ids[i] : std::int16_t{0}));
+        }
+        if (cutscene.originObject() == 0) {
+            throw Stop{Outcome::Error, "cinematic origin actor is not valid", scene.name};
+        }
+    } catch (...) {
+        // Props made for a scene that can't play are deleted again.
+        for (const auto& actor : cutscene.actors) {
+            if (SimObject* prop = actor.created ? world().find(actor.object) : nullptr) {
+                world().remove(*prop);
+            }
+        }
+        throw;
+    }
+    constexpr std::size_t kContainerField = 2;
+    for (const std::int16_t id : world().listOrder()) {
+        const SimObject* object = world().find(id);
+        if (object != nullptr && object->data[kContainerField] > 0 && cutscene.has(object->data[kContainerField])) {
+            cutscene.carried.push_back(id);
+        }
+    }
+    cutscene.flipped = (flags & kFlippedByTemp0) ? thread_.temps[0] != 0 : (flags & kFlipped) != 0;
+    // A family moving in always sees its house whole.
+    const bool movingIn = scene.name == "movein_cine" || scene.name == "moveIn_cine";
+    cutscene.wholeHouse = (flags & kWholeHouse) != 0 || movingIn;
+    cutscene.solidObjects = (flags & kSolidObjects) != 0 || movingIn;
+    cutscene.number = world().nextCutsceneNumber();
+    world().cutscene() = std::move(cutscene);
+    return true;
+}
+
+Cutscene::Actor Execution::cutsceneActor(const cinematic::Actor& wanted, std::int16_t id) {
+    Cutscene::Actor actor;
+    if (wanted.created) {
+        if (id > 0) {
+            throw Stop{Outcome::Error, "cinematic makes this actor itself", wanted.name};
+        }
+        const ObjectType* type = code_.objectType(kCutsceneProp);
+        if (type == nullptr) {
+            throw Stop{Outcome::Error, "cinematic actor is not valid", wanted.name};
+        }
+        SimObject& made = world().create(type->group, type->definition, containerSlotsOf(code_, *type));
+        stampBirth(made);
+        if (startCreated) {
+            startCreated(made, *type);
+        }
+        actor.object = made.id;
+        actor.created = true;
+        return actor;
+    }
+    if (id < 1) {
+        if (wanted.required) {
+            throw Stop{Outcome::Error, "cinematic is missing a required actor", wanted.name};
+        }
+        return actor;
+    }
+    const SimObject* object = world().find(id);
+    if (object == nullptr) {
+        if (wanted.required) {
+            throw Stop{Outcome::Error, "cinematic actor is not valid", wanted.name};
+        }
+        return actor;
+    }
+    const SimObject* lead = world().find(object->data[kLeadTileField]);
+    actor.object = lead != nullptr ? lead->id : object->id;
+    return actor;
+}
+
+void Execution::startCutscene(double nowMs) {
+    Cutscene& cutscene = *world().cutscene();
+    cutscene.playing = true;
+    double at = nowMs;
+    for (auto& clip : cutscene.camera) {
+        clip.startMs = at;
+        at += world().animationLengths()(clip.name).value_or(0.0f);
+        clip.endMs = at;
+    }
+    const SimObject* origin = world().find(cutscene.originObject());
+    for (std::size_t i = 0; i < cutscene.actors.size(); ++i) {
+        auto& actor = cutscene.actors[i];
+        const cinematic::Actor& wanted = cutscene.scene->actors[i];
+        actor.nextClipMs = nowMs;
+        SimObject* object = world().find(actor.object);
+        if (object == nullptr) {
+            continue;
+        }
+        if (actor.created && !wanted.model.empty()) {
+            object->model = wanted.model;
+            world().modelChanged();
+        }
+        // A newborn still off the lot is put there as well as the props.
+        if (wanted.atOrigin && object != origin && origin != nullptr && origin->x != kOffLot && origin->y != kOffLot) {
+            putAtSpot(*object, SnapTarget{origin->x, origin->y, origin->level, origin->data[kDirectionField]});
+        }
+    }
+    stepCutscene(world(), nowMs);
 }
 
 // Dialog. Byte 5 is the type, byte 7 bit 0 shows it and goes on, bits 4-6 name the temp holding a
 // notification's id (or a yes-no-cancel answer). A text notification puts a new id there and goes on
 // (see textNotification). Stop is true when it was shown (and removes it). Tutorial popups
-// and hints go on. Dialogs the world asks the player about wait for the answer. Others wait a tick and
-// answer their first button (true), except the Game Tips question when the world declines them
-// (false). Pickers need the stack object, when there is one, to have object arrays.
+// and hints go on. Every type waits while a cutscene is loaded. Dialogs the world asks the player
+// about wait for the answer. Others wait a tick and answer their first button (true), except the Game
+// Tips question when the world declines them (false). Pickers need the stack object, when there is
+// one, to have object arrays.
 std::optional<bool> Execution::dialog(const bhav::Instruction& in, Frame& f) {
     const auto& o = in.operands;
+    if (world().cutscene()) {
+        return std::nullopt;
+    }
     const std::uint8_t type = o[5];
     std::int16_t& id = thread_.temps[(o[7] >> 4) & 0x07];
     switch (type) {

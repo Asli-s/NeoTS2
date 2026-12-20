@@ -101,6 +101,19 @@ int groundLevel(const Scene& scene) {
     return scene.groundLevel;
 }
 
+std::vector<std::int32_t> cutawayRooms(const Scene& scene, const std::vector<std::int32_t>& rooms) {
+    std::vector<std::int32_t> regions;
+    for (const auto& wall : scene.walls) {
+        for (std::size_t side = 0; side < 2; ++side) {
+            if (wall.regions[side] > 0 && std::find(rooms.begin(), rooms.end(), wall.rooms[side]) != rooms.end() &&
+                std::find(regions.begin(), regions.end(), wall.regions[side]) == regions.end()) {
+                regions.push_back(wall.regions[side]);
+            }
+        }
+    }
+    return regions;
+}
+
 bool cutDown(const WallInfo& wall, const View& view) {
     if (!wall.cuttable || wall.level != view.level || view.walls == WallView::Up) {
         return false;
@@ -108,8 +121,14 @@ bool cutDown(const WallInfo& wall, const View& view) {
     if (view.walls == WallView::Down) {
         return true;
     }
-    if (wall.roomLeft == wall.roomRight) {
-        return wall.roomLeft;  // between two rooms always, outdoors on both sides never
+    bool roomLeft = wall.roomLeft, roomRight = wall.roomRight;
+    if (view.rooms) {
+        const auto chosen = [&](std::int32_t region) { return std::find(view.rooms->begin(), view.rooms->end(), region) != view.rooms->end(); };
+        roomLeft = chosen(wall.regions[0]);
+        roomRight = chosen(wall.regions[1]);
+    }
+    if (roomLeft == roomRight) {
+        return roomLeft;  // between two rooms always, outdoors on both sides never
     }
     const float dx = wall.x1 - wall.x0, dy = wall.y1 - wall.y0;
     constexpr float kFarBack = 1e5f;
@@ -119,7 +138,7 @@ bool cutDown(const WallInfo& wall, const View& view) {
     // How far the camera is to the wall's left side (dy, -dx). A wall with a room on one side is cut
     // when the camera is on the other side, not on its line.
     const float left = (eye[0] - wall.x0) * dy - (eye[1] - wall.y0) * dx;
-    return wall.roomLeft ? left < 0 : left > 0;
+    return roomLeft ? left < 0 : left > 0;
 }
 
 std::vector<std::uint8_t> loweredWallEnds(const Scene& scene, const View& view) {
@@ -153,7 +172,7 @@ std::vector<std::uint8_t> loweredWallEnds(const Scene& scene, const View& view) 
             }
         }
     }
-    if (view.sim && view.sim->level == view.level) {
+    if (view.sim && !view.rooms && view.sim->level == view.level) {
         const auto tiles = tilesTowardEye(*view.sim);
         for (const auto& wall : scene.walls) {
             if (wall.level == view.level && wall.cuttable && wall.blocksLight && numbered(wall) && crosses(wall, tiles)) {

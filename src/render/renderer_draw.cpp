@@ -140,6 +140,42 @@ bool SdlGpuRenderer::drawKept(const Camera& camera) {
     return keptShown_;
 }
 
+bool SdlGpuRenderer::holdView(const Camera& camera) {
+    int width = 0, height = 0;
+    if (deviceLost_ || !SDL_GetWindowSizeInPixels(window_, &width, &height) || width <= 0 || height <= 0) {
+        return false;
+    }
+    const auto w = static_cast<unsigned>(width), h = static_cast<unsigned>(height);
+    SDL_GPUTexture* target = sized(device_, nextHeld_, SDL_GetGPUSwapchainTextureFormat(device_, window_),
+                                   SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, w, h);
+    SDL_GPUCommandBuffer* cmd = target ? SDL_AcquireGPUCommandBuffer(device_) : nullptr;
+    if (cmd == nullptr) {
+        return false;
+    }
+    // The UI's sprites are left out, and put back even if drawing throws.
+    struct WithoutSprites {
+        std::vector<Sprite>& sprites;
+        std::vector<Sprite> kept = std::exchange(sprites, {});
+        ~WithoutSprites() { sprites = std::move(kept); }
+    } without{sprites_};
+    const bool drawn = render(cmd, target, w, h, camera);
+    if (!submit(cmd) || !drawn) {
+        return false;
+    }
+    std::swap(held_, nextHeld_);
+    return true;
+}
+
+void SdlGpuRenderer::dropHeldView() {
+    heldStrength_ = 0;
+    for (DepthBuffer* view : {&held_, &nextHeld_}) {
+        if (view->texture) {
+            SDL_ReleaseGPUTexture(device_, view->texture);
+        }
+        *view = {};
+    }
+}
+
 bool SdlGpuRenderer::showAgain() {
     if (!keptShown_) {
         return false;
@@ -856,7 +892,7 @@ void SdlGpuRenderer::drawMainPass(Frame& f, SDL_GPUTexture* target, SDL_GPUTextu
         drawCensored(f, target, depth.texture, how);
         return;
     }
-    if (!how.film && !instancesOnly_ && !sprites_.empty() && spriteVertices_) {
+    if (!how.film && !instancesOnly_ && spritesReady()) {
         drawSprites(f);
     }
     SDL_EndGPURenderPass(f.pass);
@@ -1690,7 +1726,7 @@ void SdlGpuRenderer::drawWater(const Frame& f) {
 }
 
 void SdlGpuRenderer::drawSpritesOver(Frame& f, SDL_GPUTexture* target, SDL_GPUTexture* depthTexture) {
-    if (sprites_.empty() || !spriteVertices_) {
+    if (!spritesReady()) {
         return;
     }
     SDL_GPUColorTargetInfo color{};
@@ -1710,13 +1746,20 @@ void SdlGpuRenderer::drawSpritesOver(Frame& f, SDL_GPUTexture* target, SDL_GPUTe
     SDL_EndGPURenderPass(f.pass);
 }
 
-// Sprites in order, one draw per run of the same texture.
+// The held view, then the sprites in order, one draw per run of the same texture.
 void SdlGpuRenderer::drawSprites(const Frame& f) {
     SDL_BindGPUGraphicsPipeline(f.pass, drawing_->sprite);
     const float screen[4] = {static_cast<float>(f.width), static_cast<float>(f.height), 0, 0};
     SDL_PushGPUVertexUniformData(f.cmd, 0, screen, sizeof(screen));
     SDL_GPUBufferBinding vertices{spriteVertices_, 0};
     SDL_BindGPUVertexBuffers(f.pass, 0, &vertices, 1);
+    if (holdsView()) {
+        const SDL_GPUTextureSamplerBinding view{held_.texture, spriteSampler_};
+        SDL_BindGPUFragmentSamplers(f.pass, 0, &view, 1);
+        const float picture[4] = {static_cast<float>(held_.width), static_cast<float>(held_.height), 1, -1};
+        SDL_PushGPUFragmentUniformData(f.cmd, 0, picture, sizeof(picture));
+        SDL_DrawGPUPrimitives(f.pass, 6, 1, static_cast<Uint32>(sprites_.size() * 6), 0);
+    }
     for (std::size_t i = 0; i < sprites_.size();) {
         const int t = sprites_[i].texture;
         std::size_t j = i;

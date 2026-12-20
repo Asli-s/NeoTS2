@@ -33,6 +33,9 @@ struct View {
     std::optional<std::array<float, 2>> eye;
     // Cutaway also cuts the walls between the camera and this Sim while its storey is looked at.
     std::optional<SimInView> sim;
+    // A cutscene's rooms (see cutawayRooms). With them cutaway cuts only these rooms' walls, none
+    // when there are none, and leaves `sim` out.
+    std::optional<std::vector<std::int32_t>> rooms;
 };
 
 // The highest storey anything but a roof or an attic wall is on.
@@ -44,6 +47,9 @@ int everyLevel(const Scene& scene);
 // foundation that shows the ground with the foundation's walls and what stands beneath a deck.
 // The storey below the ground (pools) is never looked at on its own.
 int groundLevel(const Scene& scene);
+
+// The regions of the game's room layer 0 the rooms `rooms` lie in, for View::rooms. Outdoors is none.
+std::vector<std::int32_t> cutawayRooms(const Scene& scene, const std::vector<std::int32_t>& rooms);
 
 // Whether a view cuts a wall down. Cutaway lowers wall corners by it (see loweredWallEnds).
 bool cutDown(const WallInfo& wall, const View& view);

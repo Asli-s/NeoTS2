@@ -557,6 +557,38 @@ const VisualEffect* File::find(std::string_view name, std::uint16_t level) const
     return best;
 }
 
+float CrossFade::at(double seconds) const {
+    return length > 0 ? std::clamp(strength.at(static_cast<float>((seconds - static_cast<double>(delay)) / static_cast<double>(length))), 0.0f, 1.0f) : 0.0f;
+}
+
+std::optional<CrossFade> File::crossFade(std::string_view name) const {
+    const VisualEffect* effect = find(name);
+    if (effect == nullptr) {
+        return std::nullopt;
+    }
+    bool holds = false;
+    std::optional<CrossFade> fade;
+    for (const Component& c : effect->components) {
+        if (c.index < 0) {
+            continue;
+        }
+        const auto index = static_cast<std::size_t>(c.index);
+        if (c.type == static_cast<std::uint8_t>(BlockType::Camera) && index < cameras.size()) {
+            holds = holds || (cameras[index].flags & CameraBlock::kHoldsView) != 0;
+        } else if (c.type == static_cast<std::uint8_t>(BlockType::Screen) && index < screens.size() && screens[index].mode == ScreenBlock::kHeldView &&
+                   c.timeScale > 0) {
+            // The game's last 4 seconds at most. A broken file's could cover the view for good.
+            constexpr float kLongest = 60;
+            const ScreenBlock& screen = screens[index];
+            const float length = screen.length / c.timeScale, delay = screen.delay / c.timeScale;
+            if (length > 0 && length <= kLongest && delay >= 0 && delay <= kLongest) {
+                fade = CrossFade{screen.strength, length, delay, (effect->flags & VisualEffect::kRealTime) != 0};
+            }
+        }
+    }
+    return holds ? fade : std::nullopt;
+}
+
 bool File::knows(std::string_view name) const {
     return names.contains(lower(name));
 }

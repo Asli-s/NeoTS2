@@ -68,6 +68,7 @@
 #include "sim/object_snow.hpp"
 #include "sim/rooms.hpp"
 #include "formats/cobject_record.hpp"
+#include "formats/effects.hpp"
 #include "ui/animated_bitmap.hpp"
 #include "imposter_baker.hpp"
 #include "decoration_tool.hpp"
@@ -820,8 +821,37 @@ private:
         if (const auto create = createSimView()) {
             return *create;
         }
-        return freeCam_ ? freeCam_->camera() : orbit_.camera();
+        return cutsceneCamera_ ? *cutsceneCamera_ : playerCamera();
     }
+    ts2::render::Camera playerCamera() const { return freeCam_ ? freeCam_->camera() : orbit_.camera(); }
+    // What a playing cutscene keeps: where its first Sim stood as it began, which its camera moves
+    // around, the view and speed it took over from, and the fades it has still to start.
+    struct CutsceneView {
+        std::uint32_t number = 0;
+        ts2::scene::Transform origin;
+        int level = 0, wallMode = 0;
+        ts2::sim::Speed speed{};
+        bool paused = false;
+        struct Fade {
+            double atMs = 0;  // on the world's clock
+            ts2::effects::CrossFade fade;
+        };
+        std::vector<Fade> fades;
+    };
+    // The game's cutscenes (game_cutscene.cpp).
+    void giveCutscenes();
+    void followCutscene(float realSeconds);
+    bool startCutsceneView(const ts2::sim::Cutscene& cutscene);
+    std::vector<CutsceneView::Fade> crossFadesOf(const ts2::sim::Cutscene& cutscene);
+    void startCrossFades(double nowMs);
+    void showCrossFade(float realSeconds);
+    void dropCrossFade();
+    void seeCutsceneRooms(const ts2::sim::Cutscene& cutscene);
+    void endCutsceneView();
+    ts2::scene::objectfade::View cutsceneFade(const ts2::sim::Cutscene& cutscene) const;
+    // Whether a cutscene has the screen: no panels, and no keys or mouse for the lot. A box the player
+    // must answer still shows.
+    bool watchingCutscene() const { return cutsceneView_ && !dialogOpen(); }
     // How the lot's objects fade near the camera in use, by its camera file.
     std::optional<ts2::scene::objectfade::View> objectFade() const;
     void showPieCursor();
@@ -2346,6 +2376,14 @@ private:
     app::CameraHeight cameraHeight_;
     // The free camera while it is on (Tab), and its settings.
     std::optional<app::FreeCamera> freeCam_;
+    std::optional<CutsceneView> cutsceneView_;
+    // The fade showing, which goes on after its scene, with how far it is and the drawn clock it last saw.
+    std::optional<ts2::effects::CrossFade> crossFade_;
+    double crossFadeSeconds_ = 0, crossFadeClock_ = 0;
+    std::optional<ts2::render::Camera> cutsceneCamera_;
+    std::optional<ts2::render::FilmEffects> cutsceneFilm_;  // the bars, vignette and bloom of its camera's animation
+    std::shared_ptr<const ts2::scene::Rig> cutsceneRig_;
+    std::map<std::string, std::shared_ptr<const ts2::cinematic::Scene>> cutsceneScenes_;  // null: none of that name
     std::optional<ts2::camera::Config> freeRig_;
     // The neighborhood's free camera settings, and its own camera while the free camera is on.
     std::optional<ts2::camera::Config> hoodFreeRig_;

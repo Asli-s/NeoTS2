@@ -387,6 +387,12 @@ public:
     virtual void setAmbientOcclusionHalfSize(bool half) { (void)half; }
     // The filming cheats' effects on the view, none by default. The UI is drawn over them.
     virtual void setFilmEffects(const std::optional<FilmEffects>& effects) { (void)effects; }
+    // Keeps a picture of the view as `camera` sees it now, without the UI, for a cutscene to fade from.
+    // It replaces the one kept before, which shows in it as it did in the view. False when there is none.
+    [[nodiscard]] virtual bool holdView(const Camera& camera) { (void)camera; return false; }
+    // How strongly the held view shows over the view and under the UI, from 0 to 1.
+    virtual void setHeldView(float strength) { (void)strength; }
+    virtual void dropHeldView() {}
     // Not in the original game: how many tiles one picture of the neighborhood ground's paints covers,
     // fewer for sharper ground, or 0 for the ground's own (13). The ground on and around a lot gets
     // finer by as much and the thin snow on it by that twice over, and all of it hides how its pictures

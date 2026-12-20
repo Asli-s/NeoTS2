@@ -177,7 +177,7 @@ void SdlGpuRenderer::destroy() {
     if (sampler_) {
         SDL_ReleaseGPUSampler(device_, sampler_);
     }
-    for (const DepthBuffer* d : {&windowDepth_, &portraitDepth_, &smoothColor_, &smoothDepth_, &kept_, &censorScene_}) {
+    for (const DepthBuffer* d : {&windowDepth_, &portraitDepth_, &smoothColor_, &smoothDepth_, &kept_, &held_, &nextHeld_, &censorScene_}) {
         if (d->texture) {
             SDL_ReleaseGPUTexture(device_, d->texture);
         }

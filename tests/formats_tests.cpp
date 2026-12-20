@@ -1992,6 +1992,19 @@ void effectsFileReads() {
     levels.names["bad"] = {99};
     CHECK(levels.find("FX", 1) == &levels.effects[0] && levels.find("fx", 2) == &levels.effects[0] && levels.find("fx") == &levels.effects[1]);
     CHECK(!levels.find("fx", 0) && !levels.find("bad"));
+    // A cross fade holds the view with one block and shows it with another, by its curve over its length.
+    levels.cameras.resize(1);
+    levels.cameras[0].flags = ts2::effects::CameraBlock::kHoldsView;
+    levels.screens.push_back({ts2::effects::ScreenBlock::kHeldView, 0, {{1, 1, 1}}, {{1, 0}}, 2, 0.5f});
+    levels.effects[0].components.resize(2);
+    levels.effects[0].components[0].type = 11;
+    levels.effects[0].components[1].type = 8;
+    levels.names["fade"] = {0};
+    const auto fade = levels.crossFade("Fade");
+    CHECK(fade && !fade->realTime && std::abs(fade->at(0.5) - 1) < 1e-5f && std::abs(fade->at(2) - 0.25f) < 1e-5f && !fade->over(2.4) && fade->over(2.6));
+    levels.cameras[0].flags = 0;
+    CHECK(!levels.crossFade("fade") && !levels.crossFade("bad"));
+    levels.effects[0].components.clear();
     // A later file replaces the same name and level, keeps other levels, and its components keep their blocks.
     ts2::effects::File later;
     later.blockCounts[0] = 1;
