@@ -207,11 +207,23 @@ jobs:
 
   macos:
     if: github.repository == 'Asli-s/NeoTS2'
-    name: macOS, Apple Silicon
+    # Both are built on Apple Silicon, as Homebrew no longer has the shader tools ready-made for Intel
+    # Macs. The Intel tests run through Rosetta.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Apple Silicon
+            arch: arm64
+          - name: Intel
+            arch: x86_64
+    name: macOS, ${{ matrix.name }}
     runs-on: macos-15
-    # The oldest macOS the app supports (cmake/macos/Info.plist.in). Everything is built for it.
+    # CMake reads both for everything built here, SDL, FreeType and Crashpad included.
     env:
+      # The oldest macOS the app supports (cmake/macos/Info.plist.in).
       MACOSX_DEPLOYMENT_TARGET: "13.3"
+      CMAKE_OSX_ARCHITECTURES: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -265,14 +277,14 @@ jobs:
         run: sh tools/package_macos.sh build-macos
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-arm64
-          path: build-macos/NeoTS2-*-macos-arm64.zip
+          name: macos-${{ matrix.arch }}
+          path: build-macos/NeoTS2-*-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
       # The programs' .dSYM symbols, for crash reports. They go to BugSplat below with the box
       # ticked, made into Crashpad's .sym files there (-m).
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-arm64-symbols
+          name: macos-${{ matrix.arch }}-symbols
           path: build-macos/symbols
           if-no-files-found: error
       # symbol-upload needs Node 22.12 or newer, newer than the runners' own.

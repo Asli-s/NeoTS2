@@ -16,7 +16,7 @@ cmake -S . -B build -A x64 -DSDL3_DIR=<SDL3>/cmake -Dfreetype_DIR=<FreeType>/lib
 cmake --build build --config Release
 ```
 
-## macOS (Apple Silicon)
+## macOS
 
 NeoTS2 does not run the Windows game. It loads the data from a Windows Ultimate Collection
 installation copied to the Mac, with the pack folders kept together, and renders with Metal.
@@ -30,8 +30,9 @@ cmake --build build-macos --target neots2 neots2-launcher --parallel
 Run `build-macos/neots2-launcher` and select the copied game folder. To package the app and the
 release zip, run `tools/package_macos.sh build-macos`. The script refuses an app that needs a newer
 macOS than its Info.plist promises (13.3). Releases build NeoTS2, SDL and FreeType with
-`MACOSX_DEPLOYMENT_TARGET=13.3`, as `.github/workflows/release.yml` shows. For an app that only has
-to run on your own Mac, set `NEOTS2_ANY_MACOS=1`.
+`MACOSX_DEPLOYMENT_TARGET=13.3`, for Apple Silicon and Intel Macs, as
+`.github/workflows/release.yml` shows. For an app that only has to run on your own Mac, set
+`NEOTS2_ANY_MACOS=1`.
 
 Shaders are compiled from HLSL to SPIR-V with Shaderc and converted to Metal with SPIRV-Cross,
 because DXC has no macOS release.

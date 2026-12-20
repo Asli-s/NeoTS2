@@ -42,8 +42,8 @@ NeoTS2 is in early development and is not yet a complete engine. Currently worki
 1. Back up your save folder in Documents\EA Games, or create a new one from the launcher.
 2. Download the latest release from the [Releases page](https://github.com/Asli-s/NeoTS2/releases):
    - **Windows:** extract the zip and run `neots2-launcher.exe`.
-   - **macOS (Apple Silicon, macOS 13.3 or newer):** move `NeoTS2.app` to Applications and open
-     it from there. Intel Macs are not supported.
+   - **macOS 13.3 or newer:** get the `arm64` zip for Apple Silicon or the `x86_64` zip for Intel
+     Macs. Move `NeoTS2.app` to Applications and open it from there.
    - **Linux (x86_64):** extract the archive and run `./neots2-launcher`. A Vulkan driver is required.
 3. Select your game installation and save folder, then click **Play**.
 

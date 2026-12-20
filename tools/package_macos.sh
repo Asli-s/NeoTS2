@@ -1,5 +1,5 @@
 #!/bin/sh
-# Make the Apple Silicon app and zip that a macOS release ships.
+# Make the app and zip that a macOS release ships, named for the processor the game was built for.
 set -eu
 
 source=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -174,13 +174,22 @@ if [ -n "$too_new" ]; then
     fi
 fi
 
+# arm64 for Apple Silicon or x86_64 for Intel. The rest of the app must run there too.
+arch=$(lipo -archs "$resources/neots2")
+for binary in "$@"; do
+    if ! lipo "$binary" -verify_arch $arch; then
+        echo "$(basename "$binary") isn't built for $arch, as the game is." >&2
+        exit 1
+    fi
+done
+
 for binary in "$@"; do
     codesign --force --sign - "$binary"
 done
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 
-archive="$build/NeoTS2-$version-macos-arm64.zip"
+archive="$build/NeoTS2-$version-macos-$(echo "$arch" | tr ' ' '-').zip"
 rm -f "$archive"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 shasum -a 256 "$archive"
