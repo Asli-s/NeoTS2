@@ -54,6 +54,8 @@ struct LauncherState {
     std::filesystem::path languagesOf, translationsOf;
     std::vector<std::uint8_t> languages;
     std::array<char, 128> newFolderName{};  // what the player types for a new save folder (UTF-8)
+    std::array<char, 2000> problem{};       // what the player writes about a problem (UTF-8)
+    std::array<char, 200> contact{};        // and how they can be reached
     std::string newFolderProblem;           // why the last one couldn't be made
     PickedFolder picked;
     // What each save folder will get on the next start, worked out again after a game ends or another

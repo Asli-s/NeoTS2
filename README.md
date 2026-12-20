@@ -26,7 +26,7 @@ NeoTS2 is in early development and is not yet a complete engine. Currently worki
 - Neighborhoods with terrain, water, lighting, effects and lot imposters
 - Lots with walls, floors, roofs and objects, in day and night lighting
 - Live mode camera, panels, needs and wants
-- Buy and Build mode (terrain paint, water, garages and awnings are still missing)
+- Buy and Build mode (terrain paint, water and garages are still missing)
 - Sims on their lots (behavior is still early and buggy)
 - Custom content from the Downloads folder
 - Saving the lot and the neighborhood (back up your saves first)
@@ -57,12 +57,19 @@ The launcher does not change save folders that already contain files. It only se
 empty folders, and asks before adding the default neighborhoods. Saving in the game writes to the
 save folder you chose.
 
-## Crash reports
+When it opens, the launcher asks GitHub for the number of the newest release, and shows a line when
+yours is older.
 
-When NeoTS2 crashes, it writes `crash.txt` and `neots2.dmp` to its `logs` folder (or
-`%LOCALAPPDATA%\NeoTS2\logs`). Nothing is uploaded unless you click **Send a report**. Reports go to
-[BugSplat](https://www.bugsplat.com), are kept for one month, and are used only to fix crashes.
-The dump file may contain folder names from your computer.
+## Crash and problem reports
+
+When NeoTS2 crashes or stops responding, it writes `crash.txt`, `neots2.dmp` and a copy of its log to
+its `logs` folder (or `%LOCALAPPDATA%\NeoTS2\logs`). Nothing is uploaded unless you click **Send a
+report**. For anything else that looks wrong, click **Report a problem** in the launcher. It sends what
+you write, the log of your last game and its crash dump if it has one.
+
+Reports go to [BugSplat](https://www.bugsplat.com), are kept for one month, and are used only to fix
+problems. The log and the dump may contain file and folder names from your computer. If you leave an
+email or a name for a reply, it is only used to answer you.
 
 ## Building
 

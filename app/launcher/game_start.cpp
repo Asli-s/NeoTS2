@@ -12,6 +12,14 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 namespace ts2::launcher {
 
 namespace {
@@ -27,14 +35,13 @@ std::optional<std::string> exactUtf8(const std::filesystem::path& path) {
     }
 }
 
-} // namespace
-
-SDL_Process* startGame(const settings::LauncherSettings& settings, bool addNeighborhoods, std::uint8_t language, std::string& error) {
+// neots2 beside the launcher, or nothing with the reason in `error`.
+std::optional<std::filesystem::path> findGame(std::string& error) {
     const char* base = SDL_GetBasePath();
     const auto baseFolder = base ? paths::pathFromUtf8(base) : std::nullopt;
     if (!baseFolder) {
         error = base ? "The launcher's own folder has a name the game can't be started from." : SDL_GetError();
-        return nullptr;
+        return std::nullopt;
     }
 #ifdef _WIN32
     const std::filesystem::path game = *baseFolder / "neots2.exe";
@@ -44,9 +51,42 @@ SDL_Process* startGame(const settings::LauncherSettings& settings, bool addNeigh
     std::error_code missing;
     if (!std::filesystem::is_regular_file(game, missing)) {
         error = "neots2 isn't beside the launcher (" + paths::utf8Text(game) + ").";
+        return std::nullopt;
+    }
+    return game;
+}
+
+} // namespace
+
+bool reportProblem(const std::string& wrote, const std::string& contact, std::string& error) {
+    const auto game = findGame(error);
+    if (!game) {
+        return false;
+    }
+    const auto gameText = exactUtf8(*game);
+    if (!gameText) {
+        error = "The launcher's own folder has a name the game can't be started from.";
+        return false;
+    }
+#ifdef _WIN32
+    AllowSetForegroundWindow(ASFW_ANY);  // its windows can come to the front, as the launcher can now
+#endif
+    const char* args[] = {gameText->c_str(), "--contact", contact.c_str(), "--report-problem", wrote.c_str(), nullptr};
+    SDL_Process* process = SDL_CreateProcess(args, false);
+    if (!process) {
+        error = SDL_GetError();
+        return false;
+    }
+    SDL_DestroyProcess(process);  // it goes on by itself
+    return true;
+}
+
+SDL_Process* startGame(const settings::LauncherSettings& settings, bool addNeighborhoods, std::uint8_t language, std::string& error) {
+    const auto game = findGame(error);
+    if (!game) {
         return nullptr;
     }
-    const auto gameText = exactUtf8(game);
+    const auto gameText = exactUtf8(*game);
     const auto installText = exactUtf8(settings.install);
     const auto saveText = exactUtf8(settings.saveFolder);
     if (!gameText || !installText || !saveText) {

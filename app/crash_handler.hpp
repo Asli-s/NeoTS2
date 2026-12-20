@@ -15,6 +15,7 @@ struct Settings {
     std::filesystem::path folder;  // where crash folders go
     std::string version;           // the build's commit
     bool dialog = true;            // ask the tester what to do (tests turn it off)
+    std::filesystem::path log;            // this run's log, copied into the crash folder
     std::filesystem::path runningMarker;  // this run's marker (see unexpected_exit.hpp), removed once reported
 };
 
@@ -28,7 +29,8 @@ void watchClosing(unsigned seconds);
 
 // Crashes on purpose in one of the ways install() catches, for tests: "access", "stack", "abort",
 // "terminate", "throw", "purecall", "parameter", "thread" or "twice" (two threads at once).
-// "fastfail" ends the program the way install() can't catch. Returns only for an unknown kind.
+// "fastfail" ends the program the way install() can't catch, and "hang" opens a window that never
+// responds (see hang_watch.hpp). Returns only for an unknown kind.
 void test(std::string_view kind);
 
 } // namespace app::crash

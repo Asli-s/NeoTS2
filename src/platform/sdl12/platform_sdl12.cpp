@@ -166,6 +166,7 @@ std::string lastError() {
 }
 
 bool pollEvent(Event& out) {
+    eventPolls.fetch_add(1, std::memory_order_relaxed);
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         out = Event{};

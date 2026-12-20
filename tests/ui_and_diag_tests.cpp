@@ -346,6 +346,18 @@ void unexpectedExitsSayWhatWindowsNoted() {
     exit.windows["ExceptionCode"] = "not hex";
     CHECK(crashOf(exit).code == 0);  // nonsense is left out, not thrown
     CHECK(issueLink(noted).find("Users") == std::string::npos);
+    // With nothing known, the issue says only that, and asks for the one file there is.
+    const std::string bare = issueLink(none, false);
+    CHECK(bare.find(linkEncoded("Crash: closed unexpectedly (abc1234)")) != std::string::npos);
+    CHECK(bare.find("Stack") == std::string::npos && bare.find("neots2.dmp") == std::string::npos && bare.find("crash.txt") != std::string::npos);
+    // A run closed while its window didn't respond.
+    UnexpectedExit stuck;
+    stuck.started = "2026-10-12 21:12:10";
+    stuck.hung = true;
+    CHECK(crashOf(stuck).kind == "stopped responding" && crashOf(stuck).code == kStoppedResponding);
+    const std::string stuckText = unexpectedExitText(stuck, {"21:12:10.142 step: lot opened"});
+    CHECK(stuckText.rfind("NeoTS2 stopped responding", 0) == 0 && stuckText.find("Windows noted") == std::string::npos);
+    CHECK(stuckText.find("step: lot opened") != std::string::npos);
     // A crash the crash catcher caught (Linux and macOS) says it crashed, with its dump beside it.
     UnexpectedExit caught;
     caught.version = "abc1234";
@@ -381,6 +393,22 @@ void reportUploadPieces() {
     CHECK(form == "--XYZ\r\nContent-Disposition: form-data; name=\"appName\"\r\n\r\nNeoTS2\r\n"
                   "--XYZ\r\nContent-Disposition: form-data; name=\"md5\"\r\n\r\nabc\r\n--XYZ--\r\n");
     // Files come after the fields, as bytes (a zero byte included).
+    // A long log keeps its start and end, cut at whole lines. A short one, or one without lines, is kept.
+    const auto shortened = [](std::string_view log, std::size_t head, std::size_t tail) {
+        const auto out = shortenedLog({log.begin(), log.end()}, head, tail);
+        return std::string(out.begin(), out.end());
+    };
+    CHECK(shortened("one\ntwo\nthree\nfour\n", 5, 7) == "one\n(the middle of this log is left out)\nfour\n");
+    CHECK(shortened("one\ntwo\n", 4, 4) == "one\ntwo\n" && shortened("", 4, 4).empty() && shortened("one\ntwo\n", 100, 0) == "one\ntwo\n");
+    CHECK(shortened("abcdefgh", 2, 2) == "ab(the middle of this log is left out)\ngh");
+    // What a player writes about a problem comes back as they wrote it, lines and all.
+    const std::string problem = problemText("The Sims are gone.\n\nVersion: none", "0.4.2+abc", "2026-12-20 12:00:00");
+    CHECK(problem.find("\nVersion: 0.4.2+abc\n") != std::string::npos && problemDescription(problem) == "The Sims are gone.\n\nVersion: none");
+    CHECK(problemDescription("A problem in NeoTS2\r\n\r\nVersion: 1\r\n\r\nDescription:\r\nOne\r\nTwo\r\n") == "One\nTwo");
+    using Field = std::pair<std::string, std::string>;
+    CHECK(contactField(" sim@example.com\r\n") == Field("email", "sim@example.com") && contactField("\n ") == Field());
+    CHECK(contactField("@simmer") == Field("user", "@simmer") && contactField("u/simmer on Reddit").first == "user");
+    CHECK(contactField("a@b").first == "user" && contactField("a@b@c.com").first == "user" && contactField("a@b.").first == "user");
     const std::string withFile = formBody({{"product", "NeoTS2"}}, {{"upload_file_minidump", "neots2.dmp", {'M', 0, 'D'}}}, "XYZ");
     CHECK(withFile == std::string("--XYZ\r\nContent-Disposition: form-data; name=\"product\"\r\n\r\nNeoTS2\r\n"
                                   "--XYZ\r\nContent-Disposition: form-data; name=\"upload_file_minidump\"; filename=\"neots2.dmp\"\r\n"
@@ -495,6 +523,7 @@ void diagnosticsKeepToTheirOwnFiles() {
     CHECK(isLogName("neots2-20261012-153000.log") && !isLogName("neots2-notes.log") && !isLogName("neots2-20261012-153000.log.bak"));
     CHECK(isReportFolderName("crash-20261012-153000") && isReportFolderName("crash-20261012-153000-unexpected-1234"));
     CHECK(!isReportFolderName("crash-course") && !isReportFolderName("crash-20261012-153000-unexpected-") &&
+          isReportFolderName("problem-20261012-153000") && !isReportFolderName("problem-20261012-153000-unexpected-1") &&
           !isReportFolderName("crash-20261012-153000-old") && !isReportFolderName("Crash-20261012-153000"));
     CHECK(isMarkerName("running-1234.txt") && !isMarkerName("running-.txt") && !isMarkerName("running-12ab.txt") &&
           !isMarkerName("running-1234.txt.old"));

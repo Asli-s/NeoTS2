@@ -5,6 +5,7 @@
 
 #include "platform/gamepad.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -62,6 +63,9 @@ struct Event {
 
     [[nodiscard]] bool held(MouseButton b) const { return (buttons >> static_cast<unsigned>(b)) & 1u; }
 };
+
+// How often pollEvent has run, so another thread can tell whether the program still responds.
+inline std::atomic<std::uint32_t> eventPolls{0};
 
 // The next event the game uses, false when there is none. Others are skipped.
 [[nodiscard]] bool pollEvent(Event& out);

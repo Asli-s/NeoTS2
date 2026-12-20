@@ -12,6 +12,9 @@ namespace ts2::diag {
 
 constexpr std::string_view kIssuesPage = "https://github.com/Asli-s/NeoTS2/issues/new";
 
+// Our code for a dump of a game whose window stopped responding.
+constexpr std::uint32_t kStoppedResponding = 0xE0000006;
+
 struct Frame {
     std::string module;    // the module's file name (no folder)
     std::uint64_t offset = 0;  // from the module's start
@@ -39,8 +42,8 @@ std::string crashText(const Crash& crash, const std::vector<std::string>& recent
 
 // A link to a new GitHub issue with the crash's version, kind and stack filled in: module names
 // and offsets only, never folders, file paths or log lines (those stay in the files the tester
-// chooses to attach). At most about 2,000 characters.
-std::string issueLink(const Crash& crash);
+// chooses to attach). It asks for the dump only when there is a `dump`. At most about 2,000 characters.
+std::string issueLink(const Crash& crash, bool dump = true);
 
 // Text made safe for a link's query (UTF-8, everything but letters, digits and -_.~ escaped).
 std::string linkEncoded(std::string_view text);
@@ -68,16 +71,22 @@ struct UnexpectedExit {
     // ("ExceptionCode", "ModuleName", "FaultingOffset"...). Empty when it noted none.
     std::map<std::string, std::string> windows;
     bool caught = false;  // the crash catcher saved a crash dump of it, so it crashed for sure
+    bool hung = false;    // its window had stopped responding, and a dump of that was saved
 };
 
 // The named fields of an event as Windows renders it in XML: each <Data Name="...">value</Data>.
 std::map<std::string, std::string> eventFields(std::string_view xml);
 
 // The crash an unexpected exit amounts to, for the issue link: what Windows noted when it noted
-// one, "crash" when the crash catcher caught it, "closed unexpectedly" otherwise.
+// one, "crash" when the crash catcher caught it, "stopped responding" when it hung, "closed
+// unexpectedly" otherwise.
 Crash crashOf(const UnexpectedExit& exit);
 
 // The crash.txt for an unexpected exit: what is known, the run's last log lines, what the files hold.
 std::string unexpectedExitText(const UnexpectedExit& exit, const std::vector<std::string>& lastLines);
+
+// The problem.txt of a problem the player reports, what they wrote last, and that part of it again.
+std::string problemText(std::string_view wrote, const std::string& version, const std::string& time);
+std::string problemDescription(std::string_view problemText);
 
 } // namespace ts2::diag

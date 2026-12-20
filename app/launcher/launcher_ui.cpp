@@ -12,6 +12,8 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <string>
+#include <string_view>
 #include <system_error>
 
 namespace ts2::launcher {
@@ -580,6 +582,66 @@ void playOrAsk(LauncherState& state) {
     }
 }
 
+// Breaks lines wider than the text box at a space, as the box doesn't wrap by itself. `UserData` is
+// the width, a float.
+int breakLongLines(ImGuiInputTextCallbackData* data) {
+    const float width = *static_cast<const float*>(data->UserData);
+    int start = 0, space = -1;
+    for (int i = 0; i < data->BufTextLen; ++i) {
+        const char c = data->Buf[i];
+        if (c == '\n') {
+            start = i + 1;
+            space = -1;
+        } else if (c == ' ') {
+            space = i;
+        } else if (space >= 0 && (i + 1 == data->BufTextLen || data->Buf[i + 1] == ' ' || data->Buf[i + 1] == '\n') &&
+                   ImGui::CalcTextSize(data->Buf + start, data->Buf + i + 1).x > width) {
+            data->Buf[space] = '\n';
+            data->BufDirty = true;
+            start = space + 1;
+            space = -1;
+        }
+    }
+    return 0;
+}
+
+// The window where the player writes about a problem.
+void drawProblem(LauncherState& state) {
+    if (!ImGui::BeginPopupModal("Report a problem", nullptr, ImGuiWindowFlags_NoResize)) {
+        return;
+    }
+    ImGui::TextWrapped("What went wrong, and what were you doing?");
+    if (ImGui::IsWindowAppearing()) {
+        ImGui::SetKeyboardFocusHere();
+    }
+    float width = ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().FramePadding.x - ImGui::GetStyle().ScrollbarSize;
+    ImGui::InputTextMultiline("##problem", state.problem.data(), state.problem.size(), ImVec2(-1, ImGui::GetTextLineHeight() * 7),
+                              ImGuiInputTextFlags_CallbackEdit, breakLongLines, &width);
+    ImGui::Spacing();
+    ImGui::TextWrapped("Email, or your Reddit or Discord name, if you'd like a reply (optional)");
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputText("##contact", state.contact.data(), state.contact.size());
+    ImGui::Spacing();
+    ImGui::TextWrapped("This sends what you write, and the log and any crash dump from the last time you played, to the "
+                       "NeoTS2 developers through BugSplat.");
+    ImGui::Spacing();
+    const std::string_view wrote = state.problem.data();
+    ImGui::BeginDisabled(wrote.find_first_not_of(" \t\r\n") == std::string_view::npos);
+    if (ImGui::Button("Send")) {
+        state.message.clear();
+        if (reportProblem(std::string(wrote), state.contact.data(), state.message)) {
+            state.problem.fill('\0');
+        }
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
     ImGui::Separator();
     const bool hasInstall = state.install >= 0 && state.installs[static_cast<std::size_t>(state.install)].check.ready();
@@ -588,13 +650,20 @@ void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
     const float size = ImGui::GetFontSize();
     const ImVec2 button(size * 6, size * 2);
     ImGui::PopFont();
-    // "NeoTS2 is running." on the left, centred on the button's height, and Play in the right corner.
+    // Report a problem and "NeoTS2 is running." on the left, centred on the button's height, and Play in
+    // the right corner.
     // The row needs its own width, as Play always reaches the window's edge.
     const float rowTop = ImGui::GetCursorPosY();
     const float rowLeft = ImGui::GetCursorPosX();
     // Measured before the text, which would leave less room after it and push Play to the left.
     const float rowRight = rowLeft + ImGui::GetContentRegionAvail().x;
     state.playRowWidth = button.x;
+    ImGui::SetCursorPosY(rowTop + (button.y - ImGui::GetFrameHeight()) / 2);
+    if (ImGui::Button("Report a problem...")) {
+        ImGui::OpenPopup("Report a problem");
+    }
+    state.playRowWidth += ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SameLine();
     if (state.game) {
         ImGui::SetCursorPosY(rowTop + (button.y - ImGui::GetTextLineHeight()) / 2);
         ImGui::TextUnformatted("NeoTS2 is running.");
@@ -659,6 +728,8 @@ void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
         }
         ImGui::EndPopup();
     }
+    centered();
+    drawProblem(state);
     centered();
     if (ImGui::BeginPopupModal("No neighborhoods", nullptr, ImGuiWindowFlags_NoResize)) {
         ImGui::TextWrapped("This save folder has no neighborhoods. Add the ones your install ships? The other files in the folder "

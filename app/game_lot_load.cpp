@@ -8,6 +8,7 @@
 #include "lot_view.hpp"
 #include "neighborhood.hpp"
 #include "neighborhood_ui.hpp"
+#include "report_upload.hpp"
 
 #include "content/cameras.hpp"
 #include "content/install.hpp"
@@ -592,7 +593,12 @@ void Game::leaveLot() {
 }
 
 void Game::startLotLife() {
-    if (auto loaded = finished(lotSimBuilding_, "lot's simulation"); loaded && loaded->sim) {
+    auto loaded = finished(lotSimBuilding_, "lot's simulation");
+    if (loaded && !loaded->sim && options_.shot.empty()) {
+        app::crash::offerReport("This lot's Sims couldn't be loaded", "You can look around, but nothing on the lot will move.",
+                                "This lot's Sims couldn't be loaded: " + loaded->problem, ts2::diag::file().parent_path());
+    }
+    if (loaded && loaded->sim) {
         stepTaken_ = true;
         lotLife_ = std::make_unique<app::LotLife>(std::move(*loaded), *assets_.get(), lotRouteModels_);
         lotLife_->loadSimsInBackground(install_);

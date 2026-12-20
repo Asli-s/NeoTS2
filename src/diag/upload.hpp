@@ -23,6 +23,15 @@ struct ZipFile {
 // plain zip (4 GB) or there are no files.
 std::vector<std::uint8_t> zip(const std::vector<ZipFile>& files);
 
+// A log as it is sent: whole when it is at most `head` + `tail` bytes, otherwise its start (the version,
+// the system and how the game was started) and its end, cut at whole lines, with a line between them
+// saying so.
+std::vector<std::uint8_t> shortenedLog(std::vector<std::uint8_t> log, std::size_t head, std::size_t tail);
+
+// The report field for how a player can be reached, as they wrote it: "email" for an address, "user"
+// for anything else, such as a name on Reddit or Discord. Both are empty when they wrote nothing.
+std::pair<std::string, std::string> contactField(std::string_view contact);
+
 // The CRC-32 zips use.
 std::uint32_t crc32(const std::uint8_t* data, std::size_t size);
 

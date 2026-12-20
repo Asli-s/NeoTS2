@@ -38,6 +38,7 @@ std::string exceptionName(std::uint32_t code) {
     case 0xE0000003: return "pure virtual call";
     case 0xE0000004: return "invalid parameter to a C runtime function";
     case 0xE0000005: return "closing took too long";
+    case kStoppedResponding: return "stopped responding";
     default: return "exception " + hex(code);
     }
 }
@@ -71,10 +72,11 @@ std::string crashText(const Crash& crash, const std::vector<std::string>& recent
     t += "\nWhat these files hold, for you to decide what to send:\n"
          "  crash.txt   this text. The log lines can name files and folders on your computer\n"
          "              (your own user folder is written as %USERPROFILE%, so not your user name).\n"
+         "  neots2.log  that run's whole log, with lines like the ones above.\n"
          "  neots2.dmp  a small minidump: the program's threads, their stacks and registers, and\n"
          "              which modules were loaded. It holds some of the program's memory near\n"
          "              those stacks, which can include paths and names of files it had open.\n"
-         "Nothing is sent anywhere by NeoTS2; attach them to a report only if you want to.\n";
+         "Nothing is sent anywhere unless you choose to send it.\n";
     return t;
 }
 
@@ -170,23 +172,29 @@ std::string linkEncoded(std::string_view text) {
     return out;
 }
 
-std::string issueLink(const Crash& crash) {
+std::string issueLink(const Crash& crash, bool dump) {
     // Module file names only: a frame's module could have come with a folder.
     auto frame = [](Frame f) {
         f.module = fileName(f.module);
         f.source = fileName(f.source);
         return describe(f);
     };
-    const std::string title = "Crash: " + crash.kind + " at " + frame(crash.where) + " (" + crash.version + ")";
-    std::string body = "**Version:** " + crash.version + "\n**What:** " + crash.kind + " (" + hex(crash.code) + ")\n\n**Stack:**\n```\n";
+    const bool placed = !crash.where.module.empty() || crash.where.offset != 0;
+    const std::string title = "Crash: " + crash.kind + (placed ? " at " + frame(crash.where) : std::string()) + " (" + crash.version + ")";
+    std::string body = "**Version:** " + crash.version + "\n**What:** " + crash.kind + (crash.code != 0 ? " (" + hex(crash.code) + ")" : std::string()) + "\n\n";
+    if (!crash.stack.empty()) {
+        body += "**Stack:**\n```\n";
+    }
     std::string link;
     for (std::size_t n = 0;; ++n) {
         std::string b = body;
         for (std::size_t i = 0; i < crash.stack.size() && i < kLinkFrames - n && n < kLinkFrames; ++i) {
             b += frame(crash.stack[i]) + "\n";
         }
-        b += "```\n\n**What I was doing:**\n\n\nPlease attach crash.txt and neots2.dmp from the crash folder that opened "
-             "(or that the message named), after reading what they hold at the end of crash.txt.\n";
+        b += crash.stack.empty() ? "" : "```\n\n";
+        b += "**What I was doing:**\n\n\nPlease attach " + std::string(dump ? "crash.txt, neots2.log and neots2.dmp" : "crash.txt and neots2.log") +
+             " from the crash folder that opened (or that the message named), after reading what they hold at the "
+             "end of crash.txt.\n";
         link = std::string(kIssuesPage) + "?title=" + linkEncoded(title) + "&body=" + linkEncoded(b);
         if (link.size() <= kMaxLink || n >= kLinkFrames) {
             break;  // fewer frames until it fits
@@ -224,7 +232,8 @@ Crash crashOf(const UnexpectedExit& exit) {
     Crash c;
     c.version = exit.version;
     c.time = exit.started;
-    c.kind = exit.caught ? "crash" : "closed unexpectedly";
+    c.kind = exit.caught ? "crash" : exit.hung ? exceptionName(kStoppedResponding) : "closed unexpectedly";
+    c.code = exit.hung ? kStoppedResponding : 0;
     const auto field = [&](const char* name) {
         const auto it = exit.windows.find(name);
         return it != exit.windows.end() ? it->second : std::string();
@@ -259,6 +268,7 @@ std::string caughtCrashText(const UnexpectedExit& exit, const std::vector<std::s
     t += "\nWhat these files hold, for you to decide what to send:\n"
          "  crash.txt   this text. The log lines can name files and folders on your computer\n"
          "              (your home folder is written as %USERPROFILE%, so not your user name).\n"
+         "  neots2.log  that run's whole log, with lines like the ones above.\n"
          "  neots2.dmp  the crash dump: the program's threads, their stacks and some of its memory,\n"
          "              which can include such paths too (your user name in those paths is overwritten).\n"
          "Nothing is sent anywhere unless you choose to send it.\n";
@@ -271,14 +281,19 @@ std::string unexpectedExitText(const UnexpectedExit& exit, const std::vector<std
     if (exit.caught) {
         return caughtCrashText(exit, lastLines);
     }
-    std::string t = "NeoTS2 closed unexpectedly\n\n";
-    t += "The run that started " + exit.started + " ended without a word: Windows ended it at once (some\n"
-         "crashes can't be caught from inside), or it was closed from outside (Task Manager, shutting\n"
-         "down), or the power went. This was found when NeoTS2 started again.\n\n";
-    t += "Version: " + exit.version + "\n";
-    if (exit.windows.empty()) {
-        t += "Windows noted no crash for it (so it was most likely closed from outside).\n";
+    std::string t = exit.hung ? "NeoTS2 stopped responding\n\n" : "NeoTS2 closed unexpectedly\n\n";
+    if (exit.hung) {
+        t += "The window of the run that started " + exit.started + " stopped responding, and the run was\n"
+             "closed before it did again. This was found when NeoTS2 started again.\n\n";
     } else {
+        t += "The run that started " + exit.started + " ended without a word: Windows ended it at once (some\n"
+             "crashes can't be caught from inside), or it was closed from outside (Task Manager, shutting\n"
+             "down), or the power went. This was found when NeoTS2 started again.\n\n";
+    }
+    t += "Version: " + exit.version + "\n";
+    if (exit.windows.empty() && !exit.hung) {
+        t += "Windows noted no crash for it (so it was most likely closed from outside).\n";
+    } else if (!exit.windows.empty()) {
         const Crash c = crashOf(exit);
         t += "What (as Windows noted it): " + c.kind + "\nWhere: " + describe(c.where) + "\n\nWindows' note:\n";
         for (const auto& [name, value] : exit.windows) {
@@ -292,10 +307,32 @@ std::string unexpectedExitText(const UnexpectedExit& exit, const std::vector<std
     t += "\nWhat these files hold, for you to decide what to send:\n"
          "  crash.txt   this text. The log lines can name files and folders on your computer\n"
          "              (your own user folder is written as %USERPROFILE%, so not your user name).\n"
-         "  neots2.dmp  only when Windows made a crash dump for that run (if it is set to): the\n"
-         "              program's threads and some of its memory, which can include such paths too.\n"
-         "Nothing is sent anywhere by NeoTS2; attach them to a report only if you want to.\n";
+         "  neots2.log  that run's whole log, with lines like the ones above.\n"
+         "  neots2.dmp  only when a crash dump of that run was saved, by NeoTS2 as it stopped responding\n"
+         "              or by Windows (if it is set to): the program's threads and some of its memory,\n"
+         "              which can include such paths too.\n"
+         "Nothing is sent anywhere unless you choose to send it.\n";
     return t;
+}
+
+namespace {
+constexpr std::string_view kWrote = "\nDescription:\n";
+}
+
+std::string problemText(std::string_view wrote, const std::string& version, const std::string& time) {
+    return "A problem in NeoTS2\n\nVersion: " + version + "\nWhen: " + time + "\n" + std::string(kWrote) + std::string(wrote) + "\n";
+}
+
+std::string problemDescription(std::string_view problemText) {
+    std::string wrote(problemText);
+    std::erase(wrote, '\r');  // a file saved on Windows has them
+    if (const auto at = wrote.find(kWrote); at != std::string::npos) {
+        wrote.erase(0, at + kWrote.size());
+    }
+    while (!wrote.empty() && wrote.back() == '\n') {
+        wrote.pop_back();
+    }
+    return wrote;
 }
 
 } // namespace ts2::diag

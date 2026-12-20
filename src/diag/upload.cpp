@@ -1,6 +1,8 @@
 #include "diag/upload.hpp"
 
+#include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
 
 namespace ts2::diag {
@@ -148,6 +150,35 @@ std::string jsonString(std::string_view json, std::string_view key) {
         return i < json.size() ? value : std::string();
     }
     return {};
+}
+
+std::pair<std::string, std::string> contactField(std::string_view contact) {
+    constexpr std::string_view kBlank = " \t\r\n";
+    const auto first = contact.find_first_not_of(kBlank);
+    if (first == std::string_view::npos) {
+        return {};
+    }
+    const std::string text(contact.substr(first, contact.find_last_not_of(kBlank) + 1 - first));
+    const auto at = text.find('@');
+    const bool email = at != std::string::npos && at > 0 && text.find('@', at + 1) == std::string::npos &&
+                       text.find_first_of(kBlank) == std::string::npos && text.find('.', at + 2) != std::string::npos && text.back() != '.';
+    return {email ? "email" : "user", text};
+}
+
+std::vector<std::uint8_t> shortenedLog(std::vector<std::uint8_t> log, std::size_t head, std::size_t tail) {
+    if (log.size() <= head || log.size() - head <= tail) {
+        return log;
+    }
+    const auto at = [&](std::size_t n) { return log.begin() + static_cast<std::ptrdiff_t>(n); };
+    // Both cuts fall just after a line's end. Without one nearby, the cut stays where it is.
+    const auto headEnd = std::find(std::make_reverse_iterator(at(head)), log.rend(), '\n').base();
+    const auto lineEnd = std::find(at(log.size() - tail), log.end(), '\n');
+    const auto tailStart = lineEnd == log.end() ? at(log.size() - tail) : lineEnd + 1;
+    constexpr std::string_view kLeftOut = "(the middle of this log is left out)\n";
+    std::vector<std::uint8_t> out(log.begin(), headEnd == log.begin() ? at(head) : headEnd);
+    out.insert(out.end(), kLeftOut.begin(), kLeftOut.end());
+    out.insert(out.end(), tailStart, log.end());
+    return out;
 }
 
 std::string formBody(const std::vector<std::pair<std::string, std::string>>& fields, std::string_view boundary) {

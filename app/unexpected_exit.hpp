@@ -13,6 +13,9 @@
 // way: the crash catcher saved its dump, and only runs with one are reported there.
 namespace app::crash {
 
+// Takes this run's marker away, as when the program ends normally: Windows is ending it.
+void forgetRunning();
+
 // Marks this run: "running-<pid>.txt" in `folder`, with its version, start and log file. It goes
 // when the program ends normally, or once a crash is reported. Returns its path (empty when it
 // couldn't be written).
@@ -26,6 +29,7 @@ struct UnexpectedRun {
     std::filesystem::path folder;
     ts2::diag::UnexpectedExit exit;
 };
+
 std::vector<UnexpectedRun> findUnexpectedExits(const std::filesystem::path& folder);
 
 // Tells the tester about one, in plain words, offering to send or show it.

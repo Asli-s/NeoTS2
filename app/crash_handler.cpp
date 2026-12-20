@@ -1,6 +1,7 @@
 #include "crash_handler.hpp"
 
 #include "crash_dialog.hpp"
+#include "hang_watch.hpp"
 #include "report_upload.hpp"
 
 #include "diag/log.hpp"
@@ -39,7 +40,7 @@ constexpr DWORD kReportTimeoutMs = 5'000;  // the crashing thread waits this lon
 constexpr DWORD kShowTimeoutMs = 10'000;  // the message must appear by then (it can't, while some lock is held)
 constexpr std::size_t kMaxFrames = 48;
 
-std::wstring folder, marker;
+std::wstring folder, log, marker;
 std::string version;
 bool dialog = true;
 HANDLE request = nullptr, written = nullptr, shown = nullptr, finished = nullptr;
@@ -170,6 +171,7 @@ void writeReport() {
         CloseHandle(dump);
     }
     if (!marker.empty()) {
+        DeleteFileW(hangDump(marker).c_str());
         DeleteFileW(marker.c_str());  // reported: the next start needn't, even if the rest isn't written in time
     }
 
@@ -203,7 +205,10 @@ void writeReport() {
     }
     const ts2::diag::User user = ts2::diag::thisUser();
     writeFile(reportFolder + L"\\crash.txt", ts2::diag::withoutUser(ts2::diag::crashText(report, recentLines()), user));
-    // The user's name in the dump's paths becomes underscores, in place. This comes last, so both
+    if (!log.empty()) {
+        CopyFileW(log.c_str(), (reportFolder + L"\\neots2.log").c_str(), FALSE);
+    }
+    // The user's name in the dump's paths becomes underscores, in place. This comes last, so the
     // files are already saved if it fails, and a report is masked again before it is sent.
     ts2::diag::maskUserInFile(reportFolder + L"\\neots2.dmp", user, kMaxSentDump);
 }
@@ -284,6 +289,7 @@ void overflow(volatile int depth) {
 
 void install(const Settings& settings) {
     folder = settings.folder.wstring();
+    log = settings.log.wstring();
     marker = settings.runningMarker.wstring();
     version = settings.version;
     dialog = settings.dialog;
@@ -309,6 +315,7 @@ void install(const Settings& settings) {
 }
 
 void watchClosing(unsigned seconds) {
+    stopWatchingForHang();
     std::thread([seconds] {
         Sleep(seconds * 1000);
         ts2::diag::error("closing has taken more than " + std::to_string(seconds) + " s: reported as stuck");
@@ -335,6 +342,9 @@ void test(std::string_view kind) {
         _get_errno(nullptr);
     } else if (kind == "fastfail") {
         __fastfail(FAST_FAIL_FATAL_APP_EXIT);  // Windows ends it at once: only the next start can tell
+    } else if (kind == "hang") {
+        CreateWindowExW(0, L"STATIC", L"NeoTS2 hang test", WS_OVERLAPPED | WS_VISIBLE, 0, 0, 200, 60, nullptr, nullptr, nullptr, nullptr);
+        Sleep(INFINITE);  // for whoever runs the test to end
     } else if (kind == "twice") {
         // Two threads crashing almost together: the first one's report must still be written.
         std::thread other([] {
@@ -357,6 +367,7 @@ void test(std::string_view kind) {
 #else
 
 #include "crash_catcher.hpp"
+#include "platform/platform.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -375,6 +386,7 @@ void install(const Settings& settings) {
 }
 
 void watchClosing(unsigned seconds) {
+    stopWatchingForHang();
     if (!hasCatcher()) {
         return;
     }
@@ -401,6 +413,11 @@ void test(std::string_view kind) {
             volatile int* nowhere = nullptr;
             *nowhere = 2;
         }).join();
+    } else if (kind == "hang") {
+        ts2::platform::eventPolls = 1;
+        while (true) {
+            std::this_thread::sleep_for(std::chrono::hours(1));  // for whoever runs the test to end
+        }
     }
 }
 

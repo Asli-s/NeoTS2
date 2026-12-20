@@ -3,6 +3,7 @@
 #include "crash_catcher.hpp"
 #include "crash_dialog.hpp"
 #include "diag/log.hpp"
+#include "hang_watch.hpp"
 #include "report_upload.hpp"
 
 #include <algorithm>
@@ -47,7 +48,16 @@ fs::path marker;  // this run's, removed at a normal end
 void removeMarker() {
     std::error_code ec;
     fs::remove(marker, ec);
+    fs::remove(hangDump(marker), ec);
 }
+
+} // namespace
+
+void forgetRunning() {
+    removeMarker();
+}
+
+namespace {
 
 std::map<std::string, std::string> readFields(const fs::path& file) {
     std::map<std::string, std::string> fields;
@@ -263,25 +273,36 @@ std::vector<UnexpectedRun> findUnexpectedExits(const fs::path& folder) {
             continue;  // another copy of NeoTS2, running now
         }
         fs::remove(file, ec);
+        const fs::path hung = hangDump(file);
         if (fields["debugger"] == "1") {
+            fs::remove(hung, ec);
             continue;  // stopped in a debugger, most likely
         }
         UnexpectedRun run;
         run.exit.version = fields["version"];
         run.exit.started = fields["started"];
         run.exit.windows = windowsNote(pid, created);
+        const fs::path dump = windowsDump(pid, created);
+        // A crash that Windows noted or saved is what ended it, whatever it did before.
+        const auto hungSize = fs::file_size(hung, ec);
+        run.exit.hung = run.exit.windows.empty() && dump.empty() && !ec && hungSize > 0 && hungSize <= kMaxSentDump;
         run.folder = folder / ("crash-" + localTimeName(run.exit.started) + "-unexpected-" + std::to_string(pid));
         fs::create_directories(run.folder, ec);
         // Only a log name of ours is read: anything else in a marker could point at another file.
         const std::string log = fields["log"];
-        const auto lines = ts2::diag::isLogName(log) ? lastLines(folder / log) : std::vector<std::string>{};
+        const bool hasLog = ts2::diag::isLogName(log);
+        const auto lines = hasLog ? lastLines(folder / log) : std::vector<std::string>{};
+        if (hasLog) {
+            fs::copy_file(folder / log, run.folder / "neots2.log", fs::copy_options::overwrite_existing, ec);
+        }
         std::ofstream(run.folder / "crash.txt") << ts2::diag::withoutUser(ts2::diag::unexpectedExitText(run.exit, lines), user);
-        if (const fs::path dump = windowsDump(pid, created); !dump.empty()) {
+        if (const fs::path saved = run.exit.hung ? hung : dump; !saved.empty()) {
             // The copy is ours to change, never the dump Windows keeps.
-            if (fs::copy_file(dump, run.folder / "neots2.dmp", fs::copy_options::overwrite_existing, ec)) {
+            if (fs::copy_file(saved, run.folder / "neots2.dmp", fs::copy_options::overwrite_existing, ec)) {
                 ts2::diag::maskUserInFile(run.folder / "neots2.dmp", user, kMaxSentDump);
             }
         }
+        fs::remove(hung, ec);
         ts2::diag::warning("the run started " + run.exit.started + " ended unexpectedly; its report is in " + ts2::diag::utf8(run.folder));
         found.push_back(std::move(run));
     }
@@ -297,17 +318,21 @@ std::vector<UnexpectedRun> findUnexpectedExits(const fs::path& folder) {
     std::error_code ec;
     // A report folder with crash.txt and the dump, masked, which then leaves the catcher's folder.
     auto save = [&](UnexpectedRun run, const std::string& name, const std::string& log, const CaughtDump& dump) {
-        run.exit.caught = true;
+        run.exit.caught = !run.exit.hung;
         run.folder = folder / name;
         fs::create_directories(run.folder, ec);
         // Only a log name of ours is read: anything else in a marker could point at another file.
-        const auto lines = ts2::diag::isLogName(log) ? lastLines(folder / log) : std::vector<std::string>{};
+        const bool hasLog = ts2::diag::isLogName(log);
+        const auto lines = hasLog ? lastLines(folder / log) : std::vector<std::string>{};
+        if (hasLog) {
+            fs::copy_file(folder / log, run.folder / "neots2.log", fs::copy_options::overwrite_existing, ec);
+        }
         std::ofstream(run.folder / "crash.txt") << ts2::diag::withoutUser(ts2::diag::unexpectedExitText(run.exit, lines), user);
         if (fs::copy_file(dump.file, run.folder / "neots2.dmp", fs::copy_options::overwrite_existing, ec)) {
             ts2::diag::maskUserInFile(run.folder / "neots2.dmp", user, kMaxSentDump);
             forgetDump(catcher, dump.id);
         }
-        ts2::diag::warning("the run started " + run.exit.started + " crashed; its report is in " + ts2::diag::utf8(run.folder));
+        ts2::diag::warning("the run started " + run.exit.started + (run.exit.hung ? " stopped responding; its report is in " : " crashed; its report is in ") + ts2::diag::utf8(run.folder));
         found.push_back(std::move(run));
     };
     std::vector<std::pair<std::time_t, fs::path>> markers;
@@ -342,11 +367,25 @@ std::vector<UnexpectedRun> findUnexpectedExits(const fs::path& folder) {
             continue;
         }
         fs::remove(file, ec);
-        // Its dump is the first one saved after it started and before the next run started.
+        // Its dump is the first one saved after it started and before the next run started. The one of
+        // it not responding comes last, as a crash after that is what ended it.
+        const std::string& hung = fields["hung"];
+        std::vector<std::size_t> its;
         for (std::size_t i = 0; i < dumps.size(); ++i) {
             if (!taken[i] && dumps[i].when >= created && dumps[i].when < next) {
+                its.push_back(i);
+            }
+        }
+        std::stable_partition(its.begin(), its.end(), [&](std::size_t i) { return dumps[i].id != hung; });
+        if (its.size() > 1 && dumps[its.back()].id == hung) {
+            taken[its.back()] = true;
+            forgetDump(catcher, hung);
+        }
+        for (const std::size_t i : its) {
+            if (!taken[i]) {
                 taken[i] = true;
                 UnexpectedRun run;
+                run.exit.hung = dumps[i].id == hung;
                 run.exit.version = fields["version"];
                 run.exit.started = fields["started"];
                 save(std::move(run), "crash-" + localTimeName(localTime(dumps[i].when)) + "-unexpected-" + std::to_string(pid),
@@ -378,6 +417,10 @@ void tell(const UnexpectedRun& run) {
         m.heading = "NeoTS2 had to close last time";
         m.text = "Something went wrong inside NeoTS2.\nA report was saved on this computer.\n\n"
                  "Sending it to us helps fix the problem.\nNothing is sent unless you choose to.";
+    } else if (run.exit.hung) {
+        m.heading = "NeoTS2 stopped responding last time";
+        m.text = "Something got stuck inside NeoTS2.\nA report was saved on this computer.\n\n"
+                 "Sending it to us helps fix the problem.\nNothing is sent unless you choose to.";
     } else {
         m.heading = "NeoTS2 closed unexpectedly last time";
         m.text = "If you closed it yourself, you can ignore this.\nWhat it noted before closing was saved on this computer.\n\n"
@@ -387,7 +430,7 @@ void tell(const UnexpectedRun& run) {
     m.details = crash.kind + (crash.where.module.empty() ? std::string() : " at " + ts2::diag::describe(crash.where)) +
                 "\nVersion: " + run.exit.version + "\nStarted: " + run.exit.started + "\nSaved in: " + ts2::diag::utf8(run.folder);
     m.folder = run.folder;
-    m.reportLink = ts2::diag::issueLink(crash);
+    m.reportLink = ts2::diag::issueLink(crash, holdsDump(run.folder));
     show(m);
 }
 

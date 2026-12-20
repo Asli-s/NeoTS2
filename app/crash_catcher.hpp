@@ -6,6 +6,10 @@
 #include <string>
 #include <vector>
 
+#ifndef _WIN32
+#include <pthread.h>
+#endif
+
 // The crash catcher on Linux and macOS: Crashpad (Apache-2.0), whose small crashpad_handler
 // program runs beside NeoTS2 and writes a minidump when it crashes. It never sends anything itself.
 // The next start finds the dump and asks the player (see unexpected_exit.hpp). Everything that
@@ -29,6 +33,11 @@ struct CaughtDump {
     std::time_t when = 0;
 };
 std::vector<CaughtDump> caughtDumps(const std::filesystem::path& database);
+// Saves a dump of the running program with `thread`'s stack as the one to look at. The dump's id, empty
+// when none was saved. Only after startCatcher, and from another thread.
+#ifndef _WIN32
+std::string dumpThread(const std::filesystem::path& database, pthread_t thread);
+#endif
 // Removes a dump from the catcher's folder once it is copied into a report.
 void forgetDump(const std::filesystem::path& database, const std::string& id);
 

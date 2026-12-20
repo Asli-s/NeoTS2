@@ -20,8 +20,8 @@ struct Message {
 };
 
 // Shows the message until the tester closes it (seeing the files keeps it up). Sending a report
-// sends it from a fresh copy of NeoTS2 (see report_upload.hpp) when it holds a crash dump. Without
-// one it opens a GitHub issue and the saved files beside it, to drag them in. On Linux and macOS
+// sends it from a fresh copy of NeoTS2 (see report_upload.hpp). When that can't be started it opens
+// a GitHub issue and the saved files beside it, to drag them in. On Linux and macOS
 // it is the system's message box, which has no room for the details, and follows the system's light
 // or dark look where the system draws it.
 void show(const Message& message);

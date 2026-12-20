@@ -2,13 +2,20 @@
 
 #include "crash_catcher.hpp"
 #include "crash_dialog.hpp"
+#include "describe_dialog.hpp"
+#include "diag/log.hpp"
 #include "diag/report.hpp"
 #include "diag/upload.hpp"
 #include "diag/user.hpp"
+#include "hang_watch.hpp"
 
+#include <SDL3/SDL_process.h>
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <optional>
 #include <random>
@@ -40,6 +47,8 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr std::uintmax_t kMaxText = 4ull << 20;
+constexpr std::size_t kLogHead = 64 << 10, kLogTail = 2 << 20;  // sent of a longer log, in bytes
+constexpr std::size_t kMaxInLink = 1400;                        // of what a player wrote, encoded, in a link
 
 std::optional<std::vector<std::uint8_t>> readFile(const fs::path& file, std::uintmax_t most) {
     std::error_code ec;
@@ -94,33 +103,127 @@ struct Sent {
     std::string crashId;
 };
 
-// The report's files as they go out: the minidump and crash.txt, with the user's name masked in
-// both (reports saved before it was left out of them are masked here, before anything is sent).
+// What the player wrote about a crash, in its report's folder.
+constexpr const char* kDescription = "description.txt";
+// How the player can be reached, until the report is sent.
+constexpr const char* kContact = "contact.txt";
+
+// The report's files as they go out, with the user's name masked in all of them (reports saved
+// before it was left out of them are masked here, before anything is sent).
 struct Report {
     std::string version;
-    std::vector<std::uint8_t> dump;
-    std::optional<std::vector<std::uint8_t>> text;
+    std::vector<ts2::diag::ZipFile> files;
+    bool dump = false;  // the first file is the minidump
+    std::string group;  // without one: what BugSplat files the report under, and what it says
+    std::string description;
+    std::pair<std::string, std::string> contact;  // see diag::contactField
 };
 
+// The contact is only sent as its own field, never as a file or on GitHub's public page.
+using Fields = std::vector<std::pair<std::string, std::string>>;
+Fields withContact(Fields fields, const Report& report) {
+    if (!report.contact.second.empty()) {
+        fields.push_back(report.contact);
+    }
+    return fields;
+}
+
 std::optional<Report> readReport(const fs::path& folder, const std::string& fallbackVersion) {
-    auto dump = readFile(folder / "neots2.dmp", kMaxSentDump);
-    if (!dump) {
+    const ts2::diag::User user = ts2::diag::thisUser();
+    Report r;
+    r.version = fallbackVersion;
+    const auto add = [&](const char* name, std::vector<std::uint8_t> data) {
+        ts2::diag::maskUser(data, user);
+        r.files.push_back({name, std::move(data)});
+    };
+    if (auto dump = readFile(folder / "neots2.dmp", kMaxSentDump)) {
+        r.dump = true;
+        add("neots2.dmp", std::move(*dump));
+    }
+    for (const char* name : {"crash.txt", "problem.txt"}) {
+        auto text = readFile(folder / name, kMaxText);
+        if (!text) {
+            continue;
+        }
+        r.version = versionOf(*text, r.version);
+        add(name, std::move(*text));
+        const auto& masked = r.files.back().data;
+        const std::string words(masked.begin(), masked.end());
+        const bool problem = std::string_view(name) == "problem.txt";
+        r.group = problem ? "Problem" : words.substr(0, std::min(words.find_first_of("\r\n"), std::size_t{100}));
+        r.description = problem ? ts2::diag::problemDescription(words) : r.group;
+    }
+    if (auto text = readFile(folder / kDescription, kMaxText); text && !text->empty()) {
+        add(kDescription, std::move(*text));
+        r.description.assign(r.files.back().data.begin(), r.files.back().data.end());
+    }
+    if (r.files.empty()) {
         return std::nullopt;
     }
-    Report r{fallbackVersion, std::move(*dump), readFile(folder / "crash.txt", kMaxText)};
-    if (r.text) {
-        r.version = versionOf(*r.text, fallbackVersion);
+    if (const auto contact = readFile(folder / kContact, kMaxText)) {
+        r.contact = ts2::diag::contactField(std::string(contact->begin(), contact->end()));
     }
-    const ts2::diag::User user = ts2::diag::thisUser();
-    ts2::diag::maskUser(r.dump, user);
-    if (r.text) {
-        ts2::diag::maskUser(*r.text, user);
+    if (auto log = readFile(folder / "neots2.log", ts2::diag::kMaxLogBytes + kMaxText)) {
+        add("neots2.log", ts2::diag::shortenedLog(std::move(*log), kLogHead, kLogTail));
     }
     return r;
 }
 
+// A boundary for a form that no file holds: 32 random hex digits.
+std::string randomBoundary() {
+    std::random_device random;
+    std::string boundary = "----NeoTS2Report";
+    for (int i = 0; i < 4; ++i) {
+        char part[9];
+        std::snprintf(part, sizeof part, "%08x", static_cast<unsigned>(random()));
+        boundary += part;
+    }
+    return boundary;
+}
+
+std::string siteLink(std::string_view page) {
+    return "https://" + std::string(ts2::diag::kReportDatabase) + ".bugsplat.com/" + std::string(page);
+}
+
+// The form BugSplat's feedback endpoint takes, for a report without a dump.
+std::string feedbackForm(Report& report, const std::string& boundary) {
+    std::vector<ts2::diag::FormFile> files;
+    for (auto& file : report.files) {
+        files.push_back({file.name, file.name, std::move(file.data)});
+    }
+    return ts2::diag::formBody(withContact({{"database", std::string(ts2::diag::kReportDatabase)},
+                                            {"appName", std::string(ts2::diag::kReportApp)},
+                                            {"appVersion", report.version},
+                                            {"group", report.group},
+                                            {"description", report.description}},
+                                           report),
+                               files, boundary);
+}
+
+// Whether a reply from one of the endpoints that take a whole report at once took it. One that
+// names a status other than "success" didn't.
+bool tookIt(const std::string& reply) {
+    const std::string status = ts2::diag::jsonString(reply, "status");
+    return status.empty() || status == "success";
+}
+
 std::string issuePage(const std::string& title, const std::string& body) {
     return std::string(ts2::diag::kIssuesPage) + "?title=" + ts2::diag::linkEncoded(title) + "&body=" + ts2::diag::linkEncoded(body);
+}
+
+// As much of what a player wrote as fits in a link, which Windows takes up to about 2,000 characters.
+std::string fittingLink(std::string wrote) {
+    if (ts2::diag::linkEncoded(wrote).size() <= kMaxInLink) {
+        return wrote;
+    }
+    while (!wrote.empty() && ts2::diag::linkEncoded(wrote).size() > kMaxInLink) {
+        // A whole character, not just a byte of it.
+        while (wrote.size() > 1 && (static_cast<unsigned char>(wrote.back()) & 0xC0) == 0x80) {
+            wrote.pop_back();
+        }
+        wrote.pop_back();
+    }
+    return wrote + "...";
 }
 
 // A report already sent keeps a note of it, so it isn't sent twice.
@@ -264,17 +367,22 @@ Sent send(const fs::path& folder, const std::string& fallbackVersion, const std:
     if (!report) {
         return sent;
     }
-    const std::string version = report->version;
-    std::vector<ts2::diag::ZipFile> files{{"neots2.dmp", std::move(report->dump)}};
-    if (report->text) {
-        files.push_back({"crash.txt", std::move(*report->text)});
+    if (!report->dump) {
+        const std::string boundary = randomBoundary();
+        const auto reply = request(L"POST", siteLink("post/feedback/"),
+                                   wide("Content-Type: multipart/form-data; boundary=" + boundary + "\r\n"), feedbackForm(*report, boundary));
+        sent.reached = reply.has_value();
+        sent.ok = reply && reply->status == 200 && tookIt(reply->body);
+        sent.crashId = sent.ok ? crashIdOf(reply->body) : std::string();
+        return sent;
     }
-    const auto zipped = ts2::diag::zip(files);
+    const std::string version = report->version;
+    const auto zipped = ts2::diag::zip(report->files);
     if (zipped.empty()) {
         return sent;
     }
     using ts2::diag::linkEncoded;
-    const std::string site = "https://" + std::string(ts2::diag::kReportDatabase) + ".bugsplat.com/api/";
+    const std::string site = siteLink("api/");
     const auto asked = request(L"GET", site + "getCrashUploadUrl?database=" + linkEncoded(ts2::diag::kReportDatabase) +
                                            "&appName=" + linkEncoded(ts2::diag::kReportApp) + "&appVersion=" + linkEncoded(version) +
                                            "&crashPostSize=" + std::to_string(zipped.size()),
@@ -284,7 +392,7 @@ Sent send(const fs::path& folder, const std::string& fallbackVersion, const std:
     if (upload.rfind("https://", 0) != 0 || cancelled) {
         return sent;
     }
-    files.clear();
+    report->files.clear();
     const auto put = request(L"PUT", upload, L"Content-Type: application/octet-stream\r\n",
                              std::string_view(reinterpret_cast<const char*>(zipped.data()), zipped.size()));
     if (!put || put->status != 200) {
@@ -296,13 +404,15 @@ Sent send(const fs::path& folder, const std::string& fallbackVersion, const std:
         return sent;  // uploaded but not committed, so BugSplat doesn't process it
     }
     const std::string boundary = "----NeoTS2Report" + md5(zipped).substr(0, 16);
-    const std::string form = ts2::diag::formBody({{"database", std::string(ts2::diag::kReportDatabase)},
-                                                   {"appName", std::string(ts2::diag::kReportApp)},
-                                                   {"appVersion", version},
-                                                   {"crashType", "Windows.Native"},
-                                                   {"crashTypeId", "1"},
-                                                   {"s3key", upload},
-                                                   {"md5", md5(zipped)}},
+    const std::string form = ts2::diag::formBody(withContact({{"database", std::string(ts2::diag::kReportDatabase)},
+                                                               {"appName", std::string(ts2::diag::kReportApp)},
+                                                               {"appVersion", version},
+                                                               {"crashType", "Windows.Native"},
+                                                               {"crashTypeId", "1"},
+                                                               {"description", report->description},
+                                                               {"s3key", upload},
+                                                               {"md5", md5(zipped)}},
+                                                              *report),
                                                   boundary);
     const auto committed = request(L"POST", site + "commitS3CrashUpload",
                                    wide("Content-Type: multipart/form-data; boundary=" + boundary + "\r\n"), form);
@@ -348,42 +458,34 @@ void sendShowingProgress(const fs::path& folder, const std::string& version, Sen
 
 #else
 
-// A boundary for the form that no file holds: 32 random hex digits.
-std::string randomBoundary() {
-    std::random_device random;
-    std::string boundary = "----NeoTS2Report";
-    for (int i = 0; i < 4; ++i) {
-        char part[9];
-        std::snprintf(part, sizeof part, "%08x", static_cast<unsigned>(random()));
-        boundary += part;
-    }
-    return boundary;
-}
-
-// One POST to BugSplat's endpoint for the crash catcher's minidumps, with crash.txt beside it.
+// One POST: to BugSplat's endpoint for the crash catcher's minidumps with the other files beside the
+// dump, or without a dump to the one for feedback.
 Sent send(const fs::path& folder, const std::string& fallbackVersion, const std::atomic<bool>&) {
     Sent sent;
     auto report = readReport(folder, fallbackVersion);
     if (!report) {
         return sent;
     }
-    std::vector<ts2::diag::FormFile> files{{"upload_file_minidump", "neots2.dmp", std::move(report->dump)}};
-    if (report->text) {
-        files.push_back({"crash.txt", "crash.txt", std::move(*report->text)});
-    }
     const std::string boundary = randomBoundary();
-    const std::string form = ts2::diag::formBody({{"database", std::string(ts2::diag::kReportDatabase)},
-                                                   {"product", std::string(ts2::diag::kReportApp)},
-                                                   {"version", report->version},
-                                                   {"format", "minidump"}},
-                                                  files, boundary);
-    files.clear();
-    const auto reply = post("https://" + std::string(ts2::diag::kReportDatabase) + ".bugsplat.com/post/bp/crash/crashpad.php",
+    std::string form;
+    if (report->dump) {
+        std::vector<ts2::diag::FormFile> files;
+        for (auto& file : report->files) {
+            files.push_back({files.empty() ? "upload_file_minidump" : file.name, file.name, std::move(file.data)});
+        }
+        form = ts2::diag::formBody(withContact({{"database", std::string(ts2::diag::kReportDatabase)},
+                                                {"product", std::string(ts2::diag::kReportApp)},
+                                                {"version", report->version},
+                                                {"format", "minidump"}},
+                                               *report),
+                                   files, boundary);
+    } else {
+        form = feedbackForm(*report, boundary);
+    }
+    const auto reply = post(siteLink(report->dump ? "post/bp/crash/crashpad.php" : "post/feedback/"),
                             "multipart/form-data; boundary=" + boundary, form);
     sent.reached = reply.has_value();
-    // A reply that names a status other than "success" didn't take it.
-    const std::string status = reply ? ts2::diag::jsonString(*reply, "status") : std::string();
-    sent.ok = reply.has_value() && (status.empty() || status == "success");
+    sent.ok = reply && tookIt(*reply);
     sent.crashId = reply ? crashIdOf(*reply) : std::string();
     return sent;
 }
@@ -401,10 +503,21 @@ void sendShowingProgress(const fs::path& folder, const std::string& version, Sen
 
 } // namespace
 
-bool canSend(const fs::path& folder) {
+bool holdsDump(const fs::path& folder) {
     std::error_code ec;
     const fs::path dump = folder / "neots2.dmp";
     return !folder.empty() && fs::is_regular_file(dump, ec) && fs::file_size(dump, ec) <= kMaxSentDump && !ec;
+}
+
+bool canSend(const fs::path& folder) {
+#ifndef _WIN32
+    if (!hasCatcher()) {
+        return false;  // sending is part of the catcher there
+    }
+#endif
+    std::error_code ec;
+    return !folder.empty() &&
+           (holdsDump(folder) || fs::is_regular_file(folder / "crash.txt", ec) || fs::is_regular_file(folder / "problem.txt", ec));
 }
 
 bool startSending(const fs::path& folder) {
@@ -417,6 +530,7 @@ bool startSending(const fs::path& folder) {
     STARTUPINFOW startup{};
     startup.cb = sizeof startup;
     PROCESS_INFORMATION process{};
+    AllowSetForegroundWindow(ASFW_ANY);  // its windows can come to the front, as this program can now
     if (!CreateProcessW(exe, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
         return false;
     }
@@ -443,13 +557,34 @@ int sendAndTell(const fs::path& folder, const std::string& version) {
         choose("This report was already sent", "Thank you, it reached us before.", {"Close"});
         return 0;
     }
+    const bool problem = fs::exists(folder / "problem.txt", ec);
+    const auto text = readFile(folder / (problem ? "problem.txt" : kDescription), kMaxText);
+    std::string wrote = text ? ts2::diag::problemDescription(std::string(text->begin(), text->end())) : std::string();
+    if (!problem && canSend(folder)) {
+        const auto contact = readFile(folder / kContact, kMaxText);
+        const auto answer = askWhatHappened({wrote, contact ? std::string(contact->begin(), contact->end()) : std::string()});
+        if (!answer) {
+            return 1;  // the tester chose not to send it
+        }
+        wrote = answer->wrote;
+        std::ofstream(folder / kDescription, std::ios::binary) << wrote;
+        std::ofstream(folder / kContact, std::ios::binary) << answer->contact;
+    }
+    const bool described = wrote.find_first_not_of(" \t\n") != std::string::npos;
+    wrote = fittingLink(wrote);
+    const std::string title = problem ? "Problem" : "Crash";
+    const std::string files = std::string(problem ? "problem.txt" : "crash.txt") +
+                              (holdsDump(folder) ? ", neots2.log and neots2.dmp" : " and neots2.log");
+    const auto askOnGitHub = [&] {
+        openLink(issuePage(title + " report", "**Description:**\n" + wrote +
+                                                  "\n\n\nPlease attach " + files + " from the folder that opened.\n"));
+        openFolder(folder);
+    };
     if (!canSend(folder)) {
-        const int choice = choose("This report can't be sent from here",
-                                  "Its crash dump is missing or too big.\nIt is still saved on this computer.",
+        const int choice = choose("This report can't be sent from here", "It is still saved on this computer.",
                                   {"Report on GitHub instead\nOpens a new report in your browser, and the saved files to add to it.", "Close"});
         if (choice == 0) {
-            openLink(issuePage("Crash report", "**What I was doing:**\n\n\nPlease attach crash.txt from the folder that opened.\n"));
-            openFolder(folder);
+            askOnGitHub();
         }
         return 1;
     }
@@ -458,11 +593,16 @@ int sendAndTell(const fs::path& folder, const std::string& version) {
         sendShowingProgress(folder, version, state);
         if (state.sent.ok) {
             std::ofstream(folder / kSentNote) << "crashId=" << state.sent.crashId << "\n";
-            const std::string id = state.sent.crashId.empty() ? std::string() : " (report " + state.sent.crashId + ")";
+            fs::remove(folder / kContact, ec);
+            const std::string id = state.sent.crashId.empty() ? std::string() : " (report #" + state.sent.crashId + ")";
             const int choice = choose("Thank you", "The report was sent" + id + ".\nIt helps fix the problem.",
-                                      {"Tell us more on GitHub\nOpens a page in your browser to say what you were doing. Optional.", "Close"});
+                                      {described ? "Post it on GitHub too\nOpens a page in your browser, where we can answer you. Optional."
+                                                 : "Tell us more on GitHub\nOpens a page in your browser to say what you were doing. Optional.",
+                                       "Close"});
             if (choice == 0) {
-                openLink(issuePage("Crash" + id, "NeoTS2 sent a crash report" + id + ".\n\n**What I was doing:**\n\n"));
+                // As code, as GitHub makes a plain #12 a link to its own issue 12.
+                const std::string number = state.sent.crashId.empty() ? std::string() : "\n\nReport `#" + state.sent.crashId + "`\n";
+                openLink(issuePage(title + id, "**Description:**\n" + wrote + number));
             }
             return 0;
         }
@@ -475,14 +615,121 @@ int sendAndTell(const fs::path& folder, const std::string& version) {
                                   {"Try again", "Report on GitHub instead\nOpens a new report in your browser, and the saved files to add to it.",
                                    "Close"});
         if (choice == 1) {
-            openLink(issuePage("Crash report", "**What I was doing:**\n\n\nPlease attach crash.txt and neots2.dmp from the folder that opened.\n"));
-            openFolder(folder);
+            askOnGitHub();
         }
         if (choice != 0) {
             return 1;
         }
     }
     return 1;
+}
+
+namespace {
+
+// The crash dump of the run that wrote `log` (a file name in `logs`), empty when there is none: from
+// that run's crash report, or the one waiting for a run that stopped responding.
+fs::path dumpOfRun(const fs::path& logs, const std::string& log) {
+    constexpr std::uintmax_t kMaxLog = ts2::diag::kMaxLogBytes + kMaxText;
+    const auto whole = readFile(logs / log, kMaxLog);
+    if (!whole || whole->empty()) {
+        return {};
+    }
+    std::error_code ec;
+    for (fs::directory_iterator it(logs, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = ts2::diag::utf8(it->path().filename());
+        if (ts2::diag::isReportFolderName(name) && holdsDump(it->path())) {
+            // The report's log was copied as the run ended, so the run's own log starts the same.
+            const auto copied = readFile(it->path() / "neots2.log", kMaxLog);
+            if (copied && !copied->empty() && copied->size() <= whole->size() && std::equal(copied->begin(), copied->end(), whole->begin())) {
+                return it->path() / "neots2.dmp";
+            }
+        } else if (ts2::diag::isMarkerName(name)) {
+            const auto marker = readFile(it->path(), kMaxText);
+            const std::string text = marker ? std::string(marker->begin(), marker->end()) : std::string();
+            const fs::path dump = hangDump(it->path());
+            std::error_code missing;
+            if (text.find("log=" + log) != std::string::npos && fs::is_regular_file(dump, missing)) {
+                return dump;
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+int reportProblem(const fs::path& logs, const std::string& wrote, const std::string& contact, bool ask, const std::string& version) {
+    Answer answer{wrote, contact};
+    if (ask) {
+        const auto asked = askWhatHappened({std::string(), contact});
+        if (!asked) {
+            return 1;  // the player chose not to send it
+        }
+        answer = {asked->wrote.empty() ? wrote : asked->wrote + "\n\n" + wrote, asked->contact};
+    }
+    // The names sort by date and time.
+    std::error_code ec;
+    std::string newest;
+    for (fs::directory_iterator it(logs, ec), end; it != end; it.increment(ec)) {
+        const std::string name = ts2::diag::utf8(it->path().filename());
+        if (ts2::diag::isLogName(name)) {
+            newest = std::max(newest, name);
+        }
+    }
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    char stamp[32], time[32];
+    std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &local);
+    std::strftime(time, sizeof time, "%Y-%m-%d %H:%M:%S", &local);
+    const fs::path folder = logs / ("problem-" + std::string(stamp));
+    fs::create_directories(folder, ec);
+    if (!newest.empty()) {
+        fs::copy_file(logs / newest, folder / "neots2.log", fs::copy_options::overwrite_existing, ec);
+        const fs::path found = dumpOfRun(logs, newest);
+        if (auto dump = found.empty() ? std::nullopt : readFile(found, kMaxSentDump)) {
+            ts2::diag::maskUser(*dump, ts2::diag::thisUser());
+            std::ofstream(folder / "neots2.dmp", std::ios::binary)
+                .write(reinterpret_cast<const char*>(dump->data()), static_cast<std::streamsize>(dump->size()));
+        }
+    }
+    std::ofstream(folder / "problem.txt") << ts2::diag::problemText(answer.wrote, version, time);
+    if (!answer.contact.empty()) {
+        std::ofstream(folder / kContact, std::ios::binary) << answer.contact;
+    }
+    return sendAndTell(folder, version);
+}
+
+namespace {
+bool offersAllowed = true;
+}
+
+void allowOffers(bool allowed) {
+    offersAllowed = allowed;
+}
+
+void offerReport(const std::string& heading, const std::string& text, const std::string& what, const fs::path& logs) {
+    if (!offersAllowed || logs.empty()) {
+        return;
+    }
+    offersAllowed = false;  // once in a run
+    if (choose(heading, text, {"Report it\nSends this and the log to the NeoTS2 developers.", "Keep playing"}) != 0) {
+        return;
+    }
+#ifdef _WIN32
+    AllowSetForegroundWindow(ASFW_ANY);
+#endif
+    const std::string exe = ts2::diag::utf8(ownExecutable()), folder = ts2::diag::utf8(logs);
+    const char* args[] = {exe.c_str(), "--log-folder", folder.c_str(), "--ask", "--report-problem", what.c_str(), nullptr};
+    SDL_Process* copy = SDL_CreateProcess(args, false);
+    if (copy == nullptr) {
+        ts2::diag::warning("the report couldn't be started");
+    }
+    SDL_DestroyProcess(copy);  // it goes on by itself
 }
 
 } // namespace app::crash

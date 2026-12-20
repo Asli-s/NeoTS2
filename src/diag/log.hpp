@@ -53,7 +53,7 @@ std::size_t recentLines(char* out, std::size_t size);
 
 // Whether a file or folder name is exactly one this program makes (anything else in the folder is
 // left alone): "neots2-20261012-153000.log", "crash-20261012-153000" or
-// "crash-20261012-153000-unexpected-1234", "running-1234.txt".
+// "crash-20261012-153000-unexpected-1234", "problem-20261012-153000", "running-1234.txt".
 bool isLogName(std::string_view name);
 bool isReportFolderName(std::string_view name);
 bool isMarkerName(std::string_view name);

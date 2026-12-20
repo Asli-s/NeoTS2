@@ -1,6 +1,7 @@
 #include "diagnostics.hpp"
 
 #include "crash_handler.hpp"
+#include "hang_watch.hpp"
 #include "report_upload.hpp"
 #include "unexpected_exit.hpp"
 #include "diag/log.hpp"
@@ -175,7 +176,14 @@ void removeOldReports(const std::filesystem::path& folder) {
             reports.push_back(it->path());
         }
     }
-    std::sort(reports.begin(), reports.end());
+    // By date, whichever kind of report it is.
+    std::sort(reports.begin(), reports.end(), [](const auto& a, const auto& b) {
+        const auto when = [](const std::filesystem::path& p) {
+            const std::string name = ts2::diag::utf8(p.filename());
+            return name.substr(name.find('-'));
+        };
+        return when(a) < when(b);
+    });
     for (std::size_t i = 0; i + ts2::diag::kKeptLogs < reports.size(); ++i) {
         std::filesystem::remove_all(reports[i], ec);
     }
@@ -218,11 +226,14 @@ void startDiagnostics(int& argc, char** argv) {
     // Sharp at any display scaling: without this, Windows draws our messages small and stretches
     // them (blurry). SDL asks for the same when it starts. This covers what comes before.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // A program that starts ours can hand down a setting that keeps Windows from noting our crashes.
+    SetErrorMode(GetErrorMode() & ~static_cast<UINT>(SEM_NOGPFAULTERRORBOX));
 #endif
     std::filesystem::path folder;
     bool dialog = true;
     bool gpuDebug = false;
-    std::string crashTest;
+    std::string crashTest, contact;
+    bool ask = false;
     // Take our options out, keeping the others in order.
     int kept = 1;
     for (int i = 1; i < argc; ++i) {
@@ -238,6 +249,18 @@ void startDiagnostics(int& argc, char** argv) {
         } else if (arg == "--send-report" && i + 1 < argc) {
             // This copy only sends a saved report (started by a crash message), then ends.
             std::exit(crash::sendAndTell(utf8Path(argv[i + 1]), NEOTS2_VERSION));
+        } else if (arg == "--contact" && i + 1 < argc) {
+            contact = argv[++i];
+        } else if (arg == "--ask") {
+            ask = true;
+        } else if (arg == "--report-problem" && i + 1 < argc) {
+            // This copy only reports a problem the player wrote about in the launcher, or one the
+            // game noticed. The options about it come first.
+            std::exit(crash::reportProblem(folder.empty() ? logFolder() : folder, argv[i + 1], contact, ask, NEOTS2_VERSION));
+        } else if (arg == "--save-hang" && i + 3 < argc) {
+            // This copy only saves the dump of a NeoTS2 that stopped responding (started by that one).
+            const auto number = [](const char* text) { return static_cast<std::uint32_t>(std::strtoul(text, nullptr, 10)); };
+            std::exit(crash::saveHang(number(argv[i + 1]), number(argv[i + 2]), utf8Path(argv[i + 3])));
         } else {
             argv[kept++] = argv[i];
         }
@@ -259,7 +282,9 @@ void startDiagnostics(int& argc, char** argv) {
     // Runs that ended without a word, before this one leaves its own marker.
     const auto unexpected = folder.empty() ? std::vector<crash::UnexpectedRun>{} : crash::findUnexpectedExits(folder);
     const auto marker = folder.empty() ? std::filesystem::path() : crash::markRunning(folder, NEOTS2_VERSION, ts2::diag::file());
-    crash::install({folder, NEOTS2_VERSION, dialog, marker});
+    crash::install({folder, NEOTS2_VERSION, dialog, ts2::diag::file(), marker});
+    crash::watchForHang(marker);
+    crash::allowOffers(dialog);
     ts2::diag::info(std::string("NeoTS2 ") + NEOTS2_VERSION + ", logging to " + ts2::diag::utf8(ts2::diag::file()));
     SDL_SetLogOutputFunction(logSdlMessage, nullptr);
     SDL_SetLogPriorities(SDL_LOG_PRIORITY_WARN);

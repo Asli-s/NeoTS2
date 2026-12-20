@@ -305,7 +305,8 @@ LoadedSimulation loadSimulation(const std::filesystem::path& install, const std:
     try {
         loaded.sim = std::make_unique<ts2::sim::LotSimulation>(install, lot, nullptr, seed, lastNeighborhood, lookup, neighborhoodPackage);
     } catch (const std::exception& ex) {
-        ts2::diag::error(std::string("the lot's Sims won't come to life: ") + ex.what());
+        loaded.problem = ex.what();
+        ts2::diag::error("the lot's Sims won't come to life: " + loaded.problem);
     }
     return loaded;
 }

@@ -6,6 +6,9 @@
 #include "client/crash_report_database.h"
 #include "client/crashpad_client.h"
 #include "client/settings.h"
+#ifdef __APPLE__
+#include "client/simulate_crash.h"
+#endif
 #include "util/misc/uuid.h"
 #include "util/net/http_body.h"
 #include "util/net/http_transport.h"
@@ -21,10 +24,14 @@
 #include <mach-o/dyld.h>
 #endif
 
+#include <algorithm>
+#include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <system_error>
+#include <thread>
 
 namespace app::crash {
 
@@ -64,6 +71,17 @@ base::FilePath crashpadPath(const fs::path& path) {
     return base::FilePath(path.string());
 }
 
+// Runs on the thread it is sent to, so the dump shows where that thread is.
+constexpr int kDumpSignal = SIGUSR2;
+
+void dumpHere(int, siginfo_t*, [[maybe_unused]] void* context) {
+#ifdef __APPLE__
+    CRASHPAD_SIMULATE_CRASH();
+#else
+    crashpad::CrashpadClient::DumpWithoutCrash(static_cast<crashpad::NativeCPUContext*>(context));
+#endif
+}
+
 } // namespace
 
 bool hasCatcher() {
@@ -86,8 +104,36 @@ bool startCatcher(const fs::path& database, const std::string& version) {
     // Kept for the whole run: the handler watches this process.
     static crashpad::CrashpadClient client;
     const std::map<std::string, std::string> annotations{{"product", std::string(ts2::diag::kReportApp)}, {"version", version}};
-    return client.StartHandler(crashpadPath(handler), crashpadPath(database), crashpadPath(database), std::string(), std::string(),
-                               annotations, {}, false, false);
+    if (!client.StartHandler(crashpadPath(handler), crashpadPath(database), crashpadPath(database), std::string(), std::string(),
+                             annotations, {}, false, false)) {
+        return false;
+    }
+    struct sigaction action {};
+    action.sa_sigaction = dumpHere;
+    action.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;
+    sigaction(kDumpSignal, &action, nullptr);
+    return true;
+}
+
+std::string dumpThread(const fs::path& database, pthread_t thread) {
+    struct sigaction installed {};
+    if (sigaction(kDumpSignal, nullptr, &installed) != 0 || installed.sa_sigaction != dumpHere) {
+        return {};  // the signal would end the program
+    }
+    const auto before = caughtDumps(database);
+    if (pthread_kill(thread, kDumpSignal) != 0) {
+        return {};
+    }
+    // The handler program writes it, which takes a moment.
+    for (int tries = 0; tries < 100; ++tries) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        for (const auto& dump : caughtDumps(database)) {
+            if (std::none_of(before.begin(), before.end(), [&](const CaughtDump& b) { return b.id == dump.id; })) {
+                return dump.id;
+            }
+        }
+    }
+    return {};
 }
 
 std::vector<CaughtDump> caughtDumps(const fs::path& database) {
@@ -149,6 +195,12 @@ std::vector<CaughtDump> caughtDumps(const fs::path&) {
 }
 
 void forgetDump(const fs::path&, const std::string&) {}
+
+#ifndef _WIN32
+std::string dumpThread(const fs::path&, pthread_t) {
+    return {};
+}
+#endif
 
 std::optional<std::string> post(const std::string&, const std::string&, const std::string&) {
     return std::nullopt;

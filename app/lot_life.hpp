@@ -61,6 +61,7 @@ struct LoadLooks {
 // answers, as the game keeps each Sim's answers once given.
 struct LoadedSimulation {
     std::unique_ptr<ts2::sim::LotSimulation> sim;  // null when it can't be built
+    std::string problem;                           // why not
     std::shared_ptr<LoadLooks> looks;
 };
 

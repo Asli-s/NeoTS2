@@ -236,6 +236,9 @@ bool isLogName(std::string_view name) {
 }
 
 bool isReportFolderName(std::string_view name) {
+    if (const std::size_t problem = stamped(name, "problem-"); problem > 0) {
+        return problem == name.size();
+    }
     const std::size_t at = stamped(name, "crash-");
     constexpr std::string_view unexpected = "-unexpected-";
     return at > 0 && (at == name.size() || (name.substr(at, unexpected.size()) == unexpected && numberThen(name.substr(at + unexpected.size()), "")));

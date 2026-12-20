@@ -45,7 +45,7 @@ bool act(int choice, const Message& m) {
         return true;  // a fresh copy of NeoTS2 sends it and says how it went
     }
     if (choice == kSend) {
-        openLink(m.reportLink);  // no dump to send: a GitHub issue, and the files to drag in
+        openLink(m.reportLink);  // it can't be sent from here: a GitHub issue, and the files to drag in
     }
     openFolder(m.folder);
     return false;
@@ -103,7 +103,7 @@ TASKDIALOGCONFIG dialog(const std::wstring& heading, const std::wstring& text) {
                 m->shown();
             }
         }
-        // Showing the files, or a report with no dump to send (a GitHub issue and the files), keeps
+        // Showing the files, or a report that can't be sent (a GitHub issue and the files), keeps
         // the message up, so the tester can still send or close it afterwards.
         const int clicked = static_cast<int>(button);
         if (note == TDN_BUTTON_CLICKED && m && (clicked == kShowFiles || (clicked == kSend && !canSend(m->folder)))) {
@@ -289,7 +289,7 @@ bool act(int choice, const Message& m) {
         return true;  // a fresh copy of NeoTS2 sends it and says how it went
     }
     if (choice == kSend) {
-        openLink(m.reportLink);  // no dump to send: a GitHub issue, and the files to drag in
+        openLink(m.reportLink);  // it can't be sent from here: a GitHub issue, and the files to drag in
     }
     openFolder(m.folder);
     return false;
