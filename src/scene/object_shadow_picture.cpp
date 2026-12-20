@@ -223,7 +223,23 @@ Layout laidAgain(const Scene& scene, const Layout& was) {
     std::copy(was.lotPlace.begin(), was.lotPlace.end(), place.m.begin());
     // Pictures no object uses any more stay until the list is nearly full.
     constexpr std::size_t kMostKept = kMaxPictures * 3 / 4;
-    return lay(scene, was.toSun, place, was.pictures.size() <= kMostKept ? &was : nullptr);
+    if (was.pictures.size() <= kMostKept) {
+        return lay(scene, was.toSun, place, &was);
+    }
+    std::vector<bool> used(was.pictures.size(), false);
+    for (const Place& p : was.places) {
+        if (p.picture < used.size()) {
+            used[p.picture] = true;
+        }
+    }
+    Layout kept = was;
+    kept.pictures.clear();
+    for (std::size_t i = 0; i < used.size(); ++i) {
+        if (used[i]) {
+            kept.pictures.push_back(was.pictures[i]);
+        }
+    }
+    return lay(scene, was.toSun, place, &kept);
 }
 
 namespace {

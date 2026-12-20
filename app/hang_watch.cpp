@@ -5,11 +5,22 @@
 namespace app::crash {
 namespace {
 std::atomic<bool> closing{false};
+std::atomic<int> waits{0};
 }
 
+WaitsForPlayer::WaitsForPlayer() {
+    ++waits;
+}
+
+WaitsForPlayer::~WaitsForPlayer() {
+    --waits;
+}
+
+#if defined(_WIN32) || !defined(NEOTS2_CRASHPAD)
 void stopWatchingForHang() {
     closing = true;
 }
+#endif
 } // namespace app::crash
 
 #ifdef _WIN32
@@ -189,7 +200,9 @@ int saveHang(std::uint32_t process, std::uint32_t thread, const std::filesystem:
 
 #include <chrono>
 #include <fstream>
+#include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 
 namespace app::crash {
@@ -198,36 +211,64 @@ namespace {
 
 constexpr int kLooksHung = 8;  // a second each
 
+// The dump kept while the program doesn't respond, its id empty when there is none.
+std::mutex keptGuard;
+std::filesystem::path keptIn;
+std::string kept;
+std::atomic<bool> saving{false};
+
+void forgetKept() {
+    const std::lock_guard lock(keptGuard);
+    if (!kept.empty()) {
+        forgetDump(keptIn, kept);
+        kept.clear();
+    }
+}
+
 // The program responds as long as it keeps asking for events. It starts being watched once it has.
 void watch(pthread_t thread, const std::filesystem::path& marker) {
-    const std::filesystem::path catcher = marker.parent_path() / kCatcherFolder;
     std::uint32_t last = 0;
     int looks = 0;
-    std::string dump;
     while (!closing) {
         std::this_thread::sleep_for(std::chrono::seconds(1));
         const std::uint32_t polls = ts2::platform::eventPolls;
-        if (polls != last || polls == 0) {
+        if (polls != last || polls == 0 || waits > 0) {
             if (looks >= kLooksHung) {
-                forgetDump(catcher, dump);
+                forgetKept();
                 ts2::diag::warning("the program responds again");
             }
             last = polls;
             looks = 0;
         } else if (looks < kLooksHung && ++looks == kLooksHung && !closing) {
-            dump = dumpThread(catcher, thread);
-            if (!dump.empty()) {
-                std::ofstream(marker, std::ios::app) << "hung=" << dump << "\n";
+            saving = true;
+            const std::filesystem::path catcher = marker.parent_path() / kCatcherFolder;
+            const std::string dump = dumpThread(catcher, thread);
+            {
+                const std::lock_guard lock(keptGuard);
+                keptIn = catcher;
+                kept = dump;
+                std::error_code ec;
+                if (!dump.empty() && !closing && std::filesystem::exists(marker, ec)) {
+                    std::ofstream(marker, std::ios::app) << "hung=" << dump << "\n";
+                }
             }
+            saving = false;
             ts2::diag::warning(std::string("the program has stopped responding") + (dump.empty() ? "" : ", a crash dump of it is kept until it does"));
         }
     }
-    if (looks >= kLooksHung) {
-        forgetDump(catcher, dump);
-    }
+    forgetKept();
 }
 
 } // namespace
+
+void stopWatchingForHang() {
+    closing = true;
+    // A dump being written now has no id to forget it by yet.
+    for (int tries = 0; saving && tries < 30; ++tries) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    forgetKept();
+}
 
 void watchForHang(const std::filesystem::path& marker) {
     if (!marker.empty() && hasCatcher()) {

@@ -51,9 +51,12 @@ void showMessage(MessageKind kind, const std::string& text, ts2::platform::Windo
 
 #else
 
+#include "hang_watch.hpp"
+
 namespace app {
 
 void showMessage(MessageKind kind, const std::string& text, ts2::platform::Window* parent) {
+    const crash::WaitsForPlayer waits;
     ts2::platform::showMessageBox(kind, "NeoTS2", text, parent);
 }
 

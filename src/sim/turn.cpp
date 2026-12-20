@@ -1,8 +1,9 @@
 #include "turn.hpp"
 
+#include "parse_float.hpp"
+
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <iterator>
 #include <string_view>
@@ -214,10 +215,8 @@ float speedOf(std::string_view name) {
     if (at == std::string_view::npos) {
         return 1;
     }
-    const std::string_view digits = trimmed(name.substr(at + 1));
-    float speed = 1;
-    const auto read = std::from_chars(digits.data(), digits.data() + digits.size(), speed);
-    return read.ec == std::errc{} && std::isfinite(speed) ? speed : 1;
+    const auto speed = parseLeadingFloat(trimmed(name.substr(at + 1)));
+    return speed && std::isfinite(*speed) ? *speed : 1;
 }
 
 // A clip of a set with its line's "@" speed.

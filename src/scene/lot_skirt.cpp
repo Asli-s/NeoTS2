@@ -17,6 +17,7 @@
 #include <string_view>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <utility>
 
@@ -866,6 +867,7 @@ void addSkirtRoads(SceneBuilder& builder, const SkirtGround& g, const std::strin
     // look the same in snow.
     std::array<Surfaces, 3> straight;
     Surfaces always;
+    std::map<std::string, bool> inSnow;  // by texture, as looking for one reads the whole picture
     for (const auto& road : terrain.roads) {
         const float cx = (road.corners[0][0] + road.corners[2][0]) / 2, cy = (road.corners[0][1] + road.corners[2][1]) / 2;
         if (cx < static_cast<float>(area.x0) * tile || cx > static_cast<float>(area.x1) * tile || cy < static_cast<float>(area.y0) * tile ||
@@ -878,8 +880,12 @@ void addSkirtRoads(SceneBuilder& builder, const SkirtGround& g, const std::strin
         if (texture == roadTextures.end()) {
             continue;
         }
-        const bool snowy = (texture->second.find("f04") != std::string::npos || texture->second.find("304") != std::string::npos) &&
-                           builder.assets().texture(texture->second + "_lsnow") && builder.assets().texture(texture->second + "_hsnow");
+        const auto [known, unseen] = inSnow.try_emplace(texture->second, false);
+        if (unseen) {
+            known->second = (texture->second.find("f04") != std::string::npos || texture->second.find("304") != std::string::npos) &&
+                            builder.assets().texture(texture->second + "_lsnow") && builder.assets().texture(texture->second + "_hsnow");
+        }
+        const bool snowy = known->second;
         for (const int depth : snowy ? std::vector<int>{0, 1, 2} : std::vector<int>{-1}) {
             Surfaces& roads = depth < 0 ? always : straight[static_cast<std::size_t>(depth)];
             const std::string shown = texture->second + (depth == 1 ? "_lsnow" : depth == 2 ? "_hsnow" : "");

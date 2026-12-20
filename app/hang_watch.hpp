@@ -14,8 +14,18 @@ namespace app::crash {
 // Watches the calling thread's windows from here on, for the run marked by `marker`.
 void watchForHang(const std::filesystem::path& marker);
 
-// Stops watching, as the program is closing and answers nothing any more.
+// Stops watching for good, as the program is closing or crashing and answers nothing any more. A dump
+// the crash catcher kept of an earlier freeze goes.
 void stopWatchingForHang();
+
+// While one is alive, a program that doesn't respond isn't frozen: it waits for the player to answer a
+// message box (Linux and macOS, as Windows' boxes keep its windows responding).
+struct WaitsForPlayer {
+    WaitsForPlayer();
+    ~WaitsForPlayer();
+    WaitsForPlayer(const WaitsForPlayer&) = delete;
+    WaitsForPlayer& operator=(const WaitsForPlayer&) = delete;
+};
 
 // Where a run's dump of a hang waits (Windows).
 std::filesystem::path hangDump(const std::filesystem::path& marker);

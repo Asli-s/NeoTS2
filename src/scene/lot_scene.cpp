@@ -1184,7 +1184,7 @@ void LotSceneBuilder::drawWalls() {
         }
         const std::array<std::optional<LightRect>, 2> rects{lightRect(w, true), lightRect(w, false)};
         // Full, sloped down from either end, and cut down whole.
-        for (const std::uint8_t lowered : {0, 1, 2, 3}) {
+        for (std::uint8_t lowered = 0; lowered < 4; ++lowered) {
             const bool cut = lowered != 0;
             if (cut && !w.cuttable) {
                 continue;

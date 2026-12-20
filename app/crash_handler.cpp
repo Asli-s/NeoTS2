@@ -247,6 +247,7 @@ LONG WINAPI onCrash(EXCEPTION_POINTERS* p) {
         }
         Sleep(INFINITE);  // another thread crashed meanwhile: the first crash's handler ends the program
     }
+    stopWatchingForHang();  // its window stops responding behind the message
     pointers = p;
     crashedThread = GetCurrentThreadId();
     SetEvent(request);

@@ -598,7 +598,10 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
         } else {
             report.problems.push_back({saved.id, "position out of range"});
         }
-        object.level = state.header.value1;
+        object.level = std::clamp(state.header.value1, 0, 255);
+        if (object.level != state.header.value1) {
+            report.problems.push_back({saved.id, "level out of range"});
+        }
         object.stepOver = state.header.stepOver;
         if (state.header.value4 >= 0) {
             object.staircase = state.header.value4;

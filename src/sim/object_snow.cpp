@@ -65,13 +65,14 @@ SnowReach::SnowReach(const content::Lot& lot) {
     for (const auto& saved : lot.objects) {
         const auto& data = saved.state.data;
         const auto& at = saved.state.header.location;
-        // A tile's number is a byte, which also keeps broken places out.
+        // A tile's number and a level are bytes, which also keeps broken places out.
         constexpr float kMostTiles = 256;
-        const bool onLot = at[0] >= 0 && at[0] < kMostTiles && at[1] >= 0 && at[1] < kMostTiles;
+        const std::int32_t level = saved.state.header.value1;
+        const bool onLot = level >= 0 && level <= 255 && at[0] >= 0 && at[0] < kMostTiles && at[1] >= 0 && at[1] < kMostTiles;
         if (saved.state.person || data.size() <= kSnowFlagsField || !onLot || !keepsWeatherOff(data[kCategoryField], data[kSnowFlagsField])) {
             continue;
         }
-        const std::int32_t storey = saved.state.header.value1 - 1, x = static_cast<std::int32_t>(at[1]), y = static_cast<std::int32_t>(at[0]);
+        const std::int32_t storey = level - 1, x = static_cast<std::int32_t>(at[1]), y = static_cast<std::int32_t>(at[0]);
         if (!locked || !locked(storey, x, y).value_or(false)) {
             sheltered_.insert({storey, x, y});
         }

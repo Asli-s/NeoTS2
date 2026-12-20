@@ -47,7 +47,7 @@ struct NeighborPool {
     PoolLight light{};
     // What the map was drawn for.
     Vec3 toSun{};
-    const void* scene = nullptr;
+    std::uint64_t scene = 0;  // see geometryScene_
     std::size_t instances = 0;
 };
 

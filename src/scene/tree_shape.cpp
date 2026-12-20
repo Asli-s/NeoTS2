@@ -547,6 +547,10 @@ Mesh shapedPine(Scene& scene, const Mesh& full, const Mesh& simple, const Season
     Mesh out;
     const float high = to.top / from.top, wide = to.reach / from.reach;
     for (const auto& p : drawn.boughs.primitives) {
+        // A season's bough may have no material that can be read.
+        if (p.material < 0 || static_cast<std::size_t>(p.material) >= scene.materials.size()) {
+            continue;
+        }
         Material own = scene.materials[static_cast<std::size_t>(p.material)];
         for (std::size_t k = 0; k < 3; ++k) {
             own.color[k] *= needles[k];
@@ -681,7 +685,8 @@ bool sameTint(const Scene& scene, int a, int b) {
 
 Mesh shapedClump(Scene& scene, const Mesh& full, const Mesh& simple, const SeasonTrees* season) {
     constexpr std::size_t kMostTrees = 32;
-    if (!std::ranges::all_of(full.primitives, sound)) {
+    if (!std::ranges::all_of(full.primitives, sound) ||
+        (season != nullptr && (!std::ranges::all_of(season->full.primitives, sound) || !std::ranges::all_of(season->simple.primitives, sound)))) {
         return {};
     }
     Mesh pictures, out;

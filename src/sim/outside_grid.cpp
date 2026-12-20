@@ -1,5 +1,6 @@
 #include "sim/outside_grid.hpp"
 
+#include "content/awnings.hpp"
 #include "diag/log.hpp"
 #include "scene/lot_parts.hpp"
 
@@ -21,7 +22,7 @@ constexpr float kStoreyHeight = 3.0f;
 constexpr float kAbove = 0.001f;      // a top this little above a floor still counts as level with it
 constexpr float kPoolDrop = 0.25f;    // the ground over a pool lies this far below its floor height
 constexpr std::int32_t kSameHeightUlps = 32;
-constexpr std::uint32_t kPoolGridInstance = 0x14, kBlockedGridInstance = 0x1B;
+constexpr std::uint32_t kPoolGridInstance = 0x14;
 constexpr std::int32_t kPoolKinds[] = {3, 5};
 constexpr std::int32_t kMaxSide = 256, kMaxLevels = 16;
 
@@ -62,7 +63,7 @@ public:
     explicit Builder(const content::Lot& lot)
         : ground_(content::gridIndex(lot, 0)), heights_(gridOf(lot, content::kFloorHeightGridInstance, 4)),
           floors_(gridOf(lot, content::kFloorGridInstance, 8)), surface_(gridOf(lot, content::kSurfaceGridInstance, 4)),
-          pools_(gridOf(lot, kPoolGridInstance, 16)), blocked_(gridOf(lot, kBlockedGridInstance, 8)) {
+          pools_(gridOf(lot, kPoolGridInstance, 16)), blocked_(gridOf(lot, content::kAwningGridInstance, 8)) {
         if (heights_ != nullptr) {
             top_ = static_cast<std::int32_t>(heights_->levels) - 1 - ground_;
         }

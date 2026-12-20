@@ -264,6 +264,7 @@ struct Handle {
 // The request being made, so Cancel can close it: WinHTTP then ends the call that is waiting on it.
 // Whoever takes it out of here closes it, so it is closed once.
 std::atomic<HINTERNET> inFlight{nullptr};
+std::atomic<bool> aborted{false};  // Cancel may come before there is a request
 
 struct InFlight {
     Handle& request;
@@ -277,6 +278,7 @@ struct InFlight {
 };
 
 void abortRequest() {
+    aborted = true;
     if (HINTERNET h = inFlight.exchange(nullptr)) {
         WinHttpCloseHandle(h);
     }
@@ -312,7 +314,7 @@ std::optional<Response> request(const wchar_t* method, const std::string& url, c
                                                  WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
                             : nullptr};
     const InFlight cancellable(req);
-    if (!req.h || body.size() > MAXDWORD ||
+    if (aborted || !req.h || body.size() > MAXDWORD ||
         !WinHttpSendRequest(req.h, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
                             headers.empty() ? 0 : static_cast<DWORD>(-1L), body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
                             static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0) ||
@@ -551,6 +553,16 @@ bool startSending(const fs::path& folder) {
 #endif
 }
 
+namespace {
+struct RemoveAtEnd {
+    fs::path file;
+    ~RemoveAtEnd() {
+        std::error_code ec;
+        fs::remove(file, ec);
+    }
+};
+}
+
 int sendAndTell(const fs::path& folder, const std::string& version) {
     std::error_code ec;
     if (fs::exists(folder / kSentNote, ec)) {
@@ -560,9 +572,9 @@ int sendAndTell(const fs::path& folder, const std::string& version) {
     const bool problem = fs::exists(folder / "problem.txt", ec);
     const auto text = readFile(folder / (problem ? "problem.txt" : kDescription), kMaxText);
     std::string wrote = text ? ts2::diag::problemDescription(std::string(text->begin(), text->end())) : std::string();
+    const RemoveAtEnd contact{folder / kContact};
     if (!problem && canSend(folder)) {
-        const auto contact = readFile(folder / kContact, kMaxText);
-        const auto answer = askWhatHappened({wrote, contact ? std::string(contact->begin(), contact->end()) : std::string()});
+        const auto answer = askWhatHappened({wrote, std::string()});
         if (!answer) {
             return 1;  // the tester chose not to send it
         }
@@ -571,13 +583,14 @@ int sendAndTell(const fs::path& folder, const std::string& version) {
         std::ofstream(folder / kContact, std::ios::binary) << answer->contact;
     }
     const bool described = wrote.find_first_not_of(" \t\n") != std::string::npos;
-    wrote = fittingLink(wrote);
+    wrote = fittingLink(ts2::diag::withoutUser(wrote, ts2::diag::thisUser()));
     const std::string title = problem ? "Problem" : "Crash";
     const std::string files = std::string(problem ? "problem.txt" : "crash.txt") +
                               (holdsDump(folder) ? ", neots2.log and neots2.dmp" : " and neots2.log");
     const auto askOnGitHub = [&] {
         openLink(issuePage(title + " report", "**Description:**\n" + wrote +
                                                   "\n\n\nPlease attach " + files + " from the folder that opened.\n"));
+        fs::remove(contact.file, ec);  // not among the files to attach, as GitHub's page is public
         openFolder(folder);
     };
     if (!canSend(folder)) {
@@ -593,7 +606,6 @@ int sendAndTell(const fs::path& folder, const std::string& version) {
         sendShowingProgress(folder, version, state);
         if (state.sent.ok) {
             std::ofstream(folder / kSentNote) << "crashId=" << state.sent.crashId << "\n";
-            fs::remove(folder / kContact, ec);
             const std::string id = state.sent.crashId.empty() ? std::string() : " (report #" + state.sent.crashId + ")";
             const int choice = choose("Thank you", "The report was sent" + id + ".\nIt helps fix the problem.",
                                       {described ? "Post it on GitHub too\nOpens a page in your browser, where we can answer you. Optional."
@@ -697,7 +709,7 @@ int reportProblem(const fs::path& logs, const std::string& wrote, const std::str
                 .write(reinterpret_cast<const char*>(dump->data()), static_cast<std::streamsize>(dump->size()));
         }
     }
-    std::ofstream(folder / "problem.txt") << ts2::diag::problemText(answer.wrote, version, time);
+    std::ofstream(folder / "problem.txt") << ts2::diag::problemText(ts2::diag::withoutUser(answer.wrote, ts2::diag::thisUser()), version, time);
     if (!answer.contact.empty()) {
         std::ofstream(folder / kContact, std::ios::binary) << answer.contact;
     }
@@ -717,6 +729,7 @@ void offerReport(const std::string& heading, const std::string& text, const std:
         return;
     }
     offersAllowed = false;  // once in a run
+    const WaitsForPlayer waits;
     if (choose(heading, text, {"Report it\nSends this and the log to the NeoTS2 developers.", "Keep playing"}) != 0) {
         return;
     }

@@ -1868,7 +1868,7 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         }
         auto& events = animationEvents[name];
         for (const auto& [ms, id] : animations.simAnticsEvents(name)) {
-            events.push_back({ms, id});
+            events.push_back({ms, id, {}});
         }
         return events;
     });

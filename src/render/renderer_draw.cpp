@@ -1197,12 +1197,12 @@ void SdlGpuRenderer::drawNeighborPoolShadows(const Frame& f, const std::vector<D
             }
             pool = neighborPools_.end() - 1;
             pool->area = area;
-            pool->scene = nullptr;
+            pool->scene = 0;
         }
-        if (pool->scene != gpu_.get() || pool->instances != instances_.size() || dot(pool->toSun, toSun) < kSameSun) {
+        if (pool->scene != geometryScene_ || pool->instances != instances_.size() || dot(pool->toSun, toSun) < kSameSun) {
             const std::array<float, 12> place{t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11]};
             pool->light = poolLight(place, box, toSun);
-            pool->scene = gpu_.get();
+            pool->scene = geometryScene_;
             pool->instances = instances_.size();
             pool->toSun = toSun;
             drawPoolShadow(f, pool->light, pool->map);

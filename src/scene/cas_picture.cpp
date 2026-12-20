@@ -242,9 +242,6 @@ Transform placeInModel(const sg::ResourceNode& tree, std::size_t node) {
     return place;
 }
 
-// Adds the lights an object picture gets to `into`: the "Thumbnails" light rig's four brightest, by the
-// length of their colour, brightest first. Its mirror glass shows the blue the game's mirror material
-// gives pictures. False when the rig can't be read.
 // How the camera of a catalog picture stands to the box it fits.
 struct PictureStand {
     float turn = 0, tilt = 0;            // degrees
@@ -252,6 +249,9 @@ struct PictureStand {
     float nearShare = 0, farShare = 0;   // the near and far planes' shares of that distance
 };
 
+// Adds the lights an object picture gets to `into`: the "Thumbnails" light rig's four brightest, by the
+// length of their colour, brightest first. Its mirror glass shows the blue the game's mirror material
+// gives pictures. False when the rig can't be read.
 bool addObjectPictureLights(Assets& assets, ObjectLighting& into) {
     constexpr std::size_t kPictureLights = 4;
     constexpr std::array<float, 3> kPictureGlass{0.5f, 0.6f, 0.75f};

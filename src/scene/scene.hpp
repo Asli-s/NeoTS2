@@ -381,12 +381,12 @@ enum class LightGroup : std::uint8_t { Props, Sims, Portals };
 // above the walls below it, where the slab ends inside the walls.
 enum class Underside { None, Floor, OverWalls };
 
-// Snow or hail drawn over a surface, or as the surface itself.
 // The snow a neighbor's house can wear, worked out as it is built (see snowOnNeighbors). An object, a roof
 // or the side of its ground is covered itself. The others are pieces of their own, hidden until that much
 // snow lies.
 enum class NeighborSnow : std::uint8_t { None, Object, Roof, Ground, Thin, Deep, DeepRoof };
 
+// Snow or hail drawn over a surface, or as the surface itself.
 struct SnowCover {
     enum class Kind : std::uint8_t {
         None,

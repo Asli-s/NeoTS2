@@ -25,6 +25,8 @@ constexpr float kEaveDrop = 0.42f;  // a roof's edge hangs this far below its fl
 // The most points laid on one lot. A 64 x 64 lot all under roofs needs about 20,000, and a broken
 // file's many large roofs could otherwise ask for millions.
 constexpr std::size_t kMostPoints = 1 << 20;
+// The most times points are compared with the roofs around theirs, for a broken file's many roofs in one place.
+constexpr float kMostCompared = 1 << 24;
 
 Point3 cross(const Point3& a, const Point3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 
@@ -581,7 +583,7 @@ float pointsOn(const LotRoof& roof) {
 std::vector<RoofSnow> deepRoofSnow(const RoofHeights& roofs, int lowestLevel) {
     std::vector<RoofSnow> out;
     const Noise noise;
-    float points = 0;
+    float points = 0, compared = 0;
     for (const auto& roof : roofs.all()) {
         const float more = pointsOn(roof);
         if (!(more > 0) || (roof.grid && roof.grid->type == static_cast<int>(kGreenhouseRoof))) {
@@ -595,6 +597,11 @@ std::vector<RoofSnow> deepRoofSnow(const RoofHeights& roofs, int lowestLevel) {
         Primitive surface;
         if (roof.grid) {
             const auto around = roofsAround(roofs, *roof.grid, lowestLevel);
+            compared += more * static_cast<float>(around.touching.size() + around.cutting.size());
+            if (compared > kMostCompared) {
+                diag::warnOnce("roof snow: a lot with this many roofs in one place leaves the rest bare");
+                break;
+            }
             surface = onStraightRoof(*roof.grid, around, noise);
         } else {
             surface = roof.diagonal ? onDiagonalRoof(*roof.diagonal, noise) : onRoundRoof(*roof.round, noise);

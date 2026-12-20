@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(NeoTS2 VERSION 0.4.2 LANGUAGES C CXX)
+project(NeoTS2 VERSION 0.4.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -606,7 +606,8 @@ add_library(ts2scene
     src/scene/portable_math.cpp
     src/scene/view.cpp
 )
-target_link_libraries(ts2scene PUBLIC ts2content PRIVATE project_warnings)
+# A lot in snow is drawn by the simulation's rule for what lies in the open, so the two need each other.
+target_link_libraries(ts2scene PUBLIC ts2content PRIVATE ts2sim project_warnings)
 
 # What every renderer shares, apart from any graphics API: the CPU side of a scene, culling and
 # draw order, and the numbers each draw's shaders are given.
@@ -1146,6 +1147,10 @@ else()
         if(gl2_enabled)
             # So that it offers the OpenGL 2 choice only when the game has that renderer.
             target_compile_definitions(neots2-launcher PRIVATE NEOTS2_GL2=1)
+        endif()
+        if(NEOTS2_CRASHPAD)
+            # So that it offers to report a problem only when the game can send one.
+            target_compile_definitions(neots2-launcher PRIVATE NEOTS2_CRASHPAD=1)
         endif()
         if(WIN32)
             target_sources(neots2-launcher PRIVATE app/launcher/launcher.rc app/launcher/launcher.manifest)

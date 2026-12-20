@@ -658,12 +658,15 @@ void drawPlay(LauncherState& state, const LauncherFonts& fonts) {
     // Measured before the text, which would leave less room after it and push Play to the left.
     const float rowRight = rowLeft + ImGui::GetContentRegionAvail().x;
     state.playRowWidth = button.x;
+#if defined(_WIN32) || defined(NEOTS2_CRASHPAD)
+    // On Linux and macOS, the game can only send reports in builds with the crash catcher.
     ImGui::SetCursorPosY(rowTop + (button.y - ImGui::GetFrameHeight()) / 2);
     if (ImGui::Button("Report a problem...")) {
         ImGui::OpenPopup("Report a problem");
     }
     state.playRowWidth += ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x;
     ImGui::SameLine();
+#endif
     if (state.game) {
         ImGui::SetCursorPosY(rowTop + (button.y - ImGui::GetTextLineHeight()) / 2);
         ImGui::TextUnformatted("NeoTS2 is running.");

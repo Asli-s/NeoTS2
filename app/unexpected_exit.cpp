@@ -46,6 +46,7 @@ constexpr std::uint32_t kMaxEventBytes = 1 << 16;             // one event as XM
 fs::path marker;  // this run's, removed at a normal end
 
 void removeMarker() {
+    stopWatchingForHang();
     std::error_code ec;
     fs::remove(marker, ec);
     fs::remove(hangDump(marker), ec);
@@ -257,6 +258,18 @@ std::vector<UnexpectedRun> findUnexpectedExits(const fs::path& folder) {
         if (ts2::diag::isMarkerName(name)) {
             markers.push_back(it->path());
         }
+    }
+    // A dump of a freeze whose run left no marker is of no use.
+    std::vector<fs::path> alone;
+    for (fs::directory_iterator it(folder, ec), end; it != end; it.increment(ec)) {
+        const fs::path named = fs::path(it->path()).replace_extension(".txt");
+        std::error_code missing;
+        if (it->path().extension() == ".dmp" && ts2::diag::isMarkerName(ts2::diag::utf8(named.filename())) && !fs::exists(named, missing)) {
+            alone.push_back(it->path());
+        }
+    }
+    for (const auto& file : alone) {
+        fs::remove(file, ec);
     }
     const ts2::diag::User user = ts2::diag::thisUser();
     for (const auto& file : markers) {
