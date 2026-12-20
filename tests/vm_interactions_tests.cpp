@@ -2658,6 +2658,36 @@ void pushInteractionOrdersTheQueue() {
     CHECK(sim.queue.size() == 1 && sim.queue[0].priority == 50 && sim.personData[0x48] == 0);
 }
 
+void giveBirthIsQueuedOnce() {
+    constexpr std::uint32_t kPregnancyController = 0x7F1D0F49;
+    MemoryCodeSource code;
+    auto type = typed(0x0BADF00D);
+    type.fields[ts2::objd::field::kInteractionTableId] = 0x80;
+    ts2::ttab::InteractionTable table;
+    table.interactions.resize(1);
+    table.interactions[0].action = 0x1000;
+    table.interactions[0].stringIndex = 4;
+    for (const std::uint32_t group : {kPregnancyController, kObjectGroup}) {
+        code.addInteractionTable(group, 0x80, table);
+        code.add(group, 0x1000, bhav({expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0, T, E)}));
+        code.add(group, 0x1100, bhav({pushInteraction(4, 0, 1, T, F)}, 1));
+    }
+    ts2::sim::World world;
+    auto& pregnancy = world.create(kPregnancyController, type);
+    auto& other = world.create(kObjectGroup, type);
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    pregnancy.thread.stackObjectId = other.thread.stackObjectId = sim.id;
+    Vm vm(code, {}, &world);
+    const auto push = [&](ts2::sim::SimObject& from) {
+        return vm.run(from, from.group, 0x1100, std::array<std::int16_t, 1>{from.id}).outcome == Outcome::True;
+    };
+    CHECK(push(other) && push(pregnancy) && sim.queue.size() == 2);
+    CHECK(push(pregnancy) && sim.queue.size() == 2);
+    CHECK(push(other) && sim.queue.size() == 3);
+    sim.queue.clear();
+    CHECK(push(pregnancy) && sim.queue.size() == 1);
+}
+
 // Idle for Input takes a sub-interaction (nested) in immediate mode and any other one otherwise, and
 // tests each again as it leaves the queue. One that fails is dropped and its object's Queue Skipped
 // function runs, as the object with the Sim as stack object: then a sub-interaction is true and an
@@ -4574,6 +4604,7 @@ std::vector<Test> vmInteractionTests() {
         {"Idle for Input tests what starts", idleForInputTestsWhatStarts},
         {"Push Interaction limits each queue", pushInteractionLimitsEachQueue},
         {"Push Interaction orders the queue", pushInteractionOrdersTheQueue},
+        {"Give Birth is queued once", giveBirthIsQueuedOnce},
         {"queued interactions show and cancel", queuedInteractionsShowAndCancel},
         {"linked interactions drop each other", linkedInteractionsDropEachOther},
         {"On Timer sets, changes and removes timers", onTimerSetsChangesAndRemovesTimers},

@@ -696,6 +696,14 @@ void Execution::runPushedAtOnce(SimObject& sim, const SimObject& object, const Q
     }
 }
 
+// BUGFIX: the original queues Give Birth again and again behind another urgent interaction.
+static bool birthAlreadyWaiting(const SimObject& sim, const SimObject& object, std::int16_t index) {
+    constexpr std::uint32_t kPregnancyController = 0x7F1D0F49;
+    constexpr std::int16_t kGiveBirth = 4;
+    return object.group == kPregnancyController && index == kGiveBirth &&
+           std::any_of(sim.queue.begin(), sim.queue.end(), [&](const QueuedInteraction& q) { return q.object == object.id && q.index == kGiveBirth; });
+}
+
 // Push Interaction: adds interaction N of an object's interaction table to the stack object's
 // queue. Operands:
 //   byte 0       interaction number (byte 3 bit 4: from owner byte 5, data bytes 6-7)
@@ -751,6 +759,9 @@ bool Execution::pushInteraction(const bhav::Instruction& in, Frame& f) {
         throw Stop{Outcome::Error, "reference to tree table entry that does not exist", std::to_string(index)};
     }
     const ttab::Interaction& entry = *found;
+    if (birthAlreadyWaiting(sim, *object, index)) {
+        return true;
+    }
 
     std::int16_t priority = 0;
     switch (o[2]) {
