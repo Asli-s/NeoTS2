@@ -1,6 +1,7 @@
 #pragma once
 
 #include "content/lighting.hpp"
+#include "formats/weather.hpp"
 
 #include <array>
 #include <optional>
@@ -14,13 +15,22 @@ struct LightingConditions {
     // and whether the sky is overcast.
     std::optional<int> season;
     bool overcast = false;
-    // On a vacation lot (Bon Voyage). Without Seasons' weather, vacation lots of kind 5 and 6 use
-    // the spring and autumn states. What those kinds are is not known yet.
-    bool vacation = false;
-    int vacationLotKind = 0;
+    // The type of the neighborhood the lot is in (global 0x36). Types 5 to 7 are Bon Voyage's
+    // vacation neighborhoods: Far East, mountains and tropics.
+    int neighborhoodType = 0;
     // The game's portal lighting (off at the Low lighting option uses the "...NoPortals" states).
     bool portalLighting = true;
+
+    bool operator==(const LightingConditions&) const = default;
 };
+
+// The conditions on a lot with this weather, in a neighborhood of this type. Without Seasons
+// (`seasons` false and no weather record) there is no season.
+LightingConditions lightingConditions(const weather::Weather& weather, bool seasons, int neighborhoodType);
+
+// How long the lot's light takes to fade into this state, in seconds: the first of its
+// "transitionTimes", 2 when it has none.
+double fadeInSeconds(const Lighting::State& state);
 
 // A lighting state by name, any case (the files write "Winter", the game asks for "winter").
 const Lighting::State* findState(const Lighting& lighting, const std::string& name, std::string* key = nullptr);

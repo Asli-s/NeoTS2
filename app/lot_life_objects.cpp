@@ -8,6 +8,7 @@
 #include "scene/lot_scene.hpp"
 #include "scene/view.hpp"
 #include "scene/object_lights.hpp"
+#include "scene/object_shadow_picture.hpp"
 #include "sim/object_model.hpp"
 
 #include <algorithm>
@@ -42,6 +43,7 @@ ts2::scene::objectshadow::Facts shadowFacts(const ts2::sim::SimObject& o, const 
     f.data8 = o.data[8];
     f.data13 = o.data[0x0D];
     f.data68 = o.data[0x44];
+    f.data42 = o.data[0x2A];
     if (mesh >= 0 && static_cast<std::size_t>(mesh) < scene.meshes.size()) {
         const auto& primitives = scene.meshes[static_cast<std::size_t>(mesh)].primitives;
         f.drawable = !primitives.empty() && ts2::scene::lower(model) != "nullmodel";
@@ -229,8 +231,8 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         // In a container not placed yet (a tray made in the same step as its food), it has no place to
         // choose its shadow from, so it chooses once the container is placed.
         const bool hasPlace = std::any_of(place.m.begin(), place.m.begin() + 11, [](float v) { return v != 0.0f; });
-        if (!now.gone && hasPlace && unshaded_.erase(placed.instance) > 0) {
-            shadeCreated(scene, placed.instance, placed.lotFrame.rigidInverse() * place, now.direction);
+        if (!now.gone && hasPlace) {
+            shadePlaced(scene, placed.instance, placed.lotFrame.rigidInverse() * place, now.direction);
         }
         if (!now.gone && hasPlace) {
             layWallShadows(scene, placed.instance, placed.lotFrame.rigidInverse() * place);
@@ -277,10 +279,10 @@ void LotLife::hideModels(ts2::scene::Scene& scene) {
     }
 }
 
-// A created object's shadow, chosen where it is first placed out of a Sim's hands, as a lot object's
-// is where the lot has it: its shadow groups indoors or its sun picture outdoors, as it asks. `inLot`
+// An object's shadow, chosen where it was just placed out of a Sim's hands, as a lot object's is
+// where the lot has it: its shadow groups indoors or its sun picture outdoors, as it asks. `inLot`
 // is its place in the lot's own frame, which the lot's rooms and floors are in.
-void LotLife::shadeCreated(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, std::int16_t direction) {
+void LotLife::shadePlaced(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, std::int16_t direction) {
     using namespace ts2::scene;
     auto& instance = scene.instances[index];
     const auto asked = objectshadow::requested(instance.shadowFacts);
@@ -288,12 +290,31 @@ void LotLife::shadeCreated(ts2::scene::Scene& scene, std::size_t index, const ts
     const bool outdoors = scene.roomAt && scene.roomAt(storey, inLot.m[3], inLot.m[7]) == 0;
     instance.shadow = objectshadow::resolved(asked, outdoors, instance.shadowFacts);
     if (asked == objectshadow::Kind::Sun) {
-        instance.shadowMesh = instance.mesh;
+        if (instance.shadowMesh < 0) {
+            instance.shadowMesh = instance.mesh;
+        }
         instance.shadowFacing = static_cast<std::uint8_t>((2 - direction) & 7);
     }
     // A shadow it had before a Sim took it gives way to this one.
     heldShadows_.erase(index);
     shaded_.push_back(index);
+}
+
+// Objects' sun pictures follow them as they move, show, hide or go, as in the original. A picture
+// is shared by every object of a model and facing, so only one not seen before is drawn.
+void LotLife::layObjectShadows(ts2::scene::Scene& scene) {
+    using namespace ts2::scene::objectshadow;
+    if (!scene.objectShadows) {
+        return;
+    }
+    const auto casts = [&](std::size_t index) {
+        return (index < scene.instances.size() && scene.instances[index].shadow == Kind::Sun) ||
+               std::ranges::any_of(scene.objectShadows->places, [&](const Place& p) { return p.instance == index; });
+    };
+    if (shownChanged_ || std::ranges::any_of(moved_, [&](const auto& m) { return casts(m.first); }) ||
+        std::ranges::any_of(shaded_, casts) || std::ranges::any_of(changedInstances_, casts)) {
+        scene.objectShadows = std::make_shared<const Layout>(laidAgain(scene, *scene.objectShadows));
+    }
 }
 
 // Lays a placed or moved rug again on the floor and in the light where it stands (see scene::layRug).
@@ -931,7 +952,6 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             }
             std::erase_if(moved_, [&](const auto& m) { return m.first == index; });
             heldShadows_.erase(index);
-            unshaded_.erase(index);
             clipBases_.erase(index);
             changedInstances_.push_back(index);
         }
@@ -1144,7 +1164,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         instance.part = ts2::scene::Part::Object;
         instance.object = static_cast<std::uint32_t>(o.id);
         instance.transform.m.fill(0.0f);
-        // Its shadow is what it asks for until it is first placed (see shadeCreated).
+        // Its shadow is what it asks for until it is first placed (see shadePlaced).
         instance.shadowFacts = shadowFacts(o, model, instance.mesh, scene);
         instance.shadow = ts2::scene::objectshadow::requested(instance.shadowFacts);
         std::size_t index = scene.instances.size();
@@ -1170,7 +1190,6 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
         }
         scene.placedObjects.push_back(std::move(placed));
         created_[o.id] = index;
-        unshaded_.insert(index);
         drawnTypes_[o.id] = o.definition.guid();
         drawnModels_[o.id] = o.model;
         // Built with every group its scripts show, so it is checked again only when they change. A group
@@ -1187,8 +1206,7 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
             now.level = keptPlace->level;
             objectPlaces_[slot] = keptPlace->known;
             const auto inLot = lotFrame_.rigidInverse() * now.transform;
-            unshaded_.erase(index);
-            shadeCreated(scene, index, inLot, keptPlace->known.place.direction);
+            shadePlaced(scene, index, inLot, keptPlace->known.place.direction);
             layWallShadows(scene, index, inLot);
             relight(scene, index, inLot, now.level - scene.groundLevel);
         } else {

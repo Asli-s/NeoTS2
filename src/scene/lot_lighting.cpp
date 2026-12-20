@@ -70,6 +70,7 @@ roomlight::Settings groupSettings(const content::Lighting& l, const std::string&
     s.fromLightMapMix = groupNumber(l, group, "roomFromLightMapMix", s.fromLightMapMix);
     s.fromLightMapStrength = groupNumber(l, group, "roomFromLightMapStrength", s.fromLightMapStrength);
     s.directionalBoost = groupNumber(l, group, "roomDirectionalBoost", s.directionalBoost);
+    s.crossBias = groupNumber(l, group, "roomCrossBias", s.crossBias);
     return s;
 }
 
@@ -296,7 +297,7 @@ Settings settingsFor(const content::Lighting& l, const content::Lighting::State&
     s.day.saturation = st.portalSaturation;
     s.day.outdoorStrength = l.number("outdoorStrength", 1);
     // The outdoor lights the light maps take, the sun first.
-    for (const char* lightName : {"sun", "sky", "fill1"}) {
+    for (const char* lightName : {"sun", "sky", "fill1", "fill2"}) {
         const auto light = st.lights.find(lightName);
         if (light == st.lights.end()) continue;
         const auto& d = light->second.direction;

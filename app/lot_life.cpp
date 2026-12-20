@@ -795,6 +795,7 @@ void LotLife::update(double ms, ts2::scene::Scene& scene) {
     animateObjects(scene);
     hangInAnimated(scene);
     shadeHeld(scene);
+    layObjectShadows(scene);
     shapeColors(scene);
     leaveOutOfReflections(scene);
     placeHandMarker(scene);

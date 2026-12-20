@@ -386,7 +386,9 @@ void LotSceneBuilder::drawTerrain() {
     }
     // The ground storey's grid for Buy and Build modes, the texture once per tile. Each cell is split
     // along the tile's diagonal it lies on, so that every triangle stays inside one quarter.
-    if (const int material = b_.groundGridMaterial(); instance && material >= 0) {
+    // Ponds cover it: the original's water hides what is drawn after it, and water drawn like a pool's
+    // doesn't, so there the grid is drawn first.
+    if (const int material = b_.groundGridMaterial(b_.poolStylePonds()); instance && material >= 0) {
         Primitive grid;
         grid.material = material;
         grid.positions = canvas.positions;

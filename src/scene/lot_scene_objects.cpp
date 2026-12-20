@@ -312,6 +312,7 @@ objectshadow::Facts LotSceneBuilder::shadowFactsOf(const content::LotObject& obj
     f.data8 = object.state.data[8];
     f.data13 = object.state.data[0x0D];
     f.data68 = object.state.data[0x44];
+    f.data42 = object.state.data[0x2A];
     const auto& meshes = b_.scene().meshes;
     if (mesh >= 0 && static_cast<std::size_t>(mesh) < meshes.size()) {
         const auto& primitives = meshes[static_cast<std::size_t>(mesh)].primitives;

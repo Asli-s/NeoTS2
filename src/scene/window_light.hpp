@@ -40,7 +40,7 @@ struct Daylight {
     // How much of the sun and skylight windows keep, the rest coming from the sky's light outside
     // them (portalSaturation, 1 in every shipped state).
     float saturation = 1;
-    // The sky's light from a direction: these lights (the sun, sky and fill1 lines) by how much
+    // The sky's light from a direction: these lights (the sun, sky, fill1 and fill2 lines) by how much
     // the direction faces each, the rest of the way the skylight, times outdoorStrength.
     std::vector<OutdoorLight> outdoorLights;
     float outdoorStrength = 1;

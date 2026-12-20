@@ -296,7 +296,8 @@ private:
     void updateObjectShadows(const Frame& f);
     void updateLitGround(const Frame& f);
     void updateSimBalls(const Frame& f);
-    void drawObjectPictures(const Frame& f, const scene::objectshadow::Layout& layout);
+    // Draws a layout's pictures from number `first` on, after the ones drawn before.
+    void drawObjectPictures(const Frame& f, const scene::objectshadow::Layout& layout, std::size_t first);
     // False when the upload couldn't be staged, so the next frame tries again.
     bool uploadObjectPlaces(const Frame& f, const scene::objectshadow::Layout& layout);
     void drawRoads(const Frame& f);
@@ -464,6 +465,7 @@ private:
     SDL_GPUTexture* objectGrid_ = nullptr;
     SDL_GPUTexture* objectFloors_ = nullptr;
     std::shared_ptr<const scene::objectshadow::Layout> objectLayout_;
+    std::size_t objectPicturesDrawn_ = 0;  // how many of its pictures this scene has drawn
     std::array<float, 4> objectGridArea_{};  // see ShadowUniforms::objectGrid
     std::array<float, 16> objectFloorsArea_{};  // see ShadowUniforms::objectFloorsToLot and objectFloors
     // The lot's lit ground (see scene::LitGround), sent again when it changes.

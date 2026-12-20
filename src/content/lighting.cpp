@@ -353,6 +353,13 @@ struct Reader {
                 }
             }
             state->unlitRoom = u;
+        } else if (state && key == "control") {
+            for (std::size_t i = 1; i + 1 < w.size(); i += 2) {
+                if (w[i] == "-edith") {
+                    const std::string on = lower(value(w[i + 1]));
+                    state->scriptsSetLamps = on == "true" || on == "1";
+                }
+            }
         } else if (state && key == "diffParam" && w.size() >= 3) {
             const std::string v = value(w[2]);
             if (!v.empty() && v.front() == '(') {

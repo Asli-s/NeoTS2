@@ -993,7 +993,8 @@ private:
     void shapeColors(ts2::scene::Scene& scene);
     void leaveOutOfReflections(ts2::scene::Scene& scene);
     void layWallShadows(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot);
-    void shadeCreated(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, std::int16_t direction);
+    void shadePlaced(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, std::int16_t direction);
+    void layObjectShadows(ts2::scene::Scene& scene);
     void relayRug(ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object,
                   const ts2::scene::Transform& inLot);
     void lookHeads(ts2::scene::Scene& scene, double nowMs);
@@ -1200,7 +1201,6 @@ private:
     std::map<std::pair<std::int16_t, std::size_t>, std::optional<ts2::scene::Transform>> partSlots_;
     std::set<std::uint32_t> unskinned_;  // objects whose model can't be drawn skinned (see animateObjects)
     std::set<std::size_t> heldNow_;  // the scene instances Sims hold, this frame
-    std::set<std::size_t> unshaded_;  // created objects' instances not yet placed out of a Sim's hands
     // The shadow each held object had before a Sim took it, by scene instance (see shadeHeld).
     std::map<std::size_t, ts2::scene::objectshadow::Kind> heldShadows_;
     // Per neighbor: its held wants and fears (GUIDs) in the order they were held. Saved holds come

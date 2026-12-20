@@ -53,6 +53,11 @@ struct Sunlight {
 // `sunlight`'s shadow when given). Faces and tiles the light does not reach keep what they hold.
 void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Settings& settings, const Sunlight* sunlight = nullptr);
 
+// Lights the two walls in the corner behind each curved pool wall with an even run from the last light of
+// the wall before them to the first light of the wall after them, row by row. Corners without all four
+// walls in `walls` (the wall light map) keep what they hold.
+void blendCurvedCorners(const LightMaps& maps, Image& walls);
+
 // The lamps' and windows' light and the buildings' sun shadow past the lot's edge, onto the lot
 // skirt, which the game leaves unlit and unshadowed by them. addSkirtLamps gives a lit lot scene its black skirt lamp image (fill fills it).
 // linkSkirtLamps points the scene's skirt ground and roads at it, once the skirt is added, the

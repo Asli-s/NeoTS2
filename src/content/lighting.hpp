@@ -54,8 +54,11 @@ struct Lighting {
         std::map<std::string, Modifier> modifiers;
         std::map<std::string, std::vector<float>> diffParams;  // "diffParam <name> <value>", by name
         std::optional<UnlitRoom> unlitRoom;
+        // "control -edith": whether object scripts set how strongly lamps shine (Change Light). Without
+        // it every lamp shines at full strength.
+        bool scriptsSetLamps = false;
         // "transitionTimes": the longest fade into this state's light and out of it, in seconds. The
-        // lot's light fades in over the first after the lot changes (a wall built or taken out).
+        // lot's light fades over the first when the state or the lot changes (a wall built).
         std::optional<std::array<float, 2>> transitionTimes;
     };
     // One object light's settings from the "lightAttribOverride <light> <setting> <value>" lines,

@@ -23,6 +23,11 @@ std::optional<Picture> picture(const Mesh& mesh, int meshIndex, int facing, cons
 // The pictures and places of a scene's objects whose shadow is Sun. `toSun` is in the lot's own
 // frame, and `place` puts the lot where the scene shows it (its objects, floor heights and rooms are
 // the lot's). The places come back in the scene's frame.
+// An object taken away or hidden casts none.
 Layout layout(const Scene& scene, const std::array<float, 3>& toSun, const Transform& place = {});
+
+// The layout again after objects moved, came or went, under the same sun and rooms. It keeps the
+// pictures of `was` in their order and adds new ones after them, so only those are left to draw.
+Layout laidAgain(const Scene& scene, const Layout& was);
 
 } // namespace ts2::scene::objectshadow

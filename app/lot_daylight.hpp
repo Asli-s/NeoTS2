@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content/lighting_state.hpp"
 #include "lot_light.hpp"
 #include "render/irenderer.hpp"
 #include "scene/assets.hpp"
@@ -67,8 +68,7 @@ private:
     ts2::scene::Transform place_;
     bool followsClock_ = true;
     int timeOfDay_ = -1;
-    // The season the state was picked for, none without Seasons.
-    std::optional<int> season_;
+    ts2::content::LightingConditions conditions_;  // what the state was picked for
     // Each object with lights of its own and how strongly they shone when the light was gathered.
     // Empty and not read until the lot's scripts have run.
     struct Lamp {
@@ -80,7 +80,7 @@ private:
     std::vector<ts2::scene::lotlightobjects::LiveObject> live_;
     std::map<std::string, bool> lightModels_;
     std::optional<std::uint64_t> liveFor_;  // the world's objects version live_ was read at
-    bool again_ = false;
+    bool again_ = false;  // the lot changed
     std::uint64_t roomLightsVersion_ = 0;  // the world's room light version last lit
     std::future<std::shared_ptr<LotLight>> working_;
     // The outdoor lights fading from one state's to the next's.
@@ -88,9 +88,7 @@ private:
     std::array<float, 3> environmentFrom_{1, 1, 1}, environment_{1, 1, 1};  // lot imposters' light
     double fade_ = 1;  // 0 .. 1, 1 when done
     double fadeSeconds_ = 0;  // the fade running
-    // The fade the light being worked out gets, and the one the next gets after the lot changed.
-    double workingFade_ = 0;
-    std::optional<double> changeFade_;
+    double workingFade_ = 0;  // the fade the light being worked out gets
     // The light maps the running fade goes from, by image, kept so that a fade begun while it runs
     // starts from the light seen then.
     std::map<int, ts2::scene::Image> fadeFrom_;

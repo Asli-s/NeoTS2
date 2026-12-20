@@ -1146,8 +1146,8 @@ int SceneBuilder::terrainMaterial(const std::string& texture, int repeats, float
 // water (layer 5), so the grid's lines show over both.
 constexpr int kGridLayer = 13;
 
-int SceneBuilder::groundGridMaterial() {
-    const std::string key = "floor-grid ground grid";
+int SceneBuilder::groundGridMaterial(bool underPonds) {
+    const std::string key = underPonds ? "floor-grid ground grid under ponds" : "floor-grid ground grid";
     if (const auto it = materials_.find(key); it != materials_.end()) {
         return it->second;
     }
@@ -1162,7 +1162,9 @@ int SceneBuilder::groundGridMaterial() {
     m.unlit = true;
     m.depthOffset = 2;
     m.alpha = AlphaMode::Blend;
-    m.layer = kGridLayer;
+    // Ponds drawn like pools (not in the original game) are on the pools' layer, 5.
+    constexpr int kUnderPonds = 4;
+    m.layer = underPonds ? kUnderPonds : kGridLayer;
     return addMaterial(key, std::move(m));
 }
 

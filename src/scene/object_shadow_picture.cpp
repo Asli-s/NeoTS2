@@ -145,6 +145,15 @@ OutdoorFloors outdoorFloors(const Scene& scene, const std::vector<Place>& places
     return f;
 }
 
+// Whether the floors still tell which are outdoors on every storey the places fall on.
+bool covers(const OutdoorFloors& floors, const std::vector<Place>& places) {
+    return floors.levels > 0 && std::ranges::all_of(places, [&](const Place& p) {
+               return p.level >= floors.firstLevel && p.level < floors.firstLevel + floors.levels;
+           });
+}
+
+Layout lay(const Scene& scene, const Vec& toSun, const Transform& place, const Layout* was);
+
 } // namespace
 
 std::optional<std::array<float, 16>> boxCamera(Vec low, Vec high, const Vec& toSun) {
@@ -206,30 +215,55 @@ std::optional<Picture> picture(const Mesh& mesh, int meshIndex, int facing, cons
 }
 
 Layout layout(const Scene& scene, const Vec& toSun, const Transform& place) {
+    return lay(scene, toSun, place, nullptr);
+}
+
+Layout laidAgain(const Scene& scene, const Layout& was) {
+    Transform place;
+    std::copy(was.lotPlace.begin(), was.lotPlace.end(), place.m.begin());
+    // Pictures no object uses any more stay until the list is nearly full.
+    constexpr std::size_t kMostKept = kMaxPictures * 3 / 4;
+    return lay(scene, was.toSun, place, was.pictures.size() <= kMostKept ? &was : nullptr);
+}
+
+namespace {
+
+Layout lay(const Scene& scene, const Vec& toSun, const Transform& place, const Layout* was) {
     Layout out;
+    out.toSun = toSun;
+    std::copy(place.m.begin(), place.m.begin() + 12, out.lotPlace.begin());
     const auto axes = axesFor(toSun);
     if (!axes) {
         return out;
     }
     const Transform toLot = place.rigidInverse();
     std::map<std::pair<int, int>, std::optional<std::size_t>> byModel;
-    for (const auto& instance : scene.instances) {
-        if (instance.shadow != Kind::Sun || instance.shadowMesh < 0 || static_cast<std::size_t>(instance.shadowMesh) >= scene.meshes.size()) {
+    if (was != nullptr) {
+        out.pictures = was->pictures;
+        for (std::size_t i = 0; i < out.pictures.size(); ++i) {
+            byModel.emplace(std::make_pair(out.pictures[i].mesh, out.pictures[i].facing), i);
+        }
+    }
+    for (std::size_t index = 0; index < scene.instances.size(); ++index) {
+        const auto& instance = scene.instances[index];
+        const auto& turn = instance.transform.m;
+        const bool gone = instance.hidden || std::all_of(turn.begin(), turn.begin() + 11, [](float v) { return v == 0; });
+        if (gone || instance.shadow != Kind::Sun || instance.shadowMesh < 0 || static_cast<std::size_t>(instance.shadowMesh) >= scene.meshes.size()) {
             continue;
         }
         const auto key = std::make_pair(instance.shadowMesh, static_cast<int>(instance.shadowFacing));
         auto found = byModel.find(key);
         if (found == byModel.end()) {
-            std::optional<std::size_t> index;
+            std::optional<std::size_t> drawn;
             if (out.pictures.size() < kMaxPictures) {
                 if (auto p = picture(scene.meshes[static_cast<std::size_t>(instance.shadowMesh)], instance.shadowMesh, instance.shadowFacing, toSun)) {
-                    index = out.pictures.size();
+                    drawn = out.pictures.size();
                     out.pictures.push_back(*p);
                 }
             } else {
                 diag::warnOnce("object shadows: models past 256 cast no shadow");
             }
-            found = byModel.emplace(key, index).first;
+            found = byModel.emplace(key, drawn).first;
         }
         if (!found->second) {
             continue;
@@ -244,6 +278,7 @@ Layout layout(const Scene& scene, const Vec& toSun, const Transform& place) {
         const Vec at{t[3], t[7], t[11]};
         Place laid;
         laid.picture = *found->second;
+        laid.instance = index;
         laid.camera = pic.camera;
         for (int row = 0; row < 3; ++row) {
             const auto r = static_cast<std::size_t>(row * 4);
@@ -304,8 +339,10 @@ Layout layout(const Scene& scene, const Vec& toSun, const Transform& place) {
         laid.level = storey + scene.groundLevel;
         out.places.push_back(laid);
     }
-    out.floors = outdoorFloors(scene, out.places, toLot);
+    out.floors = was != nullptr && covers(was->floors, out.places) ? was->floors : outdoorFloors(scene, out.places, toLot);
     return out;
 }
+
+} // namespace
 
 } // namespace ts2::scene::objectshadow

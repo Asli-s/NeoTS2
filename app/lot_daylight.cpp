@@ -18,12 +18,7 @@ namespace app {
 
 namespace {
 
-// How long the game took to fade its outdoor lights into a new state: 2.5 s into night and 3.2 s
-// back into day on one lot, at any game speed. How it comes from the states' transitionTimes is not
-// known yet.
-constexpr double kFadeSeconds = 2.8;
-
-// In seconds, 0.5 when the light files don't set it. Kept within 0 .. 10 against a broken file.
+// A lamp's fade as it is switched, in seconds, 0.5 when the light files don't set it. Kept within 0 .. 10 against a broken file.
 double lampFadeSeconds(const ts2::content::Lighting& lighting) {
     return std::clamp(static_cast<double>(lighting.number("objectLightTransitionTime", 0.5f)), 0.0, 10.0);
 }
@@ -152,9 +147,14 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     const auto& world = life.simulation().world();
     // A saved lamp shines only while the object with its id is still of its type. The id of one
     // gone, or never loaded, goes to the next object created, such as a social interaction's.
-    auto strengthOf = [&world](std::uint32_t id, std::uint32_t guid) {
+    // Its scripts set how strongly, where the lighting state listens to them (Create a Sim's doesn't).
+    const auto scriptsSetLamps = [&assets](const std::string& name) {
+        const auto* state = ts2::content::findState(assets.lighting(), name);
+        return !state || state->scriptsSetLamps;
+    };
+    auto strengthOf = [&world, listens = scriptsSetLamps(state_)](std::uint32_t id, std::uint32_t guid) {
         const auto* object = id <= 0x7FFF ? world.find(static_cast<std::int16_t>(id)) : nullptr;
-        return object && object->definition.guid() == guid ? object->lightStrength : 0.0f;
+        return object && object->definition.guid() == guid ? (listens ? object->lightStrength : 1.0f) : 0.0f;
     };
     bool liveChanged = false;
     if (!liveFor_ || *liveFor_ != world.objectsVersion() || !life.movedObjects().empty()) {
@@ -173,15 +173,15 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     const bool lampSwitched = liveChanged || (lampsRead_ && strengthChanged);
     const bool lampsChanged = !lampsRead_ || strengthChanged;
     std::string wanted = state_;
-    // By day the season in the neighborhood's weather record picks the state. Without Seasons there
-    // is none. Whether the sky is overcast is not known yet.
-    const auto& weather = world.weather();
-    const std::optional<int> season = weather.version > 0 ? std::optional<int>(weather.values[ts2::weather::Weather::kSeason]) : std::nullopt;
-    if (followsClock_ && globals.size() > ts2::sim::global::kTimeOfDay && (globals[ts2::sim::global::kTimeOfDay] != timeOfDay_ || season != season_)) {
+    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
+    constexpr std::uint32_t kSeasonsPack = 0x80;
+    const auto conditions =
+        ts2::content::lightingConditions(world.weather(), (life.simulation().installedPacks() & kSeasonsPack) != 0,
+                                         globals.size() > kNeighborhoodTypeGlobal ? globals[kNeighborhoodTypeGlobal] : 0);
+    if (followsClock_ && globals.size() > ts2::sim::global::kTimeOfDay &&
+        (globals[ts2::sim::global::kTimeOfDay] != timeOfDay_ || conditions != conditions_)) {
         timeOfDay_ = globals[ts2::sim::global::kTimeOfDay];
-        season_ = season;
-        ts2::content::LightingConditions conditions;
-        conditions.season = season;
+        conditions_ = conditions;
         if (auto byClock = ts2::content::lotLightingState(assets.lighting(), timeOfDay_, conditions); !byClock.empty()) {
             wanted = std::move(byClock);
         }
@@ -192,7 +192,7 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
     if (wanted == state_ && !lampsChanged && !liveChanged && !roomsChanged && !again_) {
         return;
     }
-    again_ = false;
+    const bool changedLot = std::exchange(again_, false);
     // The lot's lamps and windows are read here, where the game's files are. The rest runs beside.
     std::shared_ptr<LotLight> light;
     lamps_.clear();
@@ -211,12 +211,20 @@ void LotDaylight::update(double seconds, std::span<const std::int16_t> globals, 
         return;
     }
     state_ = lotLightState(*light);
-    workingFade_ = changeFade_.value_or(kFadeSeconds);
+    // A fade still running keeps its length, unless a switched lamp or a change to the lot needs
+    // a longer one.
+    const auto* state = ts2::content::findState(assets.lighting(), state_);
+    const double stateFade = state ? ts2::content::fadeInSeconds(*state) : 0.0;
+    workingFade_ = fade_ < 1 ? fadeSeconds_ : 0.0;
     if (lampSwitched) {
-        // A longer fade still running keeps its length.
-        workingFade_ = std::max(lampFadeSeconds(assets.lighting()), fade_ < 1 ? fadeSeconds_ : 0.0);
+        workingFade_ = std::max(workingFade_, lampFadeSeconds(assets.lighting()));
     }
-    changeFade_.reset();
+    if (changedLot) {
+        workingFade_ = std::max(workingFade_, stateFade);
+    }
+    if (workingFade_ <= 0) {
+        workingFade_ = stateFade;
+    }
     working_ = std::async(std::launch::async, [light = std::move(light)] {
         workOutLotLight(*light);
         return light;
@@ -231,10 +239,6 @@ void LotDaylight::lotChanged(ts2::scene::Assets& assets, const ts2::scene::Scene
         base_ = std::move(base);
     }
     again_ = true;
-    // A state without transition times: how the game fades then is not known yet, so it comes at once.
-    const auto& states = assets.lighting().states;
-    const auto state = states.find(state_);
-    changeFade_ = state != states.end() && state->second.transitionTimes ? (*state->second.transitionTimes)[0] : 0.0;
 }
 
 void LotDaylight::settle(ts2::scene::Scene& scene, ts2::render::IRenderer& renderer, LotLife& life) {

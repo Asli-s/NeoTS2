@@ -328,7 +328,7 @@ ThingLights thingLights(std::map<std::int16_t, lotlighting::Room> rooms, ObjectL
 namespace {
 
 // Each part of a door or window by the room its node stands in: in a room the room's light for doors
-// and windows with the floor light map under the node as its ambient, outdoors `outdoor` with the
+// and windows with the floor light map under the node mixed into its ambient, outdoors `outdoor` with the
 // outdoor lamps and windows. None (the daylight) for a part outdoors that no lamp or window reaches.
 // Empty when no part has a light set.
 std::vector<std::optional<ObjectLighting>> portalParts(const Scene& scene, const Instance& instance, const Mesh& mesh, int storey,
@@ -356,10 +356,12 @@ std::vector<std::optional<ObjectLighting>> portalParts(const Scene& scene, const
             continue;
         }
         std::optional<std::array<float, 3>> ambient;
-        if (const auto texel = floorTexel(scene, storey, node[0], node[1])) {
+        const auto& lights = *room->second.groups[lotlighting::kPortals];
+        if (const auto texel = lights.lightMapMix != 0 ? floorTexel(scene, storey, node[0], node[1]) : std::nullopt) {
+            const float strength = lights.lightMapStrength * 0.25f * lights.lightMapMix;
             ambient = std::array<float, 3>{};
             for (std::size_t k = 0; k < 3; ++k) {
-                (*ambient)[k] = 0.75f * 2 * static_cast<float>((*texel)[k]) / 255;
+                (*ambient)[k] = strength * 2 * static_cast<float>((*texel)[k]) / 255 + lights.ambient[k] * (1 - lights.lightMapMix);
             }
         }
         const auto corners = boxCorners(mesh.primitives[i], instance.transform);

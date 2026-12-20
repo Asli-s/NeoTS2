@@ -459,10 +459,51 @@ void fill(Scene& scene, const lotlighting::Result& light, const lotlighting::Set
             }
         }
     }
+    // The incidence map below keeps the light as it was, as in the game.
+    blendCurvedCorners(maps, *walls);
     lightCurvedWalls(maps, *walls);
     lightCurvedWalls(maps, before);
     // Walls take 0.8 for the height clamp.
     putIncidence(image(maps.wallIncidence), before, settings, 0.8f);
+}
+
+void blendCurvedCorners(const LightMaps& maps, Image& walls) {
+    const auto inside = [&](const LightMaps::Rect& r) {
+        return r.x0 >= 0 && r.y0 >= 0 && r.x1 > r.x0 && r.y1 > r.y0 && r.x1 <= static_cast<int>(walls.width) && r.y1 <= static_cast<int>(walls.height);
+    };
+    for (const auto& curved : maps.curvedWalls) {
+        std::array<LightMaps::Rect, 4> faces;
+        bool whole = true;
+        for (std::size_t k = 0; k < faces.size(); ++k) {
+            const auto at = maps.wallRects.find(curved.faces[k]);
+            whole = whole && at != maps.wallRects.end() && inside(at->second);
+            if (whole) faces[k] = at->second;
+            whole = whole && faces[k].y1 - faces[k].y0 == faces[0].y1 - faces[0].y0;
+        }
+        if (!whole) {
+            continue;
+        }
+        const auto texel = [&](const LightMaps::Rect& r, int x, int row) {
+            return &walls.rgba[(static_cast<std::size_t>(r.y0 + row) * walls.width + static_cast<std::size_t>(r.x0 + x)) * 4];
+        };
+        for (int row = 0; row < faces[0].y1 - faces[0].y0; ++row) {
+            const auto* from = texel(faces[0], faces[0].x1 - faces[0].x0 - 1, row);
+            const auto* to = texel(faces[3], 0, row);
+            for (const int half : {0, 1}) {
+                const auto& face = faces[static_cast<std::size_t>(half + 1)];
+                const int width = face.x1 - face.x0;
+                const double step = 1.0 / (2 * width - 1);
+                for (int x = 0; x < width; ++x) {
+                    const double part = (x + half * width) * step;
+                    for (std::size_t c = 0; c < 4; ++c) {
+                        const float a = static_cast<float>(from[c]) / 255, b = static_cast<float>(to[c]) / 255;
+                        // The game turns a light of 1 into 256 steps here, not 255.
+                        texel(face, x, row)[c] = static_cast<std::uint8_t>(std::min(255L, std::lrint((a + (b - a) * part) * 256)));
+                    }
+                }
+            }
+        }
+    }
 }
 
 void addSkirtLamps(Scene& scene) {

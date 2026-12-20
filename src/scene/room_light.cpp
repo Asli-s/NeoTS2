@@ -112,9 +112,64 @@ void addUnlitLight(std::array<Color, 6>& samples, const Color& color, float thre
     }
 }
 
+namespace {
+
+// The direction a side's light travels, tilted down by the slope.
+std::array<float, 3> tilted(std::size_t side, float slope) {
+    auto out = kDirections[side];
+    out[2] -= slope;
+    return out;
+}
+
+// Type 0: the floor's light with the four sides bounced, and each side with some of the floor's.
+Lights fiveDirectionals(const std::array<Color, 6>& samples, const Settings& s) {
+    Lights out;
+    out.specular = s.specular;
+    const auto light = [&](const Color& color, float strength, const std::array<float, 3>& direction) {
+        out.directionals.push_back({{color[0] * strength, color[1] * strength, color[2] * strength}, direction});
+    };
+    Color below{};
+    for (std::size_t c = 0; c < 3; ++c) {
+        below[c] = (samples[0][c] + samples[1][c] + samples[2][c] + samples[3][c]) * s.bounceCrossover + samples[kFromFloor][c];
+    }
+    light(below, s.bounce * s.overall, kDirections[kFromFloor]);
+    for (std::size_t i = 0; i < 4; ++i) {
+        Color side{};
+        for (std::size_t c = 0; c < 3; ++c) {
+            side[c] = samples[i][c] + samples[kFromFloor][c] * s.sideCrossover;
+        }
+        light(side, s.overall * s.side, tilted(i, s.sideSlope));
+    }
+    return out;
+}
+
+// Once the strongest direction is taken, scales the brighter of the two directions across it to
+// `bias`, or gives one of them some ambient when they are about as bright.
+void biasAcross(std::array<Color, 6>& d, std::size_t strongest, const Color& ambient, float bias) {
+    constexpr std::array<std::size_t, 6> kAcross{2, 3, 1, 0, 0, 1}, kOpposite{1, 0, 3, 2, 5, 4};
+    Color& one = d[kAcross[strongest]];
+    Color& other = d[kOpposite[kAcross[strongest]]];
+    const float a = brightest(one), b = brightest(other);
+    if (std::fabs(static_cast<double>(a) - b) < 0.01) {
+        for (std::size_t c = 0; c < 3; ++c) {
+            one[c] += ambient[c] * bias;
+        }
+        return;
+    }
+    const double scale = static_cast<double>(bias) / std::max(a, b);
+    for (float& v : a <= b ? other : one) {
+        v = static_cast<float>(v * scale);
+    }
+}
+
+} // namespace
+
 std::optional<Lights> lightsFor(const std::array<Color, 6>& samples, const Settings& s) {
-    if (s.type < 2 || s.type > 8) {
+    if (s.type < 0 || s.type > 8) {
         return std::nullopt;
+    }
+    if (s.type == 0) {
+        return fiveDirectionals(samples, s);
     }
     const int count = s.type - 2;
 
@@ -134,9 +189,22 @@ std::optional<Lights> lightsFor(const std::array<Color, 6>& samples, const Setti
     }
 
     Lights out;
-    out.ambient = average(d);
-    out.ambientFromLightMap = s.fromLightMapMix != 0;
     out.specular = s.specular;
+    if (s.type == 1) {
+        out.directionals.push_back({d[kFromFloor], kDirections[kFromFloor]});
+        d[kFromFloor] = d[kFromCeiling] = {0, 0, 0};
+        // The game then means to blend the two darkest sides into a fourth light, but it finds one of
+        // the black ones twice and drops it.
+        for (int n = 0; n < 2; ++n) {
+            const std::size_t i = strongest(d, 6);
+            out.directionals.push_back({d[i], tilted(i, s.sideSlope)});
+            d[i] = {0, 0, 0};
+        }
+        return out;
+    }
+    out.ambient = average(d);
+    out.lightMapMix = s.fromLightMapMix;
+    out.lightMapStrength = s.fromLightMapStrength;
     for (auto& v : d) {
         for (std::size_t c = 0; c < 3; ++c) {
             v[c] -= out.ambient[c];
@@ -148,12 +216,12 @@ std::optional<Lights> lightsFor(const std::array<Color, 6>& samples, const Setti
         for (std::size_t c = 0; c < 3; ++c) {
             l.color[c] = d[i][c] * s.directionalBoost;
         }
-        l.direction = kDirections[i];
-        if (i < 4) {
-            l.direction[2] -= s.sideSlope;
-        }
+        l.direction = i < 4 ? tilted(i, s.sideSlope) : kDirections[i];
         out.directionals.push_back(l);
         d[i] = {0, 0, 0};
+        if (n == 0 && s.crossBias > 0) {
+            biasAcross(d, i, out.ambient, s.crossBias);
+        }
     }
     return out;
 }

@@ -29,6 +29,7 @@ struct Facts {
     std::int16_t data8 = 0;     // object data 8, flags
     std::int16_t data13 = 0;    // object data 0x0D, wall placement flags
     std::int16_t data68 = 0;    // object data 0x44, the shadow wanted
+    std::int16_t data42 = 0;    // object data 0x2A, placement flags
 };
 
 // Whether a model's mesh group is one of the six shadow groups.
@@ -80,6 +81,8 @@ struct Picture {
     int size = 0;  // texels, square: 32, 64 or 128
     // The box around the model turned to its facing, in its own space.
     std::array<float, 3> low{}, high{};
+
+    bool operator==(const Picture&) const = default;
 };
 
 // An object laying its picture on the floor and ground around it.
@@ -88,6 +91,7 @@ struct Place {
     std::array<float, 16> camera{};   // world to the picture's clip space
     std::array<float, 4> rect{};      // where it may fall: min x, max x, min y, max y
     int level = 0;                    // the storey it falls on, as the lot's height grid counts them
+    std::size_t instance = 0;         // the scene instance casting it
 };
 
 // The floor quarters the pictures may fall on. The game lays them only on outdoor floors (room 0),
@@ -110,6 +114,10 @@ struct Layout {
     std::vector<Picture> pictures;
     std::vector<Place> places;
     OutdoorFloors floors;
+    // What it was laid with: the sun line in the lot's own frame, and where the scene shows the lot
+    // (three rows of a rigid transform).
+    std::array<float, 3> toSun{};
+    std::array<float, 12> lotPlace{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 };
 
 } // namespace ts2::scene::objectshadow

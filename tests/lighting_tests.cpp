@@ -378,7 +378,8 @@ void doorAndWindowPartsInRoomsGetTheFloorLightUnderThem() {
     scene.lightMaps->floors = {0, 1};
     roomlight::Lights portals;
     portals.ambient = {0.17f, 0.16f, 0.15f};
-    portals.ambientFromLightMap = true;
+    portals.lightMapMix = 1;
+    portals.lightMapStrength = 3;
     portals.directionals.push_back({{0.044f, 0.042f, 0.039f}, {0, 1, -0.75f}});
     std::map<std::int16_t, lotlighting::Room> rooms;
     rooms[12].groups[lotlighting::kPortals] = portals;
@@ -389,6 +390,16 @@ void doorAndWindowPartsInRoomsGetTheFloorLightUnderThem() {
     const auto& set = scene.lightSets[0];
     CHECK(std::abs(set.ambient[0] - 95 * 1.5f / 255) < 1e-6f && std::abs(set.ambient[2] - 90 * 1.5f / 255) < 1e-6f);
     CHECK(set.lights.size() == 1 && set.lights[0].color == portals.directionals[0].color);
+
+    // The lighting file can mix the room's own ambient in, or take that alone.
+    const auto ambientWith = [&](float mix, float strength) {
+        rooms[12].groups[lotlighting::kPortals]->lightMapMix = mix;
+        rooms[12].groups[lotlighting::kPortals]->lightMapStrength = strength;
+        objectlights::light(scene, rooms, {}, {}, {}, 0.275f, [](int level, float, float y) { return std::int16_t(level == 1 && y > 2 ? 12 : 0); }, 1);
+        return scene.lightSets.empty() ? -1.0f : scene.lightSets[0].ambient[0];
+    };
+    CHECK(std::abs(ambientWith(0.5f, 2) - (95 * 0.5f / 255 + 0.085f)) < 1e-6f);
+    CHECK(ambientWith(0, 3) == 0.17f);
 }
 
 void wallShadowGroupsGoByName() {
@@ -743,9 +754,36 @@ void roomLightMatchesTheGame() {
     CHECK(l->directionals[1].direction == (std::array<float, 3>{-1, 0, -0.75f}));
     CHECK(std::abs(average(samples)[0] - 0.375f) < 1e-6f);
 
-    Settings five = object;
-    five.type = 0;
-    CHECK(!lightsFor(samples, five));
+    // Five directional lights, or three, and no ambient.
+    std::array<std::array<float, 3>, 6> uneven{};
+    const std::array<float, 6> levels{0.1f, 0.4f, 0.2f, 0.3f, 0.5f, 0.6f};
+    for (std::size_t i = 0; i < 6; ++i) uneven[i] = {levels[i], levels[i], levels[i]};
+    Settings other = object;
+    other.type = 0;
+    const auto five = lightsFor(uneven, other);
+    CHECK(five && five->directionals.size() == 5 && five->ambient[0] == 0);
+    CHECK(std::abs(five->directionals[0].color[0] - 0.1875f) < 1e-6f && five->directionals[0].direction[2] == 1);  // (1 + 0.5) x 0.25 x 0.5
+    CHECK(std::abs(five->directionals[2].color[0] - 0.54f) < 1e-6f);                                               // (0.4 + 0.5) x 1.2 x 0.5
+    CHECK(five->directionals[2].direction == (std::array<float, 3>{-1, 0, -0.75f}));
+    other.type = 1;
+    const auto three = lightsFor(uneven, other);
+    CHECK(three && three->directionals.size() == 3 && three->ambient[0] == 0);
+    CHECK(std::abs(three->directionals[0].color[0] - 0.1875f) < 1e-6f && std::abs(three->directionals[1].color[0] - 0.54f) < 1e-6f);
+    CHECK(three->directionals[2].direction == (std::array<float, 3>{0, -1, -0.75f}));
+    other.type = 9;
+    CHECK(!lightsFor(uneven, other));
+
+    // The cross bias scales the brighter direction across the strongest one, here -y (0.48 less the ambient).
+    other.type = 4;
+    other.crossBias = 0.5f;
+    const auto biased = lightsFor(uneven, other);
+    CHECK(biased && biased->directionals.size() == 2 && biased->directionals[0].direction[0] == -1);
+    CHECK(biased->directionals[1].direction == (std::array<float, 3>{0, -1, -0.75f}) && std::abs(biased->directionals[1].color[0] - 2) < 1e-5f);
+    // Two alike across it: the first takes some ambient.
+    other.crossBias = 1;
+    const auto even = lightsFor(samples, other);
+    CHECK(even && std::abs(even->directionals[1].color[0] - 0.54f * 4) < 1e-5f);
+    CHECK(even->directionals[1].direction == (std::array<float, 3>{0, 1, -0.75f}));
 
     // A window facing +x and a little +y feeds those two sides by how much it faces them.
     Samples s;
@@ -1202,6 +1240,8 @@ void lotLightingIsWorkedOutAsTheGame() {
         "lightingState day\n"
         "  skylight (1,1,1) 0.5\n"
         "  light sun (1.5, 1.2, 2) (1, .94, .875) 2\n"
+        "  light fill2 (0, 0, 3) (.5, .25, 1) 0.75\n"
+        "  control -edith true\n"
         "  diffParam insideFloorAmbient 0.001\n"
         "  diffParam outsideFloorAmbient 0.9\n"
         "  diffParam insideAmbientColor (.85, .75, .75)\n"
@@ -1211,9 +1251,16 @@ void lotLightingIsWorkedOutAsTheGame() {
         "  modifiers insidePortals 0.5 .7 1.3 1\n"
         "end\n");
     CHECK(!lotlighting::settingsFor(lighting, "night"));
+    // Scripts set how strongly lamps shine only where the state says so.
+    CHECK(lighting.states.at("day").scriptsSetLamps);
+    CHECK(!ts2::content::readLightingText("lightingState CAS\n  control -debugPortals true -edith false\nend\n").states.at("CAS").scriptsSetLamps);
+    CHECK(!ts2::content::readLightingText("lightingState CAS\nend\n").states.at("CAS").scriptsSetLamps);
     const auto s = lotlighting::settingsFor(lighting, "day");
     CHECK(s.has_value());
     if (!s) return;
+    // The fill2 line lights the ground and windows as the sun, sky and fill1 do.
+    CHECK(s->outdoor.lights.size() == 2 && s->outdoor.lights[1].color[1] == 0.25f && s->outdoor.lights[1].strength == 0.75f);
+    CHECK(s->day.outdoorLights.size() == 2 && s->day.outdoorLights[1].direction[2] == 1);
     CHECK(s->insideFloorAmbient == 0.001f && s->outsideFloorAmbient == 0.25f && s->outsideColor[1] == 0.5f);
     CHECK(s->insideColor[0] == 0.85f && s->floorThreshold == 0.3f && s->wallThreshold == 0.4f);
     CHECK(s->day.skylight && s->day.sky[0] == 0.5f && std::abs(s->day.sunDirection[2] - 2 / std::sqrt(1.5f * 1.5f + 1.2f * 1.2f + 4)) < 1e-6f);
@@ -1374,9 +1421,23 @@ void lotLightingStateFollowsTheClock() {
     spring.season = 0;
     CHECK(lotLightingState(shipped, 0, spring) == "day");
     ts2::content::LightingConditions away;
-    away.vacation = true;
+    away.neighborhoodType = 7;
     CHECK(lotLightingState(shipped, 2, away) == "vacationNight");
     CHECK(lotLightingState(shipped, 0, away) == "day");
+    // The same from a weather record: an overcast sky is sky clarity 1, and a vacation
+    // neighborhood's night stays its own under Seasons.
+    ts2::weather::Weather weather;
+    weather.values[ts2::weather::Weather::kSeason] = 3;
+    CHECK(lotLightingState(shipped, 0, ts2::content::lightingConditions(weather, true, 1)) == "Winter");
+    CHECK(lotLightingState(shipped, 0, ts2::content::lightingConditions(weather, false, 1)) == "day");
+    weather.values[ts2::weather::Weather::kSkyClarity] = 1;
+    CHECK(lotLightingState(shipped, 0, ts2::content::lightingConditions(weather, true, 1)) == "overcast");
+    CHECK(lotLightingState(shipped, 2, ts2::content::lightingConditions(weather, true, 5)) == "vacationNight");
+    CHECK(lotLightingState(shipped, 2, ts2::content::lightingConditions(weather, true, 4)) == "night");
+    // The light fades into a state over its "transitionTimes", 2 seconds when it has none.
+    const auto fades = ts2::content::readLightingText("lightingState day\ntransitionTimes 3 100\nend\nlightingState night\nend\n");
+    CHECK(ts2::content::fadeInSeconds(*ts2::content::findState(fades, "day")) == 3.0);
+    CHECK(ts2::content::fadeInSeconds(*ts2::content::findState(fades, "night")) == 2.0);
     // Morning and evening are on when no file sets them.
     const auto both = ts2::content::readLightingText("lightingState day\nend\nlightingState morning\nend\nlightingState evening\nend\n");
     CHECK(lotLightingState(both, 3) == "morning");
@@ -1688,6 +1749,37 @@ void perPixelLightsFollowTheShaderScripts() {
 
 // Incidence maps as the game makes them of its light maps: 2 x 2 blocks of a wall light-map
 // page and the incidence texels the game made of them (Lighting.txt's scale 100, walls' 0.8).
+void cornersBehindCurvedPoolWallsAreBlended() {
+    using namespace ts2::scene;
+    LightMaps maps;
+    LightMaps::CurvedWall curved;
+    for (int k = 0; k < 4; ++k) {
+        const std::array<int, 5> key{-1, k, 0, k + 1, 0};
+        curved.faces[static_cast<std::size_t>(k)] = key;
+        maps.wallRects[key] = {k * 4, 0, k * 4 + 4, 2};
+    }
+    maps.curvedWalls.push_back(curved);
+    Image walls{16, 2, std::vector<std::uint8_t>(16 * 2 * 4, 7)};
+    const auto red = [&](int x, int y) -> std::uint8_t& { return walls.rgba[static_cast<std::size_t>(y * 16 + x) * 4]; };
+    red(3, 0) = 0;
+    red(12, 0) = 70;
+    red(3, 1) = red(12, 1) = 255;
+    const Image untouched = walls;
+    lotlightmaps::blendCurvedCorners(maps, walls);
+    // Evenly from the wall before the corner to the wall after it, over both walls between them.
+    CHECK(red(3, 0) == 0 && red(4, 0) == 0 && red(5, 0) == 10 && red(8, 0) == 40 && red(11, 0) == 70 && red(12, 0) == 70);
+    CHECK(red(4, 1) == 255 && red(11, 1) == 255 && red(2, 0) == 7 && red(13, 0) == 7);
+
+    // A corner without all its walls, or with one outside the image, keeps its light.
+    walls = untouched;
+    maps.wallRects[curved.faces[2]].x1 = 400;
+    lotlightmaps::blendCurvedCorners(maps, walls);
+    CHECK(walls.rgba == untouched.rgba);
+    maps.wallRects.erase(curved.faces[2]);
+    lotlightmaps::blendCurvedCorners(maps, walls);
+    CHECK(walls.rgba == untouched.rgba);
+}
+
 void incidenceMapsFollowTheGame() {
     struct Case {
         std::array<std::array<std::uint8_t, 3>, 4> block;  // upper left, upper right, lower left, lower right
@@ -1845,6 +1937,10 @@ void objectShadowsFollowTheGame() {
     Facts noneOnWall = wall;
     noneOnWall.data68 = 1;
     CHECK(requested(noneOnWall) == Kind::None);
+    // One on top of a fence casts none.
+    Facts onFence = pinball;
+    onFence.data42 = 0x2000;
+    CHECK(requested(onFence) == Kind::None);
     Facts live = pinball;
     live.data68 = 3;
     CHECK(resolved(requested(live), true, live) == Kind::Live);
@@ -1906,6 +2002,24 @@ void objectShadowsFollowTheGame() {
         // Tile (1, 1): the quarters below its diagonal (y-low, x-high) are outdoors.
         CHECK(floors.quarters[5] == 0x06);
     }
+    // Moved, the plant takes its shadow along on the picture it had. A new model or facing adds a
+    // picture after it, and one hidden or taken away lays none.
+    plant.transform = ts2::scene::Transform::at(2.5f, 1.5f, 0, 0);
+    const Layout moved = laidAgain(lot, laid);
+    CHECK(moved.pictures == laid.pictures && moved.places.size() == 1 && moved.places[0].instance == 0);
+    CHECK(std::abs(moved.places[0].rect[0] + 1 - laid.places[0].rect[0]) < 1e-4f && moved.places[0].rect[2] == laid.places[0].rect[2]);
+    CHECK(moved.floors.quarters == floors.quarters);
+    const auto first = lot.instances[0];
+    auto turned = first;
+    turned.shadowFacing = 1;
+    lot.instances.push_back(turned);
+    const Layout two = laidAgain(lot, moved);
+    CHECK(two.pictures.size() == 2 && two.pictures[0] == laid.pictures[0] && two.places.size() == 2);
+    lot.instances[0].hidden = true;
+    lot.instances[1].transform.m.fill(0.0f);
+    const Layout cleared = laidAgain(lot, two);
+    CHECK(cleared.places.empty() && cleared.pictures == two.pictures);
+    lot.instances = {first};
     // No rooms known: no mask, and every floor takes the pictures.
     lot.roomAt = nullptr;
     CHECK(layout(lot, {-0.5570860f, -0.3713907f, 0.7427813f}).floors.levels == 0);
@@ -2081,6 +2195,7 @@ void wallsStandInALampsWay() {
 std::vector<Test> lightingTests() {
     return {
         {"Per-pixel lights follow the shader scripts", perPixelLightsFollowTheShaderScripts},
+        {"Corners behind curved pool walls are blended", cornersBehindCurvedPoolWallsAreBlended},
         {"Incidence maps follow the game", incidenceMapsFollowTheGame},
         {"Floor light spreads and fades as the game's", floorLightSpreadsAndFades},
         {"Floor light follows a spot lamp's beam", floorLightFollowsASpotBeam},

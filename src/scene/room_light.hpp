@@ -26,7 +26,7 @@ struct Samples {
 // A room's light as each group of things is lit by it ("object:", "sim:", "wall:" in the
 // lighting settings). The wall group lights doors, windows and arches.
 struct Settings {
-    int type = 4;                  // roomLightingType: 2 + the number of directional lights
+    int type = 4;                  // roomLightingType: 2 + the number of directional lights, or 0 or 1
     float overall = 0.4f;          // roomOverallStrength
     float bounce = 0.25f;          // roomBounceStrength
     float bounceCrossover = 1;     // roomBounceCrossover
@@ -35,8 +35,9 @@ struct Settings {
     float sideSlope = 0.75f;       // roomSideSlope
     float specular = 0.8f;         // roomSpecular
     float fromLightMapMix = 0;     // roomFromLightMapMix
-    float fromLightMapStrength = 1;
+    float fromLightMapStrength = 1;  // roomFromLightMapStrength
     float directionalBoost = 1;    // roomDirectionalBoost
+    float crossBias = 0;           // roomCrossBias
 };
 
 struct Directional {
@@ -46,14 +47,16 @@ struct Directional {
 
 struct Lights {
     std::array<float, 3> ambient{0, 0, 0};
-    bool ambientFromLightMap = false;  // the game then reads the ambient from the light map instead
+    // How much of the ambient comes from the floor's light map instead, and how strongly.
+    float lightMapMix = 0, lightMapStrength = 1;
     std::vector<Directional> directionals;
     float specular = 0;
 };
 
 // The ambient is the average of the six directions. The brightest remaining directions become
-// directional lights, side ones tilted down by the slope. Types 0 and 1 (five or four
-// directionals and no ambient) are not supported and give nothing.
+// directional lights, side ones tilted down by the slope. Type 0 gives no ambient but one light from
+// below and one from each side, and type 1 no ambient, the one from below and the two brightest sides.
+// Nothing for other types.
 [[nodiscard]] std::optional<Lights> lightsFor(const std::array<std::array<float, 3>, 6>& samples, const Settings& settings);
 
 // The room's plain average light, which the game gives everything in the room as well.

@@ -42,9 +42,25 @@ void SdlGpuRenderer::updateObjectShadows(const Frame& f) {
     if (shadows_.objects && !uploadObjectPlaces(f, *shadows_.objects)) {
         return;
     }
+    // A layout laid again after an object moved starts with the pictures it had.
+    std::size_t kept = 0;
+    if (objectLayout_ && shadows_.objects) {
+        const auto& had = objectLayout_->pictures;
+        const auto& now = shadows_.objects->pictures;
+        const std::size_t most = std::min({had.size(), now.size(), objectPicturesDrawn_});
+        while (kept < most && had[kept] == now[kept]) {
+            ++kept;
+        }
+        // The tiles after them are clean only where nothing was drawn.
+        if (kept < objectPicturesDrawn_ && kept < now.size()) {
+            kept = 0;
+        }
+    }
     objectLayout_ = shadows_.objects;
+    objectPicturesDrawn_ = 0;
     if (objectLayout_) {
-        drawObjectPictures(f, *objectLayout_);
+        drawObjectPictures(f, *objectLayout_, kept);
+        objectPicturesDrawn_ = std::min(objectLayout_->pictures.size(), kMaxObjectPictures);
     }
 }
 
@@ -176,7 +192,7 @@ void SdlGpuRenderer::updateSimBalls(const Frame& f) {
 }
 
 // Each picture: the model drawn flat into the scratch picture, then blurred into its tile.
-void SdlGpuRenderer::drawObjectPictures(const Frame& f, const scene::objectshadow::Layout& layout) {
+void SdlGpuRenderer::drawObjectPictures(const Frame& f, const scene::objectshadow::Layout& layout, std::size_t first) {
     const auto& gpuMeshes = meshes();
     ObjectBlurUniforms blur{};
     const auto weights = FramePlan::outdoorBlurWeights();
@@ -184,7 +200,7 @@ void SdlGpuRenderer::drawObjectPictures(const Frame& f, const scene::objectshado
         std::copy(weights[i].begin(), weights[i].end(), blur.weights[i]);
     }
     const std::size_t count = std::min(layout.pictures.size(), kMaxObjectPictures);
-    for (std::size_t i = 0; i < count; ++i) {
+    for (std::size_t i = first; i < count; ++i) {
         const auto& picture = layout.pictures[i];
         SDL_GPUColorTargetInfo scratch{};
         scratch.texture = objectScratch_;

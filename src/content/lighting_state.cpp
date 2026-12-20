@@ -16,7 +16,9 @@ bool sameName(const std::string& a, const std::string& b) {
            });
 }
 
-// The day's state: Seasons' weather and season, or a vacation lot's kind without it.
+constexpr int kFarEast = 5, kMountains = 6, kTropics = 7;  // neighborhood types
+
+// The day's state: Seasons' weather and season, or without it the vacation neighborhood.
 std::string dayState(const Lighting& lighting, const LightingConditions& c) {
     std::string name = "day";
     if (c.season) {
@@ -29,15 +31,30 @@ std::string dayState(const Lighting& lighting, const LightingConditions& c) {
         } else if (*c.season == 3) {
             name = "winter";
         }
-    } else if (c.vacation && c.vacationLotKind == 5) {
+    } else if (c.neighborhoodType == kFarEast) {
         name = "spring";
-    } else if (c.vacation && c.vacationLotKind == 6) {
+    } else if (c.neighborhoodType == kMountains) {
         name = "autumn";
     }
     return findState(lighting, name) ? name : "day";
 }
 
 } // namespace
+
+LightingConditions lightingConditions(const weather::Weather& weather, bool seasons, int neighborhoodType) {
+    LightingConditions out;
+    if (seasons || weather.version > 0) {
+        out.season = weather.values[weather::Weather::kSeason];
+        out.overcast = weather.values[weather::Weather::kSkyClarity] == 1;
+    }
+    out.neighborhoodType = neighborhoodType;
+    return out;
+}
+
+double fadeInSeconds(const Lighting::State& state) {
+    constexpr double kDefault = 2.0;
+    return state.transitionTimes ? std::max(0.0, static_cast<double>((*state.transitionTimes)[0])) : kDefault;
+}
 
 const Lighting::State* findState(const Lighting& lighting, const std::string& name, std::string* key) {
     if (const auto exact = lighting.states.find(name); exact != lighting.states.end()) {
@@ -147,7 +164,7 @@ std::string lotLightingState(const Lighting& lighting, int timeOfDay, const Ligh
     }
     if (day) {
         name = dayState(lighting, c);
-    } else if (c.vacation) {
+    } else if (c.neighborhoodType >= kFarEast && c.neighborhoodType <= kTropics) {
         name = "vacationNight";
     }
     std::string key;

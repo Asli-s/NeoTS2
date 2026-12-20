@@ -97,7 +97,10 @@ Kind requested(const Facts& f) {
     if (!f.drawable) {
         return Kind::Model;
     }
-    if (f.data68 == 1) {
+    // Objects on top of a fence and those of type 0x13 cast none.
+    constexpr std::int16_t kOnFenceTop = 0x2000;
+    constexpr int kNoShadowType = 0x13;
+    if (f.data68 == 1 || (f.data42 & kOnFenceTop) != 0 || f.type == kNoShadowType) {
         return Kind::None;
     }
     if (keepsShadowGroups(f) || f.data68 == 2) {

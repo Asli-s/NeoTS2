@@ -318,6 +318,7 @@ IRenderer::Prepared SdlGpuRenderer::swap(Prepared prepared) {
         ++geometryScene_;
     }
     swapScene(p);
+    objectPicturesDrawn_ = 0;
     // SDL makes mip levels with its own blit pipelines, which it keeps without a lock: only here, on
     // the drawing thread. The fence comes after them and the copies sent before.
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
