@@ -40,9 +40,6 @@ struct LauncherSettings {
     // beam, night light is a dim grey moonlight, and rooms with no lamp on are dark. The original game
     // does none of this, so it is off by default.
     bool lightingImprovements = false;
-    // The game's "Do you want Game Tips?" question is answered No. NeoTS2 can't ask it yet and
-    // otherwise answers Yes.
-    bool noGameTips = false;
     bool gamepad = false;  // game controllers work
     // The language the game's text is shown in, by the game's English name for it ("Italian"), or
     // empty for the language the game itself would use.

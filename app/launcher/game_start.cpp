@@ -112,7 +112,6 @@ SDL_Process* startGame(const settings::LauncherSettings& settings, bool addNeigh
         {settings.neighborhoodSun, "--neighborhood-sun"},
         {settings.lightingImprovements, "--lights-by-type"},
         {settings.lightingImprovements, "--realistic-nights"},
-        {settings.noGameTips, "--no-game-tips"},
         {settings.gamepad, "--gamepad"},
     };
     for (const auto& [on, option] : options) {

@@ -298,18 +298,12 @@ void launcherSettingsRoundTrip() {
     CHECK(kept && kept->smoothFollow);
     const auto other = parseLauncherSettings("NeoTS2 launcher settings 1\nsmooth-follow=yes\n");
     CHECK(other && !other->smoothFollow);
-    // No Game Tips is off unless the file turns it on, and is kept when saved.
-    CHECK(drawn && !drawn->noGameTips);
-    LauncherSettings noTips;
-    noTips.noGameTips = true;
-    const auto keptTips = parseLauncherSettings(formatLauncherSettings(noTips));
-    CHECK(keptTips && keptTips->noGameTips);
-    // So is controller support.
+    // Controller support is off unless the file turns it on, and is kept when saved.
     CHECK(drawn && !drawn->gamepad);
     LauncherSettings controller;
     controller.gamepad = true;
     const auto keptController = parseLauncherSettings(formatLauncherSettings(controller));
-    CHECK(keptController && keptController->gamepad && !keptController->noGameTips);
+    CHECK(keptController && keptController->gamepad);
     // Soft skin light is off unless the file turns it on, and is kept when saved.
     CHECK(drawn && !drawn->softSkinLight);
     LauncherSettings softSkin;

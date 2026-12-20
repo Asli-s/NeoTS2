@@ -46,7 +46,6 @@ struct LauncherState {
     bool smoothSims = false;          // see LauncherSettings::smoothSims
     bool neighborhoodSun = false;     // see LauncherSettings::neighborhoodSun
     bool lightingImprovements = false; // see LauncherSettings::lightingImprovements
-    bool noGameTips = false;          // see LauncherSettings::noGameTips
     bool gamepad = false;             // see LauncherSettings::gamepad
     ReleaseCheck releaseCheck;
     std::string language;             // see LauncherSettings::language

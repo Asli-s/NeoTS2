@@ -150,7 +150,6 @@ settings::LauncherSettings chosenSettings(const LauncherState& state) {
     out.smoothSims = state.smoothSims;
     out.neighborhoodSun = state.neighborhoodSun;
     out.lightingImprovements = state.lightingImprovements;
-    out.noGameTips = state.noGameTips;
     out.gamepad = state.gamepad;
     out.language = state.language;
     return out;
@@ -827,7 +826,6 @@ void findInstalls(LauncherState& state, const settings::LauncherSettings& rememb
     state.smoothSims = remembered.smoothSims;
     state.neighborhoodSun = remembered.neighborhoodSun;
     state.lightingImprovements = remembered.lightingImprovements;
-    state.noGameTips = remembered.noGameTips;
     state.gamepad = remembered.gamepad;
     state.language = remembered.language;
     if (const auto recorded = paths::recordedLanguage()) {
@@ -933,9 +931,7 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
     }
     ImGui::Checkbox("Smooth lot skirts (experimental)", &state.smoothLotSkirts);
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Joins each lot to the ground around it without the game's thin seams along its edges, "
-                          "and gives that ground the lot's own ground texture. The sea bed runs on"
-                          " smoothly around beach lots.");
+        ImGui::SetTooltip("Blends each lot into the ground around it, without seams along its edges.");
     }
     ImGui::Checkbox("Soft skin light (experimental)", &state.softSkinLight);
     if (ImGui::IsItemHovered()) {
@@ -954,18 +950,7 @@ void drawChanges(LauncherState& state, const LauncherFonts& fonts) {
         ImGui::SetTooltip("Lights only light where their beam falls. Nights and unlit rooms are darker. Moonlight is less blue.");
     }
     ImGui::Checkbox("Snow shimmer", &state.snowShimmer);
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Tiny glints in the snow that twinkle in the sun and the moonlight as the camera moves, and an icy sheen on deep snow.");
-    }
     ImGui::Checkbox("Controller support", &state.gamepad);
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Play with a game controller. The left stick moves the pointer and A clicks, the right stick moves "
-                          "the camera, the shoulder buttons turn it and the triggers zoom. The mouse and keyboard still work.");
-    }
-    ImGui::Checkbox("No Game Tips", &state.noGameTips);
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Answers the game's \"Do you want Game Tips?\" question No when a lot opens.");
-    }
 }
 
 // The space between the two columns.

@@ -119,10 +119,6 @@ std::optional<LauncherSettings> parseLauncherSettings(std::string_view text) {
             settings.gamepad = line.substr(equals + 1) == "on";
             continue;
         }
-        if (key == "no-game-tips") {
-            settings.noGameTips = line.substr(equals + 1) == "on";
-            continue;
-        }
         if (key == "language") {
             const std::string_view value = line.substr(equals + 1);
             if (isLanguageName(value)) {
@@ -199,9 +195,6 @@ std::string formatLauncherSettings(const LauncherSettings& settings) {
     }
     if (settings.gamepad) {
         out += "controller=on\n";
-    }
-    if (settings.noGameTips) {
-        out += "no-game-tips=on\n";
     }
     if (isLanguageName(settings.language)) {
         out.append("language=").append(settings.language).append("\n");
