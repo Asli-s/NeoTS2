@@ -1023,7 +1023,7 @@ void LotLife::poseSim(ts2::scene::Actor& actor, const ts2::sim::SimObject& objec
     actor.hairStart = object.simResets;
     if (own.settledMs && nowMs < *own.settledMs + ts2::sim::kSettleWalkPoseMs) {
         addSettleClips(actor, object, *own.settledMs, own.settledAt, animations_, sim_->world().locoClips(),
-                       sim_->world().walkLinesOf(object));
+                       sim_->world().walkSetOf(object));
     }
     placeSim(
         actor, sim_->world(), object, frame, scene, [&](const ts2::scene::PlacedObject& p, std::size_t slot) { return slotPlace(p, slot, scene); },

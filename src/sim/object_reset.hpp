@@ -13,7 +13,8 @@ namespace ts2::sim {
 void resetObject(SimObject& object, const ObjectType& type, CodeSource& code);
 void finishSingleTileReset(SimObject& object, const ObjectType& type);
 
-// Resets a Sim as the game does: it is placed again (see placeAfterReset), its interaction queue is
+// Resets a Sim as the game does: its pushed walk sets come off (except, while it is in a container,
+// those pushed to stay), it is placed again (see placeAfterReset), its interaction queue is
 // emptied, its animations stop, its face goes neutral, object data 0x22 and person data "Sitting?"
 // and "Social Menu Obj ID" are cleared, person data "Current Outfit" is the outfit it wears, and its
 // script stack is replaced by its Main tree. Its other data stays. The caller runs its Cleanup

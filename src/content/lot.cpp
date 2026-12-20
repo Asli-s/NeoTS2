@@ -339,6 +339,9 @@ Lot loadLot(const std::filesystem::path& path) {
                     if (!saved.animations.empty()) {
                         lot.savedAnimations.emplace(e.key.instance, std::move(saved.animations));
                     }
+                    if (saved.walks) {
+                        lot.savedWalks.emplace(e.key.instance, std::move(*saved.walks));
+                    }
                     if (!saved.joints.empty()) {
                         lot.savedJoints.emplace(e.key.instance, std::move(saved.joints));
                     }
@@ -543,6 +546,7 @@ Lot loadLot(const std::filesystem::path& path) {
             lot.savedJoints.erase(object.id);
             lot.savedBlends.erase(object.id);
             lot.savedAnimations.erase(object.id);
+            lot.savedWalks.erase(object.id);
             ++lot.staleRecords;
         }
     }

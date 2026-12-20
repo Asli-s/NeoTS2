@@ -638,7 +638,7 @@ void Execution::tellKilled(std::int16_t objectId, const PlayingOverlay& overlay,
 // Grabbing what that hand holds is true at once, putting with an empty hand false. Otherwise I play
 // STR# 0x92's clip for the height (floor, coffee table, table, counter), reach (over 0.8 tiles) and
 // grab or put, the object changes hands at event 0 (see runHandOffTrees), and it is true when the
-// clip ends. Bytes 11-12 name the grasp and carry poses laid over it (see playReachStages). Not yet:
+// clip ends. It is false as soon as an object the reach needs is deleted. Bytes 11-12 name the grasp and carry poses laid over it (see playReachStages). Not yet:
 // byte 9 bit 0x04, which changes where the moved object's clip is looked up, and a floor put's
 // placement test (PR-29).
 Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) {
@@ -657,6 +657,10 @@ Execution::ReachStep Execution::reachPut(const bhav::Instruction& in, Frame& f) 
     }
     if (sim.reaching) {
         Reaching& reach = *sim.reaching;
+        if (reach.lost) {
+            sim.reaching.reset();
+            return ReachStep{ReachStep::Kind::Done, false};
+        }
         if (!reach.transferred && now >= reach.transferMs) {
             reach.transferred = true;
             const Reaching handOff = reach;

@@ -534,9 +534,21 @@ struct SimObject {
         std::optional<float> foot;
     };
     std::optional<WalkEnd> lastWalkEnd;
-    // The walk sets Assign Locomotion Animations pushed, newest last: each a walk's lines and a run's.
-    // With none a Sim walks with its own set. They aren't saved yet.
-    std::vector<std::array<WalkSetLines, 2>> walkSets;
+    // The walk sets Assign Locomotion Animations pushed, newest last. With none a Sim walks with its
+    // own set.
+    std::vector<PushedWalkSet> walkSets;
+    // Which entry of the Sim's walk list its walks last took, as a save holds it: 0 and 1 are its own
+    // walk and run, then two for each pushed set. kNoWalkEntry when that set was taken off since, and
+    // none when not known.
+    std::optional<std::int32_t> walkEntry;
+    // The entry my walks take now, the newest walk's. My runs' is the one after it.
+    std::int32_t newestWalkEntry() const { return static_cast<std::int32_t>(2 * walkSets.size()); }
+    // Once sets were taken off: the entry my walks last took may be gone with them.
+    void forgetRemovedWalkEntry() {
+        if (walkEntry && *walkEntry > newestWalkEntry() + 1) {
+            walkEntry = kNoWalkEntry;
+        }
+    }
     // My last walk once its route handed back to its script: its clips play out their fade under
     // what I do next (see walkWeight). It only shows, so it isn't saved.
     struct WalkTail {
@@ -2316,11 +2328,11 @@ public:
     const LocoClips& locoClips() const { return locoClips_; }
     // The walk lines a pet walks by when nothing pushed it a walk set: the game's own default pet set
     // (lines 6 to 8 of the global locomotion strings), kept once read. Empty until then.
-    void setPetWalkLines(WalkSetLines lines) { petWalkLines_ = std::move(lines); }
-    const std::optional<WalkSetLines>& petWalkLines() const { return petWalkLines_; }
-    // The walk lines a Sim walks by: its newest pushed walk set's, else a pet's default ones. Null
-    // for a human with none pushed, who walks by the fixed walk clips.
-    const WalkSetLines* walkLinesOf(const SimObject& sim) const;
+    void setPetWalkLines(WalkSetLines lines) { petWalkLines_ = WalkSet{std::move(lines), {}}; }
+    const std::optional<WalkSet>& petWalkLines() const { return petWalkLines_; }
+    // The walk set a Sim walks by: its newest pushed one, else a pet's default one. Null for a human
+    // with none pushed, who walks by the fixed walk clips.
+    const WalkSet* walkSetOf(const SimObject& sim) const;
     // A Sim's size against its skeleton's own (its age data's stretch: teens 0.94), which shortens
     // how far its steps carry it. Without it, 1.
     using SimScale = std::function<float(std::int16_t object)>;
@@ -2779,7 +2791,7 @@ private:
     std::map<std::int16_t, std::vector<std::pair<std::string, std::string>>> languageNames_;
     ModelBoneLookup modelBones_;
     LocoClips locoClips_;
-    std::optional<WalkSetLines> petWalkLines_;
+    std::optional<WalkSet> petWalkLines_;
     std::map<std::uint32_t, std::int32_t> savedFunds_;  // last saved funds a save this run set
     std::map<std::uint32_t, std::int32_t> familyFunds_;  // funds a script set this run
     SimScale simScale_;

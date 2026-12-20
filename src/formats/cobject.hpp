@@ -60,6 +60,22 @@ struct SavedBlend {
     float weight = 0;
 };
 
+// A walk set pushed onto the Sim (the walk's half or the run's): its clips by name, without "_anim",
+// and each one's speed. kWalkSetStays in its id marks a set a reset leaves on while the Sim is in a
+// container.
+struct SavedWalkSet {
+    std::uint32_t id = 0;
+    std::vector<std::pair<std::string, float>> clips;
+};
+inline constexpr std::uint32_t kWalkSetStays = 0x80000000;
+
+// A Sim's walk list: its pushed sets, a walk's and a run's in turn, and the entry in use, where 0 and
+// 1 are the Sim's own walk and run.
+struct SavedWalks {
+    std::uint32_t entry = 0;
+    std::vector<SavedWalkSet> sets;
+};
+
 struct SavedObject {
     std::vector<std::string> classes;   // outermost first
     std::uint32_t outerTag = 0;         // the outermost class's tag
@@ -69,6 +85,7 @@ struct SavedObject {
     // relative to the object holding it. Empty before version 0xF or when not a number.
     std::optional<std::array<float, 3>> position;
     std::vector<SavedAnimation> animations;
+    std::optional<SavedWalks> walks;  // for a Sim
 };
 
 // Throws std::runtime_error on data it cannot read.

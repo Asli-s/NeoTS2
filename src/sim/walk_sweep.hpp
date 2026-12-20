@@ -2,6 +2,7 @@
 
 #include "sim/walk_plan.hpp"
 
+#include <cstdint>
 #include <optional>
 
 namespace ts2::sim {
@@ -11,17 +12,29 @@ namespace ts2::sim {
 // between their places at the ends of each sweep step, and the first contact blocks the walk.
 
 // A Sim's place at one moment of a sweep: its centre in tiles and the unit vector of the way it
-// walks (0, 0 when it stands).
+// walks or faces.
 struct SweepPlace {
     float x = 0, y = 0;
     float dx = 0, dy = 0;
 };
 
-// How far the walker's front point lies ahead of its centre, and the contact distances: centre to
-// centre, and the front point to the other's centre (for ordinary Sims, pets differ).
-inline constexpr float kSweepFront = 0.35f;
-inline constexpr float kSweepCentres = 0.3165f;
-inline constexpr float kSweepFrontToCentre = 0.204f;
+// How far a Sim reaches along its direction, in tiles from its centre. Only pets have a back.
+struct SweepBody {
+    bool human = true;
+    float front = 0.35f;
+    float back = 0;
+};
+
+// The body of a species (person data 0xBA: 1 large dog, 2 small dog, 3 cat, anything else human).
+SweepBody sweepBody(std::int16_t species);
+
+// How near two humans come before they touch.
+inline constexpr float kSweepHumans = 0.283f;
+// How near a pet's front or back comes to another Sim, or anyone's front to a pet, before they touch.
+inline constexpr float kSweepPetPoints = 0.204f;
+// Nothing touches unless the two centres come this near: the walker's front, the other's back and
+// the humans' distance.
+float sweepReach(const SweepBody& walker, const SweepBody& other);
 // The window reaches this many sweep steps past now.
 inline constexpr float kSweepSteps = 10.02f;
 // The most sweep steps looked at in one check. The window gives about eleven.
@@ -39,8 +52,10 @@ float walkTopSpeed(const WalkPlan& plan);
 std::optional<float> pointsMeet(float p0x, float p0y, float p1x, float p1y, float q0x, float q0y, float q1x, float q1y, float r);
 
 // The first share of a sweep step at which the walker, moving from `from` to `to`, touches another
-// Sim moving from `otherFrom` to `otherTo`: centres within 0.3165 tiles, or the walker's point
-// 0.35 ahead within 0.204 of the other's centre. None when they don't touch.
-std::optional<float> sweepContact(const SweepPlace& from, const SweepPlace& to, const SweepPlace& otherFrom, const SweepPlace& otherTo);
+// Sim moving from `otherFrom` to `otherTo`, none when they don't touch. Between two humans the
+// walker's centre and front are tested against the other's centre. With a pet, the centres touch at
+// half of the walker's front plus 0.283, and the backs of both count too.
+std::optional<float> sweepContact(const SweepPlace& from, const SweepPlace& to, const SweepPlace& otherFrom, const SweepPlace& otherTo,
+                                  const SweepBody& walker = {}, const SweepBody& other = {});
 
 } // namespace ts2::sim

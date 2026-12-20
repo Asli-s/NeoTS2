@@ -132,13 +132,14 @@ struct AnimatablePart {
     std::vector<Animation> animations;
 };
 
+// The walk half or the run half of a walk set Assign Locomotion Animations pushed.
 struct LocomotionSet {
-    Word id = 0;
-    std::vector<std::pair<std::string, Word>> weights;  // a name and a float
+    Word id = 0;  // its place in the Sim's walk list, with kWalkSetStays
+    std::vector<std::pair<std::string, Word>> clips;  // a clip's resource name and its speed, a float
 };
 
 struct LocomotablePart {
-    Word value = 0;  // not known yet
+    Word value = 0;  // the entry of the walk list in use: 0 and 1 are the Sim's own walk and run, not written
     std::vector<LocomotionSet> sets;
 };
 

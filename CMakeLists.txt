@@ -258,6 +258,7 @@ add_library(ts2formats
     src/formats/reia.cpp
     src/formats/nhood_terrain.cpp
     src/formats/camera_config.cpp
+    src/formats/cinematic_scene.cpp
     src/formats/cobject.cpp
     src/formats/cobject_record.cpp
     src/formats/lot_grid.cpp
@@ -617,7 +618,7 @@ if(NEOTS2_FUZZ)
     foreach(target qfs_fuzz dbpf_fuzz cobject_fuzz bhav_fuzz str_fuzz bcon_fuzz fcns_fuzz glob_fuzz objd_fuzz
                    objt_fuzz objm_fuzz xobj_fuzz wallgraph_fuzz array3d_fuzz srel_fuzz sdsc_fuzz fami_fuzz famt_fuzz slot_fuzz swaf_fuzz want_trees_fuzz propset_fuzz ttab_fuzz luascript_fuzz ngbh_fuzz datatables_fuzz scenegraph_fuzz stringmap_fuzz walllayer_fuzz namemap_fuzz fencepostlayer_fuzz roofs_fuzz terrain_fuzz reia_fuzz
                    anim_fuzz image_fuzz lot_description_fuzz nhood_objects_fuzz nhood_terrain_fuzz objf_fuzz reference_list_fuzz simi_fuzz business_fuzz weather_fuzz neighborhood_id_fuzz camera_config_fuzz nhood_paint_rules_fuzz ui_script_fuzz cursor_fuzz effects_fuzz
-                   neighbor_remap_fuzz face_shape_fuzz rcol_fuzz pe_version_fuzz)
+                   neighbor_remap_fuzz face_shape_fuzz cinematic_scene_fuzz rcol_fuzz pe_version_fuzz)
         add_executable(${target} fuzz/${target}.cpp)
         target_link_libraries(${target} PRIVATE ts2formats project_warnings)
     endforeach()

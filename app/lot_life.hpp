@@ -11,6 +11,7 @@
 #include "scene/jewelry.hpp"
 #include "scene/newborn_face_shape.hpp"
 #include "scene/object_effects.hpp"
+#include "scene/object_fade.hpp"
 #include "scene/outfit_hair.hpp"
 #include "scene/outfit_properties.hpp"
 #include "scene/platform_turn.hpp"
@@ -700,6 +701,8 @@ public:
     ts2::scene::ObjectEffects::Where effectPlace(const ts2::scene::Scene& scene, const ts2::scene::ScenePose& pose, std::int16_t object, const std::string& bone, int highestLevelShown);
     // Where the camera's eye is in the scene, for Sims that turn to face it.
     void setCamera(const std::array<float, 3>& eye) { cameraEye_ = eye; }
+    // How objects fade near the camera, none for a camera whose file doesn't ask for it.
+    void setObjectFade(const std::optional<ts2::scene::objectfade::View>& view) { objectFade_ = view; }
 
     // The lot objects whose materials the last update changed (scene instance, its materials), for
     // the renderer. Materials new to the lot were added to its scene.
@@ -991,6 +994,8 @@ private:
     void hangInAnimated(ts2::scene::Scene& scene);
     void shadeHeld(ts2::scene::Scene& scene);
     void shapeColors(ts2::scene::Scene& scene);
+    // The alpha the camera's nearness gives an object, 1 when it doesn't fade.
+    float nearFade(const ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object) const;
     void leaveOutOfReflections(ts2::scene::Scene& scene);
     void layWallShadows(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot);
     void shadePlaced(ts2::scene::Scene& scene, std::size_t index, const ts2::scene::Transform& inLot, std::int16_t direction);
@@ -1128,6 +1133,7 @@ private:
     std::vector<std::int16_t> remadeSims_;
     std::map<std::uint32_t, ts2::scene::PlatformTurn> platformTurns_;  // by object
     std::optional<std::array<float, 3>> cameraEye_;
+    std::optional<ts2::scene::objectfade::View> objectFade_;
     ts2::scene::Transform lotFrame_;  // the lot's place in the scene
     ts2::sim::TickPacer pacer_;
     double watchMs_ = 0;      // real ms the speed clock has run, which stops while paused

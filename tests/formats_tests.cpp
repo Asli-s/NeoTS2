@@ -5,6 +5,7 @@
 #include "formats/business.hpp"
 #include "formats/guid_table.hpp"
 #include "formats/camera_config.hpp"
+#include "formats/cinematic_scene.hpp"
 #include "formats/cobject.hpp"
 #include "formats/cobject_record.hpp"
 #include "formats/face_shape.hpp"
@@ -1189,6 +1190,73 @@ void constantTablesCountInFifteenBits() {
 
 // A tuning list (FCNS): named floats, each with a byte after it. Autonomy reads its values by name
 // and keeps its own for names the list lacks.
+// A cutscene names its camera's animations and its actors. With two camera animations their names
+// get numbers.
+void cutscenesNameTheirCameraAndActors() {
+    std::vector<std::uint8_t> d;
+    const auto u32 = [&](std::uint32_t v) {
+        for (int b = 0; b < 4; ++b) d.push_back(static_cast<std::uint8_t>(v >> (8 * b)));
+    };
+    const auto text = [&](std::string_view t) {
+        d.push_back(static_cast<std::uint8_t>(t.size()));
+        d.insert(d.end(), t.begin(), t.end());
+    };
+    const auto actor = [&](std::string_view name, std::string_view sceneName, std::uint32_t groups, std::uint8_t made, std::string_view model, std::string_view animations) {
+        text(name);
+        d.push_back(1);
+        text(sceneName);
+        u32(groups);
+        d.push_back(made);
+        d.push_back(made);
+        text(model);
+        text(animations);
+    };
+    u32(0xFFFF0001);
+    u32(0);
+    u32(1);
+    u32(ts2::cinematic::kType);
+    text("cCinematicScene");
+    u32(ts2::cinematic::kType);
+    u32(4);
+    text("cSGResource");
+    u32(0);
+    u32(2);
+    text("test_cine");
+    text("o-cinecam-test");
+    u32(2);
+    actor("sim", "auskel::1", 7, 0, "", "");
+    const std::size_t secondActor = d.size();
+    actor("plumbob", "plumbobcinematic::1", 0, 1, "plumbobCinematic", "part1_anim, part2_anim,");
+    u32(0);
+    u32(2);
+
+    const ts2::cinematic::Scene scene = ts2::cinematic::parse(d);
+    CHECK(scene.name == "test_cine" && scene.actors.size() == 2 && scene.origin == 0);
+    CHECK(scene.cameraClip(0) == "o-cinecam-test-1" && scene.cameraClip(1) == "o-cinecam-test-2");
+    const ts2::cinematic::Actor& sim = scene.actors[0];
+    CHECK(sim.required && sim.sceneName == "auskel::1" && sim.renderGroups == 7 && !sim.created && !sim.atOrigin && sim.animations.empty());
+    const ts2::cinematic::Actor& plumbob = scene.actors[1];
+    CHECK(plumbob.created && plumbob.atOrigin && plumbob.model == "plumbobCinematic");
+    CHECK((plumbob.animations == std::vector<std::string>{"part1_anim", "part2_anim"}));
+
+    const auto broken = [](std::vector<std::uint8_t> bytes) {
+        try {
+            ts2::cinematic::parse(bytes);
+        } catch (const std::exception&) {
+            return true;
+        }
+        return false;
+    };
+    auto cut = d;
+    cut.resize(secondActor);
+    CHECK(broken(cut));
+    auto noOrigin = d;
+    noOrigin[noOrigin.size() - 8] = 2;
+    CHECK(broken(noOrigin));
+    d[d.size() - 4] = 1;
+    CHECK(ts2::cinematic::parse(d).cameraClip(0) == "o-cinecam-test");
+}
+
 void tuningListsReadNamedValues() {
     std::vector<std::uint8_t> d(64, 0);
     auto u32 = [&](std::uint32_t v) {
@@ -3676,7 +3744,7 @@ void sceneRecordsWriteBack() {
     attached.resource = "hand";
     attached.attached[11] = 4;
     record.animatable.animations.push_back(attached);
-    record.locomotable.sets.push_back({3, {{"walk", std::bit_cast<std::uint32_t>(0.5f)}}});
+    record.locomotable.sets.push_back({3, {{"walk_anim", std::bit_cast<std::uint32_t>(0.5f)}}});
 
     const std::vector<std::uint8_t> bytes = writeRecord(record);
     const SavedObject seen = parse(bytes);
@@ -3687,6 +3755,9 @@ void sceneRecordsWriteBack() {
     CHECK(seen.animations[0].eventTree == 0x2000 && seen.animations[0].eventObjectGuid == 0x7F05CC2C);
     CHECK(seen.animations[0].fadeInMs == 200.0f && seen.animations[0].lengthMs == 800.0f && seen.animations[0].startedMsAgo == 250);
     CHECK(seen.animations[1].kind == SavedAnimation::Kind::Attached && !seen.animations[1].lengthMs);
+    CHECK(seen.walks && seen.walks->entry == 0 && seen.walks->sets.size() == 1 && seen.walks->sets[0].id == 3);
+    CHECK(seen.walks && seen.walks->sets[0].clips.size() == 1 && seen.walks->sets[0].clips[0].first == "walk" &&
+          seen.walks->sets[0].clips[0].second == 0.5f);
     const auto again = readRecord(bytes);
     CHECK(again && writeRecord(*again) == bytes && again->animatable.animations[1].kind == Animation::Kind::None);
 
@@ -4188,6 +4259,7 @@ std::vector<Test> formatTests() {
         {"family record is read by version", familyRecordIsReadByVersion},
         {"family ties are read per Sim", familyTiesAreReadPerSim},
         {"Constant tables count in fifteen bits", constantTablesCountInFifteenBits},
+        {"cutscenes name their camera and actors", cutscenesNameTheirCameraAndActors},
         {"tuning lists read named values", tuningListsReadNamedValues},
         {"saved object reads playing animations", savedObjectReadsPlayingAnimations},
         {"simulator state reads the random state", simulatorStateReadsTheRandomState},

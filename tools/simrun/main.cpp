@@ -3164,7 +3164,7 @@ int printSceneRecord(const char* lot, std::uint32_t id) {
         }
         std::printf("  locomotion value %u, %zu sets:", record->locomotable.value, record->locomotable.sets.size());
         for (const auto& s : record->locomotable.sets) {
-            std::printf(" [%u: %zu]", s.id, s.weights.size());
+            std::printf(" [%u: %zu]", s.id, s.clips.size());
         }
         std::printf("\n");
         return 0;

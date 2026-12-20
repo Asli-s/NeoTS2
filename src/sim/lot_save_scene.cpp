@@ -458,6 +458,29 @@ cobject::Place simScenePlace(const SimObject& sim, const std::function<float(std
     return standingScenePlace(sim, floorHeight ? floorHeight(sim.level, x, y) : 0.0f);
 }
 
+namespace {
+
+// The Sim's walk list. Its own walk and run, the first two entries, aren't written.
+void putWalkSets(cobject::LocomotablePart& part, const SimObject& sim, const World& world) {
+    constexpr std::size_t kSpeciesPersonData = 0xBA;
+    if (sim.walkEntry) {
+        part.value = static_cast<cobject::Word>(*sim.walkEntry);
+    }
+    part.sets.clear();
+    for (const PushedWalkSet& pushed : sim.walkSets) {
+        for (const WalkSet& half : pushed.parts) {
+            cobject::LocomotionSet& out = part.sets.emplace_back();
+            out.id = static_cast<cobject::Word>(part.sets.size() + 1) | (pushed.staysInContainer ? cobject::kWalkSetStays : 0);
+            for (WalkSetClip& clip : clipsToSave(half, sim.personData[kLifeStagePersonData], sim.personData[kGenderPersonData],
+                                                 world.locoClips(), sim.personData[kSpeciesPersonData])) {
+                out.clips.emplace_back(std::move(clip.name) + "_anim", std::bit_cast<cobject::Word>(clip.speed));
+            }
+        }
+    }
+}
+
+} // namespace
+
 namespace lot_save_detail {
 
 cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& object, const World& world, double nowMs,
@@ -465,6 +488,8 @@ cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& obje
     cobject::Record record = loaded;
     if (!object.isPerson()) {
         putScriptMaterials(record.object, object);
+    } else if (record.chain == cobject::Chain::Person) {
+        putWalkSets(record.locomotable, object, world);
     }
     std::vector<cobject::Animation>& animations = record.animatable.animations;
     std::vector<Playing> playing = playingNow(object, world, nowMs, animations, otherwise);
@@ -621,7 +646,7 @@ cobject::Record newSimSceneRecord(const cobject::Record& another, const SimObjec
     start.chain = cobject::Chain::Person;
     start.animatable.scale = std::bit_cast<cobject::Word>(1.0f);
     start.animatable.settings = another.animatable.settings;
-    start.locomotable.value = another.locomotable.value;
+    start.locomotable.value = kOwnRunEntry;
     const cobject::Place place = simScenePlace(sim, [floorHeight](std::int32_t, float, float) { return floorHeight; });
     start.object.place = place;
     start.animatable.place = place;

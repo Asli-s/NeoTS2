@@ -1160,7 +1160,7 @@ public:
                                         std::int16_t stackObject, std::span<const std::int16_t> args);
     bool turnOnTheSpot(SimObject& sim, Walking& walk, double now);
     std::optional<LocoClip> locoClip(const std::string& name);
-    const WalkSetLines* walkLines(const SimObject& sim);
+    const WalkSet* walkSetFor(const SimObject& sim);
     std::vector<LocoClip> pushedWalkSet(const SimObject& sim);
     std::optional<TurnClip> turnClipFor(const SimObject& sim, float start, float end);
     std::string walkPoseFor(const SimObject& sim);

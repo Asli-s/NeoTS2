@@ -406,6 +406,7 @@ Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call
     const double now = world().clockMs();
     walk.startMs = now;
     walk.started = true;
+    sim.walkEntry = sim.newestWalkEntry();
     planWalkFor(sim, walk);
     const WalkStart start = startAfterLastWalk(sim, walk, now);
     sim.lastWalkEnd.reset();
@@ -426,6 +427,7 @@ Execution::WalkStep Execution::setOffOnRoute(SimObject& sim, SlotRouteCall& call
 Execution::WalkStep Execution::setOffAgain(SimObject& sim, Walking& walk, double now) {
     walk.startMs = now;
     walk.checkedAt.reset();
+    sim.walkEntry = sim.newestWalkEntry();
     planWalkFor(sim, walk);
     if (walk.turn && turnOnTheSpot(sim, walk, now)) {
         walk.turn.reset();
@@ -863,10 +865,11 @@ std::optional<LocoClip> Execution::locoClip(const std::string& name) {
 // Assign Locomotion Animations. Operand word 0 takes all my pushed walk sets off (0), takes the
 // newest off (1), or pushes set n (2 and up): lines (n - 2) * 6 to (n - 2) * 6 + 5 of string table
 // 0x84, a walk's three and a run's. Operand byte 2 picks whose table: the code owner's semi-global
-// code (bit 1), the global code (bit 2), else the code owner's own. A Sim holds 9 pushed sets at most.
+// code (bit 1), the global code (bit 2), else the code owner's own. With bit 0 the set outlives a
+// reset while I am in a container. A Sim holds 9 pushed sets at most.
 bool Execution::assignLocomotion(const bhav::Instruction& in, const Frame& f) {
-    constexpr std::uint8_t kSemiGlobal = 0x02, kGlobal = 0x04;
-    constexpr std::size_t kMostPushed = 9, kLinesPerSet = 3;
+    constexpr std::uint8_t kStaysInContainer = 0x01, kSemiGlobal = 0x02, kGlobal = 0x04;
+    constexpr std::size_t kLinesPerSet = 3;
     constexpr std::uint16_t kWalkSetStrings = 0x84;
     SimObject& sim = me();
     if (!sim.isPerson()) {
@@ -876,6 +879,7 @@ bool Execution::assignLocomotion(const bhav::Instruction& in, const Frame& f) {
     const unsigned mode = o[0] | o[1] << 8;
     if (mode == 0) {
         sim.walkSets.clear();
+        sim.forgetRemovedWalkEntry();
         return true;
     }
     if (mode == 1) {
@@ -883,24 +887,27 @@ bool Execution::assignLocomotion(const bhav::Instruction& in, const Frame& f) {
             throw Stop{Outcome::Error, "no pushed walk animations to take off", ""};
         }
         sim.walkSets.pop_back();
+        sim.forgetRemovedWalkEntry();
         return true;
     }
-    if (sim.walkSets.size() >= kMostPushed) {
+    if (sim.walkSets.size() >= kMostPushedWalkSets) {
         throw Stop{Outcome::Error, "too many walk animations pushed", ""};
     }
     const std::uint32_t group = (o[2] & kSemiGlobal) ? code_.semiGlobalGroup(f.codeOwner) : (o[2] & kGlobal) ? kGlobalGroup : f.codeOwner;
     const std::size_t first = (mode - 2) * 2 * kLinesPerSet;
-    std::array<WalkSetLines, 2> set;
+    PushedWalkSet set;
+    set.staysInContainer = (o[2] & kStaysInContainer) != 0;
     for (std::size_t i = 0; i < 2 * kLinesPerSet; ++i) {
-        set[i / kLinesPerSet][i % kLinesPerSet] = code_.dataName(group, kWalkSetStrings, first + i).value_or("");
+        set.parts[i / kLinesPerSet].lines[i % kLinesPerSet] = code_.dataName(group, kWalkSetStrings, first + i).value_or("");
     }
     sim.walkSets.push_back(std::move(set));
+    sim.walkEntry = sim.newestWalkEntry() + 1;
     return true;
 }
 
-// The walk lines I walk by (see World::walkLinesOf), reading the game's default pet set the first
-// time a pet needs it.
-const WalkSetLines* Execution::walkLines(const SimObject& sim) {
+// The walk set I walk by (see World::walkSetOf), reading the game's default pet set the first time a
+// pet needs it.
+const WalkSet* Execution::walkSetFor(const SimObject& sim) {
     constexpr std::uint16_t kWalkSetStrings = 0x84;
     constexpr std::size_t kFirstPetLine = 6;
     if (sim.walkSets.empty() && !world().petWalkLines()) {
@@ -910,16 +917,16 @@ const WalkSetLines* Execution::walkLines(const SimObject& sim) {
         }
         world().setPetWalkLines(std::move(lines));
     }
-    return world().walkLinesOf(sim);
+    return world().walkSetOf(sim);
 }
 
 // The clips of the walk set I walk by: my newest pushed one, or a pet's default one. None without.
 std::vector<LocoClip> Execution::pushedWalkSet(const SimObject& sim) {
-    const WalkSetLines* lines = walkLines(sim);
-    if (lines == nullptr) {
+    const WalkSet* set = walkSetFor(sim);
+    if (set == nullptr) {
         return {};
     }
-    return walkSetClips(*lines, sim.personData[kLifeStagePersonData], sim.personData[kGenderPersonData], world().locoClips(),
+    return walkSetClips(*set, sim.personData[kLifeStagePersonData], sim.personData[kGenderPersonData], world().locoClips(),
                         sim.personData[kSpeciesPersonData]);
 }
 
@@ -931,7 +938,7 @@ std::optional<TurnClip> Execution::turnClipFor(const SimObject& sim, float start
 
 // The pose my walk settles into, from my pushed walk set when I have one.
 std::string Execution::walkPoseFor(const SimObject& sim) {
-    return settlePose(walkLines(sim), sim.personData[kLifeStagePersonData], sim.personData[kGenderPersonData], world().locoClips(),
+    return settlePose(walkSetFor(sim), sim.personData[kLifeStagePersonData], sim.personData[kGenderPersonData], world().locoClips(),
                       sim.personData[kSpeciesPersonData]);
 }
 

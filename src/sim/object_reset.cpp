@@ -191,10 +191,23 @@ void placeAfterReset(World& world, SimObject& sim, SimRandom& rng) {
     snapTo(world, sim, found ? SnapTarget{found->x, found->y, sim.level, std::nullopt} : here);
 }
 
+namespace {
+
+// Takes off the walk sets a reset ends. It goes by the container the Sim was in as the reset began.
+void resetWalkSets(SimObject& sim) {
+    constexpr std::size_t kContainerField = 2;
+    const bool inContainer = sim.data[kContainerField] > 0;
+    std::erase_if(sim.walkSets, [&](const PushedWalkSet& set) { return !inContainer || !set.staysInContainer; });
+    sim.forgetRemovedWalkEntry();
+}
+
+} // namespace
+
 void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& code, SimRandom& rng) {
     constexpr std::size_t kResetClearedField = 0x22;
     constexpr std::size_t kSocialMenuObjectPersonData = 0x3B;
     constexpr std::size_t kCurrentOutfitPersonData = 0x08;
+    resetWalkSets(sim);
     placeAfterReset(world, sim, rng);
     ++sim.simResets;
     sim.queue.clear();

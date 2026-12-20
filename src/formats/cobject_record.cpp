@@ -421,7 +421,7 @@ LocomotablePart readLocomotable(Reader& r) {
         s.id = r.word();
         for (std::size_t c = r.count(5); c > 0; --c) {
             std::string name = r.text();
-            s.weights.emplace_back(std::move(name), r.word());
+            s.clips.emplace_back(std::move(name), r.word());
         }
         p.sets.push_back(std::move(s));
     }
@@ -433,10 +433,10 @@ void writeLocomotable(Writer& w, const LocomotablePart& p) {
     w.count(p.sets.size());
     for (const LocomotionSet& s : p.sets) {
         w.word(s.id);
-        w.count(s.weights.size());
-        for (const auto& [name, weight] : s.weights) {
+        w.count(s.clips.size());
+        for (const auto& [name, speed] : s.clips) {
             w.text(name);
-            w.word(weight);
+            w.word(speed);
         }
     }
 }

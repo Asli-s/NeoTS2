@@ -89,9 +89,31 @@ std::string walkPoseClip(std::int16_t lifeStage);
 std::string adultClipFor(const std::string& name);
 
 // A walk set as Assign Locomotion Animations pushes it from a string table (STR# 0x84): three lines
-// of comma-separated clip names. A name may carry "@" and a speed (not used yet), and a name in
-// brackets after it stands in when it finds no clip.
+// of comma-separated clip names. A name may carry "@" and a speed, and a name in brackets after it
+// stands in when it finds no clip.
 using WalkSetLines = std::array<std::string, 3>;
+// A clip of a walk set as a save keeps it: its full name and the line's "@" speed, 1 without one.
+struct WalkSetClip {
+    std::string name;
+    float speed = 1;
+};
+// The walk half or the run half of a walk set: its lines, or the clips a save kept, which stand in
+// for the lines.
+struct WalkSet {
+    WalkSetLines lines;
+    std::vector<WalkSetClip> saved;
+};
+// A walk set pushed onto a Sim: the walk's half and the run's. A Sim's reset takes it off, unless
+// it stays while the Sim is in a container (Assign Locomotion Animations operand byte 2 bit 0).
+struct PushedWalkSet {
+    std::array<WalkSet, 2> parts;
+    bool staysInContainer = false;
+};
+// Entries of a Sim's walk list (see SimObject::walkEntry): its own run, which a new Sim starts with,
+// and none, when the set it last walked by was taken off.
+inline constexpr std::int32_t kOwnRunEntry = 1, kNoWalkEntry = -1;
+// The sets a Sim can have pushed at once.
+inline constexpr std::size_t kMostPushedWalkSets = 9;
 using LocoClipLookup = std::function<std::optional<LocoClip>(const std::string& name)>;
 
 // The clips a walk set names for a Sim of a life stage and gender, in the set's order, as the game
@@ -104,19 +126,28 @@ using LocoClipLookup = std::function<std::optional<LocoClip>(const std::string& 
 // life stage limits: over 50 is an elder, over 18 an adult and the rest are young.
 [[nodiscard]] std::vector<LocoClip> walkSetClips(const WalkSetLines& lines, std::int16_t lifeStage, std::int16_t gender,
                                                  const LocoClipLookup& clip, std::int16_t species = 0);
+// The same of a set that may have come from a save, whose clips are found by their full names. One
+// the game no longer has is left out.
+[[nodiscard]] std::vector<LocoClip> walkSetClips(const WalkSet& set, std::int16_t lifeStage, std::int16_t gender,
+                                                 const LocoClipLookup& clip, std::int16_t species = 0);
+// The set's clips as a save lists them: by category, then by the clip's own speed, clips alike in
+// the set's order.
+[[nodiscard]] std::vector<WalkSetClip> clipsToSave(const WalkSet& set, std::int16_t lifeStage, std::int16_t gender,
+                                                   const LocoClipLookup& clip, std::int16_t species = 0);
 // The set's first clip of a category (see anim::Animation::category).
 [[nodiscard]] std::optional<LocoClip> walkSetClip(const std::vector<LocoClip>& set, std::uint16_t category);
 // The set's second clip of a category, the long one a walk loop's first is mixed with.
 [[nodiscard]] std::optional<LocoClip> walkSetLongClip(const std::vector<LocoClip>& set, std::uint16_t category);
 // The pose a walk settles into: the newest pushed walk set's (`pushed`, its walk lines), else
 // walkPoseClip's. Empty when there is none.
-[[nodiscard]] std::string settlePose(const WalkSetLines* pushed, std::int16_t lifeStage, std::int16_t gender, const LocoClipLookup& clip,
+[[nodiscard]] std::string settlePose(const WalkSet* pushed, std::int16_t lifeStage, std::int16_t gender, const LocoClipLookup& clip,
                                      std::int16_t species = 0);
 // As turnClip, from the set's turns in place.
 [[nodiscard]] std::optional<TurnClip> walkSetTurn(const std::vector<LocoClip>& set, float start, float end);
 // As walkStartClips, walkStopClips and stepClips, from the set's clips of a category (6 starts, 7
-// stops, 9 steps) that turn as far: the first is the short one, then the full one, then the two
-// that begin on the other foot. None when the set has no clip for that turn.
+// stops, 9 steps) that turn as far: of the clips on the first one's foot (LocoClip::loopPhase) the
+// short one, then the full one, then the two on the other foot. None when the set has no clip for
+// that turn.
 [[nodiscard]] std::optional<WalkTurnClips> walkSetTurnClips(const std::vector<LocoClip>& set, std::uint16_t category, float from, float to);
 
 // Clip categories as the game loads them (see anim::Animation::category).

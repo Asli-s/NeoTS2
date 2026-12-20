@@ -14,6 +14,7 @@
 #include "sim/turn.hpp"
 #include "sim/walk_path.hpp"
 #include "sim/walk_plan.hpp"
+#include "sim/walk_sweep.hpp"
 #include <array>
 #include <map>
 #include <random>
@@ -917,6 +918,7 @@ void petsWalkWithTheirSpeciesClips() {
         return it == clips.end() ? std::nullopt : std::optional<LocoClip>(it->second);
     };
     const ts2::sim::WalkSetLines pet = {"", "stepInPlace,walkShort,walk,walkPose", ""};
+    const ts2::sim::WalkSet petSet{pet, {}};
     constexpr std::int16_t kLargeDog = 1, kSmallDog = 2, kCat = 3, kAdult = 19, kElder = 51, kYoung = 3;
     const auto names = [&](std::int16_t stage, std::int16_t species) {
         std::vector<std::string> out;
@@ -936,7 +938,46 @@ void petsWalkWithTheirSpeciesClips() {
     CHECK((names(50, kCat) == std::vector<std::string>{"f-walk"}));
     CHECK((names(kElder, kCat) == std::vector<std::string>{"f-walk"}));
     CHECK((names(kElder, kSmallDog) == std::vector<std::string>{"l-walkShort", "l-walk", "l-walkPose"}));
-    CHECK(ts2::sim::settlePose(&pet, kAdult, 2, lookup, kSmallDog) == "l-walkPose");
+    CHECK(ts2::sim::settlePose(&petSet, kAdult, 2, lookup, kSmallDog) == "l-walkPose");
+}
+
+// A walk set goes into a save as its clips, by category and then by their own speed, each with its
+// line's "@" speed. One read back finds the same clips, and a start's two feet are still told apart
+// though its clips come back in another order.
+void savedWalkSetsFindTheirClips() {
+    using ts2::sim::LocoClip;
+    const std::map<std::string, LocoClip> clips = {
+        {"a-goShort-turn-0", {"a-goShort-turn-0", 750, 0.35f, 0.5f, 0.25f, 0.0004f, 0, 6}},
+        {"a-go-turn-0", {"a-go-turn-0", 750, 0.85f, 0.5f, 0.7f, 0.0011f, 0, 6}},
+        {"a-goShortR-turn-0", {"a-goShortR-turn-0", 780, 0.43f, 0, 0.25f, 0.0005f, 0, 6}},
+        {"a-goR-turn-0", {"a-goR-turn-0", 780, 0.97f, 0, 0.7f, 0.0012f, 0, 6}},
+        {"a-sneakPose", {"a-sneakPose", 0, 0, 0, 0, 0, 0, 1}},
+    };
+    const ts2::sim::LocoClipLookup lookup = [&](const std::string& name) -> std::optional<LocoClip> {
+        const auto it = clips.find(name);
+        return it == clips.end() ? std::nullopt : std::optional<LocoClip>(it->second);
+    };
+    const ts2::sim::WalkSet pushed{{"goShort-turn@2.75,go-turn@2.75,goShortR-turn,goR-turn@x", "sneakPose(missing@3)", ""}, {}};
+    const auto saved = ts2::sim::clipsToSave(pushed, 30, 1, lookup);
+    std::vector<std::string> names;
+    for (const auto& c : saved) {
+        names.push_back(c.name);
+    }
+    CHECK((names == std::vector<std::string>{"a-sneakPose", "a-goShort-turn-0", "a-goShortR-turn-0", "a-go-turn-0", "a-goR-turn-0"}));
+    CHECK(saved.size() == 5 && saved[0].speed == 1 && saved[1].speed == 2.75f && saved[2].speed == 1 && saved[3].speed == 2.75f && saved[4].speed == 1);
+
+    ts2::sim::WalkSet loaded{{}, saved};
+    loaded.saved.push_back({"a-gone", 1});
+    const auto again = ts2::sim::walkSetClips(loaded, 30, 1, lookup);
+    CHECK(again.size() == 5);
+    for (const auto& set : {ts2::sim::walkSetClips(pushed, 30, 1, lookup), again}) {
+        const auto start = ts2::sim::walkSetTurnClips(set, ts2::sim::kStartCategory, 0, 0);
+        CHECK(start && start->shortOne == "a-goShort-turn-0" && start->full == "a-go-turn-0");
+        CHECK(start && start->shortOtherFoot == "a-goShortR-turn-0" && start->fullOtherFoot == "a-goR-turn-0");
+    }
+    CHECK(ts2::sim::settlePose(&loaded, 30, 1, lookup) == "a-sneakPose");
+    // Without the game's clips a loaded set is kept as it was.
+    CHECK(ts2::sim::clipsToSave(loaded, 30, 1, {}).size() == 6);
 }
 
 // Assign Locomotion Animations pushes a walk set from the code owner's own, semi-global or global
@@ -963,6 +1004,7 @@ void pushedWalkSetsWalkWithTheirClips() {
     };
     const ts2::sim::WalkSetLines swim = {"swim-TurnInPlace,swimSlowTurnAndGoShort,swimSlowTurnAndGo,swimSlowTurnAndStopShort,swimSlowTurnAndStop",
                                          "swimSlowShort,swimSlow,swimPose", ""};
+    const ts2::sim::WalkSet swimSet{swim, {}};
     const auto elder = ts2::sim::walkSetClips(swim, 60, 1, lookup);
     std::vector<std::string> names;
     for (const auto& c : elder) {
@@ -984,9 +1026,9 @@ void pushedWalkSetsWalkWithTheirClips() {
     const auto style1 = static_cast<std::uint16_t>(ts2::sim::kLoopCategory + ts2::sim::kLoopStyleStep);
     CHECK(ts2::sim::walkSetClip(styled, style1)->name == "walkShort-alt1-youngAdult" &&
           ts2::sim::walkSetLongClip(styled, style1)->name == "walk-alt1-youngAdult");
-    CHECK(ts2::sim::settlePose(&swim, 30, 1, lookup) == "a-swimPose" && ts2::sim::settlePose(nullptr, 30, 1, lookup) == "a-walkPose");
+    CHECK(ts2::sim::settlePose(&swimSet, 30, 1, lookup) == "a-swimPose" && ts2::sim::settlePose(nullptr, 30, 1, lookup) == "a-walkPose");
     // The bracketed name stands in for one that finds no clip, and an uncategorized clip doesn't count.
-    const auto inBrackets = ts2::sim::walkSetClips({"missing(swimPose)@1.5,uncategorized", "", ""}, 30, 2, lookup);
+    const auto inBrackets = ts2::sim::walkSetClips(ts2::sim::WalkSetLines{"missing(swimPose)@1.5,uncategorized", "", ""}, 30, 2, lookup);
     CHECK(inBrackets.size() == 1 && inBrackets[0].name == "a-swimPose");
 
     auto assign = [](std::uint8_t mode, std::uint8_t from) {
@@ -1010,9 +1052,9 @@ void pushedWalkSetsWalkWithTheirClips() {
     auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
     Vm vm(code, {}, &world);
     CHECK(vm.run(sim, kObjectGroup, 0x1100).outcome == Outcome::True);
-    CHECK(sim.walkSets.size() == 1 && sim.walkSets[0][0] == swim && sim.walkSets[0][1][0] == "run 0");
+    CHECK(sim.walkSets.size() == 1 && sim.walkSets[0].parts[0].lines == swim && sim.walkSets[0].parts[1].lines[0] == "run 0");
     CHECK(vm.run(sim, kObjectGroup, 0x1101).outcome == Outcome::True);
-    CHECK(sim.walkSets.size() == 2 && sim.walkSets[1][0][0] == "own walk");
+    CHECK(sim.walkSets.size() == 2 && sim.walkSets[1].parts[0].lines[0] == "own walk");
     CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::True && sim.walkSets.size() == 1);
     CHECK(vm.run(sim, kObjectGroup, 0x1103).outcome == Outcome::True && sim.walkSets.empty());
     CHECK(vm.run(sim, kObjectGroup, 0x1102).outcome == Outcome::Error);
@@ -1674,7 +1716,7 @@ void blockedStepsNeedAClearSpot() {
 }
 
 // The look-ahead for other Sims blocks a walk well before the step test would: two Sims walking at
-// each other meet about 1.5 tiles apart, a Sim standing in the way is met about half a tile before
+// each other stop about 1.8 tiles apart, a Sim standing in the way is met about half a tile before
 // they touch. Sims walking apart, and a Sim crossing ahead that is gone by then, don't block.
 void walksLookAheadForOtherSims() {
     const auto gap = [](const BlockedWalk& w) { return std::hypot((w.a->x - w.b->x) / 65536.0f, (w.a->y - w.b->y) / 65536.0f); };
@@ -1691,7 +1733,7 @@ void walksLookAheadForOtherSims() {
             w.tickBoth();
         }
         CHECK(either());
-        CHECK(gap(w) > 1.0f && gap(w) < 1.8f);
+        CHECK(gap(w) > 1.6f && gap(w) < 1.9f);  // 0.633 + 0.5 ahead each, + a tick's walk each
     }
     {
         BlockedWalk w;
@@ -1699,7 +1741,7 @@ void walksLookAheadForOtherSims() {
         w.b->y = 7 << 16;
         w.start();
         CHECK(w.tickUntil([&] { return blocked(w); }));
-        CHECK(w.a->walking->block.blocker == w.b->id && gap(w) > 0.9f && gap(w) < 1.25f);  // 0.554 + 0.49 ahead, + a tick's walk
+        CHECK(w.a->walking->block.blocker == w.b->id && gap(w) > 0.9f && gap(w) < 1.25f);  // 0.633 + 0.49 ahead, + a tick's walk
     }
     // A Sim in a container (object data 2 not 0), the walker or the one in the way, doesn't count.
     for (const bool walker : {true, false}) {
@@ -1744,6 +1786,31 @@ void walksLookAheadForOtherSims() {
     }
 }
 
+// A walker's sweep step of 1 tile along +x from x 0, against a Sim standing at (x, y) that faces
+// `facing` along x. Two humans touch at 0.283 tiles from the walker's centre or its point 0.35
+// ahead. A pet has a front and a back by its species, which touch at 0.204.
+void petsTouchByTheirFrontAndBack() {
+    using namespace ts2::sim;
+    const auto touch = [](std::int16_t walker, std::int16_t other, float x, float y, float facing) {
+        const SweepPlace there{x, y, facing, 0};
+        return sweepContact({0, 0, 1, 0}, {1, 0, 1, 0}, there, there, sweepBody(walker), sweepBody(other));
+    };
+    const auto at = [](const std::optional<float>& f, float share) { return f && std::abs(*f - share) < 1e-3f; };
+    constexpr std::int16_t kHuman = 0, kLargeDog = 1, kSmallDog = 2, kCat = 3;
+    CHECK(at(touch(kHuman, kHuman, 1.5f, 0, 1), 1.5f - 0.633f));
+    CHECK(touch(kHuman, kHuman, 1.0f, 0.28f, 1) && !touch(kHuman, kHuman, 1.0f, 0.29f, 1));
+    // A large dog facing away has its back half a tile nearer, facing the walker it has nothing there.
+    CHECK(at(touch(kHuman, kLargeDog, 1.6f, 0, 1), 1.6f - 0.5f - 0.35f - 0.204f));
+    CHECK(!touch(kHuman, kLargeDog, 1.6f, 0, -1));
+    CHECK(at(touch(kLargeDog, kHuman, 1.5f, 0, 1), 1.5f - 0.3125f - 0.204f));
+    CHECK(at(touch(kCat, kHuman, 1.0f, 0, 1), 1.0f - 0.1875f - 0.204f));
+    CHECK(at(touch(kSmallDog, kCat, 1.2f, 0, 1), 1.2f - 0.25f - 0.125f - 0.204f));
+    // A dog's back meets someone beside where its walk starts, a person walking has no back.
+    CHECK(at(touch(kLargeDog, kHuman, -0.4f, 0.1f, 1), 0) && !touch(kHuman, kHuman, -0.4f, 0.1f, 1));
+    // Nothing touches beyond the reach of the two centres.
+    CHECK(sweepReach(sweepBody(kLargeDog), sweepBody(kLargeDog)) < 1.1f && !touch(kLargeDog, kLargeDog, -1.15f, 0, -1));
+}
+
 // A standing Sim is asked to move only when the walker's priority (person data 0x21) less 1 is
 // above its own, or its person data 0x9F has bit 0x2. When it refuses, the walker steps aside.
 void blockedRoutesAskByPriority() {
@@ -1786,6 +1853,7 @@ std::vector<Test> vmWalkingTests() {
         {"Sims are drawn at the nearest eighth", simsAreDrawnAtTheNearestEighth},
         {"Turn Body Towards turns with its clip", turnBodyTowardsTurnsWithItsClip},
         {"pushed walk sets walk with their clips", pushedWalkSetsWalkWithTheirClips},
+        {"saved walk sets find their clips", savedWalkSetsFindTheirClips},
         {"pets walk with their species clips", petsWalkWithTheirSpeciesClips},
         {"Turn Body Towards faces slots and finds its target after the pre-route", turnBodyTowardsSlotsAndTargetAfterPreRoute},
         {"blocked routes ask a standing Sim to move", blockedRoutesAskAStandingSimToMove},
@@ -1801,6 +1869,7 @@ std::vector<Test> vmWalkingTests() {
         {"Snap asks a Sim in the way to move", snapAsksASimInTheWayToMove},
         {"blocked routes step aside head-on", blockedRoutesStepAsideHeadOn},
         {"walks look ahead for other Sims", walksLookAheadForOtherSims},
+        {"pets touch by their front and back", petsTouchByTheirFrontAndBack},
         {"blocked steps need a clear spot", blockedStepsNeedAClearSpot},
     };
 }

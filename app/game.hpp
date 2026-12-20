@@ -822,6 +822,8 @@ private:
         }
         return freeCam_ ? freeCam_->camera() : orbit_.camera();
     }
+    // How the lot's objects fade near the camera in use, by its camera file.
+    std::optional<ts2::scene::objectfade::View> objectFade() const;
     void showPieCursor();
     void lotMouse(const ts2::platform::Event& e, float x, float y);
     // The parts of lotMouse. Each returns whether it took the event.

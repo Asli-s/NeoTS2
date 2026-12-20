@@ -812,6 +812,32 @@ void blendedHairDropsLowAlpha() {
     }
 }
 
+// A tree's leaves keep the pixels at their material's reference while it is solid, and at 40 while a
+// shape colour makes it see-through.
+void fadingLeavesKeepMoreOfTheirPixels() {
+    scene::Scene s;
+    scene::Material leaves;
+    leaves.alpha = scene::AlphaMode::Mask;
+    leaves.alphaReference = 126.5f / 255;
+    s.materials = {leaves};
+    s.meshes = {quad(0)};
+    s.instances = {at(0, 0, 0, 0)};
+    StateOnly r;
+    r.load(s);
+    const Camera camera = front();
+    const FrameView f = FrameView::make(camera, 1280, 800);
+    const auto cutoff = [&](std::optional<std::array<float, 4>> color) {
+        r.setShapeColor(0, color);
+        std::vector<Draw> draws, layers, blended;
+        FramePlan::collectDraws(r, r, f, draws, layers, blended);
+        draws.insert(draws.end(), blended.begin(), blended.end());
+        return draws.size() == 1 ? FramePlan::uniformsFor(r, r, f, draws[0], 1).fragment.alphaCutoff : -1.0f;
+    };
+    CHECK(cutoff(std::nullopt) == 126.5f / 255);
+    CHECK(cutoff(std::array<float, 4>{1, 1, 1, 1}) == 126.5f / 255);
+    CHECK(cutoff(std::array<float, 4>{1, 1, 1, 0.4f}) == 39.5f / 255);
+}
+
 // A hair's groups may lie in the model in any order. The sort numbers decide, the lowest first and
 // -1 before all, wherever each group is.
 void blendedGroupsDrawByTheirSortNumbers() {
@@ -1107,6 +1133,7 @@ std::vector<Test> renderPlanTests() {
         {"repeated meshes are drawn as one", repeatedMeshesAreDrawnAsOne},
         {"Blended hair drops low alpha", blendedHairDropsLowAlpha},
         {"Opaque draws group by material", opaqueDrawsGroupByMaterial},
+        {"fading leaves keep more of their pixels", fadingLeavesKeepMoreOfTheirPixels},
         {"Blended groups draw by their sort numbers", blendedGroupsDrawByTheirSortNumbers},
         {"Tied blended groups draw the later group first", tiedBlendedGroupsDrawTheLaterGroupFirst},
         {"Packed meshes share their buffers", packedMeshesAreLaidOutInTheSharedBuffers},

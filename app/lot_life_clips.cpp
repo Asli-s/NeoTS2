@@ -259,7 +259,7 @@ void playClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, cons
 }
 
 void addSettleClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object, double settledMs, const std::optional<ts2::scene::Transform>& at,
-                    ts2::scene::AnimationLibrary& animations, const ts2::sim::LocoClipLookup& clips, const ts2::sim::WalkSetLines* lines) {
+                    ts2::scene::AnimationLibrary& animations, const ts2::sim::LocoClipLookup& clips, const ts2::sim::WalkSet* set) {
     const double start = settledMs / 1000.0;
     auto& still = actor.clips.emplace_back();
     still.frozen = true;
@@ -269,7 +269,7 @@ void addSettleClips(ts2::scene::Actor& actor, const ts2::sim::SimObject& object,
     still.fadeOutSeconds = ts2::sim::kSettlePoseMs / 1000.0f;
     still.playedAt = at;
     constexpr std::size_t kSpecies = 0xBA;
-    const std::string name = ts2::sim::settlePose(lines, object.personData[ts2::sim::kLifeStagePersonData],
+    const std::string name = ts2::sim::settlePose(set, object.personData[ts2::sim::kLifeStagePersonData],
                                                   object.personData[ts2::sim::kGenderPersonData], clips, object.personData[kSpecies]);
     if (auto bound = animations.bound(actor.rig, name, false)) {
         auto& pose = actor.clips.emplace_back();

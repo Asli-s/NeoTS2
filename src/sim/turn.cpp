@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <iterator>
 #include <string_view>
@@ -207,9 +208,32 @@ std::string_view withoutSpeed(std::string_view name) {
     return trimmed(name.substr(0, name.find('@')));
 }
 
+// The speed after a name's "@", 1 without one or when it isn't a number.
+float speedOf(std::string_view name) {
+    const auto at = name.find('@');
+    if (at == std::string_view::npos) {
+        return 1;
+    }
+    const std::string_view digits = trimmed(name.substr(at + 1));
+    float speed = 1;
+    const auto read = std::from_chars(digits.data(), digits.data() + digits.size(), speed);
+    return read.ec == std::errc{} && std::isfinite(speed) ? speed : 1;
+}
+
+// A clip of a set with its line's "@" speed.
+struct SpeedClip {
+    LocoClip clip;
+    float speed = 1;
+};
+
+// Whether a clip counts in a walk set: one of no category doesn't, nor a walk loop without a speed.
+bool countsInSet(const LocoClip& c) {
+    return c.category != 0 && (c.category != kLoopCategory || c.speed > 0);
+}
+
 // Adds the clips one set name finds for a Sim (see walkSetClips), and says whether it found any.
-bool addSetClips(std::string_view name, std::string_view prefix, std::string_view gender, std::string_view fallback,
-                 const LocoClipLookup& clip, std::vector<LocoClip>& out) {
+bool addSetClips(std::string_view name, float speed, std::string_view prefix, std::string_view gender, std::string_view fallback,
+                 const LocoClipLookup& clip, std::vector<SpeedClip>& out) {
     constexpr int kAngles = 5, kAngleStep = 45;
     const bool turns = contains(name, "turn") || (contains(name, "step") && !contains(name, "stepinplace"));
     const bool alone = contains(name, "pose") || contains(name, "stepinplace");
@@ -230,8 +254,8 @@ bool addSetClips(std::string_view name, std::string_view prefix, std::string_vie
         if (!c && !fallback.empty()) {
             c = clip(nameWith(fallback, i * kAngleStep));
         }
-        if (c && c->category != 0 && (c->category != kLoopCategory || c->speed > 0)) {
-            out.push_back(std::move(*c));
+        if (c && countsInSet(*c)) {
+            out.push_back({std::move(*c), speed});
             found = true;
         }
     }
@@ -260,12 +284,11 @@ std::vector<LocoClip>::const_iterator turnOf(const std::vector<LocoClip>& set, s
     });
 }
 
-} // namespace
-
-std::vector<LocoClip> walkSetClips(const WalkSetLines& lines, std::int16_t lifeStage, std::int16_t gender, const LocoClipLookup& clip,
-                                   std::int16_t species) {
+// The clips a set's lines name (see walkSetClips), each with its speed.
+std::vector<SpeedClip> lineClips(const WalkSetLines& lines, std::int16_t lifeStage, std::int16_t gender, const LocoClipLookup& clip,
+                                 std::int16_t species) {
     constexpr std::int16_t kLargeDog = 1, kSmallDog = 2, kCat = 3;
-    std::vector<LocoClip> out;
+    std::vector<SpeedClip> out;
     const bool pet = species == kLargeDog || species == kSmallDog || species == kCat;
     if ((!pet && lifeStage <= 1) || !clip) {
         return out;
@@ -300,17 +323,70 @@ std::vector<LocoClip> walkSetClips(const WalkSetLines& lines, std::int16_t lifeS
             const std::string_view item = rest.substr(0, comma);
             rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
             const auto open = item.find('(');
-            const std::string_view first = withoutSpeed(item.substr(0, open));
-            if (!first.empty() && addSetClips(first, prefix, withSex, fallback, clip, out)) {
+            const std::string_view outside = item.substr(0, open);
+            const std::string_view first = withoutSpeed(outside);
+            if (!first.empty() && addSetClips(first, speedOf(outside), prefix, withSex, fallback, clip, out)) {
                 continue;
             }
             if (open != std::string_view::npos) {
                 const std::string_view inside = item.substr(open + 1, item.find(')', open) - open - 1);
                 if (const auto second = withoutSpeed(inside); !second.empty()) {
-                    addSetClips(second, prefix, withSex, fallback, clip, out);
+                    addSetClips(second, speedOf(inside), prefix, withSex, fallback, clip, out);
                 }
             }
         }
+    }
+    return out;
+}
+
+std::vector<SpeedClip> setClips(const WalkSet& set, std::int16_t lifeStage, std::int16_t gender, const LocoClipLookup& clip,
+                                std::int16_t species) {
+    if (set.saved.empty() || !clip) {
+        return lineClips(set.lines, lifeStage, gender, clip, species);
+    }
+    std::vector<SpeedClip> out;
+    for (const WalkSetClip& saved : set.saved) {
+        if (auto c = clip(saved.name); c && countsInSet(*c)) {
+            out.push_back({std::move(*c), saved.speed});
+        }
+    }
+    return out;
+}
+
+std::vector<LocoClip> withoutSpeeds(std::vector<SpeedClip> clips) {
+    std::vector<LocoClip> out;
+    out.reserve(clips.size());
+    for (SpeedClip& c : clips) {
+        out.push_back(std::move(c.clip));
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<LocoClip> walkSetClips(const WalkSetLines& lines, std::int16_t lifeStage, std::int16_t gender, const LocoClipLookup& clip,
+                                   std::int16_t species) {
+    return withoutSpeeds(lineClips(lines, lifeStage, gender, clip, species));
+}
+
+std::vector<LocoClip> walkSetClips(const WalkSet& set, std::int16_t lifeStage, std::int16_t gender, const LocoClipLookup& clip,
+                                   std::int16_t species) {
+    return withoutSpeeds(setClips(set, lifeStage, gender, clip, species));
+}
+
+std::vector<WalkSetClip> clipsToSave(const WalkSet& set, std::int16_t lifeStage, std::int16_t gender, const LocoClipLookup& clip,
+                                     std::int16_t species) {
+    if (!clip) {
+        return set.saved;
+    }
+    std::vector<SpeedClip> clips = setClips(set, lifeStage, gender, clip, species);
+    std::stable_sort(clips.begin(), clips.end(), [](const SpeedClip& a, const SpeedClip& b) {
+        return a.clip.category != b.clip.category ? a.clip.category < b.clip.category : a.clip.speed < b.clip.speed;
+    });
+    std::vector<WalkSetClip> out;
+    out.reserve(clips.size());
+    for (SpeedClip& c : clips) {
+        out.push_back({std::move(c.clip.name), c.speed});
     }
     return out;
 }
@@ -327,7 +403,7 @@ std::optional<LocoClip> walkSetLongClip(const std::vector<LocoClip>& set, std::u
     return second == set.end() ? std::nullopt : std::optional<LocoClip>(*second);
 }
 
-std::string settlePose(const WalkSetLines* pushed, std::int16_t lifeStage, std::int16_t gender, const LocoClipLookup& clip,
+std::string settlePose(const WalkSet* pushed, std::int16_t lifeStage, std::int16_t gender, const LocoClipLookup& clip,
                        std::int16_t species) {
     if (pushed == nullptr) {
         return walkPoseClip(lifeStage);
@@ -354,25 +430,31 @@ std::optional<WalkTurnClips> walkSetTurnClips(const std::vector<LocoClip>& set, 
         return std::nullopt;
     }
     const int steps = clipSteps(from, to);
-    std::array<std::string, 4> names;
+    std::array<std::string, 2> first, other;
+    std::size_t firsts = 0, others = 0;
+    std::optional<float> foot;
     bool mirrored = false;
-    auto at = set.begin();
-    for (auto& name : names) {
+    for (auto at = set.begin();; ++at) {
         bool thisMirrored = false;
         at = turnOf(set, at, category, steps, thisMirrored);
         if (at == set.end()) {
             break;
         }
-        if (&name == names.data()) {
+        if (!foot) {
+            foot = at->loopPhase;
             mirrored = thisMirrored;
         }
-        name = at->name;
-        ++at;
+        const bool same = at->loopPhase == *foot;
+        auto& names = same ? first : other;
+        auto& count = same ? firsts : others;
+        if (count < names.size()) {
+            names[count++] = at->name;
+        }
     }
-    if (names[0].empty()) {
+    if (!foot) {
         return std::nullopt;
     }
-    return WalkTurnClips{names[1], names[0], mirrored, static_cast<float>(steps) * kQuarterPi, names[3], names[2]};
+    return WalkTurnClips{first[1], first[0], mirrored, static_cast<float>(steps) * kQuarterPi, other[1], other[0]};
 }
 
 } // namespace ts2::sim

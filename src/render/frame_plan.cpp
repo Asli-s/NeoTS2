@@ -957,7 +957,11 @@ void FramePlan::setMaterial(const RendererState& s, const ResourceQuery& q, Draw
         texture = {TextureRef::Kind::Image, m->image};
         fu.hasTexture = 1;
     }
+    // A see-through shape colour lowers a masked material's reference to 40, as the game's standard
+    // material does, so a fading tree's leaves don't all go at half its alpha.
+    const bool fadingMask = m && m->alpha == scene::AlphaMode::Mask && m->takesShapeColor && d.instance->shapeColor && (*d.instance->shapeColor)[3] < 1;
     fu.alphaCutoff = !m                                     ? 0.0f
+                     : fadingMask                           ? 39.5f / 255
                      : m->alpha == scene::AlphaMode::Mask  ? m->alphaReference
                      : m->alpha == scene::AlphaMode::Layer ? m->alphaReference
                      : m->alpha == scene::AlphaMode::Add   ? 1.0f / 255   // as the game's particles

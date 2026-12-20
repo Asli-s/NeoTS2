@@ -288,6 +288,30 @@ void restorePace(const cobject::SavedAnimation& a, ClipPace& pace, double nowMs)
     }
 }
 
+// The walk sets pushed onto a Sim. A set's halves come in pairs, so a broken save's odd one is left
+// out, and so are more than a Sim can have. An entry past the list leaves the Sim's own run in use,
+// as a new Sim has it.
+void restoreWalkSets(const content::Lot& lot, std::uint32_t id, SimObject& sim) {
+    const auto found = lot.savedWalks.find(id);
+    if (found == lot.savedWalks.end()) {
+        return;
+    }
+    const cobject::SavedWalks& saved = found->second;
+    const std::size_t pairs = std::min(saved.sets.size() / 2, kMostPushedWalkSets);
+    sim.walkSets.clear();
+    for (std::size_t i = 0; i < pairs; ++i) {
+        PushedWalkSet& set = sim.walkSets.emplace_back();
+        for (std::size_t half = 0; half < set.parts.size(); ++half) {
+            for (const auto& [name, speed] : saved.sets[i * 2 + half].clips) {
+                set.parts[half].saved.push_back({name, speed});
+            }
+        }
+        set.staysInContainer = (saved.sets[i * 2 + 1].id & cobject::kWalkSetStays) != 0;
+    }
+    const auto entries = static_cast<std::uint32_t>(sim.newestWalkEntry()) + 2;
+    sim.walkEntry = saved.entry < entries ? static_cast<std::int32_t>(saved.entry) : kOwnRunEntry;
+}
+
 // The overlays an object was playing when the lot was saved, carrying on from where they were. Only
 // playing ("state 1") overlays come back. A Sim's Animate Sim clip comes back by restoreSimClip and
 // an object's Animate Object clip by restoreObjectClip. Attached animations are not restored yet.
@@ -595,6 +619,9 @@ LotWorldReport buildWorld(const content::Lot& lot, CodeSource& code, World& worl
             restoreQueue(state.person->state, object, world);
             object.vacationCollectibles = {state.person->state.collectiblesLow, state.person->state.collectiblesHigh};
             persons.push_back(object.id);
+        }
+        if (object.isPerson()) {
+            restoreWalkSets(lot, saved.id, object);
         }
         restoreOverlays(lot, saved.id, object, code, world.clockMs());
         restoreSimClip(lot, saved.id, object);

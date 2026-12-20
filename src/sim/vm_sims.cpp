@@ -1567,6 +1567,9 @@ bool Execution::age(const bhav::Instruction& in) {
         if (lists || !build) {
             sim.newAge = *ageFlag;
         }
+        // The new body walks by its own set.
+        sim.walkSets.clear();
+        sim.walkEntry = kOwnRunEntry;
     }
     youngAdult = in.operands[0] == 0x0E ? 1 : 0;
     sourceLow = 0;

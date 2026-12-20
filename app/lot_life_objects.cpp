@@ -730,9 +730,42 @@ void LotLife::shadeHeld(ts2::scene::Scene& scene) {
     }
 }
 
+// Objects with flag field 2 (object data 0x28) flag 4 fade, by where they stand. One in a slot is never
+// more solid than the object holding it.
+float LotLife::nearFade(const ts2::scene::Scene& scene, const ts2::scene::PlacedObject& placed, const ts2::sim::SimObject& object) const {
+    constexpr std::size_t kFlagField2 = 0x28;
+    constexpr int kFadesNearCamera = 1 << 3;
+    constexpr int kMostHolders = 16;  // guards against objects that hold each other
+    if (!objectFade_) {
+        return 1;
+    }
+    float alpha = 1;
+    const auto* at = &placed;
+    const auto* held = &object;
+    for (int holders = 0; holders < kMostHolders; ++holders) {
+        if (!objectFade_->everyObject && (held->data[kFlagField2] & kFadesNearCamera) == 0) {
+            break;
+        }
+        std::array<float, 3> origin{};
+        scene.instances[at->instance].transform.apply(origin.data(), true);
+        alpha = std::min(alpha, ts2::scene::objectfade::alphaAt(*objectFade_, origin));
+        const std::int16_t holder = held->data[kContainerField];
+        held = holder > 0 ? sim_->world().find(holder) : nullptr;
+        const auto next = held == nullptr ? scene.placedObjects.end()
+                                          : std::find_if(scene.placedObjects.begin(), scene.placedObjects.end(),
+                                                         [&](const auto& p) { return p.object == static_cast<std::uint32_t>(holder); });
+        if (next == scene.placedObjects.end() || next->instance >= scene.instances.size()) {
+            break;
+        }
+        at = &*next;
+    }
+    return alpha;
+}
+
 // The game's shape colour on an object in its fading draw style (object data 0x47, the draw style, at
 // 4, as a car leaving the lot is): red, green and blue from object data 0x49, 0x4A and 0x4B, alpha
-// the lower of data 0x39 and 0x48, each the low byte in 255ths. The object Buy mode's hand holds over
+// the lower of data 0x39 and 0x48, each the low byte in 255ths. An object fading near the camera is in
+// that style too, with the fade over its alpha. The object Buy mode's hand holds over
 // a spot where it can't stand takes the hand's draw style instead: the shape colour (1, 0.1, 0.1) at
 // 0.9 with white ambient. The object a Buy tool would take is drawn the same way in grey (0.5, 0.5,
 // 0.5) at 0.9. A rug in its own colour (the dance floor) always takes it, solid.
@@ -747,9 +780,11 @@ void LotLife::shapeColors(ts2::scene::Scene& scene) {
         }
         const auto* object = sim_->world().find(static_cast<std::int16_t>(placed.object));
         std::optional<std::array<float, 4>> color;
-        if (object != nullptr && !object->removed && object->data[kDrawStyleField] == kFadingStyle) {
-            const std::int16_t alpha = std::min(object->data[kOtherAlphaField], object->data[kAlphaField]);
-            color = std::array<float, 4>{byte(object->data[kRedField]), byte(object->data[kGreenField]), byte(object->data[kBlueField]), byte(alpha)};
+        const float nearness = object != nullptr && !object->removed ? nearFade(scene, placed, *object) : 1;
+        if (object != nullptr && !object->removed && (nearness < 1 || object->data[kDrawStyleField] == kFadingStyle)) {
+            const auto alpha = static_cast<std::uint8_t>(std::min(object->data[kOtherAlphaField], object->data[kAlphaField]));
+            color = std::array<float, 4>{byte(object->data[kRedField]), byte(object->data[kGreenField]), byte(object->data[kBlueField]),
+                                         ts2::scene::objectfade::fadedByte(alpha, nearness)};
         } else if (object != nullptr && !object->removed && ts2::scene::showsOwnColor(object->definition)) {
             color = std::array<float, 4>{byte(object->data[kRedField]), byte(object->data[kGreenField]), byte(object->data[kBlueField]), 1.0f};
         }

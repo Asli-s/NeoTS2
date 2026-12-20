@@ -521,9 +521,10 @@ void Execution::routeEnded(const SimObject& sim) {
 }
 
 // Where `who` is at `ms` on the world's clock as a sweep sees it: along its walk while it walks
-// (not while it turns before or after it or is held up), else where it stands.
+// (not while it turns before or after it or is held up), else where it stands, facing its heading.
 SweepPlace Execution::sweepPlace(const SimObject& who, double ms) {
-    SweepPlace place{tiles(who.x), tiles(who.y), 0, 0};
+    const float facing = who.heading ? *who.heading : compassHeading(who.data[kDirectionField]);
+    SweepPlace place{tiles(who.x), tiles(who.y), std::cos(facing), -std::sin(facing)};
     if (!routing(who)) {
         return place;
     }
@@ -546,7 +547,7 @@ SweepPlace Execution::sweepPlace(const SimObject& who, double ms) {
 // sweepContact) or 0. It covers from the last check to ten sweep steps past now (see sweepStepMs),
 // cut at the walk's end, moving each Sim on my level that can reach me along its walk. One I touch at
 // the start is left out while we move apart. Sims in a container (data 2) or with data 8 bit 0x04 or
-// 0x10, on either side, don't count. Not known yet: one more person flag left out, and pet sizes.
+// 0x10, on either side, don't count. Not known yet: one more person flag left out.
 std::int16_t Execution::sweepBlocker(SimObject& sim, Walking& walk, double now) {
     constexpr std::size_t kContainerField = 2;
     constexpr std::int16_t kPassFlags = 0x14;
@@ -563,16 +564,23 @@ std::int16_t Execution::sweepBlocker(SimObject& sim, Walking& walk, double now) 
         return 0;
     }
     // The other Sims that can come within touching distance in the window.
+    struct Near {
+        const SimObject* sim = nullptr;
+        SweepBody body;
+    };
+    const auto bodyOf = [](const SimObject& o) { return sweepBody(o.personData[kSpeciesPersonData]); };
+    const SweepBody mine = bodyOf(sim);
     const double windowS = (end - from) / 1000.0;
-    std::vector<const SimObject*> near;
+    std::vector<Near> near;
     world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
         if (!o.isPerson() || o.removed || o.id == sim.id || o.level != sim.level || o.x == kOffLot || passes(o)) {
             return false;
         }
         const float theirs = routing(o) ? walkTopSpeed(o.walking->plan) : 0.0f;
-        const float reach = static_cast<float>(windowS) * (speed + theirs) + kSweepFront + kSweepCentres + kSweepReachMargin;
+        const SweepBody body = bodyOf(o);
+        const float reach = static_cast<float>(windowS) * (speed + theirs) + sweepReach(mine, body) + kSweepReachMargin;
         if (std::hypot(tiles(o.x) - tiles(sim.x), tiles(o.y) - tiles(sim.y)) <= reach) {
-            near.push_back(&o);
+            near.push_back({&o, body});
         }
         return near.size() >= kMaxSweptSims;
     });
@@ -583,12 +591,12 @@ std::int16_t Execution::sweepBlocker(SimObject& sim, Walking& walk, double now) 
         const SweepPlace mineA = sweepPlace(sim, a), mineB = sweepPlace(sim, b);
         std::optional<float> first;
         const SimObject* hit = nullptr;
-        for (const SimObject* o : near) {
+        for (const auto& [o, body] : near) {
             if (std::ranges::find(apart, o->id) != apart.end()) {
                 continue;
             }
             const SweepPlace theirA = sweepPlace(*o, a), theirB = sweepPlace(*o, b);
-            const auto f = sweepContact(mineA, mineB, theirA, theirB);
+            const auto f = sweepContact(mineA, mineB, theirA, theirB, mine, body);
             if (!f) {
                 continue;
             }

@@ -4,7 +4,55 @@
 
 namespace ts2::sim {
 
+namespace {
+
+// The event tree of an animation or a Look At that had the object as its stack object hears nothing
+// more, though the animation plays on.
+void forgetStackObject(std::int16_t& stackObject, std::uint16_t& eventTree, std::int16_t removed) {
+    if (stackObject == removed) {
+        stackObject = 0;
+        eventTree = 0;
+    }
+}
+
+void forgetInAnimations(SimObject& sim, std::int16_t removed) {
+    constexpr std::int32_t kLetGo = -1;  // as a save names the holder of an animation that lost it
+    const auto forgetIn = [&](auto& clip) {
+        if (clip.ikTarget == removed) {
+            clip.ikTarget = 0;
+        }
+        if (clip.savedAnchor && clip.savedAnchor->object == removed) {
+            clip.savedAnchor = AnimationAnchor{kLetGo, 0};
+        }
+    };
+    for (auto* clip : {sim.animation ? &*sim.animation : nullptr, sim.ending ? &*sim.ending : nullptr}) {
+        if (clip != nullptr) {
+            forgetStackObject(clip->eventStackObject, clip->eventTree, removed);
+            forgetIn(*clip);
+        }
+    }
+    for (PlayingOverlay& overlay : sim.overlays) {
+        forgetStackObject(overlay.stackObject, overlay.eventTree, removed);
+        forgetIn(overlay);
+    }
+    for (LookTarget& look : sim.lookTargets) {
+        forgetStackObject(look.stackObject, look.eventTree, removed);
+    }
+    // A reach needs what it moves until its end, and where that goes or comes from until the hand-off.
+    if (sim.reaching) {
+        Reaching& reach = *sim.reaching;
+        const bool needsContainer = !reach.transferred && (reach.container == removed || reach.source == removed);
+        reach.lost = reach.lost || reach.object == removed || needsContainer;
+        if (reach.stackObject == removed) {
+            reach.stackObject = 0;
+        }
+    }
+}
+
+} // namespace
+
 bool forgetObject(SimObject& sim, std::int16_t removed) {
+    forgetInAnimations(sim, removed);
     constexpr std::size_t kLockoutField = 0x19, kUseCountField = 0x3E;
     constexpr std::size_t kObjectRefFields[] = {0x5A, 0x5F};
     constexpr std::size_t kCurrentInteractionObject = 0x50, kSubQueueInteractionObject = 0x9D;

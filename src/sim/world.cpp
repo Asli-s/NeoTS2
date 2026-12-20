@@ -223,10 +223,10 @@ const std::vector<std::int16_t>& World::personList() {
     return personList_;
 }
 
-const WalkSetLines* World::walkLinesOf(const SimObject& sim) const {
+const WalkSet* World::walkSetOf(const SimObject& sim) const {
     constexpr std::size_t kSpecies = 0xBA;
     if (!sim.walkSets.empty()) {
-        return &sim.walkSets.back()[0];
+        return &sim.walkSets.back().parts[0];
     }
     const bool pet = sim.personData.size() > kSpecies && sim.personData[kSpecies] >= 1 && sim.personData[kSpecies] <= 3;
     return pet && petWalkLines_ ? &*petWalkLines_ : nullptr;

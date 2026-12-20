@@ -25,6 +25,7 @@
 #include "formats/nhood_terrain.hpp"
 #include "formats/saved_camera.hpp"
 #include "formats/lot_description.hpp"
+#include "formats/cinematic_scene.hpp"
 #include "formats/resource_types.hpp"
 #include "formats/str.hpp"
 #include "formats/object_archive.hpp"
@@ -315,6 +316,36 @@ int surveyInteractionTables(ts2::dbpf::Package& package) {
                 failed, withExtra);
     for (const auto& [v, n] : versions) {
         std::printf("  version 0x%X: %zu\n", v, n);
+    }
+    return failed == 0 ? 0 : 1;
+}
+
+// Each cutscene: the camera's animations and the actors, with the ones made for it marked.
+int printCutscenes(ts2::dbpf::Package& package) {
+    std::size_t failed = 0;
+    for (const auto& e : package.entries()) {
+        if (e.key.type != ts2::cinematic::kType) {
+            continue;
+        }
+        try {
+            const auto scene = ts2::cinematic::parse(package.read(e));
+            std::printf("%s\n", scene.name.c_str());
+            for (std::uint32_t i = 0; i < std::min<std::uint32_t>(scene.cameraClips, 16); ++i) {
+                std::printf("  camera %s\n", scene.cameraClip(i).c_str());
+            }
+            for (std::size_t i = 0; i < scene.actors.size(); ++i) {
+                const auto& a = scene.actors[i];
+                std::printf("  %s%s (%s), render groups %u%s%s%s", i == scene.origin ? "origin " : "", a.name.c_str(), a.sceneName.c_str(), a.renderGroups,
+                            a.required ? "" : ", optional", a.created ? ", created as " : "", a.model.c_str());
+                for (const std::string& animation : a.animations) {
+                    std::printf(", %s", animation.c_str());
+                }
+                std::printf("\n");
+            }
+        } catch (const std::exception& ex) {
+            std::printf("0x%08X: %s\n", e.key.instance, ex.what());
+            ++failed;
+        }
     }
     return failed == 0 ? 0 : 1;
 }
@@ -1070,6 +1101,7 @@ int main(int argc, char** argv) {
                      "Usage: dbpfdump <file.package> [--list | --verify | --grep <text> |\n"
                      "                                --str <group> <instance> | --str-survey | --ttab-survey | --lua-survey |\n"
                      "                                --ngbh [lot] | --archives | --archive-detail | --datatable-survey | --datatables <name> |\n"
+                     "                                --cutscenes |\n"
                      "                                --hex <type> <group> <instance> [bytes] |\n"
                      "                                --extract <type> <folder>]\n"
                      "       dbpfdump <file.package or folder> --save-check [--pristine <shipped folder>]\n");
@@ -1103,6 +1135,9 @@ int main(int argc, char** argv) {
         }
         if (mode == "--datatables" && argc > 3) {
             return printDataTables(package, argv[3]);
+        }
+        if (mode == "--cutscenes") {
+            return printCutscenes(package);
         }
         if (mode == "--datatable-survey") {
             return surveyDataTables(package);

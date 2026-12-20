@@ -281,15 +281,27 @@ void animatableData(BinaryReader& r, std::uint32_t version, std::vector<SavedAni
     }
 }
 
-void locomotableData(BinaryReader& r) {
-    r.u32();
+// A clip's name as the engine uses it, from its resource name.
+std::string withoutAnim(std::string name) {
+    constexpr std::string_view kEnd = "_anim";
+    if (name.ends_with(kEnd)) {
+        name.resize(name.size() - kEnd.size());
+    }
+    return name;
+}
+
+SavedWalks locomotableData(BinaryReader& r) {
+    SavedWalks out;
+    out.entry = r.u32();
     for (std::size_t s = r.i32Count(8); s > 0; --s) {
-        r.u32();
+        SavedWalkSet& set = out.sets.emplace_back();
+        set.id = r.u32();
         for (std::size_t c = r.i32Count(5); c > 0; --c) {
-            r.varString();
-            r.f32();
+            std::string name = withoutAnim(r.varString());
+            set.clips.emplace_back(std::move(name), r.f32());
         }
     }
+    return out;
 }
 
 struct ClassHeader {
@@ -331,7 +343,7 @@ SavedObject parse(std::span<const std::uint8_t> data) {
             break;
         case kLocomotableTag:
             expect(h->version, 4, "unknown cLocomotable version");
-            locomotableData(r);
+            saved.walks = locomotableData(r);
             break;
         case kPersonTag:
             expect(h->version, 3, "unknown cPerson version");

@@ -22,6 +22,7 @@ struct Reaching {
     double transferMs = 0;       // the reach clip's event 0: the object changes hands
     double endMs = 0;            // the reach clip's end
     bool transferred = false;
+    bool lost = false;           // an object it needs was deleted, so Reach/Put is false at once
     // The clip the object plays once as it changes hands (Reach/Put bytes 13-14). Empty for none.
     std::string objectClip;
 };

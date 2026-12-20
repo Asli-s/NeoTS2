@@ -115,6 +115,8 @@ struct Lot {
     // The animations each object was playing when the lot was saved, by object id (objects playing
     // none are left out).
     std::map<std::uint32_t, std::vector<cobject::SavedAnimation>> savedAnimations;
+    // Each Sim's walk list when the lot was saved, by object id.
+    std::map<std::uint32_t, cobject::SavedWalks> savedWalks;
     // Each object's model joints as they were posed when the lot was saved, by object id.
     std::map<std::uint32_t, std::vector<cobject::SavedJoint>> savedJoints;
     // Each object's model morphs with the weights they had when the lot was saved, by object id.

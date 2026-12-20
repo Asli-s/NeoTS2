@@ -16,6 +16,7 @@
 #include "scene/face_sliders.hpp"
 #include "scene/sim_builder.hpp"
 #include "scene/neighborhood_scene.hpp"
+#include "scene/object_fade.hpp"
 #include "scene/prop_fade.hpp"
 #include "scene/friend_arc.hpp"
 #include "scene/create_sim_camera.hpp"
@@ -1985,6 +1986,20 @@ void imposterFadeIsSquared() {
     CHECK(propfade::imposterAlpha({{5, 30, 0}, {7, 32, 4}}, eye, reach, fade) == 1.0f);
     // Below the lot's level an imposter still fades.
     CHECK(propfade::imposterAlpha({{5, -12, -3}, {7, -10, -1}}, eye, reach, fade) < 1.0f);
+}
+
+// A tree fades by how far in front of the camera it stands, not by its straight distance, and is solid
+// from the fade distance on and beside or behind the camera.
+void objectsFadeNearTheCamera() {
+    namespace objectfade = ts2::scene::objectfade;
+    const objectfade::View view{{1, 2, 3}, {0, 1, 0}, 10, 4, false};
+    CHECK(std::fabs(objectfade::alphaAt(view, {1, 7, 3}) - 0.0625f) < 1e-6f);
+    CHECK(std::fabs(objectfade::alphaAt(view, {-30, 7, 20}) - 0.0625f) < 1e-6f);
+    CHECK(objectfade::alphaAt(view, {1, 12, 3}) == 1.0f);
+    CHECK(objectfade::alphaAt(view, {1, 2, 3}) == 1.0f);
+    CHECK(objectfade::alphaAt(view, {1, -3, 3}) == 1.0f);
+    CHECK(objectfade::alphaAt(view, {1, std::nanf(""), 3}) == 1.0f);
+    CHECK(objectfade::fadedByte(255, 0.0625f) == 16.0f / 255.0f);
 }
 
 // A placed prop's box is its model's box turned and moved, and the box around that.
@@ -6390,6 +6405,7 @@ std::vector<Test> sceneTests() {
         {"particle sprites take their frame and colour", particleSpritesTakeTheirFrameAndColour},
         {"broken particle blocks stay within limits", brokenParticleBlocksStayWithinLimits},
         {"props fade as the game fades them", propsFadeAsTheGameFadesThem},
+        {"objects fade near the camera", objectsFadeNearTheCamera},
         {"placed prop boxes turn with the prop", placedPropBoxesTurnWithTheProp},
         {"imposter fade is squared", imposterFadeIsSquared},
         {"only props near the lot fade", onlyPropsNearTheLotFade},

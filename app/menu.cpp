@@ -955,9 +955,38 @@ void Game::updatePortraits(std::uint64_t now) {
     }
 }
 
+std::optional<ts2::scene::objectfade::View> Game::objectFade() const {
+    const auto& rig = freeCam_ ? freeRig_ : orbit_.rig;
+    if (createSimView() || !rig) {
+        return std::nullopt;
+    }
+    ts2::scene::objectfade::View view;
+    view.distance = rig->param("objectfadedistance", 0);
+    view.falloff = rig->param("objectfadefalloff", 1);
+    view.everyObject = rig->param("objectfadeallobjects", 0) > 0;
+    if (!(view.distance > 0)) {
+        return std::nullopt;
+    }
+    const auto camera = viewCamera();
+    float length = 0;
+    for (std::size_t k = 0; k < 3; ++k) {
+        view.eye[k] = camera.eye[k];
+        view.ahead[k] = camera.target[k] - camera.eye[k];
+        length += view.ahead[k] * view.ahead[k];
+    }
+    if (!(length > 0)) {
+        return std::nullopt;
+    }
+    for (float& part : view.ahead) {
+        part /= std::sqrt(length);
+    }
+    return view;
+}
+
 void Game::runLotLife(std::uint64_t now) {
     lotLife_->markOnScreen(simsInView(lot_, viewCamera(), width_, height_));
     lotLife_->setCamera(viewCamera().eye);
+    lotLife_->setObjectFade(objectFade());
     lotLife_->simulation().setLiveTool(lotUi_.mode() == app::LotUi::Mode::Live);
     using SimMode = ts2::sim::LotSimulation::Mode;
     const auto mode = lotUi_.mode();

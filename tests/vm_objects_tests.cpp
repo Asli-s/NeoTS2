@@ -5,6 +5,7 @@
 #include "sim/forget_object.hpp"
 #include "sim/global_objects.hpp"
 #include "sim/hood_save.hpp"
+#include "sim/lot_save_detail.hpp"
 #include "sim/lot_value.hpp"
 #include "sim/lua_runtime.hpp"
 #include "sim/made_person.hpp"
@@ -225,6 +226,74 @@ void aSimResetForgetsItsInteractionObject() {
     sim.personData[0x08] = 2;
     ts2::sim::resetSim(w.world, sim, type, code, rng);
     CHECK(sim.personData[0x08] == 8);
+}
+
+// A reset takes a Sim's pushed walk sets off, except, while the Sim is in a container, those pushed
+// to stay. The entry its walks last took goes with its set.
+void aSimResetTakesItsWalkSetsOff() {
+    SmallWorld w;
+    ts2::sim::SimObject& sim = *w.world.find(5);
+    MemoryCodeSource code;
+    ts2::sim::ObjectType type;
+    type.definition = sim.definition;
+    ts2::sim::SimRandom rng{1};
+    const auto push = [&] {
+        sim.walkSets.assign(2, {});
+        sim.walkSets[0].staysInContainer = true;
+        sim.walkEntry = 4;
+    };
+    push();
+    sim.data[2] = 0;
+    ts2::sim::resetSim(w.world, sim, type, code, rng);
+    CHECK(sim.walkSets.empty() && sim.walkEntry == ts2::sim::kNoWalkEntry);
+    push();
+    sim.walkEntry = 2;
+    auto& chair = w.world.create(kObjectGroup, typed(0x52525252));
+    sim.data[2] = chair.id;
+    ts2::sim::resetSim(w.world, sim, type, code, rng);
+    CHECK(sim.walkSets.size() == 1 && sim.walkSets[0].staysInContainer && sim.walkEntry == 2);
+}
+
+// A lot's saved walk sets come back onto the Sim and go into the next save the same.
+void savedWalkSetsComeBack() {
+    MemoryCodeSource code;
+    code.addObjectType(kObjectGroup, typed(0x1000, ts2::sim::kPersonType));
+    ts2::content::Lot lot;
+    ts2::objt::Entry entry;
+    entry.guid = 0x1000;
+    entry.index = 1;
+    lot.types.entries.push_back(entry);
+    ts2::content::LotObject saved;
+    saved.id = 1;
+    saved.type = entry;
+    lot.objects.push_back(saved);
+    constexpr std::uint32_t kStays = ts2::cobject::kWalkSetStays;
+    ts2::cobject::SavedWalks walks;
+    walks.entry = 4;
+    walks.sets = {{2 | kStays, {{"a-sneak", 1.0f}}}, {3 | kStays, {{"a-sneakRun", 1.7f}}}, {4, {}}, {5, {{"a-run", 1.0f}}}, {6, {}}};
+    lot.savedWalks[1] = walks;
+    ts2::sim::World world;
+    ts2::sim::buildWorld(lot, code, world);
+    const auto* sim = world.find(1);
+    CHECK(sim != nullptr && sim->walkSets.size() == 2 && sim->walkSets[0].staysInContainer && !sim->walkSets[1].staysInContainer);
+    CHECK(sim != nullptr && sim->walkEntry == 4);
+    if (sim == nullptr) {
+        return;
+    }
+    ts2::cobject::Record record;
+    record.chain = ts2::cobject::Chain::Person;
+    const auto part = ts2::sim::lot_save_detail::sceneRecord(record, *sim, world, 0, nullptr).locomotable;
+    CHECK(part.value == 4 && part.sets.size() == 4);
+    if (part.sets.size() == 4) {
+        CHECK(part.sets[0].id == (2 | kStays) && part.sets[1].id == (3 | kStays) && part.sets[2].id == 4 && part.sets[3].id == 5);
+        CHECK(part.sets[1].clips.size() == 1 && part.sets[1].clips[0].first == "a-sneakRun_anim" &&
+              part.sets[1].clips[0].second == std::bit_cast<std::uint32_t>(1.7f));
+    }
+    // An entry past the list is the Sim's own run, as a new Sim has it.
+    lot.savedWalks[1] = {0xFFFFFFFF, {}};
+    ts2::sim::World other;
+    ts2::sim::buildWorld(lot, code, other);
+    CHECK(other.find(1) != nullptr && other.find(1)->walkEntry == ts2::sim::kOwnRunEntry && other.find(1)->walkSets.empty());
 }
 
 // A Sim who goes takes its head slot holder with it, and what the holder holds goes too. A Sim in
@@ -2328,6 +2397,9 @@ void reachPutMeasuresTheHeightThroughContainers() {
     code.addStrings(kTrayGroup, 0x92, {"a2o-tray-pick-get", "", "", "a2o-counter-tray-get"});
     CHECK(reach(0x1000) == "a2o-counter-tray-get");
     CHECK(reach(0x1001) == "a2o-tray-pick-get");
+    // The glass is deleted as the Sim reaches for it: Reach/Put is false at once.
+    CHECK(sim.reaching && !forgetObject(sim, glass.id));
+    CHECK(vm.resume(sim).outcome == Outcome::False && !sim.reaching);
 }
 
 // Container slots that take things of any height.
@@ -2638,6 +2710,56 @@ void simsForgetADeletedObject() {
     running.runningOnId = gone;
     sim.thread.frames.push_back(running);
     CHECK(ts2::sim::forgetObject(sim, gone) && sim.queue.size() == 1);
+}
+
+// The Sim's animations and looks whose events had a deleted object as their stack object play on and
+// tell nothing more. Others keep theirs.
+void aDeletedObjectSilencesTheAnimationsItHeard() {
+    ts2::sim::World world;
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, ts2::sim::kPersonType));
+    const std::int16_t gone = 77, other = 78;
+    ts2::sim::PlayingAnimation clip;
+    clip.eventTree = 0x2000;
+    clip.eventStackObject = gone;
+    clip.ikTarget = gone;
+    clip.savedAnchor = ts2::sim::AnimationAnchor{gone, 0x3CFD4451};
+    sim.animation = clip;
+    clip.savedAnchor = ts2::sim::AnimationAnchor{other, 0x3CFD4451};
+    clip.eventStackObject = other;
+    clip.ikTarget = other;
+    sim.ending = clip;
+    ts2::sim::PlayingOverlay overlay;
+    overlay.eventTree = 0x2001;
+    overlay.stackObject = gone;
+    sim.overlays = {overlay, overlay};
+    sim.overlays[1].stackObject = other;
+    ts2::sim::LookTarget look;
+    look.object = other;
+    look.eventTree = 0x204E;
+    look.stackObject = gone;
+    sim.lookTargets = {look};
+    CHECK(!ts2::sim::forgetObject(sim, gone));
+    CHECK(sim.animation && sim.animation->eventTree == 0 && sim.animation->eventStackObject == 0 && sim.animation->ikTarget == 0);
+    CHECK(sim.ending && sim.ending->eventTree == 0x2000 && sim.ending->eventStackObject == other && sim.ending->ikTarget == other);
+    CHECK(sim.animation->savedAnchor->object == -1 && sim.animation->savedAnchor->name == 0 && sim.ending->savedAnchor->object == other);
+    CHECK(sim.overlays.size() == 2 && sim.overlays[0].eventTree == 0 && sim.overlays[1].eventTree == 0x2001);
+    CHECK(sim.lookTargets.size() == 1 && sim.lookTargets[0].eventTree == 0 && sim.lookTargets[0].object == other);
+
+    // A reach fails without what it moves, or before the hand-off without the container.
+    const auto lost = [&](std::int16_t object, std::int16_t container, std::int16_t source, bool transferred) {
+        ts2::sim::Reaching reach;
+        reach.object = object;
+        reach.container = container;
+        reach.source = source;
+        reach.transferred = transferred;
+        reach.stackObject = gone;
+        sim.reaching = reach;
+        CHECK(!ts2::sim::forgetObject(sim, gone) && sim.reaching->stackObject == 0);
+        return sim.reaching->lost;
+    };
+    CHECK(lost(gone, other, 0, false) && lost(gone, other, 0, true));
+    CHECK(lost(other, gone, 0, false) && lost(other, 0, gone, false));
+    CHECK(!lost(other, gone, 0, true) && !lost(other, 0, other, false));
 }
 
 void createObjectCanGoBelowTheObjectInALocal() {
@@ -5613,6 +5735,8 @@ std::vector<Test> vmObjectTests() {
         {"Find Location For centres a Sim on its tile", findLocationForCentresASimOnItsTile},
         {"a Sim reset moves a seated Sim out of its slot", aSimResetMovesASeatedSimOutOfItsSlot},
         {"a Sim reset forgets its interaction object", aSimResetForgetsItsInteractionObject},
+        {"a Sim reset takes its walk sets off", aSimResetTakesItsWalkSetsOff},
+        {"saved walk sets come back", savedWalkSetsComeBack},
         {"removed objects take what their slots hold", removedObjectsTakeWhatTheirSlotsHold},
         {"Find Location For starts in front of the reference", findLocationForStartsInFrontOfTheReference},
         {"Find Location For walks the reference's line", findLocationForWalksTheReferencesLine},
@@ -5670,6 +5794,7 @@ std::vector<Test> vmObjectTests() {
         {"removed objects leave their slot", removedObjectsLeaveTheirSlot},
         {"use count follows interaction frames", useCountFollowsInteractionFrames},
         {"Sims forget a deleted object", simsForgetADeletedObject},
+        {"a deleted object silences the animations it heard", aDeletedObjectSilencesTheAnimationsItHeard},
         {"Snap Into puts the object in the slot", snapIntoPutsTheObjectInTheSlot},
         {"Remove Object leaves what is already going", removeObjectLeavesWhatIsAlreadyGoing},
         {"Remove Object takes every part away", removeObjectTakesEveryPartAway},

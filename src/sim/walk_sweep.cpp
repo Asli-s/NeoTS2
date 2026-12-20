@@ -43,14 +43,55 @@ std::optional<float> pointsMeet(float p0x, float p0y, float p1x, float p1y, floa
     return f >= 0 && f <= 1 ? std::optional<float>(f) : std::nullopt;
 }
 
-std::optional<float> sweepContact(const SweepPlace& from, const SweepPlace& to, const SweepPlace& otherFrom, const SweepPlace& otherTo) {
-    const auto centres = pointsMeet(from.x, from.y, to.x, to.y, otherFrom.x, otherFrom.y, otherTo.x, otherTo.y, kSweepCentres);
-    const auto front = pointsMeet(from.x + from.dx * kSweepFront, from.y + from.dy * kSweepFront, to.x + to.dx * kSweepFront,
-                                  to.y + to.dy * kSweepFront, otherFrom.x, otherFrom.y, otherTo.x, otherTo.y, kSweepFrontToCentre);
-    if (centres && front) {
-        return std::min(*centres, *front);
+SweepBody sweepBody(std::int16_t species) {
+    switch (species) {
+        case 1:  return {false, 0.3125f, 0.5f};
+        case 2:  return {false, 0.125f, 0.25f};
+        case 3:  return {false, 0.1875f, 0.25f};
+        default: return {};
     }
-    return centres ? centres : front;
+}
+
+float sweepReach(const SweepBody& walker, const SweepBody& other) {
+    return walker.front + other.back + kSweepHumans;
+}
+
+std::optional<float> sweepContact(const SweepPlace& from, const SweepPlace& to, const SweepPlace& otherFrom, const SweepPlace& otherTo,
+                                  const SweepBody& walker, const SweepBody& other) {
+    // When the walker's point `mine` ahead of its centre meets the other's point `theirs` ahead of its own.
+    const auto meet = [&](float mine, float theirs, float distance) {
+        return pointsMeet(from.x + from.dx * mine, from.y + from.dy * mine, to.x + to.dx * mine, to.y + to.dy * mine,
+                          otherFrom.x + otherFrom.dx * theirs, otherFrom.y + otherFrom.dy * theirs, otherTo.x + otherTo.dx * theirs,
+                          otherTo.y + otherTo.dy * theirs, distance);
+    };
+    if (!meet(0, 0, sweepReach(walker, other))) {
+        return std::nullopt;
+    }
+    std::optional<float> first;
+    const auto test = [&](float mine, float theirs, float distance) {
+        const auto at = meet(mine, theirs, distance);
+        if (at && (!first || *at < *first)) {
+            first = at;
+        }
+    };
+    if (walker.human && other.human) {
+        test(0, 0, kSweepHumans);
+        test(walker.front, 0, kSweepHumans);
+        return first;
+    }
+    test(0, 0, (walker.front + kSweepHumans) / 2);
+    test(walker.front, 0, kSweepPetPoints);
+    if (!other.human) {
+        test(0, -other.back, kSweepPetPoints);
+        test(walker.front, -other.back, kSweepPetPoints);
+    }
+    if (!walker.human) {
+        test(-walker.back, 0, kSweepPetPoints);
+    }
+    if (!walker.human && !other.human) {
+        test(-walker.back, -other.back, kSweepPetPoints);
+    }
+    return first;
 }
 
 } // namespace ts2::sim
