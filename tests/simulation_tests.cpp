@@ -2169,7 +2169,7 @@ ts2::sim::MoveHood smallMoveHood() {
         road.bounds = {50, y0, 60, y0 + 10};
         road.center = {55, y0 + 5, 100.3375f};
         road.corners = {{{50, y0, 100.3375f, 0, 0}, {50, y0 + 10, 100.3375f, 0, 1}, {60, y0 + 10, 100.3375f, 1, 1}, {60, y0, 100.3375f, 1, 0}}};
-        road.flags2 = 0b1010;  // connected along y
+        road.sides = 0b1010;  // connected along y
         hood.objects.roads.push_back(road);
     }
     ts2::nhood::LotDescriptionRecord lot;

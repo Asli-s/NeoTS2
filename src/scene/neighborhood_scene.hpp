@@ -8,6 +8,7 @@
 #include "scene/neighborhood_lighting.hpp"
 #include "scene/neighborhood_paint.hpp"
 #include "scene/builder.hpp"
+#include "scene/car_routes.hpp"
 #include "scene/effect_models.hpp"
 
 #include <array>
@@ -58,6 +59,7 @@ struct SlotEffect {
     std::string effect;
     std::array<float, 3> position{};
     float turn = 0;
+    std::vector<std::array<float, 3>> path;  // the points in the world a car's effect drives along, none for others
 };
 
 struct NeighborhoodSceneStats {
@@ -72,8 +74,9 @@ struct NeighborhoodSceneStats {
     std::size_t decorations = 0, decorationsShown = 0;
     std::size_t imposterObjects = 0, imposterObjectsShown = 0;  // the lots' imposter objects, and those whose model was found
     std::size_t bridgesShown = 0;
+    std::vector<RoadCell> roads;  // what cars drive on
     std::vector<EffectDecoration> effectDecorations;
-    std::vector<SlotEffect> slotEffects;  // filled by whoever plays the decorations' effects
+    std::vector<SlotEffect> slotEffects;  // filled by whoever plays them: the decorations' effects and the cars
     EffectModels effectModels;            // the instances those effects' models are drawn by
     std::vector<LotFootprint> lotFootprints;
     // The lots shown as their imposters: their place, their lot package, and whether High pictures
@@ -150,6 +153,21 @@ TerrainPaints neighborhoodPaints(const nhood::Terrain& terrain, const std::vecto
 Mesh lotHighlightMesh(const PaintedTerrain& ground, const LotFootprint& lot, int material, bool placeholder = false);
 // None off the map.
 std::optional<Primitive> friendLotHighlight(const PaintedTerrain& ground, const LotFootprint& lot, int material);
+
+// The outline round a lot a household can move into, 1.5 over the neighborhood's ground: one tile wide
+// along the inside of its highlightTiles, each piece with its own texture stretched over the tile.
+// Short pieces close the ends of a lot one tile wide.
+enum class OutlinePiece { Corner1, Corner4, Corner3, Corner2, Edge4, Edge3, Edge2, Edge1, Short4, Short3, Short2, Short1 };
+constexpr std::size_t kOutlinePieces = 12;
+// The tiles of a lot's outline and the piece on each, in the order they are drawn.
+struct OutlineTile {
+    std::int64_t x = 0, y = 0;
+    OutlinePiece piece{};
+    bool operator==(const OutlineTile&) const = default;
+};
+std::vector<OutlineTile> lotOutlineTiles(const LotFootprint& lot);
+// Adds a lot's outline to `pieces`, one primitive for each piece. Nothing for a lot off the terrain.
+void addLotOutline(const PaintedTerrain& ground, const LotFootprint& lot, std::array<Primitive, kOutlinePieces>& pieces);
 
 // The neighborhood camera's hill test: true when `point` is less than 50 above the highest corner
 // of the tile under it and its corners one tile on, with heights held between -200 and 10000.

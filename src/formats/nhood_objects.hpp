@@ -16,6 +16,9 @@ struct RoadTile {
     std::array<float, 4> bounds{};  // x0, y0, x1, y1
     std::array<std::array<float, 5>, 4> corners{};
     std::uint32_t piece = 0;
+    // The sides its road runs off: bit 0 toward lower x, 1 toward higher y, 2 toward higher x, 3
+    // toward lower y.
+    std::uint8_t sides = 0;
 };
 
 // A plant or decoration of a neighborhood: where it stands, the ground it covers (x0, y0, x1, y1),
@@ -73,7 +76,8 @@ struct RoadRecord {
     std::array<std::array<float, 5>, 4> corners{};
     std::uint32_t piece = 0;
     std::uint32_t value = 0;            // meaning not known yet
-    std::uint8_t flags1 = 0, flags2 = 0;  // the piece's connections and flags, not known yet
+    std::uint8_t flags1 = 0;            // meaning not known yet
+    std::uint8_t sides = 0;             // as in RoadTile
     std::vector<RoadPart> parts;
 };
 

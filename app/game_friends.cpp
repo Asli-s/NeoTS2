@@ -11,7 +11,6 @@ namespace app {
 
 namespace {
 
-constexpr const char* kMeshName = "friend arcs";
 constexpr const char* kArcMaterialName = "relationshiparchgreen";
 
 // Where a lot's arcs end: the middle of its tiles, 2 under the ground at its first corner.
@@ -36,15 +35,11 @@ void Game::showFriendArcs() {
     auto& arcs = friendArcs_;
     auto& scene = hood_.scene;
     // The neighborhood's scene may have been built again without them.
-    const bool made = arcs.mesh >= 0 && static_cast<std::size_t>(arcs.mesh) < scene.meshes.size() && scene.meshes[arcs.mesh].name == kMeshName &&
-                      arcs.instance >= 0 && static_cast<std::size_t>(arcs.instance) < scene.instances.size() && scene.instances[arcs.instance].mesh == arcs.mesh;
-    if (shown == arcs.shown && (made || !shown || !arcs.visible)) {
+    if (shown == arcs.shown && (!shown || !arcs.overlay.visible || hoodOverlayMade(arcs.overlay))) {
         return;
     }
     arcs.shown = std::move(shown);
-    arcs.visible = false;
     ts2::scene::Mesh mesh;
-    mesh.name = kMeshName;
     if (arcs.shown && scene.terrain) {
         const bool materials = arcs.arcMaterial >= 0 && static_cast<std::size_t>(arcs.arcMaterial) < scene.materials.size() &&
                                scene.materials[static_cast<std::size_t>(arcs.arcMaterial)].name == kArcMaterialName;
@@ -74,22 +69,36 @@ void Game::showFriendArcs() {
         }
         std::ranges::move(tubes, std::back_inserter(mesh.primitives));
     }
-    if (!mesh.primitives.empty()) {
-        arcs.visible = true;
-        if (made) {
-            scene.meshes[arcs.mesh] = std::move(mesh);
-            renderer_.replaceMeshes(scene, {static_cast<std::size_t>(arcs.mesh)});
+    showHoodOverlay(arcs.overlay, std::move(mesh));
+}
+
+bool Game::hoodOverlayMade(const HoodOverlay& overlay) const {
+    const auto& scene = hood_.scene;
+    return overlay.mesh >= 0 && static_cast<std::size_t>(overlay.mesh) < scene.meshes.size() &&
+           scene.meshes[static_cast<std::size_t>(overlay.mesh)].name == overlay.name && overlay.instance >= 0 &&
+           static_cast<std::size_t>(overlay.instance) < scene.instances.size() &&
+           scene.instances[static_cast<std::size_t>(overlay.instance)].mesh == overlay.mesh;
+}
+
+void Game::showHoodOverlay(HoodOverlay& overlay, ts2::scene::Mesh mesh) {
+    auto& scene = hood_.scene;
+    overlay.visible = !mesh.primitives.empty();
+    if (overlay.visible) {
+        mesh.name = overlay.name;
+        if (hoodOverlayMade(overlay)) {
+            scene.meshes[static_cast<std::size_t>(overlay.mesh)] = std::move(mesh);
+            renderer_.replaceMeshes(scene, {static_cast<std::size_t>(overlay.mesh)});
         } else {
             renderer_.addMaterials(scene);
             scene.meshes.push_back(std::move(mesh));
-            arcs.mesh = static_cast<int>(scene.meshes.size() - 1);
+            overlay.mesh = static_cast<int>(scene.meshes.size() - 1);
             renderer_.addMeshes(scene);
             auto& instance = scene.instances.emplace_back();
-            instance.mesh = arcs.mesh;
-            instance.name = kMeshName;
+            instance.mesh = overlay.mesh;
+            instance.name = overlay.name;
             instance.litOutdoors = true;
-            arcs.instance = static_cast<int>(scene.instances.size() - 1);
-            renderer_.setInstance(scene, static_cast<std::size_t>(arcs.instance));
+            overlay.instance = static_cast<int>(scene.instances.size() - 1);
+            renderer_.setInstance(scene, static_cast<std::size_t>(overlay.instance));
         }
     }
     showHoodInstances();

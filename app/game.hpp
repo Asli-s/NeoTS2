@@ -618,6 +618,8 @@ private:
     // Shows the Bulldoze tool's highlight over `lot` (0 for none).
     void highlightLot(std::uint32_t lot);
     void showFriendArcs();
+    // Outlines every lot the household chosen in the family bin can move into.
+    void showMoveInOutlines();
     void addFriendMaterials();
     // Which of the neighborhood's instances show now. Hidden are the lot highlights not shown, effect
     // models no effect takes and a bulldozed lot's imposter objects.
@@ -1327,13 +1329,28 @@ private:
     int bulldozeFrames_ = 0;  // frames until the shown bulldoze runs, 0 for none
     std::uint32_t bulldozedLot_ = 0;  // a lot bulldozed whose neighborhood is being read again without it
     std::uint32_t highlightedLot_ = 0;  // the lot whose highlight shows (under the mouse), 0 for none
-    struct FriendArcs {
-        std::optional<app::NeighborhoodUi::Friends> shown;
+    // One mesh laid over the neighborhood, named so that it isn't taken for another after the
+    // neighborhood's scene is built again without it.
+    struct HoodOverlay {
+        const char* name = "";
         bool visible = false;
-        int arcMaterial = -1, highlightMaterial = -1;
         int mesh = -1, instance = -1;
     };
+    bool hoodOverlayMade(const HoodOverlay& overlay) const;
+    // Shows `mesh` as the overlay, or hides it when the mesh is empty.
+    void showHoodOverlay(HoodOverlay& overlay, ts2::scene::Mesh mesh);
+    struct FriendArcs {
+        std::optional<app::NeighborhoodUi::Friends> shown;
+        int arcMaterial = -1, highlightMaterial = -1;
+        HoodOverlay overlay{"friend arcs"};
+    };
     FriendArcs friendArcs_;
+    struct MoveInOutlines {
+        std::vector<std::uint32_t> lots;
+        int firstMaterial = -1;  // of the outline's pieces, which follow each other
+        HoodOverlay overlay{"move-in outlines"};
+    };
+    MoveInOutlines moveInOutlines_;
     app::MoveLotTool moveLot_;
     app::PlaceLotTool placeLot_;
     app::DecorationTool decorating_;

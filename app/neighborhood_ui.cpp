@@ -2303,6 +2303,17 @@ std::vector<std::uint32_t> NeighborhoodUi::householdsWithoutPictures(const Conte
     return out;
 }
 
+bool NeighborhoodUi::canMoveInto(const LotCard& lot, const BinItem& family) const {
+    constexpr std::uint8_t kResidential = 0;
+    if (lot.lotType != kResidential || lot.apartmentLot) {
+        return false;
+    }
+    if (lot.family != 0) {
+        return ts2::sim::combineRefusal(lot.count, family.count, lot.away, householdLimits_) == ts2::sim::CombineRefusal::None;
+    }
+    return lot.value && *lot.value <= family.funds;
+}
+
 void NeighborhoodUi::dropMovingFamily() {
     if (chosenStrip_ == &familyStrip_) {
         chooseTile(nullptr, 0);

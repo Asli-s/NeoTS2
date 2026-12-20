@@ -220,6 +220,9 @@ public:
         return bin_ == Bin::Families && chosenStrip_ == &familyStrip_ && chosenItem_ < familyStrip_.items.size() ? &familyStrip_.items[chosenItem_]
                                                                                                                  : nullptr;
     }
+    // Whether a household in the family bin can move into a lot: an empty residential lot it can pay
+    // for, or a lived-in one whose household it can join. Apartments and dorms aren't done yet.
+    bool canMoveInto(const LotCard& lot, const BinItem& family) const;
     // Shows the household chosen in the family bin at the mouse, as the game does: its family picture
     // 86 pixels square, with its bottom left corner at (`x`, `y`). Hidden when `shown` is false or no
     // household is chosen.

@@ -379,6 +379,14 @@ bool MetaParticleEmitter::spawn(float agedBy) {
             }
         }
     }
+    // On a path whose first point is at time 0, a particle starts there and lives until the last one.
+    if (const auto& along = path(); (b.flags & Block::kFollowsPath) && !along.empty() && along.front().time == 0) {
+        p.position = along.front().position;
+        p.velocity = along.front().velocity;
+        if (along.back().time > 0) {
+            p.life = along.back().time;
+        }
+    }
     p.position = turned(p.position, own_.rotation);
     for (std::size_t i = 0; i < 3; ++i) {
         p.position[i] = p.position[i] * own_.scale + own_.position[i];
@@ -547,12 +555,37 @@ bool MetaParticleEmitter::meetTerrain(Particle& p, float seconds) {
     return true;
 }
 
-// Puts a particle on the block's path for its age, on the smooth curve between the two points around it, which meets
+void MetaParticleEmitter::setPath(std::span<const Vec3> points) {
+    path_.clear();
+    const float speed = block_.speed[0];
+    if (!(speed > 0) || !std::all_of(points.begin(), points.end(), [](const Vec3& p) { return finite(p); })) {
+        return;
+    }
+    const auto between = [](const Vec3& a, const Vec3& b) { return Vec3{b[0] - a[0], b[1] - a[1], b[2] - a[2]}; };
+    float time = 0;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        // It passes each point heading from the point before to the one after.
+        const Vec3 heading = between(points[i > 0 ? i - 1 : i], points[std::min(i + 1, points.size() - 1)]);
+        const float length = std::sqrt(lengthSquared(heading));
+        Block::PathPoint p;
+        p.position = points[i];
+        if (length > 1e-6f) {
+            p.velocity = {heading[0] * speed / length, heading[1] * speed / length, heading[2] * speed / length};
+        }
+        if (i > 0) {
+            time += std::sqrt(lengthSquared(between(points[i - 1], points[i]))) / speed;
+        }
+        p.time = time;
+        path_.push_back(p);
+    }
+}
+
+// Puts a particle on its path for its age, on the smooth curve between the two points around it, which meets
 // each point's position and velocity. The first stretch starts in the middle of the spawn box, moving along the
 // middle of the direction box at the lowest speed. The path moves with the effect. False when the age is past the
 // path's end.
 bool MetaParticleEmitter::followPath(Particle& p) const {
-    const auto& path = block_.path;
+    const auto& path = this->path();
     if (path.empty()) {
         return true;
     }

@@ -476,6 +476,10 @@ NeighborhoodSceneStats addNeighborhood(SceneBuilder& builder, const std::filesys
     // The roads, each piece showing the texture its material names.
     std::map<std::uint32_t, std::uint32_t> textureOf;  // by piece
     for (const auto& road : objects.roads) {
+        const float x = road.center[0] / kTile, y = road.center[1] / kTile;
+        if (x >= 0 && y >= 0 && x < static_cast<float>(t.width) && y < static_cast<float>(t.height)) {
+            stats.roads.push_back({static_cast<int>(x), static_cast<int>(y), road.sides});
+        }
         auto known = textureOf.find(road.piece);
         if (known == textureOf.end()) {
             char name[96];
@@ -799,6 +803,57 @@ std::optional<Primitive> friendLotHighlight(const PaintedTerrain& ground, const 
     const auto tile = [](float at) { return static_cast<std::int64_t>(std::lround(at / kTile)); };
     whole.highlightTiles = {tile(lot.x0), tile(lot.y0), tile(lot.x1), tile(lot.y1)};
     return lotHighlight(ground, whole, material, 0);
+}
+
+std::vector<OutlineTile> lotOutlineTiles(const LotFootprint& lot) {
+    const auto [x0, y0, x1, y1] = lot.highlightTiles;
+    std::vector<OutlineTile> out;
+    if (x1 <= x0 || y1 <= y0) {
+        return out;
+    }
+    const std::int64_t lastX = x1 - 1, lastY = y1 - 1;
+    using enum OutlinePiece;
+    if (lastX > x0 && lastY > y0) {
+        out = {{x0, y0, Corner1}, {x0, lastY, Corner4}, {lastX, lastY, Corner3}, {lastX, y0, Corner2}};
+    } else if (lastX > x0) {
+        out = {{x0, y0, Short4}, {lastX, lastY, Short2}};
+    } else {
+        out = {{x0, y0, Short1}, {lastX, lastY, Short3}};
+    }
+    for (std::int64_t y = y0 + 1; y < lastY; ++y) {
+        out.push_back({x0, y, Edge4});
+    }
+    for (std::int64_t x = x0 + 1; x < lastX; ++x) {
+        out.push_back({x, lastY, Edge3});
+    }
+    for (std::int64_t y = y0 + 1; y < lastY; ++y) {
+        out.push_back({lastX, y, Edge2});
+    }
+    for (std::int64_t x = x0 + 1; x < lastX; ++x) {
+        out.push_back({x, y0, Edge1});
+    }
+    return out;
+}
+
+void addLotOutline(const PaintedTerrain& ground, const LotFootprint& lot, std::array<Primitive, kOutlinePieces>& pieces) {
+    constexpr float kOutlineLift = 1.5f;
+    const auto [x0, y0, x1, y1] = lot.highlightTiles;
+    const std::size_t corners = static_cast<std::size_t>(ground.columns) * ground.rows;
+    if (x0 < 0 || y0 < 0 || x1 >= ground.columns || y1 >= ground.rows || ground.heights.size() < corners || ground.normals.size() < corners * 3) {
+        return;
+    }
+    for (const auto& tile : lotOutlineTiles(lot)) {
+        Primitive& p = pieces[static_cast<std::size_t>(tile.piece)];
+        const auto first = static_cast<std::uint32_t>(p.positions.size() / 3);
+        for (const auto& [dx, dy] : {std::array{0, 0}, std::array{0, 1}, std::array{1, 1}, std::array{1, 0}}) {
+            const std::size_t corner = static_cast<std::size_t>(tile.y + dy) * ground.columns + static_cast<std::size_t>(tile.x + dx);
+            p.positions.insert(p.positions.end(), {static_cast<float>(tile.x + dx) * kTile, static_cast<float>(tile.y + dy) * kTile,
+                                                   ground.heights[corner] + kOutlineLift});
+            p.normals.insert(p.normals.end(), {ground.normals[corner * 3], ground.normals[corner * 3 + 1], ground.normals[corner * 3 + 2]});
+            p.uvs.insert(p.uvs.end(), {static_cast<float>(dx), static_cast<float>(dy)});
+        }
+        p.indices.insert(p.indices.end(), {first, first + 2, first + 1, first, first + 3, first + 2});
+    }
 }
 
 bool tooNearHoodGround(std::span<const float> corners, std::uint32_t width, std::uint32_t height, const std::array<float, 3>& point) {

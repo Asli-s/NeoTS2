@@ -232,6 +232,17 @@ void EffectPart::setFirstFrame(int frame) {
     }
 }
 
+void EffectPart::setPath(const std::vector<std::array<float, 3>>& points) {
+    if (component->flags & Component::kIgnoreParams) {
+        return;
+    }
+    if (child) {
+        child->setPath(points);
+    } else if (meta) {
+        meta->setPath(points);
+    }
+}
+
 void PlayingEffect::setPicture(const std::string& name) {
     if (!record_ || (record_->flags & VisualEffect::kIgnoreParams)) {
         return;
@@ -249,6 +260,16 @@ void PlayingEffect::setFirstFrame(int frame) {
     firstFrame_ = frame;
     for (EffectPart& part : parts_) {
         part.setFirstFrame(frame);
+    }
+}
+
+void PlayingEffect::setPath(std::vector<std::array<float, 3>> points) {
+    if (!record_ || (record_->flags & VisualEffect::kIgnoreParams)) {
+        return;
+    }
+    path_ = std::move(points);
+    for (EffectPart& part : parts_) {
+        part.setPath(path_);
     }
 }
 
@@ -679,6 +700,9 @@ void EffectPlayer::makePart(PlayingEffect& effect, const Component& c, bool forc
     }
     if (effect.firstFrame_ >= 0) {
         part.setFirstFrame(effect.firstFrame_);
+    }
+    if (!effect.path_.empty()) {
+        part.setPath(effect.path_);
     }
     setPartDetail(part);
     part.setPlace(inside(effect.own_, placeOf(c)), effect.parent_);

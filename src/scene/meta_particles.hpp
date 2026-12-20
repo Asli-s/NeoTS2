@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace ts2::scene {
@@ -40,6 +41,10 @@ public:
     // What the effects of particles it makes later are given. No picture and a frame below 0 give nothing.
     void setPicture(const std::string& name) { picture_ = name; }
     void setFirstFrame(int frame) { firstFrame_ = frame; }
+
+    // Particles of a block that follows a path take this one instead of its own, through `points` in order at
+    // the block's lowest speed. An empty list gives the block's own path back.
+    void setPath(std::span<const std::array<float, 3>> points);
 
     // Hides or shows the effects of its particles, those it makes later too.
     void setHidden(bool hidden);
@@ -78,6 +83,7 @@ private:
     std::array<float, 3> fromWorld(const std::array<float, 3>& at) const;
     std::array<float, 3> turnToWorld(const std::array<float, 3>& direction) const;
     std::array<float, 3> turnFromWorld(const std::array<float, 3>& direction) const;
+    const std::vector<effects::MetaParticleBlock::PathPoint>& path() const { return path_.empty() ? block_.path : path_; }
     bool followPath(Particle& particle) const;
     void finish(Particle& particle);
     void emit(float seconds);
@@ -109,6 +115,7 @@ private:
     int budget_ = 0;   // small steps left in this update, a guard against broken files
     std::string picture_;
     int firstFrame_ = -1;
+    std::vector<effects::MetaParticleBlock::PathPoint> path_;  // given by setPath
     bool running_ = false;
     bool stopping_ = false;
     bool hardStopped_ = false;

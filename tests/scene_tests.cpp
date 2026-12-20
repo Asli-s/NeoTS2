@@ -22,6 +22,7 @@
 #include "scene/platform_turn.hpp"
 #include "scene/edit_history.hpp"
 #include "scene/hood_drift.hpp"
+#include "scene/car_routes.hpp"
 #include "scene/effect_models.hpp"
 #include "scene/model_particles.hpp"
 #include "scene/pool_ripples.hpp"
@@ -871,6 +872,124 @@ void metaParticlesFollowTheirPath() {
     effect->place(at);
     player.update(0.1f, 0.1f);
     CHECK(near(where()[2], 40.35f));
+}
+
+// A ring road of 24 tiles with a dead end off it: routes step from tile to connected tile, turn back only
+// at the dead end, and never pass a tile more than 4 times.
+void carsDriveAlongTheRoads() {
+    using namespace ts2;
+    std::vector<scene::RoadCell> roads;
+    for (int i = 0; i <= 6; ++i) {
+        roads.push_back({i, 0, static_cast<std::uint8_t>((i > 0 ? 1 : 0) | (i < 6 ? 4 : 0) | (i == 0 || i == 6 ? 2 : 0))});
+        roads.push_back({i, 6, static_cast<std::uint8_t>((i > 0 ? 1 : 0) | (i < 6 ? 4 : 0) | (i == 0 || i == 6 ? 8 : 0))});
+    }
+    for (int i = 1; i < 6; ++i) {
+        roads.push_back({0, i, static_cast<std::uint8_t>(i == 3 ? 2 | 8 | 4 : 2 | 8)});
+        roads.push_back({6, i, 2 | 8});
+    }
+    roads.push_back({1, 3, 1});
+    const auto routes = scene::carRoutes(roads, 7);
+    CHECK(!routes.empty() && routes.size() <= 10);
+    std::map<std::array<int, 2>, int> passes;
+    for (const auto& route : routes) {
+        CHECK(route.size() >= 20 && route.size() <= 220);
+        for (std::size_t i = 0; i < route.size(); ++i) {
+            ++passes[route[i]];
+            if (i > 0) {
+                CHECK(std::abs(route[i][0] - route[i - 1][0]) + std::abs(route[i][1] - route[i - 1][1]) == 1);
+            }
+            if (i > 1 && route[i] == route[i - 2]) {
+                CHECK((route[i - 1] == std::array<int, 2>{1, 3}));
+            }
+        }
+    }
+    CHECK(std::all_of(passes.begin(), passes.end(), [](const auto& p) { return p.second <= 4; }));
+    // Too short a road gets no cars.
+    CHECK(scene::carRoutes(std::span(roads).first(5), 7).empty());
+    CHECK(scene::carRoutes({}, 7).empty());
+
+    const auto tracks = scene::parseCarTracks("[Admin]\n0x00=9,9\n[AutomataTracks]\n; 0x00=5,5\n0x00=0.00, 0.66, 1.00, 0.66\r\n"
+                                              "0x01=0.00, 0.66, 0.33, 1.00\n0x02=0.00, 0.66, 0.66, 0.00\n0x03=0.00, 0.66, 0.5,0.5, 0.00, 0.33\n[Other]\n0x00=1,1\n");
+    CHECK(tracks.complete());
+    CHECK(tracks.lines[0].size() == 2 && near(tracks.lines[0][0][1], 3.4f) && near(tracks.lines[0][1][0], 10));
+    CHECK(!scene::parseCarTracks("[AutomataTracks]\n0x00=1,2,3\n0x09=1,2\n").complete());
+
+    // Heights over two triangles, split from the first corner to the one across.
+    const std::vector<float> heights{0, 10, 20, 0, 10, 20, 0, 10, 20};
+    const scene::CornerHeights ground{heights, 3};
+    CHECK(near(ground.at(5, 12), 5) && near(ground.at(20, 20), 20) && near(ground.at(-1, 0), 0) && near(ground.at(25, 0), 0));
+    const std::vector<float> peak{0, 0, 0, 8};
+    const scene::CornerHeights corner{peak, 2};
+    CHECK(near(corner.at(7.5f, 2.5f), 2) && near(corner.at(2.5f, 7.5f), 2));
+
+    // Driving toward higher x on the right keeps to the lower y side, and on the left to the higher.
+    const scene::CarRoute east{{0, 0}, {1, 0}, {2, 0}};
+    const auto right = scene::carPath(east, tracks, true, ground), left = scene::carPath(east, tracks, false, ground);
+    CHECK(right.size() == 2 && near(right[0][0], 10) && near(right[0][1], 3.4f) && near(right[1][0], 20) && near(right[1][1], 3.4f) && near(right[0][2], 10));
+    CHECK(left.size() == 2 && near(left[0][0], 10) && near(left[0][1], 6.6f) && near(left[1][0], 20));
+    // A right turn leaves toward lower y, and the next tile's line starts where the last one ended.
+    const auto turned = scene::carPath({{0, 1}, {1, 1}, {1, 0}, {1, -1}}, tracks, true, ground);
+    CHECK(turned.size() == 3 && near(turned[1][0], 13.3f) && near(turned[1][1], 10) && near(turned[2][1], 0));
+    CHECK(near(turned[2][0], 13.4f));
+    CHECK(scene::carEffect(3) == "EP2_nhoodRoadPath" && scene::carEffect(7) == "EP6Tropical_nhoodRoadPath" && scene::carEffect(1) == "nhoodRoadPath");
+}
+
+// An effect given a path: its particle starts at the first point, drives at the block's speed, and a new
+// one starts over when it has reached the last.
+void metaParticlesTakeAGivenPath() {
+    using namespace ts2;
+    using Meta = effects::MetaParticleBlock;
+    effects::File file;
+    // Short-lived, so the effect of a car that has arrived is soon gone.
+    auto still = stillParticles(effects::ParticleBlock::kHoldCount, 1);
+    still.life = {0.1f, 0.1f};
+    file.particles.push_back(still);
+    effects::VisualEffect spark;
+    spark.components = {particlePart(0)};
+    addEffect(file, "spark", spark);
+    Meta car;
+    car.flags = Meta::kHoldCount | Meta::kFollowsPath;
+    car.life = {2, 2};
+    car.delay = {-1, -1};
+    car.gap = {-1, -1};
+    car.speed = {10, 10};
+    car.count.values = {1};
+    car.interval = 1;
+    car.size.values = {1};
+    car.effect = "spark";
+    file.metaParticles.push_back(car);
+    effects::Component part;
+    part.type = 2;
+    part.index = 0;
+    part.orientation = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    effects::VisualEffect holder;
+    holder.components = {part};
+    addEffect(file, "car", holder);
+
+    scene::EffectPlayer player(file, 1);
+    player.setDetail(1);
+    auto effect = player.create("car");
+    effect->setPath({{100, 0, 5}, {150, 0, 5}, {200, 0, 5}});
+    effect->start(false);
+    float last = 0;
+    int restarts = 0;
+    for (int i = 0; i < 250; ++i) {  // 25 seconds, the path takes 10
+        player.update(0.1f, 0.1f);
+        float x = 0;
+        player.forEachParticleSystem([&](const auto&, const auto& emitter, const auto&) { x = std::max(x, emitter.where().position[0]); });
+        if (x == 0) {
+            continue;
+        }
+        CHECK(x >= 99.9f && x <= 200.1f);
+        if (x < last - 50) {
+            ++restarts;
+            CHECK(last > 197);
+        } else if (last > 0) {
+            CHECK(x - last < 1.6f);
+        }
+        last = x;
+    }
+    CHECK(restarts == 2);
 }
 
 // In a rigid effect, as a thought balloon is, a dead particle's effect keeps its place in the
@@ -6085,6 +6204,37 @@ void neighborGroundStopsAtItsRoads() {
     CHECK((ts2::scene::groundBesideRoads(lot) == std::array<float, 4>{670, 560, 700, 600}));
 }
 
+// The outline round a lot a household can move into: corners, then the sides between them, or two
+// short pieces on a lot one tile wide.
+static void lotOutlinesRunRoundTheLot() {
+    using enum ts2::scene::OutlinePiece;
+    using Tiles = std::vector<ts2::scene::OutlineTile>;
+    ts2::scene::LotFootprint lot;
+    lot.highlightTiles = {1, 2, 4, 5};
+    CHECK(ts2::scene::lotOutlineTiles(lot) ==
+          (Tiles{{1, 2, Corner1}, {1, 4, Corner4}, {3, 4, Corner3}, {3, 2, Corner2}, {1, 3, Edge4}, {2, 4, Edge3}, {3, 3, Edge2}, {2, 2, Edge1}}));
+    lot.highlightTiles = {1, 2, 3, 3};
+    CHECK(ts2::scene::lotOutlineTiles(lot) == (Tiles{{1, 2, Short4}, {2, 2, Short2}}));
+    lot.highlightTiles = {1, 2, 2, 4};
+    CHECK(ts2::scene::lotOutlineTiles(lot) == (Tiles{{1, 2, Short1}, {1, 3, Short3}}));
+    lot.highlightTiles = {1, 2, 1, 4};
+    CHECK(ts2::scene::lotOutlineTiles(lot).empty());
+
+    ts2::scene::PaintedTerrain ground;
+    ground.columns = ground.rows = 5;
+    ground.heights.assign(25, 10.0f);
+    ground.normals.assign(75, 0.0f);
+    std::array<ts2::scene::Primitive, ts2::scene::kOutlinePieces> pieces;
+    lot.highlightTiles = {1, 1, 3, 3};
+    ts2::scene::addLotOutline(ground, lot, pieces);
+    const auto& corner = pieces[static_cast<std::size_t>(Corner3)];
+    CHECK(corner.positions.size() == 12 && corner.positions[0] == 20 && corner.positions[1] == 20 && corner.positions[2] == 11.5f && corner.indices.size() == 6);
+    // A lot past the terrain's edge has none.
+    lot.highlightTiles = {3, 3, 5, 5};
+    ts2::scene::addLotOutline(ground, lot, pieces);
+    CHECK(corner.positions.size() == 12);
+}
+
 // The body flags (person data 0x51) shape a Sim past the toddler years, a pregnancy only an adult.
 static void bodyFlagsShapeSims() {
     using ts2::scene::bodyShapes;
@@ -6121,6 +6271,7 @@ static void hoodCameraKeepsAboveHills() {
 
 std::vector<Test> sceneTests() {
     return {
+        {"lot outlines run round the lot", lotOutlinesRunRoundTheLot},
         {"body flags shape Sims", bodyFlagsShapeSims},
         {"the neighborhood camera keeps above hills", hoodCameraKeepsAboveHills},
         {"composite layers use the mip level of their size", compositeLayersUseTheMipLevelOfTheirSize},
@@ -6223,6 +6374,8 @@ std::vector<Test> sceneTests() {
         {"object effects start, stop and follow", objectEffectsStartStopAndFollow},
         {"metaparticles play an effect each", metaParticlesPlayAnEffectEach},
         {"metaparticles follow their path", metaParticlesFollowTheirPath},
+        {"metaparticles take a given path", metaParticlesTakeAGivenPath},
+        {"cars drive along the roads", carsDriveAlongTheRoads},
         {"rigid metaparticles keep their dead particles' effects", rigidMetaParticlesKeepTheirDeadParticlesEffects},
         {"a hard restart leaves no gap", aHardRestartLeavesNoGap},
         {"metaparticles pass on a picture", metaParticlesPassOnAPicture},

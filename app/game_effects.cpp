@@ -11,7 +11,8 @@
 
 namespace app {
 
-// Starts the effects the neighborhood's decorations name at their slots, grown by their prewarm.
+// Starts the effects the neighborhood's decorations name at their slots, grown by their prewarm, and the
+// cars on its roads.
 // Their ground decals are already in the scene.
 void Game::startHoodEffects() {
     hoodEffectPlayer_.reset();
@@ -40,7 +41,10 @@ void Game::startHoodEffects() {
             place.rotation = {c, -s, 0, s, c, 0, 0, 0, 1};
             place.position = slot.position;
             effect->place(place);
-            effect->start(true);
+            if (!slot.path.empty()) {
+                effect->setPath(slot.path);
+            }
+            effect->start(slot.path.empty());
         }
     }
 }
@@ -128,9 +132,10 @@ std::vector<std::uint8_t> Game::hoodShown() {
             shown[static_cast<std::size_t>(lot.highlight)] = highlightedLot_ != 0 && lot.id == highlightedLot_ ? 1 : 0;
         }
     }
-    if (friendArcs_.instance >= 0 && static_cast<std::size_t>(friendArcs_.instance) < shown.size() &&
-        hood_.scene.instances[static_cast<std::size_t>(friendArcs_.instance)].name == "friend arcs") {
-        shown[static_cast<std::size_t>(friendArcs_.instance)] = friendArcs_.visible ? 1 : 0;
+    for (const HoodOverlay* overlay : {&friendArcs_.overlay, &moveInOutlines_.overlay}) {
+        if (hoodOverlayMade(*overlay) && static_cast<std::size_t>(overlay->instance) < shown.size()) {
+            shown[static_cast<std::size_t>(overlay->instance)] = overlay->visible ? 1 : 0;
+        }
     }
     // The Move or Rotate Lot tool's ghost shows while it carries a lot, and the placing's while it carries a new one.
     if (moveLot_.instance >= 0 && static_cast<std::size_t>(moveLot_.instance) < shown.size() &&

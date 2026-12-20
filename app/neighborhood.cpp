@@ -14,7 +14,10 @@
 #include "formats/nhood_paint_rules.hpp"
 #include "formats/propset.hpp"
 #include "orbit.hpp"
+#include "formats/str.hpp"
+#include "paths/languages.hpp"
 #include "paths/names.hpp"
+#include "scene/car_routes.hpp"
 #include "scene/lot_scene.hpp"
 #include "scene/lot_skirt.hpp"
 #include "scene/neighborhood_decals.hpp"
@@ -56,20 +59,31 @@ bool savedAtNight(const std::filesystem::path& hoodPackage) {
     return false;
 }
 
-} // namespace
-
-std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& hoodPackage) {
+std::optional<ts2::nhoodid::NeighborhoodId> neighborhoodIdentity(const std::filesystem::path& hoodPackage) {
     try {
         ts2::dbpf::Package package{hoodPackage};
         for (const auto& e : package.entries()) {
             if (e.key.type == ts2::nhoodid::kType) {
-                return ts2::nhoodid::parse(package.read(e)).id;
+                return ts2::nhoodid::parse(package.read(e));
             }
         }
     } catch (const std::exception& ex) {
         ts2::diag::warnOnce(std::string("neighborhood: its identity can't be read: ") + ex.what());
     }
     return std::nullopt;
+}
+
+// A main neighborhood's type when it can't be read.
+std::int32_t neighborhoodType(const std::filesystem::path& hoodPackage) {
+    const auto identity = neighborhoodIdentity(hoodPackage);
+    return identity ? identity->type : 1;
+}
+
+} // namespace
+
+std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& hoodPackage) {
+    const auto identity = neighborhoodIdentity(hoodPackage);
+    return identity ? std::optional(identity->id) : std::nullopt;
 }
 
 std::set<std::uint32_t> choosersWithoutPlus(const std::filesystem::path& folder) {
@@ -363,6 +377,54 @@ void addDecorationEffects(ts2::scene::SceneBuilder& builder, ts2::content::Effec
     }
 }
 
+// Whether cars drive on the right, as the game's language sets it. They drive on the left in
+// Japanese and Thai.
+bool carsOnRight(const std::vector<ts2::content::Product>& products) {
+    const std::string language(ts2::paths::languageName(ts2::str::textLanguage()));
+    if (language.empty()) {
+        return true;
+    }
+    const auto file = ts2::content::newestDataFile(products, std::filesystem::path("Res/Locale") / language / "Config" / "globalProps.xml");
+    if (!file) {
+        return true;
+    }
+    try {
+        std::ifstream in(*file, std::ios::binary);
+        const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        const auto props = ts2::propset::parse(bytes);
+        const auto it = props.find("carsOnRight");
+        return it == props.end() || it->second != "false";
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("neighborhood: the side cars drive on can't be read: ") + ex.what());
+        return true;
+    }
+}
+
+// The effects that drive cars along the neighborhood's roads, one a route, with instances for every car
+// each may show. `ini` is Neighborhood.ini's text.
+void addCars(ts2::scene::SceneBuilder& builder, ts2::content::EffectsFiles& effects, const std::filesystem::path& hoodPackage,
+             const std::vector<ts2::content::Product>& products, const std::string& ini, ts2::scene::NeighborhoodSceneStats& stats,
+             std::optional<std::uint32_t> seed) {
+    const auto routes = ts2::scene::carRoutes(stats.roads, seed ? *seed : std::random_device{}());
+    if (routes.empty()) {
+        return;
+    }
+    const auto tracks = ts2::scene::parseCarTracks(ini);
+    const std::string effect = ts2::scene::carEffect(neighborhoodType(hoodPackage));
+    const auto* file = effects.with(effect);
+    if (!tracks.complete() || file == nullptr || stats.cornerHeights.empty()) {
+        ts2::diag::warnOnce("neighborhood: no cars, their lines, effect or ground are missing");
+        return;
+    }
+    const bool onRight = carsOnRight(products);
+    const ts2::scene::CornerHeights ground{stats.cornerHeights, stats.width + 1};
+    for (const auto& route : routes) {
+        stats.slotEffects.push_back({effect, {}, 0, ts2::scene::carPath(route, tracks, onRight, ground)});
+        stats.effectModels.reserve(builder, *file, effect);
+    }
+    ts2::diag::info("neighborhood: " + std::to_string(routes.size()) + " cars on its roads");
+}
+
 } // namespace
 
 ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& builder, const std::filesystem::path& install,
@@ -397,9 +459,11 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
     light = looks.now().terrain;
     // How far lot imposters are lifted above the terrain, from the newest Neighborhood.ini.
     float imposterZOffset = 0;
+    std::string neighborhoodIni;
     if (const auto tunables = ts2::content::newestDataFile(products, "Sys/Neighborhood.ini")) {
         std::ifstream file(*tunables);
         for (std::string line; std::getline(file, line);) {
+            neighborhoodIni += line + '\n';
             constexpr std::string_view kKey = "ImposterZOffset=";
             if (line.starts_with(kKey)) {
                 imposterZOffset = std::stof(line.substr(kKey.size()));
@@ -410,6 +474,7 @@ ts2::scene::NeighborhoodSceneStats buildNeighborhood(ts2::scene::SceneBuilder& b
                                             ts2::content::neighborhoodRoadTextures(products), imposterZOffset,
                                             ts2::content::neighborhoodObjectTypes(products), variantSeed, highImposters);
     addDecorationEffects(builder, effects, stats, variantSeed);
+    addCars(builder, effects, hoodPackage, products, neighborhoodIni, stats, variantSeed);
     looks.day.sky = neighborhoodSky(builder, effects, false);
     if (looks.night) {
         looks.night->sky = neighborhoodSky(builder, effects, true);

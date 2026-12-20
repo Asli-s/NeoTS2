@@ -187,7 +187,11 @@ struct Room {
 Room roomFor(SDL_Window* window) {
     Room room;
     SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &room.usable);
+#ifdef __APPLE__
+    room.top = 32;  // SDL can't say how tall a macOS title bar is, and none is taller
+#else
     SDL_GetWindowBordersSize(window, &room.top, &room.left, &room.bottom, &room.right);
+#endif
     return room;
 }
 
@@ -195,7 +199,6 @@ Room roomFor(SDL_Window* window) {
 // it also centres the window there.
 void fitWindow(SDL_Window* window, ImVec2 needed, bool centre) {
     const Room room = roomFor(window);
-    const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
     const SDL_Rect& usable = room.usable;
     const int width = std::min(static_cast<int>(std::ceil(needed.x)), room.maxWidth());
     const int height = std::min(static_cast<int>(std::ceil(needed.y)), room.maxHeight());
@@ -207,7 +210,8 @@ void fitWindow(SDL_Window* window, ImVec2 needed, bool centre) {
         SDL_SetWindowSize(window, width, height);
     }
     if (centre) {
-        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+        // SDL's own centring leaves the frame out, so a tall window's title bar would go off the screen.
+        SDL_SetWindowPosition(window, usable.x + room.left + (room.maxWidth() - width) / 2, usable.y + room.top + (room.maxHeight() - height) / 2);
         return;
     }
     if (!resized) {

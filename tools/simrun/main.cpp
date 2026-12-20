@@ -4659,7 +4659,7 @@ int checkPlaceLot(const char* installPath, const char* before, const char* after
                 std::printf("\n");
             }
         }
-        if (o.bounds != g.bounds || o.value != g.value || o.flags1 != g.flags1 || o.flags2 != g.flags2 || o.parts.size() != g.parts.size()) {
+        if (o.bounds != g.bounds || o.value != g.value || o.flags1 != g.flags1 || o.sides != g.sides || o.parts.size() != g.parts.size()) {
             std::printf("road %zu other fields differ\n", r);
         }
         if (o.corners != g.corners || o.center != g.center) {

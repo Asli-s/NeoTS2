@@ -55,6 +55,10 @@ public:
     void setPicture(const std::string& name);
     void setFirstFrame(int frame);
 
+    // The points its metaparticles that follow a path take instead of their own (see MetaParticleEmitter::setPath).
+    // Parts made again keep them.
+    void setPath(std::vector<std::array<float, 3>> points);
+
     // A hidden effect goes on playing, but nothing of it is drawn.
     void setHidden(bool hidden);
     bool hidden() const { return hidden_; }
@@ -81,6 +85,7 @@ private:
     std::array<float, 2> sizeByDetail_{-1, -1};  // set when it is part of another effect
     std::string picture_;
     int firstFrame_ = -1;  // below 0: its parts keep their own
+    std::vector<std::array<float, 3>> path_;  // empty: its parts keep their own
     float messageAlpha_ = 1;
     std::array<float, 3> messageColour_{1, 1, 1};
     bool nested_ = false;
@@ -145,6 +150,7 @@ struct EffectPart {
     void setPlace(const EmitterPlace& own, const EmitterPlace& parentPlace);
     void setPicture(const std::string& name);
     void setFirstFrame(int frame);
+    void setPath(const std::vector<std::array<float, 3>>& points);
     // A model's colour and alpha: its block's times the effect's messages.
     void setModelMessages(float messageAlpha, const std::array<float, 3>& colour);
 };

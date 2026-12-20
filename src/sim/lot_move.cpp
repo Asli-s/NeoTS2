@@ -207,7 +207,7 @@ std::vector<std::int32_t> Ground::lotsIn(const TileRect& rect) const {
     return out;
 }
 
-bool Ground::connected(std::size_t road, int side) const { return (hood_.objects.roads[road].flags2 >> side & 1) != 0; }
+bool Ground::connected(std::size_t road, int side) const { return (hood_.objects.roads[road].sides >> side & 1) != 0; }
 
 bool Ground::turning(std::size_t road) const {
     return (connected(road, 0) || connected(road, 2)) && (connected(road, 1) || connected(road, 3));

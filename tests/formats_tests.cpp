@@ -2161,6 +2161,7 @@ void neighborhoodRoadsParse() {
     CHECK(objects.flora[0].position[1] == 560 && objects.flora[0].bounds[2] == 705 && objects.flora[0].angle == 270 &&
           objects.flora[0].type == 65);
     const auto& road = objects.roads[0];
+    CHECK(road.sides == 5);
     CHECK(road.piece == 0x4b00 && road.bounds[0] == 10 && road.bounds[3] == 1030);
     CHECK(road.corners[2][0] == 20 && road.corners[2][1] == 1030 && road.corners[2][2] == 368.5f && road.corners[3][3] == 1);
 }

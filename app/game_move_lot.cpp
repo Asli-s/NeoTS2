@@ -100,7 +100,7 @@ ts2::nhood::Terrain sceneTerrain(const ts2::nhood::TerrainRecord& r) {
 std::vector<ts2::nhood::RoadTile> sceneRoads(const ts2::nhood::ObjectsRecord& objects) {
     std::vector<ts2::nhood::RoadTile> roads;
     for (const auto& r : objects.roads) {
-        roads.push_back({r.center, r.bounds, r.corners, r.piece});
+        roads.push_back({r.center, r.bounds, r.corners, r.piece, r.sides});
     }
     return roads;
 }

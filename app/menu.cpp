@@ -1489,6 +1489,7 @@ void Game::updateNeighborhood(std::uint64_t now) {
     if (!freeCam_ && sceneFree) {
         showLotTag();
         showFriendArcs();
+        showMoveInOutlines();
     }
     if (clickedLot_ != 0 && now - clickedAt_ > kDoubleClickNs) {
         showLotCard(clickedLot_);

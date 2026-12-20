@@ -88,7 +88,9 @@ RoadTile roadTile(BinaryReader& r) {
         }
     }
     road.piece = r.u32();
-    r.skip(10);  // the piece's connections and flags (not needed to draw it)
+    r.skip(5);  // a value and flags whose meaning is not known yet
+    road.sides = r.u8();
+    r.skip(4);  // how many smaller parts it has, none in the game's neighborhoods
     return road;
 }
 
@@ -215,7 +217,7 @@ RoadRecord readRoad(BinaryReader& r) {
     road.piece = r.u32();
     road.value = r.u32();
     road.flags1 = r.u8();
-    road.flags2 = r.u8();
+    road.sides = r.u8();
     road.parts.resize(r.u32Count(kRoadPartBytes));
     for (RoadPart& part : road.parts) {
         part.value = r.u32();
@@ -235,7 +237,7 @@ void writeRoad(BinaryWriter& w, const RoadRecord& road) {
     w.u32(road.piece);
     w.u32(road.value);
     w.u8(road.flags1);
-    w.u8(road.flags2);
+    w.u8(road.sides);
     w.count(road.parts.size());
     for (const RoadPart& part : road.parts) {
         w.u32(part.value);

@@ -480,7 +480,7 @@ void Game::moveInClicked(std::uint32_t lot) {
         combineClicked(lot, *family, *card);
         return;
     }
-    if (!card->value || *card->value > family->funds) {
+    if (!hoodUi_.canMoveInto(*card, *family)) {
         return;
     }
     endCameraDrag();
