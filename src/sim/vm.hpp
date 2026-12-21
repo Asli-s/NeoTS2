@@ -216,6 +216,9 @@ public:
     // nothing could be made, as when the archive is missing.
     std::int16_t objectFromToken(std::uint32_t guid, std::uint32_t archive, std::span<const std::int16_t> params);
 
+    // Takes an object off the lot as Remove Object Instance does. It is deleted as the tick or load ends.
+    void removeObject(SimObject& object);
+
     // As Make New Character does from the human template. Nothing without a neighborhood.
     std::optional<std::int16_t> addNewCharacter(int age, int gender);
 

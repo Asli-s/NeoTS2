@@ -797,6 +797,7 @@ public:
     // Generic Sims Calls, family, new characters, relationships, motives and wants (vm_sims.cpp).
     bool genericSimsCall(const bhav::Instruction& in);
     bool addToFamily();
+    bool leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid);
     bool removeFromFamily();
     bool setSelectedSim();
     bool setIconToStackObject();

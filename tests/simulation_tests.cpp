@@ -2011,6 +2011,40 @@ void savingALotWritesTheChangedInventories() {
     CHECK(written->neighbors[2].first == 300 && written->neighbors[2].second.singular.size() == 1);
 }
 
+void savingALotDropsADeletedFamily() {
+    ts2::ngbh::Record record;
+    record.global.version = ts2::ngbh::kInventoryVersion;
+    record.families = {{std::int16_t{4}, {ts2::ngbh::kInventoryVersion, {}, {}}}, {std::int16_t{6}, {ts2::ngbh::kInventoryVersion, {}, {}}}};
+    const std::vector<std::uint8_t> bytes = ts2::ngbh::writeRecord(record);
+    auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->record = std::make_shared<ts2::ngbh::Neighborhood>(ts2::ngbh::parse(bytes));
+    hood->familyLots = {{4, 0}, {6, 1}};
+    ts2::sim::World world;
+    world.setNeighborhood(hood);
+    world.removeFamily(4);
+    const auto wardrobeOf = [&](std::int16_t family, std::uint32_t first) {
+        ts2::dbpf::PackageImage made;
+        ts2::sim::addWardrobe(made, family, std::vector<ts2::scenegraph::Link>{{0xEBCF3E27, 0x2C17B74A, 1, 0}}, first, [](const auto&) { return 1u; });
+        return made;
+    };
+    ts2::dbpf::PackageImage neighborhood = wardrobeOf(4, 100);
+    const std::size_t wardrobe = neighborhood.resources.size();
+    neighborhood.resources.push_back(ts2::dbpf::storeResource({ts2::ngbh::kType, 0xFFFFFFFF, 1, 0}, bytes));
+    for (const std::uint32_t family : {4u, 6u}) {
+        neighborhood.resources.push_back(ts2::dbpf::storeResource({ts2::fami::kType, 0xFFFFFFFF, family, 0}, std::vector<std::uint8_t>{1, 2, 3}));
+    }
+    neighborhood.dataOrder.clear();
+    for (std::size_t i = 0; i < neighborhood.resources.size(); ++i) {
+        neighborhood.dataOrder.push_back(i);
+    }
+    ts2::sim::fillNeighborhoodPackage(neighborhood, {}, 1, world, {});
+    CHECK(wardrobe > 0 && neighborhood.resources.size() == 2);
+    const auto& stored = neighborhood.resources[0];
+    const auto written = ts2::ngbh::readRecord(stored.compressed ? ts2::qfs::decompress(stored.bytes) : stored.bytes);
+    CHECK(written && written->families.size() == 1 && written->families[0].first == 6);
+    CHECK(neighborhood.resources[1].key.type == ts2::fami::kType && neighborhood.resources[1].key.instance == 6);
+}
+
 // Bulldozing a lot gives its graves another: a living relative's house first, else a community lot
 // of the same neighborhood, else none. Graves of other lots and of another neighborhood's lot of the
 // same number stay.
@@ -5171,6 +5205,7 @@ std::vector<Test> simulationTests() {
         {"saving a lot writes the Sims' descriptions", savingALotWritesTheSimsDescriptions},
         {"person types without a neighbor get one", personTypesWithoutANeighborGetOne},
         {"saving a lot writes the changed inventories", savingALotWritesTheChangedInventories},
+        {"saving a lot drops a deleted family", savingALotDropsADeletedFamily},
         {"saving a college lot splits its records", savingACollegeLotSplitsItsRecords},
         {"saving a lot writes the weather", savingALotWritesTheWeather},
         {"saving a lot writes the family funds and relationships", savingALotWritesTheFamilyFundsAndRelationships},

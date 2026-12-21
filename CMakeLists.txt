@@ -418,6 +418,7 @@ add_library(ts2sim
     src/sim/rooms.cpp
     src/sim/room_access.cpp
     src/sim/lot_changes.cpp
+    src/sim/lot_clearing.cpp
     src/sim/lot_businesses.cpp
     src/sim/shop_prices.cpp
     src/sim/business_perks.cpp

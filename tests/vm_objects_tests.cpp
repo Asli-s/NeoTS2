@@ -2,6 +2,7 @@
 #include "content/building_value.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/qfs.hpp"
+#include "sim/lot_clearing.hpp"
 #include "sim/forget_object.hpp"
 #include "sim/global_objects.hpp"
 #include "sim/hood_save.hpp"
@@ -930,6 +931,100 @@ void addToFamilyZeroJoinsTheLotsHousehold() {
     w.world.setLotNumber(5);
     w.world.neighborPersonData(9)->at(0x3D) = 0;
     CHECK(vm.run(*w.controller, 0x1000).outcome == Outcome::Unsupported);
+}
+
+void addToFamilyLeavesTheOldFamily() {
+    Instruction add = primitiveCall(0x0001, T, F);
+    add.operands[0] = 0x04;
+    MemoryCodeSource code;
+    code.add(kObjectGroup, 0x1000, bhav({
+        expr(owner::kStackObjectId, 0, op::kAssign, owner::kLiteral, 9, 1, E),
+        expr(owner::kTemp, 0, op::kAssign, owner::kLiteral, 0, 2, E),
+        add,
+    }));
+    const ts2::scenegraph::Link worn{0xEBCF3E27, 1, 2, 3};
+    const auto join = [&](SmallWorld& w, std::vector<std::uint32_t> oldMembers, std::uint8_t lotType, std::int16_t oldFamily = 4) {
+        auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+        hood->neighborIds = {9};
+        hood->neighbors[9].guid = 0x0D000009;
+        hood->neighbors[9].personData.assign(0xE7, 0);
+        hood->neighbors[9].personData[0x3D] = oldFamily;
+        hood->familyLots = {{4, 20}, {6, 10}};
+        hood->familyFunds[4] = 700;
+        hood->familyMembers = {{4, std::move(oldMembers)}, {6, {0x0D000001}}};
+        hood->lotTypes[10] = 0;
+        hood->lotTypes[20] = lotType;
+        hood->lotOwners[20] = 9;
+        w.world.setNeighborhood(hood);
+        w.world.setLotNumber(10);
+        w.world.setNeighborOutfits([&](std::int16_t neighbor) {
+            return neighbor == 9 ? std::vector{worn} : std::vector<ts2::scenegraph::Link>{};
+        });
+        Vm vm(code, {}, &w.world);
+        return vm.run(*w.controller, 0x1000).outcome;
+    };
+    {
+        SmallWorld w;
+        CHECK(join(w, {0x0D000008, 0x0D000009}, 0) == Outcome::True);
+        CHECK(w.world.familyWardrobe(6) == std::vector{worn} && w.world.addedToWardrobes().contains(6));
+        CHECK(w.world.neighborPersonValue(9, 0x3D) == 6 && w.world.familyMemberGuids(6).size() == 2);
+        CHECK(w.world.familyMemberGuids(4).size() == 1 && w.world.familyLotIds(4)->home == 20 && w.world.lotChanges().empty());
+        CHECK(w.world.removedFamilies().empty());
+    }
+    {
+        SmallWorld w;
+        CHECK(join(w, {0x0D000009}, 0) == Outcome::True);
+        CHECK(w.world.neighborPersonValue(9, 0x3D) == 6 && w.world.familyMemberGuids(6).size() == 2);
+        CHECK(!w.world.hasFamily(4) && !w.world.familyAtHomeOn(20) && w.world.removedFamilies().contains(4));
+        CHECK(w.world.lotChanges().at(20).flagsSet == 8 && w.world.placedLotOwner(20) == 0);
+    }
+    {
+        SmallWorld w;
+        CHECK(join(w, {0x0D000009}, 9) == Outcome::Unsupported);
+        CHECK(w.world.hasFamily(4) && w.world.neighborPersonValue(9, 0x3D) == 4);
+    }
+    {
+        SmallWorld w;
+        CHECK(join(w, {0x0D000008}, 0) == Outcome::False);
+        CHECK(w.world.familyWardrobe(6).empty());
+    }
+    {
+        SmallWorld w;  // a Sim of no family, such as a newborn
+        CHECK(join(w, {0x0D000008}, 0, 0) == Outcome::True && w.world.familyWardrobe(6).empty());
+    }
+}
+
+void aMovedOutLotLosesItsFurnishings() {
+    MemoryCodeSource code;
+    ts2::sim::World world;
+    const auto add = [&](std::uint32_t guid, std::uint16_t type = 4) -> ts2::sim::SimObject& {
+        code.addObjectType(kObjectGroup, typed(guid, type));
+        return world.create(kObjectGroup, typed(guid, type));
+    };
+    const std::int16_t table = add(0x10).id;
+    ts2::sim::SimObject& plate = add(0x11);
+    plate.data[0x02] = table;
+    ts2::sim::SimObject& sink = add(0x12);
+    sink.data[0x2B] = 0x10;
+    ts2::sim::SimObject& car = add(0x13);
+    car.data[0x02] = sink.id;
+    car.data[0x3B] = 103;
+    const std::int16_t sim = add(0x14, ts2::sim::kPersonType).id;
+    add(0xF37E5AE0);
+    auto controller = typed(0x15, 7);
+    controller.fields[0x2A] = 1;
+    code.addObjectType(kObjectGroup, controller);
+    ts2::sim::SimObject& made = world.create(kObjectGroup, controller);
+    made.data[0x2B] = 0x10;
+    CHECK(ts2::sim::objectsLeftBehind(world, code, true) == std::vector<std::int16_t>({table, car.id, sim, made.id}));
+    CHECK(ts2::sim::objectsLeftBehind(world, code, false) == std::vector<std::int16_t>({car.id, sim, made.id}));
+    const auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+    hood->familyLots[7] = 16;
+    world.setNeighborhood(hood);
+    world.setLotNumber(16);
+    CHECK(!ts2::sim::householdIsOnLot(world));
+    world.find(sim)->personData[0x3D] = 7;
+    CHECK(ts2::sim::householdIsOnLot(world));
 }
 
 // "Remove from family" (Generic Sims Call 0x06), as the Grim Reaper runs it on a Sim who died: the
@@ -5865,6 +5960,8 @@ std::vector<Test> vmObjectTests() {
         {"make new character titles and kept names", makeNewCharacterTitlesAndKeptNames},
         {"make new character makes babies of two parents", makeNewCharacterMakesBabiesOfTwoParents},
         {"add to family 0 joins the lot's household", addToFamilyZeroJoinsTheLotsHousehold},
+        {"add to family leaves the old family", addToFamilyLeavesTheOldFamily},
+        {"a moved out lot loses its furnishings", aMovedOutLotLosesItsFurnishings},
         {"remove from family passes control", removeFromFamilyPassesControl},
         {"set selected sim passes control", setSelectedSimPassesControl},
         {"Generic Sims Call 0x22 measures between lot centres", lotDistanceMeasuresBetweenLotCentres},

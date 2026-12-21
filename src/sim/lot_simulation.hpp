@@ -379,6 +379,8 @@ private:
     void resetAfterFailure(SimObject& object, const ObjectType& type, std::span<const std::int16_t> inUse = {}, bool resetUsed = true);
     // Holds the error for the dialog when testingCheatsEnabled is on, and is false otherwise.
     bool holdForDialog(const SimObject& object, const RunResult& r);
+    // Clears the lot of what its old household left, when it moved out since the lot was last saved.
+    void clearAfterMoveOut();
     void forgetRemoved();
     void purgeRemoved();
     void forget(SimObject& sim, std::int16_t removed);

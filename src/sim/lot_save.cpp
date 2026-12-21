@@ -604,6 +604,11 @@ LotSaveCounts fillLotPackage(dbpf::PackageImage& package, LotSimulation& simulat
     markShownNames(simulation.world(), simulation.globals());
     // Each Sim's waiting want refill runs before its wants are saved, as the game's save runs it.
     prepareWantsForSave({simulation.world(), simulation.code(), simulation.vm(), simulation.installedPacks()});
+    if (const auto lot = simulation.world().lotNumber()) {
+        constexpr std::uint32_t kSavedOnce = 1, kResetBySave = 4 | 8;  // 8 says the household moved out
+        simulation.world().setLotFlags(*lot, kSavedOnce, true);
+        simulation.world().setLotFlags(*lot, kResetBySave, false);
+    }
     TypeOwners owners;
     if (const auto types = typesOf(package)) {
         for (const objt::Entry& entry : types->entries) {

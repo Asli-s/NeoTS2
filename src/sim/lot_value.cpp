@@ -83,12 +83,20 @@ std::int32_t railingsOf(std::int16_t modelType) {
     return modelType == 4 ? 2 : modelType == 2 || modelType == 3 ? 1 : 0;
 }
 
+bool isFurnishing(const SimObject& object, CodeSource& code) {
+    constexpr std::size_t kBuildType = 0x45, kFlags2B = 0x2B;
+    constexpr std::int16_t kNotFurnishing = 0x10;
+    const ObjectType* own = code.objectType(object.definition.guid());
+    const ObjectType* master = own != nullptr ? code.multiTileMaster(*own) : nullptr;
+    const objd::ObjectDefinition& catalog = master != nullptr ? master->definition : object.definition;
+    return object.isPerson() || (catalog.field(kBuildType) == 0 && (object.data[kFlags2B] & kNotFurnishing) == 0);
+}
+
 // A part of a multi-tile object takes its master's OBJD fields 0x28 and 0x45.
 ObjectsValue objectsValue(const World& world, CodeSource& code) {
-    constexpr std::uint16_t kPerson = 2, kLeftOutType = 7, kRailingType = 11, kStairRailingType = 12;
-    constexpr std::size_t kBuildType = 0x45, kCatalogFlags = 0x28, kLeadField = 0x13, kFlags2B = 0x2B;
+    constexpr std::uint16_t kLeftOutType = 7, kRailingType = 11, kStairRailingType = 12;
+    constexpr std::size_t kBuildType = 0x45, kCatalogFlags = 0x28, kLeadField = 0x13;
     constexpr std::uint16_t kLeftOutFlag = 0x400;
-    constexpr std::int16_t kNotFurnishing = 0x10;
     ObjectsValue out;
     const auto add = [](std::int32_t& sum, std::int32_t value) {
         sum = static_cast<std::int32_t>(static_cast<std::uint32_t>(sum) + static_cast<std::uint32_t>(value));
@@ -111,8 +119,7 @@ ObjectsValue objectsValue(const World& world, CodeSource& code) {
             out.house = !world.lockedTile() || !world.lockedTile()(o->tile->level - 1, o->tile->y, o->tile->x).value_or(false);
         }
         const bool buildType = catalog.field(kBuildType) != 0;
-        const bool furnishing = type == kPerson || (!buildType && (o->data[kFlags2B] & kNotFurnishing) == 0);
-        if (furnishing) {
+        if (isFurnishing(*o, code)) {
             add(out.furnishings, saleValue(*o));
         } else if (buildType) {
             add(out.buildObjects, saleValue(*o));

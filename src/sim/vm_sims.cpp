@@ -381,6 +381,10 @@ bool Execution::fitsWhereItStands(SimObject& object) {
 // NPCs). Its person data "family" (0x3D) and 0x43 are set, also on its Sim when on the lot, its
 // GUID joins the family's members, and temp 0 becomes 0. False when it is already in that family. A lot with no household makes the
 // game wait for one, which isn't done.
+// A neighbor of another family leaves it first. The last one leaving also moves that family out of its
+// home, and the empty family is deleted.
+// BUGFIX: a Sim from another family brings the clothes it wears into the household's wardrobe. In the
+// game it brings none, so a dresser has nothing to plan its outfits from.
 bool Execution::addToFamily() {
     constexpr std::size_t kFamilyField = 0x3D, kClearedOnJoin = 0x43;
     const std::int16_t neighborId = stackObject();
@@ -401,21 +405,56 @@ bool Execution::addToFamily() {
     if (current == family) {
         return false;
     }
+    const std::uint32_t guid = neighbor->guid;
     if (current != 0) {
-        throw Stop{Outcome::Unsupported, "add to family: moving out of another family", std::to_string(current)};
+        if (!leaveFamilyToJoin(static_cast<std::uint16_t>(current), guid)) {
+            return false;
+        }
+    } else {
+        thread_.temps[0] = 0;
     }
     world().addFamily(static_cast<std::uint16_t>(family));
-    thread_.temps[0] = 0;
     (*data)[kFamilyField] = family;
     (*data)[kClearedOnJoin] = 0;
-    const std::uint32_t guid = neighbor->guid;
     world().addFamilyMember(static_cast<std::uint16_t>(family), guid);
+    if (const auto& clothesOf = world().neighborOutfits(); current != 0 && clothesOf) {
+        for (const scenegraph::Link& piece : clothesOf(neighborId)) {
+            world().addToFamilyWardrobe(static_cast<std::uint16_t>(family), piece);
+        }
+    }
     if (SimObject* sim = guid != 0 ? world().nextAfter(0, [&](const SimObject& s) { return s.isPerson() && s.definition.guid() == guid; })
                                    : nullptr) {
         sim->personData[kFamilyField] = family;
         sim->personData[kClearedOnJoin] = 0;
     }
     return true;
+}
+
+// Takes a Sim out of `family` for "add to family", with temp 0 as the call leaves it. False when the
+// family doesn't list the Sim.
+bool Execution::leaveFamilyToJoin(std::uint32_t family, std::uint32_t guid) {
+    constexpr std::uint8_t kGreekHouse = 3, kApartment = 9;
+    constexpr std::uint32_t kFirstTownies = 32000;
+    const std::optional<World::FamilyLotIds> lots = world().familyLotIds(family);
+    if (!lots) {
+        throw Stop{Outcome::Unsupported, "add to family: the old family doesn't exist", std::to_string(family)};
+    }
+    const std::optional<std::uint8_t> type = world().placedLotType(lots->home);
+    const bool movesOut = lots->home != 0 && world().familyMemberGuids(family).size() < 2;
+    if (movesOut && (type == kGreekHouse || type == kApartment || world().lotNumber() == lots->home)) {
+        throw Stop{Outcome::Unsupported, "add to family: moving out of a Greek house, an apartment or the lot being played", std::to_string(family)};
+    }
+    thread_.temps[0] = movesOut && !type ? static_cast<std::int16_t>(fundsOf(family)) : std::int16_t{0};
+    if (movesOut && type) {
+        world().moveFamilyOut(family);
+    }
+    const auto members = world().familyMemberGuids(family);
+    const bool listed = std::ranges::find(members, guid) != members.end();
+    world().removeFamilyMember(family, guid);
+    if (family < kFirstTownies && world().familyMemberGuids(family).empty()) {
+        world().removeFamily(family);
+    }
+    return listed;
 }
 
 // "Remove from family": the neighbor whose id is my stack object leaves its family (person data

@@ -1384,6 +1384,12 @@ public:
     void addFamily(std::uint32_t family);
     // A family moving into the lot being played: this lot becomes its home lot and its current lot.
     void moveFamilyIn(std::uint32_t family);
+    // A family leaving its home for good: the lot loses its owner and its furnishings no longer count
+    // in its value.
+    void moveFamilyOut(std::uint32_t family);
+    // Deletes a family. The next save takes its records out.
+    void removeFamily(std::uint32_t family);
+    const std::set<std::uint32_t>& removedFamilies() const { return removedFamilies_; }
     // Adds a Sim's GUID to the end of a family's members unless it is there. It lasts for this run only.
     void addFamilyMember(std::uint32_t family, std::uint32_t guid);
     // Takes a Sim's GUID out of a family's members. It lasts for this run only.
@@ -2806,6 +2812,7 @@ private:
     std::optional<WalkSet> petWalkLines_;
     std::map<std::uint32_t, std::int32_t> savedFunds_;  // last saved funds a save this run set
     std::map<std::uint32_t, std::int32_t> familyFunds_;  // funds a script set this run
+    std::set<std::uint32_t> removedFamilies_;
     SimScale simScale_;
     std::vector<DefinitionFieldChange> definitionChanges_;
     AnimationEventTime animationEventTime_;

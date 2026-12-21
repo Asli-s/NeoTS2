@@ -35,4 +35,8 @@ CombineRefusal combineRefusal(const HouseholdCount& lot, const HouseholdCount& m
 // Returns an empty text when it worked, else why not, and the package is then not to be written.
 std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, std::uint32_t lot);
 
+// Takes a deleted household out of the neighborhood's package: its family record and name, its
+// inventory and its wardrobe. A record that can't be read stays.
+void removeHousehold(dbpf::PackageImage& hood, std::uint32_t family);
+
 } // namespace ts2::sim

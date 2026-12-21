@@ -600,6 +600,22 @@ std::int16_t newCharacterAge(int flag) {
     }
 }
 
+void Vm::removeObject(SimObject& object) {
+    if (world_ == nullptr || object.removed) {
+        return;
+    }
+    ThreadState scratch;
+    Execution ex(code_, globals, scratch, world_, nullptr, rng);
+    ex.runNow = std::bind_front(&Vm::runNow, this);
+    ex.runOnObject = [this](SimObject& who, std::uint32_t codeGroup, std::uint16_t tree, std::int16_t stackObject,
+                            std::span<const std::int16_t> args) { return runOnTop(who.thread, &who, codeGroup, tree, stackObject, args); };
+    try {
+        ex.takeAway(object, true);
+    } catch (const Stop&) {
+        world_->remove(object);
+    }
+}
+
 std::optional<std::int16_t> Vm::addNewCharacter(int age, int gender) {
     if (world_ == nullptr) {
         return std::nullopt;

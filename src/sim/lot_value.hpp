@@ -54,6 +54,8 @@ struct ObjectsValue {
     bool house = false;
 };
 ObjectsValue objectsValue(const World& world, CodeSource& code);
+// Whether an object counts among the furnishings, as above.
+bool isFurnishing(const SimObject& object, CodeSource& code);
 
 // How many railings a stair piece is charged for, by the model type its object function "Get Model
 // Type" (OBJf 0x30) leaves in temp 0: one for 2 and 3, two for 4, none for the rest.

@@ -196,7 +196,7 @@ fs::path neighborhoodPackage(const fs::path& neighborhood) {
 
 // Reads a lot description into the neighborhood's lot tables. False when it can't be read.
 bool addLot(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& e) {
-    constexpr std::uint32_t kBeachLot = 0x80;
+    constexpr std::uint32_t kBeachLot = 0x80, kMovedOutOf = 8;
     try {
         const auto description = nhood::parseLotDescription(package.read(e));
         const auto id = static_cast<std::int32_t>(e.key.instance);
@@ -215,7 +215,8 @@ bool addLot(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& 
         }
         hood.lotShapes[id] = {description.width, description.depth,
                               (description.flags & kBeachLot) != 0 ? std::optional<std::uint8_t>(description.ownFacing) : std::nullopt,
-                              description.x, description.y, description.facing, description.ownFacing, description.roadSides};
+                              description.x, description.y, description.facing, description.ownFacing, description.roadSides,
+                              (description.flags & kMovedOutOf) != 0};
         return true;
     } catch (const std::exception& ex) {
         hood.problems.push_back("lot " + std::to_string(e.key.instance) + ": " + ex.what());

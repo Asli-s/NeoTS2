@@ -106,6 +106,7 @@ struct Neighborhood {
         std::uint32_t x = 0, y = 0;
         std::uint8_t facing = 0, ownFacing = 0;
         std::uint8_t roadSides = 0;
+        bool movedOutOf = false;  // its household moved out and the lot wasn't saved since (flag 8)
     };
     std::map<std::int32_t, LotShape> lotShapes;
     // Each placed lot's name, as its description keeps it.

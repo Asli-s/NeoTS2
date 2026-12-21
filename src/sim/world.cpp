@@ -750,7 +750,36 @@ void World::dropAddedNeighbor(std::int16_t id) {
 void World::addFamily(std::uint32_t family) {
     if (hood_ && !hood_->familyLots.contains(family)) {
         ownNeighborhood().familyLots[family] = 0;
+        removedFamilies_.erase(family);
     }
+}
+
+void World::moveFamilyOut(std::uint32_t family) {
+    constexpr std::uint32_t kFurnishingsLeftOut = 8;
+    const auto lots = familyLotIds(family);
+    if (!lots || lots->home == 0) {
+        return;
+    }
+    SavedNeighborhood& hood = ownNeighborhood();
+    hood.familyLots[family] = 0;
+    hood.familyCurrentLots[family] = 0;
+    setLotFlags(lots->home, kFurnishingsLeftOut, true);
+    setLotOwner(lots->home, 0);
+}
+
+void World::removeFamily(std::uint32_t family) {
+    if (!hasFamily(family)) {
+        return;
+    }
+    SavedNeighborhood& hood = ownNeighborhood();
+    for (auto* lots : {&hood.familyLots, &hood.familyCurrentLots, &hood.familyVacationLots, &hood.familyFunds, &hood.familySavedFunds,
+                       &hood.familyRanks, &familyFunds_, &savedFunds_}) {
+        lots->erase(family);
+    }
+    hood.familyMembers.erase(family);
+    familyWardrobes_.erase(family);
+    addedToWardrobes_.erase(family);
+    removedFamilies_.insert(family);
 }
 
 void World::moveFamilyIn(std::uint32_t family) {

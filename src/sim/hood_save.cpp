@@ -11,6 +11,7 @@
 #include "formats/weather.hpp"
 #include "sim/clock.hpp"
 #include "sim/hood_save_detail.hpp"
+#include "sim/household_combine.hpp"
 #include "sim/lot_businesses.hpp"
 #include "sim/relationship_table.hpp"
 #include "sim/world.hpp"
@@ -301,6 +302,9 @@ HoodSaveCounts fillNeighborhoodPackage(dbpf::PackageImage& hood, const dbpf::Pac
     counts.changedLots += saveBusinesses(hood, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
     if (!sims) {
         return counts;
+    }
+    for (const std::uint32_t family : world.removedFamilies()) {
+        removeHousehold(hood, family);
     }
     counts.wants = hoodsave::saveWants(hood, world, leaveOut ? world.addedNeighbors() : std::set<std::int16_t>{});
     std::tie(counts.dataTables, counts.dataTablesRemoved) =

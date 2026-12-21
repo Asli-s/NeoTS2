@@ -6,6 +6,7 @@
 #include "sim/ground_click.hpp"
 #include "sim/in_view.hpp"
 #include "sim/linked_interactions.hpp"
+#include "sim/lot_clearing.hpp"
 #include "sim/lot_businesses.hpp"
 #include "sim/object_model.hpp"
 
@@ -415,7 +416,13 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
             }
             return std::nullopt;
         });
-        world_.setSavedLotMoneyReader([hood](std::int32_t lot) -> std::optional<World::SavedLotMoney> {
+        std::set<std::int32_t> movedOutOf;
+        for (const auto& [id, shape] : loaded.lotShapes) {
+            if (shape.movedOutOf) {
+                movedOutOf.insert(id);
+            }
+        }
+        world_.setSavedLotMoneyReader([hood, movedOutOf](std::int32_t lot) -> std::optional<World::SavedLotMoney> {
             std::filesystem::path file = hood.parent_path() / "Lots" / hood.parent_path().filename();
             file += "_Lot" + std::to_string(lot) + ".package";
             std::error_code ec;
@@ -449,7 +456,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
                     money = World::SavedLotMoney{std::nullopt, land};
                 }
                 if (money && parts && flags) {
-                    money->value = simi::lotValue(*parts, (*flags & kLeaveOutSecond) == kLeaveOutSecond);
+                    money->value = simi::lotValue(*parts, (*flags & kLeaveOutSecond) == kLeaveOutSecond || movedOutOf.contains(lot));
                 }
                 return money;
             } catch (const std::exception& ex) {
@@ -493,6 +500,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     vm_.onStep = std::move(onLoadStep);
     makeGlobalObjects(world_, code_, vm_);
     startObjects();
+    clearAfterMoveOut();
     if (!saved.importSignatures.empty()) {
         imported_ = true;
         constexpr std::uint32_t kTemplateSignature = 2;
@@ -2085,6 +2093,35 @@ void LotSimulation::countCollegeHour() {
             --sim->personData[kCollegeHours];
         }
     }
+}
+
+void LotSimulation::clearAfterMoveOut() {
+    constexpr std::size_t kNeighborhoodTypeGlobal = 0x36;
+    constexpr std::int16_t kCollege = 2;
+    constexpr std::uint8_t kResidential = 0, kDorm = 2, kGreekHouse = 3;
+    const auto lot = world_.lotNumber();
+    if (!lot || !lotDescription_ || !lotDescription_->movedOutOf) {
+        return;
+    }
+    // Lots saved by NeoTS2 before it reset the flag can have it with a family living there.
+    if (householdIsOnLot(world_)) {
+        return;
+    }
+    // Student housing keeps its furnishings.
+    const std::uint8_t type = world_.lotType();
+    const bool furnishings = type != kDorm && type != kGreekHouse && (type != kResidential || vm_.globals[kNeighborhoodTypeGlobal] != kCollege);
+    world_.removeBusiness(*lot);
+    const std::vector<std::int16_t> left = objectsLeftBehind(world_, code_, furnishings);
+    for (const std::int16_t id : left) {
+        if (SimObject* object = world_.find(id)) {
+            vm_.removeObject(*object);
+        }
+    }
+    removeSlotContents(world_, vm_.resetSim);
+    forgetRemoved();
+    purgeRemoved();
+    makeGlobalObjects(world_, code_, vm_);
+    diag::info(std::format("lot {}: cleared after its household moved out, {} objects", *lot, left.size()));
 }
 
 void LotSimulation::runImportLot(bool fromTemplate) {

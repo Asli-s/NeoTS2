@@ -88,6 +88,52 @@ CombineRefusal combineRefusal(const HouseholdCount& lot, const HouseholdCount& m
     return humans == 0 ? CombineRefusal::NoHumans : CombineRefusal::None;
 }
 
+void removeHousehold(dbpf::PackageImage& hood, std::uint32_t family) {
+    for (dbpf::StoredResource& r : hood.resources) {
+        if (r.key.type != ngbh::kType) {
+            continue;
+        }
+        if (auto record = ngbh::readRecord(bodyOf(r));
+            record && std::erase_if(record->families, [&](const auto& entry) { return entry.first == static_cast<std::int16_t>(family); }) > 0) {
+            r = dbpf::storeResource(r.key, ngbh::writeRecord(*record));
+        }
+    }
+    // BUGFIX: the game leaves a wardrobe index whose object the wardrobe lists twice, so a
+    // household given the same id later would own it. Every index filed under it goes.
+    const scenegraph::Link collection{content::kCollectionType, kLocalGroup, family, 0};
+    std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> wardrobe;
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, const dbpf::StoredResource*> lists;
+    for (const dbpf::StoredResource& r : hood.resources) {
+        if (r.key.type == reflist::kType) {
+            lists[{r.key.group, r.key.instance, r.key.instanceHigh}] = &r;
+        }
+    }
+    for (const dbpf::StoredResource& r : hood.resources) {
+        if (r.key.type != content::kBinaryIndexType) {
+            continue;
+        }
+        const auto list = lists.find({r.key.group, r.key.instance, r.key.instanceHigh});
+        if (list == lists.end()) {
+            continue;
+        }
+        try {
+            const auto keys = content::binaryIndexKeys(propset::parse(bodyOf(r)), reflist::parse(bodyOf(*list->second)));
+            if (keys && keys->collection == collection) {
+                wardrobe.insert({r.key.group, r.key.instance, r.key.instanceHigh});
+            }
+        } catch (const std::runtime_error&) {
+            continue;
+        }
+    }
+    dbpf::removeResources(hood, [&](const dbpf::ResourceKey& key) {
+        const bool ownInstance = key.group == kLocalGroup && key.instance == family && key.instanceHigh == 0;
+        if (ownInstance && (key.type == fami::kType || key.type == kStringsType || key.type == content::kCollectionType || key.type == reflist::kType)) {
+            return true;
+        }
+        return (key.type == content::kBinaryIndexType || key.type == reflist::kType) && wardrobe.contains({key.group, key.instance, key.instanceHigh});
+    });
+}
+
 std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, std::uint32_t lot) {
     try {
         if (moving == lot) {
@@ -106,8 +152,7 @@ std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, st
         if (record == hood.resources.end()) {
             return "the neighborhood's package has no neighborhood record";
         }
-        std::optional<ngbh::Record> neighborhood = ngbh::readRecord(bodyOf(*record));
-        if (!neighborhood) {
+        if (!ngbh::readRecord(bodyOf(*record))) {
             return "the neighborhood record is of a version the game has not saved yet (a neighborhood as shipped), which NeoTS2 can't write";
         }
         // A Sim's description is that of the lowest neighbor id with its GUID.
@@ -154,45 +199,12 @@ std::string combineHouseholds(dbpf::PackageImage& hood, std::uint32_t moving, st
             moved.emplace_back(description->second.first, std::move(changed));
         }
         to.funds = static_cast<std::int32_t>(static_cast<std::uint32_t>(to.funds) + static_cast<std::uint32_t>(from.funds));
-        std::erase_if(neighborhood->families, [&](const auto& entry) { return entry.first == static_cast<std::int16_t>(moving); });
-
-        // BUGFIX: the game leaves a wardrobe index whose object the wardrobe lists twice, so a
-        // household given the same id later would own it. Every index filed under it goes.
-        const scenegraph::Link collection{content::kCollectionType, kLocalGroup, moving, 0};
-        std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> wardrobe;
-        std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, const dbpf::StoredResource*> lists;
-        for (const dbpf::StoredResource& r : hood.resources) {
-            if (r.key.type == reflist::kType) {
-                lists[{r.key.group, r.key.instance, r.key.instanceHigh}] = &r;
-            }
-        }
-        for (const dbpf::StoredResource& r : hood.resources) {
-            if (r.key.type != content::kBinaryIndexType) {
-                continue;
-            }
-            const auto list = lists.find({r.key.group, r.key.instance, r.key.instanceHigh});
-            if (list == lists.end()) {
-                continue;
-            }
-            const auto links = reflist::parse(bodyOf(*list->second));
-            const auto keys = content::binaryIndexKeys(propset::parse(bodyOf(r)), links);
-            if (keys && keys->collection == collection) {
-                wardrobe.insert({r.key.group, r.key.instance, r.key.instanceHigh});
-            }
-        }
 
         for (auto& [index, changed] : moved) {
             hood.resources[index] = dbpf::storeResource(hood.resources[index].key, sdsc::writeRecord(changed));
         }
         *lotRecord = dbpf::storeResource(lotRecord->key, fami::write(to));
-        *record = dbpf::storeResource(record->key, ngbh::writeRecord(*neighborhood));
-        dbpf::removeResources(hood, [&](const dbpf::ResourceKey& key) {
-            const bool ownInstance = key.group == kLocalGroup && key.instance == moving && key.instanceHigh == 0;
-            if (ownInstance && (key.type == fami::kType || key.type == kStringsType || key.type == content::kCollectionType || key.type == reflist::kType)) {
-                return true;
-            }
-            return (key.type == content::kBinaryIndexType || key.type == reflist::kType) && wardrobe.contains({key.group, key.instance, key.instanceHigh});
-        });
+        removeHousehold(hood, moving);
         return {};
     } catch (const std::exception& ex) {
         return ex.what();
