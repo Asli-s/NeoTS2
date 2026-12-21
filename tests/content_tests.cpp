@@ -1889,6 +1889,23 @@ void wantNamesTakeTheirObject() {
     CHECK(nameWithObject("Buy This", "a", "b", "c") == "Buy This");
 }
 
+void wantBadgesShowTheLevel() {
+    using ts2::content::skillNameLine;
+    using ts2::content::wantBadge;
+    using ts2::content::WantArgument;
+    CHECK(skillNameLine(0x09) == 1 && skillNameLine(0x0B) == 4 && skillNameLine(0x0C) == 3 && skillNameLine(0x0F) == 7);
+    CHECK(skillNameLine(0) == 0 && skillNameLine(0x0D) == 0 && skillNameLine(0x13) == 0 && skillNameLine(-1) == 0);
+    constexpr std::uint32_t kOwn = 0xC0050125;
+    CHECK(wantBadge(WantArgument::Skill, 0x0F, 1, kOwn) == 0xC0050411);
+    CHECK(wantBadge(WantArgument::Career, 0x1234, 10, kOwn) == 0xC0050450);
+    CHECK(wantBadge(WantArgument::Skill, 0x0F, 20, kOwn) == 0xC0050455 && wantBadge(WantArgument::Skill, 0x0F, 50, kOwn) == 0xC0050460);
+    CHECK(wantBadge(WantArgument::Skill, 0x0F, 0, kOwn) == kOwn && wantBadge(WantArgument::Skill, 0x0F, 11, kOwn) == kOwn);
+    CHECK(wantBadge(WantArgument::Skill, 0x0F, -1, kOwn) == kOwn && wantBadge(WantArgument::Object, 5, 3, kOwn) == kOwn);
+    CHECK(wantBadge(WantArgument::None, 0, 0, kOwn) == kOwn);
+    CHECK(wantBadge(WantArgument::Skill, 0, 0, kOwn) == 0 && wantBadge(WantArgument::Sim, 0, 3, kOwn) == 0);
+    CHECK(wantBadge(WantArgument::Object, 0, 3, kOwn) == kOwn && wantBadge(WantArgument::Skill, 0, 3, kOwn) == 0xC0050415);
+}
+
 // WantTuning's influence curve, read and inverted as the game keeps it (levels by points),
 // and the influence bar's value from it: a level 0..5 times 0.2, as 0..100.
 void influenceCurveIsReadAndInverted() {
@@ -3616,6 +3633,7 @@ std::vector<Test> contentTests() {
         {"live panel texts as the game", livePanelTextsAsTheGame},
         {"want categories are read", wantCategoriesAreRead},
         {"want names take their object", wantNamesTakeTheirObject},
+        {"want badges show the level", wantBadgesShowTheLevel},
         {"want definitions are read", wantDefinitionsAreRead},
         {"influence curve is read and inverted", influenceCurveIsReadAndInverted},
         {"want icon is placed on its picture", wantIconIsPlacedOnItsPicture},

@@ -848,8 +848,8 @@ public:
         std::vector<ts2::scenegraph::Link> starting;
     };
     ShopClothes shopClothes(std::uint32_t age, std::uint32_t gender, std::uint32_t species, std::uint32_t category);
-    // Whether the pieces of `cart` that are no whole outfits give the household new outfits to wear in
-    // the category, for every age and gender they are for.
+    // Whether each top and bottom of `cart` has something in the cart or the family's wardrobe to go
+    // with in the category.
     bool cartMakesOutfits(std::uint32_t family, std::uint32_t category, const std::vector<ts2::scenegraph::Link>& cart);
     // The hair of `sim` for another age or gender, as it wears it in outfit `category`. Nullopt when
     // the hair has none for them.

@@ -1085,8 +1085,7 @@ std::vector<WantsPanel::Want> LotUi::panelWants(LotLife& life, const std::vector
             p.primaryIcon = d->primaryIcon;
             p.power = d->level == ts2::content::WantLevel::Power;
             p.influence = d->influence != 0;
-            // The badge needs the argument set (wants without an argument kind always have it).
-            p.secondaryIcon = kind == WantArgument::None || w.argument != 0 ? d->secondaryIcon : 0;
+            p.secondaryIcon = ts2::content::wantBadge(kind, w.argument, w.value, d->secondaryIcon);
             if (kind == WantArgument::Category) {
                 if (const auto* category = life.wantCategory(static_cast<std::uint32_t>(w.argument))) {
                     p.primaryIcon = category->primaryIcon != 0 ? category->primaryIcon : p.primaryIcon;
@@ -1110,9 +1109,10 @@ std::vector<WantsPanel::Want> LotUi::panelWants(LotLife& life, const std::vector
 }
 
 // A want popup's texts, as the game's want text builder makes them: the name from the want's string
-// set (row 1, or 2 for a female Sim, with the target, $Value and $Money put in, a career want's track,
-// job title and level, and row 3 when there is no target, nothing to put in or a token not put in yet),
-// then its aspiration and influence values. Then the description (row 4).
+// set (row 1, or 2 for a female Sim, with the target, $Value and $Money put in, a skill want's skill and
+// level, a career want's track, job title and level, and row 3 when there is no target, nothing to put in
+// or a token not put in yet). A badge want is named by the badge itself. The name is followed by
+// its aspiration and influence values, then the description (row 4).
 void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::content::WantDefinition& d, WantsPanel::Want& p) {
     using ts2::content::WantArgument;
     const std::uint32_t texts = ts2::hash::groupId("Wants");
@@ -1129,6 +1129,7 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
         }
         return text;
     };
+    constexpr std::uint32_t kLiveText = 0x7F96C284;
     std::string name;
     const auto kind = static_cast<WantArgument>(w.type);
     // $Value is the want's value times its definition's multiplier.
@@ -1165,6 +1166,22 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
             name = replaceAll(row(1), "$CareerTrack", life.objectName(static_cast<std::uint32_t>(w.argument)));
             name = replaceAll(replaceAll(name, "$JobTitle", title), "$Level", ts2::content::groupedNumber(w.value));
         }
+    } else if (kind == WantArgument::Skill) {
+        // An argument that is no skill leaves row 3.
+        constexpr std::uint32_t kSkillNames = 0x88;
+        const std::uint32_t line = ts2::content::skillNameLine(w.argument);
+        const std::string skill = line != 0 ? screen_.data().text(kLiveText, kSkillNames << 16 | line) : std::string();
+        if (!skill.empty()) {
+            name = replaceAll(replaceAll(row(1), "$Skill", skill), "$Level", ts2::content::groupedNumber(w.value));
+        }
+    } else if (kind == WantArgument::Badge) {
+        // The badge object's catalog text has a line for each level.
+        constexpr std::uint16_t kCatalogTexts = 0x7D0;
+        auto& code = life.simulation().code();
+        const auto* badge = code.objectType(static_cast<std::uint32_t>(w.argument));
+        if (badge != nullptr && w.value >= 1) {
+            name = code.catalogString(badge->group, kCatalogTexts, static_cast<std::size_t>(w.value - 1)).value_or("");
+        }
     } else if (kind == WantArgument::None) {
         // Row 1 only when it has a value to put in.
         const std::string plain = row(1), filled = withValue(plain);
@@ -1175,7 +1192,7 @@ void LotUi::wantPopupTexts(LotLife& life, const ts2::swaf::Want& w, const ts2::c
         name = name.empty() ? row(1) : name;
     }
     // The values: entries 0xB "Aspiration Value" and 8 "Influence Value" of Live text table 0x9F.
-    constexpr std::uint32_t kLiveText = 0x7F96C284, kValues = 0x9F;
+    constexpr std::uint32_t kValues = 0x9F;
     auto value = [&](std::uint32_t label, std::int32_t v) {
         return "\n" + screen_.data().text(kLiveText, kValues << 16 | label) + (v < 0 ? " " : " +") + ts2::content::groupedNumber(v);
     };

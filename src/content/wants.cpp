@@ -7,6 +7,7 @@
 #include "parse_float.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cstdlib>
@@ -138,6 +139,41 @@ std::string nameWithObject(std::string name, const std::string& type, const std:
         }
     }
     return name;
+}
+
+std::uint32_t skillNameLine(std::int32_t personData) {
+    switch (personData) {
+    case 0x09: return 1;  // cleaning
+    case 0x0A: return 2;  // cooking
+    case 0x0B: return 4;  // charisma
+    case 0x0C: return 3;  // mechanical
+    case 0x0F: return 7;  // creativity
+    case 0x11: return 5;  // body
+    case 0x12: return 6;  // logic
+    default: return 0;
+    }
+}
+
+std::uint32_t wantBadge(WantArgument kind, std::int32_t argument, std::int16_t value, std::uint32_t definitionBadge) {
+    // A want about something shows no badge until it says what it is about. A value alone is enough,
+    // except for a want about a Sim.
+    if (kind != WantArgument::None && argument == 0 && (kind == WantArgument::Sim || value == 0)) {
+        return 0;
+    }
+    if (kind == WantArgument::Skill || kind == WantArgument::Career) {
+        constexpr std::array<std::uint32_t, 10> kLevelBadges{0xC0050411, 0xC0050412, 0xC0050415, 0xC0050420, 0xC0050425,
+                                                        0xC0050430, 0xC0050435, 0xC0050440, 0xC0050445, 0xC0050450};
+        if (value >= 1 && value <= static_cast<std::int16_t>(kLevelBadges.size())) {
+            return kLevelBadges[static_cast<std::size_t>(value - 1)];
+        }
+        if (value == 20) {
+            return 0xC0050455;
+        }
+        if (value == 50) {
+            return 0xC0050460;
+        }
+    }
+    return definitionBadge;
 }
 
 std::vector<LifetimeWant> parseLifetimeWants(std::string_view tuning) {

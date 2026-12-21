@@ -3753,6 +3753,56 @@ void unusedWantRecordsAreDropped() {
     CHECK(records[kTrigger][0].flags == 8);
 }
 
+void objectWantsMetWithoutAnObjectAreHad() {
+    constexpr std::uint32_t kTrigger = 0x0DDD0001, kBuy = 0x0DDD0002, kRack = 0x0DDD0010, kOther = 0x0DDD0011;
+    using ts2::content::WantArgument;
+    using ts2::content::WantOperator;
+    const auto offeredAfter = [&](std::int32_t object) {
+        MemoryCodeSource code;
+        ts2::sim::World world;
+        Vm vm(code, {}, &world);
+        auto hood = std::make_shared<ts2::sim::SavedNeighborhood>();
+        hood->neighborIds = {27};
+        hood->neighbors[27].guid = 0x51515151;
+        const auto record = [](std::uint32_t guid, WantArgument kind, std::int32_t argument, std::int32_t time) {
+            ts2::swaf::Want want;
+            want.id = 27;
+            want.guid = guid;
+            want.type = static_cast<std::uint8_t>(kind);
+            want.argument = argument;
+            want.tail = {time, 0, 0};
+            return want;
+        };
+        auto& history = hood->wantHistories[27];
+        history.time = 2000;
+        history.records[kTrigger] = {record(kTrigger, WantArgument::None, 0, 1000)};
+        history.records[kBuy] = {record(kBuy, WantArgument::Object, object, 1500)};
+        world.setNeighborhood(hood);
+        auto defs = std::make_shared<ts2::content::WantDefinitions>();
+        defs->byGuid[kTrigger] = {kTrigger, "trigger", WantArgument::None, WantOperator::None, 0, ""};
+        defs->byGuid[kBuy] = {kBuy, "buy", WantArgument::Object, WantOperator::None, 500, ""};
+        world.setWantDefinitions(defs);
+        auto trees = std::make_shared<std::vector<ts2::want_trees::Tree>>(1);
+        auto& tree = trees->front();
+        tree.nodes.resize(2);
+        tree.nodes[0].wantId = kTrigger;
+        tree.nodes[0].visible = false;
+        tree.nodes[0].children = {1};
+        tree.nodes[1].wantId = kBuy;
+        tree.nodes[1].parent = 0;
+        tree.nodes[1].objectField = kRack;
+        tree.nodes[1].lifetime = 24;  // hours
+        world.setWantTrees(trees);
+        ts2::sim::queueWantRefill(world, 27, 3);
+        ts2::sim::finishWantRefill({world, code, vm, 1}, 27);
+        const ts2::swaf::Want& first = world.neighborWants(27)[0];
+        return first.guid == kBuy && first.argument == static_cast<std::int32_t>(kRack);
+    };
+    CHECK(!offeredAfter(0));
+    CHECK(!offeredAfter(kRack));
+    CHECK(offeredAfter(kOther));
+}
+
 // A Sim that comes with the lot is queued for new wants when it has no lifetime want or too few
 // places, and not when it has them all. Pets are left alone.
 void simsWithoutWantsAreQueued() {
@@ -4588,6 +4638,7 @@ std::vector<Test> vmInteractionTests() {
         {"Want Satisfy matches current wants", wantSatisfyMatchesCurrentWants},
         {"want refills use the saved lists", wantRefillUsesTheSavedLists},
         {"unused want records are dropped", unusedWantRecordsAreDropped},
+        {"object wants met without an object are had", objectWantsMetWithoutAnObjectAreHad},
         {"sims without wants are queued", simsWithoutWantsAreQueued},
         {"lifetime wants give points once", lifetimeWantsGivePointsOnce},
         {"scripts change want histories", scriptsChangeWantHistories},

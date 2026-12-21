@@ -81,7 +81,9 @@ struct Item {
     std::size_t record = 0;  // a history record's place in its want's group
 };
 
-// Whether a history record is an event of this node's want, by the node's subject.
+// Whether a history record is an event of this node's want, by the node's subject. An event of an
+// object want that names no object goes with any object's node: buying clothes names none, while the
+// want for new clothes names a clothing rack.
 bool nodeMatches(const Node& node, const WantDefinition& def, const swaf::Want& event, CodeSource& code) {
     if (event.guid != node.wantId) {
         return false;
@@ -93,7 +95,7 @@ bool nodeMatches(const Node& node, const WantDefinition& def, const swaf::Want& 
     case WantArgument::Sim:
         break;
     case WantArgument::Object:
-        if (objectField != 0 && (event.argument == 0 || event.argument != objectField)) {
+        if (objectField != 0 && event.argument != 0 && event.argument != objectField) {
             return false;
         }
         break;

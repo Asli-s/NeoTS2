@@ -153,6 +153,13 @@ OutfitRack outfitRack(const OutfitCatalog& catalog, const std::vector<scenegraph
 std::uint32_t wardrobeOutfitCount(const OutfitCatalog& catalog, const std::vector<scenegraph::Link>& wardrobe, std::uint32_t age,
                                   std::uint32_t gender, std::uint32_t category);
 
+// Whether each top and bottom of `cart` can be worn in `category` with a piece of the wardrobe or the
+// cart, by a human of at least one age and gender both are for. Whole outfits always can.
+// BUGFIX: the game wants a new outfit for every age the cart is for, so it also warns about an adult's
+// top and bottom that go together when only one of them fits young adults too.
+bool cartMakesOutfits(const OutfitCatalog& catalog, const std::vector<scenegraph::Link>& wardrobe,
+                      const std::vector<scenegraph::Link>& cart, std::uint32_t category);
+
 // The outfit a Sim wears in `category`, by part: its hair, face, top, body, bottom and glasses lists
 // (parts 1, 2, 4, 8, 0x10 and 0x20). Plan Outfit starts from it.
 std::map<std::uint32_t, std::vector<scenegraph::Link>> wornOutfit(const AgeData& sim, std::uint32_t category);

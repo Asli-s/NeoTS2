@@ -125,6 +125,14 @@ std::map<std::uint32_t, WantCategory> parseWantCategories(std::string_view tunin
 // and $Object (the object's own name), each in place of every token of its kind.
 std::string nameWithObject(std::string name, const std::string& type, const std::string& typePlural, const std::string& object);
 
+// The line (counted from 1) of Live text table 0x88 that names a skill, given by its person data
+// field. 0 for a field that is no skill.
+[[nodiscard]] std::uint32_t skillNameLine(std::int32_t personData);
+
+// The small badge picture on a want's icon, 0 for none. A skill or career want with a level that has
+// a badge of its own shows that number, any other want its definition's badge (`definitionBadge`).
+[[nodiscard]] std::uint32_t wantBadge(WantArgument kind, std::int32_t argument, std::int16_t value, std::uint32_t definitionBadge);
+
 // Reads the influence curve of a WantTuning text (`<influenceTuning curve = "(0;0) (1;2000) ..."/>`,
 // points by level). None when it is missing or has a point it can't read.
 std::optional<TuningCurve> parseInfluenceCurve(std::string_view tuning);

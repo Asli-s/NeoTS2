@@ -1017,33 +1017,7 @@ LotLife::ShopClothes LotLife::shopClothes(std::uint32_t age, std::uint32_t gende
 }
 
 bool LotLife::cartMakesOutfits(std::uint32_t family, std::uint32_t category, const std::vector<ts2::scenegraph::Link>& cart) {
-    constexpr std::uint32_t kBody = 0x08, kFemale = 1, kMale = 2, kLastAge = 0x40;
-    const auto& owned = sim_->world().familyWardrobe(family);
-    auto after = owned;
-    std::map<std::uint32_t, std::uint32_t> ages;  // of the new pieces, by gender
-    for (const auto& piece : cart) {
-        const auto* part = ts2::scene::findPart(outfitCatalog_.get(), piece);
-        if (part == nullptr || (part->parts & kBody) != 0) {
-            continue;
-        }
-        after.push_back(piece);
-        for (const std::uint32_t gender : {kFemale, kMale}) {
-            if ((part->gender & gender) != 0) {
-                ages[gender] |= part->age;
-            }
-        }
-    }
-    for (const auto& [gender, flags] : ages) {
-        for (std::uint32_t age = 1; age <= kLastAge; age <<= 1) {
-            const auto outfits = [&](const std::vector<ts2::scenegraph::Link>& wardrobe) {
-                return ts2::scene::wardrobeOutfitCount(outfitCatalog_.get(), wardrobe, age, gender, category);
-            };
-            if ((flags & age) != 0 && outfits(after) <= outfits(owned)) {
-                return false;
-            }
-        }
-    }
-    return true;
+    return ts2::scene::cartMakesOutfits(outfitCatalog_.get(), sim_->world().familyWardrobe(family), cart, category);
 }
 
 std::optional<ts2::scenegraph::Link> LotLife::shopViewHair(const AppearanceHairs& sim, std::uint32_t age, std::uint32_t gender,

@@ -1340,6 +1340,39 @@ std::uint32_t wardrobeOutfitCount(const OutfitCatalog& catalog, const std::vecto
     return tops * bottoms + bodies;
 }
 
+bool cartMakesOutfits(const OutfitCatalog& catalog, const std::vector<sg::Link>& wardrobe, const std::vector<sg::Link>& cart,
+                      std::uint32_t category) {
+    struct Worn {
+        std::uint32_t ages = 0, genders = 0;
+    };
+    std::vector<Worn> tops, bottoms, newTops, newBottoms;
+    const auto add = [&](const std::vector<sg::Link>& pieces, bool isNew) {
+        for (const auto& key : pieces) {
+            const CatalogPart* part = findPart(catalog, key);
+            if (part == nullptr || (part->parts & (kTop | kBottom)) == 0 || (part->species & kHuman) == 0 ||
+                (part->category != 0 && (part->category & category) == 0)) {
+                continue;
+            }
+            const bool top = (part->parts & kTop) != 0;
+            const Worn worn{part->age, part->gender};
+            (top ? tops : bottoms).push_back(worn);
+            if (isNew) {
+                (top ? newTops : newBottoms).push_back(worn);
+            }
+        }
+    };
+    add(wardrobe, false);
+    add(cart, true);
+    const auto allMatch = [](const std::vector<Worn>& pieces, const std::vector<Worn>& others) {
+        return std::ranges::all_of(pieces, [&](const Worn& piece) {
+            return std::ranges::any_of(others, [&](const Worn& other) {
+                return (piece.ages & other.ages) != 0 && (piece.genders & other.genders) != 0;
+            });
+        });
+    };
+    return allMatch(newTops, bottoms) && allMatch(newBottoms, tops);
+}
+
 std::map<std::uint32_t, std::vector<sg::Link>> wornOutfit(const AgeData& sim, std::uint32_t category) {
     std::map<std::uint32_t, std::vector<sg::Link>> worn;
     for (const std::uint32_t part : kPlannedParts) {

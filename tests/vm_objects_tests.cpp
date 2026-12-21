@@ -4847,7 +4847,6 @@ void boughtClothesArePaidAtOnce() {
     CHECK(vm.resume(shopper).outcome == Outcome::True && ts2::sim::funds(vm.globals) == 760);
     CHECK(world.familyWardrobeHas(6, top) && world.familyWardrobeHas(6, bottom));
 
-    // Answering No to the warning closes the window with nothing bought.
     CHECK(start() == Outcome::Sleeping);
     world.answerBuyClothes(std::vector<ts2::scenegraph::Link>{});
     CHECK(vm.resume(shopper).outcome == Outcome::True && ts2::sim::funds(vm.globals) == 760);

@@ -170,8 +170,10 @@ std::optional<ts2::tga::Pixels> BuyClothesDialog::figure(unsigned width, unsigne
     return source_.simView ? source_.simView(age_, gender_, worn, width, height, turn) : std::nullopt;
 }
 
-// Paying at once, the buyer is asked first when a top or bottom has nothing to go with. The game closes
-// the window after No too, with nothing bought.
+// Paying at once, the buyer is asked first when a top or bottom has nothing to go with. No closes the
+// window with nothing bought, as Cancel does.
+// BUGFIX: the game closes it as if OK was pressed, so its script still sends the Sim to the register with
+// a shopping bag, and fulfills the want for new clothes.
 bool BuyClothesDialog::accept(ts2::ui::Screen& screen) {
     if (source_.makesOutfits && !source_.makesOutfits(cart_)) {
         auto& data = screen.data();
@@ -188,7 +190,7 @@ std::optional<bool> BuyClothesDialog::questionClicked(ts2::ui::Screen& screen, i
         return std::nullopt;
     }
     ask_.close(screen);
-    answer_ = *button == kYes ? sortedCart() : std::vector<Piece>{};
+    answer_ = *button == kYes ? Answer(sortedCart()) : std::nullopt;
     return true;
 }
 

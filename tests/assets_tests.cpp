@@ -1699,6 +1699,35 @@ void outfitsArePlanned() {
     CHECK(ids(sim.lists.at(0x10008)) == Ids({3}) && ids(sim.lists.at(0x80001)) == Ids({20}));
 }
 
+void cartsNeedSomethingToGoWith() {
+    constexpr std::uint32_t kEveryday = 1, kSwimwear = 8, kTop = 4, kBody = 8, kBottom = 0x10, kFemale = 1, kMale = 2;
+    constexpr std::uint32_t kTeen = 4, kAdult = 8, kAdultAndYoungAdult = 0x48;
+    ts2::scene::OutfitCatalog catalog;
+    const auto piece = [&](std::uint32_t instance, std::uint32_t parts, std::uint32_t age, std::uint32_t gender, std::uint32_t category) {
+        ts2::scene::CatalogPart part;
+        part.key = {0xEBCF3E27, 1, instance, 0};
+        part.parts = parts;
+        part.age = age;
+        part.gender = gender;
+        part.category = category;
+        catalog.parts.push_back(part);
+        return part.key;
+    };
+    const auto top = piece(1, kTop, kAdultAndYoungAdult, kFemale, kEveryday);
+    const auto bottom = piece(2, kBottom, kAdult, kFemale, kEveryday);
+    const auto manBottom = piece(3, kBottom, kAdult, kMale, kEveryday);
+    const auto teenBottom = piece(4, kBottom, kTeen, kFemale, kEveryday);
+    const auto swimBottom = piece(5, kBottom, kAdult, kFemale, kSwimwear);
+    const auto body = piece(6, kBody, kAdult, kFemale, kEveryday);
+    const auto makes = [&](const std::vector<sg::Link>& wardrobe, const std::vector<sg::Link>& cart) {
+        return ts2::scene::cartMakesOutfits(catalog, wardrobe, cart, kEveryday);
+    };
+    CHECK(makes({}, {top, bottom}) && makes({bottom}, {top}) && makes({top}, {bottom}) && makes({}, {body}));
+    CHECK(!makes({}, {top}) && !makes({}, {bottom}) && !makes({body}, {top}));
+    CHECK(!makes({manBottom, teenBottom, swimBottom}, {top}));
+    CHECK(!makes({}, {top, bottom, manBottom}));  // the man's has no top
+}
+
 // Jewelry is kept outfit by outfit, one piece a bin, and a piece shows in the outfits that list it.
 void jewelryPerOutfit() {
     using namespace ts2::scene;
@@ -3588,6 +3617,7 @@ std::vector<Test> assetTests() {
         {"trees of one kind look different", treesOfOneKindLookDifferent},
         {"neon greens get softer", neonGreensGetSofter},
         {"pines take the fir's boughs", pinesTakeTheFirsBoughs},
+        {"carts need something to go with", cartsNeedSomethingToGoWith},
         {"small meshes take fewer triangles", smallMeshesTakeFewerTriangles},
         {"the ground storey has no floor sides", theGroundStoreyHasNoFloorSides},
     };
