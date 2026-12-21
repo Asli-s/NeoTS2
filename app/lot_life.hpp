@@ -993,6 +993,7 @@ private:
     void placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uint32_t>& movedContainers, bool firstPass,
                           std::set<std::uint32_t>& placedNow);
     void hideModels(ts2::scene::Scene& scene);
+    bool waitsBelow(const ts2::sim::SimObject& object);
     void followClips(ts2::scene::Scene& scene);
     void animateObjects(ts2::scene::Scene& scene);
     void hangInAnimated(ts2::scene::Scene& scene);

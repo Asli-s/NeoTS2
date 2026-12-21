@@ -1954,7 +1954,7 @@ void effectsFileReads() {
     u32(0);
     u8(0);
     f32(2);
-    for (int k = 0; k < 9; ++k) f32(k % 4 == 0 ? 1.0f : 0.0f);
+    for (int k = 0; k < 9; ++k) f32(static_cast<float>(k));
     for (int k = 0; k < 3; ++k) f32(static_cast<float>(k));
     u8(0);
     u8(0);
@@ -2044,6 +2044,7 @@ void effectsFileReads() {
     const auto* e = f.find("nhoodmotion");
     CHECK(e && e->flags == 0x10 && e->components.size() == 1);
     CHECK(e && e->components[0].type == 8 && e->components[0].index == 0 && e->components[0].offset[2] == 2);
+    CHECK((e && e->components[0].orientation == std::array<float, 9>{0, 3, 6, 1, 4, 7, 2, 5, 8}));
     CHECK(e && e->components[0].state == 0x20 && e->components[0].stateMask == 0x60 && !f.find("missing"));
     CHECK(e && e->components[0].group == 1 && e->components[0].weight == 32768 && e->components[0].scale == 2);
     CHECK(f.decals.size() == 1 && f.decals[0].texture == "flowerbed" && f.decals[0].flags == 0x40 && f.decals[0].life == 20);

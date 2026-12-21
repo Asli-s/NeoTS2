@@ -609,6 +609,9 @@ void Game::showSimStorey(const ts2::sim::SimObject& object) {
 }
 
 void Game::followSimStorey() {
+    if (cutsceneView_) {
+        return;  // the scene shows its own storey
+    }
     if (const auto* object = orbit_.subject && lotLife_ ? lotLife_->simulation().world().find(trackedSim_) : nullptr) {
         showSimStorey(*object);
     }

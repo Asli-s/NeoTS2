@@ -305,8 +305,8 @@ struct ModelBlock {
 };
 
 // One part of a visual effect: a block, by its type and its place in that type's list, placed by
-// `orientation` (3x3, rows), `offset` and `scale`. It plays only while the game's state matches `state`
-// under `stateMask`.
+// `orientation` (3x3, rows, which the file keeps by columns), `offset` and `scale`. It plays only while
+// the game's state matches `state` under `stateMask`.
 struct Component {
     static constexpr std::uint32_t kIgnoreLength = 0x1;  // the effect can finish while this part still plays
     static constexpr std::uint32_t kStateList = 0x8;     // one of a run of blocks that one part switches between

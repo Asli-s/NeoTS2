@@ -480,8 +480,10 @@ Component component(Reader& r, std::uint16_t effectVersion) {
     c.flags = r.u32();
     r.u8();
     c.scale = r.f32();
-    for (float& v : c.orientation) {
-        v = r.f32();
+    for (std::size_t column = 0; column < 3; ++column) {
+        for (std::size_t row = 0; row < 3; ++row) {
+            c.orientation[row * 3 + column] = r.f32();
+        }
     }
     c.offset = {r.f32(), r.f32(), r.f32()};
     c.lowestDetail = r.u8();

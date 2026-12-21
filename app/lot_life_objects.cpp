@@ -249,13 +249,28 @@ void LotLife::layWallShadows(ts2::scene::Scene& scene, std::size_t index, const 
     instance.wallShadows = ts2::scene::wallShadowsAt(scene.meshes[static_cast<std::size_t>(instance.mesh)], inLot, instance.level, *scene.lotWalls);
 }
 
+// BUGFIX: a cutscene keeps its props far below its first Sim until their shots, such as the UFOs of an
+// abduction. The ground hides them, but not when the Sim stands on a roof.
+bool LotLife::waitsBelow(const ts2::sim::SimObject& object) {
+    constexpr float kStorey = 3.0f;
+    const auto clip = object.definition.guid() == ts2::sim::kCutsceneProp && object.animation ? animations_.find(object.animation->name) : nullptr;
+    if (!clip) {
+        return false;
+    }
+    const float ms = clipMs(*object.animation, clip->duration, drawnMs());
+    return std::ranges::any_of(clip->channels, [&](const ts2::anim::Channel& c) {
+        return c.kind() == ts2::anim::ChannelKind::Translation && c.components.size() == 3 && ts2::scene::lower(c.name) == "root_trans" &&
+               c.components[2].sample(ms) < -kStorey;
+    });
+}
+
 // Models go as scripts hide them and come back as scripts show them (see modelHidden). Whether what
 // a hidden Sim holds goes with it is not known yet, so each object answers for its own model.
 void LotLife::hideModels(ts2::scene::Scene& scene) {
     const auto& world = sim_->world();
     const auto hiddenId = [&](std::uint32_t id) {
         const auto* object = id <= static_cast<std::uint32_t>(INT16_MAX) ? world.find(static_cast<std::int16_t>(id)) : nullptr;
-        return object != nullptr && (ts2::sim::modelHidden(*object) || (world.cutscene() && world.cutscene()->hides(*object)));
+        return object != nullptr && (ts2::sim::modelHidden(*object) || (world.cutscene() && world.cutscene()->hides(*object)) || waitsBelow(*object));
     };
     const auto hide = [&](std::size_t index, bool hidden) {
         if (index < scene.instances.size() && scene.instances[index].hidden != hidden) {
