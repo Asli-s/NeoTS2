@@ -20,10 +20,8 @@ constexpr std::uint32_t kDisabledBase = 0x76000000;
 constexpr std::uint32_t kLeftCap = 0x100, kRightCap = 0x200, kMiddle = 0x10000;
 constexpr std::uint32_t kLit = 0x100000;  // the knob lit green, while the item is highlighted
 const std::string kFont = "0x2966548b";  // "piemenu"
-constexpr std::array<float, 4> kTextNormal{178 / 255.f, 193 / 255.f, 1, 1};
-constexpr std::array<float, 4> kTextHighlighted{0, 1, 0, 1};
-constexpr std::array<float, 4> kTextDisabled{80 / 255.f, 80 / 255.f, 80 / 255.f, 1};
-// The pie menu script, whose constants name the icon bits' pictures (kIcon0, kIcon1...).
+constexpr std::array<float, 4> kTextFallback{222 / 255.f, 232 / 255.f, 227 / 255.f, 1};
+// The pie menu script, whose constants give the text colors and the icon bits' pictures (kIcon0, kIcon1...).
 constexpr std::uint32_t kScripts = 0xA99D8A11, kPieScript = 0x090617B7, kPieConstants = 0x0BD726B1;
 // The ring icon of a sub-interaction's item.
 constexpr std::uint32_t kNestedIcon = 0x99100200;
@@ -67,15 +65,20 @@ ts2::ui::Window text(int x, int y, int w, int h, const std::string& caption) {
 
 } // namespace
 
-PieMenuUi::PieMenuUi(ts2::ui::Screen& screen, ts2::content::UiData& data) : screen_(screen), moreText_(data.text(kUiText, kMoreText)) {
+PieMenuUi::PieMenuUi(ts2::ui::Screen& screen, ts2::content::UiData& data)
+    : screen_(screen), moreText_(data.text(kUiText, kMoreText)), textNormal_(kTextFallback), textHighlighted_(kTextFallback), textDisabled_(kTextFallback) {
     // Older installs have no such script, and then no icon bits.
     const int script = screen_.load(kScripts, kPieScript, 0, 0);
     if (script < 0) {
         return;
     }
+    const auto constants = screen_.childTexts(screen_.find(script, kPieConstants));
+    textNormal_ = ts2::ui::Screen::constantColorOf(constants, "kPieMenuTextColorNormal", kTextFallback);
+    textHighlighted_ = ts2::ui::Screen::constantColorOf(constants, "kPieMenuTextColorHighlited", kTextFallback);
+    textDisabled_ = ts2::ui::Screen::constantColorOf(constants, "kPieMenuTextColorDisabled", kTextFallback);
     // Lines read "kIcon<bit>=0x<picture>".
     constexpr std::string_view kIcon = "kIcon";
-    for (const std::string& line : screen_.childTexts(screen_.find(script, kPieConstants))) {
+    for (const std::string& line : constants) {
         const std::size_t eq = line.find('=');
         if (!line.starts_with(kIcon) || eq == std::string::npos || line.compare(eq + 1, 2, "0x") != 0) {
             continue;
@@ -253,7 +256,7 @@ int PieMenuUi::addItem(const pie::Item& item, int textWidth, std::uint32_t base,
     const auto size = screen_.textSize(kFont, label);
     shown.text = screen_.addWindows({text(r.x + item.textX, r.y + item.textY, textWidth + 2, size[1] + 2, label)}, r.x + item.textX,
                                     r.y + item.textY, root_);
-    screen_.setTextColor(shown.text, disabled ? kTextDisabled : kTextNormal);
+    screen_.setTextColor(shown.text, disabled ? textDisabled_ : textNormal_);
     shown.disabled = disabled;
     if (knobIndex >= 0) {
         const auto& children = screen_.children(root_);
@@ -367,7 +370,7 @@ void PieMenuUi::highlight(std::optional<std::size_t> item, bool back) {
             screen_.setVisible(s.knob, !on);
             screen_.setVisible(s.litKnob, on);
         }
-        screen_.setTextColor(s.text, on ? kTextHighlighted : kTextNormal);
+        screen_.setTextColor(s.text, on ? textHighlighted_ : textNormal_);
     };
     if (highlighted_ && *highlighted_ < shown_.size()) {
         set(shown_[*highlighted_], false);

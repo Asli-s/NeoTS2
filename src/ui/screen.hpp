@@ -162,6 +162,8 @@ public:
     std::vector<std::string> childTexts(int window) const;
     // The whole number a table of constants (childTexts) gives `name` ("kName=value"), else `fallback`.
     static int constantOf(const std::vector<std::string>& lines, std::string_view name, int fallback);
+    // The same for a color, written "name=red,green,blue" with each from 0 to 255.
+    static std::array<float, 4> constantColorOf(const std::vector<std::string>& lines, std::string_view name, const std::array<float, 4>& fallback);
     int width(int window) const;
     int height(int window) const;
     // The size of the window's image (0 x 0 for none).

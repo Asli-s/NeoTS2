@@ -88,6 +88,7 @@ private:
 
     ts2::ui::Screen& screen_;
     std::string moreText_;
+    std::array<float, 4> textNormal_, textHighlighted_, textDisabled_;
     // The picture of each icon bit, from the pie menu script's kIcon constants. 0 for a bit it doesn't name.
     std::array<std::uint32_t, 16> iconPictures_{};
     std::vector<ts2::sim::PieChoice> choices_;

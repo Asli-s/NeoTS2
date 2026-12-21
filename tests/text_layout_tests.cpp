@@ -416,6 +416,18 @@ void scriptPicturesFollowTheirBlttype() {
 
 // An enlarged picture is twice as wide and tall, keeps a flat colour flat and a clear area clear,
 // and takes on only the picture's own colours or halfway mixes of two of them.
+void scriptConstantsGiveColors() {
+    using Color = std::array<float, 4>;
+    const Color other{0.5f, 0.5f, 0.5f, 1};
+    const std::vector<std::string> lines{"kTextColorNormal=7,42,127", "kText=255, 0,256", "kShort=51", "kEmpty="};
+    const auto of = [&](std::string_view name) { return ts2::ui::Screen::constantColorOf(lines, name, other); };
+    CHECK(of("kTextColorNormal") == (Color{7 / 255.0f, 42 / 255.0f, 127 / 255.0f, 1}));
+    CHECK(of("kText") == (Color{1, 0, 0, 1}));
+    CHECK(of("kShort") == (Color{51 / 255.0f, 0, 0, 1}));
+    CHECK(of("kEmpty") == (Color{0, 0, 0, 1}));
+    CHECK(of("kMissing") == other);
+}
+
 void edgeEnlargingKeepsFlatAreas() {
     using ts2::tga::Pixels;
     CHECK(ts2::ui::edgeUpscale2x(Pixels{}).rgba.empty());
@@ -491,5 +503,6 @@ std::vector<Test> textLayoutTests() {
         {"windows keep the mouse as in the game", windowsKeepTheMouseAsInTheGame},
         {"see-through windows let the mouse through", seeThroughWindowsLetTheMouseThrough},
         {"edge enlarging keeps flat areas", edgeEnlargingKeepsFlatAreas},
+        {"script constants give colors", scriptConstantsGiveColors},
     };
 }

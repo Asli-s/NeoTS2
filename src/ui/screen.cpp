@@ -1424,6 +1424,22 @@ int Screen::constantOf(const std::vector<std::string>& lines, std::string_view n
     return fallback;
 }
 
+std::array<float, 4> Screen::constantColorOf(const std::vector<std::string>& lines, std::string_view name, const std::array<float, 4>& fallback) {
+    for (const auto& line : lines) {
+        if (line.size() > name.size() && line.compare(0, name.size(), name) == 0 && line[name.size()] == '=') {
+            std::array<float, 4> color{0, 0, 0, 1};
+            std::size_t at = name.size() + 1;
+            for (std::size_t i = 0; i < 3 && at <= line.size(); ++i) {
+                color[i] = static_cast<float>(std::atoi(line.c_str() + at) & 0xFF) / 255.0f;
+                const std::size_t comma = line.find(',', at);
+                at = comma == std::string::npos ? line.size() + 1 : comma + 1;
+            }
+            return color;
+        }
+    }
+    return fallback;
+}
+
 bool Screen::isGrid(int window) const {
     return window >= 0 && windows_[static_cast<std::size_t>(window)].grid;
 }
