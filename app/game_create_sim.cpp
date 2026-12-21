@@ -357,6 +357,9 @@ void Game::loadCreateSimOptions() {
     createSimOptions_.gameOptions().takeSettings(lotUi_.gameOptions());
     createSimOptions_.graphicsOptions().takeSettings(lotUi_.graphicsOptions());
     createSimOptions_.audioOptions().takeSettings(lotUi_.audioOptions());
+    createSimOptions_.cameraOptions().takeSettings(lotUi_.cameraOptions());
+    createSimOptions_.gameTips().takeTips(lotUi_.gameTips());
+    createSimOptions_.credits().takeCredits(lotUi_.credits());
     createSimOptions_.audioOptions().setMusic(audio_.get());
     createSimOptions_.graphicsOptions().setWindowSize(width_, height_);
     createSimOptions_.graphicsOptions().setScreenRefreshRate(refreshRate_);
@@ -379,6 +382,13 @@ void Game::createSimOptionChanged(app::CreateSimOptions::Result result) {
         lotUi_.gameOptions().takeSettings(createSimOptions_.gameOptions());
         hoodUi_.gameOptions().takeSettings(createSimOptions_.gameOptions());
         sims1Turn_ = lotUi_.gameOptions().flag("rotateCameraSims1Mode", sims1Turn_);
+    } else if (result == Result::CameraChanged) {
+        lotUi_.cameraOptions().takeSettings(createSimOptions_.cameraOptions());
+        hoodUi_.cameraOptions().takeSettings(createSimOptions_.cameraOptions());
+        hoodDrift_ = lotUi_.cameraOptions().flag(app::CameraOptionsPanel::kDrift, true) ? hood_.drift : std::nullopt;
+        if (lotLife_) {
+            lotLife_->simulation().globals()[ts2::sim::global::kEventCameras] = lotUi_.cameraOptions().flag(app::CameraOptionsPanel::kEventCameras, true) ? 1 : 0;
+        }
     }
 }
 

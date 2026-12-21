@@ -2,6 +2,9 @@
 
 #include "content/ui_data.hpp"
 #include "audio_options_panel.hpp"
+#include "camera_options_panel.hpp"
+#include "game_tips_panel.hpp"
+#include "credits_panel.hpp"
 #include "card_sims.hpp"
 #include "decoration_bin.hpp"
 #include "description_box.hpp"
@@ -149,9 +152,12 @@ public:
     GameOptionsPanel& gameOptions() { return gameOptions_; }
     GraphicsOptionsPanel& graphicsOptions() { return graphicsOptions_; }
     AudioOptionsPanel& audioOptions() { return audioOptions_; }
+    CameraOptionsPanel& cameraOptions() { return cameraOptions_; }
+    GameTipsPanel& gameTips() { return gameTips_; }
+    CreditsPanel& credits() { return credits_; }
     // The screen has a new size: what sits at its bottom edge moves with it.
     void setSize(int width, int height);
-    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, RenameLot, PackageLot };
+    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, RenameLot, PackageLot };
     // A button released: what the player asked for.
     Action clicked(int window);
     bool collegeOpen() const;
@@ -399,6 +405,9 @@ private:
     GameOptionsPanel gameOptions_{screen_, optionsMenu_};
     GraphicsOptionsPanel graphicsOptions_{screen_, optionsMenu_};
     AudioOptionsPanel audioOptions_{screen_, optionsMenu_};
+    CameraOptionsPanel cameraOptions_{screen_, optionsMenu_};
+    GameTipsPanel gameTips_{screen_, optionsMenu_};
+    CreditsPanel credits_{screen_, optionsMenu_};
     using HiddenWindows = std::vector<std::pair<int, bool>>;  // windows hidden for a while, and whether each was shown
     void hideWindows(HiddenWindows& hidden, std::initializer_list<int> windows);
     void showHidden(HiddenWindows& hidden);

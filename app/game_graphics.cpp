@@ -18,6 +18,8 @@ void Game::tickGraphicsOptions(std::uint64_t ms) {
     hood.tick(ms);
     lotUi_.audioOptions().tick(ms);
     hoodUi_.audioOptions().tick(ms);
+    lotUi_.credits().tick(ms);
+    hoodUi_.credits().tick(ms);
     if (lot.takeChanged()) {
         hood.takeSettings(lot);
         applyGraphicsOptions();

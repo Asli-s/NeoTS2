@@ -58,8 +58,6 @@ public:
     LotView lotView() const;
     // A saved true or false setting, else globalProps.xml's, else `fallback`.
     bool flag(const std::string& key, bool fallback) const;
-    // Special Event Cameras: whether cutscenes play.
-    static constexpr const char* kEventCameras = "CameraSpecialEventEnabled";
 
 private:
     struct Group {

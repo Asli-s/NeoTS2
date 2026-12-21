@@ -1444,6 +1444,9 @@ void NeighborhoodUi::open(const fs::path& folder, const std::string& name, Conte
         gameOptions_.load(GameOptionsPanel::Place::Neighborhood);
         graphicsOptions_.load(GraphicsOptionsPanel::Place::Neighborhood);
         audioOptions_.load();
+        cameraOptions_.load();
+        gameTips_.load();
+        credits_.load();
     }
     // The decorations bin is placed by its anchor, as the options menu is.
     if (const int bin = decorations_.load(screen_, data_, std::move(content.decorations)); bin >= 0) {
@@ -1486,6 +1489,9 @@ void NeighborhoodUi::close() {
     gameOptions_.remove();
     graphicsOptions_.remove();
     audioOptions_.remove();
+    cameraOptions_.remove();
+    gameTips_.remove();
+    credits_.remove();
     optionsMenu_.setMenu(-1);
     decorations_.remove();
     for (const int w : {panel_, families_, lots_, glow_, glowTail_, movingPicture_, card_, tag_, options_, lotPopup_[0], familyPopup_[0]}) {
@@ -1564,6 +1570,12 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
     }
     if (audioOptions_.clicked(window)) {
         return audioOptions_.takeChanged() ? Action::AudioOptionChanged : Action::None;
+    }
+    if (credits_.clicked(window) || gameTips_.clicked(window)) {
+        return Action::None;
+    }
+    if (cameraOptions_.clicked(window)) {
+        return cameraOptions_.takeChanged() ? Action::CameraOptionChanged : Action::None;
     }
     if (gameOptions_.clicked(window)) {
         return gameOptions_.takeChanged() ? Action::GameOptionChanged : Action::None;

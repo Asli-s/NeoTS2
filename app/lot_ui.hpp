@@ -3,6 +3,9 @@
 #include "game_options_panel.hpp"
 #include "graphics_options_panel.hpp"
 #include "audio_options_panel.hpp"
+#include "camera_options_panel.hpp"
+#include "game_tips_panel.hpp"
+#include "credits_panel.hpp"
 #include "build_panel.hpp"
 #include "business_panel.hpp"
 #include "business_perks_dialog.hpp"
@@ -66,6 +69,9 @@ public:
         gameOptions_.readSettings(install, userFolder);
         graphicsOptions_.readSettings(data, install, userFolder);
         audioOptions_.readSettings(install, userFolder);
+        cameraOptions_.readSettings(install, userFolder);
+        gameTips_.readTips(install);
+        credits_.readCredits(install);
         install_ = install;
         products_ = std::move(products);
         coveringPictures_.reset();
@@ -82,6 +88,10 @@ public:
     }
     GraphicsOptionsPanel& graphicsOptions() { return graphicsOptions_; }
     AudioOptionsPanel& audioOptions() { return audioOptions_; }
+    CameraOptionsPanel& cameraOptions() { return cameraOptions_; }
+    const CameraOptionsPanel& cameraOptions() const { return cameraOptions_; }
+    const GameTipsPanel& gameTips() const { return gameTips_; }
+    CreditsPanel& credits() { return credits_; }
     // The screen has a new size: what sits at its bottom and right edges moves with them.
     void setSize(int width, int height);
     // The name of the neighborhood the lot is in, for the Advanced Neighborhood Options panel the
@@ -145,7 +155,7 @@ public:
     void hideForFreeCamera(bool hide);
 
     // What a released button asks for.
-    enum class Action { None, Neighborhood, ReturnToNeighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, RewardsOpened, RewardsClosed, SelectSim, TrackSim, CentreOnNeighbor, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, MainMenu, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser };
+    enum class Action { None, Neighborhood, ReturnToNeighborhood, Quit, Save, Pause, Resume, Normal, High, Ultra, LeftLiveMode, BackToLiveMode, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, RewardsOpened, RewardsClosed, SelectSim, TrackSim, CentreOnNeighbor, CloseNotification, SellHeld, HandTool, DesignTool, EyedropperTool, SledgehammerTool, DayNight, TopDownView, CeilingView, Undo, Redo, FloorUp, FloorDown, WallMode, ToggleCeiling, MainMenu, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser };
     Action clicked(int window);
     // The puck's camera button held down under the mouse.
     enum class CameraButton { None, RotateLeft, RotateRight, ZoomIn, ZoomOut };
@@ -646,6 +656,9 @@ private:
     GameOptionsPanel gameOptions_{screen_, optionsMenu_};
     GraphicsOptionsPanel graphicsOptions_{screen_, optionsMenu_};
     AudioOptionsPanel audioOptions_{screen_, optionsMenu_};
+    CameraOptionsPanel cameraOptions_{screen_, optionsMenu_};
+    GameTipsPanel gameTips_{screen_, optionsMenu_};
+    CreditsPanel credits_{screen_, optionsMenu_};
     BuyPanel buyPanel_;
     BuildPanel buildPanel_;
     Skewer skewer_;

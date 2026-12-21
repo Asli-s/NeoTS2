@@ -56,7 +56,7 @@ ts2::render::FilmEffects filmAt(const ts2::anim::Animation& clip, float ms) {
 } // namespace
 
 void Game::giveCutscenes() {
-    lotLife_->simulation().globals()[ts2::sim::global::kEventCameras] = lotUi_.gameOptions().flag(GameOptionsPanel::kEventCameras, true) ? 1 : 0;
+    lotLife_->simulation().globals()[ts2::sim::global::kEventCameras] = lotUi_.cameraOptions().flag(CameraOptionsPanel::kEventCameras, true) ? 1 : 0;
     lotLife_->simulation().world().setCutsceneScenes([this](const std::string& name) -> std::shared_ptr<const ts2::cinematic::Scene> {
         const auto [known, isNew] = cutsceneScenes_.try_emplace(name);
         if (isNew) {

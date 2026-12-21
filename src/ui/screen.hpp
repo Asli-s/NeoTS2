@@ -270,6 +270,8 @@ private:
         bool covers = false;    // see setCovers
         bool blends = true;     // winflag_alphablend is not "no"
         bool toggle = false;             // a toggle button (style=toggle): pressed frame only while checked
+        bool holdsChecked = false;       // toggle=on: a toggle button that looks pressed while held too
+        std::optional<std::array<float, 4>> background;  // a picture window's fill under its picture
         bool autosize = false;           // a button sized to its caption (autosize)
         bool checkBox = false;           // a check box or radio button (style=checkbox, radiobtn or radiocheck)
         bool radioCheck = false;         // a radio button drawn from an 8-frame picture (style=radiocheck)
@@ -280,7 +282,8 @@ private:
         VAlign vAlign = VAlign::Top;
         std::array<float, 4> textColor{1, 1, 1, 1};
         std::optional<std::array<float, 4>> disabledTextColor;  // a button's text while disabled
-        // A button's text under the pointer (colorfonthilited), as a stereo's station names light up.
+        // A button's text under the pointer or held down (colorfonthilited), as a stereo's station names
+        // and the Game Tip Encyclopedia's rows light up.
         std::optional<std::array<float, 4>> hoverTextColor;
         std::array<int, 4> gutters{};  // left, top, right, bottom
         bool wrapped = false, showCaption = true;

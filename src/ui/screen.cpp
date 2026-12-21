@@ -474,9 +474,16 @@ int Screen::add(const ui::Window& source, int parent) {
     w.tiled = w.kind == Kind::Generic && w.image >= 0 && source.get("blttype") == "tiled";
     const auto style = source.text("style");
     w.toggle = style == "toggle";
+    w.holdsChecked = source.get("toggle") == std::optional<std::string_view>("on");
     w.checkBox = style == "checkbox" || style == "radiobtn" || style == "radiocheck";
     w.radioCheck = style == "radiocheck";
     w.autosize = source.flag("autosize");
+    // A picture window with transparentbkg=no fills its area with its fillcolor. Its picture is
+    // copied over the fill and replaces it, so the fill shows only in a window without a picture,
+    // as the Game Tip Encyclopedia's line beside its tabs.
+    if (w.kind == Kind::Bitmap && !source.get("image") && source.get("transparentbkg") == std::optional<std::string_view>("no")) {
+        w.background = color(source.list("fillcolor"));
+    }
     const auto res = source.list("captionres");
     if (res.size() == 2 && res[0] != 0) {
         w.text = data_.text(static_cast<std::uint32_t>(res[0]), static_cast<std::uint32_t>(res[1]));
@@ -2084,6 +2091,9 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
     }
     const std::size_t start = out.size();
     const std::size_t buffer = w.buffered ? start : bufferStart;
+    if (w.background) {
+        out.push_back({x0, y0, x1, y1, 0, 0, 1, 1, -1, *w.background});
+    }
     if (w.image >= 0 && w.paint) {
         const std::size_t first = out.size();
         const auto& img = textures_[static_cast<std::size_t>(w.image)];
@@ -2099,9 +2109,10 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
             out.push_back({x0, fy, x0 + fw, fy + ih, static_cast<float>(frame) / kRadioFrames, 0,
                            static_cast<float>(frame + 1) / kRadioFrames, 1, w.image});
         } else if (w.kind == Kind::Button) {
-            // Holding a toggle button down shows it hovered. It looks pressed only while checked, or
-            // while held when it acts as one with other buttons, which then all look pressed.
-            ButtonState look = w.toggle && w.group < 0 && w.state == ButtonState::Pressed ? ButtonState::Hover : w.state;
+            // Holding a toggle button down shows it hovered, unless it has toggle=on (as the Game Tip
+            // Encyclopedia's rows do). It looks pressed only while checked, or while held when it acts
+            // as one with other buttons, which then all look pressed.
+            ButtonState look = w.toggle && !w.holdsChecked && w.group < 0 && w.state == ButtonState::Pressed ? ButtonState::Hover : w.state;
             if (w.checked && look != ButtonState::Disabled) {
                 look = ButtonState::Pressed;
             }
@@ -2192,7 +2203,7 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
         const float cx0 = std::max(tx, x0 + gx), cy0 = std::max(ty, top), cx1 = std::min(tx + tw, x1 - gx), cy1 = std::min(ty + th, bottom);
         if (cx1 > cx0 && cy1 > cy0) {
             const std::array<float, 4> color = w.state == ButtonState::Disabled && w.disabledTextColor ? *w.disabledTextColor
-                                               : w.state == ButtonState::Hover && w.hoverTextColor   ? *w.hoverTextColor
+                                               : (w.state == ButtonState::Hover || w.state == ButtonState::Pressed) && w.hoverTextColor ? *w.hoverTextColor
                                                                                                      : w.textColor;
             auto part = [&](float a, float b, float c0, float c1, const std::array<float, 4>& c) {
                 if (b > a && c1 > c0) {

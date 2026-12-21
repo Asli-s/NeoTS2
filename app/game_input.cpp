@@ -259,11 +259,14 @@ void Game::lotAction(app::LotUi::Action action) {
         applyLotViewOptions();
         applyNeighborHouses();
         renderer_.show(lotShown());
-        if (lotLife_) {
-            lotLife_->simulation().globals()[ts2::sim::global::kEventCameras] = lotUi_.gameOptions().flag(app::GameOptionsPanel::kEventCameras, true) ? 1 : 0;
-        }
         if (const auto freeWill = lotUi_.takeFreeWill(); freeWill && lotLife_) {
             lotLife_->simulation().globals()[ts2::sim::global::kFreeWill] = *freeWill ? 1 : 0;
+        }
+        break;
+    case Action::CameraOptionChanged:
+        hoodUi_.cameraOptions().takeSettings(lotUi_.cameraOptions());
+        if (lotLife_) {
+            lotLife_->simulation().globals()[ts2::sim::global::kEventCameras] = lotUi_.cameraOptions().flag(app::CameraOptionsPanel::kEventCameras, true) ? 1 : 0;
         }
         break;
     case Action::RewardsOpened:
@@ -1022,6 +1025,9 @@ bool Game::optionsPanelEvent(const pf::Event& e) {
                 applyAudioOptions();
             }
         };
+        if ((inLot_ ? lotUi_.credits() : hoodUi_.credits()).mouseEvent(e, ux, uy, ts2::platform::ticksNs() / 1'000'000)) {
+            return true;
+        }
         if (e.type == pf::Event::Type::MouseMotion) {
             const bool audioHeld = audio.holdsMouse();
             const bool held = graphics.holdsMouse();
@@ -1760,6 +1766,9 @@ void Game::windowClicked(int window) {
         } else if (action == app::NeighborhoodUi::Action::AudioOptionChanged) {
             lotUi_.audioOptions().takeSettings(hoodUi_.audioOptions());
             applyAudioOptions();
+        } else if (action == app::NeighborhoodUi::Action::CameraOptionChanged) {
+            lotUi_.cameraOptions().takeSettings(hoodUi_.cameraOptions());
+            hoodDrift_ = lotUi_.cameraOptions().flag(app::CameraOptionsPanel::kDrift, true) ? hood_.drift : std::nullopt;
         } else if (action == app::NeighborhoodUi::Action::GameOptionChanged) {
             lotUi_.gameOptions().takeSettings(hoodUi_.gameOptions());
             sims1Turn_ = lotUi_.gameOptions().flag("rotateCameraSims1Mode", sims1Turn_);

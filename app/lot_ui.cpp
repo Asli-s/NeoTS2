@@ -302,6 +302,9 @@ void LotUi::load() {
         gameOptions_.load(GameOptionsPanel::Place::Lot);
         graphicsOptions_.load(GraphicsOptionsPanel::Place::Lot);
         audioOptions_.load();
+        cameraOptions_.load();
+        gameTips_.load();
+        credits_.load();
         setUpVersion();
     }
 }
@@ -865,6 +868,12 @@ LotUi::Action LotUi::clicked(int window) {
     }
     if (audioOptions_.clicked(window)) {
         return audioOptions_.takeChanged() ? Action::AudioOptionChanged : Action::None;
+    }
+    if (credits_.clicked(window) || gameTips_.clicked(window)) {
+        return Action::None;
+    }
+    if (cameraOptions_.clicked(window)) {
+        return cameraOptions_.takeChanged() ? Action::CameraOptionChanged : Action::None;
     }
     if (gameOptions_.clicked(window)) {
         return gameOptions_.takeChanged() ? Action::GameOptionChanged : Action::None;

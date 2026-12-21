@@ -131,14 +131,16 @@ float uiScaleFor(int percent, int width, int height) {
 }
 
 // Rounds one side of a quad to whole pixels. Outer edges round out, so the picture covers what is
-// below it. Edges shared with another piece round to the nearest, so pieces neither overlap nor
-// part.
+// below it, and the picture stretches over the added part, as reading past its edge would show the
+// next frame of a picture strip. Edges shared with another piece round to the nearest, so pieces
+// neither overlap nor part.
 void snapSide(float& a0, float& a1, float& t0, float& t1, bool joined0, bool joined1) {
     const float b0 = joined0 ? std::round(a0) : std::floor(a0), b1 = joined1 ? std::round(a1) : std::ceil(a1);
     if (a1 > a0) {
         const float perPixel = (t1 - t0) / (a1 - a0);
-        t0 += (b0 - a0) * perPixel;
-        t1 += (b1 - a1) * perPixel;
+        const float s0 = joined0 ? t0 + (b0 - a0) * perPixel : t0, s1 = joined1 ? t1 + (b1 - a1) * perPixel : t1;
+        t0 = s0;
+        t1 = s1;
     }
     a0 = b0;
     a1 = b1;

@@ -32,6 +32,9 @@ void CreateSimOptions::load(int root, int puck) {
     game_.load(GameOptionsPanel::Place::Neighborhood);
     graphics_.load(GraphicsOptionsPanel::Place::Lot);
     audio_.load();
+    camera_.load();
+    tips_.load();
+    credits_.load();
 }
 
 void CreateSimOptions::remove() {
@@ -41,6 +44,9 @@ void CreateSimOptions::remove() {
     game_.remove();
     graphics_.remove();
     audio_.remove();
+    camera_.remove();
+    tips_.remove();
+    credits_.remove();
     menu_.setMenu(-1);
     screen_.remove(window_);
     window_ = -1;
@@ -77,6 +83,12 @@ CreateSimOptions::Result CreateSimOptions::clicked(int window, bool& handled) {
     if (audio_.clicked(window)) {
         return audio_.takeChanged() ? Result::AudioChanged : Result::None;
     }
+    if (credits_.clicked(window) || tips_.clicked(window)) {
+        return Result::None;
+    }
+    if (camera_.clicked(window)) {
+        return camera_.takeChanged() ? Result::CameraChanged : Result::None;
+    }
     if (game_.clicked(window)) {
         return game_.takeChanged() ? Result::GameChanged : Result::None;
     }
@@ -91,6 +103,9 @@ bool CreateSimOptions::mouseEvent(const ts2::platform::Event& e, int x, int y) {
     using Type = ts2::platform::Event::Type;
     if (window_ < 0) {
         return false;
+    }
+    if (credits_.mouseEvent(e, x, y, ts2::platform::ticksNs() / 1'000'000)) {
+        return true;
     }
     if (e.type == Type::MouseMotion) {
         const bool held = graphics_.holdsMouse() || audio_.holdsMouse();
@@ -119,6 +134,7 @@ bool CreateSimOptions::mouseEvent(const ts2::platform::Event& e, int x, int y) {
 CreateSimOptions::Result CreateSimOptions::tick(std::uint64_t ms) {
     graphics_.tick(ms);
     audio_.tick(ms);
+    credits_.tick(ms);
     return graphics_.takeChanged() ? Result::GraphicsChanged : Result::None;
 }
 

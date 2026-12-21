@@ -233,7 +233,8 @@ void Game::showNeighborhood(Built built) {
     startHoodEffects();
     hoodShownAt_ = ts2::platform::ticksNs();
     orbit_ = hood_.camera;
-    hoodDrift_ = hood_.drift;
+    // The neighborhood camera drifts only while Neighborhood Camera Drift is on in Camera Options.
+    hoodDrift_ = lotUi_.cameraOptions().flag(app::CameraOptionsPanel::kDrift, true) ? hood_.drift : std::nullopt;
     hoodFreeRig_ = std::move(hood_.freeRig);
     // Coming back from a lot keeps the saved camera angles, another neighborhood starts without any.
     if (hoodAnglesOf_ != openPackage_) {
@@ -246,6 +247,9 @@ void Game::showNeighborhood(Built built) {
     const std::int32_t hoodType = hood_.panel.hoodType;
     const bool subNeighborhood = openPackage_ != ts2::content::neighborhoodPackage(openFolder_);
     hoodUi_.open(openFolder_, openName_, std::move(hood_.panel), subNeighborhood && openHood_ < hoods_.size() ? hoods_[openHood_].name : std::string{});
+    hoodUi_.cameraOptions().takeSettings(lotUi_.cameraOptions());
+    hoodUi_.gameTips().takeTips(lotUi_.gameTips());
+    hoodUi_.credits().takeCredits(lotUi_.credits());
     startFamilyPictures(std::move(hood_.pictures));
     startTenantPortraits();
     if (options_.bin == "families") {
@@ -264,6 +268,15 @@ void Game::showNeighborhood(Built built) {
         waitForAudioIndex();
         hoodUi_.showOptions(true);
         hoodUi_.audioOptions().show(true);
+    } else if (options_.bin == "credits") {
+        hoodUi_.showOptions(true);
+        hoodUi_.credits().show(true);
+    } else if (options_.bin == "gametips") {
+        hoodUi_.showOptions(true);
+        hoodUi_.gameTips().show(true);
+    } else if (options_.bin == "cameraoptions") {
+        hoodUi_.showOptions(true);
+        hoodUi_.cameraOptions().show(true);
     } else if (options_.bin == "graphicsoptions") {
         hoodUi_.showOptions(true);
         hoodUi_.graphicsOptions().show(true);
