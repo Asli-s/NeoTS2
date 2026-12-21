@@ -56,6 +56,7 @@ constexpr std::uint32_t kPuck = 0x4be6ed7d, kTopBar = 0x4be6ed7e, kTopBarBackgro
 constexpr std::uint32_t kPuckFamilies = 0x2be6f563, kPuckLots = 0x4be6f571, kPuckOptions = 0x2bf08bec, kPuckDecorations = 0x2d51756d;
 // The puck's Students button, which takes the family button's place in a college.
 constexpr std::uint32_t kPuckStudents = 0x8e9db60f;
+constexpr std::uint32_t kPuckStory = 0xacd99323;
 // The puck's camera buttons in CameraButton's order, from the left Rotate.
 constexpr std::uint32_t kCameraButtons[] = {0x2be6fb52, 0x2be6fb57, 0x2be6fb48, 0x2be6fb4e};
 constexpr std::uint32_t kDayNight = 0x0fb31a16;
@@ -1622,6 +1623,8 @@ NeighborhoodUi::Action NeighborhoodUi::clicked(int window) {
         showOptions(!screen_.visible(options_));
     } else if (screen_.parent(window) == puck_ && id == kDayNight) {
         return Action::DayNight;
+    } else if (screen_.parent(window) == puck_ && id == kPuckStory) {
+        return Action::Story;
     } else if (options_ >= 0 && window == screen_.find(options_, kOptionsQuit)) {
         return Action::Quit;
     } else if (options_ >= 0 && window == screen_.find(options_, kOptionsMainMenu)) {
@@ -3086,6 +3089,25 @@ bool NeighborhoodUi::stripClicked(Strip& strip, int window) {
     }
     layoutStrip(strip);
     return true;
+}
+
+void NeighborhoodUi::setStoryOpen(bool open) {
+    if (puck_ >= 0) {
+        screen_.setChecked(screen_.find(puck_, kPuckStory), open);
+    }
+    if (open) {
+        binBeforeStory_ = bin_;
+        optionsBeforeStory_ = options_ >= 0 && screen_.visible(options_);
+        showBin(Bin::None);
+        showOptions(false);
+        return;
+    }
+    if (binBeforeStory_ != Bin::None) {
+        showBin(std::exchange(binBeforeStory_, Bin::None));
+    }
+    if (std::exchange(optionsBeforeStory_, false)) {
+        showOptions(true);
+    }
 }
 
 } // namespace app

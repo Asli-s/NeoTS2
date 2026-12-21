@@ -144,17 +144,19 @@ struct Neighborhood {
 
 Neighborhood loadNeighborhood(const std::filesystem::path& neighborhoodPackage);
 
-// None when the package has none. Throws when the package or the record is broken.
+// None when the package has none. Throws when the package or the record is broken. The id is the
+// one the game's neighborhood list gives the package, as neighborhoodRecords says.
 std::optional<nhoodid::NeighborhoodId> neighborhoodIdentity(const std::filesystem::path& neighborhoodPackage);
 
 // The identity of every neighborhood and sub-neighborhood in a Neighborhoods folder (the
 // packages directly in each neighborhood's folder) in the order the game adds them as it starts.
 // It reads the folders in name order and takes each newly found package before the ones found
-// earlier, so the records come out in reverse name order.
+// earlier, so the records come out in reverse name order. A record whose id an earlier one already
+// has gets a new one as in the game, so every id is unique.
 // `names`, when given, gets each one's name in the game's language by its id, from its package's
 // catalog strings.
 std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const std::filesystem::path& neighborhoods, std::map<std::int32_t, std::string>* names = nullptr);
-// The same by id. The first of two with one id is kept.
+// The same by id.
 std::map<std::int32_t, nhoodid::NeighborhoodId> neighborhoodIds(const std::filesystem::path& neighborhoods);
 
 } // namespace ts2::content

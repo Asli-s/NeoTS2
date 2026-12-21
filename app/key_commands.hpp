@@ -23,6 +23,7 @@ constexpr std::uint32_t kHandTool = 0x2CEDE590, kEyedropperTool = 0x0CEDE592;
 
 // The neighborhood's table.
 constexpr std::uint32_t kHoodDayNight = 0x0FE3CF23;
+constexpr std::uint32_t kNeighborhoodStory = 0xAD0CFDA4;  // the puck's story button and F4
 
 // The lot's table.
 constexpr std::uint32_t kSetMode = 0x6CA29ABA;  // parameter 0 Live, 1 Buy, 2 Build, 4 Options

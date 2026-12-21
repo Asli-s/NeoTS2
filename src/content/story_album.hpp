@@ -31,4 +31,11 @@ std::vector<StoryPage> readStoryAlbum(const std::filesystem::path& neighborhoodF
 // case ignored in the names. Album 0 has no files.
 std::vector<std::filesystem::path> storyAlbumFiles(const std::filesystem::path& folder, const std::vector<std::uint32_t>& albums);
 
+// Gives each main neighborhood's shipped story album its neighborhood's number, as the game does on
+// the way to the main menu. A pack ships its neighborhood's album in the neighborhood's Storytelling
+// folder as webentry_<n>.album, with pictures snapshot_<n>_*.jpg and thumbnail_<n>_*.jpg. The album
+// becomes webentry_<id>.xml, its pictures take the id too, and the names and <ID> inside follow.
+// Returns how many albums it took.
+int importShippedStoryAlbums(const std::filesystem::path& neighborhoods);
+
 } // namespace ts2::content

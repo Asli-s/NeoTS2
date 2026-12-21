@@ -481,7 +481,7 @@ int Screen::add(const ui::Window& source, int parent) {
     // A picture window with transparentbkg=no fills its area with its fillcolor. Its picture is
     // copied over the fill and replaces it, so the fill shows only in a window without a picture,
     // as the Game Tip Encyclopedia's line beside its tabs.
-    if (w.kind == Kind::Bitmap && !source.get("image") && source.get("transparentbkg") == std::optional<std::string_view>("no")) {
+    if (w.kind == Kind::Bitmap && source.get("transparentbkg") == std::optional<std::string_view>("no")) {
         w.background = color(source.list("fillcolor"));
     }
     const auto res = source.list("captionres");
@@ -2091,7 +2091,7 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
     }
     const std::size_t start = out.size();
     const std::size_t buffer = w.buffered ? start : bufferStart;
-    if (w.background) {
+    if (w.background && w.image < 0) {
         out.push_back({x0, y0, x1, y1, 0, 0, 1, 1, -1, *w.background});
     }
     if (w.image >= 0 && w.paint) {

@@ -233,7 +233,6 @@ void Game::showNeighborhood(Built built) {
     startHoodEffects();
     hoodShownAt_ = ts2::platform::ticksNs();
     orbit_ = hood_.camera;
-    // The neighborhood camera drifts only while Neighborhood Camera Drift is on in Camera Options.
     hoodDrift_ = lotUi_.cameraOptions().flag(app::CameraOptionsPanel::kDrift, true) ? hood_.drift : std::nullopt;
     hoodFreeRig_ = std::move(hood_.freeRig);
     // Coming back from a lot keeps the saved camera angles, another neighborhood starts without any.
@@ -299,6 +298,7 @@ void Game::showNeighborhood(Built built) {
     }
     if (hood_.storyAlbum) {
         storyAlbum_.open(screen_, uiWidth_, uiHeight_, openName_, std::move(*hood_.storyAlbum));
+        hoodUi_.setStoryOpen(true);
     }
     welcome_.open(screen_, uiWidth_, uiHeight_, welcomePack);
     dropVideos();
@@ -1086,6 +1086,14 @@ void Game::applySeaWater() {
     if (inNeighborhood_ && hoodWaterStale()) {
         refreshNeighborhood();
     }
+}
+
+void Game::openStoryAlbum() {
+    if (!inNeighborhood_ || storyAlbum_.isOpen() || !hood_.id) {
+        return;
+    }
+    storyAlbum_.open(screen_, uiWidth_, uiHeight_, openName_, ts2::content::readStoryAlbum(openPackage_.parent_path(), *hood_.id));
+    hoodUi_.setStoryOpen(true);
 }
 
 } // namespace app

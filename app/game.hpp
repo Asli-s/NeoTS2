@@ -494,6 +494,8 @@ private:
     void closeCollegeChooser();
     // The Season Chooser for the open neighborhood, from the top bar's season button.
     void openSeasonChooser();
+    // The open neighborhood's story album, as its puck button and F4 open it.
+    void openStoryAlbum();
     void seasonChooserClicked(int window);
     // Writes the seasons the Season Chooser picked into their neighborhood's identity record. The
     // game keeps them in memory until it next writes the neighborhood, as leaving it does.

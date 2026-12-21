@@ -157,7 +157,7 @@ public:
     CreditsPanel& credits() { return credits_; }
     // The screen has a new size: what sits at its bottom edge moves with it.
     void setSize(int width, int height);
-    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, RenameLot, PackageLot };
+    enum class Action { None, MainMenu, EnterLot, Quit, GameOptionChanged, GraphicsOptionChanged, AudioOptionChanged, CameraOptionChanged, DayNight, CollegeChooser, DowntownChooser, ShoppingChooser, VacationChooser, SeasonChooser, ReturnToMain, CreateFamily, RenameLot, PackageLot, Story };
     // A button released: what the player asked for.
     Action clicked(int window);
     bool collegeOpen() const;
@@ -179,6 +179,9 @@ public:
     // The decoration a click in the decorations bin chose to place, 0 for its Hand Tool. Taken once.
     std::optional<DecorationBin::Choice> takeDecorationChoice() { return std::exchange(decorationChoice_, std::nullopt); }
     void setDecorationHistory(bool undo, bool redo) { decorations_.setHistory(undo, redo); }
+    // The puck's story button looks pressed while the story album is open. The album closes the open
+    // bin or options menu, which open again when it closes.
+    void setStoryOpen(bool open);
     std::string decorationName(std::uint32_t guid) const { return decorations_.name(guid); }
     // The decorations bin's E or H key (see DecorationBin::toolKey).
     void decorationToolKey(bool eyedropper) {
@@ -442,6 +445,8 @@ private:
     LotFilter lotFilter_ = LotFilter::All;
     Bin bin_ = Bin::None;
     Bin binBeforeCard_ = Bin::None;  // the bin a lot card closed as it opened, open again when it closes
+    Bin binBeforeStory_ = Bin::None;  // and the bin and options menu the story album closed
+    bool optionsBeforeStory_ = false;
     Tool tool_ = Tool::None;
     std::optional<PlaceChoice> placeChoice_;
     std::optional<DecorationBin::Choice> decorationChoice_;

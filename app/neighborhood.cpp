@@ -82,8 +82,13 @@ std::int32_t neighborhoodType(const std::filesystem::path& hoodPackage) {
 } // namespace
 
 std::optional<std::int32_t> neighborhoodId(const std::filesystem::path& hoodPackage) {
-    const auto identity = neighborhoodIdentity(hoodPackage);
-    return identity ? std::optional(identity->id) : std::nullopt;
+    try {
+        const auto identity = ts2::content::neighborhoodIdentity(hoodPackage);
+        return identity ? std::optional(identity->id) : std::nullopt;
+    } catch (const std::exception& ex) {
+        ts2::diag::warnOnce(std::string("neighborhood: its identity can't be read: ") + ex.what());
+        return std::nullopt;
+    }
 }
 
 std::set<std::uint32_t> choosersWithoutPlus(const std::filesystem::path& folder) {

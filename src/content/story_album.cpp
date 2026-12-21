@@ -1,10 +1,16 @@
 #include "content/story_album.hpp"
 
+#include "content/neighborhood.hpp"
+#include "diag/log.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cstdio>
+#include <format>
 #include <fstream>
+#include <map>
+#include <optional>
 #include <system_error>
 
 namespace ts2::content {
@@ -47,6 +53,136 @@ std::uint32_t hexNumber(std::string_view text) {
     std::uint32_t value = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, 16);
     return error == std::errc{} && end == text.data() + text.size() ? value : 0;
+}
+
+std::string lowerName(const std::filesystem::path& path) {
+    const std::u8string u8 = path.filename().u8string();
+    std::string name(u8.begin(), u8.end());
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return name;
+}
+
+std::optional<std::uint32_t> hexField(std::string_view name, std::size_t at) {
+    if (name.size() < at + 8) {
+        return std::nullopt;
+    }
+    std::uint32_t value = 0;
+    const char* first = name.data() + at;
+    const auto [end, error] = std::from_chars(first, first + 8, value, 16);
+    return error == std::errc{} && end == first + 8 ? std::optional(value) : std::nullopt;
+}
+
+// A story picture's album and picture numbers from its name, snapshot_<album>_<picture>.jpg or
+// thumbnail_<album>_<picture>.jpg in lower case.
+std::optional<std::pair<std::uint32_t, std::uint32_t>> pictureNumbers(std::string_view name, std::string_view kind) {
+    if (name.size() != kind.size() + 21 || !name.starts_with(kind) || name[kind.size() + 8] != '_' || !name.ends_with(".jpg")) {
+        return std::nullopt;
+    }
+    const auto album = hexField(name, kind.size());
+    const auto picture = hexField(name, kind.size() + 9);
+    return album && picture ? std::optional(std::pair(*album, *picture)) : std::nullopt;
+}
+
+bool importAlbum(const std::filesystem::path& folder, std::uint32_t to) {
+    std::error_code error;
+    // The game takes only the first album it finds.
+    std::filesystem::path shipped;
+    std::uint32_t from = 0;
+    for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+        const std::string name = lowerName(it->path());
+        if (name.size() == 23 && name.starts_with("webentry_") && name.ends_with(".album")) {
+            if (const auto n = hexField(name, 9)) {
+                shipped = it->path();
+                from = *n;
+                break;
+            }
+        }
+    }
+    if (shipped.empty()) {
+        return false;
+    }
+    const std::uintmax_t size = std::filesystem::file_size(shipped, error);
+    if (error || size > kMaxBytes) {
+        diag::warning("a shipped story album is too large to take: " + diag::utf8(shipped.filename()));
+        return false;
+    }
+    char entryName[32];
+    std::snprintf(entryName, sizeof entryName, "webentry_%08x.xml", to);
+    const std::filesystem::path entry = folder / entryName;
+    if (std::filesystem::exists(entry, error)) {
+        diag::warning("a shipped story album is left as it is, as its new name is taken: " + diag::utf8(entry.filename()));
+        return false;
+    }
+    std::ifstream in(shipped, std::ios::binary);
+    std::string text(static_cast<std::size_t>(size), '\0');
+    if (!in.read(text.data(), static_cast<std::streamsize>(text.size()))) {
+        return false;
+    }
+    in.close();
+    std::filesystem::rename(shipped, entry, error);
+    if (error) {
+        diag::warning("a shipped story album can't be renamed: " + error.message());
+        return false;
+    }
+    std::vector<std::pair<std::filesystem::path, std::string>> pictures;
+    for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+        const std::string name = lowerName(it->path());
+        for (const std::string_view kind : {std::string_view("snapshot_"), std::string_view("thumbnail_")}) {
+            if (const auto numbers = pictureNumbers(name, kind); numbers && numbers->first == from) {
+                char newName[48];
+                std::snprintf(newName, sizeof newName, "%.*s%08x_%08x.jpg", static_cast<int>(kind.size()), kind.data(), to, numbers->second);
+                pictures.emplace_back(it->path(), newName);
+            }
+        }
+    }
+    std::map<std::string, std::string> renamed;
+    for (const auto& [path, newName] : pictures) {
+        std::error_code renameError;
+        std::filesystem::rename(path, folder / newName, renameError);
+        if (renameError) {
+            diag::warning("a story picture can't be renamed: " + diag::utf8(path.filename()));
+            continue;
+        }
+        renamed.emplace(diag::utf8(path.filename()), newName);
+    }
+    // The game writes the entry file again line by line, each line ending in CR LF.
+    const std::string oldId = std::format("<ID>0x{:08x}</ID>", from), newId = std::format("<ID>0x{:08x}</ID>", to);
+    std::string out;
+    out.reserve(text.size() + 2);
+    for (std::size_t at = 0; at < text.size();) {
+        std::size_t end = text.find('\n', at);
+        end = end == std::string::npos ? text.size() : end;
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        if (line.ends_with('\r')) {
+            line.pop_back();
+        }
+        for (const auto& [before, after] : renamed) {
+            for (std::size_t found = line.find(before); found != std::string::npos; found = line.find(before, found + after.size())) {
+                line.replace(found, before.size(), after);
+            }
+        }
+        if (const std::size_t found = line.find(oldId); found != std::string::npos) {
+            line.replace(found, oldId.size(), newId);
+        }
+        out += line;
+        out += "\r\n";
+    }
+    // Written beside the entry file and then put in its place, so a full disk can't lose the album.
+    std::filesystem::path written = entry;
+    written += ".new";
+    std::ofstream file(written, std::ios::binary | std::ios::trunc);
+    file.write(out.data(), static_cast<std::streamsize>(out.size()));
+    file.close();
+    if (file) {
+        std::filesystem::rename(written, entry, error);
+    }
+    if (!file || error) {
+        diag::warning("a story album's entry file can't be written: " + diag::utf8(entry.filename()));
+        std::filesystem::remove(written, error);
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -132,6 +268,25 @@ std::vector<std::filesystem::path> storyAlbumFiles(const std::filesystem::path& 
     }
     std::sort(files.begin(), files.end());
     return files;
+}
+
+int importShippedStoryAlbums(const std::filesystem::path& neighborhoods) {
+    constexpr std::int32_t kPrimary = 1;
+    int imported = 0;
+    for (const auto& record : neighborhoodRecords(neighborhoods)) {
+        if (record.type != kPrimary || record.prefix == "Tutorial" || !plainFileName(record.prefix)) {
+            continue;
+        }
+        try {
+            if (importAlbum(neighborhoods / std::filesystem::path(std::u8string(record.prefix.begin(), record.prefix.end())) / "Storytelling",
+                            static_cast<std::uint32_t>(record.id))) {
+                ++imported;
+            }
+        } catch (const std::exception& ex) {
+            diag::warning("a shipped story album can't be taken: " + std::string(ex.what()));
+        }
+    }
+    return imported;
 }
 
 } // namespace ts2::content

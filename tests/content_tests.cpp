@@ -2761,6 +2761,65 @@ void neighborhoodsAreListedInTheGamesOrder() {
     fs::remove_all(root, ec);
 }
 
+void packNeighborhoodsTakeFreeIdsAndTheirAlbumsFollow() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("neots2-hood-ids-" + std::to_string(std::random_device{}()));
+    const auto put = [&](std::string_view prefix, std::int32_t id) {
+        std::vector<std::uint8_t> bytes;
+        const auto u32 = [&](std::uint32_t v) {
+            for (int i = 0; i < 4; ++i) {
+                bytes.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+            }
+        };
+        u32(4);  // version 4: prefix, id and type
+        u32(static_cast<std::uint32_t>(prefix.size()));
+        bytes.insert(bytes.end(), prefix.begin(), prefix.end());
+        u32(static_cast<std::uint32_t>(id));
+        u32(1);
+        ts2::dbpf::PackageImage image;
+        image.resources.push_back(ts2::dbpf::storeResource({ts2::nhoodid::kType, 0xFFFFFFFF, 1, 0}, bytes));
+        image.dataOrder = {0};
+        const auto file = ts2::dbpf::writeImage(image);
+        const fs::path folder = root / std::string(prefix);
+        fs::create_directories(folder);
+        std::ofstream(folder / (std::string(prefix) + "_Neighborhood.package"), std::ios::binary)
+            .write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    };
+    put("E001", 1);
+    put("F001", 1);
+    put("G001", 5);
+    put("N001", 1);
+    put("N002", 2);
+    put("N003", 3);
+    std::map<std::string, std::int32_t> ids;
+    for (const auto& r : ts2::content::neighborhoodRecords(root)) {
+        ids[r.prefix] = r.id;
+    }
+    CHECK((ids == std::map<std::string, std::int32_t>{{"E001", 6}, {"F001", 4}, {"G001", 5}, {"N001", 1}, {"N002", 2}, {"N003", 3}}));
+    const auto f001 = ts2::content::neighborhoodIdentity(root / "F001" / "F001_Neighborhood.package");
+    CHECK(f001 && f001->id == 4);
+
+    const fs::path stories = root / "F001" / "Storytelling";
+    fs::create_directories(stories);
+    const auto write = [&](const char* name, std::string_view text) {
+        std::ofstream(stories / name, std::ios::binary).write(text.data(), static_cast<std::streamsize>(text.size()));
+    };
+    write("webentry_00000001.album", "<ID>0x00000001</ID>\r\n<Snapshot>snapshot_00000001_0000000a.jpg</Snapshot>");
+    write("snapshot_00000001_0000000a.jpg", "s");
+    write("thumbnail_00000001_0000000a.jpg", "t");
+    write("snapshot_143a8037_0000000b.jpg", "other");
+    CHECK(ts2::content::importShippedStoryAlbums(root) == 1);
+    std::ifstream in(stories / "webentry_00000004.xml", std::ios::binary);
+    const std::string xml{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    CHECK(xml == "<ID>0x00000004</ID>\r\n<Snapshot>snapshot_00000004_0000000a.jpg</Snapshot>\r\n");
+    CHECK(fs::exists(stories / "snapshot_00000004_0000000a.jpg") && fs::exists(stories / "thumbnail_00000004_0000000a.jpg"));
+    CHECK(fs::exists(stories / "snapshot_143a8037_0000000b.jpg") && !fs::exists(stories / "webentry_00000001.album"));
+    CHECK(ts2::content::importShippedStoryAlbums(root) == 0);
+    in.close();
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 // An index reads a package a save replaced again: kept resources at their new places, a dropped
 // one gone, a new one found, all under the package's own group.
 void aReplacedPackageIsReadAgain() {
@@ -3580,6 +3639,7 @@ std::vector<Test> contentTests() {
         {"a replaced package is read again", aReplacedPackageIsReadAgain},
         {"a household's friends and relatives are found", friendsAndRelativesAreFound},
         {"neighborhoods are listed in the game's order", neighborhoodsAreListedInTheGamesOrder},
+        {"pack neighborhoods take free ids and their albums follow", packNeighborhoodsTakeFreeIdsAndTheirAlbumsFollow},
         {"awnings take their shapes from the tiles around", awningsTakeTheirShapesFromTheTilesAround},
         {"awnings are put and taken", awningsArePutAndTaken},
     };

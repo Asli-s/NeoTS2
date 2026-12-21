@@ -1455,6 +1455,8 @@ bool Game::hoodKey(const pf::Event& e, const std::optional<ts2::ui::Accelerators
         openQuitBox();
     } else if (press && command == app::command::kHoodDayNight) {
         toggleNight();
+    } else if (press && command == app::command::kNeighborhoodStory && !dialogOpen()) {
+        openStoryAlbum();
     } else if (!neighborhoodCovered() && binding && app::LotView::isTurnOrZoom(command) && !dialogOpen()) {
         if (!e.repeat || !app::LotView::isTurn(command)) {
             lotView_.command(*binding, orbit_, sims1Turn_);
@@ -1584,7 +1586,7 @@ void Game::handleEvent(const pf::Event& e) {
     }
     const bool cameraKey = command == app::command::kCycleCameraController || (freeCam_ && command == app::command::kCancel);
     const bool freeToggle = e.type == pf::Event::Type::KeyDown && !e.repeat && !quitBox_.isOpen() && cameraKey &&
-                            (inLot_ || (inNeighborhood_ && !neighborhoodCovered()));
+                            (inLot_ || (inNeighborhood_ && !neighborhoodCovered() && (freeCam_ || !dialogOpen())));
     if (freeToggle) {
         toggleFreeCamera();
     } else if (freeCam_ && (e.type == pf::Event::Type::KeyDown || e.type == pf::Event::Type::KeyUp) &&
@@ -1685,6 +1687,9 @@ void Game::windowClicked(int window) {
     }
     if (storyAlbum_.isOpen()) {
         storyAlbum_.clicked(screen_, window);
+        if (!storyAlbum_.isOpen()) {
+            hoodUi_.setStoryOpen(false);
+        }
         return;
     }
     if (hoodMessage_.clicked(screen_, window)) {
@@ -1796,6 +1801,8 @@ void Game::windowClicked(int window) {
             openCollegeChooser(5);
         } else if (action == app::NeighborhoodUi::Action::SeasonChooser) {
             openSeasonChooser();
+        } else if (action == app::NeighborhoodUi::Action::Story) {
+            openStoryAlbum();
         } else if (action == app::NeighborhoodUi::Action::CreateFamily && !lotBuilding_.valid() && !loading(lotSimBuilding_) && !hoodRefreshing_.valid() &&
                    !collegeMaking_.valid()) {
             enterCreateSim();

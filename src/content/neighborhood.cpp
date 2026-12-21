@@ -32,6 +32,10 @@ namespace {
 
 constexpr std::uint32_t kCatalogStrings = 0x43545353;
 
+// Each neighborhood package's id in the game's list of a Neighborhoods folder, by listedKey.
+std::map<std::string, std::int32_t> listedIds(const fs::path& neighborhoods);
+std::string listedKey(const fs::path& package);
+
 void addBusiness(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& entry) {
     auto& business = hood.businesses[static_cast<std::int32_t>(entry.key.instance)];
     try {
@@ -221,7 +225,7 @@ bool addLot(Neighborhood& hood, dbpf::Package& package, const dbpf::IndexEntry& 
 
 // Adds the lots each sub-neighborhood package of the folder places (<folder>_Suburb001.package and
 // the like), each tied to the neighborhood that package names.
-void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage) {
+void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage, const std::map<std::string, std::int32_t>& listed) {
     const fs::path folder = mainPackage.parent_path();
     const std::string prefix = diag::utf8(folder.filename()) + "_";
     std::error_code ec;
@@ -259,6 +263,9 @@ void addSubNeighborhoodLots(Neighborhood& hood, const fs::path& mainPackage) {
                 }
             }
             addBusinesses(hood, package);
+            if (const auto it = listed.find(listedKey(path)); id && it != listed.end()) {
+                id = it->second;
+            }
             for (const std::int32_t lot : lots) {
                 if (id) {
                     hood.lotNeighborhoods[lot] = *id;
@@ -387,12 +394,16 @@ Neighborhood loadNeighborhood(const fs::path& neighborhoodPackage) {
             }
         }
     }
+    const auto listed = listedIds(neighborhoodPackage.parent_path().parent_path());
     if (hood.identity) {
+        if (const auto it = listed.find(listedKey(neighborhoodPackage)); it != listed.end()) {
+            hood.identity->id = it->second;
+        }
         for (const std::int32_t lot : mainLots) {
             hood.lotNeighborhoods[lot] = hood.identity->id;
         }
     }
-    addSubNeighborhoodLots(hood, neighborhoodPackage);
+    addSubNeighborhoodLots(hood, neighborhoodPackage, listed);
     addNames(hood, package);
     return hood;
 }
@@ -490,17 +501,17 @@ std::string nameIn(dbpf::Package& package) {
     return {};
 }
 
-} // namespace
+struct Listed {
+    fs::path package;
+    nhoodid::NeighborhoodId identity;
+    std::string name;
+};
 
-std::optional<nhoodid::NeighborhoodId> neighborhoodIdentity(const fs::path& neighborhoodPackage) {
-    dbpf::Package package{neighborhoodPackage};
-    return identityIn(package);
-}
-
-std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const fs::path& neighborhoods, std::map<std::int32_t, std::string>* names) {
+// The records in neighborhoodRecords' order, with the ids their files have.
+std::vector<Listed> listedPackages(const fs::path& neighborhoods, bool names) {
     // A limit on packages opened, so a cluttered folder can't stall a lot's loading.
     constexpr std::size_t kMaxPackages = 1024;
-    std::vector<nhoodid::NeighborhoodId> found;
+    std::vector<Listed> found;
     std::error_code ec;
     std::size_t opened = 0;
     try {
@@ -519,10 +530,7 @@ std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const fs::path& neighbo
                 try {
                     dbpf::Package package{item.path()};
                     if (auto identity = identityIn(package)) {
-                        if (names != nullptr) {
-                            names->insert_or_assign(identity->id, nameIn(package));
-                        }
-                        found.push_back(std::move(*identity));
+                        found.push_back({item.path(), std::move(*identity), names ? nameIn(package) : std::string{}});
                     }
                 } catch (const std::exception& ex) {
                     diag::warnOnce(std::string("neighborhoods: a broken package is left out of the list: ") + ex.what());
@@ -533,6 +541,76 @@ std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const fs::path& neighbo
     }
     std::reverse(found.begin(), found.end());
     return found;
+}
+
+// Gives the records the ids the game's neighborhood list gives them. A record whose id is -1, or 0
+// outside the tutorial, or already taken by an earlier record, takes the next number of a count
+// that starts at 1, again and again until the number is free. Pack neighborhoods ship with ids
+// the base game's already use: Desiderata Valley's 1 becomes 4 next to the base game's 1 to 3 and
+// Riverblossom Hills' 5.
+void numberAsTheGameDoes(std::vector<Listed>& records) {
+    std::set<std::uint32_t> taken;
+    std::int32_t next = 1;
+    for (Listed& r : records) {
+        std::int32_t& id = r.identity.id;
+        if (id == -1 || (id == 0 && r.identity.prefix != "Tutorial")) {
+            id = next++;
+        }
+        while (taken.contains(static_cast<std::uint32_t>(id))) {
+            id = next++;
+        }
+        taken.insert(static_cast<std::uint32_t>(id));
+    }
+}
+
+std::vector<Listed> listedRecords(const fs::path& neighborhoods, bool names) {
+    std::vector<Listed> records = listedPackages(neighborhoods, names);
+    numberAsTheGameDoes(records);
+    return records;
+}
+
+std::string listedKey(const fs::path& package) {
+    std::string key = diag::utf8(package.parent_path().filename()) + "/" + diag::utf8(package.filename());
+    for (char& c : key) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return key;
+}
+
+std::map<std::string, std::int32_t> listedIds(const fs::path& neighborhoods) {
+    std::map<std::string, std::int32_t> out;
+    for (const Listed& r : listedRecords(neighborhoods, false)) {
+        out.emplace(listedKey(r.package), r.identity.id);
+    }
+    return out;
+}
+
+} // namespace
+
+std::optional<nhoodid::NeighborhoodId> neighborhoodIdentity(const fs::path& neighborhoodPackage) {
+    std::optional<nhoodid::NeighborhoodId> identity;
+    {
+        dbpf::Package package{neighborhoodPackage};
+        identity = identityIn(package);
+    }
+    if (identity) {
+        const auto listed = listedIds(neighborhoodPackage.parent_path().parent_path());
+        if (const auto it = listed.find(listedKey(neighborhoodPackage)); it != listed.end()) {
+            identity->id = it->second;
+        }
+    }
+    return identity;
+}
+
+std::vector<nhoodid::NeighborhoodId> neighborhoodRecords(const fs::path& neighborhoods, std::map<std::int32_t, std::string>* names) {
+    std::vector<nhoodid::NeighborhoodId> out;
+    for (Listed& r : listedRecords(neighborhoods, names != nullptr)) {
+        if (names != nullptr) {
+            names->insert_or_assign(r.identity.id, std::move(r.name));
+        }
+        out.push_back(std::move(r.identity));
+    }
+    return out;
 }
 
 std::map<std::int32_t, nhoodid::NeighborhoodId> neighborhoodIds(const fs::path& neighborhoods) {

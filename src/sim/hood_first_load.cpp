@@ -1,5 +1,6 @@
 #include "sim/hood_first_load.hpp"
 
+#include "content/neighborhood.hpp"
 #include "formats/dbpf.hpp"
 #include "formats/dbpf_writer.hpp"
 #include "formats/lot_description.hpp"
@@ -97,45 +98,13 @@ std::vector<fs::path> neighborhoodPackages(const fs::path& hoodFolder) {
     return out;
 }
 
-// A neighborhood's number from its info record. Every version starts with its version, its id and
-// the number, and the shipped neighborhoods' version 3 holds nothing more.
-std::optional<std::int32_t> hoodNumberOf(const fs::path& path) {
-    constexpr std::size_t kMostIdBytes = 64;
-    try {
-        const std::vector<std::uint8_t> file = readFile(path);
-        dbpf::Package package(file);
-        for (const auto& e : package.entries()) {
-            if (e.key.type != lotrecords::kNeighborhoodInfoType) {
-                continue;
-            }
-            const std::vector<std::uint8_t> info = package.read(e);
-            const auto u32 = [&](std::size_t at) {
-                return static_cast<std::uint32_t>(info[at] | info[at + 1] << 8 | info[at + 2] << 16 | static_cast<std::uint32_t>(info[at + 3]) << 24);
-            };
-            if (info.size() < 8 || u32(4) > kMostIdBytes || info.size() < 12 + u32(4)) {
-                return std::nullopt;
-            }
-            return static_cast<std::int32_t>(u32(8 + u32(4)));
-        }
-    } catch (const std::exception&) {
-        // A neighborhood that can't be read holds no number that counts.
-    }
-    return std::nullopt;
-}
-
-// Every neighborhood number the save folder's neighborhoods have.
+// Every neighborhood number the save folder's neighborhoods have, as the game's neighborhood list
+// numbers them. A pack neighborhood shipped with a number the base game's already use has the one
+// the list gives it, so a new sub-neighborhood never takes that.
 std::set<std::int32_t> usedHoodNumbers(const fs::path& neighborhoods) {
     std::set<std::int32_t> out;
-    std::error_code error;
-    for (fs::directory_iterator it(neighborhoods, error), end; !error && it != end; it.increment(error)) {
-        if (!it->is_directory(error)) {
-            continue;
-        }
-        for (const fs::path& package : neighborhoodPackages(it->path())) {
-            if (const auto number = hoodNumberOf(package)) {
-                out.insert(*number);
-            }
-        }
+    for (const auto& record : content::neighborhoodRecords(neighborhoods)) {
+        out.insert(record.id);
     }
     return out;
 }

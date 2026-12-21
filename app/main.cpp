@@ -41,6 +41,7 @@
 #include "content/material_scripts.hpp"
 #include "content/neighborhood.hpp"
 #include "content/save_folder.hpp"
+#include "content/story_album.hpp"
 #include "diag/log.hpp"
 #include "diag/timing.hpp"
 #include "diagnostics.hpp"
@@ -571,6 +572,9 @@ int main(int argc, char** argv) {
                         app::showMessage(app::MessageKind::Warning, message);
                     }
                 }
+            }
+            if (lock) {
+                ts2::content::importShippedStoryAlbums(lock->folder() / "Neighborhoods");
             }
             // After the save folder is filled, as what it holds now counts too. One index file per
             // save folder, among NeoTS2's own data, so nothing is added to the save folder.
