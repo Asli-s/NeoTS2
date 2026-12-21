@@ -40,6 +40,9 @@ struct SlotRoute {
     std::int16_t blocker = 0;  // with failure 15: the object, door or stair in the way
     std::int16_t goalObject = 0;  // the seat of a seat goal reached, else 0
     std::int16_t goalToken = -1;  // the joint of the slot whose spot was reached, else -1
+    // For a Sim in a seat: the number of the spot the route starts at (see seatStarts) and its part.
+    std::int16_t startSlot = -1;
+    std::int16_t startObject = 0;
 };
 
 // Where a walk gets along its path.

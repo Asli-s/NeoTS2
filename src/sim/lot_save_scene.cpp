@@ -523,9 +523,8 @@ cobject::Record sceneRecord(const cobject::Record& loaded, const SimObject& obje
         }
     }
     for (const Playing& p : playing) {
-        if (const cobject::Animation* was = templateFor(animations, *p.name, p.type, otherwise)) {
-            out.push_back(playedAnimation(*was, p, handles));
-        }
+        const cobject::Animation* was = templateFor(animations, *p.name, p.type, otherwise);
+        out.push_back(playedAnimation(was != nullptr ? *was : cobject::Animation{}, p, handles));
     }
     // The game writes an empty entry for an animation it does not keep, so the list keeps its length.
     while (out.size() < animations.size()) {

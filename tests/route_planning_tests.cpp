@@ -563,6 +563,23 @@ void routeSearchEscapesAndRefuses() {
     CHECK(!planRoute(grid, links, start, many, 3, 1, {}, jitter, heuristic));
 }
 
+void routeSearchLeavesACrowdedSeat() {
+    using namespace ts2::sim;
+    RouteGrid grid(8, 8);
+    grid.add({{0, 0, 8, 8}, 1, 0, RouteItemKind::Floor, true, 0});
+    const auto block = [&](float x, float y, int type, std::uint32_t owner) {
+        grid.add({{x + 0.01f, y + 0.01f, x + 0.99f, y + 0.99f}, kBlockedCost, type, RouteItemKind::Object, false, owner});
+        grid.add({{x - 0.125f, y - 0.125f, x + 1.125f, y + 1.125f}, kBlockedCost, type - 1, RouteItemKind::Object, false, owner});
+    };
+    block(4, 4, 11, 1);
+    block(4, 3, 9, 2);
+    const auto links = RouteLinks::build(grid);
+    const RouteStart seat[] = {{4.5f, 4.5f}};
+    const RouteGoal goals[] = {{1.5f, 1.5f}};
+    RouteRandom jitter(1), heuristic(2);
+    CHECK(planRoute(grid, links, seat, goals, 1.5f, 1.5f, {}, jitter, heuristic).has_value());
+}
+
 // A ghost passes through walls, or through objects, as its person data 0x44 lets it. No one walks
 // where there is no floor.
 void routeSearchLetsGhostsThrough() {
@@ -1437,6 +1454,45 @@ void sweptSlotGoalsOfferSeats() {
     seat.slots = {77};
     const auto none = sweptSlotGoals(owner, slot, sim, world, random, &taken);
     CHECK(taken && std::none_of(none.begin(), none.end(), [](const RouteGoal& g) { return g.object != 0; }));
+}
+
+void seatedRoutesStartBesideTheSeat() {
+    using namespace ts2::sim;
+    SimObject left, right;
+    left.id = 9;
+    right.id = 10;
+    left.x = 2 * 65536 + 32768;
+    right.x = 3 * 65536 + 32768;
+    left.y = right.y = 5 * 65536 + 32768;
+    left.level = right.level = 1;
+    SeatSlot place;
+    place.entry.type = ts2::slot::kRoutingSlot;
+    place.entry.objectFlags = 0x20000;
+    place.entry.routingFlags = 0x1000;
+    place.joints = {ModelBone{0.09f, 0.717f, -3.14159f}, ModelBone{0.468f, 0.68f, 2.356f}};
+    const std::vector<Seat> parts{Seat{&left, true, true, {place}}, Seat{&right, true, true, {place}}};
+    WallTiles walls;
+    SlotGoalWorld world;
+    world.walls = &walls;
+    const auto all = seatStarts(parts, world);
+    CHECK(all.size() == 4);
+    if (all.size() == 4) {
+        const auto spot = routingSlotTarget(right, place.entry, place.joints[1]);
+        CHECK(all[3].object == 10 && all[3].number == 3 && all[3].facing == ((*spot->facing + 4) & 7));
+        CHECK(std::fabs(all[3].x - spot->x / 65536.0f) < 1e-4f && std::fabs(all[3].y - spot->y / 65536.0f) < 1e-4f);
+    }
+    world.canStand = [](int, float, float, std::int16_t owner, GoalFit) { return owner == 10; };
+    const auto free = seatStarts(parts, world);
+    CHECK(free.size() == 2 && free[0].object == 10 && free[0].number == 2);
+
+    RouteGrid grid(8, 8);
+    grid.add({{0, 0, 8, 8}, 1, 0, RouteItemKind::Floor, true, 0});
+    const auto links = RouteLinks::build(grid);
+    const RouteStart starts[] = {{1, 1}, {6, 6, 0, 1.5f, 1}};
+    const RouteGoal goal[] = {{7, 7}};
+    RouteRandom jitter(1), heuristic(2);
+    const auto plan = planRoute(grid, links, starts, goal, 7, 7, {}, jitter, heuristic);
+    CHECK(plan && plan->start == 1 && plan->waypoints.front().x == 6 && plan->waypoints.front().facing == 1.5f);
 }
 
 // Placing an object: a slot with no facing gives one goal at the owner's spot, scored 100. The
@@ -2322,6 +2378,8 @@ std::vector<Test> routePlanningTests() {
         {"path pass lines see the grid", pathPassLinesSeeTheGrid},
         {"path passes smooth a path", pathPassesSmoothAPath},
         {"route search escapes and refuses", routeSearchEscapesAndRefuses},
+        {"route search leaves a crowded seat", routeSearchLeavesACrowdedSeat},
+        {"seated routes start beside the seat", seatedRoutesStartBesideTheSeat},
         {"route search lets ghosts through", routeSearchLetsGhostsThrough},
         {"route search finds what is in the way", routeSearchFindsWhatIsInTheWay},
         {"route search shortens paths", routeSearchShortensPaths},

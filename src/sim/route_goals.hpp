@@ -155,6 +155,18 @@ std::vector<RouteGoal> boneSlotGoals(const SimObject& owner, const slot::Entry& 
                                      const SimObject& sim, const SlotGoalWorld& world, RouteRandom& random,
                                      GoalMisses* misses = nullptr);
 
+// A place a seated Sim's route may start: a standing spot by its seat.
+struct SeatStart {
+    float x = 0, y = 0;
+    int facing = 0;           // the compass direction away from the seat
+    std::int16_t object = 0;  // the part of the seat it belongs to
+    std::int16_t number = 0;  // its place among all the spots of the seat's parts
+};
+// Where a Sim sitting in the object made of `parts` may set off from: the spots of each part's first
+// bone slot of two or more joints that pass the straight test. A Sim on one half of a sofa may leave
+// by the other. Spots in the way of something are left out but keep their number.
+std::vector<SeatStart> seatStarts(std::span<const Seat> parts, const SlotGoalWorld& world);
+
 // Whether the planner takes `slot` as one point: no facing allowed and not a bone slot.
 bool isPointSlot(const slot::Entry& slot);
 

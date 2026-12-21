@@ -318,6 +318,8 @@ void Execution::dropWalk(SimObject& sim) {
             releaseWait(*sim.walking->outerBlock);
         }
         dropEyeAttractor(world(), sim.walking->eyeAttractor);
+        sim.personData[kRouteStartSlotPersonData] = -1;
+        sim.personData[kRouteStartObjectPersonData] = 0;
     }
     sim.walking.reset();
 }

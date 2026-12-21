@@ -121,6 +121,27 @@ void resetObject(SimObject& object, const ObjectType& type, CodeSource& code) {
     notePausedRun(object);
 }
 
+void changeSavedEffects(SimObject& object, const EffectCommand& command) {
+    constexpr int kEveryKind = 0;
+    using Do = EffectCommand::Do;
+    if (command.what == Do::StopAll) {
+        std::erase_if(object.savedEffects, [&](const SimObject::SavedEffect& e) {
+            return e.keep == 0 && (command.kind == kEveryKind || e.kind == command.kind);
+        });
+        return;
+    }
+    // One with a picture is a balloon, which a script shows again once the lot runs.
+    if (command.what == Do::StartOnce || command.queued || !command.picture.empty() || command.pictureNumber || command.pictureWant) {
+        return;
+    }
+    std::erase_if(object.savedEffects, [&](const SimObject::SavedEffect& e) {
+        return e.name == command.name && e.bone == command.bone && e.number == command.number;
+    });
+    if (command.what == Do::Start) {
+        object.savedEffects.push_back({command.name, command.bone, command.number, static_cast<std::uint8_t>(command.kind), std::uint8_t{command.keep}});
+    }
+}
+
 void notePausedRun(SimObject& object) {
     constexpr std::size_t kRunsWhilePausedField = 0x3C;
     object.runsWhilePaused = object.data[kRunsWhilePausedField] != 0;
@@ -218,6 +239,7 @@ void resetSim(World& world, SimObject& sim, const ObjectType& type, CodeSource& 
     sim.running.reset();
     sim.runningSub.reset();
     sim.animation.reset();
+    sim.resumedClip.reset();
     sim.ending.reset();
     sim.overlays.clear();
     sim.turning.reset();

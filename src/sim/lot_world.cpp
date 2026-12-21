@@ -47,12 +47,26 @@ bool copyInto(LazyArray<std::int16_t, N>& to, const std::vector<std::int16_t>& f
 }
 
 // A Sim's saved runs (the trees started on its stack as runs of their own) and whether its running
-// interaction was a blank one, as the game loads them with the stack.
+// interaction was a blank one, as the game loads them with the stack. The saved use count of the object
+// each run is on includes that run, so the object is let go of when the run returns.
 void restoreRuns(const xobj::PersonState& saved, SimObject& object) {
+    std::vector<Frame>& frames = object.thread.frames;
+    // The trees of a walk or a turn raise no use count here, so they lower none.
+    const auto startedByRoute = [&](std::size_t frame) {
+        const Frame& below = frames[frame - 1];
+        const std::uint16_t opcode = below.code->instructions[below.pc].opcode;
+        return opcode == vm_detail::kGoToRoutingSlotOpcode || opcode == vm_detail::kGoToRelativePositionOpcode ||
+               opcode == vm_detail::kTurnBodyTowardsOpcode;
+    };
     for (const auto& run : saved.runs) {
         // Only a broken save holds a negative depth. That run is left out.
-        if (run.depth >= 0) {
-            object.runDepths.push_back(static_cast<std::size_t>(run.depth));
+        if (run.depth < 0) {
+            continue;
+        }
+        const auto depth = static_cast<std::size_t>(run.depth);
+        object.runDepths.push_back(depth);
+        if (depth >= 2 && depth <= frames.size() && frames[depth - 1].runningOnId == run.object && !startedByRoute(depth - 1)) {
+            frames[depth - 1].inUseList = true;
         }
     }
     object.currentInteraction =

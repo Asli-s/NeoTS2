@@ -1820,7 +1820,9 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
     }
     ts2::scene::Assets assets(install);
     ts2::scene::OutfitProperties outfits(assets);
-    ts2::sim::LotSimulation sim(install, lotPath, traceLoad, seed, lastHood, [&outfits, &customStations](ts2::sim::LotSimulation& s) {
+    ts2::sim::LotSimulation sim(install, lotPath, traceLoad, seed, lastHood, [&outfits, &customStations, &assets](ts2::sim::LotSimulation& s) {
+        // Routing as the app has it: the lot's route grid from the objects' models.
+        s.setRouteSources(app::routeSources(assets, nullptr));
         if (trip) {
             s.enterLot({true, false, trip->first, trip->second});
         }
@@ -1850,8 +1852,6 @@ int runLot(ResourceIndex& index, const std::filesystem::path& install, const std
         sim.setTextTables([&](std::uint32_t group, std::uint16_t instance) { return ui->texts(group, instance); });
     }
     ts2::scene::AnimationLibrary animations(assets);
-    // Routing as the app has it: the lot's route grid from the objects' models.
-    sim.setRouteSources(app::routeSources(assets, app::readRouteModels(assets, lotPath)));
     world.setAnimationLengths([&](const std::string& name) { return animations.length(name); });
     world.setAnimationCarries([&](const std::string& name) { return animations.hasTargetType(name, 2); });
     world.setAnimationMovesSkeleton([&](const std::string& name) { return animations.hasTargetType(name, 1); });

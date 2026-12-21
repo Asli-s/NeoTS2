@@ -50,6 +50,7 @@
 #include <limits>
 #include <format>
 #include <future>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <vector>
@@ -145,6 +146,40 @@ const SimObject* portalPart(const World& world, CodeSource& code, std::initializ
         }
     }
     return nullptr;
+}
+
+// An object as a seat, with its Sit and Stand trees and its routing slots.
+Seat seatOf(const World& world, CodeSource& code, const SimObject& object) {
+    constexpr std::size_t kSitEntry = 0x1A, kStandEntry = 0x1B;
+    const ObjectType* type = code.objectType(object.definition.guid());
+    const auto* functions = type != nullptr ? code.objectFunctions(*type) : nullptr;
+    const auto has = [&](std::size_t entry) { return functions != nullptr && entry < functions->size() && (*functions)[entry].action != 0; };
+    Seat seat{&object, has(kSitEntry), has(kStandEntry), {}};
+    if ((seat.hasSit || seat.hasStand) && type != nullptr) {
+        for (const slot::Entry& entry : type->routingSlots) {
+            seat.slots.push_back({entry, slotJoints(world, code, object, entry, type->group)});
+        }
+    }
+    return seat;
+}
+
+// Where a Sim held by `container` may set off from (see seatStarts). None when no part of it has a
+// Stand tree, or when it is a way through, such as an elevator.
+std::vector<SeatStart> spotsBySeat(const World& world, CodeSource& code, const SimObject& container, const SlotGoalWorld& around) {
+    constexpr std::size_t kLeadField = 0x13;
+    constexpr std::size_t kMaxParts = 64;  // more is a sign of broken data
+    const std::int16_t lead = container.data[kLeadField] > 0 ? container.data[kLeadField] : container.id;
+    if (container.isPerson() || portalPart(world, code, {lead}) != nullptr) {
+        return {};
+    }
+    std::vector<Seat> parts;
+    world.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
+        if (!o.isPerson() && !o.removed && o.x != kOffLot && (o.id == container.id || o.id == lead || o.data[kLeadField] == lead)) {
+            parts.push_back(seatOf(world, code, o));
+        }
+        return parts.size() >= kMaxParts;
+    });
+    return std::ranges::any_of(parts, &Seat::hasStand) ? seatStarts(parts, around) : std::vector<SeatStart>{};
 }
 
 // What crossing between `parts` costs: 1 + the portal part's data 0x35 / 100.
@@ -498,6 +533,12 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
         beforeLoad(*this);
     }
     vm_.onStep = std::move(onLoadStep);
+    // Effects a script starts or stops as the lot loads go into the ones the lot opens with.
+    world_.setEffectCommands([this](const EffectCommand& c) {
+        if (SimObject* object = world_.find(c.object)) {
+            changeSavedEffects(*object, c);
+        }
+    });
     makeGlobalObjects(world_, code_, vm_);
     startObjects();
     clearAfterMoveOut();
@@ -514,6 +555,7 @@ LotSimulation::LotSimulation(const std::filesystem::path& install, const std::fi
     forgetRemoved();
     purgeRemoved();
     vm_.onStep = nullptr;
+    world_.setEffectCommands({});
     world_.nextAfter(0, [&](const SimObject& o) {
         if (!fromSave.contains(o.id)) {
             madeAsLoaded_.insert(o.id);
@@ -1590,7 +1632,7 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
                                      const std::vector<std::optional<ModelBone>>& joints) {
     constexpr std::int16_t kPathNotFound = 2, kNoValidGoals = 6, kDestinationOccupied = 7, kBlockedByObject = 15;
     constexpr int kDoorType = 8;
-    constexpr std::size_t kSimFlagsPersonData = 0x44;
+    constexpr std::size_t kSimFlagsPersonData = 0x44, kContainerField = 2;
     SlotRoute route;
     const std::int16_t simFlags = sim.isPerson() ? sim.personData[kSimFlagsPersonData] : std::int16_t{0};
     RoutePassing passing;
@@ -1661,26 +1703,16 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
         });
         return near;
     };
-    // The objects on a tile that may be seats, with their Sit and Stand trees and their routing slots.
+    // The objects on a tile that may be seats.
     goalWorld.seatsOnTile = [this](int onLevel, int x, int y) {
         std::vector<Seat> seats;
         world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
-            constexpr std::size_t kSitEntry = 0x1A, kStandEntry = 0x1B;
             constexpr std::int16_t kPassFlags = 0x14;
             if (o.removed || o.level - 1 != onLevel || o.x == kOffLot || (o.data[8] & kPassFlags) ||
                 static_cast<int>(std::floor(o.x / 65536.0)) != x || static_cast<int>(std::floor(o.y / 65536.0)) != y) {
                 return false;
             }
-            const ObjectType* type = code_.objectType(o.definition.guid());
-            const auto* functions = type != nullptr ? code_.objectFunctions(*type) : nullptr;
-            const auto has = [&](std::size_t entry) { return functions != nullptr && entry < functions->size() && (*functions)[entry].action != 0; };
-            Seat seat{&o, has(kSitEntry), has(kStandEntry), {}};
-            if (seat.hasSit && type != nullptr) {
-                for (const slot::Entry& entry : type->routingSlots) {
-                    seat.slots.push_back({entry, slotJoints(world_, code_, o, entry, type->group)});
-                }
-            }
-            seats.push_back(std::move(seat));
+            seats.push_back(seatOf(world_, code_, o));
             return false;
         });
         return seats;
@@ -1762,7 +1794,29 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
     }
     // The search counts levels from the lowest one with a grid.
     const int lowest = routes->lowest();
-    const RouteStart start[] = {{static_cast<float>(sim.x) / 65536.0f, static_cast<float>(sim.y) / 65536.0f, sim.level - 1 - lowest}};
+    // A Sim in a seat it can stand up from sets off from a free spot by the seat, whichever the best way
+    // starts at. Any other Sim, or one with no free spot, starts where it is.
+    const SimObject* container = sim.data[kContainerField] > 0 ? world_.find(sim.data[kContainerField]) : nullptr;
+    const RouteGrid* startGrid = container != nullptr ? routes->level(container->level - 1) : nullptr;
+    std::vector<SeatStart> seatSpots;
+    if (startGrid != nullptr) {
+        SlotGoalWorld startWorld = goalWorld;
+        startWorld.canStand = [startGrid, &intersects](int, float x, float y, std::int16_t id, GoalFit fit) {
+            return canStandAt(*startGrid, x, y, static_cast<std::uint32_t>(id), intersects, fit);
+        };
+        seatSpots = spotsBySeat(world_, code_, *container, startWorld);
+    }
+    std::vector<RouteStart> start;
+    for (const SeatStart& s : seatSpots) {
+        if (start.size() < kMaxRouteStarts) {
+            // Compass direction 0 is -y and they turn towards +x.
+            const float leaving = static_cast<float>(s.facing - 2) * std::numbers::pi_v<float> / 4;
+            start.push_back({s.x, s.y, container->level - 1 - lowest, leaving, 1.0f});
+        }
+    }
+    if (start.empty()) {
+        start.push_back({static_cast<float>(sim.x) / 65536.0f, static_cast<float>(sim.y) / 65536.0f, sim.level - 1 - lowest});
+    }
     std::vector<RouteLevel> levels;
     std::vector<RoutePortal> portals;
     if (allLevels) {
@@ -1847,6 +1901,11 @@ SlotRoute LotSimulation::routeToSlot(const SimObject& sim, const SimObject& owne
             }
         }
         return route;
+    }
+    if (static_cast<std::size_t>(plan->start) < seatSpots.size()) {
+        const SeatStart& from = seatSpots[static_cast<std::size_t>(plan->start)];
+        route.startSlot = from.number;
+        route.startObject = from.object;
     }
     for (std::size_t i = 0; i < plan->walk.size(); ++i) {
         const RouteWaypoint& w = plan->walk[i];
@@ -2017,6 +2076,8 @@ void LotSimulation::findCharacterFiles() {
 // an object whose type changed since the save is reset, runs Init and then its Reset function (a Sim
 // gets the Sim reset and runs only Reset). The parts of a multi-tile object are all reset before any
 // of them runs Init. Object functions run to the end there and then, each within the usual step limit.
+// What another object holds comes after its holder, so a Sim reset in bed is put beside a bed that is
+// already back in place.
 void LotSimulation::startObjects() {
     constexpr std::uint16_t kLoad = 2, kInit = 0, kReset = 0x2B;  // OBJf entries
     const std::set<std::int16_t> changed(report_.changedType.begin(), report_.changedType.end());
@@ -2043,17 +2104,17 @@ void LotSimulation::startObjects() {
         updateWallAdjacency(world_, code_, id, functionRunner(), true);
     };
     std::vector<std::int16_t> resetParts;  // of multi-tile objects
-    for (const std::int16_t id : ids) {
+    const auto start = [&](std::int16_t id) {
         runFunction(id, kLoad);
         SimObject* object = world_.find(id);
         const ObjectType* type = object ? code_.objectType(object->definition.guid()) : nullptr;
         if (type == nullptr || !changed.contains(id)) {
-            continue;
+            return;
         }
         if (object->isPerson()) {
             restartSim(*object, *type);
             runFunction(id, kReset);
-            continue;
+            return;
         }
         resetObject(*object, *type, code_);
         ++resets_;
@@ -2062,9 +2123,23 @@ void LotSimulation::startObjects() {
         } else {
             finishReset(id);
         }
-    }
-    for (const std::int16_t id : resetParts) {
-        finishReset(id);
+    };
+    constexpr std::size_t kContainerField = 2;
+    std::unordered_set<std::int16_t> started;
+    while (!ids.empty()) {
+        const auto ready = std::ranges::stable_partition(ids, [&](std::int16_t id) {
+            const SimObject* o = world_.find(id);
+            const std::int16_t holder = o != nullptr ? o->data[kContainerField] : std::int16_t{0};
+            return holder <= 0 || started.contains(holder) || world_.find(holder) == nullptr;
+        });
+        // Objects a broken save has holding each other all go now.
+        const auto end = ready.begin() == ids.begin() ? ids.end() : ready.begin();
+        std::for_each(ids.begin(), end, start);
+        for (const std::int16_t id : std::exchange(resetParts, {})) {
+            finishReset(id);
+        }
+        started.insert(ids.begin(), end);
+        ids.erase(ids.begin(), end);
     }
     updateStepOvers();
     purgeRemoved();
@@ -2337,11 +2412,22 @@ void LotSimulation::runObjectFunction(std::int16_t id, std::uint16_t entry) {
 }
 
 // The Sim reset, then the Sim's Cleanup function run there and then. The running interaction drops
-// the interactions linked with it first.
+// the interactions linked with it first, and what holds the Sim is reset too, so the bed it slept in
+// is no longer in use.
 void LotSimulation::restartSim(SimObject& sim, const ObjectType& type) {
     constexpr std::uint16_t kCleanup = 3;  // OBJf entry
+    constexpr std::size_t kContainerField = 2;
     if (sim.running) {
         dropLinkedInteractions(world_, *sim.running, &sim, {});
+    }
+    SimObject* holder = sim.data[kContainerField] > 0 ? world_.find(sim.data[kContainerField]) : nullptr;
+    const ObjectType* holderType = holder != nullptr && !holder->removed ? code_.objectType(holder->definition.guid()) : nullptr;
+    if (holderType != nullptr) {
+        const bool first = resettingSims_.insert(sim.id).second;
+        resetAfterFailure(*holder, *holderType);
+        if (first) {
+            resettingSims_.erase(sim.id);
+        }
     }
     resetSim(world_, sim, type, code_, vm_.rng);
     ++resets_;

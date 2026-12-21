@@ -175,7 +175,7 @@ private:
         float g = 0, f = 0;  // single precision like the game, whose ties between cells depend on it
         int parent = -1;
         int cell = -1;       // a start's or goal's cell
-        int goal = -1;       // a goal's index
+        int goal = -1;       // a goal's index, or a start's
         float score = 0;
         std::uint8_t state = 0;  // 0 new, 1 open, 2 closed
         bool keep = false;       // the entry point never changes (starts, portal ends)
@@ -522,10 +522,14 @@ double Search::legCost(int n, int parent, float px, float py, float ex, float ey
         crossing(cell, px, py, ex, ey, extra, out);
         return withDoor(cost > kImpassable ? cost : distance(ex, ey, px, py) * cost);
     }
-    // The parent first: stepping out of an obstacle lowers what may be crossed (see passage).
+    // The parent first: stepping out of an obstacle lowers what may be crossed (see passage). When the
+    // parent can't be crossed any more, this cell isn't looked at, or the Sim would count as out.
     const double parentCost = nodeCost(parent);
+    if (parentCost > kImpassable) {
+        return std::numeric_limits<double>::max();
+    }
     const double cost = nodeCost(n);
-    if (parentCost > kImpassable || cost > kImpassable) {
+    if (cost > kImpassable) {
         return std::numeric_limits<double>::max();
     }
     const RouteRect p = cellOf(parent).rect();
@@ -884,6 +888,7 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
         nodes_.push_back({Kind::Start, s.x, s.y});
         node(n).level = s.level;
         node(n).keep = true;
+        node(n).goal = static_cast<int>(&s - starts.data());
         attach(n, cell);
         startNodes.push_back(n);
     }
@@ -991,6 +996,7 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
 
     RoutePlan plan;
     plan.goal = node(best).goal;
+    plan.start = node(path.front()).goal;
     if (passing_.findBlocker) {
         plan.blocker = firstBlocker(path);
         return plan;
@@ -1018,6 +1024,11 @@ std::optional<RoutePlan> Search::run(std::span<const RouteStart> starts, std::sp
         }
         if (v.kind != Kind::Cell) {
             add(v.x, v.y, v.kind == Kind::Start ? WaypointKind::Start : WaypointKind::Goal);
+            if (v.kind == Kind::Start) {
+                const RouteStart& s = starts[static_cast<std::size_t>(plan.start)];
+                plan.waypoints.back().facing = s.facing;
+                plan.waypoints.back().facingHold = s.facingHold;
+            }
             continue;
         }
         bool any = false;

@@ -4250,6 +4250,26 @@ void objectActorsPoseEveryJointFromTheirRig() {
     CHECK(std::abs(p[1]) < 1e-5f && std::abs(p[2] - 2) < 1e-5f);
 }
 
+void savedSimsStartInTheirSavedPose() {
+    auto rig = std::make_shared<ts2::scene::Rig>();
+    rig->nodes.push_back({"auskel", -1, {0, 0, 0}, {0, 0, 0, 1}});
+    rig->nodes.push_back({"root_trans", 0, {0, 0, 1}, {0, 0, 0, 1}});
+    rig->nodes.push_back({"spine0", 1, {0, 0, 0.5f}, {0, 0, 0, 1}});
+    ts2::scene::Scene scene;
+    auto& sim = scene.actors.emplace_back();
+    sim.object = 6;
+    sim.rig = rig;
+    sim.clips.emplace_back().layer = -1;
+    sim.savedJoints = {{"Root_Trans", {-0.5f, -1, 0.75f}, {0, 0, 0, 1}}, {"spine0", {std::nanf(""), 0, 0}, {0, 0, 0, 1}}, {"other", {9, 9, 9}, {0, 0, 0, 1}}};
+    ts2::scene::ScenePose pose;
+    ts2::scene::poseActors(scene, 0, pose);
+    ts2::scene::poseActors(scene, 1, pose);
+    CHECK(pose.nodes.size() == 1 && pose.nodes[0].second.size() == 3);
+    float p[3] = {0, 0, 0};
+    pose.nodes.at(0).second.at(2).apply(p, true);
+    CHECK(std::abs(p[0] + 0.5f) < 1e-5f && std::abs(p[1] + 1) < 1e-5f && std::abs(p[2] - 1.25f) < 1e-5f);
+}
+
 // What hangs in a lot object's slot goes to the slot's bone as the object is posed, from where the
 // object is drawn: food in a bowl in a Sim's hand, under the joint that lifts the bowl.
 void objectsHangFromTheirContainersPosedSlotBone() {
@@ -6374,6 +6394,7 @@ std::vector<Test> sceneTests() {
         {"Hurried looks turn faster and hold longer", hurriedLooksTurnFasterAndHoldLonger},
         {"Looks are replaced, stopped and end at the cone", looksAreReplacedStoppedAndEndAtTheCone},
         {"A lot object's actor poses every joint from its own rig", objectActorsPoseEveryJointFromTheirRig},
+        {"saved Sims start in their saved pose", savedSimsStartInTheirSavedPose},
         {"Censorship flags pick the boxes to cover", censorFlagsPickTheBoxes},
         {"Backward clips play from their end", backwardClipsPlayFromTheirEnd},
         {"A clip just started poses its joints in full", aClipJustStartedPosesItsJointsInFull},

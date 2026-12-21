@@ -401,6 +401,9 @@ void LotSceneBuilder::placeSims() {
         Actor actor = buildSim(b_, rigs_, look, at, level, std::to_string(sim->id), idle, world);
         actor.object = sim->id;
         actor.basePose = standingPose(assets_, look.age, look.species);
+        if (const auto saved = lot_.savedJoints.find(sim->id); saved != lot_.savedJoints.end()) {
+            actor.savedJoints = saved->second;
+        }
         actor.floorHeight = floorHeight;
         for (const auto& bone : simSlotBones(assets_, file->second)) {
             actor.slotNodes.push_back(actor.rig && !bone.empty() ? actor.rig->find(bone) : -1);

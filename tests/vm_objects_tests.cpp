@@ -1933,6 +1933,31 @@ void testObjectTypeCanAskWhetherAGuidExists() {
 }
 
 // With a neighbor id (byte 7 bit 0x02) it tests the Sim's type, here the template it was made from.
+void scriptsChangeTheEffectsALoadingLotOpensWith() {
+    using ts2::sim::EffectCommand;
+    using Do = EffectCommand::Do;
+    ts2::sim::SimObject sim;
+    sim.savedEffects = {{"sleeping", "glasses_grip", 0, 2, 0}, {"glow", "head", 0, 2, 1}, {"thought", "hat_grip", 4, 5, 0}, {"stink", "neck_grip", 0, 2, 0}};
+    const auto names = [&] {
+        std::string all;
+        for (const auto& e : sim.savedEffects) {
+            all += e.name + " ";
+        }
+        return all;
+    };
+    ts2::sim::changeSavedEffects(sim, {.what = Do::Stop, .name = "stink", .bone = "neck_grip"});
+    ts2::sim::changeSavedEffects(sim, {.what = Do::Stop, .name = "sleeping", .bone = "neck_grip"});
+    CHECK(names() == "sleeping glow thought ");
+    ts2::sim::changeSavedEffects(sim, {.what = Do::StopAll, .kind = 2});
+    CHECK(names() == "glow thought ");
+    ts2::sim::changeSavedEffects(sim, {.what = Do::Start, .name = "sparkle", .bone = "head", .number = 3});
+    ts2::sim::changeSavedEffects(sim, {.what = Do::Start, .name = "sparkle", .bone = "head", .number = 3, .keep = true});
+    ts2::sim::changeSavedEffects(sim, {.what = Do::StartOnce, .name = "puff"});
+    CHECK(names() == "glow thought sparkle " && sim.savedEffects.back().keep == 1 && sim.savedEffects.back().number == 3);
+    ts2::sim::changeSavedEffects(sim, {.what = Do::StopAll, .kind = 0});
+    CHECK(names() == "glow sparkle ");
+}
+
 void testObjectTypeFindsANeighborsTemplate() {
     constexpr std::uint32_t kTownie = 0x0D0000B0, kTemplate = 0x7FD96B54;
     MemoryCodeSource code;
@@ -5665,6 +5690,32 @@ void savedIdleForInputRunsAgainAfterItsInteraction() {
     ts2::sim::buildWorld(lot, code, again);
     const auto* loaded = again.find(1);
     CHECK((loaded != nullptr && loaded->runDepths == std::vector<std::size_t>{1, 2}));
+
+    {
+        constexpr std::size_t kUseCount = 0x3E;
+        ts2::content::Lot nested = lot;
+        ts2::content::LotObject car;
+        car.id = 2;
+        car.type = entry;
+        car.state.data[kUseCount] = 1;
+        nested.objects.push_back(car);
+        ts2::xobj::StackFrame getOut = interaction;
+        getOut.value2 = 2;
+        ts2::content::LotObject& rider = nested.objects.front();
+        rider.state.tail->stack = {waiting, getOut};
+        rider.state.tail->stack.front().value3 = 0;
+        rider.state.person->state.runs = {{2, 2, false}};
+        ts2::sim::World lotWorld;
+        ts2::sim::buildWorld(nested, code, lotWorld);
+        auto* sitting = lotWorld.find(1);
+        CHECK(lotWorld.find(2) != nullptr && lotWorld.find(2)->data[kUseCount] == 1);
+        Vm runs(code, {}, &lotWorld);
+        CHECK(sitting != nullptr && sitting->thread.frames.size() == 2);
+        if (sitting != nullptr) {
+            runs.resume(*sitting);
+        }
+        CHECK(lotWorld.find(2) != nullptr && lotWorld.find(2)->data[kUseCount] == 0);
+    }
     CHECK(loaded != nullptr && loaded->motiveChanges.size() == 1 && loaded->motiveChanges[0].motive == 15 &&
           loaded->motiveChanges[0].perTick == 0.05f && loaded->motiveChanges[0].limit == 75);
 
@@ -6097,5 +6148,6 @@ std::vector<Test> vmObjectTests() {
         {"Test Object Type on missing object is false", testObjectTypeOnMissingObjectIsFalse},
         {"Test Object Type can ask whether a GUID exists", testObjectTypeCanAskWhetherAGuidExists},
         {"Test Object Type finds a neighbor's template", testObjectTypeFindsANeighborsTemplate},
+        {"scripts change the effects a loading lot opens with", scriptsChangeTheEffectsALoadingLotOpensWith},
     };
 }

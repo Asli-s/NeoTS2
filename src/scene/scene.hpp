@@ -750,6 +750,8 @@ struct Actor {
     };
     std::vector<Clip> clips;
     std::string basePose;  // the pose it starts in, under its first clips (see standingPose), empty for none
+    // The joints a Sim was saved with, which it starts in instead: a driver whose clip has ended stays seated.
+    std::vector<cobject::SavedJoint> savedJoints;
     struct Skinned {
         std::size_t instance = 0;
         std::vector<int> nodes;  // per skin entry of its mesh, the rig node (see skinMatrices)

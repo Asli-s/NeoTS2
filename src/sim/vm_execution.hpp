@@ -72,6 +72,9 @@ constexpr std::size_t kRouteResultPersonData = 0x3E;
 // What a planned route leaves in the Sim's person data: the slot's owner, the slot as named (1000 and
 // up for a global slot), and the joint of the slot whose spot was reached (-1 for none).
 constexpr std::size_t kRouteOwnerPersonData = 0x28, kRouteSlotPersonData = 0x25, kRouteJointPersonData = 0x26;
+// Where a seated Sim's route starts: the number of the spot by the seat (-1 for none), which its Stand
+// tree tries first, and the part of the seat it belongs to (0 for none).
+constexpr std::size_t kRouteStartSlotPersonData = 0x37, kRouteStartObjectPersonData = 0xB3;
 // The route result when the post-route tree returns false.
 constexpr std::int16_t kPostRouteFailed = 12;
 // Route stretches shorter than this don't turn a walking Sim.

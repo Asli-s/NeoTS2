@@ -3692,6 +3692,10 @@ void animationsHangFromTheSeatTheyStartedIn() {
     CHECK((anchorOf("blink") == std::array<ts2::cobject::Word, 2>{0, 0}));
     CHECK((anchorOf("idle") == std::array<ts2::cobject::Word, 2>{static_cast<ts2::cobject::Word>(stool.id), 0x3CFD4451}));
     CHECK((anchorOf("kept") == std::array<ts2::cobject::Word, 2>{0xFFFFFFFF, 0}));
+
+    const auto fresh = ts2::sim::lot_save_detail::sceneRecord({}, sim, world, 2000, nullptr).animatable.animations;
+    CHECK(fresh.size() == 3 && fresh[1].kind == ts2::cobject::Animation::Kind::Clip && fresh[1].request.name == "idle" &&
+          fresh[1].request.type == "ovl" && fresh[1].instance.state == 1);
 }
 
 // A save writes the weights an object's morphs are drawn at, as the game's records keep them (an

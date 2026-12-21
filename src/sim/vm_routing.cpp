@@ -200,6 +200,8 @@ std::optional<Execution::SlotPlan> Execution::planSlotRoute(SimObject& sim, Slot
         }
         SlotPlan planned{world().slotRouter()(sim, *owner, *call.relative, {})};
         planned.feedback = (call.relative->routingFlags & kFailureTrees) != 0;
+        sim.personData[kRouteStartSlotPersonData] = planned.route.startSlot;
+        sim.personData[kRouteStartObjectPersonData] = planned.route.startObject;
         sim.personData[kRouteResultPersonData] = planned.route.points.empty() ? planned.route.failure : 0;
         if (planned.route.points.empty()) {
             call.noRoute = planned.feedback;
@@ -249,6 +251,8 @@ std::optional<Execution::SlotPlan> Execution::planSlotRoute(SimObject& sim, Slot
     SlotPlan planned{world().slotRouter()(sim, *owner, entry, joints)};
     planned.feedback = (entry.routingFlags & kFailureTrees) != 0;
     SlotRoute& route = planned.route;
+    sim.personData[kRouteStartSlotPersonData] = route.startSlot;
+    sim.personData[kRouteStartObjectPersonData] = route.startObject;
     sim.personData[kRouteResultPersonData] = route.points.empty() ? route.failure : 0;
     if (route.points.empty()) {
         call.noRoute = planned.feedback;
@@ -313,8 +317,9 @@ std::optional<Execution::WalkStep> Execution::startSlotRoute(SimObject& sim, Slo
         walk.madeSlot = Walking::MadeSlot{call.relative->routingFlags, call.relative->maxDistance,
                                           static_cast<std::int8_t>(call.relative->facing)};
     }
-    walk.fromX = tiles(sim.x);
-    walk.fromY = tiles(sim.y);
+    const bool fromSeat = walk.route.startSlot >= 0 && !walk.route.points.empty();
+    walk.fromX = fromSeat ? walk.route.points.front().first : tiles(sim.x);
+    walk.fromY = fromSeat ? walk.route.points.front().second : tiles(sim.y);
     cutAtStair(walk);
     const float length = distanceLeft(walk.route.points, 1, walk.fromX, walk.fromY);
     // Already there: the route ends at once, with no pre- or post-route tree and no walk. When

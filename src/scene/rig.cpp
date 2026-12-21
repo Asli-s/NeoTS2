@@ -634,6 +634,25 @@ bool showsInstance(const Actor& actor, std::size_t instance) {
            std::any_of(actor.skinned.begin(), actor.skinned.end(), [&](const Actor::Skinned& s) { return s.instance == instance; });
 }
 
+// The rig at rest with the joints a save names where it has them.
+std::vector<HeldJoint> savedPose(const Rig& rig, std::span<const cobject::SavedJoint> saved) {
+    std::map<std::string, const cobject::SavedJoint*> byName;
+    for (const auto& joint : saved) {
+        const auto finite = [](float v) { return std::isfinite(v); };
+        if (std::ranges::all_of(joint.translation, finite) && std::ranges::all_of(joint.rotation, finite)) {
+            byName.emplace(lower(joint.name), &joint);
+        }
+    }
+    std::vector<HeldJoint> pose;
+    pose.reserve(rig.nodes.size());
+    for (const auto& node : rig.nodes) {
+        const auto joint = node.name.empty() ? byName.end() : byName.find(node.name);
+        pose.push_back(joint != byName.end() ? HeldJoint{joint->second->translation, joint->second->rotation}
+                                             : HeldJoint{node.translation, node.rotation});
+    }
+    return pose;
+}
+
 } // namespace
 
 void poseActors(const Scene& scene, double seconds, ScenePose& out) {
@@ -911,6 +930,8 @@ void poseActors(const Scene& scene, double seconds, ScenePose& out) {
                 auto& joints = held[actor.object];
                 if (const auto was = out.held.find(actor.object); was != out.held.end()) {
                     joints = std::move(was->second);
+                } else if (!actor.savedJoints.empty()) {
+                    joints = savedPose(*actor.rig, actor.savedJoints);
                 }
                 poseRigLayered(*actor.rig, clips, world, &joints, actor.look ? &actor.look : nullptr,
                                actor.lookBodyTurn ? &actor.lookBodyTurn : nullptr);

@@ -272,6 +272,29 @@ void LotLife::OwnAnimations::noteStarts(const ts2::sim::SimObject& object, const
     }
 }
 
+// The game's packages, opened when a load script first asks about a Sim's clothes or needs the walking map.
+ts2::scene::Assets& openedFor(LoadLooks& looks, const std::filesystem::path& install) {
+    if (!looks.assets) {
+        looks.assets = std::make_unique<ts2::scene::Assets>(install);
+    }
+    return *looks.assets;
+}
+
+// What the walking map is built from while the lot loads. LotLife gives the simulation its own after.
+ts2::sim::RouteSources loadingRouteSources(const std::filesystem::path& install, const std::shared_ptr<LoadLooks>& looks) {
+    const auto opened = [install, looks, made = std::make_shared<std::optional<ts2::sim::RouteSources>>()]() -> const ts2::sim::RouteSources& {
+        if (!*made) {
+            *made = routeSources(openedFor(*looks, install), nullptr);
+        }
+        return **made;
+    };
+    ts2::sim::RouteSources sources;
+    sources.fenceBlocks = [opened](std::uint32_t fence) { return opened().fenceBlocks(fence); };
+    sources.postFootprint = [opened](std::uint32_t fence) { return opened().postFootprint(fence); };
+    sources.models = [opened](const std::string& name) { return opened().models(name); };
+    return sources;
+}
+
 LoadedSimulation loadSimulation(const std::filesystem::path& install, const std::filesystem::path& lot,
                                 std::optional<std::uint32_t> seed, std::optional<std::int16_t> lastNeighborhood, std::optional<MoveIn> moveIn,
                                 std::vector<std::string> customStations, std::optional<ts2::sim::World::LotTrip> trip,
@@ -285,6 +308,8 @@ LoadedSimulation loadSimulation(const std::filesystem::path& install, const std:
             sim.world().setNameTables(names->tables);
             sim.world().setLanguageNameTables(names->languageTables);
         }
+        // A Sim reset as the lot loads is put where nothing is in the way.
+        sim.setRouteSources(loadingRouteSources(install, looks));
         if (moveIn) {
             sim.moveIn(moveIn->family, moveIn->cost);
         }
@@ -296,8 +321,7 @@ LoadedSimulation loadSimulation(const std::filesystem::path& install, const std:
         sim.world().setCustomStationNames([customStations] { return customStations; });
         sim.world().setOutfitProperty([install, looks, &sim](std::int16_t neighbor, std::uint16_t category, std::uint16_t property) {
             if (!looks->outfits) {
-                looks->assets = std::make_unique<ts2::scene::Assets>(install);
-                looks->outfits = std::make_unique<ts2::scene::OutfitProperties>(*looks->assets);
+                looks->outfits = std::make_unique<ts2::scene::OutfitProperties>(openedFor(*looks, install));
             }
             return outfitProperty(sim, *looks->outfits, neighbor, category, property);
         });

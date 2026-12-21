@@ -576,6 +576,16 @@ void standingGoals(const SimObject& owner, const slot::Entry& slot, const SimObj
     }
 }
 
+// A seat's first bone slot naming two or more joints.
+const SeatSlot* standingSlot(const Seat& seat) {
+    for (const SeatSlot& slot : seat.slots) {
+        if (isBoneSlot(slot.entry) && !(slot.entry.routingFlags & kKindSlot) && slot.joints.size() > 1) {
+            return &slot;
+        }
+    }
+    return nullptr;
+}
+
 // Whether a seat joint at (x, y) lies in the wedge of sweep direction `r` from (cx, cy): far enough
 // along it for the slot (with the seat sweep's slack) and within 22.5 degrees beyond the slack across.
 bool inWedge(const Sweep& s, const Direction& r, float cx, float cy, float x, float y, float slack) {
@@ -658,14 +668,8 @@ void seatGoals(const SimObject& owner, const SimObject& sim, const SlotGoalWorld
                 }
                 continue;
             }
-            // The first bone slot naming two or more joints, gone through twice as the game does.
-            const SeatSlot* bone = nullptr;
-            for (const SeatSlot& slot : seat.slots) {
-                if (isBoneSlot(slot.entry) && !(slot.entry.routingFlags & kKindSlot) && slot.joints.size() > 1) {
-                    bone = &slot;
-                    break;
-                }
-            }
+            // Gone through twice as the game does.
+            const SeatSlot* bone = standingSlot(seat);
             if (bone != nullptr && seat.hasStand) {
                 boneGoals(seat, *bone, r);
                 boneGoals(seat, *bone, r);
@@ -697,6 +701,30 @@ void seatGoals(const SimObject& owner, const SimObject& sim, const SlotGoalWorld
 }
 
 } // namespace
+
+std::vector<SeatStart> seatStarts(std::span<const Seat> parts, const SlotGoalWorld& world) {
+    std::vector<SeatStart> starts;
+    std::int16_t number = 0;
+    for (const Seat& seat : parts) {
+        const SeatSlot* bone = seat.object != nullptr ? standingSlot(seat) : nullptr;
+        if (bone == nullptr) {
+            continue;
+        }
+        const SimObject& o = *seat.object;
+        for (const auto& joint : bone->joints) {
+            const std::int16_t at = number++;
+            const auto spot = joint ? routingSlotTarget(o, bone->entry, joint) : std::nullopt;
+            if (!spot) {
+                continue;
+            }
+            const float x = tiles(spot->x), y = tiles(spot->y);
+            if (straightTest(world, o.level - 1, tiles(o.x), tiles(o.y), x, y, o.id, o.id)) {
+                starts.push_back({x, y, (spot->facing.value_or(0) + 4) & 7, o.id, at});
+            }
+        }
+    }
+    return starts;
+}
 
 std::vector<RouteGoal> sweptSlotGoals(const SimObject& owner, const slot::Entry& slot, const SimObject& sim, const SlotGoalWorld& world,
                                       RouteRandom& random, bool* seatTaken) {

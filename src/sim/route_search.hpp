@@ -42,10 +42,16 @@ struct RouteLinks {
     int cellAt(const RouteGrid& grid, float x, float y) const;
 };
 
+// A waypoint's or start's facing when it has none.
+constexpr float kNoFacing = -999.0f;
+
 // Levels count from 0 (the ground) here, as the route grids do.
 struct RouteStart {
     float x = 0, y = 0;
     int level = 0;
+    // The way the path leaves, in radians, and how strongly it keeps to it, 0 to 1.
+    float facing = kNoFacing;
+    float facingHold = 0;
 };
 struct RouteGoal {
     float x = 0, y = 0;
@@ -86,9 +92,6 @@ struct RouteDoorState {
 // after it (its exit).
 enum class WaypointKind : std::uint8_t { Plain = 0, LevelEnd = 1, LevelStart = 2, DoorEntry = 3, DoorExit = 4, Start = 5, Goal = 6 };
 
-// A waypoint's facing when it has none.
-constexpr float kNoFacing = -999.0f;
-
 struct RouteWaypoint {
     float x = 0, y = 0;
     float cost = 0;  // cost of the path up to here
@@ -124,7 +127,8 @@ struct RouteBlocker {
 };
 
 struct RoutePlan {
-    int goal = -1;  // index into the goals
+    int goal = -1;   // index into the goals
+    int start = -1;  // index into the starts
     std::optional<RouteBlocker> blocker;
     std::vector<RouteWaypoint> waypoints;
     // The waypoints after the game's passes over the path (path_passes.hpp): the ones a Sim walks.
