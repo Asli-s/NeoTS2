@@ -7,8 +7,8 @@
 NeoTS2 is a reimplementation of the Sims 2 engine. It loads the game data from your existing
 installation and runs it on new code.
 
-> **You need your own copy of The Sims 2** (Ultimate Collection, Legacy Collection, or the base
-> game with its packs). NeoTS2 does not include any game files.
+> **You need your own copy of The Sims 2** (Ultimate Collection, Legacy Collection, Super Collection
+> for Mac, or the base game with its packs). NeoTS2 does not include any game files.
 
 ## Goals
 
@@ -20,16 +20,23 @@ installation and runs it on new code.
 
 ## Status
 
-NeoTS2 is in early development and is not yet a complete engine. Currently working:
+NeoTS2 is in early development. You can already play it, but expect bugs and missing features.
 
-- Launcher, main menu and neighborhood chooser
-- Neighborhoods with terrain, water, lighting, effects and lot imposters
-- Lots with walls, floors, roofs and objects, in day and night lighting
-- Live mode camera, panels, needs and wants
-- Buy and Build mode (terrain paint, water and garages are still missing)
-- Sims on their lots (behavior is still early and buggy)
-- Custom content from the Downloads folder
-- Saving the lot and the neighborhood (back up your saves first)
+What works:
+
+- **Neighborhoods:** terrain, water, lighting, roads with cars and story albums
+- **Lots:** houses and objects by day and night, with snow and changing seasons
+- **Live mode:** needs, wants, the game's panels and cutscenes
+- **Buy and Build mode:** most of the tools
+- **Create a Sim:** new Sims and families
+- **Custom content** from the Downloads folder
+- **Saving** lots and neighborhoods. Back up your saves first.
+
+What is missing or unfinished:
+
+- Terrain paint, water and garages in Build mode
+- Some of what Sims do is wrong or missing
+- Expansion packs are still rough
 
 | Main menu | Neighborhood |
 | :---: | :---: |
@@ -42,12 +49,15 @@ NeoTS2 is in early development and is not yet a complete engine. Currently worki
 1. Back up your save folder in Documents\EA Games, or create a new one from the launcher.
 2. Download the latest release from the [Releases page](https://github.com/Asli-s/NeoTS2/releases):
    - **Windows:** extract the zip and run `neots2-launcher.exe`.
-   - **macOS 13.3 or newer:** get the `arm64` zip for Apple Silicon or the `x86_64` zip for Intel
-     Macs. Move `NeoTS2.app` to Applications and open it from there.
+   - **Mac with Apple Silicon (M1 or newer):** get the `macos-arm64` zip.
+   - **Mac with Intel:** get the `macos-x86_64` zip.
    - **Linux (x86_64):** extract the archive and run `./neots2-launcher`. A Vulkan driver is required.
+
+   Both Mac versions need macOS 13.3 or newer. Move `NeoTS2.app` to Applications and open it from there.
 3. Select your game installation and save folder, then click **Play**.
 
-The macOS and Linux builds are new and have had little testing. Bug reports are welcome.
+The macOS and Linux builds have had little testing, the Intel Mac one least of all. Bug reports are
+welcome.
 
 NeoTS2 is not code-signed yet. On Windows, click **More info** and then **Run anyway**. On macOS,
 Control-click the app and choose **Open**. On macOS 15 and newer, open it once, then click
@@ -57,19 +67,17 @@ The launcher does not change save folders that already contain files. It only se
 empty folders, and asks before adding the default neighborhoods. Saving in the game writes to the
 save folder you chose.
 
-When it opens, the launcher asks GitHub for the number of the newest release, and shows a line when
-yours is older.
-
 ## Crash and problem reports
 
-When NeoTS2 crashes or stops responding, it writes `crash.txt`, `neots2.dmp` and a copy of its log to
-its `logs` folder (or `%LOCALAPPDATA%\NeoTS2\logs`). Nothing is uploaded unless you click **Send a
-report**. For anything else that looks wrong, click **Report a problem** in the launcher. It sends what
-you write, the log of your last game and its crash dump if it has one.
+Nothing is sent unless you choose to.
 
-Reports go to [BugSplat](https://www.bugsplat.com), are kept for one month, and are used only to fix
-problems. The log and the dump may contain file and folder names from your computer. If you leave an
-email or a name for a reply, it is only used to answer you.
+- **After a crash or freeze:** click **Send a report**.
+- **For anything else:** click **Report a problem** in the launcher.
+
+Reports include the game's log and, if there is one, a crash dump. These can contain file and folder
+names, but your user name is hidden in them. Reports go to [BugSplat](https://www.bugsplat.com), are
+deleted after a month and are only used to fix problems. An email or name is optional, and only used
+to reply.
 
 ## Building
 
