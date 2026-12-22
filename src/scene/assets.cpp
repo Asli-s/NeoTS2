@@ -1014,6 +1014,20 @@ std::optional<Image> Assets::patternTexture(const std::string& name, bool wall) 
     }
 }
 
+bool Assets::litByLightMap(const std::string& name, bool wall) {
+    const std::lock_guard lock(mutex_);
+    const auto data = byName(kTxmt, patternMaterial(name, wall) + "_txmt");
+    if (!data) {
+        return false;
+    }
+    try {
+        const auto type = sg::parseMaterial(*data).type;
+        return type == "Floor" || type == "Wallpaper" || type == "WallpaperBump";
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 std::vector<Assets::ShapeLists> Assets::shapeLists(const std::string& model) {
     constexpr std::size_t kMostNodes = 256;
     std::vector<ShapeLists> out;

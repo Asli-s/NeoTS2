@@ -1202,7 +1202,8 @@ void Game::showLotPanels(std::uint64_t now) {
     if (const auto asked = lotUi_.pictureToDraw()) {
         auto colours = asked->also;
         colours.insert(colours.begin(), {asked->material, asked->subset});
-        lotUi_.setDrawnPicture(*asked, asked->awning    ? drawAwningPicture(asked->model)
+        lotUi_.setDrawnPicture(*asked, asked->awning     ? drawAwningPicture(asked->model)
+                                       : asked->platform  ? drawPlatformPicture(*asked->platform)
                                        : asked->guid != 0 ? drawObjectPicture(asked->guid, asked->named)
                                                           : drawColourPicture(asked->model, colours));
     }

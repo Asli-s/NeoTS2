@@ -114,6 +114,60 @@ void keepUnderFloors(const content::Lot& lot, const Heights& heights, int level,
     }
 }
 
+// How far each ground point is drawn below its height. The game draws no ground under floor tiles, so
+// beside a pool the wall's top shows there. Here the points on a pool's edge with only floor tiles
+// round them go under that top. Empty for a lot with no pool.
+std::vector<float> poolEdgeDrops(const content::Lot& lot, int level, std::uint32_t steps, std::uint32_t columns, std::uint32_t rows) {
+    constexpr float kDrop = 0.05f;
+    const auto floors = lot.grids.find(content::kFloorGridInstance);
+    const auto surface = lot.grids.find(content::kSurfaceGridInstance);
+    std::vector<float> drops;
+    if (floors == lot.grids.end() || floors->second.elementSize != 8 || surface == lot.grids.end() || steps == 0) {
+        return drops;
+    }
+    const auto& g = floors->second;
+    const auto tilesX = static_cast<std::int32_t>((columns - 1) / steps), tilesY = static_cast<std::int32_t>((rows - 1) / steps);
+    enum class Tile { Bare, Floored, Open };
+    const auto tileAt = [&](std::int32_t x, std::int32_t y) {
+        if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) {
+            return Tile::Bare;
+        }
+        if (surfaceOpen(surface->second, level, static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f)) {
+            return Tile::Open;
+        }
+        bool whole = g.contains(level, x, y);
+        for (std::size_t q = 0; whole && q < 4; ++q) {
+            whole = g.i16(level, x, y, q) != 0;
+        }
+        return whole ? Tile::Floored : Tile::Bare;
+    };
+    const auto step = static_cast<std::int32_t>(steps);
+    for (std::int32_t x = 0; x < tilesX; ++x) {
+        for (std::int32_t y = 0; y < tilesY; ++y) {
+            if (tileAt(x, y) != Tile::Open) {
+                continue;
+            }
+            for (std::int32_t i = x * step; i <= (x + 1) * step; ++i) {
+                for (std::int32_t j = y * step; j <= (y + 1) * step; ++j) {
+                    // The tiles that meet at the point, one tile given more than once inside an edge.
+                    const std::array<std::int32_t, 2> xs{(i + step - 1) / step - 1, i / step}, ys{(j + step - 1) / step - 1, j / step};
+                    bool covered = true;
+                    for (const auto tx : xs) {
+                        for (const auto ty : ys) {
+                            covered = covered && tileAt(tx, ty) != Tile::Bare;
+                        }
+                    }
+                    if (covered) {
+                        drops.resize(static_cast<std::size_t>(columns) * rows);
+                        drops[static_cast<std::size_t>(i) * rows + static_cast<std::size_t>(j)] = kDrop;
+                    }
+                }
+            }
+        }
+    }
+    return drops;
+}
+
 } // namespace
 
 bool onStage(const array3d::Array3D& regions, std::int32_t level, std::int32_t x, std::int32_t y, std::size_t quarter) {
@@ -173,6 +227,7 @@ void LotSceneBuilder::drawTerrain() {
     const int ground = g->contains(content::groundGridLevel(lot_), 0, 0) ? content::groundGridLevel(lot_) : 0;
     std::vector<float> drawn = heights_.drawnGrid(ground, kSteps, b_.edgeSea());
     keepUnderFloors(lot_, heights_, ground, kSteps, columns, rows, drawn);
+    const auto drops = poolEdgeDrops(lot_, ground, kSteps, columns, rows);
     auto height = [&](std::int64_t i, std::int64_t j) {
         const auto ci = static_cast<std::size_t>(std::clamp<std::int64_t>(i, 0, columns - 1));
         const auto cj = static_cast<std::size_t>(std::clamp<std::int64_t>(j, 0, rows - 1));
@@ -197,7 +252,8 @@ void LotSceneBuilder::drawTerrain() {
             const float sx = (height(i + 1, j) - height(static_cast<std::int64_t>(i) - 1, j)) / (2 * step);
             const float sy = (height(i, j + 1) - height(i, static_cast<std::int64_t>(j) - 1)) / (2 * step);
             const float len = std::sqrt(sx * sx + sy * sy + 1);
-            canvas.positions.insert(canvas.positions.end(), {x, y, height(i, j)});
+            const float drop = drops.empty() ? 0.0f : drops[static_cast<std::size_t>(i) * rows + j];
+            canvas.positions.insert(canvas.positions.end(), {x, y, height(i, j) - drop});
             canvas.normals.insert(canvas.normals.end(), {-sx / len, -sy / len, 1 / len});
             canvas.uvs.insert(canvas.uvs.end(), {x / kRepeat, y / kRepeat});
             canvas.lightUvs.insert(canvas.lightUvs.end(), {x / lotWidth, y / lotHeight});
@@ -797,6 +853,7 @@ std::vector<std::size_t> moveLotGround(Scene& scene, const content::Lot& lot, st
         return changed;
     }
     keepUnderFloors(lot, heights, g.level, g.steps, g.columns, g.rows, drawn);
+    const auto drops = poolEdgeDrops(lot, g.level, g.steps, g.columns, g.rows);
     const float step = 1.0f / static_cast<float>(g.steps);
     auto height = [&](std::int64_t i, std::int64_t j) {
         const auto ci = static_cast<std::size_t>(std::clamp<std::int64_t>(i, 0, g.columns - 1));
@@ -812,7 +869,7 @@ std::vector<std::size_t> moveLotGround(Scene& scene, const content::Lot& lot, st
             const float sx = (height(i + 1, j) - height(static_cast<std::int64_t>(i) - 1, j)) / (2 * step);
             const float sy = (height(i, j + 1) - height(i, static_cast<std::int64_t>(j) - 1)) / (2 * step);
             const float len = std::sqrt(sx * sx + sy * sy + 1);
-            z[k] = height(i, j);
+            z[k] = height(i, j) - (drops.empty() ? 0.0f : drops[k]);
             normals[k * 3] = -sx / len;
             normals[k * 3 + 1] = -sy / len;
             normals[k * 3 + 2] = 1 / len;

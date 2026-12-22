@@ -353,6 +353,10 @@ std::optional<PictureView> awningPictureView(Assets& assets, std::array<float, 3
     return fittedView(assets, low, high, {.turn = 150, .tilt = 25, .away = 1.1f, .nearShare = 0.2f, .farShare = 2.4f});
 }
 
+std::optional<PictureView> platformPictureView(Assets& assets, std::array<float, 3> low, std::array<float, 3> high, bool diagonal) {
+    return fittedView(assets, low, high, {.turn = diagonal ? 45.0f : 0.0f, .tilt = 36, .nearShare = 0.2f, .farShare = 2.4f});
+}
+
 std::optional<PictureView> objectPictureView(Assets& assets, const std::string& camera) {
     const auto cameraData = assets.byName(kCres, camera);
     if (!cameraData) {

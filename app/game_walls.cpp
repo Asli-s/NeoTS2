@@ -565,6 +565,10 @@ void Game::groundChanged() {
         pondsChanged(tiles);
         return;
     }
+    moveGround();
+}
+
+void Game::moveGround() {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> runs;
     auto meshes = ts2::scene::moveLotGround(lot_, *lotContent_, &runs);
     // Only the points that moved go to the renderer again: the whole ground takes a while to upload.

@@ -31,6 +31,9 @@ constexpr int kCellSide = 44;
 // Cells sit 4 pixels apart, filling the area from its top left a row at a time, the rows centred
 // up and down in it.
 constexpr int kCellStep = 48;
+// The collapsed catalog keeps room for this many columns, the script's kCollapsedColumns, however few
+// its items.
+constexpr int kLeastCollapsedColumns = 3;
 
 // The description popup a clicked cell opens. Its bottom sits a pixel below the top of the catalog's
 // hidden anchor and its bottom strip meets the cells (see placeDescription). Top down it holds the
@@ -148,7 +151,7 @@ void CatalogGrid::fit() {
     const int room = s.size()[0] - s.position(halves_[h])[0] - (half.width - half.areaWidth);
     const int fitting = std::max(1, (room + kCellStep - kCellSide) / kCellStep);
     const int needed = static_cast<int>((items_.size() + static_cast<std::size_t>(rows) - 1) / static_cast<std::size_t>(rows));
-    const int columns = std::clamp(needed, 1, fitting);
+    const int columns = std::min(std::max(needed, expanded_ ? 1 : kLeastCollapsedColumns), fitting);
     const int grow = columns * kCellStep - (kCellStep - kCellSide) - half.areaWidth;
     for (const auto& part : half.parts) {
         if (part.stretches) {

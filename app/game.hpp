@@ -440,6 +440,7 @@ private:
     // given as (material, subset).
     std::optional<ts2::tga::Pixels> drawColourPicture(const std::string& model, const std::vector<std::pair<std::string, std::string>>& colours);
     std::optional<ts2::tga::Pixels> drawAwningPicture(const std::string& cap);
+    std::optional<ts2::tga::Pixels> drawPlatformPicture(std::int32_t key);
     // Draws a model LotLife put in the lot for a picture, then takes it out again.
     std::optional<ts2::tga::Pixels> drawPicture(const std::optional<LotLife::ObjectPicture>& picture);
     // Shows the game's message box (the newspaper's job offer among them) when a script asks, and
@@ -1898,8 +1899,10 @@ private:
     // Whether a model's node tree has a node named "post_trans", cached by model.
     bool modelHasPostTrans(const std::string& model);
     std::map<std::string, bool> postTransModels_;
-    // Moves the lot's ground drawing to its heights again, and paints new cliffs and pond beds.
+    // Moves the ground drawing (see moveGround), and paints new cliffs and pond beds.
     void groundChanged();
+    // Moves the lot's ground drawing to its heights again.
+    void moveGround();
     // Draws the ground and ponds again after the water on these tiles changed (x and y in the lot's grids).
     void pondsChanged(const std::vector<std::array<std::int32_t, 2>>& tiles);
     ts2::content::SeabedPaint seabedPaint_;

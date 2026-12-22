@@ -130,6 +130,8 @@ public:
         bool preview = false;
         // An awning's id in awnings.txt, with its end piece as `model`.
         std::optional<std::int32_t> awning;
+        // A foundation, deck or stage kind's catalog key.
+        std::optional<std::int32_t> platform;
     };
     // The next such picture asked for, objects first.
     std::optional<PictureToDraw> pictureToDraw();
@@ -791,7 +793,7 @@ private:
         std::int32_t price = 0;
         std::optional<ts2::tga::Pixels> picture, bigPicture;  // cached pictures at button and description size
     };
-    static void setAwningPicture(ScriptedItemText& text, const ts2::tga::Pixels& image);
+    static void setItemPicture(ScriptedItemText& text, const ts2::tga::Pixels& image);
     std::map<std::uint32_t, ScriptedItemText> scriptedItems_;
     // A catalog entry's price, name and description from its text, with its building tip (counted from
     // 1, 0 for none) and its picture. None without the text.
@@ -810,6 +812,7 @@ private:
     // Awnings' kinds, listed under their index + 1, and the one chosen.
     std::vector<std::pair<AwningChoice, ScriptedItemText>> awningKinds_;
     std::map<std::int32_t, std::int32_t> awningPrices_;  // by id, also of those not listed
+    std::set<std::int32_t> platformsToDraw_;  // the keys of the kinds without a picture, drawn once listed
     std::map<std::int32_t, std::string> awningsToDraw_;  // the end pieces of those without a picture, drawn once listed
     std::size_t awningChosen_ = 0;
     bool awningPicked_ = false;  // see takeAwningPicked

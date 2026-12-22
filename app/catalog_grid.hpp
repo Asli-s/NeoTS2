@@ -46,8 +46,8 @@ public:
     const std::vector<std::uint32_t>& items() const { return items_; }
     // Handles a click on the catalog's windows (cells, page and expand buttons). Returns whether it was one.
     bool clicked(int window);
-    // Sizes the catalog's half to as many columns as its items need over its rows, at most as many
-    // as fit before the screen's right edge. Called after setItems.
+    // Sizes the catalog's half to as many columns as its items need over its rows, at least three when
+    // collapsed and at most as many as fit before the screen's right edge. Called after setItems.
     void fit();
     // Joins the collapsed catalog to the art left of it: a plain strip takes the place of its
     // rounded left end, as for a Build mode category with no buttons of its own.

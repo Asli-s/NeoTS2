@@ -1298,6 +1298,12 @@ std::optional<LotUi::PictureToDraw> LotUi::pictureToDraw() {
         coloursToDraw_.erase(coloursToDraw_.begin());
         return asked;
     }
+    if (platformCategoryOpen() && !platformsToDraw_.empty()) {
+        PictureToDraw asked;
+        asked.platform = *platformsToDraw_.begin();
+        platformsToDraw_.erase(platformsToDraw_.begin());
+        return asked;
+    }
     if (awningsOpen() && !awningsToDraw_.empty()) {
         PictureToDraw asked;
         asked.awning = awningsToDraw_.begin()->first;
@@ -1319,11 +1325,22 @@ void LotUi::setDrawnPicture(const PictureToDraw& asked, std::optional<ts2::tga::
     if (asked.awning) {
         const auto kind = std::ranges::find_if(awningKinds_, [&](const auto& k) { return k.first.id == *asked.awning; });
         if (picture && kind != awningKinds_.end()) {
-            setAwningPicture(kind->second, *picture);
+            setItemPicture(kind->second, *picture);
             if (!coveringPictures_) {
                 coveringPictures_.emplace(coveringThumbnailsFile_);
             }
             coveringPictures_->storeAwning(*asked.awning, *picture);
+        }
+        return;
+    }
+    if (asked.platform) {
+        const auto kind = std::ranges::find_if(platformKinds_, [&](const auto& k) { return k.first.key == *asked.platform; });
+        if (picture && kind != platformKinds_.end()) {
+            setItemPicture(kind->second, *picture);
+            if (!coveringPictures_) {
+                coveringPictures_.emplace(coveringThumbnailsFile_);
+            }
+            coveringPictures_->storePlatform(*asked.platform, *picture);
         }
         return;
     }
@@ -1823,7 +1840,7 @@ void LotUi::loadWallTools() {
 }
 
 void LotUi::loadPlatformKinds(const ts2::content::BuildScripts& scripts) {
-    constexpr std::uint32_t kPictureSide = 40, kMaxPictureSide = 512;
+    constexpr std::uint32_t kMaxPictureSide = 512;
     using Kind = ts2::content::BuildScripts::Platform::Kind;
     auto& data = screen_.data();
     const std::uint32_t group = ts2::hash::groupId(scripts.platformTextFile);
@@ -1833,6 +1850,7 @@ void LotUi::loadPlatformKinds(const ts2::content::BuildScripts& scripts) {
     // The game lists no pools here. The square kinds come first and the diagonal ones after, as the
     // game's catalog shows them, each in key order.
     platformKinds_.clear();
+    platformsToDraw_.clear();
     for (const int variant : {0, 1}) {
         for (const auto& kind : scripts.platformCatalog) {
             const auto at = static_cast<std::size_t>(kind.textIndex) * 3;
@@ -1844,8 +1862,9 @@ void LotUi::loadPlatformKinds(const ts2::content::BuildScripts& scripts) {
                 text.description += "\n\n" + tips[static_cast<std::size_t>(kind.tip) - 1];
             }
             if (const auto image = pictures.platformPicture(kind.key, kMaxPictureSide)) {
-                text.picture = fitted(*image, kPictureSide, kPictureSide);
-                text.bigPicture = fitted(*image, kDescriptionPictureSide, kDescriptionPictureSide);
+                setItemPicture(text, *image);
+            } else {
+                platformsToDraw_.insert(kind.key);
             }
             platformKinds_.emplace_back(kind, std::move(text));
         }
@@ -1896,7 +1915,7 @@ void LotUi::loadAwningKinds(const ts2::content::BuildScripts& scripts) {
             continue;
         }
         if (const auto image = pictures.awningPicture(kind.id, kMaxPictureSide)) {
-            setAwningPicture(*text, *image);
+            setItemPicture(*text, *image);
         } else {
             awningsToDraw_[kind.id] = scripts.awnings.at(kind.id)[static_cast<std::size_t>(ts2::content::AwningModel::HCapPole)];
         }
@@ -1911,7 +1930,7 @@ void LotUi::loadAwningKinds(const ts2::content::BuildScripts& scripts) {
     buildPanel_.setAwnings(std::move(ids));
 }
 
-void LotUi::setAwningPicture(ScriptedItemText& text, const ts2::tga::Pixels& image) {
+void LotUi::setItemPicture(ScriptedItemText& text, const ts2::tga::Pixels& image) {
     constexpr std::uint32_t kPictureSide = 40;
     text.picture = fitted(image, kPictureSide, kPictureSide);
     text.bigPicture = fitted(image, kDescriptionPictureSide, kDescriptionPictureSide);

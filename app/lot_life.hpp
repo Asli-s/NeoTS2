@@ -911,6 +911,11 @@ public:
                                                  const std::vector<ts2::scenegraph::MaterialOverride>& overrides);
     // The same for an awning, shown as two tiles of its end piece `cap` back to back.
     std::optional<ObjectPicture> addAwningPicture(ts2::scene::Scene& scene, const std::string& cap);
+    // The same for the foundation, deck or stage kind with catalog key `key`, shown as one tile of it
+    // with the post a raised deck stands on.
+    std::optional<ObjectPicture> addPlatformPicture(ts2::scene::Scene& scene, std::int32_t key);
+    // The model name of object type `guid`: its list 0x85 entry `named`, or its default model's.
+    std::optional<std::string> objectModelName(std::uint32_t guid, std::uint32_t named = 0) const;
     void removeObjectPicture(ts2::scene::Scene& scene, const ObjectPicture& picture) {
         for (const std::size_t instance : picture.instances) {
             freeSimInstance(scene, instance);

@@ -70,6 +70,8 @@ public:
     bool store(CoveringKind kind, const std::string& name, const tga::Pixels& picture);
     // The same for a picture drawn of an awning.
     bool storeAwning(std::int32_t id, const tga::Pixels& picture);
+    // And of a foundation, deck or stage kind, by its catalog key.
+    bool storePlatform(std::int32_t key, const tga::Pixels& picture);
     // True when the cache file was written since this read it, so a fresh read sees pictures added
     // since. The game never remembers a missing picture and finds a new one at its next look.
     [[nodiscard]] bool changedOnDisk() const;

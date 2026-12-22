@@ -239,6 +239,10 @@ bool CoveringColors::storeAwning(std::int32_t id, const tga::Pixels& picture) {
     return append({kAwningThumbnail, kAnyGroup, static_cast<std::uint32_t>(id), 0}, picture);
 }
 
+bool CoveringColors::storePlatform(std::int32_t key, const tga::Pixels& picture) {
+    return append({kPlatformThumbnail, kAnyGroup, static_cast<std::uint32_t>(key), 0}, picture);
+}
+
 bool CoveringColors::append(const dbpf::ResourceKey& key, const tga::Pixels& picture) {
     std::error_code ec;
     if (file_.empty() || !std::filesystem::is_regular_file(file_, ec)) {

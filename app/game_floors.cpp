@@ -133,9 +133,12 @@ void Game::redrawFloors(const std::set<std::int32_t>& levels) {
         }
     }
     // The ground is kept under floored tiles whose corners aren't in one plane, so it moves when those change.
+    // Beside a pool it also goes under the floor's edge.
     if (auto twisted = twistedFloors(); twisted != twistedFloors_) {
         twistedFloors_ = std::move(twisted);
         groundChanged();
+    } else if (std::ranges::any_of(lot_.instances, [](const auto& i) { return i.poolWater; })) {
+        moveGround();
     }
     renderer_.show(lotShown());
 }

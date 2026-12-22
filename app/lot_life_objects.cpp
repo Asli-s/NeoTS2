@@ -1361,18 +1361,19 @@ void LotLife::addCreatedObjects(ts2::scene::Scene& scene, bool removeSims) {
     createdFor_ = world.objectsVersion();
 }
 
-std::optional<LotLife::ObjectPicture> LotLife::addObjectPicture(ts2::scene::Scene& scene, std::uint32_t guid, std::uint32_t named) {
+std::optional<std::string> LotLife::objectModelName(std::uint32_t guid, std::uint32_t named) const {
     constexpr std::uint32_t kModelNames = 0x85;
     const auto* type = sim_->code().objectType(guid);
     if (type == nullptr) {
         return std::nullopt;
     }
     const std::uint32_t row = named != 0 ? named : type->definition.field(ts2::objd::field::kDefaultModel);
-    const auto name = row != 0 ? assets_.objectString(type->group, kModelNames, row) : std::nullopt;
-    if (!name) {
-        return std::nullopt;
-    }
-    return addModelPicture(scene, *name, {});
+    return row != 0 ? assets_.objectString(type->group, kModelNames, row) : std::nullopt;
+}
+
+std::optional<LotLife::ObjectPicture> LotLife::addObjectPicture(ts2::scene::Scene& scene, std::uint32_t guid, std::uint32_t named) {
+    const auto name = objectModelName(guid, named);
+    return name ? addModelPicture(scene, *name, {}) : std::nullopt;
 }
 
 std::optional<LotLife::ObjectPicture> LotLife::addModelPicture(ts2::scene::Scene& scene, const std::string& modelName,
@@ -1445,6 +1446,88 @@ std::optional<LotLife::ObjectPicture> LotLife::addAwningPicture(ts2::scene::Scen
     ObjectPicture picture{{}, std::move(*view)};
     for (const auto& place : places) {
         picture.instances.push_back(addPictureInstance(scene, mesh, model, place));
+    }
+    return picture;
+}
+
+std::optional<LotLife::ObjectPicture> LotLife::addPlatformPicture(ts2::scene::Scene& scene, std::int32_t key) {
+    using Kind = ts2::content::BuildScripts::Platform::Kind;
+    constexpr float kTop = 0.5f, kFoot = -2.5f, kPostFoot = -0.35f;
+    const auto& scripts = assets_.buildScripts();
+    const auto entry = std::ranges::find_if(scripts.platformCatalog, [&](const auto& k) { return k.key == key; });
+    const auto platform = entry != scripts.platformCatalog.end() ? scripts.platforms.find(entry->product) : scripts.platforms.end();
+    if (platform == scripts.platforms.end() || platform->second.kind == Kind::Pool) {
+        return std::nullopt;
+    }
+    const auto floor = scripts.platformFloors.find(entry->product);
+    if (floor == scripts.platformFloors.end()) {
+        return std::nullopt;
+    }
+    const bool diagonal = entry->variant == 1;
+    auto view = ts2::scene::platformPictureView(assets_, {0, 0, 0}, {1, 1, kTop}, diagonal);
+    // A floor or wallpaper shows its plain texture here, as no light map is laid on it.
+    const auto pictureMaterial = [&](const std::string& pattern, bool wall) {
+        const int lit = objectMaterials_.material(assets_.patternMaterial(pattern, wall), scene);
+        if (lit < 0 || !assets_.litByLightMap(pattern, wall)) {
+            return lit;
+        }
+        auto plain = scene.materials[static_cast<std::size_t>(lit)];
+        plain.name += " (platform picture)";
+        const auto made = std::ranges::find(scene.materials, plain.name, &ts2::scene::Material::name);
+        if (made != scene.materials.end()) {
+            return static_cast<int>(made - scene.materials.begin());
+        }
+        plain.unlit = true;
+        plain.normalMap = -1;
+        plain.color = {1, 1, 1, 1};
+        scene.materials.push_back(std::move(plain));
+        return static_cast<int>(scene.materials.size()) - 1;
+    };
+    const int top = pictureMaterial(floor->second, false);
+    if (!view || top < 0) {
+        return std::nullopt;
+    }
+    ts2::scene::Mesh mesh;
+    mesh.name = "platform picture";
+    using Corners = std::array<std::array<float, 3>, 4>;
+    const auto addQuad = [](ts2::scene::Primitive& into, const Corners& corners, const std::array<float, 3>& normal, const std::array<float, 8>& uvs) {
+        const auto first = static_cast<std::uint32_t>(into.positions.size() / 3);
+        for (const auto& corner : corners) {
+            into.positions.insert(into.positions.end(), corner.begin(), corner.end());
+            into.normals.insert(into.normals.end(), normal.begin(), normal.end());
+        }
+        into.uvs.insert(into.uvs.end(), uvs.begin(), uvs.end());
+        for (const std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) {
+            into.indices.push_back(first + i);
+        }
+    };
+    ts2::scene::Primitive deck;
+    deck.material = top;
+    addQuad(deck, {{{0, 0, kTop}, {1, 0, kTop}, {1, 1, kTop}, {0, 1, kTop}}}, {0, 0, 1},
+            diagonal ? std::array<float, 8>{-0.5f, 0.5f, 0.5f, -0.5f, 1.5f, 0.5f, 0.5f, 1.5f} : std::array<float, 8>{0, 0, 0, 1, 1, 1, 1, 0});
+    mesh.primitives.push_back(std::move(deck));
+    const auto style = scripts.wallStyles.find(platform->second.wallStyle);
+    if (style != scripts.wallStyles.end() && style->second.rendered) {
+        ts2::scene::Primitive sides;
+        sides.material = pictureMaterial(style->second.defaultPattern, true);
+        // The wall's texture repeats twice across a side.
+        constexpr std::array<float, 8> kSide{0, 1, 2, 1, 2, 0, 0, 0};
+        addQuad(sides, {{{0, 1, kFoot}, {0, 0, kFoot}, {0, 0, kTop}, {0, 1, kTop}}}, {-1, 0, 0}, kSide);
+        addQuad(sides, {{{0, 0, kFoot}, {1, 0, kFoot}, {1, 0, kTop}, {0, 0, kTop}}}, {0, -1, 0}, kSide);
+        addQuad(sides, {{{1, 0, kFoot}, {1, 1, kFoot}, {1, 1, kTop}, {1, 0, kTop}}}, {1, 0, 0}, kSide);
+        addQuad(sides, {{{1, 1, kFoot}, {0, 1, kFoot}, {0, 1, kTop}, {1, 1, kTop}}}, {0, 1, 0}, kSide);
+        if (sides.material >= 0) {
+            mesh.primitives.push_back(std::move(sides));
+        }
+    }
+    const int block = static_cast<int>(scene.meshes.size());
+    scene.meshes.push_back(std::move(mesh));
+    ObjectPicture picture{{addPictureInstance(scene, block, "platform picture", {})}, std::move(*view)};
+    if (platform->second.supportLayout != 0) {
+        const std::string post = ts2::sim::drawnModelName(objectModelName(platform->second.supportObject).value_or(""));
+        if (const int model = post.empty() ? -1 : objectMaterials_.model(post, {}, scene); model >= 0) {
+            picture.instances.push_back(addPictureInstance(scene, model, post, ts2::scene::Transform::at(0.5f, 0.5f, kPostFoot, 0)));
+        }
     }
     return picture;
 }

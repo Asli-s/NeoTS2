@@ -256,6 +256,9 @@ public:
     bool knowsPattern(const std::string& name, bool wall) const;
     // That material's base texture (stdMatBaseTextureName), largest level. Empty when it is missing.
     [[nodiscard]] std::optional<Image> patternTexture(const std::string& name, bool wall);
+    // Whether a covering has a floor or wallpaper material, which only a light map lights. A deck's
+    // lattice has a standard one.
+    [[nodiscard]] bool litByLightMap(const std::string& name, bool wall);
 
     // The subsets of model `model` (without "_cres") the Design tool recolours, at most two: in the
     // order its shapes' geometry nodes list them in their "tsDesignModeEnabled" lists, each once, none
