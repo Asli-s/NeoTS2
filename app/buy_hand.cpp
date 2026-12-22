@@ -279,7 +279,8 @@ void BuyHand::takeNew(LotLife& lot, std::optional<LotLife::HandSpot> at) {
 BuyHand::Paid BuyHand::click(LotLife& lot, std::uint32_t object) {
     if (carried_ != 0) {
         const auto to = lot.handSpotOf(carried_);
-        if (bad_ && refusal_) {
+        // A refusal without a code has no message and no sound.
+        if (bad_ && refusal_ && refusal_->code != 0) {
             return {Paid::What::Refused, 0, refusal_->code, carried_, refusal_};
         }
         if (bad_ || !to) {

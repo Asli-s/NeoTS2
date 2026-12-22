@@ -434,6 +434,9 @@ add_library(ts2sim
     src/sim/talent_badges.cpp
     src/sim/floor_support.cpp
     src/sim/placement_ground.cpp
+    src/sim/placement_errors.cpp
+    src/sim/lot_simulation_placement.cpp
+    src/sim/snow_depth.cpp
     src/sim/placement_walls.cpp
     src/sim/placement_roofs.cpp
     src/sim/vm.cpp

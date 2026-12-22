@@ -3,6 +3,7 @@
 #include "content/lot.hpp"
 #include "sim/idle_spot.hpp"
 #include "sim/snap.hpp"
+#include "sim/snow_depth.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -481,30 +482,10 @@ int getObjectTiles(lua_State* L) {
     return 1;
 }
 
-// nWorld.GetSnowAccumulationLevelOnTile(x, y): the snow's depth on the ground at a point. 0 unless
-// snow lies and the sky is open there. The deepest, 2, is 1 on a tile the player can't edit, in a
-// region of walls and roofs, and under an object whose data 0x62 has bit 0x10 or 0x20.
+// nWorld.GetSnowAccumulationLevelOnTile(x, y): the snow's depth on the ground at a point (see snowDepth).
 int getSnowAccumulationLevelOnTile(lua_State* L) {
-    constexpr std::size_t kFlags = 0x62;
-    constexpr std::int16_t kFlattensSnow = 0x30;
-    constexpr int kSnow = 1, kDeep = 2, kTrodden = 1;
-    World* world = call(L).world;
-    const double px = lua_tonumber(L, 1), py = lua_tonumber(L, 2);
-    const auto x = tileArg(L, 1), y = tileArg(L, 2);
-    int depth = 0;
-    if (world != nullptr && x && y && world->outside().open(0, singleOf(px), singleOf(py)).value_or(false) &&
-        world->weather().values[weather::Weather::kAccumulationType] == kSnow) {
-        depth = world->weather().values[weather::Weather::kAccumulationLevel];
-        const auto flattens = [&](const SimObject& o) {
-            return (o.data[kFlags] & kFlattensSnow) != 0 && o.tile && o.tile->x == *y && o.tile->y == *x && o.tile->level == 1;
-        };
-        if (depth == kDeep && ((world->lockedTile() && world->lockedTile()(0, *x, *y).value_or(false)) ||
-                               world->weatherRegions().roomAt(0, singleOf(px), singleOf(py)) != 0 ||
-                               world->nextAfter(std::numeric_limits<std::int16_t>::min(), flattens) != nullptr)) {
-            depth = kTrodden;
-        }
-    }
-    lua_pushnumber(L, depth);
+    const World* world = call(L).world;
+    lua_pushnumber(L, world != nullptr ? snowDepth(*world, lua_tonumber(L, 1), lua_tonumber(L, 2)) : 0);
     return 1;
 }
 

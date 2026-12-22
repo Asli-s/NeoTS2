@@ -122,6 +122,22 @@ PlacementWalls::PlacementWalls(const content::Lot& lot, const std::function<Styl
             }
         }
     }
+    if (const auto layer = lot.wallLayers.find(content::kArchWallGraphInstance); layer != lot.wallLayers.end()) {
+        const wallgraph::PointIndex at(layer->second);
+        const auto usable = [](const auto* p) {
+            return p != nullptr && std::isfinite(p->x) && std::isfinite(p->y) && std::abs(p->x) <= 2 * kMaxSide && std::abs(p->y) <= 2 * kMaxSide;
+        };
+        for (const auto& w : layer->second.walls) {
+            const auto *a = at(w.from), *b = at(w.to);
+            if (!usable(a) || !usable(b) || a->level != b->level) {
+                continue;
+            }
+            for (const auto& [end, other] : {std::pair{a, b}, {b, a}}) {
+                arches_[{end->level, static_cast<std::int32_t>(std::lround(end->x)), static_cast<std::int32_t>(std::lround(end->y))}].push_back(
+                    {other->x, other->y});
+            }
+        }
+    }
     for (const auto& p : lot.fencePosts) {
         if (std::isfinite(p.x) && std::isfinite(p.y) && std::abs(p.x) <= 2 * kMaxSide && std::abs(p.y) <= 2 * kMaxSide) {
             posts_[{p.level, static_cast<std::int32_t>(std::lround(p.x)), static_cast<std::int32_t>(std::lround(p.y))}] = p.fence;
@@ -237,6 +253,39 @@ std::optional<std::array<float, 2>> PlacementWalls::crossing(const GameRect& r, 
         }
     }
     return std::nullopt;
+}
+
+bool PlacementWalls::archEndsIn(std::span<const GameRect> footprint, std::int32_t level) const {
+    constexpr float kHalfPost = 0.05f;
+    if (arches_.empty()) {
+        return false;
+    }
+    std::optional<GameRect> all;
+    for (const GameRect& r : footprint) {
+        if (r.x0 < r.x1 && r.y0 < r.y1) {
+            all = all ? GameRect{std::min(all->x0, r.x0), std::min(all->y0, r.y0), std::max(all->x1, r.x1), std::max(all->y1, r.y1)} : r;
+        }
+    }
+    if (!all) {
+        return false;
+    }
+    const auto touched = [&](float x, float y) {
+        return std::any_of(footprint.begin(), footprint.end(), [&](const GameRect& r) {
+            return r.x0 < r.x1 && r.y0 < r.y1 && x - kHalfPost < r.x1 && r.x0 < x + kHalfPost && y - kHalfPost < r.y1 && r.y0 < y + kHalfPost;
+        });
+    };
+    for (const float x : {std::floor(all->x0), std::ceil(all->x1)}) {
+        for (const float y : {std::floor(all->y0), std::ceil(all->y1)}) {
+            const auto ends = arches_.find({level, static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)});
+            if (ends == arches_.end()) {
+                continue;
+            }
+            if (touched(x, y) || std::any_of(ends->second.begin(), ends->second.end(), [&](const auto& e) { return touched(e[0], e[1]); })) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 std::vector<std::array<std::int32_t, 4>> PlacementWalls::neededEdges(std::uint16_t sides, std::int32_t x, std::int32_t y, std::int16_t direction) {

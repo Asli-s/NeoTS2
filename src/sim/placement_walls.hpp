@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <tuple>
 #include <vector>
 
@@ -59,6 +60,12 @@ public:
         return lightWallPoints_.contains({level, x, y});
     }
 
+    // Whether a section of a fence arch ends at the grid point (x, y).
+    [[nodiscard]] bool archAt(std::int32_t x, std::int32_t y, std::int32_t level) const { return arches_.contains({level, x, y}); }
+    // Whether a footprint touches the end of a fence arch's section. Only sections with an end at one
+    // of the corners of the tiles the whole footprint covers are looked at, both ends of each.
+    [[nodiscard]] bool archEndsIn(std::span<const GameRect> footprint, std::int32_t level) const;
+
     // The tile edges of the sides that need a wall, each as (x0, y0, x1, y1).
     [[nodiscard]] static std::vector<std::array<std::int32_t, 4>> neededEdges(std::uint16_t sides, std::int32_t x, std::int32_t y,
                                                                               std::int16_t direction);
@@ -77,6 +84,8 @@ private:
     std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t, std::uint8_t>, std::uint32_t> fences_;
     std::set<std::tuple<std::int32_t, std::int32_t, std::int32_t>> lightWallPoints_;
     std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t>, std::uint32_t> posts_;  // by level and grid point
+    // The far ends of the arch sections at each grid point, by level and point.
+    std::map<std::tuple<std::int32_t, std::int32_t, std::int32_t>, std::vector<std::array<float, 2>>> arches_;
 };
 
 } // namespace ts2::sim

@@ -1,5 +1,8 @@
 #include "sim/placement_ground.hpp"
 
+#include "sim/world.hpp"
+
+#include <algorithm>
 #include <cmath>
 
 namespace ts2::sim {
@@ -9,6 +12,8 @@ namespace {
 constexpr int kQuarters = 4;
 // Platform regions 3 and 5 are pools (see World::platformRegion).
 constexpr std::int32_t kPool = 3, kOtherPool = 5;
+// Object data 8 bit 0x4000 lets the object stand on a floor without a surface, data 0x2A bit 0x200 on none.
+constexpr std::uint16_t kNoSurfaceFlag = 0x4000, kNeedsNoFloor = 0x200;
 
 template <typename Map>
 std::optional<array3d::Array3D> grid(const Map& grids, std::uint32_t instance, std::size_t elementSize) {
@@ -43,12 +48,15 @@ bool PlacementGround::validCorner(std::int32_t x, std::int32_t y, std::int32_t l
            level >= bounds_->minLevel && level <= bounds_->maxLevel;
 }
 
-bool PlacementGround::floorTest(const Tile& t, bool all, bool surface) const {
+bool PlacementGround::floorTest(const Tile& t, bool all, bool surface, unsigned quarters) const {
     const std::int32_t g = t.level - firstLevel_;
     if (!floors_ || !floors_->contains(g, t.x, t.y)) {
         return false;
     }
     for (int k = 0; k < kQuarters; ++k) {
+        if ((quarters >> k & 1) == 0) {
+            continue;
+        }
         const bool floored = floors_->i16(g, t.x, t.y, static_cast<std::size_t>(k)) != 0;
         if (all && !floored) {
             return false;
@@ -68,15 +76,15 @@ bool PlacementGround::floorTest(const Tile& t, bool all, bool surface) const {
         return false;
     }
     for (int k = 0; k < kQuarters; ++k) {
-        if (cell[static_cast<std::size_t>(k)] == 0) {
+        if ((quarters >> k & 1) != 0 && cell[static_cast<std::size_t>(k)] == 0) {
             return false;
         }
     }
     return true;
 }
 
-bool PlacementGround::solidFloor(const Tile& t, bool all, bool surface) const {
-    return t.level == 0 || floorTest(t, all, surface);
+bool PlacementGround::solidFloor(const Tile& t, bool all, bool surface, unsigned quarters) const {
+    return t.level == 0 || floorTest(t, all, surface, quarters);
 }
 
 std::int32_t PlacementGround::wholeRegion(const Tile& t) const {
@@ -156,76 +164,130 @@ bool PlacementGround::beach(std::optional<std::uint8_t> side, float x, float y, 
     return level == 0 && bounds_ && content::isBeachLocation(*bounds_, side, x, y, mask);
 }
 
-std::optional<std::int16_t> PlacementGround::code(const PlacedFlags& object, float x, float y, std::int32_t level,
-                                                  const FloorStandIn& standIn, std::optional<std::uint8_t> beachSide) const {
-    constexpr std::uint16_t kOnFloor = 0x1, kOnGround = 0x2, kInWater = 0x4, kOnSlope = 0x100, kNeedsNoFloor = 0x200,
-                            kInPool = 0x800, kOnFenceTop = 0x2000, kFloats = 0x4000;
-    constexpr std::uint16_t kNeedsNoFloor3 = 0x4, kBeachFar = 0x40, kBeachMiddle = 0x80, kBeachNear = 0x100;
-    constexpr std::uint16_t kNoSurfaceFlag = 0x4000;
-    constexpr int kFarBand = 4, kMiddleBand = 2, kNearBand = 1;
+bool PlacementGround::anyCornerUnderWater(const Tile& t) const {
+    return cornerUnderWater(t.x, t.y, t.level) || cornerUnderWater(t.x, t.y + 1, t.level) || cornerUnderWater(t.x + 1, t.y, t.level) ||
+           cornerUnderWater(t.x + 1, t.y + 1, t.level);
+}
+
+bool PlacementGround::besidePond(const Tile& t) const {
+    if (anyCornerUnderWater(t)) {
+        return false;
+    }
+    for (const auto [dx, dy] : {std::pair{-1, 0}, {0, -1}, {0, 1}, {1, 0}}) {
+        const Tile beside{t.x + dx, t.y + dy, t.level};
+        if (validTile(beside) && anyCornerUnderWater(beside)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The far edges count as on the lot.
+bool PlacementGround::onLot(float x, float y) const {
+    return bounds_ && x >= static_cast<float>(bounds_->minX) && x <= static_cast<float>(bounds_->maxX + 1) &&
+           y >= static_cast<float>(bounds_->minY) && y <= static_cast<float>(bounds_->maxY + 1);
+}
+
+PlacementGround::Tile PlacementGround::tileAt(float x, float y, std::int32_t level) {
+    return {static_cast<std::int32_t>(std::floor(x)), static_cast<std::int32_t>(std::floor(y)), level};
+}
+
+bool PlacementGround::standable(const Tile& t, bool surface, const FloorStandIn& standIn, unsigned quarters) const {
+    if (!solidFloor(t, true, surface, quarters) && !(standIn && standIn(t.level, t.x, t.y))) {
+        return false;
+    }
+    // Nothing stands over a pool on the storey below.
+    return !anyQuarterRegion(Tile{t.x, t.y, t.level - 1}, kPool, kOtherPool);
+}
+
+std::optional<std::int16_t> PlacementGround::footprintCode(const PlacedFlags& object, const GroundSpot& spot,
+                                                           const FloorStandIn& standIn) const {
+    constexpr std::int16_t kOutOfBounds = 2, kNothingUnder = 0x13;
+    bool held = true;
+    for (const GameRect& r : spot.footprint) {
+        if (!onLot(r.x0, r.y0) || !onLot(r.x0, r.y1) || !onLot(r.x1, r.y0) || !onLot(r.x1, r.y1)) {
+            return kOutOfBounds;
+        }
+        const Tile corner = tileAt(r.x0, r.y0, spot.level);
+        const int quarter = World::pointQuarter(r.x0 - static_cast<float>(corner.x), r.y0 - static_cast<float>(corner.y));
+        held = held && standable(corner, !(object.flags & kNoSurfaceFlag), standIn, 1u << quarter);
+    }
+    return held || (object.placement & kNeedsNoFloor) ? std::nullopt : std::optional(kNothingUnder);
+}
+
+bool PlacementGround::footprintFlat(const GroundSpot& spot) const {
+    return std::all_of(spot.footprint.begin(), spot.footprint.end(), [&](const GameRect& r) {
+        return flat(tileAt(r.x0, r.y0, spot.level)) && flat(tileAt(r.x0, r.y1, spot.level)) && flat(tileAt(r.x1, r.y0, spot.level)) &&
+               flat(tileAt(r.x1, r.y1, spot.level));
+    });
+}
+
+std::vector<std::int16_t> PlacementGround::codes(const PlacedFlags& object, const GroundSpot& spot, const FloorStandIn& standIn) const {
+    constexpr std::uint16_t kOnFloor = 0x1, kOnGround = 0x2, kInWater = 0x4, kOnSlope = 0x100, kInPool = 0x800, kOnFenceTop = 0x2000,
+                            kFloats = 0x4000;
+    constexpr std::uint16_t kNeedsSnow = 0x2, kNeedsNoFloor3 = 0x4, kBesidePond = 0x8, kNoDeepSnow = 0x10, kBeachFar = 0x40,
+                            kBeachMiddle = 0x80, kBeachNear = 0x100;
+    constexpr int kFarBand = 4, kMiddleBand = 2, kNearBand = 1, kDeepSnow = 2;
     const std::uint16_t p = object.placement, f3 = object.flags3;
-    // The float bounds take in the lot's far edges.
-    if (!bounds_ || !(x >= static_cast<float>(bounds_->minX) && x <= static_cast<float>(bounds_->maxX + 1) &&
-                      y >= static_cast<float>(bounds_->minY) && y <= static_cast<float>(bounds_->maxY + 1))) {
-        return std::int16_t{2};
+    const std::int32_t level = spot.level;
+    if (!onLot(spot.x, spot.y)) {
+        return {2};
+    }
+    const bool spans = !spot.footprint.empty();
+    if (spans) {
+        if (const auto code = footprintCode(object, spot, standIn)) {
+            return {*code};
+        }
     }
     if (level < bounds_->minLevel || level > bounds_->maxLevel) {
-        return std::int16_t{3};
+        return {3};
     }
-    const Tile tile{static_cast<std::int32_t>(std::floor(x)), static_cast<std::int32_t>(std::floor(y)), level};
-    if (!(p & kNeedsNoFloor) && !(f3 & kNeedsNoFloor3)) {
-        bool floor = solidFloor(tile, true, !(object.flags & kNoSurfaceFlag));
-        if (!floor && standIn) {
-            floor = standIn(tile.level, tile.x, tile.y);
-        }
-        // Nothing stands over a pool on the storey below.
-        if (floor && anyQuarterRegion(Tile{tile.x, tile.y, tile.level - 1}, kPool, kOtherPool)) {
-            floor = false;
-        }
-        if (!floor) {
-            return std::int16_t{0x8F};
-        }
-    }
-    // Objects that may stand on a fence or half wall aren't tested by the rest yet.
-    if (p & kOnFenceTop) {
-        return std::nullopt;
-    }
-    bool allWater = true, anyWater = false;
-    for (const auto [dx, dy] : {std::pair{0, 0}, {0, 1}, {1, 0}, {1, 1}}) {
-        const bool under = cornerUnderWater(tile.x + dx, tile.y + dy, tile.level);
-        allWater = allWater && under;
-        anyWater = anyWater || under;
-    }
-    if (anyWater && !(p & kInWater) && !(p & kFloats)) {
-        return std::int16_t{0x91};
+    std::vector<std::int16_t> codes;
+    const Tile tile = tileAt(spot.x, spot.y, level);
+    const bool needsFloor = !(p & kNeedsNoFloor) && (spans ? !spot.poolWater : !(f3 & kNeedsNoFloor3));
+    if (needsFloor && !standable(tile, !(object.flags & kNoSurfaceFlag), standIn)) {
+        codes.push_back(0x8F);
     }
     const std::int32_t region = wholeRegion(tile);
     const bool pool = region == kPool || region == kOtherPool;
-    if (!(p & kInPool) && pool) {
-        return std::int16_t{0x90};
+    const bool onPost = (p & kOnFenceTop) && spot.onFencePost;
+    // What is under a fence doesn't matter to an object on its post, but the ground must still be level.
+    if (!onPost) {
+        if (!(p & kInWater) && !(p & kFloats) && anyCornerUnderWater(tile)) {
+            codes.push_back(0x91);
+        }
+        if (!(p & kInPool) && pool) {
+            codes.push_back(0x90);
+        }
     }
-    if (!(p & kOnSlope) && !flat(tile)) {
-        return std::int16_t{0x12};
+    if (!(p & kOnSlope) && (!flat(tile) || !footprintFlat(spot))) {
+        codes.push_back(0x12);
     }
-    const bool farBand = beach(beachSide, x, y, level, kFarBand);
-    const std::int32_t below = wholeRegion(Tile{tile.x, tile.y, tile.level - 1});
-    const bool poolBelow = below == kPool || below == kOtherPool;
-    const bool open = !allWater && !pool && !poolBelow && !farBand;
-    const std::int16_t beachCode = (f3 & kBeachFar) && !(p & kOnGround) ? std::int16_t{0xA6} : std::int16_t{0};
-    if (!(p & kOnFloor) && open && floorTest(tile, false, true)) {
-        return beachCode ? beachCode : std::int16_t{0x8D};
+    if (!onPost) {
+        const bool allWater = cornerUnderWater(tile.x, tile.y, level) && cornerUnderWater(tile.x, tile.y + 1, level) &&
+                              cornerUnderWater(tile.x + 1, tile.y, level) && cornerUnderWater(tile.x + 1, tile.y + 1, level);
+        const bool farBand = beach(spot.beachSide, spot.x, spot.y, level, kFarBand);
+        const std::int32_t below = wholeRegion(Tile{tile.x, tile.y, level - 1});
+        const bool open = !allWater && !pool && below != kPool && below != kOtherPool && !farBand;
+        const bool needsBeach = (f3 & kBeachFar) && !(p & kOnGround);
+        if (!(p & kOnFloor) && open && floorTest(tile, false, true)) {
+            codes.push_back(needsBeach ? 0xA6 : 0x8D);
+        }
+        if (!(p & kOnGround) && open && solidFloor(tile, true, true) && !floorTest(tile, true, true)) {
+            codes.push_back(needsBeach ? 0xA6 : 0x8E);
+        }
+        if (!(f3 & kBeachFar) && farBand) {
+            codes.push_back(0x9F);
+        }
+        if (!(f3 & kBeachMiddle) && beach(spot.beachSide, spot.x, spot.y, level, kMiddleBand)) {
+            codes.push_back(0xA0);
+        }
+        if (!(f3 & kBeachNear) && beach(spot.beachSide, spot.x, spot.y, level, kNearBand)) {
+            codes.push_back(0xA1);
+        }
     }
-    if (!(p & kOnGround) && open && solidFloor(tile, true, true) && !floorTest(tile, true, true)) {
-        return beachCode ? beachCode : std::int16_t{0x8E};
-    }
-    if (!(f3 & kBeachFar) && farBand) {
-        return std::int16_t{0x9F};
-    }
-    if (!(f3 & kBeachMiddle) && beach(beachSide, x, y, level, kMiddleBand)) {
-        return std::int16_t{0xA0};
-    }
-    if (!(f3 & kBeachNear) && beach(beachSide, x, y, level, kNearBand)) {
-        return std::int16_t{0xA1};
+    if ((p & kOnFenceTop) && !onPost) {
+        codes.push_back(0x7A);
     }
     // Data 0x52 bit 0x20 lets an object stand under a low ceiling, and so does a model with a node named
     // "post_trans", which a deck's support column has. Objects of type 5 and 10 don't need the storey
@@ -233,9 +295,18 @@ std::optional<std::int16_t> PlacementGround::code(const PlacedFlags& object, flo
     constexpr std::uint16_t kUnderLowCeiling = 0x20;
     constexpr int kType5 = 5, kType10 = 10;
     if (!(f3 & kUnderLowCeiling) && !object.postTrans && lowCeiling(tile, object.type != kType5 && object.type != kType10)) {
-        return std::int16_t{0x2F};
+        codes.push_back(0x2F);
     }
-    return std::nullopt;
+    if ((f3 & kNeedsSnow) && spot.snowDepth != kDeepSnow) {
+        codes.push_back(0x3C);
+    }
+    if ((f3 & kNoDeepSnow) && spot.snowDepth == kDeepSnow) {
+        codes.push_back(0x3F);
+    }
+    if ((f3 & kBesidePond) && !besidePond(tile)) {
+        codes.push_back(0x3E);
+    }
+    return codes;
 }
 
 } // namespace ts2::sim

@@ -2,10 +2,12 @@
 #include "test_support.hpp"
 
 #include "sim/floor_support.hpp"
+#include "sim/placement_errors.hpp"
 #include "sim/placement_ground.hpp"
 #include "sim/placement_roofs.hpp"
 #include "sim/placement_walls.hpp"
 
+#include <array>
 #include <cstring>
 #include <limits>
 
@@ -69,7 +71,10 @@ void groundRulesRunInOrder() {
     setHeight(heights, 0, 4, 4, 0.5f);
     const ts2::sim::PlacementGround ground(lot);
     const PlacedFlags anywhere{0, 0x3, 0, 0};  // may stand on a floor and on the ground
-    const auto code = [&](const PlacedFlags& o, float x, float y, std::int32_t level) { return ground.code(o, x, y, level, {}, std::nullopt); };
+    const auto code = [&](const PlacedFlags& o, float x, float y, std::int32_t level) {
+        const auto codes = ground.codes(o, {x, y, level}, {});
+        return codes.empty() ? std::optional<std::int16_t>() : codes.front();
+    };
 
     CHECK(code(anywhere, -0.5f, 1.5f, 0) == std::int16_t{2});
     CHECK(code(anywhere, 4.0f, 4.0f, 0) != std::int16_t{2});  // the far edges are on the lot
@@ -85,12 +90,113 @@ void groundRulesRunInOrder() {
     CHECK(!code(PlacedFlags{0, 0x3, 0x20, 0}, 1.5f, 1.5f, 0));  // may stand under a low ceiling
     // An object that stands in for a floor lets one stand upstairs on a tile without floor.
     const auto standIn = [](std::int32_t level, std::int32_t x, std::int32_t y) { return level == 1 && x == 3 && y == 0; };
-    CHECK(!ground.code(anywhere, 3.5f, 0.5f, 1, standIn, std::nullopt));
+    CHECK(ground.codes(anywhere, {3.5f, 0.5f, 1}, standIn).empty());
     CHECK(code(anywhere, 3.5f, 0.5f, 1) == std::int16_t{0x8F});
 
     // A lot with nothing saved refuses every spot as off the lot.
     const ts2::sim::PlacementGround empty(ts2::content::Lot{});
-    CHECK(empty.code(anywhere, 0.5f, 0.5f, 0, {}, std::nullopt) == std::int16_t{2});
+    CHECK(empty.codes(anywhere, {0.5f, 0.5f, 0}, {}) == std::vector<std::int16_t>{2});
+}
+
+void everyBrokenGroundRuleIsNamed() {
+    using ts2::sim::GameRect;
+    using ts2::sim::PlacedFlags;
+    using Codes = std::vector<std::int16_t>;
+    ts2::content::Lot lot = flatLot();
+    floorTile(lot, 1, 1, 1);
+    setHeight(lot.grids[ts2::content::kFloorHeightGridInstance], 0, 4, 4, 0.5f);
+    ts2::terrain::Array2D water;
+    water.width = water.height = 5;
+    water.elementSize = 4;
+    water.elements.resize(5 * 5 * 4);
+    for (std::size_t i = 0; i < 25; ++i) {
+        const float z = i == 0 ? 0.5f : -1.0f;
+        std::memcpy(water.elements.data() + i * 4, &z, sizeof z);
+    }
+    lot.flatGrids[ts2::content::kWaterHeightGridInstance] = water;
+    const ts2::sim::PlacementGround ground(lot);
+    const PlacedFlags anywhere{0, 0x3, 0, 0};
+
+    CHECK((ground.codes(PlacedFlags{0, 0x1, 0, 0}, {3.5f, 3.5f, 0}, {}) == Codes{0x12, 0x8E}));
+    const PlacedFlags onFence{0, 0x2000, 0, 0};
+    CHECK((ground.codes(onFence, {2.5f, 2.5f, 0}, {}) == Codes{0x8E, 0x7A}));
+    ts2::sim::GroundSpot post{2.0f, 2.0f, 0};
+    post.onFencePost = true;
+    CHECK(ground.codes(onFence, post, {}).empty());
+
+    const PlacedFlags snowOnly{0, 0x3, 0x2, 0}, noDeepSnow{0, 0x3, 0x10, 0};
+    ts2::sim::GroundSpot snowy{2.5f, 2.5f, 0};
+    CHECK((ground.codes(snowOnly, snowy, {}) == Codes{0x3C}));
+    snowy.snowDepth = 1;
+    CHECK((ground.codes(snowOnly, snowy, {}) == Codes{0x3C}));
+    CHECK(ground.codes(noDeepSnow, snowy, {}).empty());
+    snowy.snowDepth = 2;
+    CHECK(ground.codes(snowOnly, snowy, {}).empty());
+    CHECK((ground.codes(noDeepSnow, snowy, {}) == Codes{0x3F}));
+
+    const PlacedFlags byPond{0, 0x3, 0x8, 0};
+    CHECK(ground.codes(byPond, {1.5f, 0.5f, 0}, {}).empty());
+    CHECK(ground.codes(byPond, {0.5f, 1.5f, 0}, {}).empty());
+    CHECK((ground.codes(byPond, {1.5f, 1.5f, 0}, {}) == Codes{0x3E}));
+    CHECK((ground.codes(byPond, {0.5f, 0.5f, 0}, {}) == Codes{0x91, 0x3E}));
+
+    const std::array over{GameRect{1.1f, 1.1f, 1.9f, 2.4f}}, off{GameRect{3.2f, 1.1f, 4.2f, 1.9f}}, start{GameRect{2.1f, 1.1f, 2.9f, 1.9f}};
+    const std::array slope{GameRect{2.2f, 2.2f, 3.4f, 3.4f}};
+    ts2::sim::GroundSpot big{1.5f, 1.5f, 1};
+    big.footprint = over;
+    CHECK(ground.codes(anywhere, big, {}).empty());
+    big.footprint = start;
+    CHECK((ground.codes(anywhere, big, {}) == Codes{0x13}));
+    big.footprint = off;
+    CHECK((ground.codes(anywhere, big, {}) == Codes{2}));
+    ts2::sim::GroundSpot onGround{2.5f, 2.5f, 0};
+    onGround.footprint = slope;
+    CHECK((ground.codes(anywhere, onGround, {}) == Codes{0x12}));
+}
+
+void lowestPlacementErrorIsShown() {
+    ts2::sim::PlacementErrors errors;
+    CHECK(!errors.shown() && !errors.enough());
+    errors.add({0, 1, 1, 1});
+    CHECK(errors.shown()->code == 0);
+    errors.add({0xC, 1, 1, 1});
+    CHECK(errors.shown()->code == 0xC);
+    errors.add({0x8E, 2, 1, 1});
+    errors.add({0x19, 1, 1, 1});
+    CHECK(errors.shown()->code == 0x8E);
+    errors.add({8, 5, 3, 1});
+    errors.add({8, 4, 3, 1});
+    errors.add({8, 1, 4, 1});
+    CHECK(errors.shown()->code == 8 && errors.shown()->x == 4.0f);
+    CHECK(errors.find(0x19).has_value() && !errors.find(0x3B));
+    errors.replace({0x3B, 1, 1, 1});
+    CHECK(errors.count() == 1 && errors.shown()->code == 0x3B);
+    ts2::sim::PlacementErrors first(true);
+    CHECK(!first.enough());
+    first.add({0x12, 1, 1, 1});
+    CHECK(first.enough());
+}
+
+void archEndsStopFootprints() {
+    using ts2::sim::GameRect;
+    ts2::content::Lot lot;
+    lot.worldBounds = ts2::content::WorldBounds{0, 0, 0, 5, 5, 0};
+    ts2::wallgraph::WallGraph room;
+    room.width = room.height = 6;
+    room.levels = 1;
+    lot.roomGraph = room;
+    ts2::wallgraph::WallGraph arches = room;
+    arches.points = {{1, 2, 2, 0}, {2, 3, 2, 0}};
+    arches.walls = {{1, 1, 0, 2, 0}};
+    lot.wallLayers[ts2::content::kArchWallGraphInstance] = arches;
+    const ts2::sim::PlacementWalls walls(lot);
+    CHECK(walls.archAt(2, 2, 0) && walls.archAt(3, 2, 0) && !walls.archAt(4, 2, 0) && !walls.archAt(2, 2, 1));
+    const auto ends = [&](GameRect r, std::int32_t level = 0) { return walls.archEndsIn(std::array{r}, level); };
+    CHECK(ends({2.0f, 1.2f, 2.9f, 1.98f}));
+    CHECK(!ends({2.2f, 1.2f, 2.8f, 1.98f}));
+    CHECK(!ends({2.0f, 1.2f, 2.9f, 1.9f}));
+    CHECK(!ends({2.0f, 1.2f, 2.9f, 1.98f}, 1));
+    CHECK(!walls.archEndsIn({}, 0));
 }
 
 void wallsThroughFootprints() {
@@ -279,6 +385,9 @@ void floorsNeedSupport() {
 std::vector<Test> placementTests() {
     return {
         {"placement ground rules run in order", groundRulesRunInOrder},
+        {"every broken ground rule is named", everyBrokenGroundRuleIsNamed},
+        {"the lowest placement error is shown", lowestPlacementErrorIsShown},
+        {"arch ends stop footprints", archEndsStopFootprints},
         {"placement walls through footprints", wallsThroughFootprints},
         {"placement roofs leave room", roofsLeaveRoom},
         {"placement roofs high up leave the ground free", roofsHighUpLeaveTheGroundFree},

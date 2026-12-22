@@ -789,6 +789,7 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
                                                        : PlacementWalls::StyleRules{false, true};
     });
     placementRoofs_.emplace(lot);
+    takeAwningPosts(lot);
 }
 
 // Every object in a room the rebuild changed takes its room again. One whose room is now another, or a
@@ -1033,87 +1034,15 @@ std::vector<std::pair<float, float>> LotSimulation::placementSpots(const SimObje
 
 // The game's placement test, of the whole object for a part of a multi-tile object. The spot must be
 // on a routed level of the lot.
-// The lot's ground rules come first (see PlacementGround), then walls through the footprint (see
-// wallInTheWay). Data 0x1E 1 needs outdoors, 2 indoors. Nothing may be in the way (see
-// objectInTheWay), and allowed heights data 4 must have bit 0, the floor. Not run yet: the roof and
-// ceiling rules, the wall rules of objects that hang on or need walls (data 0x0D), the corner rule
-// of wall graph 0x13, the same-tile and door rules.
+// The rules are in oneTileErrors. Data 0x1E 1 needs outdoors, 2 indoors, and allowed heights data 4 must
+// have bit 0, the floor.
 bool LotSimulation::objectFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
     return groupFits(placed, x, y, level, direction);
 }
 
-// The message for a part off the lot and for parts half on a stage points at `placed`'s spot. Where
-// the game points them is not known yet.
-std::optional<LotSimulation::PlaceRefusal> LotSimulation::groupRefusal(const SimObject& placed, float x, float y, std::int32_t level,
-                                                                       std::int16_t direction, bool fencesAllowed) {
+std::optional<std::array<float, 2>> LotSimulation::fencePostSpot(const SimObject& placed, float x, float y, std::int32_t level) const {
     constexpr std::size_t kPlacementFlagsField = 0x2A;
     constexpr std::uint16_t kOnFenceTop = 0x2000;
-    constexpr int kWindowType = 9, kUncountedMasterType = 5;
-    constexpr float kFixed = 65536.0f;
-    constexpr std::int16_t kOutOfBounds = 2, kMixedStage = 0x9A;
-    const ObjectType* type = code_.objectType(placed.definition.guid());
-    if (type == nullptr) {
-        return std::nullopt;
-    }
-    if (type->definition.field(objd::field::kMultiTileMasterId) == 0) {
-        return oneTileRefusal(placed, *type, x, y, level, direction, fencesAllowed);
-    }
-    struct Spot {
-        const SimObject* part;
-        float x, y;
-        std::int32_t level;
-        std::int16_t facing;
-    };
-    std::vector<Spot> spots{{&placed, x, y, level, direction}};
-    const SnapTarget at{static_cast<std::int32_t>(std::lround(x * kFixed)), static_cast<std::int32_t>(std::lround(y * kFixed)), level, direction,
-                        false, false};
-    // Parts don't follow a diagonal turn yet, so their tiles couldn't be tested.
-    if ((direction & 1) != 0) {
-        return PlaceRefusal{0, x, y, level};
-    }
-    for (const PartSpot& spot : partSpots(world_, placed, at)) {
-        const SimObject* part = world_.find(spot.id);
-        if (part == nullptr) {
-            continue;
-        }
-        if (spot.x == kOffLot || spot.y == kOffLot) {
-            return PlaceRefusal{kOutOfBounds, x, y, level};
-        }
-        spots.push_back({part, static_cast<float>(spot.x) / kFixed, static_cast<float>(spot.y) / kFixed, spot.level, spot.facing});
-    }
-    const ObjectType* master = code_.multiTileMaster(*type);
-    const bool masterCounts = master == nullptr || master->definition.field(objd::field::kType) != kUncountedMasterType;
-    const auto& region = world_.platformRegion();
-    std::size_t onStage = 0, countedParts = 0;
-    for (const Spot& spot : spots) {
-        const ObjectType* own = code_.objectType(spot.part->definition.guid());
-        if (own == nullptr) {
-            return PlaceRefusal{0, spot.x, spot.y, spot.level};
-        }
-        if (auto refused = oneTileRefusal(*spot.part, *own, spot.x, spot.y, spot.level, spot.facing, fencesAllowed)) {
-            return refused;
-        }
-        const bool counted = masterCounts && own->definition.field(objd::field::kType) != kWindowType &&
-                             (spot.part->data[kPlacementFlagsField] & kOnFenceTop) == 0;
-        countedParts += counted ? 1 : 0;
-        // The platform grid runs along an object's y and x, from level 0 for the ground.
-        const float gx = spot.y, gy = spot.x;
-        const float tx = std::floor(gx), ty = std::floor(gy);
-        if (counted && region &&
-            region(spot.level - 1, static_cast<int>(tx), static_cast<int>(ty), World::pointQuarter(gx - tx, gy - ty)) == kStagePlatformRegion) {
-            ++onStage;
-        }
-    }
-    if (onStage == 0 || onStage == countedParts) {
-        return std::nullopt;
-    }
-    return PlaceRefusal{kMixedStage, x, y, level};
-}
-
-std::optional<std::array<float, 2>> LotSimulation::fencePostSpot(const SimObject& placed, float x, float y, std::int32_t level) const {
-    constexpr std::size_t kPlacementFlagsField = 0x2A, kContainerField = 2;
-    constexpr std::uint16_t kOnFenceTop = 0x2000;
-    constexpr float kFixed = 65536.0f;
     // A 16.16 position holds no corner past this, and NaN fails the test too.
     constexpr float kFarthest = 32767.0f;
     if ((placed.data[kPlacementFlagsField] & kOnFenceTop) == 0 || !placementWalls_ || !(std::abs(x) < kFarthest) || !(std::abs(y) < kFarthest)) {
@@ -1128,11 +1057,7 @@ std::optional<std::array<float, 2>> LotSimulation::fencePostSpot(const SimObject
         placementWalls_->lightWallAt(gx, gy, level - 1)) {
         return std::nullopt;
     }
-    const auto fx = static_cast<std::int32_t>(cx * kFixed), fy = static_cast<std::int32_t>(cy * kFixed);
-    const SimObject* taken = world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
-        return !o.removed && o.id != placed.id && o.level == level && o.x == fx && o.y == fy && o.data[kContainerField] <= 0;
-    });
-    if (taken != nullptr) {
+    if (objectOnPost(gy, gx, level, [&](const SimObject& o) { return o.id == placed.id; }) != nullptr) {
         return std::nullopt;
     }
     return std::array<float, 2>{cx, cy};
@@ -1149,85 +1074,6 @@ float LotSimulation::fencePostLift(const SimObject& object) const {
     const auto fence = placementWalls_->post(object.y >> 16, object.x >> 16, object.level - 1);
     const auto kind = fence && fenceKinds_ ? fenceKinds_(*fence) : std::nullopt;
     return kind && kind->height > 0 ? kind->height : 0;
-}
-
-// Each rule's code: the ground rules give theirs, a low roof 0x2F, a wall 8, an object 0xC and a spot
-// the object may not stand on 0x19. The inside and outside rule's codes are not known yet.
-std::optional<LotSimulation::PlaceRefusal> LotSimulation::oneTileRefusal(const SimObject& placed, const ObjectType& type, float x, float y,
-                                                                         std::int32_t level, std::int16_t direction, bool fencesAllowed) {
-    constexpr std::int16_t kCeilingTooLow = 0x2F, kWall = 8, kNotThisSpot = 0x19;
-    const auto at = [&](std::int16_t code) { return PlaceRefusal{code, x, y, level}; };
-    constexpr std::size_t kFlagsField = 8, kHeightsField = 4, kRoomPlacementField = 0x1E, kPlacementFlagsField = 0x2A, kFlags3Field = 0x52;
-    constexpr std::size_t kFloorStandInField = 0x62;
-    constexpr std::int16_t kOnTheFloor = 0x01;
-    if (routeWorld() == nullptr || !placementGround_) {
-        return std::nullopt;
-    }
-    const auto& d = placed.data;
-    PlacedFlags flags{static_cast<std::uint16_t>(d[kFlagsField]), static_cast<std::uint16_t>(d[kPlacementFlagsField]),
-                      static_cast<std::uint16_t>(d[kFlags3Field]), type.definition.field(objd::field::kType)};
-    if (postTrans_) {
-        const std::string model = modelOf(placed);
-        flags.postTrans = !model.empty() && postTrans_(model);
-    }
-    // The ground rules count tiles on the game's axes (a position's y first) and storeys from 0.
-    const auto standIn = [&](std::int32_t storey, std::int32_t gameX, std::int32_t gameY) {
-        return world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
-            return !o.removed && o.id != placed.id && o.tile && o.tile->level == storey + 1 && o.tile->x == gameY &&
-                   o.tile->y == gameX && (o.data[kFloorStandInField] & 1) != 0;
-        }) != nullptr;
-    };
-    if (const auto code = placementGround_->code(flags, y, x, level - 1, standIn, world_.lotShape().beachSide)) {
-        return at(*code);
-    }
-    // Data 0x2A bit 0x8000 or data 0x52 bit 0x4 lets an object stand under a low roof. Doors and windows
-    // are tested by their wall slots, which isn't done yet.
-    constexpr std::uint16_t kUnderRoof = 0x8000, kUnderRoof3 = 0x4;
-    constexpr int kDoorType = 8, kWindowType = 9;
-    const int objectType = type.definition.field(objd::field::kType);
-    if (placementRoofs_ && !(flags.placement & kUnderRoof) && !(flags.flags3 & kUnderRoof3) && objectType != kDoorType &&
-        objectType != kWindowType && placementRoofs_->tooLow(y, x, level - 1)) {
-        return at(kCeilingTooLow);
-    }
-    // Walls are on the game's axes, the other way round from a position's, so a facing there is the
-    // mirror of the object's. The sides' rule comes before the footprint's.
-    if (placementWalls_) {
-        constexpr std::size_t kWallSidesField = 0x0D, kStandsInField = 0x45, kStandsInKindField = 0x4A;
-        const ObjectType* master = code_.multiTileMaster(type);
-        const bool standsIn = master != nullptr && master->definition.field(kStandsInField) == 1 && master->definition.field(kStandsInKindField) == 0x40;
-        const auto mirrored = static_cast<std::int16_t>((2 - direction) & 7);
-        // A gate stands on a fence or half wall taller than 0.35, a greenhouse one when its build type
-        // (OBJD 0x45, a multi-tile object's master's) is the garden's, else any other.
-        constexpr float kGateFenceHeight = 0.35f;
-        constexpr int kGardenBuildType = 4;
-        const bool garden = (master != nullptr ? *master : type).definition.field(kStandsInField) == kGardenBuildType;
-        const auto standsOn = [&](std::uint32_t fence) {
-            const auto kind = fenceKinds_ ? fenceKinds_(fence) : std::nullopt;
-            return kind && kind->height > kGateFenceHeight && kind->greenhouse == garden;
-        };
-        if (const auto side = placementWalls_->sides(static_cast<std::uint16_t>(d[kWallSidesField]), static_cast<std::int32_t>(std::floor(y)),
-                                                     static_cast<std::int32_t>(std::floor(x)), level - 1, mirrored, standsIn, fencesAllowed,
-                                                     standsOn)) {
-            return PlaceRefusal{side->code, side->at[1], side->at[0], level};
-        }
-    }
-    if (const auto wall = wallInTheWay(placed, type, x, y, level, direction, fencesAllowed)) {
-        return PlaceRefusal{kWall, (*wall)[1], (*wall)[0], level};
-    }
-    if (const std::int16_t placement = d[kRoomPlacementField]; placement == 1 || placement == 2) {
-        const RoomInfo* room = world_.rooms().room(world_.rooms().roomAtPosition(level - 1, x, y));
-        const std::int32_t region = room != nullptr ? room->layerRegion[placement == 1 ? 0 : 1] : -1;
-        if (region >= 0 && (placement == 1) != (region == 0)) {
-            return at(0);
-        }
-    }
-    if (const auto inTheWay = objectInTheWay(placed, type, x, y, level, direction)) {
-        return at(*inTheWay);
-    }
-    if ((d[kHeightsField] & kOnTheFloor) == 0) {
-        return at(kNotThisSpot);
-    }
-    return std::nullopt;
 }
 
 bool LotSimulation::isSaved(const SimObject& object) const {

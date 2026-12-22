@@ -11,6 +11,7 @@
 #include "sim/lot_world.hpp"
 #include "sim/motive_update.hpp"
 #include "sim/object_surroundings.hpp"
+#include "sim/placement_errors.hpp"
 #include "sim/placement_ground.hpp"
 #include "sim/placement_roofs.hpp"
 #include "sim/placement_walls.hpp"
@@ -234,28 +235,25 @@ public:
     // Every product's recolour materials (Res/Catalog/Materials).
     const content::RecolourCatalog& recolours() const { return recolours_; }
 
-    // Why a spot fails the placement test: the game's placement error code (0 for a failure with no
-    // message) and where its message points, as a position (x, y in tiles) on a level.
-    struct PlaceRefusal {
-        std::int16_t code = 0;
-        float x = 0, y = 0;
-        std::int32_t level = 1;
-    };
+    using PlaceRefusal = PlacementError;
     // The game's placement test for `placed` at (x, y) on `level` facing `direction`, the whole object
     // for a part of a multi-tile object. Every part is tested at its turned offset from `placed` (see
     // partSpots) as an object of one tile, and the parts must all stand on a stage or none of them.
     // Windows and the parts of a master of object type 5 never count as on a stage. Neither do parts
     // that stand on a fence or half wall (data 0x2A bit 0x2000), whose stage test is not known yet.
-    // With fencesAllowed, fences and half walls don't count in the wall rules (see PlacementWalls).
+    // Every rule is tested, and the refusal is the one the game's message is about (see
+    // PlacementErrors). With firstOnly the test stops at the first rule broken, when only whether the
+    // object fits is asked. With fencesAllowed, fences and half walls don't count in the wall rules (see
+    // PlacementWalls).
     std::optional<PlaceRefusal> groupRefusal(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction,
-                                             bool fencesAllowed = false);
+                                             bool fencesAllowed = false, bool firstOnly = false);
     // The nearest tile corner to (x, y) for an object that stands on fence posts (data 0x2A bit
     // 0x2000), when a free post of a fence or half wall stands there. That spot skips the placement test.
     std::optional<std::array<float, 2>> fencePostSpot(const SimObject& placed, float x, float y, std::int32_t level) const;
     // How far above the floor an object on a fence post sits: that fence's height. 0 for others.
     float fencePostLift(const SimObject& object) const;
     bool groupFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction) {
-        return !groupRefusal(placed, x, y, level, direction);
+        return !groupRefusal(placed, x, y, level, direction, false, true);
     }
     // An object's footprint rectangles where it stands, on the simulation's axes, a part of a multi-tile
     // object taking its lead's model. Empty for an object of an unknown type.
@@ -350,6 +348,7 @@ private:
     std::optional<PlacementGround> placementGround_;  // the lot's ground for the placement test
     std::optional<PlacementWalls> placementWalls_;
     std::optional<PlacementRoofs> placementRoofs_;
+    std::map<std::int32_t, std::vector<std::array<float, 2>>> awningPosts_;  // by level (0 = ground), on the game's axes
     std::map<int, RouteLinks> routeLinks_;  // by level, rebuilt when the grids change
     std::map<std::int16_t, std::vector<StairPortal>> doorWays_;  // by door lead, found again when its parts or the grids change
     std::optional<std::vector<StairPortal>> stairs_;             // the lot's stairs and portals, kept the same way
@@ -420,7 +419,23 @@ private:
                                                         std::span<const std::optional<ModelBone>> joints);
     bool objectFits(const SimObject& placed, float x, float y, std::int32_t level, std::int16_t direction);
     std::optional<PlaceRefusal> oneTileRefusal(const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
-                                               std::int16_t direction, bool fencesAllowed = false);
+                                               std::int16_t direction);
+    void oneTileErrors(PlacementErrors& errors, const SimObject& placed, const ObjectType& type, float x, float y, std::int32_t level,
+                       std::int16_t direction, bool fencesAllowed);
+    // A part of a multi-tile object at the place the test asks about.
+    struct PlacedPart {
+        const SimObject* part = nullptr;
+        float x = 0, y = 0;
+        std::int32_t level = 1;
+        std::int16_t facing = 0;
+    };
+    void gateErrors(PlacementErrors& errors, std::span<const PlacedPart> parts);
+    void takeAwningPosts(const content::Lot& lot);
+    std::vector<GameRect> placementFootprint(const SimObject& placed, const ObjectType& type, float x, float y, std::int16_t direction);
+    bool awningPostIn(std::span<const GameRect> footprint, std::int32_t level) const;
+    // The object standing at the grid corner (x, y) of a position, but for those `leaveOut` names.
+    const SimObject* objectOnPost(std::int32_t x, std::int32_t y, std::int32_t level,
+                                  const std::function<bool(const SimObject&)>& leaveOut) const;
     std::int16_t stepBlocker(const SimObject& sim, float x, float y, std::int32_t level);
     std::optional<std::int16_t> placeTest(const SimObject& sim, float x, float y, std::int32_t level, const RouteIntersects& intersects,
                                           float border = 0);

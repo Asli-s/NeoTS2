@@ -187,7 +187,7 @@ int showFloorAllowed(const std::filesystem::path& path, const std::filesystem::p
     return 0;
 }
 
-// For each "x y level" line on stdin (game axes, level 0 = ground), the placement test's ground code
+// For each "x y level" line on stdin (game axes, level 0 = ground), the placement test's lowest ground code
 // for an object with these data 0x2A, 0x52 and 8 values, or "-" when it passes. After the ground
 // rules, 0x2F when a roof leaves no room, then 8 when a wall crosses a footprint of the tile shrunk by
 // 0.1 on each side (a stand-in for the object's own). Objects that stand in for a floor and the beach
@@ -202,7 +202,9 @@ int showGroundCodes(const std::filesystem::path& path, std::uint16_t placement, 
     float x = 0, y = 0;
     int level = 0;
     while (std::cin >> x >> y >> level) {
-        auto c = ground.code(object, x, y, level, {}, std::nullopt);
+        const auto codes = ground.codes(object, {x, y, level}, {});
+        const auto lowest = std::min_element(codes.begin(), codes.end());
+        auto c = lowest != codes.end() ? std::optional(*lowest) : std::nullopt;
         const float tx = std::floor(x), ty = std::floor(y);
         if (!c && !(placement & 0x8000) && !(flags3 & 4) && roofs.tooLow(x, y, level)) {
             c = std::int16_t{0x2F};
