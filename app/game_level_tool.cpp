@@ -270,6 +270,9 @@ void Game::terrainLevelled() {
     groundChanged();
     wallsChanged();
     floorsChanged();
+    if (snow_.onLot.level > 0) {
+        layLotSnow(snow_.onLot);
+    }
 }
 
 } // namespace app

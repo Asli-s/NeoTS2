@@ -66,6 +66,11 @@ void rebuildLotRoofs(SceneBuilder& builder, const content::Lot& lot, const roofs
 // Draws only a lot's floors, ceilings, floor edges and upper storeys' grids again, the grids where the
 // builder's floorAllowed lets a floor go. With `levels`, only those grid levels.
 void rebuildLotFloors(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, const std::set<std::int32_t>& levels = {});
+// Draws only a lot's ground with its paints, the Buy and Build grid on it and its pond water again. The
+// builder needs the settings the lot was drawn with (see SceneBuilder::setPoolStylePonds and setLotSea).
+// With `wholePaints` every paint's triangles cover all of the ground, seen or not, so that drawing it
+// once more after another change only changes its points.
+void rebuildLotGround(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, bool wholePaints = false);
 // Moves the lot ground's points (see Scene::lotGround) to the lot's corner heights and returns the
 // meshes changed. With `runs`, also the moved vertices as (first, count) runs, the same in each mesh.
 std::vector<std::size_t> moveLotGround(Scene& scene, const content::Lot& lot, std::vector<std::pair<std::uint32_t, std::uint32_t>>* runs = nullptr);

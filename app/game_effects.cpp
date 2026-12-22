@@ -490,7 +490,7 @@ void Game::updateLotEffects(float realSeconds) {
     effectVertices_.clear();
     effectBatches_.clear();
     bool newImages = false;
-    ts2::scene::appendEffectSprites(*lotEffectPlayer_, sprites, [&](const std::string& name) {
+    const auto imageOf = [&](const std::string& name) {
         const auto [known, isNew] = effectImages_.try_emplace(name, -1);
         const auto portrait = effectPortraits_.find(name);
         if (portrait != effectPortraits_.end()) {
@@ -511,7 +511,9 @@ void Game::updateLotEffects(float realSeconds) {
             }
         }
         return known->second;
-    }, effectVertices_, effectBatches_);
+    };
+    ts2::scene::appendEffectSprites(*lotEffectPlayer_, sprites, imageOf, effectVertices_, effectBatches_);
+    ts2::scene::appendGroundDecals(*lotEffectPlayer_, lot_, imageOf, effectVertices_, effectBatches_);
     if (newImages) {
         renderer_.addMaterials(lot_);
     }

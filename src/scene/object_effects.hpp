@@ -117,4 +117,9 @@ private:
 void appendEffectSprites(const EffectPlayer& player, const ParticleView& view, const std::function<int(const std::string&)>& imageOf, std::vector<ParticleVertex>& vertices,
                          std::vector<render::ParticleBatch>& batches);
 
+// Adds the ground decals playing effects show, such as the ring under a terrain brush, laid on the points of
+// `lot`'s ground as it is drawn. Call it after appendEffectSprites. The batches stay in layer order.
+void appendGroundDecals(const EffectPlayer& player, const Scene& lot, const std::function<int(const std::string&)>& imageOf, std::vector<ParticleVertex>& vertices,
+                        std::vector<render::ParticleBatch>& batches);
+
 } // namespace ts2::scene

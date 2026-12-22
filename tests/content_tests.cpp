@@ -10,6 +10,9 @@
 #include "content/floor_edit.hpp"
 #include "content/stair_plan.hpp"
 #include "content/lot_build_save.hpp"
+#include "content/cliff_paint.hpp"
+#include "content/seabed_paint.hpp"
+#include "formats/terrain.hpp"
 #include "formats/roofs.hpp"
 #include "formats/lot_grid.hpp"
 #include "formats/qfs.hpp"
@@ -2985,6 +2988,174 @@ void wallsLevelTheGroundUnderThem() {
     CHECK(edit.height({3, 0, 0}) == 0.75f);
 }
 
+void seabedRulesComeFromTheInstallsSettings() {
+    const auto rules = ts2::content::readSeabedRules("[WaterRenderParameters]\r\n;MaxBeachWidth=9\r\nShallowPaintDepthMax = 4\r\nBeachIntensityFactor=2.5\r\nMaxBeachWidth=x\r\n");
+    CHECK(rules.shallowMax == 4.0f && rules.beachIntensity == 2.5f && rules.beachWidth == 1.5f && rules.deepMin == 0.5f);
+    const auto broken = ts2::content::readSeabedRules("ShallowPaintDepthMin=3\nBeachPaintPeakDepth=7\nMaxBeachWidth=0\n");
+    CHECK(broken.shallowMin == 0.0f && broken.beachPeak == -0.1f && broken.beachWidth == 1.5f);
+}
+
+void digsPondsAndPaintsTheirBeds() {
+    using namespace ts2::content;
+    constexpr std::uint32_t kSide = 8, kCorners = kSide + 1, kPoints = kSide * 4 + 1;
+    const auto floats = [](std::size_t count, float v) {
+        std::vector<std::uint8_t> out;
+        const auto bits = std::bit_cast<std::uint32_t>(v);
+        for (std::size_t i = 0; i < count * 4; ++i) {
+            out.push_back(static_cast<std::uint8_t>(bits >> (8 * (i % 4))));
+        }
+        return out;
+    };
+    Lot lot;
+    lot.worldBounds = WorldBounds{0, 0, 0, kSide - 1, kSide - 1, 0};
+    ts2::array3d::Array3D heights;
+    heights.width = heights.height = kCorners;
+    heights.levels = 1;
+    heights.elementSize = 4;
+    heights.elements = floats(std::size_t{kCorners} * kCorners, 0.0f);
+    lot.grids[kFloorHeightGridInstance] = heights;
+    lot.flatGrids[kWaterHeightGridInstance] = {1, kCorners, kCorners, 4, floats(std::size_t{kCorners} * kCorners, -0.5f)};
+    lot.terrainTextures = ts2::terrain::LotTexture{7, kSide, kSide, "canvas", {"terrain-cliff", "Terrain-Seabed-Deep"}};
+    ts2::terrain::Array2D lists{1, kPoints, kPoints, 3, std::vector<std::uint8_t>(std::size_t{kPoints} * kPoints * 3, 0xFF)};
+    const std::size_t middle = std::size_t{16} * kPoints + 16;
+    lists.elements[middle * 3] = 0;
+    lot.flatGrids[kByteListGridInstance] = lists;
+    ts2::terrain::Array2D cliff{1, kPoints, kPoints, 1, std::vector<std::uint8_t>(std::size_t{kPoints} * kPoints, 0)};
+    const auto noPaint = cliff;
+    cliff.elements[middle] = 200;
+    lot.flatGrids[kFirstPaintMapInstance] = cliff;
+    lot.flatGrids[kFirstPaintMapInstance + 1] = noPaint;
+    const Lot before = lot;
+
+    std::map<std::uint32_t, ts2::wallgraph::WallGraph> graphs;
+    for (const std::uint32_t instance : {5u, 6u, 7u, 22u, 24u}) {
+        ts2::wallgraph::WallGraph g;
+        g.width = g.height = static_cast<std::int32_t>(kSide);
+        g.levels = 1;
+        g.rooms = {0};
+        graphs[instance] = g;
+    }
+    std::map<std::uint32_t, ts2::array3d::Array3D> grids;
+    std::vector<ts2::walllayer::Entry> coverings;
+    std::map<std::uint16_t, ts2::stringmap::Entry> patterns;
+    BuildScripts scripts;
+    scripts.addWallStyles("wall 1\nsubmersible false\nrequiresFlatBottom false\nrequiresFlatTop false\nwall 2\nrequiresFlatBottom false\nrequiresFlatTop false\n");
+    WallManager walls(graphs, grids, coverings, patterns, {0, 0, 0, kSide - 1, kSide - 1, 0}, scripts);
+    CHECK(walls.add(1, "", "", {2, 2, 3, 2, 0}) && walls.add(2, "", "", {5, 6, 6, 6, 0}));
+    TerrainChanges changes;
+    TerrainEdit edit(lot, walls, scripts, {}, changes, std::nullopt);
+    std::vector<TerrainRefusal> refusals;
+    CHECK(edit.check({3, 2, 0}, -0.1875f, TerrainEdit::kTerrainToolFlags, &refusals));
+    CHECK(!edit.check({3, 2, 0}, -0.1875f, TerrainEdit::kWaterToolFlags, &refusals) && refusals.size() == 1 && refusals.front().code == 0x1E);
+    CHECK(edit.check({5, 6, 0}, -0.1875f, TerrainEdit::kWaterToolFlags, nullptr));
+
+    TerrainObject placed;
+    TerrainEdit planted(lot, walls, scripts, [&](std::int32_t x, std::int32_t y, std::int32_t level) {
+        return x == 5 && y == 5 && level == 0 ? std::vector<TerrainObject>{placed} : std::vector<TerrainObject>{};
+    }, changes, std::nullopt);
+    const auto digs = [&](std::uint16_t placement, bool bought, std::int32_t x, std::int32_t y, std::uint32_t flags) {
+        placed.placement = placement;
+        placed.bought = bought;
+        refusals.clear();
+        const bool allowed = planted.check({x, y, 0}, -0.1875f, flags, &refusals);
+        CHECK(allowed || refusals.front().code == 0x62);
+        return allowed;
+    };
+    CHECK(!digs(0x102, true, 5, 5, TerrainEdit::kWaterToolFlags) && !digs(0x102, true, 6, 6, TerrainEdit::kWaterToolFlags));
+    CHECK(digs(0x102, true, 7, 6, TerrainEdit::kWaterToolFlags) && digs(0x102, true, 5, 5, TerrainEdit::kTerrainToolFlags));
+    CHECK(digs(0x102, false, 5, 5, TerrainEdit::kWaterToolFlags) && digs(0x106, true, 5, 5, TerrainEdit::kWaterToolFlags));
+    CHECK(digs(0x4102, true, 5, 5, TerrainEdit::kWaterToolFlags) && !digs(0x2, true, 5, 5, TerrainEdit::kWaterToolFlags));
+
+    SeabedPaint seabed;
+    seabed.remember(lot);
+    CHECK(seabed.follow(lot, {}).empty());
+    const auto water = [&](std::int32_t x, std::int32_t y) { return lot.flatGrids.at(kWaterHeightGridInstance).f32(x, y).value_or(99.0f); };
+    edit.digGround({4, 4, 0}, -2.0f);
+    CHECK(water(4, 4) == -0.5f);
+    edit.floodPond({{4, 4, 0}});
+    CHECK(water(4, 4) == -0.3f && water(5, 4) == -0.4f && water(5, 5) == -0.4f && water(6, 4) == -0.5f);
+    CHECK(changes.heights().size() == 1 && changes.water().size() == 9);
+
+    CHECK(seabed.follow(lot, {}).size() == 16);
+    CHECK((lot.terrainTextures->paints == std::vector<std::string>{"terrain-cliff", "Terrain-Seabed-Deep", "terrain-seabed-shallow", "terrain-beach"}));
+    const auto paint = [&](std::uint32_t n, std::int32_t x, std::int32_t y) { return static_cast<int>(lot.flatGrids.at(kFirstPaintMapInstance + n).byte(x, y)); };
+    CHECK(paint(0, 16, 16) == 200 && paint(2, 16, 16) == 26 && paint(1, 16, 16) == 28 && paint(3, 16, 16) == 0);
+    const auto listed = lot.flatGrids.at(kByteListGridInstance).elements;
+    CHECK(listed[middle * 3] == 0 && listed[middle * 3 + 1] == 2 && listed[middle * 3 + 2] == 1);
+    CHECK(paint(3, 13, 16) == 111 && paint(2, 13, 16) == 63 && paint(1, 13, 16) == 0 && paint(3, 8, 16) == 0);
+    CHECK(seabed.follow(lot, {}).empty());
+
+    const std::vector<std::uint8_t> saved = ts2::terrain::writeByteLists(lot.flatGrids.at(kByteListGridInstance));
+    CHECK(ts2::terrain::parseByteLists(saved).elements == listed);
+    const auto bodyOf = [](const ts2::dbpf::StoredResource& r) { return r.compressed ? ts2::qfs::decompress(r.bytes) : r.bytes; };
+    ts2::dbpf::PackageImage image;
+    image.resources.push_back(ts2::dbpf::storeResource({ts2::types::kLotTexture, 0xFFFFFFFF, 0, 0}, ts2::terrain::writeLotTexture(*before.terrainTextures)));
+    image.resources.push_back(ts2::dbpf::storeResource({ts2::types::kArray2D, 0xFFFFFFFF, kByteListGridInstance, 0}, ts2::terrain::writeByteLists(lists)));
+    CHECK(putBuildRecords(image, before) == 2 && image.resources.size() == 4);
+    CHECK(putBuildRecords(image, lot) == 6 && image.resources.size() == 6);
+    CHECK(ts2::terrain::parseLotTexture(bodyOf(image.resources[0])).paints == lot.terrainTextures->paints && bodyOf(image.resources[1]) == saved);
+    CHECK(image.resources[5].key.instance == kFirstPaintMapInstance + 3 && ts2::terrain::parseArray2D(bodyOf(image.resources[5])).elements == lot.flatGrids.at(kFirstPaintMapInstance + 3).elements);
+
+    changes.toggle(lot);
+    CHECK(edit.height({4, 4, 0}) == 0.0f && water(4, 4) == -0.5f && water(5, 5) == -0.5f);
+    CHECK(seabed.follow(lot, {}).size() == 16 && paint(2, 16, 16) == 0 && paint(1, 16, 16) == 0 && paint(3, 13, 16) == 0 && paint(0, 16, 16) == 200);
+}
+
+void steepGroundIsPaintedAsCliff() {
+    using namespace ts2::content;
+    constexpr std::int32_t kSide = 6, kCorners = kSide + 1, kPoints = kSide * 4 + 1;
+    const auto rules = readCliffRules("[CliffTunables]\r\nCliffAngleMin=38\r\nCliffAngleMax=52\r\n");
+    CHECK(rules.angleMin == 38.0f && rules.angleMax == 52.0f);
+    CHECK(readCliffRules("CliffAngleMin=60\nCliffAngleMax=52\n").angleMin == 35.0f);
+    const auto grid = [&](const auto& at) {
+        std::vector<std::uint8_t> out(std::size_t{kCorners} * kCorners * 4);
+        for (std::int32_t a = 0; a < kCorners; ++a) {
+            for (std::int32_t b = 0; b < kCorners; ++b) {
+                const float v = at(a, b);
+                std::memcpy(&out[static_cast<std::size_t>(a * kCorners + b) * 4], &v, 4);
+            }
+        }
+        return out;
+    };
+    Lot lot;
+    ts2::array3d::Array3D heights;
+    heights.width = heights.height = kCorners;
+    heights.levels = 1;
+    heights.elementSize = 4;
+    const auto flat = grid([](std::int32_t, std::int32_t) { return 0.0f; });
+    heights.elements = flat;
+    lot.grids[kFloorHeightGridInstance] = heights;
+    lot.flatGrids[kWaterHeightGridInstance] = {1, kCorners, kCorners, 4, grid([](std::int32_t, std::int32_t) { return -9.0f; })};
+    lot.terrainTextures = ts2::terrain::LotTexture{7, kSide, kSide, "canvas", {"grass"}};
+    lot.flatGrids[kByteListGridInstance] = {1, kPoints, kPoints, 3, std::vector<std::uint8_t>(std::size_t{kPoints} * kPoints * 3, 0xFF)};
+    lot.flatGrids[kFirstPaintMapInstance] = {1, kPoints, kPoints, 1, std::vector<std::uint8_t>(std::size_t{kPoints} * kPoints, 200)};
+    for (std::size_t i = 0; i < std::size_t{kPoints} * kPoints; ++i) {
+        lot.flatGrids[kByteListGridInstance].elements[i * 3] = 0;
+    }
+    const auto paint = [&](std::uint32_t n, std::int32_t x, std::int32_t y) { return static_cast<int>(lot.flatGrids.at(kFirstPaintMapInstance + n).byte(x, y)); };
+    const auto ground = [&](const std::vector<std::uint8_t>& elements) { lot.grids[kFloorHeightGridInstance].elements = elements; };
+
+    CliffPaint cliffs;
+    cliffs.remember(lot, rules);
+    CHECK(!cliffs.follow(lot, rules) && lot.terrainTextures->paints.size() == 1);
+    ground(grid([](std::int32_t x, std::int32_t) { return static_cast<float>(x); }));
+    CHECK(cliffs.follow(lot, rules) && lot.terrainTextures->paints[1] == "terrain-cliff");
+    CHECK(paint(1, 0, 0) == 119 && paint(1, 13, 10) == 119 && paint(1, kPoints - 1, kPoints - 1) == 119 && paint(0, 13, 10) == 136);
+    ground(flat);
+    CHECK(cliffs.follow(lot, rules) && paint(1, 13, 10) == 0 && paint(0, 13, 10) == 136);
+    CHECK(!cliffs.follow(lot, rules));
+
+    ground(grid([](std::int32_t x, std::int32_t y) { return x == 3 && y == 3 ? 4.0f : 0.0f; }));
+    CHECK(cliffs.follow(lot, rules));
+    CHECK(paint(1, 12, 12) == 0 && paint(1, 10, 10) == 255 && paint(1, 7, 12) == 0 && paint(1, 17, 12) == 0);
+
+    lot.flatGrids[kWaterHeightGridInstance].elements = grid([](std::int32_t, std::int32_t) { return 5.0f; });
+    ground(flat);
+    CHECK(cliffs.follow(lot, rules) && paint(1, 10, 10) == 0);
+    ground(grid([](std::int32_t x, std::int32_t) { return x >= 3 ? 2.0f : 0.0f; }));
+    CHECK(!cliffs.follow(lot, rules) && paint(1, 10, 10) == 0);
+}
+
 // A wall over a pool's water is refused, one along its edge is not.
 void wallsStayOffPoolWater() {
     using namespace ts2::content;
@@ -3581,6 +3752,9 @@ std::vector<Test> contentTests() {
         {"half wall runs put up posts", halfWallRunsPutUpPosts},
         {"walls level the ground under them", wallsLevelTheGroundUnderThem},
         {"walls stay off pool water", wallsStayOffPoolWater},
+        {"digs ponds and paints their beds", digsPondsAndPaintsTheirBeds},
+        {"seabed rules come from the install's settings", seabedRulesComeFromTheInstallsSettings},
+        {"steep ground is painted as cliff", steepGroundIsPaintedAsCliff},
         {"wall checks refuse like the game", wallChecksRefuseLikeTheGame},
         {"save writer replaces its targets", saveWriterReplacesItsTargets},
         {"save writer refuses wrong targets", saveWriterRefusesWrongTargets},

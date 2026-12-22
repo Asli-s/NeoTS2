@@ -184,6 +184,12 @@ void LotSceneBuilder::drawTerrain() {
     const float lotWidth = static_cast<float>(g->width - 1), lotHeight = static_cast<float>(g->height - 1);
     b_.scene().lotSize = {lotWidth, lotHeight};
     Primitive canvas;
+    const std::size_t points = static_cast<std::size_t>(columns) * rows;
+    canvas.positions.reserve(points * 3);
+    canvas.normals.reserve(points * 3);
+    canvas.uvs.reserve(points * 2);
+    canvas.lightUvs.reserve(points * 2);
+    canvas.indices.reserve(points * 6);
     constexpr float step = 1.0f / kSteps;
     for (std::uint32_t i = 0; i < columns; ++i) {
         for (std::uint32_t j = 0; j < rows; ++j) {
@@ -290,7 +296,10 @@ void LotSceneBuilder::drawTerrain() {
         }
         const auto& strength = map->second;
         Primitive paint;
-        for (std::uint32_t i = 0; i + 1 < columns; ++i) {
+        if (wholePaints_) {
+            paint.indices = canvas.indices;
+        }
+        for (std::uint32_t i = 0; !wholePaints_ && i + 1 < columns; ++i) {
             for (std::uint32_t j = 0; j + 1 < rows; ++j) {
                 const auto x = static_cast<std::int32_t>(i), y = static_cast<std::int32_t>(j);
                 // The game draws a paint where its strength is above 10 of 255.
@@ -314,6 +323,7 @@ void LotSceneBuilder::drawTerrain() {
         // out over the lot's last quarter tile there and the canvas shows as a thin line. Lots
         // with smooth skirts (not in the original game) take the row and column before instead.
         const bool smooth = b_.smoothLotSkirts();
+        paint.alphas.reserve(canvas.positions.size() / 3);
         for (std::uint32_t i = 0; i < columns; ++i) {
             for (std::uint32_t j = 0; j < rows; ++j) {
                 const std::uint32_t si = smooth && i + 1 == columns && i > 0 ? i - 1 : i;
@@ -341,7 +351,10 @@ void LotSceneBuilder::drawTerrain() {
             }
         }
         addBetween(caustics.alphas);
-        for (std::uint32_t i = 0; i + 1 < columns; ++i) {
+        if (wholePaints_) {
+            caustics.indices = canvas.indices;
+        }
+        for (std::uint32_t i = 0; !wholePaints_ && i + 1 < columns; ++i) {
             for (std::uint32_t j = 0; j + 1 < rows; ++j) {
                 const std::uint32_t a = i * rows + j, b = (i + 1) * rows + j;
                 if (std::max({caustics.alphas[a], caustics.alphas[a + 1], caustics.alphas[b], caustics.alphas[b + 1]}) > 0) {

@@ -16,9 +16,9 @@ namespace ts2::scene {
 
 // Plays visual effects by name: it picks the record for the Graphic Effects level, makes the parts the
 // level of detail and the game's state allow, places them and ends the effect when they finish.
-// Played parts: particle systems, metaparticles, sequences, models, splashes and other effects by name. Other block types play
-// without those parts and say so in the log, and so do effects attached to the camera or the cursor, or kept to a
-// size on the screen.
+// Played parts: particle systems, metaparticles, sequences, models, splashes, ground decals that don't change while
+// they play, and other effects by name. Other block types play without those parts and say so in the log, and so do
+// effects attached to the camera or the cursor, or kept to a size on the screen.
 
 class EffectPlayer;
 struct EffectPart;
@@ -137,10 +137,12 @@ struct EffectPart {
     std::shared_ptr<PlayingEffect> child;
     const effects::ModelBlock* model = nullptr;
     bool modelShown = false;  // from its start until it is stopped
+    const effects::DecalBlock* decal = nullptr;
+    bool decalShown = false;  // from its start until it is stopped
     const effects::WaterBlock* water = nullptr;
     bool splashing = false;
     float splashClock = 0;
-    EmitterPlace parent;  // the emitter's parent place, which carries its particles, or a model's or a splash's place in the world
+    EmitterPlace parent;  // the emitter's parent place, which carries its particles, or a model's, a decal's or a splash's place in the world
     std::array<float, 4> modelColour{1, 1, 1, 1};  // red, green, blue and alpha
     std::array<float, 2> rate{1, 1}, size{1, 1}, alpha{1, 1};  // by level of detail: this level's and the next's
 
@@ -212,6 +214,10 @@ public:
     // Calls `visit` for each model shown with its block, where it is and its colour and alpha (all 1 for none).
     using ModelVisitor = std::function<void(const effects::ModelBlock&, const EmitterPlace&, const std::array<float, 4>&)>;
     void forEachModel(const ModelVisitor& visit) const;
+
+    // Calls `visit` for each ground decal shown with its block, where it is, its size in world units and its colour and alpha.
+    using DecalVisitor = std::function<void(const effects::DecalBlock&, const EmitterPlace&, float, const std::array<float, 4>&)>;
+    void forEachDecal(const DecalVisitor& visit) const;
 
     const std::vector<WaterSplash>& splashes() const { return splashes_; }
 

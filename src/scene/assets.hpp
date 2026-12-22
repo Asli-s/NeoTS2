@@ -1,7 +1,9 @@
 #pragma once
 
 #include "content/build_scripts.hpp"
+#include "content/cliff_paint.hpp"
 #include "content/lighting.hpp"
+#include "content/seabed_paint.hpp"
 #include "content/user_props.hpp"
 #include "scene/terrain_water.hpp"
 #include "content/resource_index.hpp"
@@ -218,6 +220,10 @@ public:
     // How see-through the water in a lot's ponds is by its depth (the newest product's
     // Sys/Terrain.ini). Empty when no product has a readable one.
     const terrainwater::AlphaCurve& waterAlphaCurve() const { return waterAlphaCurve_; }
+    // How the ground of ponds is painted, from the same file.
+    const content::SeabedRules& seabedRules() const { return seabedRules_; }
+    // How steep ground is painted, from the same file.
+    const content::CliffRules& cliffRules() const { return cliffRules_; }
 
     // Names of every material in the Sims3D packages (for finding doors' and windows' wall masks).
     const std::vector<std::string>& materialNames() const { return materialNames_; }
@@ -342,6 +348,8 @@ private:
     content::Lighting lighting_;
     content::PagodaTuning pagodaTuning_;
     terrainwater::AlphaCurve waterAlphaCurve_;
+    content::SeabedRules seabedRules_;
+    content::CliffRules cliffRules_;
     std::map<std::uint32_t, std::string> patternsByGuid_;
     std::map<std::uint32_t, Fence> fences_;
     std::map<std::uint32_t, RoofPattern> roofPatterns_;

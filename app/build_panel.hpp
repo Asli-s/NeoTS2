@@ -34,7 +34,7 @@ public:
     };
     // What the catalog shown lists. AutoRoof and RoofAngle show their panel and no catalog. For
     // Greenhouse see setGreenhouse.
-    enum class Listing { Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Platforms, Awnings, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation };
+    enum class Listing { Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Platforms, Awnings, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation, Water };
 
     // `root` is the loaded panel script's root window.
     void attach(ts2::ui::Screen& screen, int root);
@@ -87,6 +87,8 @@ public:
     void setAwnings(std::vector<std::uint32_t> awnings);
     // The terrain tools Elevation lists, by the ids the grid shows them under (never 0), in order.
     void setElevation(std::vector<std::uint32_t> tools);
+    // The water tool that Terrain's Water lists, in the same way.
+    void setWater(std::vector<std::uint32_t> tools);
     Listing listing() const { return listing_; }
     // Shows the panel as Build mode opens.
     void open();
@@ -158,6 +160,7 @@ private:
     std::vector<std::uint32_t> roofPatterns_;
     std::vector<std::uint32_t> awnings_;    // see setAwnings
     std::vector<std::uint32_t> elevation_;  // see setElevation
+    std::vector<std::uint32_t> water_;      // see setWater
     int autoRoofPanel_ = -1;                // the Auto Roof buttons' panel
     std::optional<AutoRoofPick> autoRoofPicked_;
     int anglePanel_ = -1;                   // the roof angle's slider panel

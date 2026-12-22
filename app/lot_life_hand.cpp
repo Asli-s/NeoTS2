@@ -10,8 +10,11 @@
 #include "sim/snap.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
+#include <limits>
+#include <set>
 
 namespace app {
 
@@ -567,6 +570,41 @@ bool LotLife::handKeep(std::uint32_t object, std::int32_t fundsChange) {
     // Buy mode pauses the ticks that move the selection on, but a sold Sim stops being selected at once.
     ts2::sim::keepSelection(world, sim_->code(), sim_->globals());
     return true;
+}
+
+void LotLife::followWater(const ts2::scene::Scene& scene, const std::vector<std::array<std::int32_t, 2>>& tiles) {
+    constexpr std::size_t kPlacementField = 0x2A, kWallPlacementField = 0x0D;
+    constexpr std::uint16_t kFloats = 0x4000;
+    // Come And See, its deleted copy and one more stay wherever they are.
+    constexpr std::array<std::uint32_t, 3> kStays{0x4C859106, 0xACC53DFF, 0xEC85F0F3};
+    constexpr float kFixed = 65536.0f;
+    if (!scene.objectHeight) {
+        return;
+    }
+    const std::set<std::array<std::int32_t, 2>> changed(tiles.begin(), tiles.end());
+    std::vector<std::uint32_t> gone;
+    sim_->world().nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const ts2::sim::SimObject& o) {
+        const auto placement = static_cast<std::uint16_t>(o.data[kPlacementField]);
+        if (o.removed || !o.tile || o.level != 1 || (placement & kFloats) == 0 || o.data[kContainerField] > 0 || !changed.contains({o.tile->y, o.tile->x})) {
+            return false;
+        }
+        // The lot's x and y are the simulation's y and x.
+        const float x = static_cast<float>(o.y) / kFixed, y = static_cast<float>(o.x) / kFixed;
+        const auto height = [&](std::uint16_t flags) {
+            return scene.objectHeight(o.level, x, y, o.data[kDirectionField], o.data[kWallPlacementField], static_cast<std::int16_t>(flags));
+        };
+        if (height(placement) > height(static_cast<std::uint16_t>(placement & ~kFloats))) {
+            if (const auto id = static_cast<std::size_t>(o.id); o.id > 0 && id < objectPlaces_.size()) {
+                objectPlaces_[id].again = true;
+            }
+        } else if (o.id > 0 && std::ranges::find(kStays, o.definition.guid()) == kStays.end()) {
+            gone.push_back(static_cast<std::uint32_t>(o.id));
+        }
+        return false;
+    });
+    for (const std::uint32_t id : gone) {
+        handKeep(id, 0);
+    }
 }
 
 bool LotLife::handRestore(std::uint32_t object, std::int32_t fundsChange) {

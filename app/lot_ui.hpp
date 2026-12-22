@@ -333,11 +333,13 @@ public:
     std::optional<RoofChoice> roofChoice() const;
     // The price per tile of a roofs.txt id, 0 for one not listed.
     std::int32_t roofPrice(std::uint32_t style) const;
-    // Build mode's Elevation catalog: whether it is open, and a tool picked in it (once a call), which
-    // picks the level terrain tool or the sculpt brush tool.
-    bool elevationOpen() const { return mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Elevation; }
+    // Build mode's Elevation and Water catalogs: whether one is open, and a tool picked in it (once a
+    // call), which picks the level terrain tool or the sculpt brush tool.
+    bool elevationOpen() const {
+        return mode_ == Mode::Build && (buildPanel_.listing() == BuildPanel::Listing::Elevation || buildPanel_.listing() == BuildPanel::Listing::Water);
+    }
     bool takeElevationPicked() { return std::exchange(elevationPicked_, false); }
-    // The tool chosen in Elevation: a sculpt brush, or none for the level terrain tool, with its catalog
+    // The tool chosen in Elevation or Water: a sculpt brush, or none for the level terrain tool, with its catalog
     // price. The level tool's price is paid per terrain step a corner moves, a brush's per world unit.
     struct ElevationChoice {
         std::optional<ts2::content::BuildScripts::SculptBrush> brush;
@@ -818,7 +820,7 @@ private:
     std::vector<ts2::content::CatalogFence> roofPatterns_;
     std::uint32_t roofPatternChosen_ = 0;             // the one last clicked, 0 for none yet
     std::optional<std::uint32_t> roofPatternPicked_;  // see takeRoofPattern
-    // Elevation's tools, listed under their index + 1: a sculpt brush (its index in sculptBrushes_) or the
+    // Elevation's tools and then Water's, listed under their index + 1: a sculpt brush (its index in sculptBrushes_) or the
     // level terrain tool.
     struct ElevationTool {
         std::optional<std::size_t> brush;

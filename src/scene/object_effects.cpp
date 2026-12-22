@@ -1,6 +1,10 @@
 #include "scene/object_effects.hpp"
 
+#include "scene/ground_decal.hpp"
+#include "scene/lot_parts.hpp"
+
 #include <algorithm>
+#include <cmath>
 
 namespace ts2::scene {
 
@@ -209,6 +213,89 @@ void appendEffectSprites(const EffectPlayer& player, const ParticleView& view, c
         appendParticleQuads(block, emitter, parent, view, vertices);
         batch.vertices = static_cast<std::uint32_t>(vertices.size()) - batch.firstVertex;
         batches.push_back(batch);
+    });
+    std::stable_sort(batches.begin(), batches.end(), [](const render::ParticleBatch& a, const render::ParticleBatch& b) { return a.layer < b.layer; });
+}
+
+void appendGroundDecals(const EffectPlayer& player, const Scene& lot, const std::function<int(const std::string&)>& imageOf, std::vector<ParticleVertex>& vertices,
+                        std::vector<render::ParticleBatch>& batches) {
+    const LotGround* ground = lot.lotGround.get();
+    if (ground == nullptr || ground->grid < 0 || static_cast<std::size_t>(ground->grid) >= lot.meshes.size() || ground->steps == 0 || ground->columns < 2 ||
+        ground->rows < 2) {
+        return;
+    }
+    // The tile grid's points lie on the ground, which itself is drawn slightly lower.
+    const auto& mesh = lot.meshes[static_cast<std::size_t>(ground->grid)];
+    const auto instance = std::find_if(lot.instances.begin(), lot.instances.end(), [&](const Instance& i) { return i.mesh == ground->grid; });
+    if (mesh.primitives.empty() || instance == lot.instances.end() ||
+        mesh.primitives.front().positions.size() < static_cast<std::size_t>(ground->columns) * ground->rows * 3) {
+        return;
+    }
+    const auto& points = mesh.primitives.front().positions;
+    const Transform toLot = instance->transform.rigidInverse();
+    player.forEachDecal([&](const effects::DecalBlock& block, const EmitterPlace& where, float width, const std::array<float, 4>& colour) {
+        if (!(width >= kMinGroundDecalWidth) || width > kMaxGroundDecalWidth) {
+            return;
+        }
+        const int image = imageOf(block.texture);
+        if (image < 0 || static_cast<std::size_t>(image) >= lot.images.size() || lot.images[static_cast<std::size_t>(image)].width == 0) {
+            return;
+        }
+        const Image& picture = lot.images[static_cast<std::size_t>(image)];
+        const float depth = width * (block.aspect.values.empty() ? 1.0f : block.aspect.values.front()) * static_cast<float>(picture.height) /
+                            static_cast<float>(picture.width);
+        if (!(depth >= kMinGroundDecalWidth) || depth > kMaxGroundDecalWidth) {
+            return;
+        }
+        float centre[3] = {where.position[0], where.position[1], where.position[2]};
+        toLot.apply(centre, true);
+        constexpr float kFullTurn = 6.28318530717958647692f;
+        const float turn = std::atan2(where.rotation[3], where.rotation[0]) + (block.rotation.values.empty() ? 0.0f : block.rotation.values.front()) * kFullTurn;
+        float right[3] = {std::cos(turn), std::sin(turn), 0};
+        toLot.apply(right, false);
+        const float reach = std::hypot(width, depth) / 2;
+        if (!std::isfinite(centre[0]) || !std::isfinite(centre[1]) || !std::isfinite(right[0]) || !std::isfinite(right[1])) {
+            return;
+        }
+        // The cells the square may reach, held within the ground.
+        const auto cell = [&](float at, std::uint32_t count) {
+            return static_cast<std::uint32_t>(std::clamp(std::floor(at * static_cast<float>(ground->steps)), 0.0f, static_cast<float>(count - 1)));
+        };
+        const std::uint32_t i0 = cell(centre[0] - reach, ground->columns), i1 = cell(centre[0] + reach, ground->columns);
+        const std::uint32_t j0 = cell(centre[1] - reach, ground->rows), j1 = cell(centre[1] + reach, ground->rows);
+        const auto channel = [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255)); };
+        const std::array<std::uint8_t, 4> tint{channel(colour[0]), channel(colour[1]), channel(colour[2]), channel(colour[3])};
+        render::ParticleBatch batch;
+        batch.image = image;
+        batch.draw = static_cast<std::uint8_t>(block.draw == effects::DecalBlock::Draw::Behind ? effects::ParticleBlock::Draw::DecalInvertDepth
+                                                                                              : effects::ParticleBlock::Draw::Decal);
+        batch.layer = 2;  // the layer of the game's overlay materials
+        batch.firstVertex = static_cast<std::uint32_t>(vertices.size());
+        const auto corner = [&](std::uint32_t i, std::uint32_t j) {
+            const float* p = &points[(static_cast<std::size_t>(i) * ground->rows + j) * 3];
+            const float dx = p[0] - centre[0], dy = p[1] - centre[1];
+            float at[3] = {p[0], p[1], p[2]};
+            instance->transform.apply(at, true);
+            return ParticleVertex{{at[0], at[1], at[2]}, {(dx * right[0] + dy * right[1]) / width + 0.5f, (dy * right[0] - dx * right[1]) / depth + 0.5f}, tint};
+        };
+        for (std::uint32_t i = i0; i <= i1 && i + 1 < ground->columns; ++i) {
+            for (std::uint32_t j = j0; j <= j1 && j + 1 < ground->rows; ++j) {
+                const std::array<ParticleVertex, 4> c{corner(i, j), corner(i + 1, j), corner(i + 1, j + 1), corner(i, j + 1)};
+                // A cell wholly past one side of the square shows only the texture's clear edge.
+                const auto past = [&](std::size_t axis) {
+                    return std::all_of(c.begin(), c.end(), [&](const ParticleVertex& v) { return v.uv[axis] <= 0; }) ||
+                           std::all_of(c.begin(), c.end(), [&](const ParticleVertex& v) { return v.uv[axis] >= 1; });
+                };
+                if (past(0) || past(1)) {
+                    continue;
+                }
+                vertices.insert(vertices.end(), {c[0], c[1], c[2], c[0], c[2], c[3]});
+            }
+        }
+        batch.vertices = static_cast<std::uint32_t>(vertices.size()) - batch.firstVertex;
+        if (batch.vertices != 0) {
+            batches.push_back(batch);
+        }
     });
     std::stable_sort(batches.begin(), batches.end(), [](const render::ParticleBatch& a, const render::ParticleBatch& b) { return a.layer < b.layer; });
 }

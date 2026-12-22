@@ -167,7 +167,8 @@ std::vector<std::size_t> putParts(Scene& lot, Scene& rebuilt, const Transform& p
 
 } // namespace
 
-std::vector<int> takeMaterials(Scene& lot, const Scene& rebuilt, const std::vector<std::string>& imageKeys, std::map<std::string, int>& sharedImages) {
+std::vector<int> takeMaterials(Scene& lot, const Scene& rebuilt, const std::vector<std::string>& imageKeys, std::map<std::string, int>& sharedImages,
+                               bool envCubes) {
     const auto image = [&](int i) -> int {
         if (i < 0 || static_cast<std::size_t>(i) >= rebuilt.images.size()) {
             return -1;
@@ -184,21 +185,33 @@ std::vector<int> takeMaterials(Scene& lot, const Scene& rebuilt, const std::vect
         return at;
     };
 
+    // A ground texture can be both the lot's canvas and a paint over it, under one name.
+    const auto nameOf = [](const Material& m) { return m.alpha == AlphaMode::Layer ? m.name + "|layer" : m.name; };
     std::unordered_map<std::string, int> byName;
     for (std::size_t i = 0; i < lot.materials.size(); ++i) {
-        byName.try_emplace(lot.materials[i].name, static_cast<int>(i));
+        byName.try_emplace(nameOf(lot.materials[i]), static_cast<int>(i));
     }
+    std::map<int, int> cubeAt;
     std::vector<int> materialAt(rebuilt.materials.size(), -1);
     for (std::size_t i = 0; i < rebuilt.materials.size(); ++i) {
         Material m = rebuilt.materials[i];
-        if (const auto known = byName.find(m.name); known != byName.end()) {
+        if (const auto known = byName.find(nameOf(m)); known != byName.end()) {
             materialAt[i] = known->second;
             continue;
         }
         m.eachImage([&](int& i) { i = image(i); });
-        m.envCube = -1;  // Walls and floors have no environment cube.
+        // Walls and floors have no environment cube.
+        if (!envCubes || m.envCube < 0 || static_cast<std::size_t>(m.envCube) >= rebuilt.envCubes.size()) {
+            m.envCube = -1;
+        } else {
+            const auto [cube, added] = cubeAt.try_emplace(m.envCube, static_cast<int>(lot.envCubes.size()));
+            if (added) {
+                lot.envCubes.push_back(rebuilt.envCubes[static_cast<std::size_t>(m.envCube)]);
+            }
+            m.envCube = cube->second;
+        }
         materialAt[i] = static_cast<int>(lot.materials.size());
-        byName.emplace(m.name, materialAt[i]);
+        byName.emplace(nameOf(m), materialAt[i]);
         lot.materials.push_back(std::move(m));
     }
     return materialAt;

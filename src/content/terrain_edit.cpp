@@ -318,6 +318,33 @@ bool TerrainEdit::objectsBad(const TerrainCorner& c, float h, std::vector<Terrai
     return bad;
 }
 
+bool TerrainEdit::dryObjectsBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const {
+    constexpr std::uint16_t kInWater = 0x4, kFloats = 0x4000, kOnUnevenGround = 0x100;
+    if (!objects_) {
+        return false;
+    }
+    bool bad = false;
+    for (const auto& r : kRound) {
+        const TerrainCorner t{c.x + r.dx, c.y + r.dy, c.level};
+        if (!tileInLot(t)) {
+            continue;
+        }
+        const auto here = objects_(t.x, t.y, t.level);
+        // objectsBad already refuses those that need level ground.
+        if (std::none_of(here.begin(), here.end(), [](const TerrainObject& o) {
+                return o.bought && (o.placement & kOnUnevenGround) && !(o.placement & (kInWater | kFloats));
+            })) {
+            continue;
+        }
+        if (refusals == nullptr) {
+            return true;
+        }
+        refuse(refusals, 0x62, static_cast<float>(t.x) + 0.5f, static_cast<float>(t.y) + 0.5f, t.level);
+        bad = true;
+    }
+    return bad;
+}
+
 // Bit 6 makes the storeys above and below test whether their floors stay held up (bit 3).
 std::uint32_t TerrainEdit::gapFlags(std::uint32_t flags) {
     return (flags & 0x40) != 0 ? flags | 8 : flags;
@@ -456,7 +483,7 @@ void TerrainEdit::platformAdded(const TerrainCorner& c, float h) {
         write(below, h - kGap);
         push(below, h - kGap);
         if (below.level == 0) {
-            reflood(below, terrainBefore);
+            reflood({below}, terrainBefore);
         }
     }
     setHeight(c, h);
@@ -485,6 +512,18 @@ bool TerrainEdit::poolBad(const TerrainCorner& c) const {
             }
         }
         if (same && id && std::find(std::begin(kPoolRegionKinds), std::end(kPoolRegionKinds), *id) != std::end(kPoolRegionKinds)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A wall at the corner that may not stand in pond water, as no fence, half wall or fence arch may.
+bool TerrainEdit::wallsInWaterBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const {
+    for (const auto& w : walls_.wallsAt(static_cast<float>(c.x), static_cast<float>(c.y), c.level)) {
+        const auto style = scripts_.wallStyles.find(w.style);
+        if (walls_.fence(w.style) || scripts_.fenceArches.contains(w.style) || style == scripts_.wallStyles.end() || !style->second.submersible) {
+            refuse(refusals, 0x1E, static_cast<float>(c.x), static_cast<float>(c.y), c.level);
             return true;
         }
     }
@@ -617,6 +656,9 @@ bool TerrainEdit::check(const TerrainCorner& c, float h, std::uint32_t flags, st
     if ((flags & 0x80) && failed(objectsBad(c, h, refusals))) {
         return false;
     }
+    if ((flags & kKeepObjectsDry) && failed(dryObjectsBad(c, refusals))) {
+        return false;
+    }
     if ((flags & 0x10) && failed(upBad(c, h, flags, refusals))) {
         return false;
     }
@@ -627,6 +669,9 @@ bool TerrainEdit::check(const TerrainCorner& c, float h, std::uint32_t flags, st
         return false;
     }
     if ((flags & 0x200) && failed(poolBad(c))) {
+        return false;
+    }
+    if ((flags & 0x400) && failed(wallsInWaterBad(c, refusals))) {
         return false;
     }
     if ((flags & 0x800) && failed(fenceBad(c, h, refusals))) {
@@ -701,7 +746,17 @@ void TerrainEdit::putGround(const TerrainCorner& c, float h) {
     }
     const float before = height(c);
     write(c, h);
-    reflood(c, before);
+    reflood({c}, before);
+}
+
+void TerrainEdit::digGround(const TerrainCorner& c, float h) {
+    if (height(c) != h) {
+        write(c, h);
+    }
+}
+
+void TerrainEdit::floodPond(const std::vector<TerrainCorner>& corners) {
+    reflood(corners, std::nullopt);
 }
 
 void TerrainEdit::putCorner(const TerrainCorner& c, float h, bool floorsHeldAbove) {
@@ -710,12 +765,12 @@ void TerrainEdit::putCorner(const TerrainCorner& c, float h, bool floorsHeldAbov
     }
     const float before = height({c.x, c.y, 0});
     setHeight(c, h, floorsHeldAbove);
-    reflood({c.x, c.y, 0}, before);
+    reflood({{c.x, c.y, 0}}, before);
 }
 
-// Works pond water out again after a ground corner moved. Wet corners join their pond, whose water
+// Works pond water out again after ground corners moved. Wet corners join their pond, whose water
 // settles under the lowest dry ground round it.
-void TerrainEdit::reflood(const TerrainCorner& corner, float terrainBefore) {
+void TerrainEdit::reflood(const std::vector<TerrainCorner>& corners, std::optional<float> terrainBefore) {
     auto w = lot_.flatGrids.find(kWaterHeightGridInstance);
     if (w == lot_.flatGrids.end() || w->second.elementSize != 4) {
         return;
@@ -743,11 +798,14 @@ void TerrainEdit::reflood(const TerrainCorner& corner, float terrainBefore) {
         listed.emplace(std::pair{x, y}, list.size());
         list.push_back({x, y, terrain(x, y), water(x, y), water(x, y), false, pond});
     };
-    add(corner.x, corner.y, false);
-    // The corner as it stood before the change decides whether it was wet.
-    {
+    for (const auto& c : corners) {
+        if (inGrid(c.x, c.y) && !listed.contains({c.x, c.y})) {
+            add(c.x, c.y, !terrainBefore);
+        }
+    }
+    if (terrainBefore && !list.empty()) {
         Entry& e = list.front();
-        if (!(terrainBefore - e.before <= kWetReach)) {
+        if (!(*terrainBefore - e.before <= kWetReach)) {
             e.after = e.terrain - kWaterUnderDryGround;
             setWater(e.x, e.y, e.after);
         }
@@ -841,7 +899,7 @@ bool TerrainEdit::flattenOne(const TerrainCorner& c, float h, std::vector<Terrai
     if (ok && height(c) != h) {
         const float before = height({c.x, c.y, 0});
         setHeight(c, h);
-        reflood({c.x, c.y, 0}, before);
+        reflood({{c.x, c.y, 0}}, before);
     }
     return ok;
 }

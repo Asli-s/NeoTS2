@@ -338,6 +338,9 @@ inline void appendScene(ts2::scene::Scene& out, ts2::scene::Scene add, const ts2
         for (auto& m : kept->meshes) {
             m += meshes;
         }
+        if (kept->grid >= 0) {
+            kept->grid += meshes;
+        }
         out.lotGround = std::move(kept);
     }
     if (add.lotWalls && !out.lotWalls) {

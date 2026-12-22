@@ -45,6 +45,7 @@ struct TerrainObject {
     // Helper objects (Come And See, Destination, Swim Here, grave markers) and models with a node named
     // "post_trans" never stop the storey under them getting lower.
     bool belowExempt = false;
+    bool bought = false;  // it has a catalog price, which helper objects don't
 };
 // The objects on a tile of the lot, in the wall graph's axes, on a level as walls count them.
 using TerrainObjects = std::function<std::vector<TerrainObject>(std::int32_t x, std::int32_t y, std::int32_t level)>;
@@ -125,6 +126,11 @@ public:
     static constexpr std::uint32_t kWallFlags = 0x2BB7;
     // The flags for the terrain tools: the wall flags plus bit 6.
     static constexpr std::uint32_t kTerrainToolFlags = 0x2BF7;
+    // The flags for the water tool: the terrain tools' plus bit 10, which refuses a corner where a wall
+    // stands that may not be in pond water (error 0x1E).
+    // The last bit is this engine's own: see dryObjectsBad.
+    static constexpr std::uint32_t kKeepObjectsDry = 0x10000;
+    static constexpr std::uint32_t kWaterToolFlags = kTerrainToolFlags | 0x400 | kKeepObjectsDry;
     // After a foundation, deck or stage tile is taken out: puts `corner` (on the storey that was the
     // platform's top) a storey above the corner under it, where the check allows. The check also
     // refuses corners of tiles that still hold a floor up, when the corner is above the ground storey
@@ -141,6 +147,12 @@ public:
     // Puts a ground corner at `h` by itself, as the terrain brushes do: nothing above or below it moves,
     // and pond water follows the ground.
     void putGround(const TerrainCorner& corner, float h);
+    // Puts a ground corner at `h` by itself and leaves the water as it is. The water tool digs all the
+    // corners of a dab this way and then makes them pond with `floodPond`.
+    void digGround(const TerrainCorner& corner, float h);
+    // Makes the corners pond and works the water out again round them. A corner stays dry where the
+    // ground beside its pond is too low to hold water over it.
+    void floodPond(const std::vector<TerrainCorner>& corners);
 
 private:
     bool flattenCorner(const TerrainCorner& corner, float h, std::uint32_t style, std::vector<TerrainRefusal>& refusals);
@@ -149,7 +161,9 @@ private:
     static std::uint32_t gapFlags(std::uint32_t flags);
     void write(const TerrainCorner& corner, float h);
     void push(const TerrainCorner& corner, float h);
-    void reflood(const TerrainCorner& corner, float terrainBefore);
+    // Without `terrainBefore` every corner is made pond. With it, there is one corner, and that height
+    // decides whether it was wet.
+    void reflood(const std::vector<TerrainCorner>& corners, std::optional<float> terrainBefore);
     void put(const TerrainCorner& corner, float h);
 
     bool cornerInLot(const TerrainCorner& c) const;
@@ -166,10 +180,14 @@ private:
     bool tilesBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const;
     bool floorBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const;
     bool objectsBad(const TerrainCorner& c, float h, std::vector<TerrainRefusal>* refusals) const;
+    // Whether a bought object that may not stand in water is on a tile round the corner. The original refuses
+    // only objects that need level ground, so a tree, which may stand on a slope, ended up in the pond.
+    bool dryObjectsBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const;
     bool upBad(const TerrainCorner& c, float h, std::uint32_t flags, std::vector<TerrainRefusal>* refusals) const;
     bool downBad(const TerrainCorner& c, float h, std::uint32_t flags, std::vector<TerrainRefusal>* refusals) const;
     bool wallsBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const;
     bool poolBad(const TerrainCorner& c) const;
+    bool wallsInWaterBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const;
     bool floorHeldBad(const TerrainCorner& c, std::vector<TerrainRefusal>* refusals) const;
     bool platformNear(const TerrainCorner& c) const;
     bool poolUnder(const TileQuarter& q) const;

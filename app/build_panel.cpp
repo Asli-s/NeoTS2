@@ -48,7 +48,7 @@ struct Filter {
     std::uint16_t type, subsort;
 };
 enum class Kind {
-    Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Fireplaces, Staircases, Platforms, Awnings, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation
+    Objects, Walls, Floors, Tools, HalfWalls, Fences, Greenhouse, Fireplaces, Staircases, Platforms, Awnings, Roofs, RoofPatterns, AutoRoof, RoofAngle, Elevation, Water
 };
 struct CatalogButton {
     std::uint32_t button;  // 0: the category itself, which has no buttons but lists on opening
@@ -96,8 +96,9 @@ constexpr CatalogButton kCatalogButtons[] = {
     // Stairs: the stair objects and the catalog scripts' staircases (see setStaircases).
     {0xB630, 5, {{{1, 0x20}}}, 1},
     {0xB640, 5, {}, 0, Kind::Staircases},
-    // Terrain: Elevation lists the terrain tools (see setElevation).
+    // Terrain: Elevation lists the terrain tools (see setElevation) and Water the water tool (see setWater).
     {0xB720, 6, {}, 0, Kind::Elevation},
+    {0xB740, 6, {}, 0, Kind::Water},
     // Garden center: trees, shrubs, flowers, greenhouse items (orchard trees, the sunlamp and such, then
     // the walls and roofs of setGreenhouse) and all.
     {0xB820, 7, {{{4, 0x01}}}, 1},
@@ -514,6 +515,13 @@ void BuildPanel::setElevation(std::vector<std::uint32_t> tools) {
     }
 }
 
+void BuildPanel::setWater(std::vector<std::uint32_t> tools) {
+    water_ = std::move(tools);
+    if (screen_ != nullptr && root_ >= 0) {
+        layout();
+    }
+}
+
 void BuildPanel::setTools(std::vector<std::uint32_t> tools) {
     tools_ = std::move(tools);
     if (screen_ != nullptr && root_ >= 0 && listing_ == Listing::Tools) {
@@ -578,6 +586,7 @@ void BuildPanel::layout() {
                : listing->kind == Kind::AutoRoof                    ? Listing::AutoRoof
                : listing->kind == Kind::RoofAngle                   ? Listing::RoofAngle
                : listing->kind == Kind::Elevation                   ? Listing::Elevation
+               : listing->kind == Kind::Water                       ? Listing::Water
                                                                     : Listing::Floors;
     if (listing != nullptr && listing->kind == Kind::Tools) {
         listed = tools_;
@@ -595,6 +604,8 @@ void BuildPanel::layout() {
         listed = roofPatterns_;
     } else if (listing != nullptr && listing->kind == Kind::Elevation) {
         listed = elevation_;
+    } else if (listing != nullptr && listing->kind == Kind::Water) {
+        listed = water_;
     } else if (listing != nullptr && listing->kind == Kind::Fireplaces) {
         listed = fireplaces_;
     } else if (listing != nullptr && listing->kind == Kind::Staircases) {

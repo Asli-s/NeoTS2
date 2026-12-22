@@ -314,6 +314,10 @@ add_library(ts2content
     src/content/awning_edit.cpp
     src/content/terrain_edit.cpp
     src/content/terrain_brush.cpp
+    src/content/seabed_paint.cpp
+    src/content/cliff_paint.cpp
+    src/content/ground_paints.cpp
+    src/content/ini_numbers.cpp
     src/content/wall_check.cpp
     src/content/stair_plan.cpp
     src/content/lot.cpp

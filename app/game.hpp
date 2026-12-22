@@ -61,6 +61,8 @@
 
 #include "content/cameras.hpp"
 #include "content/stair_plan.hpp"
+#include "content/cliff_paint.hpp"
+#include "content/seabed_paint.hpp"
 #include "content/terrain_brush.hpp"
 #include "content/terrain_edit.hpp"
 #include "content/wall_manager.hpp"
@@ -1894,8 +1896,14 @@ private:
     // Whether a model's node tree has a node named "post_trans", cached by model.
     bool modelHasPostTrans(const std::string& model);
     std::map<std::string, bool> postTransModels_;
-    // Moves the lot's ground drawing to its heights again.
+    // Moves the lot's ground drawing to its heights again, and paints new cliffs and pond beds.
     void groundChanged();
+    // Draws the ground and ponds again after the water on these tiles changed (x and y in the lot's grids).
+    void pondsChanged(const std::vector<std::array<std::int32_t, 2>>& tiles);
+    ts2::content::SeabedPaint seabedPaint_;
+    ts2::content::CliffPaint cliffPaint_;
+    std::unique_ptr<ts2::scene::SceneBuilder> groundBuilder_;  // kept for the lot, so the textures are read once
+    bool groundPaintsWhole_ = false;  // drawn for a brush at work (see ts2::scene::rebuildLotGround)
     // Cuts the ground open over the lot's dirt piles again when one came, went or changed its size.
     void updateGroundHoles();
     std::vector<app::LotLife::DirtPile> dirtPiles_;     // as last cut
@@ -2231,7 +2239,8 @@ private:
     std::shared_ptr<ts2::scene::PlayingEffect> levelAnchor_, levelMarker_;
     app::CostLabels levelLabels_;
     std::vector<ts2::content::TerrainChanges> levelled_;  // each stroke's corners, by the id the history holds
-    // Build mode's sculpt brush tool (game_sculpt_tool.cpp): Elevation's raise, lower and smooth brushes.
+    // Build mode's sculpt brush tool (game_sculpt_tool.cpp): Elevation's raise, lower and smooth brushes
+    // and the water tool.
     // While the button is held the brush works on the ground round the mouse every tenth of a second,
     // and the stroke is paid and kept in the history on release. Shift swaps raise and lower.
     void updateSculptTool(std::span<const std::uint8_t> shown, const std::optional<std::array<float, 3>>& ray);
@@ -2250,7 +2259,7 @@ private:
     int sculptSize_ = 0;          // small, medium or large
     std::optional<ts2::content::BuildScripts::SculptBrush> sculptBrush_;  // the brush at work, after the Shift swap
     std::uint64_t sculptNextDab_ = 0;
-    double sculptUnits_ = 0;  // the world units the stroke has moved corners by
+    double sculptUnits_ = 0;  // the world units the stroke has moved corners by, or the corners the water tool dug
     std::int32_t sculptCost_ = 0;
     ts2::content::TerrainChanges sculptChanges_;
     std::map<std::uint32_t, std::optional<ts2::content::BrushImage>> sculptProfiles_;  // by IMG instance, once read

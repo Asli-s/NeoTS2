@@ -492,6 +492,9 @@ public:
     // Puts `object` aside as a sale does, so Buy mode's undo can bring it back, and adds
     // `fundsChange` to the funds (nothing in free build). False when it isn't on the lot.
     bool handKeep(std::uint32_t object, std::int32_t fundsChange);
+    // Follows pond water that changed on these tiles (x and y in the lot's grids). What floats there
+    // moves with the surface, and what is no longer over water leaves the lot for good, unpaid.
+    void followWater(const ts2::scene::Scene& scene, const std::vector<std::array<std::int32_t, 2>>& tiles);
     // Brings back an object handKeep() put aside and adds `fundsChange` as handKeep() does. False
     // once the object is gone for good.
     bool handRestore(std::uint32_t object, std::int32_t fundsChange);
@@ -1207,6 +1210,7 @@ private:
     struct KnownPlace {
         ObjectPlace place;
         bool known = false;
+        bool again = false;  // placed again though it hasn't moved, as the water under it did
     };
     std::vector<KnownPlace> objectPlaces_;
     // The world's objects version when the created objects were last looked for (see addCreatedObjects).

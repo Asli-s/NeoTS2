@@ -142,7 +142,7 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
         }
         KnownPlace& last = objectPlaces_[placed.object];
         const bool containerMoved = !now.gone && now.container > 0 && movedContainers.contains(static_cast<std::uint32_t>(now.container));
-        const bool selfMoved = firstPass && last.known && !(last.place == now);
+        const bool selfMoved = firstPass && last.known && (last.again || !(last.place == now));
         if (!selfMoved && !containerMoved) {
             if (firstPass) {
                 last = {now, true};
@@ -150,6 +150,7 @@ void LotLife::placeObjectsOnce(ts2::scene::Scene& scene, const std::set<std::uin
             continue;
         }
         last.place = now;
+        last.again = false;
         placedNow.insert(placed.object);
         for (auto& actor : scene.actors) {
             std::erase_if(actor.held, [&](const ts2::scene::Actor::Held& h) { return h.instance == placed.instance; });

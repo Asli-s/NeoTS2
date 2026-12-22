@@ -174,6 +174,87 @@ void effectModelsShowUntilStopped() {
     CHECK(shown().empty());
 }
 
+void effectDecalsLieOnTheGround() {
+    using namespace ts2;
+    effects::File file;
+    effects::DecalBlock ring;
+    ring.texture = "ring";
+    ring.life = 0.1f;
+    ring.size.values = {1};
+    ring.alpha.values = {0.5f};
+    ring.colours = {{0, 1, 0}};
+    file.decals = {ring, ring, ring};
+    file.decals[1].draw = effects::DecalBlock::Draw::Behind;
+    file.decals[2].size.values = {1, 2};
+    effects::VisualEffect marker;
+    for (std::int32_t i = 0; i < 3; ++i) {
+        effects::Component part;
+        part.type = static_cast<std::uint8_t>(effects::BlockType::Decal);
+        part.index = i;
+        part.orientation = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        marker.components.push_back(part);
+    }
+    addEffect(file, "marker", marker);
+
+    scene::Scene lot;
+    constexpr std::uint32_t kPoints = 9;
+    scene::Primitive ground;
+    for (std::uint32_t i = 0; i < kPoints; ++i) {
+        for (std::uint32_t j = 0; j < kPoints; ++j) {
+            ground.positions.insert(ground.positions.end(), {static_cast<float>(i), static_cast<float>(j), i == 4 && j == 4 ? -2.0f : 0.0f});
+        }
+    }
+    lot.meshes.resize(2);
+    lot.meshes[1].primitives.push_back(ground);
+    scene::Instance grid;
+    grid.mesh = 1;
+    grid.transform = scene::Transform::of({100, 200, 10}, {0, 0, 0, 1});
+    lot.instances.push_back(grid);
+    auto drawn = std::make_shared<scene::LotGround>();
+    drawn->steps = 1;
+    drawn->columns = drawn->rows = kPoints;
+    drawn->grid = 1;
+    lot.lotGround = drawn;
+    lot.images.push_back({64, 64, {}});
+
+    scene::EffectPlayer player(file, 1);
+    player.setDetail(1);
+    auto effect = player.create("marker");
+    auto where = scene::EmitterPlace::at({104, 204, 10});
+    where.scale = 2;
+    effect->place(where);
+    std::vector<scene::ParticleVertex> vertices;
+    std::vector<render::ParticleBatch> batches;
+    const auto lay = [&] {
+        vertices.clear();
+        batches.clear();
+        scene::appendGroundDecals(player, lot, [](const std::string& name) { return name == "ring" ? 0 : -1; }, vertices, batches);
+    };
+    lay();
+    CHECK(batches.empty());
+    effect->start(false);
+    player.update(0.1f, 0.1f);
+    lay();
+    CHECK(batches.size() == 2 && batches[0].vertices == 24 && batches[1].vertices == 24 && vertices.size() == 48);
+    CHECK(batches.size() == 2 && batches[0].draw != batches[1].draw);
+    float lowest = 100;
+    for (const auto& v : vertices) {
+        lowest = std::min(lowest, v.position[2]);
+        CHECK(near(v.uv[0], (v.position[0] - 104) / 2 + 0.5f) && near(v.uv[1], (v.position[1] - 204) / 2 + 0.5f));
+        CHECK(v.colour[0] == 0 && v.colour[1] == 255 && v.colour[3] == 128);
+    }
+    CHECK(near(lowest, 8));
+    effect->place(scene::EmitterPlace::at({900, 900, 0}));
+    lay();
+    CHECK(batches.empty());
+    effect->place(scene::EmitterPlace::at({std::numeric_limits<float>::quiet_NaN(), 204, 0}));
+    lay();
+    CHECK(batches.empty());
+    effect->stop(true);
+    lay();
+    CHECK(batches.empty());
+}
+
 void effectSplashesPushTheWater() {
     using namespace ts2;
     effects::File file;
@@ -6446,6 +6527,7 @@ std::vector<Test> sceneTests() {
         {"particle starts wait and prewarm", particleStartsWaitAndPrewarm},
         {"particle walk pushes them about", particleWalkPushesThemAbout},
         {"effect models show until stopped", effectModelsShowUntilStopped},
+        {"effect decals lie on the ground", effectDecalsLieOnTheGround},
         {"effect splashes push the water", effectSplashesPushTheWater},
         {"pool ripples spread and settle", poolRipplesSpreadAndSettle},
         {"metaparticles start on the water", metaParticlesStartOnTheWater},

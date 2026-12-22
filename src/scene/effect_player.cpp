@@ -53,6 +53,17 @@ EmitterPlace inside(const EmitterPlace& parent, const EmitterPlace& own) {
     return out;
 }
 
+// Whether a decal looks the same all its life, with no random factors and its texture laid once.
+bool unchanging(const effects::DecalBlock& d) {
+    using Block = effects::DecalBlock;
+    const auto constant = [](const effects::Curve& c) {
+        return std::all_of(c.values.begin(), c.values.end(), [&](float v) { return std::isfinite(v) && v == c.values.front(); });
+    };
+    return (d.draw == Block::Draw::Decal || d.draw == Block::Draw::Behind) && (d.flags & ~(Block::kLight | Block::kStatic)) == 0 &&
+           d.lifeMode == Block::Life::Loops && !d.texture.empty() && !d.size.values.empty() && constant(d.rotation) && constant(d.size) && constant(d.alpha) &&
+           constant(d.aspect) && d.colours.size() <= 1 && !(d.alphaVary > 0) && !(d.sizeVary > 0) && !(d.rotationVary > 0);
+}
+
 EmitterPlace placeOf(const Component& c) {
     EmitterPlace out;
     out.rotation = c.orientation;
@@ -289,6 +300,8 @@ void PlayingEffect::setMessages(float alpha, const std::array<float, 3>& colour)
             part.meta->setAlpha(alpha);
         } else if (part.model) {
             part.setModelMessages(alpha, colour);
+        } else if (part.decal) {
+            part.modelColour = {colour[0], colour[1], colour[2], alpha};
         }
     }
 }
@@ -346,6 +359,8 @@ void EffectPart::start(bool prewarm) {
         child->start(prewarm);
     } else if (model) {
         modelShown = true;
+    } else if (decal) {
+        decalShown = true;
     } else if (water && !splashing) {
         splashing = true;
         splashClock = 0;
@@ -364,6 +379,8 @@ void EffectPart::stop(bool hard) {
     } else if (model) {
         // Soft or hard, a model goes at once.
         modelShown = false;
+    } else if (decal) {
+        decalShown = false;
     } else {
         splashing = false;
     }
@@ -382,6 +399,9 @@ bool EffectPart::running() const {
     if (model) {
         return modelShown;
     }
+    if (decal) {
+        return decalShown;
+    }
     if (water) {
         return splashing;
     }
@@ -398,7 +418,7 @@ void EffectPart::setPlace(const EmitterPlace& own, const EmitterPlace& parentPla
         sequence->place(own, parentPlace);
     } else if (child) {
         child->placeIn(own, parentPlace);
-    } else if (model || water) {
+    } else if (model || decal || water) {
         parent = inside(parentPlace, own);
     }
 }
@@ -687,6 +707,12 @@ void EffectPlayer::makePart(PlayingEffect& effect, const Component& c, bool forc
             return;
         }
         part.water = &block;
+    } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Decal) && c.index >= 0 && static_cast<std::size_t>(c.index) < file_.decals.size() &&
+               unchanging(file_.decals[static_cast<std::size_t>(c.index)])) {
+        part.decal = &file_.decals[static_cast<std::size_t>(c.index)];
+        if (!(c.flags & Component::kIgnoreParams)) {
+            part.modelColour = {effect.messageColour_[0], effect.messageColour_[1], effect.messageColour_[2], effect.messageAlpha_};
+        }
     } else if (c.type == static_cast<std::uint8_t>(effects::BlockType::Screen) && c.index >= 0 && static_cast<std::size_t>(c.index) < file_.screens.size() &&
                file_.screens[static_cast<std::size_t>(c.index)].mode == kSkyboxScreen) {
         // The renderer draws the sky box behind the lot and the neighborhood itself.
@@ -888,6 +914,27 @@ void EffectPlayer::forEachModel(const ModelVisitor& visit) const {
             if (part.model && part.modelShown) {
                 visit(*part.model, part.parent, part.modelColour);
             }
+        }
+    }
+}
+
+void EffectPlayer::forEachDecal(const DecalVisitor& visit) const {
+    for (const auto& effect : effects_) {
+        if (effect->hidden_) {
+            continue;
+        }
+        for (const EffectPart& part : effect->parts_) {
+            if (!part.decal || !part.decalShown) {
+                continue;
+            }
+            const effects::DecalBlock& block = *part.decal;
+            std::array<float, 4> colour = part.modelColour;
+            for (std::size_t k = 0; k < 3 && !block.colours.empty(); ++k) {
+                colour[k] *= block.colours.front()[k];
+            }
+            colour[3] *= block.alpha.values.empty() ? 1.0f : block.alpha.at(0);
+            const float detail = part.size[0] + (part.size[1] - part.size[0]) * detailShare_;
+            visit(block, part.parent, block.size.at(0) * part.parent.scale * detail, colour);
         }
     }
 }

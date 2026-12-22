@@ -2,6 +2,7 @@
 #include "key_commands.hpp"
 
 #include "floor_tool.hpp"
+#include "lot_floor_rebuild.hpp"
 #include "lot_wall_rebuild.hpp"
 #include "placement_errors.hpp"
 
@@ -435,6 +436,15 @@ std::vector<ts2::content::TerrainObject> Game::terrainObjects(std::int32_t x, st
         t.byBox = o.definition.field(ts2::objd::field::kMultiTileMasterId) == 0 &&
                   (o.definition.field(kTestByBoxField) != 0 || (o.definition.field(ts2::objd::field::kType) == kDoorType && (t.wallFlags & kDoorWallFlags) != 0));
         t.type = o.definition.field(ts2::objd::field::kType);
+        // An object of several tiles has its price in its master's definition.
+        const ts2::objd::ObjectDefinition* priced = &o.definition;
+        if (o.definition.field(ts2::objd::field::kMultiTileMasterId) != 0) {
+            auto& code = lotLife_->simulation().code();
+            const auto* own = code.objectType(o.definition.guid());
+            const auto* master = own != nullptr ? code.multiTileMaster(*own) : nullptr;
+            priced = master != nullptr ? &master->definition : priced;
+        }
+        t.bought = priced->field(ts2::objd::field::kPrice) != 0;
         t.x = static_cast<float>(o.y / kUnit);
         t.y = static_cast<float>(o.x / kUnit);
         t.direction = (2 - o.data[kFacingField]) & 7;
@@ -527,11 +537,44 @@ void Game::lotShapeChanged() {
 }
 
 void Game::groundChanged() {
+    const bool cliffs = cliffPaint_.follow(*lotContent_, assets_.get()->cliffRules());
+    if (const auto tiles = seabedPaint_.follow(*lotContent_, assets_.get()->seabedRules()); cliffs || !tiles.empty()) {
+        pondsChanged(tiles);
+        return;
+    }
     std::vector<std::pair<std::uint32_t, std::uint32_t>> runs;
     auto meshes = ts2::scene::moveLotGround(lot_, *lotContent_, &runs);
     // Only the points that moved go to the renderer again: the whole ground takes a while to upload.
     for (const auto m : meshes) {
         renderer_.updateMeshVertices(lot_, m, runs);
+    }
+}
+
+void Game::pondsChanged(const std::vector<std::array<std::int32_t, 2>>& tiles) {
+    ts2::diag::Timer timer("ponds: draw again");
+    if (lot_.lightMaps && lot_.lotGround) {
+        if (!groundBuilder_) {
+            groundBuilder_ = std::make_unique<ts2::scene::SceneBuilder>(*assets_.get());
+            groundBuilder_->setPoolStylePonds(realisticPonds_);
+            groundBuilder_->setSmoothLotSkirts(options_.smoothLotSkirts);
+            groundBuilder_->setSeason(hood_.stats.season);
+            groundBuilder_->setLotSea(lot_.lotGround->sea);
+        }
+        auto& built = groundBuilder_->scene();
+        built.meshes.clear();
+        built.instances.clear();
+        groundPaintsWhole_ = sculptHeld_;
+        ts2::scene::rebuildLotGround(*groundBuilder_, *lotContent_, *lot_.lightMaps, groundPaintsWhole_);
+        uploadParts(app::putRebuiltGround(lot_, built, groundBuilder_->imageKeys(), sharedImages_));
+        // The new ground has none of the old one's holes, and water that came in may lie frozen.
+        groundCut_ = nullptr;
+        for (const std::size_t i : ts2::scene::freezePonds(lot_, snow_.pondsFrozen)) {
+            renderer_.setInstance(lot_, i);
+        }
+    }
+    ts2::scene::setLotHeights(lot_, *lotContent_);
+    if (lotLife_) {
+        lotLife_->followWater(lot_, tiles);
     }
 }
 
@@ -1452,6 +1495,9 @@ void Game::uploadParts(app::WallUploads up) {
     renderer_.addMaterials(lot_);
     renderer_.addMeshes(lot_);
     renderer_.replaceMeshes(lot_, up.meshes);
+    for (const auto& [mesh, runs] : up.points) {
+        renderer_.updateMeshVertices(lot_, mesh, runs);
+    }
     std::sort(up.instances.begin(), up.instances.end());
     up.instances.erase(std::unique(up.instances.begin(), up.instances.end()), up.instances.end());
     // The mouse picks the parts where they are drawn now.

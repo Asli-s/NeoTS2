@@ -20,8 +20,12 @@ constexpr float kTerrainStep = 0.1875f;
 // The brush's radius in corners for the small, medium and large sizes, and the marker's scale.
 constexpr std::array<float, 3> kBrushRadius{1.0f, 5.5f, 10.0f};
 constexpr std::array<float, 3> kMarkerScale{2.0f, 5.5f, 10.0f};
-// While the button is held the brush works this often, in milliseconds.
-constexpr std::uint64_t kDabInterval = 100;
+// What the water tool costs for each corner a dab digs.
+constexpr double kPondCornerPrice = 0.1;
+// While the button is held the terrain brushes work this often, in milliseconds. The water tool digs
+// every frame, so that even a quick click goes deep enough to hold water. Its limit only keeps very
+// high frame rates from digging faster.
+constexpr std::uint64_t kDabInterval = 100, kPondDabInterval = 10;
 // Placement errors (UI text table 0x89, see placement_errors.cpp): the terrain tools work only on the
 // ground storey, and a stroke that costs more than the household has stops.
 constexpr int kGroundOnly = 0x8C, kCantAfford = 0x16;
@@ -88,7 +92,7 @@ void Game::updateSculptTool(std::span<const std::uint8_t> shown, const std::opti
     }
     // Shift swaps raise and lower while it is held, and the brush with that operation takes over.
     Operation wanted = choice->brush->operation;
-    if (ts2::platform::keyHeld(ts2::platform::Key::Shift) && wanted != Operation::Smooth) {
+    if (ts2::platform::keyHeld(ts2::platform::Key::Shift) && (wanted == Operation::Raise || wanted == Operation::Lower)) {
         wanted = wanted == Operation::Raise ? Operation::Lower : Operation::Raise;
     }
     if (!sculptBrush_ || sculptBrush_->operation != wanted) {
@@ -107,12 +111,13 @@ void Game::updateSculptTool(std::span<const std::uint8_t> shown, const std::opti
         return;
     }
     // The marker stands on the corner nearest the mouse, sized to the brush: active while the button is
-    // held, and for raise and lower an error one when the last dab changed nothing.
+    // held, and for all but smooth an error one when the last dab changed nothing.
     const char* marker = nullptr;
     switch (sculptBrush_->operation) {
     case Operation::Raise: marker = !sculptHeld_ ? "terrainRaiseInactive" : sculptNothing_ ? "terrainRaiseError" : "terrainRaiseActive"; break;
     case Operation::Lower: marker = !sculptHeld_ ? "terrainLowerInactive" : sculptNothing_ ? "terrainLowerError" : "terrainLowerActive"; break;
     case Operation::Smooth: marker = sculptHeld_ ? "smoothToolActive" : "smoothToolInactive"; break;
+    case Operation::Pond: marker = !sculptHeld_ ? "waterPondInactive" : sculptNothing_ ? "waterPondError" : "waterPondActive"; break;
     }
     if (marker != sculptMarkerName_ && lotEffectPlayer_) {
         if (sculptMarker_) {
@@ -136,7 +141,7 @@ void Game::updateSculptTool(std::span<const std::uint8_t> shown, const std::opti
 }
 
 void Game::sculptDab() {
-    sculptNextDab_ = nowMs() + kDabInterval;
+    sculptNextDab_ = nowMs() + (sculptBrush_->operation == Operation::Pond ? kPondDabInterval : kDabInterval);
     if (sculptTipShown_) {
         hideWorldTip();
         sculptTipShown_ = false;
@@ -161,6 +166,9 @@ void Game::sculptDab() {
     const float radius = kBrushRadius[static_cast<std::size_t>(sculptSize_)];
     auto edit = levelEdit(sculptChanges_);
     std::vector<ts2::content::TerrainRefusal> refusals;
+    const bool pond = brush.operation == Operation::Pond;
+    const auto flags = pond ? ts2::content::TerrainEdit::kWaterToolFlags : ts2::content::TerrainEdit::kTerrainToolFlags;
+    std::vector<ts2::content::TerrainCorner> dug;
     bool affordable = true, changed = false;
     const auto cx = static_cast<std::int32_t>(std::nearbyint(point[0])), cy = static_cast<std::int32_t>(std::nearbyint(point[1]));
     ts2::content::stampBrush(*profile, radius, cx, cy, window, [&](std::int32_t x, std::int32_t y, std::uint8_t pixel) {
@@ -172,27 +180,38 @@ void Game::sculptDab() {
         std::optional<float> target;
         switch (brush.operation) {
         case Operation::Raise: target = ts2::content::raisedHeight(h, pixel, brush.strength, kTerrainStep); break;
+        case Operation::Pond:
         case Operation::Lower: target = ts2::content::loweredHeight(h, pixel, brush.strength, kTerrainStep); break;
         case Operation::Smooth:
             target = ts2::content::smoothedHeight(x, y, radius, kTerrainStep, [&](std::int32_t ax, std::int32_t ay) { return edit.height({ax, ay, 0}); });
             break;
         }
-        if (!target || !edit.check(c, *target, ts2::content::TerrainEdit::kTerrainToolFlags, &refusals)) {
+        if (!target || !edit.check(c, *target, flags, &refusals)) {
             return;
         }
         // The stroke costs the catalog price for every world unit the corners move, rounded up. A corner
-        // whose added cost the household can't pay stops the dab.
-        const double units = sculptUnits_ + std::fabs(static_cast<double>(*target) - h);
-        const std::int32_t cost = buildFree() ? 0 : static_cast<std::int32_t>(std::ceil(units * lotUi_.elevationChoice()->price));
+        // whose added cost the household can't pay stops the dab. The water tool costs the same for every
+        // corner, however far it goes down.
+        const double units = sculptUnits_ + (pond ? 1.0 : std::fabs(static_cast<double>(*target) - h));
+        const double price = pond ? kPondCornerPrice : static_cast<double>(lotUi_.elevationChoice()->price);
+        const std::int32_t cost = buildFree() ? 0 : static_cast<std::int32_t>(std::ceil(units * price));
         if (!lotLife_->canPay(std::int64_t{cost} - sculptCost_)) {
             affordable = false;
             return;
         }
         sculptUnits_ = units;
         sculptCost_ = cost;
-        edit.putGround(c, *target);
+        if (pond) {
+            edit.digGround(c, *target);
+            dug.push_back(c);
+        } else {
+            edit.putGround(c, *target);
+        }
         changed = true;
     });
+    if (!dug.empty()) {
+        edit.floodPond(dug);
+    }
     sculptNothing_ = !changed;
     if (changed) {
         groundChanged();
@@ -222,7 +241,7 @@ void Game::sculptButton(bool down) {
         sculptCost_ = 0;
         sculptDab();
         if (audio_) {
-            sculptSound_ = audio_->playUi("ui_build_terrain_lp");
+            sculptSound_ = audio_->playUi(sculptBrush_->operation == Operation::Pond ? "ui_build_water_lp" : "ui_build_terrain_lp");
         }
         return;
     }
@@ -234,6 +253,9 @@ void Game::sculptButton(bool down) {
     if (audio_ && sculptSound_ != 0) {
         audio_->stop(sculptSound_);
         sculptSound_ = 0;
+    }
+    if (groundPaintsWhole_) {
+        pondsChanged({});
     }
     // The stroke is one change in the history, paid on release.
     if (sculptChanges_.empty()) {

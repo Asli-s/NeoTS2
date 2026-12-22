@@ -440,6 +440,14 @@ void LotSceneBuilder::rebuildFloors(const LightMaps& maps, const std::set<std::i
     drawUpperGrids();
 }
 
+void LotSceneBuilder::rebuildGround(const LightMaps& maps, bool wholePaints) {
+    rebuilding_ = true;
+    wholePaints_ = wholePaints;
+    b_.scene().lightMaps = maps;
+    drawTerrain();
+    drawPondWater();
+}
+
 void LotSceneBuilder::rebuildWalls(const LotWalls& before, const LightMaps& maps, bool roofsChanged) {
     rebuilding_ = true;
     groundCutHeight_ = before.groundCutHeight;
@@ -1330,6 +1338,10 @@ void rebuildLotRoofs(SceneBuilder& builder, const content::Lot& lot, const roofs
 
 void rebuildLotFloors(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, const std::set<std::int32_t>& levels) {
     lotscene::LotSceneBuilder(builder, lot, {}, false).rebuildFloors(maps, levels);
+}
+
+void rebuildLotGround(SceneBuilder& builder, const content::Lot& lot, const LightMaps& maps, bool wholePaints) {
+    lotscene::LotSceneBuilder(builder, lot, {}, false).rebuildGround(maps, wholePaints);
 }
 
 LotSceneStats addLot(SceneBuilder& builder, const content::Lot& loaded, const std::filesystem::path& lot, bool logObjects) {

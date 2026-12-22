@@ -42,5 +42,7 @@ Array2D parseArray2D(std::span<const std::uint8_t> data);
 // A c2DArray whose tiles each hold up to three bytes, saved as a count and then the bytes (lot grid
 // 0x5CEE). Elements are three bytes, the unused ones 0xFF.
 Array2D parseByteLists(std::span<const std::uint8_t> data);
+// The same grid as the game writes it. Throws std::runtime_error unless its elements are three bytes.
+std::vector<std::uint8_t> writeByteLists(const Array2D& grid);
 
 } // namespace ts2::terrain

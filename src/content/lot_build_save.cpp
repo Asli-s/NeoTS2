@@ -8,6 +8,7 @@
 #include "formats/resource_types.hpp"
 #include "formats/roofs.hpp"
 #include "formats/stringmap.hpp"
+#include "formats/terrain.hpp"
 #include "formats/walllayer.hpp"
 #include "formats/wallgraph.hpp"
 
@@ -89,7 +90,21 @@ std::optional<std::vector<std::uint8_t>> buildRecord(const dbpf::StoredResource&
         const auto grid = lot.grids.find(key.instance);
         return grid != lot.grids.end() ? gridWith(resource, grid->second.elements) : std::nullopt;
     }
-    if (key.type == types::kArray2D && key.instance != kByteListGridInstance) {
+    if (key.type == types::kLotTexture) {
+        // Painting only ever adds textures.
+        if (!lot.terrainTextures || terrain::parseLotTexture(bodyOf(resource)).paints == lot.terrainTextures->paints) {
+            return std::nullopt;
+        }
+        return terrain::writeLotTexture(*lot.terrainTextures);
+    }
+    if (key.type == types::kArray2D && key.instance == kByteListGridInstance) {
+        const auto grid = lot.flatGrids.find(key.instance);
+        if (grid == lot.flatGrids.end() || terrain::parseByteLists(bodyOf(resource)).elements == grid->second.elements) {
+            return std::nullopt;
+        }
+        return terrain::writeByteLists(grid->second);
+    }
+    if (key.type == types::kArray2D) {
         const auto grid = lot.flatGrids.find(key.instance);
         return grid != lot.flatGrids.end() ? gridWith(resource, grid->second.elements) : std::nullopt;
     }
@@ -129,6 +144,14 @@ int putBuildRecords(dbpf::PackageImage& package, const Lot& lot) {
         if (const auto grid = lot.grids.find(kAwningGridInstance); grid != lot.grids.end() && missing(awnings)) {
             const auto& g = grid->second;
             added.emplace_back(awnings, lotgrid::writeGrid({true, g.width, g.height, g.levels, g.elements}));
+        }
+        // So does a terrain paint the lot didn't have before.
+        for (std::size_t n = 0; lot.terrainTextures && n < lot.terrainTextures->paints.size(); ++n) {
+            const dbpf::ResourceKey map{types::kArray2D, kLocalGroup, kFirstPaintMapInstance + static_cast<std::uint32_t>(n), 0};
+            if (const auto grid = lot.flatGrids.find(map.instance); grid != lot.flatGrids.end() && missing(map)) {
+                const auto& g = grid->second;
+                added.emplace_back(map, lotgrid::writeGrid({false, g.width, g.height, 1, g.elements}));
+            }
         }
         const dbpf::ResourceKey roofList{roofs::kType, kLocalGroup, 0, 0};
         if (!lot.roofs.empty() && missing(roofList)) {

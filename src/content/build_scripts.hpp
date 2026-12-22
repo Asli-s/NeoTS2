@@ -215,9 +215,9 @@ struct BuildScripts {
     std::map<std::uint32_t, ToolProxy> toolProxies;
     // A terrain sculpt brush from terrainSculptBrushes.txt: what it does at each corner, its profile
     // image (IMG resource instance), how much each pixel of it moves a corner, and its catalog picture,
-    // text and tip as a tool proxy's.
+    // text and tip as a tool proxy's. No script lists the water tool, which has the operation Pond.
     struct SculptBrush {
-        enum class Operation { Raise, Lower, Smooth };
+        enum class Operation { Raise, Lower, Smooth, Pond };
         std::string name;
         Operation operation = Operation::Raise;
         std::uint32_t profile = 0;

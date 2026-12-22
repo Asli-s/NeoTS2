@@ -1756,7 +1756,7 @@ void LotUi::showCatalogs(LotLife& life) {
     } else if (mode_ == Mode::Build &&
                (buildPanel_.listing() == BuildPanel::Listing::AutoRoof || buildPanel_.listing() == BuildPanel::Listing::RoofAngle)) {
         // A panel and no catalog.
-    } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Elevation) {
+    } else if (mode_ == Mode::Build && elevationOpen()) {
         showElevationCatalog(buildPanel_.grid());
     } else if (mode_ == Mode::Build && buildPanel_.listing() == BuildPanel::Listing::Objects) {
         showCatalog(life, buildPanel_.grid());
@@ -2064,7 +2064,7 @@ std::int32_t LotUi::roofPrice(std::uint32_t style) const {
 }
 
 void LotUi::loadElevationTools(const ts2::content::BuildScripts& scripts) {
-    constexpr std::uint32_t kLevelTool = 0xAAE62C5B;
+    constexpr std::uint32_t kLevelTool = 0xAAE62C5B, kWaterTool = 0x8B71A04C;
     // Every brush is kept for the Shift swap of raise and lower, listed or not. The listed tools go by
     // their catalog text index.
     sculptBrushes_.clear();
@@ -2091,6 +2091,20 @@ void LotUi::loadElevationTools(const ts2::content::BuildScripts& scripts) {
     }
     elevationChosen_ = 0;
     buildPanel_.setElevation(std::move(ids));
+    std::vector<std::uint32_t> water;
+    if (const auto found = scripts.toolProxies.find(kWaterTool); found != scripts.toolProxies.end()) {
+        const auto& proxy = found->second;
+        if (auto text = scriptedText(proxy.textFile, proxy.textTable, proxy.textIndex, proxy.tip, proxy.thumbnailGroup, proxy.thumbnailInstance)) {
+            ts2::content::BuildScripts::SculptBrush brush;
+            brush.operation = ts2::content::BuildScripts::SculptBrush::Operation::Pond;
+            brush.profile = 0x8B731811;
+            brush.strength = 1e-5f;
+            sculptBrushes_.push_back({brush, text->price});
+            elevationTools_.push_back({sculptBrushes_.size() - 1, std::move(*text)});
+            water.push_back(static_cast<std::uint32_t>(elevationTools_.size()));
+        }
+    }
+    buildPanel_.setWater(std::move(water));
 }
 
 void LotUi::showElevationCatalog(CatalogGrid& grid) {

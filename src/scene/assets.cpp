@@ -86,6 +86,8 @@ Assets::Assets(const fs::path& install) : id_(nextAssetsId()), scripts_(content:
         if (in.gcount() < kMostIniBytes) {
             text.resize(static_cast<std::size_t>(in.gcount()));
             waterAlphaCurve_ = terrainwater::readAlphaCurve(text);
+            seabedRules_ = content::readSeabedRules(text);
+            cliffRules_ = content::readCliffRules(text);
         }
     }
     for (const auto& product : products) {

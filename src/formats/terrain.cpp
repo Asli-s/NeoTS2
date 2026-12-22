@@ -2,8 +2,11 @@
 
 #include "formats/binary_reader.hpp"
 #include "formats/binary_writer.hpp"
+#include "formats/lot_grid.hpp"
 
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <stdexcept>
 
 namespace ts2::terrain {
@@ -12,6 +15,8 @@ namespace {
 
 constexpr std::uint32_t kMaxSide = 4096;
 constexpr std::uint32_t kMaxPaints = 256;
+constexpr std::size_t kMostListed = 3;  // bytes in one tile's list
+constexpr std::uint8_t kUnlisted = 0xFF;
 
 std::string shortString(BinaryReader& r) {
     const auto text = r.bytes(r.u8());
@@ -108,28 +113,43 @@ Array2D parseArray2D(std::span<const std::uint8_t> data) {
 }
 
 Array2D parseByteLists(std::span<const std::uint8_t> data) {
-    constexpr std::size_t kMaxBytes = 3;
     BinaryReader r(data);
     Array2D a = readArray2DHeader(r);
     const std::size_t cells = static_cast<std::size_t>(a.width) * a.height;
     if (cells > r.remaining()) {
         throw std::runtime_error("c2DArray: too short for its grid");
     }
-    a.elementSize = kMaxBytes;
-    a.elements.assign(cells * kMaxBytes, 0xFF);
+    a.elementSize = kMostListed;
+    a.elements.assign(cells * kMostListed, kUnlisted);
     for (std::size_t i = 0; i < cells; ++i) {
         const std::uint8_t count = r.u8();
-        if (count > kMaxBytes) {
+        if (count > kMostListed) {
             throw std::runtime_error("c2DArray: more than three bytes in a tile");
         }
         for (std::uint8_t k = 0; k < count; ++k) {
-            a.elements[i * kMaxBytes + k] = r.u8();
+            a.elements[i * kMostListed + k] = r.u8();
         }
     }
     if (r.remaining() != 0) {
         throw std::runtime_error("c2DArray: data left after the grid");
     }
     return a;
+}
+
+std::vector<std::uint8_t> writeByteLists(const Array2D& grid) {
+    const std::size_t cells = static_cast<std::size_t>(grid.width) * grid.height;
+    if (grid.elementSize != kMostListed || grid.elements.size() != cells * kMostListed) {
+        throw std::runtime_error("c2DArray: not a grid of byte lists");
+    }
+    lotgrid::Grid out{false, grid.width, grid.height, 1, {}};
+    out.cells.reserve(grid.elements.size() + cells);
+    for (std::size_t i = 0; i < cells; ++i) {
+        const auto* list = &grid.elements[i * kMostListed];
+        const std::size_t count = kMostListed - static_cast<std::size_t>(std::count(list, list + kMostListed, kUnlisted));
+        out.cells.push_back(static_cast<std::uint8_t>(count));
+        std::copy_if(list, list + kMostListed, std::back_inserter(out.cells), [](std::uint8_t b) { return b != kUnlisted; });
+    }
+    return lotgrid::writeGrid(out);
 }
 
 } // namespace ts2::terrain

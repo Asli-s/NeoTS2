@@ -4,10 +4,12 @@
 #include "scene/scene.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -18,14 +20,17 @@ struct WallUploads {
     std::vector<std::size_t> meshes;
     std::vector<std::size_t> instances;
     std::vector<int> images;
+    // Meshes that only have points changed: which, as each run's first point and count.
+    std::map<std::size_t, std::vector<std::pair<std::uint32_t, std::uint32_t>>> points;
 };
 
 // True while an instance's object stands, false while it is put aside, none once it is gone for good.
 using InstanceStands = std::function<std::optional<bool>(std::size_t instance)>;
 // Reuses the lot's materials by name and adds the others, sharing images by key through `sharedImages`.
-// Returns each rebuilt material's index in the lot's scene.
+// Returns each rebuilt material's index in the lot's scene. A material added has its environment cube
+// taken along only with `envCubes`.
 std::vector<int> takeMaterials(ts2::scene::Scene& lot, const ts2::scene::Scene& rebuilt, const std::vector<std::string>& imageKeys,
-                               std::map<std::string, int>& sharedImages);
+                               std::map<std::string, int>& sharedImages, bool envCubes = false);
 // Puts walls drawn again into the lot's scene in place of the old ones, moving `rebuilt`'s meshes and
 // instances out. Doors and windows stay tied to the wall standing where theirs stood. A wall taken out
 // with objects tied to it is remembered (LotWalls::gone) until one stands there again.

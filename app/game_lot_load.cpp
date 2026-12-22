@@ -248,6 +248,10 @@ void Game::takeLotScene(LotBuilt& built) {
     }
     lotRouteModels_ = std::move(built.routeModels);
     lotContent_ = std::move(built.content);
+    if (lotContent_) {
+        seabedPaint_.remember(*lotContent_);
+        cliffPaint_.remember(*lotContent_, assets_.get()->cliffRules());
+    }
     roofPattern_ = lotContent_ && !lotContent_->roofs.empty() ? lotContent_->roofs.back().pattern : 0;
 }
 
@@ -255,6 +259,7 @@ void Game::forgetBuildWork() {
     wallManager_.reset();
     wallBuilder_.reset();
     floorBuilder_.reset();
+    groundBuilder_.reset();
     roofBuilder_.reset();
     roofPreviewShown_ = false;
     roofStart_.reset();
