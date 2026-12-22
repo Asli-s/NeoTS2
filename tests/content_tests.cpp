@@ -8,6 +8,7 @@
 #include "content/download_index.hpp"
 #include "content/family_friends.hpp"
 #include "content/floor_edit.hpp"
+#include "content/storeys.hpp"
 #include "content/stair_plan.hpp"
 #include "content/lot_build_save.hpp"
 #include "content/cliff_paint.hpp"
@@ -19,6 +20,7 @@
 #include "formats/stringmap.hpp"
 #include "formats/walllayer.hpp"
 #include "formats/wallgraph.hpp"
+#include "formats/world_db.hpp"
 #include "formats/array3d.hpp"
 #include "content/terrain_brush.hpp"
 #include "content/terrain_edit.hpp"
@@ -2695,6 +2697,86 @@ void buildDataIsPutBackIntoTheLotPackage() {
     CHECK(awnings && image.resources[10].key.instance == content::kAwningGridInstance && awnings->width == 2 && awnings->cells == std::vector<std::uint8_t>(32, 0xFF));
 }
 
+void aStoreyOpensAsTheGame() {
+    using namespace ts2;
+    const auto grid = [](std::uint32_t side, std::uint32_t levels, std::size_t size, std::uint8_t fill) {
+        array3d::Array3D g;
+        g.width = g.height = side;
+        g.levels = levels;
+        g.elementSize = levels == 0 ? 0 : size;
+        g.elements.assign(static_cast<std::size_t>(side) * side * levels * size, fill);
+        return g;
+    };
+    content::Lot lot;
+    lot.worldBounds = content::WorldBounds{0, 0, 0, 1, 1, 0};
+    wallgraph::WallGraph graph;
+    graph.levels = 1;
+    graph.rooms = {0};
+    lot.roomGraph = graph;
+    lot.wallLayers.emplace(5, graph);
+    lot.grids.emplace(content::kFloorGridInstance, grid(2, 1, 8, 7));
+    lot.grids.emplace(content::kFloorTurnGridInstance, grid(2, 1, 2, 0x22));
+    lot.grids.emplace(content::kSurfaceGridInstance, grid(2, 1, 4, 0));
+    lot.grids.emplace(content::kLockedTileGridInstance, grid(2, 1, 1, 0));
+    lot.grids.at(content::kLockedTileGridInstance).elements[3] = 1;
+    lot.grids.emplace(content::kPlatformRegionGridInstance, grid(2, 0, 16, 0));
+    auto heights = grid(3, 1, 4, 0);
+    const float raised = 0.75f;
+    std::memcpy(heights.elements.data() + 4, &raised, sizeof raised);
+    lot.grids.emplace(content::kFloorHeightGridInstance, heights);
+    lot.listGrids.emplace(content::kListGridInstance, array3d::ListGrid{2, 2, 1, {{5, 6}, {}, {}, {}}});
+
+    dbpf::PackageImage image;
+    const auto add = [&](std::uint32_t type, std::uint32_t instance, const std::vector<std::uint8_t>& body) {
+        image.resources.push_back(dbpf::storeResource({type, 0xFFFFFFFF, instance, 0}, body));
+    };
+    for (const auto& [instance, g] : lot.grids) {
+        add(types::kArray3D, instance, lotgrid::writeGrid({true, g.width, g.height, g.levels, g.elements}));
+    }
+    add(types::kArray3D, content::kListGridInstance,
+        lotgrid::writeGrid({true, 2, 2, 1, {2, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}));
+    add(types::kWallGraph, 5, wallgraph::write(graph));
+    worlddb::Record world;
+    world.values = {0, 0, 0, 1, 1, 0};
+    world.text = "name";
+    add(types::kWorldDatabase, 0, worlddb::writeRecord(world));
+
+    CHECK(!content::openStoreysTo(lot, 0));
+    CHECK(content::openStoreysTo(lot, 1));
+    CHECK(lot.worldBounds->maxLevel == 1 && lot.roomGraph->levels == 2 && lot.wallLayers.at(5).levels == 2);
+    CHECK(lot.grids.at(content::kFloorHeightGridInstance).f32(1, 0, 0, 0) == 3.0f);
+    CHECK(lot.grids.at(content::kFloorHeightGridInstance).f32(1, 0, 1, 0) == 3.75f);
+    CHECK(lot.grids.at(content::kFloorGridInstance).i16(0, 1, 1, 3) == 0x0707 && lot.grids.at(content::kFloorGridInstance).i16(1, 1, 1, 3) == 0);
+    CHECK(lot.grids.at(content::kFloorTurnGridInstance).elements.back() == 0x11);
+    CHECK(lot.grids.at(content::kSurfaceGridInstance).elements.back() == 1);
+    CHECK((lot.grids.at(content::kLockedTileGridInstance).elements == std::vector<std::uint8_t>{0, 0, 0, 1, 0, 0, 0, 1}));
+    CHECK(lot.grids.at(content::kPlatformRegionGridInstance).levels == 1 && lot.grids.at(content::kPlatformRegionGridInstance).elements == std::vector<std::uint8_t>(64, 0xFF));
+    CHECK(lot.listGrids.at(content::kListGridInstance).cells.size() == 8);
+
+    // A save writes the new storey, and reading it gives the same lot.
+    CHECK(content::putBuildRecords(image, lot) > 0);
+    for (const auto& r : image.resources) {
+        const auto body = r.compressed ? qfs::decompress(r.bytes) : r.bytes;
+        if (r.key.type == types::kArray3D && r.key.instance == content::kListGridInstance) {
+            const auto lists = array3d::parseLists(body);
+            CHECK(lists.levels == 2 && lists.cells == lot.listGrids.at(content::kListGridInstance).cells);
+        } else if (r.key.type == types::kArray3D) {
+            const auto g = array3d::parse(body);
+            CHECK(g.levels == lot.grids.at(r.key.instance).levels && g.elements == lot.grids.at(r.key.instance).elements);
+        } else if (r.key.type == types::kWorldDatabase) {
+            const auto written = worlddb::readRecord(body);
+            CHECK(written && written->values == (std::array<std::int32_t, 6>{0, 0, 0, 1, 1, 1}) && written->text == "name");
+        }
+    }
+
+    // Building opens five storeys at most, and a lot whose grids don't agree on its storeys stays as it is.
+    CHECK(content::openStoreysTo(lot, 9) && lot.worldBounds->maxLevel == content::kHighestOpenedLevel);
+    CHECK(lot.grids.at(content::kFloorHeightGridInstance).f32(4, 0, 1, 0) == 12.75f);
+    CHECK(!content::openStoreysTo(lot, 9));
+    lot.worldBounds->maxLevel = 2;
+    CHECK(!content::openStoreysTo(lot, 3) && lot.grids.at(content::kFloorGridInstance).levels == 5);
+}
+
 // A package being read can be moved aside, as a save moves a character file it replaces, and goes on
 // reading the file it opened.
 void anOpenPackageCanBeMovedAside() {
@@ -3838,6 +3920,7 @@ std::vector<Test> contentTests() {
         {"user options are read as the game saves them", userOptionsAreReadAsTheGameSavesThem},
         {"numbers are read whole or from the start", numbersAreReadWholeOrFromTheStart},
         {"build data is put back into the lot package", buildDataIsPutBackIntoTheLotPackage},
+        {"a storey opens as the game opens it", aStoreyOpensAsTheGame},
         {"an open package can be moved aside", anOpenPackageCanBeMovedAside},
         {"a replaced package is read again", aReplacedPackageIsReadAgain},
         {"a household's friends and relatives are found", friendsAndRelativesAreFound},

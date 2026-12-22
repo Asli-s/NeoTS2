@@ -6,6 +6,7 @@
 #include "lot_wall_rebuild.hpp"
 #include "placement_errors.hpp"
 
+#include "content/storeys.hpp"
 #include "diag/timing.hpp"
 #include "scene/builder.hpp"
 #include "scene/ground_holes.hpp"
@@ -205,6 +206,7 @@ void Game::wallButton(bool down) {
         return;
     }
     wallStart_ = wallCorner_;
+    openStoreysTo(wallStart_->storey);
     wallOctagon_.reset();
     if (wallMode_ == app::WallTool::Mode::OctagonRoom) {
         wallOctagon_ = app::WallTool::octagonRoom(*wallStart_, wallOctagonSize_, wallOctagonTurn_);
@@ -520,13 +522,34 @@ std::optional<bool> Game::instanceStands(std::size_t instance) {
     return true;
 }
 
-void Game::lotShapeChanged() {
-    ts2::diag::Timer timer("walls: simulation takes the lot again");
-    endPoolRipples();
+void Game::takeLotHeights() {
     ts2::scene::setLotHeights(lot_, *lotContent_);
     for (auto& actor : lot_.actors) {
         actor.floorHeight = lot_.floorHeight;
     }
+}
+
+void Game::openStoreysTo(std::int32_t level) {
+    if (!lotContent_) {
+        return;
+    }
+    if (ts2::content::openStoreysTo(*lotContent_, level)) {
+        if (wallManager_) {
+            wallManager_->setHighestLevel(lotContent_->worldBounds->maxLevel);
+        }
+        floorSupport_.reset();
+        gridSupport_.reset();
+        takeLotHeights();
+    }
+    if (lotContent_->worldBounds) {
+        lotView_.top = std::max(lotView_.top, lotView_.ground + std::min(level, lotContent_->worldBounds->maxLevel));
+    }
+}
+
+void Game::lotShapeChanged() {
+    ts2::diag::Timer timer("walls: simulation takes the lot again");
+    endPoolRipples();
+    takeLotHeights();
     if (lotLife_) {
         lotLife_->simulation().lotChanged(*lotContent_);
     }

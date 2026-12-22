@@ -59,6 +59,26 @@ std::optional<Record> readRecord(std::span<const std::uint8_t> data) {
     }
 }
 
+std::optional<Record> readAnyVersion(std::span<const std::uint8_t> data) {
+    if (auto record = readRecord(data)) {
+        return record;
+    }
+    try {
+        BinaryReader r(data);
+        r.skip(kNameSize);
+        if (r.u32() != kType || r.u32() >= kWrittenVersion || r.varString() != kClassName) {
+            return std::nullopt;
+        }
+        Record record;
+        for (std::int32_t& v : record.values) {
+            v = r.i32();
+        }
+        return record;
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
 std::vector<std::uint8_t> writeRecord(const Record& record) {
     BinaryWriter w;
     w.recordHeader(kType, kWrittenVersion, kClassName);

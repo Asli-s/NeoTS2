@@ -558,8 +558,7 @@ void Game::platformButton(bool down) {
         }
         platformStart_ = start;
         platformCorner_ = start;
-        // The storey above the one drawn on becomes one the view can go to.
-        lotView_.top = std::max(lotView_.top, lotView_.ground + start.level + 1);
+        openStoreysTo(start.level + 1);
         platformPlanned_.reset();
         if (lotEffectPlayer_) {
             if (auto poof = lotEffectPlayer_->create("build_mode_tool_poof")) {

@@ -776,6 +776,15 @@ WallManager::WallManager(std::map<std::uint32_t, wallgraph::WallGraph>& graphs, 
 
 WallManager::~WallManager() = default;
 
+void WallManager::setHighestLevel(std::int32_t level) {
+    bounds_.maxLevel = level;
+    for (auto& layer : layers_->layers) {
+        if (layer) {
+            layer->setLevels(level - firstLevel_ + 1);
+        }
+    }
+}
+
 // Its covering's style, or with none the stage side style when the stage layer has the section.
 std::uint32_t WallManager::styleOf(const WallSegment& segment) const {
     if (const auto& all = layers_->layers[kAllWalls]) {

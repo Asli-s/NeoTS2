@@ -621,6 +621,10 @@ void LotSimulation::enterLiveMode(const content::Lot& lot) {
 }
 
 void LotSimulation::takeLotShape(const content::Lot& lot) {
+    if (lot.worldBounds) {
+        const auto& b = *lot.worldBounds;
+        world_.setTileBounds(World::TileBounds{b.minX, b.minY, b.maxX, b.maxY, b.minLevel, b.maxLevel});
+    }
     {
         // A copy of the grid, as the lot is let go once the route world is built.
         const scene::Heights fromLot(lot);

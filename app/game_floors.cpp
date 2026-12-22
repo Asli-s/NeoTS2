@@ -45,6 +45,27 @@ app::HeldTest Game::heldPieces() {
     };
 }
 
+void Game::openStoreysOverColumn() {
+    constexpr std::int16_t kColumnType = 5;
+    const auto& world = lotLife_->simulation().world();
+    const std::uint32_t carried = buyHand_.carried();
+    const auto isColumn = [&](const ts2::sim::SimObject* o) {
+        const auto* definition = o != nullptr ? assets_.get()->objectDefinition(o->definition.guid()) : nullptr;
+        return definition != nullptr && definition->field(ts2::objd::field::kType) == kColumnType;
+    };
+    if (!isColumn(world.find(static_cast<std::int16_t>(carried)))) {
+        return;
+    }
+    const auto held = heldPieces();
+    std::int32_t storey = 0;
+    for (const auto id : world.idsIncludingRemoved([&](const ts2::sim::SimObject& o) { return !o.removed && held(o.id); })) {
+        if (const auto* piece = world.find(id); isColumn(piece)) {
+            storey = std::max<std::int32_t>(storey, piece->level);
+        }
+    }
+    openStoreysTo(storey);
+}
+
 void Game::checkColumns() {
     if (lotUi_.mode() == app::LotUi::Mode::Build && liveColumns() != supportColumns_) {
         supportChanged();

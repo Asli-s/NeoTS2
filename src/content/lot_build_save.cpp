@@ -11,6 +11,7 @@
 #include "formats/terrain.hpp"
 #include "formats/walllayer.hpp"
 #include "formats/wallgraph.hpp"
+#include "formats/world_db.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -32,13 +33,37 @@ std::vector<std::uint8_t> bodyOf(const dbpf::StoredResource& resource) {
 }
 
 // The grid record with its cells replaced by `elements`, or none when the record isn't a grid the
-// writer knows or its cells are another size.
-std::optional<std::vector<std::uint8_t>> gridWith(const dbpf::StoredResource& resource, const std::vector<std::uint8_t>& elements) {
+// writer knows or its cells are another size without the lot having more storeys.
+std::optional<std::vector<std::uint8_t>> gridWith(const dbpf::StoredResource& resource, const std::vector<std::uint8_t>& elements,
+                                                  std::uint32_t levels = 1) {
     auto grid = lotgrid::readGrid(bodyOf(resource));
-    if (!grid || grid->cells.size() != elements.size()) {
+    if (!grid || (grid->cells.size() != elements.size() && levels <= grid->levels)) {
         return std::nullopt;
     }
+    grid->levels = levels;
     grid->cells = elements;
+    return lotgrid::writeGrid(*grid);
+}
+
+// The list grid's record with the storeys the lot has now, or none when it has no more than it was saved with.
+std::optional<std::vector<std::uint8_t>> listGridWith(const dbpf::StoredResource& resource, const array3d::ListGrid& lists) {
+    auto grid = lotgrid::readGrid(bodyOf(resource));
+    if (!grid || lists.levels <= grid->levels) {
+        return std::nullopt;
+    }
+    grid->levels = lists.levels;
+    grid->cells.clear();
+    const auto put = [&](std::uint32_t v) {
+        for (int shift = 0; shift < 32; shift += 8) {
+            grid->cells.push_back(static_cast<std::uint8_t>(v >> shift));
+        }
+    };
+    for (const auto& cell : lists.cells) {
+        put(static_cast<std::uint32_t>(cell.size()));
+        for (const std::uint32_t v : cell) {
+            put(v);
+        }
+    }
     return lotgrid::writeGrid(*grid);
 }
 
@@ -88,7 +113,19 @@ std::optional<std::vector<std::uint8_t>> buildRecord(const dbpf::StoredResource&
     }
     if (key.type == types::kArray3D) {
         const auto grid = lot.grids.find(key.instance);
-        return grid != lot.grids.end() ? gridWith(resource, grid->second.elements) : std::nullopt;
+        if (grid != lot.grids.end()) {
+            return gridWith(resource, grid->second.elements, grid->second.levels);
+        }
+        const auto lists = lot.listGrids.find(key.instance);
+        return lists != lot.listGrids.end() ? listGridWith(resource, lists->second) : std::nullopt;
+    }
+    if (key.type == types::kWorldDatabase) {
+        auto record = worlddb::readAnyVersion(bodyOf(resource));
+        if (!record || !lot.worldBounds || record->values[5] == lot.worldBounds->maxLevel) {
+            return std::nullopt;
+        }
+        record->values[5] = lot.worldBounds->maxLevel;
+        return worlddb::writeRecord(*record);
     }
     if (key.type == types::kLotTexture) {
         // Painting only ever adds textures.

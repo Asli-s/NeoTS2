@@ -583,17 +583,9 @@ void turnObjects(dbpf::PackageImage& package, int facing, std::uint32_t width, s
 // The world record (cWorldDB) of any version, its six numbers (first tile and level, then last tile
 // and level, on each axis) turned with the lot, to be written at the version the game writes.
 std::optional<worlddb::Record> worldBounds(std::span<const std::uint8_t> data, int facing) {
-    constexpr std::size_t kNameSize = 64;
-    constexpr std::string_view kClass = "cWorldDB";
-    const std::size_t values = kNameSize + 8 + 1 + kClass.size();
-    if (data.size() < values + 6 * sizeof(std::int32_t) || data[kNameSize + 8] != kClass.size() ||
-        std::string_view(reinterpret_cast<const char*>(data.data()) + kNameSize + 9, kClass.size()) != kClass) {
-        return std::nullopt;
-    }
-    worlddb::Record record;
-    std::memcpy(record.values.data(), data.data() + values, sizeof record.values);
-    if (facing % 2 != 0) {
-        std::swap(record.values[3], record.values[4]);
+    auto record = worlddb::readAnyVersion(data);
+    if (record && facing % 2 != 0) {
+        std::swap(record->values[3], record->values[4]);
     }
     return record;
 }

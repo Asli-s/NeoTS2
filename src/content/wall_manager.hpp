@@ -83,6 +83,7 @@ class WallLayer {
 public:
     explicit WallLayer(const wallgraph::WallGraph& saved);
     ~WallLayer();
+    void setLevels(std::int32_t levels) { header_.levels = levels; }
     WallLayer(const WallLayer&) = delete;
     WallLayer& operator=(const WallLayer&) = delete;
 
@@ -207,6 +208,8 @@ public:
     std::optional<Kept> removeStageSide(const WallSegment& segment);
     // Writes the layers back to the saved graphs.
     void save();
+    // The lot got storeys up to this level (see openStoreysTo).
+    void setHighestLevel(std::int32_t level);
     // postSpacing (posttilespacing) puts a post at every so many corners along a run, 0 for none between
     // its ends. A fence with no post model has 0.
     struct Fence {

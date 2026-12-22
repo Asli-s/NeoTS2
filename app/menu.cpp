@@ -793,6 +793,7 @@ void Game::hoverHand(const std::vector<std::uint8_t>& shown) {
         // A drag turn keeps the object in place.
         if (const auto at = buyDragFrom_ ? std::nullopt : app::BuyHand::floorPoint(lot_, shown, lotPicker_, eye, under, lot_.groundLevel)) {
             buyHand_.moved(*lotLife_, *at);
+            openStoreysOverColumn();
             buyFloor_ = at->point;
             if (buyGrab_) {
                 const auto& g = *buyGrab_;

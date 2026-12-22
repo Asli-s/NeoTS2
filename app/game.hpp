@@ -1914,6 +1914,10 @@ private:
     // Built walls or levelled ground stay or go (a release, undo or redo): Sims and objects stand on
     // the heights as they are now, and the simulation takes the lot's walls and ground again.
     void lotShapeChanged();
+    void takeLotHeights();
+    // A tool's press opens the storey above the one it is on: the view can go up to it and the tools
+    // build on it. The view stays where it is.
+    void openStoreysTo(std::int32_t level);
     // Whether a scene instance's object stands (true), is put aside by a sale that can be undone
     // (false) or is gone for good (none). Instances that aren't objects stand.
     std::optional<bool> instanceStands(std::size_t instance);
@@ -1946,6 +1950,8 @@ private:
     std::vector<ts2::sim::FloorSupport::ColumnTile> liveColumns();
     // Tells the pieces of the object in the hand, which hold no floor up.
     app::HeldTest heldPieces();
+    // Carrying a column opens the storey over it, as the tools' presses do.
+    void openStoreysOverColumn();
     // In Build mode, draws the grids again when a column was placed, moved or taken away.
     void checkColumns();
     std::vector<ts2::sim::FloorSupport::ColumnTile> supportColumns_;  // the columns the grids were drawn for
