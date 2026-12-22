@@ -420,13 +420,15 @@ public:
     // Not when OBJD field 0x22 is 1 or the object type is 8, 9 or 0x13.
     bool handQuarterTiles(std::uint32_t object);
     // Why `object` fails the game's placement test at `spot`, with all its parts, if it does. With
-    // `fencesAllowed`, fences and half walls don't count in its wall rules.
-    std::optional<ts2::sim::LotSimulation::PlaceRefusal> handPlaceRefusal(std::uint32_t object, const HandSpot& spot, bool fencesAllowed = false);
+    // `fencesAllowed`, fences and half walls don't count in its wall rules. `firstOnly` stops at the first
+    // reason found, which may not be the one the game shows.
+    std::optional<ts2::sim::LotSimulation::PlaceRefusal> handPlaceRefusal(std::uint32_t object, const HandSpot& spot, bool fencesAllowed = false,
+                                                                             bool firstOnly = false);
     std::optional<HandSpot> handFencePostSpot(std::uint32_t object, const HandSpot& at);
     // Fence lamps and the like, with object data 0x2A bit 0x2000.
     bool handStandsOnPosts(std::uint32_t object);
     bool handFits(std::uint32_t object, const HandSpot& spot, bool fencesAllowed = false) {
-        return !handPlaceRefusal(object, spot, fencesAllowed);
+        return !handPlaceRefusal(object, spot, fencesAllowed, true);
     }
     // Whether the hand turns `object` to fit against walls: any of bits 0x5F of its data 0x0D is set,
     // and its category (data 0x3B) isn't 0x7D.

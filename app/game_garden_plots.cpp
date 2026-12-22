@@ -178,7 +178,7 @@ void Game::planNewPlots(const std::set<std::array<std::int32_t, 2>>& planted, co
                 continue;
             }
             const LotLife::HandSpot spot{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f, storey, 0};
-            plotPlaceable_ = !lotLife_->handPlaceRefusal(*tester, spot);
+            plotPlaceable_ = lotLife_->handFits(*tester, spot);
             plotSpots_.push_back(spot);
         }
     }

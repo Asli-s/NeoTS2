@@ -43,7 +43,7 @@ std::int32_t cell(float position) {
 }
 
 std::int32_t keyAt(std::int32_t room, float x, float y) {
-    if (room < 0) {
+    if (room < 0 || room > std::numeric_limits<std::int16_t>::max()) {
         return RoomMap::kNoRoom;
     }
     return room == 0 ? RoomScores::cellKey(cell(x), cell(y)) : RoomScores::roomKey(room);
@@ -130,6 +130,7 @@ RoomScores::RoomScores(const content::Lot& lot, const RoomMap& rooms, const cont
     const auto floorWorths = worths(lot.floorPatterns, prices.floorWorths, scripts.floorPatterns, scripts.floorCrapScores, scripts.defaultFloorPattern);
     const content::FloorQuarters floors(lot);
     for (std::int32_t level = 0; level < rooms.levelCount(); ++level) {
+        const int floorLevel = content::gridIndex(lot, std::int64_t{level} + rooms.firstLevel());
         for (std::int32_t x = 0; x < rooms.width(); ++x) {
             for (std::int32_t y = 0; y < rooms.height(); ++y) {
                 // A tile split between rooms counts as a whole one in each.
@@ -138,7 +139,7 @@ RoomScores::RoomScores(const content::Lot& lot, const RoomMap& rooms, const cont
                     const auto key = keyAt(rooms.quarterRoom(level + rooms.firstLevel(), x, y, quarter), static_cast<float>(y), static_cast<float>(x));
                     if (key >= 0) {
                         // The grids keep a tile's quarters the other way round.
-                        coverings[key].insert(floors.laid(level, x, y, static_cast<std::size_t>(3 - quarter)));
+                        coverings[key].insert(floors.laid(floorLevel, x, y, static_cast<std::size_t>(3 - quarter)));
                     }
                 }
                 for (const auto& [key, patterns] : coverings) {

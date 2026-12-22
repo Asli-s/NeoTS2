@@ -43,7 +43,7 @@ std::vector<RouteItem> postRouteItems(const std::vector<fencepostlayer::Post>& p
 // The route items of one level's floors: a tile per floored tile (every lot tile on the ground, bare
 // ground costing a little more and floors by `costs`), and a strip along each floor edge keeping Sims
 // back. `costs` has the cost of each floor pattern by its name in lower case (1 where it has none),
-// which counts as 0.5 at least and 10 at most,
+// which counts as 0.5 at least and 10 at most.
 // `floors` holds pattern ids per quarter tile, `patterns` their names, and `level` counts from
 // the ground storey (0), the grid starting at `lowestLevel` (-1 with a basement). `heights` (corner
 // heights) and `surface` (grid 21) find ground tiles under a raised floor, which block as foundation.

@@ -236,7 +236,7 @@ void Manager::stopEvent(SoundKey event, std::int16_t object) {
 
 void Manager::stopObject(std::int16_t object) {
     for (Instance& instance : instances_) {
-        if (instance.request.object == object) {
+        if (instance.request.object == object && !instance.unheard) {
             end(instance);
         }
     }
@@ -299,10 +299,6 @@ void Manager::silence(std::uint32_t id) {
             instance.unheard = true;
         }
     }
-}
-
-void Manager::stopAll() {
-    instances_.clear();
 }
 
 void Manager::endAll() {

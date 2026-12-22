@@ -542,12 +542,12 @@ LotUi::Action LotUi::modeKey(Mode mode) {
     return button >= 0 ? clicked(button) : Action::None;
 }
 
-// Set every frame, as the puck may not be loaded yet when the block starts.
 void LotUi::setLimits(const ts2::sim::BuildLimits& limits) {
     dormLimit_ = limits.dorm;
     buildPanel_.setLimits(limits.dorm, limits.apartment, limits.building);
 }
 
+// Set every frame, as the puck may not be loaded yet when the block starts.
 void LotUi::allowBuildBuy(bool allowed) {
     buildBuyAllowed_ = allowed;
     screen_.setEnabled(child(screen_, puck_, kBuyMode), allowed);

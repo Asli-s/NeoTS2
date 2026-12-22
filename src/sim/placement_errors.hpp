@@ -26,11 +26,9 @@ public:
     explicit PlacementErrors(bool firstOnly = false) : firstOnly_(firstOnly) {}
 
     void add(const PlacementError& error) { errors_.push_back(error); }
-    // Drops every other error.
     void replace(const PlacementError& error) { errors_.assign(1, error); }
     [[nodiscard]] bool enough() const { return firstOnly_ && !errors_.empty(); }
     [[nodiscard]] std::size_t count() const { return errors_.size(); }
-    // The first error added with this code.
     [[nodiscard]] std::optional<PlacementError> find(std::int16_t code) const;
     // The error to show. Of equal ones at different spots it is the one with the lowest y, then x. The
     // game orders errors that name an object by where the object is in memory, and here the first found

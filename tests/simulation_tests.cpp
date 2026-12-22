@@ -1077,6 +1077,9 @@ void savedRoomGridIsReadByQuarter() {
     }
     ts2::sim::RoomMap withLayer(grid, -1);
     withLayer.assignLayer(0, ts2::sim::RoomMap(basementOnly));
+    ts2::sim::RoomMap tooHigh(grid, 100);
+    tooHigh.assignLayer(0, ts2::sim::RoomMap(basementOnly));
+    CHECK(tooHigh.roomAt(100, 0.5f, 0.5f) == ts2::sim::RoomMap::kNoRoom);
     CHECK(withLayer.room(7)->layerRegion[0] == 0 && withLayer.room(8)->layerRegion[0] == 0);
 }
 

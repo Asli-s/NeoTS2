@@ -1,5 +1,7 @@
 #include "sim/placement_walls.hpp"
 
+#include "formats/walllayer.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -42,8 +44,6 @@ PlacementWalls::PlacementWalls(const content::Lot& lot, const std::function<Styl
     firstLevel_ = g.firstLevel;
     bits_.assign(static_cast<std::size_t>(levels_) * width_ * height_, 0);
     built_ = solid_ = holding_ = bits_;
-    // A covering names a wall style, or a fence's or half wall's catalog GUID.
-    constexpr std::uint32_t kLastWallStyle = 0xFFFF;
     std::map<std::uint32_t, std::uint32_t> styles;
     for (const auto& c : lot.wallCoverings) {
         styles[c.wall] = c.type;
@@ -75,8 +75,8 @@ PlacementWalls::PlacementWalls(const content::Lot& lot, const std::function<Styl
         }
         const auto style = styles.find(w.id);
         built = style != styles.end() ? 0xFF : 0;
-        solid = style != styles.end() && style->second <= kLastWallStyle ? 0xFF : 0;
-        fence = style != styles.end() && style->second > kLastWallStyle ? style->second : 0;
+        solid = style != styles.end() && !walllayer::isFence(style->second) ? 0xFF : 0;
+        fence = style != styles.end() && walllayer::isFence(style->second) ? style->second : 0;
         const StyleRules rules = solid != 0 && styleRules ? styleRules(style->second) : StyleRules{};
         if (!rules.blocksPlacement) {
             built = 0;

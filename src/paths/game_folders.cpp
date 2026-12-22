@@ -183,15 +183,15 @@ bool isMacGameApp(const fs::path& app) {
 }
 
 std::vector<GameInstall> macAppInstalls(const std::vector<fs::path>& applicationFolders) {
-    // An Applications folder holds a few hundred apps. The limit stops at a folder far larger.
-    constexpr int kMaxEntriesPerFolder = 10000;
+    // An Applications folder and what lies two levels in is far smaller than this.
+    constexpr int kMaxAppEntries = 10000;
     constexpr int kMaxSubfolders = 2;  // levels below the given folder
     std::vector<GameInstall> installs;
     for (const fs::path& folder : applicationFolders) {
         std::error_code error;
         int entries = 0;
         for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, error), end;
-             !error && it != end && ++entries <= kMaxEntriesPerFolder; it.increment(error)) {
+             !error && it != end && ++entries <= kMaxAppEntries; it.increment(error)) {
             std::error_code typeError;
             const fs::path& path = it->path();
             const bool app = foldedName(path.filename()).ends_with(".app");

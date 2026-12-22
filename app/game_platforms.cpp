@@ -277,7 +277,7 @@ void Game::relayColumns(const std::vector<ts2::content::WallSegment>& edges, std
                 // x. A column that doesn't fit there is left out without a word.
                 const LotLife::HandSpot spot{static_cast<float>(tile[1]) + 0.5f, static_cast<float>(tile[0]) + 0.5f, storey + 1, 0};
                 lotLife_->handMove(*made, spot);
-                if (lotLife_->handPlaceRefusal(*made, spot)) {
+                if (!lotLife_->handFits(*made, spot)) {
                     lotLife_->handDrop(*made);
                     continue;
                 }

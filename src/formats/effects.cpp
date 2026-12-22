@@ -101,7 +101,9 @@ std::string lower(std::string_view s) {
 }
 
 // A collider with a name the game doesn't know, such as "wallAndFloors", stops nothing and isn't kept.
+// Effects have a few at most, and every particle is tested against each.
 std::vector<Collider> colliders(Reader& r) {
+    constexpr std::size_t kMostColliders = 64;
     std::vector<Collider> out;
     const std::size_t n = r.count(4);
     for (std::size_t i = 0; i < n; ++i) {
@@ -119,6 +121,9 @@ std::vector<Collider> colliders(Reader& r) {
         c.deathChance = r.f32();
         c.bounceEffect = r.string();
         c.deathEffect = r.string();
+        if (out.size() >= kMostColliders) {
+            continue;
+        }
         if (name == "plane") {
             out.push_back(std::move(c));
         } else if (name == "walls" || name == "floors" || name == "wallsandfloors") {
@@ -194,7 +199,6 @@ void emitter(Reader& r) {
     emitList(r);
     r.u32();
 }
-
 
 ParticleBlock particles(Reader& r) {
     const std::uint16_t v = version(r, 1, 11);

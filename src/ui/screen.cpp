@@ -2113,8 +2113,9 @@ std::optional<int> Screen::mouse(int x, int y, bool down, double seconds) {
             onPress_(over);
         }
         // Only a fresh press acts, not a mouse dragged onto the button.
-        actedOnPress_ = over >= 0 && !mouseDown_ && windows_[static_cast<std::size_t>(over)].actsOnPress;
-        if (actedOnPress_) {
+        // Once one has acted, no other does before the release, even when the first is gone.
+        if (!actedOnPress_ && over >= 0 && !mouseDown_ && windows_[static_cast<std::size_t>(over)].actsOnPress) {
+            actedOnPress_ = true;
             clicked = over;
         }
     } else if (!down) {

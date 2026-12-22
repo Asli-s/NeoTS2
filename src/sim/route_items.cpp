@@ -39,10 +39,10 @@ constexpr float kPostPadding = 0.125f;
 // Floor costs.
 constexpr float kFloorCost = 1;
 constexpr float kGroundCost = 1.3f;  // bare ground, a little slower than floor
-// The strip along a floor's edge.
 constexpr float kLeastFloorCost = 0.5f, kMostFloorCost = 10;
 // How far apart in height a ground tile's corners are where it starts to cost more and where it blocks.
 constexpr float kSlopeStart = 0.5f, kSlopeLimit = 1.0f, kSlopeCost = 20;
+// The strip along a floor's edge.
 constexpr float kEdgeWidth = 0.125f;
 constexpr int kEdgeType = 2;
 // The foundation under a raised floor: the tile itself and a margin around it.
@@ -301,7 +301,6 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
         return false;
     };
 
-    // How far apart a ground tile's corners are in height.
     auto slope = [&](int x, int y) {
         const int ground = -lowestLevel;
         float low = std::numeric_limits<float>::max(), high = std::numeric_limits<float>::lowest();

@@ -252,7 +252,10 @@ bool playableCollider(const Collider& c) {
 EffectSurfaces effectSurfaces(const Scene& lot) {
     EffectSurfaces out;
     out.highestLevel = std::max(lot.boundsTopLevel, lot.groundLevel);
-    out.height = [&lot](int level, float x, float y) { return lot.floorHeight ? lot.floorHeight(level - lot.groundLevel + 1, x, y) : 0.0f; };
+    constexpr float kFarthest = 1e6f;  // keeps a broken effect's places within whole tile numbers
+    out.height = [&lot](int level, float x, float y) {
+        return lot.floorHeight && std::abs(x) < kFarthest && std::abs(y) < kFarthest ? lot.floorHeight(level - lot.groundLevel + 1, x, y) : 0.0f;
+    };
     out.hasFloor = [&lot](int level, float x, float y) { return lot.hasFloor && lot.hasFloor(level, x, y); };
     out.walls = &lot.walls;
     return out;

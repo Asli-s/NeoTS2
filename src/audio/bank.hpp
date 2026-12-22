@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -69,8 +70,8 @@ public:
     // that instance. None when there is neither a track nor a hit list of that key.
     [[nodiscard]] const Track* track(SoundKey key) const;
     [[nodiscard]] std::span<const SampleKey> samples(const Track& track) const;
-    // A sample's bytes, decompressed. Empty when it is not there or cannot be read. Not thread
-    // safe: one thread reads samples once loading is done.
+    // A sample's bytes, decompressed. Empty when it is not there or cannot be read. Any thread may
+    // read once loading is done.
     [[nodiscard]] std::vector<std::uint8_t> readSample(SampleKey key);
 
     // An event's modifiers as the "events" property set lists them, 0 when it lists none.
@@ -117,6 +118,7 @@ private:
     void addSongs(std::uint32_t package, std::span<const dbpf::IndexEntry> entries);
     void addCategories(dbpf::Package& package, std::span<const dbpf::IndexEntry> entries);
     void loadTitles(const std::filesystem::path& installRoot);
+    std::mutex readMutex_;
     std::uint32_t songCount_ = 0;
     std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> songSeen_;  // group, instance, instance high
 

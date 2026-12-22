@@ -15,9 +15,10 @@ constexpr int kMaxTempo = 6000;
 constexpr int kMaxBeatsPerBar = 1024;
 constexpr int kMaxPitchStep = 12;
 constexpr std::size_t kMaxText = 1024 * 1024;
-constexpr std::size_t kMaxSilencedBy = 4096;
+constexpr std::size_t kMaxSilencedBy = 256;
 // The longest wait one update catches up with, so a stall can't run thousands of beats.
 constexpr double kMaxCatchUpMs = 10000;
+constexpr int kMaxBeatsAtOnce = 64;
 
 constexpr int kAlways = 20;
 constexpr int kRankAlways = 100;
@@ -252,10 +253,11 @@ void ScorePlayer::beat(ScoreVoices& voices) {
 
 void ScorePlayer::update(double elapsedMs, ScoreVoices& voices) {
     untilBeatMs_ -= std::clamp(elapsedMs, 0.0, kMaxCatchUpMs);
-    while (untilBeatMs_ <= 0) {
+    for (int beats = 0; untilBeatMs_ <= 0 && beats < kMaxBeatsAtOnce; ++beats) {
         beat(voices);
         untilBeatMs_ += 60000.0 / score_.tempo;
     }
+    untilBeatMs_ = std::max(untilBeatMs_, 0.0);
 }
 
 } // namespace ts2::audio

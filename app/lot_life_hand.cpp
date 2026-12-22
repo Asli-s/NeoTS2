@@ -282,7 +282,8 @@ bool LotLife::handStandsOnPosts(std::uint32_t object) {
     return o != nullptr && (o->data[kPlacementFlagsField] & kOnFenceTop) != 0;
 }
 
-std::optional<ts2::sim::LotSimulation::PlaceRefusal> LotLife::handPlaceRefusal(std::uint32_t object, const HandSpot& spot, bool fencesAllowed) {
+std::optional<ts2::sim::LotSimulation::PlaceRefusal> LotLife::handPlaceRefusal(std::uint32_t object, const HandSpot& spot, bool fencesAllowed,
+                                                                                  bool firstOnly) {
     const auto* o = lotObject(object);
     if (o == nullptr) {
         return ts2::sim::LotSimulation::PlaceRefusal{0, spot.x, spot.y, spot.storey};
@@ -297,7 +298,7 @@ std::optional<ts2::sim::LotSimulation::PlaceRefusal> LotLife::handPlaceRefusal(s
     if (const auto code = ts2::sim::lockedTileRefusal(sim_->world(), *o, at)) {
         return ts2::sim::LotSimulation::PlaceRefusal{*code, spot.x, spot.y, spot.storey};
     }
-    return sim_->groupRefusal(*o, spot.x, spot.y, spot.storey, spot.facing, fencesAllowed);
+    return sim_->groupRefusal(*o, spot.x, spot.y, spot.storey, spot.facing, fencesAllowed, firstOnly);
 }
 
 std::uint32_t LotLife::handPutDownSound(std::uint32_t object) {

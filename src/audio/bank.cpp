@@ -210,6 +210,7 @@ void Bank::load(const fs::path& installRoot) {
 }
 
 std::vector<std::uint8_t> Bank::read(const Location& location) {
+    const std::lock_guard lock(readMutex_);
     try {
         return packages_[location.package]->read(location.entry);
     } catch (const std::exception& ex) {

@@ -894,6 +894,18 @@ void fastSpeedsCutLongSounds() {
     CHECK(left(1100, 3, Group::Stereo) && left(1100, 3, Group::Sfx, 1));
 }
 
+void silencedSoundsOutliveTheirObject() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    Manager manager;
+    const auto silenced = manager.start(request(1, 5), oneShot(), samples, 0);
+    const auto heard = manager.start(request(2, 5), oneShot(), samples, 0);
+    CHECK(silenced && heard);
+    manager.silence(*silenced);
+    manager.stopObject(5);
+    (void)manager.update(10);
+    CHECK(manager.find(*silenced) != nullptr && manager.find(*heard) == nullptr);
+}
+
 void heldMusicStaysHeldAfterAPause() {
     const std::vector<SampleKey> samples{{1, 1}};
     Manager manager;
@@ -1416,6 +1428,7 @@ std::vector<Test> audioTests() {
         {"events start again", eventsStartAgain},
         {"sounds rise over their fade-in", soundsRiseOverTheirFadeIn},
         {"fast speeds cut long sounds", fastSpeedsCutLongSounds},
+        {"silenced sounds outlive their object", silencedSoundsOutliveTheirObject},
         {"held music stays held after a pause", heldMusicStaysHeldAfterAPause},
         {"music follows the screen", musicFollowsTheScreen},
         {"own stations play as listed", ownStationsPlayAsListed},

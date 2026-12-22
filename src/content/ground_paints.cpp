@@ -87,7 +87,7 @@ void GroundPaints::evenOut(std::int32_t x, std::int32_t y) {
             (id == cliff ? kept : others) += *at;
         }
     }
-    const int left = 255 - kept;
+    const int left = std::max(0, 255 - kept);
     if (others <= left) {
         return;
     }

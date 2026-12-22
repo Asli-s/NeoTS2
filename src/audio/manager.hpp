@@ -94,13 +94,12 @@ public:
                                        double nowMs, Dropped* why = nullptr);
     // Ends the sounds an event started on an object (0 for sounds with no object).
     void stopEvent(SoundKey event, std::int16_t object);
-    // Ends every sound of one object, as Stop All Sounds does.
+    // Ends every sound of one object, as Stop All Sounds does, but for silenced ones, whose end others wait for.
     void stopObject(std::int16_t object);
     // Ends one sound: it fades out over its track's fade-out time, or stops at once when that is 0.
     void end(std::uint32_t id);
     // Stops one sound at once.
     void stop(std::uint32_t id);
-    void stopAll();
     // Ends every sound, each by its own fade-out.
     void endAll();
     // Stops every sound outside the music group.

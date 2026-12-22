@@ -34,8 +34,7 @@ struct EffectSurfaces {
 EffectSurfaces effectSurfaces(const Scene& lot);
 
 // Moves a particle of `radius` that flies from `from` to `to`, both on the lot, back to where it touches a floor or a
-// ceiling.
-// Gives the surface's normal towards the particle, or false when it touches none.
+// ceiling. Gives the surface's normal towards the particle, or false when it touches none.
 bool hitFloors(const EffectSurfaces& surfaces, const std::array<float, 3>& from, float radius, std::array<float, 3>& to, std::array<float, 3>& normal);
 // The same for walls.
 bool hitWalls(const EffectSurfaces& surfaces, const std::array<float, 3>& from, float radius, std::array<float, 3>& to, std::array<float, 3>& normal);

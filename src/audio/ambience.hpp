@@ -58,7 +58,6 @@ float ambienceProduct(const AmbienceFactors& factors, const AmbienceConditions& 
 enum AmbienceMark : std::uint32_t { kFloraMark = 1, kWaterMark = 2, kBeachMark = 4, kInsideMark = 8, kGroundMark = 16, kEmptyMark = 32 };
 
 struct AmbienceLayer {
-    std::string name;
     AmbienceFactors enabled;
     // The marks a square needs, and those it may not have.
     std::uint32_t needs = 0;

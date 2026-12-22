@@ -123,7 +123,10 @@ struct Copier {
             return fail("can't copy " + paths::utf8Text(from) + ": " + error.message());
         }
         // A read-only file in the install makes a read-only copy, which a newer pack's copy couldn't replace.
-        fs::permissions(to, fs::perms::owner_write, fs::perm_options::add, error);
+        // One that is writable already is left alone, as some drives refuse any change.
+        if (const auto status = fs::status(to, error); !error && (status.permissions() & fs::perms::owner_write) == fs::perms::none) {
+            fs::permissions(to, fs::perms::owner_write, fs::perm_options::add, error);
+        }
         return !error || fail("can't write to " + paths::utf8Text(to) + ": " + error.message());
     }
 

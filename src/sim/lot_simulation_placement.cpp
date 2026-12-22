@@ -38,7 +38,8 @@ void LotSimulation::takeAwningPosts(const content::Lot& lot) {
     if (grid == lot.grids.end() || grid->second.elementSize != 2 * sizeof(std::int32_t)) {
         return;
     }
-    const std::int32_t firstLevel = lot.roomGraph ? lot.roomGraph->firstLevel : 0;
+    constexpr std::int32_t kMostLevels = 64;  // for broken files
+    const std::int32_t firstLevel = lot.roomGraph ? std::clamp(lot.roomGraph->firstLevel, -kMostLevels, kMostLevels) : 0;
     const content::Awnings awnings(grid->second, content::awningWalls(lot));
     const auto& g = grid->second;
     for (std::int32_t level = 0; g.contains(level, 0, 0); ++level) {
@@ -72,7 +73,7 @@ std::vector<GameRect> LotSimulation::placementFootprint(const SimObject& placed,
 const SimObject* LotSimulation::objectOnPost(std::int32_t x, std::int32_t y, std::int32_t level,
                                              const std::function<bool(const SimObject&)>& leaveOut) const {
     constexpr std::size_t kContainerField = 2;
-    constexpr std::int32_t kFixed = 65536;
+    constexpr std::int64_t kFixed = 65536;
     return world_.nextAfter(std::numeric_limits<std::int16_t>::min(), [&](const SimObject& o) {
         return !o.removed && o.level == level && o.x == x * kFixed && o.y == y * kFixed && o.data[kContainerField] <= 0 && !leaveOut(o);
     });
@@ -302,7 +303,9 @@ std::optional<LotSimulation::PlaceRefusal> LotSimulation::groupRefusal(const Sim
     if (onStage != 0 && onStage != countedParts) {
         errors.add({kStage, x, y, level});
     }
-    gateErrors(errors, spots);
+    if (!errors.enough()) {
+        gateErrors(errors, spots);
+    }
     return errors.shown();
 }
 

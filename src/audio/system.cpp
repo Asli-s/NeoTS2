@@ -35,6 +35,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace ts2::audio {
@@ -291,6 +292,7 @@ struct System::Impl : SectionVoices, AmbienceVoices, MusicGroups {
     // The ambience of the lot or neighborhood shown, none while there is none to hear.
     AmbiencePlayer ambience;
     std::optional<AmbienceScene> ambienceScene;
+    std::map<std::pair<std::uint32_t, std::string>, std::optional<AmbientScore>> scores;
     // The songs decoded ahead, which the cache trim keeps.
     std::unordered_set<std::uint64_t> upcoming;
     std::chrono::steady_clock::time_point lastUpdate = now();
@@ -322,8 +324,13 @@ struct System::Impl : SectionVoices, AmbienceVoices, MusicGroups {
     void takeDecoded();
     void trimCache();
     void syncMixer(const std::vector<Manager::Output>& outputs);
-    void hold(Music group) override { holdFor(group, true, bank.tuning().musicPauseFadeMs); }
-    void carryOn(Music group) override { holdFor(group, false, bank.tuning().musicPauseFadeMs); }
+    // The loader thread writes the bank's until it is done.
+    [[nodiscard]] const Tuning& currentTuning() const {
+        static const Tuning defaults;
+        return started ? bank.tuning() : defaults;
+    }
+    void hold(Music group) override { holdFor(group, true, currentTuning().musicPauseFadeMs); }
+    void carryOn(Music group) override { holdFor(group, false, currentTuning().musicPauseFadeMs); }
     void endGroup(Music group) override;
     void playGroup(Music group) override;
     [[nodiscard]] bool groupPlays(Music group) const override;
@@ -383,7 +390,8 @@ void System::Impl::feed(void* userdata, SDL_AudioStream* stream, int additional,
         std::fill_n(self->mixBuffer.begin(), pass * kOutputChannels, 0.0f);
         mixVoices(self->voices, self->mixBuffer.data(), pass);
         for (std::size_t i = 0; i < pass * kOutputChannels; ++i) {
-            self->outBuffer[i] = static_cast<std::int16_t>(std::clamp(self->mixBuffer[i], -32768.0f, 32767.0f));
+            const float sample = self->mixBuffer[i];
+            self->outBuffer[i] = std::isfinite(sample) ? static_cast<std::int16_t>(std::clamp(sample, -32768.0f, 32767.0f)) : std::int16_t{0};
         }
         SDL_PutAudioStreamData(stream, self->outBuffer.data(), static_cast<int>(pass * kOutputChannels * sizeof(std::int16_t)));
         frames -= pass;
@@ -531,7 +539,8 @@ void System::Impl::syncMixer(const std::vector<Manager::Output>& outputs) {
             voice.advancing = output.advancing;
             voice.step = static_cast<double>(voice.pcm->sampleRate) / kOutputRate * output.pitch;
             const Manager::Instance* instance = manager.find(output.id);
-            if (voice.filtered && instance != nullptr && instance->request.lopass != voice.lopass) {
+            if (instance != nullptr && instance->request.lopass != voice.lopass) {
+                voice.filtered = instance->request.lopass > 0 || instance->request.hipass > 0;
                 voice.lopass = instance->request.lopass;
                 for (Biquad& filter : voice.lowpass) {
                     filter.reshape(Biquad::lowpass(voice.lopass, kOutputRate));
@@ -638,7 +647,12 @@ std::uint32_t System::Impl::play(std::int16_t object, const std::string& name, s
 }
 
 std::optional<AmbientScore> System::Impl::score(std::uint32_t group, const std::string& name) {
-    auto found = bank.ambientScore(group, name);
+    const auto [kept, added] = scores.try_emplace({group, name});
+    if (!added) {
+        return kept->second;
+    }
+    auto& found = kept->second;
+    found = bank.ambientScore(group, name);
     if (!found) {
         diag::warnOnce("audio: the ambience score " + name + " is not readable");
     } else {
@@ -850,7 +864,7 @@ void System::Impl::endGroup(Music group) {
         stereos.clear();
         stereosHeld = false;
     } else if (const char* category = categoryOf(group)) {
-        manager.fadeOut(music[category].id, bank.tuning().musicFadeOutMs);
+        manager.fadeOut(music[category].id, currentTuning().musicFadeOutMs);
         music[category] = {};
     }
 }
@@ -867,7 +881,7 @@ bool System::Impl::groupPlays(Music group) const {
     }
     const char* category = categoryOf(group);
     const auto state = category != nullptr ? music.find(category) : music.end();
-    return state != music.end() && state->second.active && !state->second.held;
+    return state != music.end() && state->second.id != 0 && !state->second.held;
 }
 
 void System::Impl::updateMusic() {
@@ -932,13 +946,7 @@ void System::Impl::startStation(const Event& event, const std::string& station, 
         return;
     }
     // A stereo plays one station: choosing another replaces it.
-    std::erase_if(stereos, [&](const StereoPlay& play) {
-        if (play.request.object != event.object) {
-            return false;
-        }
-        manager.fadeOut(play.id, kStereoFadeMs);
-        return true;
-    });
+    endStereos([&](const StereoPlay& play) { return play.request.object == event.object; });
     Request request;
     request.track = soundKey(event.name);
     request.event = request.track;
@@ -1257,6 +1265,7 @@ void System::stopAll() {
     impl_->ambience.clear(*impl_);
     impl_->stereos.clear();
     impl_->stitcher.clear(*impl_);
+    (void)takeMusicCues();
     impl_->manager.stopAllButMusic();
 }
 

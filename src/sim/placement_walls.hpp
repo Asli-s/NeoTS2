@@ -43,7 +43,7 @@ public:
     // 0x100 to 0x800 forbid one, and a diagonal forbids one unless 0x20 or 0x80 allows it. A wall or
     // fence on a forbidden side is code 8. A needed wall missing, or one that holds no objects, is code
     // 7, 0x3B on a tile with a diagonal wall, or 1 for `standsInFor` objects. An object with bit 0x1000
-    // (a gate) needs a fence or half wall instead, one `standsOn` takes by its GUID, and a needed one
+    // (a gate) needs a fence or half wall instead, one `standsOn` takes by its style, and a needed one
     // missing is code 0x89. With `fencesAllowed`, only a wall on a forbidden side refuses.
     struct SideRefusal {
         std::int16_t code = 0;
@@ -53,7 +53,7 @@ public:
                                                    std::int16_t direction, bool standsInFor, bool fencesAllowed = false,
                                                    const std::function<bool(std::uint32_t fence)>& standsOn = {}) const;
 
-    // The fence or half wall GUID of the post at the grid point (x, y) on `level`.
+    // The style of the fence or half wall whose post is at the grid point (x, y) on `level`.
     [[nodiscard]] std::optional<std::uint32_t> post(std::int32_t x, std::int32_t y, std::int32_t level) const;
     // Whether a wall of wall graph 7, the light-blocking walls, touches the grid point (x, y).
     [[nodiscard]] bool lightWallAt(std::int32_t x, std::int32_t y, std::int32_t level) const {

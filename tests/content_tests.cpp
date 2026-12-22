@@ -2783,6 +2783,9 @@ void aStoreyOpensAsTheGame() {
     }
 
     // Building opens five storeys at most, and a lot whose grids don't agree on its storeys stays as it is.
+    content::Lot deep = lot;
+    deep.worldBounds->minLevel = deep.roomGraph->firstLevel = -1000000;
+    CHECK(!content::openStoreysTo(deep, 9));
     CHECK(content::openStoreysTo(lot, 9) && lot.worldBounds->maxLevel == content::kHighestOpenedLevel);
     CHECK(lot.grids.at(content::kFloorHeightGridInstance).f32(4, 0, 1, 0) == 12.75f);
     CHECK(!content::openStoreysTo(lot, 9));
@@ -3260,6 +3263,10 @@ void steepGroundIsPaintedAsCliff() {
     CHECK(cliffs.follow(lot, rules) && paint(1, 10, 10) == 0);
     ground(grid([](std::int32_t x, std::int32_t) { return x >= 3 ? 2.0f : 0.0f; }));
     CHECK(!cliffs.follow(lot, rules) && paint(1, 10, 10) == 0);
+
+    ground(grid([](std::int32_t x, std::int32_t) { return x >= 3 ? 3e38f : -3e38f; }));
+    (void)cliffs.follow(lot, rules);
+    CHECK(paint(1, 10, 10) == 0);
 }
 
 // A wall over a pool's water is refused, one along its edge is not.

@@ -13,7 +13,6 @@ namespace ts2::content {
 
 namespace {
 
-// Each section of `graph` whose style is in `missing`, with that style.
 std::vector<std::pair<WallSegment, std::uint32_t>> sectionsOf(const Lot& lot, std::uint32_t graph, const std::vector<walllayer::Entry>& coverings,
                                                               const std::set<std::uint32_t>& missing) {
     std::vector<std::pair<WallSegment, std::uint32_t>> out;

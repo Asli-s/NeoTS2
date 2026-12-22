@@ -1,9 +1,10 @@
 #include "audio/ambience.hpp"
 
+#include "parse_float.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 
@@ -16,6 +17,7 @@ constexpr std::size_t kMaxSquares = 4000;
 // A broken file can't make endless lists.
 constexpr std::size_t kMaxWords = 256;
 constexpr std::size_t kMaxScorePlaces = 9;
+constexpr float kMostFactor = 1e6f;
 constexpr double kEaseEveryMs = 50;
 constexpr double kLoopRetryMs = 1000;
 
@@ -49,12 +51,8 @@ std::vector<std::string> words(std::string_view text) {
 
 std::optional<float> number(std::string_view text) {
     text = trim(text);
-    float value = 0;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(value)) {
-        return std::nullopt;
-    }
-    return value;
+    const auto value = ts2::parseFloat(text);
+    return value && std::isfinite(*value) ? value : std::nullopt;
 }
 
 using Properties = std::map<std::string, std::string>;
@@ -182,7 +180,7 @@ AmbienceCurve readAmbienceCurve(std::string_view text) {
         if (!x || !y) {
             return {};
         }
-        curve.points.emplace_back(*x, *y);
+        curve.points.emplace_back(std::clamp(*x, -kMostFactor, kMostFactor), std::clamp(*y, -kMostFactor, kMostFactor));
     }
     return curve;
 }
@@ -239,7 +237,7 @@ float ambienceProduct(const AmbienceFactors& factors, const AmbienceConditions& 
     std::optional<float> product;
     for (const AmbienceFactor& factor : factors) {
         if (const auto value = ambienceWord(factor.word, now, outsideness)) {
-            product = product.value_or(1.0f) * factor.curve.at(*value);
+            product = std::clamp(product.value_or(1.0f) * factor.curve.at(*value), -kMostFactor, kMostFactor);
         }
     }
     return product.value_or(none);
@@ -262,7 +260,6 @@ void fixSeasons(AmbienceFactors& enabled) {
 AmbienceLayer readAmbienceLayer(const Properties& properties) {
     const Values values(properties);
     AmbienceLayer layer;
-    layer.name = values.text("name");
     layer.enabled = values.factors("enabledprimitiveids");
     fixSeasons(layer.enabled);
     layer.needs = marks(values.text("andpartitionprimitiveids"));
@@ -373,7 +370,6 @@ void AmbienceEase::step(double elapsedMs, float steps, float least) {
     }
 }
 
-// Starts a score's sounds, each at one of the places its layer found.
 class AmbiencePlayer::ScoreOutput : public ScoreVoices {
 public:
     ScoreOutput(const AmbienceLayer& layer, State& state, AmbienceVoices& voices, std::mt19937& random)

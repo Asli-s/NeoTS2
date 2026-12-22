@@ -80,6 +80,10 @@ bool openStoreysTo(Lot& lot, std::int32_t level) {
         return false;
     }
     const std::int64_t levels = std::int64_t{highest} - lot.worldBounds->minLevel + 1;
+    constexpr std::int64_t kMostLevels = 64;  // for broken files
+    if (std::int64_t{wanted} - lot.worldBounds->minLevel + 1 > kMostLevels) {
+        return false;
+    }
     const auto graphAgrees = [levels](const auto& entry) { return entry.second.levels == levels; };
     if (!lot.grids.contains(kFloorGridInstance) || !lot.grids.contains(kFloorHeightGridInstance) || lot.roomGraph->levels != levels ||
         !std::ranges::all_of(lot.grids, [&](const auto& entry) { return agrees(entry.first, entry.second, levels); }) ||

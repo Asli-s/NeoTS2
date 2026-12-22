@@ -62,7 +62,8 @@ bool unchanging(const effects::DecalBlock& d) {
     };
     return (d.draw == Block::Draw::Decal || d.draw == Block::Draw::Behind) && (d.flags & ~(Block::kLight | Block::kStatic)) == 0 &&
            d.lifeMode == Block::Life::Loops && !d.texture.empty() && !d.size.values.empty() && constant(d.rotation) && constant(d.size) && constant(d.alpha) &&
-           constant(d.aspect) && d.colours.size() <= 1 && !(d.alphaVary > 0) && !(d.sizeVary > 0) && !(d.rotationVary > 0);
+           constant(d.aspect) && d.colours.size() <= 1 &&
+           std::ranges::all_of(d.colours, [](const auto& c) { return std::isfinite(c[0] + c[1] + c[2]); }) && !(d.alphaVary > 0) && !(d.sizeVary > 0) && !(d.rotationVary > 0);
 }
 
 EmitterPlace placeOf(const Component& c) {

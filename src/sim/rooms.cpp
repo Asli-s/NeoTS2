@@ -251,13 +251,13 @@ RoomMap::RoomMap(const array3d::Array3D& savedRooms, std::int32_t firstLevel) {
         }
         return;
     }
-    width_ = static_cast<std::int32_t>(savedRooms.width);
-    height_ = static_cast<std::int32_t>(savedRooms.height);
-    levelCount_ = static_cast<std::int32_t>(savedRooms.levels);
     if (firstLevel < -kMaxLevels || firstLevel > kMaxLevels) {
         diag::warnOnce("rooms: saved rooms starting past level 16 are dropped");
         return;
     }
+    width_ = static_cast<std::int32_t>(savedRooms.width);
+    height_ = static_cast<std::int32_t>(savedRooms.height);
+    levelCount_ = static_cast<std::int32_t>(savedRooms.levels);
     firstLevel_ = firstLevel;
     quarterRoom_.assign(static_cast<std::size_t>(levelCount_) * width_ * height_ * 4, kNoRoom);
     for (std::int32_t l = 0; l < levelCount_; ++l) {

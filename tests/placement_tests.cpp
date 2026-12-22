@@ -1,6 +1,7 @@
 // The placement test's rules for Buy and Build mode.
 #include "test_support.hpp"
 
+#include "formats/walllayer.hpp"
 #include "sim/build_limits.hpp"
 #include "sim/cheats.hpp"
 #include "sim/floor_support.hpp"
@@ -262,6 +263,11 @@ void wallsThroughFootprints() {
         return ts2::sim::PlacementWalls(styled).sides(0x1001, 1, 1, 0, 0, false, false, [&](std::uint32_t f) { return takes && f == kFence; });
     };
     CHECK(!gate(kFence, true));
+    CHECK(!ts2::sim::PlacementWalls([&] {
+        ts2::content::Lot styled = lot;
+        styled.wallCoverings = {{1, ts2::walllayer::kPicketFence, 0, 0}};
+        return styled;
+    }()).sides(0x1001, 1, 1, 0, 0, false, false, [](std::uint32_t f) { return f == ts2::walllayer::kPicketFence; }));
     CHECK(gate(kFence, false) && gate(kFence, false)->code == 0x89);
     CHECK(gate(kWall, true) && gate(kWall, true)->code == 0x89);
 
@@ -428,7 +434,7 @@ void apartmentBuildingsKeepTheirParts() {
     dorm.dorm = true;
     CHECK(dorm.dormKeeps(object(1, 0, 8), master) && dorm.dormKeeps(object(1, 0, 9), master));
     CHECK(!dorm.dormKeeps(object(1, 0), master) && !none.dormKeeps(object(1, 0, 8), master));
-    for (const std::uint16_t type : {1, 8, 0x80}) {
+    for (const std::uint16_t type : {std::uint16_t{1}, std::uint16_t{8}, std::uint16_t{0x80}}) {
         master.definition.fields[0x45] = type;
         CHECK(dorm.dormKeeps(object(1, 0), master));
     }

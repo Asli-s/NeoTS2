@@ -1178,14 +1178,21 @@ void LotSceneBuilder::drawWalls() {
     for (const auto& w : walls_) {
         for (const bool left : {true, false}) {
             const auto key = faceKey(w, left);
-            if (!maps.wallRects.contains(key)) {
+            const auto [place, added] = maps.wallRects.try_emplace(key);
+            auto& rect = place->second;
+            if (added) {
                 const int i = maps.wallSlots++;
-                const int x0 = (i % kPerRow) * kRectWidth, y1 = (i / kPerRow + 1) * kRectHeight;
-                const auto size = lightmaptexels::panelSize(w.rooms[left ? 0 : 1] != 0, lightMetres(w));
-                maps.wallRects[key] = {x0, y1 - size.height, x0 + size.width, y1};
-                if (w.toRoof) {
-                    maps.atticFaces[key] = metresHigh(w);
-                }
+                rect.x0 = (i % kPerRow) * kRectWidth;
+                rect.y1 = (i / kPerRow + 1) * kRectHeight;
+            }
+            // A roof put over a wall or taken off it changes its height.
+            const auto size = lightmaptexels::panelSize(w.rooms[left ? 0 : 1] != 0, lightMetres(w));
+            rect.x1 = rect.x0 + size.width;
+            rect.y0 = rect.y1 - size.height;
+            if (w.toRoof) {
+                maps.atticFaces[key] = metresHigh(w);
+            } else {
+                maps.atticFaces.erase(key);
             }
             if (w.flatOutdoorLight && std::find(maps.outdoorFaces.begin(), maps.outdoorFaces.end(), key) == maps.outdoorFaces.end()) {
                 maps.outdoorFaces.push_back(key);

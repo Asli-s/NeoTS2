@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <numbers>
 #include <optional>
-#include <span>
 #include <utility>
 
 namespace ts2::content {
@@ -44,7 +43,8 @@ struct Ground {
         const std::size_t corners = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
         heights.reserve(corners);
         water.reserve(wet ? corners : 0);
-        const auto finite = [](float v) { return std::isfinite(v) ? v : 0.0f; };
+        constexpr float kMostHeight = 1e6f;  // for broken files
+        const auto finite = [](float v) { return std::abs(v) <= kMostHeight ? v : 0.0f; };
         for (std::int32_t y = 0; y < height; ++y) {
             for (std::int32_t x = 0; x < width; ++x) {
                 heights.push_back(finite(found->second.f32(level, x, y, 0)));
@@ -200,8 +200,7 @@ bool CliffPaint::follow(Lot& lot, const CliffRules& rules) {
     if (ground.heights == heights_) {
         return false;
     }
-    GroundPaints paints(lot);
-    const bool fits = paints.fits(ground.columns, ground.rows);
+    std::optional<GroundPaints> paints;  // opening them adds their names to the lot
     std::vector<std::array<std::int32_t, 2>> touched;
     for (std::int32_t y = 0; y + 1 < ground.rows; ++y) {
         for (std::int32_t x = 0; x + 1 < ground.columns; ++x) {
@@ -215,7 +214,10 @@ bool CliffPaint::follow(Lot& lot, const CliffRules& rules) {
                     continue;
                 }
                 was = cliff ? 1 : 0;
-                if (!fits) {
+                if (!paints) {
+                    paints.emplace(lot);
+                }
+                if (!paints->fits(ground.columns, ground.rows)) {
                     continue;
                 }
                 eachPoint(q, [&](std::int32_t px, std::int32_t py, float inward, float along) {
@@ -226,14 +228,14 @@ bool CliffPaint::follow(Lot& lot, const CliffRules& rules) {
                         strength = static_cast<std::uint8_t>(std::clamp(v, 0.0f, 255.0f));
                     }
                     const std::int32_t atX = x * kPaintStepsPerTile + px, atY = y * kPaintStepsPerTile + py;
-                    paints.set(atX, atY, GroundPaint::Cliff, strength);
+                    paints->set(atX, atY, GroundPaint::Cliff, strength);
                     touched.push_back({atX, atY});
                 });
             }
         }
     }
     for (const auto& [x, y] : touched) {
-        paints.evenOut(x, y);
+        paints->evenOut(x, y);
     }
     heights_ = std::move(ground.heights);
     return !touched.empty();

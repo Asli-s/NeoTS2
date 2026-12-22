@@ -49,7 +49,6 @@ public:
     // The objects whose part began or fell silent since the last call. The game then sets their
     // attribute 25 to 1, which the scripts of the instruments wait for.
     [[nodiscard]] std::vector<std::int16_t> takeCues();
-    // The objects playing a part.
     [[nodiscard]] std::vector<std::int16_t> objects() const;
 
 private:
