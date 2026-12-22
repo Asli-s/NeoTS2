@@ -64,11 +64,13 @@ std::vector<RegisteredPack> wineRegisteredPacks(std::string_view systemReg, cons
 bool sameFolder(const std::filesystem::path& a, const std::filesystem::path& b);
 
 // The installs this computer's game launchers recorded, checked. On macOS, the Mac App Store
-// edition's apps in /Applications and ~/Applications. Empty elsewhere.
+// edition's apps in /Applications, ~/Applications and their subfolders. Empty elsewhere.
 std::vector<GameInstall> findInstalls();
 
-// The apps in the given folders that hold the Mac edition's base game (see isMacAppGameFolder),
-// checked, whatever the apps are named.
+// True for an app that holds the Mac edition's base game (see isMacAppGameFolder), whatever its name.
+bool isMacGameApp(const std::filesystem::path& app);
+
+// Those apps in the given folders and up to two folders below them, checked.
 std::vector<GameInstall> macAppInstalls(const std::vector<std::filesystem::path>& applicationFolders);
 
 // The names the original games give their save folders in "EA Games": the games' own defaults

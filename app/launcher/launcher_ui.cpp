@@ -92,13 +92,22 @@ bool samePath(const fs::path& a, const fs::path& b) {
 }
 
 // Adds an install the player picked, unless it is listed already. Returns its index.
-int addInstall(LauncherState& state, const fs::path& root) {
+int addInstall(LauncherState& state, fs::path root) {
+    // The Mac edition is an app, listed as such when the player picks the folder it is in.
+    if (!paths::isMacGameApp(root)) {
+        if (const auto apps = paths::macAppInstalls({root}); apps.size() == 1) {
+            root = apps.front().root;
+        }
+    }
     for (std::size_t i = 0; i < state.installs.size(); ++i) {
         if (samePath(state.installs[i].root, root)) {
             return static_cast<int>(i);
         }
     }
     paths::GameInstall install;
+    if (paths::isMacGameApp(root)) {
+        install.edition = paths::Edition::SuperCollection;
+    }
     install.root = root;
     install.check = paths::checkInstall(root);
     // Any save folder works with any install, so a picked install offers the ones already listed.
@@ -318,13 +327,19 @@ bool picking(LauncherState& state) {
     return state.picked.what != Picking::Nothing;
 }
 
-void pickFolder(LauncherState& state, SDL_Window* window, Picking what) {
+// `app` asks for a Mac app instead, which the system's folder dialog can't choose.
+void pickFolder(LauncherState& state, SDL_Window* window, Picking what, bool app = false) {
     {
         std::lock_guard<std::mutex> guard(state.picked.lock);
         state.picked.what = what;
         state.picked.folder.reset();
     }
-    SDL_ShowOpenFolderDialog(folderPicked, &state.picked, window, nullptr, false);
+    if (app) {
+        static constexpr SDL_DialogFileFilter kApps{"Applications", "app"};
+        SDL_ShowOpenFileDialog(folderPicked, &state.picked, window, &kApps, 1, nullptr, false);
+    } else {
+        SDL_ShowOpenFolderDialog(folderPicked, &state.picked, window, nullptr, false);
+    }
 }
 
 // Takes a folder the player picked since the last frame.
@@ -417,6 +432,17 @@ void drawInstalls(LauncherState& state, SDL_Window* window, const LauncherFonts&
     ImGui::BeginDisabled(picking(state));
     if (ImGui::Button("Add another install...")) {
         pickFolder(state, window, Picking::Install);
+    }
+#ifdef __APPLE__
+    constexpr bool kMac = true;
+#else
+    constexpr bool kMac = false;
+#endif
+    if (kMac) {
+        ImGui::SameLine();
+        if (ImGui::Button("Add an app...")) {
+            pickFolder(state, window, Picking::Install, true);
+        }
     }
     ImGui::EndDisabled();
 }

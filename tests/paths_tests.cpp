@@ -129,13 +129,16 @@ void macAppInstallsAreFound() {
     const fs::path applications = root / "Applications";
     touch(applications / "The Sims 2 Super Collection.app" / "Contents" / "Assets" / "TSData" / "Res" / "Objects" / "objects.package");
     touch(applications / "Old 32-bit.app" / "Contents" / "Home" / "TSData" / "Res" / "Objects" / "objects.package");
+    touch(applications / "Games" / "Sims" / "The Sims 2.app" / "Contents" / "Assets" / "TSData" / "Res" / "Objects" / "objects.package");
+    touch(applications / "a" / "b" / "c" / "Too deep.app" / "Contents" / "Assets" / "TSData" / "Res" / "Objects" / "objects.package");
     fs::create_directories(applications / "Other.app" / "Contents" / "Resources");
     fs::create_directories(applications / "Not an app" / "Contents" / "Assets" / "TSData");
     const auto installs = ts2::paths::macAppInstalls({applications, root / "missing"});
-    CHECK(installs.size() == 2);
+    CHECK(installs.size() == 3);
+    CHECK(!ts2::paths::isMacGameApp(applications / "Other.app"));
     for (const auto& install : installs) {
         const auto name = install.root.filename();
-        CHECK(name == "The Sims 2 Super Collection.app" || name == "Old 32-bit.app");
+        CHECK(name == "The Sims 2 Super Collection.app" || name == "Old 32-bit.app" || name == "The Sims 2.app");
         CHECK(install.edition == ts2::paths::Edition::SuperCollection);
         CHECK(install.check.ready() && install.saveFolders.empty());
     }

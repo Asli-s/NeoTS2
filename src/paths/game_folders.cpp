@@ -176,25 +176,35 @@ fs::path commonFolder(const std::vector<fs::path>& folders) {
     return common;
 }
 
+bool isMacGameApp(const fs::path& app) {
+    std::error_code error;
+    return foldedName(app.filename()).ends_with(".app") && (fs::is_directory(app / "Contents" / "Assets" / "TSData", error) ||
+                                                            fs::is_directory(app / "Contents" / "Home" / "TSData", error));
+}
+
 std::vector<GameInstall> macAppInstalls(const std::vector<fs::path>& applicationFolders) {
     // An Applications folder holds a few hundred apps. The limit stops at a folder far larger.
-    constexpr int kMaxApps = 10000;
+    constexpr int kMaxEntriesPerFolder = 10000;
+    constexpr int kMaxSubfolders = 2;  // levels below the given folder
     std::vector<GameInstall> installs;
     for (const fs::path& folder : applicationFolders) {
         std::error_code error;
         int entries = 0;
-        for (fs::directory_iterator it(folder, fs::directory_options::skip_permission_denied, error), end;
-             !error && it != end && ++entries <= kMaxApps; it.increment(error)) {
+        for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, error), end;
+             !error && it != end && ++entries <= kMaxEntriesPerFolder; it.increment(error)) {
             std::error_code typeError;
-            const fs::path& app = it->path();
-            if (!foldedName(app.filename()).ends_with(".app") || (!fs::is_directory(app / "Contents" / "Assets" / "TSData", typeError) &&
-                                                                 !fs::is_directory(app / "Contents" / "Home" / "TSData", typeError))) {
+            const fs::path& path = it->path();
+            const bool app = foldedName(path.filename()).ends_with(".app");
+            if (app || it.depth() >= kMaxSubfolders || it->is_symlink(typeError)) {
+                it.disable_recursion_pending();
+            }
+            if (!app || !isMacGameApp(path)) {
                 continue;
             }
             GameInstall install;
             install.edition = Edition::SuperCollection;
-            install.root = app;
-            install.check = checkInstall(app);
+            install.root = path;
+            install.check = checkInstall(path);
             installs.push_back(std::move(install));
         }
     }
