@@ -74,6 +74,7 @@ public:
     // An event's modifiers as the "events" property set lists them, 0 when it lists none.
     [[nodiscard]] std::uint32_t listedMask(std::string_view event) const;
     [[nodiscard]] const AliasMap& aliases() const { return aliases_; }
+    [[nodiscard]] const SkillWords& skillWords() const { return skillWords_; }
     [[nodiscard]] const Tuning& tuning() const { return tuning_; }
     [[nodiscard]] std::size_t trackCount() const { return tracks_.size(); }
     // The songs of a music category (the name `musiccategories` lists), each readable with readSample.
@@ -121,6 +122,7 @@ private:
     std::vector<Category> categories_;
     std::unordered_map<std::uint64_t, std::uint32_t> eventMasks_;
     AliasMap aliases_;
+    SkillWords skillWords_;
     Tuning tuning_;
 };
 

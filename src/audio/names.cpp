@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cctype>
+#include <charconv>
 
 namespace ts2::audio {
 
@@ -140,18 +141,59 @@ AliasMap aliasMap(const std::map<std::string, std::string>& aliases) {
     return out;
 }
 
-std::string trackName(std::string_view event, std::uint32_t mask, const NameInputs& inputs, const AliasMap& aliases) {
+NumberWords numberWords(std::string_view list) {
+    constexpr std::size_t kMaxWords = 64;
+    NumberWords out;
+    bool number = true;
+    while (!list.empty() && out.from.size() <= kMaxWords) {
+        const std::size_t comma = list.find(',');
+        const std::string_view part = trim(list.substr(0, comma));
+        if (number) {
+            int value = 0;
+            if (std::from_chars(part.data(), part.data() + part.size(), value).ec != std::errc{}) {
+                break;
+            }
+            out.from.push_back(value);
+        } else {
+            out.words.emplace_back(part);
+        }
+        number = !number;
+        list.remove_prefix(comma == std::string_view::npos ? list.size() : comma + 1);
+    }
+    return out;
+}
+
+std::optional<std::string> wordFor(const NumberWords& list, int value) {
+    if (list.words.empty() || list.from.size() != list.words.size() + 1) {
+        return std::nullopt;
+    }
+    std::size_t i = 0;
+    while (i + 1 < list.words.size() && value >= list.from[i + 1]) {
+        ++i;
+    }
+    return list.words[i];
+}
+
+std::string trackName(std::string_view event, std::uint32_t mask, const NameInputs& inputs, const AliasMap& aliases, const SkillWords& skills) {
     std::string name(event);
     for (int id = 0; id < 32; ++id) {
         if ((mask & bit(id)) == 0) {
             continue;
         }
         switch (id) {
-        case modifier::kDestSurface: append(name, inputs.destSurface); break;
+        case modifier::kDestSurface: {
+            const bool ground = inputs.destOnGround && (mask & bit(modifier::kSourceSurface)) != 0;
+            append(name, ground ? inputs.destFootstep : inputs.destSurface);
+            break;
+        }
         case modifier::kSourceSurface: append(name, inputs.sourceSurface); break;
         case modifier::kObjectQuality: append(name, inputs.quality); break;
+        case modifier::kDestFootstep: append(name, inputs.destFootstep); break;
+        case modifier::kSourceFootstep: append(name, inputs.sourceFootstep); break;
         case modifier::kVox:
-            if (inputs.speaker) {
+            if (inputs.voice) {
+                append(name, inputs.voice);
+            } else if (inputs.speaker) {
                 append(name, voxSuffix(*inputs.speaker));
             }
             break;
@@ -160,7 +202,12 @@ std::string trackName(std::string_view event, std::uint32_t mask, const NameInpu
                 name = it->second;
             }
             break;
-        default: break;
+        default:
+            if (id >= modifier::kFirstSkill && id <= modifier::kLastSkill && inputs.skills) {
+                const auto skill = static_cast<std::size_t>(id - modifier::kFirstSkill);
+                append(name, wordFor(skills[skill], (*inputs.skills)[skill]));
+            }
+            break;
         }
     }
     return name;

@@ -118,6 +118,14 @@ void RouteGrid::remove(RouteItemKind kind, std::span<const std::uint32_t> owners
     }
 }
 
+void RouteGrid::setCosts(const std::function<float(const RouteItem&)>& costOf) {
+    for (RouteItem& item : items_) {
+        if (const float cost = costOf(item); !std::isnan(cost)) {
+            item.cost = cost;
+        }
+    }
+}
+
 std::vector<RouteItem> RouteGrid::itemsOf(RouteItemKind kind, std::uint32_t owner) const {
     std::vector<RouteItem> found;
     for (const RouteItem& item : items_) {

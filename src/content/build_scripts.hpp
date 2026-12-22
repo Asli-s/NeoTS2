@@ -73,6 +73,8 @@ struct BuildScripts {
     // What walking a tile of a floor pattern costs a route (routingCost), by pattern name. The street
     // costs 4 and its crosswalks 1, as every pattern that isn't here does.
     std::map<std::string, float> floorRoutingCosts;
+    // What each floor pattern sounds like underfoot (surfaceType), such as "cment" or "wdeck", by pattern name.
+    std::map<std::string, std::string> floorSurfaces;
     // What each tile or wall side with a pattern takes from its room's score (crapScore), by
     // pattern name, for those that take any: a bare plywood foundation 1, a blank wall 0.1.
     std::map<std::string, float> floorCrapScores, wallCrapScores;

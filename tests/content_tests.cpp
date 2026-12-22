@@ -65,6 +65,8 @@ void buildScriptsReadPatternsAndWallStyles() {
     b.addPatterns("# comment\r\nwallPattern \"deckredwood\"\r\nmaterial \"wall_deckRedwoodAlpha_base\"\r\nnotInCatalog\r\n", true);
     b.addPatterns("floorPattern \"sidewalk\"\nmaterial \"floor_sidewalk\"\n", false);
     b.addPatterns("floorPattern \"Road_Asphalt\"\nroutingCost 4\nfloorPattern \"broken\"\nroutingCost -2\nfloorPattern \"worse\"\nroutingCost nan\n", false);
+    b.addPatterns("floorPattern \"deckRedwood\"\nsurfaceType \"wdeck\"\n", false);
+    CHECK(b.floorSurfaces == (std::map<std::string, std::string>{{"deckredwood", "wdeck"}}));
     CHECK(b.floorRoutingCosts == (std::map<std::string, float>{{"road_asphalt", 4.0f}}));
     b.addPatterns("wallPattern \"Blank\"\nmaterial \"wall_wallBoard\"\nnotInCatalog\ncrapScore 0.1\ndefault\n", true);
     CHECK(b.defaultWallPattern == "blank" && b.defaultFloorPattern.empty());

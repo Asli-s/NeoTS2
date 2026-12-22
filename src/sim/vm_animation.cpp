@@ -131,6 +131,7 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
         sim.animation.reset();
         return true;
     }
+    sim.handling = 0;
     const AnimateOperands a = animateOperands(in.operands);
     const std::int16_t entry = a.entryFromParam ? slotAt(f.params, a.entry, "param") : static_cast<std::int16_t>(a.entry);
     std::optional<std::string> name;
@@ -234,6 +235,7 @@ std::optional<bool> Execution::animateSim(const bhav::Instruction& in, Frame& f)
     if (const auto& cutscene = world().cutscene(); cutscene && !cutscene->playing && cutscene->has(sim.id)) {
         startCutscene(now);
     }
+    sim.handling = play.ikTarget;
     sim.animation = std::move(play);
     return std::nullopt;
 }
@@ -358,6 +360,9 @@ bool Execution::animateOverlay(const bhav::Instruction& in, Frame& f) {
                                                      : animateFades(overlay.lengthMs, overlay.blendsIn, overlay.blendsOut);
         overlay.blendInMs = fades.inMs;
         overlay.blendOutMs = fades.outMs;
+    }
+    if (target->isPerson() && overlay.ikTarget != 0) {
+        target->handling = overlay.ikTarget;
     }
     layOverlay(*target, std::move(overlay));
     return true;
@@ -503,6 +508,9 @@ bool Execution::animateObject(const bhav::Instruction& in, Frame& f) {
         target->ending = std::move(target->animation);
     }
     target->animation = std::move(play);
+    if (me().isPerson()) {
+        me().handling = target->id;
+    }
     return true;
 }
 

@@ -888,7 +888,7 @@ void System::play(const Event& event) {
         return;
     }
     const std::uint32_t mask = eventMask(name, impl_->bank.listedMask(name));
-    const std::string track = trackName(name, mask, event.inputs, impl_->bank.aliases());
+    const std::string track = trackName(name, mask, event.inputs, impl_->bank.aliases(), impl_->bank.skillWords());
     Request request;
     request.track = soundKey(track);
     request.event = soundKey(name);

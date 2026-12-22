@@ -43,13 +43,16 @@ constexpr float kPostPadding = 0.125f;
 constexpr float kFloorCost = 1;
 constexpr float kGroundCost = 1.3f;  // bare ground, a little slower than floor
 // The strip along a floor's edge.
+constexpr float kLeastFloorCost = 0.5f, kMostFloorCost = 10;
+// How far apart in height a ground tile's corners are where it starts to cost more and where it blocks.
+constexpr float kSlopeStart = 0.5f, kSlopeLimit = 1.0f, kSlopeCost = 20;
 constexpr float kEdgeWidth = 0.125f;
 constexpr int kEdgeType = 2;
 // The foundation under a raised floor: the tile itself and a margin around it.
 constexpr int kFoundationType = 7, kFoundationPaddingType = 6;
 constexpr float kFoundationMargin = 0.125f;
 // Ground under water: the tile and a margin around it, as wide as a foundation's.
-constexpr int kWaterType = 15, kWaterPaddingType = 14;
+constexpr int kSteepType = 15, kSteepPaddingType = 14;  // water has them too
 // A floor above the ground is raised on a foundation where it stands less than a storey above it.
 constexpr float kStoreyHeight = 3.0f;
 constexpr float kHeightTolerance = 0.001f;
@@ -245,7 +248,7 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
         std::string name = pattern.name;
         std::transform(name.begin(), name.end(), name.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
         if (const auto cost = costs.find(name); cost != costs.end()) {
-            costById.emplace(id, cost->second);
+            costById.emplace(id, std::clamp(cost->second, kLeastFloorCost, kMostFloorCost));
         }
     }
     // A tile costs what its dearest quarter does.
@@ -301,6 +304,22 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
         return false;
     };
 
+    // How far apart a ground tile's corners are in height.
+    auto slope = [&](int x, int y) {
+        const int ground = -lowestLevel;
+        float low = std::numeric_limits<float>::max(), high = std::numeric_limits<float>::lowest();
+        for (const auto [dx, dy] : {std::pair{0, 0}, {1, 0}, {0, 1}, {1, 1}}) {
+            const int cx = y + dy, cy = x + dx;
+            if (heights == nullptr || !heights->contains(ground, cx, cy)) {
+                return 0.0f;
+            }
+            const float h = heights->f32(ground, cx, cy, 0);
+            low = std::min(low, h);
+            high = std::max(high, h);
+        }
+        return high > low ? high - low : 0.0f;
+    };
+
     // A ground tile open over a pool: no surface in any quarter and floor on the level below.
     auto overPool = [&](int x, int y) {
         const int ground = -lowestLevel;
@@ -319,20 +338,23 @@ std::vector<RouteItem> floorRouteItems(const array3d::Array3D& floors, const arr
             }
             const bool hasFloor = floored(level, x, y);
             const bool wet = level == 0 && underWater(x, y);
-            const bool raised = level == 0 && !wet && raisedAbove(x, y);
-            const bool ground = level == 0 && !raised && !wet;
+            const float rise = level == 0 && !wet ? slope(x, y) : 0.0f;
+            const bool steep = rise >= kSlopeLimit;
+            const bool raised = level == 0 && !wet && !steep && raisedAbove(x, y);
+            const bool ground = level == 0 && !raised && !wet && !steep;
             const float fx = static_cast<float>(x), fy = static_cast<float>(y);
-            if (raised || wet) {
+            if (raised || wet || steep) {
                 const float m = kFoundationMargin;
-                items.push_back({{fx, fy, fx + 1, fy + 1}, kBlockedCost, wet ? kWaterType : kFoundationType, RouteItemKind::Floor, true, 0});
-                items.push_back({{fx - m, fy - m, fx + 1 + m, fy + 1 + m}, kFloorCost, wet ? kWaterPaddingType : kFoundationPaddingType,
+                items.push_back({{fx, fy, fx + 1, fy + 1}, kBlockedCost, raised ? kFoundationType : kSteepType, RouteItemKind::Floor, true, 0});
+                items.push_back({{fx - m, fy - m, fx + 1 + m, fy + 1 + m}, kFloorCost, raised ? kFoundationPaddingType : kSteepPaddingType,
                                  RouteItemKind::Floor, true, 0});
             }
             if (!hasFloor && !ground) {
                 continue;
             }
             tiles.insert({x, y});
-            const float cost = hasFloor ? costOf(x, y) : kGroundCost;
+            const float slopeCost = (rise - kSlopeStart) * kSlopeCost;
+            const float cost = std::max(hasFloor ? costOf(x, y) : kGroundCost, slopeCost);
             items.push_back({{fx, fy, fx + 1, fy + 1}, cost, 0, RouteItemKind::Floor, true, 0});
         }
     }

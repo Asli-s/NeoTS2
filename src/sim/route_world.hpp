@@ -14,6 +14,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ts2::sim {
@@ -87,6 +88,9 @@ public:
     // Returns the levels whose grid changed.
     std::vector<int> updateObjects(World& world, CodeSource& code, const RouteModelLookup& models, const std::set<std::int16_t>& objects);
 
+    // Whether snow lies on the ground. A ground tile open to the sky then costs 10 more. True when that changed.
+    bool setSnow(bool lies, const OutsideGrid& outside);
+
     // Where a Sim's rings go (see simRingItems): its level (0 = ground, -1 below it), its square there
     // and whether it is the target of the route being planned.
     struct SimRings {
@@ -113,6 +117,8 @@ private:
 
     int lowest_ = 0;
     std::vector<RouteGrid> grids_;
+    bool snow_ = false;
+    std::map<std::pair<int, int>, float> dryCosts_;  // what the ground tiles under the snow cost without it
     std::map<std::uint32_t, std::string> objectModels_;  // the lot's model name of each object id
     std::map<std::int16_t, SimRings> rings_;              // each ringed Sim's rings
 };

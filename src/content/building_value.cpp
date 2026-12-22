@@ -306,10 +306,19 @@ BuildingPrices loadBuildingPrices(const std::filesystem::path& install, const st
             out.platforms.emplace(product, *price);
         }
     }
+    out.floorRoutingCosts = scripts.floorRoutingCosts;
+    out.floorSurfaces = scripts.floorSurfaces;
     for (const auto& c : loadCoverings(products, true)) {
         const bool wall = c.kind == CoveringKind::Wall;
         (wall ? out.wallCoverings : out.floorCoverings).emplace(c.guid, c.cost);
         (wall ? out.wallWorths : out.floorWorths).emplace(c.guid, CoveringWorth{static_cast<float>(c.cost) * c.nicenessMultiplier, c.crapScore});
+        if (!wall) {
+            const std::string name = coveringPictureName(c.guid);
+            out.floorRoutingCosts.insert_or_assign(name, c.routingCost);
+            if (!c.surfaceType.empty()) {
+                out.floorSurfaces.insert_or_assign(name, c.surfaceType);
+            }
+        }
     }
     return out;
 }

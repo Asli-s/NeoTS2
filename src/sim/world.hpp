@@ -569,6 +569,8 @@ struct SimObject {
     std::vector<std::int16_t> destinations;
     Boxed<PostRouteWait> postRoute;
     Boxed<Reaching> reaching;
+    // The object my last animation was aimed at or played on, 0 for none. Some of its sounds are named after it.
+    std::int16_t handling = 0;
     // Timers On Timer set on it, in the order they were set.
     std::vector<ObjectTimer> timers;
     // The effects it was playing when the lot was saved, which start again as the lot opens: by name,

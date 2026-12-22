@@ -178,6 +178,19 @@ void floorRouteItemsFollowTheFloors() {
     CHECK(has(ground, {2, 1, 3, 2}, 7, kBlockedCost));  // ...but its foundation
     CHECK(has(ground, {0, 0, 0.125f, 1}, 2, 1));     // the lot's edge
 
+    auto hill = heights;
+    const auto raise = [&](float h) { std::memcpy(&hill.elements[1 * 4], &h, 4); };
+    const auto onHill = [&] { return floorRouteItems(floors, &hill, &surface, patterns, costs, 0, 0, 3, 2); };
+    raise(0.5f);
+    CHECK(has(onHill(), {1, 0, 2, 1}, 0, 1.3f));
+    raise(0.75f);
+    CHECK(has(onHill(), {1, 0, 2, 1}, 0, 5) && has(onHill(), {0, 0, 1, 1}, 0, 5));
+    raise(1);
+    CHECK(has(onHill(), {1, 0, 2, 1}, 15, kBlockedCost) && !has(onHill(), {1, 0, 2, 1}, 0, 5));
+    CHECK(has(onHill(), {0.875f, -0.125f, 2.125f, 1.125f}, 14, 1));
+    const std::map<std::string, float> extremes{{"road_asphalt", 0.0f}};
+    CHECK(has(floorRouteItems(floors, &heights, &surface, patterns, extremes, 0, 0, 3, 2), {0, 0, 1, 1}, 0, 0.5f));
+
     const auto upper = floorRouteItems(floors, &heights, &surface, patterns, costs, 1, 0, 3, 2);
     CHECK(has(upper, {2, 1, 3, 2}, 0, 1));
     CHECK(has(upper, {2, 1, 2.125f, 2}, 2, 1));      // edges all round the lone tile

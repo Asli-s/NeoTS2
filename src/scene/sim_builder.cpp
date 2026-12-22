@@ -85,6 +85,13 @@ Actor buildSim(SceneBuilder& builder, RigLibrary& rigs, const SimLook& look, con
     actor.place = at;
     actor.age = look.age;
     actor.gender = look.gender;
+    for (const std::uint32_t kind : {kBottomPart, kBodyPart}) {
+        for (const SimPart& part : look.parts) {
+            if (actor.shoe == 0 && part.part == kind) {
+                actor.shoe = part.shoe;
+            }
+        }
+    }
     if (look.fat) {
         actor.heldMorphs = bodyShapes(kAdultYears, kHeavyBody);
     }

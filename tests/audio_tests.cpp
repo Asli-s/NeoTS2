@@ -97,14 +97,49 @@ void trackNamesAppendInBitOrderThenAlias() {
     // A modifier without its value leaves the name as it is, the others still run.
     inputs.sourceSurface.reset();
     CHECK(trackName("glass_put", eventMask("glass_put", mask), inputs, {}) == "glass_put_wood_cheap");
+    inputs.destFootstep = "wood";
+    inputs.sourceFootstep = "heel";
+    const std::uint32_t step = eventMask("foot_step", modifierMask("destfootstep,sourcefootstep"));
+    CHECK(trackName("foot_step", step, inputs, {}) == "foot_step_wood_heel");
+    inputs.destFootstep = "snow";
+    inputs.sourceFootstep.reset();
+    CHECK(trackName("foot_step", step, inputs, {}) == "foot_step_snow");
     // The alias replaces the full name once, from Misc.package's own example.
     std::map<std::string, std::string> aliases{{"cine_vox_age_teen_adultmT_tfa", "cine_vox_age_teen_adultfT_tfa"}};
     NameInputs teen;
     teen.speaker = Speaker{17, 1, 0, 0, 0, 0};
     CHECK(trackName("cine_vox_age_teen_adultmT", eventMask("cine_vox_age_teen_adultmT", modifierMask("vox")), teen, aliasMap(aliases)) ==
           "cine_vox_age_teen_adultfT_tfa");
+    teen.voice = "mrep";
+    CHECK(trackName("vox_hello", eventMask("vox_hello", 0), teen, {}) == "vox_hello_mrep");
     // No suffix for an object that is not a person.
     CHECK(trackName("vox_hello", eventMask("vox_hello", 0), {}, {}) == "vox_hello");
+}
+
+void surfacesAndSkillsNameTracks() {
+    NameInputs inputs;
+    inputs.destSurface = "wood";
+    inputs.sourceSurface = "glass";
+    inputs.destFootstep = "grass";
+    inputs.destOnGround = true;
+    const std::uint32_t both = modifierMask("destsurfacetype,sourcesurfacetype"), dest = modifierMask("destsurfacetype");
+    CHECK(trackName("put", both, inputs, {}) == "put_grass_glass");
+    CHECK(trackName("put", dest, inputs, {}) == "put_wood");
+    inputs.destOnGround = false;
+    CHECK(trackName("put", both, inputs, {}) == "put_wood_glass");
+
+    const NumberWords body = numberWords("0,ls,333, ms,666,hs,1000");
+    CHECK(wordFor(body, -5) == "ls" && wordFor(body, 332) == "ls" && wordFor(body, 333) == "ms");
+    CHECK(wordFor(body, 999) == "hs" && wordFor(body, 1000) == "hs");
+    CHECK(!wordFor(numberWords(""), 5) && !wordFor(numberWords("0,a,10,b"), 5) && !wordFor(numberWords("x,a,10"), 5));
+    SkillWords skills;
+    skills[6] = numberWords("0,a,100,b,200");
+    const std::uint32_t play = modifierMask("creativeskill");
+    CHECK(trackName("piano", play, inputs, {}, skills) == "piano");
+    inputs.skills.emplace().fill(0);
+    (*inputs.skills)[6] = 150;
+    CHECK(trackName("piano", play, inputs, {}, skills) == "piano_b");
+    CHECK(trackName("piano", modifierMask("physicalskill"), inputs, {}, skills) == "piano");
 }
 
 void distanceCurveIsTheGames() {
@@ -779,6 +814,7 @@ std::vector<Test> audioTests() {
         {"sound modifier lists become masks", modifierListsBecomeMasks},
         {"vox suffixes follow age, sex and voice", voxSuffixesFollowAgeSexAndVoice},
         {"track names append in bit order, then alias", trackNamesAppendInBitOrderThenAlias},
+        {"surfaces and skills name tracks", surfacesAndSkillsNameTracks},
         {"the sound distance curve is the game's", distanceCurveIsTheGames},
         {"listener axes drop separately", listenerAxesDropSeparately},
         {"sound pan is equal power, screen right positive", panIsEqualPowerWithScreenRightPositive},

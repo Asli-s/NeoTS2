@@ -4,6 +4,7 @@
 
 #include "placement_errors.hpp"
 #include "sim/clock.hpp"
+#include "sim/sound_words.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,29 +18,29 @@ namespace app {
 
 namespace {
 
-constexpr std::uint16_t kSoundInfo = 0x94;  // STR# 0x94, the object's sound strings
 constexpr std::size_t kHiddenFlags = 0x22;  // object data 0x22, bit 0x02 silences the object
 constexpr std::size_t kRoom = 0x1D;         // object data 0x1D, the room the object is in
 
-std::optional<std::string> soundInfo(ts2::sim::CodeSource& code, std::uint32_t group, std::size_t index) {
-    auto value = code.dataName(group, kSoundInfo, index);
-    return value && !value->empty() ? value : std::nullopt;
-}
-
-// What the name modifiers read from the event's object.
-ts2::audio::NameInputs nameInputs(ts2::sim::LotSimulation& simulation, std::int16_t id) {
+// What the name modifiers read from the event's object. `shoe` is the shoe a Sim wears, 0 for none.
+ts2::audio::NameInputs nameInputs(ts2::sim::LotSimulation& simulation, std::int16_t id, std::uint32_t shoe) {
     ts2::audio::NameInputs inputs;
     const ts2::sim::SimObject* object = simulation.world().find(id);
     if (object == nullptr) {
         return inputs;
     }
-    // Which object gives the destination surface (for Sims and objects not in a slot) is not known
-    // yet, so that modifier leaves the name as it is.
-    inputs.sourceSurface = soundInfo(simulation.code(), object->group, 1);
-    inputs.quality = soundInfo(simulation.code(), object->group, 2);
+    const ts2::sim::SoundWords words = ts2::sim::soundWords(simulation.world(), simulation.code(), *object);
+    inputs.destSurface = words.destSurface;
+    inputs.sourceSurface = words.sourceSurface;
+    inputs.quality = words.quality;
+    inputs.voice = words.voice;
+    inputs.destOnGround = words.onGround;
     if (object->isPerson()) {
         const auto& pd = object->personData;
         inputs.speaker = ts2::audio::Speaker{pd[0x3A], pd[0x41], pd[0x44], pd[0x58], pd[0xAF], pd[0xBA]};
+        constexpr std::size_t kFirstSkill = 9;
+        std::copy_n(pd.begin() + kFirstSkill, 10, inputs.skills.emplace().begin());
+        inputs.destFootstep = simulation.footstepSurface(*object);
+        inputs.sourceFootstep = simulation.footstepShoe(*object, shoe);
     }
     return inputs;
 }
@@ -132,7 +133,8 @@ void Game::onSoundEvent(const ts2::sim::SoundEvent& event) {
     sound.object = event.source;
     sound.stop = event.stop;
     if (!event.stop) {
-        sound.inputs = nameInputs(lotLife_->simulation(), event.source);
+        const auto actor = std::ranges::find(lot_.actors, static_cast<std::uint32_t>(event.source), &ts2::scene::Actor::object);
+        sound.inputs = nameInputs(lotLife_->simulation(), event.source, actor != lot_.actors.end() ? actor->shoe : 0);
         sound.position = soundPlace(event.source);
         if (const ts2::sim::SimObject* object = lotLife_->simulation().world().find(event.source)) {
             sound.room = object->data[kRoom];

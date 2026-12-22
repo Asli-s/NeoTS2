@@ -1,0 +1,29 @@
+#pragma once
+
+#include <optional>
+#include <string>
+
+namespace ts2::sim {
+
+class CodeSource;
+class World;
+struct SimObject;
+
+// What a sound's name says of the objects in it: a plate set down on wood sounds different from one
+// set down on glass. Each word comes from an object's sound strings (STR# 0x94) and is empty when it has none.
+struct SoundWords {
+    std::optional<std::string> destSurface;    // entry 0 of what is touched
+    std::optional<std::string> sourceSurface;  // entry 1 of what touches it
+    std::optional<std::string> quality;        // entry 2 of either
+    std::optional<std::string> voice;          // a person's own entry 2, such as the Grim Reaper's
+    // The Sim reaches for nothing that stands on or in another object. A sound that names both
+    // surfaces then takes the ground's word for the one touched.
+    bool onGround = false;
+};
+
+// The words for a sound `object` makes. An object gives its own. For a Sim they are those of what
+// Reach/Put moves and where it goes, else of the object it sits in, else of the one its last
+// animation was aimed at.
+SoundWords soundWords(const World& world, CodeSource& code, const SimObject& object);
+
+} // namespace ts2::sim

@@ -1,0 +1,35 @@
+#pragma once
+
+#include "sim/world.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+
+namespace ts2::sim {
+
+class CodeSource;
+
+// What footsteps sound like: the ground under a Sim and the shoes it wears, each a word in the sound's name.
+
+// A floor pattern of the lot as the build catalog has it.
+struct SteppedFloor {
+    std::string name;     // in lower case
+    std::string surface;  // its surfaceType, empty for none
+};
+using SteppedFloors = std::function<SteppedFloor(std::uint16_t pattern)>;
+
+// Whether snow lies where the object stands: some has fallen and the sky is open above.
+bool snowUnder(const World& world, const SimObject& object);
+
+// The surface under a walker: "snow", then a rug's or another object's on its tile, then the floor's,
+// then "cment" on a street and "grass" on other ground.
+std::string footstepSurface(const World& world, CodeSource& code, const SimObject& walker, const SteppedFloors& floors);
+
+// The shoe a walker's steps are named after. `shoe` is the "shoe" of the clothes it wears, 0 for none,
+// which is a paw for pets and a bare foot for people. Nothing on snow, where every shoe sounds alike,
+// nor for a number no shoe has.
+std::optional<std::string> footstepShoe(const World& world, const SimObject& walker, std::uint32_t shoe);
+
+} // namespace ts2::sim

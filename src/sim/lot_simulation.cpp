@@ -1,6 +1,7 @@
 #include "sim/lot_simulation.hpp"
 
 #include "content/downloads.hpp"
+#include "sim/footsteps.hpp"
 #include "sim/forget_object.hpp"
 #include "sim/global_objects.hpp"
 #include "sim/ground_click.hpp"
@@ -729,6 +730,12 @@ void LotSimulation::takeLotShape(const content::Lot& lot) {
         world_.setWeatherRegions(RoomMap(graph->second));
     }
     world_.setOutside(OutsideGrid(lot, world_.weatherRegions()));
+    floorNames_.clear();
+    for (const auto& [id, pattern] : lot.floorPatterns) {
+        std::string name = pattern.name;
+        std::transform(name.begin(), name.end(), name.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; });
+        floorNames_.emplace(id, std::move(name));
+    }
     if (const auto floors = lot.grids.find(content::kFloorGridInstance); floors != lot.grids.end()) {
         const int ground = content::groundGridLevel(lot);
         // A copy of its own: the loaded lot is freed once the routing world is built.
@@ -864,7 +871,7 @@ void LotSimulation::lotChanged(const content::Lot& lot) {
     }
     if (routeSources_) {
         // Objects bought since the lot loaded keep the models the old route world was given.
-        RouteWorld built(lot, routeSources_->fenceBlocks, routeSources_->postFootprint, buildScripts_.floorRoutingCosts);
+        RouteWorld built(lot, routeSources_->fenceBlocks, routeSources_->postFootprint, floorCosts());
         built.addObjects(world_, code_, routeWorld_->objectModels(), routeSources_->models);
         routeWorld_ = std::move(built);
         world_.takeFootprintChanges();
@@ -910,6 +917,42 @@ void LotSimulation::setRouteSources(RouteSources sources) {
     });
 }
 
+const content::BuildingPrices* LotSimulation::prices() const {
+    const auto& read = buildingPrices_.get();
+    return read ? &*read : nullptr;
+}
+
+const std::map<std::string, float>& LotSimulation::floorCosts() const {
+    const auto* catalog = prices();
+    return catalog != nullptr ? catalog->floorRoutingCosts : buildScripts_.floorRoutingCosts;
+}
+
+void LotSimulation::routeThroughSnow() {
+    constexpr std::int32_t kSnow = 1;
+    const auto& now = world_.weather().values;
+    const bool lies = now[weather::Weather::kAccumulationType] == kSnow && now[weather::Weather::kAccumulationLevel] != 0;
+    if (routeWorld_->setSnow(lies, world_.outside())) {
+        markLinksStale(0);
+    }
+}
+
+std::string LotSimulation::footstepSurface(const SimObject& sim) {
+    const auto* catalog = prices();
+    const auto& surfaces = catalog != nullptr ? catalog->floorSurfaces : buildScripts_.floorSurfaces;
+    return sim::footstepSurface(world_, code_, sim, [&](std::uint16_t pattern) {
+        const auto name = floorNames_.find(pattern);
+        SteppedFloor floor{name != floorNames_.end() ? name->second : std::string(), {}};
+        if (const auto surface = surfaces.find(floor.name); surface != surfaces.end()) {
+            floor.surface = surface->second;
+        }
+        return floor;
+    });
+}
+
+std::optional<std::string> LotSimulation::footstepShoe(const SimObject& sim, std::uint32_t shoe) const {
+    return sim::footstepShoe(world_, sim, shoe);
+}
+
 const RouteWorld* LotSimulation::routeWorld() {
     if (!routeSources_) {
         return nullptr;
@@ -918,7 +961,7 @@ const RouteWorld* LotSimulation::routeWorld() {
         if (!lot_) {
             return nullptr;
         }
-        RouteWorld built(*lot_, routeSources_->fenceBlocks, routeSources_->postFootprint, buildScripts_.floorRoutingCosts);
+        RouteWorld built(*lot_, routeSources_->fenceBlocks, routeSources_->postFootprint, floorCosts());
         built.addObjects(world_, code_, objectModels_, routeSources_->models);
         routeWorld_ = std::move(built);
         world_.takeFootprintChanges();  // already as they are now
@@ -950,6 +993,7 @@ const RouteWorld* LotSimulation::routeWorld() {
             doorWays_.erase(object != nullptr && object->data[0x13] > 0 ? object->data[0x13] : id);
         }
     }
+    routeThroughSnow();
     return routeWorld_->levels() > 0 ? &*routeWorld_ : nullptr;
 }
 

@@ -22,6 +22,9 @@ struct Covering {
     // What a room's score makes of it: its price counts this many times, and `crapScore` is taken away.
     float nicenessMultiplier = 1;
     float crapScore = 0;
+    // What walking a tile of a floor costs a route, and what it sounds like underfoot.
+    float routingCost = 1;
+    std::string surfaceType;
 };
 
 // The coverings the catalog shows, in its order: by file name, ignoring case. A later product's

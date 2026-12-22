@@ -184,6 +184,7 @@ std::optional<SimPart> readPart(Assets& assets, const sg::Link& set, std::uint32
     }
     SimPart part;
     part.part = kind;
+    part.shoe = number(props, "shoe");
     // Two Sims' files can give their face models the same names, so the file's group names them.
     if (const sg::Link own = assets.ownLink(links[resource]); own.group != kLocalGroup) {
         part.modelKey = own;

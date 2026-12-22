@@ -487,6 +487,8 @@ add_library(ts2sim
     src/sim/cutscene.cpp
     src/sim/overlay_events.cpp
     src/sim/outside_grid.cpp
+    src/sim/footsteps.cpp
+    src/sim/sound_words.cpp
     src/sim/object_snow.cpp
     src/sim/turn.cpp
     src/sim/walk_path.cpp

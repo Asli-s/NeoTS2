@@ -19,12 +19,16 @@ struct CoveringWorth {
     float crapScore = 0;
 };
 
-// What the build catalog charges for the parts of a building.
+// What the build catalog charges for the parts of a building, and what else it holds of its coverings.
 struct BuildingPrices {
     std::map<std::uint32_t, std::int32_t> wallStyles;  // wall styles by id, fences and half walls by GUID
     std::map<std::int32_t, std::int32_t> platforms;    // decks, foundations and pools by product id
     std::map<std::uint32_t, std::int32_t> wallCoverings, floorCoverings;  // by GUID
     std::map<std::uint32_t, CoveringWorth> wallWorths, floorWorths;       // by GUID
+    // Every floor pattern's walking cost and surface, by the name lots give it in lower case: a script's
+    // pattern name or a GUID in hex. See BuildScripts::floorRoutingCosts and floorSurfaces.
+    std::map<std::string, float> floorRoutingCosts;
+    std::map<std::string, std::string> floorSurfaces;
     std::int32_t stairRailing = 0;  // one modular stair piece's railing
 };
 

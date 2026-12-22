@@ -415,6 +415,36 @@ std::vector<int> RouteWorld::updateObjects(World& world, CodeSource& code, const
     return changed;
 }
 
+bool RouteWorld::setSnow(bool lies, const OutsideGrid& outside) {
+    constexpr float kSnowCost = 10;
+    constexpr std::uint8_t kOpenQuarters = 0x0F;
+    RouteGrid* const ground = grid(0);
+    if (lies == snow_ || ground == nullptr) {
+        return false;
+    }
+    snow_ = lies;
+    ground->setCosts([&](const RouteItem& item) {
+        // The walkable tiles alone. Route x and y run along the grid's y and x.
+        const std::pair at{static_cast<std::int32_t>(item.rect.y0), static_cast<std::int32_t>(item.rect.x0)};
+        if (item.kind != RouteItemKind::Floor || item.type != 0) {
+            return item.cost;
+        }
+        if (!lies) {
+            const auto dry = dryCosts_.find(at);
+            return dry != dryCosts_.end() ? dry->second : item.cost;
+        }
+        if ((outside.tile(0, at.first, at.second) & kOpenQuarters) == 0) {
+            return item.cost;
+        }
+        dryCosts_.insert_or_assign(at, item.cost);
+        return item.cost + kSnowCost;
+    });
+    if (!lies) {
+        dryCosts_.clear();
+    }
+    return true;
+}
+
 std::vector<int> RouteWorld::ringSim(std::int16_t sim, const std::optional<SimRings>& rings) {
     const auto old = rings_.find(sim);
     if (old == rings_.end() ? !rings : (rings && old->second == *rings)) {

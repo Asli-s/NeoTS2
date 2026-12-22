@@ -106,6 +106,8 @@ public:
     // Removes the items of `kind` filed under any of `owners` (sorted). Cells that no longer need
     // splitting merge again, as the game's do, so the grid ends up as if built from the items left.
     void remove(RouteItemKind kind, std::span<const std::uint32_t> owners);
+    // Gives each item the cost `costOf` says, where that is a number. The cells stay as they are.
+    void setCosts(const std::function<float(const RouteItem&)>& costOf);
     // The items of `kind` filed under `owner`, in no particular order.
     std::vector<RouteItem> itemsOf(RouteItemKind kind, std::uint32_t owner) const;
 

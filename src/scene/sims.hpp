@@ -43,6 +43,7 @@ struct SimPart {
     std::shared_ptr<const MeshEdit> meshEdit;  // a change to its mesh first, or none
     std::vector<JointAdjust> jointAdjusts;     // the rest places its model gives the Sim's joints
     std::vector<HairJoint> hairJoints;
+    std::uint32_t shoe = 0;  // the shoes on it (1 bare feet, 2 leather, 3 heels...), 0 for none
 };
 
 // What a Sim wears, from its character file: the parts its age data (AGED) lists for the outfit

@@ -3,11 +3,13 @@
 // How a sound event's name becomes the name of the track that plays: the event's modifiers append
 // suffixes in a fixed order, then an alias may replace the whole name.
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ts2::audio {
 
@@ -62,8 +64,30 @@ struct NameInputs {
     std::optional<std::string> destSurface;    // STR# 0x94 entry 0
     std::optional<std::string> sourceSurface;  // STR# 0x94 entry 1
     std::optional<std::string> quality;        // STR# 0x94 entry 2
+    std::optional<std::string> voice;          // a person's own voice, in place of the vox suffix
+    // The destination surface is the ground stepped on when the event names the source surface too.
+    bool destOnGround = false;
+    std::optional<std::string> destFootstep;    // what is stepped on, such as "wood" or "snow"
+    std::optional<std::string> sourceFootstep;  // the shoe, such as "heel"
     std::optional<Speaker> speaker;            // set when the object is a person
+    std::optional<std::array<std::int16_t, 10>> skills;  // a person's data 9 (Cleaning) to 18 (Logic)
 };
+
+// A word for a number: words[i] from from[i] up to the next one. The last number only ends the list.
+struct NumberWords {
+    std::vector<int> from;
+    std::vector<std::string> words;
+};
+
+// The words of a "stringRanges" entry, such as "0,low,10,high,20". A number that cannot be read ends it.
+NumberWords numberWords(std::string_view list);
+
+// The word for `value`. Values outside the list take its first or last word. Nothing for an empty
+// list or one without its last number.
+std::optional<std::string> wordFor(const NumberWords& list, int value);
+
+// The words of each skill, in the order of NameInputs::skills.
+using SkillWords = std::array<NumberWords, 10>;
 
 // Aliases by the CRC32 of the lowercase full name, from the "aliases" property set.
 using AliasMap = std::map<std::uint32_t, std::string>;
@@ -71,8 +95,9 @@ AliasMap aliasMap(const std::map<std::string, std::string>& aliases);
 
 // The one track name an event resolves to: each modifier in its mask, lowest bit first, appends
 // "_" and its value, then the alias replaces the full name when one is listed. There is no
-// fallback to shorter names. The skill, quality effect, footstep and stitcher modifiers leave the
-// name as it is (their sources are not known yet).
-std::string trackName(std::string_view event, std::uint32_t mask, const NameInputs& inputs, const AliasMap& aliases);
+// fallback to shorter names. The quality effect and stitcher modifiers change how a track plays,
+// not its name.
+std::string trackName(std::string_view event, std::uint32_t mask, const NameInputs& inputs, const AliasMap& aliases,
+                      const SkillWords& skills = {});
 
 } // namespace ts2::audio

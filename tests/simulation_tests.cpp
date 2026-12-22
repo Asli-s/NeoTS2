@@ -21,7 +21,10 @@
 #include "sim/lot_save.hpp"
 #include "sim/lot_save_detail.hpp"
 #include "sim/room_score.hpp"
+#include "sim/footsteps.hpp"
+#include "sim/sound_words.hpp"
 #include "sim/route_goals.hpp"
+#include "sim/route_world.hpp"
 #include "sim/shop_prices.hpp"
 #include "sim/simulator_ids.hpp"
 #include "sim/linked_interactions.hpp"
@@ -290,6 +293,122 @@ void moodIsTheWeightedAverageOfTheMotives() {
     const float energy = sim.motives[5];
     seasons.tick(sim, 180);
     CHECK(sim.motives[5] == energy);
+}
+
+void footstepsAndRoutesFollowTheGround() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kSide = 4;
+    ts2::content::Lot lot;
+    ts2::array3d::Array3D floors;
+    floors.width = floors.height = kSide;
+    floors.levels = 1;
+    floors.elementSize = 8;
+    floors.elements.assign(kSide * kSide * 8, 0);
+    for (std::size_t q = 0; q < 4; ++q) {
+        floors.at(0, 1, 0)[q * 2] = 1;
+        floors.at(0, 2, 0)[q * 2] = 2;
+    }
+    auto solid = floors;
+    solid.elementSize = 4;
+    solid.elements.assign(kSide * kSide * 4, 1);
+    auto heights = solid;
+    heights.width = heights.height = kSide + 1;
+    heights.elements.assign((kSide + 1) * (kSide + 1) * 4, 0);
+    lot.grids = {{ts2::content::kFloorGridInstance, floors},
+                 {ts2::content::kSurfaceGridInstance, solid},
+                 {ts2::content::kFloorHeightGridInstance, heights}};
+    lot.floorPatterns = {{1, {"deck", 1}}, {2, {"road_asphalt", 1}}};
+    lot.roomGraph = ts2::wallgraph::WallGraph{};
+    lot.roomGraph->levels = 1;
+
+    MemoryCodeSource code;
+    World world;
+    world.setOutside(OutsideGrid(lot, {}));
+    world.setFloorPattern([&](int level, int x, int y, int q) -> std::optional<std::uint16_t> {
+        return static_cast<std::uint16_t>(floors.i16(level, x, y, static_cast<std::size_t>(q)));
+    });
+    const SteppedFloors known = [](std::uint16_t pattern) {
+        return pattern == 1 ? SteppedFloor{"deck", "wdeck"} : SteppedFloor{"road_asphalt", {}};
+    };
+    auto& sim = world.create(kObjectGroup, typed(0x51515151, kPersonType));
+    const auto standAt = [](SimObject& object, std::int32_t gridX, std::int32_t gridY) {
+        object.x = gridY * 65536 + 32768;
+        object.y = gridX * 65536 + 32768;
+        object.level = 1;
+        object.tile = Tile{static_cast<std::uint8_t>(gridY), static_cast<std::uint8_t>(gridX), 1};
+    };
+    standAt(sim, 1, 0);
+    CHECK(footstepSurface(world, code, sim, known) == "wdeck");
+    standAt(sim, 2, 0);
+    CHECK(footstepSurface(world, code, sim, known) == "cment");
+    standAt(sim, 3, 3);
+    CHECK(footstepSurface(world, code, sim, known) == "grass");
+    CHECK(footstepShoe(world, sim, 0) == "bare" && footstepShoe(world, sim, 3) == "heel" && !footstepShoe(world, sim, 10));
+    sim.personData[0xBA] = 1;
+    CHECK(footstepShoe(world, sim, 0) == "paw");
+
+    auto& rug = world.create(kObjectGroup, typed(0x0BADF00D, 0x13));
+    standAt(rug, 1, 0);
+    standAt(sim, 1, 0);
+    CHECK(footstepSurface(world, code, sim, known) == "cpet");
+    rug.data[0x3B] = 0x68;
+    CHECK(footstepSurface(world, code, sim, known) == "cment");
+
+    RouteWorld routes(lot, {}, {}, {});
+    const auto costAt = [&](float x, float y) {
+        const RouteGrid& grid = *routes.level(0);
+        return grid.passage(grid.cells()[static_cast<std::size_t>(grid.leafAt(x, y))]).cost;
+    };
+    CHECK(costAt(1.5f, 1.5f) == 1.3f);
+    CHECK(routes.setSnow(true, world.outside()) && !routes.setSnow(true, world.outside()));
+    CHECK(costAt(1.5f, 1.5f) == 11.3f);
+    CHECK(routes.setSnow(false, world.outside()));
+    CHECK(costAt(1.5f, 1.5f) == 1.3f);
+    world.weather().values[ts2::weather::Weather::kAccumulationType] = 1;
+    world.weather().values[ts2::weather::Weather::kAccumulationLevel] = 2;
+    CHECK(footstepSurface(world, code, sim, known) == "snow" && !footstepShoe(world, sim, 3));
+}
+
+void soundsAreNamedAfterWhatTheyTouch() {
+    using namespace ts2::sim;
+    constexpr std::uint32_t kPlate = 0x7F000101, kTable = 0x7F000102, kReaper = 0x7F000103;
+    MemoryCodeSource code;
+    code.addStrings(kPlate, 0x94, {"dish", "plate", "cheap"});
+    code.addStrings(kTable, 0x94, {"wood", "leg", "dear"});
+    code.addStrings(kReaper, 0x94, {"dest", "source", "mrep"});
+    World world;
+    const auto personId = world.create(kObjectGroup, typed(0x51515151, kPersonType)).id;
+    const auto plateId = world.create(kPlate, typed(0x0BADF00D)).id, tableId = world.create(kTable, typed(0x0BADF00E)).id;
+    auto& sim = *world.find(personId);
+    CHECK(soundWords(world, code, *world.find(tableId)).destSurface == "wood");
+
+    SoundWords words = soundWords(world, code, sim);
+    CHECK(words.onGround && !words.destSurface && !words.sourceSurface && !words.quality && !words.voice);
+    sim.handling = tableId;
+    CHECK(soundWords(world, code, sim).destSurface == "wood");
+    sim.data[2] = plateId;
+    CHECK(soundWords(world, code, sim).destSurface == "dish");
+
+    Frame frame;
+    frame.codeOwner = kTable;
+    sim.thread.frames.push_back(frame);
+    CHECK(soundWords(world, code, sim).quality == "dear");
+    Reaching reach;
+    reach.mode = Reaching::Mode::Put;
+    reach.object = plateId;
+    reach.container = tableId;
+    sim.reaching = reach;
+    words = soundWords(world, code, sim);
+    CHECK(!words.onGround && words.destSurface == "wood" && words.sourceSurface == "plate" && words.quality == "cheap");
+    sim.thread.frames.push_back(frame);
+    CHECK(soundWords(world, code, sim).sourceSurface == "leg");
+    sim.thread.frames.pop_back();
+    sim.reaching->mode = Reaching::Mode::PutOnFloor;
+    words = soundWords(world, code, sim);
+    CHECK(words.onGround && !words.destSurface && words.sourceSurface == "plate");
+
+    auto& reaper = world.create(kReaper, typed(0x52525252, kPersonType));
+    CHECK(soundWords(world, code, reaper).voice == "mrep");
 }
 
 void environmentFollowsTheRoomScore() {
@@ -5361,6 +5480,8 @@ std::vector<Test> simulationTests() {
         {"motive changes stop at their limits", motiveChangesStopAtTheirLimits},
         {"mood is the weighted average of the motives", moodIsTheWeightedAverageOfTheMotives},
         {"environment follows the room score", environmentFollowsTheRoomScore},
+        {"footsteps and routes follow the ground", footstepsAndRoutesFollowTheGround},
+        {"sounds are named after what they touch", soundsAreNamedAfterWhatTheyTouch},
         {"advertisements scale by personality", advertisementsScaleByPersonality},
         {"multiplied advertisements follow the game", multipliedAdvertisementsFollowTheGame},
         {"pets advertise by personality", petsAdvertiseByPersonality},

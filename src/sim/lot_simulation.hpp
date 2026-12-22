@@ -161,6 +161,9 @@ public:
     // The lot's route grids with every footprint up to date, as the game has them before routing
     // work, null until route sources are set or when the lot has no floors.
     const RouteWorld* routeWorld();
+    // The words that name a footstep's sound: what the Sim steps on and the shoe it wears (see footsteps.hpp).
+    std::string footstepSurface(const SimObject& sim);
+    std::optional<std::string> footstepShoe(const SimObject& sim, std::uint32_t shoe) const;
     // Takes the walls, floors and ground again from `lot` after Build mode changed them, routing too.
     void lotChanged(const content::Lot& lot);
     // Works out the lot's value and sets the globals it shows in, as the game does whenever it
@@ -332,6 +335,12 @@ private:
     std::shared_future<std::optional<content::BuildingPrices>> buildingPrices_;  // none when they can't be read
     std::optional<content::Neighborhood::LotShape> lotDescription_;
     void takeLotShape(const content::Lot& lot);
+    std::map<std::uint16_t, std::string> floorNames_;  // the lot's floor patterns, names in lower case
+    // What each floor pattern costs a route, and what the catalog holds of its floors (null when it can't be read).
+    const std::map<std::string, float>& floorCosts() const;
+    const content::BuildingPrices* prices() const;
+    // Snow that comes or goes changes what the ground costs a route.
+    void routeThroughSnow();
     std::int32_t stairRailings(const std::vector<std::int16_t>& pieces);
     std::map<std::uint32_t, std::string> objectModels_;  // the lot's model name of each object id
     std::map<std::uint32_t, std::uint32_t> savedGuids_;  // the type (GUID) each id had when the lot was saved

@@ -119,7 +119,8 @@ std::vector<Covering> loadCoverings(const std::vector<Product>& products, bool h
                     }
                     byGuid[id] = {type == "wall" ? CoveringKind::Wall : CoveringKind::Floor, id, text(p, "subsort"), text(p, "name"),
                                   text(p, "description"), text(p, "filename"), static_cast<int>(number(p, "cost", 0)),
-                                  decimal(p, "nicenessmultiplier", 1), decimal(p, "crapscore", 0)};
+                                  decimal(p, "nicenessmultiplier", 1), decimal(p, "crapscore", 0),
+                                  decimal(p, "routingcost", 1), text(p, "surfacetype")};
                 }
             } catch (const std::exception& ex) {
                 diag::warnOnce(std::string("build catalog: a pattern package that can't be read is left out: ") + ex.what());

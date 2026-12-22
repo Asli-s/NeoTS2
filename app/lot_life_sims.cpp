@@ -560,6 +560,7 @@ void LotLife::wearNewBody(ts2::scene::Scene& scene, ts2::scene::Actor& actor, ts
     }
     actor.age = built.age;
     actor.gender = built.gender;
+    actor.shoe = built.shoe;
     if (const auto* sim = sim_->world().find(static_cast<std::int16_t>(actor.object)); sim != nullptr && sim->isPerson()) {
         shapeBody(actor, *sim);
     }
@@ -852,6 +853,7 @@ void LotLife::wearDressed(ts2::scene::Scene& scene, ObjectMaterials::DressedSim&
     if (fits) {
         actor->age = dressed.actor.age;
         actor->gender = dressed.actor.gender;
+        actor->shoe = dressed.actor.shoe;
         shapeBody(*actor, *sim);
     }
     auto& gone = fits ? actor->skinned : dressed.actor.skinned;
