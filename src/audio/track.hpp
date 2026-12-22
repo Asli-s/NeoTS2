@@ -23,8 +23,9 @@ constexpr std::uint32_t kPriority = 0xFF050A94;
 constexpr std::uint32_t kVolume = 0xFF53DBF3;        // in 1/1024
 constexpr std::uint32_t kVolume2 = 0xFF90AAC8;       // in 1/1024, multiplies the other
 constexpr std::uint32_t kFadeOut = 0xFF595FFD;       // fade-out time in ms
+constexpr std::uint32_t kFadeIn = 0xFFFF4E79;     // fade-in time in ms
 constexpr std::uint32_t kPlayChance = 0xFFE1CF85;    // in percent, 0 always plays
-constexpr std::uint32_t kInstanceMode = 0xFF303B1B;  // 2: one at a time per object
+constexpr std::uint32_t kInstanceMode = 0xFF303B1B;  // see TrackSettings::instanceMode
 constexpr std::uint32_t kRolloffScale = 0xFF0150F2;  // scales the distance drop, 0 counts as 1
 constexpr std::uint32_t kKeepPlaying = 0xFFFBD55D;   // nonzero: never stolen or cut off
 constexpr std::uint32_t kHitList = 0xFF3C2160;       // instance of the hit list it plays
@@ -45,7 +46,10 @@ struct TrackSettings {
     float priority = 100;
     float volume = 1;  // the two volume settings multiplied
     std::uint32_t fadeOutMs = 0;
+    std::uint32_t fadeInMs = 0;
     std::uint32_t playChance = 0;
+    // What a start does when its event's sound still plays on the object: 1 cuts the old one off, 2 keeps
+    // it and starts nothing, anything else plays both, and only a looping or paused one ends.
     std::uint32_t instanceMode = 0;
     float rolloffScale = 1;
     bool keepPlaying = false;
@@ -104,7 +108,12 @@ struct Tuning {
     float musicMinDistance = 5;
     float musicMaxDistance = 64;
     std::uint32_t musicFadeOutMs = 3000;
+    std::uint32_t musicPauseFadeMs = 3000;
 };
+
+// How fast Sims are animated at each simulator speed index. A sound that has played more than one part in
+// that many of its length is cut off when the speed changes to it.
+constexpr std::array<double, 5> kAnimationSpeeds{1, 1, 1, 3, 21};
 
 // Fills `tuning` from the sound manager's property set.
 void readManagerTuning(const std::map<std::string, std::string>& properties, Tuning& tuning);

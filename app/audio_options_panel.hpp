@@ -65,6 +65,8 @@ private:
     void setFromX(int group, int x);
     void saveVolume(int group);
     void saveMute(int group);
+    void playSong();
+    void showPlaying();
     int addPicture(int parent, std::uint32_t group, std::uint32_t instance, int w, int h);
     int thumbX(int group) const;
     bool onThumb(int group, int x, int y) const;
@@ -93,6 +95,7 @@ private:
     bool changed_ = false;
 
     ts2::audio::System* music_ = nullptr;
+    bool previews_ = false;  // shown at the last tick, so songs may play from their rows
     OptionsList songs_;
     int tab_ = 0;  // 0 the stereos' stations, then Buy, Build, Neighborhood and Create a Sim
     std::array<int, 5> tabButtons_{-1, -1, -1, -1, -1};

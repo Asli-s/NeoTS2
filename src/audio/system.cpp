@@ -5,6 +5,7 @@
 #include "audio/manager.hpp"
 #include "audio/mp3.hpp"
 #include "audio/music.hpp"
+#include "audio/music_switch.hpp"
 #include "audio/song_settings.hpp"
 #include "audio/spx.hpp"
 #include "audio/stitcher.hpp"
@@ -217,7 +218,7 @@ void mixVoices(std::span<MixVoice> voices, float* out, std::size_t frames) {
 
 } // namespace
 
-struct System::Impl : SectionVoices, AmbienceVoices {
+struct System::Impl : SectionVoices, AmbienceVoices, MusicGroups {
     Bank bank;
     Manager manager;
     Stitcher stitcher;
@@ -246,14 +247,25 @@ struct System::Impl : SectionVoices, AmbienceVoices {
     std::array<std::shared_ptr<const Pcm>, kMaxVoices> slotPcm;
     std::unordered_map<std::uint32_t, std::size_t> slotOf;
     std::set<std::string> missed;
-    // The music states by category name: whether it is playing, its shuffled songs and its current song.
+    // The music states by category name: whether it plays, is held where it is, has played a song, and
+    // its current song.
     struct MusicState {
         bool active = false;
-        std::optional<Playlist> playlist;
+        bool held = false;
+        bool played = false;
         std::uint32_t id = 0;
         double retryAtMs = 0;
     };
     std::map<std::string, MusicState> music;
+    MusicSwitch musicSwitch;
+    // The songs of each station in the order they play, by its name in lowercase.
+    std::map<std::string, Playlist> playlists;
+    std::random_device songSeed;
+    Playlist& playlistOf(const std::string& station);
+    // The song played from its row in the options, and whether the music is held for it.
+    std::uint32_t previewSong = 0;
+    std::uint32_t previewId = 0;
+    bool previewing = false;
     // The songs that are off, by station name in lowercase, read from the station's settings file when first needed.
     std::filesystem::path musicFolder;
     std::map<std::string, SongSettings> songSettings;
@@ -265,8 +277,8 @@ struct System::Impl : SectionVoices, AmbienceVoices {
     struct StereoPlay {
         Request request;
         std::string station;
-        Playlist playlist;
         std::uint32_t id = 0;
+        bool played = false;
         double retryAtMs = 0;
         // A wall speaker, which no other speaker picks.
         bool wall = false;
@@ -275,6 +287,7 @@ struct System::Impl : SectionVoices, AmbienceVoices {
         std::optional<int> level;
     };
     std::vector<StereoPlay> stereos;
+    bool stereosHeld = false;
     // The ambience of the lot or neighborhood shown, none while there is none to hear.
     AmbiencePlayer ambience;
     std::optional<AmbienceScene> ambienceScene;
@@ -293,7 +306,7 @@ struct System::Impl : SectionVoices, AmbienceVoices {
 
     ~Impl() override;
     std::uint32_t play(std::int16_t object, const std::string& track, std::uint32_t after) override;
-    void stop(std::uint32_t id) override { manager.stop(id); }
+    void stop(std::uint32_t id) override { manager.end(id); }
     void silence(std::uint32_t id) override { manager.silence(id); }
     [[nodiscard]] std::optional<Time> time(std::uint32_t id) const override;
     std::optional<AmbientScore> score(std::uint32_t group, const std::string& name) override;
@@ -309,8 +322,16 @@ struct System::Impl : SectionVoices, AmbienceVoices {
     void takeDecoded();
     void trimCache();
     void syncMixer(const std::vector<Manager::Output>& outputs);
+    void hold(Music group) override { holdFor(group, true, bank.tuning().musicPauseFadeMs); }
+    void carryOn(Music group) override { holdFor(group, false, bank.tuning().musicPauseFadeMs); }
+    void endGroup(Music group) override;
+    void playGroup(Music group) override;
+    [[nodiscard]] bool groupPlays(Music group) const override;
+    void holdFor(Music group, bool held, double fadeMs);
     void updateMusic();
     void updateStereos();
+    template <typename Which>
+    void endStereos(Which which);
     void startStation(const Event& event, const std::string& station, bool wall);
     void startWallSpeaker(const Event& event);
     std::uint32_t startTrack(const Request& request, std::string_view name);
@@ -775,25 +796,104 @@ void System::Impl::saveSettings(const std::string& station) {
     }
 }
 
+// A station has one list of songs, and whatever plays the station takes the next one from it. So two
+// stereos on one station play different songs.
+Playlist& System::Impl::playlistOf(const std::string& station) {
+    const auto found = playlists.find(station);
+    if (found != playlists.end()) {
+        return found->second;
+    }
+    const bool own = bank.songs(station).empty();
+    std::vector<SampleKey> songs = playableSongs(station);
+    if (songs.empty()) {
+        diag::warnOnce("audio: no songs to play for station " + station);
+    }
+    return playlists.try_emplace(station, std::move(songs), songSeed(), own ? Playlist::Order::AsListed : Playlist::Order::Shuffled).first->second;
+}
+
+namespace {
+
+// The music category of a group of one song, none for the stereos.
+const char* categoryOf(Music group) {
+    switch (group) {
+    case Music::Neighborhood: return "nhood";
+    case Music::CreateASim: return "cas";
+    case Music::Build: return "build";
+    case Music::Buy: return "buy";
+    default: return nullptr;
+    }
+}
+
+// How long a stereo takes to come up and to go quiet.
+constexpr std::uint32_t kStereoFadeMs = 100;
+
+} // namespace
+
+void System::Impl::holdFor(Music group, bool held, double fadeMs) {
+    if (group == Music::Live) {
+        stereosHeld = held;
+        for (const StereoPlay& play : stereos) {
+            manager.pause(play.id, held, fadeMs);
+        }
+    } else if (const char* category = categoryOf(group)) {
+        MusicState& state = music[category];
+        state.held = held;
+        manager.pause(state.id, held, fadeMs);
+    }
+}
+
+void System::Impl::endGroup(Music group) {
+    if (group == Music::Live) {
+        for (const StereoPlay& play : stereos) {
+            manager.fadeOut(play.id, kStereoFadeMs);
+        }
+        stereos.clear();
+        stereosHeld = false;
+    } else if (const char* category = categoryOf(group)) {
+        manager.fadeOut(music[category].id, bank.tuning().musicFadeOutMs);
+        music[category] = {};
+    }
+}
+
+void System::Impl::playGroup(Music group) {
+    if (const char* category = categoryOf(group)) {
+        music[category].active = true;
+    }
+}
+
+bool System::Impl::groupPlays(Music group) const {
+    if (group == Music::Live) {
+        return !stereosHeld && std::ranges::any_of(stereos, [](const StereoPlay& play) { return play.id != 0; });
+    }
+    const char* category = categoryOf(group);
+    const auto state = category != nullptr ? music.find(category) : music.end();
+    return state != music.end() && state->second.active && !state->second.held;
+}
+
 void System::Impl::updateMusic() {
     upcoming.clear();
+    if (const char* category = categoryOf(musicSwitch.current())) {
+        MusicState& state = music[category];
+        if (state.id != 0 && !manager.playing(state.id)) {
+            state.id = 0;
+            musicSwitch.songEnded(*this);
+        }
+    }
     for (auto& [category, state] : music) {
         if (state.id != 0 && !manager.playing(state.id)) {
             state.id = 0;
         }
-        if (state.id != 0 && state.playlist && !state.playlist->empty()) {
-            upcoming.insert(sampleId(state.playlist->upcoming()));
-        }
-        if (!state.active || state.id != 0 || nowMs() < state.retryAtMs) {
+        if (!state.active) {
             continue;
         }
-        if (!state.playlist) {
-            state.playlist.emplace(playableSongs(category), static_cast<std::uint32_t>(std::hash<std::string>{}(category)));
-            if (state.playlist->empty()) {
-                diag::warnOnce("audio: no songs to play for music category " + category);
-            }
+        Playlist& playlist = playlistOf(category);
+        if (playlist.empty()) {
+            continue;
         }
-        if (state.playlist->empty()) {
+        if (state.id != 0) {
+            upcoming.insert(sampleId(playlist.upcoming()));
+        }
+        if (state.id != 0 || state.held || nowMs() < state.retryAtMs) {
             continue;
         }
         const Tuning& tuning = bank.tuning();
@@ -801,19 +901,22 @@ void System::Impl::updateMusic() {
         settings.volume = tuning.musicVolume * tuning.music2dScalar;
         settings.priority = tuning.musicPriority;
         settings.fadeOutMs = tuning.musicFadeOutMs;
+        // Only the first song comes up slowly. The menu's never does.
+        settings.fadeInMs = state.played || category == "splash" ? 0 : tuning.musicFadeOutMs;
         settings.keepPlaying = true;
         Request request;
         request.track = soundKey("music:" + category);
         request.event = request.track;
         request.group = Group::Music;
-        const SampleKey song = state.playlist->upcoming();
+        const SampleKey song = playlist.upcoming();
         if (const auto id = manager.start(request, settings, std::span<const SampleKey>(&song, 1), nowMs())) {
-            state.playlist->take();
+            playlist.take();
             state.id = *id;
+            state.played = true;
             diag::info("audio: music " + category + " plays one of " + std::to_string(bank.songs(category).size()) + " songs");
             askDecode(song);
             // The next song decodes while this one plays.
-            askDecode(state.playlist->upcoming());
+            askDecode(playlist.upcoming());
         } else {
             state.retryAtMs = nowMs() + 1000;
         }
@@ -821,9 +924,11 @@ void System::Impl::updateMusic() {
 }
 
 void System::Impl::startStation(const Event& event, const std::string& station, bool wall) {
-    const std::vector<SampleKey> songs = playableSongs(station);
-    if (songs.empty()) {
-        diag::warnOnce("audio: no songs to play for station " + station);
+    // A last word "cheap" plays the station through a narrow band.
+    constexpr std::string_view kCheap = "_cheap";
+    const bool cheap = station.ends_with(kCheap);
+    const std::string name = lowerCase(cheap ? station.substr(0, station.size() - kCheap.size()) : station);
+    if (playlistOf(name).empty()) {
         return;
     }
     // A stereo plays one station: choosing another replaces it.
@@ -831,7 +936,7 @@ void System::Impl::startStation(const Event& event, const std::string& station, 
         if (play.request.object != event.object) {
             return false;
         }
-        manager.stop(play.id);
+        manager.fadeOut(play.id, kStereoFadeMs);
         return true;
     });
     Request request;
@@ -840,14 +945,14 @@ void System::Impl::startStation(const Event& event, const std::string& station, 
     request.object = event.object;
     request.group = Group::Stereo;
     request.position = event.position;
-    // A "cheap" quality plays through a narrow band, as in the game. Objects say "chp" or "exp", so
-    // where the game's "cheap" comes from is not known yet.
-    if (event.inputs.quality && *event.inputs.quality == "cheap") {
+    if (cheap) {
         request.lopass = 8500;
         request.hipass = 3500;
     }
-    const std::uint32_t seed = static_cast<std::uint32_t>(std::hash<std::string>{}(station)) ^ static_cast<std::uint32_t>(event.object);
-    stereos.push_back({request, lowerCase(station), Playlist(songs, seed), 0, 0, wall, event.room, event.level});
+    if (event.hipass > 0) {
+        request.hipass = event.hipass;
+    }
+    stereos.push_back({request, name, 0, false, 0, wall, event.room, event.level});
 }
 
 // A wall speaker plays the station of the stereo nearestSource picks, with songs of its own, as in
@@ -871,6 +976,17 @@ void System::Impl::startWallSpeaker(const Event& event) {
     startStation(event, station, true);
 }
 
+template <typename Which>
+void System::Impl::endStereos(Which which) {
+    std::erase_if(stereos, [&](const StereoPlay& play) {
+        if (!which(play)) {
+            return false;
+        }
+        manager.fadeOut(play.id, kStereoFadeMs);
+        return true;
+    });
+}
+
 void System::Impl::updateStereos() {
     const Tuning& tuning = bank.tuning();
     TrackSettings settings;
@@ -886,20 +1002,26 @@ void System::Impl::updateStereos() {
             diag::info("audio: stereo on object " + std::to_string(play.request.object) + " has stopped its song");
             play.id = 0;
         }
-        if (play.id != 0 && !play.playlist.empty()) {
-            upcoming.insert(sampleId(play.playlist.upcoming()));
-        }
-        if (play.id != 0 || play.playlist.empty() || nowMs() < play.retryAtMs) {
+        Playlist& playlist = playlistOf(play.station);
+        if (playlist.empty()) {
             continue;
         }
-        const SampleKey song = play.playlist.upcoming();
+        if (play.id != 0) {
+            upcoming.insert(sampleId(playlist.upcoming()));
+        }
+        if (play.id != 0 || stereosHeld || nowMs() < play.retryAtMs) {
+            continue;
+        }
+        const SampleKey song = playlist.upcoming();
+        settings.fadeInMs = play.played ? 0 : kStereoFadeMs;
         if (const auto id = manager.start(play.request, settings, std::span<const SampleKey>(&song, 1), nowMs())) {
-            play.playlist.take();
+            playlist.take();
             play.id = *id;
+            play.played = true;
             diag::info("audio: stereo on object " + std::to_string(play.request.object) + " plays a song" +
-                       (play.request.lopass > 0 ? " (cheap)" : ""));
+                       (play.request.hipass > 0 ? " (filtered)" : ""));
             askDecode(song);
-            askDecode(play.playlist.upcoming());
+            askDecode(playlist.upcoming());
         } else {
             // Dropped (no voice, say): try again in a second, not on every frame.
             play.retryAtMs = nowMs() + 1000;
@@ -930,6 +1052,7 @@ void System::setMusicFolder(const std::filesystem::path& folder) {
     impl_->musicFolder = folder;
     impl_->songSettings.clear();
     impl_->customStations.clear();
+    impl_->playlists.clear();
     std::error_code error;
     const std::filesystem::path file = folder / "customstation.xml";
     std::ifstream in;
@@ -990,17 +1113,61 @@ void System::setSongOn(std::string_view station, std::uint32_t id, bool on) {
     const std::string name = lowerCase(station);
     impl_->settingsOf(name).songs[id] = on;
     impl_->saveSettings(name);
-    // The station's next song comes from the new list.
-    for (auto& [category, state] : impl_->music) {
-        if (lowerCase(category) == name) {
-            state.playlist.reset();
-        }
+    // The station's next song comes from a new list.
+    impl_->playlists.erase(name);
+}
+
+void System::enterMusic(Music screen) {
+    impl_->musicSwitch.enter(screen, *impl_);
+}
+
+void System::lotShown() {
+    impl_->musicSwitch.lotShown(*impl_);
+}
+
+void System::previewSong(std::string_view station, std::uint32_t id) {
+    if (!impl_->started) {
+        return;
     }
-    for (Impl::StereoPlay& play : impl_->stereos) {
-        if (play.station == name) {
-            const std::uint32_t seed = static_cast<std::uint32_t>(std::hash<std::string>{}(name)) ^ static_cast<std::uint32_t>(play.request.object);
-            play.playlist = Playlist(impl_->playableSongs(name), seed);
+    constexpr double kPreviewFadeMs = 100;
+    if (!impl_->previewing) {
+        impl_->previewing = true;
+        impl_->holdFor(impl_->musicSwitch.current(), true, kPreviewFadeMs);
+    }
+    stopPreview();
+    for (const SampleKey& song : impl_->bank.songs(station)) {
+        if (impl_->bank.songId(song) != id) {
+            continue;
         }
+        TrackSettings settings;
+        settings.keepPlaying = true;
+        Request request;
+        request.track = {song.instance, song.instanceHigh};
+        request.event = request.track;
+        request.group = Group::Music;
+        if (const auto played = impl_->manager.start(request, settings, std::span<const SampleKey>(&song, 1), impl_->nowMs())) {
+            impl_->askDecode(song);
+            impl_->previewSong = id;
+            impl_->previewId = *played;
+        }
+        return;
+    }
+}
+
+std::uint32_t System::previewedSong() const {
+    return impl_->manager.playing(impl_->previewId) ? impl_->previewSong : 0;
+}
+
+void System::stopPreview() {
+    impl_->manager.stop(impl_->previewId);
+    impl_->previewId = 0;
+}
+
+void System::endPreviews() {
+    if (impl_->previewing) {
+        impl_->previewing = false;
+        stopPreview();
+        impl_->carryOn(impl_->musicSwitch.current());
     }
 }
 
@@ -1018,12 +1185,16 @@ void System::play(const Event& event) {
         return;
     }
     const std::string_view name = event.name;
-    // A start of "stop_<name>" stops, under the full name as written.
-    if (event.stop || name.starts_with("stop_")) {
-        std::erase_if(impl_->stereos, [&](const Impl::StereoPlay& play) {
-            return play.request.event == soundKey(name) && play.request.object == event.object;
-        });
-        impl_->manager.stopEvent(soundKey(name), event.object);
+    // A start of "stop_<name>" stops <name>, and a stop of it does nothing.
+    constexpr std::string_view kStop = "stop_";
+    const bool stopName = name.starts_with(kStop);
+    if (event.stop && stopName) {
+        return;
+    }
+    if (event.stop || stopName) {
+        const SoundKey stopped = soundKey(stopName ? name.substr(kStop.size()) : name);
+        impl_->endStereos([&](const Impl::StereoPlay& play) { return play.request.event == stopped && play.request.object == event.object; });
+        impl_->manager.stopEvent(stopped, event.object);
         return;
     }
     // The game takes these two events and does nothing with them. Its dip starts and ends with the
@@ -1034,7 +1205,7 @@ void System::play(const Event& event) {
     if (name == "stopallsounds") {
         impl_->stereos.clear();
         impl_->stitcher.clear(*impl_);
-        impl_->manager.stopAll();
+        impl_->manager.endAll();
         return;
     }
     if (name == "stereo_wall_speaker") {
@@ -1065,11 +1236,12 @@ void System::play(const Event& event) {
     request.object = event.object;
     request.group = eventGroup(name);
     request.position = event.position;
+    request.named = true;
     (void)impl_->startTrack(request, track);
 }
 
 void System::stopObject(std::int16_t object) {
-    std::erase_if(impl_->stereos, [object](const Impl::StereoPlay& play) { return play.request.object == object; });
+    impl_->endStereos([object](const Impl::StereoPlay& play) { return play.request.object == object; });
     impl_->stitcher.remove(object, *impl_);
     impl_->manager.stopObject(object);
 }
@@ -1085,7 +1257,7 @@ void System::stopAll() {
     impl_->ambience.clear(*impl_);
     impl_->stereos.clear();
     impl_->stitcher.clear(*impl_);
-    impl_->manager.stopAll();
+    impl_->manager.stopAllButMusic();
 }
 
 void System::setPaused(bool paused) {
@@ -1212,29 +1384,14 @@ void System::setAmbience(std::optional<AmbienceScene> scene) {
     impl_->ambienceScene = std::move(scene);
 }
 
-void System::startMusic(std::string_view category) {
-    auto& state = impl_->music[std::string(category)];
-    state.active = true;
-    if (state.id != 0) {
-        impl_->manager.pause(state.id, false, 0);
-    }
+void System::startMenuMusic() {
+    impl_->music["splash"].active = true;
 }
 
-void System::pauseMusic(std::string_view category) {
-    auto& state = impl_->music[std::string(category)];
-    state.active = false;
-    if (state.id != 0) {
-        impl_->manager.pause(state.id, true, 0);
-    }
-}
-
-void System::fadeOutMusic(std::string_view category, double ms) {
-    auto& state = impl_->music[std::string(category)];
-    state.active = false;
-    if (state.id != 0) {
-        impl_->manager.fadeOut(state.id, ms);
-        state.id = 0;
-    }
+void System::endMenuMusic() {
+    constexpr double kFadeMs = 6000;
+    impl_->manager.fadeOut(impl_->music["splash"].id, kFadeMs);
+    impl_->music["splash"] = {};
 }
 
 std::uint32_t System::playUi(std::string_view name) {

@@ -376,9 +376,14 @@ void soundsAreNamedAfterWhatTheyTouch() {
     code.addStrings(kPlate, 0x94, {"dish", "plate", "cheap"});
     code.addStrings(kTable, 0x94, {"wood", "leg", "dear"});
     code.addStrings(kReaper, 0x94, {"dest", "source", "mrep"});
+    constexpr std::uint32_t kPlayer = 0x7F000104, kOdd = 0x7F000105;
+    code.addStrings(kPlayer, 0x94, {"", "", "", "hipass=6000"});
+    code.addStrings(kOdd, 0x94, {"", "", "", "hipass=-9999999999999"});
     World world;
     const auto personId = world.create(kObjectGroup, typed(0x51515151, kPersonType)).id;
     const auto plateId = world.create(kPlate, typed(0x0BADF00D)).id, tableId = world.create(kTable, typed(0x0BADF00E)).id;
+    CHECK(musicHighPass(code, world.create(kPlayer, typed(0x0BADF00F))) == 6000);
+    CHECK(musicHighPass(code, world.create(kOdd, typed(0x0BADF010))) == 0 && musicHighPass(code, *world.find(tableId)) == 0);
     auto& sim = *world.find(personId);
     CHECK(soundWords(world, code, *world.find(tableId)).destSurface == "wood");
 

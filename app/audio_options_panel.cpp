@@ -313,6 +313,9 @@ bool AudioOptionsPanel::clicked(int window) {
         if (window == tabButtons_[i]) {
             tab_ = static_cast<int>(i);
             showTab();
+            if (music_ != nullptr) {
+                music_->stopPreview();
+            }
             return true;
         }
     }
@@ -331,6 +334,11 @@ bool AudioOptionsPanel::clicked(int window) {
         }
     }
     if (songs_.clicked(window)) {
+        if (songs_.asked() == OptionsList::Asked::Play) {
+            playSong();
+        } else if (songs_.asked() == OptionsList::Asked::Stop && music_ != nullptr) {
+            music_->stopPreview();
+        }
         const int row = songs_.toggled();
         if (music_ != nullptr && row >= 0 && row < static_cast<int>(songList_.size()) && station_ < static_cast<int>(stations_.size())) {
             songList_[row].on = songs_.checks()[row];
@@ -418,7 +426,34 @@ void AudioOptionsPanel::tick(std::uint64_t ms) {
     now_ = ms;
     if (panel_ >= 0 && shown()) {
         songs_.tick(ms);
+        showPlaying();
+        previews_ = true;
+    } else if (previews_ && music_ != nullptr) {
+        previews_ = false;
+        music_->endPreviews();
     }
+}
+
+// The picked row's song plays by itself, and the music box turns on for it.
+void AudioOptionsPanel::playSong() {
+    const int row = songs_.picked();
+    if (music_ == nullptr || row < 0 || row >= static_cast<int>(songList_.size()) || station_ >= static_cast<int>(stations_.size())) {
+        return;
+    }
+    constexpr std::size_t kMusic = 2;
+    if (muted_[kMusic]) {
+        muted_[kMusic] = false;
+        showValues();
+        changed_ = true;
+        saveMute(static_cast<int>(kMusic));
+    }
+    music_->previewSong(stations_[station_], songList_[row].id);
+}
+
+void AudioOptionsPanel::showPlaying() {
+    const std::uint32_t song = music_ != nullptr ? music_->previewedSong() : 0;
+    const auto found = song != 0 ? std::ranges::find(songList_, song, &ts2::audio::MusicSong::id) : songList_.end();
+    songs_.setPlaying(found != songList_.end() ? static_cast<int>(found - songList_.begin()) : -1);
 }
 
 bool AudioOptionsPanel::wheel(int x, int y, int delta) {

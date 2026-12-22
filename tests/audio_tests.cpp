@@ -10,6 +10,7 @@
 #include "audio/mix.hpp"
 #include "audio/mp3.hpp"
 #include "audio/music.hpp"
+#include "audio/music_switch.hpp"
 #include "audio/song_settings.hpp"
 #include "audio/song_titles.hpp"
 #include "audio/mp3.hpp"
@@ -813,6 +814,149 @@ void stopsMatchEventAndObject() {
     CHECK(manager.update(0).empty());
 }
 
+Request namedRequest(const char* event, std::int16_t object, Group group = Group::Sfx) {
+    Request r = request(1, object, group);
+    r.event = soundKey(event);
+    r.named = true;
+    return r;
+}
+
+void stopsFadeOverTheTrack() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    Manager manager;
+    TrackSettings loop = oneShot();
+    loop.looping = true;
+    loop.fadeOutMs = 1000;
+    const auto id = manager.start(namedRequest("saw", 5), loop, samples, 0);
+    CHECK(id.has_value());
+    manager.stopObject(5);
+    CHECK(manager.update(500).size() == 1);
+    manager.stopObject(5);
+    CHECK(manager.update(400).size() == 1);
+    CHECK(manager.update(200).empty() && manager.find(*id) == nullptr);
+}
+
+void eventsStartAgain() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    const auto playing = [&](std::uint32_t mode, bool looping) {
+        Manager manager;
+        TrackSettings settings = oneShot();
+        settings.instanceMode = mode;
+        settings.looping = looping;
+        CHECK(manager.start(namedRequest("chop", 5), settings, samples, 0));
+        const bool again = manager.start(namedRequest("chop", 5), settings, samples, 0).has_value();
+        CHECK(again == (mode != 2));
+        CHECK(manager.start(namedRequest("chop", 6), settings, samples, 0));
+        return manager.update(1).size();
+    };
+    CHECK(playing(1, false) == 2 && playing(1, true) == 2);
+    CHECK(playing(2, false) == 2);
+    CHECK(playing(3, false) == 3 && playing(3, true) == 2);
+
+    Manager manager;
+    TrackSettings settings = oneShot();
+    settings.instanceMode = 3;
+    const auto first = manager.start(namedRequest("chop", 5), settings, samples, 0);
+    CHECK(manager.start(namedRequest("chop", 5), settings, samples, 0));
+    manager.stopObject(5);
+    CHECK(manager.update(1).size() == 1 && manager.playing(*first));
+}
+
+void soundsRiseOverTheirFadeIn() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    const float centre = std::sqrt(0.5f);
+    Manager manager;
+    TrackSettings settings = oneShot();
+    settings.fadeInMs = 1000;
+    const auto id = manager.start(request(1, 0, Group::Music), settings, samples, 0);
+    CHECK(near(manager.update(500)[0].mono.left, 0));
+    manager.setPlayed(*id, 10);
+    CHECK(near(manager.update(500)[0].mono.left, centre * 0.5f, 1e-3f));
+    CHECK(near(manager.update(600)[0].mono.left, centre, 1e-3f));
+}
+
+void fastSpeedsCutLongSounds() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    const auto left = [&](double played, int speed, Group group, float fastPitch = 1.5f) {
+        Tuning tuning;
+        tuning.speedPitch = {1, 1, 1, fastPitch, fastPitch};
+        Manager manager;
+        manager.setTuning(tuning);
+        const auto id = manager.start(request(1, 5, group), oneShot(), samples, 0);
+        manager.setLength(*id, 3000);
+        manager.setPlayed(*id, played);
+        manager.setSpeedIndex(speed);
+        (void)manager.update(501);
+        return manager.find(*id) != nullptr;
+    };
+    CHECK(left(900, 3, Group::Sfx) && !left(1100, 3, Group::Sfx));
+    CHECK(left(100, 4, Group::Voice) && !left(200, 4, Group::Voice));
+    CHECK(left(1100, 3, Group::Stereo) && left(1100, 3, Group::Sfx, 1));
+}
+
+void heldMusicStaysHeldAfterAPause() {
+    const std::vector<SampleKey> samples{{1, 1}};
+    Manager manager;
+    const auto id = manager.start(request(1, 5, Group::Stereo), oneShot(), samples, 0);
+    manager.pause(*id, true, 0);
+    manager.setGamePaused(true);
+    manager.setGamePaused(false);
+    CHECK(!manager.update(10)[0].advancing);
+    manager.pause(*id, false, 0);
+    CHECK(manager.update(10)[0].advancing);
+}
+
+struct FakeGroups : MusicGroups {
+    std::string log;
+    std::set<Music> plays;
+    static char letter(Music group) { return "-NCLBY"[static_cast<int>(group)]; }
+    void add(char what, Music group) { log += {what, letter(group), ' '}; }
+    void hold(Music group) override { add('h', group), plays.erase(group); }
+    void carryOn(Music group) override { add('c', group); }
+    void endGroup(Music group) override { add('e', group), plays.erase(group); }
+    void playGroup(Music group) override { add('p', group), plays.insert(group); }
+    bool groupPlays(Music group) const override { return plays.contains(group); }
+    std::string take() { return std::exchange(log, {}); }
+};
+
+void musicFollowsTheScreen() {
+    FakeGroups groups;
+    MusicSwitch music;
+    music.enter(Music::Neighborhood, groups);
+    CHECK(groups.plays == std::set{Music::Neighborhood});
+    groups.take();
+    music.songEnded(groups);
+    CHECK(groups.take() == "pN ");
+    music.lotShown(groups);
+    CHECK(groups.take() == "eN hN cL " && music.current() == Music::Live);
+    music.enter(Music::Buy, groups);
+    CHECK(groups.take() == "hL cY eY pY ");
+    music.enter(Music::Build, groups);
+    CHECK(groups.take().empty() && music.current() == Music::Buy);
+    music.songEnded(groups);
+    CHECK(groups.take() == "hY cB eB pB " && music.current() == Music::Build);
+    music.enter(Music::None, groups);
+    CHECK(groups.take() == "hB ");
+    music.enter(Music::Buy, groups);
+    CHECK(groups.take() == "hB cY eY pY ");
+    music.enter(Music::Build, groups);
+    music.enter(Music::Live, groups);
+    CHECK(groups.take() == "hY cL ");
+    music.songEnded(groups);
+    CHECK(groups.take().empty());
+    music.enter(Music::CreateASim, groups);
+    music.enter(Music::CreateASim, groups);
+    CHECK(groups.take() == "hL cC pC cC ");
+}
+
+void ownStationsPlayAsListed() {
+    Playlist list({{1, 0}, {2, 0}, {3, 0}}, 7, Playlist::Order::AsListed);
+    for (const std::uint32_t expected : {1u, 2u, 3u, 1u, 2u}) {
+        CHECK(list.upcoming().instance == expected);
+        list.take();
+    }
+}
+
 void trackSettingsReadTheirKeys() {
     const TrackSettings s = trackSettings({{"0xfff7b8df", "1"}, {"0xff595ffd", "500"}, {"0xffcc156f", "1"}, {"0xffaab623", "3"},
                                            {"0xffa6a614", "16"}, {"0xff53dbf3", "512"}, {"0xffe1cf85", "50"}, {"0xff303b1b", "2"}});
@@ -1268,6 +1412,13 @@ std::vector<Test> audioTests() {
         {"a playlist plays every song before repeating", playlistPlaysEverySongBeforeRepeatingAndNeverTwiceInARow},
         {"custom stations are found by name and play their installed songs", customStationsAreFoundByNameAndPlayTheirInstalledSongs},
         {"a folder gives its mp3 files as the player's songs", aFolderGivesItsMp3FilesAsThePlayersSongs},
+        {"stops fade over the track", stopsFadeOverTheTrack},
+        {"events start again", eventsStartAgain},
+        {"sounds rise over their fade-in", soundsRiseOverTheirFadeIn},
+        {"fast speeds cut long sounds", fastSpeedsCutLongSounds},
+        {"held music stays held after a pause", heldMusicStaysHeldAfterAPause},
+        {"music follows the screen", musicFollowsTheScreen},
+        {"own stations play as listed", ownStationsPlayAsListed},
         {"a wall speaker picks the nearest playing stereo", aWallSpeakerPicksTheNearestPlayingStereo},
         {"one sound pauses and fades out", oneSoundPausesAndFadesOut},
         {"SPX reads its header and rejects bad resources", spxReadsItsHeaderAndRejectsBadResources},

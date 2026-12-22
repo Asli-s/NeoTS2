@@ -1055,6 +1055,7 @@ private:
     void playPuckSounds(bool zoomIn, bool zoomOut, bool turning);
     // Once a frame: the listener, pause and speed from the lot, then the sound system's update.
     void updateAudio();
+    void followMusic();
     // The birds, frogs, rain and wind of the lot shown (see ts2::audio::AmbiencePlayer).
     void updateAmbience();
     [[nodiscard]] std::shared_ptr<const ts2::audio::AmbienceSquares> ambienceSquares() const;
@@ -1269,6 +1270,7 @@ private:
     // The puck buttons held at the last frame, and the turn loop playing (0 none).
     bool puckZoomIn_ = false, puckZoomOut_ = false;
     std::uint32_t puckTurnSound_ = 0;
+    app::LotUi::Mode musicMode_ = app::LotUi::Mode::Live;  // the lot screen whose music plays
     int width_, height_;  // the window's, which the scene is drawn and picked at
     // The UI is laid out in pixels of its own, uiScale_ window pixels each, so it fills a screen
     // uiWidth_ x uiHeight_ of them (see MenuOptions::uiScale).

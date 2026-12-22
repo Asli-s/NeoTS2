@@ -68,7 +68,7 @@ void Manager::setDipping(bool on) {
 void Manager::setGamePaused(bool paused) {
     gamePaused_ = paused;
     for (Instance& instance : instances_) {
-        if (pausesWithGame(instance.request.group)) {
+        if (pausesWithGame(instance.request.group) && !instance.loose) {
             instance.gamePaused = paused;
         }
     }
@@ -79,7 +79,7 @@ bool Manager::groupPaused(Group group) const {
 }
 
 bool Manager::playsFor(const Instance& instance, std::int16_t object) const {
-    return !instance.stopped && instance.request.object == object;
+    return !instance.stopped && !instance.loose && !instance.endWhenSilent && instance.request.object == object;
 }
 
 float Manager::distanceToListener(const Instance& instance) const {
@@ -100,7 +100,7 @@ bool Manager::makeRoom(Group group, float priority) {
     const auto groupIndex = static_cast<std::size_t>(group);
     int inGroup = 0, total = 0;
     for (const Instance& instance : instances_) {
-        if (!instance.stopped) {
+        if (playsFor(instance, instance.request.object)) {
             ++total;
             inGroup += instance.request.group == group ? 1 : 0;
         }
@@ -117,7 +117,7 @@ bool Manager::makeRoom(Group group, float priority) {
     Instance* victim = nullptr;
     float lowest = std::numeric_limits<float>::infinity();
     for (Instance& instance : instances_) {
-        if (instance.stopped || instance.gamePaused || instance.outOfRange || !stealable(instance.request.group, instance.settings) ||
+        if (!playsFor(instance, instance.request.object) || instance.gamePaused || instance.held || instance.outOfRange || !stealable(instance.request.group, instance.settings) ||
             (groupFull && instance.request.group != group)) {
             continue;
         }
@@ -135,6 +135,26 @@ bool Manager::makeRoom(Group group, float priority) {
     return true;
 }
 
+void Manager::setSpeedIndex(int index) {
+    if (index == speedIndex_) {
+        return;
+    }
+    const auto pitchAt = [&](int speed) { return tuning_.speedPitch[static_cast<std::size_t>(speed >= 2 && speed <= 4 ? speed : 2)]; };
+    const bool pitched = pitchAt(index) != pitchAt(speedIndex_);
+    speedIndex_ = index;
+    if (!pitched || index <= 2) {
+        return;
+    }
+    constexpr double kCutFadeMs = 500;
+    const double share = 1.0 / kAnimationSpeeds[static_cast<std::size_t>(std::min(index, 4))];
+    for (Instance& instance : instances_) {
+        if (isAny(instance.request.group, {Group::Sfx, Group::Voice}) && !instance.settings.looping && !instance.settings.keepPlaying &&
+            playsFor(instance, instance.request.object) && instance.lengthMs > 0 && instance.playedMs > instance.lengthMs * share) {
+            fadeOut(instance.id, kCutFadeMs);
+        }
+    }
+}
+
 std::optional<std::uint32_t> Manager::start(const Request& request, const TrackSettings& settings, std::span<const SampleKey> samples,
                                             double nowMs, Dropped* why) {
     const auto drop = [&](Dropped reason) -> std::optional<std::uint32_t> {
@@ -143,6 +163,24 @@ std::optional<std::uint32_t> Manager::start(const Request& request, const TrackS
         }
         return std::nullopt;
     };
+    // The event's last sound on this object goes first, even when the rules below then drop the new one.
+    if (request.named) {
+        for (Instance& old : instances_) {
+            if (!playsFor(old, request.object) || !old.request.named || old.request.event != request.event) {
+                continue;
+            }
+            if (old.settings.instanceMode == 2) {
+                return drop(Dropped::AlreadyPlaying);
+            }
+            if (old.settings.instanceMode == 1) {
+                old.stopped = true;
+            } else if (old.settings.looping || old.gamePaused || old.outOfRange) {
+                end(old);
+            } else {
+                old.loose = true;
+            }
+        }
+    }
     // At fast speeds a Sim's new voice line waits for none: it is dropped while anything else of
     // the same object plays.
     if (speedIndex_ > 2 && request.group == Group::Voice &&
@@ -179,6 +217,7 @@ std::optional<std::uint32_t> Manager::start(const Request& request, const TrackS
     instance.startMs = nowMs;
     instance.gamePaused = paused;
     instance.fade = paused ? 0.0f : 1.0f;
+    instance.risen = settings.fadeInMs > 0 ? 0.0f : 1.0f;
     instance.primaryGain = primaryGain;
     instances_.push_back(instance);
     if (why != nullptr) {
@@ -190,7 +229,7 @@ std::optional<std::uint32_t> Manager::start(const Request& request, const TrackS
 void Manager::stopEvent(SoundKey event, std::int16_t object) {
     for (Instance& instance : instances_) {
         if (instance.request.event == event && instance.request.object == object) {
-            instance.stopped = true;
+            end(instance);
         }
     }
 }
@@ -198,7 +237,27 @@ void Manager::stopEvent(SoundKey event, std::int16_t object) {
 void Manager::stopObject(std::int16_t object) {
     for (Instance& instance : instances_) {
         if (instance.request.object == object) {
-            instance.stopped = true;
+            end(instance);
+        }
+    }
+}
+
+void Manager::end(Instance& instance) {
+    if (instance.loose || instance.endWhenSilent) {
+        return;
+    }
+    if (instance.settings.fadeOutMs == 0) {
+        instance.stopped = true;
+        return;
+    }
+    instance.held = true;
+    instance.endWhenSilent = true;
+}
+
+void Manager::end(std::uint32_t id) {
+    for (Instance& instance : instances_) {
+        if (instance.id == id) {
+            end(instance);
         }
     }
 }
@@ -218,8 +277,8 @@ bool Manager::playing(std::uint32_t id) const {
 
 void Manager::pause(std::uint32_t id, bool paused, double fadeMs) {
     for (Instance& instance : instances_) {
-        if (instance.id == id) {
-            instance.gamePaused = paused;
+        if (instance.id == id && !instance.endWhenSilent) {
+            instance.held = paused;
             instance.settings.fadeOutMs = static_cast<std::uint32_t>(fadeMs);
         }
     }
@@ -244,6 +303,16 @@ void Manager::silence(std::uint32_t id) {
 
 void Manager::stopAll() {
     instances_.clear();
+}
+
+void Manager::endAll() {
+    for (Instance& instance : instances_) {
+        end(instance);
+    }
+}
+
+void Manager::stopAllButMusic() {
+    std::erase_if(instances_, [](const Instance& i) { return i.request.group != Group::Music; });
 }
 
 void Manager::setLength(std::uint32_t id, double lengthMs) {
@@ -309,7 +378,7 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
         instance.outOfRange = false;
     }
     // The pause fades over the track's fade-out time, and comes back over the same time.
-    const float target = instance.gamePaused || instance.outOfRange ? 0.0f : 1.0f;
+    const float target = instance.gamePaused || instance.held || instance.outOfRange ? 0.0f : 1.0f;
     const double fadeMs = instance.outOfRange ? 0 : s.fadeOutMs;
     if (fadeMs <= 0) {
         instance.fade = target;
@@ -317,7 +386,11 @@ Manager::Output Manager::output(Instance& instance, double elapsedMs) {
         const float step = static_cast<float>(elapsedMs / fadeMs);
         instance.fade = target < instance.fade ? std::max(target, instance.fade - step) : std::min(target, instance.fade + step);
     }
-    volume *= instance.fade;
+    // The fade-in waits for the first of the sample to play.
+    if (instance.risen < 1 && instance.playedMs > 0 && target > 0) {
+        instance.risen = std::min(1.0f, instance.risen + static_cast<float>(elapsedMs / s.fadeInMs));
+    }
+    volume *= instance.fade * instance.risen;
     if (instance.endWhenSilent && instance.fade <= 0) {
         instance.stopped = true;
     }

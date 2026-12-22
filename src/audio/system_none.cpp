@@ -27,9 +27,14 @@ void System::setListener(const Vec3&, const Vec3&, const Vec3&) {}
 void System::updatePositions(const std::function<std::optional<Vec3>(std::int16_t)>&) {}
 void System::setAmbience(std::optional<AmbienceScene>) {}
 void System::update() {}
-void System::startMusic(std::string_view) {}
-void System::pauseMusic(std::string_view) {}
-void System::fadeOutMusic(std::string_view, double) {}
+void System::startMenuMusic() {}
+void System::endMenuMusic() {}
+void System::enterMusic(Music) {}
+void System::lotShown() {}
+void System::previewSong(std::string_view, std::uint32_t) {}
+std::uint32_t System::previewedSong() const { return 0; }
+void System::stopPreview() {}
+void System::endPreviews() {}
 void System::setMusicFolder(const std::filesystem::path&) {}
 void System::updateStationRooms(const std::function<std::optional<RoomAndLevel>(std::int16_t)>&) {}
 std::vector<std::string> System::customStationNames() const {

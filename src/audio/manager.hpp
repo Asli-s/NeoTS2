@@ -27,6 +27,9 @@ struct Request {
     std::uint32_t after = 0;  // the voice whose end starts this one, 0 to start now
     float volume = 1;         // times the track's own
     float pitch = 1;          // the playback rate
+    // A named event's sound: what it does to the one its event last started on its object is up to the
+    // track (see TrackSettings::instanceMode).
+    bool named = false;
 };
 
 // Why a request did not start, for the log.
@@ -43,12 +46,16 @@ public:
         double lengthMs = 0;  // 0 until its sample is decoded
         double playedMs = 0;
         bool gamePaused = false;
+        bool held = false;  // paused on its own, whatever the game does (see pause)
         bool outOfRange = false;
         float fade = 1;        // the pause fade, 1 heard, 0 silent
+        float risen = 1;       // how far the track's fade-in is, from 0 to 1
         float primaryGain = 1;  // the distance drop to the listener, for the steal rule
         bool stopped = false;   // to be removed
         bool endWhenSilent = false;  // stopped once its fade has run out
         bool unheard = false;        // runs to its end in silence
+        // Its event has started again and left it to play out. Nothing stops or pauses it any more.
+        bool loose = false;
     };
 
     // What a voice plays with this update.
@@ -70,8 +77,9 @@ public:
     void setDipping(bool on);
     // The sound quality option's AudioPerformance, 0 to 2.
     void setPerformanceLevel(int level);
-    // The simulator's speed index: 2 normal, 3 fast, 4 fastest.
-    void setSpeedIndex(int index) { speedIndex_ = index; }
+    // The simulator's speed index: 2 normal, 3 fast, 4 fastest. A change to a fast one fades out the
+    // effects and voices that are past their share of it (see kAnimationSpeeds).
+    void setSpeedIndex(int index);
     // Pauses or resumes every sound but music, UI and cinematic ones, with each track's fade-out
     // time. While paused, new one-shots outside the stereo, music, TV and stitcher groups are dropped
     // and new others start paused.
@@ -84,12 +92,19 @@ public:
     // dropped. `samples` is the track's hit list, one of them is picked at random.
     std::optional<std::uint32_t> start(const Request& request, const TrackSettings& settings, std::span<const SampleKey> samples,
                                        double nowMs, Dropped* why = nullptr);
-    // Stops the sounds an event started on an object (0 for sounds with no object).
+    // Ends the sounds an event started on an object (0 for sounds with no object).
     void stopEvent(SoundKey event, std::int16_t object);
-    // Stops every sound of one object, as Stop All Sounds does.
+    // Ends every sound of one object, as Stop All Sounds does.
     void stopObject(std::int16_t object);
+    // Ends one sound: it fades out over its track's fade-out time, or stops at once when that is 0.
+    void end(std::uint32_t id);
+    // Stops one sound at once.
     void stop(std::uint32_t id);
     void stopAll();
+    // Ends every sound, each by its own fade-out.
+    void endAll();
+    // Stops every sound outside the music group.
+    void stopAllButMusic();
     // Pauses or resumes one sound, fading over `fadeMs` (0 at once).
     void pause(std::uint32_t id, bool paused, double fadeMs);
     // Fades one sound out over `fadeMs` and then removes it.
@@ -115,7 +130,9 @@ public:
 
 private:
     [[nodiscard]] bool groupPaused(Group group) const;
+    // Whether it plays on that object and can still be stopped, so not one that ends or plays out.
     [[nodiscard]] bool playsFor(const Instance& instance, std::int16_t object) const;
+    static void end(Instance& instance);
     [[nodiscard]] float distanceToListener(const Instance& instance) const;
     [[nodiscard]] float gainAt(const Request& request, const TrackSettings& settings) const;
     // Makes room for a new sound of `group` with that priority: false when the limit leaves none.

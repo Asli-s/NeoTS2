@@ -347,6 +347,7 @@ add_library(ts2content
     src/audio/spx.cpp
     src/audio/mp3.cpp
     src/audio/music.cpp
+    src/audio/music_switch.cpp
     src/audio/custom_stations.cpp
     src/audio/song_settings.cpp
     src/audio/song_titles.cpp

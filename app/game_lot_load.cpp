@@ -449,8 +449,9 @@ void Game::showLot(LotBuilt& built) {
     lotShown_ = ts2::platform::ticksNs();
     lotRealSeconds_ = 0;
     ts2::diag::info(std::format("lot {} shown after {:.1f} s", enteredLot_, secondsSince(lotLoadStarted_)));
-    if (audio_) {
-        audio_->fadeOutMusic("nhood", 6000);
+    if (audio_ && !createSim_) {
+        audio_->lotShown();
+        musicMode_ = app::LotUi::Mode::Live;
     }
 
     screen_.setVisible(hoodUi_.root(), false);
@@ -474,6 +475,11 @@ void Game::leaveLot() {
     saveDecorations();
     if (audio_) {
         audio_->stopAll();
+        audio_->endPreviews();
+        // The neighborhood's music plays from the loading screen on, and starts anew once it shows.
+        if (options_.shot.empty()) {
+            audio_->enterMusic(ts2::audio::Music::Neighborhood);
+        }
     }
     endCameraDrag();
     moneyText_.hide(screen_);
@@ -590,7 +596,7 @@ void Game::leaveLot() {
     screen_.setVisible(hoodUi_.root(), true);
     inNeighborhood_ = true;
     if (audio_ && options_.shot.empty()) {
-        audio_->startMusic("nhood");
+        audio_->enterMusic(ts2::audio::Music::Neighborhood);
     }
     if (hoodHighImposters() != highImposters_) {
         startImposterBaker(!highImposters_);

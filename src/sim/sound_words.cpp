@@ -3,6 +3,8 @@
 #include "sim/code_source.hpp"
 #include "sim/world.hpp"
 
+#include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 
@@ -11,7 +13,7 @@ namespace ts2::sim {
 namespace {
 
 constexpr std::uint16_t kSoundInfo = 0x94;
-constexpr std::size_t kDest = 0, kSource = 1, kQuality = 2;
+constexpr std::size_t kDest = 0, kSource = 1, kQuality = 2, kMusicFilter = 3;
 
 // An object that gives a word, by the group its strings are in.
 using Giver = std::optional<std::uint32_t>;
@@ -69,6 +71,21 @@ SoundWords soundWords(const World& world, CodeSource& code, const SimObject& obj
         }
     }
     return words;
+}
+
+float musicHighPass(CodeSource& code, const SimObject& object) {
+    const auto text = word(code, object.group, kMusicFilter);
+    if (!text || !text->starts_with("hipass")) {
+        return 0;
+    }
+    const std::size_t equals = text->find('=');
+    int hertz = 0;
+    if (equals != std::string::npos) {
+        std::from_chars(text->data() + equals + 1, text->data() + text->size(), hertz);
+    }
+    // Above half the mixer's rate there is nothing left to hear.
+    constexpr int kMostHertz = 20000;
+    return static_cast<float>(std::clamp(hertz, 0, kMostHertz));
 }
 
 } // namespace ts2::sim

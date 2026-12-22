@@ -259,7 +259,7 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
     // Indexes the sounds now, so a lot opened later plays at once.
     ensureAudio();
     if (audio_ && options_.shot.empty()) {
-        audio_->startMusic("splash");
+        audio_->startMenuMusic();
     }
     screen_.setPressHandler([this](int window) { playPressSound(window); });
     screen_.setReleaseHandler([this](int window) {

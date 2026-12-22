@@ -40,6 +40,11 @@ public:
     const std::vector<bool>& checks() const { return checks_; }
     // The row the last click turned on or off, -1 before any.
     int toggled() const { return toggled_; }
+    // What the last click asked of the picked row's play and stop buttons.
+    enum class Asked { Nothing, Play, Stop };
+    Asked asked() const { return asked_; }
+    // The row that plays, which shows its stop button while picked, -1 for none.
+    void setPlaying(int row);
     // Picks a row, -1 for none. A row below the ones shown scrolls up to be the last one shown.
     void pick(int row);
     int picked() const { return picked_; }
@@ -75,6 +80,8 @@ private:
     bool multi_ = false;
     std::vector<bool> checks_;
     int toggled_ = -1;
+    Asked asked_ = Asked::Nothing;
+    int playing_ = -1;
     std::string image_;
     RowStyle style_;
 };

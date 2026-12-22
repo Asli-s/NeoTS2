@@ -102,6 +102,7 @@ TrackSettings trackSettings(const std::map<std::string, std::string>& properties
         case track_key::kVolume: volume = *value; break;
         case track_key::kVolume2: volume2 = *value; break;
         case track_key::kFadeOut: out.fadeOutMs = clampedWord(*value); break;
+        case track_key::kFadeIn: out.fadeInMs = clampedWord(*value); break;
         case track_key::kPlayChance: out.playChance = clampedWord(*value); break;
         case track_key::kInstanceMode: out.instanceMode = clampedWord(*value); break;
         case track_key::kRolloffScale: out.rolloffScale = clampedFloat(*value, 0, 1e6); break;
@@ -220,6 +221,9 @@ void readMusicTuning(const std::map<std::string, std::string>& properties, Tunin
     }
     if (const auto v = find(properties, "trackfadeouttime")) {
         tuning.musicFadeOutMs = static_cast<std::uint32_t>(clampedFloat(*v, 0, 60000));
+    }
+    if (const auto v = find(properties, "musicpausefadetime")) {
+        tuning.musicPauseFadeMs = static_cast<std::uint32_t>(clampedFloat(*v, 0, 60) * 1000);
     }
 }
 

@@ -42,6 +42,9 @@ void Game::enterCreateSim() {
     hoodSavedInLot_ = false;
     lotFile_.clear();  // never written back to the game's lot
     buildLot(0, *file, std::nullopt, openPackage_);
+    if (audio_ && options_.shot.empty()) {
+        audio_->enterMusic(ts2::audio::Music::CreateASim);
+    }
     loadingScreen_.open(screen_, uiWidth_, uiHeight_,
                         {kVideo, createSim_->college ? kStudentsIcon : kFamilyIcon, {},
                          data_.text(kLoadingTexts, createSim_->college ? kCreateStudentsText : kCreateFamilyText), kVideoSweep},
@@ -57,9 +60,6 @@ void Game::startCreateSim() {
     }
     lotLife_->simulation().setMode(ts2::sim::LotSimulation::Mode::CreateASim);
     lotLife_->setPaused(false);
-    if (audio_ && options_.shot.empty()) {
-        audio_->startMusic("cas");
-    }
     ts2::diag::step(std::format("Create a Sim is ready after {:.1f} s", static_cast<double>(ts2::platform::ticksNs() - lotLoadStarted_) / 1e9));
 }
 
@@ -140,6 +140,9 @@ void Game::updateCreateSimLoading(std::uint64_t now) {
             leaveFor(std::nullopt);
         } else {
             closeCreateSim();
+            if (audio_ && options_.shot.empty()) {
+                audio_->enterMusic(ts2::audio::Music::Neighborhood);
+            }
         }
         return;
     }
@@ -484,9 +487,6 @@ void Game::answerCreateSimAsk(bool yes) {
 void Game::closeCreateSim() {
     if (!createSim_) {
         return;
-    }
-    if (audio_) {
-        audio_->fadeOutMusic("cas", 0);
     }
     createSimAsk_.close(screen_);
     createSimMessage_.close(screen_);

@@ -32,6 +32,8 @@ void OptionsList::attach(ts2::ui::Screen& screen, int list, const RowStyle& styl
     rows_.clear();
     scriptRows_.clear();
     picked_ = -1;
+    playing_ = -1;
+    asked_ = Asked::Nothing;
     box_.attach(screen, list, style.layout, kBar);
 }
 
@@ -45,6 +47,7 @@ void OptionsList::setRows(const std::vector<std::string>& rows) {
     rows_.clear();
     scriptRows_.clear();
     picked_ = -1;
+    playing_ = -1;
     checks_.assign(rows.size(), false);
     std::uint32_t id = 0;
     for (const std::string& text : rows) {
@@ -110,7 +113,7 @@ void OptionsList::showChecks() {
     }
 }
 
-// The picked script row shows its picked bar and play button, its caption cut to the picked width.
+// The picked script row shows its picked bar and its play or stop button, its caption cut to the picked width.
 // The others show neither, at their caption's full width.
 void OptionsList::showPicked() {
     for (std::size_t i = 0; i < scriptRows_.size(); ++i) {
@@ -120,14 +123,21 @@ void OptionsList::showPicked() {
             screen_->setVisible(row.picked, picked);
         }
         if (row.play >= 0) {
-            screen_->setVisible(row.play, picked);
+            screen_->setVisible(row.play, picked && playing_ != picked_);
         }
         if (row.stop >= 0) {
-            screen_->setVisible(row.stop, false);
+            screen_->setVisible(row.stop, picked && playing_ == picked_);
         }
         if (row.caption >= 0) {
             screen_->resize(row.caption, picked ? row.pickedWidth : row.captionWidth, screen_->height(row.caption));
         }
+    }
+}
+
+void OptionsList::setPlaying(int row) {
+    if (row != playing_) {
+        playing_ = row;
+        showPicked();
     }
 }
 
@@ -172,6 +182,7 @@ void OptionsList::setEnabled(bool enabled) {
 }
 
 bool OptionsList::clicked(int window) {
+    asked_ = Asked::Nothing;
     for (std::size_t i = 0; i < scriptRows_.size(); ++i) {
         const ScriptRow& row = scriptRows_[i];
         if (window == row.dot) {
@@ -186,10 +197,10 @@ bool OptionsList::clicked(int window) {
             showPicked();
             return true;
         }
-        // Playing a song from its row is not done yet. A click elsewhere on the row does nothing:
-        // only its dot turns it on or off.
+        // A click elsewhere on the row does nothing: only its dot turns it on or off.
         if (window == row.play || window == row.stop || (i < rows_.size() && window == rows_[i])) {
             toggled_ = -1;
+            asked_ = window == row.play ? Asked::Play : window == row.stop ? Asked::Stop : Asked::Nothing;
             return true;
         }
     }

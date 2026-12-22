@@ -21,6 +21,10 @@ struct SoundWords {
     bool onGround = false;
 };
 
+// The high-pass cutoff in Hz a stereo's music plays through, from entry 3 of its sound strings, written
+// "hipass=6000" as the MP3 player's is. 0 when it has none.
+float musicHighPass(CodeSource& code, const SimObject& object);
+
 // The words for a sound `object` makes. An object gives its own. For a Sim they are those of what
 // Reach/Put moves and where it goes, else of the object it sits in, else of the one its last
 // animation was aimed at.

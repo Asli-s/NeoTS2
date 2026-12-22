@@ -5,6 +5,7 @@
 
 #include "audio/ambience.hpp"
 #include "audio/mix.hpp"
+#include "audio/music_switch.hpp"
 #include "audio/names.hpp"
 #include "audio/track.hpp"
 
@@ -37,6 +38,7 @@ struct Event {
     // The object's room (object data 0x1D) and storey, none when not known.
     std::optional<int> room;
     std::optional<int> level;
+    float hipass = 0;  // the high-pass cutoff in Hz the object's stereo plays through, 0 for none
 };
 
 class System {
@@ -61,6 +63,7 @@ public:
     void play(const Event& event);
     // Stops every sound of one object, as Stop All Sounds does.
     void stopObject(std::int16_t object);
+    // Stops every sound but the music, which follows the screen shown.
     void stopAll();
     // The objects whose attribute 25 is to be set to 1 (see Stitcher::takeCues).
     [[nodiscard]] std::vector<std::int16_t> takeMusicCues();
@@ -84,13 +87,19 @@ public:
     // Once a frame: applies the rules, hands decoded samples to the mixer and drops ended sounds.
     void update();
 
-    // The music states the game switches between (menu "splash", neighborhood "nhood", and so on): a
-    // started state plays its category's songs one after another; each state keeps its own song.
-    void startMusic(std::string_view category);
-    // Holds the state's song where it is, until startMusic carries on.
-    void pauseMusic(std::string_view category);
-    // Fades the state's song out over `ms` and ends it; the next startMusic begins a new song.
-    void fadeOutMusic(std::string_view category, double ms);
+    // The main menu's music, one song after another until it ends with a fade.
+    void startMenuMusic();
+    void endMenuMusic();
+    // The music follows the screen shown (see MusicSwitch).
+    void enterMusic(Music screen);
+    void lotShown();
+    // Plays one song of a station by itself from its start, as its row in the options does. The other music
+    // rests until endPreviews. A second song ends the first.
+    void previewSong(std::string_view station, std::uint32_t id);
+    void stopPreview();
+    void endPreviews();
+    // The song that plays by itself now, 0 for none.
+    [[nodiscard]] std::uint32_t previewedSong() const;
 
     // Music/ under the user's folder: each station's folder there keeps a `settings` file naming the songs
     // that are off. Set before the first music starts.

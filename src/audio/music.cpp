@@ -1,31 +1,35 @@
 #include "audio/music.hpp"
 
+#include <algorithm>
 #include <limits>
 #include <numeric>
 #include <utility>
 
 namespace ts2::audio {
 
-Playlist::Playlist(std::vector<SampleKey> songs, std::uint32_t seed) : songs_(std::move(songs)), random_(seed) {
+Playlist::Playlist(std::vector<SampleKey> songs, std::uint32_t seed, Order order) : songs_(std::move(songs)), kind_(order), random_(seed) {
     order_.resize(songs_.size());
     at_ = order_.size();
 }
 
-void Playlist::reshuffle() {
+void Playlist::restart() {
     std::iota(order_.begin(), order_.end(), std::size_t{0});
+    at_ = 0;
+    if (kind_ == Order::AsListed) {
+        return;
+    }
     // Fisher-Yates by hand: std::shuffle's result differs between standard libraries.
     for (std::size_t i = order_.size(); i > 1; --i) {
         std::swap(order_[i - 1], order_[random_() % i]);
     }
     if (started_ && order_.size() > 1 && order_.front() == last_) {
-        std::swap(order_[0], order_[1]);
+        std::rotate(order_.begin(), order_.begin() + 1, order_.end());
     }
-    at_ = 0;
 }
 
 SampleKey Playlist::upcoming() {
     if (at_ >= order_.size()) {
-        reshuffle();
+        restart();
     }
     return songs_[order_[at_]];
 }

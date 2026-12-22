@@ -139,6 +139,7 @@ void Game::onSoundEvent(const ts2::sim::SoundEvent& event) {
         if (const ts2::sim::SimObject* object = lotLife_->simulation().world().find(event.source)) {
             sound.room = object->data[kRoom];
             sound.level = object->level;
+            sound.hipass = ts2::sim::musicHighPass(lotLife_->simulation().code(), *object);
         }
     }
     audio_->play(sound);
@@ -571,6 +572,24 @@ void Game::playPuckSounds(bool zoomIn, bool zoomOut, bool turning) {
     }
 }
 
+// Buy and Build mode have music of their own, and in the Options screen the music rests.
+void Game::followMusic() {
+    if (createSim_ || !options_.shot.empty()) {
+        return;
+    }
+    const auto mode = lotUi_.mode();
+    if (mode == musicMode_) {
+        return;
+    }
+    musicMode_ = mode;
+    using Mode = app::LotUi::Mode;
+    using ts2::audio::Music;
+    audio_->enterMusic(mode == Mode::Buy       ? Music::Buy
+                       : mode == Mode::Build   ? Music::Build
+                       : mode == Mode::Options ? Music::None
+                                               : Music::Live);
+}
+
 void Game::updateAudio() {
     if (!audio_) {
         return;
@@ -580,6 +599,7 @@ void Game::updateAudio() {
         audio_->setListener(camera.eye, camera.target, camera.up);
         audio_->setPaused(lotLife_->paused());
         audio_->setSpeed(static_cast<int>(lotLife_->speed()));
+        followMusic();
         const auto& world = lotLife_->simulation().world();
         audio_->updatePositions([this, &world](std::int16_t id) -> std::optional<ts2::audio::Vec3> {
             // A removed object's sounds end with it.

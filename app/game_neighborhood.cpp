@@ -311,8 +311,8 @@ void Game::showNeighborhood(Built built) {
     renderer_.setClearColor(0, 0, 0);
     inNeighborhood_ = true;
     if (audio_ && options_.shot.empty()) {
-        audio_->fadeOutMusic("splash", 6000);
-        audio_->startMusic("nhood");
+        audio_->endMenuMusic();
+        audio_->enterMusic(ts2::audio::Music::Neighborhood);
     }
     startImposterBaker(hoodHighImposters());
     if (options_.createSim) {
