@@ -96,6 +96,7 @@ void Game::showHoodOverlay(HoodOverlay& overlay, ts2::scene::Mesh mesh) {
             auto& instance = scene.instances.emplace_back();
             instance.mesh = overlay.mesh;
             instance.name = overlay.name;
+            instance.neighborhoodOnly = true;
             instance.litOutdoors = true;
             overlay.instance = static_cast<int>(scene.instances.size() - 1);
             renderer_.setInstance(scene, static_cast<std::size_t>(overlay.instance));

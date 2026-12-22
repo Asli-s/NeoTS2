@@ -387,7 +387,7 @@ inline ts2::scene::Scene lotInNeighborhood(const ts2::scene::Scene& hood, ts2::s
         const float x = i.transform.m[3], y = i.transform.m[7];
         const bool pond = i.name == ts2::scene::kNeighborhoodPondsName;
         return (!pond && (x < ax0 || x > ax1 || y < ay0 || y > ay1)) || i.name == ts2::scene::kNeighborhoodPlumbobName || ownImposter(i.imposterLot) ||
-               i.name == ts2::scene::kNeighborhoodSeaName || i.name == ts2::scene::kNeighborhoodSeaDepthName;
+               i.name == ts2::scene::kNeighborhoodSeaName || i.name == ts2::scene::kNeighborhoodSeaDepthName || i.neighborhoodOnly;
     });
     // They are lit as lot objects outdoors are, always in the sun: the lot's buildings shade nothing
     // beyond the lot. The beach sea mirrors them, as the game's sea reflection draws the

@@ -1072,8 +1072,19 @@ void newSaveFolderIsFilledAsTheGame() {
     const fs::path saves = root / "saves";
     fs::create_directories(saves);
     const bool linked = junction(install / "Seasons/TSData/Res/UserData/Neighborhoods/Link", root / "outside");
+    std::vector<fs::path> locked;
+    for (const auto& item : fs::recursive_directory_iterator(install)) {
+        if (item.path().filename() == "broadcast.ini") {
+            locked.push_back(item.path());
+            fs::permissions(item.path(), fs::perms::owner_write, fs::perm_options::remove);
+        }
+    }
+    CHECK(locked.size() > 1);
 
     const auto fill = fillFolder(install, saves);
+    for (const fs::path& file : locked) {
+        fs::permissions(file, fs::perms::owner_write, fs::perm_options::add);
+    }
     CHECK(fill.filled && fill.problem.empty());
     CHECK(read(saves / "Neighborhoods/N001/N001_Neighborhood.package") == "n1");
     CHECK(read(saves / "Neighborhoods/G001/G001_Neighborhood.package") == "g1");

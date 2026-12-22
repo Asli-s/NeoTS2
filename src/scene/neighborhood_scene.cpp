@@ -236,6 +236,7 @@ int addLotHighlight(SceneBuilder& builder, const PaintedTerrain& ground, const L
         return -1;
     }
     placed->litOutdoors = true;
+    placed->neighborhoodOnly = true;
     return static_cast<int>(builder.scene().instances.size() - 1);
 }
 

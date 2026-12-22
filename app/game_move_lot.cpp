@@ -383,6 +383,7 @@ void Game::showLotGhost(const ts2::sim::TileRect& rect, const std::array<bool, 4
         auto& instance = scene.instances.emplace_back();
         instance.mesh = tool.mesh;
         instance.name = "lot move ghost";
+        instance.neighborhoodOnly = true;
         instance.litOutdoors = true;
         tool.instance = static_cast<int>(scene.instances.size() - 1);
         renderer_.setInstance(scene, static_cast<std::size_t>(tool.instance));

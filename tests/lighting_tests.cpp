@@ -1,5 +1,6 @@
 // Lot lighting as the game lights it: light maps, walls, rooms, portals and shadows.
 #include "test_support.hpp"
+#include "../app/lot_view.hpp"
 #include "content/lighting_state.hpp"
 #include "scene/lot_parts.hpp"
 #include "scene/lot_skirt.hpp"
@@ -18,6 +19,25 @@
 #include <random>
 
 namespace {
+
+void lotViewLeavesOutTheNeighborhoodsOwnMarkers() {
+    using namespace ts2::scene;
+    Scene hood;
+    hood.meshes.resize(2);
+    hood.instances.resize(3);
+    hood.instances[0].name = "plant";
+    hood.instances[0].mesh = 0;
+    hood.instances[1].name = "lot highlight";
+    hood.instances[1].mesh = 1;
+    hood.instances[1].neighborhoodOnly = true;
+    hood.instances[2].name = "far plant";
+    hood.instances[2].mesh = 0;
+    hood.instances[2].transform.m[3] = 1000;
+    std::size_t decorations = 0;
+    const Scene seen = app::lotInNeighborhood(hood, {}, {}, LotFootprint{}, SkirtArea{0, 0, 20, 20}, &decorations);
+    CHECK(decorations == 1);
+    CHECK(seen.instances.size() == 1 && seen.instances[0].name == "plant");
+}
 
 void neighborhoodLightMapLooksUpNormals() {
     // A 4x4 lookup image whose pixel (x, y) is (40 * x + 10, 40 * y + 10, 200).
@@ -2236,6 +2256,7 @@ std::vector<Test> lightingTests() {
         {"Window light matches the game", windowLightMatchesTheGame},
         {"Indoor light stays safe on bad data", indoorLightStaysSafeOnBadData},
         {"neighborhood light map looks up normals", neighborhoodLightMapLooksUpNormals},
+        {"lot view leaves out the neighborhood's own markers", lotViewLeavesOutTheNeighborhoodsOwnMarkers},
         {"wall shadow groups go by name", wallShadowGroupsGoByName},
         {"wall shadows show against walls", wallShadowsShowAgainstWalls},
         {"position boxes match one vertex at a time", positionBoxesMatchOneVertexAtATime},

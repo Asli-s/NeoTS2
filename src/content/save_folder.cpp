@@ -122,7 +122,9 @@ struct Copier {
         if (error || !fs::copy_file(from, to, fs::copy_options::overwrite_existing, error) || error) {
             return fail("can't copy " + paths::utf8Text(from) + ": " + error.message());
         }
-        return true;
+        // A read-only file in the install makes a read-only copy, which a newer pack's copy couldn't replace.
+        fs::permissions(to, fs::perms::owner_write, fs::perm_options::add, error);
+        return !error || fail("can't write to " + paths::utf8Text(to) + ": " + error.message());
     }
 
     // A pack folder to copy, when it is a real folder that really lies inside the install. A

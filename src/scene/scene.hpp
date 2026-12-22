@@ -521,6 +521,9 @@ struct Instance {
     // An object a lot's imposter carries as a model (see ImposterObject): its lot, which it shows and
     // hides with.
     std::optional<std::uint32_t> imposterLot;
+    // Shown in the neighborhood view only: lot highlights, friend arcs, move-in outlines and the lot
+    // being moved. They stand at the origin with their meshes in neighborhood coordinates.
+    bool neighborhoodOnly = false;
     // Lot objects: what decides their shadow, and the shadow drawn (the kind they ask for until the
     // lot's lighting knows which room they stand in).
     objectshadow::Facts shadowFacts;
