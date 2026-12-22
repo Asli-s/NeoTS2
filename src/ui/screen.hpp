@@ -168,6 +168,8 @@ public:
     int height(int window) const;
     // The size of the window's image (0 x 0 for none).
     std::array<int, 2> imageSize(int window) const;
+    // The pixels of the UI image a window shows, or nothing when it has none or shows a painted one.
+    std::optional<tga::Pixels> uiImageOf(int window);
 
     // The mouse moved or a button changed (at `seconds`, for tooltips). Returns the button released
     // over, if any.

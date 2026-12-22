@@ -412,6 +412,17 @@ void scriptPicturesFollowTheirBlttype() {
     CHECK(tiled.size() == 3 && tiled.back().x0 == 20 && tiled.back().x1 == 25 && tiled.back().u1 == 0.5f);
     CHECK(normal.size() == 1 && normal[0].x1 == 25 && normal[0].u1 == 1);
     CHECK(bitmap.size() == 1 && bitmap[0].x1 == 10);
+
+    const auto bitmapOf = [](const std::string& image) {
+        return ts2::ui::Window{{{"iid", "IGZWinBMP"}, {"area", "(0,0,10,4)"}, {"image", image}}, {}};
+    };
+    const int shown = screen.addWindows({bitmapOf("{499db772,00000005}")}, 0, 0);
+    const int missing = screen.addWindows({bitmapOf("{499db772,00000006}")}, 0, 0);
+    const auto pixels = screen.uiImageOf(shown);
+    CHECK(pixels && pixels->width == 10 && pixels->height == 4);
+    CHECK(!screen.uiImageOf(missing) && !screen.uiImageOf(-1) && !screen.uiImageOf(100000));
+    screen.setImage(shown, ts2::tga::Pixels{1, 1, {1, 2, 3, 255}});
+    CHECK(!screen.uiImageOf(shown));
 }
 
 // An enlarged picture is twice as wide and tall, keeps a flat colour flat and a clear area clear,

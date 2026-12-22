@@ -314,6 +314,22 @@ int Screen::uiImage(std::uint32_t group, std::uint32_t instance, bool keyed) {
     return made;
 }
 
+std::optional<tga::Pixels> Screen::uiImageOf(int window) {
+    if (window < 0 || static_cast<std::size_t>(window) >= windows_.size()) {
+        return std::nullopt;
+    }
+    const Window& w = windows_[static_cast<std::size_t>(window)];
+    if (w.image < 0 || w.ownImage) {
+        return std::nullopt;
+    }
+    for (const auto& [key, made] : w.keyed ? keyedImages_ : images_) {
+        if (made == w.image) {
+            return uiPixels(static_cast<std::uint32_t>(key >> 32), static_cast<std::uint32_t>(key), w.keyed);
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<tga::Pixels> Screen::uiPixels(std::uint32_t group, std::uint32_t instance, bool keyed) {
     auto px = data_.image(group, instance);
     if (px && keyed) {
