@@ -156,8 +156,12 @@ public:
     const std::string& text(int window) const;
     // The track id of the sound the window's script names for a press (btnclicksnd), 0 for none.
     std::uint32_t clickSound(int window) const;
+    // The same for letting go of it (btnupsnd).
+    std::uint32_t releaseSound(int window) const;
     // Called with the button the mouse presses down on, as the game plays a button's press sound then.
     void setPressHandler(std::function<void(int window)> handler) { onPress_ = std::move(handler); }
+    // Called with the button the mouse lets go of while still over it.
+    void setReleaseHandler(std::function<void(int window)> handler) { onRelease_ = std::move(handler); }
     // The texts of a window's children (a script's table of constants, written as captions).
     std::vector<std::string> childTexts(int window) const;
     // The whole number a table of constants (childTexts) gives `name` ("kName=value"), else `fallback`.
@@ -171,9 +175,11 @@ public:
     // The pixels of the UI image a window shows, or nothing when it has none or shows a painted one.
     std::optional<tga::Pixels> uiImageOf(int window);
 
-    // The mouse moved or a button changed (at `seconds`, for tooltips). Returns the button released
-    // over, if any.
+    // The mouse moved or a button changed (at `seconds`, for tooltips). Returns the button clicked, if
+    // any: the one let go of over, or the one just pressed when it acts on the press (triggerondown).
     std::optional<int> mouse(int x, int y, bool down, double seconds = 0);
+    // Presses and lets go at (x, y), for clicks no mouse makes. Returns the button clicked, if any.
+    std::optional<int> click(int x, int y, double seconds = 0);
     // Whether a button is held down with the mouse still over it.
     bool held(int window) const;
     // The window the mouse at (x, y) goes to, as the game picks it, or -1. Among the top windows the
@@ -282,6 +288,9 @@ private:
         int group = -1;                  // see setButtonGroup
         std::string text, font;
         std::uint32_t clickSound = 0;  // btnclicksnd's track id
+        std::uint32_t releaseSound = 0;  // btnupsnd's track id
+        bool actsOnPress = false;    // triggerondown=on: a click counts when the mouse goes down
+        bool shiftsCaption = false;  // shiftcaption: its caption moves a pixel right and down while held
         HAlign hAlign = HAlign::Left;  // the text's place in the window (align)
         VAlign vAlign = VAlign::Top;
         std::array<float, 4> textColor{1, 1, 1, 1};
@@ -433,7 +442,8 @@ private:
     std::map<std::uint64_t, int> images_;  // texture by image key
     std::map<std::uint64_t, int> keyedImages_;  // the same with their magenta made transparent
     int pressed_ = -1;
-    std::function<void(int window)> onPress_;
+    bool mouseDown_ = false, actedOnPress_ = false;
+    std::function<void(int window)> onPress_, onRelease_;
     int modal_ = -1;
     std::array<int, 2> size_{0, 0};
     int hover_ = -1;          // the button with a tip, or else the window with a tip, the mouse is over

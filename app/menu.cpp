@@ -262,6 +262,11 @@ Game::Game(ts2::content::UiData& data, ts2::ui::Fonts& fonts, ts2::render::IRend
         audio_->startMusic("splash");
     }
     screen_.setPressHandler([this](int window) { playPressSound(window); });
+    screen_.setReleaseHandler([this](int window) {
+        if (audio_) {
+            (void)audio_->playUiId(screen_.releaseSound(window));
+        }
+    });
     if (!options_.playSound.empty() && audio_) {
         const double seconds = audio_->playName(options_.playSound);
         ts2::diag::info(seconds > 0 ? std::format("audio: played {} for {:.2f} s", options_.playSound, seconds)
@@ -1350,8 +1355,7 @@ void Game::startFromOptions() {
         if (options_.play < 0) {
             for (const auto& [wx, wy, kind] : options_.uiClicks) {
                 const auto [cx, cy] = toUi(static_cast<float>(wx), static_cast<float>(wy));
-                screen_.mouse(cx, cy, true, 0);
-                if (const auto clicked = screen_.mouse(cx, cy, false, 0)) {
+                if (const auto clicked = screen_.click(cx, cy)) {
                     menuClicked(*clicked, screen_.id(*clicked));
                 }
             }
@@ -1743,8 +1747,7 @@ bool Game::takePicture() {
         uiClicked_ = true;
         for (const auto& [wx, wy, kind] : options_.uiClicks) {
             const auto [cx, cy] = toUi(static_cast<float>(wx), static_cast<float>(wy));
-            screen_.mouse(cx, cy, true, 0);
-            if (const auto clicked = screen_.mouse(cx, cy, false, 0)) {
+            if (const auto clicked = screen_.click(cx, cy)) {
                 windowClicked(*clicked);
             }
         }
@@ -1843,8 +1846,7 @@ bool Game::takePicture() {
         for (const auto& [wx, wy, kind] : options_.uiClicks) {
             const auto [cx, cy] = toUi(static_cast<float>(wx), static_cast<float>(wy));
             if (kind == 0 && changeAppearance_.isOpen()) {
-                screen_.mouse(cx, cy, true, nowSeconds);
-                if (const auto clicked = screen_.mouse(cx, cy, false, nowSeconds)) {
+                if (const auto clicked = screen_.click(cx, cy, nowSeconds)) {
                     if (const auto ok = changeAppearance_.clicked(screen_, *clicked)) {
                         answerChangeAppearance(*ok);
                     }
@@ -1852,8 +1854,7 @@ bool Game::takePicture() {
                 continue;
             }
             if (kind == 0 && planOutfit_.isOpen()) {
-                screen_.mouse(cx, cy, true, nowSeconds);
-                if (const auto clicked = screen_.mouse(cx, cy, false, nowSeconds)) {
+                if (const auto clicked = screen_.click(cx, cy, nowSeconds)) {
                     if (const auto ok = planOutfit_.clicked(screen_, *clicked)) {
                         answerPlanOutfit(*ok);
                     }

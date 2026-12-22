@@ -1853,8 +1853,7 @@ void Game::leftClickPanel(int cx, int cy) {
         lotUi_.mouseMoved(cx, cy);
         lotUi_.mouseButton(cx, cy, true, *lotLife_);
     }
-    screen_.mouse(cx, cy, true, 0);
-    if (const auto clicked = screen_.mouse(cx, cy, false, 0)) {
+    if (const auto clicked = screen_.click(cx, cy)) {
         if (changeAppearance_.isOpen()) {
             if (const auto ok = changeAppearance_.clicked(screen_, *clicked)) {
                 answerChangeAppearance(*ok);

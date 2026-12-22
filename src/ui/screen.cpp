@@ -30,17 +30,16 @@ bool captionShownAsTip(const ts2::ui::Window& source) {
     return false;
 }
 
-// The sound a button's script names for a press (btnclicksnd), its track id, 0 for none.
-std::uint32_t clickSoundOf(const ui::Window& source) {
-    const auto key = source.list("btnclicksnd");
+// The sound a button's script names under `name`, its track id, 0 for none.
+std::uint32_t soundOf(const ui::Window& source, std::string_view name) {
+    const auto key = source.list(name);
     return key.size() < 2 ? 0 : static_cast<std::uint32_t>(key.back());
 }
 
 // Which frame of a button's four-frame image strip each state shows (as the game's main menu
 // shows them: idle, hovered and pressed). Disabled takes the one left, a bare outline.
 constexpr int kButtonFrame[4] = {1, 3, 2, 0};  // normal, hover, pressed, disabled
-// A radio button's frame pair for each look (normal, hover, pressed, disabled). The game's art runs
-// dark, light, green and grey. Normal is the dark pair, and the others are taken in the art's order.
+// A radio button's frame pair for each look (normal, hover, pressed, disabled): dark, light, green and grey.
 constexpr int kRadioFrame[4] = {0, 1, 2, 3};
 constexpr float kRadioFrames = 8;
 
@@ -511,7 +510,10 @@ int Screen::add(const ui::Window& source, int parent) {
         w.text = source.text("initvalue");
     }
     w.font = source.text("font");
-    w.clickSound = clickSoundOf(source);
+    w.clickSound = soundOf(source, "btnclicksnd");
+    w.releaseSound = soundOf(source, "btnupsnd");
+    w.actsOnPress = source.get("triggerondown") == std::optional<std::string_view>("on");
+    w.shiftsCaption = w.kind == Kind::Button && source.get("shiftcaption") != std::optional<std::string_view>("no");
     // Align names run from "lefttop" to "rightbottom", and "center" centres both ways.
     const std::string align = source.text("align");
     w.hAlign = align.rfind("center", 0) == 0 ? HAlign::Centre : align.rfind("right", 0) == 0 ? HAlign::Right : HAlign::Left;
@@ -1478,6 +1480,10 @@ std::uint32_t Screen::clickSound(int window) const {
     return window >= 0 ? windows_[static_cast<std::size_t>(window)].clickSound : 0;
 }
 
+std::uint32_t Screen::releaseSound(int window) const {
+    return window >= 0 ? windows_[static_cast<std::size_t>(window)].releaseSound : 0;
+}
+
 const std::vector<int>& Screen::children(int window) const {
     static const std::vector<int> none;
     return window >= 0 ? windows_[static_cast<std::size_t>(window)].children : none;
@@ -2064,6 +2070,12 @@ bool Screen::held(int window) const {
            windows_[static_cast<std::size_t>(window)].state == ButtonState::Pressed;
 }
 
+std::optional<int> Screen::click(int x, int y, double seconds) {
+    const auto pressed = mouse(x, y, true, seconds);
+    const auto released = mouse(x, y, false, seconds);
+    return pressed ? pressed : released;
+}
+
 std::optional<int> Screen::mouse(int x, int y, bool down, double seconds) {
     if (fadingTip_.window >= 0 && fadingOpacity(seconds, fadingTip_.since, fadingTip_.from) == 0) {
         remove(fadingTip_.window);
@@ -2088,16 +2100,28 @@ std::optional<int> Screen::mouse(int x, int y, bool down, double seconds) {
     }
     std::optional<int> clicked;
     if (!down && pressed_ >= 0 && sameButton(pressed_, over)) {
-        clicked = over;
+        if (!actedOnPress_) {
+            clicked = over;
+        }
+        if (onRelease_) {
+            onRelease_(over);
+        }
     }
     if (down && pressed_ < 0) {
         pressed_ = over;
         if (over >= 0 && onPress_) {
             onPress_(over);
         }
+        // Only a fresh press acts, not a mouse dragged onto the button.
+        actedOnPress_ = over >= 0 && !mouseDown_ && windows_[static_cast<std::size_t>(over)].actsOnPress;
+        if (actedOnPress_) {
+            clicked = over;
+        }
     } else if (!down) {
         pressed_ = -1;
+        actedOnPress_ = false;
     }
+    mouseDown_ = down;
     for (int i = 0; i < static_cast<int>(windows_.size()); ++i) {
         Window& w = windows_[static_cast<std::size_t>(i)];
         if (w.kind == Kind::Button && w.state != ButtonState::Disabled) {
@@ -2231,8 +2255,11 @@ void Screen::emit(int index, std::vector<Quad>& out, std::size_t bufferStart) co
                 ty = y0 + gy + static_cast<float>(*w.editBaseline - w.baseline);
             }
         }
+        const float shift = w.shiftsCaption && w.state == ButtonState::Pressed ? 1.0f : 0.0f;
+        tx += shift;
+        ty += shift;
         // Other text is cut off inside the window's gutters.
-        const float cx0 = std::max(tx, x0 + gx), cy0 = std::max(ty, top), cx1 = std::min(tx + tw, x1 - gx), cy1 = std::min(ty + th, bottom);
+        const float cx0 = std::max(tx, x0 + gx + shift), cy0 = std::max(ty, top), cx1 = std::min(tx + tw, x1 - gx + shift), cy1 = std::min(ty + th, bottom);
         if (cx1 > cx0 && cy1 > cy0) {
             const std::array<float, 4> color = w.state == ButtonState::Disabled && w.disabledTextColor ? *w.disabledTextColor
                                                : (w.state == ButtonState::Hover || w.state == ButtonState::Pressed) && w.hoverTextColor ? *w.hoverTextColor

@@ -10,11 +10,13 @@
 #include "ui/fonts.hpp"
 #include "ui/screen.hpp"
 
+#include <array>
 #include <climits>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <set>
 
 namespace {
@@ -425,8 +427,58 @@ void scriptPicturesFollowTheirBlttype() {
     CHECK(!screen.uiImageOf(shown));
 }
 
-// An enlarged picture is twice as wide and tall, keeps a flat colour flat and a clear area clear,
-// and takes on only the picture's own colours or halfway mixes of two of them.
+void scriptButtonsFollowTheirPressRules() {
+    Rig rig("Button = \"NeoTS2 Test\", \"20\", \"bold\"\n");
+    auto& screen = rig.screen;
+    const auto button = [&](int x, const std::string& onPress, const std::string& shift) {
+        return screen.addWindows({{{{"iid", "IGZWinBtn"},
+                                    {"clsid", "GZWinBtn"},
+                                    {"winflag_visible", "yes"},
+                                    {"winflag_enabled", "yes"},
+                                    {"area", "(0,0,50,30)"},
+                                    {"font", "Button"},
+                                    {"caption", "H"},
+                                    {"showcaption", "yes"},
+                                    {"align", "lefttop"},
+                                    {"btnupsnd", "{00000000,ffb4424c}"},
+                                    {"triggerondown", onPress},
+                                    {"shiftcaption", shift}},
+                                   {}}},
+                                 x, 0);
+    };
+    const int plain = button(0, "off", "yes"), quick = button(100, "on", "no");
+    CHECK(screen.releaseSound(plain) == 0xFFB4424C && screen.clickSound(plain) == 0 && screen.releaseSound(-1) == 0);
+    std::vector<int> released;
+    screen.setReleaseHandler([&](int window) { released.push_back(window); });
+    CHECK(!screen.mouse(10, 10, true) && screen.held(plain));
+    CHECK(!screen.mouse(110, 10, true) && !screen.mouse(110, 10, false) && released.empty());
+    CHECK(!screen.mouse(10, 10, true) && screen.mouse(10, 10, false) == std::optional<int>(plain));
+    CHECK(released == std::vector<int>({plain}));
+    CHECK(screen.mouse(110, 10, true) == std::optional<int>(quick));
+    CHECK(!screen.mouse(111, 10, true) && !screen.mouse(111, 10, false) && released.size() == 2);
+    CHECK(!screen.mouse(80, 10, true) && !screen.mouse(110, 10, true));
+    CHECK(screen.mouse(110, 10, false) == std::optional<int>(quick));
+    CHECK(screen.click(10, 10) == std::optional<int>(plain) && screen.click(110, 10) == std::optional<int>(quick));
+
+    screen.setText(plain, "H");
+    screen.setText(quick, "H");
+    const auto captionAt = [&](int from) {
+        for (const auto& q : screen.quads()) {
+            if (q.x0 >= static_cast<float>(from) && q.x0 < static_cast<float>(from + 50)) {
+                return std::array<float, 2>{q.x0, q.y0};
+            }
+        }
+        return std::array<float, 2>{-1, -1};
+    };
+    const auto rest = captionAt(0), quickRest = captionAt(100);
+    CHECK(rest[0] >= 0 && quickRest[0] >= 0);
+    (void)screen.mouse(10, 10, true);
+    CHECK(captionAt(0)[0] == rest[0] + 1 && captionAt(0)[1] == rest[1] + 1);
+    (void)screen.mouse(10, 10, false);
+    (void)screen.mouse(110, 10, true);
+    CHECK(captionAt(0) == rest && captionAt(100) == quickRest);
+}
+
 void scriptConstantsGiveColors() {
     using Color = std::array<float, 4>;
     const Color other{0.5f, 0.5f, 0.5f, 1};
@@ -439,6 +491,8 @@ void scriptConstantsGiveColors() {
     CHECK(of("kMissing") == other);
 }
 
+// An enlarged picture is twice as wide and tall, keeps a flat colour flat and a clear area clear,
+// and takes on only the picture's own colours or halfway mixes of two of them.
 void edgeEnlargingKeepsFlatAreas() {
     using ts2::tga::Pixels;
     CHECK(ts2::ui::edgeUpscale2x(Pixels{}).rgba.empty());
@@ -514,6 +568,7 @@ std::vector<Test> textLayoutTests() {
         {"windows keep the mouse as in the game", windowsKeepTheMouseAsInTheGame},
         {"see-through windows let the mouse through", seeThroughWindowsLetTheMouseThrough},
         {"edge enlarging keeps flat areas", edgeEnlargingKeepsFlatAreas},
+        {"script buttons follow their press rules", scriptButtonsFollowTheirPressRules},
         {"script constants give colors", scriptConstantsGiveColors},
     };
 }
