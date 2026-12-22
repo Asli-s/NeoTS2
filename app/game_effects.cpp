@@ -196,6 +196,12 @@ void Game::startLotEffects() {
     lotEffects_ = std::make_unique<ts2::scene::ObjectEffects>(*lotEffectPlayer_);
     modelParticles_.clear();
     applyEffectOptions();
+    if (!createSim_) {
+        lotEffectSurfaces_ = ts2::scene::effectSurfaces(lot_);
+        ts2::scene::EffectConditions conditions = lotEffectPlayer_->conditions();
+        conditions.surfaces = &lotEffectSurfaces_;
+        lotEffectPlayer_->setConditions(conditions);
+    }
     // The sea's look is chosen as a lot opens, so a change waits for the next lot.
     renderer_.setSeaReflections(lotUi_.graphicsOptions().propOn("EffectsQuality", "enableOceanReflection"));
     lotEffectsSeconds_ = lotLife_->seconds();
@@ -363,6 +369,10 @@ void Game::updateLotEffectConditions() {
         }
     }
     lotEffectPlayer_->setState(kAlways | time);
+    lotEffectSurfaces_.highestLevel = std::max({lot_.boundsTopLevel, lot_.groundLevel, lotView_.top});
+    const auto& m = lotPlace_.m;
+    lotEffectSurfaces_.place.rotation = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
+    lotEffectSurfaces_.place.position = {m[3], m[7], m[11]};
 }
 
 // Model particles' shapes are drawn by lot instances, a shape's first built when it is first shown.

@@ -11,8 +11,8 @@
 namespace ts2::scene {
 
 // One particle system of a playing visual effect: it makes particles as its block says and moves
-// them, with nothing drawn here. Not played yet: collisions, pinning to the floor, screw
-// motion and paths. A block using them plays without them and says so in the log.
+// them, with nothing drawn here. Not played yet: meeting the terrain, pins to the lot's tops and
+// pools, screw motion and paths. A block using them plays without them and says so in the log.
 
 // Where an emitter sits: rows of a rotation, then a uniform scale, then a position.
 struct EmitterPlace {
@@ -45,12 +45,16 @@ struct EffectTerrain {
     std::function<std::array<float, 3>(float x, float y)> normal;  // unit, pointing up
 };
 
+struct EffectSurfaces;
+struct EffectHit;
+
 struct EffectConditions {
     float density = 1;        // particleDensity in Graphics Rules, lowered while over the particle target
     float particleScale = 1;  // particleScale in Graphics Rules
     std::array<float, 3> wind{};  // pushes in proportion to a block's windShare
     // None on a lot yet. The game gives a lot its ground too, with the water at 0.
     const EffectTerrain* terrain = nullptr;
+    const EffectSurfaces* surfaces = nullptr;  // a lot's floors and walls, none elsewhere
 };
 
 struct Particle {
@@ -66,6 +70,7 @@ class ParticleEmitter {
 public:
     // Keeps a reference to `block`, which must outlive the emitter. `seed` picks its random values.
     ParticleEmitter(const effects::ParticleBlock& block, std::uint32_t seed);
+    ~ParticleEmitter();
 
     // Starts or restarts making particles. Particles still alive stay. With `prewarm` the first update also
     // plays the block's prewarm seconds. A restart with `prewarm` does nothing to a block with a cycle
@@ -77,7 +82,11 @@ public:
     void stop(bool hard);
 
     // Where it sits now. Placing it again before the next update moves new particles along the way.
-    void place(const EmitterPlace& where) { place_ = where; }
+    // Particles move in the space of `parent`, which only matters where they meet the lot.
+    void place(const EmitterPlace& where, const EmitterPlace& parent = {}) {
+        place_ = where;
+        parent_ = parent;
+    }
     const EmitterPlace& where() const { return place_; }
     void setScales(const EmitterScales& scales) { scales_ = scales; }
 
@@ -103,12 +112,16 @@ public:
 
     // Where particles with a death effect died since the last call, cleared by it.
     std::vector<std::array<float, 3>> takeDeaths();
+    // The effects to play where particles hit something since the last call, cleared by it.
+    std::vector<EffectHit> takeHits();
 
 private:
     float random(float low, float high);
     std::array<float, 3> randomSpawnPoint();
     Particle makeParticle();
+    void pin(std::array<float, 3>& position) const;
     bool step(Particle& particle, float seconds);
+    bool meetColliders(Particle& particle, const std::array<float, 3>& from);
     void addAged(Particle particle, float seconds);
     void finish(const Particle& particle);
     void removeAll();
@@ -125,7 +138,9 @@ private:
     std::uint32_t randomState_ = 0;
     std::vector<Particle> particles_;
     std::vector<std::array<float, 3>> deaths_;
-    EmitterPlace place_;
+    std::vector<EffectHit> hits_;
+    const EffectSurfaces* surfaces_ = nullptr;
+    EmitterPlace place_, parent_;
     EmitterScales scales_;
     std::array<float, 3> lastPosition_{};
     std::array<float, 3> acceleration_{};

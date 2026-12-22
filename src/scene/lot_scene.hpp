@@ -77,7 +77,7 @@ std::vector<std::size_t> moveLotGround(Scene& scene, const content::Lot& lot, st
 // Lays the Buy and Build grid of the lot's ground (see Scene::lotGround) on the quarter tiles that
 // have no floor now, as the game does. Returns the grid mesh, or -1 when the lot has none.
 int regridLotGround(Scene& scene, const content::Lot& lot);
-// Sets the scene's floorHeight, objectHeight, floorCorner and stageQuarter from the lot as it is now.
+// Sets the scene's floorHeight, objectHeight, hasFloor, floorCorner and stageQuarter from the lot as it is now.
 void setLotHeights(Scene& scene, const content::Lot& lot);
 
 // The object definition type (field 0x09) of rugs.

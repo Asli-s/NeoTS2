@@ -277,6 +277,9 @@ inline void appendScene(ts2::scene::Scene& out, ts2::scene::Scene add, const ts2
     if (add.floorCorner && !out.floorCorner) {
         out.floorCorner = std::move(add.floorCorner);
     }
+    if (add.hasFloor && !out.hasFloor) {
+        out.hasFloor = std::move(add.hasFloor);
+    }
     if (out.lotSize[0] <= 0) {
         out.lotSize = add.lotSize;
     }

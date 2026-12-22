@@ -1822,24 +1822,35 @@ void particleBlockFieldsRead() {
     floats(11);  // gravity 60-62, windShare 63, blast 64, blastCentre 65-67, drag 68, stretch 69, screw 70
     u32(0);      // no path points
     for (const std::uint8_t b : std::array<std::uint8_t, 4>{11, 12, 13, 14}) u8(b);
-    u32(0);      // no models
+    u32(2);
+    u32(2);
+    u8(1);
+    text("Plane");
+    floats(14);  // 71-84
+    text("splat");
+    text("gone");
+    u32(0);
+    text("wallAndFloors");
+    floats(13);  // 85-97
     text("");
-    floats(3);   // pin offset 71-73
-    floats(10);  // 74-83
-    floats(6);   // walk 84-89
+    text("");
+    text("pinToFloor");
+    floats(3);   // 98-100
+    floats(10);  // 101-110
+    floats(6);   // 111-116
     u16(1);
     u32(0);      // no wiggles
     u32(0);
     u32(0);      // no emit list
     u32(0);
     text("poof");
-    f32();       // 90
-    curve(1);    // 91
+    f32();       // 117
+    curve(1);    // 118
     u8(0);
-    floats(2);   // 92-93
-    curve(1);    // 94
+    floats(2);   // 119-120
+    curve(1);    // 121
     u8(0);
-    f32();       // 95
+    f32();       // 122
     for (int type = 2; type <= 13; ++type) u32(0);
     u16(3);
     u32(0);
@@ -1862,7 +1873,14 @@ void particleBlockFieldsRead() {
     CHECK(b.framesPerSecond == 59 && b.firstFrame == 3 && b.frameCycle == 6);
     CHECK(b.gravity[0] == 60 && b.windShare == 63 && b.blast == 64 && b.blastCentre[2] == 67 && b.drag == 68 && b.stretch == 69);
     CHECK((b.screenEdge == std::array<std::uint8_t, 4>{11, 12, 13, 14}));
-    CHECK(b.walk.retime[0] == 84 && b.walk.speed[1] == 87 && b.walk.turn == 88 && b.walk.leastTurn == 89 && b.deathEffect == "poof");
+    CHECK(b.walk.retime[0] == 111 && b.walk.speed[1] == 114 && b.walk.turn == 115 && b.walk.leastTurn == 116 && b.deathEffect == "poof");
+    CHECK(b.pin == ts2::effects::ParticleBlock::Pin::Floor && b.pinOffset[0] == 98 && b.pinOffset[2] == 100);
+    CHECK(b.colliders.size() == 1);
+    for (const auto& c : b.colliders) {
+        CHECK(c.kind == ts2::effects::Collider::Kind::Plane && c.point[0] == 71 && c.edgeA[0] == 74 && c.edgeB[2] == 79);
+        CHECK(c.bounce == 80 && c.slide == 81 && c.stop == 82 && c.radius == 83 && c.deathChance == 84);
+        CHECK(c.bounceEffect == "splat" && c.deathEffect == "gone");
+    }
 }
 
 void effectsFileReads() {

@@ -1,6 +1,7 @@
 #include "scene/effect_player.hpp"
 
 #include "diag/log.hpp"
+#include "scene/effect_collision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -410,7 +411,7 @@ bool EffectPart::running() const {
 
 void EffectPart::setPlace(const EmitterPlace& own, const EmitterPlace& parentPlace) {
     if (emitter) {
-        emitter->place(own);
+        emitter->place(own, parentPlace);
         parent = parentPlace;
     } else if (meta) {
         meta->place(own, parentPlace);
@@ -831,7 +832,7 @@ void EffectPlayer::updateSplash(EffectPart& part, float seconds) {
     }
 }
 
-// Moves one part's particles on, and plays its death effect where any of them died.
+// Moves one part's particles on, and plays its death effect where any of them died and its colliders' effects where they hit.
 void EffectPlayer::updateParticles(EffectPart& part, float seconds, float alpha, const std::array<float, 3>& colour) {
     ParticleEmitter& emitter = *part.emitter;
     EmitterScales scales;
@@ -842,13 +843,19 @@ void EffectPlayer::updateParticles(EffectPart& part, float seconds, float alpha,
     emitter.setScales(scales);
     emitter.update(seconds, conditions_);
     const std::string& deathEffect = file_.particles[static_cast<std::size_t>(part.component->index)].deathEffect;
-    for (const auto& where : emitter.takeDeaths()) {
-        if (const auto effect = file_.knows(deathEffect) ? make(deathEffect, 0) : nullptr) {
-            EmitterPlace place;
-            place.position = where;
-            effect->placeIn(place, part.parent);
+    const EmitterPlace parent = part.parent;
+    const auto play = [&](const std::string& name, const std::array<float, 3>& where) {
+        if (const auto effect = file_.knows(name) ? make(name, 0) : nullptr) {
+            effect->placeIn(EmitterPlace::at(where), parent);
             effect->start(false);
         }
+    };
+    const auto deaths = emitter.takeDeaths();
+    for (const EffectHit& hit : emitter.takeHits()) {
+        play(*hit.effect, hit.position);
+    }
+    for (const auto& where : deaths) {
+        play(deathEffect, where);
     }
 }
 

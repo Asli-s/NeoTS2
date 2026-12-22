@@ -584,6 +584,7 @@ add_library(ts2scene
     src/scene/car_routes.cpp
     src/scene/model_particles.cpp
     src/scene/pie_head.cpp
+    src/scene/effect_collision.cpp
     src/scene/effect_terrain.cpp
     src/scene/neighborhood_decals.cpp
     src/scene/neighborhood_plumbobs.cpp

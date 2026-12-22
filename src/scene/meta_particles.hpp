@@ -78,6 +78,7 @@ private:
     bool spawn(float agedBy);
     bool onTerrain(Particle& particle);
     bool step(Particle& particle, float seconds);
+    bool meetColliders(Particle& particle, const std::array<float, 3>& from);
     bool meetTerrain(Particle& particle, float seconds);
     std::array<float, 3> toWorld(const std::array<float, 3>& at) const;
     std::array<float, 3> fromWorld(const std::array<float, 3>& at) const;
@@ -86,6 +87,7 @@ private:
     const std::vector<effects::MetaParticleBlock::PathPoint>& path() const { return path_.empty() ? block_.path : path_; }
     bool followPath(Particle& particle) const;
     void finish(Particle& particle);
+    void playAt(const std::string& effect, const std::array<float, 3>& position);
     void emit(float seconds);
     void hold(float seconds);
     void burst(float seconds);
@@ -104,6 +106,7 @@ private:
     std::array<float, 3> acceleration_{};
     EmitterPlace own_, parent_;
     const EffectTerrain* terrain_ = nullptr;
+    const EffectSurfaces* surfaces_ = nullptr;
     double clock_ = 0;      // cycles played
     double played_ = 0;     // seconds played since it was made, for the block's waves
     double clockRate_ = 1;  // cycles per second

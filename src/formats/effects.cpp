@@ -92,20 +92,49 @@ void pathPoints(Reader& r) {
     r.floats(7 * n);
 }
 
-void models(Reader& r) {
+std::array<float, 3> vec3(Reader& r) { return {r.f32(), r.f32(), r.f32()}; }
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return out;
+}
+
+// A collider with a name the game doesn't know, such as "wallAndFloors", stops nothing and isn't kept.
+std::vector<Collider> colliders(Reader& r) {
+    std::vector<Collider> out;
     const std::size_t n = r.count(4);
     for (std::size_t i = 0; i < n; ++i) {
         const std::uint32_t flags = r.u32() & 3;
         const std::uint8_t v = (flags & 2) ? r.u8() : 0;
-        r.string();
-        r.floats(11);
-        if (v >= 1) {
-            r.f32();
+        const std::string name = lower(r.string());
+        Collider c;
+        c.point = vec3(r);
+        c.edgeA = vec3(r);
+        c.edgeB = vec3(r);
+        c.bounce = r.f32();
+        c.slide = r.f32();
+        c.stop = v >= 1 ? r.f32() : 0;
+        c.radius = r.f32();
+        c.deathChance = r.f32();
+        c.bounceEffect = r.string();
+        c.deathEffect = r.string();
+        if (name == "plane") {
+            out.push_back(std::move(c));
+        } else if (name == "walls" || name == "floors" || name == "wallsandfloors") {
+            c.kind = name == "walls" ? Collider::Kind::Walls : name == "floors" ? Collider::Kind::Floors : Collider::Kind::WallsAndFloors;
+            // The files leave junk in the plane's values here.
+            c.point = c.edgeA = c.edgeB = {};
+            out.push_back(std::move(c));
         }
-        r.floats(2);
-        r.string();
-        r.string();
     }
+    return out;
+}
+
+ParticleBlock::Pin pinNamed(const std::string& name) {
+    using Pin = ParticleBlock::Pin;
+    const std::string low = lower(name);
+    return low == "pintofloor" ? Pin::Floor : low == "pintotops" ? Pin::Tops : low == "pintopools" ? Pin::Pools : Pin::None;
 }
 
 void wiggles(Reader& r, bool listed) {
@@ -166,7 +195,6 @@ void emitter(Reader& r) {
     r.u32();
 }
 
-std::array<float, 3> vec3(Reader& r) { return {r.f32(), r.f32(), r.f32()}; }
 
 ParticleBlock particles(Reader& r) {
     const std::uint16_t v = version(r, 1, 11);
@@ -236,10 +264,10 @@ ParticleBlock particles(Reader& r) {
     r.f32();
     pathPoints(r);
     b.screenEdge = {r.u8(), r.u8(), r.u8(), r.u8()};
-    models(r);
-    r.string();
+    b.colliders = colliders(r);
+    b.pin = pinNamed(r.string());
     if (v >= 11) {
-        r.floats(3);
+        b.pinOffset = vec3(r);
     }
     r.floats(10);
     b.walk.retime = {r.f32(), r.f32()};
@@ -312,7 +340,7 @@ MetaParticleBlock metaParticles(Reader& r) {
         wave.amplitude = vec3(r);
     }
     b.screenEdge = {r.u8(), r.u8(), r.u8(), r.u8()};
-    models(r);
+    b.colliders = colliders(r);
     for (float& setting : b.terrain) {
         setting = r.f32();
     }
@@ -516,12 +544,6 @@ VisualEffect visualEffect(Reader& r, std::uint16_t effectVersion) {
         c = component(r, effectVersion);
     }
     return e;
-}
-
-std::string lower(std::string_view s) {
-    std::string out(s);
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    return out;
 }
 
 } // namespace

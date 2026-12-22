@@ -967,6 +967,9 @@ struct Scene {
     // the height grid's value at the tile's low corner, in lot coordinates. Nothing for a tile
     // without a floor or off the lot.
     std::function<std::optional<float>(int level, int x, int y)> floorCorner;
+    // Whether there is a floor at a lot position on a level (as Instance::level counts them). The ground
+    // storey has one everywhere on the lot.
+    std::function<bool(int level, float x, float y)> hasFloor;
     // Whether a lot tile's quarter (in the floor grid's order) on a level (as Instance::level counts
     // them) is on a stage, a split-level platform.
     std::function<bool(int level, int x, int y, std::size_t quarter)> stageQuarter;

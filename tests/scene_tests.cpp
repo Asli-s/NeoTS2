@@ -29,6 +29,7 @@
 #include "scene/pool_ripples.hpp"
 #include "scene/pool_water.hpp"
 #include "scene/effect_player.hpp"
+#include "scene/effect_collision.hpp"
 #include "scene/object_effects.hpp"
 #include "scene/particle_emitter.hpp"
 #include "scene/particle_quads.hpp"
@@ -1583,6 +1584,190 @@ void effectPartsScaleByDetail() {
     // Between 3 and 4 it blends towards the next level's rate.
     const std::size_t more = madeAt(3.5f);
     CHECK(more >= 60 && more <= 65);
+}
+
+ts2::scene::EffectSurfaces twoStoreys(const std::vector<ts2::scene::WallInfo>& walls) {
+    ts2::scene::EffectSurfaces s;
+    s.highestLevel = 1;
+    s.height = [](int level, float, float) { return level * 3.0f; };
+    s.hasFloor = [](int level, float x, float) { return level == 0 || (level == 1 && x < 5); };
+    s.walls = &walls;
+    return s;
+}
+
+ts2::scene::WallInfo wallAlong(std::int16_t x0, std::int16_t y0, std::int16_t x1, std::int16_t y1, int level) {
+    ts2::scene::WallInfo w;
+    w.tiles = {x0, y0, x1, y1};
+    w.level = level;
+    return w;
+}
+
+using Point = std::array<float, 3>;
+
+bool nearPoint(const Point& a, const Point& b) { return near(a[0], b[0], 1e-3f) && near(a[1], b[1], 1e-3f) && near(a[2], b[2], 1e-3f); }
+
+void particlesStopAtFloorsAndCeilings() {
+    using ts2::scene::hitFloors;
+    const auto s = twoStoreys({});
+    Point to{3, 1, -1}, n{};
+    CHECK(hitFloors(s, {1, 1, 1}, 0, to, n) && nearPoint(to, {2, 1, 0}) && n[2] == 1);
+    to = {1, 1, 0.05f};
+    CHECK(hitFloors(s, {1, 1, 1}, 0.1f, to, n) && near(to[2], 0.1f) && n[2] == 1);
+    to = {2, 1, 0.5f};
+    CHECK(!hitFloors(s, {1, 1, 1}, 0.1f, to, n) && nearPoint(to, {2, 1, 0.5f}));
+    to = {1, 1, 4};
+    CHECK(hitFloors(s, {1, 1, 2}, 0.5f, to, n) && near(to[2], 2.5f) && n[2] == -1);
+    to = {8, 1, 4};
+    CHECK(!hitFloors(s, {8, 1, 2}, 0.5f, to, n));
+    to = {1, 1, 2};
+    CHECK(hitFloors(s, {1, 1, 4}, 0, to, n) && near(to[2], 3) && n[2] == 1);
+    to = {8, 1, 2};
+    CHECK(!hitFloors(s, {8, 1, 4}, 0, to, n));
+    to = {2, 1, 0.05f};
+    CHECK(hitFloors(s, {1, 1, 0.05f}, 0.1f, to, n) && nearPoint(to, {2, 1, 0.1f}));
+    CHECK(near(ts2::scene::floorUnder(s, {1, 1, 2.9f}), 0) && near(ts2::scene::floorUnder(s, {1, 1, 3}), 3));
+}
+
+void particlesStopAtWalls() {
+    using ts2::scene::hitWalls;
+    std::vector<ts2::scene::WallInfo> walls{wallAlong(4, 0, 4, 10, 0)};
+    const auto s = twoStoreys(walls);
+    Point to{5, 3, 2}, n{};
+    CHECK(hitWalls(s, {3, 1, 1}, 0, to, n) && nearPoint(to, {3.999f, 2, 1}) && near(n[0], -1));
+    to = {3, 1, 1};
+    CHECK(hitWalls(s, {5, 1, 1}, 0, to, n) && nearPoint(to, {4.001f, 1, 1}) && near(n[0], 1));
+    to = {3.8f, 2, 1.5f};
+    CHECK(hitWalls(s, {3, 2, 1}, 0.5f, to, n) && nearPoint(to, {3.499f, 2, 1.5f}));
+    to = {3.7f, 2, 1};
+    CHECK(hitWalls(s, {3.6f, 2, 1}, 0.5f, to, n) && nearPoint(to, {3.499f, 2, 1}));
+    to = {3, 2, 1};
+    CHECK(!hitWalls(s, {3.6f, 2, 1}, 0.5f, to, n));
+    to = {5, 12, 1};
+    CHECK(!hitWalls(s, {3, 12, 1}, 0, to, n));
+    to = {5, 1, 4};
+    CHECK(!hitWalls(s, {3, 1, 4}, 0, to, n));
+    walls[0].blocksLight = false;
+    to = {5, 3, 1};
+    CHECK(!hitWalls(s, {3, 1, 1}, 0, to, n));
+    walls = {wallAlong(0, 0, 4, 4, 0)};
+    to = {3, 1, 1};
+    CHECK(hitWalls(s, {1, 3, 1}, 0, to, n) && near(n[0], -std::sqrt(0.5f)) && near(n[1], std::sqrt(0.5f)));
+}
+
+ts2::effects::Collider floorPlane() {
+    ts2::effects::Collider c;
+    c.point = {-1, -1, 0};
+    c.edgeA = {2, 0, 0};
+    c.edgeB = {0, 2, 0};
+    c.bounce = 0.5f;
+    c.slide = 1;
+    c.bounceEffect = "tap";
+    c.deathEffect = "gone";
+    return c;
+}
+
+void particlesBounceOffPlanes() {
+    using namespace ts2;
+    auto b = stillParticles(effects::ParticleBlock::kHoldCount | 0x8, 1);
+    b.size.values = {1};
+    b.aspect.values = {1};
+    b.directionLow = b.directionHigh = {0, 0, -1};
+    b.speed = {2, 2};
+    b.spawnLow = b.spawnHigh = {0, 0, 0.1f};
+    b.colliders = {floorPlane()};
+    const auto after = [&b](float seconds) {
+        scene::ParticleEmitter e(b, 1);
+        e.start(false);
+        e.update(0.001f, {});
+        e.update(seconds, {});
+        std::pair<std::vector<scene::Particle>, std::vector<std::string>> out{e.particles(), {}};
+        for (const auto& hit : e.takeHits()) {
+            out.second.push_back(*hit.effect);
+        }
+        return out;
+    };
+    const auto bounced = after(1.0f / 15);
+    CHECK(bounced.first.size() == 1 && near(bounced.first[0].position[2], 0) && near(bounced.first[0].velocity[2], 1));
+    CHECK(bounced.second == std::vector<std::string>{"tap"});
+    b.colliders[0].stop = 5;
+    CHECK(near(after(1.0f / 15).first[0].velocity[2], 0));
+    b.colliders[0].stop = 0;
+    b.spawnLow = b.spawnHigh = {2, 0, 0.1f};
+    CHECK(near(after(1.0f / 15).first[0].velocity[2], -2));
+    b.spawnLow = b.spawnHigh = {0, 0, -0.1f};
+    CHECK(near(after(1.0f / 15).first[0].velocity[2], -2));
+    b.spawnLow = b.spawnHigh = {0, 0, 0.1f};
+    b.colliders[0].deathChance = 1;
+    const auto died = after(1.0f / 15);
+    CHECK(died.first.empty() && !died.second.empty() && died.second[0] == "gone");
+}
+
+void particlesMeetTheLotInTheirParentsSpace() {
+    using namespace ts2;
+    auto b = stillParticles(effects::ParticleBlock::kHoldCount | 0x8, 1);
+    b.life = {100, 100};
+    b.size.values = {0};
+    b.aspect.values = {1};
+    b.directionLow = b.directionHigh = {1, 0, 0};
+    b.speed = {1, 1};
+    b.gravity = {0, 0, -1};
+    effects::Collider c;
+    c.kind = effects::Collider::Kind::WallsAndFloors;
+    c.slide = 1;
+    c.bounceEffect = "tap";
+    b.colliders = {c};
+    const std::vector<scene::WallInfo> walls{wallAlong(0, 12, 20, 12, 0)};
+    auto s = twoStoreys(walls);
+    s.place.position = {500, 600, 40};
+    s.place.rotation = {0, 1, 0, -1, 0, 0, 0, 0, 1};
+    scene::EffectConditions conditions;
+    conditions.surfaces = &s;
+    scene::EmitterPlace parent;
+    parent.position = scene::placed({10, 10, 1}, s.place);
+    scene::ParticleEmitter e(b, 1);
+    e.place({}, parent);
+    e.start(false);
+    for (int i = 0; i < 100; ++i) {
+        e.update(0.05f, conditions);
+    }
+    CHECK(e.particles().size() == 1);
+    const auto at = scene::placedBack(scene::placed(e.particles()[0].position, parent), s.place);
+    CHECK(near(at[0], 10, 1e-3f) && near(at[1], 12, 0.01f) && at[1] < 12 && near(at[2], 0, 0.01f));
+    CHECK(!e.takeHits().empty() && e.takeHits().empty());
+
+    b.pin = effects::ParticleBlock::Pin::Floor;
+    b.pinOffset = {1, 0, 0.25f};
+    b.gravity = {};
+    b.speed = {0, 0};
+    scene::ParticleEmitter pinned(b, 1);
+    pinned.place({}, parent);
+    pinned.start(false);
+    pinned.update(0.05f, conditions);
+    CHECK(nearPoint(scene::placedBack(scene::placed(pinned.particles().at(0).position, parent), s.place), {11, 10, 0.25f}));
+}
+
+void metaParticlesBounceOffPlanes() {
+    using namespace ts2;
+    auto file = fleetFile(0x20, 1);
+    auto& meta = file.metaParticles[0];
+    meta.spawnLow = meta.spawnHigh = {0, 0, 0.5f};
+    meta.directionLow = meta.directionHigh = {0, 0, -1};
+    meta.speed = {1, 1};
+    meta.colliders = {floorPlane()};
+    meta.colliders[0].bounce = 1;
+    scene::EffectPlayer player(file, 3);
+    player.setDetail(1);
+    auto effect = player.create("fleet");
+    effect->start(false);
+    for (int i = 0; i < 20; ++i) {
+        player.update(0.05f, 0.05f);
+    }
+    int boats = 0;
+    player.forEachModel([&](const effects::ModelBlock&, const scene::EmitterPlace& p, const std::array<float, 4>&) {
+        ++boats;
+        CHECK(p.position[2] > 0.35f && p.position[2] < 0.65f);
+    });
+    CHECK(boats == 1);
 }
 
 void heldParticlesAreReplacedWhenTheyDie() {
@@ -6531,6 +6716,11 @@ std::vector<Test> sceneTests() {
         {"effect splashes push the water", effectSplashesPushTheWater},
         {"pool ripples spread and settle", poolRipplesSpreadAndSettle},
         {"metaparticles start on the water", metaParticlesStartOnTheWater},
+        {"particles stop at floors and ceilings", particlesStopAtFloorsAndCeilings},
+        {"particles stop at walls", particlesStopAtWalls},
+        {"particles bounce off planes", particlesBounceOffPlanes},
+        {"particles meet the lot in their parent's space", particlesMeetTheLotInTheirParentsSpace},
+        {"metaparticles bounce off planes", metaParticlesBounceOffPlanes},
         {"metaparticles align along their flight", metaParticlesAlignAlongTheirFlight},
         {"metaparticles bob on their waves", metaParticlesBobOnTheirWaves},
         {"effects face the camera", effectsFaceTheCamera},

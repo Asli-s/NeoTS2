@@ -256,20 +256,24 @@ std::vector<WallMask> wallMasksByName(Assets& assets, const std::string& model, 
     return found;
 }
 
+namespace {
+
+// The quarter of its tile a point lies in, by the nearest tile edge: x low, y high, x high, y low.
+std::size_t nearestQuarter(float x, float y) {
+    const float u = x - std::floor(x), v = y - std::floor(y);
+    const std::array<float, 4> distance{u, 1 - v, 1 - u, v};
+    return static_cast<std::size_t>(std::min_element(distance.begin(), distance.end()) - distance.begin());
+}
+
+} // namespace
+
 bool surfaceOpen(const array3d::Array3D& surface, int level, float x, float y) {
     if (surface.elementSize != 4 || !(x >= 0) || !(y >= 0) || x >= static_cast<float>(surface.width) || y >= static_cast<float>(surface.height)) {
         return false;
     }
     const auto tileX = static_cast<std::int32_t>(x), tileY = static_cast<std::int32_t>(y);
     const auto quarters = surface.at(level, tileX, tileY);
-    if (quarters.size() != 4) {
-        return false;
-    }
-    // The quarter by the nearest tile edge: x low, y high, x high, y low.
-    const float u = x - static_cast<float>(tileX), v = y - static_cast<float>(tileY);
-    const std::array<float, 4> distance{u, 1 - v, 1 - u, v};
-    const auto q = static_cast<std::size_t>(std::min_element(distance.begin(), distance.end()) - distance.begin());
-    return quarters[q] == 0;
+    return quarters.size() == 4 && quarters[nearestQuarter(x, y)] == 0;
 }
 
 bool surfaceQuarterOpen(const array3d::Array3D& surface, int level, int x, int y, std::size_t quarter) {
@@ -326,8 +330,20 @@ void setLotHeights(Scene& scene, const content::Lot& lot) {
         scene.stageQuarter = [grid](int level, int x, int y, std::size_t quarter) { return onStage(*grid, level, x, y, quarter); };
     }
     scene.boundsTopLevel = content::topGridLevel(lot);
+    scene.hasFloor = nullptr;
     if (const auto floors = lot.grids.find(content::kFloorGridInstance); floors != lot.grids.end() && floors->second.elementSize == 8) {
         const auto grid = std::make_shared<const std::remove_cvref_t<decltype(floors->second)>>(floors->second);
+        const auto openings = lot.grids.find(content::kSurfaceGridInstance);
+        const auto surface = openings != lot.grids.end() ? std::make_shared<const array3d::Array3D>(openings->second) : nullptr;
+        scene.hasFloor = [grid, surface, groundLevel](int level, float x, float y) {
+            if (level < 0 || level >= static_cast<int>(grid->levels) || !(x >= 0) || !(y >= 0) || x >= static_cast<float>(grid->width) ||
+                y >= static_cast<float>(grid->height)) {
+                return false;
+            }
+            return level == groundLevel ||
+                   (grid->i16(level, static_cast<int>(x), static_cast<int>(y), static_cast<int>(nearestQuarter(x, y))) != 0 &&
+                    !(surface && surfaceOpen(*surface, level, x, y)));
+        };
         scene.floorCorner = [kept, grid](int level, int x, int y) -> std::optional<float> {
             if (level < 0 || x < 0 || y < 0 || level >= static_cast<int>(grid->levels) || x >= static_cast<int>(grid->width) ||
                 y >= static_cast<int>(grid->height)) {

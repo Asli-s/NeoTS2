@@ -1,6 +1,7 @@
 #include "scene/meta_particles.hpp"
 
 #include "diag/log.hpp"
+#include "scene/effect_collision.hpp"
 #include "scene/effect_player.hpp"
 
 #include <algorithm>
@@ -23,6 +24,7 @@ constexpr float kOneStepDrag = 0.05f;  // a particle moves in one step unless it
 
 // Blocks with these flags need small steps.
 constexpr std::uint64_t kSmallStepFlags = 0x29000360;
+constexpr std::uint64_t kCollides = 0x20;
 
 // How particles meet the terrain. The block's terrain values are named by their place in its list.
 constexpr std::uint64_t kStayAboveGround = 0x40;  // a particle below the ground comes back up to it
@@ -46,10 +48,10 @@ constexpr float kLeastPull = 0.001f;   // a weaker pull isn't steered
 constexpr std::size_t kLowestDepth = 8, kHighestDepth = 9;  // with kStartAtDepth, the ground's height minus the water's
 
 // Flags for behaviour not played yet: spawn balls (0x800), box sizes from the terrain (0x1000, 0x2000), a head
-// start along the flight (0x10) and the small step flags other than wandering and the terrain's. A block that
+// start along the flight (0x10) and the small step flags other than wandering, collisions and the terrain's. A block that
 // follows a path takes no small steps.
 constexpr std::uint64_t kNotPlayedFlags =
-    (kSmallStepFlags & ~(Block::kWanderEach | kStayAboveGround | kAvoidShallows | kStayInside)) | 0x800 | 0x1000 | 0x2000 | 0x10;
+    (kSmallStepFlags & ~(Block::kWanderEach | kCollides | kStayAboveGround | kAvoidShallows | kStayInside)) | 0x800 | 0x1000 | 0x2000 | 0x10;
 
 // The effect script's align values for a particle's effect turned along its flight, by the axis that follows it.
 constexpr std::uint8_t kAlignX = 2, kAlignY = 3, kAlignZ = 4;
@@ -77,7 +79,7 @@ bool playable(const Block& b) {
            std::abs(b.prewarm) <= kLongest && std::abs(b.life[0]) <= kLongest && std::abs(b.life[1]) <= kLongest &&
            std::all_of(b.path.begin(), b.path.end(), [](const Block::PathPoint& p) { return finite(p.position) && finite(p.velocity) && std::isfinite(p.time); }) &&
            std::all_of(b.waves.begin(), b.waves.end(), [](const Block::Wave& w) { return std::isfinite(w.frequency) && finite(w.phase) && finite(w.amplitude); }) &&
-           finite(b.terrain) && std::isfinite(b.alignSmoothing);
+           finite(b.terrain) && std::isfinite(b.alignSmoothing) && std::all_of(b.colliders.begin(), b.colliders.end(), playableCollider);
 }
 
 float lengthSquared(const Vec3& v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; }
@@ -438,7 +440,18 @@ bool MetaParticleEmitter::spawn(float agedBy) {
     return true;
 }
 
-// Ages a particle and moves it. False when it died of age.
+// Meets the colliders with a particle that came from `from`. False when it dies of a hit.
+bool MetaParticleEmitter::meetColliders(Particle& p, const Vec3& from) {
+    std::vector<EffectHit> hits;
+    const float size = block_.size.at(p.age / p.life) * p.size * parent_.scale;
+    const bool lives = collide(block_.colliders, {own_, parent_, surfaces_, from, size}, [this] { return random(0, 1); }, p.position, p.velocity, hits);
+    for (const EffectHit& hit : hits) {
+        playAt(*hit.effect, hit.position);
+    }
+    return lives;
+}
+
+// Ages a particle and moves it. False when it died of age, a hit or the terrain.
 bool MetaParticleEmitter::step(Particle& p, float seconds) {
     p.age += seconds;
     if (p.age >= p.life) {
@@ -461,6 +474,7 @@ bool MetaParticleEmitter::step(Particle& p, float seconds) {
     while (seconds > 0) {
         // Out of steps, what time is left goes in one.
         const float h = --budget_ > 0 ? std::min(seconds, kLongestStep) : seconds;
+        const Vec3 from = p.position;
         for (std::size_t i = 0; i < 3; ++i) {
             p.position[i] += p.velocity[i] * h;
             p.velocity[i] += acceleration_[i] * h;
@@ -481,6 +495,9 @@ bool MetaParticleEmitter::step(Particle& p, float seconds) {
         const float keep = 1 - h * drag;
         for (float& v : p.velocity) {
             v *= keep;
+        }
+        if (!block_.colliders.empty() && !meetColliders(p, from)) {
+            return false;
         }
         if (terrain_ && (block_.flags & kTerrainFlags) && !meetTerrain(p, h)) {
             return false;
@@ -646,16 +663,19 @@ void MetaParticleEmitter::finish(Particle& p) {
     if (hardStopped_) {
         return;
     }
-    const std::string deathName = block_.effect + "_death";
-    if (player_.knows(deathName)) {
-        if (const auto effect = player_.createInside(deathName, nesting_ + 1)) {
-            effect->setHidden(hidden_);
-            EmitterPlace at;
-            at.position = p.position;
-            effect->placeIn(at, parent_);
-            effect->start(false);
-            dying_.push_back(effect);
-        }
+    playAt(block_.effect + "_death", p.position);
+}
+
+// Plays an effect at a place, if there is one of that name, and watches it until it ends.
+void MetaParticleEmitter::playAt(const std::string& name, const Vec3& position) {
+    if (!player_.knows(name)) {
+        return;
+    }
+    if (const auto effect = player_.createInside(name, nesting_ + 1)) {
+        effect->setHidden(hidden_);
+        effect->placeIn(EmitterPlace::at(position), parent_);
+        effect->start(false);
+        dying_.push_back(effect);
     }
 }
 
@@ -874,6 +894,7 @@ void MetaParticleEmitter::update(float seconds, const EffectConditions& conditio
     budget_ = kMostStepsAnUpdate;
     played_ += seconds;
     terrain_ = conditions.terrain;
+    surfaces_ = conditions.surfaces;
     if (!terrain_ && (block_.flags & kTerrainFlags)) {
         diag::warnOnce("effects: metaparticles meet the ground only in the neighborhood so far (" + block_.effect + ")");
     }

@@ -80,6 +80,7 @@
 #include "place_lot_dialog.hpp"
 #include "render/frame_plan.hpp"
 #include "scene/imposters.hpp"
+#include "scene/effect_collision.hpp"
 #include "scene/model_particles.hpp"
 #include "scene/pool_ripples.hpp"
 #include "scene/object_effects.hpp"
@@ -1597,6 +1598,7 @@ private:
     std::unique_ptr<ts2::content::EffectsFiles> effectsFiles_;
     std::unique_ptr<ts2::scene::EffectPlayer> lotEffectPlayer_;
     std::unique_ptr<ts2::scene::EffectPlayer> hoodEffectPlayer_;  // the neighborhood's decorations' effects
+    ts2::scene::EffectSurfaces lotEffectSurfaces_;                 // the floors and walls the lot's effects meet
     ts2::scene::EffectTerrain hoodEffectTerrain_;                  // the ground and water they meet
     std::map<std::string, int> hoodEffectImages_;  // their textures by name: index into the neighborhood's images
     std::unique_ptr<ts2::scene::ObjectEffects> lotEffects_;

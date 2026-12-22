@@ -70,9 +70,23 @@ struct SequenceBlock {
     std::uint32_t flags = 0;
 };
 
+// Something particles bounce off: a parallelogram that moves with the effect, or the lot's own floors and walls.
+struct Collider {
+    enum class Kind : std::uint8_t { Plane, Walls, Floors, WallsAndFloors };
+    Kind kind = Kind::Plane;
+    std::array<float, 3> point{}, edgeA{}, edgeB{};  // a plane's corner and its two sides. It faces edgeA x edgeB
+    float bounce = 0;       // the share of its speed into the surface a particle bounces back with
+    float slide = 0;        // the share of its speed along the surface a particle keeps
+    float stop = 0;         // each hit takes this much off the square of its speed
+    float radius = 0;       // how far from its middle a particle touches, times its size
+    float deathChance = 0;  // of dying at a hit
+    std::string bounceEffect, deathEffect;
+};
+
 // A particle system. Every curve and the colour list run over a particle's life (age / life).
 // What the fields not kept here do is not known yet, or not needed so far.
 struct ParticleBlock {
+    static constexpr std::uint64_t kCollides = 0x18;  // either bit: `colliders` are met
     static constexpr std::uint64_t kBursts = 0x1;     // emits `count` particles every `interval`
     static constexpr std::uint64_t kHoldCount = 0x2;  // keeps `count` particles alive, replacing the dead
     static constexpr std::uint64_t kModel = 0x400000;  // `texture` names a shape to draw instead of a sprite
@@ -108,6 +122,10 @@ struct ParticleBlock {
         AdditiveIgnoreDepth = 6,
         Modulate = 7,
     };
+
+    // What new particles are moved to before `pinOffset` is added: the floor under them, or a landing spot of
+    // rain picked on the lot's tops or its pools.
+    enum class Pin : std::uint8_t { None, Floor, Tops, Pools };
 
     // A push that changes every so often. Each change waits a time from `retime`, picks a strength from
     // `speed` and turns two headings by a random share of `turn` plus `leastTurn`, in full turns.
@@ -171,6 +189,9 @@ struct ParticleBlock {
     Walk walk;
     std::vector<Attractor> attractors;
     std::string deathEffect;  // played where a particle dies
+    std::vector<Collider> colliders;
+    Pin pin = Pin::None;
+    std::array<float, 3> pinOffset{};
 };
 
 // A particle system whose particles each play a visual effect, by name.
@@ -235,6 +256,7 @@ struct MetaParticleBlock {
     std::array<std::uint8_t, 4> screenEdge{};  // the effect script's screenBloom bytes
     std::array<float, 10> terrain{};  // how particles meet the terrain, see meta_particles.cpp
     std::array<Wander, 2> wander;
+    std::vector<Collider> colliders;
     std::string effect;
     // Where a particle should be and how it should move at a time in its life, in seconds. Time 0 on the last
     // point stands for the end of its life.

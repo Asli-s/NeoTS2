@@ -1,6 +1,7 @@
 #include "scene/particle_emitter.hpp"
 
 #include "diag/log.hpp"
+#include "scene/effect_collision.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,9 +36,9 @@ constexpr float kLongestMoveSquared = 1;
 // (0x20000) and attractors (0x4000000).
 constexpr std::uint64_t kSmallStepFlags = 0x8 | 0x10 | 0x8000 | 0x20000 | 0x4000000;
 
-// Flags for behaviour not played yet: those above but attractors, offsetting by the stretch (0x20), sticking to the
+// Flags for behaviour not played yet: those above but collisions and attractors, offsetting by the stretch (0x20), sticking to the
 // terrain (0x10000), dying off it (0x40000), pinning to it (0x80000), and screw and path motion (the high bits).
-constexpr std::uint64_t kNotPlayedFlags = (kSmallStepFlags & ~Block::kAttractor) | 0x20 | 0x10000 | 0x40000 | 0x80000 | 0x600000000ull;
+constexpr std::uint64_t kNotPlayedFlags = (kSmallStepFlags & ~(Block::kCollides | Block::kAttractor)) | 0x20 | 0x10000 | 0x40000 | 0x80000 | 0x600000000ull;
 
 // Limits that keep a broken file from taking over the game. The first is the particle target of Graphic
 // Effects at High, which all effects together aim for. The second allows a 30000 second prewarm, the longest
@@ -62,10 +63,11 @@ bool playable(const Block& b) {
            finite(b.speed) && finite(b.spawnLow) && finite(b.spawnHigh) && finite(b.ring) && finite(b.count) && finite(b.interval) && finite(b.speedScale) &&
            finite(b.sizeVary) && finite(b.aspectVary) && finite(b.rotationScale) && finite(b.pivotVary) && finite(b.alphaVary) && finite(b.colourVary) &&
            finite(b.gravity) && finite(b.windShare) && finite(b.blast) && finite(b.blastCentre) && finite(b.drag) && finite(b.walk.retime) &&
-           finite(b.walk.speed) && finite(b.walk.turn) && finite(b.walk.leastTurn) &&
+           finite(b.pinOffset) && finite(b.walk.speed) && finite(b.walk.turn) && finite(b.walk.leastTurn) &&
            std::all_of(b.attractors.begin(), b.attractors.end(), [](const Block::Attractor& a) {
                return finite(a.point) && finite(a.strength) && finite(a.range) && finite(a.killRadius);
-           }) && std::abs(b.prewarm) <= kLongest && std::abs(b.life[0]) <= kLongest &&
+           }) &&
+           std::all_of(b.colliders.begin(), b.colliders.end(), playableCollider) && std::abs(b.prewarm) <= kLongest && std::abs(b.life[0]) <= kLongest &&
            std::abs(b.life[1]) <= kLongest;
 }
 
@@ -89,10 +91,12 @@ ParticleEmitter::ParticleEmitter(const Block& block, std::uint32_t seed)
         diag::warnOnce("effects: a particle system with values out of range makes no particles (" + block.texture + ")");
     }
     const bool stillShape = (block.flags & Block::kNoSpeed) && (block.flags & Block::kModel) && block.alignment != Block::Camera;
-    if ((block.flags & kNotPlayedFlags) || stillShape) {
+    if ((block.flags & kNotPlayedFlags) || stillShape || block.pin == Block::Pin::Tops || block.pin == Block::Pin::Pools) {
         diag::warnOnce("effects: a particle system uses motion not played yet (" + block.texture + ")");
     }
 }
+
+ParticleEmitter::~ParticleEmitter() = default;
 
 // A random number from low to high.
 float ParticleEmitter::random(float low, float high) {
@@ -148,6 +152,12 @@ void ParticleEmitter::stop(bool hard) {
 std::vector<std::array<float, 3>> ParticleEmitter::takeDeaths() {
     std::vector<std::array<float, 3>> out;
     out.swap(deaths_);
+    return out;
+}
+
+std::vector<EffectHit> ParticleEmitter::takeHits() {
+    std::vector<EffectHit> out;
+    out.swap(hits_);
     return out;
 }
 
@@ -240,6 +250,9 @@ Particle ParticleEmitter::makeParticle() {
         p.position[i] = p.position[i] * place_.scale + place_.position[i];
     }
     p.velocity = turned(p.velocity, place_.rotation);
+    if (b.pin == Block::Pin::Floor && surfaces_) {
+        pin(p.position);
+    }
 
     p.size = random(1 - b.sizeVary, 1 + b.sizeVary) * newSize_;
     p.aspect = random(1 - b.aspectVary, 1 + b.aspectVary);
@@ -252,7 +265,24 @@ Particle ParticleEmitter::makeParticle() {
     return p;
 }
 
-// Ages a particle and moves it. False when it died of age: a dead particle doesn't move any more.
+// Moves a point to the floor under it, both with the block's offset along the lot's axes.
+void ParticleEmitter::pin(Vec3& position) const {
+    const EmitterPlace& lot = surfaces_->place;
+    const Vec3 at = placedBack(placed(position, parent_), lot);
+    const Vec3& offset = block_.pinOffset;
+    const Vec3 moved{at[0] + offset[0], at[1] + offset[1], at[2]};
+    position = placedBack(placed({moved[0], moved[1], floorUnder(*surfaces_, moved) + offset[2]}, lot), parent_);
+}
+
+// Meets the colliders with a particle that came from `from`. False when it dies of a hit.
+bool ParticleEmitter::meetColliders(Particle& p, const Vec3& from) {
+    const float t = p.age / p.life;
+    const float aspect = block_.aspect.at(t);
+    const float size = block_.size.at(t) * liveSize_ * p.size * std::max(aspect, 1.0f) * (1 + std::abs(block_.aspectVary)) * parent_.scale;
+    return collide(block_.colliders, {place_, parent_, surfaces_, from, size}, [this] { return random(0, 1); }, p.position, p.velocity, hits_);
+}
+
+// Ages a particle and moves it. False when it died of age or a hit: a dead particle doesn't move any more.
 bool ParticleEmitter::step(Particle& p, float seconds) {
     p.age += seconds;
     if (p.age >= p.life) {
@@ -272,6 +302,7 @@ bool ParticleEmitter::step(Particle& p, float seconds) {
         // Out of steps, what time is left goes in one.
         const float h = --budget_ > 0 ? std::min(seconds, kLongestStep) : seconds;
         const float keep = 1 - h * drag;
+        const Vec3 from = p.position;
         for (std::size_t i = 0; i < 3; ++i) {
             p.position[i] += p.velocity[i] * h;
         }
@@ -280,7 +311,7 @@ bool ParticleEmitter::step(Particle& p, float seconds) {
         for (std::size_t i = 0; i < 3; ++i) {
             p.velocity[i] = (p.velocity[i] + (acceleration_[i] + force[i]) * h) * keep;
         }
-        if (!alive) {
+        if (!alive || ((block_.flags & Block::kCollides) && !meetColliders(p, from))) {
             return false;
         }
         seconds -= h;
@@ -521,6 +552,7 @@ void ParticleEmitter::update(float seconds, const EffectConditions& conditions) 
         return;
     }
     budget_ = kMostStepsAnUpdate;
+    surfaces_ = conditions.surfaces;
     const Vec3 now = place_.position;
     const Vec3 moved{now[0] - lastPosition_[0], now[1] - lastPosition_[1], now[2] - lastPosition_[2]};
     if (lengthSquared(moved) > kLongestMoveSquared) {
